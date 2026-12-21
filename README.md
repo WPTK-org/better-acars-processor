@@ -113,25 +113,6 @@ receiver**.
 > when used this way since it assumes periods means accessing a struct of the
 > field, which is not how APMessages are structured (`map[string]any`)
 
-# Contributing
-
-First off, thanks for your interest! All human contributions are welcome. Here's
-some info to help you get a good start:
-
-- No output diffused from a large language model (AI code) will be accepted, or
-  even read more than is necessary to identify it.
-- No features that explicitly support large language models, MCPs or other
-  related tooling will be accepted.
-- Check `go.mod` for which Go version we're using. As of this writing, that's
-  `1.24`
-- Install the pre-commit hook by installing
-  [pre-commit](https://pre-commit.com/#install) and then running
-  `pre-commit install` in the root directory of the repo.
-- If you use VSCode, there's already an example launch config for debugging.
-- Any PR that seems like it has ANY unrefined LLM output will be closed. Any PR
-  where you can't answer questions about the code you're trying to commit will
-  be closed.
-
 # Colors
 
 Colors for log messages should follow the general guide below to help with
