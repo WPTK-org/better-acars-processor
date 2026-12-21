@@ -16,7 +16,6 @@ func (e *RetriableError) Error() string {
 	return fmt.Sprintf("%s (retry after %v)", e.Err.Error(), e.RetryAfter)
 }
 
-// Fixes AI output bullshit
 func SanitizeJSONString(s string) string {
 	replacer := strings.NewReplacer(
 		"“", "\"",
