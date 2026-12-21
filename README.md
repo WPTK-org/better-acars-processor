@@ -1,21 +1,28 @@
-# acars-processor
+# better-acars-processor
 
 A daemon that processes steps you configure. Sources like ACARS or VDLM2 add
 messages, while Annotators like ADS-B Exchange and tar1090 add fields to those
 messages after calculating or making an external call. Filters stop the message
-from being processed further and Receivers are external things acars-processor
+from being processed further and Receivers are external things better-acars-processor
 sends messages to.
 
 You can use any combination of a Filter, Receiver (labeled as Send in your
 config), or Annotator in a step. Annotators will add fields, Filters will
 prevent messages from reaching further steps and Receivers will take the
-resulting message and Send it somewhere external to ACARS-Processor. See
+resulting message and Send it somewhere external to better-acars-processor. See
 [Filters](#available-filters), [Annotators](#available-annotators), and
 [Receivers](#available-receivers) for more information on what's available. You
 can also use `SelectedFields` at the top level in any step to limit what
 fields are provided to subsequent steps, and you may also have a separate Filter
 step with only `SelectedFields` if you wish with remove fields between other
 steps
+
+# Why the name change
+
+All of the features of the original acars-processor, without the bugs and
+pretentiousness about AI. Enjoy better-acars-processor without a scolding!
+
+This is a fork of [tyzbit/acars-processor](https://github.com/tyzbit/acars-processor).
 
 # General Configuration
 
