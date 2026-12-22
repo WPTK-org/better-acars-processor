@@ -8,9 +8,6 @@ import (
 	"gorm.io/gorm"
 )
 
-type VDLM2 struct {
-}
-
 func (v VDLM2Message) Name() string {
 	return "VDLM2Message"
 }
@@ -159,22 +156,28 @@ func (v VDLM2Message) allFields() (result APMessage) {
 	v.VDL2.AVLC.ACARS.Registration, _ = strings.CutPrefix(v.VDL2.AVLC.ACARS.Registration, ".")
 	result = FormatAsAPMessage(v, v.Name())
 
-	// Sometimes tail numbers lead with periods, chop them off
-	result[ACARSProcessorPrefix+"TailCode"] = strings.TrimPrefix(v.VDL2.AVLC.ACARS.Registration, ".")
-
-	// Extra helper or common fields
-	// Photos are looked up after the filters, not for every message.
-	result[ACARSProcessorPrefix+"ThumbnailLink"] = ""
-	result[ACARSProcessorPrefix+"ImageLink"] = ""
-	addLinks(result, v.VDL2.AVLC.ACARS.Registration, v.VDL2.AVLC.ACARS.MessageText)
-	result[ACARSProcessorPrefix+"UnixTimestamp"] = int64(v.VDL2.Timestamp.UnixTimestamp)
 	at := v.VDL2.Timestamp
 	millis := at.UnixTimestamp*1000 + at.Microseconds/1000
-	result[ACARSProcessorPrefix+"UnixTimestampMs"] = millis
-	result[ACARSProcessorPrefix+"ReceivedAtISO8601"] = receivedAt(millis)
+	addCommonFields(result, v.VDL2.AVLC.ACARS.Registration, v.VDL2.AVLC.ACARS.MessageText, at.UnixTimestamp, millis)
 	result[ACARSProcessorPrefix+"FrequencyMHz"] = float64(v.VDL2.FrequencyHz) / 1000000
 	result[ACARSProcessorPrefix+"MessageNumber"] = v.VDL2.AVLC.ACARS.MessageNumber + v.VDL2.AVLC.ACARS.MessageNumberSequence
-
-	addOldNames(result)
 	return result
+}
+
+func (v *VDLM2Message) summary() summary {
+	acars := v.VDL2.AVLC.ACARS
+	return summary{"vdlm2", v.Kind, acars.ReassemblyStatus, acars.Label, acars.MessageText, v.Partial}
+}
+
+func (v *VDLM2Message) row() row {
+	return row{rowRef{vdlm2: true, id: v.ID}, &v.ProcessingStartedAt, &v.ProcessingFinishedAt, &v.Processed, &v.SendAttempts}
+}
+
+func (v *VDLM2Message) restore() {
+	if v.Kind == "" {
+		// Rows from v2.0.3 do not say whether there was ACARS data.
+		acars := v.VDL2.AVLC.ACARS
+		v.HasACARS = acars.Label != "" || acars.MessageText != "" || acars.Registration != ""
+		v.derive()
+	}
 }

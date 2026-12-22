@@ -48,3 +48,34 @@ func TestSchemaHintsDiscordFieldNames(t *testing.T) {
 		}
 	}
 }
+
+// A template that looks up a field no message can have prints "<no value>", so
+// it is reported when the config loads.
+func TestWarnsOfUnknownFieldNamesInTemplates(t *testing.T) {
+	useConfig(t, Config{})
+	for template, unknown := range map[string][]string{
+		`{{ index . "ACARSProcessor.MessageText" }} {{ json (index $ "Tar1090Annotator.NavModes.[0]") }}`: nil,
+		`{{ index . "ACARSProcessor.Typo1" }}`:                                                  {"ACARSProcessor.Typo1"},
+		`{{ json (index $ "Typo2") | print }}`:                                                  {"Typo2"},
+		`{{ if index . "Typo3" }}{{ else }}{{ index . "Typo4" }}{{ end }}`:                      {"Typo3", "Typo4"},
+		`{{ with index . "Typo5" }}{{ index $ "Typo6" }}{{ end }}`:                              {"Typo5", "Typo6"},
+		`{{ .ACARSProcessor.TailCode }}`:                                                        {".ACARSProcessor.TailCode"},
+		`{{ with index . "ACARSProcessor.TailCode" }}{{ .Anything }}{{ index . "x" }}{{ end }}`: nil,
+	} {
+		for receiver, send := range map[string]ReceiverStep{
+			"Discord: MessageGoTemplate": {Discord: DiscordReceiver{URL: "http://example.invalid", MessageGoTemplate: template}},
+			"Webhook: PayloadGoTemplate": {Webhook: WebHookReceiver{URL: "http://example.invalid", PayloadGoTemplate: template}},
+			"Mastodon: PostGoTemplate":   {Mastodon: MastodonReceiver{Server: "http://example.invalid", AccessToken: "made-up", PostGoTemplate: template}},
+		} {
+			var got []string
+			for _, warning := range stepWarnings(Config{Steps: []ProcessingStep{{Send: send}}}) {
+				if _, name, ok := strings.Cut(warning, "step 1: "+receiver+": there is no field "); ok {
+					got = append(got, strings.Trim(name, `"`))
+				}
+			}
+			if strings.Join(got, " ") != strings.Join(unknown, " ") {
+				t.Errorf("%s %s: warned of %q, want %q", receiver, template, got, unknown)
+			}
+		}
+	}
+}

@@ -21,7 +21,7 @@ func TestMastodonStatusIsCut(t *testing.T) {
 	} {
 		f := newFakeServer(t)
 		mr := MastodonReceiver{Server: f.URL, MaxCharacters: tc.limit, PostGoTemplate: `{{ index . "ACARSProcessor.MessageText" }}`}
-		if err := mr.Send(APMessage{ACARSProcessorPrefix + "MessageText": tc.text}); err != nil {
+		if err := mr.Send(newStore(), APMessage{ACARSProcessorPrefix + "MessageText": tc.text}); err != nil {
 			t.Fatal(err)
 		}
 		form, err := url.ParseQuery(onlyRequest(t, f).Body)

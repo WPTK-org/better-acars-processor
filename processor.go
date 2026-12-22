@@ -12,12 +12,6 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-var (
-	EmptyFilter    = FilterStep{}
-	EmptyAnnotator = AnnotateStep{}
-	EmptyReceiver  = ReceiverStep{}
-)
-
 // filterAction is the word for what happened to a message. It is coloured when
 // it is logged: at start there is no config to say whether to.
 func filterAction(filtered bool) string {
@@ -57,14 +51,13 @@ func work(ctx context.Context, apm chan APMessageQeueueItem, process processor) 
 		if !open || ctx.Err() != nil || shutdownContext.Err() != nil {
 			return
 		}
-		started := time.Now()
-		message.ACARSMessage.ProcessingStartedAt, message.VDLM2Message.ProcessingStartedAt = started, started
+		*message.Message.row().started = time.Now()
 		unsent := recoverProcessing(message, process)
 		// A stop cancels the sends, so leave the message for the next start.
 		if shutdownContext.Err() != nil {
 			return
 		}
-		if unsent && keepForNextStart(&message) {
+		if unsent && keepForNextStart(message.Message) {
 			continue
 		}
 		// Also after a panic, so the message is not tried again at every start.
@@ -82,35 +75,65 @@ func recoverProcessing(message APMessageQeueueItem, process processor) (unsent b
 	return process(message)
 }
 
-// processMessage runs one message through the steps.
-func processMessage(message APMessageQeueueItem) (unsent bool) {
+// pipeline is the steps of a config, ready to run.
+type pipeline struct {
+	steps []pipelineStep
+	state *store
+}
+
+// pipelineStep is a step and the kinds of work it has.
+type pipelineStep struct {
+	ProcessingStep
+	filters, annotates, sends bool
+}
+
+// newPipeline prepares steps to run with the modules' state kept in state.
+func newPipeline(steps []ProcessingStep, state *store) *pipeline {
+	p := &pipeline{state: state}
+	for _, s := range steps {
+		p.steps = append(p.steps, stepKinds(s))
+	}
+	return p
+}
+
+func stepKinds(s ProcessingStep) pipelineStep {
+	return pipelineStep{
+		ProcessingStep: s,
+		filters:        !reflect.ValueOf(s.Filter).IsZero(),
+		annotates:      !reflect.ValueOf(s.Annotate).IsZero(),
+		sends:          !reflect.ValueOf(s.Send).IsZero(),
+	}
+}
+
+// process runs one message through the steps.
+func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 	start := time.Now()
-	var filter bool
+	var filtered bool
+	// Where the message stopped, if it did.
+	stopped := Content(" after all %d steps", len(p.steps))
 	// Iterate through each step and execute every filter, annotator
 	// and receiver.
-	var name string
-	var err error
-	exitStep := len(config.Steps) + 1
-	for stepNum, s := range config.Steps {
+	for stepNum, s := range p.steps {
 		// Make it human-friendly
 		stepNum++
-		if !reflect.DeepEqual(s.Filter, EmptyFilter) {
-			name, filter, err = s.Filter.Filter(message.APMessage)
+		if s.filters {
+			name, filter, err := s.Filter.Filter(message.APMessage)
 			if err != nil {
 				// The filters take FilterOnFailure into account, so we
 				// only warn here.
 				log.Warn(Attention("error filtering with %s in step number %d: %s", name, stepNum, err))
 			}
 			if filter {
-				exitStep = stepNum
+				filtered = true
+				stopped = Content(" in step %d by ", stepNum) + Emphasised(name)
 				break
 			}
 		}
-		if !reflect.DeepEqual(s.Annotate, EmptyAnnotator) {
+		if s.annotates {
 			message.APMessage = s.Annotate.Annotate(message.APMessage)
 		}
-		if !reflect.DeepEqual(s.Send, EmptyReceiver) {
-			err := s.Send.Send(message.APMessage)
+		if s.sends {
+			err := s.Send.Send(p.state, message.APMessage)
 			if err != nil {
 				var pending *pendingError
 				unsent = unsent || errors.As(err, &pending)
@@ -119,13 +142,6 @@ func processMessage(message APMessageQeueueItem) (unsent bool) {
 		}
 	}
 	mt := GetAPMessageCommonFieldAsString(message.APMessage, "MessageText")
-	filterActionDescription := Content(",")
-	// Only include filter information in the upcoming log message
-	// if the message was filtered
-	if name != "" {
-		filterActionDescription = Content(" by ") +
-			Emphasised(name)
-	}
 	var textPreview string
 	if len(mt) > 0 {
 		textPreview = Content("message ending in \"") +
@@ -137,10 +153,9 @@ func processMessage(message APMessageQeueueItem) (unsent bool) {
 	}
 	log.Info(textPreview,
 		Content(" was "),
-		filterAction(filter),
-		Content(" in step %d", exitStep),
-		filterActionDescription,
-		Content(" took "),
+		filterAction(filtered),
+		stopped,
+		Content(", took "),
 		Note("%.2f seconds", time.Since(start).Seconds()),
 		Content(" to process"),
 		Content(ingestedAgo(message.APMessage, time.Now())))
@@ -150,49 +165,36 @@ func processMessage(message APMessageQeueueItem) (unsent bool) {
 // keepForNextStart leaves a saved message unprocessed, so that the next start
 // sends it again, to every receiver. It reports false when that cannot or will
 // no longer happen.
-func keepForNextStart(message *APMessageQeueueItem) bool {
-	if !config.ACARSProcessorSettings.Database.Enabled {
+func keepForNextStart(message Message) bool {
+	saved := message.row()
+	if !config.ACARSProcessorSettings.Database.Enabled || saved.ref.id == 0 {
 		return false
 	}
-	var saved any
-	var attempts *int
-	switch {
-	case message.ACARSMessage.ID != 0:
-		saved, attempts = &message.ACARSMessage, &message.ACARSMessage.SendAttempts
-	case message.VDLM2Message.ID != 0:
-		saved, attempts = &message.VDLM2Message, &message.VDLM2Message.SendAttempts
-	default:
-		return false
-	}
-	*attempts++
-	if *attempts >= maxSendStarts {
-		log.Error(Attention("a message could not be sent at %d starts, giving up on it", *attempts))
-		updateSaved(saved)
+	*saved.sendAttempts++
+	if *saved.sendAttempts >= maxSendStarts {
+		log.Error(Attention("a message could not be sent at %d starts, giving up on it", *saved.sendAttempts))
+		updateSaved(message)
 		return false
 	}
 	log.Warn(Attention("a message could not be sent, trying again at the next start"))
-	updateSaved(saved)
+	updateSaved(message)
 	return true
 }
 
 // markProcessed records that a saved message has been handled.
-func markProcessed(message APMessageQeueueItem) {
-	now := time.Now()
-	if message.ACARSMessage.ID != 0 {
-		message.ACARSMessage.ProcessingFinishedAt = now
-		message.ACARSMessage.Processed = true
-		updateSaved(&message.ACARSMessage)
+func markProcessed(item APMessageQeueueItem) {
+	saved := item.Message.row()
+	if saved.ref.id == 0 {
+		return
 	}
-	if message.VDLM2Message.ID != 0 {
-		message.VDLM2Message.ProcessingFinishedAt = now
-		message.VDLM2Message.Processed = true
-		updateSaved(&message.VDLM2Message)
-	}
+	*saved.finished = time.Now()
+	*saved.processed = true
+	updateSaved(item.Message)
 }
 
 // updateSaved writes a saved message back, empty and false values too, which
 // Updates alone would skip.
-func updateSaved(message any) {
+func updateSaved(message Message) {
 	if err := db.Select("*").Updates(message).Error; err != nil {
 		log.Error(Attention("unable to update a saved message: %v", err))
 	}

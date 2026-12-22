@@ -167,3 +167,18 @@ func TestMessageTextIsNormalised(t *testing.T) {
 		t.Errorf("vdlm2: %q", got)
 	}
 }
+
+// Both kinds drop all the periods that pad a tail code.
+func TestTailCodePeriods(t *testing.T) {
+	useConfig(t, Config{})
+	var v VDLM2Message
+	v.VDL2.AVLC.ACARS.Registration = "...N00001"
+	for kind, m := range map[string]APMessage{
+		"acars": ACARSMessage{AircraftTailCode: "...N00001"}.Prepare(),
+		"vdlm2": v.Prepare(),
+	} {
+		if got := m[ACARSProcessorPrefix+"TailCode"]; got != "N00001" {
+			t.Errorf("%s: TailCode = %q", kind, got)
+		}
+	}
+}

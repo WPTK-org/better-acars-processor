@@ -15,7 +15,7 @@ func TestWebhookContentType(t *testing.T) {
 	} {
 		f := newFakeServer(t)
 		w := WebHookReceiver{URL: f.URL, Method: "POST", Headers: tc.headers, PayloadGoTemplate: "{}"}
-		if err := w.Send(receivedMessage()); err != nil {
+		if err := w.Send(newStore(), receivedMessage()); err != nil {
 			t.Fatal(err)
 		}
 		if got := onlyRequest(t, f).Header.Values("Content-Type"); len(got) != 1 || got[0] != tc.want {
@@ -58,6 +58,21 @@ func TestWarnsOfUnescapedJSONWithAnyField(t *testing.T) {
 	} {
 		if got := unescapedJSON("test", template); got != warned {
 			t.Errorf("%s: warned = %v", template, got)
+		}
+	}
+}
+
+// Links and the ISO time are made by the program and cannot hold a quote or a
+// line break, so a template may put them in without json.
+func TestNoWarningForFieldsTheProgramMakes(t *testing.T) {
+	useConfig(t, Config{})
+	for _, field := range []string{
+		"TrackingLink", "PhotosLink", "ACARSDramaTailNumberLink", "TranslateLink",
+		"ThumbnailLink", "ImageLink", "ReceivedAtISO8601",
+	} {
+		template := `{"v": "{{ index . "ACARSProcessor.` + field + `" }}"}`
+		if unescapedJSON("test", template) {
+			t.Errorf("%s: warned", field)
 		}
 	}
 }

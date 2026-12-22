@@ -104,6 +104,18 @@ func positionFields(annotator, reference string, lat, lon float64) (APMessage, e
 	return fields, err
 }
 
+// checkReference checks an annotator's ReferenceGeolocation. Without one there
+// are no distance fields.
+func checkReference(annotator, reference string) error {
+	if reference == "" {
+		return nil
+	}
+	if _, err := parseLatLon(reference); err != nil {
+		return fmt.Errorf("%s: %w", annotator, err)
+	}
+	return nil
+}
+
 // parseLatLon reads "LAT,LON".
 func parseLatLon(s string) (c geodist.Coord, err error) {
 	lat, lon, ok := strings.Cut(s, ",")
@@ -133,12 +145,13 @@ func outboundID(id string) string {
 	return id
 }
 
+// The annotators, in the order they run. A new one is added here.
+func (as *AnnotateStep) modules() []Annotator {
+	return []Annotator{&as.ADSB, &as.Tar1090}
+}
+
 func (as AnnotateStep) Annotate(m APMessage) APMessage {
-	annotators := []Annotator{
-		as.ADSB,
-		as.Tar1090,
-	}
-	for _, a := range annotators {
+	for _, a := range as.modules() {
 		if !a.Configured() {
 			continue
 		}

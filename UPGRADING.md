@@ -14,6 +14,22 @@ release leaves it alone. Any other `v*` tag name fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Unreleased: one message path
+
+- The startup warning that a webhook template "puts a value in without json" no
+  longer appears for a link field or `ACARSProcessor.ReceivedAtISO8601`, which
+  cannot break the JSON.
+- `ACARSProcessor.TailCode` has all the periods that pad a tail code removed
+  for VDLM2 too, as for ACARS. VDLM2 kept the third and later ones.
+- A receiver template that looks up a field no message can have, such as
+  `{{ index . "ACARSProcessor.TailCod" }}` or `{{ .ACARSProcessor.TailCode }}`,
+  is now reported at the start, as such names in `SelectedFields` are. It is a
+  warning: the config still loads.
+- The log line for a message no filter stopped says "finished after all N
+  steps, took ..." instead of naming a step after the last one, and a filtered
+  one says "filtered in step N by ..., took ...". Update anything that matches
+  these lines.
+
 ## Unreleased: configuration
 
 - A config file that does not exist stops the program and names the path. It

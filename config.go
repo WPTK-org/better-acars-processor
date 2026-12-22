@@ -9,9 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -99,74 +97,30 @@ func checkOptions(c Config) (errs error) {
 	s := c.ACARSProcessorSettings
 	errs = checkSettings(s)
 	for i, step := range c.Steps {
-		for _, err := range checkFilter(step.Filter.Builtin) {
-			errs = errors.Join(errs, fmt.Errorf("step %d: %w", i+1, err))
-		}
-		for _, annotator := range []struct{ name, reference string }{
-			{"Tar1090", step.Annotate.Tar1090.ReferenceGeolocation},
-			{"ADSB", step.Annotate.ADSB.ReferenceGeolocation},
-		} {
-			if annotator.reference == "" {
-				continue // no distance fields
+		for _, m := range step.modules() {
+			info := m.info()
+			problems := info.problems
+			for _, address := range info.addresses {
+				// The value is not repeated: it can hold a token.
+				if address.value != "" && !isWebAddress(address.value) {
+					problems = append(problems, fmt.Errorf("%s: %s is not an http:// or https:// address", info.block, address.name))
+				}
 			}
-			if _, err := parseLatLon(annotator.reference); err != nil {
-				errs = errors.Join(errs, fmt.Errorf("step %d: %s: %w", i+1, annotator.name, err))
+			for _, tpl := range info.templates {
+				if _, err := parseTemplate(m.Name(), tpl.value); err != nil {
+					problems = append(problems, fmt.Errorf("%s: %s: %w", info.block, tpl.name, err))
+				}
 			}
-		}
-		for _, address := range []struct{ name, value string }{
-			{"Tar1090: URL", step.Annotate.Tar1090.URL},
-			{"Discord: URL", step.Send.Discord.URL},
-			{"Webhook: URL", step.Send.Webhook.URL},
-			{"Mastodon: Server", step.Send.Mastodon.Server},
-		} {
-			// The value is not repeated: it can hold a token.
-			if address.value != "" && !isWebAddress(address.value) {
-				errs = errors.Join(errs, fmt.Errorf("step %d: %s is not an http:// or https:// address", i+1, address.name))
+			if r, ok := m.(Receiver); ok && r.unredactedPublic() {
+				problems = append(problems, fmt.Errorf("%s is Public and messages are sent as received: set AllowUnredactedPublic: true there to accept that", info.block))
 			}
-		}
-		for _, receiver := range []struct {
-			name   string
-			public PublicPosting
-		}{
-			{"Discord", step.Send.Discord.PublicPosting},
-			{"Webhook", step.Send.Webhook.PublicPosting},
-			{"Mastodon", step.Send.Mastodon.PublicPosting},
-			{"NewRelic", step.Send.NewRelic.PublicPosting},
-		} {
-			if receiver.public.Public && !receiver.public.AllowUnredactedPublic {
-				errs = errors.Join(errs, fmt.Errorf("step %d: %s is Public and messages are sent as received: set AllowUnredactedPublic: true there to accept that", i+1, receiver.name))
+			for _, err := range problems {
+				errs = errors.Join(errs, fmt.Errorf("step %d: %w", i+1, err))
 			}
-		}
-		for _, tpl := range []struct {
-			receiver Receiver
-			field    string
-			text     string
-		}{
-			{step.Send.Discord, "Discord: MessageGoTemplate", step.Send.Discord.MessageGoTemplate},
-			{step.Send.Webhook, "Webhook: PayloadGoTemplate", step.Send.Webhook.PayloadGoTemplate},
-			{step.Send.Mastodon, "Mastodon: PostGoTemplate", step.Send.Mastodon.PostGoTemplate},
-		} {
-			if _, err := parseTemplate(tpl.receiver.Name(), tpl.text); err != nil {
-				errs = errors.Join(errs, fmt.Errorf("step %d: %s: %w", i+1, tpl.field, err))
-			}
-		}
-		if v := step.Send.Discord.TimestampStyle; v != "" && !slices.Contains(timestampStyles, v) {
-			errs = errors.Join(errs, fmt.Errorf("step %d: Discord: TimestampStyle %q is not one of %s", i+1, v, strings.Join(timestampStyles, ", ")))
-		}
-		if n := step.Send.Mastodon.MaxCharacters; n < 0 {
-			errs = errors.Join(errs, fmt.Errorf("step %d: Mastodon: MaxCharacters: %d is negative", i+1, n))
-		}
-		if v := step.Send.Mastodon.Visibility; v != "" && !slices.Contains(mastodonVisibilities, v) {
-			errs = errors.Join(errs, fmt.Errorf("step %d: Mastodon: Visibility %q is not one of %s", i+1, v, strings.Join(mastodonVisibilities, ", ")))
 		}
 	}
 	return errs
 }
-
-var mastodonVisibilities = []string{"public", "unlisted", "private", "direct"}
-
-// Discord's ways of showing a time: relative, short and long.
-var timestampStyles = []string{"R", "f", "F"}
 
 func isWebAddress(s string) bool {
 	u, err := url.Parse(s)
@@ -209,73 +163,6 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 	} {
 		if number.value < 0 || number.value > number.max {
 			fail("%s: %d is not from 0 to %d", number.name, number.value, number.max)
-		}
-	}
-	return errs
-}
-
-// checkFilter reports built-in filter settings that cannot do what they say: a
-// check that can never run, or that filters every message or none.
-func checkFilter(b BuiltinFilter) (errs []error) {
-	fail := func(format string, args ...any) {
-		errs = append(errs, fmt.Errorf(format, args...))
-	}
-	if !reflect.DeepEqual(b, BuiltinFilter{}) && !slices.ContainsFunc(NonZeroFields(b), func(name string) bool {
-		return name != "FilterOnFailure" && name != "Invert"
-	}) {
-		fail("the filter sets no check, only how checks behave")
-	}
-	for _, list := range []struct {
-		name  string
-		terms []string
-	}{
-		{"Labels", b.Labels},
-		{"RequireAllTerms", b.RequireAllTerms},
-		{"RequireAllRegexMatches", b.RequireAllRegexMatches},
-	} {
-		if list.terms != nil && len(list.terms) == 0 {
-			fail("%s: the list is empty", list.name)
-		}
-	}
-	for _, some := range []struct {
-		name  string
-		count int
-		terms []string
-	}{
-		{"RequireTerms", b.RequireTerms.Count, b.RequireTerms.Terms},
-		{"RequireRegexMatches", b.RequireRegexMatches.Count, b.RequireRegexMatches.Terms},
-	} {
-		switch {
-		case some.count == 0 && some.terms == nil: // not used
-		case len(some.terms) == 0:
-			fail("%s: Terms is empty", some.name)
-		case some.count < 1 || some.count > len(some.terms):
-			fail("%s: Count is %d, it must be from 1 to %d, the number of Terms", some.name, some.count, len(some.terms))
-		}
-	}
-	if similar := b.PreviousMessageSimilarity; !reflect.ValueOf(similar).IsZero() {
-		if !(similar.Similarity > 0 && similar.Similarity <= 1) {
-			fail("PreviousMessageSimilarity: Similarity is %g, it must be above 0 and at most 1", similar.Similarity)
-		}
-		if similar.MaximumLookBehind < 0 {
-			fail("PreviousMessageSimilarity: MaximumLookBehind: %d is negative", similar.MaximumLookBehind)
-		}
-	}
-	for _, number := range []struct {
-		name  string
-		value float64
-	}{
-		{"DictionaryPhraseLengthMinimum", float64(b.DictionaryPhraseLengthMinimum)},
-		{"Frequency", b.Frequency},
-		{"AboveDistanceNm", b.AboveDistanceNm},
-		{"BelowDistanceNm", b.BelowDistanceNm},
-		{"AboveDistanceMi", b.AboveDistanceMi},
-		{"BelowDistanceMi", b.BelowDistanceMi},
-		{"DuplicateWindowSeconds", float64(b.DuplicateWindowSeconds)},
-		{"MaxAgeSeconds", float64(b.MaxAgeSeconds)},
-	} {
-		if number.value < 0 {
-			fail("%s: %g is negative (0 turns it off)", number.name, number.value)
 		}
 	}
 	return errs
@@ -389,7 +276,6 @@ type ACARSJSONConnection struct {
 }
 
 type ACARSConnectionConfig struct {
-	Module `json:"-"`
 	ACARSJSONConnection
 	// ACARS JSON port.
 	Port int `jsonschema:"required,default=15550,minimum=0,maximum=65535" default:"15550"`
@@ -398,7 +284,6 @@ type ACARSConnectionConfig struct {
 }
 
 type VDLM2ConnectionConfig struct {
-	Module `json:"-"`
 	ACARSJSONConnection
 	// VDLM2 JSON port.
 	Port int `jsonschema:"required,default=15555,minimum=0,maximum=65535" default:"15555"`
@@ -406,23 +291,44 @@ type VDLM2ConnectionConfig struct {
 	SelectedFields []string
 }
 
-// A module is a standard component of a ProcessingStep. Source (internal only
-// such as ACARS/VDLM2 feeders), Annotator, Filter, Receiver are all components
-// of their ProcessingSteps.
+// A module is one part of a step: a filter, an annotator or a receiver. Each
+// kind has one list of its modules, the modules method of its step type.
 type Module interface {
 	// How the module should be named in logs and elsewhere
 	Name() string
-	// Returns whether or not the Filterer is configured for a given step.
+	// Returns whether or not the module is configured for a given step.
 	Configured() bool
-	// Used to generate the exhaustive all-option config
-	GetDefaultFields() []string
+	// What loading the config checks about the module.
+	info() moduleInfo
 }
 
-// Here we add some extra fields for convenience and to have common
-// fields between ACARS and VDLM2 when each has a different measuring unit
-// Only ACARS and VDLM2, there probably won't be more sources.
-type Source interface {
-	Prepare() APMessage
+// moduleInfo describes a module's block in a step.
+type moduleInfo struct {
+	// The block's name in its step, such as Discord.
+	block string
+	// The settings without which the module is off.
+	required []string
+	// Settings that must be http:// or https:// addresses, if set.
+	addresses []textSetting
+	// Settings that are templates of message fields.
+	templates []templateSetting
+	// Settings that name message fields.
+	fields []fieldSetting
+	// Whatever else cannot work.
+	problems []error
+}
+
+type textSetting struct{ name, value string }
+
+type templateSetting struct {
+	textSetting
+	// The template writes JSON.
+	json bool
+}
+
+type fieldSetting struct {
+	name   string
+	fields []string
 }
 
 // An Annotator provides annotations to received messages. Annotations here just
@@ -430,6 +336,10 @@ type Source interface {
 type Annotator interface {
 	Module
 	Annotate(APMessage) (APMessage, error)
+	// Every field the annotator can add.
+	GetDefaultFields() []string
+	// Empty values of what the annotator reads.
+	samples() []any
 }
 
 // Filterers evaluate fields provided by previous steps they are compatible
@@ -446,7 +356,10 @@ type Filterer interface {
 // An example is a webhook.
 type Receiver interface {
 	Module
-	Send(APMessage) error
+	// Send sends a message, keeping in the store what it needs for the next.
+	Send(*store, APMessage) error
+	// Provided by embedding PublicPosting.
+	unredactedPublic() bool
 }
 
 type ProcessingStep struct {
@@ -478,6 +391,26 @@ type PublicPosting struct {
 	Public bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.
 	AllowUnredactedPublic bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+}
+
+// modules is every module of the step.
+func (s *ProcessingStep) modules() (modules []Module) {
+	for _, m := range s.Filter.modules() {
+		modules = append(modules, m)
+	}
+	for _, m := range s.Annotate.modules() {
+		modules = append(modules, m)
+	}
+	for _, m := range s.Send.modules() {
+		modules = append(modules, m)
+	}
+	return modules
+}
+
+// unredactedPublic tells whether the receiver is public without the user having
+// accepted that messages are sent as received.
+func (p PublicPosting) unredactedPublic() bool {
+	return p.Public && !p.AllowUnredactedPublic
 }
 
 type ReceiverStep struct {

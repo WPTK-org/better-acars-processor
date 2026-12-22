@@ -35,10 +35,6 @@ var (
 	sourceDoc         = "## Sources\n\n### ACARS Messages\n\n- %s\n\n### VDLM2 Messages\n\n- %s\n\n"
 	fieldsDocPath     = "default_fields.md"
 	exampleConfigPath = "config_all_options.yaml"
-	Annotators        = []Annotator{
-		AnnotateStep{}.ADSB,
-		AnnotateStep{}.Tar1090,
-	}
 )
 
 func GenerateDocs() (updated bool) {
@@ -65,11 +61,10 @@ func GenerateDocs() (updated bool) {
 	ac.ACARS.SelectedFields = ac.ACARS.GetDefaultFields()
 	ac.VDLM2.SelectedFields = ac.VDLM2.GetDefaultFields()
 
-	// You can also select them on Annotators
-	a := &defaultConfig.Steps[0].Annotate.ADSB
-	t := &defaultConfig.Steps[0].Annotate.Tar1090
-	a.SelectedFields = a.GetDefaultFields()
-	t.SelectedFields = t.GetDefaultFields()
+	// You can also select them on Annotators, each of which has SelectedFields.
+	for _, a := range defaultConfig.Steps[0].Annotate.modules() {
+		reflect.ValueOf(a).Elem().FieldByName("SelectedFields").Set(reflect.ValueOf(a.GetDefaultFields()))
+	}
 
 	defaults.SetDefaults(&defaultConfig)
 	// go-defaults leaves pointers alone.
@@ -105,7 +100,7 @@ func GenerateDocs() (updated bool) {
 	fieldsDoc = fieldsDoc +
 		fmt.Sprintf(sourceDoc, strings.Join(acarsFields, "\n- "), strings.Join(vdlm2Fields, "\n- ")) +
 		"## Annotators\n"
-	for _, a := range Annotators {
+	for _, a := range (&AnnotateStep{}).modules() {
 		fieldsDoc = fieldsDoc + fmt.Sprintf("\n### %s\n\n- %s\n", a.Name(), strings.Join(withUnits(a.GetDefaultFields()), "\n- "))
 	}
 	// Not "updated || UpdateFile(...)": that skips writing the file when the

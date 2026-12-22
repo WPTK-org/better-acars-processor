@@ -156,9 +156,10 @@ func knownFields() []string {
 	names := slices.Concat(
 		ACARSConnectionConfig{}.GetDefaultFields(),
 		VDLM2ConnectionConfig{}.GetDefaultFields(),
-		Tar1090Annotator{}.GetDefaultFields(),
-		ADSBExchangeAnnotator{}.GetDefaultFields(),
 	)
+	for _, a := range (&AnnotateStep{}).modules() {
+		names = append(names, a.GetDefaultFields()...)
+	}
 	slices.Sort(names)
 	return slices.Compact(names)
 }
@@ -166,12 +167,10 @@ func knownFields() []string {
 // sampleMessage has every known field, each with a value of its type.
 func sampleMessage() APMessage {
 	m := MergeAPMessages(ACARSMessage{}.allFields(), VDLM2Message{}.allFields())
-	tar1090, adsb := Tar1090Annotator{}, ADSBExchangeAnnotator{}
-	for _, sample := range tar1090.samples() {
-		MergeAPMessages(m, FormatAsAPMessage(sample, tar1090.Name()))
-	}
-	for _, sample := range adsb.samples() {
-		MergeAPMessages(m, FormatAsAPMessage(sample, adsb.Name()))
+	for _, a := range (&AnnotateStep{}).modules() {
+		for _, sample := range a.samples() {
+			MergeAPMessages(m, FormatAsAPMessage(sample, a.Name()))
+		}
 	}
 	// A list is also known by its own name.
 	for _, name := range knownFields() {
@@ -206,10 +205,15 @@ func unknownFieldWarnings(c Config) (warnings []string) {
 	for i, step := range c.Steps {
 		at := fmt.Sprintf("step %d: ", i+1)
 		check(at+"Filter.SelectedFields", step.Filter.SelectedFields...)
-		check(at+"Tar1090.SelectedFields", step.Annotate.Tar1090.SelectedFields...)
-		check(at+"ADSB.SelectedFields", step.Annotate.ADSB.SelectedFields...)
-		check(at+"Discord.EmbedColorFacetFields", step.Send.Discord.EmbedColorFacetFields...)
-		check(at+"Discord.EmbedColorGradientField", step.Send.Discord.EmbedColorGradientField)
+		for _, m := range step.modules() {
+			info := m.info()
+			for _, setting := range info.fields {
+				check(at+info.block+"."+setting.name, setting.fields...)
+			}
+			for _, tpl := range info.templates {
+				check(at+info.block+": "+tpl.name, templateFields(m.Name(), tpl.value)...)
+			}
+		}
 	}
 	return warnings
 }

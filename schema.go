@@ -177,13 +177,13 @@ func encodeStructNode(val reflect.Value, comments commentMap) (*yaml.Node, error
 		if field.Anonymous {
 			underlying := fieldVal
 
-			// Skip nil pointers/interfaces
-			if (underlying.Kind() == reflect.Interface || underlying.Kind() == reflect.Ptr) && underlying.IsNil() {
+			// Skip nil pointers
+			if underlying.Kind() == reflect.Pointer && underlying.IsNil() {
 				continue
 			}
 
 			// Dereference until reaching the concrete value
-			for underlying.Kind() == reflect.Ptr || underlying.Kind() == reflect.Interface {
+			for underlying.Kind() == reflect.Pointer {
 				underlying = underlying.Elem()
 			}
 
@@ -193,11 +193,6 @@ func encodeStructNode(val reflect.Value, comments commentMap) (*yaml.Node, error
 					return nil, err
 				}
 				node.Content = append(node.Content, embeddedNode.Content...)
-				continue
-			}
-
-			// Non-struct anonymous fields are ignored
-			if underlying.Kind() == reflect.Interface {
 				continue
 			}
 		}

@@ -235,9 +235,9 @@ func TestReplayV203Backlog(t *testing.T) {
 		}
 		var hasACARS bool
 		if ref.vdlm2 {
-			hasACARS = item.VDLM2Message.HasACARS
+			hasACARS = item.Message.(*VDLM2Message).HasACARS
 		} else {
-			hasACARS = item.ACARSMessage.HasACARS
+			hasACARS = item.Message.(*ACARSMessage).HasACARS
 		}
 		kind := GetAPMessageCommonFieldAsString(item.APMessage, "Kind")
 		from := GetAPMessageCommonFieldAsString(item.APMessage, "From")

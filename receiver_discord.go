@@ -75,8 +75,8 @@ type discordBucket struct {
 	gone bool
 }
 
-// One *discordBucket per webhook URL.
-var discordBuckets sync.Map
+// There is one discordBucket per webhook URL.
+type discordKey string
 
 // discordWait sleeps unless the program is stopping. Tests replace it.
 var discordWait = func(d time.Duration) error {
@@ -92,9 +92,8 @@ var discordWait = func(d time.Duration) error {
 // allow. Sends to one webhook take turns.
 // shortcut: each webhook is paced on its own; a global limit is only seen as a
 // 429 per webhook.
-func postToDiscord(req *http.Request) error {
-	value, _ := discordBuckets.LoadOrStore(req.URL.String(), &discordBucket{})
-	bucket := value.(*discordBucket)
+func postToDiscord(s *store, req *http.Request) error {
+	bucket := keep(s, discordKey(req.URL.String()), func() *discordBucket { return &discordBucket{} })
 	bucket.lock.Lock()
 	defer bucket.lock.Unlock()
 	if bucket.gone {
@@ -144,8 +143,6 @@ func headerSeconds(h http.Header, name string) time.Duration {
 }
 
 type DiscordReceiver struct {
-	Module   `json:"-"`
-	Receiver `json:"-"`
 	PublicPosting
 	// Full URL to the Discord webhook for a channel (edit a channel in the Discord UI for the option to create a webhook).
 	URL string `jsonschema:"required" default:"https://discord.com/api/webhooks/1234321/unique_id1234"`
@@ -253,19 +250,35 @@ func (d DiscordReceiver) Name() string {
 	return reflect.TypeOf(d).Name()
 }
 
+func (d DiscordReceiver) info() moduleInfo {
+	info := moduleInfo{
+		block:     "Discord",
+		required:  []string{"URL"},
+		addresses: []textSetting{{"URL", d.URL}},
+		templates: []templateSetting{{textSetting: textSetting{"MessageGoTemplate", d.MessageGoTemplate}}},
+		fields: []fieldSetting{
+			{"EmbedColorFacetFields", d.EmbedColorFacetFields},
+			{"EmbedColorGradientField", []string{d.EmbedColorGradientField}},
+		},
+	}
+	if v := d.TimestampStyle; v != "" && !slices.Contains(timestampStyles, v) {
+		info.problems = []error{fmt.Errorf("%s: TimestampStyle %q is not one of %s", info.block, v, strings.Join(timestampStyles, ", "))}
+	}
+	return info
+}
+
+func (d *DiscordReceiver) secrets() []secretSetting {
+	return []secretSetting{{"URL", &d.URL}}
+}
+
+// Discord's ways of showing a time: relative, short and long.
+var timestampStyles = []string{"R", "f", "F"}
+
 func (f DiscordReceiver) Configured() bool {
 	return f.URL != ""
 }
 
-func (f DiscordReceiver) GetDefaultFields() (s []string) {
-	for f := range FormatAsAPMessage(DiscordReceiver{}, "") {
-		s = append(s, f)
-	}
-	sort.Strings(s)
-	return s
-}
-
-func (d DiscordReceiver) Send(m APMessage) error {
+func (d DiscordReceiver) Send(s *store, m APMessage) error {
 	if d.URL == "" {
 		return fmt.Errorf("Discord webhook URL not specified")
 	}
@@ -398,5 +411,5 @@ func (d DiscordReceiver) Send(m APMessage) error {
 	req.Header.Add("Content-Type", "application/json")
 
 	log.Debug(Aside("%s: calling receiver", d.Name()))
-	return postToDiscord(req)
+	return postToDiscord(s, req)
 }

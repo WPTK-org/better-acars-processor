@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -15,8 +15,6 @@ import (
 )
 
 type MastodonReceiver struct {
-	Module   `json:"-"`
-	Receiver `json:"-"`
 	PublicPosting
 	// Full URL to the Mastodon server
 	Server string `jsonschema:"required,example=https://mastodon.social,default=https://mastodon.social" default:"https://mastodon.social"`
@@ -38,16 +36,37 @@ func (mr MastodonReceiver) Name() string {
 	return reflect.TypeOf(mr).Name()
 }
 
-func (f MastodonReceiver) Configured() bool {
-	return f.Server != "" && f.AccessToken != ""
+func (mr MastodonReceiver) info() moduleInfo {
+	info := moduleInfo{
+		block:     "Mastodon",
+		required:  []string{"Server", "AccessToken"},
+		addresses: []textSetting{{"Server", mr.Server}},
+		templates: []templateSetting{{textSetting: textSetting{"PostGoTemplate", mr.PostGoTemplate}}},
+	}
+	if n := mr.MaxCharacters; n < 0 {
+		info.problems = append(info.problems, fmt.Errorf("%s: MaxCharacters: %d is negative", info.block, n))
+	}
+	if v := mr.Visibility; v != "" && !slices.Contains(mastodonVisibilities, v) {
+		info.problems = append(info.problems, fmt.Errorf("%s: Visibility %q is not one of %s", info.block, v, strings.Join(mastodonVisibilities, ", ")))
+	}
+	return info
 }
 
-func (f MastodonReceiver) GetDefaultFields() (s []string) {
-	for f := range FormatAsAPMessage(MastodonReceiver{}, "") {
-		s = append(s, f)
+func (mr *MastodonReceiver) secrets() []secretSetting {
+	return []secretSetting{{"ClientID", &mr.ClientID}, {"ClientSecret", &mr.ClientSecret}, {"AccessToken", &mr.AccessToken}}
+}
+
+// Without a Visibility the account's own default applies, which may be public.
+func (mr *MastodonReceiver) setDefaults() {
+	if mr.Server != "" {
+		setIfUnset(&mr.Visibility, "unlisted")
 	}
-	sort.Strings(s)
-	return s
+}
+
+var mastodonVisibilities = []string{"public", "unlisted", "private", "direct"}
+
+func (f MastodonReceiver) Configured() bool {
+	return f.Server != "" && f.AccessToken != ""
 }
 
 // Mastodon's own limit, and what it counts any link as.
@@ -94,7 +113,7 @@ func withoutMentions(m APMessage) APMessage {
 	return safe
 }
 
-func (mr MastodonReceiver) Send(m APMessage) error {
+func (mr MastodonReceiver) Send(_ *store, m APMessage) error {
 	mstdn := mastodon.NewClient(&mastodon.Config{
 		Server:       mr.Server,
 		ClientID:     mr.ClientID,

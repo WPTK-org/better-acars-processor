@@ -42,7 +42,7 @@ func TestWebhookReceiver(t *testing.T) {
 		Headers:           []WebHookReceiverHeaders{{Name: "X-Made-Up", Value: "yes"}},
 		PayloadGoTemplate: `{"tail":"{{ index . "ACARSProcessor.TailCode" }}"}`,
 	}
-	if err := w.Send(receivedMessage()); err != nil {
+	if err := w.Send(newStore(), receivedMessage()); err != nil {
 		t.Fatal(err)
 	}
 	r := onlyRequest(t, f)
@@ -62,7 +62,7 @@ func TestWebhookReceiverErrors(t *testing.T) {
 		"no URL":      {Method: "POST"},
 		"server down": {URL: downURL(t), Method: "POST", PayloadGoTemplate: "x"},
 	} {
-		if err := w.Send(receivedMessage()); err == nil {
+		if err := w.Send(newStore(), receivedMessage()); err == nil {
 			t.Errorf("%s: no error", name)
 		}
 	}
@@ -78,7 +78,7 @@ func discordPayloadOf(t *testing.T, d DiscordReceiver, message APMessage) Discor
 	t.Helper()
 	f := newFakeServer(t)
 	d.URL = f.URL
-	if err := d.Send(message); err != nil {
+	if err := d.Send(newStore(), message); err != nil {
 		t.Fatal(err)
 	}
 	r := onlyRequest(t, f)
@@ -135,7 +135,7 @@ func TestDiscordReceiverErrors(t *testing.T) {
 		"no URL":      {},
 		"server down": {URL: downURL(t)},
 	} {
-		if err := d.Send(receivedMessage()); err == nil {
+		if err := d.Send(newStore(), receivedMessage()); err == nil {
 			t.Errorf("%s: no error", name)
 		}
 	}
@@ -149,7 +149,7 @@ func TestMastodonReceiver(t *testing.T) {
 		Visibility:     "unlisted",
 		PostGoTemplate: `Text: {{ index . "ACARSProcessor.MessageText" }}`,
 	}
-	if err := mr.Send(receivedMessage()); err != nil {
+	if err := mr.Send(newStore(), receivedMessage()); err != nil {
 		t.Fatal(err)
 	}
 	r := onlyRequest(t, f)
@@ -178,7 +178,7 @@ func TestMastodonReceiverErrors(t *testing.T) {
 		"no server":    {},
 		"refused post": {Server: f.URL, PostGoTemplate: "x"},
 	} {
-		if err := mr.Send(receivedMessage()); err == nil {
+		if err := mr.Send(newStore(), receivedMessage()); err == nil {
 			t.Errorf("%s: no error", name)
 		}
 	}
@@ -195,7 +195,7 @@ func TestReceiversRefuseBadTemplate(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeServer(t)
-			err := receiver(f.URL).Send(receivedMessage())
+			err := receiver(f.URL).Send(newStore(), receivedMessage())
 			if err == nil || !strings.Contains(err.Error(), "unclosed action") {
 				t.Errorf("error = %v, want the template parse error", err)
 			}
@@ -215,7 +215,7 @@ func TestReceiverStepCallsEveryReceiver(t *testing.T) {
 		Discord:  DiscordReceiver{URL: failing.URL},
 		Webhook:  WebHookReceiver{URL: working.URL, Method: "POST", PayloadGoTemplate: "x"},
 		Mastodon: MastodonReceiver{Server: failing.URL, AccessToken: "made-up", PostGoTemplate: "x"},
-	}.Send(receivedMessage())
+	}.Send(newStore(), receivedMessage())
 	if n := len(working.all()); n != 1 {
 		t.Errorf("the webhook got %d requests, want 1", n)
 	}
@@ -231,7 +231,7 @@ func TestMastodonMessageTextCannotMention(t *testing.T) {
 	f := newFakeServer(t)
 	m := receivedMessage()
 	m[ACARSProcessorPrefix+"MessageText"] = "hi @someone and @other@example.invalid"
-	err := MastodonReceiver{Server: f.URL, PostGoTemplate: `@owner: {{ index . "ACARSProcessor.MessageText" }}`}.Send(m)
+	err := MastodonReceiver{Server: f.URL, PostGoTemplate: `@owner: {{ index . "ACARSProcessor.MessageText" }}`}.Send(newStore(), m)
 	if err != nil {
 		t.Fatal(err)
 	}

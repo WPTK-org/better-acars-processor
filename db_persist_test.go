@@ -86,10 +86,10 @@ func TestDatabaseWorkersShareOneConnection(t *testing.T) {
 		if err := db.Create(&v).Error; err != nil {
 			t.Fatal(err)
 		}
-		queue <- APMessageQeueueItem{ACARSMessage: a, APMessage: a.Prepare()}
-		queue <- APMessageQeueueItem{VDLM2Message: v, APMessage: v.Prepare()}
+		queue <- APMessageQeueueItem{Message: &a, APMessage: a.Prepare()}
+		queue <- APMessageQeueueItem{Message: &v, APMessage: v.Prepare()}
 	}
-	runWorkers(t, queue, processMessage)
+	runWorkers(t, queue, newPipeline(config.Steps, newStore()).process)
 
 	done := make(chan struct{})
 	go func() {

@@ -113,18 +113,8 @@ func (a ACARSMessage) allFields() (result APMessage) {
 	a.AircraftTailCode, _ = strings.CutPrefix(a.AircraftTailCode, ".")
 	result = FormatAsAPMessage(a, a.Name())
 
-	// Sometimes tail numbers lead with periods, chop them off
-	result[ACARSProcessorPrefix+"TailCode"] = strings.TrimLeft(a.AircraftTailCode, ".")
-
-	// Extra helper or common fields
-	// Photos are looked up after the filters, not for every message.
-	result[ACARSProcessorPrefix+"ThumbnailLink"] = ""
-	result[ACARSProcessorPrefix+"ImageLink"] = ""
-	addLinks(result, a.AircraftTailCode, a.MessageText)
-	result[ACARSProcessorPrefix+"UnixTimestamp"] = int64(a.Timestamp)
 	millis := int64(math.Round(a.Timestamp * 1000))
-	result[ACARSProcessorPrefix+"UnixTimestampMs"] = millis
-	result[ACARSProcessorPrefix+"ReceivedAtISO8601"] = receivedAt(millis)
+	addCommonFields(result, a.AircraftTailCode, a.MessageText, int64(a.Timestamp), millis)
 	result[ACARSProcessorPrefix+"FrequencyHz"] = int(math.Round(a.FrequencyMHz * 1000000))
 	var libacars struct {
 		ARINC622 json.RawMessage `json:"arinc622"`
@@ -132,7 +122,19 @@ func (a ACARSMessage) allFields() (result APMessage) {
 	// No libacars data, or none of this kind, leaves it empty.
 	_ = json.Unmarshal([]byte(a.Libacars), &libacars)
 	result[ACARSProcessorPrefix+"ARINC622"] = string(libacars.ARINC622)
-
-	addOldNames(result)
 	return result
+}
+
+func (a *ACARSMessage) summary() summary {
+	return summary{"acars", a.Kind, a.ASSStatus, a.Label, a.MessageText, a.Partial}
+}
+
+func (a *ACARSMessage) row() row {
+	return row{rowRef{id: a.ID}, &a.ProcessingStartedAt, &a.ProcessingFinishedAt, &a.Processed, &a.SendAttempts}
+}
+
+func (a *ACARSMessage) restore() {
+	if a.Kind == "" {
+		a.derive()
+	}
 }

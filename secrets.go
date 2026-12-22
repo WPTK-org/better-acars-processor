@@ -12,6 +12,13 @@ import (
 // A secret setting with this prefix names a file that holds the value.
 const secretFilePrefix = "file:"
 
+// secretSetting is a module setting that may name a file. A module with any
+// lists them in a secrets method.
+type secretSetting struct {
+	name  string
+	value *string
+}
+
 // readSecretFiles replaces every secret setting of the form file:PATH with the
 // trimmed contents of that file. A relative PATH starts at dir. Errors name the
 // setting and never the value.
@@ -38,18 +45,12 @@ func readSecretFiles(c *Config, dir string) (errs error) {
 	}
 	read("Database: ConnectionString", &c.ACARSProcessorSettings.Database.ConnectionString)
 	for i := range c.Steps {
-		step := &c.Steps[i]
-		at := func(name string) string { return fmt.Sprintf("step %d: %s", i+1, name) }
-		read(at("Tar1090: URL"), &step.Annotate.Tar1090.URL)
-		read(at("ADSB: APIKey"), &step.Annotate.ADSB.APIKey)
-		read(at("Discord: URL"), &step.Send.Discord.URL)
-		read(at("Mastodon: ClientID"), &step.Send.Mastodon.ClientID)
-		read(at("Mastodon: ClientSecret"), &step.Send.Mastodon.ClientSecret)
-		read(at("Mastodon: AccessToken"), &step.Send.Mastodon.AccessToken)
-		read(at("NewRelic: APIKey"), &step.Send.NewRelic.APIKey)
-		read(at("Webhook: URL"), &step.Send.Webhook.URL)
-		for j := range step.Send.Webhook.Headers {
-			read(at(fmt.Sprintf("Webhook: Headers[%d].Value", j)), &step.Send.Webhook.Headers[j].Value)
+		for _, m := range c.Steps[i].modules() {
+			if module, ok := m.(interface{ secrets() []secretSetting }); ok {
+				for _, secret := range module.secrets() {
+					read(fmt.Sprintf("step %d: %s: %s", i+1, m.info().block, secret.name), secret.value)
+				}
+			}
 		}
 	}
 	return errs

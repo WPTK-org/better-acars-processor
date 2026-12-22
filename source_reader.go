@@ -57,8 +57,8 @@ func readLines(source string, r io.Reader, handle func(line []byte)) error {
 	}
 }
 
-// decodeLine reads one line as an *ACARSMessage or a *VDLM2Message.
-func decodeLine(line []byte) (any, error) {
+// decodeLine reads one line as a message of either kind.
+func decodeLine(line []byte) (Message, error) {
 	var keys map[string]json.RawMessage
 	if err := json.Unmarshal(line, &keys); err != nil {
 		return nil, err
@@ -79,7 +79,7 @@ func decodeLine(line []byte) (any, error) {
 // save stores a new message. A disabled database is in memory, and is what the
 // similarity filter compares against. It reports false once the database is
 // closed.
-func (q *messageQueue) save(message any) bool {
+func (q *messageQueue) save(message Message) bool {
 	q.gate.RLock()
 	defer q.gate.RUnlock()
 	if q.closed {
@@ -98,38 +98,20 @@ func ingest(source string, line []byte, q *messageQueue, enqueue func(APMessageQ
 		skipLine(source, err.Error())
 		return
 	}
+	info := message.summary()
 	intake := config.ACARSProcessorSettings.ACARSHub.Intake
-	item := APMessageQeueueItem{Raw: line}
-	var kind, text string
-	switch m := message.(type) {
-	case *ACARSMessage:
-		if reason := intake.dropReason(m.Kind, m.ASSStatus, m.Label, m.Partial); reason != "" {
-			countDropped(source, reason)
-			return
-		}
-		kind, text = "acars", m.MessageText
-		item.APMessage = m.Prepare()
-		if !q.save(m) {
-			return
-		}
-		item.ACARSMessage = *m
-	case *VDLM2Message:
-		acars := m.VDL2.AVLC.ACARS
-		if reason := intake.dropReason(m.Kind, acars.ReassemblyStatus, acars.Label, m.Partial); reason != "" {
-			countDropped(source, reason)
-			return
-		}
-		kind, text = "vdlm2", acars.MessageText
-		item.APMessage = m.Prepare()
-		if !q.save(m) {
-			return
-		}
-		item.VDLM2Message = *m
+	if reason := intake.dropReason(info.kind, info.status, info.label, info.partial); reason != "" {
+		countDropped(source, reason)
+		return
 	}
-	log.Info(Content("new %s message received ending in \"", kind),
-		Note(Last20Characters(text)),
+	item := APMessageQeueueItem{Message: message, APMessage: message.Prepare(), Raw: line}
+	if !q.save(message) {
+		return
+	}
+	log.Info(Content("new %s message received ending in \"", info.source),
+		Note(Last20Characters(info.text)),
 		Content("\""))
-	log.Debug(Emphasised("new %s message content ", kind),
+	log.Debug(Emphasised("new %s message content ", info.source),
 		Note("(%d already in queue)", len(q.messages)),
 		Content(": "),
 		Aside("%s", strings.ReplaceAll(string(line), "\t", " ")))

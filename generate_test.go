@@ -35,7 +35,7 @@ func restoreLogLevel(t *testing.T) {
 
 func TestEmptyRegistrationMakesNoRequest(t *testing.T) {
 	network := blockNetwork(t)
-	getImageByRegistration("")
+	newPhotoCache().getImageByRegistration("")
 	if len(network.urls) != 0 {
 		t.Errorf("requested %v for an empty registration", network.urls)
 	}

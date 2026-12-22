@@ -78,12 +78,12 @@ func TestLookupsTryICAOFirst(t *testing.T) {
 	}
 
 	asked := fakePlanespotters(t, 200, onePhoto)
-	addPhotoLinks(APMessage{ACARSProcessorPrefix + "ICAO": "ABC123", ACARSProcessorPrefix + "TailCode": "G-ABCD", ACARSProcessorPrefix + "ImageLink": ""})
+	addPhotoLinks(newStore(), APMessage{ACARSProcessorPrefix + "ICAO": "ABC123", ACARSProcessorPrefix + "TailCode": "G-ABCD", ACARSProcessorPrefix + "ImageLink": ""})
 	if want := []string{"/pub/photos/hex/ABC123"}; !slices.Equal(*asked, want) {
 		t.Errorf("asked %q, want %q", *asked, want)
 	}
 	asked = fakePlanespotters(t, 200, `{"photos":[]}`)
-	addPhotoLinks(APMessage{ACARSProcessorPrefix + "ICAO": "ABC123", ACARSProcessorPrefix + "TailCode": "G-ABCD", ACARSProcessorPrefix + "ImageLink": ""})
+	addPhotoLinks(newStore(), APMessage{ACARSProcessorPrefix + "ICAO": "ABC123", ACARSProcessorPrefix + "TailCode": "G-ABCD", ACARSProcessorPrefix + "ImageLink": ""})
 	if want := []string{"/pub/photos/hex/ABC123", "/pub/photos/reg/G-ABCD"}; !slices.Equal(*asked, want) {
 		t.Errorf("asked %q, want %q", *asked, want)
 	}

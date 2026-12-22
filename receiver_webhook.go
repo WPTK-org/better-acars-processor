@@ -4,15 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"sort"
 	"strings"
 
 	log "github.com/sirupsen/logrus"
 )
 
 type WebHookReceiver struct {
-	Module   `json:"-"`
-	Receiver `json:"-"`
 	PublicPosting
 	// URL, including port and params, to the desired webhook.
 	URL string `jsonschema:"required,example=https://webhook:8443/webhook/?enable_feature=yes" default:"https://webhook:8443/webhook/?enable_feature=yes"`
@@ -35,13 +32,18 @@ type WebHookReceiverHeaders struct {
 // from the radio would break, which is what leaving out json does.
 func unescapedJSON(name, text string) bool {
 	fields := sampleMessage()
-	// Every text field gets value. Numbers are 1, which needs no escaping.
+	// Every text field that can come from outside gets value. The links and the
+	// ISO time are made here and cannot hold a quote or line break. Numbers are
+	// 1, which needs no escaping.
 	render := func(value string) (string, bool) {
 		m := APMessage{}
 		for field, sample := range fields {
 			switch sample.(type) {
 			case string:
 				m[field] = value
+				if strings.HasSuffix(field, "Link") || field == ACARSProcessorPrefix+"ReceivedAtISO8601" {
+					m[field] = "x"
+				}
 			case bool:
 				m[field] = true
 			case float64:
@@ -66,19 +68,34 @@ func (w WebHookReceiver) Name() string {
 	return reflect.TypeOf(w).Name()
 }
 
+func (w WebHookReceiver) info() moduleInfo {
+	return moduleInfo{
+		block:     "Webhook",
+		required:  []string{"URL"},
+		addresses: []textSetting{{"URL", w.URL}},
+		templates: []templateSetting{{textSetting{"PayloadGoTemplate", w.PayloadGoTemplate}, true}},
+	}
+}
+
+func (w *WebHookReceiver) secrets() []secretSetting {
+	secrets := []secretSetting{{"URL", &w.URL}}
+	for i := range w.Headers {
+		secrets = append(secrets, secretSetting{fmt.Sprintf("Headers[%d].Value", i), &w.Headers[i].Value})
+	}
+	return secrets
+}
+
+func (w *WebHookReceiver) setDefaults() {
+	if w.URL != "" {
+		setIfUnset(&w.Method, "POST")
+	}
+}
+
 func (f WebHookReceiver) Configured() bool {
 	return f.URL != ""
 }
 
-func (f WebHookReceiver) GetDefaultFields() (s []string) {
-	for f := range FormatAsAPMessage(WebHookReceiver{}, f.Name()) {
-		s = append(s, f)
-	}
-	sort.Strings(s)
-	return s
-}
-
-func (w WebHookReceiver) Send(a APMessage) error {
+func (w WebHookReceiver) Send(_ *store, a APMessage) error {
 	if w.URL == "" {
 		return fmt.Errorf("Webhook URL not specified")
 	}

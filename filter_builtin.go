@@ -64,7 +64,6 @@ var (
 )
 
 type BuiltinFilter struct {
-	Filterer `json:"-"`
 	// Whether or not to filter the message if an option cannot be checked, either
 	// because of an error or because the message lacks the data (such as a
 	// distance). By default the message is not filtered.
@@ -157,7 +156,78 @@ func (a BuiltinFilter) Name() string {
 }
 
 func (f BuiltinFilter) Configured() bool {
-	return !reflect.DeepEqual(f, BuiltinFilter{})
+	return !reflect.ValueOf(f).IsZero()
+}
+
+func (f BuiltinFilter) info() moduleInfo {
+	return moduleInfo{block: "Builtin", problems: checkFilter(f)}
+}
+
+// checkFilter reports built-in filter settings that cannot do what they say: a
+// check that can never run, or that filters every message or none.
+func checkFilter(b BuiltinFilter) (errs []error) {
+	fail := func(format string, args ...any) {
+		errs = append(errs, fmt.Errorf(format, args...))
+	}
+	if !reflect.DeepEqual(b, BuiltinFilter{}) && !slices.ContainsFunc(NonZeroFields(b), func(name string) bool {
+		return name != "FilterOnFailure" && name != "Invert"
+	}) {
+		fail("the filter sets no check, only how checks behave")
+	}
+	for _, list := range []struct {
+		name  string
+		terms []string
+	}{
+		{"Labels", b.Labels},
+		{"RequireAllTerms", b.RequireAllTerms},
+		{"RequireAllRegexMatches", b.RequireAllRegexMatches},
+	} {
+		if list.terms != nil && len(list.terms) == 0 {
+			fail("%s: the list is empty", list.name)
+		}
+	}
+	for _, some := range []struct {
+		name  string
+		count int
+		terms []string
+	}{
+		{"RequireTerms", b.RequireTerms.Count, b.RequireTerms.Terms},
+		{"RequireRegexMatches", b.RequireRegexMatches.Count, b.RequireRegexMatches.Terms},
+	} {
+		switch {
+		case some.count == 0 && some.terms == nil: // not used
+		case len(some.terms) == 0:
+			fail("%s: Terms is empty", some.name)
+		case some.count < 1 || some.count > len(some.terms):
+			fail("%s: Count is %d, it must be from 1 to %d, the number of Terms", some.name, some.count, len(some.terms))
+		}
+	}
+	if similar := b.PreviousMessageSimilarity; !reflect.ValueOf(similar).IsZero() {
+		if !(similar.Similarity > 0 && similar.Similarity <= 1) {
+			fail("PreviousMessageSimilarity: Similarity is %g, it must be above 0 and at most 1", similar.Similarity)
+		}
+		if similar.MaximumLookBehind < 0 {
+			fail("PreviousMessageSimilarity: MaximumLookBehind: %d is negative", similar.MaximumLookBehind)
+		}
+	}
+	for _, number := range []struct {
+		name  string
+		value float64
+	}{
+		{"DictionaryPhraseLengthMinimum", float64(b.DictionaryPhraseLengthMinimum)},
+		{"Frequency", b.Frequency},
+		{"AboveDistanceNm", b.AboveDistanceNm},
+		{"BelowDistanceNm", b.BelowDistanceNm},
+		{"AboveDistanceMi", b.AboveDistanceMi},
+		{"BelowDistanceMi", b.BelowDistanceMi},
+		{"DuplicateWindowSeconds", float64(b.DuplicateWindowSeconds)},
+		{"MaxAgeSeconds", float64(b.MaxAgeSeconds)},
+	} {
+		if number.value < 0 {
+			fail("%s: %g is negative (0 turns it off)", number.name, number.value)
+		}
+	}
+	return errs
 }
 
 // Return true if a message passes a filter, false otherwise

@@ -19,16 +19,12 @@ const loadRetry = 5 * time.Second
 // Messages dropped because the queue was full and there was no database.
 var queueDrops atomic.Uint64
 
-// rowRef names a saved message.
-type rowRef struct {
-	vdlm2 bool
-	id    uint
-}
-
 // messageQueue holds the messages waiting for the workers. Saved messages that
 // do not fit (and the backlog from the last run) wait in pending, by row ID.
 type messageQueue struct {
 	messages chan APMessageQeueueItem
+	// What the modules remember, until shutdown.
+	state *store
 
 	mu      sync.Mutex
 	pending []rowRef
@@ -52,6 +48,7 @@ func newMessageQueue(size int) *messageQueue {
 		messages: make(chan APMessageQeueueItem, size),
 		wake:     make(chan struct{}, 1),
 		fed:      make(chan struct{}),
+		state:    newStore(),
 	}
 }
 
@@ -74,29 +71,22 @@ func (q *messageQueue) add(item APMessageQeueueItem) {
 	}
 	// A database in memory is history for the similarity filter, not a place to
 	// wait: without an enabled one the message is dropped.
-	saved := config.ACARSProcessorSettings.Database.Enabled
-	switch {
-	case saved && item.ACARSMessage.ID != 0:
-		q.later(rowRef{id: item.ACARSMessage.ID})
-	case saved && item.VDLM2Message.ID != 0:
-		q.later(rowRef{vdlm2: true, id: item.VDLM2Message.ID})
-	default:
-		forget(item)
-		log.Warn(Attention("the queue is full, dropped a message (%d dropped so far)", queueDrops.Add(1)))
+	ref := item.Message.row().ref
+	if config.ACARSProcessorSettings.Database.Enabled && ref.id != 0 {
+		q.later(ref)
+		return
 	}
+	forget(item.Message)
+	log.Warn(Attention("the queue is full, dropped a message (%d dropped so far)", queueDrops.Add(1)))
 }
 
 // forget deletes the row of a dropped message: it will never be processed, and
 // unprocessed rows are not pruned.
-func forget(item APMessageQeueueItem) {
-	var err error
-	switch {
-	case item.ACARSMessage.ID != 0:
-		err = db.Unscoped().Delete(&ACARSMessage{}, item.ACARSMessage.ID).Error
-	case item.VDLM2Message.ID != 0:
-		err = db.Unscoped().Delete(&VDLM2Message{}, item.VDLM2Message.ID).Error
+func forget(message Message) {
+	if message.row().ref.id == 0 {
+		return
 	}
-	if err != nil {
+	if err := db.Unscoped().Delete(message).Error; err != nil {
 		log.Error(Attention("unable to delete a dropped message: %v", err))
 	}
 }
@@ -159,42 +149,25 @@ func (q *messageQueue) feed(ctx context.Context) {
 
 // loadSaved reads a saved message back as a queue item.
 func loadSaved(ref rowRef) (item APMessageQeueueItem, err error) {
-	if ref.vdlm2 {
-		var v VDLM2Message
-		if err := db.First(&v, ref.id).Error; err != nil {
-			return item, err
-		}
-		if v.Kind == "" {
-			// Rows from v2.0.3 do not say whether there was ACARS data.
-			acars := v.VDL2.AVLC.ACARS
-			v.HasACARS = acars.Label != "" || acars.MessageText != "" || acars.Registration != ""
-			v.derive()
-		}
-		// Prepare() fills calculated fields
-		return APMessageQeueueItem{VDLM2Message: v, APMessage: v.Prepare()}, nil
-	}
-	var a ACARSMessage
-	if err := db.First(&a, ref.id).Error; err != nil {
+	message := ref.empty()
+	if err := db.First(message, ref.id).Error; err != nil {
 		return item, err
 	}
-	if a.Kind == "" {
-		a.derive()
-	}
-	return APMessageQeueueItem{ACARSMessage: a, APMessage: a.Prepare()}, nil
+	message.restore()
+	// Prepare() fills calculated fields
+	return APMessageQeueueItem{Message: message, APMessage: message.Prepare()}, nil
 }
 
 // backlog lists the saved messages that were never processed.
 func backlog() (refs []rowRef, err error) {
-	for _, table := range []struct {
-		model any
-		vdlm2 bool
-	}{{&ACARSMessage{}, false}, {&VDLM2Message{}, true}} {
+	for _, vdlm2 := range []bool{false, true} {
 		var ids []uint
-		if err := db.Model(table.model).Where("processed = ?", false).Order("id").Pluck("id", &ids).Error; err != nil {
+		model := rowRef{vdlm2: vdlm2}.empty()
+		if err := db.Model(model).Where("processed = ?", false).Order("id").Pluck("id", &ids).Error; err != nil {
 			return nil, err
 		}
 		for _, id := range ids {
-			refs = append(refs, rowRef{vdlm2: table.vdlm2, id: id})
+			refs = append(refs, rowRef{vdlm2: vdlm2, id: id})
 		}
 	}
 	return refs, nil

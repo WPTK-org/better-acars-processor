@@ -17,7 +17,7 @@ func sentToDiscord(t *testing.T, d DiscordReceiver, m APMessage) string {
 	t.Helper()
 	f := newFakeServer(t)
 	d.URL = f.URL
-	if err := d.Send(m); err != nil {
+	if err := d.Send(newStore(), m); err != nil {
 		t.Fatal(err)
 	}
 	return onlyRequest(t, f).Body
@@ -183,9 +183,6 @@ func useDiscordClock(t *testing.T) *[]time.Duration {
 
 func discordServer(t *testing.T, status int, headers map[string]string) (*fakeServer, DiscordReceiver) {
 	t.Helper()
-	// A later test can get the same port, so forget the limits afterwards.
-	discordBuckets.Clear()
-	t.Cleanup(discordBuckets.Clear)
 	f := newFakeServer(t)
 	f.respond = func(w http.ResponseWriter, _ *http.Request) {
 		for k, v := range headers {
@@ -202,8 +199,9 @@ func TestDiscordWaitsBeforeItIsLimited(t *testing.T) {
 		"X-RateLimit-Remaining":   "0",
 		"X-RateLimit-Reset-After": "1.5",
 	})
+	state := newStore()
 	for range 2 {
-		if err := d.Send(receivedMessage()); err != nil {
+		if err := d.Send(state, receivedMessage()); err != nil {
 			t.Fatal(err) // 204 is success
 		}
 	}
@@ -221,8 +219,9 @@ func TestDiscordDoesNotWaitWithRequestsLeft(t *testing.T) {
 		"X-RateLimit-Remaining":   "4",
 		"X-RateLimit-Reset-After": "1.5",
 	})
+	state := newStore()
 	for range 2 {
-		if err := d.Send(receivedMessage()); err != nil {
+		if err := d.Send(state, receivedMessage()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -235,8 +234,9 @@ func TestDiscordDoesNotWaitWithRequestsLeft(t *testing.T) {
 func TestDiscordRateLimited(t *testing.T) {
 	waits := useDiscordClock(t)
 	f, d := discordServer(t, http.StatusTooManyRequests, map[string]string{"Retry-After": "3600"})
+	state := newStore()
 	for range 2 {
-		err := d.Send(receivedMessage())
+		err := d.Send(state, receivedMessage())
 		var retriable *RetriableError
 		if !errors.As(err, &retriable) || retriable.RetryAfter < 59*time.Minute {
 			t.Fatalf("error = %v, want a RetriableError of an hour", err)

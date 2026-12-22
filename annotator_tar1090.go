@@ -13,14 +13,30 @@ import (
 )
 
 type Tar1090Annotator struct {
-	Annotator `json:"-"`
-	Module    `json:"-"`
 	// URL to your tar1090 instance
 	URL string `jsonschema:"required,example=http://tar1090/" default:"http://tar1090/"`
 	// Geolocation to use for distance calculations (LAT,LON).
 	ReferenceGeolocation string `default:"35.6244416,139.7753782"`
 	// Only provide these fields to future steps.
 	SelectedFields []string
+}
+
+func (a Tar1090Annotator) info() moduleInfo {
+	info := moduleInfo{
+		block:     "Tar1090",
+		required:  []string{"URL"},
+		addresses: []textSetting{{"URL", a.URL}},
+		fields:    []fieldSetting{{"SelectedFields", a.SelectedFields}},
+	}
+	if err := checkReference(info.block, a.ReferenceGeolocation); err != nil {
+		info.problems = []error{err}
+	}
+	return info
+}
+
+// A pointer, so that the value read from a file replaces the setting.
+func (a *Tar1090Annotator) secrets() []secretSetting {
+	return []secretSetting{{"URL", &a.URL}}
 }
 
 func (a Tar1090Annotator) Name() string {

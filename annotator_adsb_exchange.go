@@ -16,14 +16,28 @@ var adsbapiv2 = "https://adsbexchange-com1.p.rapidapi.com/v2/%s" // replaced in 
 const adsbapikeyheader = "x-rapidapi-key"
 
 type ADSBExchangeAnnotator struct {
-	Annotator `json:"-"`
-	Module    `json:"-"`
 	// APIKey provided by signing up at ADSB-Exchange.
 	APIKey string `jsonschema:"required" default:"example_key"`
 	// Geolocation to use for distance calculations (LAT,LON).
 	ReferenceGeolocation string `default:"35.6244416,139.7753782"`
 	// Only provide these fields to future steps.
 	SelectedFields []string
+}
+
+func (a ADSBExchangeAnnotator) info() moduleInfo {
+	info := moduleInfo{
+		block:    "ADSB",
+		required: []string{"APIKey"},
+		fields:   []fieldSetting{{"SelectedFields", a.SelectedFields}},
+	}
+	if err := checkReference(info.block, a.ReferenceGeolocation); err != nil {
+		info.problems = []error{err}
+	}
+	return info
+}
+
+func (a *ADSBExchangeAnnotator) secrets() []secretSetting {
+	return []secretSetting{{"APIKey", &a.APIKey}}
 }
 
 func (a ADSBExchangeAnnotator) Name() string {

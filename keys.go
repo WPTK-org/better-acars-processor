@@ -75,7 +75,7 @@ func settings(t reflect.Type) map[string]reflect.Type {
 		field := t.Field(i)
 		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
 		switch {
-		case name == "-" || field.Type.Kind() == reflect.Interface || !field.IsExported():
+		case name == "-" || !field.IsExported():
 		case field.Anonymous && name == "" && field.Type.Kind() == reflect.Struct:
 			for key, keyType := range settings(field.Type) {
 				found[key] = keyType
@@ -234,41 +234,25 @@ func (c *keyCheck) walkKeys(n *yaml.Node, m mapping, path string, depth int) {
 func stepWarnings(c Config) (warnings []string) {
 	sends := false
 	for i, step := range c.Steps {
-		filters := !reflect.DeepEqual(step.Filter, EmptyFilter)
-		annotates := !reflect.DeepEqual(step.Annotate, EmptyAnnotator)
-		stepSends := !reflect.DeepEqual(step.Send, EmptyReceiver)
-		if !filters && !annotates && !stepSends {
+		if kinds := stepKinds(step); !kinds.filters && !kinds.annotates && !kinds.sends {
 			warnings = append(warnings, fmt.Sprintf("step %d has nothing to do", i+1))
 		}
-		for _, block := range []struct {
-			name     string
-			value    any
-			required []string
-		}{
-			{"Tar1090", step.Annotate.Tar1090, []string{"URL"}},
-			{"ADSB", step.Annotate.ADSB, []string{"APIKey"}},
-			{"Discord", step.Send.Discord, []string{"URL"}},
-			{"Webhook", step.Send.Webhook, []string{"URL"}},
-			{"Mastodon", step.Send.Mastodon, []string{"Server", "AccessToken"}},
-			{"NewRelic", step.Send.NewRelic, []string{"APIKey"}},
-		} {
-			value := reflect.ValueOf(block.value)
-			if value.IsZero() {
-				continue
+		for _, m := range step.modules() {
+			info := m.info()
+			if value := reflect.ValueOf(m).Elem(); !value.IsZero() {
+				for _, name := range info.required {
+					if value.FieldByName(name).IsZero() {
+						warnings = append(warnings, fmt.Sprintf("step %d: %s is not used: %s is not set", i+1, info.block, name))
+					}
+				}
 			}
-			for _, name := range block.required {
-				if value.FieldByName(name).IsZero() {
-					warnings = append(warnings, fmt.Sprintf("step %d: %s is not used: %s is not set", i+1, block.name, name))
+			for _, tpl := range info.templates {
+				if tpl.json && m.Configured() && unescapedJSON(m.Name(), tpl.value) {
+					warnings = append(warnings, fmt.Sprintf("step %d: %s: %s puts a value in without json: a quote or line break in a message makes it invalid, write {{ json (index . \"ACARSProcessor.MessageText\") }} with no quotes around it", i+1, info.block, tpl.name))
 				}
 			}
 		}
-		sends = sends || slices.ContainsFunc([]Receiver{step.Send.Discord, step.Send.Webhook, step.Send.Mastodon, step.Send.NewRelic}, Receiver.Configured)
-	}
-	for i, step := range c.Steps {
-		w := step.Send.Webhook
-		if w.Configured() && unescapedJSON(w.Name(), w.PayloadGoTemplate) {
-			warnings = append(warnings, fmt.Sprintf("step %d: Webhook: PayloadGoTemplate puts a value in without json: a quote or line break in a message makes it invalid, write {{ json (index . \"ACARSProcessor.MessageText\") }} with no quotes around it", i+1))
-		}
+		sends = sends || slices.ContainsFunc(step.Send.modules(), Receiver.Configured)
 	}
 	warnings = append(warnings, unknownFieldWarnings(c)...)
 	if !sends {
