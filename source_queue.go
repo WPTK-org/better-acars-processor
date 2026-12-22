@@ -49,10 +49,13 @@ func (q *messageQueue) add(item APMessageQeueueItem) {
 		return
 	default:
 	}
+	// A database in memory is history for the similarity filter, not a place to
+	// wait: without an enabled one the message is dropped.
+	saved := config.ACARSProcessorSettings.Database.Enabled
 	switch {
-	case item.ACARSMessage.ID != 0:
+	case saved && item.ACARSMessage.ID != 0:
 		q.later(rowRef{id: item.ACARSMessage.ID})
-	case item.VDLM2Message.ID != 0:
+	case saved && item.VDLM2Message.ID != 0:
 		q.later(rowRef{vdlm2: true, id: item.VDLM2Message.ID})
 	default:
 		log.Warn(Attention("the queue is full, dropped a message (%d dropped so far)", queueDrops.Add(1)))

@@ -62,10 +62,6 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
 - An existing SQLite database is copied to
   `<database>.<date>-<time>.bak` beside it before new columns are added. Delete
   the copy when you are satisfied.
-- With `Enabled: false`, nothing is written to the database, not even the one
-  in memory, so `PreviousMessageSimilarity` has no earlier messages to compare
-  with. Enable the database (`SQLiteDatabasePath: ':memory:'` keeps it in
-  memory) to keep using it.
 - `Type` must be empty, `sqlite`, `mariadb` or `mysql`. Anything else stops the
   program.
 - A new database file is readable by its owner only, and missing folders are

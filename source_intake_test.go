@@ -95,7 +95,6 @@ func TestIntakeDropsLabels(t *testing.T) {
 func TestIngestDropsBeforeTheDatabase(t *testing.T) {
 	useConfig(t, Config{})
 	newTestDB(t)
-	config.ACARSProcessorSettings.Database.Enabled = true
 	q := newMessageQueue(10)
 	before := droppedMessages.Load()
 	input := line(madeUpACARS, "KEPT") + strings.Replace(line(madeUpACARS, "DROPPED"), "H1", "Q0", 1)

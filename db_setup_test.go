@@ -96,16 +96,26 @@ func TestMariaDBDSN(t *testing.T) {
 	}
 }
 
-// With the database off, no message is written.
-func TestDisabledDatabaseStoresNothing(t *testing.T) {
+// With the database off, messages still go to the in-memory database, so the
+// similarity filter can compare with earlier ones.
+func TestDisabledDatabaseKeepsHistory(t *testing.T) {
 	useConfig(t, Config{})
 	newTestDB(t)
 	q := newMessageQueue(10)
-	readStdin(strings.NewReader(line(madeUpACARS, "A")+line(madeUpVDLM2, "V")), q)
-	var a, v int64
-	db.Model(&ACARSMessage{}).Count(&a)
-	db.Model(&VDLM2Message{}).Count(&v)
-	if len(q.messages) != 2 || a != 0 || v != 0 {
-		t.Errorf("queued %d, stored %d and %d", len(q.messages), a, v)
+	readStdin(strings.NewReader(line(madeUpACARS, "MADE UP ACARS HISTORY")+line(madeUpVDLM2, "ANOTHER FROM VDL")), q)
+	HandleAPMessageQueue(q.messages)
+	t.Cleanup(func() { close(q.messages) })
+	waitProcessed(t, 1, 1)
+
+	f := BuiltinFilter{}
+	f.PreviousMessageSimilarity.Similarity = 0.9
+	for _, text := range []string{"MADE UP ACARS HISTORY", "ANOTHER FROM VDL"} {
+		filtered, _, err := f.Filter(APMessage{ACARSProcessorPrefix + "MessageText": text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !filtered {
+			t.Errorf("%q was not seen as a repeat", text)
+		}
 	}
 }

@@ -27,7 +27,6 @@ All notable changes to this project are recorded here. The format follows
 - `From` comes from the frame or block ID, and `Acknowledge` is text.
 - Photos are not looked up while receiving, so `ThumbnailLink` and `ImageLink`
   are empty until the lookup returns after the filters.
-- With the database disabled, no message is written to it.
 
 ### Added
 

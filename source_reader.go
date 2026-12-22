@@ -76,11 +76,9 @@ func decodeLine(line []byte) (any, error) {
 	return nil, errors.New("neither an ACARS nor a VDLM2 message")
 }
 
-// save stores a new message, if the database is enabled.
+// save stores a new message. A disabled database is in memory, and is what the
+// similarity filter compares against.
 func save(message any) {
-	if !config.ACARSProcessorSettings.Database.Enabled {
-		return
-	}
 	if err := db.Create(message).Error; err != nil {
 		log.Error(Attention("unable to save a message: %v", err))
 	}
