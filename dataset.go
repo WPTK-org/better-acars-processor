@@ -71,7 +71,7 @@ type dataset[T any] struct {
 // startDataset loads the copy on disk, if there is one, and keeps it fresh until
 // Close. It returns at once.
 func startDataset[T any](source datasetSource, parse func(string) (*T, error)) *dataset[T] {
-	ctx, cancel := context.WithCancel(shutdownContext)
+	ctx, cancel := context.WithCancel(shutdownContext) //nolint:gosec // Close calls it
 	d := &dataset[T]{datasetSource: source, parse: parse, cancel: cancel, done: make(chan struct{})}
 	if source.file == "" {
 		// Another address is other data, which must not be taken for this.

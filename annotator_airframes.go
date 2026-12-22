@@ -2,7 +2,7 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
@@ -44,7 +44,7 @@ func (a AirframesAnnotator) info() moduleInfo {
 		fields:    []fieldSetting{{"SelectedFields", a.SelectedFields}},
 	}
 	if a.APIKey != "" && a.URL != "" && !strings.HasPrefix(a.URL, "file:") && secureDownloadURL(a.URL) != nil {
-		info.problems = append(info.problems, errors.New("Airframes: URL must be https://, as your key is sent to it"))
+		info.problems = append(info.problems, fmt.Errorf("%s: URL must be https://, as your key is sent to it", info.block))
 	}
 	return info
 }

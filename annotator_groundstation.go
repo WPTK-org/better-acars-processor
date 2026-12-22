@@ -100,7 +100,7 @@ func readGroundStations(path string) (map[string]string, error) {
 				continue
 			}
 			line, _ := r.FieldPos(0)
-			return nil, fmt.Errorf("File: line %d is not a six digit hex address and a name", line)
+			return nil, fmt.Errorf("line %d of File is not a six digit hex address and a name", line)
 		}
 		stations[address] = name
 	}
