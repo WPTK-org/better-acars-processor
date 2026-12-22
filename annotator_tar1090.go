@@ -2,17 +2,14 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"net/http"
+	"net/url"
 	"reflect"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/jftuga/geodist"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -33,7 +30,7 @@ func (a Tar1090Annotator) Name() string {
 
 func (a Tar1090Annotator) GetDefaultFields() (s []string) {
 	taj := FormatAsAPMessage(Tar1090AircraftJSON{}, "Tar1090")
-	c := FormatAsAPMessage(TAR1090Calculated{}, "Tar1090")
+	c := FormatAsAPMessage(AircraftPosition{}, "Tar1090")
 	for f := range MergeAPMessages(taj, c) {
 		s = append(s, f)
 	}
@@ -61,7 +58,7 @@ type TJSONAircraft struct {
 	AircraftDescription        string   `json:"desc,omitempty"`
 	AircraftOwnerOperator      string   `json:"ownOp,omitempty"`
 	AircraftManufactureYear    string   `json:"year,omitempty"`
-	AltimeterBarometerFeet     int64    `json:"alt_baro,omitempty" ap:"AircraftBarometerAltitudeFeet"`
+	AltimeterBarometerFeet     altitude `json:"alt_baro,omitempty" ap:"AircraftBarometerAltitudeFeet"`
 	AltimeterBarometerRateFeet float64  `json:"baro_rate,omitempty" ap:"AircraftBarometerAltitudeRateFeet"`
 	Squawk                     string   `json:"squawk,omitempty"`
 	Emergency                  string   `json:"emergency,omitempty"`
@@ -100,14 +97,6 @@ type TJSONAircraft struct {
 	RSSISignalPowerdBm float64 `json:"rssi,omitempty"`
 }
 
-type TAR1090Calculated struct {
-	AircraftGeolocation          string  `ap:"AircraftGeolocation"`
-	AircraftGeolocationLatitude  float64 `ap:"AircraftLatitude"`
-	AircraftGeolocationLongitude float64 `ap:"AircraftLongitude"`
-	AircraftDistanceKm           float64 `ap:"AircraftDistanceKm"`
-	AircraftDistanceMi           float64 `ap:"AircraftDistanceMi"`
-}
-
 func NormalizeAircraftRegistration(reg string) string {
 	s := []string{
 		".",
@@ -120,92 +109,110 @@ func NormalizeAircraftRegistration(reg string) string {
 	return strings.ToLower(reg)
 }
 
-// Wrapper around the SingleAircraftQueryByRegistration API
-func (a Tar1090Annotator) SingleAircraftQueryByRegistration(reg string) (aircraft TJSONAircraft, err error) {
+// SingleAircraftQuery finds an aircraft in tar1090's list by ICAO address or,
+// failing that, by registration. Either may be empty. source is nil if it is not
+// there. Neither value is sent to tar1090.
+func (a Tar1090Annotator) SingleAircraftQuery(icao, reg string) (aircraft TJSONAircraft, source map[string]json.RawMessage, err error) {
 	reg = NormalizeAircraftRegistration(reg)
-	req, err := http.NewRequest("GET", fmt.Sprintf("%s/data/aircraft.json?_=%d/", a.URL, time.Now().Unix()), nil)
-	if err != nil {
-		return aircraft, err
+	// An empty value would match every aircraft without one.
+	if icao == "" && reg == "" {
+		return aircraft, nil, nil
 	}
-	client := &http.Client{}
+	address, err := url.Parse(a.URL)
+	if err != nil {
+		return aircraft, nil, redactError(err)
+	}
+	address = address.JoinPath("data", "aircraft.json")
+	query := address.Query()
+	query.Set("_", strconv.FormatInt(time.Now().Unix(), 10)) // defeats caches
+	address.RawQuery = query.Encode()
+	req, err := newRequest("GET", address.String(), nil)
+	if err != nil {
+		return aircraft, nil, err
+	}
 
 	log.Debug(Aside("%s: making call to tar1090", a.Name()))
-	resp, err := client.Do(req)
+	body, _, err := doRequest(req, aircraftJSONLimit)
 	if err != nil {
-		return aircraft, err
+		return aircraft, nil, err
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	tjson := Tar1090AircraftJSON{}
-	err = json.Unmarshal(body, &tjson)
-	if err != nil {
-		return aircraft, err
+	// Entries are read one at a time: one that does not fit must not hide the
+	// others.
+	var feed struct {
+		Aircraft []json.RawMessage `json:"aircraft"`
 	}
-
-	if (&tjson != &Tar1090AircraftJSON{}) {
-		for _, aircraft := range tjson.Aircraft {
-			// Strip spaces and periods
-			if NormalizeAircraftRegistration(aircraft.Registration) == reg {
-				return aircraft, nil
-			}
+	if err := json.Unmarshal(body, &feed); err != nil {
+		return aircraft, nil, err
+	}
+	var match json.RawMessage
+	for _, entry := range feed.Aircraft {
+		var found TJSONAircraft
+		if err := json.Unmarshal(entry, &found); err != nil {
+			log.Debug(Aside("%s: skipping an aircraft: %s", a.Name(), err))
+			continue
 		}
-		log.Debug(Aside("%s: aircraft not found", a.Name()))
-		return aircraft, nil
-	} else {
-		return aircraft, errors.New("unable to parse returned aircraft position")
+		if icao != "" && strings.EqualFold(found.Hex, icao) {
+			match = entry
+			break
+		}
+		// Strip spaces and periods
+		if match == nil && reg != "" && NormalizeAircraftRegistration(found.Registration) == reg {
+			match = entry
+		}
 	}
+	if match == nil {
+		log.Debug(Aside("%s: aircraft not found", a.Name()))
+		return aircraft, nil, nil
+	}
+	if err := json.Unmarshal(match, &aircraft); err != nil {
+		return aircraft, nil, err
+	}
+	if err := json.Unmarshal(match, &source); err != nil {
+		return aircraft, nil, err
+	}
+	useLastPosition(&aircraft, source)
+	return aircraft, source, nil
+}
+
+// useLastPosition fills in a position tar1090 has moved to lastPosition because
+// it is old. SeenPosition then gives its age in seconds.
+func useLastPosition(aircraft *TJSONAircraft, source map[string]json.RawMessage) {
+	if source["lat"] != nil || source["lon"] != nil {
+		return
+	}
+	var last map[string]json.RawMessage
+	if json.Unmarshal(source["lastPosition"], &last) != nil || last["lat"] == nil || last["lon"] == nil {
+		return
+	}
+	// The keys of lastPosition are the same as the aircraft's own.
+	if json.Unmarshal(source["lastPosition"], aircraft) != nil {
+		return
+	}
+	source["lat"], source["lon"], source["seen_pos"] = last["lat"], last["lon"], last["seen_pos"]
 }
 
 func (a Tar1090Annotator) Annotate(m APMessage) (APMessage, error) {
-	if a.ReferenceGeolocation == "" {
-		log.Info(Note("%s enabled but geolocation not set, using '0,0'", a.Name()))
-		a.ReferenceGeolocation = "0,0"
-	}
-	coords := strings.Split(a.ReferenceGeolocation, ",")
-	if len(coords) != 2 {
-		return m, fmt.Errorf("geolocation coordinates are not in the format 'LAT,LON'")
-	}
-	olat, _ := strconv.ParseFloat(coords[0], 64)
-	olon, _ := strconv.ParseFloat(coords[1], 64)
-	origin := geodist.Coord{Lat: olat, Lon: olon}
-
-	aircraftInfo := TJSONAircraft{}
-	var err error
 	tailcode := GetAPMessageCommonFieldAsString(m, "TailCode")
-	if tailcode == "" {
-		log.Debug(Aside("%s: did not find a tail code in message, this is not unusual", a.Name()))
+	icao := GetAPMessageCommonFieldAsString(m, "ICAO")
+	if tailcode == "" && icao == "" {
+		log.Debug(Aside("%s: did not find a tail code or ICAO address in message, this is not unusual", a.Name()))
 		return m, nil
 	}
-	aircraftInfo, err = a.SingleAircraftQueryByRegistration(tailcode)
+	aircraftInfo, source, err := a.SingleAircraftQuery(icao, tailcode)
 	if err != nil {
-		return m, fmt.Errorf("error finding aircraft position from tar1090: %v", err)
+		return m, fmt.Errorf("error finding aircraft position from tar1090: %w", err)
+	}
+	// Not found: add nothing, so that an earlier annotator's data stays.
+	if source == nil {
+		return m, nil
 	}
 
-	aircraft := geodist.Coord{Lat: aircraftInfo.Latitude, Lon: aircraftInfo.Longitude}
-	var mi,km float64
-	if aircraft.Lat == 0.0 && aircraft.Lon == 0.0 {
-		// 0 distance but 0,0 geolocation should indicate geolocation failed.
-		mi, km = 0,0
-	} else {
-		mi, km, err = geodist.VincentyDistance(origin, aircraft)
-		if err != nil {
-			return m, fmt.Errorf("error calculating distance: %s", err)
-		}
-	}
-
-	c := TAR1090Calculated{
-		AircraftGeolocation:          fmt.Sprintf("%f,%f", aircraftInfo.Latitude, aircraftInfo.Longitude),
-		AircraftGeolocationLatitude:  aircraft.Lat,
-		AircraftGeolocationLongitude: aircraft.Lon,
-		AircraftDistanceKm:           km,
-		AircraftDistanceMi:           mi,
-	}
-	// Create AP Messages from the API response and the calculated type above
-	// then merge them.
+	// Create AP Messages from the API response and the position calculated
+	// from it, then merge them.
 	acinfo := FormatAsAPMessage(aircraftInfo, a.Name())
-	calc := FormatAsAPMessage(c, a.Name())
-	ac := MergeAPMessages(acinfo, calc)
+	dropAbsent(acinfo, reflect.TypeFor[TJSONAircraft](), a.Name(), source)
+	position, err := positionFields(a.Name(), a.ReferenceGeolocation, aircraftInfo.Latitude, aircraftInfo.Longitude)
 
 	// Merge with the main AP Message and return
-	return MergeAPMessages(m, ac), nil
+	return MergeAPMessages(m, MergeAPMessages(acinfo, position)), err
 }

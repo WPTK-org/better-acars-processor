@@ -64,12 +64,30 @@ func main() {
 			log.Println(http.ListenAndServe(addr, nil))
 		}()
 	}
-	// Cancelled on the first signal from the OS.
+	// Cancelled on the first signal from the OS, which also stops the calls in
+	// flight.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := LoadSavedMessages(ctx, interactive); err != nil {
+	shutdownContext = ctx
+	err := run(ctx, func() error { return LoadSavedMessages(ctx, interactive) })
+	if err != nil {
 		log.Fatal(Attention("unable to start: %s", err))
 	}
+}
 
-	<-ctx.Done()
+// run starts the program and waits until ctx is cancelled. A stop also ends a
+// start that is still blocking.
+func run(ctx context.Context, start func() error) error {
+	failed := make(chan error, 1)
+	go func() {
+		if err := start(); err != nil {
+			failed <- err
+		}
+	}()
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+		return nil
+	}
 }

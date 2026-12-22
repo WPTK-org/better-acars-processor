@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/newrelic/newrelic-telemetry-sdk-go/telemetry"
@@ -15,8 +17,13 @@ const ACARSCustomEventType = "CustomACARS"
 
 var (
 	// Allow reusing the same harvester and config across calls
-	harvester = new(telemetry.Harvester)
+	harvester  = new(telemetry.Harvester)
 	configured = false
+	// One send at a time, so that a failure belongs to the event being sent.
+	harvesterLock sync.Mutex
+	harvestError  error
+	// Extra harvester options, set by tests.
+	newRelicOptions []func(*telemetry.Config)
 )
 
 type NewRelicReceiver struct {
@@ -39,9 +46,32 @@ func (n NewRelicReceiver) Send(a APMessage) (err error) {
 		return fmt.Errorf("New Relic API key not specified: %w", err)
 	}
 
+	harvesterLock.Lock()
+	defer harvesterLock.Unlock()
+
 	// Create a new harvester for sending telemetry data.
 	if !configured {
-		harvester, err = telemetry.NewHarvester(telemetry.ConfigAPIKey(n.APIKey))
+		options := []func(*telemetry.Config){
+			telemetry.ConfigAPIKey(n.APIKey),
+			// No background harvest: it ignored the shutdown context and could
+			// take the event before HarvestNow did.
+			telemetry.ConfigHarvestPeriod(0),
+			func(c *telemetry.Config) {
+				c.Client = httpClient
+				// The SDK only reports the outcome of a call to its loggers.
+				c.ErrorLogger = func(fields map[string]interface{}) {
+					if harvestError == nil {
+						harvestError = fmt.Errorf("sending to New Relic: %s", urlInText.ReplaceAllString(fmt.Sprint(fields), "$1$2"))
+					}
+				}
+				c.DebugLogger = func(fields map[string]interface{}) {
+					if fields["event"] == "data post response" {
+						harvestError = nil // a retry succeeded
+					}
+				}
+			},
+		}
+		harvester, err = telemetry.NewHarvester(append(options, newRelicOptions...)...)
 		if err != nil {
 			return fmt.Errorf("Error creating harvester: %w", err)
 		}
@@ -67,12 +97,12 @@ func (n NewRelicReceiver) Send(a APMessage) (err error) {
 
 	// Flush events to New Relic. HarvestNow sends any recorded events immediately.
 	log.Debug(Content("%s: calling receiver", n.Name()))
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(shutdownContext, 10*time.Second)
 	defer cancel()
+	harvestError = nil
 	harvester.HarvestNow(ctx)
 
-	err = ctx.Err()
-	return err
+	return errors.Join(harvestError, ctx.Err())
 }
 
 func (f NewRelicReceiver) Configured() bool {

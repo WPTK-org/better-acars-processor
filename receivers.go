@@ -1,5 +1,12 @@
 package main
 
+import (
+	"errors"
+	"fmt"
+	"slices"
+)
+
+// Send calls every configured receiver; one failing does not stop the others.
 func (r ReceiverStep) Send(m APMessage) error {
 	receivers := []Receiver{
 		r.Discord,
@@ -7,15 +14,18 @@ func (r ReceiverStep) Send(m APMessage) error {
 		r.Webhook,
 		r.Mastodon,
 	}
-	var err error
+	// Messages get here after the filters, so this is where photos are looked up.
+	if slices.ContainsFunc(receivers, Receiver.Configured) {
+		addPhotoLinks(m)
+	}
+	var errs []error
 	for _, a := range receivers {
 		if !a.Configured() {
 			continue
 		}
-		err = a.Send(m)
-		if err != nil {
-			return err
+		if err := a.Send(m); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", a.Name(), err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }

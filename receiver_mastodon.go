@@ -3,11 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"reflect"
 	"sort"
+	"strings"
 	"text/template"
 
 	"github.com/mattn/go-mastodon"
@@ -47,6 +47,19 @@ func (f MastodonReceiver) GetDefaultFields() (s []string) {
 	return s
 }
 
+// withoutMentions copies m with a zero-width space after every @ in its text,
+// so that what came over the radio cannot mention an account.
+func withoutMentions(m APMessage) APMessage {
+	safe := APMessage{}
+	for key, value := range m {
+		if text, ok := value.(string); ok {
+			value = strings.ReplaceAll(text, "@", "@\u200b")
+		}
+		safe[key] = value
+	}
+	return safe
+}
+
 func (mr MastodonReceiver) Send(m APMessage) error {
 	mstdn := mastodon.NewClient(&mastodon.Config{
 		Server:       mr.Server,
@@ -54,6 +67,8 @@ func (mr MastodonReceiver) Send(m APMessage) error {
 		ClientSecret: mr.ClientSecret,
 		AccessToken:  mr.AccessToken,
 	})
+	mstdn.Client = *httpClient
+	mstdn.UserAgent = WebhookUserAgent
 	if mr.Server == "" {
 		return fmt.Errorf("Mastodon server URL not specified")
 	}
@@ -64,7 +79,7 @@ func (mr MastodonReceiver) Send(m APMessage) error {
 		return err
 	}
 	b := bytes.Buffer{}
-	err = tp.Execute(&b, m)
+	err = tp.Execute(&b, withoutMentions(m))
 	if err != nil {
 		return err
 	}
@@ -78,11 +93,13 @@ func (mr MastodonReceiver) Send(m APMessage) error {
 		Visibility: mr.Visibility,
 	}
 	log.Debug(Aside("%s: calling receiver", mr.Name()))
-	post, err := mstdn.PostStatus(context.Background(), &toot)
+	// The library retries a 429 until this deadline.
+	ctx, cancel := context.WithTimeout(shutdownContext, 2*httpTimeout)
+	defer cancel()
+	post, err := mstdn.PostStatus(ctx, &toot)
 	if err != nil {
-		return fmt.Errorf("posting failed, err: %s", err)
+		return fmt.Errorf("posting failed, err: %w", redactError(err))
 	}
-	postBytes, _ := json.Marshal(post)
-	log.Debug(Aside("%s: status posted, status info: %s", mr.Name(), string(postBytes)))
+	log.Debug(Aside("%s: status posted, ID %s", mr.Name(), post.ID))
 	return nil
 }

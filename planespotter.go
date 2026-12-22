@@ -2,10 +2,15 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
+	"net/url"
+	"sync"
+	"time"
+
+	log "github.com/sirupsen/logrus"
 )
 
 type Size struct {
@@ -30,75 +35,135 @@ type ImagesData struct {
 	Images []Image `json:"photos"`
 }
 
-// GetImageFromAPI uses the planespotters.net API to retrieve information about an image based on ICAO code.
-func GetImageFromAPI(ICAO, registration string) (image *Image) {
-	image = getImageByICAO(ICAO)
-	if image == nil {
-		image = getImageByRegistration(registration)
-	}
+// A photo is extra: do not hold the message long for it.
+const photoTimeout = 5 * time.Second
 
-	if image == nil {
-		return &Image{}
-	}
+const (
+	// How long a lookup is remembered: a photo, no photo, and a failure.
+	photoFound   = 24 * time.Hour
+	photoMissing = time.Hour
+	photoFailed  = 5 * time.Minute
+	// Far more aircraft than a day brings, so this only bounds memory.
+	photoCacheSize = 10000
+)
 
-	return image
+type cachedImage struct {
+	image   *Image // nil if there is none
+	expires time.Time
 }
 
-func getImageByICAO(ICAO string) (image *Image) {
-	var images ImagesData
-	URL := fmt.Sprintf("https://api.planespotters.net/pub/photos/hex/%s", ICAO)
-	req, err := http.NewRequest("GET", URL, nil)
-	if err != nil {
-		return nil
-	}
-
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil
-	}
-
-	defer res.Body.Close()
-	body, _ := io.ReadAll(res.Body)
-	err = json.Unmarshal(body, &images)
-	if err != nil {
-		return nil
-	}
-
-	if len(images.Images) == 0 {
-		return nil
-	}
-
-	return &images.Images[0]
+type photoCache struct {
+	lock    sync.Mutex
+	entries map[string]cachedImage
+	now     func() time.Time
 }
 
-func getImageByRegistration(registration string) (image *Image) {
+var photos = &photoCache{entries: map[string]cachedImage{}, now: time.Now}
+
+func (c *photoCache) get(key string) (*Image, bool) {
+	c.lock.Lock()
+	defer c.lock.Unlock()
+	entry, ok := c.entries[key]
+	return entry.image, ok && c.now().Before(entry.expires)
+}
+
+func (c *photoCache) put(key string, image *Image, keep time.Duration) {
+	c.lock.Lock()
+	defer c.lock.Unlock()
+	if len(c.entries) >= photoCacheSize {
+		clear(c.entries)
+	}
+	c.entries[key] = cachedImage{image, c.now().Add(keep)}
+}
+
+func (c *photoCache) clear() {
+	c.lock.Lock()
+	defer c.lock.Unlock()
+	clear(c.entries)
+}
+
+// getImageByRegistration returns a planespotters.net photo of the aircraft, or
+// nil if there is none or it cannot be had.
+// shortcut: workers asking for the same new aircraft at once each send a request.
+func getImageByRegistration(registration string) *Image {
 	// Nothing to look up. This also keeps schema and docs generation, which
 	// build messages with empty fields, from calling the network.
+	registration = outboundID(registration)
 	if registration == "" {
 		return nil
 	}
+	if image, ok := photos.get(registration); ok {
+		return image
+	}
+	image, err := requestImage(registration)
+	keep := photoFound
+	switch {
+	case err != nil:
+		log.Debug(Aside("planespotters: %s", err))
+		keep = photoFailed
+	case image == nil:
+		keep = photoMissing
+	}
+	photos.put(registration, image, keep)
+	return image
+}
+
+func requestImage(registration string) (*Image, error) {
+	address := fmt.Sprintf("https://api.planespotters.net/pub/photos/reg/%s", url.PathEscape(registration))
+	req, err := newRequest(http.MethodGet, address, nil)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(req.Context(), photoTimeout)
+	defer cancel()
+	body, _, err := doRequest(req.WithContext(ctx), replyLimit)
+	if err != nil {
+		return nil, err
+	}
 	var images ImagesData
-	URL := fmt.Sprintf("https://api.planespotters.net/pub/photos/reg/%s", registration)
-	req, err := http.NewRequest("GET", URL, nil)
-	if err != nil {
-		return nil
+	if err := json.Unmarshal(body, &images); err != nil || len(images.Images) == 0 {
+		return nil, err
 	}
+	return &images.Images[0], nil
+}
 
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil
+// addPhotoLinks fills the photo links of a message that is about to be sent, so
+// that only messages that pass the filters cause a lookup.
+func addPhotoLinks(m APMessage) {
+	var wanted []string
+	for _, key := range []string{ACARSProcessorPrefix + "ThumbnailLink", ACARSProcessorPrefix + "ImageLink"} {
+		value, present := m[key]
+		// An absent field was either not made or removed by SelectedFields;
+		// only add it if nothing selects fields.
+		if value == "" || (!present && !selectingFields()) {
+			wanted = append(wanted, key)
+		}
 	}
-
-	defer res.Body.Close()
-	body, _ := io.ReadAll(res.Body)
-	err = json.Unmarshal(body, &images)
-	if err != nil {
-		return nil
+	if len(wanted) == 0 {
+		return
 	}
-
-	if len(images.Images) == 0 {
-		return nil
+	image := getImageByRegistration(GetAPMessageCommonFieldAsString(m, "TailCode"))
+	if image == nil {
+		return
 	}
+	for _, key := range wanted {
+		if key == ACARSProcessorPrefix+"ThumbnailLink" {
+			m[key] = image.ThumbnailLarge.Src
+		} else {
+			m[key] = image.Link
+		}
+	}
+}
 
-	return &images.Images[0]
+func selectingFields() bool {
+	hub := config.ACARSProcessorSettings.ACARSHub
+	if len(hub.ACARS.SelectedFields) > 0 || len(hub.VDLM2.SelectedFields) > 0 {
+		return true
+	}
+	for _, step := range config.Steps {
+		if len(step.Filter.SelectedFields) > 0 {
+			return true
+		}
+	}
+	return false
 }

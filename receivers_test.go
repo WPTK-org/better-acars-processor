@@ -119,8 +119,8 @@ func TestDiscordReceiverEmbed(t *testing.T) {
 	if e.Description != "Text: MADE UP MESSAGE" {
 		t.Errorf("description = %q", e.Description)
 	}
-	if e.Thumbnail.URL != "https://example.invalid/thumb.jpg" {
-		t.Errorf("thumbnail = %q", e.Thumbnail.URL)
+	if e.Thumbnail == nil || e.Thumbnail.URL != "https://example.invalid/thumb.jpg" {
+		t.Errorf("thumbnail = %+v", e.Thumbnail)
 	}
 }
 
@@ -197,5 +197,46 @@ func TestReceiversRefuseBadTemplate(t *testing.T) {
 				t.Errorf("%d requests, want none", n)
 			}
 		})
+	}
+}
+
+func TestReceiverStepCallsEveryReceiver(t *testing.T) {
+	failing := newFakeServer(t)
+	failing.respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }
+	working := newFakeServer(t)
+	err := ReceiverStep{
+		Discord:  DiscordReceiver{URL: failing.URL},
+		Webhook:  WebHookReceiver{URL: working.URL, Method: "POST", PayloadGoTemplate: "x"},
+		Mastodon: MastodonReceiver{Server: failing.URL, PostGoTemplate: "x"},
+	}.Send(receivedMessage())
+	if n := len(working.all()); n != 1 {
+		t.Errorf("the webhook got %d requests, want 1", n)
+	}
+	for _, name := range []string{"DiscordReceiver", "MastodonReceiver"} {
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("error = %v, want it to name %s", err, name)
+		}
+	}
+}
+
+// Radio text must not mention anyone; the template's own text is left alone.
+func TestMastodonMessageTextCannotMention(t *testing.T) {
+	f := newFakeServer(t)
+	m := receivedMessage()
+	m[ACARSProcessorPrefix+"MessageText"] = "hi @someone and @other@example.invalid"
+	err := MastodonReceiver{Server: f.URL, PostGoTemplate: `@owner: {{ index . "ACARSProcessor.MessageText" }}`}.Send(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form, err := url.ParseQuery(onlyRequest(t, f).Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "@owner: hi @\u200bsomeone and @\u200bother@\u200bexample.invalid"
+	if got := form.Get("status"); got != want {
+		t.Errorf("status = %q, want %q", got, want)
+	}
+	if got := m[ACARSProcessorPrefix+"MessageText"]; got != "hi @someone and @other@example.invalid" {
+		t.Errorf("the message was changed for later receivers: %q", got)
 	}
 }

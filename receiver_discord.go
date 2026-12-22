@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"reflect"
 	"regexp"
@@ -12,16 +14,127 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"text/template"
+	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	hue "codeberg.org/tyzbit/huenique"
 	log "github.com/sirupsen/logrus"
 )
 
 const (
-	defaultEmbedColor = "1150122" // cyan, base 10
-	footer            = "-# Message generated with [better-acars-processor](<https://github.com/WPTK-org/better-acars-processor>)"
+	footer = "-# Message generated with [better-acars-processor](<https://github.com/WPTK-org/better-acars-processor>)"
+
+	// Discord's limits. One embed with a title and description stays under
+	// the 6000 allowed for all of an embed's text.
+	maxContent     = 2000
+	maxTitle       = 256
+	maxDescription = 4096
 )
+
+// truncate shortens text so that it and suffix fit in max, counted in UTF-16
+// units, and closes a code block the cut would leave open.
+func truncate(text, suffix string, max int) string {
+	if utf16Len(text)+utf16Len(suffix) <= max {
+		return text + suffix
+	}
+	const closeFence, ellipsis = "\n```", "…"
+	if suffix != "" {
+		suffix = "\n" + suffix
+	}
+	room := max - utf16Len(closeFence+ellipsis+suffix)
+	end := 0
+	for i, r := range text {
+		if room -= utf16.RuneLen(r); room < 0 {
+			break
+		}
+		end = i + utf8.RuneLen(r)
+	}
+	// Drop backticks at the cut, so that half a fence is not left behind.
+	text = strings.TrimRight(text[:end], "`")
+	if strings.Count(text, "```")%2 != 0 {
+		text += closeFence
+	}
+	return text + ellipsis + suffix
+}
+
+func utf16Len(s string) (n int) {
+	for _, r := range s {
+		n += utf16.RuneLen(r)
+	}
+	return n
+}
+
+// Longest a send waits for Discord's rate limit before giving up.
+const discordMaxWait = time.Minute
+
+// discordBucket is the rate limit of one webhook.
+type discordBucket struct {
+	lock         sync.Mutex
+	blockedUntil time.Time
+}
+
+// One *discordBucket per webhook URL.
+var discordBuckets sync.Map
+
+// discordWait sleeps unless the program is stopping. Tests replace it.
+var discordWait = func(d time.Duration) error {
+	select {
+	case <-time.After(d):
+		return nil
+	case <-shutdownContext.Done():
+		return shutdownContext.Err()
+	}
+}
+
+// postToDiscord sends req no faster than the webhook's rate limit headers
+// allow. Sends to one webhook take turns.
+// shortcut: each webhook is paced on its own; a global limit is only seen as a
+// 429 per webhook.
+func postToDiscord(req *http.Request) error {
+	value, _ := discordBuckets.LoadOrStore(req.URL.String(), &discordBucket{})
+	bucket := value.(*discordBucket)
+	bucket.lock.Lock()
+	defer bucket.lock.Unlock()
+
+	if wait := time.Until(bucket.blockedUntil); wait > discordMaxWait {
+		return &RetriableError{Err: errors.New("rate limited by Discord"), RetryAfter: wait}
+	} else if wait > 0 {
+		if err := discordWait(wait); err != nil {
+			return err
+		}
+	}
+
+	_, header, err := doRequest(req, replyLimit)
+	if header == nil {
+		return err
+	}
+	resetAfter := headerSeconds(header, "X-RateLimit-Reset-After")
+	var status *statusError
+	if errors.As(err, &status) && status.code == http.StatusTooManyRequests {
+		retryAfter := headerSeconds(header, "Retry-After")
+		if retryAfter == 0 {
+			retryAfter = resetAfter
+		}
+		bucket.blockedUntil = time.Now().Add(retryAfter)
+		return &RetriableError{Err: err, RetryAfter: retryAfter}
+	}
+	if header.Get("X-RateLimit-Remaining") == "0" {
+		bucket.blockedUntil = time.Now().Add(resetAfter)
+	}
+	return err
+}
+
+// headerSeconds reads a header holding a number of seconds, 0 if there is none.
+func headerSeconds(h http.Header, name string) time.Duration {
+	seconds, err := strconv.ParseFloat(h.Get(name), 64)
+	if err != nil || seconds <= 0 {
+		return 0
+	}
+	return time.Duration(seconds * float64(time.Second))
+}
 
 type DiscordReceiver struct {
 	Module
@@ -31,9 +144,9 @@ type DiscordReceiver struct {
 	// Should an embed be sent instead of a simpler message?
 	Embed bool `jsonschema:"default=true" default:"true"`
 	// Pick one or more fields that deterministically determines the embed color
-	EmbedColorFacetFields []string `default:"[acarsAircraftTailCode]"`
-	// Pick one or more fields that determines the embed color according to this field, which should be an integer between 1 and 100
-	EmbedColorGradientField string `default:"ACARSMessage.SignaldBm"`
+	EmbedColorFacetFields []string `default:"[ACARSProcessor.TailCode]"`
+	// Pick a numeric field that sets the embed color on a gradient from 1 to 100. Fractions are rounded and values outside the range count as 1 or 100. No color is taken from a missing or non-numeric field
+	EmbedColorGradientField string `default:"ACARSProcessor.AircraftDistanceNm"`
 	// An array of colors that corresponds with EmbedColorGradientField values
 	EmbedColorGradientSteps []hue.Color `default:"{{R:0,G:100,B:0}}"`
 	// Surround fields with message content with backticks so they are monospaced and stand out.
@@ -45,17 +158,23 @@ type DiscordReceiver struct {
 }
 
 type DiscordWebhookMessage struct {
-	Content string         `json:"content,omitempty"`
-	Embeds  []DiscordEmbed `json:"embeds,omitempty"`
+	Content         string                 `json:"content,omitempty"`
+	Embeds          []DiscordEmbed         `json:"embeds,omitempty"`
+	AllowedMentions DiscordAllowedMentions `json:"allowed_mentions"`
+}
+
+// DiscordAllowedMentions lists who a message may ping.
+type DiscordAllowedMentions struct {
+	Parse []string `json:"parse"`
 }
 
 type DiscordEmbed struct {
-	Title       string           `json:"title,omitempty"`
-	Description string           `json:"description,omitempty"`
-	URL         string           `json:"url,omitempty"`
-	Color       string           `json:"color,omitempty"`
-	Thumbnail   DiscordThumbnail `json:"thumbnail,omitempty"`
-	Fields      []DiscordField   `json:"fields"`
+	Title       string            `json:"title,omitempty"`
+	Description string            `json:"description,omitempty"`
+	URL         string            `json:"url,omitempty"`
+	Color       int               `json:"color,omitempty"`
+	Thumbnail   *DiscordThumbnail `json:"thumbnail,omitempty"`
+	Fields      []DiscordField    `json:"fields,omitempty"`
 }
 
 type DiscordField struct {
@@ -66,6 +185,45 @@ type DiscordField struct {
 
 type DiscordThumbnail struct {
 	URL string `json:"url,omitempty"`
+}
+
+var (
+	textFieldPattern      = regexp.MustCompile(`[Tt]ext$`)
+	linkFieldPattern      = regexp.MustCompile(`[Ll]ink$`)
+	timestampFieldPattern = regexp.MustCompile(`[Tt]imestamp$`)
+	thumbnailFieldPattern = regexp.MustCompile(`[Tt]humbnail[Ll]ink$`)
+	linkPrefixPattern     = regexp.MustCompile(`^.*[._]`)
+	jsonFieldPattern      = regexp.MustCompile(`\.(Libacars|ARINC622|XID|X25)$`)
+)
+
+// jsonRank is 1 for a field holding decoded JSON and 0 for any other.
+func jsonRank(key string) int {
+	if jsonFieldPattern.MatchString(key) {
+		return 1
+	}
+	return 0
+}
+
+// toFloat reads a number of any of the types a field can hold.
+func toFloat(v any) (f float64, ok bool) {
+	switch n := v.(type) {
+	case int:
+		f = float64(n)
+	case int64:
+		f = float64(n)
+	case uint64:
+		f = float64(n)
+	case float64:
+		f = n
+	case string:
+		var err error
+		if f, err = strconv.ParseFloat(strings.TrimSpace(n), 64); err != nil {
+			return 0, false
+		}
+	default:
+		return 0, false
+	}
+	return f, !math.IsNaN(f)
 }
 
 func (d DiscordReceiver) Name() string {
@@ -96,11 +254,8 @@ func (d DiscordReceiver) Send(m APMessage) error {
 
 	sort.Strings(keys)
 	buff := bytes.Buffer{}
-	r, _ := regexp.Compile(".*[Tt]ext$")
-	l, _ := regexp.Compile(".*[Ll]ink$")
-	ts, _ := regexp.Compile(".*[Tt]imestamp$")
 	var embeds []DiscordEmbed
-	var title, content string
+	var title, content, signature string
 	if d.MessageGoTemplate != "" {
 		t := template.New(d.Name())
 		tp, err := t.Parse(d.MessageGoTemplate)
@@ -118,124 +273,110 @@ func (d DiscordReceiver) Send(m APMessage) error {
 		}
 		content = string(br)
 	} else {
-		for _, key := range keys {
-			textField := r.MatchString(key)
-			linkField := l.MatchString(key)
+		// The decoded JSON fields go last, so that a long one is cut off rather
+		// than the rest of the message.
+		ordered := slices.Clone(keys)
+		slices.SortStableFunc(ordered, func(a, b string) int {
+			return jsonRank(a) - jsonRank(b)
+		})
+		for _, key := range ordered {
+			textField := textFieldPattern.MatchString(key)
+			linkField := linkFieldPattern.MatchString(key)
 			v := m[key]
 			if d.FormatText &&
 				v != "" && textField {
-				v = fmt.Sprintf("```%s```", v)
+				// Break up backticks so the text cannot close the fence.
+				text := strings.ReplaceAll(fmt.Sprintf("%v", v), "``", "`\u200b`")
+				v = fmt.Sprintf("```%s```", text)
 			}
 			if linkField && v != "" {
 				///////////////////////// kawaii ^.*
-				re := regexp.MustCompile(`^.*[._]`)
-				linkType := re.ReplaceAllString(key, "")
+				linkType := linkPrefixPattern.ReplaceAllString(key, "")
 				linkType = strings.TrimSuffix(linkType, "Link")
 				v = fmt.Sprintf("[%s](%s)", linkType, v)
 			}
-			if ts.MatchString(key) {
-				if key == "ACARSMessage.Timestamp" {
-					v = fmt.Sprintf("%0.f", v.(float64))
-				} else {
-					v = fmt.Sprintf("%d", v.(int64))
-				}
-				if d.FormatTimestamps {
-					v = fmt.Sprintf("<t:%s:R>", v)
+			if timestampFieldPattern.MatchString(key) {
+				if seconds, ok := toFloat(v); ok {
+					v = strconv.FormatFloat(seconds, 'f', 0, 64)
+					if d.FormatTimestamps {
+						v = fmt.Sprintf("<t:%s:R>", v)
+					}
 				}
 			}
 			content = fmt.Sprintf("%s**%s**: %v\n", content, key, v)
 		}
-		content = content + footer
+		signature = footer
 	}
 	if d.Embed {
 		var url, transmitter, thumbnail, embedColorString string
 		var embedColorValue int
+		var haveColorValue bool
 
 		for _, key := range keys {
 			v := fmt.Sprintf("%v", m[key])
-			if ts, _ := regexp.Compile(".*[Ff]light[Nn]umber$"); ts.Match([]byte(key)) {
-				transmitter = " from " + AircraftOrTower(v)
-			}
-			if ts, _ := regexp.Compile(".*[Tt]humbnail[Ll]ink$"); ts.Match([]byte(key)) {
+			if thumbnailFieldPattern.MatchString(key) {
 				thumbnail = v
-			}
-			if ts, _ := regexp.Compile(".*[Ff]rom$"); ts.Match([]byte(key)) {
-				transmitter = " from " + v
 			}
 			if slices.Contains(d.EmbedColorFacetFields, key) {
 				embedColorString = embedColorString + v
 			}
 			if key == d.EmbedColorGradientField {
-				var value int
-				var err error
-				// The value might be string cast it to an int
-				if _, ok := m[key].(int); !ok {
-					value, err = strconv.Atoi(m[key].(string))
-					if err != nil {
-						return fmt.Errorf("%w, field needs to be a number", err)
-					}
+				if value, ok := toFloat(m[key]); ok {
+					embedColorValue = int(math.Round(min(max(value, 1), 100)))
+					haveColorValue = true
 				} else {
-					value = m[key].(int)
+					log.Debug(Aside("%s: %s is not a number, no gradient color", d.Name(), key))
 				}
-				embedColorValue = value
 			}
 		}
 
-		var color string
+		var color int
 		if d.EmbedColorFacetFields != nil {
-			color = fmt.Sprintf("%d", hue.GetRGBValueForString(embedColorString))
+			color = hue.GetRGBValueForString(embedColorString)
 		}
-		if embedColorValue != 0 {
-			color = fmt.Sprintf("%d", hue.PickRGBValueForInt(embedColorValue))
+		if haveColorValue {
+			color = hue.PickRGBValueForInt(embedColorValue)
+		}
+		var image *DiscordThumbnail
+		if thumbnail != "" {
+			image = &DiscordThumbnail{URL: thumbnail}
+		}
+		if from := GetAPMessageCommonFieldAsString(m, "From"); from != "" {
+			transmitter = " from " + from
 		}
 		embeds = append(embeds, DiscordEmbed{
-			Title:       fmt.Sprintf("ACARS Message%s", transmitter),
-			Description: content,
+			Title:       truncate("ACARS Message"+transmitter, "", maxTitle),
+			Description: truncate(content, signature, maxDescription),
 			Color:       color,
 			URL:         url,
-			Thumbnail: DiscordThumbnail{
-				URL: thumbnail,
-			},
+			Thumbnail:   image,
 		})
-		content = ""
-
+		content, signature = "", ""
 	}
 	// "Plain" message
 	if !d.Embed {
 		title = "# ACARS Message\n"
 	}
 	message := DiscordWebhookMessage{
-		Content: title + content,
+		Content: truncate(title+content, signature, maxContent),
 		// This will be an empty slice if embeds are not enabled
 		Embeds: embeds,
+		// The text comes from the radio: ping nobody. Empty, not nil, so
+		// that it is sent as [] and not null.
+		AllowedMentions: DiscordAllowedMentions{Parse: []string{}},
 	}
 
 	err := json.NewEncoder(&buff).Encode(message)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequest("POST", d.URL, &buff)
+	req, err := newRequest("POST", d.URL, &buff)
 	if err != nil {
 		return err
 	}
-	req.Header.Add("User-Agent", WebhookUserAgent)
 	// Hardcoded for now because most webhooks will be JSON
 	req.Header.Add("Content-Type", "application/json")
 
 	log.Debug(Aside("%s: calling receiver", d.Name()))
-	client := &http.Client{}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return err
-	}
-
-	if response := string(body); response != "" {
-		log.Debug(Aside("%s: api returned %s", d.Name(), response))
-	}
-	return err
+	return postToDiscord(req)
 }

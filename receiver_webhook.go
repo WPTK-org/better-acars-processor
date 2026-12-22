@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"fmt"
-	"io"
-	"net/http"
 	"reflect"
 	"sort"
 	"text/template"
@@ -68,7 +66,7 @@ func (w WebHookReceiver) Send(a APMessage) (err error) {
 		return fmt.Errorf("error executing template, err: %v", err)
 	}
 
-	h, err := http.NewRequest(w.Method, w.URL, &b)
+	h, err := newRequest(w.Method, w.URL, &b)
 	if err != nil {
 		return fmt.Errorf("error preparing new webhook request: %w", err)
 	}
@@ -76,18 +74,10 @@ func (w WebHookReceiver) Send(a APMessage) (err error) {
 		h.Header.Add(header.Name, header.Value)
 	}
 
-	c := http.Client{}
 	log.Debug(Content("%s: calling receiver", w.Name()))
-	resp, err := c.Do(h)
+	_, _, err = doRequest(h, replyLimit)
 	if err != nil {
 		return fmt.Errorf("error making webhook request: %w", err)
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return fmt.Errorf("error reading webhook response: %w", err)
-	}
-
-	log.Debug(Aside("%s: webhook returned: %s", w.Name(), string(body)))
 	return nil
 }

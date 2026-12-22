@@ -14,6 +14,46 @@ release leaves it alone. Any other `v*` tag name fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Unreleased: outside calls, receivers and lookups
+
+- Every call to a receiver or lookup service has a timeout (15 seconds, 10 for
+  New Relic, 30 for a Mastodon post, 5 for a photo lookup), and a reply outside 2xx is now a failure.
+  Failures that were silent before will show up in the log.
+- A webhook or lookup address that answers a POST with a 301, 302 or 303
+  redirect is a failure. Put the final address in the config.
+- A redirect to a different host (or port) is not followed and is a failure.
+  Followed redirects carry no `Referer`.
+- Errors and debug logs show only the host of a URL, and reply bodies are no
+  longer logged.
+- One failing receiver no longer stops the others.
+- Mastodon: an `@` in a field value gets a zero-width space after it, so radio
+  text cannot mention accounts.
+- A message still being processed when the program is stopped is processed
+  again at the next start, so a receiver that already had it can get it twice.
+- Discord: messages never ping anyone, long text is cut to Discord's limits,
+  and sends wait for the webhook's rate limit.
+- Discord: the embed title names the sender from `ACARSProcessor.From`, not
+  from the flight number, and names none if that field is not selected.
+- Discord: without a template, the decoded JSON fields (`Libacars`, `ARINC622`,
+  `XID`, `X25`) are listed last, so they are what a long message loses.
+- Discord `EmbedColorGradientField`: any numeric field works, values are
+  clamped to 1 to 100, and 0 counts as a value.
+- tar1090 finds an aircraft by `ACARSProcessor.ICAO` first, then by tail code.
+  If `ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields` is set, add
+  `ACARSProcessor.ICAO` to it.
+- Annotators: `AircraftDistanceNm` is new, so `AboveDistanceNm` and
+  `BelowDistanceNm` now filter. If `SelectedFields` is set on an annotator or a
+  filter step, add `ACARSProcessor.AircraftDistanceNm` to it.
+- Annotators: values the service did not send, and positions of aircraft that
+  were not found, are no longer filled with zeros. A template that names such a
+  field gets `<no value>`.
+- Annotators: an empty `ReferenceGeolocation` gives no distance fields, and an
+  invalid one stops the program when the config loads. Both used to measure
+  from 0,0.
+- ADS-B Exchange: `AircraftAltitudeFeet` is now the altitude (`alt_geom`), not
+  `nic_baro`, and `AircraftBarometerAltitudeFeet` is new.
+- Photo lookups are cached.
+
 ## Unreleased: sources, messages and database
 
 ### Connecting
@@ -59,8 +99,8 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
   `Sublabel`, `MFI` and `ARINC622`. If you use `SelectedFields`, add the ones
   you want.
 - `ACARSProcessor.ThumbnailLink` and `ImageLink` are empty: photos are no
-  longer looked up while a message is received. The lookup returns as a step
-  after the filters.
+  longer looked up while a message is received. They are filled when a message
+  is sent, after the filters.
 
 ### Database
 
@@ -92,9 +132,7 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
   `FilterOnFailure`: with `true` the message is filtered, and the default lets it
   through. `Invert` no longer flips that answer. So a step with
   `FilterOnFailure: true` and `BelowDistanceMi` now drops aircraft with no known
-  position, and an inverted distance filter no longer drops them. No annotator
-  fills nautical miles yet, so `AboveDistanceNm` and `BelowDistanceNm` cannot be
-  checked until one does.
+  position, and an inverted distance filter no longer drops them.
 - `HasText: false` now means "only messages without text". It used to act like
   `true`.
 - `More` and `ASSStatus` work. They used to filter every message. `More: false`

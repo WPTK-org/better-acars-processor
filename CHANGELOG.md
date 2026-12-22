@@ -25,8 +25,11 @@ All notable changes to this project are recorded here. The format follows
 - Partial and duplicate blocks, frames without ACARS text and labels `_d`, `Q0`
   and `SQ` are dropped when received.
 - `From` comes from the frame or block ID, and `Acknowledge` is text.
-- Photos are not looked up while receiving, so `ThumbnailLink` and `ImageLink`
-  are empty until the lookup returns after the filters.
+- Photos are not looked up while receiving. `ThumbnailLink` and `ImageLink`
+  are filled when a message is sent, after the filters.
+- Outside calls have a timeout, a checked status and stop on shutdown.
+  Receivers, annotators and photo lookups are fixed as listed in
+  [UPGRADING.md](UPGRADING.md).
 
 ### Added
 

@@ -225,12 +225,14 @@
             [
               "ACARSProcessor.AircraftDistanceKm",
               "ACARSProcessor.AircraftDistanceMi",
+              "ACARSProcessor.AircraftDistanceNm",
               "ACARSProcessor.AircraftGeolocation",
               "ACARSProcessor.AircraftLatitude",
               "ACARSProcessor.AircraftLongitude",
               "ADSBExchangeAnnotator.APITimestamp",
               "ADSBExchangeAnnotator.AircraftDistanceKm",
               "ADSBExchangeAnnotator.AircraftDistanceMi",
+              "ADSBExchangeAnnotator.AircraftDistanceNm",
               "ADSBExchangeAnnotator.AircraftGeolocation",
               "ADSBExchangeAnnotator.AircraftGeolocationLatitude",
               "ADSBExchangeAnnotator.AircraftGeolocationLongitude",
@@ -510,7 +512,7 @@
         },
         "EmbedColorGradientField": {
           "type": "string",
-          "description": "Pick one or more fields that determines the embed color according to this field, which should be an integer between 1 and 100"
+          "description": "Pick a numeric field that sets the embed color on a gradient from 1 to 100. Fractions are rounded and values outside the range count as 1 or 100. No color is taken from a missing or non-numeric field"
         },
         "EmbedColorGradientSteps": {
           "items": {
@@ -746,11 +748,13 @@
             [
               "ACARSProcessor.AircraftDistanceKm",
               "ACARSProcessor.AircraftDistanceMi",
+              "ACARSProcessor.AircraftDistanceNm",
               "ACARSProcessor.AircraftGeolocation",
               "ACARSProcessor.AircraftLatitude",
               "ACARSProcessor.AircraftLongitude",
               "Tar1090.AircraftDistanceKm",
               "Tar1090.AircraftDistanceMi",
+              "Tar1090.AircraftDistanceNm",
               "Tar1090.AircraftGeolocation",
               "Tar1090.AircraftGeolocationLatitude",
               "Tar1090.AircraftGeolocationLongitude",
