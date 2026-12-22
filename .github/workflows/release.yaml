@@ -127,7 +127,12 @@ jobs:
             value=true
           fi
           echo "value=$value" >> "$GITHUB_OUTPUT"
+      # The builder and the SBOM scanner run with the release's files and
+      # package token, so they are pinned by digest. Dependabot does not update
+      # these two.
       - uses: docker/setup-buildx-action@v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
       - uses: docker/login-action@v4.8.0
         with:
           registry: ghcr.io
@@ -153,7 +158,7 @@ jobs:
         with:
           context: .
           platforms: linux/amd64,linux/arm64,linux/arm/v7
-          sbom: true
+          sbom: generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
