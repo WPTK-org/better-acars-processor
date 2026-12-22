@@ -145,18 +145,20 @@ func checkOptions(c Config) (errs error) {
 // checkOpenSkyIsPrivate refuses a config that would post OpenSky's data where
 // anyone can read it, which its terms do not allow.
 func checkOpenSkyIsPrivate(c Config) error {
-	public := false
-	for _, step := range c.Steps {
-		for _, r := range step.Send.modules() {
-			public = public || r.Configured() && r.isPublic()
-		}
-	}
+	public := anyPublicReceiver(c)
 	for i, step := range c.Steps {
 		if a := step.Annotate.OpenSky; public && a.Enabled && !a.AllowPublicRepost {
 			return fmt.Errorf("step %d: OpenSky's terms do not allow its data to be passed on, and a receiver is Public: remove it, or set AllowPublicRepost: true in OpenSky if you have their permission", i+1)
 		}
 	}
 	return nil
+}
+
+// anyPublicReceiver tells whether a step sends to a receiver anyone can read.
+func anyPublicReceiver(c Config) bool {
+	return slices.ContainsFunc(c.Steps, func(step ProcessingStep) bool {
+		return slices.ContainsFunc(step.Send.modules(), func(r Receiver) bool { return r.Configured() && r.isPublic() })
+	})
 }
 
 func isWebAddress(s string) bool {

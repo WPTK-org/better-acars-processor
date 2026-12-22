@@ -62,3 +62,18 @@ func TestWeatherStation(t *testing.T) {
 		t.Error(station)
 	}
 }
+
+// The destination of a looked-up route would tell a public reader the route.
+func TestWeatherKeepsRoutesFromPublicReceivers(t *testing.T) {
+	useConfig(t, Config{Steps: []ProcessingStep{
+		{Send: ReceiverStep{Webhook: WebHookReceiver{URL: "http://example.invalid", PublicPosting: PublicPosting{Public: true}}}},
+	}})
+	m := APMessage{"ADSBdbAnnotator.Route.Destination.ICAOCode": "KMIA"}
+	if station, _ := weatherStation(m); station != "" {
+		t.Error("the route's destination was used:", station)
+	}
+	m["AirportsAnnotator.ICAO"] = "EGLL"
+	if station, source := weatherStation(m); station != "EGLL" || source != "message text" {
+		t.Error(station, source)
+	}
+}

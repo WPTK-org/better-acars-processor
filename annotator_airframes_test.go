@@ -111,30 +111,47 @@ func TestAirframesStopsAtTheLimit(t *testing.T) {
 	}
 }
 
-// Nothing Airframes said reaches a public receiver, unless that is allowed.
+// Nothing Airframes said reaches a public receiver unless that is allowed, and
+// the route does not even then.
 func TestAirframesIsNotRepostedPublicly(t *testing.T) {
-	for _, tc := range []struct{ public, allow, want bool }{
-		{true, false, false}, {true, true, true}, {false, false, true},
+	fields := []string{"TypeCode", "Flight", "Origin", "Destination"}
+	for _, tc := range []struct {
+		public, allow bool
+		want          string
+	}{
+		{true, false, ""},
+		{true, true, "TypeCode"},
+		{false, false, "TypeCode Flight Origin Destination"},
+		{false, true, "TypeCode Flight Origin Destination"},
 	} {
 		f := newFakeServer(t)
 		useConfig(t, Config{Steps: []ProcessingStep{{Annotate: AnnotateStep{Airframes: AirframesAnnotator{
 			Enabled: true, APIKey: "made-up", AllowPublicRepost: tc.allow,
 		}}}}})
+		payload := `{{ index . "ACARSProcessor.TailCode" }}`
+		m := refMessage("ABC123", "N00001")
+		for _, field := range fields {
+			payload += ` {{ index . "AirframesAnnotator.` + field + `" }}`
+			m["AirframesAnnotator."+field] = "value-of-" + field
+		}
 		send := ReceiverStep{Webhook: WebHookReceiver{
 			PublicPosting: PublicPosting{Public: tc.public, AllowUnredactedPublic: true},
-			URL:           f.URL, Method: http.MethodPost,
-			PayloadGoTemplate: `{{ index . "AirframesAnnotator.Origin" }} {{ index . "ACARSProcessor.TailCode" }}`,
+			URL:           f.URL, Method: http.MethodPost, PayloadGoTemplate: payload,
 		}}
-		m := refMessage("ABC123", "N00001")
-		m["AirframesAnnotator.Origin"] = "KJFK"
 		if err := send.Send(newStore(), Delivery{Message: m, Step: 1}); err != nil {
 			t.Fatal(err)
 		}
 		body := f.all()[0].Body
-		if strings.Contains(body, "KJFK") != tc.want || !strings.Contains(body, "N00001") {
+		var got []string
+		for _, field := range fields {
+			if strings.Contains(body, "value-of-"+field) {
+				got = append(got, field)
+			}
+		}
+		if strings.Join(got, " ") != tc.want || !strings.Contains(body, "N00001") {
 			t.Errorf("%+v: sent %q", tc, body)
 		}
-		if m["AirframesAnnotator.Origin"] != "KJFK" {
+		if m["AirframesAnnotator.Origin"] != "value-of-Origin" {
 			t.Error("the message itself was changed")
 		}
 	}

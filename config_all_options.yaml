@@ -660,11 +660,11 @@ Steps:
                 - ADSBdbAnnotator.Route.Origin.Name
         # Look up the aircraft's type, airline and route at Airframes.
         Airframes:
-            # Add the aircraft's type, airline and route as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public. See THIRD_PARTY_DATA.md.
+            # Add the aircraft's type, airline and route as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public, unless AllowPublicRepost is set, and the flight and route never are. See THIRD_PARTY_DATA.md.
             Enabled: true
             # API key of your Airframes account.
             APIKey: af_your_key
-            # Also send what Airframes said to receivers marked Public. Its terms require arrangement for some kinds of redistribution: ask them first.
+            # Also send the type and airline Airframes gave to receivers marked Public, never the flight or route. Its terms require arrangement for some kinds of redistribution: ask them first.
             AllowPublicRepost: false
             # Base URL, if not Airframes' own.
             URL: ""
@@ -767,7 +767,7 @@ Steps:
                 - AirportsAnnotator.Names
         # Add the weather at the destination.
         Weather:
-            # Add the latest METAR, from aviationweather.gov, for the message's destination: the one it names itself, else the one of the ADSBdb route, else the first airport the Airports annotator found. The airport's ICAO code is sent there. Put this annotator in the same step as those, or a later one.
+            # Add the latest METAR, from aviationweather.gov, for the message's destination: the one it names itself, else the one of the ADSBdb route (only while no receiver is Public), else the first airport the Airports annotator found. The airport's ICAO code is sent there. Put this annotator in the same step as those, or a later one.
             Enabled: true
             # Also add the forecast (TAF).
             TAF: false

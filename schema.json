@@ -657,7 +657,7 @@
       "properties": {
         "Enabled": {
           "type": "boolean",
-          "description": "Add the aircraft's type, airline and route as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public. See THIRD_PARTY_DATA.md."
+          "description": "Add the aircraft's type, airline and route as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public, unless AllowPublicRepost is set, and the flight and route never are. See THIRD_PARTY_DATA.md."
         },
         "APIKey": {
           "type": "string",
@@ -665,7 +665,7 @@
         },
         "AllowPublicRepost": {
           "type": "boolean",
-          "description": "Also send what Airframes said to receivers marked Public. Its terms require arrangement for some kinds of redistribution: ask them first.",
+          "description": "Also send the type and airline Airframes gave to receivers marked Public, never the flight or route. Its terms require arrangement for some kinds of redistribution: ask them first.",
           "default": false
         },
         "URL": {
@@ -2971,7 +2971,7 @@
       "properties": {
         "Enabled": {
           "type": "boolean",
-          "description": "Add the latest METAR, from aviationweather.gov, for the message's destination: the one it names itself, else the one of the ADSBdb route, else the first airport the Airports annotator found. The airport's ICAO code is sent there. Put this annotator in the same step as those, or a later one."
+          "description": "Add the latest METAR, from aviationweather.gov, for the message's destination: the one it names itself, else the one of the ADSBdb route (only while no receiver is Public), else the first airport the Airports annotator found. The airport's ICAO code is sent there. Put this annotator in the same step as those, or a later one."
         },
         "TAF": {
           "type": "boolean",

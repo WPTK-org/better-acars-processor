@@ -16,7 +16,7 @@ const (
 )
 
 type WeatherAnnotator struct {
-	// Add the latest METAR, from aviationweather.gov, for the message's destination: the one it names itself, else the one of the ADSBdb route, else the first airport the Airports annotator found. The airport's ICAO code is sent there. Put this annotator in the same step as those, or a later one.
+	// Add the latest METAR, from aviationweather.gov, for the message's destination: the one it names itself, else the one of the ADSBdb route (only while no receiver is Public), else the first airport the Airports annotator found. The airport's ICAO code is sent there. Put this annotator in the same step as those, or a later one.
 	Enabled bool `json:",omitempty" jsonschema:"required" default:"true"`
 	// Also add the forecast (TAF).
 	TAF bool `json:",omitempty" jsonschema:"default=false" default:"false"`
@@ -71,9 +71,15 @@ func weatherStation(m APMessage) (station, source string) {
 		return s
 	}
 	mentioned, _, _ := strings.Cut(text("AirportsAnnotator.ICAO"), ",")
+	// A route that was looked up must not reach a public reader, and the
+	// airport to report on would give its destination away.
+	route := text("ADSBdbAnnotator.Route.Destination.ICAOCode")
+	if anyPublicReceiver(config) {
+		route = ""
+	}
 	for _, from := range [][2]string{
 		{text(ACARSProcessorPrefix + "DestinationAirport"), "message"},
-		{text("ADSBdbAnnotator.Route.Destination.ICAOCode"), "ADSBdb route"},
+		{route, "ADSBdb route"},
 		{mentioned, "message text"},
 	} {
 		code := strings.ToUpper(strings.TrimSpace(from[0]))

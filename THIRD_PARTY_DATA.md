@@ -105,7 +105,8 @@ The `ADSBProvidersAnnotator.Credit` and `ADSBdbAnnotator.Credit` fields hold the
 credit of the answer in hand. If you publish it, include that field.
 
 The `WeatherAnnotator` fields name an airport. When `WeatherAnnotator.Source`
-is `ADSBdb route`, that airport is adsbdb's route data, below.
+is `ADSBdb route`, that airport is adsbdb's route data, below. The program does
+not take the airport from a route while any receiver is marked `Public`.
 
 ### Airframes API
 
@@ -117,7 +118,8 @@ arrangement", forbids trying to identify people from station or message data,
 and says the terms are still being written. The `AirframesAnnotator.Credit`
 field holds the credit line: show it wherever you show the rest. Unless
 `AllowPublicRepost` is set, no `AirframesAnnotator` field is sent to a receiver
-marked `Public`. Only the aircraft, flight, airline and route are read from the
+marked `Public`, and the flight, origin and destination are not sent to one even
+then. Only the aircraft, flight, airline and route are read from the
 replies, none of the station or user data.
 
 ### OpenSky Network

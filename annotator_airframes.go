@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,11 +24,11 @@ const (
 )
 
 type AirframesAnnotator struct {
-	// Add the aircraft's type, airline and route as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public. See THIRD_PARTY_DATA.md.
+	// Add the aircraft's type, airline and route as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public, unless AllowPublicRepost is set, and the flight and route never are. See THIRD_PARTY_DATA.md.
 	Enabled bool `json:",omitempty" jsonschema:"required" default:"true"`
 	// API key of your Airframes account.
 	APIKey string `json:",omitempty" jsonschema:"required" default:"af_your_key"`
-	// Also send what Airframes said to receivers marked Public. Its terms require arrangement for some kinds of redistribution: ask them first.
+	// Also send the type and airline Airframes gave to receivers marked Public, never the flight or route. Its terms require arrangement for some kinds of redistribution: ask them first.
 	AllowPublicRepost bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Base URL, if not Airframes' own.
 	URL string `json:",omitempty"`
@@ -296,23 +297,24 @@ func (a AirframesAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
 	return MergeAPMessages(m, added), err
 }
 
+// The fields of a looked-up route, which no public receiver is ever sent.
+var airframesRouteFields = []string{"Flight", "Origin", "Destination"}
+
 // forPublic is the message as a receiver that anyone can read may have it:
-// without what a lookup said that may not be posted again.
+// without a looked-up route, and without the rest of what Airframes said unless
+// every Airframes annotator allows posting it again.
 func forPublic(m APMessage) APMessage {
-	allowed, asked := true, false
+	allowed := true
 	for _, step := range config.Steps {
 		if a := step.Annotate.Airframes; a.Enabled {
-			allowed, asked = allowed && a.AllowPublicRepost, true
+			allowed = allowed && a.AllowPublicRepost
 		}
-	}
-	// Not asked at all, so there is nothing to leave out.
-	if !asked || allowed {
-		return m
 	}
 	public := APMessage{}
 	prefix := AirframesAnnotator{}.Name() + "."
 	for key, value := range m {
-		if !strings.HasPrefix(key, prefix) {
+		field, airframes := strings.CutPrefix(key, prefix)
+		if !airframes || allowed && !slices.Contains(airframesRouteFields, field) {
 			public[key] = value
 		}
 	}
