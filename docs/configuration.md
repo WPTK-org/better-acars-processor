@@ -1,0 +1,184 @@
+# Configuration
+
+The program reads one YAML file. [config_example.yaml](../config_example.yaml) is
+a place to start, [config_all_options.yaml](../config_all_options.yaml) shows
+every option with a comment, and [schema.json](../schema.json) lets your editor
+check the file as you type.
+
+A message comes in from a **source** and goes through the **steps** in order. A
+step can filter it, annotate it (add fields) or send it to a receiver.
+
+```yaml
+ACARSProcessorSettings:
+  ACARSHub:
+    ACARS:
+      Host: acars_router
+    VDLM2:
+      Host: acars_router
+Steps:
+  - Filter:
+      Builtin:
+        HasText: true
+  - Send:
+      Discord:
+        URL: "${DISCORD_WEBHOOK}"
+```
+
+## The file and the command line
+
+The config file is the one `-c` names, or else `$ACARS_PROCESSOR_CONFIG`, or else
+`config.yaml` in the working folder, or else beside the program.
+
+| Flag | What it does |
+| --- | --- |
+| `-c FILE` | Use this config file |
+| `-check` | Report everything wrong with the config, then exit (78 if it cannot be used) |
+| `-dry-run` | Receive and process as usual, but log what would be sent. The database is in memory |
+| `-replay FILE` | Run saved JSON lines (`-` is standard input) through the config and print totals. Nothing is sent or looked up, so annotators are skipped |
+| `-i` | Read messages from standard input only |
+| `-takedown REF` | Delete a post from Discord, Mastodon, Telegram, Matrix or Bluesky, by the reference the log gave when it was made |
+| `-log FILE` | Write the log to this file instead of standard error |
+| `-healthcheck` | Ask the running program's `/healthz`; exits 1 if unhealthy |
+| `-s` | Regenerate `schema.json` and the other generated files, from the source folder. With `-check`, only compare them |
+| `-version` | Print the version |
+
+## Secrets
+
+`${NAME}` anywhere in the file is replaced from the environment before the file
+is read. Quote it (`"${NAME}"`), because YAML types an unquoted value: `1` would
+arrive as a number.
+
+A secret setting, such as a receiver's `APIKey`, `AccessToken`, `BotToken`,
+`Password`, Discord `URL` or header `Value`, can also be `file:PATH`, which reads
+the value from that file. A relative path starts at the config file's folder.
+
+## Sources
+
+Messages are the JSON the decoders write, under
+`ACARSProcessorSettings.ACARSHub`, in `ACARS` and `VDLM2`.
+
+- Set `Host`, for example to your
+  [acars_router](https://github.com/sdr-enthusiasts/acars_router). Without it the
+  program does not connect. `Port` is 15550 for ACARS and 15555 for VDLM2.
+- `Transport: tcp-listen` or `udp-listen` waits on `Port`, which must be set, for
+  a decoder to send instead.
+- `Additional` lists more ACARS-format connections, such as Inmarsat or Iridium,
+  each with its own `Tag`.
+- `Intake` says which messages are kept. By default partial and repeated blocks,
+  frames without ACARS text and labels `_d`, `Q0` and `SQ` are dropped.
+
+## Filters
+
+A message must pass every option set in a `Filter.Builtin` step.
+
+| About | Options |
+| --- | --- |
+| Text | `HasText`, `DictionaryPhraseLengthMinimum`, `FreetextTermPresent`, `RequireTerms`, `RequireAllTerms`, `RequireRegexMatches`, `RequireAllRegexMatches` |
+| The message | `Labels`, `TailCode`, `FlightNumber`, `StationID`, `Frequency`, `ASSStatus`, `More`, `FromTower`, `FromAircraft`, `AboveSignaldB`, `BelowSignaldB` |
+| The aircraft (after an ADS-B annotator) | `AboveDistanceNm`, `BelowDistanceNm`, `AboveDistanceMi`, `BelowDistanceMi`, `Emergency` |
+| Repeats and age | `PreviousMessageSimilarity`, `DuplicateWindowSeconds`, `MaxAgeSeconds` |
+
+`Invert: true` turns each option in the step around.
+
+An option can be impossible to check, because of an error or because the message
+lacks the data, such as a distance. **The message then passes.** Set
+`FilterOnFailure: true` to filter it instead. `Invert` changes neither answer.
+
+## Annotators
+
+Each goes under `Annotate`. The ones that ask an outside service send it the tail
+code, ICAO address or callsign. [THIRD_PARTY_DATA.md](../THIRD_PARTY_DATA.md)
+has their terms and credit.
+
+| Annotator | What it adds |
+| --- | --- |
+| `Tar1090` | Position and distance from your own tar1090. `PublicURL` also adds a link readers can open |
+| `ADSB` | Position and distance from ADS-B Exchange (needs an API key) |
+| `ADSBProviders` | The same from your tar1090, adsb.lol, airplanes.live and adsb.fi, tried in the order you list them |
+| `Airline` | The airline's name and the flight number as `DL42` and `DAL42`, from a built-in list |
+| `ADSBdb` | The aircraft and the flight's route from adsbdb.com, which does not allow its route data to be published or stored. Receivers marked `Public` are not sent it; keeping it from private receivers, databases and services that store messages is up to you |
+
+## Fields
+
+[default_fields.md](../default_fields.md) lists every field sources and
+annotators produce. `SelectedFields`, on a source, an annotator or a `Filter`
+step, limits which fields later steps get.
+
+## Receivers
+
+Each goes under `Send`: `Discord`, `Mastodon`, `Bluesky`, `Telegram`, `Matrix`,
+`Apprise` (an Apprise API server you run), `MQTT` (with Home Assistant
+discovery), `Webhook`, `NewRelic`, `JSONLines` (appends to a file) and `Forward`
+(passes the decoder's own line on over TCP or UDP). For ntfy, Pushover, Loki,
+InfluxDB and OpenSearch, see the [webhook recipes](webhook-recipes.md).
+
+- `Delay`, such as `5m`, holds each message before it is sent. Held messages are
+  lost if the program stops.
+- `Public: true` marks a receiver anyone can read. The program then does not
+  start without `AllowUnredactedPublic: true`, because messages are sent as
+  received. The one exception: it is not sent the `ADSBdbAnnotator.Route`
+  fields, and no setting changes that.
+- While the file named by `ACARSProcessorSettings.PublicKillSwitchFile` exists,
+  nothing is sent to public receivers.
+- `MapURL` (`Discord` with `Embed`, and `Mastodon`) adds a static map from a
+  service you name, which is told the aircraft's position.
+
+A top-level `Digest` block sends a `daily` or `weekly` count of the saved
+messages to its own `Send` receivers. It needs `Database.Enabled`.
+
+## Templates
+
+Discord, Mastodon, Bluesky, Telegram, Matrix, Apprise and Webhook take
+[Go templates](https://pkg.go.dev/text/template). Field names have periods in
+them, so read them with `index`:
+
+```yaml
+Steps:
+  - Send:
+      Mastodon:
+        Server: https://mastodon.example
+        AccessToken: "${MASTODON_TOKEN}"
+        PostGoTemplate: |
+          {{ index . "ACARSProcessor.TailCode" }}: {{ index . "ACARSProcessor.MessageText" }}
+```
+
+`{{ .ACARSProcessor.TailCode }}` does not work. A field the message lacks prints
+`<no value>`; use `| default "..."`. A field name no message can have is warned
+about at the start.
+
+The extra functions are `json`, `trunc`, `default`, `code`, `ts`, `formatTime`
+and `footer`. `ACARSProcessorSettings.Timezone` sets the zone for `formatTime`.
+In a JSON payload, write each value with `json`:
+
+```yaml
+Steps:
+  - Send:
+      Webhook:
+        URL: https://example.com/hook
+        Method: POST
+        PayloadGoTemplate: |
+          {"tail": {{ json (index . "ACARSProcessor.TailCode") }}}
+```
+
+## Health, metrics and logs
+
+`ACARSProcessorSettings.HTTPServer.Address`, such as `127.0.0.1:8080`, serves
+`/healthz` (503 while a source has been disconnected for over 2 minutes),
+`/metrics` for Prometheus, and recent messages at `/api/messages` and `/events`.
+There is no login, so keep it on loopback. `LogFormat: json` writes one JSON
+object per log line.
+
+## If the queue fills up
+
+The defaults suit one station. If the log says the queue is full, or the counts
+logged every 10 minutes show a growing number `in the queue`:
+
+- Put the cheap filters (`HasText`, `Labels`, `DuplicateWindowSeconds`) before
+  any annotator, so fewer messages cause a lookup.
+- Raise `ACARSHub.MaxConcurrentRequests` (1 when unset) to work on several
+  messages at once. They can then finish out of order.
+- `MessageQueueSize` (1000 when unset) is how many wait in memory. Past that,
+  messages are dropped, unless the database is on: then they are saved and done
+  later.
+
+Receivers with rate limits, such as Discord, set their own pace.
