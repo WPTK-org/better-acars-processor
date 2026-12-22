@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/fatih/color"
@@ -60,9 +62,9 @@ func LoadConfig() (warnings []string, err error) {
 		return warnings, fmt.Errorf("unable to read %s: %w", configFilePath, err)
 	}
 
+	warnings = append(warnings, renameOldOptions(&config)...)
 	// Every problem is reported, not only the first.
 	invalid := checkOptions(config)
-	warnings = append(warnings, renameOldOptions(&config)...)
 	applyDefaults(&config)
 	warnings = append(warnings, stepWarnings(config)...)
 
@@ -92,12 +94,8 @@ func checkOptions(c Config) (errs error) {
 		}
 	}
 	for i, step := range c.Steps {
-		b := step.Filter.Builtin
-		if b.DuplicateWindowSeconds < 0 {
-			errs = errors.Join(errs, fmt.Errorf("step %d: DuplicateWindowSeconds: %d is negative (0 turns it off)", i+1, b.DuplicateWindowSeconds))
-		}
-		if b.MaxAgeSeconds < 0 {
-			errs = errors.Join(errs, fmt.Errorf("step %d: MaxAgeSeconds: %d is negative (0 turns it off)", i+1, b.MaxAgeSeconds))
+		for _, err := range checkFilter(step.Filter.Builtin) {
+			errs = errors.Join(errs, fmt.Errorf("step %d: %w", i+1, err))
 		}
 		for _, annotator := range []struct{ name, reference string }{
 			{"Tar1090", step.Annotate.Tar1090.ReferenceGeolocation},
@@ -114,21 +112,88 @@ func checkOptions(c Config) (errs error) {
 	return errs
 }
 
+// checkFilter reports built-in filter settings that cannot do what they say: a
+// check that can never run, or that filters every message or none.
+func checkFilter(b BuiltinFilter) (errs []error) {
+	fail := func(format string, args ...any) {
+		errs = append(errs, fmt.Errorf(format, args...))
+	}
+	if !reflect.DeepEqual(b, BuiltinFilter{}) && !slices.ContainsFunc(NonZeroFields(b), func(name string) bool {
+		return name != "FilterOnFailure" && name != "Invert"
+	}) {
+		fail("the filter sets no check, only how checks behave")
+	}
+	for _, list := range []struct {
+		name  string
+		terms []string
+	}{
+		{"Labels", b.Labels},
+		{"RequireAllTerms", b.RequireAllTerms},
+		{"RequireAllRegexMatches", b.RequireAllRegexMatches},
+	} {
+		if list.terms != nil && len(list.terms) == 0 {
+			fail("%s: the list is empty", list.name)
+		}
+	}
+	for _, some := range []struct {
+		name  string
+		count int
+		terms []string
+	}{
+		{"RequireTerms", b.RequireTerms.Count, b.RequireTerms.Terms},
+		{"RequireRegexMatches", b.RequireRegexMatches.Count, b.RequireRegexMatches.Terms},
+	} {
+		switch {
+		case some.count == 0 && some.terms == nil: // not used
+		case len(some.terms) == 0:
+			fail("%s: Terms is empty", some.name)
+		case some.count < 1 || some.count > len(some.terms):
+			fail("%s: Count is %d, it must be from 1 to %d, the number of Terms", some.name, some.count, len(some.terms))
+		}
+	}
+	if similar := b.PreviousMessageSimilarity; !reflect.ValueOf(similar).IsZero() {
+		if !(similar.Similarity > 0 && similar.Similarity <= 1) {
+			fail("PreviousMessageSimilarity: Similarity is %g, it must be above 0 and at most 1", similar.Similarity)
+		}
+		if similar.MaximumLookBehind < 0 {
+			fail("PreviousMessageSimilarity: MaximumLookBehind: %d is negative", similar.MaximumLookBehind)
+		}
+	}
+	for _, number := range []struct {
+		name  string
+		value float64
+	}{
+		{"DictionaryPhraseLengthMinimum", float64(b.DictionaryPhraseLengthMinimum)},
+		{"Frequency", b.Frequency},
+		{"AboveDistanceNm", b.AboveDistanceNm},
+		{"BelowDistanceNm", b.BelowDistanceNm},
+		{"AboveDistanceMi", b.AboveDistanceMi},
+		{"BelowDistanceMi", b.BelowDistanceMi},
+		{"DuplicateWindowSeconds", float64(b.DuplicateWindowSeconds)},
+		{"MaxAgeSeconds", float64(b.MaxAgeSeconds)},
+	} {
+		if number.value < 0 {
+			fail("%s: %g is negative (0 turns it off)", number.name, number.value)
+		}
+	}
+	return errs
+}
+
 // renameOldOptions moves options given by their old names to the new ones, so
 // the filters only know the new names. checkKeys reports the old names.
 func renameOldOptions(c *Config) (warnings []string) {
 	for i := range c.Steps {
 		b := &c.Steps[i].Filter.Builtin
-		rename := func(oldName, newName string, oldValue, newValue *float64) {
-			if *oldValue == 0 {
+		rename := func(oldName, newName string, oldValue, newValue **float64) {
+			if *oldValue == nil {
 				return
 			}
-			if *newValue == 0 {
+			if *newValue == nil {
 				*newValue = *oldValue
 			} else {
 				warnings = append(warnings, fmt.Sprintf("step %d: both %s and %s are set, using %s", i+1, oldName, newName, newName))
 			}
-			*oldValue = 0
+			*oldValue = nil
 		}
 		rename("AboveSignaldBm", "AboveSignaldB", &b.AboveSignaldBm, &b.AboveSignaldB)
 		rename("BelowSignaldBm", "BelowSignaldB", &b.BelowSignaldBm, &b.BelowSignaldB)

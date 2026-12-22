@@ -36,6 +36,12 @@ The tagged commit must be on `main`. Release notes are in
   beta it is only a warning; a later release rejects it. A key in the wrong
   case (`loglevel`) is still used, with a warning, unless the right one is also
   there; a later release rejects it too.
+- Built-in filter settings that cannot work now stop the program: a filter with
+  only `Invert` or `FilterOnFailure`; an empty list; `RequireTerms` or
+  `RequireRegexMatches` with no `Terms`, or a `Count` (also when left out)
+  outside 1 to the number of terms; a `Similarity` outside 0 to 1; and negative
+  numbers. Some of these filtered every message and others none.
+- `AboveSignaldB: 0` and `BelowSignaldB: 0` are now used. They were ignored.
 
 ## Unreleased: outside calls, receivers and lookups
 
