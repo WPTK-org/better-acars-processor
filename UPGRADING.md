@@ -14,6 +14,13 @@ release leaves it alone. Any other `v*` tag name fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Unreleased: inputs, ADS-B providers and routes
+
+- The `Tar1090` and `ADSB` annotators remember what they were told. ADS-B
+  Exchange is asked about the same aircraft once in 30 seconds, whether or not
+  it knew it, and tar1090's list is read at most once a second. A failed
+  request is not remembered. A position can therefore be up to that old.
+
 ## Unreleased: one message path
 
 - The startup warning that a webhook template "puts a value in without json" no

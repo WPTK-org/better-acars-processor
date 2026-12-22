@@ -150,12 +150,12 @@ func (as *AnnotateStep) modules() []Annotator {
 	return []Annotator{&as.ADSB, &as.Tar1090}
 }
 
-func (as AnnotateStep) Annotate(m APMessage) APMessage {
+func (as AnnotateStep) Annotate(s *store, m APMessage) APMessage {
 	for _, a := range as.modules() {
 		if !a.Configured() {
 			continue
 		}
-		nm, err := a.Annotate(m)
+		nm, err := a.Annotate(s, m)
 		if err != nil {
 			log.Warn(Attention(fmt.Sprintf("%s: %s", a.Name(), err)))
 		}

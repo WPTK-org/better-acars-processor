@@ -123,59 +123,45 @@ func NormalizeAircraftRegistration(reg string) string {
 	return strings.ToLower(reg)
 }
 
-// SingleAircraftQuery finds an aircraft in tar1090's list by ICAO address or,
-// failing that, by registration. Either may be empty. source is nil if it is not
-// there. Neither value is sent to tar1090.
-func (a Tar1090Annotator) SingleAircraftQuery(icao, reg string) (aircraft TJSONAircraft, source map[string]json.RawMessage, err error) {
-	reg = NormalizeAircraftRegistration(reg)
-	// An empty value would match every aircraft without one.
-	if icao == "" && reg == "" {
-		return aircraft, nil, nil
-	}
-	address, err := url.Parse(a.URL)
-	if err != nil {
-		return aircraft, nil, redactError(err)
-	}
-	address = address.JoinPath("data", "aircraft.json")
-	query := address.Query()
-	query.Set("_", strconv.FormatInt(time.Now().Unix(), 10)) // defeats caches
-	address.RawQuery = query.Encode()
-	req, err := newRequest("GET", address.String(), nil)
-	if err != nil {
-		return aircraft, nil, err
-	}
+type snapshotKey struct{}
 
-	log.Debug(Aside("%s: making call to tar1090", a.Name()))
-	body, _, err := doRequest(req, aircraftJSONLimit)
-	if err != nil {
-		return aircraft, nil, err
-	}
-	// Entries are read one at a time: one that does not fit must not hide the
-	// others.
-	var feed struct {
-		Aircraft []json.RawMessage `json:"aircraft"`
-	}
-	if err := json.Unmarshal(body, &feed); err != nil {
-		return aircraft, nil, err
-	}
-	var match json.RawMessage
-	for _, entry := range feed.Aircraft {
+// tarEntry is one aircraft of a list, as far as it is matched on.
+type tarEntry struct {
+	hex, registration string
+	raw               json.RawMessage
+}
+
+// readEntries reads a list of aircraft, one at a time: one that does not fit
+// must not hide the others.
+func readEntries(annotator string, list []json.RawMessage) []tarEntry {
+	entries := make([]tarEntry, 0, len(list))
+	for _, raw := range list {
 		var found TJSONAircraft
-		if err := json.Unmarshal(entry, &found); err != nil {
-			log.Debug(Aside("%s: skipping an aircraft: %s", a.Name(), err))
+		if err := json.Unmarshal(raw, &found); err != nil {
+			log.Debug(Aside("%s: skipping an aircraft: %s", annotator, err))
 			continue
 		}
-		if icao != "" && strings.EqualFold(found.Hex, icao) {
-			match = entry
+		entries = append(entries, tarEntry{found.Hex, NormalizeAircraftRegistration(found.Registration), raw})
+	}
+	return entries
+}
+
+// matchAircraft finds an aircraft in a list by ICAO address or, failing that,
+// by registration. Either may be empty. source is nil if it is not there.
+func matchAircraft(entries []tarEntry, icao, reg string) (aircraft TJSONAircraft, source map[string]json.RawMessage, err error) {
+	reg = NormalizeAircraftRegistration(reg)
+	var match json.RawMessage
+	for _, entry := range entries {
+		if icao != "" && strings.EqualFold(entry.hex, icao) {
+			match = entry.raw
 			break
 		}
-		// Strip spaces and periods
-		if match == nil && reg != "" && NormalizeAircraftRegistration(found.Registration) == reg {
-			match = entry
+		// An empty value would match every aircraft without one.
+		if match == nil && reg != "" && entry.registration == reg {
+			match = entry.raw
 		}
 	}
 	if match == nil {
-		log.Debug(Aside("%s: aircraft not found", a.Name()))
 		return aircraft, nil, nil
 	}
 	if err := json.Unmarshal(match, &aircraft); err != nil {
@@ -187,6 +173,59 @@ func (a Tar1090Annotator) SingleAircraftQuery(icao, reg string) (aircraft TJSONA
 	useLastPosition(&aircraft, source)
 	aircraft.Callsign = strings.TrimSpace(aircraft.Callsign)
 	return aircraft, source, nil
+}
+
+// snapshot is tar1090's list of aircraft, read at most once a second.
+func (a Tar1090Annotator) snapshot(s *store) ([]tarEntry, error) {
+	address, err := url.Parse(a.URL)
+	if err != nil {
+		return nil, redactError(err)
+	}
+	address = address.JoinPath("data", "aircraft.json")
+	cache := keep(s, snapshotKey{}, newTTLCache[[]tarEntry])
+	key := address.String()
+	if entries, ok := cache.get(key); ok {
+		return entries, nil
+	}
+	query := address.Query()
+	query.Set("_", strconv.FormatInt(time.Now().Unix(), 10)) // defeats caches
+	address.RawQuery = query.Encode()
+	req, err := newRequest("GET", address.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	log.Debug(Aside("%s: making call to tar1090", a.Name()))
+	body, _, err := doRequest(req, aircraftJSONLimit)
+	if err != nil {
+		return nil, err
+	}
+	var feed struct {
+		Aircraft []json.RawMessage `json:"aircraft"`
+	}
+	if err := json.Unmarshal(body, &feed); err != nil {
+		return nil, err
+	}
+	entries := readEntries(a.Name(), feed.Aircraft)
+	cache.put(key, entries, tar1090Lifetime)
+	return entries, nil
+}
+
+// SingleAircraftQuery finds an aircraft in tar1090's list, as matchAircraft
+// does. Neither value is sent to tar1090.
+func (a Tar1090Annotator) SingleAircraftQuery(s *store, icao, reg string) (aircraft TJSONAircraft, source map[string]json.RawMessage, err error) {
+	if icao == "" && NormalizeAircraftRegistration(reg) == "" {
+		return aircraft, nil, nil
+	}
+	entries, err := a.snapshot(s)
+	if err != nil {
+		return aircraft, nil, err
+	}
+	aircraft, source, err = matchAircraft(entries, icao, reg)
+	if source == nil && err == nil {
+		log.Debug(Aside("%s: aircraft not found", a.Name()))
+	}
+	return aircraft, source, err
 }
 
 // useLastPosition fills in a position tar1090 has moved to lastPosition because
@@ -206,14 +245,14 @@ func useLastPosition(aircraft *TJSONAircraft, source map[string]json.RawMessage)
 	source["lat"], source["lon"], source["seen_pos"] = last["lat"], last["lon"], last["seen_pos"]
 }
 
-func (a Tar1090Annotator) Annotate(m APMessage) (APMessage, error) {
+func (a Tar1090Annotator) Annotate(s *store, m APMessage) (APMessage, error) {
 	tailcode := GetAPMessageCommonFieldAsString(m, "TailCode")
 	icao := GetAPMessageCommonFieldAsString(m, "ICAO")
 	if tailcode == "" && icao == "" {
 		log.Debug(Aside("%s: did not find a tail code or ICAO address in message, this is not unusual", a.Name()))
 		return m, nil
 	}
-	aircraftInfo, source, err := a.SingleAircraftQuery(icao, tailcode)
+	aircraftInfo, source, err := a.SingleAircraftQuery(s, icao, tailcode)
 	if err != nil {
 		return m, fmt.Errorf("error finding aircraft position from tar1090: %w", err)
 	}

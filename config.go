@@ -372,7 +372,8 @@ type fieldSetting struct {
 // means additional fields and values.
 type Annotator interface {
 	Module
-	Annotate(APMessage) (APMessage, error)
+	// Annotate keeps in the store what it needs for the next message.
+	Annotate(*store, APMessage) (APMessage, error)
 	// Every field the annotator can add.
 	GetDefaultFields() []string
 	// Empty values of what the annotator reads.
