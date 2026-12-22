@@ -170,8 +170,7 @@
       "properties": {
         "ColorOutput": {
           "type": "boolean",
-          "description": "Force whether or not color output is used.",
-          "default": true
+          "description": "Whether to colour the log. Unset colours it only when it goes to a terminal."
         },
         "Database": {
           "$ref": "#/$defs/ACARSProcessorDatabaseConfig",

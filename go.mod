@@ -8,6 +8,7 @@ require (
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/invopop/jsonschema v0.14.0
 	github.com/jftuga/geodist v1.1.0
+	github.com/mattn/go-isatty v0.0.24
 	github.com/mattn/go-mastodon v0.0.13
 	github.com/mcuadros/go-defaults v1.2.0
 	github.com/ncruces/go-sqlite3/gormlite v0.34.0
@@ -30,7 +31,6 @@ require (
 	github.com/jinzhu/now v1.1.5 // indirect
 	github.com/kr/pretty v0.3.1 // indirect
 	github.com/mattn/go-colorable v0.1.16 // indirect
-	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-sqlite3 v0.39.0 // indirect
 	github.com/ncruces/go-sqlite3-wasm/v6 v6.8.35500 // indirect
 	github.com/ncruces/julianday v1.0.0 // indirect

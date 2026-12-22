@@ -4,8 +4,8 @@
 
 # These control acars-processor itself.
 ACARSProcessorSettings:
-    # Force whether or not color output is used.
-    ColorOutput: true
+    # Whether to colour the log. Unset colours it only when it goes to a terminal.
+    ColorOutput: false
     # Database configuration
     Database:
         # Whether or not to use a database to save messages.

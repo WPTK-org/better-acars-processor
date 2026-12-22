@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/fatih/color"
 	log "github.com/sirupsen/logrus"
 	"gomodules.xyz/envsubst"
 	"sigs.k8s.io/yaml"
@@ -22,7 +21,8 @@ import (
 func ConfigureLogging() {
 	log.SetFormatter(&log.TextFormatter{
 		FullTimestamp:    true,
-		ForceColors:      config.ACARSProcessorSettings.ColorOutput,
+		ForceColors:      colorOutput(),
+		DisableColors:    !colorOutput(),
 		DisableTimestamp: config.ACARSProcessorSettings.LogHideTimestamps,
 	})
 	loglevel := strings.ToLower(config.ACARSProcessorSettings.LogLevel)
@@ -30,9 +30,6 @@ func ConfigureLogging() {
 		log.SetLevel(l)
 	} else {
 		log.SetLevel(log.InfoLevel)
-	}
-	if config.ACARSProcessorSettings.ColorOutput {
-		color.NoColor = false
 	}
 }
 
@@ -310,8 +307,8 @@ type Config struct {
 }
 
 type ACARSProcessorSettings struct {
-	// Force whether or not color output is used.
-	ColorOutput bool `json:",omitempty" jsonschema:"default=true" default:"true"`
+	// Whether to colour the log. Unset colours it only when it goes to a terminal.
+	ColorOutput *bool `json:",omitempty" default:"false"`
 	// Database configuration
 	Database ACARSProcessorDatabaseConfig `json:",omitempty"`
 	// Set logging verbosity.

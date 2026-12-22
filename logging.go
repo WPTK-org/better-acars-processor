@@ -7,27 +7,34 @@ import (
 )
 
 var (
-	resetColor = color.New(color.Reset).Sprint("")
-	fgGreen    = color.New(color.FgGreen)
-	fgMagenta  = color.New(color.FgMagenta)
-	fgCyan     = color.New(color.FgCyan)
-	fgYellow   = color.New(color.FgYellow)
-	darkGrey   = color.RGB(90, 90, 90)
-	bio        = color.New(color.Bold, color.Italic)
+	fgGreen   = color.New(color.FgGreen)
+	fgMagenta = color.New(color.FgMagenta)
+	fgCyan    = color.New(color.FgCyan)
+	fgYellow  = color.New(color.FgYellow)
+	darkGrey  = color.RGB(90, 90, 90)
+	bio       = color.New(color.Bold, color.Italic)
 )
 
+// colorOutput is whether the log is coloured. It is not until the config says
+// so or applyDefaults finds a terminal.
+func colorOutput() bool {
+	on := config.ACARSProcessorSettings.ColorOutput
+	return on != nil && *on
+}
+
 // Render n strings using c color, returning a string with color escape sequences
-func ColorSprintf(c color.Color, n ...any) (rs string) {
-	if config.ACARSProcessorSettings.ColorOutput {
+func ColorSprintf(c color.Color, n ...any) string {
+	if colorOutput() {
 		c.EnableColor()
+	} else {
+		c.DisableColor()
 	}
 	if len(n) == 1 {
 		// Simple message
-		return c.Sprint(n[0].(string)) + resetColor
-	} else {
-		// Message with formatting
-		return c.Sprint(fmt.Sprintf(n[0].(string), n[1:]...)) + resetColor
+		return c.Sprint(n[0].(string))
 	}
+	// Message with formatting
+	return c.Sprint(fmt.Sprintf(n[0].(string), n[1:]...))
 }
 
 // green

@@ -73,6 +73,10 @@ The tagged commit must be on `main`. Release notes are in
   ```
 
   with `URL: file:/run/secrets/discord_webhook` in the config.
+- `ColorOutput` unset colours the log only when standard error is a terminal,
+  so files and `docker logs` get no escape codes. `true` and `false` force it on
+  or off. Copies of the old example config set `true`; remove that line to get
+  the new behaviour.
 - `AboveSignaldB: 0` and `BelowSignaldB: 0` are now used. They were ignored.
 
 ## Unreleased: outside calls, receivers and lookups
