@@ -29,14 +29,21 @@ func rgbForString(s string) int {
 	return int(new(big.Int).SetBytes(hash[:3]).Uint64()) //nolint:gosec // three bytes fit
 }
 
-// rgbForInt is the 0xRRGGBB color of value on the gradient from 1 to 100.
-func rgbForInt(value int) int {
+// rgbForInt is the 0xRRGGBB color of value on the gradient from 1 to 100 of
+// steps, or of the built-in colors without any.
+func rgbForInt(value int, steps []Color) int {
 	value = max(1, min(value, 100))
-	segmentSize := 100 / (len(colorStops) - 1)
-	segment := (value - 1) / segmentSize
-	t := float64((value-1)%segmentSize) / float64(segmentSize)
+	// Steps run from 1 to 100. The built-in colors stop just short of the last
+	// one, as they always have.
+	span := 99
+	if len(steps) == 0 {
+		steps, span = colorStops, 100
+	}
+	at := (value - 1) * (len(steps) - 1)
+	segment := at / span
+	t := float64(at%span) / float64(span)
 
-	from, to := colorStops[segment], colorStops[segment+1]
+	from, to := steps[segment], steps[min(segment+1, len(steps)-1)]
 	mix := func(a, b uint8) int { return int(uint8(float64(a)*(1-t) + float64(b)*t)) }
 	return mix(from.R, to.R)<<16 | mix(from.G, to.G)<<8 | mix(from.B, to.B)
 }

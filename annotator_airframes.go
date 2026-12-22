@@ -365,11 +365,16 @@ func (a AirframesAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
 // route clearance. No public receiver is ever sent them.
 var airframesRouteFields = []string{"Flight", "FlightAirline", "Origin", "Destination", "Instruction"}
 
-// withoutRoute is a copy of the message without those.
+// withoutRoute is a copy of the message without those or adsbdb's route.
 func withoutRoute(m APMessage) APMessage {
 	without := maps.Clone(m)
 	for _, field := range airframesRouteFields {
 		delete(without, AirframesAnnotator{}.Name()+"."+field)
 	}
+	weather := weatherFromRoute(m)
+	maps.DeleteFunc(without, func(field string, _ any) bool {
+		return strings.HasPrefix(field, "ADSBdbAnnotator.Route.") ||
+			weather && strings.HasPrefix(field, WeatherAnnotator{}.Name()+".")
+	})
 	return without
 }

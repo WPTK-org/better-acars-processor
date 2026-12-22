@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"mime/multipart"
 	"net/http"
 	"reflect"
 	"strings"
@@ -26,6 +27,14 @@ func sentToDiscord(t *testing.T, d DiscordReceiver, m APMessage) string {
 
 func decodeDiscord(t *testing.T, body string) (m DiscordWebhookMessage) {
 	t.Helper()
+	// With a file attached, the message is the form's payload_json.
+	if first, _, isForm := strings.Cut(body, "\r\n"); isForm && strings.HasPrefix(first, "--") {
+		form, err := multipart.NewReader(strings.NewReader(body), first[2:]).ReadForm(1 << 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body = form.Value["payload_json"][0]
+	}
 	if err := json.Unmarshal([]byte(body), &m); err != nil {
 		t.Fatalf("%s: %s", err, body)
 	}
@@ -127,13 +136,13 @@ func TestDiscordColourFromAnyField(t *testing.T) {
 		return decodeDiscord(t, sentToDiscord(t, d, m)).Embeds[0].Color
 	}
 	for _, value := range []any{50.2, int64(50), 50, uint64(50), "50"} {
-		if got, want := colour(value), rgbForInt(50); got != want {
+		if got, want := colour(value), rgbForInt(50, nil); got != want {
 			t.Errorf("%T: colour %d, want %d", value, got, want)
 		}
 	}
 	// 0 is a value, and out of range values are clamped.
 	for value, clamped := range map[float64]int{0: 1, -12.5: 1, 1e300: 100} {
-		if got, want := colour(value), rgbForInt(clamped); got != want {
+		if got, want := colour(value), rgbForInt(clamped, nil); got != want {
 			t.Errorf("%v: colour %d, want %d", value, got, want)
 		}
 	}

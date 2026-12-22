@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -168,8 +170,8 @@ type DiscordReceiver struct {
 	EmbedColorFacetFields []string `default:"[ACARSProcessor.TailCode]"`
 	// Pick a numeric field that sets the embed color on a gradient from 1 to 100. Fractions are rounded and values outside the range count as 1 or 100. No color is taken from a missing or non-numeric field
 	EmbedColorGradientField string `default:"ACARSProcessor.AircraftDistanceNm"`
-	// An array of colors that corresponds with EmbedColorGradientField values
-	EmbedColorGradientSteps []Color `default:"{{R:0,G:100,B:0}}"`
+	// The colors of the EmbedColorGradientField gradient, each with R, G and B from 0 to 255. They are spread evenly from value 1 to value 100 and the colors between are mixed; a single color is used for every value. Unset uses the built-in gradient from blue through purple, amber and orange to pink.
+	EmbedColorGradientSteps []Color
 	// Surround fields with message content with backticks so they are monospaced and stand out. Only without MessageGoTemplate; in a template use `code`.
 	FormatText bool `jsonschema:"default=false" default:"true"`
 	// Add Discord-specific formatting to show human-readable instants from timestamps. Only without MessageGoTemplate; in a template use `ts`.
@@ -396,7 +398,7 @@ func (d DiscordReceiver) Send(s *store, delivery Delivery) (string, error) {
 			color = rgbForString(embedColorString)
 		}
 		if haveColorValue {
-			color = rgbForInt(embedColorValue)
+			color = rgbForInt(embedColorValue, d.EmbedColorGradientSteps)
 		}
 		var image *DiscordThumbnail
 		if thumbnail != "" {
@@ -435,6 +437,11 @@ func (d DiscordReceiver) Send(s *store, delivery Delivery) (string, error) {
 			mentions.Roles = []string{d.EmergencyRoleID}
 		}
 	}
+	// One post holds only maxContent: a longer text also goes as a file.
+	var attached string
+	if full := title + content + signature; !d.Embed && utf16Len(full) > maxContent {
+		attached = full
+	}
 	message := DiscordWebhookMessage{
 		Content: truncate(title+content, signature, maxContent),
 		// This will be an empty slice if embeds are not enabled
@@ -442,8 +449,8 @@ func (d DiscordReceiver) Send(s *store, delivery Delivery) (string, error) {
 		AllowedMentions: mentions,
 	}
 
-	var buff bytes.Buffer
-	if err := json.NewEncoder(&buff).Encode(message); err != nil {
+	body, contentType, err := discordBody(message, attached)
+	if err != nil {
 		return "", err
 	}
 	// Discord only says what the post's ID is when asked to wait for it.
@@ -451,12 +458,11 @@ func (d DiscordReceiver) Send(s *store, delivery Delivery) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	req, err := newRequest("POST", address, &buff)
+	req, err := newRequest("POST", address, body)
 	if err != nil {
 		return "", err
 	}
-	// Hardcoded for now because most webhooks will be JSON
-	req.Header.Add("Content-Type", "application/json")
+	req.Header.Add("Content-Type", contentType)
 
 	log.Debug(Aside("%s: calling receiver", d.Name()))
 	reply, err := postToDiscord(s, req, delivery.stop)
@@ -469,6 +475,34 @@ func (d DiscordReceiver) Send(s *store, delivery Delivery) (string, error) {
 	// A reply without an ID is still a post; it just cannot be taken down.
 	_ = json.Unmarshal(reply, &posted)
 	return posted.ID, nil
+}
+
+// discordBody is the body of a webhook post and its Content-Type: the message
+// as JSON, or, with text to attach, a form holding both.
+func discordBody(message DiscordWebhookMessage, attached string) (*bytes.Buffer, string, error) {
+	payload, err := json.Marshal(message)
+	if err != nil {
+		return nil, "", err
+	}
+	if attached == "" {
+		return bytes.NewBuffer(payload), "application/json", nil
+	}
+	body := &bytes.Buffer{}
+	form := multipart.NewWriter(body)
+	if err := form.WriteField("payload_json", string(payload)); err != nil {
+		return nil, "", err
+	}
+	file, err := form.CreateFormFile("files[0]", "message.txt")
+	if err != nil {
+		return nil, "", err
+	}
+	if _, err := io.WriteString(file, attached); err != nil {
+		return nil, "", err
+	}
+	if err := form.Close(); err != nil {
+		return nil, "", err
+	}
+	return body, form.FormDataContentType(), nil
 }
 
 // discordURL adds a path and parameters to a webhook URL, which may have some

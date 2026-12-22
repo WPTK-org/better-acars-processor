@@ -8,7 +8,7 @@ import (
 )
 
 func TestMastodonStatusIsCut(t *testing.T) {
-	link := "https://example.invalid/" + strings.Repeat("q", 700)
+	link := "https://example.com/" + strings.Repeat("q", 700)
 	for name, tc := range map[string]struct {
 		limit      int
 		text, want string

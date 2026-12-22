@@ -2289,7 +2289,7 @@
             "$ref": "#/$defs/Color"
           },
           "type": "array",
-          "description": "An array of colors that corresponds with EmbedColorGradientField values"
+          "description": "The colors of the EmbedColorGradientField gradient, each with R, G and B from 0 to 255. They are spread evenly from value 1 to value 100 and the colors between are mixed; a single color is used for every value. Unset uses the built-in gradient from blue through purple, amber and orange to pink."
         },
         "FormatText": {
           "type": "boolean",
@@ -2628,7 +2628,7 @@
         },
         "KeepPartialBlocks": {
           "type": "boolean",
-          "description": "Keep blocks that are only part of a longer message, marked partial. By default only whole messages are kept.",
+          "description": "Keep parts of longer messages as well as whole messages, and mark them as partial. A partial message holds only some of the text, so it can affect filter results: a filter that looks for words can miss them, and one that compares messages can treat the parts and the whole differently. Off by default.",
           "default": false
         },
         "KeepDuplicateBlocks": {
@@ -2854,7 +2854,7 @@
         "MaxCharacters": {
           "type": "integer",
           "minimum": 0,
-          "description": "Longest post the server takes, in characters; a longer one is cut. A link counts as 23. Unset means 500.",
+          "description": "Longest post the server takes, in characters; a longer one is cut. A web address counts as 23. Unset means 500.",
           "default": 500
         },
         "PostGoTemplate": {

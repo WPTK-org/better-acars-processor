@@ -68,7 +68,7 @@ func LoadConfig() (warnings []string, err error) {
 		return warnings, fmt.Errorf("unable to replace environment variables: %w", err)
 	}
 
-	decode, keyWarnings := checkKeys([]byte(envEvalYaml))
+	decode, keyWarnings, keyErr := checkKeys([]byte(envEvalYaml))
 	warnings = append(warnings, keyWarnings...)
 
 	// Marshal the YAML config into the config struct. A value of the wrong type
@@ -78,14 +78,14 @@ func LoadConfig() (warnings []string, err error) {
 	if decodeErr != nil {
 		decodeErr = fmt.Errorf("unable to read %s: %w", configFilePath, decodeErr)
 		if !errors.As(decodeErr, &wrongType) {
-			return warnings, decodeErr
+			return warnings, errors.Join(keyErr, decodeErr)
 		}
 	}
 
 	warnings = append(warnings, renameOldOptions(&config)...)
 	unreadable := readSecretFiles(&config, filepath.Dir(configFilePath))
 	// Every problem is reported, not only the first.
-	invalid := errors.Join(unreadable, checkOptions(config))
+	invalid := errors.Join(keyErr, unreadable, checkOptions(config))
 	if invalid != nil {
 		invalid = fmt.Errorf("bad option in %s:\n%w", configFilePath, invalid)
 	}
@@ -658,6 +658,10 @@ func (s *ProcessingStep) modules() (modules []Module) {
 }
 
 func (p PublicPosting) isPublic() bool { return p.Public }
+
+// pointlessAllow tells whether unredacted posting is accepted for a receiver
+// that is not marked Public.
+func (p PublicPosting) pointlessAllow() bool { return p.AllowUnredactedPublic && !p.Public }
 
 // unredactedPublic tells whether the receiver is public without the user having
 // accepted that messages are sent as received.

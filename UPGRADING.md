@@ -54,6 +54,37 @@ The tagged commit must be on `main`. Release notes are in
 
 ## Unreleased
 
+Check these before you restart:
+
+- `Public` and `AllowUnredactedPublic` are read only under a receiver, such as
+  `Send.Discord`. Anywhere else, at any spelling of the case, the program now
+  does not start: it used to warn and treat the feed as private. To share them
+  between receivers, put the anchor under a top-level key starting `x-` and
+  merge it with `<<:`. Run `-check` to find them. `Public:` with no value is an
+  error too.
+- A key set twice in one mapping, including two `<<:` lines, now stops the
+  program. Before, one of them silently replaced the other. Merge several
+  anchors with `<<: [*a, *b]`.
+- Merges follow the YAML rule wherever the `<<:` line is: a mapping's own keys
+  win over merged ones, and in a list the earlier anchor wins. Before, a `<<:`
+  written after a key replaced it. A merge replaces a whole block such as
+  `Webhook:`, it does not combine the two.
+- A second YAML document, anything after a `---` line that follows settings, now
+  stops the program. It was never read. A `!!binary` key stops it too.
+- A plain (`Embed: false`) Discord post whose text is over 2,000 characters now
+  carries the whole text as an attached file, `message.txt`. The file has every
+  field, including ones that used to be cut off, such as the raw decoder fields
+  and the station ID. If the channel is public, choose what is sent with a
+  `Filter` step's `SelectedFields`.
+- Mastodon posts are cut by a stricter count of links: an address without a
+  common ending such as `.com`, or not after a space, counts as written.
+- Discord's `EmbedColorGradientSteps` now does something. A config that lists
+  colors there, such as the green, yellow and red of
+  `config_all_options.yaml`, gets those colors from now on. Remove the list to
+  keep the built-in gradient.
+- `/api/messages` and `/events` no longer carry the `ADSBdbAnnotator.Route`
+  fields, or weather for the destination of an adsbdb route.
+
 The new annotators are off until you turn them on. See
 [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md) before using a new source.
 
@@ -278,7 +309,8 @@ set under `ACARSProcessorSettings.ACARSHub.Intake`:
 If your receiver misses one block of a long VDLM2 message, the decoder cannot
 join it, and acars_router does not say so. The earlier blocks are dropped as
 partial and the last one is processed alone, not marked partial. Set
-`KeepPartialBlocks: true` if you need the earlier pieces.
+`KeepPartialBlocks: true` if you need the earlier pieces. Partial messages can
+affect filter results: a filter sees only that part of the text.
 
 Link control frames are always dropped. Blocks received out of sequence are
 kept and marked partial; `DropOutOfSequence: true` drops them.

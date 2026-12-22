@@ -31,6 +31,34 @@ All notable changes to this project are recorded here. The format follows
 
 - CPDLC replies that only say `WILCO` or `ROGER` are dropped unless
   `Intake.KeepCPDLCAcknowledgments` is on. See [UPGRADING.md](UPGRADING.md).
+- A `Public` or `AllowUnredactedPublic` key anywhere but in a receiver's
+  settings, or in a top-level `x-` anchor merged into them, stops the program. It
+  used to be ignored with a warning, which left a public feed treated as
+  private. A config with too many aliases to check stops it too, as does
+  `Public` with no value. `AllowUnredactedPublic` without `Public` is warned
+  about.
+- A key set twice in one mapping, including a second `<<`, stops the program,
+  as does a second YAML document or a `!!binary` key.
+- With `ACARSHub.Intake.KeepPartialBlocks` on, the program warns at startup that
+  partial messages can affect filter results.
+
+### Fixed
+
+- A plain (`Embed: false`) Discord message over 2,000 characters lost its later
+  fields. It is still one post, cut as before, with the whole text attached as
+  `message.txt`.
+- Mastodon: anything starting `http://` was counted as 23 characters, so a long
+  string that is not a link could make a post too long to be taken. Only what
+  Mastodon takes for a link counts as 23 now.
+- Discord's `EmbedColorGradientSteps` was never used. The gradient now takes
+  the listed colors; without any it is the built-in one.
+- `/api/messages` and `/events` showed the `ADSBdbAnnotator.Route` fields. They
+  are left out, as for a public receiver.
+- A `<<` merge written after a key replaced it, which could make a public
+  receiver private. A mapping's own keys now win wherever the merge is, and a
+  quoted `"<<"` is not a merge.
+- `/api/messages` and `/events` showed the weather for the destination of an
+  adsbdb route.
 
 ## [3.0.0]
 

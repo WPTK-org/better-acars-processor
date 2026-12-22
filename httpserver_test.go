@@ -129,6 +129,55 @@ func TestFeed(t *testing.T) {
 	}
 }
 
+// The server has no login: no looked-up route is shown there.
+func TestFeedHasNoRoute(t *testing.T) {
+	feed := &messageFeed{}
+	events, _ := feed.subscribe()
+	feed.publish(APMessage{
+		"ADSBdbAnnotator.Route.Destination.ICAOCode": "KAAA",
+		"ADSBdbAnnotator.Route.Callsign":             "XX1",
+		"AirframesAnnotator.Destination":             "KBBB",
+		"ADSBdbAnnotator.Credit":                     "kept",
+	}, 0, "")
+	_, body := get(t, httpHandler(feed, func() int { return 0 }, false), "x", "/api/messages")
+	for name, got := range map[string]string{"/api/messages": body, "/events": string(<-events)} {
+		if strings.Contains(got, "Route.") || strings.Contains(got, "KBBB") || !strings.Contains(got, "kept") {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+}
+
+// Weather for the airport of an adsbdb route gives the destination away.
+func TestFeedHasNoRouteWeather(t *testing.T) {
+	adsbdb := []ProcessingStep{{Annotate: AnnotateStep{ADSBdb: ADSBdbAnnotator{Enabled: true}}}}
+	for name, tc := range map[string]struct {
+		steps  []ProcessingStep
+		source any
+		shown  bool
+	}{
+		"from the route":            {adsbdb, "ADSBdb route", false},
+		"from the message":          {adsbdb, "message", true},
+		"source removed":            {adsbdb, nil, false},
+		"source removed, no adsbdb": {nil, nil, true},
+	} {
+		useConfig(t, Config{Steps: tc.steps})
+		m := APMessage{"WeatherAnnotator.Station": "KAAA", "WeatherAnnotator.METAR": "KAAA 1", "Other": "kept"}
+		if tc.source != nil {
+			m["WeatherAnnotator.Source"] = tc.source
+		}
+		feed := &messageFeed{}
+		feed.publish(m, 0, "")
+		got := string(feed.recent[0])
+		if strings.Contains(got, "KAAA") != tc.shown || !strings.Contains(got, "kept") {
+			t.Errorf("%s: %s", name, got)
+		}
+		// Receivers still get it.
+		if m["WeatherAnnotator.METAR"] != "KAAA 1" {
+			t.Errorf("%s: the message was changed", name)
+		}
+	}
+}
+
 // Events are streamed, and a stop ends the stream and the server.
 func TestEventsAndShutdown(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
