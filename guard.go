@@ -83,10 +83,13 @@ func guardedDial(dialer net.Dialer) func(context.Context, string, string) (net.C
 	}
 }
 
-// checkAllowedAddresses reports entries that look like a range and are not one.
+// checkAllowedAddresses reports entries that could never match: a range that is
+// not one, or one with a port or brackets.
 func checkAllowedAddresses(allowed []string) (errs error) {
 	for _, a := range allowed {
-		if _, err := netip.ParsePrefix(a); err != nil && strings.Contains(a, "/") {
+		_, notRange := netip.ParsePrefix(a)
+		_, _, noPort := net.SplitHostPort(a)
+		if notRange != nil && strings.Contains(a, "/") || noPort == nil || strings.HasPrefix(a, "[") {
 			errs = errors.Join(errs, fmt.Errorf("AllowedPrivateAddresses: %q is not a host name, address or range such as 192.168.1.0/24", a))
 		}
 	}

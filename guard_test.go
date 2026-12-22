@@ -72,10 +72,18 @@ func TestAllowedHostName(t *testing.T) {
 	}
 }
 
+// An entry that could never match is an error: a range that is not one, or a
+// port, which the list does not take.
 func TestAllowedPrivateAddressesAreChecked(t *testing.T) {
-	err := checkSettings(ACARSProcessorSettings{AllowedPrivateAddresses: []string{"tar1090", "10.0.0.0/33"}})
-	if err == nil || !strings.Contains(err.Error(), "10.0.0.0/33") || strings.Contains(err.Error(), "tar1090") {
-		t.Errorf("got %v", err)
+	for entry, ok := range map[string]bool{
+		"tar1090": true, "192.168.1.5": true, "10.0.0.0/8": true, "::1": true, "fd00::/8": true,
+		"10.0.0.0/33": false, "tar1090:80": false, "192.168.1.5:8080": false, "[::1]:80": false,
+		"[::1]": false, "http://tar1090": false,
+	} {
+		err := checkSettings(ACARSProcessorSettings{AllowedPrivateAddresses: []string{entry}})
+		if (err == nil) != ok || err != nil && !strings.Contains(err.Error(), entry) {
+			t.Errorf("%s: %v", entry, err)
+		}
 	}
 }
 
