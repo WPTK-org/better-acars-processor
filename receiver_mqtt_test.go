@@ -1,22 +1,44 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"encoding/binary"
 	"encoding/json"
+	"io"
 	"net"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/eclipse/paho.golang/packets"
 )
 
-// fakeBroker answers one MQTT 5 client and passes on what it was sent.
+// The MQTT 3.1.1 packet types the fake broker knows.
+const (
+	mqttConnect    = 1
+	mqttPublish    = 3
+	mqttSubscribe  = 8
+	mqttPingReq    = 12
+	mqttDisconnect = 14
+)
+
+type brokerConnect struct {
+	username, password, willTopic, willMessage string
+	willRetain                                 bool
+}
+
+type brokerPublish struct {
+	Topic   string
+	Payload []byte
+	QoS     byte
+	Retain  bool
+}
+
+// fakeBroker answers MQTT 3.1.1 clients and passes on what it was sent.
 type fakeBroker struct {
 	address    string
-	connects   chan *packets.Connect
-	published  chan *packets.Publish
+	connects   chan brokerConnect
+	published  chan brokerPublish
 	subscribed chan string
 	lock       sync.Mutex // the writes and conns
 	conns      []net.Conn
@@ -30,8 +52,8 @@ func newFakeBroker(t *testing.T) *fakeBroker {
 	}
 	b := &fakeBroker{
 		address:    "mqtt://" + listener.Addr().String(),
-		connects:   make(chan *packets.Connect, 10),
-		published:  make(chan *packets.Publish, 100),
+		connects:   make(chan brokerConnect, 10),
+		published:  make(chan brokerPublish, 100),
 		subscribed: make(chan string, 10),
 	}
 	var running sync.WaitGroup
@@ -59,56 +81,93 @@ func newFakeBroker(t *testing.T) *fakeBroker {
 	return b
 }
 
-func (b *fakeBroker) write(conn net.Conn, p *packets.ControlPacket) {
+func (b *fakeBroker) write(conn net.Conn, p ...byte) {
 	b.lock.Lock()
 	defer b.lock.Unlock()
-	_, _ = p.WriteTo(conn)
+	_, _ = conn.Write(p)
+}
+
+// latest is the connection made last.
+func (b *fakeBroker) latest() net.Conn {
+	b.lock.Lock()
+	defer b.lock.Unlock()
+	return b.conns[len(b.conns)-1]
+}
+
+// field takes a length-prefixed field off the front of body.
+func field(body *[]byte) string {
+	n := int(binary.BigEndian.Uint16(*body))
+	f := string((*body)[2 : 2+n])
+	*body = (*body)[2+n:]
+	return f
 }
 
 func (b *fakeBroker) serve(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
+	r := bufio.NewReader(conn)
 	for {
-		p, err := packets.ReadPacket(conn)
+		header, err := r.ReadByte()
 		if err != nil {
 			return
 		}
-		switch c := p.Content.(type) {
-		case *packets.Connect:
-			b.connects <- c
-			b.write(conn, packets.NewControlPacket(packets.CONNACK))
-		case *packets.Publish:
-			b.published <- c
-			if c.QoS == 1 {
-				ack := packets.NewControlPacket(packets.PUBACK)
-				ack.Content.(*packets.Puback).PacketID = c.PacketID
-				b.write(conn, ack)
+		// MQTT writes the length as Go writes an unsigned varint.
+		length, err := binary.ReadUvarint(r)
+		if err != nil {
+			return
+		}
+		body := make([]byte, length)
+		if _, err := io.ReadFull(r, body); err != nil {
+			return
+		}
+		switch header >> 4 {
+		case mqttConnect:
+			field(&body) // the protocol's name
+			flags := body[1]
+			body = body[4:]
+			field(&body) // the client ID
+			c := brokerConnect{willRetain: flags&0x20 != 0}
+			if flags&0x04 != 0 {
+				c.willTopic, c.willMessage = field(&body), field(&body)
 			}
-		case *packets.Subscribe:
-			ack := packets.NewControlPacket(packets.SUBACK)
-			suback := ack.Content.(*packets.Suback)
-			suback.PacketID, suback.Reasons = c.PacketID, []byte{0}
-			b.write(conn, ack)
-			b.subscribed <- c.Subscriptions[0].Topic
-		case *packets.Pingreq:
-			b.write(conn, packets.NewControlPacket(packets.PINGRESP))
-		case *packets.Disconnect:
+			if flags&0x80 != 0 {
+				c.username = field(&body)
+			}
+			if flags&0x40 != 0 {
+				c.password = field(&body)
+			}
+			b.connects <- c
+			b.write(conn, 0x20, 2, 0, 0)
+		case mqttPublish:
+			p := brokerPublish{QoS: header >> 1 & 3, Retain: header&1 != 0, Topic: field(&body)}
+			if p.QoS == 1 {
+				id := body[:2]
+				body = body[2:]
+				b.write(conn, 0x40, 2, id[0], id[1])
+			}
+			p.Payload = body
+			b.published <- p
+		case mqttSubscribe:
+			id := body[:2]
+			body = body[2:]
+			topic := field(&body)
+			b.write(conn, 0x90, 3, id[0], id[1], 0)
+			b.subscribed <- topic
+		case mqttPingReq:
+			b.write(conn, 0xd0, 0)
+		case mqttDisconnect:
 			return
 		}
 	}
 }
 
+// say publishes to the client, at QoS 0 and in under 128 bytes.
 func (b *fakeBroker) say(topic, payload string) {
-	p := packets.NewControlPacket(packets.PUBLISH)
-	publish := p.Content.(*packets.Publish)
-	publish.Topic, publish.Payload = topic, []byte(payload)
-	b.lock.Lock()
-	conn := b.conns[0]
-	b.lock.Unlock()
-	b.write(conn, p)
+	p := []byte{0x30, byte(2 + len(topic) + len(payload)), 0, byte(len(topic))}
+	b.write(b.latest(), append(append(p, topic...), payload...)...)
 }
 
 // next is the next publication, which must be on topic.
-func (b *fakeBroker) next(t *testing.T, topic string) *packets.Publish {
+func (b *fakeBroker) next(t *testing.T, topic string) brokerPublish {
 	t.Helper()
 	select {
 	case p := <-b.published:
@@ -118,7 +177,7 @@ func (b *fakeBroker) next(t *testing.T, topic string) *packets.Publish {
 		return p
 	case <-time.After(5 * time.Second):
 		t.Fatalf("nothing published to %s", topic)
-		return nil
+		return brokerPublish{}
 	}
 }
 
@@ -133,8 +192,7 @@ func TestMQTTReceiver(t *testing.T) {
 		}
 	}
 	connect := <-b.connects
-	if connect.Username != "made-up" || connect.WillTopic != "test/status" ||
-		string(connect.WillMessage) != "offline" || !connect.WillRetain {
+	if connect != (brokerConnect{"made-up", "made-up", "test/status", "offline", true}) {
 		t.Errorf("connect = %+v", connect)
 	}
 	if online := b.next(t, "test/status"); string(online.Payload) != "online" || !online.Retain {
@@ -186,6 +244,34 @@ func TestMQTTHomeAssistant(t *testing.T) {
 	discovery()
 }
 
+// A lost connection is made again without a message to send, and announced.
+func TestMQTTReconnect(t *testing.T) {
+	useConfig(t, Config{})
+	b := newFakeBroker(t)
+	state := newStore()
+	t.Cleanup(state.close)
+	m := MQTTReceiver{Broker: b.address, TopicPrefix: "test", HomeAssistant: true}
+	if err := send(m, state, receivedMessage()); err != nil {
+		t.Fatal(err)
+	}
+	b.next(t, "homeassistant/event/test/config")
+	b.next(t, "test/status")
+	b.next(t, "test/message")
+	<-b.subscribed
+	_ = b.latest().Close()
+	b.next(t, "homeassistant/event/test/config")
+	b.next(t, "test/status")
+	select {
+	case <-b.subscribed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("not subscribed again")
+	}
+	if err := send(m, state, receivedMessage()); err != nil {
+		t.Fatal(err)
+	}
+	b.next(t, "test/message")
+}
+
 // Without a broker the send fails after its tries, and says why without the
 // password.
 func TestMQTTBrokerDown(t *testing.T) {
@@ -198,7 +284,7 @@ func TestMQTTBrokerDown(t *testing.T) {
 	shutdownContext = ctx
 	state := newStore()
 	t.Cleanup(state.close)
-	err := send(MQTTReceiver{Broker: "mqtt://" + address, Password: "made-up-password"}, state, receivedMessage())
+	err := send(MQTTReceiver{Broker: "mqtt://" + address, Username: "made-up", Password: "made-up-password"}, state, receivedMessage())
 	if err == nil || strings.Contains(err.Error(), "made-up-password") {
 		t.Errorf("%v", err)
 	}
@@ -212,7 +298,7 @@ func TestMQTTChecks(t *testing.T) {
 			t.Errorf("%s: %v", broker, got)
 		}
 	}
-	if got := (MQTTReceiver{TopicPrefix: "a/#", QoS: 3}).info().problems; len(got) != 2 {
+	if got := (MQTTReceiver{TopicPrefix: "a/#", QoS: 3, Password: "made-up"}).info().problems; len(got) != 3 {
 		t.Error(got)
 	}
 }

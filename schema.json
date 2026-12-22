@@ -1414,7 +1414,7 @@
         },
         "Broker": {
           "type": "string",
-          "description": "The broker, which must speak MQTT 5 (Mosquitto 1.6 or later does). Use mqtt:// or, for TLS, mqtts://, with the port.",
+          "description": "The broker, which must speak MQTT 3.1.1. Use mqtt:// or, for TLS, mqtts://, with the port.",
           "examples": [
             "mqtt://broker:1883"
           ]
@@ -1425,7 +1425,7 @@
         },
         "Password": {
           "type": "string",
-          "description": "Password that goes with Username."
+          "description": "Password that goes with Username. MQTT 3.1.1 has no password without one."
         },
         "ClientID": {
           "type": "string",

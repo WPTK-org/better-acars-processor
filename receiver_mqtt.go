@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"net"
 	"net/url"
 	"reflect"
 	"regexp"
@@ -16,19 +17,18 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/eclipse/paho.golang/autopaho"
-	"github.com/eclipse/paho.golang/paho"
+	"github.com/at-wat/mqtt-go"
 	log "github.com/sirupsen/logrus"
 )
 
 type MQTTReceiver struct {
 	PublicPosting
 	PublicationDelay
-	// The broker, which must speak MQTT 5 (Mosquitto 1.6 or later does). Use mqtt:// or, for TLS, mqtts://, with the port.
+	// The broker, which must speak MQTT 3.1.1. Use mqtt:// or, for TLS, mqtts://, with the port.
 	Broker string `jsonschema:"required,example=mqtt://broker:1883" default:"mqtt://broker:1883"`
 	// User name, if the broker asks for one.
 	Username string `json:",omitempty"`
-	// Password that goes with Username.
+	// Password that goes with Username. MQTT 3.1.1 has no password without one.
 	Password string `json:",omitempty"`
 	// The client ID to connect with. Unset makes a new one at each start.
 	ClientID string `json:",omitempty"`
@@ -47,6 +47,10 @@ const (
 	homeAssistantStatus = homeAssistantPrefix + "/status"
 	// Longest the announcements, and the goodbye at a stop, may take.
 	mqttAnnounceTimeout = 5 * time.Second
+	mqttKeepAlive       = 30 * time.Second
+	// The wait before connecting again doubles from the first up to the second.
+	mqttRetryFirst = time.Second
+	mqttRetryMost  = 30 * time.Second
 )
 
 var (
@@ -73,6 +77,9 @@ func (m MQTTReceiver) info() moduleInfo {
 	if p := m.TopicPrefix; strings.ContainsAny(p, "+#") || strings.HasSuffix(p, "/") {
 		problem("TopicPrefix %q may not hold + or #, or end in /", p)
 	}
+	if m.Password != "" && m.Username == "" {
+		problem("Password needs a Username")
+	}
 	if m.QoS < 0 || m.QoS > 2 {
 		problem("QoS: %d is not 0, 1 or 2", m.QoS)
 	}
@@ -94,95 +101,170 @@ type mqttKey struct {
 	homeAssistant                                bool
 }
 
-// mqttClient is a connection to a broker, made at the first send. autopaho
-// makes it again whenever it is lost.
+// mqttClient is a connection to a broker, made at the first send and made again
+// whenever it is lost.
 type mqttClient struct {
 	key    mqttKey
 	lock   sync.Mutex
-	conn   *autopaho.ConnectionManager
-	cancel context.CancelFunc
 	closed bool
-	// Closed once the first connection has been announced.
-	announced chan struct{}
-	once      sync.Once
+	// Set once connecting has started: cancel stops it and done says it has.
+	cancel context.CancelFunc
+	done   chan struct{}
+	// The latest connection, and a channel that is closed while it is
+	// announced and in use.
+	conn *mqtt.BaseClient
+	up   chan struct{}
 	// Announcements made because Home Assistant started.
 	births sync.WaitGroup
 	// Why the last attempt to connect failed.
 	failure atomic.Pointer[error]
 }
 
-type mqttPublisher func(context.Context, *paho.Publish) (*paho.PublishResponse, error)
+func newMQTTClient(key mqttKey) *mqttClient {
+	if key.clientID == "" {
+		key.clientID = fmt.Sprintf("%s-%08x", mqttDefaultPrefix, rand.Uint32())
+	}
+	return &mqttClient{key: key, up: make(chan struct{})}
+}
 
-// connection starts connecting, if that has not been done.
-func (c *mqttClient) connection() (*autopaho.ConnectionManager, error) {
+// start starts connecting, if that has not been done.
+func (c *mqttClient) start() error {
 	c.lock.Lock()
 	defer c.lock.Unlock()
 	if c.closed {
-		return nil, errors.New("stopping")
+		return errors.New("stopping")
 	}
-	if c.conn != nil {
-		return c.conn, nil
+	if c.done == nil {
+		// Not shutdownContext: the goodbye is sent after that is cancelled.
+		ctx, cancel := context.WithCancel(context.Background())
+		c.cancel, c.done = cancel, make(chan struct{})
+		go c.run(ctx)
 	}
-	broker, err := url.Parse(c.key.broker)
-	if err != nil {
-		return nil, errors.New("invalid broker address")
-	}
-	clientID := c.key.clientID
-	if clientID == "" {
-		clientID = fmt.Sprintf("%s-%08x", mqttDefaultPrefix, rand.Uint32())
-	}
-	cfg := autopaho.ClientConfig{
-		ServerUrls:                    []*url.URL{broker},
-		KeepAlive:                     30,
-		CleanStartOnInitialConnection: true,
-		ConnectTimeout:                dialTimeout,
-		ConnectUsername:               c.key.username,
-		ConnectPassword:               []byte(c.key.password),
-		WillMessage:                   c.status("offline"),
-		OnConnectionUp:                c.up,
-		OnConnectError: func(err error) {
+	return nil
+}
+
+// run keeps a connection to the broker until ctx is cancelled. The last one is
+// left open for Close.
+func (c *mqttClient) run(ctx context.Context) {
+	defer close(c.done)
+	wait := mqttRetryFirst
+	for ctx.Err() == nil {
+		conn, err := c.connect(ctx)
+		if err != nil {
 			err = redactError(err)
 			c.failure.Store(&err)
 			log.Debug(Aside("MQTT: unable to connect: %s", err))
-		},
-		ClientConfig: paho.ClientConfig{ClientID: clientID},
+		} else {
+			wait = mqttRetryFirst
+			c.failure.Store(nil)
+			c.lock.Lock()
+			c.conn = conn
+			close(c.up)
+			c.lock.Unlock()
+			watchMQTT(ctx, conn)
+			if ctx.Err() != nil {
+				return
+			}
+			c.lock.Lock()
+			c.up = make(chan struct{})
+			c.lock.Unlock()
+			log.Debug(Aside("MQTT: connection lost"))
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(wait):
+		}
+		wait = min(2*wait, mqttRetryMost)
 	}
-	if c.key.homeAssistant {
-		cfg.OnPublishReceived = []func(paho.PublishReceived) (bool, error){c.received}
+}
+
+// deadlineConn gives up on a write that the broker does not take, which would
+// otherwise hold up every send after it.
+type deadlineConn struct{ net.Conn }
+
+func (d deadlineConn) Write(b []byte) (int, error) {
+	if err := d.SetWriteDeadline(time.Now().Add(dialTimeout)); err != nil {
+		return 0, err
 	}
-	// Not shutdownContext: the goodbye is sent after that is cancelled.
-	ctx, cancel := context.WithCancel(context.Background())
-	conn, err := autopaho.NewConnection(ctx, cfg)
+	return d.Conn.Write(b)
+}
+
+// connect makes one connection and announces it.
+func (c *mqttClient) connect(ctx context.Context) (*mqtt.BaseClient, error) {
+	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	defer cancel()
+	// shortcut: the library takes no context for the websocket handshake, so a
+	// ws broker that accepts and then says nothing holds this up; dial the
+	// websocket ourselves if that is ever seen.
+	conn, err := mqtt.DialContext(ctx, c.key.broker)
 	if err != nil {
-		cancel()
 		return nil, err
 	}
-	c.conn, c.cancel = conn, cancel
-	return conn, nil
-}
-
-// status is the retained message that says whether we are there.
-func (c *mqttClient) status(state string) *paho.WillMessage {
-	return &paho.WillMessage{Topic: c.key.prefix + "/status", Payload: []byte(state), QoS: c.key.qos, Retain: true}
-}
-
-// up announces a connection that has just come up.
-func (c *mqttClient) up(conn *autopaho.ConnectionManager, _ *paho.Connack) {
-	defer c.once.Do(func() { close(c.announced) })
-	ctx, cancel := context.WithTimeout(context.Background(), mqttAnnounceTimeout)
-	defer cancel()
+	if n, ok := conn.Transport.(net.Conn); ok {
+		conn.Transport = deadlineConn{n}
+	}
 	if c.key.homeAssistant {
-		if _, err := conn.Subscribe(ctx, &paho.Subscribe{Subscriptions: []paho.SubscribeOptions{{Topic: homeAssistantStatus}}}); err != nil {
+		conn.Handle(mqtt.HandlerFunc(func(m *mqtt.Message) { c.received(conn, m) }))
+	}
+	// Closing is the only way out of a TLS handshake that gets no answer.
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	_, err = conn.Connect(ctx, c.key.clientID,
+		mqtt.WithUserNamePassword(c.key.username, c.key.password),
+		mqtt.WithKeepAlive(uint16(mqttKeepAlive/time.Second)),
+		mqtt.WithCleanSession(true),
+		mqtt.WithWill(c.status("offline")))
+	if !stop() && err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+
+	announce, done := context.WithTimeout(ctx, mqttAnnounceTimeout)
+	defer done()
+	if c.key.homeAssistant {
+		if _, err := conn.Subscribe(announce, mqtt.Subscription{Topic: homeAssistantStatus}); err != nil {
 			log.Warn(Attention("MQTT: unable to subscribe to %s: %s", homeAssistantStatus, err))
 		}
 	}
-	c.announce(ctx, conn.Publish)
+	c.announce(announce, conn)
+	return conn, nil
+}
+
+// watchMQTT pings the broker and returns when the connection is lost, or ctx
+// is cancelled.
+func watchMQTT(ctx context.Context, conn *mqtt.BaseClient) {
+	ticker := time.NewTicker(mqttKeepAlive)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-conn.Done():
+			return
+		case <-ticker.C:
+			ping, cancel := context.WithTimeout(ctx, dialTimeout)
+			err := conn.Ping(ping)
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				_ = conn.Close()
+				<-conn.Done()
+				return
+			}
+		}
+	}
+}
+
+// status is the retained message that says whether we are there.
+func (c *mqttClient) status(state string) *mqtt.Message {
+	return &mqtt.Message{Topic: c.key.prefix + "/status", Payload: []byte(state), QoS: mqtt.QoS(c.key.qos), Retain: true}
 }
 
 // received announces again when Home Assistant says it has started.
-func (c *mqttClient) received(r paho.PublishReceived) (bool, error) {
-	if r.Packet.Topic != homeAssistantStatus || string(r.Packet.Payload) != "online" {
-		return false, nil
+func (c *mqttClient) received(conn *mqtt.BaseClient, m *mqtt.Message) {
+	if m.Topic != homeAssistantStatus || string(m.Payload) != "online" {
+		return
 	}
 	c.lock.Lock()
 	defer c.lock.Unlock()
@@ -191,23 +273,20 @@ func (c *mqttClient) received(r paho.PublishReceived) (bool, error) {
 		c.births.Go(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), mqttAnnounceTimeout)
 			defer cancel()
-			c.announce(ctx, r.Client.Publish)
+			c.announce(ctx, conn)
 		})
 	}
-	return true, nil
 }
 
 // announce publishes the discovery message, if asked for, and that we are on
 // line.
-func (c *mqttClient) announce(ctx context.Context, publish mqttPublisher) {
-	var messages []*paho.Publish
+func (c *mqttClient) announce(ctx context.Context, conn *mqtt.BaseClient) {
+	var messages []*mqtt.Message
 	if c.key.homeAssistant {
 		messages = append(messages, c.discovery())
 	}
-	online := c.status("online")
-	messages = append(messages, &paho.Publish{Topic: online.Topic, Payload: online.Payload, QoS: online.QoS, Retain: online.Retain})
-	for _, message := range messages {
-		if _, err := publish(ctx, message); err != nil {
+	for _, message := range append(messages, c.status("online")) {
+		if err := conn.Publish(ctx, message); err != nil {
 			log.Warn(Attention("MQTT: unable to publish to %s: %s", message.Topic, err))
 		}
 	}
@@ -215,7 +294,7 @@ func (c *mqttClient) announce(ctx context.Context, publish mqttPublisher) {
 
 // discovery describes an event entity to Home Assistant. The template adds the
 // event type, so that the published message stays as it is.
-func (c *mqttClient) discovery() *paho.Publish {
+func (c *mqttClient) discovery() *mqtt.Message {
 	id := notInDiscovery.ReplaceAllString(c.key.prefix, "_")
 	// Only texts, which always marshal.
 	payload, _ := json.Marshal(map[string]any{
@@ -227,56 +306,69 @@ func (c *mqttClient) discovery() *paho.Publish {
 		"availability_topic": c.key.prefix + "/status",
 		"device":             map[string]any{"identifiers": []string{id}, "name": c.key.prefix},
 	})
-	return &paho.Publish{Topic: homeAssistantPrefix + "/event/" + id + "/config", Payload: payload, QoS: c.key.qos}
+	return &mqtt.Message{Topic: homeAssistantPrefix + "/event/" + id + "/config", Payload: payload, QoS: mqtt.QoS(c.key.qos)}
+}
+
+// connection waits for a connection that has been announced.
+func (c *mqttClient) connection(ctx context.Context) (*mqtt.BaseClient, error) {
+	if err := c.start(); err != nil {
+		return nil, err
+	}
+	c.lock.Lock()
+	up := c.up
+	c.lock.Unlock()
+	select {
+	case <-up:
+	case <-ctx.Done():
+		if failure := c.failure.Load(); failure != nil {
+			return nil, *failure
+		}
+		return nil, ctx.Err()
+	}
+	c.lock.Lock()
+	defer c.lock.Unlock()
+	return c.conn, nil
 }
 
 func (c *mqttClient) publish(payload []byte) error {
-	conn, err := c.connection()
-	if err != nil {
-		return err
-	}
 	ctx, cancel := context.WithTimeout(shutdownContext, dialTimeout)
 	defer cancel()
-	err = conn.AwaitConnection(ctx)
-	if err == nil {
-		select {
-		case <-c.announced:
-		case <-ctx.Done():
-			err = ctx.Err()
-		}
-	}
+	conn, err := c.connection(ctx)
 	if err != nil {
-		if failure := c.failure.Load(); failure != nil {
-			err = *failure
-		}
 		// Nothing was sent.
 		return &RetriableError{Err: fmt.Errorf("not connected to the MQTT broker: %w", err)}
 	}
-	_, err = conn.Publish(ctx, &paho.Publish{Topic: c.key.prefix + "/message", Payload: payload, QoS: c.key.qos})
-	return err
+	return conn.Publish(ctx, &mqtt.Message{Topic: c.key.prefix + "/message", Payload: payload, QoS: mqtt.QoS(c.key.qos)})
 }
 
 // Close says goodbye and disconnects.
 func (c *mqttClient) Close() error {
 	c.lock.Lock()
 	c.closed = true
-	conn, cancel := c.conn, c.cancel
+	cancel, done := c.cancel, c.done
 	c.lock.Unlock()
+	if done == nil {
+		return nil
+	}
+	cancel()
+	<-done
+	c.births.Wait()
+	conn := c.conn
 	if conn == nil {
 		return nil
 	}
-	defer cancel()
-	c.births.Wait()
-	ctx, done := context.WithTimeout(context.Background(), mqttAnnounceTimeout)
-	defer done()
-	offline := c.status("offline")
-	// A clean disconnect drops the Last Will, so say it ourselves. Without a
-	// connection the broker has published the will already.
-	_, err := conn.Publish(ctx, &paho.Publish{Topic: offline.Topic, Payload: offline.Payload, QoS: offline.QoS, Retain: offline.Retain})
-	if errors.Is(err, autopaho.ConnectionDownError) {
-		err = nil
+	select {
+	case <-conn.Done():
+		// Lost: the broker has published the will already.
+		return nil
+	default:
 	}
-	return errors.Join(err, conn.Disconnect(ctx))
+	ctx, stop := context.WithTimeout(context.Background(), mqttAnnounceTimeout)
+	defer stop()
+	// A clean disconnect drops the Last Will, so say it ourselves.
+	err := errors.Join(conn.Publish(ctx, c.status("offline")), conn.Disconnect(ctx))
+	<-conn.Done()
+	return err
 }
 
 func (m MQTTReceiver) Send(s *store, d Delivery) (string, error) {
@@ -285,7 +377,7 @@ func (m MQTTReceiver) Send(s *store, d Delivery) (string, error) {
 		return "", err
 	}
 	key := mqttKey{m.Broker, m.Username, m.Password, m.ClientID, cmp.Or(m.TopicPrefix, mqttDefaultPrefix), byte(m.QoS), m.HomeAssistant}
-	client := keep(s, key, func() *mqttClient { return &mqttClient{key: key, announced: make(chan struct{})} })
+	client := keep(s, key, func() *mqttClient { return newMQTTClient(key) })
 	log.Debug(Content("%s: calling receiver", m.Name()))
 	return "", client.publish(payload)
 }
