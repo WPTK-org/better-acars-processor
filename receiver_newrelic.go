@@ -41,7 +41,13 @@ func (n NewRelicReceiver) Send(a APMessage) (err error) {
 
 	// Create a new harvester for sending telemetry data.
 	if !configured {
-		harvester, err = telemetry.NewHarvester(telemetry.ConfigAPIKey(n.APIKey))
+		harvester, err = telemetry.NewHarvester(
+			telemetry.ConfigAPIKey(n.APIKey),
+			// No background harvest: it ignored the shutdown context and could
+			// take the event before HarvestNow did.
+			telemetry.ConfigHarvestPeriod(0),
+			func(c *telemetry.Config) { c.Client = httpClient },
+		)
 		if err != nil {
 			return fmt.Errorf("Error creating harvester: %w", err)
 		}
@@ -67,7 +73,7 @@ func (n NewRelicReceiver) Send(a APMessage) (err error) {
 
 	// Flush events to New Relic. HarvestNow sends any recorded events immediately.
 	log.Debug(Content("%s: calling receiver", n.Name()))
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(shutdownContext, 10*time.Second)
 	defer cancel()
 	harvester.HarvestNow(ctx)
 

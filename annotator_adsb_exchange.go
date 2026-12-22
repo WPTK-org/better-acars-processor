@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"reflect"
 	"slices"
 	"sort"
@@ -100,20 +98,17 @@ type ADSBExchangeCalculated struct {
 
 // Wrapper around the SingleAircraftPositionByRegistration API
 func (a ADSBExchangeAnnotator) SingleAircraftPositionByRegistration(reg string) (ac SingleAircraftPosition, err error) {
-	req, err := http.NewRequest("GET", fmt.Sprintf(adsbapiv2, fmt.Sprintf("registration/%s/", reg)), nil)
+	req, err := newRequest("GET", fmt.Sprintf(adsbapiv2, fmt.Sprintf("registration/%s/", reg)), nil)
 	if err != nil {
 		return ac, err
 	}
 	req.Header.Add(adsbapikeyheader, a.APIKey)
-	client := &http.Client{}
 
 	log.Debug(Aside("%s: making call to ads-b exchange", a.Name()))
-	resp, err := client.Do(req)
+	body, _, err := doRequest(req, replyLimit)
 	if err != nil {
 		return ac, err
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
 	err = json.Unmarshal(body, &ac)
 	if err != nil {
 		return ac, err
@@ -146,7 +141,7 @@ func (a ADSBExchangeAnnotator) Annotate(m APMessage) (APMessage, error) {
 	tailcode = goCommentToYAMLComment(tailcode)
 	pos, err := a.SingleAircraftPositionByRegistration(tailcode)
 	if err != nil {
-		return m, fmt.Errorf("error finding aircraft position: %v", err)
+		return m, fmt.Errorf("error finding aircraft position: %w", err)
 	}
 	if len(pos.Aircraft) == 0 {
 		log.Info(Note("%s: no aircraft were returned from ADS-B API, response message was: %s", a.Name(), pos.Message))

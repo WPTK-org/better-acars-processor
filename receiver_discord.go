@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
 	"reflect"
 	"regexp"
 	"slices"
@@ -214,22 +213,15 @@ func (d DiscordReceiver) Send(m APMessage) error {
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequest("POST", d.URL, &buff)
+	req, err := newRequest("POST", d.URL, &buff)
 	if err != nil {
 		return err
 	}
-	req.Header.Add("User-Agent", WebhookUserAgent)
 	// Hardcoded for now because most webhooks will be JSON
 	req.Header.Add("Content-Type", "application/json")
 
 	log.Debug(Aside("%s: calling receiver", d.Name()))
-	client := &http.Client{}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, _, err := doRequest(req, replyLimit)
 	if err != nil {
 		return err
 	}

@@ -4,7 +4,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 )
 
@@ -47,18 +46,16 @@ func GetImageFromAPI(ICAO, registration string) (image *Image) {
 func getImageByICAO(ICAO string) (image *Image) {
 	var images ImagesData
 	URL := fmt.Sprintf("https://api.planespotters.net/pub/photos/hex/%s", ICAO)
-	req, err := http.NewRequest("GET", URL, nil)
+	req, err := newRequest(http.MethodGet, URL, nil)
 	if err != nil {
 		return nil
 	}
 
-	res, err := http.DefaultClient.Do(req)
+	body, _, err := doRequest(req, replyLimit)
 	if err != nil {
 		return nil
 	}
 
-	defer res.Body.Close()
-	body, _ := io.ReadAll(res.Body)
 	err = json.Unmarshal(body, &images)
 	if err != nil {
 		return nil
@@ -79,18 +76,16 @@ func getImageByRegistration(registration string) (image *Image) {
 	}
 	var images ImagesData
 	URL := fmt.Sprintf("https://api.planespotters.net/pub/photos/reg/%s", registration)
-	req, err := http.NewRequest("GET", URL, nil)
+	req, err := newRequest(http.MethodGet, URL, nil)
 	if err != nil {
 		return nil
 	}
 
-	res, err := http.DefaultClient.Do(req)
+	body, _, err := doRequest(req, replyLimit)
 	if err != nil {
 		return nil
 	}
 
-	defer res.Body.Close()
-	body, _ := io.ReadAll(res.Body)
 	err = json.Unmarshal(body, &images)
 	if err != nil {
 		return nil

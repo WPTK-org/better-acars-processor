@@ -54,6 +54,8 @@ func (mr MastodonReceiver) Send(m APMessage) error {
 		ClientSecret: mr.ClientSecret,
 		AccessToken:  mr.AccessToken,
 	})
+	mstdn.Client = *httpClient
+	mstdn.UserAgent = WebhookUserAgent
 	if mr.Server == "" {
 		return fmt.Errorf("Mastodon server URL not specified")
 	}
@@ -78,9 +80,12 @@ func (mr MastodonReceiver) Send(m APMessage) error {
 		Visibility: mr.Visibility,
 	}
 	log.Debug(Aside("%s: calling receiver", mr.Name()))
-	post, err := mstdn.PostStatus(context.Background(), &toot)
+	// The library retries a 429 until this deadline.
+	ctx, cancel := context.WithTimeout(shutdownContext, 2*httpTimeout)
+	defer cancel()
+	post, err := mstdn.PostStatus(ctx, &toot)
 	if err != nil {
-		return fmt.Errorf("posting failed, err: %s", err)
+		return fmt.Errorf("posting failed, err: %w", err)
 	}
 	postBytes, _ := json.Marshal(post)
 	log.Debug(Aside("%s: status posted, status info: %s", mr.Name(), string(postBytes)))

@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"reflect"
 	"sort"
 	"strconv"
@@ -123,19 +121,16 @@ func NormalizeAircraftRegistration(reg string) string {
 // Wrapper around the SingleAircraftQueryByRegistration API
 func (a Tar1090Annotator) SingleAircraftQueryByRegistration(reg string) (aircraft TJSONAircraft, err error) {
 	reg = NormalizeAircraftRegistration(reg)
-	req, err := http.NewRequest("GET", fmt.Sprintf("%s/data/aircraft.json?_=%d/", a.URL, time.Now().Unix()), nil)
+	req, err := newRequest("GET", fmt.Sprintf("%s/data/aircraft.json?_=%d/", a.URL, time.Now().Unix()), nil)
 	if err != nil {
 		return aircraft, err
 	}
-	client := &http.Client{}
 
 	log.Debug(Aside("%s: making call to tar1090", a.Name()))
-	resp, err := client.Do(req)
+	body, _, err := doRequest(req, aircraftJSONLimit)
 	if err != nil {
 		return aircraft, err
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
 	tjson := Tar1090AircraftJSON{}
 	err = json.Unmarshal(body, &tjson)
 	if err != nil {
@@ -178,7 +173,7 @@ func (a Tar1090Annotator) Annotate(m APMessage) (APMessage, error) {
 	}
 	aircraftInfo, err = a.SingleAircraftQueryByRegistration(tailcode)
 	if err != nil {
-		return m, fmt.Errorf("error finding aircraft position from tar1090: %v", err)
+		return m, fmt.Errorf("error finding aircraft position from tar1090: %w", err)
 	}
 
 	aircraft := geodist.Coord{Lat: aircraftInfo.Latitude, Lon: aircraftInfo.Longitude}

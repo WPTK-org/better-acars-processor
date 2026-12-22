@@ -18,12 +18,12 @@ func (r *refuseNetwork) RoundTrip(req *http.Request) (*http.Response, error) {
 	return nil, errors.New("no network in tests")
 }
 
-// blockNetwork makes http.DefaultClient fail and records what was asked for.
+// blockNetwork makes the shared HTTP client fail and records what was asked for.
 func blockNetwork(t *testing.T) *refuseNetwork {
 	r := &refuseNetwork{}
-	old := http.DefaultClient.Transport
-	http.DefaultClient.Transport = r
-	t.Cleanup(func() { http.DefaultClient.Transport = old })
+	old := httpClient.Transport
+	httpClient.Transport = r
+	t.Cleanup(func() { httpClient.Transport = old })
 	return r
 }
 
