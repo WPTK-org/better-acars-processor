@@ -2,4 +2,4 @@
 
 set -e
 
-go run ./*.go -s
+go run . -s
