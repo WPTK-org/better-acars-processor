@@ -144,5 +144,19 @@ type FilterStep struct {
 	SelectedFields []string
 }
 
+// prepare gives the filters of a loaded step the memory they keep.
+func (f *FilterStep) prepare() {
+	// Each step with a duplicate window remembers its own messages.
+	if b := &f.Builtin; b.DuplicateWindowSeconds > 0 {
+		b.duplicates = newDuplicateMemory()
+	}
+	if g := &f.Geofence; g.Configured() {
+		g.memory = newZoneMemory()
+	}
+	if cooldown := &f.Cooldown; cooldown.Configured() {
+		cooldown.memory = newCooldownMemory()
+	}
+}
+
 // filterSteps is the Filter of every step of the loaded config.
 var filterSteps = func() []FilterStep { return nil }

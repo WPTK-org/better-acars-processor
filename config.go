@@ -95,17 +95,8 @@ func LoadConfig() (warnings []string, err error) {
 	applyDefaults(&config)
 	warnings = append(warnings, stepWarnings(config)...)
 
-	// Each step with a duplicate window remembers its own messages.
 	for i := range config.Steps {
-		if b := &config.Steps[i].Filter.Builtin; b.DuplicateWindowSeconds > 0 {
-			b.duplicates = newDuplicateMemory()
-		}
-		if g := &config.Steps[i].Filter.Geofence; g.Configured() {
-			g.memory = newZoneMemory()
-		}
-		if cooldown := &config.Steps[i].Filter.Cooldown; cooldown.Configured() {
-			cooldown.memory = newCooldownMemory()
-		}
+		config.Steps[i].Filter.prepare()
 	}
 
 	// Since the regexes will stay the same, compile them once rather than every time a regex step is called
