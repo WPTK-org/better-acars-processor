@@ -8,7 +8,9 @@ approves and publishes.
 1. The `release` workflow checks that the tag is a strict version (`v3.0.0`,
    `v3.0.0-rc.1`) and that the tagged commit is on `main`.
 2. GoReleaser builds the binaries, `SHA256SUMS` and the release notes. Nothing
-   is published yet.
+   is published yet. The notes list the commits since the newest stable tag
+   before this one (before the first, since upstream's v2.0.3), so a release
+   candidate and its release list from the same place.
 3. The workflow waits for approval of the `release` environment.
 4. After approval it makes a **draft** GitHub release with the binaries and
    checksums attached.
