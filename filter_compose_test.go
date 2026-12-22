@@ -32,7 +32,7 @@ func TestUnless(t *testing.T) {
 		"not rescued":       {APMessage{p + "Label": "SA", "Tar1090Annotator.Squawk": "1200"}, true},
 		"Unless cannot say": {APMessage{p + "Label": "SA"}, true},
 	} {
-		if _, got, _ := f.Filter(c.m); got != c.want {
+		if _, got, _ := f.Filter(nil, c.m); got != c.want {
 			t.Errorf("%s: filtered %t", name, got)
 		}
 	}

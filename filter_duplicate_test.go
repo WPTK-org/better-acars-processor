@@ -50,7 +50,7 @@ func TestDuplicateKey(t *testing.T) {
 		f := dedupe(60)
 		for i, want := range []bool{false, test.duplicate} {
 			m := []APMessage{test.first, test.second}[i]
-			got, reason, err := f.Filter(m)
+			got, reason, err := f.Filter(nil, m)
 			if err != nil || got != want {
 				t.Errorf("%s, message %d: filtered = %t (%s, %v), want %t", name, i+1, got, reason, err, want)
 			}
@@ -78,7 +78,7 @@ func TestDuplicateWindow(t *testing.T) {
 		want  bool
 	}{{0, false}, {30, true}, {29, true}, {1, false}, {59, true}, {120, false}} {
 		now = now.Add(time.Duration(step.after) * time.Second)
-		if got, reason, err := f.Filter(m); err != nil || got != step.want {
+		if got, reason, err := f.Filter(nil, m); err != nil || got != step.want {
 			t.Errorf("at %d: filtered = %t (%s, %v), want %t", now.Unix(), got, reason, err, step.want)
 		}
 	}
@@ -96,7 +96,7 @@ func TestDuplicateConcurrent(t *testing.T) {
 	passed := 0
 	for range 50 {
 		wg.Go(func() {
-			filtered, _, err := f.Filter(message("ABC123", "", "H1", "", "MADE UP"))
+			filtered, _, err := f.Filter(nil, message("ABC123", "", "H1", "", "MADE UP"))
 			mu.Lock()
 			defer mu.Unlock()
 			if err == nil && !filtered {
@@ -122,7 +122,7 @@ func TestDuplicateMemoryIsPerStep(t *testing.T) {
 	c := loadConfig(t, path)
 	m := message("ABC123", "", "H1", "", "MADE UP")
 	for i, step := range c.Steps {
-		if _, filtered, err := step.Filter.Filter(m); filtered || err != nil {
+		if _, filtered, err := step.Filter.Filter(nil, m); filtered || err != nil {
 			t.Errorf("step %d: filtered = %t, %v", i+1, filtered, err)
 		}
 	}

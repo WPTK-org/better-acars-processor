@@ -42,7 +42,7 @@ Steps:
 		"line 3: ACARSProcessorSettings.Loglevel should be written LogLevel: it is used for now, a later release rejects it",
 		"line 4: ACARSProcessorSettings.Recievers is not a setting and is ignored",
 		"line 6: ACARSProcessorSettings.ACARSHub.ACARS.Module is not a setting and is ignored",
-		"line 9: Steps[0].Filter.Ollama was removed in v2.0.0 and is ignored",
+		"line 9: Steps[0].Filter.Ollama was removed in v2.0.0 and is ignored: use LLM, whose settings differ (see docs/llm.md)",
 		"line 11: Steps[0].Filter.Builtin.AboveSignaldBm is now called AboveSignaldB: the old name stops working in a later release",
 		"line 16: Steps[1].Send.Webhook.Headers[0].name is ignored because Name is also set",
 	}

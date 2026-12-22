@@ -86,6 +86,8 @@ type pipeline struct {
 	// Set for a replay or dry run: receivers are not called, and in a replay
 	// neither are annotators.
 	noSend, noAnnotate bool
+	// Set for a dry replay, which runs the LLM annotator all the same.
+	askModels bool
 	// nil without the HTTP server.
 	feed *messageFeed
 	// Set when positions are kept.
@@ -153,10 +155,12 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 	for stepNum, s := range p.steps {
 		// Make it human-friendly
 		stepNum++
+		// s is a copy, so this is this message's alone.
+		s.Filter.LLM.received, s.Annotate.LLM.received = message.since, message.since
 		if s.filters && skipFilters {
 			selectFields(message.APMessage, s.Filter.SelectedFields)
 		} else if s.filters {
-			name, filter, sure, err := s.Filter.run(message.APMessage, seen)
+			name, filter, sure, err := s.Filter.run(p.state, message.APMessage, seen)
 			skipFilters = s.Filter.SkipRemainingFilters && sure
 			if err != nil {
 				// The filters take FilterOnFailure into account, so we
@@ -173,7 +177,16 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 				break
 			}
 		}
-		if s.annotates && !p.noAnnotate {
+		// A replay looks nothing up, but a dry one asks the model.
+		annotate := s.Annotate
+		if p.noAnnotate {
+			annotate = AnnotateStep{}
+			if p.askModels {
+				annotate.LLM = s.Annotate.LLM
+			}
+		}
+		annotates := s.annotates && slices.ContainsFunc(annotate.modules(), Annotator.Configured)
+		if s.annotates {
 			if redacts {
 				message.APMessage[seenKey] = &known
 			}
@@ -188,7 +201,7 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 					}
 				}
 			}
-			message.APMessage = s.Annotate.Annotate(p.state, message.APMessage)
+			message.APMessage = annotate.Annotate(p.state, message.APMessage)
 			delete(message.APMessage, seenKey)
 			for field, value := range hashes {
 				if asText(message.APMessage[field]) == "" {
@@ -206,7 +219,7 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 				seen.tail, seen.icao = tail, icao
 			}
 		}
-		if s.annotates && !p.noAnnotate && slices.ContainsFunc(s.Annotate.modules(), Annotator.Configured) {
+		if annotates {
 			redacted = false
 		}
 		if s.Redact.Enabled {

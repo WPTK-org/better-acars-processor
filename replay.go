@@ -45,6 +45,11 @@ func replay(path string, out io.Writer) int {
 	defer q.state.close()
 	p := newPipeline(config.Steps, q.state)
 	p.noSend, p.noAnnotate = true, true
+	// A model is only asked in a dry run too: it is sent the message text.
+	llm := llmStateOf(q.state)
+	llm.off = !dryRun
+	p.askModels = dryRun
+	llm.report = func(line string) { _, _ = fmt.Fprintln(out, line) }
 
 	recorded := filterNow()
 	defer func(old func() time.Time) { filterNow = old }(filterNow)
@@ -54,6 +59,8 @@ func replay(path string, out io.Writer) int {
 		if at := item.Message.summary().at; !at.IsZero() {
 			recorded = at
 		}
+		// The file is read no faster than this processes it.
+		item.since = time.Time{}
 		recoverProcessing(item, p.process)
 		markProcessed(item)
 	}
@@ -69,11 +76,20 @@ func replay(path string, out io.Writer) int {
 // writeTotals writes what happened to the replayed messages. No message text.
 func writeTotals(out io.Writer) {
 	line := func(format string, args ...any) { _, _ = fmt.Fprintf(out, format+"\n", args...) }
-	line("Replay: nothing was sent or looked up.")
+	asked := dryRun && usesLLM()
+	if asked {
+		line("Replay: nothing was sent to a receiver. The LLM was asked; nothing else was looked up.")
+	} else {
+		line("Replay: nothing was sent or looked up.")
+		if usesLLM() {
+			line("LLM filters and annotators were skipped: add -dry-run to ask the model.")
+		}
+	}
 	var annotators []string
-	for i, step := range config.Steps {
-		for _, a := range step.Annotate.modules() {
-			if a.Configured() {
+	for i := range config.Steps {
+		for _, a := range config.Steps[i].Annotate.modules() {
+			ran := asked && a == Annotator(&config.Steps[i].Annotate.LLM)
+			if a.Configured() && !ran {
 				annotators = append(annotators, fmt.Sprintf("step %d %s", i+1, a.Name()))
 			}
 		}
@@ -103,9 +119,22 @@ func writeTotals(out io.Writer) {
 		line("crashed while processing: %d", n)
 	}
 	line("finished all steps: %d", finished.Load())
+	if asked {
+		line("LLM: %d requests, %d from the cache, %d failed, %d skipped", llmRequests.Load(), llmCacheHits.Load(), llmFailures.Load(), llmSkipped.Load())
+	}
 	line("would send:")
 	would := wouldSend.snapshot()
 	for _, receiver := range slices.Sorted(maps.Keys(would)) {
 		line("  %s: %d", receiver, would[receiver])
 	}
+}
+
+// usesLLM tells whether a step asks a model.
+func usesLLM() bool {
+	for i := range config.Steps {
+		if config.Steps[i].Filter.LLM.Configured() || config.Steps[i].Annotate.LLM.Configured() {
+			return true
+		}
+	}
+	return false
 }

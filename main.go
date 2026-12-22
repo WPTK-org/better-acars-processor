@@ -49,7 +49,7 @@ func main() {
 	flag.BoolVar(&generateSchema, "s", false, "Generate schema.json, config_all_options.yaml and default_fields.md, then exit. Run from the root of the source code.")
 	flag.BoolVar(&interactive, "i", false, "Interactive - read from STDIN only.")
 	flag.BoolVar(&check, "check", false, "Check the config without starting anything, then exit (78 if it cannot be used). With -s, check the generated files instead of writing them.")
-	flag.StringVar(&replayFile, "replay", "", "Run saved JSON lines from this file (- for STDIN) through the config without sending or looking up anything, print totals and exit.")
+	flag.StringVar(&replayFile, "replay", "", "Run saved JSON lines from this file (- for STDIN) through the config without sending or looking up anything, print totals and exit. With -dry-run, an LLM is asked and its answers printed.")
 	flag.BoolVar(&dryRun, "dry-run", false, "Receive and process as usual, but log what would be sent instead of sending it. Uses a database in memory.")
 	flag.BoolVar(&askHealth, "healthcheck", false, "Ask the running program's /healthz, then exit: 1 if it is unhealthy. 0 when HTTPServer.Address is not set. For the container's HEALTHCHECK.")
 	flag.BoolVar(&showVersion, "version", false, "Print version, commit and build date, then exit.")

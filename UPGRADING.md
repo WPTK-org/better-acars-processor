@@ -18,6 +18,8 @@ Do these in order. The sections under 3.0.0 give the details.
    you go live. One exception: a `Builtin` filter holding only
    `LLMProcessedNumberAbove` or `Below` with `FilterOnFailure` or `Invert` stops
    the program at the start ("the filter sets no check"), so remove it.
+   An LLM filter and annotator are coming back: see
+   [Unreleased](#unreleased).
 3. **Install it under its new name**: the binary `better-acars-processor` or the
    image `ghcr.io/wptk-org/better-acars-processor` (not released yet: see
    [docs/install.md](docs/install.md)). In Docker, mount a folder at
@@ -110,6 +112,16 @@ The new annotators are off until you turn them on. See
   `Intake.KeepCPDLCAcknowledgments` on. Ground messages are heard less often
   than replies (about 1 reply in 6 found its instruction in one live hour), so
   the field is often absent.
+- `Filter.LLM` and `Annotate.LLM` are new, off until configured: see
+  [docs/llm.md](docs/llm.md). For 1.x `Ollama` and `OpenAI` blocks: move them to
+  `LLM`, end `URL` in `/v1`, keep `UserPrompt`, `SystemPrompt`, `Model`,
+  `APIKey`, `Timeout`, `FilterOnFailure`, `Invert` and `SelectedFields`, and drop
+  `Options` and the retry settings (context size is set in Ollama). A cloud
+  service needs `MessageTextLeavesThisMachine: true`. `FilterOnFailure` defaults
+  to false, and on an annotator it is gone, as it did nothing.
+- `LLMProcessedNumberAbove`, `LLMProcessedNumberBelow` and the 1.x
+  `ACARSProcessor.LLM...` fields work again.
+- The database gains one small table, `llm_usages`, for the daily limits.
 - A CPDLC reply whose whole content is `WILCO` or `ROGER` is now dropped when
   received. To keep these, set
   `ACARSProcessorSettings.ACARSHub.Intake.KeepCPDLCAcknowledgments: true`. A

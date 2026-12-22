@@ -57,7 +57,7 @@ func TestSimilarityDatabaseErrorFollowsFilterOnFailure(t *testing.T) {
 	for _, onFailure := range []bool{false, true} {
 		f := similarity(10, false)
 		f.FilterOnFailure, f.Invert = onFailure, true
-		got, _, err := f.Filter(text("made up"))
+		got, _, err := f.Filter(nil, text("made up"))
 		if err == nil || got != onFailure {
 			t.Errorf("FilterOnFailure %t: filtered = %t, err = %v", onFailure, got, err)
 		}
@@ -71,7 +71,7 @@ func TestSimilarityNoText(t *testing.T) {
 		for _, invert := range []bool{false, true} {
 			f := similarity(10, false)
 			f.FilterOnFailure, f.Invert = onFailure, invert
-			got, reason, err := f.Filter(text(" \r\n"))
+			got, reason, err := f.Filter(nil, text(" \r\n"))
 			if err != nil || got != onFailure {
 				t.Errorf("FilterOnFailure %t, Invert %t: filtered = %t (%s, %v)", onFailure, invert, got, reason, err)
 			}

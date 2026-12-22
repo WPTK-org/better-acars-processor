@@ -34,7 +34,7 @@ The config file is the one `-c` names, or else `$ACARS_PROCESSOR_CONFIG`, or els
 | `-c FILE` | Use this config file |
 | `-check` | Report everything wrong with the config, then exit (78 if it cannot be used) |
 | `-dry-run` | Receive and process as usual, but log what would be sent. The database is in memory |
-| `-replay FILE` | Run saved JSON lines (`-` is standard input) through the config and print totals. Nothing is sent or looked up, so annotators are skipped |
+| `-replay FILE` | Run saved JSON lines (`-` is standard input) through the config and print totals. Nothing is sent or looked up, so annotators are skipped. With `-dry-run`, the [LLM](llm.md) is asked and its answers printed |
 | `-i` | Read messages from standard input only |
 | `-takedown REF` | Delete a post from Discord, Mastodon, Telegram, Matrix or Bluesky, by the reference the log gave when it was made |
 | `-log FILE` | Write the log to this file instead of standard error |
@@ -111,6 +111,9 @@ not have meets none. `eq` and `in` compare numbers where the field holds a numbe
 (136.950 is 136.95) and text exactly otherwise (`0700` is not `700`). To ignore what ground stations send about link tests:
 `Fields: [{Field: ACARSProcessor.From, Op: eq, Value: Aircraft}]`
 
+`Filter.LLM` asks a language model instead. It runs after `Builtin` and
+`Geofence` and before `Cooldown`: see [llm.md](llm.md).
+
 `Invert: true` turns each option in the step around.
 
 An option can be impossible to check, because of an error or because the message
@@ -142,7 +145,8 @@ starter lists; try them with `-replay` before relying on them.
 
 `Filter.Cooldown` lets only `Messages` (default 1) of one aircraft through in
 `Seconds`. `By: flight` or `By: station` counts those instead. It runs after the
-`Builtin` and `Geofence` filters of the step, and an emergency (known after an ADS-B annotator)
+`Builtin`, `Geofence` and `LLM` filters of the step, so only what they keep is
+counted, and an emergency (known after an ADS-B annotator)
 always goes on. For exact repeats use `DuplicateWindowSeconds`.
 
 `Expression` takes what one list of options cannot say, such as "either of these":
@@ -235,6 +239,7 @@ has their terms and credit.
 | `Airports` | Names the airports the message text mentions, from a built-in table |
 | `Weather` | METAR, and optionally TAF, at the destination |
 | `GroundStation` | Names the ground station a VDL2 message was sent to, from a file of yours |
+| `LLM` | A language model's summary, explanation, translation, extraction or score. See [llm.md](llm.md) |
 
 ### Reference data and lookups
 
@@ -300,7 +305,8 @@ A step with `Redact: {Enabled: true}` removes what names the aircraft from the
 messages this and later steps send. Only the label, direction, kind, time,
 frequency, label description and the masked text are kept: the tail code, flight
 number, ICAO address, links, decoder output and everything an annotator added
-are gone, and so are photos and maps. With `Identifiers: hash` and a `Salt` of 16 characters or more (or
+are gone, what an LLM annotator wrote included, and so are photos and maps. A
+model asked in a later step sees only the masked text. With `Identifiers: hash` and a `Salt` of 16 characters or more (or
 `file:PATH`), an aircraft keeps one made-up value instead, so its messages can be
 told apart. Put private receivers in earlier steps. The database and `Forward`
 receivers still have the message as received.

@@ -148,7 +148,7 @@ func (z GeofenceZone) contains(point geodist.Coord) bool {
 	return inside
 }
 
-func (f GeofenceFilter) Filter(m APMessage) (filtered bool, reason string, err error) {
+func (f GeofenceFilter) Filter(_ *store, m APMessage) (filtered bool, reason string, err error) {
 	return f.filterSighting(sightingOf(m))
 }
 

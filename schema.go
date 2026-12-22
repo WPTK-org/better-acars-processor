@@ -51,6 +51,10 @@ func (a ADSBdbAnnotator) JSONSchemaExtend(j *jsonschema.Schema) {
 	addFieldExamples(j, a.GetDefaultFields())
 }
 
+func (a LLMAnnotator) JSONSchemaExtend(j *jsonschema.Schema) {
+	addFieldExamples(j, a.GetDefaultFields())
+}
+
 func (a AircraftDBAnnotator) JSONSchemaExtend(j *jsonschema.Schema) {
 	addFieldExamples(j, a.GetDefaultFields())
 }

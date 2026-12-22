@@ -18,7 +18,7 @@ func TestExpression(t *testing.T) {
 	})
 	// A run that fails follows FilterOnFailure.
 	bad := BuiltinFilter{Expression: `int(Text) > 1`, FilterOnFailure: true}
-	if dropped, _, err := bad.Filter(m); !dropped || err == nil {
+	if dropped, _, err := bad.Filter(nil, m); !dropped || err == nil {
 		t.Errorf("dropped %t, %v", dropped, err)
 	}
 }

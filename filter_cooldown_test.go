@@ -14,7 +14,7 @@ func TestCooldown(t *testing.T) {
 	a := APMessage{p + "TailCode": "G-ABCD"}
 	f := CooldownFilter{Seconds: 60, memory: newCooldownMemory()}
 	drop := func(m APMessage) bool {
-		d, _, err := f.Filter(m)
+		d, _, err := f.Filter(nil, m)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -47,7 +47,7 @@ func TestCooldownCountsAndKeys(t *testing.T) {
 	f := CooldownFilter{Seconds: 60, Messages: 2, By: "flight", memory: newCooldownMemory()}
 	m := APMessage{p + "FlightNumber": "XY0001"}
 	for i, want := range []bool{false, false, true} {
-		if got, _, _ := f.Filter(m); got != want {
+		if got, _, _ := f.Filter(nil, m); got != want {
 			t.Errorf("%d: dropped %t", i, got)
 		}
 	}
@@ -57,10 +57,10 @@ func TestCooldownCountsAndKeys(t *testing.T) {
 func TestCooldownRunsAfterTheOtherFilters(t *testing.T) {
 	p := ACARSProcessorPrefix
 	f := FilterStep{Builtin: BuiltinFilter{Labels: []string{"H1"}}, Cooldown: CooldownFilter{Seconds: 60, memory: newCooldownMemory()}}
-	if _, filtered, _ := f.Filter(APMessage{p + "TailCode": "N1", p + "Label": "SA"}); !filtered {
+	if _, filtered, _ := f.Filter(nil, APMessage{p + "TailCode": "N1", p + "Label": "SA"}); !filtered {
 		t.Fatal("SA passed")
 	}
-	if name, filtered, _ := f.Filter(APMessage{p + "TailCode": "N1", p + "Label": "H1"}); filtered {
+	if name, filtered, _ := f.Filter(nil, APMessage{p + "TailCode": "N1", p + "Label": "H1"}); filtered {
 		t.Errorf("filtered by %s", name)
 	}
 }

@@ -237,7 +237,7 @@ func TestFilterKeepsTheAirframesCredit(t *testing.T) {
 		{[]string{ACARSProcessorPrefix + "TailCode"}, false},
 	} {
 		m := message()
-		if _, _, err := (FilterStep{SelectedFields: tc.selected}).Filter(m); err != nil {
+		if _, _, err := (FilterStep{SelectedFields: tc.selected}).Filter(nil, m); err != nil {
 			t.Fatal(err)
 		}
 		if _, ok := m["AirframesAnnotator.Credit"]; ok != tc.credit || m["AirframesAnnotator.Model"] != nil {

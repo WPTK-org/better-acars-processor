@@ -203,6 +203,16 @@ func compareGolden(t testing.TB, golden string, got any) {
 	}
 }
 
+// writeLines is a file holding the lines, for a replay.
+func writeLines(t testing.TB, lines ...string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "saved.jsonl")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 // compiledPattern compiles a regex as loading the config does.
 func compiledPattern(t *testing.T, pattern string) {
 	t.Helper()

@@ -17,6 +17,10 @@ func resetStats(t testing.TB) {
 		panics.Store(0)
 		badLines.Store(0)
 		queueDrops.Store(0)
+		llmRequests.Store(0)
+		llmCacheHits.Store(0)
+		llmFailures.Store(0)
+		llmSkipped.Store(0)
 	}
 	reset()
 	t.Cleanup(reset)

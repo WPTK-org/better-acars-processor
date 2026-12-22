@@ -11,7 +11,7 @@ type filterCase struct {
 func checkFilters(t *testing.T, cases map[string]filterCase) {
 	t.Helper()
 	for name, test := range cases {
-		got, reason, err := test.filter.Filter(test.m)
+		got, reason, err := test.filter.Filter(nil, test.m)
 		if err != nil {
 			t.Errorf("%s: %s", name, err)
 		}

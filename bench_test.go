@@ -29,7 +29,7 @@ func BenchmarkDecodeAndFilter(b *testing.B) {
 			b.Fatal(err)
 		}
 		m := message.(*ACARSMessage)
-		if _, _, err := filter.Filter(m.Prepare()); err != nil {
+		if _, _, err := filter.Filter(nil, m.Prepare()); err != nil {
 			b.Log(err)
 		}
 	}

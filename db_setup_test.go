@@ -109,7 +109,7 @@ func TestDisabledDatabaseKeepsHistory(t *testing.T) {
 	f := BuiltinFilter{}
 	f.PreviousMessageSimilarity.Similarity = 0.9
 	for _, text := range []string{"MADE UP ACARS HISTORY", "ANOTHER FROM VDL"} {
-		filtered, _, err := f.Filter(APMessage{ACARSProcessorPrefix + "MessageText": text})
+		filtered, _, err := f.Filter(nil, APMessage{ACARSProcessorPrefix + "MessageText": text})
 		if err != nil {
 			t.Fatal(err)
 		}

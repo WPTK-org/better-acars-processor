@@ -135,6 +135,9 @@ func (q *messageQueue) deliver(info summary, item APMessageQeueueItem, enqueue f
 	if !q.save(item.Message) {
 		return
 	}
+	// Set here: a block held for its longest copy has not been waiting for the
+	// workers.
+	item.since = time.Now()
 	log.Info(Content("new %s message received ending in \"", info.source),
 		Note(Last20Characters(info.text)),
 		Content("\""))

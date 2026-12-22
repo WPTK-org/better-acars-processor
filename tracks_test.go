@@ -188,14 +188,14 @@ func TestUplinkPositions(t *testing.T) {
 	for _, mode := range []string{zoneInside, zoneEnter} {
 		f := geofence(mode, testCircle)
 		f.FilterOnFailure = true
-		if filtered, reason, _ := f.Filter(uplink("N00001")); !filtered || reason != "no position" {
+		if filtered, reason, _ := f.Filter(nil, uplink("N00001")); !filtered || reason != "no position" {
 			t.Errorf("%s: %v %q", mode, filtered, reason)
 		}
 	}
 	m := uplink("N00002")
 	m[ACARSProcessorPrefix+"AircraftLatitude"], m[ACARSProcessorPrefix+"AircraftLongitude"] = 10.0, 10.0
 	m[ACARSProcessorPrefix+"UnixTimestampMs"] = time.Now().UnixMilli()
-	if filtered, reason, _ := geofence(zoneInside, far).Filter(m); filtered {
+	if filtered, reason, _ := geofence(zoneInside, far).Filter(nil, m); filtered {
 		t.Error("the annotator's position was not used:", reason)
 	}
 	recordPosition(sightingOf(uplink("N00001")))

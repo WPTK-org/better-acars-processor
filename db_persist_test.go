@@ -133,7 +133,7 @@ func TestSimilarityFilterUsesProcessedMessages(t *testing.T) {
 		"0123456789 9876543210":   false,
 		"nothing like the others": false,
 	} {
-		got, reason, err := f.Filter(APMessage{ACARSProcessorPrefix + "MessageText": text})
+		got, reason, err := f.Filter(nil, APMessage{ACARSProcessorPrefix + "MessageText": text})
 		if err != nil {
 			t.Fatal(err)
 		}

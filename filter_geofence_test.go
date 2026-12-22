@@ -49,7 +49,7 @@ func TestGeofenceInsideOutside(t *testing.T) {
 		"no position is not outside": {geofence("outside", testCircle), none, false},
 		"no position, strict":        {strict, none, true},
 	} {
-		filtered, _, err := test.f.Filter(test.m)
+		filtered, _, err := test.f.Filter(nil, test.m)
 		if filtered != test.filtered || err != nil {
 			t.Errorf("%s: filtered = %t, %v; want %t", name, filtered, err, test.filtered)
 		}
@@ -84,7 +84,7 @@ func TestGeofenceEnterExit(t *testing.T) {
 			GeofenceFilter
 			passes bool
 		}{{enter, step.enter}, {exit, step.exit}} {
-			filtered, reason, _ := f.Filter(step.m)
+			filtered, reason, _ := f.Filter(nil, step.m)
 			if filtered == f.passes {
 				t.Errorf("step %d %s: filtered = %t (%s)", i, f.Mode, filtered, reason)
 			}
@@ -111,7 +111,7 @@ func TestGeofenceOlderMessage(t *testing.T) {
 		{240, 42, false},
 		{300, 40, true},
 	} {
-		if filtered, reason, _ := f.Filter(fix("N00001", step.seconds, step.latitude, -75)); filtered == step.passes {
+		if filtered, reason, _ := f.Filter(nil, fix("N00001", step.seconds, step.latitude, -75)); filtered == step.passes {
 			t.Errorf("step %d: filtered = %t (%s)", i, filtered, reason)
 		}
 	}

@@ -10,25 +10,25 @@ import (
 
 // The filters, in the order they run. A new one is added here.
 func (f *FilterStep) modules() []Filterer {
-	return []Filterer{&f.Builtin, &f.Geofence, &f.Cooldown}
+	return []Filterer{&f.Builtin, &f.Geofence, &f.LLM, &f.Cooldown}
 }
 
 // Filter runs the step's filters and field selection on m.
-func (f FilterStep) Filter(m APMessage) (name string, filtered bool, errs error) {
-	name, filtered, _, errs = f.run(m, sightingOf(m))
+func (f FilterStep) Filter(s *store, m APMessage) (name string, filtered bool, errs error) {
+	name, filtered, _, errs = f.run(s, m, sightingOf(m))
 	return name, filtered, errs
 }
 
 // run is Filter, for a message of which seen says where it puts its aircraft.
 // sure means the message was kept with every check made, not for want of the
 // data.
-func (f FilterStep) run(m APMessage, seen sighting) (name string, filtered, sure bool, errs error) {
+func (f FilterStep) run(s *store, m APMessage, seen sighting) (name string, filtered, sure bool, errs error) {
 	sure = true
 	for _, filter := range f.modules() {
 		if !filter.Configured() {
 			continue
 		}
-		var filterResult, unchecked bool
+		var filterResult, unchecked, shadow bool
 		var reason string
 		var err error
 		switch filter := filter.(type) {
@@ -36,14 +36,23 @@ func (f FilterStep) run(m APMessage, seen sighting) (name string, filtered, sure
 			filterResult, unchecked, reason, err = filter.evaluate(m)
 		case *CooldownFilter:
 			filterResult, unchecked, reason, err = filter.evaluate(m)
+		case *LLMFilter:
+			// The cooldown counts only what reaches it, so it comes after the
+			// model, which is not asked about what it would drop anyway.
+			if f.Cooldown.Configured() && f.Cooldown.full(m) {
+				continue
+			}
+			shadow = filter.Shadow
+			filterResult, unchecked, reason, err = filter.evaluate(s, m)
 		case *GeofenceFilter:
 			// It goes by what SelectedFields may have removed from m.
 			filterResult, reason, err = filter.filterSighting(seen)
 			unchecked = !filterResult && seen.position() == nil
 		default:
-			filterResult, reason, err = filter.Filter(m)
+			filterResult, reason, err = filter.Filter(s, m)
 		}
-		sure = sure && !unchecked && err == nil
+		// A filter in Shadow mode changes nothing, so neither does its failing.
+		sure = sure && !unchecked && (err == nil || shadow)
 		if err != nil {
 			errs = errors.Join(errs, err)
 		}
@@ -77,13 +86,14 @@ func (f FilterStep) run(m APMessage, seen sighting) (name string, filtered, sure
 func (f FilterStep) rescues(m APMessage) (bool, error) {
 	unless := *f.Unless
 	unless.FilterOnFailure = true
-	failed, _, err := unless.Filter(m)
+	failed, _, err := unless.Filter(nil, m)
 	return !failed, err
 }
 
 // checkStep reports settings of a filter step that cannot do what they say.
 func (f FilterStep) checkStep() (errs []error) {
-	checks := f.Builtin.Configured() || f.Geofence.Configured() || f.Cooldown.Configured()
+	checks := f.Builtin.Configured() || f.Geofence.Configured() || f.Cooldown.Configured() ||
+		f.LLM.Configured() && !f.LLM.Shadow
 	if f.SkipRemainingFilters && !checks {
 		errs = append(errs, errors.New("SkipRemainingFilters: the step has no filter"))
 	}

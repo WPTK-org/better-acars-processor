@@ -69,11 +69,11 @@ func TestTracksKeepTheNameAfterHashing(t *testing.T) {
 func TestGeofenceWithoutAPositionIsUnsure(t *testing.T) {
 	f := FilterStep{Geofence: geofence("inside", testCircle)}
 	m := message("", "N00001", "H1", "", "MADE UP")
-	if _, filtered, sure, _ := f.run(m, sightingOf(m)); filtered || sure {
+	if _, filtered, sure, _ := f.run(nil, m, sightingOf(m)); filtered || sure {
 		t.Errorf("filtered %v, sure %v", filtered, sure)
 	}
 	m = at("N00001", 40, -75)
-	if _, filtered, sure, _ := f.run(m, sightingOf(m)); filtered || !sure {
+	if _, filtered, sure, _ := f.run(nil, m, sightingOf(m)); filtered || !sure {
 		t.Errorf("in the zone: filtered %v, sure %v", filtered, sure)
 	}
 }

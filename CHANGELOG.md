@@ -14,6 +14,9 @@ All notable changes to this project are recorded here. The format follows
   (`AirframesAnnotator.Instruction`), when Airframes heard it. It is never sent
   to a `Public` receiver.
 - `ReferenceDataDirectory`, where downloaded reference data is kept.
+- An opt-in LLM filter and annotator for any OpenAI-compatible API, with daily
+  limits, and `LLMProcessedNumberAbove` and `LLMProcessedNumberBelow` again. See
+  [docs/llm.md](docs/llm.md).
 - Every message is marked plain language, translated or untranslated
   (`Translation`), with the translation in `TranslatedText`, from the Airframes
   decoder run inside the program.

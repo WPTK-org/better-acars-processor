@@ -210,6 +210,9 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 		{"MessageQueueSize", s.MessageQueueSize, math.MaxInt32},
 		{"Database.RetentionDays", s.Database.RetentionDays, math.MaxInt32},
 		{"ProfilingPort", s.ProfilingPort, 65535},
+		{"LLM.MaxConcurrentCalls", s.LLM.MaxConcurrentCalls, 100},
+		{"LLM.DailyRequestLimit", s.LLM.DailyRequestLimit, math.MaxInt32},
+		{"LLM.DailyTokenLimit", s.LLM.DailyTokenLimit, math.MaxInt32},
 		{"ACARSHub.Intake.WaitForLongestSeconds", s.ACARSHub.Intake.WaitForLongestSeconds, 60},
 		{"ACARSHub.MaxConcurrentRequests", s.ACARSHub.MaxConcurrentRequests, math.MaxInt32},
 		{"ACARSHub.ACARS.Port", s.ACARSHub.ACARS.Port, 65535},
@@ -407,6 +410,8 @@ type ACARSProcessorSettings struct {
 	LogFormat string `json:",omitempty" jsonschema:"default=text,enum=text,enum=json" default:"text"`
 	// Whether to refrain from printing timestamps in logs.
 	LogHideTimestamps bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+	// Daily limits of the LLM filter and annotator.
+	LLM LLMSettings `json:",omitempty"`
 	// Health check, metrics and recent messages over HTTP.
 	HTTPServer HTTPServerConfig `json:",omitempty"`
 	// Refuse HTTP calls to private, loopback and link-local addresses, except those in AllowedPrivateAddresses. Off by default, so webhooks and tar1090 on your own network work.
@@ -533,8 +538,8 @@ type Annotator interface {
 type Filterer interface {
 	Module
 	// The main entrypoint into a Filterer, returns true if the message
-	// should be filtered.
-	Filter(APMessage) (filter bool, reason string, err error)
+	// should be filtered. It keeps in the store what it needs for the next.
+	Filter(*store, APMessage) (filter bool, reason string, err error)
 }
 
 // Receivers are destinations where annotated and filtered messages are sent.
@@ -593,8 +598,10 @@ type ProcessingStep struct {
 type FilterStep struct {
 	// Built-in filters
 	Builtin BuiltinFilter
-	// Pass messages by where their aircraft is. It runs after Builtin and before Cooldown.
+	// Pass messages by where their aircraft is. It runs after Builtin and before LLM and Cooldown.
 	Geofence GeofenceFilter `json:",omitempty"`
+	// Ask a language model whether a message matches what you describe. It runs after the built-in filters. It drops a message with no text without asking, unless Shadow is set.
+	LLM LLMFilter
 	// Let only so many messages of one aircraft, flight or station through in a time.
 	Cooldown CooldownFilter `json:",omitempty"`
 	// Keep a message Builtin would drop if it passes every option here. An option that cannot be checked does not keep it. Cooldown still applies to what is kept.
@@ -632,6 +639,8 @@ type AnnotateStep struct {
 	Label LabelAnnotator `json:",omitempty"`
 	// Mark aircraft that are in a list such as plane-alert-db.
 	Watchlist WatchlistAnnotator `json:",omitempty"`
+	// Ask a language model to explain, translate, extract from or score the message. It runs after the other annotators.
+	LLM LLMAnnotator
 }
 
 // PublicPosting marks a receiver that anyone can read.

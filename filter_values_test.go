@@ -12,7 +12,7 @@ func TestSignalLevelZeroIsNotReported(t *testing.T) {
 		"field":      {Fields: []FieldCondition{{Field: p + "SignalLeveldB", Op: "gt", Value: "-20"}}},
 		"nonempty":   {Fields: []FieldCondition{{Field: p + "SignalLeveldB", Op: "nonempty"}}},
 	} {
-		if drop, _, err := f.Filter(m); err != nil || !drop {
+		if drop, _, err := f.Filter(nil, m); err != nil || !drop {
 			t.Errorf("%s: kept, %v", name, err)
 		}
 	}
@@ -29,7 +29,7 @@ func TestFieldsCompareNumbersAsNumbers(t *testing.T) {
 		"other":    {FieldCondition{Field: "x.Frequency", Op: "eq", Value: "136.9"}, true},
 		"not text": {FieldCondition{Field: "x.Text", Op: "eq", Value: "a1"}, true},
 	} {
-		if drop, _, _ := (BuiltinFilter{Fields: []FieldCondition{c.condition}}).Filter(m); drop != c.drop {
+		if drop, _, _ := (BuiltinFilter{Fields: []FieldCondition{c.condition}}).Filter(nil, m); drop != c.drop {
 			t.Errorf("%s: dropped %t", name, drop)
 		}
 	}

@@ -51,7 +51,7 @@ func TestBuiltinFilters(t *testing.T) {
 		"one of two fails":   {BuiltinFilter{TailCode: "N00001", FlightNumber: "XX0001"}, APMessage{p + "TailCode": "N00001"}, true},
 		"nothing configured": {BuiltinFilter{}, APMessage{}, false},
 	} {
-		got, reason, err := test.filter.Filter(test.m)
+		got, reason, err := test.filter.Filter(nil, test.m)
 		if err != nil {
 			t.Errorf("%s: %s", name, err)
 		}

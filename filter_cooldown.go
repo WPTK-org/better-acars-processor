@@ -48,7 +48,7 @@ func (c CooldownFilter) info() moduleInfo {
 
 // Filter drops a message whose key has had its share. One without the value
 // that is counted goes on: there is nothing to count it by.
-func (c CooldownFilter) Filter(m APMessage) (bool, string, error) {
+func (c CooldownFilter) Filter(_ *store, m APMessage) (bool, string, error) {
 	filtered, _, reason, err := c.evaluate(m)
 	return filtered, reason, err
 }
@@ -62,7 +62,15 @@ func (c CooldownFilter) evaluate(m APMessage) (filtered, unchecked bool, reason 
 	if emergency, _ := emergencyStatus(m); emergency {
 		return false, false, "", nil
 	}
-	var key string
+	key := c.key(m)
+	if key == "" {
+		return false, true, "", nil
+	}
+	return !c.memory.allow(key, time.Duration(c.Seconds)*time.Second, max(c.Messages, 1)), false, "", nil
+}
+
+// key is what m is counted by, "" when it lacks it.
+func (c CooldownFilter) key(m APMessage) (key string) {
 	switch c.By {
 	case "flight":
 		key = upperTrimmed(GetAPMessageCommonFieldAsString(m, "FlightNumber"))
@@ -73,10 +81,26 @@ func (c CooldownFilter) evaluate(m APMessage) (filtered, unchecked bool, reason 
 			key = icaoAddress(GetAPMessageCommonFieldAsString(m, "ICAO"))
 		}
 	}
-	if key == "" {
-		return false, true, "", nil
+	return key
+}
+
+// full tells whether m would be dropped now, without counting it: the LLM
+// filter is not asked about such a message.
+func (c CooldownFilter) full(m APMessage) bool {
+	key := c.key(m)
+	if emergency, _ := emergencyStatus(m); emergency || key == "" || c.memory == nil {
+		return false
 	}
-	return !c.memory.allow(key, time.Duration(c.Seconds)*time.Second, max(c.Messages, 1)), false, "", nil
+	c.memory.mu.Lock()
+	defer c.memory.mu.Unlock()
+	window, now := time.Duration(c.Seconds)*time.Second, filterNow()
+	counted := 0
+	for _, at := range c.memory.seen[key] {
+		if now.Sub(at).Abs() < window {
+			counted++
+		}
+	}
+	return counted >= max(c.Messages, 1)
 }
 
 // cooldownMemory is when the messages that went on did so, by key.

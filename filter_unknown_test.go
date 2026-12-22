@@ -22,7 +22,7 @@ func TestMissingDistance(t *testing.T) {
 				for _, invert := range []bool{false, true} {
 					f := filter
 					f.FilterOnFailure, f.Invert = onFailure, invert
-					got, reason, err := f.Filter(m)
+					got, reason, err := f.Filter(nil, m)
 					if err != nil || got != onFailure {
 						t.Errorf("%s, %s distance, FilterOnFailure %t, Invert %t: filtered = %t (%s, %v)",
 							option, kind, onFailure, invert, got, reason, err)
@@ -48,7 +48,7 @@ func TestDistanceAndInvert(t *testing.T) {
 		"inverted below, further":    {BuiltinFilter{BelowDistanceNm: 10, Invert: true}, 11, false},
 		"FilterOnFailure, no effect": {BuiltinFilter{BelowDistanceNm: 10, FilterOnFailure: true}, 9, false},
 	} {
-		got, reason, err := test.filter.Filter(APMessage{p + "AircraftDistanceNm": test.distance})
+		got, reason, err := test.filter.Filter(nil, APMessage{p + "AircraftDistanceNm": test.distance})
 		if err != nil || got != test.want {
 			t.Errorf("%s: filtered = %t (%s, %v), want %t", name, got, reason, err, test.want)
 		}

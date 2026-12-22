@@ -196,6 +196,11 @@ type BuiltinFilter struct {
 	// Filter a message whose timestamp is more than this many seconds old (0: off).
 	MaxAgeSeconds int `json:",omitempty" default:"300"`
 
+	// Only process messages whose ACARSProcessor.LLMProcessedNumber, from an LLM annotator in an earlier step, is greater than this (0: off).
+	LLMProcessedNumberAbove int `json:",omitempty" jsonschema:"example=1" default:"1"`
+	// Only process messages whose ACARSProcessor.LLMProcessedNumber is less than this (0: off).
+	LLMProcessedNumberBelow int `json:",omitempty" jsonschema:"example=80" default:"80"`
+
 	duplicates *duplicateMemory
 }
 
@@ -333,6 +338,8 @@ func checkFilter(b BuiltinFilter) (errs []error) {
 		{"BelowDistanceMi", b.BelowDistanceMi},
 		{"DuplicateWindowSeconds", float64(b.DuplicateWindowSeconds)},
 		{"MaxAgeSeconds", float64(b.MaxAgeSeconds)},
+		{"LLMProcessedNumberAbove", float64(b.LLMProcessedNumberAbove)},
+		{"LLMProcessedNumberBelow", float64(b.LLMProcessedNumberBelow)},
 	} {
 		if number.value < 0 {
 			fail("%s: %g is negative (0 turns it off)", number.name, number.value)
@@ -345,7 +352,7 @@ func checkFilter(b BuiltinFilter) (errs []error) {
 var filterSettings = map[string]bool{"FilterOnFailure": true, "Invert": true, "InvertResult": true}
 
 // Filter returns true if a message is to be dropped.
-func (f BuiltinFilter) Filter(m APMessage) (filterThisMessage bool, reason string, errs error) {
+func (f BuiltinFilter) Filter(_ *store, m APMessage) (filterThisMessage bool, reason string, errs error) {
 	filterThisMessage, _, reason, errs = f.evaluate(m)
 	return filterThisMessage, reason, errs
 }
@@ -548,6 +555,20 @@ var (
 			mt := GetAPMessageCommonFieldAsString(m, field)
 			requiredTermsPresent := RequireNTerms(f.RequireTerms.Terms, mt, f.RequireTerms.Count)
 			return !requiredTermsPresent, reason, nil
+		},
+		"LLMProcessedNumberAbove": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+			number, ok := llmNumber(m)
+			if !ok {
+				return false, fmt.Sprintf(fieldWasEmpty, "LLMProcessedNumber"), errNoData
+			}
+			return number <= int64(f.LLMProcessedNumberAbove), reason, nil
+		},
+		"LLMProcessedNumberBelow": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+			number, ok := llmNumber(m)
+			if !ok {
+				return false, fmt.Sprintf(fieldWasEmpty, "LLMProcessedNumber"), errNoData
+			}
+			return number >= int64(f.LLMProcessedNumberBelow), reason, nil
 		},
 		"Labels": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
 			return !hasLabel(f.Labels, GetAPMessageCommonFieldAsString(m, "Label")), reason, nil
@@ -828,4 +849,10 @@ func NonZeroFields(v interface{}) []string {
 		}
 	}
 	return fields
+}
+
+// llmNumber is the number an LLM annotator gave the message. 0 is no number.
+func llmNumber(m APMessage) (int64, bool) {
+	n, ok := m[ACARSProcessorPrefix+"LLMProcessedNumber"].(int64)
+	return n, ok && n != 0
 }

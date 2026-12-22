@@ -37,7 +37,7 @@ func TestImpossibleFilterSettings(t *testing.T) {
 func TestZeroSignalThreshold(t *testing.T) {
 	c := loadConfig(t, writeConfig(t, "Steps:\n  - Filter: {Builtin: {AboveSignaldB: 0}}\n"))
 	level := APMessage{ACARSProcessorPrefix + signalField: -5.0}
-	if filtered, _, err := c.Steps[0].Filter.Builtin.Filter(level); err != nil || !filtered {
+	if filtered, _, err := c.Steps[0].Filter.Builtin.Filter(nil, level); err != nil || !filtered {
 		t.Errorf("filtered %t, %v: -5 is below the threshold of 0", filtered, err)
 	}
 }

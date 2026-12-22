@@ -111,7 +111,7 @@ func TestCPDLCAcknowledgementDropped(t *testing.T) {
 func TestKindsFilter(t *testing.T) {
 	f := BuiltinFilter{Kinds: []string{"cpdlc", "ADS-C"}}
 	for kind, filtered := range map[string]bool{kindCPDLC: false, kindADSC: false, kindACARS: true} {
-		got, _, err := f.Filter(APMessage{ACARSProcessorPrefix + "Kind": kind})
+		got, _, err := f.Filter(nil, APMessage{ACARSProcessorPrefix + "Kind": kind})
 		if got != filtered || err != nil {
 			t.Errorf("%s: %v %v", kind, got, err)
 		}

@@ -41,6 +41,10 @@ func migrate() error {
 	if err := db.AutoMigrate(models...); err != nil {
 		return err
 	}
+	// Not one of models: it holds no messages, so it has none of their indexes.
+	if err := db.AutoMigrate(&LLMUsage{}); err != nil {
+		return err
+	}
 	// Only when asked for, so that other databases stay as they were.
 	if config.ACARSProcessorSettings.HTTPServer.Tracks {
 		if err := db.AutoMigrate(&TrackPoint{}); err != nil {

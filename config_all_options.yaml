@@ -34,6 +34,16 @@ ACARSProcessorSettings:
     LogFormat: text
     # Whether to refrain from printing timestamps in logs.
     LogHideTimestamps: false
+    # Daily limits of the LLM filter and annotator.
+    LLM:
+        # Calls to a model at once, over all steps. Unset means 1. A message waits for its turn within its module's Timeout.
+        MaxConcurrentCalls: 1
+        # Requests a day, over all steps. Unset means 1000. The count is kept in the database, so it survives a restart only with Database.Enabled.
+        DailyRequestLimit: 1000
+        # Tokens a day, over all steps, prompt and reply together. Unset means 500000.
+        DailyTokenLimit: 500000
+        # Write each request to a model and its reply to the log. They hold message text.
+        LogPrompts: false
     # Health check, metrics and recent messages over HTTP.
     HTTPServer:
         # Address to serve /healthz, /metrics, /api/messages (the last 200 messages) and /events (the same as they happen) on. Empty is off. There is no login: anyone who can reach an address that is not loopback can read message text and positions. Such an address also has no Host check, so a web page can reach it through DNS rebinding even if it is published only to localhost, as with a container port.
@@ -455,7 +465,11 @@ Steps:
             DuplicateWindowSeconds: 60
             # Filter a message whose timestamp is more than this many seconds old (0: off).
             MaxAgeSeconds: 300
-        # Pass messages by where their aircraft is. It runs after Builtin and before Cooldown.
+            # Only process messages whose ACARSProcessor.LLMProcessedNumber, from an LLM annotator in an earlier step, is greater than this (0: off).
+            LLMProcessedNumberAbove: 1
+            # Only process messages whose ACARSProcessor.LLMProcessedNumber is less than this (0: off).
+            LLMProcessedNumberBelow: 80
+        # Pass messages by where their aircraft is. It runs after Builtin and before LLM and Cooldown.
         Geofence:
             # The places.
             Zones:
@@ -483,6 +497,36 @@ Steps:
             Mode: inside
             # Whether or not to filter a message without a position under inside and outside. By default it is not filtered. enter and exit always filter it: it is no crossing.
             FilterOnFailure: false
+        # Ask a language model whether a message matches what you describe. It runs after the built-in filters. It drops a message with no text without asking, unless Shadow is set.
+        LLM:
+            # Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1.
+            URL: http://127.0.0.1:11434/v1
+            # Model to use, by the service's name for it.
+            Model: qwen3:8b
+            # API key, if the service wants one.
+            APIKey: ""
+            # Your criteria or instructions for the model. More detail is better.
+            UserPrompt: Does this message talk about coffee makers or lavatories (shorthand LAV is sometimes used)?
+            # Replaces the built-in opening instructions, which are in the prompts folder of the source. The rules about the reply and about not trusting the message are always added.
+            SystemPrompt: ""
+            # Seconds a message may wait for its answer, waiting for a turn included, before it goes on without one. A live message that has already waited longer than this since it arrived is not sent to the model. Unset means 10.
+            Timeout: 10
+            # Needed for a model that is not on this machine or a private network: accept that message text is sent there.
+            MessageTextLeavesThisMachine: false
+            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing.
+            ReasoningEffort: none
+            # Unset means 0, the most repeatable. -1 sends none, for services that only take their own.
+            Temperature: 0
+            # Message text is cut to this many characters. Unset means 4000.
+            MaxInputChars: 4000
+            # Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.
+            MaxOutputTokens: 0
+            # Whether to filter a message the model gave no usable answer for: an error, too slow or over a daily limit. By default the message goes on.
+            FilterOnFailure: false
+            # Keep the messages that do not match instead. It does not apply without an answer.
+            Invert: false
+            # Shadow mode: ask and log the verdict, but filter nothing.
+            Shadow: false
         # Let only so many messages of one aircraft, flight or station through in a time.
         Cooldown:
             # How long, in seconds, a message counts against its aircraft, flight or station (0: off).
@@ -949,6 +993,56 @@ Steps:
                 - WatchlistAnnotator.Tag2
                 - WatchlistAnnotator.Tag3
                 - WatchlistAnnotator.Type
+        # Ask a language model to explain, translate, extract from or score the message. It runs after the other annotators.
+        LLM:
+            # Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1.
+            URL: http://127.0.0.1:11434/v1
+            # Model to use, by the service's name for it.
+            Model: qwen3:8b
+            # API key, if the service wants one.
+            APIKey: ""
+            # Your criteria or instructions for the model. More detail is better.
+            UserPrompt: Does this message talk about coffee makers or lavatories (shorthand LAV is sometimes used)?
+            # Replaces the built-in opening instructions, which are in the prompts folder of the source. The rules about the reply and about not trusting the message are always added.
+            SystemPrompt: ""
+            # Seconds a message may wait for its answer, waiting for a turn included, before it goes on without one. A live message that has already waited longer than this since it arrived is not sent to the model. Unset means 10.
+            Timeout: 10
+            # Needed for a model that is not on this machine or a private network: accept that message text is sent there.
+            MessageTextLeavesThisMachine: false
+            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing.
+            ReasoningEffort: none
+            # Unset means 0, the most repeatable. -1 sends none, for services that only take their own.
+            Temperature: 0
+            # Message text is cut to this many characters. Unset means 4000.
+            MaxInputChars: 4000
+            # Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.
+            MaxOutputTokens: 0
+            # Only provide these fields to future steps.
+            SelectedFields:
+                - ACARSProcessor.LLMExplanation
+                - ACARSProcessor.LLMExtracted.Destination
+                - ACARSProcessor.LLMExtracted.EstimatedArrival
+                - ACARSProcessor.LLMExtracted.Gate
+                - ACARSProcessor.LLMExtracted.Origin
+                - ACARSProcessor.LLMExtracted.Runway
+                - ACARSProcessor.LLMModelFeedbackText
+                - ACARSProcessor.LLMProcessedNumber
+                - ACARSProcessor.LLMProcessedText
+                - ACARSProcessor.LLMSummary
+                - ACARSProcessor.LLMTranslation
+                - ACARSProcessor.LLMYesNoQuestionAnswer
+                - LLMAnnotator.Explanation
+                - LLMAnnotator.Extracted.Destination
+                - LLMAnnotator.Extracted.EstimatedArrival
+                - LLMAnnotator.Extracted.Gate
+                - LLMAnnotator.Extracted.Origin
+                - LLMAnnotator.Extracted.Runway
+                - LLMAnnotator.ModelFeedbackText
+                - LLMAnnotator.ProcessedNumber
+                - LLMAnnotator.ProcessedText
+                - LLMAnnotator.Summary
+                - LLMAnnotator.Translation
+                - LLMAnnotator.YesNoQuestionAnswer
       # Take out what could name a person or an aircraft before this and later steps send
       Redact:
         # Redact messages that pass this step's filters, after its annotators. A public receiver in this or a later step then needs no AllowUnredactedPublic, unless a later step annotates again.
