@@ -29,6 +29,32 @@ All notable changes to this project are recorded here. The format follows
   exit.
 - `Intake.WaitForLongestSeconds` for feeds that send no block status.
 - `HTTPServer.Tracks`: each aircraft's positions, kept and served as GeoJSON.
+- A `Redact` step, which removes or hashes the tail code, flight number and ICAO
+  address, leaves out links and annotator fields, and masks or removes the
+  message text. A `Public` receiver behind it does not need
+  `AllowUnredactedPublic`. Masking is a best effort: check what it leaves. See
+  [Redaction](docs/configuration.md#redaction).
+- Redaction hides the message's own flight number however its airline and number
+  are split, and also where the number stands alone.
+- `HTTPServer.Tracks` keeps nothing of a message that a step redacts.
+- A `Geofence` whose only ADS-B annotator comes after a redacting step is
+  refused at startup, as it could get no position from it.
+- Filter options `TailCodes`, `FlightNumbers`, `FlightPrefixes`, `StationIDs`,
+  their `Exclude...` forms, and `ExcludeLabels`.
+- The `Cooldown` filter: a limit per aircraft, flight or station that never
+  holds back an emergency.
+- Filter options `Fields` (conditions on any message field), `Expression`,
+  `MaximumDecodeErrors`, `MaximumGarbledShare`, `MinTextLength`,
+  `MaxTextLength`, `Squawks` and `EmergencyStatus`.
+- `WordAlerts`: whole words, keyword packs and regexes.
+- `Unless`, `SkipRemainingFilters` and `InvertResult`.
+- Discord `HighlightEmergency` and `EmergencyRoleID`.
+- `Intake.DropBlankText`.
+- `DatabaseFlags` on the `Tar1090` and `ADSBProviders` annotators, and the
+  `Military` and `Interesting` filters.
+- The `Label` annotator (`LabelDescription`), and `group:NAME` in label lists.
+- The `Watchlist` annotator, for lists such as plane-alert-db, and the
+  `WatchlistHit` and `WatchlistCategories` filters.
 
 ### Changed
 
@@ -47,6 +73,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- A Mastodon receiver without `PostGoTemplate` posted an empty status, and a
+  webhook without `PayloadGoTemplate` sent an empty body. Both now send the tail
+  code and the text; a webhook using `GET` or `HEAD` still sends no body.
 - A plain (`Embed: false`) Discord message over 2,000 characters lost its later
   fields. It is still one post, cut as before, with the whole text attached as
   `message.txt`.
