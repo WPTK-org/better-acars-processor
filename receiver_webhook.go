@@ -35,8 +35,8 @@ type WebHookReceiverHeaders struct {
 func unescapedJSON(name, text string) bool {
 	fields := sampleMessage()
 	// Every text field that can come from outside gets value. The links and the
-	// ISO time are made here and cannot hold a quote or line break. Numbers are
-	// 1, which needs no escaping.
+	// ISO time cannot hold a quote or line break: they are made here, or
+	// webLink has checked them. Numbers are 1, which needs no escaping.
 	render := func(value string) (string, bool) {
 		m := APMessage{}
 		for field, sample := range fields {

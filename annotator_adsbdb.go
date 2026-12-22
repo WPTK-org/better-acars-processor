@@ -159,6 +159,7 @@ func (a ADSBdbAnnotator) lookUp(s *store, m APMessage) (found adsbdbFields, errs
 		}
 	}
 	found.Aircraft = aircraft.Aircraft
+	found.Aircraft.PhotoLink, found.Aircraft.ThumbnailLink = webLink(found.Aircraft.PhotoLink), webLink(found.Aircraft.ThumbnailLink)
 
 	// adsbdb knows far more routes by the ICAO form. The Airline annotator, if
 	// it ran and passed it on, has made it with the user's codes.
