@@ -36,6 +36,10 @@ func (a ADSBExchangeAnnotator) info() moduleInfo {
 	return info
 }
 
+func (a *ADSBExchangeAnnotator) secrets() []secretSetting {
+	return []secretSetting{{"APIKey", &a.APIKey}}
+}
+
 func (a ADSBExchangeAnnotator) Name() string {
 	return reflect.TypeOf(a).Name()
 }

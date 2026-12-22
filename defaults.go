@@ -33,13 +33,10 @@ func applyDefaults(c *Config) {
 		setIfUnset(&hub.VDLM2.Port, 15555)
 	}
 	for i := range c.Steps {
-		send := &c.Steps[i].Send
-		if send.Webhook.URL != "" {
-			setIfUnset(&send.Webhook.Method, "POST")
-		}
-		// Without it the account's own default applies, which may be public.
-		if send.Mastodon.Server != "" {
-			setIfUnset(&send.Mastodon.Visibility, "unlisted")
+		for _, m := range c.Steps[i].modules() {
+			if module, ok := m.(interface{ setDefaults() }); ok {
+				module.setDefaults()
+			}
 		}
 	}
 }

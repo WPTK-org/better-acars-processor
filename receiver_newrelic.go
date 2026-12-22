@@ -137,6 +137,10 @@ func (n NewRelicReceiver) info() moduleInfo {
 	return moduleInfo{block: "NewRelic", required: []string{"APIKey"}}
 }
 
+func (n *NewRelicReceiver) secrets() []secretSetting {
+	return []secretSetting{{"APIKey", &n.APIKey}}
+}
+
 func (f NewRelicReceiver) Configured() bool {
 	return f.APIKey != ""
 }

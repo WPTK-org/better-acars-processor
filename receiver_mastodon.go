@@ -44,12 +44,23 @@ func (mr MastodonReceiver) info() moduleInfo {
 		templates: []templateSetting{{textSetting: textSetting{"PostGoTemplate", mr.PostGoTemplate}}},
 	}
 	if n := mr.MaxCharacters; n < 0 {
-		info.problems = append(info.problems, fmt.Errorf("Mastodon: MaxCharacters: %d is negative", n))
+		info.problems = append(info.problems, fmt.Errorf("%s: MaxCharacters: %d is negative", info.block, n))
 	}
 	if v := mr.Visibility; v != "" && !slices.Contains(mastodonVisibilities, v) {
-		info.problems = append(info.problems, fmt.Errorf("Mastodon: Visibility %q is not one of %s", v, strings.Join(mastodonVisibilities, ", ")))
+		info.problems = append(info.problems, fmt.Errorf("%s: Visibility %q is not one of %s", info.block, v, strings.Join(mastodonVisibilities, ", ")))
 	}
 	return info
+}
+
+func (mr *MastodonReceiver) secrets() []secretSetting {
+	return []secretSetting{{"ClientID", &mr.ClientID}, {"ClientSecret", &mr.ClientSecret}, {"AccessToken", &mr.AccessToken}}
+}
+
+// Without a Visibility the account's own default applies, which may be public.
+func (mr *MastodonReceiver) setDefaults() {
+	if mr.Server != "" {
+		setIfUnset(&mr.Visibility, "unlisted")
+	}
 }
 
 var mastodonVisibilities = []string{"public", "unlisted", "private", "direct"}

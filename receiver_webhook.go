@@ -77,6 +77,20 @@ func (w WebHookReceiver) info() moduleInfo {
 	}
 }
 
+func (w *WebHookReceiver) secrets() []secretSetting {
+	secrets := []secretSetting{{"URL", &w.URL}}
+	for i := range w.Headers {
+		secrets = append(secrets, secretSetting{fmt.Sprintf("Headers[%d].Value", i), &w.Headers[i].Value})
+	}
+	return secrets
+}
+
+func (w *WebHookReceiver) setDefaults() {
+	if w.URL != "" {
+		setIfUnset(&w.Method, "POST")
+	}
+}
+
 func (f WebHookReceiver) Configured() bool {
 	return f.URL != ""
 }

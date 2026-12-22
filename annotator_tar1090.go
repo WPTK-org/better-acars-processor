@@ -34,6 +34,11 @@ func (a Tar1090Annotator) info() moduleInfo {
 	return info
 }
 
+// A pointer, so that the value read from a file replaces the setting.
+func (a *Tar1090Annotator) secrets() []secretSetting {
+	return []secretSetting{{"URL", &a.URL}}
+}
+
 func (a Tar1090Annotator) Name() string {
 	return reflect.TypeOf(a).Name()
 }

@@ -262,9 +262,13 @@ func (d DiscordReceiver) info() moduleInfo {
 		},
 	}
 	if v := d.TimestampStyle; v != "" && !slices.Contains(timestampStyles, v) {
-		info.problems = []error{fmt.Errorf("Discord: TimestampStyle %q is not one of %s", v, strings.Join(timestampStyles, ", "))}
+		info.problems = []error{fmt.Errorf("%s: TimestampStyle %q is not one of %s", info.block, v, strings.Join(timestampStyles, ", "))}
 	}
 	return info
+}
+
+func (d *DiscordReceiver) secrets() []secretSetting {
+	return []secretSetting{{"URL", &d.URL}}
 }
 
 // Discord's ways of showing a time: relative, short and long.
