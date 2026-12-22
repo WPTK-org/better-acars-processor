@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -122,3 +123,8 @@ func setIfUnset[T comparable](value *T, fallback T) {
 		*value = fallback
 	}
 }
+
+// A filter function returns errNoData when the message does not carry what it
+// needs. Like any other error it means "cannot decide": FilterOnFailure applies
+// and Invert does not.
+var errNoData = errors.New("no data")

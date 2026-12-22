@@ -28,11 +28,6 @@ const (
 	signalField   = "SignalLeveldB"
 )
 
-// A filter function returns errNoData when the message does not carry what it
-// needs. Like any other error it means "cannot decide": FilterOnFailure applies
-// and Invert does not.
-var errNoData = errors.New("no data")
-
 // Used when MaximumLookBehind is not set.
 const defaultMaxLookbehind = 1000
 
