@@ -286,10 +286,7 @@ var textMasks = masks(
 	// China, Colombia, Russia, Uzbekistan and Venezuela, and Canada with or
 	// without its hyphen.
 	`\b(B-[A-Z]{3}|B-[0-9]{4,5}[A-Z]?|HK-[0-9]{4}|RA-[0-9]{5}|UK-[0-9]{5}|YV[0-9]{4}|C[FG][A-Z]{3})\b`,
-	// A name after what usually precedes one, and SURNAME/FIRSTNAME.
-	// Initials may come before the surname, and the name may be on the next line.
-	// PAX at the end of a line is mostly a count, so its name has to be on it.
-	`\b((CAPT|CAPTAIN|CPT|CA|FO|F/O|FA|PURSER|MR|MRS|MS|DR|NAME)\b[\s.:/-]+|(PAX|PASSENGER)\b[ \t.:/-]+)(?P<hide>([A-Z]\b\.?\s*){0,3}[A-Z][A-Z'-]+([ ,/]+([A-Z]\b\.?[ \t]*){0,2}[A-Z][A-Z'-]+)?)`,
+	// SURNAME/FIRSTNAME. A name after a title is found by titledNames.
 	`\b[A-Z][A-Z'-]+/[A-Z][A-Z'-]+\b`,
 	// A flight number without its airline.
 	`\b(FLT|FLIGHT|FN)\b[ :#.]*(?P<hide>[0-9]{1,4})\b`,
@@ -299,6 +296,27 @@ var textMasks = masks(
 	`\b(PNR|RECLOC|RECORD LOCATOR|LOCATOR|BOOKING|CONF)\b[ :#]*(?P<hide>[A-Z0-9]{5,8})\b`,
 	`\b(EMP|EMPLOYEE|ID|FILE|CREW)\b[ :#]*(NO|NR|NUM)?[ :#.]*(?P<hide>[0-9]{3,})`,
 )
+
+// A title that usually precedes a name, and the title with the name after it.
+// Initials may come before the surname, and the name may be on the next line.
+// PAX at the end of a line is mostly a count, so its name has to be on it.
+var (
+	nameTitle  = regexp.MustCompile(`(?i)\b(CAPT|CAPTAIN|CPT|CA|FO|F/O|FA|PURSER|MR|MRS|MS|DR|NAME|PAX|PASSENGER)\b`)
+	titledName = regexp.MustCompile(`(?i)^((CAPT|CAPTAIN|CPT|CA|FO|F/O|FA|PURSER|MR|MRS|MS|DR|NAME)\b[\s.:/-]+|(PAX|PASSENGER)\b[ \t.:/-]+)(?P<hide>([A-Z]\b\.?\s*){0,3}[A-Z][A-Z'-]+([ ,/]+([A-Z]\b\.?[ \t]*){0,2}[A-Z][A-Z'-]+)?)`)
+)
+
+// titledNames finds the names that follow titles. It looks from each title, so
+// that one taken for part of the name before it still has its own name found.
+func titledNames(text string) (spans []span) {
+	group := titledName.SubexpIndex("hide")
+	for _, title := range nameTitle.FindAllStringIndex(text, -1) {
+		from := title[0]
+		if at := titledName.FindStringSubmatchIndex(text[from:]); at != nil {
+			spans = append(spans, span{from + at[2*group], from + at[2*group+1]})
+		}
+	}
+	return spans
+}
 
 // An altitude, which looks like a flight number.
 var flightLevel = regexp.MustCompile(`(?i)^FL[0-9]{2,3}$`)
@@ -375,6 +393,7 @@ func (r RedactStep) redactText(text string, own []finder) string {
 
 // identifying is what the built-in masks and own find in text.
 func identifying(text string, own []finder) (spans []span) {
+	spans = titledNames(text)
 	for _, f := range own {
 		spans = append(spans, f(text)...)
 	}

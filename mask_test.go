@@ -140,3 +140,14 @@ func TestOwnSuffixedNumberIsHidden(t *testing.T) {
 		assertHidden(t, c.text, sent, c.secret)
 	}
 }
+
+// A title is found even where another title's name took its place.
+func TestTitleAfterTitleIsHidden(t *testing.T) {
+	useConfig(t, Config{})
+	for _, text := range []string{
+		"TELL THE FA\nPLEASE CAPT SMITH", "SFO/CA-THEN CAPT SMITH", "CAPT DR SMITH OK", "PAX NAME MR. SMITH",
+		"FA AND MR CAPT J SMITH",
+	} {
+		assertHidden(t, text, sentText(t, &ACARSMessage{MessageText: text}, RedactStep{Enabled: true}), "SMITH")
+	}
+}
