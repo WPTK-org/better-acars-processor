@@ -1,0 +1,79 @@
+name: nightly
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Scan for known vulnerabilities
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          govulncheck ./...
+
+  upstream:
+    name: upstream watcher
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      UPSTREAM_URL: https://github.com/tyzbit/acars-processor.git
+      ISSUE_TITLE: Upstream has new commits
+      ISSUE_LABEL: upstream-watch
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Open or update the upstream issue
+        run: |
+          git fetch --quiet "$UPSTREAM_URL" main
+          count="$(git rev-list --count HEAD..FETCH_HEAD)"
+          echo "Upstream commits not in this branch: $count"
+
+          number="$(gh issue list --state open --label "$ISSUE_LABEL" \
+            --search "\"$ISSUE_TITLE\" in:title" --json number --jq '.[0].number // empty')"
+
+          if [ "$count" -eq 0 ]; then
+            # Nothing new. Close the issue if we opened one earlier.
+            if [ -n "$number" ]; then
+              gh issue close "$number" --comment "This branch now contains every upstream commit."
+            fi
+            exit 0
+          fi
+
+          {
+            echo "tyzbit/acars-processor main has $count commit(s) that this branch does not contain."
+            echo
+            echo 'Latest upstream subjects (text from upstream, shown as plain text):'
+            echo
+            echo '```text'
+            git log --format='%h %s' -n 20 HEAD..FETCH_HEAD | tr -d '`'
+            echo '```'
+            echo
+            echo "Review them and merge or skip each one. Compare: https://github.com/tyzbit/acars-processor/commits/main"
+          } > "$RUNNER_TEMP/body.md"
+
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh label create "$ISSUE_LABEL" --description "Upstream has new commits" 2>/dev/null || true
+            gh issue create --title "$ISSUE_TITLE" --label "$ISSUE_LABEL" --body-file "$RUNNER_TEMP/body.md"
+          fi
