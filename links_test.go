@@ -62,7 +62,7 @@ func TestLookupsTryICAOFirst(t *testing.T) {
 		_, _ = w.Write([]byte(`{"ac":[]}`))
 	}
 	pointADSBAt(t, f)
-	m, err := ADSBExchangeAnnotator{APIKey: "made-up"}.Annotate(message)
+	m, err := ADSBExchangeAnnotator{APIKey: "made-up"}.Annotate(newStore(), message)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- The container runs as user 10001 and works in `/data`, so `config.yaml` and
+  the database move there. See [UPGRADING.md](UPGRADING.md).
+- Release binaries are built by GoReleaser and are reproducible.
 - The program, container image and Go module are renamed to
   `better-acars-processor`, `ghcr.io/wptk-org/better-acars-processor` and
   `github.com/WPTK-org/better-acars-processor/v3`.
@@ -38,6 +41,12 @@ All notable changes to this project are recorded here. The format follows
 - `Delay` on receivers, `MapURL` on Discord and Mastodon, and a daily or weekly
   `Digest`.
 - `-takedown` for public posts and `PublicKillSwitchFile`.
+- Images for `linux/arm64` and `linux/arm/v7`, and binaries for armv7, Intel
+  Macs and ARM Windows. Releases carry build attestations.
+- A native Windows service mode and a `-log` option.
+- `-healthcheck`, used by the container image's `HEALTHCHECK`.
+- `BlockPrivateAddresses` and `AllowedPrivateAddresses`, and a warning for a
+  Discord URL that is not a webhook.
 - `-replay FILE` runs saved messages through the config and prints totals;
   `-dry-run` receives as usual and sends nothing.
 - `HTTPServer.Address` serves `/healthz`, `/metrics`, `/api/messages` and

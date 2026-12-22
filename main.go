@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	// Named time zones must work in small containers and on Windows.
@@ -21,6 +22,7 @@ var (
 	config          = Config{}
 	db              = new(gorm.DB)
 	configFilePath  = defaultConfigPath
+	logFilePath     string
 	CompiledRegexes = PrecompiledRegex{}
 	// Set by -dry-run: receivers are not called.
 	dryRun bool
@@ -33,7 +35,7 @@ var (
 )
 
 func main() {
-	var generateSchema, interactive, showVersion, check bool
+	var generateSchema, interactive, showVersion, check, askHealth bool
 	var takedownRef string
 	var replayFile string
 	fromEnvironment := os.Getenv(configEnv)
@@ -43,11 +45,13 @@ func main() {
 	flag.Usage = usage
 	// flags declaration using flag package
 	flag.StringVar(&configFilePath, "c", configFilePath, "Config file path. Without it, config.yaml in the working folder, or else beside the program.")
+	flag.StringVar(&logFilePath, "log", "", "Write the log to this file instead of standard error. A Windows service without it writes better-acars-processor.log beside the config file.")
 	flag.BoolVar(&generateSchema, "s", false, "Generate schema.json, config_all_options.yaml and default_fields.md, then exit. Run from the root of the source code.")
 	flag.BoolVar(&interactive, "i", false, "Interactive - read from STDIN only.")
 	flag.BoolVar(&check, "check", false, "Check the config without starting anything, then exit (78 if it cannot be used). With -s, check the generated files instead of writing them.")
 	flag.StringVar(&replayFile, "replay", "", "Run saved JSON lines from this file (- for STDIN) through the config without sending or looking up anything, print totals and exit.")
 	flag.BoolVar(&dryRun, "dry-run", false, "Receive and process as usual, but log what would be sent instead of sending it. Uses a database in memory.")
+	flag.BoolVar(&askHealth, "healthcheck", false, "Ask the running program's /healthz, then exit: 1 if it is unhealthy. 0 when HTTPServer.Address is not set. For the container's HEALTHCHECK.")
 	flag.BoolVar(&showVersion, "version", false, "Print version, commit and build date, then exit.")
 	flag.StringVar(&takedownRef, "takedown", "", "Delete a post, named by the reference the log gave when it was made (<step or digest>/<receiver>/<post ID>), then exit.")
 	flag.Parse()
@@ -93,6 +97,10 @@ func main() {
 		os.Exit(0)
 	}
 
+	if askHealth {
+		os.Exit(healthcheck(os.Stdout))
+	}
+
 	if check {
 		os.Exit(checkConfig(os.Stdout))
 	}
@@ -101,7 +109,34 @@ func main() {
 		os.Exit(runTakedown(os.Stdout, takedownRef))
 	}
 
+	serveWith := func(ctx context.Context) int { return runProgram(ctx, interactive, replayFile) }
+	if code, isService := runAsService(serveWith); isService {
+		os.Exit(code)
+	}
+	os.Exit(serveWith(context.Background()))
+}
+
+// runProgram runs the program until a signal or the end of parent, and returns the
+// exit code.
+func runProgram(parent context.Context, interactive bool, replayFile string) int {
+	if logFilePath != "" {
+		file, err := openLogFile(logFilePath)
+		if err != nil {
+			log.Error(Attention("unable to open the log file: %v", err))
+			return 1
+		}
+		defer func() { _ = file.Close() }()
+		log.SetOutput(file)
+		// A crash is written there too, as a service has nowhere else.
+		if err := debug.SetCrashOutput(file, debug.CrashOptions{}); err != nil {
+			log.Warn(Attention("crashes will not be logged: %v", err))
+		}
+	}
 	warnings, err := LoadConfig()
+	if logFilePath != "" {
+		// No escape codes in a file.
+		config.ACARSProcessorSettings.ColorOutput = new(bool)
+	}
 	ConfigureLogging()
 	// A quiet LogLevel must not hide why the program will not start.
 	if err != nil {
@@ -112,12 +147,12 @@ func main() {
 	}
 	if err != nil {
 		log.Error(Attention("%s", err))
-		os.Exit(exitConfig)
+		return exitConfig
 	}
 	if replayFile != "" {
 		// Only the totals: the log for each message would bury them.
 		log.SetLevel(min(log.GetLevel(), log.WarnLevel))
-		os.Exit(replay(replayFile, os.Stdout))
+		return replay(replayFile, os.Stdout)
 	}
 	if dryRun {
 		// The configured database must not have messages marked processed.
@@ -134,7 +169,7 @@ func main() {
 		}()
 	}
 	// Cancelled on the first signal from the OS, which stops the intake.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	// Cancelled later, for work that does not finish in time.
 	work, cancelWork := context.WithCancel(context.Background())
@@ -153,8 +188,10 @@ func main() {
 		}, nil
 	})
 	if err != nil {
-		log.Fatal(Attention("unable to start: %s", err))
+		log.Error(Attention("unable to start: %s", err))
+		return 1
 	}
+	return 0
 }
 
 // checkConfig loads the config, prints what is wrong with it and returns the

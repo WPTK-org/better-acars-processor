@@ -93,7 +93,7 @@ func TestFullQueue(t *testing.T) {
 		read := make(chan struct{})
 		go func() {
 			defer close(read)
-			_ = readLines("test", strings.NewReader(input), func(l []byte) { ingest("test", l, q, q.add) })
+			_ = readLines("test", strings.NewReader(input), func(l []byte) { ingest("test", "", l, q, q.add) })
 		}()
 		select {
 		case <-read:

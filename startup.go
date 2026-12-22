@@ -29,11 +29,10 @@ func startupSummary(interactive bool) string {
 	if interactive {
 		sources = []string{"stdin"}
 	} else {
-		if s.ACARSHub.ACARS.Host != "" && s.ACARSHub.ACARS.Port != 0 {
-			sources = append(sources, "acars")
-		}
-		if s.ACARSHub.VDLM2.Host != "" && s.ACARSHub.VDLM2.Port != 0 {
-			sources = append(sources, "vdlm2")
+		for _, f := range s.ACARSHub.feeds() {
+			if f.used() {
+				sources = append(sources, f.name)
+			}
 		}
 	}
 	var sending []ReceiverStep

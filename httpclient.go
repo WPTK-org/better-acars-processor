@@ -29,7 +29,7 @@ const (
 // before httpTimeout turns it into one that says nothing about what was sent.
 func init() {
 	if t, ok := http.DefaultTransport.(*http.Transport); ok {
-		t.DialContext = (&net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}).DialContext
+		t.DialContext = guardedDial(net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second})
 	}
 }
 

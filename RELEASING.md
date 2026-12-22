@@ -1,0 +1,132 @@
+# Releasing
+
+Releases are made from version tags on `main`. Only a maintainer tags,
+approves and publishes.
+
+## What a tag does
+
+1. The `release` workflow checks that the tag is a strict version (`v3.0.0`,
+   `v3.0.0-rc.1`) and that the tagged commit is on `main`.
+2. GoReleaser builds the binaries, `SHA256SUMS` and the release notes. Nothing
+   is published yet. The notes list the commits since the newest stable tag
+   before this one (before the first, since upstream's v2.0.3), so a release
+   candidate and its release list from the same place.
+3. The workflow waits for approval of the `release` environment.
+4. After approval it makes a **draft** GitHub release with the binaries and
+   checksums attached.
+5. The workflow waits for approval again, then pushes the container image to
+   `ghcr.io/wptk-org/better-acars-processor` for `linux/amd64`, `linux/arm64`
+   and `linux/arm/v7`. **The image is public as soon as this job ends**, while
+   the GitHub release is still a draft.
+
+A tag with `-` is a prerelease and never moves the `latest` image tag. `latest`
+moves only for the highest tag without one.
+
+## Checking a download
+
+Releases carry GitHub build attestations, which say which workflow run built a
+file from which commit. With the [GitHub CLI](https://cli.github.com):
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS
+gh attestation verify better-acars-processor-linux-amd64 \
+  -R WPTK-org/better-acars-processor
+gh attestation verify oci://ghcr.io/wptk-org/better-acars-processor:3.0.0 \
+  -R WPTK-org/better-acars-processor
+```
+
+## Rebuilding a release
+
+The binaries are reproducible: the same commit, Go version (from `go.mod`) and
+GoReleaser version (from `release.yaml`) give the same bytes. The build time in
+`-version` is the commit's time.
+
+```bash
+git checkout v3.0.0
+GORELEASER_CURRENT_TAG=v3.0.0 goreleaser release --clean --skip=publish
+diff <(sort dist/SHA256SUMS) <(sort /path/to/downloaded/SHA256SUMS)
+```
+
+The images are not promised to be identical byte for byte.
+
+## Make releases immutable
+
+Once, by hand: **Settings** > **General** > **Releases** > **Enable release
+immutability**. A published release then cannot have its files or tag changed.
+It does not cover releases published before it was turned on.
+
+## Draft, attach, publish
+
+1. Move the `[Unreleased]` notes in `CHANGELOG.md` under the new version, by
+   pull request.
+2. Tag the commit on `main` and push the tag:
+
+   ```bash
+   git fetch origin
+   git tag v3.0.0 origin/main
+   git push origin v3.0.0
+   ```
+
+3. In **Actions**, open the `release` run and approve the `release`
+   environment, both times.
+4. Open the draft under **Releases**. Edit the notes. Attach anything else the
+   release needs now: a published release takes no more files.
+5. Check the files (below), then publish the draft.
+
+## A bad release
+
+Never move, delete or reuse a tag, and never replace the files of a published
+release. Fix the problem on `main` and release the next number (`v3.0.1`, or
+the next `-rc`). Say what was wrong in the notes of the bad release. A draft
+that was never published can be deleted, but its number stays used if the image
+was pushed.
+
+## Testing with a release candidate
+
+Do this once before v3.0.0, and after any change to the release workflow.
+
+1. Check that `ci` is green on the head of `main`.
+2. Push the tag:
+
+   ```bash
+   git fetch origin
+   git tag v3.0.0-rc.1 origin/main
+   git push origin v3.0.0-rc.1
+   ```
+
+3. Approve the `release` environment in the run. The `draft GitHub release`
+   job should end with a draft marked as a prerelease.
+4. Approve again for the `container image` job.
+5. Check the binaries:
+
+   ```bash
+   mkdir rc && cd rc
+   gh release download v3.0.0-rc.1 -R WPTK-org/better-acars-processor
+   sha256sum --check SHA256SUMS
+   gh attestation verify better-acars-processor-linux-amd64 \
+     -R WPTK-org/better-acars-processor
+   chmod +x better-acars-processor-linux-amd64
+   ./better-acars-processor-linux-amd64 -version
+   ```
+
+   There should be seven binaries and `SHA256SUMS`, and `-version` should name
+   `v3.0.0-rc.1`.
+6. Check the image. The first time, make the package public under the
+   organization's **Packages**.
+
+   ```bash
+   docker buildx imagetools inspect ghcr.io/wptk-org/better-acars-processor:3.0.0-rc.1
+   docker run --rm ghcr.io/wptk-org/better-acars-processor:3.0.0-rc.1 /better-acars-processor -version
+   ```
+
+   It should list the three platforms, and `latest` should not exist or should
+   be unchanged.
+7. Run it with a copy of a real setup: a folder holding `config.yaml`, owned by
+   user 10001, mounted at `/data` (see [UPGRADING.md](UPGRADING.md)).
+8. On Windows, install the service as [docs/windows.md](docs/windows.md) says
+   with the downloaded `.exe`, then stop it and read the log.
+9. Delete the draft, or publish it as a prerelease. Either way the next try is
+   `v3.0.0-rc.2`.
+
+If a job fails before anything was published, fix it on `main` and tag the next
+number.

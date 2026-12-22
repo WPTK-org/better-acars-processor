@@ -456,7 +456,7 @@ func discordURL(webhook, path string, add url.Values) (string, error) {
 		// The reason may quote part of the URL.
 		return "", errors.New("invalid URL")
 	}
-	u = u.JoinPath(path)
+	u = u.JoinPath(path) // #nosec G125 -- "" or messages/ and a number
 	query := u.Query()
 	for name, values := range add {
 		query[name] = values

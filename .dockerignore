@@ -1,0 +1,8 @@
+# Kept out of the image build: history, local secrets and data, build output.
+.git
+.env
+config.yaml
+**/*.db*
+dist
+better-acars-processor
+better-acars-processor.exe

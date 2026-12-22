@@ -45,16 +45,24 @@ const exitConfig = 78
 // LoadConfig reads configFilePath into config. The warnings are things to fix
 // that do not stop the program; err lists everything that does.
 func LoadConfig() (warnings []string, err error) {
+	// Said first, so that it is there when the old file cannot be read, such as
+	// by the container's user.
+	if workDir, err := os.Getwd(); err == nil {
+		if notice := oldConfigNotice(configFilePath, workDir); notice != "" {
+			warnings = append(warnings, notice)
+		}
+	}
+
 	cb, err := os.ReadFile(configFilePath)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("config file %q not found: copy config_example.yaml or pass -c: %w", configFilePath, err)
+		return warnings, fmt.Errorf("config file %q not found: copy config_example.yaml or pass -c: %w", configFilePath, err)
 	}
 	if err != nil {
-		return nil, err
+		return warnings, err
 	}
 
 	// Replace environment variables, if present
-	warnings = unsetVariables(string(cb))
+	warnings = append(warnings, unsetVariables(string(cb))...)
 	envEvalYaml, err := envsubst.EvalEnv(string(cb))
 	if err != nil {
 		return warnings, fmt.Errorf("unable to replace environment variables: %w", err)
@@ -153,6 +161,9 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 	if _, err := time.LoadLocation(s.Timezone); err != nil {
 		fail("Timezone %q is not a time zone name such as America/New_York", s.Timezone)
 	}
+	if err := checkAllowedAddresses(s.AllowedPrivateAddresses); err != nil {
+		errs = errors.Join(errs, err)
+	}
 	switch s.Database.Type {
 	case "", "sqlite":
 	case "mariadb", "mysql":
@@ -183,6 +194,51 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 	} {
 		if number.value < 0 || number.value > number.max {
 			fail("%s: %d is not from 0 to %d", number.name, number.value, number.max)
+		}
+	}
+	// Health and counters are kept under a feed's name, so each needs its own.
+	tags := map[string]bool{"acars": true, "vdlm2": true}
+	for i, a := range s.ACARSHub.Additional {
+		setting := fmt.Sprintf("ACARSHub.Additional[%d]", i)
+		if a.Tag == "" {
+			fail("%s.Tag is needed", setting)
+		} else if tags[strings.ToLower(a.Tag)] {
+			fail("%s.Tag %q is already in use: give each connection its own, other than acars and vdlm2", setting, a.Tag)
+		}
+		tags[strings.ToLower(a.Tag)] = true
+		if a.Port < 1 || a.Port > 65535 {
+			fail("%s.Port: %d is not from 1 to 65535", setting, a.Port)
+		}
+		if a.Host == "" && !a.listens() {
+			fail("%s.Host is needed to connect", setting)
+		}
+	}
+	var listeners []feed
+	for _, f := range s.ACARSHub.feeds() {
+		if f.listens() {
+			ip, ok := listenIP(f.Host)
+			if !ok {
+				fail("ACARSHub.%s.Host %q cannot be listened on: with Transport %s, leave it unset or use an IP address or localhost", f.setting, f.Host, f.Transport)
+			} else if f.used() {
+				// Every address includes each single one.
+				for _, other := range listeners {
+					taken, _ := listenIP(other.Host)
+					if f.Transport == other.Transport && f.port == other.port && (ip == taken || ip.IsUnspecified() || taken.IsUnspecified()) {
+						fail("ACARSHub.%s listens on the same address and port as ACARSHub.%s", f.setting, other.setting)
+					}
+				}
+				listeners = append(listeners, f)
+			}
+		}
+		switch f.Transport {
+		case "", transportTCP:
+		case transportTCPListen, transportUDPListen:
+			// An additional connection needs its port whatever the transport.
+			if f.port == 0 && f.tag == "" {
+				fail("ACARSHub.%s.Port is needed with Transport %s", f.setting, f.Transport)
+			}
+		default:
+			fail("ACARSHub.%s.Transport %q is not one of tcp, tcp-listen, udp-listen", f.setting, f.Transport)
 		}
 	}
 	return errs
@@ -294,6 +350,10 @@ type ACARSProcessorSettings struct {
 	LogHideTimestamps bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Health check, metrics and recent messages over HTTP.
 	HTTPServer HTTPServerConfig `json:",omitempty"`
+	// Refuse HTTP calls to private, loopback and link-local addresses, except those in AllowedPrivateAddresses. Off by default, so webhooks and tar1090 on your own network work.
+	BlockPrivateAddresses bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+	// Host names, IP addresses or ranges (192.168.1.0/24) that may be called when BlockPrivateAddresses is on.
+	AllowedPrivateAddresses []string `json:",omitempty"`
 	// ACARSHub connection settings.
 	ACARSHub ACARSHubConfig `jsonschema:"required"`
 }
@@ -316,6 +376,8 @@ type ACARSHubConfig struct {
 	ACARS ACARSConnectionConfig
 	// VDLM2-specific settings when connecting to ACARSHub.
 	VDLM2 VDLM2ConnectionConfig
+	// More connections carrying ACARS-format JSON, such as Inmarsat L-band (IMSL) and Iridium (IRDM) from acars_router. Their messages are handled as ACARS ones, with ACARS.SelectedFields.
+	Additional []AdditionalConnectionConfig `json:",omitempty"`
 	// Maximum number of requests from ACARSHub to process at once.
 	MaxConcurrentRequests int `jsonschema:"default=1,minimum=0" default:"1"`
 	// Which messages are kept when they are received.
@@ -323,13 +385,24 @@ type ACARSHubConfig struct {
 }
 
 type ACARSJSONConnection struct {
-	// IP or DNS to your ACARSHub instance serving JSON data from a particular port.
-	Host string `jsonschema:"required,default=acars_router" default:"acars_router"`
+	// With Transport tcp, the IP or DNS name serving JSON on Port. With a listen transport, the local address to listen on, where unset means every address.
+	Host string `json:",omitempty" jsonschema:"default=acars_router" default:"acars_router"`
+	// How messages arrive. tcp connects to Host and Port. tcp-listen and udp-listen wait on Port for a decoder or router to send to this program; anyone who can reach the port can send messages.
+	Transport string `json:",omitempty" jsonschema:"default=tcp,enum=tcp,enum=tcp-listen,enum=udp-listen" default:"tcp"`
+}
+
+// AdditionalConnectionConfig is one more source of ACARS-format JSON.
+type AdditionalConnectionConfig struct {
+	// Put in ACARSProcessor.SourceTag on every message from this connection, to tell the sources apart.
+	Tag string `jsonschema:"required,example=IMSL,example=IRDM" default:"IMSL"`
+	ACARSJSONConnection
+	// JSON port, as for ACARS. acars_router serves IMSL on 15557 and IRDM on 15558.
+	Port int `jsonschema:"required,minimum=0,maximum=65535" default:"15557"`
 }
 
 type ACARSConnectionConfig struct {
 	ACARSJSONConnection
-	// ACARS JSON port.
+	// ACARS JSON port. With tcp, acars_router serves ACARS on 15550 (and Inmarsat L-band on 15557, Iridium on 15558). With a listen transport, the port to send to, such as 5550. ACARS Hub v4 serves no JSON port: use acars_router.
 	Port int `jsonschema:"required,default=15550,minimum=0,maximum=65535" default:"15550"`
 	// Only provide these fields to configured steps.
 	SelectedFields []string
@@ -337,7 +410,7 @@ type ACARSConnectionConfig struct {
 
 type VDLM2ConnectionConfig struct {
 	ACARSJSONConnection
-	// VDLM2 JSON port.
+	// VDLM2 JSON port. With tcp, acars_router serves VDLM2 on 15555. With a listen transport, the port to send to, such as 5555. ACARS Hub v4 serves no JSON port: use acars_router.
 	Port int `jsonschema:"required,default=15555,minimum=0,maximum=65535" default:"15555"`
 	// Only provide these fields to configured steps.
 	SelectedFields []string
@@ -387,7 +460,8 @@ type fieldSetting struct {
 // means additional fields and values.
 type Annotator interface {
 	Module
-	Annotate(APMessage) (APMessage, error)
+	// Annotate keeps in the store what it needs for the next message.
+	Annotate(*store, APMessage) (APMessage, error)
 	// Every field the annotator can add.
 	GetDefaultFields() []string
 	// Empty values of what the annotator reads.
@@ -463,6 +537,12 @@ type AnnotateStep struct {
 	Tar1090 Tar1090Annotator
 	// 	// Look up geolocation, including distance from a reference point to aircraft, from ADSB-Exchange
 	ADSB ADSBExchangeAnnotator
+	// Look up the aircraft in your tar1090 and in free ADS-B services, in the order you list them.
+	ADSBProviders ADSBProvidersAnnotator
+	// Name the airline of a flight number and give the number in both forms.
+	Airline AirlineAnnotator
+	// Look up the aircraft and its flight's route at adsbdb.com.
+	ADSBdb ADSBdbAnnotator
 }
 
 // PublicPosting marks a receiver that anyone can read.

@@ -35,6 +35,8 @@ type ACARSMessage struct {
 	Kind     string `json:"-" ap:"Kind"`
 	From     string `json:"-" ap:"From" gorm:"column:direction"`
 	Partial  bool   `json:"-" ap:"Partial"`
+	// The Tag of the additional connection it came from.
+	SourceTag string `json:"-" ap:"SourceTag"`
 
 	// The rest of the struct is the actual message from ACARSHub
 	FrequencyMHz float64 `json:"freq" ap:"FrequencyMHz"`
@@ -106,6 +108,11 @@ func (a *ACARSMessage) UnmarshalJSON(b []byte) error {
 
 func (a ACARSMessage) Prepare() APMessage {
 	result := a.allFields()
+	// Only messages from additional connections have a tag.
+	if a.SourceTag == "" {
+		delete(result, a.Name()+".SourceTag")
+		delete(result, ACARSProcessorPrefix+"SourceTag")
+	}
 	selectFields(result, config.ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields)
 	return result
 }

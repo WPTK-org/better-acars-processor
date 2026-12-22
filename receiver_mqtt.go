@@ -131,7 +131,7 @@ type mqttClient struct {
 
 func newMQTTClient(key mqttKey) *mqttClient {
 	if key.clientID == "" {
-		key.clientID = fmt.Sprintf("%s-%08x", mqttDefaultPrefix, rand.Uint32())
+		key.clientID = fmt.Sprintf("%s-%08x", mqttDefaultPrefix, rand.Uint32()) // #nosec G404 -- a client ID, not a secret
 	}
 	return &mqttClient{key: key, up: make(chan struct{})}
 }
@@ -465,7 +465,7 @@ func (m MQTTReceiver) Send(s *store, d Delivery) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	key := mqttKey{m.Broker, m.Username, m.Password, m.ClientID, cmp.Or(m.TopicPrefix, mqttDefaultPrefix), byte(m.QoS), m.HomeAssistant}
+	key := mqttKey{m.Broker, m.Username, m.Password, m.ClientID, cmp.Or(m.TopicPrefix, mqttDefaultPrefix), byte(m.QoS), m.HomeAssistant} // #nosec G115 -- loading the config checks that QoS is 0, 1 or 2
 	client := keep(s, key, func() *mqttClient { return newMQTTClient(key) })
 	log.Debug(Content("%s: calling receiver", m.Name()))
 	return "", client.publish(payload)

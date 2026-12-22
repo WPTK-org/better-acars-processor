@@ -145,7 +145,7 @@ func (a AppriseReceiver) Send(_ *store, d Delivery) (string, error) {
 		return "", fmt.Errorf("invalid URL")
 	}
 	// The server's paths end in a slash.
-	address = address.JoinPath("notify", a.ConfigKey, "/")
+	address = address.JoinPath("notify", a.ConfigKey, "/") // #nosec G125 -- loading the config checks ConfigKey against appriseKey
 	req, err := newRequest("POST", address.String(), &body)
 	if err != nil {
 		return "", err

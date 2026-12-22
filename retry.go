@@ -40,7 +40,7 @@ func sendWithRetry(repeatable bool, stop <-chan struct{}, send func() error) err
 		}
 		wait := retryDelays[attempt]
 		if wait > 0 {
-			wait -= rand.N(wait / 2)
+			wait -= rand.N(wait / 2) //nolint:gosec // jitter needs no secrecy
 		}
 		wait = max(wait, after)
 		if waited+wait > retryBudget {
@@ -68,6 +68,9 @@ func shouldRetry(err error, repeatable bool) (after time.Duration, retry bool) {
 	var network net.Error
 	switch {
 	case err == nil:
+		return 0, false
+	// The same address is refused every time.
+	case errors.Is(err, errBlockedAddress):
 		return 0, false
 	case errors.As(err, &limited):
 		return limited.RetryAfter, true

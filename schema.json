@@ -7,14 +7,24 @@
       "properties": {
         "Host": {
           "type": "string",
-          "description": "IP or DNS to your ACARSHub instance serving JSON data from a particular port.",
+          "description": "With Transport tcp, the IP or DNS name serving JSON on Port. With a listen transport, the local address to listen on, where unset means every address.",
           "default": "acars_router"
+        },
+        "Transport": {
+          "type": "string",
+          "enum": [
+            "tcp",
+            "tcp-listen",
+            "udp-listen"
+          ],
+          "description": "How messages arrive. tcp connects to Host and Port. tcp-listen and udp-listen wait on Port for a decoder or router to send to this program; anyone who can reach the port can send messages.",
+          "default": "tcp"
         },
         "Port": {
           "type": "integer",
           "maximum": 65535,
           "minimum": 0,
-          "description": "ACARS JSON port.",
+          "description": "ACARS JSON port. With tcp, acars_router serves ACARS on 15550 (and Inmarsat L-band on 15557, Iridium on 15558). With a listen transport, the port to send to, such as 5550. ACARS Hub v4 serves no JSON port: use acars_router.",
           "default": 15550
         },
         "SelectedFields": {
@@ -60,6 +70,7 @@
               "ACARSMessage.Partial",
               "ACARSMessage.Processed",
               "ACARSMessage.SignaldBm",
+              "ACARSMessage.SourceTag",
               "ACARSMessage.StationID",
               "ACARSMessage.Sublabel",
               "ACARSMessage.Timestamp",
@@ -90,6 +101,7 @@
               "ACARSProcessor.PhotosLink",
               "ACARSProcessor.ReceivedAtISO8601",
               "ACARSProcessor.SignalLeveldB",
+              "ACARSProcessor.SourceTag",
               "ACARSProcessor.StationId",
               "ACARSProcessor.Sublabel",
               "ACARSProcessor.TailCode",
@@ -107,7 +119,6 @@
       "additionalProperties": false,
       "type": "object",
       "required": [
-        "Host",
         "Port"
       ]
     },
@@ -120,6 +131,13 @@
         "VDLM2": {
           "$ref": "#/$defs/VDLM2ConnectionConfig",
           "description": "VDLM2-specific settings when connecting to ACARSHub."
+        },
+        "Additional": {
+          "items": {
+            "$ref": "#/$defs/AdditionalConnectionConfig"
+          },
+          "type": "array",
+          "description": "More connections carrying ACARS-format JSON, such as Inmarsat L-band (IMSL) and Iridium (IRDM) from acars_router. Their messages are handled as ACARS ones, with ACARS.SelectedFields."
         },
         "MaxConcurrentRequests": {
           "type": "integer",
@@ -244,6 +262,18 @@
           "$ref": "#/$defs/HTTPServerConfig",
           "description": "Health check, metrics and recent messages over HTTP."
         },
+        "BlockPrivateAddresses": {
+          "type": "boolean",
+          "description": "Refuse HTTP calls to private, loopback and link-local addresses, except those in AllowedPrivateAddresses. Off by default, so webhooks and tar1090 on your own network work.",
+          "default": false
+        },
+        "AllowedPrivateAddresses": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Host names, IP addresses or ranges (192.168.1.0/24) that may be called when BlockPrivateAddresses is on."
+        },
         "ACARSHub": {
           "$ref": "#/$defs/ACARSHubConfig",
           "description": "ACARSHub connection settings."
@@ -273,6 +303,7 @@
           "description": "Only provide these fields to future steps.",
           "examples": [
             [
+              "ACARSProcessor.ADSBExchangeLink",
               "ACARSProcessor.AircraftAltitudeFeet",
               "ACARSProcessor.AircraftBarometerAltitudeFeet",
               "ACARSProcessor.AircraftDistanceKm",
@@ -281,6 +312,10 @@
               "ACARSProcessor.AircraftGeolocation",
               "ACARSProcessor.AircraftLatitude",
               "ACARSProcessor.AircraftLongitude",
+              "ACARSProcessor.GoogleMapsLink",
+              "ACARSProcessor.OSMLink",
+              "ACARSProcessor.Tar1090Link",
+              "ADSBExchangeAnnotator.ADSBExchangeLink",
               "ADSBExchangeAnnotator.APITimestamp",
               "ADSBExchangeAnnotator.Aircraft.[0].AircraftModel",
               "ADSBExchangeAnnotator.Aircraft.[0].AircraftTailCode",
@@ -324,8 +359,11 @@
               "ADSBExchangeAnnotator.AircraftGeolocationLatitude",
               "ADSBExchangeAnnotator.AircraftGeolocationLongitude",
               "ADSBExchangeAnnotator.CacheTime",
+              "ADSBExchangeAnnotator.GoogleMapsLink",
               "ADSBExchangeAnnotator.Message",
+              "ADSBExchangeAnnotator.OSMLink",
               "ADSBExchangeAnnotator.ServerProcessingTime",
+              "ADSBExchangeAnnotator.Tar1090Link",
               "ADSBExchangeAnnotator.TotalAircraftResults"
             ]
           ]
@@ -337,6 +375,275 @@
         "APIKey"
       ]
     },
+    "ADSBProvider": {
+      "properties": {
+        "Name": {
+          "type": "string",
+          "enum": [
+            "tar1090",
+            "adsb.lol",
+            "airplanes.live",
+            "adsb.fi"
+          ],
+          "description": "Which service this is: tar1090 (your own), adsb.lol, airplanes.live or adsb.fi."
+        },
+        "URL": {
+          "type": "string",
+          "description": "Base URL. Required for tar1090; the others have their public address."
+        },
+        "PublicURL": {
+          "type": "string",
+          "description": "For tar1090: its address that people reading your messages can open. Set it to add Tar1090Link; URL is never linked."
+        },
+        "APIKey": {
+          "type": "string",
+          "description": "Key to send, if you have one. An adsb.lol feeder key raises its daily limit from 500 to 7,200."
+        },
+        "APIKeyHeader": {
+          "type": "string",
+          "description": "Header the key is sent in. Unset means x-api-key."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Name"
+      ],
+      "description": "ADSBProvider is one place to look an aircraft up."
+    },
+    "ADSBProvidersAnnotator": {
+      "properties": {
+        "Providers": {
+          "items": {
+            "$ref": "#/$defs/ADSBProvider"
+          },
+          "type": "array",
+          "description": "Where to look up an aircraft, in order, until one has its position. tar1090 is your own receiver; adsb.lol, airplanes.live and adsb.fi are free services with their own terms (see THIRD_PARTY_DATA.md). airplanes.live may only answer people who feed it."
+        },
+        "ReferenceGeolocation": {
+          "type": "string",
+          "description": "Geolocation to use for distance calculations (LAT,LON)."
+        },
+        "SelectedFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only provide these fields to future steps.",
+          "examples": [
+            [
+              "ACARSProcessor.ADSBExchangeLink",
+              "ACARSProcessor.AircraftAltitudeFeet",
+              "ACARSProcessor.AircraftBarometerAltitudeFeet",
+              "ACARSProcessor.AircraftBarometerAltitudeRateFeet",
+              "ACARSProcessor.AircraftDistanceKm",
+              "ACARSProcessor.AircraftDistanceMi",
+              "ACARSProcessor.AircraftDistanceNm",
+              "ACARSProcessor.AircraftGeolocation",
+              "ACARSProcessor.AircraftLatitude",
+              "ACARSProcessor.AircraftLongitude",
+              "ACARSProcessor.GoogleMapsLink",
+              "ACARSProcessor.OSMLink",
+              "ACARSProcessor.Tar1090Link",
+              "ADSBProvidersAnnotator.ADSBExchangeLink",
+              "ADSBProvidersAnnotator.AircraftDescription",
+              "ADSBProvidersAnnotator.AircraftDistanceKm",
+              "ADSBProvidersAnnotator.AircraftDistanceMi",
+              "ADSBProvidersAnnotator.AircraftDistanceNm",
+              "ADSBProvidersAnnotator.AircraftGeolocation",
+              "ADSBProvidersAnnotator.AircraftGeolocationLatitude",
+              "ADSBProvidersAnnotator.AircraftGeolocationLongitude",
+              "ADSBProvidersAnnotator.AircraftManufactureYear",
+              "ADSBProvidersAnnotator.AircraftOwnerOperator",
+              "ADSBProvidersAnnotator.AircraftType",
+              "ADSBProvidersAnnotator.Alert",
+              "ADSBProvidersAnnotator.AltimeterBarometerFeet",
+              "ADSBProvidersAnnotator.AltimeterBarometerRateFeet",
+              "ADSBProvidersAnnotator.AltimeterGeometricFeet",
+              "ADSBProvidersAnnotator.Callsign",
+              "ADSBProvidersAnnotator.Category",
+              "ADSBProvidersAnnotator.Credit",
+              "ADSBProvidersAnnotator.DirectionFromReceiverDegrees",
+              "ADSBProvidersAnnotator.DistanceFromReceiverNm",
+              "ADSBProvidersAnnotator.Emergency",
+              "ADSBProvidersAnnotator.GVA",
+              "ADSBProvidersAnnotator.GoogleMapsLink",
+              "ADSBProvidersAnnotator.GroundSpeedKnots",
+              "ADSBProvidersAnnotator.Hex",
+              "ADSBProvidersAnnotator.Latitude",
+              "ADSBProvidersAnnotator.Longitude",
+              "ADSBProvidersAnnotator.MessageCount",
+              "ADSBProvidersAnnotator.NACP",
+              "ADSBProvidersAnnotator.NACV",
+              "ADSBProvidersAnnotator.NICBarometric",
+              "ADSBProvidersAnnotator.NavAltitudeMCP",
+              "ADSBProvidersAnnotator.NavModes",
+              "ADSBProvidersAnnotator.NavQNH",
+              "ADSBProvidersAnnotator.NavigationIntegrityCategory",
+              "ADSBProvidersAnnotator.OSMLink",
+              "ADSBProvidersAnnotator.RSSISignalPowerdBm",
+              "ADSBProvidersAnnotator.RadiusOfContainment",
+              "ADSBProvidersAnnotator.Registration",
+              "ADSBProvidersAnnotator.SDA",
+              "ADSBProvidersAnnotator.SIL",
+              "ADSBProvidersAnnotator.SILType",
+              "ADSBProvidersAnnotator.SPI",
+              "ADSBProvidersAnnotator.Seen",
+              "ADSBProvidersAnnotator.SeenPosition",
+              "ADSBProvidersAnnotator.Source",
+              "ADSBProvidersAnnotator.Squawk",
+              "ADSBProvidersAnnotator.Tar1090Link",
+              "ADSBProvidersAnnotator.Track",
+              "ADSBProvidersAnnotator.Type",
+              "ADSBProvidersAnnotator.Version"
+            ]
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Providers"
+      ]
+    },
+    "ADSBdbAnnotator": {
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "description": "Look up the aircraft, and the route of its flight, at adsbdb.com. The registration or ICAO address and the callsign are sent to it. Routes may not be copied or published: see THIRD_PARTY_DATA.md."
+        },
+        "URL": {
+          "type": "string",
+          "description": "Base URL, if not adsbdb's own."
+        },
+        "SelectedFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only provide these fields to future steps.",
+          "examples": [
+            [
+              "ADSBdbAnnotator.Aircraft.ICAOType",
+              "ADSBdbAnnotator.Aircraft.Manufacturer",
+              "ADSBdbAnnotator.Aircraft.ModeS",
+              "ADSBdbAnnotator.Aircraft.OperatorFlagCode",
+              "ADSBdbAnnotator.Aircraft.OwnerCountry",
+              "ADSBdbAnnotator.Aircraft.PhotoLink",
+              "ADSBdbAnnotator.Aircraft.RegisteredOwner",
+              "ADSBdbAnnotator.Aircraft.Registration",
+              "ADSBdbAnnotator.Aircraft.ThumbnailLink",
+              "ADSBdbAnnotator.Aircraft.Type",
+              "ADSBdbAnnotator.Credit",
+              "ADSBdbAnnotator.Route.Airline.IATA",
+              "ADSBdbAnnotator.Route.Airline.ICAO",
+              "ADSBdbAnnotator.Route.Airline.Name",
+              "ADSBdbAnnotator.Route.Callsign",
+              "ADSBdbAnnotator.Route.CallsignIATA",
+              "ADSBdbAnnotator.Route.CallsignICAO",
+              "ADSBdbAnnotator.Route.Destination.Country",
+              "ADSBdbAnnotator.Route.Destination.IATACode",
+              "ADSBdbAnnotator.Route.Destination.ICAOCode",
+              "ADSBdbAnnotator.Route.Destination.Latitude",
+              "ADSBdbAnnotator.Route.Destination.Longitude",
+              "ADSBdbAnnotator.Route.Destination.Municipality",
+              "ADSBdbAnnotator.Route.Destination.Name",
+              "ADSBdbAnnotator.Route.Origin.Country",
+              "ADSBdbAnnotator.Route.Origin.IATACode",
+              "ADSBdbAnnotator.Route.Origin.ICAOCode",
+              "ADSBdbAnnotator.Route.Origin.Latitude",
+              "ADSBdbAnnotator.Route.Origin.Longitude",
+              "ADSBdbAnnotator.Route.Origin.Municipality",
+              "ADSBdbAnnotator.Route.Origin.Name"
+            ]
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Enabled"
+      ]
+    },
+    "AdditionalConnectionConfig": {
+      "properties": {
+        "Tag": {
+          "type": "string",
+          "description": "Put in ACARSProcessor.SourceTag on every message from this connection, to tell the sources apart.",
+          "examples": [
+            "IMSL",
+            "IRDM"
+          ]
+        },
+        "Host": {
+          "type": "string",
+          "description": "With Transport tcp, the IP or DNS name serving JSON on Port. With a listen transport, the local address to listen on, where unset means every address.",
+          "default": "acars_router"
+        },
+        "Transport": {
+          "type": "string",
+          "enum": [
+            "tcp",
+            "tcp-listen",
+            "udp-listen"
+          ],
+          "description": "How messages arrive. tcp connects to Host and Port. tcp-listen and udp-listen wait on Port for a decoder or router to send to this program; anyone who can reach the port can send messages.",
+          "default": "tcp"
+        },
+        "Port": {
+          "type": "integer",
+          "maximum": 65535,
+          "minimum": 0,
+          "description": "JSON port, as for ACARS. acars_router serves IMSL on 15557 and IRDM on 15558."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Tag",
+        "Port"
+      ],
+      "description": "AdditionalConnectionConfig is one more source of ACARS-format JSON."
+    },
+    "AirlineAnnotator": {
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "description": "Add the airline's name and the flight number in both forms (DL42 and DAL42), from a list built into the program."
+        },
+        "Codes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object",
+          "description": "Your choice of ICAO code for an IATA code that several airlines use, or one the list lacks, such as ZZ: ZZZ."
+        },
+        "SelectedFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only provide these fields to future steps.",
+          "examples": [
+            [
+              "ACARSProcessor.AirlineName",
+              "ACARSProcessor.FlightNumberIATA",
+              "ACARSProcessor.FlightNumberICAO",
+              "AirlineAnnotator.AirlineIATA",
+              "AirlineAnnotator.AirlineICAO",
+              "AirlineAnnotator.AirlineName",
+              "AirlineAnnotator.FlightNumberIATA",
+              "AirlineAnnotator.FlightNumberICAO"
+            ]
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Enabled"
+      ]
+    },
     "AnnotateStep": {
       "properties": {
         "Tar1090": {
@@ -346,6 +653,18 @@
         "ADSB": {
           "$ref": "#/$defs/ADSBExchangeAnnotator",
           "description": "// Look up geolocation, including distance from a reference point to aircraft, from ADSB-Exchange"
+        },
+        "ADSBProviders": {
+          "$ref": "#/$defs/ADSBProvidersAnnotator",
+          "description": "Look up the aircraft in your tar1090 and in free ADS-B services, in the order you list them."
+        },
+        "Airline": {
+          "$ref": "#/$defs/AirlineAnnotator",
+          "description": "Name the airline of a flight number and give the number in both forms."
+        },
+        "ADSBdb": {
+          "$ref": "#/$defs/ADSBdbAnnotator",
+          "description": "Look up the aircraft and its flight's route at adsbdb.com."
         }
       },
       "additionalProperties": false,
@@ -832,12 +1151,14 @@
               "ACARSMessage.Partial",
               "ACARSMessage.Processed",
               "ACARSMessage.SignaldBm",
+              "ACARSMessage.SourceTag",
               "ACARSMessage.StationID",
               "ACARSMessage.Sublabel",
               "ACARSMessage.Timestamp",
               "ACARSMessage.WheelsOff",
               "ACARSMessage.WheelsOn",
               "ACARSProcessor.ACARSDramaTailNumberLink",
+              "ACARSProcessor.ADSBExchangeLink",
               "ACARSProcessor.ARINC622",
               "ACARSProcessor.AircraftAltitudeFeet",
               "ACARSProcessor.AircraftBarometerAltitudeFeet",
@@ -848,16 +1169,20 @@
               "ACARSProcessor.AircraftGeolocation",
               "ACARSProcessor.AircraftLatitude",
               "ACARSProcessor.AircraftLongitude",
+              "ACARSProcessor.AirlineName",
               "ACARSProcessor.BlockID",
               "ACARSProcessor.DepartureAirport",
               "ACARSProcessor.DestinationAirport",
               "ACARSProcessor.ETA",
               "ACARSProcessor.FlightNumber",
+              "ACARSProcessor.FlightNumberIATA",
+              "ACARSProcessor.FlightNumberICAO",
               "ACARSProcessor.FrequencyHz",
               "ACARSProcessor.FrequencyMHz",
               "ACARSProcessor.From",
               "ACARSProcessor.GateInTime",
               "ACARSProcessor.GateOutTime",
+              "ACARSProcessor.GoogleMapsLink",
               "ACARSProcessor.ICAO",
               "ACARSProcessor.ImageLink",
               "ACARSProcessor.Kind",
@@ -868,13 +1193,16 @@
               "ACARSProcessor.MessageText",
               "ACARSProcessor.Mode",
               "ACARSProcessor.NoiseLevel",
+              "ACARSProcessor.OSMLink",
               "ACARSProcessor.Partial",
               "ACARSProcessor.PhotosLink",
               "ACARSProcessor.ReceivedAtISO8601",
               "ACARSProcessor.SignalLeveldB",
+              "ACARSProcessor.SourceTag",
               "ACARSProcessor.StationId",
               "ACARSProcessor.Sublabel",
               "ACARSProcessor.TailCode",
+              "ACARSProcessor.Tar1090Link",
               "ACARSProcessor.ThumbnailLink",
               "ACARSProcessor.TrackingLink",
               "ACARSProcessor.TranslateLink",
@@ -884,6 +1212,7 @@
               "ACARSProcessor.WheelsOnTime",
               "ACARSProcessor.X25",
               "ACARSProcessor.XID",
+              "ADSBExchangeAnnotator.ADSBExchangeLink",
               "ADSBExchangeAnnotator.APITimestamp",
               "ADSBExchangeAnnotator.Aircraft.[0].AircraftModel",
               "ADSBExchangeAnnotator.Aircraft.[0].AircraftTailCode",
@@ -927,9 +1256,100 @@
               "ADSBExchangeAnnotator.AircraftGeolocationLatitude",
               "ADSBExchangeAnnotator.AircraftGeolocationLongitude",
               "ADSBExchangeAnnotator.CacheTime",
+              "ADSBExchangeAnnotator.GoogleMapsLink",
               "ADSBExchangeAnnotator.Message",
+              "ADSBExchangeAnnotator.OSMLink",
               "ADSBExchangeAnnotator.ServerProcessingTime",
+              "ADSBExchangeAnnotator.Tar1090Link",
               "ADSBExchangeAnnotator.TotalAircraftResults",
+              "ADSBProvidersAnnotator.ADSBExchangeLink",
+              "ADSBProvidersAnnotator.AircraftDescription",
+              "ADSBProvidersAnnotator.AircraftDistanceKm",
+              "ADSBProvidersAnnotator.AircraftDistanceMi",
+              "ADSBProvidersAnnotator.AircraftDistanceNm",
+              "ADSBProvidersAnnotator.AircraftGeolocation",
+              "ADSBProvidersAnnotator.AircraftGeolocationLatitude",
+              "ADSBProvidersAnnotator.AircraftGeolocationLongitude",
+              "ADSBProvidersAnnotator.AircraftManufactureYear",
+              "ADSBProvidersAnnotator.AircraftOwnerOperator",
+              "ADSBProvidersAnnotator.AircraftType",
+              "ADSBProvidersAnnotator.Alert",
+              "ADSBProvidersAnnotator.AltimeterBarometerFeet",
+              "ADSBProvidersAnnotator.AltimeterBarometerRateFeet",
+              "ADSBProvidersAnnotator.AltimeterGeometricFeet",
+              "ADSBProvidersAnnotator.Callsign",
+              "ADSBProvidersAnnotator.Category",
+              "ADSBProvidersAnnotator.Credit",
+              "ADSBProvidersAnnotator.DirectionFromReceiverDegrees",
+              "ADSBProvidersAnnotator.DistanceFromReceiverNm",
+              "ADSBProvidersAnnotator.Emergency",
+              "ADSBProvidersAnnotator.GVA",
+              "ADSBProvidersAnnotator.GoogleMapsLink",
+              "ADSBProvidersAnnotator.GroundSpeedKnots",
+              "ADSBProvidersAnnotator.Hex",
+              "ADSBProvidersAnnotator.Latitude",
+              "ADSBProvidersAnnotator.Longitude",
+              "ADSBProvidersAnnotator.MessageCount",
+              "ADSBProvidersAnnotator.NACP",
+              "ADSBProvidersAnnotator.NACV",
+              "ADSBProvidersAnnotator.NICBarometric",
+              "ADSBProvidersAnnotator.NavAltitudeMCP",
+              "ADSBProvidersAnnotator.NavModes",
+              "ADSBProvidersAnnotator.NavQNH",
+              "ADSBProvidersAnnotator.NavigationIntegrityCategory",
+              "ADSBProvidersAnnotator.OSMLink",
+              "ADSBProvidersAnnotator.RSSISignalPowerdBm",
+              "ADSBProvidersAnnotator.RadiusOfContainment",
+              "ADSBProvidersAnnotator.Registration",
+              "ADSBProvidersAnnotator.SDA",
+              "ADSBProvidersAnnotator.SIL",
+              "ADSBProvidersAnnotator.SILType",
+              "ADSBProvidersAnnotator.SPI",
+              "ADSBProvidersAnnotator.Seen",
+              "ADSBProvidersAnnotator.SeenPosition",
+              "ADSBProvidersAnnotator.Source",
+              "ADSBProvidersAnnotator.Squawk",
+              "ADSBProvidersAnnotator.Tar1090Link",
+              "ADSBProvidersAnnotator.Track",
+              "ADSBProvidersAnnotator.Type",
+              "ADSBProvidersAnnotator.Version",
+              "ADSBdbAnnotator.Aircraft.ICAOType",
+              "ADSBdbAnnotator.Aircraft.Manufacturer",
+              "ADSBdbAnnotator.Aircraft.ModeS",
+              "ADSBdbAnnotator.Aircraft.OperatorFlagCode",
+              "ADSBdbAnnotator.Aircraft.OwnerCountry",
+              "ADSBdbAnnotator.Aircraft.PhotoLink",
+              "ADSBdbAnnotator.Aircraft.RegisteredOwner",
+              "ADSBdbAnnotator.Aircraft.Registration",
+              "ADSBdbAnnotator.Aircraft.ThumbnailLink",
+              "ADSBdbAnnotator.Aircraft.Type",
+              "ADSBdbAnnotator.Credit",
+              "ADSBdbAnnotator.Route.Airline.IATA",
+              "ADSBdbAnnotator.Route.Airline.ICAO",
+              "ADSBdbAnnotator.Route.Airline.Name",
+              "ADSBdbAnnotator.Route.Callsign",
+              "ADSBdbAnnotator.Route.CallsignIATA",
+              "ADSBdbAnnotator.Route.CallsignICAO",
+              "ADSBdbAnnotator.Route.Destination.Country",
+              "ADSBdbAnnotator.Route.Destination.IATACode",
+              "ADSBdbAnnotator.Route.Destination.ICAOCode",
+              "ADSBdbAnnotator.Route.Destination.Latitude",
+              "ADSBdbAnnotator.Route.Destination.Longitude",
+              "ADSBdbAnnotator.Route.Destination.Municipality",
+              "ADSBdbAnnotator.Route.Destination.Name",
+              "ADSBdbAnnotator.Route.Origin.Country",
+              "ADSBdbAnnotator.Route.Origin.IATACode",
+              "ADSBdbAnnotator.Route.Origin.ICAOCode",
+              "ADSBdbAnnotator.Route.Origin.Latitude",
+              "ADSBdbAnnotator.Route.Origin.Longitude",
+              "ADSBdbAnnotator.Route.Origin.Municipality",
+              "ADSBdbAnnotator.Route.Origin.Name",
+              "AirlineAnnotator.AirlineIATA",
+              "AirlineAnnotator.AirlineICAO",
+              "AirlineAnnotator.AirlineName",
+              "AirlineAnnotator.FlightNumberIATA",
+              "AirlineAnnotator.FlightNumberICAO",
+              "Tar1090Annotator.ADSBExchangeLink",
               "Tar1090Annotator.AircraftDescription",
               "Tar1090Annotator.AircraftDistanceKm",
               "Tar1090Annotator.AircraftDistanceMi",
@@ -939,17 +1359,18 @@
               "Tar1090Annotator.AircraftGeolocationLongitude",
               "Tar1090Annotator.AircraftManufactureYear",
               "Tar1090Annotator.AircraftOwnerOperator",
-              "Tar1090Annotator.AircraftTailCode",
               "Tar1090Annotator.AircraftType",
               "Tar1090Annotator.Alert",
               "Tar1090Annotator.AltimeterBarometerFeet",
               "Tar1090Annotator.AltimeterBarometerRateFeet",
               "Tar1090Annotator.AltimeterGeometricFeet",
+              "Tar1090Annotator.Callsign",
               "Tar1090Annotator.Category",
               "Tar1090Annotator.DirectionFromReceiverDegrees",
               "Tar1090Annotator.DistanceFromReceiverNm",
               "Tar1090Annotator.Emergency",
               "Tar1090Annotator.GVA",
+              "Tar1090Annotator.GoogleMapsLink",
               "Tar1090Annotator.GroundSpeedKnots",
               "Tar1090Annotator.Hex",
               "Tar1090Annotator.Latitude",
@@ -962,6 +1383,7 @@
               "Tar1090Annotator.NavModes",
               "Tar1090Annotator.NavQNH",
               "Tar1090Annotator.NavigationIntegrityCategory",
+              "Tar1090Annotator.OSMLink",
               "Tar1090Annotator.RSSISignalPowerdBm",
               "Tar1090Annotator.RadiusOfContainment",
               "Tar1090Annotator.Registration",
@@ -972,6 +1394,7 @@
               "Tar1090Annotator.Seen",
               "Tar1090Annotator.SeenPosition",
               "Tar1090Annotator.Squawk",
+              "Tar1090Annotator.Tar1090Link",
               "Tar1090Annotator.Track",
               "Tar1090Annotator.Type",
               "Tar1090Annotator.Version",
@@ -1070,12 +1493,14 @@
             "ACARSMessage.Partial",
             "ACARSMessage.Processed",
             "ACARSMessage.SignaldBm",
+            "ACARSMessage.SourceTag",
             "ACARSMessage.StationID",
             "ACARSMessage.Sublabel",
             "ACARSMessage.Timestamp",
             "ACARSMessage.WheelsOff",
             "ACARSMessage.WheelsOn",
             "ACARSProcessor.ACARSDramaTailNumberLink",
+            "ACARSProcessor.ADSBExchangeLink",
             "ACARSProcessor.ARINC622",
             "ACARSProcessor.AircraftAltitudeFeet",
             "ACARSProcessor.AircraftBarometerAltitudeFeet",
@@ -1086,16 +1511,20 @@
             "ACARSProcessor.AircraftGeolocation",
             "ACARSProcessor.AircraftLatitude",
             "ACARSProcessor.AircraftLongitude",
+            "ACARSProcessor.AirlineName",
             "ACARSProcessor.BlockID",
             "ACARSProcessor.DepartureAirport",
             "ACARSProcessor.DestinationAirport",
             "ACARSProcessor.ETA",
             "ACARSProcessor.FlightNumber",
+            "ACARSProcessor.FlightNumberIATA",
+            "ACARSProcessor.FlightNumberICAO",
             "ACARSProcessor.FrequencyHz",
             "ACARSProcessor.FrequencyMHz",
             "ACARSProcessor.From",
             "ACARSProcessor.GateInTime",
             "ACARSProcessor.GateOutTime",
+            "ACARSProcessor.GoogleMapsLink",
             "ACARSProcessor.ICAO",
             "ACARSProcessor.ImageLink",
             "ACARSProcessor.Kind",
@@ -1106,13 +1535,16 @@
             "ACARSProcessor.MessageText",
             "ACARSProcessor.Mode",
             "ACARSProcessor.NoiseLevel",
+            "ACARSProcessor.OSMLink",
             "ACARSProcessor.Partial",
             "ACARSProcessor.PhotosLink",
             "ACARSProcessor.ReceivedAtISO8601",
             "ACARSProcessor.SignalLeveldB",
+            "ACARSProcessor.SourceTag",
             "ACARSProcessor.StationId",
             "ACARSProcessor.Sublabel",
             "ACARSProcessor.TailCode",
+            "ACARSProcessor.Tar1090Link",
             "ACARSProcessor.ThumbnailLink",
             "ACARSProcessor.TrackingLink",
             "ACARSProcessor.TranslateLink",
@@ -1122,6 +1554,7 @@
             "ACARSProcessor.WheelsOnTime",
             "ACARSProcessor.X25",
             "ACARSProcessor.XID",
+            "ADSBExchangeAnnotator.ADSBExchangeLink",
             "ADSBExchangeAnnotator.APITimestamp",
             "ADSBExchangeAnnotator.Aircraft.[0].AircraftModel",
             "ADSBExchangeAnnotator.Aircraft.[0].AircraftTailCode",
@@ -1165,9 +1598,100 @@
             "ADSBExchangeAnnotator.AircraftGeolocationLatitude",
             "ADSBExchangeAnnotator.AircraftGeolocationLongitude",
             "ADSBExchangeAnnotator.CacheTime",
+            "ADSBExchangeAnnotator.GoogleMapsLink",
             "ADSBExchangeAnnotator.Message",
+            "ADSBExchangeAnnotator.OSMLink",
             "ADSBExchangeAnnotator.ServerProcessingTime",
+            "ADSBExchangeAnnotator.Tar1090Link",
             "ADSBExchangeAnnotator.TotalAircraftResults",
+            "ADSBProvidersAnnotator.ADSBExchangeLink",
+            "ADSBProvidersAnnotator.AircraftDescription",
+            "ADSBProvidersAnnotator.AircraftDistanceKm",
+            "ADSBProvidersAnnotator.AircraftDistanceMi",
+            "ADSBProvidersAnnotator.AircraftDistanceNm",
+            "ADSBProvidersAnnotator.AircraftGeolocation",
+            "ADSBProvidersAnnotator.AircraftGeolocationLatitude",
+            "ADSBProvidersAnnotator.AircraftGeolocationLongitude",
+            "ADSBProvidersAnnotator.AircraftManufactureYear",
+            "ADSBProvidersAnnotator.AircraftOwnerOperator",
+            "ADSBProvidersAnnotator.AircraftType",
+            "ADSBProvidersAnnotator.Alert",
+            "ADSBProvidersAnnotator.AltimeterBarometerFeet",
+            "ADSBProvidersAnnotator.AltimeterBarometerRateFeet",
+            "ADSBProvidersAnnotator.AltimeterGeometricFeet",
+            "ADSBProvidersAnnotator.Callsign",
+            "ADSBProvidersAnnotator.Category",
+            "ADSBProvidersAnnotator.Credit",
+            "ADSBProvidersAnnotator.DirectionFromReceiverDegrees",
+            "ADSBProvidersAnnotator.DistanceFromReceiverNm",
+            "ADSBProvidersAnnotator.Emergency",
+            "ADSBProvidersAnnotator.GVA",
+            "ADSBProvidersAnnotator.GoogleMapsLink",
+            "ADSBProvidersAnnotator.GroundSpeedKnots",
+            "ADSBProvidersAnnotator.Hex",
+            "ADSBProvidersAnnotator.Latitude",
+            "ADSBProvidersAnnotator.Longitude",
+            "ADSBProvidersAnnotator.MessageCount",
+            "ADSBProvidersAnnotator.NACP",
+            "ADSBProvidersAnnotator.NACV",
+            "ADSBProvidersAnnotator.NICBarometric",
+            "ADSBProvidersAnnotator.NavAltitudeMCP",
+            "ADSBProvidersAnnotator.NavModes",
+            "ADSBProvidersAnnotator.NavQNH",
+            "ADSBProvidersAnnotator.NavigationIntegrityCategory",
+            "ADSBProvidersAnnotator.OSMLink",
+            "ADSBProvidersAnnotator.RSSISignalPowerdBm",
+            "ADSBProvidersAnnotator.RadiusOfContainment",
+            "ADSBProvidersAnnotator.Registration",
+            "ADSBProvidersAnnotator.SDA",
+            "ADSBProvidersAnnotator.SIL",
+            "ADSBProvidersAnnotator.SILType",
+            "ADSBProvidersAnnotator.SPI",
+            "ADSBProvidersAnnotator.Seen",
+            "ADSBProvidersAnnotator.SeenPosition",
+            "ADSBProvidersAnnotator.Source",
+            "ADSBProvidersAnnotator.Squawk",
+            "ADSBProvidersAnnotator.Tar1090Link",
+            "ADSBProvidersAnnotator.Track",
+            "ADSBProvidersAnnotator.Type",
+            "ADSBProvidersAnnotator.Version",
+            "ADSBdbAnnotator.Aircraft.ICAOType",
+            "ADSBdbAnnotator.Aircraft.Manufacturer",
+            "ADSBdbAnnotator.Aircraft.ModeS",
+            "ADSBdbAnnotator.Aircraft.OperatorFlagCode",
+            "ADSBdbAnnotator.Aircraft.OwnerCountry",
+            "ADSBdbAnnotator.Aircraft.PhotoLink",
+            "ADSBdbAnnotator.Aircraft.RegisteredOwner",
+            "ADSBdbAnnotator.Aircraft.Registration",
+            "ADSBdbAnnotator.Aircraft.ThumbnailLink",
+            "ADSBdbAnnotator.Aircraft.Type",
+            "ADSBdbAnnotator.Credit",
+            "ADSBdbAnnotator.Route.Airline.IATA",
+            "ADSBdbAnnotator.Route.Airline.ICAO",
+            "ADSBdbAnnotator.Route.Airline.Name",
+            "ADSBdbAnnotator.Route.Callsign",
+            "ADSBdbAnnotator.Route.CallsignIATA",
+            "ADSBdbAnnotator.Route.CallsignICAO",
+            "ADSBdbAnnotator.Route.Destination.Country",
+            "ADSBdbAnnotator.Route.Destination.IATACode",
+            "ADSBdbAnnotator.Route.Destination.ICAOCode",
+            "ADSBdbAnnotator.Route.Destination.Latitude",
+            "ADSBdbAnnotator.Route.Destination.Longitude",
+            "ADSBdbAnnotator.Route.Destination.Municipality",
+            "ADSBdbAnnotator.Route.Destination.Name",
+            "ADSBdbAnnotator.Route.Origin.Country",
+            "ADSBdbAnnotator.Route.Origin.IATACode",
+            "ADSBdbAnnotator.Route.Origin.ICAOCode",
+            "ADSBdbAnnotator.Route.Origin.Latitude",
+            "ADSBdbAnnotator.Route.Origin.Longitude",
+            "ADSBdbAnnotator.Route.Origin.Municipality",
+            "ADSBdbAnnotator.Route.Origin.Name",
+            "AirlineAnnotator.AirlineIATA",
+            "AirlineAnnotator.AirlineICAO",
+            "AirlineAnnotator.AirlineName",
+            "AirlineAnnotator.FlightNumberIATA",
+            "AirlineAnnotator.FlightNumberICAO",
+            "Tar1090Annotator.ADSBExchangeLink",
             "Tar1090Annotator.AircraftDescription",
             "Tar1090Annotator.AircraftDistanceKm",
             "Tar1090Annotator.AircraftDistanceMi",
@@ -1177,17 +1701,18 @@
             "Tar1090Annotator.AircraftGeolocationLongitude",
             "Tar1090Annotator.AircraftManufactureYear",
             "Tar1090Annotator.AircraftOwnerOperator",
-            "Tar1090Annotator.AircraftTailCode",
             "Tar1090Annotator.AircraftType",
             "Tar1090Annotator.Alert",
             "Tar1090Annotator.AltimeterBarometerFeet",
             "Tar1090Annotator.AltimeterBarometerRateFeet",
             "Tar1090Annotator.AltimeterGeometricFeet",
+            "Tar1090Annotator.Callsign",
             "Tar1090Annotator.Category",
             "Tar1090Annotator.DirectionFromReceiverDegrees",
             "Tar1090Annotator.DistanceFromReceiverNm",
             "Tar1090Annotator.Emergency",
             "Tar1090Annotator.GVA",
+            "Tar1090Annotator.GoogleMapsLink",
             "Tar1090Annotator.GroundSpeedKnots",
             "Tar1090Annotator.Hex",
             "Tar1090Annotator.Latitude",
@@ -1200,6 +1725,7 @@
             "Tar1090Annotator.NavModes",
             "Tar1090Annotator.NavQNH",
             "Tar1090Annotator.NavigationIntegrityCategory",
+            "Tar1090Annotator.OSMLink",
             "Tar1090Annotator.RSSISignalPowerdBm",
             "Tar1090Annotator.RadiusOfContainment",
             "Tar1090Annotator.Registration",
@@ -1210,6 +1736,7 @@
             "Tar1090Annotator.Seen",
             "Tar1090Annotator.SeenPosition",
             "Tar1090Annotator.Squawk",
+            "Tar1090Annotator.Tar1090Link",
             "Tar1090Annotator.Track",
             "Tar1090Annotator.Type",
             "Tar1090Annotator.Version",
@@ -1774,6 +2301,10 @@
             "http://tar1090/"
           ]
         },
+        "PublicURL": {
+          "type": "string",
+          "description": "Address of your tar1090 that people reading your messages can open. Set it to add Tar1090Link; URL is never linked."
+        },
         "ReferenceGeolocation": {
           "type": "string",
           "description": "Geolocation to use for distance calculations (LAT,LON)."
@@ -1786,6 +2317,7 @@
           "description": "Only provide these fields to future steps.",
           "examples": [
             [
+              "ACARSProcessor.ADSBExchangeLink",
               "ACARSProcessor.AircraftAltitudeFeet",
               "ACARSProcessor.AircraftBarometerAltitudeFeet",
               "ACARSProcessor.AircraftBarometerAltitudeRateFeet",
@@ -1795,6 +2327,10 @@
               "ACARSProcessor.AircraftGeolocation",
               "ACARSProcessor.AircraftLatitude",
               "ACARSProcessor.AircraftLongitude",
+              "ACARSProcessor.GoogleMapsLink",
+              "ACARSProcessor.OSMLink",
+              "ACARSProcessor.Tar1090Link",
+              "Tar1090Annotator.ADSBExchangeLink",
               "Tar1090Annotator.AircraftDescription",
               "Tar1090Annotator.AircraftDistanceKm",
               "Tar1090Annotator.AircraftDistanceMi",
@@ -1804,17 +2340,18 @@
               "Tar1090Annotator.AircraftGeolocationLongitude",
               "Tar1090Annotator.AircraftManufactureYear",
               "Tar1090Annotator.AircraftOwnerOperator",
-              "Tar1090Annotator.AircraftTailCode",
               "Tar1090Annotator.AircraftType",
               "Tar1090Annotator.Alert",
               "Tar1090Annotator.AltimeterBarometerFeet",
               "Tar1090Annotator.AltimeterBarometerRateFeet",
               "Tar1090Annotator.AltimeterGeometricFeet",
+              "Tar1090Annotator.Callsign",
               "Tar1090Annotator.Category",
               "Tar1090Annotator.DirectionFromReceiverDegrees",
               "Tar1090Annotator.DistanceFromReceiverNm",
               "Tar1090Annotator.Emergency",
               "Tar1090Annotator.GVA",
+              "Tar1090Annotator.GoogleMapsLink",
               "Tar1090Annotator.GroundSpeedKnots",
               "Tar1090Annotator.Hex",
               "Tar1090Annotator.Latitude",
@@ -1827,6 +2364,7 @@
               "Tar1090Annotator.NavModes",
               "Tar1090Annotator.NavQNH",
               "Tar1090Annotator.NavigationIntegrityCategory",
+              "Tar1090Annotator.OSMLink",
               "Tar1090Annotator.RSSISignalPowerdBm",
               "Tar1090Annotator.RadiusOfContainment",
               "Tar1090Annotator.Registration",
@@ -1837,6 +2375,7 @@
               "Tar1090Annotator.Seen",
               "Tar1090Annotator.SeenPosition",
               "Tar1090Annotator.Squawk",
+              "Tar1090Annotator.Tar1090Link",
               "Tar1090Annotator.Track",
               "Tar1090Annotator.Type",
               "Tar1090Annotator.Version"
@@ -1914,14 +2453,24 @@
       "properties": {
         "Host": {
           "type": "string",
-          "description": "IP or DNS to your ACARSHub instance serving JSON data from a particular port.",
+          "description": "With Transport tcp, the IP or DNS name serving JSON on Port. With a listen transport, the local address to listen on, where unset means every address.",
           "default": "acars_router"
+        },
+        "Transport": {
+          "type": "string",
+          "enum": [
+            "tcp",
+            "tcp-listen",
+            "udp-listen"
+          ],
+          "description": "How messages arrive. tcp connects to Host and Port. tcp-listen and udp-listen wait on Port for a decoder or router to send to this program; anyone who can reach the port can send messages.",
+          "default": "tcp"
         },
         "Port": {
           "type": "integer",
           "maximum": 65535,
           "minimum": 0,
-          "description": "VDLM2 JSON port.",
+          "description": "VDLM2 JSON port. With tcp, acars_router serves VDLM2 on 15555. With a listen transport, the port to send to, such as 5555. ACARS Hub v4 serves no JSON port: use acars_router.",
           "default": 15555
         },
         "SelectedFields": {
@@ -2022,7 +2571,6 @@
       "additionalProperties": false,
       "type": "object",
       "required": [
-        "Host",
         "Port"
       ]
     },

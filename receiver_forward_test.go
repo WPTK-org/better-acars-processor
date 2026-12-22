@@ -181,7 +181,7 @@ func TestForwardAfterReload(t *testing.T) {
 		}
 		q := newMessageQueue(1)
 		var saved rowRef
-		ingest("test", []byte(line), q, func(item APMessageQeueueItem) { saved = item.Message.row().ref })
+		ingest("test", "", []byte(line), q, func(item APMessageQeueueItem) { saved = item.Message.row().ref })
 		item, err := loadSaved(saved)
 		if err != nil {
 			t.Fatal(err)

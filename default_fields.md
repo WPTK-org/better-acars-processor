@@ -50,6 +50,7 @@
 - ACARSMessage.Partial
 - ACARSMessage.Processed
 - ACARSMessage.SignaldBm (dB, relative to the decoder's reference)
+- ACARSMessage.SourceTag
 - ACARSMessage.StationID
 - ACARSMessage.Sublabel
 - ACARSMessage.Timestamp
@@ -80,6 +81,7 @@
 - ACARSProcessor.PhotosLink
 - ACARSProcessor.ReceivedAtISO8601
 - ACARSProcessor.SignalLeveldB (dB, relative to the decoder's reference)
+- ACARSProcessor.SourceTag
 - ACARSProcessor.StationId
 - ACARSProcessor.Sublabel
 - ACARSProcessor.TailCode
@@ -181,6 +183,7 @@
 
 ### ADSBExchangeAnnotator
 
+- ACARSProcessor.ADSBExchangeLink
 - ACARSProcessor.AircraftAltitudeFeet (feet)
 - ACARSProcessor.AircraftBarometerAltitudeFeet (feet)
 - ACARSProcessor.AircraftDistanceKm (kilometres)
@@ -189,6 +192,10 @@
 - ACARSProcessor.AircraftGeolocation
 - ACARSProcessor.AircraftLatitude
 - ACARSProcessor.AircraftLongitude
+- ACARSProcessor.GoogleMapsLink
+- ACARSProcessor.OSMLink
+- ACARSProcessor.Tar1090Link
+- ADSBExchangeAnnotator.ADSBExchangeLink
 - ADSBExchangeAnnotator.APITimestamp
 - ADSBExchangeAnnotator.Aircraft.[0].AircraftModel
 - ADSBExchangeAnnotator.Aircraft.[0].AircraftTailCode
@@ -232,12 +239,16 @@
 - ADSBExchangeAnnotator.AircraftGeolocationLatitude
 - ADSBExchangeAnnotator.AircraftGeolocationLongitude
 - ADSBExchangeAnnotator.CacheTime
+- ADSBExchangeAnnotator.GoogleMapsLink
 - ADSBExchangeAnnotator.Message
+- ADSBExchangeAnnotator.OSMLink
 - ADSBExchangeAnnotator.ServerProcessingTime
+- ADSBExchangeAnnotator.Tar1090Link
 - ADSBExchangeAnnotator.TotalAircraftResults
 
 ### Tar1090Annotator
 
+- ACARSProcessor.ADSBExchangeLink
 - ACARSProcessor.AircraftAltitudeFeet (feet)
 - ACARSProcessor.AircraftBarometerAltitudeFeet (feet)
 - ACARSProcessor.AircraftBarometerAltitudeRateFeet (feet per minute)
@@ -247,6 +258,10 @@
 - ACARSProcessor.AircraftGeolocation
 - ACARSProcessor.AircraftLatitude
 - ACARSProcessor.AircraftLongitude
+- ACARSProcessor.GoogleMapsLink
+- ACARSProcessor.OSMLink
+- ACARSProcessor.Tar1090Link
+- Tar1090Annotator.ADSBExchangeLink
 - Tar1090Annotator.AircraftDescription
 - Tar1090Annotator.AircraftDistanceKm (kilometres)
 - Tar1090Annotator.AircraftDistanceMi (miles)
@@ -256,17 +271,18 @@
 - Tar1090Annotator.AircraftGeolocationLongitude
 - Tar1090Annotator.AircraftManufactureYear
 - Tar1090Annotator.AircraftOwnerOperator
-- Tar1090Annotator.AircraftTailCode
 - Tar1090Annotator.AircraftType
 - Tar1090Annotator.Alert
 - Tar1090Annotator.AltimeterBarometerFeet (feet)
 - Tar1090Annotator.AltimeterBarometerRateFeet (feet per minute)
 - Tar1090Annotator.AltimeterGeometricFeet (feet)
+- Tar1090Annotator.Callsign
 - Tar1090Annotator.Category
 - Tar1090Annotator.DirectionFromReceiverDegrees (degrees)
 - Tar1090Annotator.DistanceFromReceiverNm (nautical miles)
 - Tar1090Annotator.Emergency
 - Tar1090Annotator.GVA
+- Tar1090Annotator.GoogleMapsLink
 - Tar1090Annotator.GroundSpeedKnots (knots)
 - Tar1090Annotator.Hex
 - Tar1090Annotator.Latitude
@@ -279,6 +295,7 @@
 - Tar1090Annotator.NavModes
 - Tar1090Annotator.NavQNH (hPa)
 - Tar1090Annotator.NavigationIntegrityCategory
+- Tar1090Annotator.OSMLink
 - Tar1090Annotator.RSSISignalPowerdBm
 - Tar1090Annotator.RadiusOfContainment
 - Tar1090Annotator.Registration
@@ -289,6 +306,119 @@
 - Tar1090Annotator.Seen (seconds)
 - Tar1090Annotator.SeenPosition (seconds)
 - Tar1090Annotator.Squawk
+- Tar1090Annotator.Tar1090Link
 - Tar1090Annotator.Track
 - Tar1090Annotator.Type
 - Tar1090Annotator.Version
+
+### ADSBProvidersAnnotator
+
+- ACARSProcessor.ADSBExchangeLink
+- ACARSProcessor.AircraftAltitudeFeet (feet)
+- ACARSProcessor.AircraftBarometerAltitudeFeet (feet)
+- ACARSProcessor.AircraftBarometerAltitudeRateFeet (feet per minute)
+- ACARSProcessor.AircraftDistanceKm (kilometres)
+- ACARSProcessor.AircraftDistanceMi (miles)
+- ACARSProcessor.AircraftDistanceNm (nautical miles)
+- ACARSProcessor.AircraftGeolocation
+- ACARSProcessor.AircraftLatitude
+- ACARSProcessor.AircraftLongitude
+- ACARSProcessor.GoogleMapsLink
+- ACARSProcessor.OSMLink
+- ACARSProcessor.Tar1090Link
+- ADSBProvidersAnnotator.ADSBExchangeLink
+- ADSBProvidersAnnotator.AircraftDescription
+- ADSBProvidersAnnotator.AircraftDistanceKm (kilometres)
+- ADSBProvidersAnnotator.AircraftDistanceMi (miles)
+- ADSBProvidersAnnotator.AircraftDistanceNm (nautical miles)
+- ADSBProvidersAnnotator.AircraftGeolocation
+- ADSBProvidersAnnotator.AircraftGeolocationLatitude
+- ADSBProvidersAnnotator.AircraftGeolocationLongitude
+- ADSBProvidersAnnotator.AircraftManufactureYear
+- ADSBProvidersAnnotator.AircraftOwnerOperator
+- ADSBProvidersAnnotator.AircraftType
+- ADSBProvidersAnnotator.Alert
+- ADSBProvidersAnnotator.AltimeterBarometerFeet (feet)
+- ADSBProvidersAnnotator.AltimeterBarometerRateFeet (feet per minute)
+- ADSBProvidersAnnotator.AltimeterGeometricFeet (feet)
+- ADSBProvidersAnnotator.Callsign
+- ADSBProvidersAnnotator.Category
+- ADSBProvidersAnnotator.Credit
+- ADSBProvidersAnnotator.DirectionFromReceiverDegrees (degrees)
+- ADSBProvidersAnnotator.DistanceFromReceiverNm (nautical miles)
+- ADSBProvidersAnnotator.Emergency
+- ADSBProvidersAnnotator.GVA
+- ADSBProvidersAnnotator.GoogleMapsLink
+- ADSBProvidersAnnotator.GroundSpeedKnots (knots)
+- ADSBProvidersAnnotator.Hex
+- ADSBProvidersAnnotator.Latitude
+- ADSBProvidersAnnotator.Longitude
+- ADSBProvidersAnnotator.MessageCount
+- ADSBProvidersAnnotator.NACP
+- ADSBProvidersAnnotator.NACV
+- ADSBProvidersAnnotator.NICBarometric
+- ADSBProvidersAnnotator.NavAltitudeMCP
+- ADSBProvidersAnnotator.NavModes
+- ADSBProvidersAnnotator.NavQNH (hPa)
+- ADSBProvidersAnnotator.NavigationIntegrityCategory
+- ADSBProvidersAnnotator.OSMLink
+- ADSBProvidersAnnotator.RSSISignalPowerdBm
+- ADSBProvidersAnnotator.RadiusOfContainment
+- ADSBProvidersAnnotator.Registration
+- ADSBProvidersAnnotator.SDA
+- ADSBProvidersAnnotator.SIL
+- ADSBProvidersAnnotator.SILType
+- ADSBProvidersAnnotator.SPI
+- ADSBProvidersAnnotator.Seen (seconds)
+- ADSBProvidersAnnotator.SeenPosition (seconds)
+- ADSBProvidersAnnotator.Source
+- ADSBProvidersAnnotator.Squawk
+- ADSBProvidersAnnotator.Tar1090Link
+- ADSBProvidersAnnotator.Track
+- ADSBProvidersAnnotator.Type
+- ADSBProvidersAnnotator.Version
+
+### AirlineAnnotator
+
+- ACARSProcessor.AirlineName
+- ACARSProcessor.FlightNumberIATA
+- ACARSProcessor.FlightNumberICAO
+- AirlineAnnotator.AirlineIATA
+- AirlineAnnotator.AirlineICAO
+- AirlineAnnotator.AirlineName
+- AirlineAnnotator.FlightNumberIATA
+- AirlineAnnotator.FlightNumberICAO
+
+### ADSBdbAnnotator
+
+- ADSBdbAnnotator.Aircraft.ICAOType
+- ADSBdbAnnotator.Aircraft.Manufacturer
+- ADSBdbAnnotator.Aircraft.ModeS
+- ADSBdbAnnotator.Aircraft.OperatorFlagCode
+- ADSBdbAnnotator.Aircraft.OwnerCountry
+- ADSBdbAnnotator.Aircraft.PhotoLink
+- ADSBdbAnnotator.Aircraft.RegisteredOwner
+- ADSBdbAnnotator.Aircraft.Registration
+- ADSBdbAnnotator.Aircraft.ThumbnailLink
+- ADSBdbAnnotator.Aircraft.Type
+- ADSBdbAnnotator.Credit
+- ADSBdbAnnotator.Route.Airline.IATA
+- ADSBdbAnnotator.Route.Airline.ICAO
+- ADSBdbAnnotator.Route.Airline.Name
+- ADSBdbAnnotator.Route.Callsign
+- ADSBdbAnnotator.Route.CallsignIATA
+- ADSBdbAnnotator.Route.CallsignICAO
+- ADSBdbAnnotator.Route.Destination.Country
+- ADSBdbAnnotator.Route.Destination.IATACode
+- ADSBdbAnnotator.Route.Destination.ICAOCode
+- ADSBdbAnnotator.Route.Destination.Latitude
+- ADSBdbAnnotator.Route.Destination.Longitude
+- ADSBdbAnnotator.Route.Destination.Municipality
+- ADSBdbAnnotator.Route.Destination.Name
+- ADSBdbAnnotator.Route.Origin.Country
+- ADSBdbAnnotator.Route.Origin.IATACode
+- ADSBdbAnnotator.Route.Origin.ICAOCode
+- ADSBdbAnnotator.Route.Origin.Latitude
+- ADSBdbAnnotator.Route.Origin.Longitude
+- ADSBdbAnnotator.Route.Origin.Municipality
+- ADSBdbAnnotator.Route.Origin.Name

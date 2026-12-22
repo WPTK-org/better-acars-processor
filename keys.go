@@ -237,6 +237,9 @@ func stepWarnings(c Config) (warnings []string) {
 		if kinds := stepKinds(step); !kinds.filters && !kinds.annotates && !kinds.sends {
 			warnings = append(warnings, fmt.Sprintf("step %d has nothing to do", i+1))
 		}
+		if u := step.Send.Discord.URL; u != "" && !strings.HasPrefix(u, "file:") && !isDiscordWebhook(u) {
+			warnings = append(warnings, fmt.Sprintf("step %d: Discord: URL is not a Discord webhook address (https://discord.com/api/webhooks/...)", i+1))
+		}
 		sends = sends || slices.ContainsFunc(step.Send.modules(), Receiver.Configured)
 	}
 	for _, group := range c.moduleGroups() {
@@ -261,9 +264,8 @@ func stepWarnings(c Config) (warnings []string) {
 	if !sends {
 		warnings = append(warnings, "no receiver is configured, so messages go nowhere")
 	}
-	hub := c.ACARSProcessorSettings.ACARSHub
-	if !slices.ContainsFunc([]string{hub.ACARS.Host, hub.VDLM2.Host}, func(h string) bool { return h != "" }) {
-		warnings = append(warnings, "no ACARSHub host is set, so only -i receives messages")
+	if !slices.ContainsFunc(c.ACARSProcessorSettings.ACARSHub.feeds(), feed.used) {
+		warnings = append(warnings, "no ACARSHub host or listener is set, so only -i receives messages")
 	}
 	return warnings
 }
