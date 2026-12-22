@@ -3,9 +3,12 @@ package annotators
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/jftuga/geodist"
@@ -112,17 +115,58 @@ func (as *AnnotateStep) Modules() []core.Annotator {
 }
 
 func (as AnnotateStep) Annotate(s *core.Store, m core.APMessage) core.APMessage {
+	return as.AnnotateTraced(s, m, nil)
+}
+
+// AnnotateTraced is Annotate, and adds a row to rows for each module that ran,
+// with no step id. rows may be nil.
+func (as AnnotateStep) AnnotateTraced(s *core.Store, m core.APMessage, rows *[]core.TraceRow) core.APMessage {
 	for _, a := range as.Modules() {
 		if !a.Configured() {
 			continue
+		}
+		var before map[string]struct{}
+		var began time.Time
+		if rows != nil {
+			before = make(map[string]struct{}, len(m))
+			for key := range m {
+				before[key] = struct{}{}
+			}
+			began = time.Now()
 		}
 		nm, err := a.Annotate(s, m)
 		if err != nil {
 			log.Warn(core.Attention(fmt.Sprintf("%s: %s", a.Name(), err)))
 		}
 		m = core.MergeAPMessages(m, nm)
+		if rows != nil {
+			*rows = append(*rows, addedRow(a.Name(), began, before, m))
+		}
 	}
 	return m
+}
+
+// addedRow is the trace row of an annotator that was given the keys before and
+// has left m.
+// shortcut: a field that was there already and changed is not seen, only new
+// keys; compare values if a row must show it.
+func addedRow(module string, began time.Time, before map[string]struct{}, m core.APMessage) core.TraceRow {
+	ms := float64(time.Since(began).Microseconds()) / 1000
+	row := core.TraceRow{Kind: core.KindAnnotate, Module: module, Result: core.ResultNothing, Ms: &ms}
+	for _, key := range slices.Sorted(maps.Keys(m)) {
+		if _, had := before[key]; had {
+			continue
+		}
+		text := core.CleanRemoteText(core.AsText(m[key]))
+		row.Fields = append(row.Fields, [2]string{key, text})
+		if strings.HasPrefix(text, "http://") || strings.HasPrefix(text, "https://") {
+			row.Links = append(row.Links, text)
+		}
+	}
+	if len(row.Fields) > 0 {
+		row.Result = core.ResultAdded
+	}
+	return row
 }
 
 type AnnotateStep struct {
