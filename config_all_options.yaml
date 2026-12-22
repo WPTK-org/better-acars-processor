@@ -376,6 +376,10 @@ Steps:
                 Terms:
                     - .*LAV.*
                     - .*COFFEE.*
+            # Filter a message the decoder had to correct more than this many times (ACARS; acarsdec reports up to 3 repaired errors on a valid message). Any VDLM2 message marked with an error is filtered.
+            MaximumDecodeErrors: 2
+            # Filter a message whose text is more than this share (0 to 1) replacement or unprintable characters (0: off).
+            MaximumGarbledShare: 0.2
             # Filter a message already seen in this step within this many seconds (0: off).
             # Same means the same aircraft (ICAO address, or tail code), label, message
             # number and text, ignoring line endings. Kept in memory, so it needs no

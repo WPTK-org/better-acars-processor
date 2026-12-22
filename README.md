@@ -163,6 +163,7 @@ step, limits which fields later steps get. A `Filter` step may hold only
   `FromAircraft`, `AboveSignaldB`, `BelowSignaldB`
 - the aircraft, after an ADS-B annotator: `AboveDistanceNm`, `BelowDistanceNm`,
   `AboveDistanceMi`, `BelowDistanceMi`, `Emergency`
+- reception: `MaximumDecodeErrors`, `MaximumGarbledShare`
 - repeats and age: `PreviousMessageSimilarity`, `DuplicateWindowSeconds`,
   `MaxAgeSeconds`
 - any field: `Fields`, a list of conditions that all have to hold. A field the

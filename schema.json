@@ -1055,6 +1055,17 @@
           "type": "object",
           "description": "Require at least a certain number of these regexes to match or else filter the message. If the regex does not compile, the app will not run."
         },
+        "MaximumDecodeErrors": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Filter a message the decoder had to correct more than this many times (ACARS; acarsdec reports up to 3 repaired errors on a valid message). Any VDLM2 message marked with an error is filtered."
+        },
+        "MaximumGarbledShare": {
+          "type": "number",
+          "maximum": 1,
+          "minimum": 0,
+          "description": "Filter a message whose text is more than this share (0 to 1) replacement or unprintable characters (0: off)."
+        },
         "DuplicateWindowSeconds": {
           "type": "integer",
           "description": "Filter a message already seen in this step within this many seconds (0: off).\nSame means the same aircraft (ICAO address, or tail code), label, message\nnumber and text, ignoring line endings. Kept in memory, so it needs no\ndatabase and starts empty."

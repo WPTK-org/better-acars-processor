@@ -65,6 +65,7 @@ an existing config behaves as before.
   `lte`, `nonempty`) on any field. A missing field meets none.
 - New filter option `Expression` (the `expr` language), checked when the config
   loads.
+- New filter options `MaximumDecodeErrors` and `MaximumGarbledShare`.
 
 
 ## 3.0.0

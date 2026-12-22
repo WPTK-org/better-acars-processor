@@ -162,6 +162,10 @@ type BuiltinFilter struct {
 		Count int      `jsonschema:"example=1" default:"1"`
 		Terms []string `jsonschema:"example=[.*LAV.*,.*COFFEE.*]" default:"[.*LAV.*,.*COFFEE.*]"`
 	}
+	// Filter a message the decoder had to correct more than this many times (ACARS; acarsdec reports up to 3 repaired errors on a valid message). Any VDLM2 message marked with an error is filtered.
+	MaximumDecodeErrors *int `json:",omitempty" jsonschema:"minimum=0" default:"2"`
+	// Filter a message whose text is more than this share (0 to 1) replacement or unprintable characters (0: off).
+	MaximumGarbledShare float64 `json:",omitempty" jsonschema:"minimum=0,maximum=1" default:"0.2"`
 	// Filter a message already seen in this step within this many seconds (0: off).
 	// Same means the same aircraft (ICAO address, or tail code), label, message
 	// number and text, ignoring line endings. Kept in memory, so it needs no
@@ -252,6 +256,12 @@ func checkFilter(b BuiltinFilter) (errs []error) {
 		if similar.MaximumLookBehind < 0 {
 			fail("PreviousMessageSimilarity: MaximumLookBehind: %d is negative", similar.MaximumLookBehind)
 		}
+	}
+	if b.MaximumDecodeErrors != nil && *b.MaximumDecodeErrors < 0 {
+		fail("MaximumDecodeErrors: %d is negative", *b.MaximumDecodeErrors)
+	}
+	if !(b.MaximumGarbledShare >= 0 && b.MaximumGarbledShare <= 1) {
+		fail("MaximumGarbledShare: %g is not from 0 to 1", b.MaximumGarbledShare)
 	}
 	for _, number := range []struct {
 		name  string
