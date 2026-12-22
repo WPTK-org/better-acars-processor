@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -98,7 +99,7 @@ func (f WebHookReceiver) Configured() bool {
 
 func (w WebHookReceiver) Send(_ *store, d Delivery) (string, error) {
 	if w.URL == "" {
-		return "", fmt.Errorf("Webhook URL not specified")
+		return "", errors.New("no webhook URL specified")
 	}
 	body, err := renderTemplate(w.Name(), w.PayloadGoTemplate, d.Message)
 	if err != nil {
