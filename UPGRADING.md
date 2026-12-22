@@ -54,6 +54,12 @@ The tagged commit must be on `main`. Release notes are in
   instead of the flight number. `FromAircraft` used to act like `FromTower`, so
   `FromAircraft: true` now gives the opposite result. `false` asks for the other
   direction.
+- New, off unless set: `DuplicateWindowSeconds` filters exact repeats (same
+  ICAO address or tail code, label, message number and text) and needs no
+  database. A `SelectedFields` list on the source that drops
+  `ACARSProcessor.ICAO`, `Label` or `MessageNumber` makes the match looser.
+  `MaxAgeSeconds` filters messages older than that; do not use it when replaying
+  saved traffic.
 
 ## Unreleased: rename
 

@@ -227,6 +227,13 @@ Steps:
                 Terms:
                     - .*LAV.*
                     - .*COFFEE.*
+            # Filter a message already seen in this step within this many seconds (0: off).
+            # Same means the same aircraft (ICAO address, or tail code), label, message
+            # number and text, ignoring line endings. Kept in memory, so it needs no
+            # database and starts empty.
+            DuplicateWindowSeconds: 60
+            # Filter a message whose timestamp is more than this many seconds old (0: off).
+            MaxAgeSeconds: 300
         # Remove all but these fields for this filter step. You can have a filter step that only selects fields.
         SelectedFields: []
       # Add annotations from one or more annotators in this step

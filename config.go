@@ -46,6 +46,13 @@ func LoadConfig() {
 
 	renameOldOptions(&config)
 
+	// Each step with a duplicate window remembers its own messages.
+	for i := range config.Steps {
+		if b := &config.Steps[i].Filter.Builtin; b.DuplicateWindowSeconds > 0 {
+			b.duplicates = newDuplicateMemory()
+		}
+	}
+
 	// Since the regexes will stay the same, compile them once rather than every time a regex step is called
 	if err := compileRegexes(config); err != nil {
 		log.Fatal(Attention("bad regex in %s:\n%s", configFilePath, err))

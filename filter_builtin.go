@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/adrg/strutil/metrics"
 	log "github.com/sirupsen/logrus"
@@ -39,8 +40,8 @@ var errNoData = errors.New("no data")
 const defaultMaxLookbehind = 1000
 
 var (
-	hamming              = metrics.NewHamming()
-	freetextTerms        = []string{
+	hamming       = metrics.NewHamming()
+	freetextTerms = []string{
 		"BINGO",
 		"CHOP",
 		"COMMENTS",
@@ -140,6 +141,15 @@ type BuiltinFilter struct {
 		Count int      `jsonschema:"example=1" default:"1"`
 		Terms []string `jsonschema:"example=[.*LAV.*,.*COFFEE.*]" default:"[.*LAV.*,.*COFFEE.*]"`
 	}
+	// Filter a message already seen in this step within this many seconds (0: off).
+	// Same means the same aircraft (ICAO address, or tail code), label, message
+	// number and text, ignoring line endings. Kept in memory, so it needs no
+	// database and starts empty.
+	DuplicateWindowSeconds int `json:",omitempty" default:"60"`
+	// Filter a message whose timestamp is more than this many seconds old (0: off).
+	MaxAgeSeconds int `json:",omitempty" default:"300"`
+
+	duplicates *duplicateMemory
 }
 
 func (a BuiltinFilter) Name() string {
@@ -345,6 +355,24 @@ var (
 			mt := GetAPMessageCommonFieldAsString(m, field)
 			requiredTermsPresent, err := RequireNRegexMatches(f.RequireRegexMatches.Terms, mt, f.RequireRegexMatches.Count)
 			return !requiredTermsPresent, reason, err
+		},
+		"DuplicateWindowSeconds": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+			key, ok := duplicateKey(m)
+			if !ok {
+				return false, "message had no text or number", errNoData
+			}
+			if f.duplicates == nil {
+				return false, "", errors.New("duplicate memory was not set up")
+			}
+			window := time.Duration(f.DuplicateWindowSeconds) * time.Second
+			return f.duplicates.seenBefore(key, window), "", nil
+		},
+		"MaxAgeSeconds": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+			sent := GetAPMessageCommonFieldAsInt64(m, "UnixTimestamp")
+			if sent == 0 {
+				return false, fmt.Sprintf(fieldWasEmpty, "UnixTimestamp"), errNoData
+			}
+			return time.Since(time.Unix(sent, 0)) > time.Duration(f.MaxAgeSeconds)*time.Second, "", nil
 		},
 		"RequireAllRegexMatches": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
 			field := "MessageText"
@@ -579,7 +607,7 @@ func NonZeroFields(v interface{}) []string {
 	typ := val.Type()
 	var fields []string
 	for i := 0; i < val.NumField(); i++ {
-		if !val.Field(i).IsZero() {
+		if typ.Field(i).IsExported() && !val.Field(i).IsZero() {
 			fields = append(fields, typ.Field(i).Name)
 		}
 	}

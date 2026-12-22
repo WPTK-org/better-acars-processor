@@ -24,6 +24,8 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Filter options `DuplicateWindowSeconds` (exact duplicates, in memory) and
+  `MaxAgeSeconds`.
 - `-version` flag. The version, commit and build date are set at build time and
   logged at startup.
 - CI workflow with one required check named `ci`: build, vet, `go test -race`,
