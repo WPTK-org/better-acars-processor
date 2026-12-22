@@ -33,6 +33,7 @@ func TestFlagFilters(t *testing.T) {
 		"HasText false, text":       {BuiltinFilter{HasText: &no}, text, true},
 		"HasText false, no text":    {BuiltinFilter{HasText: &no}, APMessage{}, false},
 		"ASSStatus matches":         {BuiltinFilter{ASSStatus: "skipped"}, ass, false},
+		"ASSStatus, real message":   {BuiltinFilter{ASSStatus: "skipped"}, ACARSMessage{ASSStatus: "skipped"}.Prepare(), false},
 		"ASSStatus differs":         {BuiltinFilter{ASSStatus: "other"}, ass, true},
 		"ASSStatus, VDLM2":          {BuiltinFilter{ASSStatus: "skipped"}, moreVDL, false},
 		"ASSStatus unknown, strict": {BuiltinFilter{ASSStatus: "skipped", FilterOnFailure: true}, moreVDL, true},
