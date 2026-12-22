@@ -76,7 +76,7 @@ func (c FieldCondition) holds(m APMessage) (bool, error) {
 // message has when the decoder gave none.
 func unreported(field string, value float64) bool {
 	name := field[strings.LastIndexByte(field, '.')+1:]
-	return value == 0 && slices.Contains([]string{signalField, "SignaldBm", "SignalLevel"}, name)
+	return value == 0 && slices.Contains([]string{signalField, "SignalLeveldBm", "SignaldBm", "SignalLevel"}, name)
 }
 
 // check reports a condition that cannot do what it says.

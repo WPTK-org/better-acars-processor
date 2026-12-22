@@ -69,3 +69,10 @@ func TestFieldConditionsCompareTextAsText(t *testing.T) {
 		"ordered":      {one("Made.Code", "gt", "699"), m, false},
 	})
 }
+
+// The old name of the signal level is not reported when it is 0, either.
+func TestZeroSignalUnderItsOldNameMeetsNothing(t *testing.T) {
+	m := APMessage{ACARSProcessorPrefix + "SignalLeveldBm": 0.0}
+	checkFilters(t, map[string]filterCase{"old name": {BuiltinFilter{Fields: []FieldCondition{
+		{ACARSProcessorPrefix + "SignalLeveldBm", "lt", "5", nil}}}, m, true}})
+}
