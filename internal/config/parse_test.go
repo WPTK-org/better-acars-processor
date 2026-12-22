@@ -11,6 +11,7 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
+	"sigs.k8s.io/yaml"
 )
 
 const (
@@ -35,12 +36,18 @@ Steps:
 )
 
 func TestParseLeavesGlobals(t *testing.T) {
-	testutil.UseConfig(t, config.Config{})
+	var start config.Config
+	if err := yaml.Unmarshal([]byte(parseConfigB), &start); err != nil {
+		t.Fatal(err)
+	}
+	start.ACARSProcessorSettings.MessageQueueSize = 99
+	testutil.UseConfig(t, start)
 	oldRegexes := core.CompiledRegexes
 	core.CompiledRegexes = core.PrecompiledRegex{}
 	t.Cleanup(func() { core.CompiledRegexes = oldRegexes })
-	settings, active := core.Settings, config.Active
+	settings := core.Settings
 	settingsCopy := *core.Settings
+	activeCopy := deepCopy(t, config.Active)
 
 	for _, text := range []string{parseConfigA, parseConfigB} {
 		if _, _, err := config.Parse([]byte(text), t.TempDir(), config.Options{}); err != nil {
@@ -50,12 +57,26 @@ func TestParseLeavesGlobals(t *testing.T) {
 	if core.Settings != settings || !reflect.DeepEqual(*core.Settings, settingsCopy) {
 		t.Errorf("core.Settings changed: %+v", *core.Settings)
 	}
-	if !reflect.DeepEqual(config.Active, active) {
+	if !reflect.DeepEqual(deepCopy(t, config.Active), activeCopy) || len(config.Active.Steps) != 2 {
 		t.Errorf("config.Active changed: %+v", config.Active)
 	}
 	if len(core.CompiledRegexes) != 0 {
 		t.Errorf("core.CompiledRegexes changed: %v", core.CompiledRegexes)
 	}
+}
+
+// deepCopy copies a config by a YAML round trip, so a shared slice is not
+// followed by the copy.
+func deepCopy(t *testing.T, c config.Config) (out config.Config) {
+	t.Helper()
+	data, err := yaml.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal(data, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 func TestParseTwiceIsIndependent(t *testing.T) {
