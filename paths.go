@@ -57,8 +57,8 @@ func strandedDatabase(configured, resolved, workDir string, exists func(string) 
 		return nil
 	}
 	return fmt.Errorf("there is a database at %s, where the container used to keep it, and %q would now be a new, empty one: "+
-		"move it, with its -wal and -shm files, into the folder mounted at /data and give it to user 10001, "+
-		"or set SQLiteDatabasePath: %s (see UPGRADING.md)", old, configured, old)
+		"move it, with its -wal and -shm files, into the folder mounted at /data and give it to user 10001 (see UPGRADING.md)",
+		old, configured)
 }
 
 // besideConfig resolves a relative database path. A file already at the path

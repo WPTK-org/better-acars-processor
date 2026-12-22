@@ -65,9 +65,6 @@ The tagged commit must be on `main`. Release notes are in
   more. When there is one, and `SQLiteDatabasePath` would create a new database
   in `/data`, the program stops and says so. Move the database (with its `-wal`
   and `-shm` files) into the folder mounted at `/data`, owned by user 10001.
-  To leave it mounted where it is, set `SQLiteDatabasePath: /messages.db`; the
-  file must then belong to user 10001, and a single mounted file does not keep
-  its `-wal` file, so moving it is better.
 
 ## Unreleased: replay, stats and health
 
