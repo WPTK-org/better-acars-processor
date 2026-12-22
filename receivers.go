@@ -119,8 +119,9 @@ func sendTo(s *store, a Receiver, d Delivery) error {
 
 // forPublic is a copy of the message as a receiver that anyone can read may have
 // it. It has no looked-up route: adsbdb does not allow its routes to be
-// published, and Airframes' are kept back too. The rest of what Airframes said
-// is left out unless every Airframes annotator allows posting it again.
+// published, and Airframes' are kept back too, as is its CPDLC instruction. The
+// rest of what Airframes said is left out unless every Airframes annotator allows
+// posting it again.
 func forPublic(m APMessage) APMessage {
 	public := withoutRoute(m)
 	airframes := slices.ContainsFunc(config.Steps, func(step ProcessingStep) bool {

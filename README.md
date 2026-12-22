@@ -40,7 +40,7 @@ ADS-B receiver such as readsb or dump1090 so it can tell where the planes are.
 git clone https://github.com/WPTK-org/better-acars-processor
 cd better-acars-processor/examples
 cp .env.example .env    # set your webhook, location and ADS-B host
-docker compose up -d
+docker compose up -d    # the first run builds the image, which takes a while
 ```
 
 Then point your decoders at this machine: ACARS to UDP port 5550, VDLM2 to 5555.

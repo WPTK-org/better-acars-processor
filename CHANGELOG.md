@@ -10,6 +10,9 @@ All notable changes to this project are recorded here. The format follows
 
 - Annotators: `Airframes`, `AircraftDB`, `FAA`, `Airports`, `Weather` and
   `GroundStation`.
+- `Airframes` gives a CPDLC reply the ground instruction it answers
+  (`AirframesAnnotator.Instruction`), when Airframes heard it. It is never sent
+  to a `Public` receiver.
 - `ReferenceDataDirectory`, where downloaded reference data is kept.
 - Every message is marked plain language, translated or untranslated
   (`Translation`), with the translation in `TranslatedText`, from the Airframes
