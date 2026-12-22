@@ -44,6 +44,8 @@ func work(apm chan APMessageQeueueItem, process func(APMessageQeueueItem)) {
 		if shutdownContext.Err() != nil {
 			return
 		}
+		started := time.Now()
+		message.ACARSMessage.ProcessingStartedAt, message.VDLM2Message.ProcessingStartedAt = started, started
 		recoverProcessing(message, process)
 		// A stop cancels the sends, so leave the message for the next start.
 		if shutdownContext.Err() != nil {
@@ -130,14 +132,23 @@ func processMessage(message APMessageQeueueItem) {
 
 // markProcessed records that a saved message has been handled.
 func markProcessed(message APMessageQeueueItem) {
+	now := time.Now()
 	if message.ACARSMessage.ID != 0 {
-		message.ACARSMessage.ProcessingFinishedAt = time.Now()
+		message.ACARSMessage.ProcessingFinishedAt = now
 		message.ACARSMessage.Processed = true
-		db.Updates(&message.ACARSMessage)
+		updateSaved(&message.ACARSMessage)
 	}
 	if message.VDLM2Message.ID != 0 {
-		message.VDLM2Message.ProcessingFinishedAt = time.Now()
+		message.VDLM2Message.ProcessingFinishedAt = now
 		message.VDLM2Message.Processed = true
-		db.Updates(&message.VDLM2Message)
+		updateSaved(&message.VDLM2Message)
+	}
+}
+
+// updateSaved writes a saved message back, empty and false values too, which
+// Updates alone would skip.
+func updateSaved(message any) {
+	if err := db.Select("*").Updates(message).Error; err != nil {
+		log.Error(Attention("unable to mark a message as processed: %v", err))
 	}
 }

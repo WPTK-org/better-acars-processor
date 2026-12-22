@@ -60,6 +60,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- A failure to write the processed mark to the database was not logged, empty
+  and false values were not written back, and the time processing started was
+  never recorded.
 - Saved VDLM2 messages lost the source address and type: source and
   destination shared columns.
 - One failed connection ended the VDLM2 feed, reconnecting leaked sockets, and

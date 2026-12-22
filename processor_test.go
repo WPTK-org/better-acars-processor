@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -83,5 +84,40 @@ func TestRunReportsAFailedStart(t *testing.T) {
 	failed := errors.New("made up")
 	if err := run(context.Background(), func() error { return failed }); !errors.Is(err, failed) {
 		t.Errorf("error = %v", err)
+	}
+}
+
+// Marking a message writes empty and false values too, records when processing
+// started, and a database that refuses the write is logged.
+func TestMarkProcessedWritesEveryValue(t *testing.T) {
+	useConfig(t, Config{})
+	newTestDB(t)
+	m := ACARSMessage{MessageText: "made up", Partial: true}
+	if err := db.Create(&m).Error; err != nil {
+		t.Fatal(err)
+	}
+	queue := make(chan APMessageQeueueItem, 1)
+	m.MessageText, m.Partial = "", false
+	queue <- APMessageQeueueItem{ACARSMessage: m}
+	close(queue)
+	work(queue, func(APMessageQeueueItem) {})
+	var got ACARSMessage
+	if err := db.First(&got, m.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.MessageText != "" || got.Partial || !got.Processed {
+		t.Errorf("text %q, partial %t, processed %t", got.MessageText, got.Partial, got.Processed)
+	}
+	if got.ProcessingStartedAt.IsZero() || got.ProcessingFinishedAt.Before(got.ProcessingStartedAt) {
+		t.Errorf("started %s, finished %s", got.ProcessingStartedAt, got.ProcessingFinishedAt)
+	}
+
+	logs := captureLogs(t)
+	if err := db.Migrator().DropTable(&ACARSMessage{}); err != nil {
+		t.Fatal(err)
+	}
+	markProcessed(APMessageQeueueItem{ACARSMessage: m})
+	if !strings.Contains(logs.String(), "unable to mark") {
+		t.Errorf("nothing logged: %q", logs.String())
 	}
 }
