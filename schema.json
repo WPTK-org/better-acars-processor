@@ -822,6 +822,16 @@
           "type": "boolean",
           "description": "Generic Filters\n\nOnly process messages with text included (false: only messages without text)."
         },
+        "MinTextLength": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Only process messages whose text has at least this many characters (0: off)."
+        },
+        "MaxTextLength": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Only process messages whose text has at most this many characters (0: off)."
+        },
         "TailCode": {
           "type": "string",
           "description": "Only process messages that have this tail code."

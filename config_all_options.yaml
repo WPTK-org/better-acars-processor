@@ -273,6 +273,10 @@ Steps:
             # Generic Filters
             # Only process messages with text included (false: only messages without text).
             HasText: false
+            # Only process messages whose text has at least this many characters (0: off).
+            MinTextLength: 10
+            # Only process messages whose text has at most this many characters (0: off).
+            MaxTextLength: 2000
             # Only process messages that have this tail code.
             TailCode: N999AP
             # Only process messages that have one of these labels

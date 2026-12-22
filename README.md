@@ -155,7 +155,7 @@ step, limits which fields later steps get. A `Filter` step may hold only
 `Filter.Builtin` can filter on:
 
 - words: `WordAlerts`, described below
-- text: `HasText`, `DictionaryPhraseLengthMinimum`, `FreetextTermPresent`,
+- text: `HasText`, `MinTextLength`, `MaxTextLength`, `DictionaryPhraseLengthMinimum`, `FreetextTermPresent`,
   `RequireAllTerms`, `RequireTerms`, `RequireAllRegexMatches`,
   `RequireRegexMatches`
 - the message: `Labels`, `ExcludeLabels`, `TailCode`, `TailCodes`,

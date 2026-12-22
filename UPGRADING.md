@@ -75,6 +75,7 @@ an existing config behaves as before.
 - New `WordAlerts` filter option: whole words, built-in keyword packs and
   regexes, with labels to skip and phrases to leave out. `RequireTerms` and the
   other old text options are unchanged.
+- New filter options `MinTextLength` and `MaxTextLength`, in characters.
 
 
 ## 3.0.0

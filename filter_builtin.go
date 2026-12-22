@@ -77,6 +77,10 @@ type BuiltinFilter struct {
 	//
 	// Only process messages with text included (false: only messages without text).
 	HasText *bool `json:",omitempty" default:"false"`
+	// Only process messages whose text has at least this many characters (0: off).
+	MinTextLength int `json:",omitempty" jsonschema:"minimum=0" default:"10"`
+	// Only process messages whose text has at most this many characters (0: off).
+	MaxTextLength int `json:",omitempty" jsonschema:"minimum=0" default:"2000"`
 	// Only process messages that have this tail code.
 	TailCode string `json:",omitempty" default:"N999AP"`
 	// Only process messages that have one of these labels
@@ -261,6 +265,9 @@ func checkFilter(b BuiltinFilter) (errs []error) {
 			fail("WordAlerts[%d]: %w", i, err)
 		}
 	}
+	if b.MaxTextLength > 0 && b.MinTextLength > b.MaxTextLength {
+		fail("MinTextLength %d is above MaxTextLength %d, so every message is filtered", b.MinTextLength, b.MaxTextLength)
+	}
 	for _, some := range []struct {
 		name  string
 		count int
@@ -297,6 +304,8 @@ func checkFilter(b BuiltinFilter) (errs []error) {
 	}{
 		{"DictionaryPhraseLengthMinimum", float64(b.DictionaryPhraseLengthMinimum)},
 		{"Frequency", b.Frequency},
+		{"MinTextLength", float64(b.MinTextLength)},
+		{"MaxTextLength", float64(b.MaxTextLength)},
 		{"AboveDistanceNm", b.AboveDistanceNm},
 		{"BelowDistanceNm", b.BelowDistanceNm},
 		{"AboveDistanceMi", b.AboveDistanceMi},
