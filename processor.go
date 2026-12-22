@@ -87,6 +87,8 @@ type pipeline struct {
 	noSend, noAnnotate bool
 	// nil without the HTTP server.
 	feed *messageFeed
+	// Set when positions are kept.
+	tracks bool
 }
 
 // pipelineStep is a step and the kinds of work it has.
@@ -127,13 +129,15 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 	var stoppedBy string
 	// Where the message stopped, if it did.
 	stopped := Content(" after all %d steps", len(p.steps))
+	seen := message.seen
+	seen.read(message.APMessage)
 	// Iterate through each step and execute every filter, annotator
 	// and receiver.
 	for stepNum, s := range p.steps {
 		// Make it human-friendly
 		stepNum++
 		if s.filters {
-			name, filter, err := s.Filter.Filter(message.APMessage)
+			name, filter, err := s.Filter.filter(message.APMessage, seen)
 			if err != nil {
 				// The filters take FilterOnFailure into account, so we
 				// only warn here.
@@ -151,6 +155,7 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 		}
 		if s.annotates && !p.noAnnotate {
 			message.APMessage = s.Annotate.Annotate(p.state, message.APMessage)
+			seen.read(message.APMessage)
 		}
 		if s.sends && p.noSend {
 			for _, r := range s.Send.modules() {
@@ -179,6 +184,9 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 		finished.Add(1)
 	}
 	p.feed.publish(message.APMessage, stoppedStep, stoppedBy)
+	if p.tracks {
+		recordPosition(seen)
+	}
 	mt := GetAPMessageCommonFieldAsString(message.APMessage, "MessageText")
 	var textPreview string
 	if len(mt) > 0 {

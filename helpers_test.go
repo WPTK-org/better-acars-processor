@@ -42,7 +42,9 @@ func TestMain(m *testing.M) {
 		log.SetOutput(io.Discard)
 	}
 	// Fails the run if a test leaves a goroutine behind.
-	goleak.VerifyTestMain(m)
+	// The decoder's regular expression timeouts run a clock, which ends by
+	// itself some seconds after the last match.
+	goleak.VerifyTestMain(m, goleak.IgnoreAnyFunction("github.com/dlclark/regexp2/v2.runClock"))
 }
 
 // useConfig replaces the global config for one test.

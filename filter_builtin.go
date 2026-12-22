@@ -79,6 +79,8 @@ type BuiltinFilter struct {
 	TailCode string `json:",omitempty" default:"N999AP"`
 	// Only process messages that have one of these labels
 	Labels []string `json:",omitempty" default:"[H1]"`
+	// Only process messages of one of these kinds, from the ACARSProcessor.Kind field: ACARS, CPDLC, ADS-C, XID or X25.
+	Kinds []string `json:",omitempty" default:"[CPDLC,ADS-C]"`
 	// Only process messages that have this flight number.
 	FlightNumber string `json:",omitempty" default:"N999AP"`
 	// Only process messages that have this ASS Status (ACARS only).
@@ -179,6 +181,7 @@ func checkFilter(b BuiltinFilter) (errs []error) {
 		terms []string
 	}{
 		{"Labels", b.Labels},
+		{"Kinds", b.Kinds},
 		{"RequireAllTerms", b.RequireAllTerms},
 		{"RequireAllRegexMatches", b.RequireAllRegexMatches},
 	} {
@@ -200,6 +203,11 @@ func checkFilter(b BuiltinFilter) (errs []error) {
 			fail("%s: Terms is empty", some.name)
 		case some.count < 1 || some.count > len(some.terms):
 			fail("%s: Count is %d, it must be from 1 to %d, the number of Terms", some.name, some.count, len(some.terms))
+		}
+	}
+	for _, kind := range b.Kinds {
+		if !slices.ContainsFunc(messageKinds, func(k string) bool { return strings.EqualFold(k, kind) }) {
+			fail("Kinds: %q is not one of %s", kind, strings.Join(messageKinds, ", "))
 		}
 	}
 	if similar := b.PreviousMessageSimilarity; !reflect.ValueOf(similar).IsZero() {
@@ -280,6 +288,13 @@ var (
 			tc := GetAPMessageCommonFieldAsString(m, "TailCode")
 			tailCodeMatches := f.TailCode == tc
 			return !tailCodeMatches, reason, nil
+		},
+		"Kinds": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+			kind := GetAPMessageCommonFieldAsString(m, "Kind")
+			if kind == "" {
+				return false, fmt.Sprintf(fieldWasEmpty, "Kind"), errNoData
+			}
+			return !slices.ContainsFunc(f.Kinds, func(k string) bool { return strings.EqualFold(k, kind) }), reason, nil
 		},
 		"FlightNumber": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
 			fn := GetAPMessageCommonFieldAsString(m, "FlightNumber")
@@ -623,6 +638,13 @@ func (d BuiltinFilter) FilterSimilarAPMessage(m APMessage) (filter bool, reason 
 // normalizeText gives text one kind of line ending and no control characters
 // but line breaks and tabs, without space around it. Messages are cleaned with
 // it when received; the filters use it again for what was stored before that.
+func normalized(s string) (text, original string) {
+	if text = normalizeText(s); text != s {
+		original = s
+	}
+	return text, original
+}
+
 func normalizeText(s string) string {
 	s = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s)
 	s = strings.Map(func(r rune) rune {

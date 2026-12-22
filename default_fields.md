@@ -59,6 +59,10 @@
 - ACARSProcessor.ACARSDramaTailNumberLink
 - ACARSProcessor.ARINC622
 - ACARSProcessor.BlockID
+- ACARSProcessor.DecodedAltitudeFeet
+- ACARSProcessor.DecodedLatitude
+- ACARSProcessor.DecodedLongitude
+- ACARSProcessor.DecodedPositionSource
 - ACARSProcessor.DepartureAirport
 - ACARSProcessor.DestinationAirport
 - ACARSProcessor.ETA
@@ -88,6 +92,8 @@
 - ACARSProcessor.ThumbnailLink
 - ACARSProcessor.TrackingLink
 - ACARSProcessor.TranslateLink
+- ACARSProcessor.TranslatedText
+- ACARSProcessor.Translation
 - ACARSProcessor.UnixTimestamp (seconds)
 - ACARSProcessor.UnixTimestampMs (milliseconds)
 - ACARSProcessor.WheelsOffTime
@@ -98,6 +104,10 @@
 - ACARSProcessor.ACARSDramaTailNumberLink
 - ACARSProcessor.ARINC622
 - ACARSProcessor.BlockID
+- ACARSProcessor.DecodedAltitudeFeet
+- ACARSProcessor.DecodedLatitude
+- ACARSProcessor.DecodedLongitude
+- ACARSProcessor.DecodedPositionSource
 - ACARSProcessor.FlightNumber
 - ACARSProcessor.FrequencyHz (Hz)
 - ACARSProcessor.FrequencyMHz (MHz)
@@ -121,6 +131,8 @@
 - ACARSProcessor.ThumbnailLink
 - ACARSProcessor.TrackingLink
 - ACARSProcessor.TranslateLink
+- ACARSProcessor.TranslatedText
+- ACARSProcessor.Translation
 - ACARSProcessor.UnixTimestamp (seconds)
 - ACARSProcessor.UnixTimestampMs (milliseconds)
 - ACARSProcessor.X25
