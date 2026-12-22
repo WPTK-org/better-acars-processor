@@ -131,20 +131,27 @@ type llmBreaker struct {
 	lock     sync.Mutex
 	failures int
 	until    time.Time
-	now      func() time.Time
+	// Until when Retry-After asked for no calls. A success does not end it.
+	asked time.Time
+	now   func() time.Time
 }
 
 // open tells whether calls are stopped for now.
 func (b *llmBreaker) open() bool {
 	b.lock.Lock()
 	defer b.lock.Unlock()
-	return b.now().Before(b.until)
+	return b.stopped()
+}
+
+func (b *llmBreaker) stopped() bool {
+	now := b.now()
+	return now.Before(b.until) || now.Before(b.asked)
 }
 
 func (b *llmBreaker) allow() bool {
 	b.lock.Lock()
 	defer b.lock.Unlock()
-	if b.now().Before(b.until) {
+	if b.stopped() {
 		return false
 	}
 	if b.failures >= breakerFailures {
@@ -158,15 +165,14 @@ func (b *llmBreaker) failed(retryAfter time.Duration) {
 	b.lock.Lock()
 	defer b.lock.Unlock()
 	b.failures++
-	wait := retryAfter
+	if asked := b.now().Add(retryAfter); retryAfter > 0 && asked.After(b.asked) {
+		b.asked = asked
+	}
 	if b.failures >= breakerFailures {
-		wait = max(wait, breakerPause)
+		b.until = b.now().Add(breakerPause)
 		if b.failures == breakerFailures {
 			log.Warn(Attention("an LLM service failed %d times in a row: asking it at most once a minute until it answers", breakerFailures))
 		}
-	}
-	if until := b.now().Add(wait); wait > 0 && until.After(b.until) {
-		b.until = until
 	}
 }
 

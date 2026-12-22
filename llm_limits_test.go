@@ -184,3 +184,18 @@ func TestOpenBreakerDoesNotQueue(t *testing.T) {
 		t.Errorf("error %v", err)
 	}
 }
+
+// A call already in flight that succeeds does not end what Retry-After asked.
+func TestBreakerKeepsRetryAfterOverASuccess(t *testing.T) {
+	now := time.Unix(0, 0)
+	b := &llmBreaker{now: func() time.Time { return now }}
+	b.failed(10 * time.Minute)
+	b.succeeded()
+	if b.open() != true || b.allow() {
+		t.Fatal("a success cancelled Retry-After")
+	}
+	now = now.Add(10 * time.Minute)
+	if !b.allow() {
+		t.Error("still closed afterwards")
+	}
+}
