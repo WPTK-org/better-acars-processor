@@ -46,6 +46,10 @@ The tagged commit must be on `main`. Release notes are in
   Last Will. The broker must speak MQTT 5. `HomeAssistant: true` also announces
   an event entity through MQTT discovery, at the first message and again when
   Home Assistant starts.
+- New receiver `Telegram` posts through a bot (`BotToken`, `ChatID`). The text
+  of messages is escaped and its `@` broken up, link previews are off, and a
+  message over 4096 characters is sent cut and without markup. `-takedown` can
+  delete a post for 48 hours.
 
 ## Unreleased: one message path
 

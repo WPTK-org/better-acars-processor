@@ -456,6 +456,8 @@ type ReceiverStep struct {
 	Mastodon MastodonReceiver
 	// Send messages to NewRelic as a custom event type.
 	NewRelic NewRelicReceiver
+	// Post messages in a Telegram chat through a bot.
+	Telegram TelegramReceiver
 	// Generic webhook receiver. Please read README for how to use custom payloads.
 	Webhook WebHookReceiver
 }

@@ -111,8 +111,9 @@ func (e *statusError) Error() string {
 }
 
 // doRequest sends req and reads at most limit bytes of the reply. A status
-// outside 2xx is a *statusError. The reply's headers are returned whenever there
-// was a reply.
+// outside 2xx is a *statusError, returned with what could be read of the reply,
+// for a service that says there what is wrong. The reply's headers are returned
+// whenever there was a reply.
 func doRequest(req *http.Request, limit int64) ([]byte, http.Header, error) {
 	if req.Header.Get("User-Agent") == "" {
 		req.Header.Set("User-Agent", WebhookUserAgent)
@@ -123,7 +124,8 @@ func doRequest(req *http.Request, limit int64) ([]byte, http.Header, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, resp.Header, &statusError{req.Method, req.URL.Host, resp.StatusCode, retryAfterHeader(resp.Header)}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
+		return body, resp.Header, &statusError{req.Method, req.URL.Host, resp.StatusCode, retryAfterHeader(resp.Header)}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {

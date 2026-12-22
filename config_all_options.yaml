@@ -591,6 +591,26 @@ Steps:
             APIKey: api_key
             # Name for the custom event type to create (example if set to "MyCustomACARSEvents": `FROM MyCustomACARSEvents SELECT count(timestamp)`). If not provided, it will be `CustomACARS`.
             CustomEventType: CustomACARS
+        # Post messages in a Telegram chat through a bot.
+        Telegram:
+            # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.
+            Public: false
+            # Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.
+            AllowUnredactedPublic: false
+            # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
+            Delay: 0s
+            # The token @BotFather gave your bot.
+            BotToken: 123456:made-up-token
+            # The chat to post in: its number, or @channelname. The bot must be a member.
+            ChatID: '@yourchannel'
+            # The topic to post in, in a group with topics.
+            MessageThreadID: 0
+            # HTML lets the template use Telegram's tags; the text of messages is escaped. none sends plain text.
+            ParseMode: HTML
+            # Post without a sound.
+            DisableNotification: false
+            # Go template for the message. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`. Unset sends the tail code and the text.
+            MessageGoTemplate: <b>{{ index . "ACARSProcessor.TailCode" }}</b> {{ index . "ACARSProcessor.MessageText" }}
         # Generic webhook receiver. Please read README for how to use custom payloads.
         Webhook:
             # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.

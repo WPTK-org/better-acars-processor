@@ -1572,6 +1572,10 @@
           "$ref": "#/$defs/NewRelicReceiver",
           "description": "Send messages to NewRelic as a custom event type."
         },
+        "Telegram": {
+          "$ref": "#/$defs/TelegramReceiver",
+          "description": "Post messages in a Telegram chat through a bot."
+        },
         "Webhook": {
           "$ref": "#/$defs/WebHookReceiver",
           "description": "Generic webhook receiver. Please read README for how to use custom payloads."
@@ -1663,6 +1667,66 @@
       "type": "object",
       "required": [
         "URL"
+      ]
+    },
+    "TelegramReceiver": {
+      "properties": {
+        "Public": {
+          "type": "boolean",
+          "description": "Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.",
+          "default": false
+        },
+        "AllowUnredactedPublic": {
+          "type": "boolean",
+          "description": "Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.",
+          "default": false
+        },
+        "Delay": {
+          "type": "string",
+          "description": "How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.",
+          "default": "0s",
+          "examples": [
+            "5m"
+          ]
+        },
+        "BotToken": {
+          "type": "string",
+          "description": "The token @BotFather gave your bot."
+        },
+        "ChatID": {
+          "type": "string",
+          "description": "The chat to post in: its number, or @channelname. The bot must be a member."
+        },
+        "MessageThreadID": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The topic to post in, in a group with topics.",
+          "default": 0
+        },
+        "ParseMode": {
+          "type": "string",
+          "enum": [
+            "HTML",
+            "none"
+          ],
+          "description": "HTML lets the template use Telegram's tags; the text of messages is escaped. none sends plain text.",
+          "default": "HTML"
+        },
+        "DisableNotification": {
+          "type": "boolean",
+          "description": "Post without a sound.",
+          "default": false
+        },
+        "MessageGoTemplate": {
+          "type": "string",
+          "description": "Go template for the message. Insert fields like this: `{{ index . \"ACARSProcessor.TailCode\" }}`. Unset sends the tail code and the text."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "BotToken",
+        "ChatID"
       ]
     },
     "VDLM2ConnectionConfig": {

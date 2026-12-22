@@ -9,6 +9,12 @@ The `Apprise` receiver sends to an [Apprise API](https://github.com/caronc/appri
 server that you run, which passes messages on to the services
 [Apprise](https://github.com/caronc/apprise) supports.
 
+## Telegram
+
+The `Telegram` receiver posts through the
+[Telegram Bot API](https://core.telegram.org/bots/api) with a bot of yours,
+under [Telegram's bot terms](https://telegram.org/tos/bot-developers).
+
 ## Airframes
 
 [Airframes](https://airframes.io) collects ACARS and VDL messages that

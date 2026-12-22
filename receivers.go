@@ -14,7 +14,7 @@ import (
 
 // The receivers, in the order they are called. A new one is added here.
 func (r *ReceiverStep) modules() []Receiver {
-	return []Receiver{&r.Apprise, &r.Discord, &r.Forward, &r.JSONLines, &r.MQTT, &r.NewRelic, &r.Webhook, &r.Mastodon}
+	return []Receiver{&r.Apprise, &r.Discord, &r.Forward, &r.JSONLines, &r.MQTT, &r.NewRelic, &r.Telegram, &r.Webhook, &r.Mastodon}
 }
 
 // Send calls every configured receiver; one failing does not stop the others.
