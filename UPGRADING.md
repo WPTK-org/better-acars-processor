@@ -14,6 +14,12 @@ release leaves it alone. Any other `v*` tag name fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Unreleased: one message path
+
+- The startup warning that a webhook template "puts a value in without json" no
+  longer appears for a link field or `ACARSProcessor.ReceivedAtISO8601`, which
+  cannot break the JSON.
+
 ## Unreleased: configuration
 
 - A config file that does not exist stops the program and names the path. It

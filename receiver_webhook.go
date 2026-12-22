@@ -35,13 +35,18 @@ type WebHookReceiverHeaders struct {
 // from the radio would break, which is what leaving out json does.
 func unescapedJSON(name, text string) bool {
 	fields := sampleMessage()
-	// Every text field gets value. Numbers are 1, which needs no escaping.
+	// Every text field that can come from outside gets value. The links and the
+	// ISO time are made here and cannot hold a quote or line break. Numbers are
+	// 1, which needs no escaping.
 	render := func(value string) (string, bool) {
 		m := APMessage{}
 		for field, sample := range fields {
 			switch sample.(type) {
 			case string:
 				m[field] = value
+				if strings.HasSuffix(field, "Link") || field == ACARSProcessorPrefix+"ReceivedAtISO8601" {
+					m[field] = "x"
+				}
 			case bool:
 				m[field] = true
 			case float64:

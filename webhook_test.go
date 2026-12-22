@@ -61,3 +61,18 @@ func TestWarnsOfUnescapedJSONWithAnyField(t *testing.T) {
 		}
 	}
 }
+
+// Links and the ISO time are made by the program and cannot hold a quote or a
+// line break, so a template may put them in without json.
+func TestNoWarningForFieldsTheProgramMakes(t *testing.T) {
+	useConfig(t, Config{})
+	for _, field := range []string{
+		"TrackingLink", "PhotosLink", "ACARSDramaTailNumberLink", "TranslateLink",
+		"ThumbnailLink", "ImageLink", "ReceivedAtISO8601",
+	} {
+		template := `{"v": "{{ index . "ACARSProcessor.` + field + `" }}"}`
+		if unescapedJSON("test", template) {
+			t.Errorf("%s: warned", field)
+		}
+	}
+}
