@@ -41,6 +41,12 @@ All notable changes to this project are recorded here. The format follows
 - A native Windows service mode and a `-log` option.
 - `BlockPrivateAddresses` and `AllowedPrivateAddresses`, and a warning for a
   Discord URL that is not a webhook.
+- `-replay FILE` runs saved messages through the config and prints totals;
+  `-dry-run` receives as usual and sends nothing.
+- `HTTPServer.Address` serves `/healthz`, `/metrics`, `/api/messages` and
+  `/events`. A summary of the counts is logged every 10 minutes.
+- `LogFormat: json`, `NO_COLOR`, `ACARS_PROCESSOR_CONFIG` and a startup summary
+  line.
 - Failed sends are retried, honouring `Retry-After`.
 - Tightened which redirects are followed.
 - `ACARSHub.Intake` settings for which messages are kept.

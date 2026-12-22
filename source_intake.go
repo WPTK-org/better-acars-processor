@@ -2,7 +2,6 @@ package main
 
 import (
 	"slices"
-	"sync/atomic"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -28,8 +27,8 @@ type IntakeConfig struct {
 
 var defaultDropLabels = []string{"_d", "Q0", "SQ"}
 
-// Messages intake did not keep.
-var droppedMessages atomic.Uint64
+// Messages intake did not keep, by reason.
+var droppedMessages tally[string]
 
 // dropReason says why a message is not kept, or returns "" to keep it.
 func (c IntakeConfig) dropReason(kind, status, label string, partial bool) string {
@@ -76,6 +75,6 @@ func normalLabel(label string) string {
 }
 
 func countDropped(source, reason string) {
-	n := droppedMessages.Add(1)
-	log.Debug(Aside("dropped a message from %s: %s (%d dropped so far)", source, reason, n))
+	droppedMessages.add(reason)
+	log.Debug(Aside("dropped a message from %s: %s (%d dropped so far)", source, reason, droppedMessages.total()))
 }

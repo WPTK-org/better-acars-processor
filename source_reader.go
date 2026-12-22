@@ -98,6 +98,7 @@ func ingest(source string, line []byte, q *messageQueue, enqueue func(APMessageQ
 		skipLine(source, err.Error())
 		return
 	}
+	received.add(source)
 	info := message.summary()
 	intake := config.ACARSProcessorSettings.ACARSHub.Intake
 	if reason := intake.dropReason(info.kind, info.status, info.label, info.partial); reason != "" {

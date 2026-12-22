@@ -98,12 +98,12 @@ func TestIngestDropsBeforeTheDatabase(t *testing.T) {
 	useConfig(t, Config{})
 	newTestDB(t)
 	q := newMessageQueue(10)
-	before := droppedMessages.Load()
+	before := droppedMessages.total()
 	input := line(madeUpACARS, "KEPT") + strings.Replace(line(madeUpACARS, "DROPPED"), "H1", "Q0", 1)
 	readStdin(strings.NewReader(input), q)
 	var rows int64
 	db.Model(&ACARSMessage{}).Count(&rows)
-	if len(q.messages) != 1 || rows != 1 || droppedMessages.Load()-before != 1 {
-		t.Errorf("queued %d, rows %d, dropped %d", len(q.messages), rows, droppedMessages.Load()-before)
+	if len(q.messages) != 1 || rows != 1 || droppedMessages.total()-before != 1 {
+		t.Errorf("queued %d, rows %d, dropped %d", len(q.messages), rows, droppedMessages.total()-before)
 	}
 }
