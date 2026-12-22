@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"compress/zlib"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"math/rand/v2"
 	"regexp"
@@ -236,5 +238,15 @@ func TestDecoderJSONBounds(t *testing.T) {
 		if _, err := d.vm.RunString(script); (err == nil) != ok {
 			t.Errorf("%s: %v", script, err)
 		}
+	}
+}
+
+// bundle.js is generated, and build.mjs records what it wrote. This catches an
+// edit by hand, not one that also changes the record: that takes running
+// build.mjs again, which the tests cannot, having no Node.
+func TestBundleUnchanged(t *testing.T) {
+	sum := sha256.Sum256([]byte(decoderBundle))
+	if want := strings.TrimSpace(readFile(t, "decoder/bundle.sha256")); hex.EncodeToString(sum[:]) != want {
+		t.Errorf("decoder/bundle.js is not what build.mjs wrote (%x, want %s): change build.mjs and run it", sum, want)
 	}
 }
