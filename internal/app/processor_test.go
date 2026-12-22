@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -68,23 +69,59 @@ func TestShutdownLeavesMessagesUnprocessed(t *testing.T) {
 	}
 }
 
-// A stop ends the program even while it is still starting.
-func TestRunStopsDuringStartup(t *testing.T) {
+// A stop that comes while the start is still going waits for it, then shuts
+// down what it started, so nothing runs on after Run has returned.
+func TestRunShutsDownSlowStart(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
 	release := make(chan struct{})
-	defer close(release)
+	var shutDown atomic.Bool
 	done := make(chan error, 1)
 	go func() {
-		done <- app.Run(ctx, func() (func(), error) { <-release; return nil, nil })
+		done <- app.Run(ctx, func() (func(), error) {
+			<-release
+			return func() { shutDown.Store(true) }, nil
+		})
 	}()
 	stop()
+	select {
+	case err := <-done:
+		t.Fatalf("Run returned while the start was still going: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
 	select {
 	case err := <-done:
 		if err != nil {
 			t.Error(err)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("still waiting for the start")
+		t.Fatal("Run did not return after the start finished")
+	}
+	if !shutDown.Load() {
+		t.Error("what the start started was not shut down before Run returned")
+	}
+}
+
+// A start that returns the cancel error because of the stop is a clean stop.
+func TestRunStopDuringStartIsClean(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- app.Run(ctx, func() (func(), error) {
+			<-release
+			return nil, ctx.Err()
+		})
+	}()
+	stop()
+	close(release)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Run = %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return")
 	}
 }
 

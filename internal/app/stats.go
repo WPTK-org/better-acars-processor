@@ -28,6 +28,26 @@ var (
 	WouldSend core.Tally[string]
 )
 
+// resetRunCounters starts every counter of a run over: what a Run counts is
+// not kept from the one before.
+func resetRunCounters() {
+	for _, m := range []interface{ Clear() }{&Received.M, &FilteredBy.M, &core.SentTo.M, &core.SendFailures.M, &WouldSend.M, &DroppedMessages.M} {
+		m.Clear()
+	}
+	Sources.Clear()
+	Finished.Store(0)
+	Panics.Store(0)
+	BadLines.Store(0)
+	QueueDrops.Store(0)
+	core.LLMRequests.Store(0)
+	core.LLMCacheHits.Store(0)
+	core.LLMFailures.Store(0)
+	core.LLMSkipped.Store(0)
+}
+
+// ResetRunCounters is resetRunCounters for the packages that test this one.
+func ResetRunCounters() { resetRunCounters() }
+
 // How long a connection that delivers nothing must stay up to count: a port
 // proxy with nothing behind it accepts and closes at once.
 const StableConnection = time.Minute

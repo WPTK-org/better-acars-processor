@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -57,5 +58,44 @@ func TestStartupSummaryNamesEverySource(t *testing.T) {
 	}}})
 	if got := app.StartupSummary(false); !strings.Contains(got, "sources: vdlm2, IMSL,") {
 		t.Errorf("%q", got)
+	}
+}
+
+// CheckBytes says what -check prints, line for line.
+func TestCheckBytesMatchesCheckConfig(t *testing.T) {
+	old := core.ConfigFilePath
+	t.Cleanup(func() { core.ConfigFilePath = old })
+	for name, text := range map[string]string{
+		"good":    "Steps:\n  - Filter: {Builtin: Nothing}\n",
+		"regex":   "Steps:\n  - Filter:\n      Builtin:\n        RequireRegexMatches: {Count: 1, Terms: [\"(\"]}\n",
+		"unknown": "Steps: []\nMadeUpOption: 1\n",
+		"empty":   "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			core.ConfigFilePath = testutil.WriteConfig(t, text)
+			var out strings.Builder
+			exit := app.CheckConfig(&out)
+			lines, checkExit := app.CheckBytes([]byte(text), filepath.Dir(core.ConfigFilePath), core.ConfigFilePath)
+			if got := strings.Join(lines, "\n") + "\n"; got != out.String() || checkExit != exit {
+				t.Errorf("CheckBytes = %q (%d), CheckConfig = %q (%d)", got, checkExit, out.String(), exit)
+			}
+			if exit == 0 && !strings.HasSuffix(out.String(), core.ConfigFilePath+" can be used\n") {
+				t.Errorf("output = %q", out.String())
+			}
+			if exit != 0 && (exit != config.ExitConfig || !strings.Contains(out.String(), "error: ")) {
+				t.Errorf("exit %d, output %q", exit, out.String())
+			}
+		})
+	}
+}
+
+func TestResetRunCounters(t *testing.T) {
+	testutil.ResetStats(t)
+	app.Finished.Store(3)
+	app.BadLines.Store(2)
+	core.LLMRequests.Store(1)
+	app.ResetRunCounters()
+	if app.Finished.Load() != 0 || app.BadLines.Load() != 0 || core.LLMRequests.Load() != 0 {
+		t.Error("counters kept their values")
 	}
 }
