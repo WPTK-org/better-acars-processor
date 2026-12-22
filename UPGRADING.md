@@ -1,12 +1,46 @@
 # Upgrading
 
-Notes for people moving from `tyzbit/acars-processor`, and between releases of
-this fork. Newest first.
+Notes for people moving from `tyzbit/acars-processor` 1.x or 2.x to this fork,
+and between releases of this fork.
+
+## Upgrading from 1.x or 2.x
+
+Do these in order. The sections under 3.0.0 give the details.
+
+1. **Keep a way back.** Stop the old program and copy your config and database.
+   For MariaDB, dump the database. 3.0.0 renames database columns, so going back
+   needs the copy.
+2. **From 1.x only: replace your LLM steps.** `Ollama` and `OpenAI` filters and
+   annotators, `LLMProcessedNumberAbove`, `LLMProcessedNumberBelow` and the
+   `ACARSProcessor.LLM...` fields are gone (upstream removed them in v2.0.0).
+   The config still loads, with a warning, and **those steps now do nothing, so
+   every message they stopped reaches your receivers.** Add other filters before
+   you go live.
+3. **Install it under its new name**: the binary `better-acars-processor` or the
+   image `ghcr.io/wptk-org/better-acars-processor`. In Docker, mount a folder at
+   `/data`, owned by user 10001, holding `config.yaml` and the database (see
+   [Container](#container)).
+4. **Point the sources at acars_router** (TCP 15550 and 15555) if they name ACARS
+   Hub.
+5. **Check the config** with `-check`, and fix what it reports. Remove
+   `ColorOutput: true` and `ProfilingPort: 6060` if you copied them from the old
+   example and do not want them.
+6. **Look at your filters again.** Some never ran before and some did the
+   opposite of what they said: see [Filters](#filters). Partial and repeated
+   blocks and labels `_d`, `Q0` and `SQ` are no longer processed. If you use
+   `SelectedFields`, add the new fields you need, such as `ACARSProcessor.From`
+   and `ACARSProcessor.ICAO`.
+7. **Mark public receivers** `Public: true`.
+8. **Try it without sending**: `-dry-run` receives as usual, uses a database in
+   memory and logs what would be sent. Then start it.
+
+The database tables of 1.0.0 to 2.0.3 have the same columns. The upgrade is
+tested with a 2.0.3 database.
 
 ## Versions
 
-This fork continues the upstream numbering at **v3.0.0**. Before v3.0.0 ships,
-test builds are prereleases named `v3.0.0-beta.1`, `v3.0.0-beta.2` and so on.
+This fork continues the upstream numbering at **v3.0.0**. Test builds are
+prereleases named such as `v3.0.0-beta.1` or `v3.0.0-rc.1`.
 A tag containing `-` is a prerelease: it gets a GitHub prerelease and a
 version-tagged image, and never moves the `latest` image tag. `latest` moves only
 for a tag without a `-` that is the highest such version, so a fix to an older
@@ -14,83 +48,49 @@ release leaves it alone. Any other `v*` tag name fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
 [CHANGELOG.md](CHANGELOG.md).
 
-## Unreleased: outputs
+## 3.0.0
 
-- A Discord webhook is now called with `?wait=true`, so that it answers with
-  the ID of the post.
-- After a Discord or Mastodon post the log gives a takedown reference,
-  `<step>/<receiver>/<post ID>`. `-takedown <reference>` loads the config,
-  deletes that post and exits. The step is counted in the config as it is then,
-  so take a post down before you reorder the steps.
-- New setting `ACARSProcessorSettings.PublicKillSwitchFile`: while a file
-  exists at that path, nothing is sent to any receiver marked `Public`.
-  Skipped messages are logged and are not sent later. So that they are not, a
-  send of such a message that failed at another receiver is not tried again at
-  the next start either.
-- New receiver `JSONLines` appends each message to the file at `Path`, one
-  JSON object per line. It does not rotate the file.
-- New receiver `Forward` sends each message as the decoder wrote it to
-  `Address`, over TCP or UDP (`Protocol`). It adds `InstanceID` to
-  `app.forwarded_by` (`vdl2.app.forwarded_by` for VDLM2) and does not forward a
-  message that already lists it. The whole line is sent, whatever
-  `SelectedFields` says.
-- With a `Forward` receiver configured, each saved message also keeps the line
-  it came from, in a new `raw_line` column that the first start adds. A message
-  saved without it, such as one still waiting from before the upgrade, is not
-  forwarded and is counted as a failed send.
-- New receiver setting `Delay`, such as `5m`, holds each message that long
-  before it is sent. Held messages are in memory only: those still waiting at a
-  stop are dropped and counted in the log, and at most 5000 wait per receiver.
-  A delayed send that fails in a way worth trying again is queued again, three
-  tries in all, each after the delay; it is not tried again at the next start. The kill switch is checked when the message is sent.
-- New `MapURL` setting on `Discord` (with `Embed` on) and `Mastodon`: a static
-  map address with `{lat}` and `{lon}`, shown with messages that have a position.
-  There is no default, and the service you name receives aircraft positions.
-- New top-level `Digest` block: a `daily` or `weekly` count of the saved
-  messages, sent to its own `Send` receivers. It needs `Database.Enabled`, and
-  `RetentionDays` unset, or 2 or more for a daily one and 8 or more for a
-  weekly one. One due while the program was
-  stopped is skipped, and `-dry-run` sends none. Its posts are taken down with `digest/<receiver>/<post ID>`.
-- New receiver `Apprise` posts to an [Apprise API](https://github.com/caronc/apprise-api)
-  server you run, with a saved `ConfigKey` or a list of `URLs`. `@` in the text
-  is broken up, the text of a message is escaped when `Format` is `html` or
-  `markdown`, and the body is cut at 8000 characters.
-- New receiver `MQTT` publishes each message as JSON to `<TopicPrefix>/message`
-  and keeps `online` or `offline` in the retained `<TopicPrefix>/status`, with a
-  Last Will. The broker must speak MQTT 3.1.1, and a `Password` needs a
-  `Username`. `HomeAssistant: true` also announces an event entity through MQTT
-  discovery, at the first message and again when Home Assistant starts.
-- New receiver `Telegram` posts through a bot (`BotToken`, `ChatID`). The text
-  of messages is escaped and its `@` broken up, link previews are off, and a
-  message over 4096 characters is sent cut and without markup. `-takedown` can
-  delete a post for 48 hours.
-- New receiver `Matrix` posts to a room (`Homeserver`, `AccessToken`, `RoomID`),
-  mentions nobody, and cuts the text at 8000 characters. It does not encrypt. An
-  event ID starts with `$`, so quote the reference you give `-takedown`, such as
-  `-takedown '1/Matrix/$abc'`.
-- New receiver `Bluesky` posts with an app password (`Identifier`,
-  `AppPassword`). A post is cut at 300 characters and links in it are not
-  clickable.
+### Rename
 
-## Unreleased: outbound addresses
+- The binary is `better-acars-processor` (it was `acars-processor`). Update
+  service files, scripts and anything that calls it by name.
+- The container image is `ghcr.io/wptk-org/better-acars-processor`. The
+  container's command is `/better-acars-processor`. Images are tagged with the
+  version without a leading `v` (for example `3.0.0` or `3.0.0-beta.1`) and are
+  only published from release tags, so `latest` no longer follows the main
+  branch.
+- Release binaries are named
+  `better-acars-processor-<os>-<arch>` (with `.exe` on Windows) and are listed
+  in `SHA256SUMS`.
+- The webhook User-Agent is now `github.com/WPTK-org/better-acars-processor`.
+  If a receiver filters on the old value, update it.
+- The Discord footer names this fork.
+- Editor schema URL: change the first line of your `config.yaml` to
+  `# yaml-language-server: $schema=https://raw.githubusercontent.com/WPTK-org/better-acars-processor/refs/heads/main/schema.json`
+  (or use `./schema.json`).
+- If you build from source, the Go module path is
+  `github.com/WPTK-org/better-acars-processor/v3`.
+- The SQLite database now runs in WAL mode, so `messages.db-wal` and
+  `messages.db-shm` sit beside `messages.db`. Keep and copy all three files
+  together, even when the program is stopped: stopping it does not fold the
+  `-wal` file into `messages.db`. In Docker, mount the folder that holds the
+  database, not the single database file.
+- The database must be on a local disk. SQLite's WAL mode does not work on
+  network shares (SMB, NFS).
+- An existing database is upgraded at the first start (see "Database" below).
 
-- A Discord `URL` that is not a Discord webhook address
-  (`https://discord.com/api/webhooks/...`) is now warned about at the start. It
-  is still used.
-- New, off unless set: `ACARSProcessorSettings.BlockPrivateAddresses: true`
-  refuses HTTP calls to private, loopback and link-local addresses. List what
-  you do use on your network, such as tar1090, in `AllowedPrivateAddresses`
-  (host names, addresses or ranges). With an HTTP proxy, only the proxy's
-  address is checked.
-
-## Unreleased: container
+### Container
 
 - The image has a health check. It does nothing until you set
   `ACARSProcessorSettings.HTTPServer.Address` (`127.0.0.1:8080` stays inside
   the container). Then the container is unhealthy while a source has been
   disconnected for over 2 minutes. No messages is not a failure. It reads the
   config the same way the program does without flags: if you name another file,
-  use `ACARS_PROCESSOR_CONFIG` rather than `-c`.
+  use `ACARS_PROCESSOR_CONFIG` rather than `-c`. The server starts after the
+  database is ready, and the first 10 minutes of failed checks are not counted,
+  to leave time for the upgrade of a large database.
+- [examples/docker-compose.yml](examples/docker-compose.yml) is a complete
+  setup with acars_router and tar1090.
 - Release images are built for `linux/amd64`, `linux/arm64` and
   `linux/arm/v7`.
 - The container runs as user `10001`, not root, and works in `/data`. It reads
@@ -124,82 +124,126 @@ The tagged commit must be on `main`. Release notes are in
   in `/data`, the program stops and says so. Move the database (with its `-wal`
   and `-shm` files) into the folder mounted at `/data`, owned by user 10001.
 
-## Unreleased: inputs, ADS-B providers and routes
+### Sources, messages and database
 
-- The `Tar1090` and `ADSB` annotators you already use now cache what they were
-  told. The `ADSB` annotator asks ADS-B Exchange about the same aircraft once in
-  30 seconds, so a position can be up to 30 seconds old, and once in 5 minutes
-  about one it did not know. tar1090's list is read at most once a second. A
-  failed or unreadable reply is not remembered. After tar1090 fails to answer
-  in time or replies with a server error, it is not asked again for a minute.
-- `-check` and the start now refuse a `tcp-listen` or `udp-listen` `Host` that
-  is not empty, `localhost` or an IP address, and two listeners on one address
-  and port.
-- New, off unless set: `Annotate.ADSBProviders` looks an aircraft up in your
-  tar1090 and in adsb.lol, airplanes.live and adsb.fi, in the order you list
-  them. These are outside services: the tail code or ICAO address is sent to
-  them. Read their terms in [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md).
-- The ADS-B annotators add map links for the aircraft they find:
-  `ACARSProcessor.ADSBExchangeLink`, `OSMLink` and `GoogleMapsLink`, and
-  `Tar1090Link` once the new `PublicURL` setting is set. A receiver that sends
-  every field, such as Discord without `SelectedFields`, now shows them.
-- New, off unless set: `Annotate.Airline` adds the airline's name and the flight
-  number as both `DL42` and `DAL42`, from a list built into the program.
-- New, off unless set: `Annotate.ADSBdb` looks up the aircraft and the flight's
-  route at adsbdb.com. Its route data may not be copied or published, so do not
-  send the `ADSBdbAnnotator.Route` fields to a public receiver or into a
-  database.
+#### Connecting
 
-## Unreleased: replay, stats and health
+- New, off unless set: `Transport: tcp-listen` or `udp-listen` on
+  `ACARSHub.ACARS` or `ACARSHub.VDLM2` waits on `Port` for a decoder or router
+  to send JSON to this program, one message to a line. `Host` is then the
+  address to listen on, and unset means every address. Nothing checks who sends,
+  so do not open the port to a network you do not trust. In Docker, publish the
+  port (`5550:5550/udp` for UDP). Unset `Transport` is `tcp`, which connects as
+  before. ZMQ is not supported.
+- The default host is `acars_router`, ports 15550 (ACARS) and 15555 (VDLM2).
+  ACARS Hub v4 removed its relay ports (TCP 15550 to 15558), so a config that
+  names `acarshub` as the host needs to point at your router. ACARS Hub itself
+  now reads the router's ZMQ ports, which this program does not.
+- New, off unless set: `ACARSHub.Additional` lists more connections that carry
+  ACARS-format JSON, such as IMSL and IRDM, each with `Tag`, `Host`, `Port` and
+  `Transport`. Their messages, and only theirs, have the tag in
+  `ACARSProcessor.SourceTag`, and are handled as ACARS ones with `ACARS.SelectedFields`, so add that field to
+  the list if it has one. For example:
 
-- A summary of the counts since the start (received, skipped, dropped, filtered,
-  finished, sent, failed, queued) is logged every 10 minutes.
-- New: `-replay FILE` (`-` is standard input) runs saved JSON lines through the
-  config, one at a time, and prints totals. Nothing is sent or looked up,
-  annotators are skipped and the configured database is not opened.
-  `MaxAgeSeconds` and `DuplicateWindowSeconds` go by the time each message was
-  recorded, so they can stay on.
-- An argument that is not a flag, and `-replay` without a file, now stop the
-  program with the usage and code 2. Extra arguments used to be ignored.
-- New: `-dry-run` receives, filters and annotates as usual, but logs what would
-  be sent instead of sending it, without photo lookups. Its database is in
-  memory, so a saved backlog is left alone. If the HTTP server's address is
-  taken, a dry run warns and carries on without it.
-- New: `LogFormat: json` writes one JSON object per log line, without colour.
-- With `ColorOutput` unset, a non-empty `NO_COLOR` environment variable turns
-  colour off.
-- New: the `ACARS_PROCESSOR_CONFIG` environment variable names the config file
-  when `-c` is not given.
-- The first log line after loading the config now also names it, with the
-  number of steps, the sources, the receiver types and the database.
-- New, off unless set: `ACARSProcessorSettings.HTTPServer.Address`, such as
-  `127.0.0.1:8080`, serves `/healthz` (503 while a source has been disconnected
-  for over 2 minutes), `/metrics` for Prometheus, `/api/messages` (the last 200
-  messages and what became of them) and `/events` (the same as they happen).
-  There is no login. Anyone who can reach an address that is not loopback can
-  read message text and positions. Such an address has no Host check, so a web
-  page can reach it through DNS rebinding even if it is published only to
-  localhost. A loopback address only answers requests
-  that name it as `localhost`, `127.0.0.1` or `::1`.
+  ```yaml
+  ACARSHub:
+    Additional:
+      - { Tag: IMSL, Host: acars_router, Port: 15557 }
+      - { Tag: IRDM, Host: acars_router, Port: 15558 }
+  ```
 
+- acars_router's ports, by kind of message:
 
-## Unreleased: one message path
+  | Kind | It serves TCP (this program connects) | It can send to a listener here |
+  | --- | --- | --- |
+  | ACARS | 15550 | `AR_SEND_UDP_ACARS`, `AR_SEND_TCP_ACARS` |
+  | VDLM2 | 15555 | `AR_SEND_UDP_VDLM2`, `AR_SEND_TCP_VDLM2` |
+  | Inmarsat L-band (IMSL) | 15557 | `AR_SEND_UDP_IMSL`, `AR_SEND_TCP_IMSL` |
+  | Iridium (IRDM) | 15558 | `AR_SEND_UDP_IRDM`, `AR_SEND_TCP_IRDM` |
 
-- The startup warning that a webhook template "puts a value in without json" no
-  longer appears for a link field or `ACARSProcessor.ReceivedAtISO8601`, which
-  cannot break the JSON.
-- `ACARSProcessor.TailCode` has all the periods that pad a tail code removed
-  for VDLM2 too, as for ACARS. VDLM2 kept the third and later ones.
-- A receiver template that looks up a field no message can have, such as
-  `{{ index . "ACARSProcessor.TailCod" }}` or `{{ .ACARSProcessor.TailCode }}`,
-  is now reported at the start, as such names in `SelectedFields` are. It is a
-  warning: the config still loads.
-- The log line for a message no filter stopped says "finished after all N
-  steps, took ..." instead of naming a step after the last one, and a filtered
-  one says "filtered in step N by ..., took ...". Update anything that matches
-  these lines.
+  Each `AR_SEND_` variable takes `host:port`: this program's host and the `Port`
+  of a `udp-listen` or `tcp-listen` connection. The router does not serve the
+  ports inside its container to other hosts unless they are published.
+- A line that is not a message, or is longer than 1 MiB, is skipped and
+  logged; the connection stays open.
+- With `-i`, a bad line no longer ends the program, and at the end of the input
+  it stops reading and keeps running.
 
-## Unreleased: configuration
+#### Which messages are processed
+
+Fewer messages reach your steps and the database than before. All of this is
+set under `ACARSProcessorSettings.ACARSHub.Intake`:
+
+| Dropped by default | To keep them |
+| --- | --- |
+| Labels `_d`, `Q0` and `SQ` | `DropLabels: []`, or your own list |
+| Blocks that are only part of a longer message | `KeepPartialBlocks: true` |
+| Repeated blocks (status `duplicate`) | `KeepDuplicateBlocks: true` |
+| VDLM2 CPDLC and ADS-C frames without ACARS text | `KeepCPDLC: true` |
+| VDLM2 XID frames | `KeepXID: true` |
+| Other VDLM2 X.25 frames | `KeepX25: true` |
+
+If your receiver misses one block of a long VDLM2 message, the decoder cannot
+join it, and acars_router does not say so. The earlier blocks are dropped as
+partial and the last one is processed alone, not marked partial. Set
+`KeepPartialBlocks: true` if you need the earlier pieces.
+
+Link control frames are always dropped. Blocks received out of sequence are
+kept and marked partial; `DropOutOfSequence: true` drops them.
+
+#### Message fields
+
+- `ACARSProcessor.From` (`Aircraft` or `Tower`) now comes from the VDLM2 source
+  address type or the block ID, not from whether there is a flight number.
+- `Acknowledge` is text: `true`, `false` or the letter sent.
+- ACARS `App.Version` is now filled in (decoders send it as `ver`).
+- New fields, listed in [default_fields.md](default_fields.md), include
+  `ACARSProcessor.Kind`, `ICAO`, `Partial`, `BlockID`, `MessageNumber`,
+  `Sublabel`, `MFI` and `ARINC622`. If you use `SelectedFields`, add the ones
+  you want.
+- `ACARSProcessor.ThumbnailLink` and `ImageLink` are empty: photos are no
+  longer looked up while a message is received. They are filled when a message
+  is sent, after the filters.
+
+#### Database
+
+- An existing SQLite database is copied to
+  `<database>.<date>-<time>.bak` beside it before new columns are added. Delete
+  the copy when you are satisfied. A file ending in `.bak.partial` is a copy
+  that was cut off; delete it.
+- MariaDB users: dump the database before upgrading. No automatic backup is
+  made for MariaDB.
+- The VDLM2 columns `address`, `type` and `status` are renamed to
+  `dst_address`, `dst_type` and `src_status`, and `src_address` and `src_type`
+  are new. The source's address and type were not stored before, so old rows
+  have none. MariaDB needs version 10.5.2 or later for the rename.
+- `Type` must be empty, `sqlite`, `mariadb` or `mysql`. Anything else stops the
+  program.
+- A new database file is readable by its owner only, and missing folders are
+  created.
+- `SQLiteDatabasePath` unset or `""` still means `./messages.db`.
+- The first start turns on SQLite's incremental `auto_vacuum`, which rewrites
+  the whole file once (`VACUUM`), after the backup. It needs free disk space of
+  about twice the database's size, and a large database takes a while.
+  `VACUUM` writes its temporary copy to `SQLITE_TMPDIR`, or else the system's
+  temporary folder (`/tmp` in the container), not beside the database. If it
+  fails, the program logs a warning, runs without it and tries again at the
+  next start. No backup is made when this is the only change.
+- Indexes are added for reading recent and old messages.
+- `Database.RetentionDays` is new. A database on disk keeps everything unless
+  you set it. A database in memory, including a disabled one, now keeps
+  processed messages for 1 day instead of until the program stops. Unprocessed
+  messages, and the newest `MaximumLookBehind` processed ones the similarity
+  filter needs, are never deleted. A negative value stops the program.
+
+#### Queue
+
+- `MessageQueueSize` unset or 0 means 1000.
+- When the queue is full, saved messages wait for room; without a database they
+  are dropped and counted in the log. Standard input (`-i`) instead stops
+  reading until there is room.
+
+### Configuration
 
 - A config file that does not exist stops the program and names the path. It
   used to run as an empty config. A config the program cannot use exits with
@@ -218,8 +262,8 @@ The tagged commit must be on `main`. Release notes are in
 - `-check` loads the config, reports every problem and exits without starting
   anything: 0 when it can be used, 78 when it cannot. With `-s` it checks the
   generated files without writing them.
-- A key that is not a setting is now reported with its line number. In this
-  beta it is only a warning; a later release rejects it. A key in the wrong
+- A key that is not a setting is now reported with its line number. In v3.0 it
+  is only a warning; a later release rejects it. A key in the wrong
   case (`loglevel`) is still used, with a warning, unless the right one is also
   there; a later release rejects it too.
 - Built-in filter settings that cannot work now stop the program: a filter with
@@ -273,49 +317,58 @@ The tagged commit must be on `main`. Release notes are in
   absolute `SQLiteDatabasePath` (an existing database is still found).
 - `AboveSignaldB: 0` and `BelowSignaldB: 0` are now used. They were ignored.
 
-## Unreleased: outside calls, receivers and lookups
+### Filters
 
-- Every call to a receiver or lookup service has a timeout (15 seconds, 30 for
-  a Mastodon post, 5 for a photo lookup), and a reply outside 2xx is now a failure.
-  Failures that were silent before will show up in the log.
-- A webhook or lookup address that answers a POST with a 301, 302 or 303
-  redirect is a failure. Put the final address in the config.
-- A redirect to a different host (or port) is not followed and is a failure.
-  Followed redirects carry no `Referer`.
-- Errors and debug logs show only the host of a URL, and reply bodies are no
-  longer logged.
-- One failing receiver no longer stops the others.
-- Mastodon: an `@` in a field value gets a zero-width space after it, so radio
-  text cannot mention accounts.
-- A message still being processed when the program is stopped is processed
-  again at the next start, so a receiver that already had it can get it twice.
-- Discord: messages never ping anyone, long text is cut to Discord's limits,
-  and sends wait for the webhook's rate limit.
-- Discord: the embed title names the sender from `ACARSProcessor.From`, not
-  from the flight number, and names none if that field is not selected.
-- Discord: without a template, the decoded JSON fields (`Libacars`, `ARINC622`,
-  `XID`, `X25`) are listed last, so they are what a long message loses.
-- Discord `EmbedColorGradientField`: any numeric field works, values are
-  clamped to 1 to 100, and 0 counts as a value.
-- tar1090 finds an aircraft by `ACARSProcessor.ICAO` first, then by tail code.
-  If `ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields` is set, add
-  `ACARSProcessor.ICAO` to it.
-- Annotators: `AircraftDistanceNm` is new, so `AboveDistanceNm` and
-  `BelowDistanceNm` now filter. If `SelectedFields` is set on an annotator or a
-  filter step, add `ACARSProcessor.AircraftDistanceNm` to it.
-- Annotators: values the service did not send, and positions of aircraft that
-  were not found, are no longer filled with zeros. A template that names such a
-  field gets `<no value>`.
-- Annotators: an empty `ReferenceGeolocation` gives no distance fields, and an
-  invalid one stops the program when the config loads. Both used to measure
-  from 0,0.
-- ADS-B Exchange: `AircraftAltitudeFeet` is now the altitude (`alt_geom`), not
-  `nic_baro`, and `AircraftBarometerAltitudeFeet` is new.
-- Photo lookups are cached.
-- The callsigns from tar1090 (`Tar1090Annotator.Callsign`) and ADS-B Exchange
-  (`...Aircraft.[0].FlightNumber`) have no padding spaces at the end any more.
+- A bad regex now stops the program when the config loads, with the step number
+  and option name. A regex used twice no longer leaves the ones after it
+  unusable.
+- A filter option that cannot be checked, because of an error or because the
+  message lacks the data (no distance, no frequency), now follows
+  `FilterOnFailure`: with `true` the message is filtered, and the default lets it
+  through. `Invert` no longer flips that answer. So a step with
+  `FilterOnFailure: true` and `BelowDistanceMi` now drops aircraft with no known
+  position, and an inverted distance filter no longer drops them.
+- `HasText: false` now means "only messages without text". It used to act like
+  `true`.
+- `More` and `ASSStatus` work. They used to filter every message. `More: false`
+  keeps only messages without the flag. `ASSStatus` can only be checked on ACARS
+  messages that carry it, and `More` needs the field
+  `ACARSMessage.More` or `VDLM2Message.VDL2.AVLC.ACARS.More`, so a
+  `SelectedFields` list that drops it leaves the option unchecked.
+- The signal options are now `AboveSignaldB` and `BelowSignaldB`: the level is
+  relative to the decoder's reference, not dBm. `AboveSignaldBm` and
+  `BelowSignaldBm` still work, with a warning, until the release after v3.0.
+  None of them used to run (and with `FilterOnFailure: true` they filtered every
+  message), so check the numbers before you rely on them. A message with no
+  level, or a level of 0, cannot be checked.
+- `Emergency` works. It reads the emergency state and squawk that tar1090 or
+  ADS-B Exchange add, so it needs one of them in an earlier step.
+- `Frequency` is in MHz (`136.975`) for both ACARS and VDLM2. A value written in
+  Hz, which used to match VDLM2 only, now matches nothing.
+- `DictionaryPhraseLengthMinimum` counts only words that follow one another. A
+  shorter run used to carry on past other words, so some messages now have a
+  lower count and are filtered. Line breaks and tabs now separate words, so text
+  laid out over several lines can get a higher count.
+- `PreviousMessageSimilarity` compares with the newest messages. It compared
+  with the oldest ones, so on an existing database expect more messages to be
+  filtered. A message with no text cannot be compared, so it follows
+  `FilterOnFailure` and `Invert` does not apply.
+- `FromTower` and `FromAircraft` use the direction in `ACARSProcessor.From`
+  instead of the flight number. `FromAircraft` used to act like `FromTower`, so
+  `FromAircraft: true` now gives the opposite result. `false` asks for the other
+  direction. A `SelectedFields` list on a source now needs
+  `ACARSProcessor.From`, or the direction cannot be checked.
+- New, off unless set: `DuplicateWindowSeconds` filters exact repeats (same
+  ICAO address or tail code, label, message number and text) and needs no
+  database. A `SelectedFields` list on the source that drops
+  `ACARSProcessor.ICAO`, `ACARSProcessor.TailCode`, `ACARSProcessor.Label`,
+  `ACARSProcessor.MessageNumber` or `ACARSProcessor.MessageText` makes the match
+  looser, and without both of the last two nothing is checked. A negative value
+  here or in `MaxAgeSeconds` stops the program at load.
+  `MaxAgeSeconds` filters messages older than that; do not use it when feeding
+  saved traffic through `-i` (`-replay` handles it).
 
-## Unreleased: receivers, fields and links
+### Receivers, fields and links
 
 - The webhook sends `Content-Type: application/json` unless `Headers` sets one.
 - A webhook template written as `"text": "{{ index . "ACARSProcessor.MessageText" }}"`
@@ -384,126 +437,49 @@ The tagged commit must be on `main`. Release notes are in
   `AllowUnredactedPublic: true`. Set `Public` on existing public channels and
   accounts.
 
-## Unreleased: sources, messages and database
+### Outside calls, receivers and lookups
 
-### Connecting
+- Every call to a receiver or lookup service has a timeout (15 seconds, 30 for
+  a Mastodon post, 5 for a photo lookup), and a reply outside 2xx is now a failure.
+  Failures that were silent before will show up in the log.
+- A webhook or lookup address that answers a POST with a 301, 302 or 303
+  redirect is a failure. Put the final address in the config.
+- A redirect to a different host (or port) is not followed and is a failure.
+  Followed redirects carry no `Referer`.
+- Errors and debug logs show only the host of a URL, and reply bodies are no
+  longer logged.
+- One failing receiver no longer stops the others.
+- Mastodon: an `@` in a field value gets a zero-width space after it, so radio
+  text cannot mention accounts.
+- A message still being processed when the program is stopped is processed
+  again at the next start, so a receiver that already had it can get it twice.
+- Discord: messages never ping anyone, long text is cut to Discord's limits,
+  and sends wait for the webhook's rate limit.
+- Discord: the embed title names the sender from `ACARSProcessor.From`, not
+  from the flight number, and names none if that field is not selected.
+- Discord: without a template, the decoded JSON fields (`Libacars`, `ARINC622`,
+  `XID`, `X25`) are listed last, so they are what a long message loses.
+- Discord `EmbedColorGradientField`: any numeric field works, values are
+  clamped to 1 to 100, and 0 counts as a value.
+- tar1090 finds an aircraft by `ACARSProcessor.ICAO` first, then by tail code.
+  If `ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields` is set, add
+  `ACARSProcessor.ICAO` to it.
+- Annotators: `AircraftDistanceNm` is new, so `AboveDistanceNm` and
+  `BelowDistanceNm` now filter. If `SelectedFields` is set on an annotator or a
+  filter step, add `ACARSProcessor.AircraftDistanceNm` to it.
+- Annotators: values the service did not send, and positions of aircraft that
+  were not found, are no longer filled with zeros. A template that names such a
+  field gets `<no value>`.
+- Annotators: an empty `ReferenceGeolocation` gives no distance fields, and an
+  invalid one stops the program when the config loads. Both used to measure
+  from 0,0.
+- ADS-B Exchange: `AircraftAltitudeFeet` is now the altitude (`alt_geom`), not
+  `nic_baro`, and `AircraftBarometerAltitudeFeet` is new.
+- Photo lookups are cached.
+- The callsigns from tar1090 (`Tar1090Annotator.Callsign`) and ADS-B Exchange
+  (`...Aircraft.[0].FlightNumber`) have no padding spaces at the end any more.
 
-- New, off unless set: `Transport: tcp-listen` or `udp-listen` on
-  `ACARSHub.ACARS` or `ACARSHub.VDLM2` waits on `Port` for a decoder or router
-  to send JSON to this program, one message to a line. `Host` is then the
-  address to listen on, and unset means every address. Nothing checks who sends,
-  so do not open the port to a network you do not trust. In Docker, publish the
-  port (`5550:5550/udp` for UDP). Unset `Transport` is `tcp`, which connects as
-  before. ZMQ is not supported.
-- The default host is `acars_router`, ports 15550 (ACARS) and 15555 (VDLM2).
-  ACARS Hub v4 removed its relay ports (TCP 15550 to 15558), so a config that
-  names `acarshub` as the host needs to point at your router. ACARS Hub itself
-  now reads the router's ZMQ ports, which this program does not.
-- New, off unless set: `ACARSHub.Additional` lists more connections that carry
-  ACARS-format JSON, such as IMSL and IRDM, each with `Tag`, `Host`, `Port` and
-  `Transport`. Their messages, and only theirs, have the tag in
-  `ACARSProcessor.SourceTag`, and are handled as ACARS ones with `ACARS.SelectedFields`, so add that field to
-  the list if it has one. For example:
-
-  ```yaml
-  ACARSHub:
-    Additional:
-      - { Tag: IMSL, Host: acars_router, Port: 15557 }
-      - { Tag: IRDM, Host: acars_router, Port: 15558 }
-  ```
-
-- acars_router's ports, by kind of message:
-
-  | Kind | It serves TCP (this program connects) | It can send to a listener here |
-  | --- | --- | --- |
-  | ACARS | 15550 | `AR_SEND_UDP_ACARS`, `AR_SEND_TCP_ACARS` |
-  | VDLM2 | 15555 | `AR_SEND_UDP_VDLM2`, `AR_SEND_TCP_VDLM2` |
-  | Inmarsat L-band (IMSL) | 15557 | `AR_SEND_UDP_IMSL`, `AR_SEND_TCP_IMSL` |
-  | Iridium (IRDM) | 15558 | `AR_SEND_UDP_IRDM`, `AR_SEND_TCP_IRDM` |
-
-  Each `AR_SEND_` variable takes `host:port`: this program's host and the `Port`
-  of a `udp-listen` or `tcp-listen` connection. The router does not serve the
-  ports inside its container to other hosts unless they are published.
-- A line that is not a message, or is longer than 1 MiB, is skipped and
-  logged; the connection stays open.
-- With `-i`, a bad line no longer ends the program, and at the end of the input
-  it stops reading and keeps running.
-
-### Which messages are processed
-
-Fewer messages reach your steps and the database than before. All of this is
-set under `ACARSProcessorSettings.ACARSHub.Intake`:
-
-| Dropped by default | To keep them |
-| --- | --- |
-| Labels `_d`, `Q0` and `SQ` | `DropLabels: []`, or your own list |
-| Blocks that are only part of a longer message | `KeepPartialBlocks: true` |
-| Repeated blocks (status `duplicate`) | `KeepDuplicateBlocks: true` |
-| VDLM2 CPDLC and ADS-C frames without ACARS text | `KeepCPDLC: true` |
-| VDLM2 XID frames | `KeepXID: true` |
-| Other VDLM2 X.25 frames | `KeepX25: true` |
-
-If your receiver misses one block of a long VDLM2 message, the decoder cannot
-join it, and acars_router does not say so. The earlier blocks are dropped as
-partial and the last one is processed alone, not marked partial. Set
-`KeepPartialBlocks: true` if you need the earlier pieces.
-
-Link control frames are always dropped. Blocks received out of sequence are
-kept and marked partial; `DropOutOfSequence: true` drops them.
-
-### Message fields
-
-- `ACARSProcessor.From` (`Aircraft` or `Tower`) now comes from the VDLM2 source
-  address type or the block ID, not from whether there is a flight number.
-- `Acknowledge` is text: `true`, `false` or the letter sent.
-- ACARS `App.Version` is now filled in (decoders send it as `ver`).
-- New fields, listed in [default_fields.md](default_fields.md), include
-  `ACARSProcessor.Kind`, `ICAO`, `Partial`, `BlockID`, `MessageNumber`,
-  `Sublabel`, `MFI` and `ARINC622`. If you use `SelectedFields`, add the ones
-  you want.
-- `ACARSProcessor.ThumbnailLink` and `ImageLink` are empty: photos are no
-  longer looked up while a message is received. They are filled when a message
-  is sent, after the filters.
-
-### Database
-
-- An existing SQLite database is copied to
-  `<database>.<date>-<time>.bak` beside it before new columns are added. Delete
-  the copy when you are satisfied. A file ending in `.bak.partial` is a copy
-  that was cut off; delete it.
-- MariaDB users: dump the database before upgrading. No automatic backup is
-  made for MariaDB.
-- The VDLM2 columns `address`, `type` and `status` are renamed to
-  `dst_address`, `dst_type` and `src_status`, and `src_address` and `src_type`
-  are new. The source's address and type were not stored before, so old rows
-  have none. MariaDB needs version 10.5.2 or later for the rename.
-- `Type` must be empty, `sqlite`, `mariadb` or `mysql`. Anything else stops the
-  program.
-- A new database file is readable by its owner only, and missing folders are
-  created.
-- `SQLiteDatabasePath` unset or `""` still means `./messages.db`.
-- The first start turns on SQLite's incremental `auto_vacuum`, which rewrites
-  the whole file once (`VACUUM`), after the backup. It needs free disk space of
-  about twice the database's size, and a large database takes a while.
-  `VACUUM` writes its temporary copy to `SQLITE_TMPDIR`, or else the system's
-  temporary folder (`/tmp` in the container), not beside the database. If it
-  fails, the program logs a warning, runs without it and tries again at the
-  next start. No backup is made when this is the only change.
-- Indexes are added for reading recent and old messages.
-- `Database.RetentionDays` is new. A database on disk keeps everything unless
-  you set it. A database in memory, including a disabled one, now keeps
-  processed messages for 1 day instead of until the program stops. Unprocessed
-  messages, and the newest `MaximumLookBehind` processed ones the similarity
-  filter needs, are never deleted. A negative value stops the program.
-
-### Queue
-
-- `MessageQueueSize` unset or 0 means 1000.
-- When the queue is full, saved messages wait for room; without a database they
-  are dropped and counted in the log. Standard input (`-i`) instead stops
-  reading until there is room.
-
-## Unreleased: delivery and shutdown
+### Delivery and shutdown
 
 - A failed send is retried up to 3 times, waiting about 30 seconds in all and
   honouring `Retry-After`. Every receiver retries a rate limit (429) and a
@@ -525,83 +501,145 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
 - With the database enabled, queued and unfinished messages are picked up again
   after a restart. Without a database that is not promised: they are lost.
 
-## Unreleased: filters
+### Inputs, ADS-B providers and routes
 
-- A bad regex now stops the program when the config loads, with the step number
-  and option name. A regex used twice no longer leaves the ones after it
-  unusable.
-- A filter option that cannot be checked, because of an error or because the
-  message lacks the data (no distance, no frequency), now follows
-  `FilterOnFailure`: with `true` the message is filtered, and the default lets it
-  through. `Invert` no longer flips that answer. So a step with
-  `FilterOnFailure: true` and `BelowDistanceMi` now drops aircraft with no known
-  position, and an inverted distance filter no longer drops them.
-- `HasText: false` now means "only messages without text". It used to act like
-  `true`.
-- `More` and `ASSStatus` work. They used to filter every message. `More: false`
-  keeps only messages without the flag. `ASSStatus` can only be checked on ACARS
-  messages that carry it, and `More` needs the field
-  `ACARSMessage.More` or `VDLM2Message.VDL2.AVLC.ACARS.More`, so a
-  `SelectedFields` list that drops it leaves the option unchecked.
-- The signal options are now `AboveSignaldB` and `BelowSignaldB`: the level is
-  relative to the decoder's reference, not dBm. `AboveSignaldBm` and
-  `BelowSignaldBm` still work, with a warning, until the release after v3.0.
-  None of them used to run (and with `FilterOnFailure: true` they filtered every
-  message), so check the numbers before you rely on them. A message with no
-  level, or a level of 0, cannot be checked.
-- `Emergency` works. It reads the emergency state and squawk that tar1090 or
-  ADS-B Exchange add, so it needs one of them in an earlier step.
-- `Frequency` is in MHz (`136.975`) for both ACARS and VDLM2. A value written in
-  Hz, which used to match VDLM2 only, now matches nothing.
-- `DictionaryPhraseLengthMinimum` counts only words that follow one another. A
-  shorter run used to carry on past other words, so some messages now have a
-  lower count and are filtered. Line breaks and tabs now separate words, so text
-  laid out over several lines can get a higher count.
-- `PreviousMessageSimilarity` compares with the newest messages. It compared
-  with the oldest ones, so on an existing database expect more messages to be
-  filtered. A message with no text cannot be compared, so it follows
-  `FilterOnFailure` and `Invert` does not apply.
-- `FromTower` and `FromAircraft` use the direction in `ACARSProcessor.From`
-  instead of the flight number. `FromAircraft` used to act like `FromTower`, so
-  `FromAircraft: true` now gives the opposite result. `false` asks for the other
-  direction. A `SelectedFields` list on a source now needs
-  `ACARSProcessor.From`, or the direction cannot be checked.
-- New, off unless set: `DuplicateWindowSeconds` filters exact repeats (same
-  ICAO address or tail code, label, message number and text) and needs no
-  database. A `SelectedFields` list on the source that drops
-  `ACARSProcessor.ICAO`, `ACARSProcessor.TailCode`, `ACARSProcessor.Label`,
-  `ACARSProcessor.MessageNumber` or `ACARSProcessor.MessageText` makes the match
-  looser, and without both of the last two nothing is checked. A negative value
-  here or in `MaxAgeSeconds` stops the program at load.
-  `MaxAgeSeconds` filters messages older than that; do not use it when feeding
-  saved traffic through `-i` (`-replay` handles it).
+- The `Tar1090` and `ADSB` annotators you already use now cache what they were
+  told. The `ADSB` annotator asks ADS-B Exchange about the same aircraft once in
+  30 seconds, so a position can be up to 30 seconds old, and once in 5 minutes
+  about one it did not know. tar1090's list is read at most once a second. A
+  failed or unreadable reply is not remembered. After tar1090 fails to answer
+  in time or replies with a server error, it is not asked again for a minute.
+- `-check` and the start now refuse a `tcp-listen` or `udp-listen` `Host` that
+  is not empty, `localhost` or an IP address, and two listeners on one address
+  and port.
+- New, off unless set: `Annotate.ADSBProviders` looks an aircraft up in your
+  tar1090 and in adsb.lol, airplanes.live and adsb.fi, in the order you list
+  them. These are outside services: the tail code or ICAO address is sent to
+  them. Read their terms in [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md).
+- The ADS-B annotators add map links for the aircraft they find:
+  `ACARSProcessor.ADSBExchangeLink`, `OSMLink` and `GoogleMapsLink`, and
+  `Tar1090Link` once the new `PublicURL` setting is set. A receiver that sends
+  every field, such as Discord without `SelectedFields`, now shows them.
+- New, off unless set: `Annotate.Airline` adds the airline's name and the flight
+  number as both `DL42` and `DAL42`, from a list built into the program.
+- New, off unless set: `Annotate.ADSBdb` looks up the aircraft and the flight's
+  route at adsbdb.com. Its route data may not be copied or published, so do not
+  send the `ADSBdbAnnotator.Route` fields to a public receiver or into a
+  database.
 
-## Unreleased: rename
+### Outputs
 
-- The binary is `better-acars-processor` (it was `acars-processor`). Update
-  service files, scripts and anything that calls it by name.
-- The container image is `ghcr.io/wptk-org/better-acars-processor`. The
-  container's command is `/better-acars-processor`. Images are tagged with the
-  version without a leading `v` (for example `3.0.0` or `3.0.0-beta.1`) and are
-  only published from release tags, so `latest` no longer follows the main
-  branch.
-- Release binaries are named
-  `better-acars-processor-<os>-<arch>` (with `.exe` on Windows) and are listed
-  in `SHA256SUMS`.
-- The webhook User-Agent is now `github.com/WPTK-org/better-acars-processor`.
-  If a receiver filters on the old value, update it.
-- The Discord footer names this fork.
-- Editor schema URL: change the first line of your `config.yaml` to
-  `# yaml-language-server: $schema=https://raw.githubusercontent.com/WPTK-org/better-acars-processor/refs/heads/main/schema.json`
-  (or use `./schema.json`).
-- If you build from source, the Go module path is
-  `github.com/WPTK-org/better-acars-processor/v3`.
-- The SQLite database now runs in WAL mode, so `messages.db-wal` and
-  `messages.db-shm` sit beside `messages.db`. Keep and copy all three files
-  together, even when the program is stopped: stopping it does not fold the
-  `-wal` file into `messages.db`. In Docker, mount the folder that holds the
-  database, not the single database file.
-- The database must be on a local disk. SQLite's WAL mode does not work on
-  network shares (SMB, NFS).
-- An existing v2.0.3 database is upgraded at the first start (see "Database"
-  above).
+- A Discord webhook is now called with `?wait=true`, so that it answers with
+  the ID of the post.
+- After a Discord or Mastodon post the log gives a takedown reference,
+  `<step>/<receiver>/<post ID>`. `-takedown <reference>` loads the config,
+  deletes that post and exits. The step is counted in the config as it is then,
+  so take a post down before you reorder the steps.
+- New setting `ACARSProcessorSettings.PublicKillSwitchFile`: while a file
+  exists at that path, nothing is sent to any receiver marked `Public`.
+  Skipped messages are logged and are not sent later. So that they are not, a
+  send of such a message that failed at another receiver is not tried again at
+  the next start either.
+- New receiver `JSONLines` appends each message to the file at `Path`, one
+  JSON object per line. It does not rotate the file.
+- New receiver `Forward` sends each message as the decoder wrote it to
+  `Address`, over TCP or UDP (`Protocol`). It adds `InstanceID` to
+  `app.forwarded_by` (`vdl2.app.forwarded_by` for VDLM2) and does not forward a
+  message that already lists it. The whole line is sent, whatever
+  `SelectedFields` says.
+- With a `Forward` receiver configured, each saved message also keeps the line
+  it came from, in a new `raw_line` column that the first start adds. A message
+  saved without it, such as one still waiting from before the upgrade, is not
+  forwarded and is counted as a failed send.
+- New receiver setting `Delay`, such as `5m`, holds each message that long
+  before it is sent. Held messages are in memory only: those still waiting at a
+  stop are dropped and counted in the log, and at most 5000 wait per receiver.
+  A delayed send that fails in a way worth trying again is queued again, three
+  tries in all, each after the delay; it is not tried again at the next start. The kill switch is checked when the message is sent.
+- New `MapURL` setting on `Discord` (with `Embed` on) and `Mastodon`: a static
+  map address with `{lat}` and `{lon}`, shown with messages that have a position.
+  There is no default, and the service you name receives aircraft positions.
+- New top-level `Digest` block: a `daily` or `weekly` count of the saved
+  messages, sent to its own `Send` receivers. It needs `Database.Enabled`, and
+  `RetentionDays` unset, or 2 or more for a daily one and 8 or more for a
+  weekly one. One due while the program was
+  stopped is skipped, and `-dry-run` sends none. Its posts are taken down with `digest/<receiver>/<post ID>`.
+- New receiver `Apprise` posts to an [Apprise API](https://github.com/caronc/apprise-api)
+  server you run, with a saved `ConfigKey` or a list of `URLs`. `@` in the text
+  is broken up, the text of a message is escaped when `Format` is `html` or
+  `markdown`, and the body is cut at 8000 characters.
+- New receiver `MQTT` publishes each message as JSON to `<TopicPrefix>/message`
+  and keeps `online` or `offline` in the retained `<TopicPrefix>/status`, with a
+  Last Will. The broker must speak MQTT 3.1.1, and a `Password` needs a
+  `Username`. `HomeAssistant: true` also announces an event entity through MQTT
+  discovery, at the first message and again when Home Assistant starts.
+- New receiver `Telegram` posts through a bot (`BotToken`, `ChatID`). The text
+  of messages is escaped and its `@` broken up, link previews are off, and a
+  message over 4096 characters is sent cut and without markup. `-takedown` can
+  delete a post for 48 hours.
+- New receiver `Matrix` posts to a room (`Homeserver`, `AccessToken`, `RoomID`),
+  mentions nobody, and cuts the text at 8000 characters. It does not encrypt. An
+  event ID starts with `$`, so quote the reference you give `-takedown`, such as
+  `-takedown '1/Matrix/$abc'`.
+- New receiver `Bluesky` posts with an app password (`Identifier`,
+  `AppPassword`). A post is cut at 300 characters and links in it are not
+  clickable.
+
+### Outbound addresses
+
+- A Discord `URL` that is not a Discord webhook address
+  (`https://discord.com/api/webhooks/...`) is now warned about at the start. It
+  is still used.
+- New, off unless set: `ACARSProcessorSettings.BlockPrivateAddresses: true`
+  refuses HTTP calls to private, loopback and link-local addresses. List what
+  you do use on your network, such as tar1090, in `AllowedPrivateAddresses`
+  (host names, addresses or ranges). With an HTTP proxy, only the proxy's
+  address is checked.
+
+### Replay, stats and health
+
+- A summary of the counts since the start (received, skipped, dropped, filtered,
+  finished, sent, failed, queued) is logged every 10 minutes.
+- New: `-replay FILE` (`-` is standard input) runs saved JSON lines through the
+  config, one at a time, and prints totals. Nothing is sent or looked up,
+  annotators are skipped and the configured database is not opened.
+  `MaxAgeSeconds` and `DuplicateWindowSeconds` go by the time each message was
+  recorded, so they can stay on.
+- An argument that is not a flag, and `-replay` without a file, now stop the
+  program with the usage and code 2. Extra arguments used to be ignored.
+- New: `-dry-run` receives, filters and annotates as usual, but logs what would
+  be sent instead of sending it, without photo lookups. Its database is in
+  memory, so a saved backlog is left alone. If the HTTP server's address is
+  taken, a dry run warns and carries on without it.
+- New: `LogFormat: json` writes one JSON object per log line, without colour.
+- With `ColorOutput` unset, a non-empty `NO_COLOR` environment variable turns
+  colour off.
+- New: the `ACARS_PROCESSOR_CONFIG` environment variable names the config file
+  when `-c` is not given.
+- The first log line after loading the config now also names it, with the
+  number of steps, the sources, the receiver types and the database.
+- New, off unless set: `ACARSProcessorSettings.HTTPServer.Address`, such as
+  `127.0.0.1:8080`, serves `/healthz` (503 while a source has been disconnected
+  for over 2 minutes), `/metrics` for Prometheus, `/api/messages` (the last 200
+  messages and what became of them) and `/events` (the same as they happen).
+  There is no login. Anyone who can reach an address that is not loopback can
+  read message text and positions. Such an address has no Host check, so a web
+  page can reach it through DNS rebinding even if it is published only to
+  localhost. A loopback address only answers requests
+  that name it as `localhost`, `127.0.0.1` or `::1`.
+
+### Templates and log lines
+
+- A photo link from planespotters.net or adsbdb that is not a plain web address,
+  or holds a quote, backslash or space, is left out.
+- `ACARSProcessor.TailCode` has all the periods that pad a tail code removed
+  for VDLM2 too, as for ACARS. VDLM2 kept the third and later ones.
+- A receiver template that looks up a field no message can have, such as
+  `{{ index . "ACARSProcessor.TailCod" }}` or `{{ .ACARSProcessor.TailCode }}`,
+  is now reported at the start, as such names in `SelectedFields` are, also
+  inside `{{ block }}` and `{{ template }}`. It is a warning: the config still
+  loads.
+- The log line for a message no filter stopped says "finished after all N
+  steps, took ..." instead of naming a step after the last one, and a filtered
+  one says "filtered in step N by ..., took ...". Update anything that matches
+  these lines.

@@ -6,6 +6,11 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [3.0.0]
+
+The first release of this fork, from upstream's v2.0.3. Read
+[UPGRADING.md](UPGRADING.md) before moving to it.
+
 ### Changed
 
 - The container runs as user 10001 and works in `/data`, so `config.yaml` and
@@ -33,9 +38,28 @@ All notable changes to this project are recorded here. The format follows
 - Outside calls have a timeout, a checked status and stop on shutdown.
   Receivers, annotators and photo lookups are fixed as listed in
   [UPGRADING.md](UPGRADING.md).
+- A config that cannot be used stops the program (code 78); unknown keys and
+  unset `${VAR}`s are warned about, and unset settings get their defaults when
+  the config loads.
+- Some fields are renamed (`SignalLeveldB`, several `Tar1090Annotator` ones) and
+  carry both names until the release after v3.0.
+- Message text is cleaned when it is received.
+- The profiler listens on `127.0.0.1` only, and colour is off unless the log
+  goes to a terminal.
+- A container can take 10 minutes to start before failed health checks count.
+- Lint covers the whole repository.
 
 ### Added
 
+- `-check`, `file:` secrets, template functions such as `json`, the
+  `Timezone` setting, `ReceivedAtISO8601` and `UnixTimestampMs` fields, and a
+  warning for field names no message has.
+- `Public` and `AllowUnredactedPublic` on receivers.
+- `Transport: tcp-listen` and `udp-listen`, and `ACARSHub.Additional`
+  connections.
+- Annotators `ADSBProviders`, `ADSBdb` and `Airline`, map links, the tar1090
+  `PublicURL` setting and lookup caches.
+- An example Docker Compose setup, webhook recipes and a sizing guide.
 - Receivers `Apprise`, `Bluesky`, `Forward`, `JSONLines`, `Matrix`, `MQTT` (with
   Home Assistant discovery) and `Telegram`.
 - `Delay` on receivers, `MapURL` on Discord and Mastodon, and a daily or weekly
@@ -67,11 +91,12 @@ All notable changes to this project are recorded here. The format follows
 - `-version` flag. The version, commit and build date are set at build time and
   logged at startup.
 - CI workflow with one required check named `ci`: build, vet, `go test -race`,
-  lint on new code, generated-file check, dependency licence check, workflow
+  lint, generated-file check, example compose file check, dependency licence check, workflow
   lint and a container image build.
 - Nightly workflow with `govulncheck` and a check for new upstream commits.
-- Release workflow for `v*` tags: native builds for Linux (amd64, arm64),
-  Windows (amd64) and macOS (arm64), SHA-256 checksums, a draft GitHub release
+- Release workflow for `v*` tags: builds for Linux (amd64, arm64, armv7),
+  Windows (amd64, arm64) and macOS (amd64, arm64), SHA-256 checksums, a draft
+  GitHub release
   and a container image. `latest` moves only for the highest stable version,
   never for a prerelease or an older release. Malformed tags, and tags on commits that are not on main, are rejected.
 - Dependabot for Go modules, Docker and GitHub Actions.
@@ -79,6 +104,7 @@ All notable changes to this project are recorded here. The format follows
   action, direct and transitive, to a commit. Pull requests check that it covers
   every workflow, and the nightly workflow verifies it against GitHub.
 - `SECURITY.md`, `UPGRADING.md`, issue forms and a pull request template.
+- `THIRD_PARTY_DATA.md` and `docs/windows.md`.
 - README notice of modification, privacy and legal notice, and a
   "Differences from upstream" section.
 
@@ -125,6 +151,18 @@ All notable changes to this project are recorded here. The format follows
   needed two runs and called planespotters.net.
 - ACARS and VDLM2 sources could not connect to IPv6 addresses, written with or
   without brackets.
+- A panic or crash on Discord color and timestamp fields, or on a failed ADS-B
+  Exchange request.
+- Discord rejected long messages, and message text could ping people or break a
+  code block.
+- One failing receiver stopped the others, and a reply outside 2xx counted as
+  success.
+- VDLM2 messages used the ACARS `SelectedFields`, and tar1090 `SelectedFields`
+  did nothing.
+- Distances were measured from 0,0 when no reference position was set, and
+  `AircraftAltitudeFeet` from ADS-B Exchange was not the altitude.
+- Webhooks were not sent as `application/json`, and the example templates sent
+  `<no value>`.
 
 ### Removed
 
