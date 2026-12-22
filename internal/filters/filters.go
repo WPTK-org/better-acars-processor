@@ -49,6 +49,9 @@ func (f FilterStep) RunTraced(s *core.Store, m core.APMessage, seen core.Sightin
 			row.Option, row.Detail, row.Inverted = result.Option, result.Detail, result.Inverted || result.InvertedResult
 		case *CooldownFilter:
 			filterResult, unchecked, reason, err = filter.evaluate(m)
+			// The key is the flight number or station, text from the air. It is
+			// cleaned once, for the row, the name and the log.
+			reason = core.CleanRemoteText(reason)
 			row.Detail = reason
 		case *LLMFilter:
 			// The cooldown counts only what reaches it, so it comes after the

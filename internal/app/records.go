@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
@@ -77,25 +78,27 @@ type RecordStore struct {
 	// What the Messages header counts.
 	processedTotal uint64
 	hostStartedAt  time.Time
-	subscribers    map[chan Record]struct{}
+	subscribers    map[*Subscription]struct{}
 }
 
 // NewRecordStore makes an empty store for a host that started at startedAt.
 func NewRecordStore(startedAt time.Time) *RecordStore {
-	return &RecordStore{hostStartedAt: startedAt, subscribers: map[chan Record]struct{}{}}
+	return &RecordStore{hostStartedAt: startedAt, subscribers: map[*Subscription]struct{}{}}
 }
 
 // Update adds the message of t, or changes its record, and tells the
 // subscribers. It is what a trace calls when it changes.
 func (s *RecordStore) Update(t *core.Trace, runID int) {
 	s.mu.Lock()
-	// Under the lock, so that two updates of one trace see each other's id.
-	snap := t.Snapshot()
+	// Under the lock, so that two updates of one trace see each other's id. The
+	// claim is of this copy: what is counted is what settled.
+	snap, claimed := t.SnapshotClaim()
 	var rec *Record
 	if snap.ID == "" {
 		s.nextID++
-		t.SetID(fmt.Sprintf("m%d", s.nextID))
-		snap.ID = fmt.Sprintf("m%d", s.nextID)
+		id := fmt.Sprintf("m%d", s.nextID)
+		t.SetID(id)
+		snap.ID = id
 		s.processedTotal++
 		made := recordOf(snap, runID)
 		rec = &made
@@ -106,22 +109,21 @@ func (s *RecordStore) Update(t *core.Trace, runID int) {
 	} else if rec = s.find(snap.ID); rec != nil {
 		*rec = recordOf(snap, rec.RunID)
 	}
-	if rec == nil {
-		// Let go of by both rings while it waited.
-		s.mu.Unlock()
-		return
-	}
-	s.keepAttention(rec)
-	out := *rec
-	for c := range s.subscribers {
-		select {
-		case c <- out:
-		default:
+	// rec is nil when both rings let it go while it waited; it is counted all the same.
+	if rec != nil {
+		s.keepAttention(rec)
+		out := *rec
+		for sub := range s.subscribers {
+			select {
+			case sub.c <- out:
+			default:
+				// shortcut: a lost update is counted, not announced; PR-6 sends a resync event from it.
+				sub.lost.Add(1)
+			}
 		}
 	}
 	s.mu.Unlock()
-	// Counted once, when nothing more will change.
-	if t.Claim() {
+	if claimed {
 		StepCounts.addRecord(snap)
 	}
 }
@@ -202,17 +204,30 @@ func (s *RecordStore) ProcessedTotal() uint64 {
 // HostStartedAt is when the process started.
 func (s *RecordStore) HostStartedAt() time.Time { return s.hostStartedAt }
 
-// Subscribe returns a channel of each record as it is added or changed, and a
-// function that ends the subscription. A subscriber that does not keep up
-// misses records.
-func (s *RecordStore) Subscribe() (<-chan Record, func()) {
-	c := make(chan Record, 64)
+// Subscription is one subscriber's view of the records as they change.
+type Subscription struct {
+	c    chan Record
+	lost atomic.Uint64
+}
+
+// C is each record as it is added or changed.
+func (s *Subscription) C() <-chan Record { return s.c }
+
+// Lost is how many updates the subscriber missed because it did not keep up,
+// so that it knows to ask for the records again.
+func (s *Subscription) Lost() uint64 { return s.lost.Load() }
+
+// Subscribe returns each record as it is added or changed, and a function that
+// ends the subscription. A subscriber that does not keep up misses records,
+// which Lost counts.
+func (s *RecordStore) Subscribe() (*Subscription, func()) {
+	sub := &Subscription{c: make(chan Record, 64)}
 	s.mu.Lock()
-	s.subscribers[c] = struct{}{}
+	s.subscribers[sub] = struct{}{}
 	s.mu.Unlock()
-	return c, func() {
+	return sub, func() {
 		s.mu.Lock()
-		delete(s.subscribers, c)
+		delete(s.subscribers, sub)
 		s.mu.Unlock()
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
@@ -288,5 +289,35 @@ func TestDryRunWithAddressInUse(t *testing.T) {
 	core.DryRun = true
 	if feed, err := app.StartHTTP(context.Background(), app.NewMessageQueue(1)); err != nil || feed != nil {
 		t.Errorf("dry run: %v, %v", feed, err)
+	}
+}
+
+// The counts of each step, made from the traces, are in /metrics by step id.
+func TestMetricsStepSeries(t *testing.T) {
+	server := testutil.NewFakeServer(t)
+	testutil.UseConfig(t, config.Config{Steps: []config.ProcessingStep{
+		{Filter: filters.FilterStep{Builtin: filters.BuiltinFilter{TailCode: "N00001"}}},
+		{Send: receivers.ReceiverStep{Webhook: receivers.WebHookReceiver{URL: server.URL, PayloadGoTemplate: "x"}}},
+	}})
+	testutil.ResetStats(t)
+	state := core.NewStore()
+	defer state.Close()
+	p := app.NewPipeline(config.Active.Steps, state)
+	p.Records = app.NewRecordStore(time.Now())
+	for _, tail := range []string{"N00001", "N00002"} {
+		m := testutil.DecodeACARS(t, `{"timestamp":1760000000,"label":"H1","tail":"`+tail+`","text":"MADE UP"}`)
+		p.Process(core.NewItem(&m))
+	}
+	_, body := get(t, app.HTTPHandler(&app.MessageFeed{}, func() int { return 0 }, false), "x", "/metrics")
+	for _, want := range []string{
+		`acars_processor_step_reached_total{step="s1"} 2`,
+		`acars_processor_step_filtered_total{step="s1"} 1`,
+		`acars_processor_step_reached_total{step="s2"} 1`,
+		`acars_processor_step_sent_total{step="s2"} 1`,
+		`acars_processor_send_tries_total{step="s2"} 1`,
+	} {
+		if !strings.Contains(body, want+"\n") {
+			t.Errorf("lacks %q:\n%s", want, body)
+		}
 	}
 }

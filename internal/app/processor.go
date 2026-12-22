@@ -175,6 +175,8 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 	if p.Records != nil {
 		trace.OnChange(p.Records.Hook(p.RunID))
 	}
+	// Registered here so that a panic in a step still ends the trace.
+	defer func() { trace.EndProcess(time.Since(start), unsent) }()
 	var id string
 	if message.Message != nil {
 		saved := message.Message.Row()
@@ -332,7 +334,6 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 	}
 	p.Feed.Publish(message.APMessage, stoppedStep, stoppedBy)
 	trace.SetDist(core.GetAPMessageCommonFieldAsFloat64(message.APMessage, "AircraftDistanceNm"))
-	defer func() { trace.EndProcess(time.Since(start), unsent) }()
 	// Tracks name aircraft and where they were to anyone who reaches the server,
 	// so none are kept when a step redacts: also not of a message that a filter
 	// stopped before it was redacted, such as a copy of one that was.

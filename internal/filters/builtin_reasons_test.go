@@ -1,13 +1,17 @@
 package filters_test
 
 import (
+	"errors"
+	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	_ "github.com/WPTK-org/better-acars-processor/v3/internal/annotators" // adds the filters on what it annotates
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 var p = core.ACARSProcessorPrefix
@@ -29,7 +33,9 @@ func TestBuiltinReasonNamesFilteringOption(t *testing.T) {
 	}
 }
 
-// No detail names an option or carries a marker, for any condition.
+// No detail names an option or carries a marker, for any condition, and the
+// conditions are really run: the test fails on one that panics or errors, and
+// on too few that gave a detail.
 func TestBuiltinDetailsArePlain(t *testing.T) {
 	forbidden := []string{"BuiltinFilter", "_INVERTED_", "INVERTED"}
 	for name := range filters.BuiltinFilterFunctions {
@@ -40,13 +46,25 @@ func TestBuiltinDetailsArePlain(t *testing.T) {
 		{p + "MessageText": "cat zzzqx bird", p + "Label": "H1", p + "Kind": "ACARS", p + "TailCode": "N00001", p + "From": "Aircraft"},
 		{p + "MessageText": "COFFEE AND LAV", p + "FlightNumber": "XX0001", p + "StationId": "ST1", p + "AircraftDistanceNm": 50.0, p + "AircraftDistanceMi": 57.0, p + "SignalLeveldB": -20.0},
 	}
+	// PreviousMessageSimilarity reads the saved messages.
+	testutil.NewTestDB(t)
+	var gives, never []string
 	for name, fn := range filters.BuiltinFilterFunctions {
 		f := filters.BuiltinFilter{}
 		set(reflect.ValueOf(&f).Elem().FieldByName(name))
+		var gave, checked bool
 		for i, m := range messages {
-			detail, panicked := call(fn, f, m)
-			if panicked {
+			detail, err := call(t, name, fn, f, m)
+			if err != nil {
+				// A message without what the condition reads is not one it can check.
+				if !expectedError(err) {
+					t.Errorf("%s, message %d: %v", name, i, err)
+				}
 				continue
+			}
+			checked = true
+			if detail != "" {
+				gave = true
 			}
 			for _, word := range forbidden {
 				if strings.Contains(detail, word) {
@@ -54,22 +72,52 @@ func TestBuiltinDetailsArePlain(t *testing.T) {
 				}
 			}
 		}
+		if !checked {
+			never = append(never, name)
+		}
+		if gave {
+			gives = append(gives, name)
+		}
+	}
+	// Which conditions give a phrase, and which this test cannot reach with its
+	// messages, are named. A condition that starts always to fail or to give
+	// nothing, or one that gains a phrase, changes these lists and fails here.
+	slices.Sort(gives)
+	slices.Sort(never)
+	if want := []string{"DictionaryPhraseLengthMinimum", "Fields"}; !slices.Equal(gives, want) {
+		t.Errorf("conditions with a detail: %v", gives)
+	}
+	// These read fields only a decoded message has, or need set-up the test does not make.
+	if want := []string{"ASSStatus", "DuplicateWindowSeconds", "Emergency", "EmergencyStatus", "Expression", "Frequency", "Interesting", "LLMProcessedNumberAbove", "LLMProcessedNumberBelow", "MaxAgeSeconds", "MaximumDecodeErrors", "Military", "More", "RequireAllRegexMatches", "RequireRegexMatches", "Squawks", "WatchlistCategories", "WatchlistHit", "WordAlerts"}; !slices.Equal(never, want) {
+		t.Errorf("conditions this test could not run: %v", never)
 	}
 }
 
-// call runs a condition, which may not cope with a value this test made up.
-func call(fn func(filters.BuiltinFilter, core.APMessage) (bool, string, error), f filters.BuiltinFilter, m core.APMessage) (detail string, panicked bool) {
+// expectedError is what a condition says when the message lacks what it reads,
+// or what the test did not set up.
+func expectedError(err error) bool {
+	if errors.Is(err, core.ErrNoData) {
+		return true
+	}
+	for _, text := range []string{"was not compiled", "was not set up", "unknown name"} {
+		if strings.Contains(err.Error(), text) {
+			return true
+		}
+	}
+	return false
+}
+
+// call runs a condition. A panic fails the test; an error is returned.
+func call(t *testing.T, name string, fn func(filters.BuiltinFilter, core.APMessage) (bool, string, error), f filters.BuiltinFilter, m core.APMessage) (detail string, err error) {
+	t.Helper()
 	defer func() {
-		if recover() != nil {
-			panicked = true
+		if r := recover(); r != nil {
+			t.Errorf("%s panicked: %v", name, r)
+			err = fmt.Errorf("panic")
 		}
 	}()
-	// What a condition says when it could not check is not a detail.
-	_, detail, err := fn(f, m)
-	if err != nil {
-		detail = ""
-	}
-	return detail, false
+	_, detail, err = fn(f, m)
+	return detail, err
 }
 
 // set gives a field some value that is not zero.
@@ -117,5 +165,27 @@ func TestNoInvertMarkers(t *testing.T) {
 	_, _, _, _ = step.RunTraced(nil, core.APMessage{p + "MessageText": "MADE UP"}, core.Sighting{}, &rows)
 	if len(rows) != 1 || !rows[0].Inverted || rows[0].Result != core.ResultFiltered {
 		t.Errorf("rows %+v", rows)
+	}
+}
+
+// A condition turned around by InvertResult is marked so in the row and the
+// reason, and has no option, which is what filtered nothing by itself.
+func TestInvertResultRow(t *testing.T) {
+	step := filters.FilterStep{Builtin: filters.BuiltinFilter{InvertResult: true, MinTextLength: 3}}
+	var rows []core.TraceRow
+	name, filtered, _, _ := step.RunTraced(nil, core.APMessage{p + "MessageText": "MADE UP"}, core.Sighting{}, &rows)
+	if !filtered || len(rows) != 1 {
+		t.Fatalf("filtered %v, rows %+v", filtered, rows)
+	}
+	row := rows[0]
+	if !row.Inverted || row.Option != "" || row.Result != core.ResultFiltered {
+		t.Errorf("row %+v", row)
+	}
+	if !strings.Contains(name, "(result inverted)") || strings.Contains(name, "INVERTED") {
+		t.Errorf("name %q", name)
+	}
+	_, reason, _ := step.Builtin.Filter(nil, core.APMessage{p + "MessageText": "MADE UP"})
+	if !strings.Contains(reason, "(result inverted)") {
+		t.Errorf("reason %q", reason)
 	}
 }

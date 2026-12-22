@@ -49,23 +49,39 @@ const (
 // service that a trace keeps.
 const RemoteTextLimit = 200
 
-// CleanRemoteText makes text from a remote service safe to show: control
-// characters removed (a line break becomes a space), cut to RemoteTextLimit
-// characters.
-func CleanRemoteText(s string) string {
+// CleanRemoteText makes text from a remote service safe to show: control and
+// format characters removed (bidirectional controls and zero-width characters
+// among them; a line break becomes a space), cut to RemoteTextLimit characters.
+func CleanRemoteText(s string) string { return cleanRemote(s, RemoteTextLimit) }
+
+// RemoteLinkLimit is the longest address a trace keeps as a link.
+const RemoteLinkLimit = 2048
+
+// CleanRemoteLink is a web address from a remote service as CleanRemoteText
+// makes it safe, but not cut short, which would break it. ok is false when it
+// is longer than RemoteLinkLimit.
+func CleanRemoteLink(s string) (link string, ok bool) {
+	if len(s) > 4*RemoteLinkLimit {
+		return "", false
+	}
+	link = cleanRemote(s, RemoteLinkLimit+1)
+	return link, len([]rune(link)) <= RemoteLinkLimit
+}
+
+func cleanRemote(s string, limit int) string {
 	if s == "" {
 		return ""
 	}
 	var b strings.Builder
 	n := 0
 	for _, r := range s {
-		if unicode.IsControl(r) {
-			if r != '\n' && r != '\r' && r != '\t' {
-				continue
-			}
+		switch {
+		case r == '\n' || r == '\r' || r == '\t' || r == '\u2028' || r == '\u2029':
 			r = ' '
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
+			continue
 		}
-		if n == RemoteTextLimit {
+		if n == limit {
 			break
 		}
 		b.WriteRune(r)
@@ -202,7 +218,9 @@ func (t *Trace) Wait(i int) {
 	t.mu.Unlock()
 }
 
-// Done ends the waiting of one delayed send, which has set its row.
+// Done ends the waiting of one delayed send, which has set its row. Only a
+// send that Wait marked is done, and Receivers calls Wait first, which is what
+// keeps open from going wrong.
 func (t *Trace) Done() {
 	if t == nil {
 		return
@@ -329,9 +347,29 @@ func (t *Trace) state() {
 func (t *Trace) Snapshot() *Trace {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.snapshot()
+}
+
+// SnapshotClaim is Snapshot, and says whether this call is the one that is to
+// count the message: true once, to the first caller whose copy is settled. The
+// copy and the claim are made together, so what is counted is the copy that
+// settled.
+func (t *Trace) SnapshotClaim() (snap *Trace, claimed bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	snap = t.snapshot()
+	if t.settled && !t.counted {
+		t.counted, claimed = true, true
+	}
+	return snap, claimed
+}
+
+// snapshot is Snapshot with the lock held. A copy is counted already, so it
+// cannot be claimed.
+func (t *Trace) snapshot() *Trace {
 	c := &Trace{Head: t.Head, ID: t.ID, Seq: t.Seq, Type: t.Type, Operator: t.Operator, Dist: t.Dist,
 		State: t.State, StepID: t.StepID, Option: t.Option, Detail: t.Detail, Unchecked: slices.Clone(t.Unchecked),
-		TookMs: t.TookMs, ProcessedAt: t.ProcessedAt, settled: t.settled, ended: t.ended}
+		TookMs: t.TookMs, ProcessedAt: t.ProcessedAt, settled: t.settled, ended: t.ended, counted: true}
 	c.Rows = make([]TraceRow, len(t.Rows))
 	for i, r := range t.Rows {
 		r.Fields = slices.Clone(r.Fields)
@@ -427,13 +465,14 @@ func (r *SendRef) Again() {
 	r.T.Edit(r.I, func(row *TraceRow) { row.Result, row.pending = ResultWaiting, false })
 }
 
-// Dropped ends a delayed send that will not be made: the queue was stopped or
-// was full.
-func (r *SendRef) Dropped() {
+// Dropped ends a delayed send that will not be made, and says why in plain
+// words. It is failed, not held: delayed sends are in memory only, so nothing of
+// it is left for the next start.
+func (r *SendRef) Dropped(why string) {
 	if r == nil {
 		return
 	}
-	r.AddTry(Try{At: time.Now(), Error: "dropped before it was sent"})
+	r.AddTry(Try{At: time.Now(), Error: why})
 	r.Result(ResultFailed, false)
 	r.Done()
 }
@@ -452,18 +491,6 @@ type Outcome struct {
 // Outcome is the state of a snapshot.
 func (t *Trace) Outcome() Outcome {
 	return Outcome{State: t.State, StepID: t.StepID, Option: t.Option, Detail: t.Detail, Unchecked: t.Unchecked}
-}
-
-// Claim reports true once, to the first caller after the trace has settled: the
-// one that counts the message.
-func (t *Trace) Claim() bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if !t.settled || t.counted {
-		return false
-	}
-	t.counted = true
-	return true
 }
 
 // The fields that name an aircraft's type and owner, from the annotators that

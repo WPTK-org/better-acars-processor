@@ -169,7 +169,8 @@ func (c *stepCounts) addRecord(t *core.Trace) {
 			steps[row.StepID] = s
 			order = append(order, row.StepID)
 		}
-		if row.Result == core.ResultNotReached {
+		// A skipped row is a module that did not run, such as an annotator in a replay.
+		if row.Result == core.ResultNotReached || row.Result == core.ResultSkipped {
 			continue
 		}
 		s.reached = true

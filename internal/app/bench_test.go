@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
@@ -47,7 +48,13 @@ func BenchmarkDecodeAndFilter(b *testing.B) {
 
 // One message through two steps: filters, an annotator and a send that a dry
 // run leaves out. Run with `go test -run '^$' -bench Process -benchmem`.
-func BenchmarkProcess(b *testing.B) {
+func BenchmarkProcess(b *testing.B) { benchmarkProcess(b, false) }
+
+// BenchmarkProcessRecords is BenchmarkProcess with the record store the server
+// keeps, so each message is also stored and counted.
+func BenchmarkProcessRecords(b *testing.B) { benchmarkProcess(b, true) }
+
+func benchmarkProcess(b *testing.B, records bool) {
 	steps := []config.ProcessingStep{
 		{Filter: filters.FilterStep{Builtin: filters.BuiltinFilter{HasText: new(true), MinTextLength: 3, Labels: []string{"H1"}}},
 			Annotate: annotators.AnnotateStep{Label: annotators.LabelAnnotator{Enabled: true}}},
@@ -58,6 +65,9 @@ func BenchmarkProcess(b *testing.B) {
 	b.Cleanup(state.Close)
 	p := app.NewPipeline(config.Active.Steps, state)
 	p.NoSend = true
+	if records {
+		p.Records = app.NewRecordStore(time.Now())
+	}
 	line := []byte(`{"timestamp":1760000000,"label":"H1","tail":"N00001","text":"MADE UP ONE"}`)
 	b.ReportAllocs()
 	for b.Loop() {

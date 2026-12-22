@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -342,4 +343,120 @@ func TestStepCountsFromTraces(t *testing.T) {
 
 func webhookSteps(url string) []config.ProcessingStep {
 	return []config.ProcessingStep{{Send: receivers.ReceiverStep{Webhook: receivers.WebHookReceiver{URL: url, PayloadGoTemplate: "x"}}}}
+}
+
+// A panic in a step still ends the trace, so it is stored and counted like the
+// others, and what the page says agrees with Panics.
+func TestPanicSettlesAndCountsTrace(t *testing.T) {
+	server := testutil.NewFakeServer(t)
+	testutil.UseConfig(t, config.Config{Steps: webhookSteps(server.URL)})
+	testutil.ResetStats(t)
+	// No store of state: the send has nothing to work with and panics.
+	p := app.NewPipeline(config.Active.Steps, nil)
+	p.Records = app.NewRecordStore(time.Now())
+	m := testutil.DecodeACARS(t, traceLine)
+	item := core.NewItem(&m)
+	func() {
+		defer func() {
+			if r := recover(); r == nil {
+				t.Skip("the send no longer panics without state; pick another way to make a step panic")
+			}
+		}()
+		p.Process(item)
+	}()
+	if !item.Trace.Settled() {
+		t.Error("the trace of a message that panicked is not settled")
+	}
+	if n := len(p.Records.List()); n != 1 || p.Records.ProcessedTotal() != 1 {
+		t.Errorf("%d records, %d processed", n, p.Records.ProcessedTotal())
+	}
+	// It stopped at the send, so the step has a count but was not reached.
+	if _, counted := app.StepCounts.Snapshot()["s1"]; !counted {
+		t.Error("the message was not counted")
+	}
+}
+
+// A message dry-run with two receivers has a wouldsend row for each, in order,
+// and nothing is sent.
+func TestDryRunRowsForSeveralReceivers(t *testing.T) {
+	server := testutil.NewFakeServer(t)
+	steps := []config.ProcessingStep{{Send: receivers.ReceiverStep{
+		Discord: receivers.DiscordReceiver{URL: server.URL},
+		Webhook: receivers.WebHookReceiver{URL: server.URL, PayloadGoTemplate: "x"},
+	}}}
+	testutil.UseConfig(t, config.Config{Steps: steps})
+	p := app.NewPipeline(config.Active.Steps, core.NewStore())
+	p.NoSend = true
+	m := testutil.DecodeACARS(t, traceLine)
+	item := core.NewItem(&m)
+	p.Process(item)
+	got := item.Trace.Snapshot()
+	if len(got.Rows) != 2 || got.State != core.StateWouldSend {
+		t.Fatalf("state %q, rows %+v", got.State, got.Rows)
+	}
+	for i, module := range []string{"DiscordReceiver", "WebHookReceiver"} {
+		if r := got.Rows[i]; r.Module != module || r.Result != core.ResultWouldSend {
+			t.Errorf("row %d: %+v", i, r)
+		}
+	}
+	if n := len(server.All()); n != 0 {
+		t.Errorf("%d requests", n)
+	}
+}
+
+// The filters of a step left out by SkipRemainingFilters say so, and are not
+// counted as reached.
+func TestSkippedFilterRows(t *testing.T) {
+	p := core.ACARSProcessorPrefix
+	testutil.UseConfig(t, config.Config{})
+	testutil.ResetStats(t)
+	steps := []config.ProcessingStep{
+		{Filter: filters.FilterStep{Builtin: filters.BuiltinFilter{AboveDistanceNm: 5}, SkipRemainingFilters: true}},
+		{Filter: filters.FilterStep{Builtin: filters.BuiltinFilter{Labels: []string{"H1"}}}},
+	}
+	pipe := app.NewPipeline(steps, core.NewStore())
+	pipe.Records = app.NewRecordStore(time.Now())
+	item := core.APMessageQeueueItem{APMessage: core.APMessage{p + "Label": "SA", p + "AircraftDistanceNm": 9.0}}
+	pipe.Process(item)
+	rec, ok := pipe.Records.Get("m1")
+	if !ok || len(rec.Trace) != 2 || rec.Trace[0].Skipped || !rec.Trace[1].Skipped {
+		t.Fatalf("rows %+v", rec.Trace)
+	}
+	if got := app.StepCounts.Snapshot()["s2"]; got.Reached != 0 || got.Passed != 0 {
+		t.Errorf("s2 = %+v, want nothing counted", got)
+	}
+}
+
+// Work says a send is held when it can be tried at the next start, and the
+// counts follow.
+func TestWorkHoldsFailedSend(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	testutil.ResetStats(t)
+	testutil.OpenDB(t, filepath.Join(t.TempDir(), "held.db"))
+	if err := core.DB.AutoMigrate(core.ACARSMessage{}, core.VDLM2Message{}); err != nil {
+		t.Fatal(err)
+	}
+	m := core.ACARSMessage{MessageText: "MADE UP"}
+	if err := core.DB.Create(&m).Error; err != nil {
+		t.Fatal(err)
+	}
+	records := app.NewRecordStore(time.Now())
+	trace := core.NewTrace()
+	trace.OnChange(records.Hook(1))
+	queue := make(chan core.APMessageQeueueItem, 1)
+	queue <- core.APMessageQeueueItem{Message: &m, Trace: trace}
+	close(queue)
+	app.Work(context.Background(), queue, func(item core.APMessageQeueueItem) bool {
+		item.Trace.Begin(core.TraceHead{Tail: "N00001"}, []core.TraceRow{{StepID: "s1", Kind: core.KindSend, Module: "WebHookReceiver", Result: core.ResultNotReached}})
+		(&core.SendRef{T: item.Trace, I: 0}).Result(core.ResultFailed, true)
+		item.Trace.EndProcess(time.Millisecond, true)
+		return true
+	})
+	got := trace.Snapshot()
+	if got.State != core.StateHeld || !trace.Settled() {
+		t.Fatalf("state %q, settled %v", got.State, trace.Settled())
+	}
+	if c := app.StepCounts.Snapshot()["s1"]; c.Held != 1 || c.Failed != 0 || c.Reached != 1 {
+		t.Errorf("s1 = %+v", c)
+	}
 }

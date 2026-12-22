@@ -120,7 +120,8 @@ func TestDelayedSendCompletesTrace(t *testing.T) {
 	item := core.NewItem(&m)
 	p := app.NewPipeline(config.Active.Steps, state)
 	p.Records = app.NewRecordStore(time.Now())
-	updates, stop := p.Records.Subscribe()
+	sub, stop := p.Records.Subscribe()
+	updates := sub.C()
 	defer stop()
 	p.Process(item)
 

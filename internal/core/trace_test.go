@@ -20,6 +20,20 @@ func TestRemoteTextCapped(t *testing.T) {
 	if got := core.CleanRemoteText("one\ntwo\x1b[31m\x00 three\tfour"); got != "one two[31m three four" {
 		t.Errorf("got %q", got)
 	}
+	// Format and separator characters can spoof or break the page's layout too.
+	for name, in := range map[string]string{
+		"bidi override":   "ab\u202ecd",
+		"bidi isolate":    "ab\u2066cd",
+		"zero width":      "ab\u200bcd",
+		"byte order mark": "ab\ufeffcd",
+	} {
+		if got := core.CleanRemoteText(in); got != "abcd" {
+			t.Errorf("%s: got %q", name, got)
+		}
+	}
+	if got := core.CleanRemoteText("ab\u2028cd\u2029ef"); got != "ab cd ef" {
+		t.Errorf("line separators: got %q", got)
+	}
 	try := core.TryOf(time.Now(), 0, errors.New(strings.Repeat("x", 300)+"\x07"))
 	if len(try.Error) != core.RemoteTextLimit || try.OK {
 		t.Errorf("try %+v", try)
@@ -67,23 +81,87 @@ func TestTraceStateFollowsTheRows(t *testing.T) {
 	if got := trace.Snapshot(); got.State != core.StateSent || !trace.Settled() || published != 2 {
 		t.Fatalf("state %q, settled %v, published %d", got.State, trace.Settled(), published)
 	}
-	if !trace.Claim() || trace.Claim() {
+	if snap, claimed := trace.SnapshotClaim(); !claimed || snap.State != core.StateSent {
+		t.Errorf("claimed %v with state %q", claimed, snap.State)
+	}
+	if _, claimed := trace.SnapshotClaim(); claimed {
 		t.Error("a trace is claimed once")
 	}
 }
 
-// A send left for the next start is failed until Work says it is held.
-func TestTraceHold(t *testing.T) {
+// What is claimed is the copy that was settled, and an unsettled trace is not claimed.
+func TestSnapshotClaimIsOfTheSettledCopy(t *testing.T) {
 	trace := core.NewTrace()
-	trace.Begin(core.TraceHead{}, sendRows())
-	(&core.SendRef{T: trace, I: 0}).Result(core.ResultFailed, true)
-	trace.EndProcess(time.Millisecond, true)
-	if got := trace.Snapshot(); got.State != core.StateFailed || trace.Settled() {
-		t.Fatalf("state %q, settled %v", got.State, trace.Settled())
+	trace.Begin(core.TraceHead{}, sendRows()[:1])
+	ref := &core.SendRef{T: trace, I: 0}
+	ref.Wait()
+	trace.EndProcess(time.Millisecond, false)
+	snap, claimed := trace.SnapshotClaim()
+	if claimed || snap.State != core.StateWaiting {
+		t.Errorf("claimed %v with state %q while waiting", claimed, snap.State)
 	}
-	trace.Hold()
-	got := trace.Snapshot()
-	if got.State != core.StateHeld || got.StepID != "s1" || got.Rows[0].Result != core.ResultHeld || !trace.Settled() {
-		t.Errorf("state %q, step %q, rows %+v", got.State, got.StepID, got.Rows)
+	ref.Result(core.ResultSent, false)
+	ref.Done()
+	snap, claimed = trace.SnapshotClaim()
+	if !claimed || snap.State != core.StateSent || snap.Rows[0].Result != core.ResultSent {
+		t.Errorf("claimed %v with state %q, rows %+v", claimed, snap.State, snap.Rows)
+	}
+	if _, again := snap.SnapshotClaim(); again {
+		t.Error("a copy can be claimed")
+	}
+}
+
+// A web address is cleaned but not cut short, which would break it.
+func TestRemoteLink(t *testing.T) {
+	long := "https://example.test/" + strings.Repeat("a", 500)
+	if got, ok := core.CleanRemoteLink(long); !ok || got != long {
+		t.Errorf("a long address came back as %d characters, ok %v", len(got), ok)
+	}
+	if got, ok := core.CleanRemoteLink("https://example.test/a\nb\u202e"); !ok || got != "https://example.test/a b" {
+		t.Errorf("got %q, ok %v", got, ok)
+	}
+	if _, ok := core.CleanRemoteLink("https://example.test/" + strings.Repeat("a", 3000)); ok {
+		t.Error("an address of 3,000 characters was kept")
+	}
+}
+
+// A delayed send dropped because the queue stopped or was full is failed, with
+// the reason in plain words, and its trace ends. It is not held: nothing of a
+// delayed send is left for the next start.
+func TestDroppedDelayedSend(t *testing.T) {
+	old := core.DelayQueueSize
+	core.DelayQueueSize = 1
+	t.Cleanup(func() { core.DelayQueueSize = old })
+	state := core.NewStore()
+	var traces []*core.Trace
+	later := func() {
+		trace := core.NewTrace()
+		trace.Begin(core.TraceHead{}, sendRows()[:1])
+		ref := &core.SendRef{T: trace, I: 0}
+		ref.Wait()
+		trace.EndProcess(time.Millisecond, false)
+		traces = append(traces, trace)
+		state.Later(core.DelayKey{Step: 1, Block: "Webhook"}, "Webhook", core.DelayedSend{
+			Due: time.Now().Add(time.Hour), Send: func(<-chan struct{}) error { return nil }, Ref: ref})
+	}
+	// One is held by the queue and one waits in it; the rest do not fit.
+	for range 4 {
+		later()
+	}
+	state.Close()
+	// And one that comes after the stop.
+	later()
+	reasons := map[string]bool{}
+	for i, trace := range traces {
+		got := trace.Snapshot()
+		row := got.Rows[0]
+		if row.Result != core.ResultFailed || got.State != core.StateFailed || !trace.Settled() || len(row.Tries) == 0 {
+			t.Errorf("message %d: state %q, settled %v, row %+v", i, got.State, trace.Settled(), row)
+			continue
+		}
+		reasons[row.Tries[len(row.Tries)-1].Error] = true
+	}
+	if len(reasons) != 2 || !reasons["stopped before it was sent"] || !reasons["too many were waiting to be sent"] {
+		t.Errorf("reasons %v", reasons)
 	}
 }

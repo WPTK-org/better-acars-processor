@@ -91,3 +91,26 @@ func TestSimilarityDetailIsPlain(t *testing.T) {
 		t.Errorf("reason %q, error %v", reason, err)
 	}
 }
+
+// What the cooldown counted by comes from the air, so its row, its name and the
+// log say it cleaned and cut.
+func TestCooldownDetailIsCleaned(t *testing.T) {
+	step := filters.FilterStep{Cooldown: filters.CooldownFilter{Seconds: 60, By: "flight"}}
+	step.InitMemory()
+	m := core.APMessage{p + "FlightNumber": "XX1\n\u202e" + strings.Repeat("9", 300)}
+	var rows []core.TraceRow
+	_, _, _, _ = step.RunTraced(nil, m, core.Sighting{}, &rows)
+	rows = nil
+	name, filtered, _, _ := step.RunTraced(nil, m, core.Sighting{}, &rows)
+	if !filtered || len(rows) != 1 {
+		t.Fatalf("filtered %v, rows %+v", filtered, rows)
+	}
+	for what, got := range map[string]string{"detail": rows[0].Detail, "name": name} {
+		if strings.ContainsAny(got, "\n\u202e") || len([]rune(got)) > core.RemoteTextLimit+len("CooldownFilter()") {
+			t.Errorf("the %s is %d characters: %q", what, len([]rune(got)), got)
+		}
+	}
+	if len([]rune(rows[0].Detail)) != core.RemoteTextLimit {
+		t.Errorf("detail %q", rows[0].Detail)
+	}
+}

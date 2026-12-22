@@ -3,11 +3,11 @@ package annotators
 import (
 	"encoding/json"
 	"fmt"
-	"maps"
 	"math"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
@@ -121,46 +121,77 @@ func (as AnnotateStep) Annotate(s *core.Store, m core.APMessage) core.APMessage 
 // AnnotateTraced is Annotate, and adds a row to rows for each module that ran,
 // with no step id. rows may be nil.
 func (as AnnotateStep) AnnotateTraced(s *core.Store, m core.APMessage, rows *[]core.TraceRow) core.APMessage {
-	for _, a := range as.Modules() {
+	return annotateWith(as.Modules(), s, m, rows)
+}
+
+// keySets are the sets of keys that annotateWith keeps, reused so that a message
+// does not allocate one for each of its two hundred keys.
+var keySets = sync.Pool{New: func() any { return map[string]struct{}{} }}
+
+// annotateWith runs the modules that are configured, in order.
+func annotateWith(modules []core.Annotator, s *core.Store, m core.APMessage, rows *[]core.TraceRow) core.APMessage {
+	// The keys there are, taken once and grown as modules add to them.
+	var have map[string]struct{}
+	if rows != nil {
+		have = keySets.Get().(map[string]struct{})
+		defer func() {
+			clear(have)
+			keySets.Put(have)
+		}()
+		for key := range m {
+			have[key] = struct{}{}
+		}
+	}
+	for _, a := range modules {
 		if !a.Configured() {
 			continue
 		}
-		var before map[string]struct{}
-		var began time.Time
-		if rows != nil {
-			before = make(map[string]struct{}, len(m))
-			for key := range m {
-				before[key] = struct{}{}
-			}
-			began = time.Now()
-		}
+		began := time.Now()
 		nm, err := a.Annotate(s, m)
 		if err != nil {
 			log.Warn(core.Attention(fmt.Sprintf("%s: %s", a.Name(), err)))
 		}
 		m = core.MergeAPMessages(m, nm)
 		if rows != nil {
-			*rows = append(*rows, addedRow(a.Name(), began, before, m))
+			row := addedRow(a.Name(), began, have, m)
+			if err != nil {
+				// An outage is not the same as nothing to add.
+				row.Result, row.Detail = core.ResultFailed, core.CleanRemoteText(err.Error())
+			}
+			*rows = append(*rows, row)
 		}
 	}
 	return m
 }
 
-// addedRow is the trace row of an annotator that was given the keys before and
-// has left m.
+// addedRow is the trace row of an annotator that has left m. have holds the
+// keys there were before it, and gets the new ones.
 // shortcut: a field that was there already and changed is not seen, only new
-// keys; compare values if a row must show it.
-func addedRow(module string, began time.Time, before map[string]struct{}, m core.APMessage) core.TraceRow {
+// keys (MergeAPMessages overwrites, so a module that rewrites a field reports
+// nothing); compare values if a row must show it.
+func addedRow(module string, began time.Time, have map[string]struct{}, m core.APMessage) core.TraceRow {
 	ms := float64(time.Since(began).Microseconds()) / 1000
 	row := core.TraceRow{Kind: core.KindAnnotate, Module: module, Result: core.ResultNothing, Ms: &ms}
-	for _, key := range slices.Sorted(maps.Keys(m)) {
-		if _, had := before[key]; had {
-			continue
+	var added []string
+	// Nothing was added, which most modules most of the time do not, when the
+	// count is the same: keys are only added.
+	if len(m) != len(have) {
+		for key := range m {
+			if _, had := have[key]; !had {
+				have[key] = struct{}{}
+				added = append(added, key)
+			}
 		}
-		text := core.CleanRemoteText(core.AsText(m[key]))
-		row.Fields = append(row.Fields, [2]string{key, text})
-		if strings.HasPrefix(text, "http://") || strings.HasPrefix(text, "https://") {
-			row.Links = append(row.Links, text)
+		slices.Sort(added)
+	}
+	for _, key := range added {
+		value := core.AsText(m[key])
+		row.Fields = append(row.Fields, [2]string{key, core.CleanRemoteText(value)})
+		// From the whole value: a link cut short goes nowhere.
+		if strings.HasPrefix(value, "http://") || strings.HasPrefix(value, "https://") {
+			if link, ok := core.CleanRemoteLink(value); ok {
+				row.Links = append(row.Links, link)
+			}
 		}
 	}
 	if len(row.Fields) > 0 {

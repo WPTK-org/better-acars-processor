@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -167,5 +168,93 @@ func TestRecordJSON(t *testing.T) {
 		if _, ok := row[name]; !ok {
 			t.Errorf("no %q in row %v", name, row)
 		}
+	}
+}
+
+// A message that settles while other updates of it are running is counted by
+// what it settled as, never by an earlier look at it.
+func TestStepCountsMatchFinalRecordUnderRacingUpdates(t *testing.T) {
+	testutil.ResetStats(t)
+	store := app.NewRecordStore(time.Now())
+	const messages = 200
+	for range messages {
+		trace := core.NewTrace()
+		trace.OnChange(store.Hook(1))
+		trace.Begin(core.TraceHead{Tail: "N00001", At: time.Now()}, []core.TraceRow{{StepID: "s1", Kind: core.KindSend, Module: "WebHookReceiver", Result: core.ResultNotReached}})
+		ref := &core.SendRef{T: trace, I: 0}
+		ref.Wait()
+		trace.EndProcess(time.Millisecond, false)
+		stop := make(chan struct{})
+		var running sync.WaitGroup
+		for range 3 {
+			running.Add(1)
+			go func() {
+				defer running.Done()
+				for {
+					select {
+					case <-stop:
+						return
+					default:
+						store.Update(trace, 1)
+					}
+				}
+			}()
+		}
+		ref.Result(core.ResultSent, false)
+		ref.Done()
+		close(stop)
+		running.Wait()
+	}
+	if got := app.StepCounts.Snapshot()["s1"]; got.Sent != messages || got.Waiting != 0 || got.Reached != messages {
+		t.Errorf("s1 = %+v, want %d sent and none waiting", got, messages)
+	}
+}
+
+// A message whose record both rings have let go of before it settles is still
+// counted, as what it settled as.
+func TestStepCountsAfterRecordIsEvicted(t *testing.T) {
+	testutil.ResetStats(t)
+	store := app.NewRecordStore(time.Now())
+	slow := finishedTrace(core.StateWaiting)
+	slow.OnChange(store.Hook(1))
+	slow.EndProcess(time.Millisecond, false)
+	// More failed ones than the attention ring holds, and more messages than the recent one.
+	for i := range 300 {
+		state := core.StateSent
+		if i < 150 {
+			state = core.StateFailed
+		}
+		trace := finishedTrace(state)
+		trace.OnChange(store.Hook(1))
+		trace.EndProcess(time.Millisecond, false)
+	}
+	id := slow.Snapshot().ID
+	if _, ok := store.Get(id); ok {
+		t.Fatalf("%s is still kept, so the test shows nothing", id)
+	}
+	ref := &core.SendRef{T: slow, I: 0}
+	ref.Result(core.ResultSent, false)
+	ref.Done()
+	got := app.StepCounts.Snapshot()["s1"]
+	if got.Sent != 151 || got.Failed != 150 || got.Waiting != 0 || got.Reached != 301 {
+		t.Errorf("s1 = %+v, want 151 sent, 150 failed and none waiting", got)
+	}
+	if store.ProcessedTotal() != 301 {
+		t.Errorf("processed %d", store.ProcessedTotal())
+	}
+}
+
+// A subscriber that does not keep up is told how many updates it missed.
+func TestSubscriberCountsLostUpdates(t *testing.T) {
+	store := app.NewRecordStore(time.Now())
+	sub, stop := store.Subscribe()
+	defer stop()
+	for range 70 {
+		trace := finishedTrace(core.StateSent)
+		trace.OnChange(store.Hook(1))
+		trace.EndProcess(time.Millisecond, false)
+	}
+	if sub.Lost() != 6 || len(sub.C()) != 64 {
+		t.Errorf("lost %d, holding %d", sub.Lost(), len(sub.C()))
 	}
 }
