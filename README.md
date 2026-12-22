@@ -22,7 +22,8 @@ Coming from that one? Read [UPGRADING.md](docs/UPGRADING.md) first.
 
 ## Improvements over the original acars-processor
 
-- 50 bugs fixed, plus 29 reliability problems.
+- 52 bugs fixed, including crashes, a startup hang, silently lost messages and
+  filters that did the opposite of what you set.
 - 19 security fixes and hardening changes, and 15 dependency alerts closed.
 - More than 30 new features, including Telegram, Matrix, Bluesky and MQTT
   output, free ADS-B lookups, a daily digest, dry runs and a Windows service.
