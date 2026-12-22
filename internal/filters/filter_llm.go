@@ -43,20 +43,21 @@ func (f *LLMFilter) Secrets() []core.SecretSetting {
 
 // Filter asks the model about the message's text.
 func (f LLMFilter) Filter(s *core.Store, m core.APMessage) (filtered bool, reason string, err error) {
-	filtered, _, reason, err = f.evaluate(s, m)
+	filtered, _, _, reason, err = f.evaluate(s, m)
 	return filtered, reason, err
 }
 
-// evaluate is Filter. unchecked means the message went on without a verdict.
+// evaluate is Filter. unchecked means the message went on without a verdict,
+// and inverted that a verdict was turned around by Invert.
 // Shadow mode is no check, so it never says so.
-func (f LLMFilter) evaluate(s *core.Store, m core.APMessage) (filtered, unchecked bool, reason string, err error) {
+func (f LLMFilter) evaluate(s *core.Store, m core.APMessage) (filtered, unchecked, inverted bool, reason string, err error) {
 	state := core.LLMStateOf(s)
 	if state.Off {
-		return false, !f.Shadow, "", nil
+		return false, !f.Shadow, false, "", nil
 	}
 	text := core.GetAPMessageCommonFieldAsString(m, "MessageText")
 	if strings.TrimSpace(text) == "" {
-		return !f.Shadow, false, "message blank", nil
+		return !f.Shadow, false, false, "message blank", nil
 	}
 	var v llmVerdict
 	err = state.Ask(core.LLMRequest{
@@ -74,9 +75,9 @@ func (f LLMFilter) evaluate(s *core.Store, m core.APMessage) (filtered, unchecke
 		reason = "no verdict"
 		unchecked = !filtered && !f.Shadow
 		if errors.Is(err, core.ErrNotAsked) {
-			return filtered, unchecked, reason, nil
+			return filtered, unchecked, false, reason, nil
 		}
-		return filtered, unchecked, reason, fmt.Errorf("%s: %w", f.Name(), err)
+		return filtered, unchecked, false, reason, fmt.Errorf("%s: %w", f.Name(), err)
 	}
 	filtered = v.Interesting == f.Invert
 	score, category, why := min(100, max(0, v.Score)), core.CleanReply(v.Category, 40, false), core.CleanReply(v.Reason, 200, false)
@@ -87,10 +88,7 @@ func (f LLMFilter) evaluate(s *core.Store, m core.APMessage) (filtered, unchecke
 	}
 	state.Say(f.Shadow, text, "LLM filter: %s (score %d, category %q, reason %q)", verdict, score, category, why)
 	reason = fmt.Sprintf("score %d, %s: %s", score, category, why)
-	if f.Invert {
-		reason += " _INVERTED_"
-	}
-	return filtered, false, reason, nil
+	return filtered, false, f.Invert, reason, nil
 }
 
 func keptOrDropped(filtered bool) string {

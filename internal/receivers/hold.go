@@ -16,6 +16,7 @@ func hold(s *core.Store, a core.Receiver, d core.Delivery, wait time.Duration) {
 	s.Later(core.DelayKey{Step: d.Step, Block: a.Info().Block}, a.Name(), core.DelayedSend{
 		Due:  time.Now().Add(wait),
 		Wait: wait,
+		Ref:  d.Ref,
 		Send: func(stop <-chan struct{}) error {
 			d.Stop = stop
 			return SendTo(s, a, d)

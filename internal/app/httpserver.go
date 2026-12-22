@@ -242,4 +242,20 @@ func writeMetrics(w io.Writer, queued int) {
 	metric("sent_total", "counter", labelled("module", core.SentTo.Snapshot()))
 	metric("send_failures_total", "counter", labelled("module", core.SendFailures.Snapshot()))
 	metric("panics_total", "counter", single(Panics.Load()))
+	// Counted from the traces, by step id.
+	steps := StepCounts.Snapshot()
+	byStep := func(count func(StepCount) uint64) map[string]uint64 {
+		values := make(map[string]uint64, len(steps))
+		for id, n := range steps {
+			values[label("step", id)] = count(n)
+		}
+		return values
+	}
+	metric("step_reached_total", "counter", byStep(func(n StepCount) uint64 { return n.Reached }))
+	metric("step_filtered_total", "counter", byStep(func(n StepCount) uint64 { return n.Filtered }))
+	metric("step_added_total", "counter", byStep(func(n StepCount) uint64 { return n.Added }))
+	metric("step_sent_total", "counter", byStep(func(n StepCount) uint64 { return n.Sent }))
+	metric("step_failed_total", "counter", byStep(func(n StepCount) uint64 { return n.Failed }))
+	metric("step_held_total", "counter", byStep(func(n StepCount) uint64 { return n.Held }))
+	metric("send_tries_total", "counter", byStep(func(n StepCount) uint64 { return n.Tries }))
 }

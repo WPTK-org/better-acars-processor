@@ -116,3 +116,22 @@ func (RefuseRateLimits) RoundTrip(req *http.Request) (*http.Response, error) {
 	_ = resp.Body.Close()
 	return nil, &StatusError{req.Method, req.URL.Host, resp.StatusCode, RetryAfterHeader(resp.Header)}
 }
+
+// TryOf describes one attempt to send that began at start and ended with err.
+// Text that came from a service is cut and cleaned.
+func TryOf(start time.Time, status int, err error) Try {
+	try := Try{At: start, Ms: float64(time.Since(start).Microseconds()) / 1000, OK: err == nil, Status: status}
+	if err == nil {
+		return try
+	}
+	var limited *RetriableError
+	var code *StatusError
+	switch {
+	case errors.As(err, &code):
+		try.Status, try.RetryAfter = code.Code, code.RetryAfter.Seconds()
+	case errors.As(err, &limited):
+		try.RetryAfter = limited.RetryAfter.Seconds()
+	}
+	try.Error = CleanRemoteText(err.Error())
+	return try
+}
