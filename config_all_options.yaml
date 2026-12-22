@@ -48,6 +48,8 @@ ACARSProcessorSettings:
     HTTPServer:
         # Address to serve /healthz, /metrics, /api/messages (the last 200 messages) and /events (the same as they happen) on. Empty is off. There is no login: anyone who can reach an address that is not loopback can read message text and positions. Such an address also has no Host check, so a web page can reach it through DNS rebinding even if it is published only to localhost, as with a container port.
         Address: 127.0.0.1:8080
+        # Keep every position a message or an ADS-B annotator gives, in the database, and serve them: /api/tracks lists the aircraft, and /api/tracks/{tail or ICAO} gives one as GeoJSON. Positions are deleted with messages (Database.RetentionDays; without a database, after a day and at a stop). Needs Address.
+        Tracks: false
     # Refuse HTTP calls to private, loopback and link-local addresses, except those in AllowedPrivateAddresses. Off by default, so webhooks and tar1090 on your own network work.
     BlockPrivateAddresses: false
     # Host names, IP addresses or ranges (192.168.1.0/24) that may be called when BlockPrivateAddresses is on.
@@ -108,6 +110,10 @@ ACARSProcessorSettings:
                 - ACARSProcessor.ACARSDramaTailNumberLink
                 - ACARSProcessor.ARINC622
                 - ACARSProcessor.BlockID
+                - ACARSProcessor.DecodedAltitudeFeet
+                - ACARSProcessor.DecodedLatitude
+                - ACARSProcessor.DecodedLongitude
+                - ACARSProcessor.DecodedPositionSource
                 - ACARSProcessor.DepartureAirport
                 - ACARSProcessor.DestinationAirport
                 - ACARSProcessor.ETA
@@ -137,6 +143,8 @@ ACARSProcessorSettings:
                 - ACARSProcessor.ThumbnailLink
                 - ACARSProcessor.TrackingLink
                 - ACARSProcessor.TranslateLink
+                - ACARSProcessor.TranslatedText
+                - ACARSProcessor.Translation
                 - ACARSProcessor.UnixTimestamp
                 - ACARSProcessor.UnixTimestampMs
                 - ACARSProcessor.WheelsOffTime
@@ -154,6 +162,10 @@ ACARSProcessorSettings:
                 - ACARSProcessor.ACARSDramaTailNumberLink
                 - ACARSProcessor.ARINC622
                 - ACARSProcessor.BlockID
+                - ACARSProcessor.DecodedAltitudeFeet
+                - ACARSProcessor.DecodedLatitude
+                - ACARSProcessor.DecodedLongitude
+                - ACARSProcessor.DecodedPositionSource
                 - ACARSProcessor.FlightNumber
                 - ACARSProcessor.FrequencyHz
                 - ACARSProcessor.FrequencyMHz
@@ -177,6 +189,8 @@ ACARSProcessorSettings:
                 - ACARSProcessor.ThumbnailLink
                 - ACARSProcessor.TrackingLink
                 - ACARSProcessor.TranslateLink
+                - ACARSProcessor.TranslatedText
+                - ACARSProcessor.Translation
                 - ACARSProcessor.UnixTimestamp
                 - ACARSProcessor.UnixTimestampMs
                 - ACARSProcessor.X25
@@ -253,6 +267,8 @@ ACARSProcessorSettings:
                 - _d
                 - Q0
                 - SQ
+            # Drop ACARS messages with no text, before they are saved. Frames kept for their CPDLC, ADS-C, XID or X.25 data are not affected.
+            DropBlankText: false
             # Drop blocks the decoder received out of sequence. When kept (the default) they are marked partial.
             DropOutOfSequence: false
             # Keep blocks that are only part of a longer message, marked partial. By default only whole messages are kept.
@@ -261,6 +277,10 @@ ACARSProcessorSettings:
             KeepDuplicateBlocks: false
             # Keep VDLM2 frames without ACARS text that carry decoded CPDLC or ADS-C.
             KeepCPDLC: false
+            # Keep CPDLC replies with nothing but WILCO or ROGER in them. By default they are dropped; a reply that says anything more is always kept.
+            KeepCPDLCAcknowledgments: false
+            # For feeds that send no block status (assstat or reassembly): hold each block this many seconds and keep only its longest copy. 0, the default, is off. Messages with a status, or without a tail code and message number, do not wait.
+            WaitForLongestSeconds: 0
             # Keep VDLM2 XID frames (link setup and handoff).
             KeepXID: false
             # Keep other VDLM2 X.25 frames without ACARS text.
@@ -278,16 +298,66 @@ Steps:
             # Inverse logic (for example, Inverse: true, HasText: true means messages with text are FILTERED).
             # It does not apply to an option that cannot be checked.
             Invert: false
+            # Turn the result of all the options together around: filter the message only if it would otherwise have passed. Unlike Invert, which turns each option around on its own. If an option cannot be checked and none of the others filters, FilterOnFailure decides.
+            InvertResult: false
             # Generic Filters
             # Only process messages with text included (false: only messages without text).
             HasText: false
+            # Only process messages whose text has at least this many characters (0: off).
+            MinTextLength: 10
+            # Only process messages whose text has at most this many characters (0: off).
+            MaxTextLength: 2000
             # Only process messages that have this tail code.
             TailCode: N999AP
-            # Only process messages that have one of these labels
+            # Only process messages that have one of these labels. group:link, group:oooi, group:atc and group:freetext stand for sets of them.
             Labels:
                 - H1
+            # Only process messages of one of these kinds, from the ACARSProcessor.Kind field: ACARS, CPDLC, ADS-C, XID or X25.
+            Kinds:
+                - CPDLC
+                - ADS-C
             # Only process messages that have this flight number.
             FlightNumber: N999AP
+            # Only process messages with one of these tail codes. In this and the other lists case does not matter, and in tail codes neither do hyphens, periods and spaces.
+            TailCodes:
+                - N999AP
+                - G-ABCD
+            # Filter messages with one of these tail codes.
+            ExcludeTailCodes:
+                - N998AP
+            # Only process messages with one of these flight numbers, written as they are received.
+            FlightNumbers:
+                - XY0001
+            # Filter messages with one of these flight numbers.
+            ExcludeFlightNumbers:
+                - XY0002
+            # Only process messages whose flight number starts with one of these, such as an airline code.
+            FlightPrefixes:
+                - XY
+            # Filter messages whose flight number starts with one of these.
+            ExcludeFlightPrefixes:
+                - ZZ
+            # Only process messages with one of these station IDs.
+            StationIDs:
+                - N12346
+            # Filter messages with one of these station IDs.
+            ExcludeStationIDs:
+                - N12347
+            # Filter messages that have one of these labels.
+            ExcludeLabels:
+                - SA
+            # Only process messages whose fields meet every one of these conditions, such as one an annotator added.
+            Fields:
+                - # The field, such as ACARSProcessor.Label. One the message does not have meets no condition.
+                  Field: ACARSProcessor.Label
+                  # eq (equal to Value), in (equal to one of Values), regex (Value matches), gt, gte, lt, lte (a number compared with Value) or nonempty. eq and in compare numbers where the field holds a number, and text exactly otherwise.
+                  Op: eq
+                  # What the field is compared with.
+                  Value: H1
+                  # The values for in.
+                  Values: []
+            # Only process messages for which this expression (https://expr-lang.org) is true. It reads Text, Label, TailCode, FlightNumber, ICAO, StationID, From, Kind, DistanceNm, DistanceMi, SignalLeveldB, FrequencyMHz, Emergency and fields["any field"].
+            Expression: Label == "H1" or Emergency
             # Only process messages that have this ASS Status (ACARS only).
             ASSStatus: anything
             # Only process messages with a signal level of at least this. The level is in
@@ -319,6 +389,25 @@ Steps:
             # squawking 7500, 7600 or 7700 (false: only those that are not). Requires
             # ADS-B or tar1090.
             Emergency: true
+            # Only process messages from aircraft squawking one of these codes. Requires ADS-B or tar1090.
+            Squawks:
+                - "7500"
+                - "7600"
+                - "7700"
+            # Only process messages from aircraft reporting one of these emergency states: none, general, lifeguard, minfuel, nordo, unlawful, downed or reserved. Requires ADS-B or tar1090.
+            EmergencyStatus:
+                - general
+                - minfuel
+            # Only process messages from aircraft the receiver's database marks as military (false: only others). Requires an annotator with DatabaseFlags on.
+            Military: true
+            # Only process messages from aircraft the database marks as interesting (false: only others). Requires an annotator with DatabaseFlags on.
+            Interesting: true
+            # Only process messages from aircraft that are in the watchlist (false: only those that are not). Requires the Watchlist annotator in an earlier step.
+            WatchlistHit: true
+            # Only process messages from listed aircraft with one of these as their Category, CMPG (Civ, Mil, Gov or Pol) or tag. Requires the Watchlist annotator in an earlier step.
+            WatchlistCategories:
+                - Mil
+                - Flying Doctors
             # Only process messages that have at least this many valid dictionary words in a row.
             DictionaryPhraseLengthMinimum: 5
             # Only process messages that have common freetext terms in them. This also looks for messages that start with DISP since just containing DISP is not effective for fiding non-automated messages.
@@ -328,6 +417,23 @@ Steps:
                 Similarity: 0.9
                 MaximumLookBehind: 100
                 DontFilterIfLonger: true
+            # Only process messages in which at least one of these word alerts finds something.
+            WordAlerts:
+                - # Words or phrases to find as whole words, whatever their case. Characters such as / - and + mean themselves.
+                  Words:
+                    - smoke
+                    - A/C
+                  # Built-in word lists to add to Words: emergency, medical, diversion or maintenance.
+                  Packs:
+                    - medical
+                  # Regular expressions, matched as written. Start one with (?i) to ignore case.
+                  Regexes: []
+                  # Do not look in messages with these labels.
+                  SkipLabels:
+                    - H1
+                  # Phrases to leave out of the text before looking, such as no smoking. Matched like Words.
+                  ExcludePhrases:
+                    - no smoking
             # Require all of these terms to be present or else filter the message.
             RequireAllTerms:
                 - LAV
@@ -348,6 +454,10 @@ Steps:
                 Terms:
                     - .*LAV.*
                     - .*COFFEE.*
+            # Filter a message the decoder had to correct more than this many times (ACARS; acarsdec reports up to 3 repaired errors on a valid message). Any VDLM2 message marked with an error is filtered.
+            MaximumDecodeErrors: 2
+            # Filter a message whose text is more than this share (0 to 1) replacement or unprintable characters (0: off).
+            MaximumGarbledShare: 0.2
             # Filter a message already seen in this step within this many seconds (0: off).
             # Same means the same aircraft (ICAO address, or tail code), label, message
             # number and text, ignoring line endings. Kept in memory, so it needs no
@@ -359,6 +469,34 @@ Steps:
             LLMProcessedNumberAbove: 1
             # Only process messages whose ACARSProcessor.LLMProcessedNumber is less than this (0: off).
             LLMProcessedNumberBelow: 80
+        # Pass messages by where their aircraft is. It runs after Builtin and before LLM and Cooldown.
+        Geofence:
+            # The places.
+            Zones:
+                - # Used in the log.
+                  Name: home
+                  # The middle of a circle, as LAT,LON.
+                  Center: 35.6244416,139.7753782
+                  # The circle's radius in nautical miles.
+                  RadiusNm: 25
+                  # The corners of a polygon, in order, each as LAT,LON. An edge goes the short way round, so one from longitude 179 to -179 crosses the antimeridian. An edge that would span 180 degrees or more needs a corner along it.
+                  Polygon: []
+                - # Used in the log.
+                  Name: bay
+                  # The middle of a circle, as LAT,LON.
+                  Center: ""
+                  # The circle's radius in nautical miles.
+                  RadiusNm: 0
+                  # The corners of a polygon, in order, each as LAT,LON. An edge goes the short way round, so one from longitude 179 to -179 crosses the antimeridian. An edge that would span 180 degrees or more needs a corner along it.
+                  Polygon:
+                    - 35.7,139.7
+                    - 35.7,140.1
+                    - 35.4,140.1
+                    - 35.4,139.7
+            # inside passes messages from in any zone, outside those from in none. enter and exit pass only the message with which an aircraft is first seen in, or first seen out of, a zone it was on the other side of.
+            Mode: inside
+            # Whether or not to filter a message without a position under inside and outside. By default it is not filtered. enter and exit always filter it: it is no crossing.
+            FilterOnFailure: false
         # Ask a language model whether a message matches what you describe. It runs after the built-in filters. It drops a message with no text without asking, unless Shadow is set.
         LLM:
             # Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1.
@@ -389,6 +527,18 @@ Steps:
             Invert: false
             # Shadow mode: ask and log the verdict, but filter nothing.
             Shadow: false
+        # Let only so many messages of one aircraft, flight or station through in a time.
+        Cooldown:
+            # How long, in seconds, a message counts against its aircraft, flight or station (0: off).
+            Seconds: 300
+            # What is counted: tail (the default), flight or station.
+            By: tail
+            # How many messages go on in that time. Unset means 1.
+            Messages: 1
+        # Keep a message Builtin would drop if it passes every option here. An option that cannot be checked does not keep it. Cooldown still applies to what is kept.
+        Unless: null
+        # When the step's filters keep a message with every option checked, do not run the filters of later steps on it. Their SelectedFields still apply.
+        SkipRemainingFilters: false
         # Remove all but these fields for this filter step. You can have a filter step that only selects fields.
         SelectedFields: []
       # Add annotations from one or more annotators in this step
@@ -401,6 +551,8 @@ Steps:
             PublicURL: ""
             # Geolocation to use for distance calculations (LAT,LON).
             ReferenceGeolocation: 35.6244416,139.7753782
+            # Add Military, Interesting, PIA and LADD from tar1090's aircraft database.
+            DatabaseFlags: false
             # Only provide these fields to future steps.
             SelectedFields:
                 - ACARSProcessor.ADSBExchangeLink
@@ -440,9 +592,12 @@ Steps:
                 - Tar1090Annotator.GoogleMapsLink
                 - Tar1090Annotator.GroundSpeedKnots
                 - Tar1090Annotator.Hex
+                - Tar1090Annotator.Interesting
+                - Tar1090Annotator.LADD
                 - Tar1090Annotator.Latitude
                 - Tar1090Annotator.Longitude
                 - Tar1090Annotator.MessageCount
+                - Tar1090Annotator.Military
                 - Tar1090Annotator.NACP
                 - Tar1090Annotator.NACV
                 - Tar1090Annotator.NICBarometric
@@ -451,6 +606,7 @@ Steps:
                 - Tar1090Annotator.NavQNH
                 - Tar1090Annotator.NavigationIntegrityCategory
                 - Tar1090Annotator.OSMLink
+                - Tar1090Annotator.PIA
                 - Tar1090Annotator.RSSISignalPowerdBm
                 - Tar1090Annotator.RadiusOfContainment
                 - Tar1090Annotator.Registration
@@ -581,6 +737,8 @@ Steps:
                   APIKeyHeader: ""
             # Geolocation to use for distance calculations (LAT,LON).
             ReferenceGeolocation: 35.6244416,139.7753782
+            # Add Military, Interesting, PIA and LADD, from the service's aircraft database.
+            DatabaseFlags: false
             # Only provide these fields to future steps.
             SelectedFields:
                 - ACARSProcessor.ADSBExchangeLink
@@ -621,9 +779,12 @@ Steps:
                 - ADSBProvidersAnnotator.GoogleMapsLink
                 - ADSBProvidersAnnotator.GroundSpeedKnots
                 - ADSBProvidersAnnotator.Hex
+                - ADSBProvidersAnnotator.Interesting
+                - ADSBProvidersAnnotator.LADD
                 - ADSBProvidersAnnotator.Latitude
                 - ADSBProvidersAnnotator.Longitude
                 - ADSBProvidersAnnotator.MessageCount
+                - ADSBProvidersAnnotator.Military
                 - ADSBProvidersAnnotator.NACP
                 - ADSBProvidersAnnotator.NACV
                 - ADSBProvidersAnnotator.NICBarometric
@@ -632,6 +793,7 @@ Steps:
                 - ADSBProvidersAnnotator.NavQNH
                 - ADSBProvidersAnnotator.NavigationIntegrityCategory
                 - ADSBProvidersAnnotator.OSMLink
+                - ADSBProvidersAnnotator.PIA
                 - ADSBProvidersAnnotator.RSSISignalPowerdBm
                 - ADSBProvidersAnnotator.RadiusOfContainment
                 - ADSBProvidersAnnotator.Registration
@@ -798,6 +960,38 @@ Steps:
                 - ACARSProcessor.GroundStationName
                 - GroundStationAnnotator.Address
                 - GroundStationAnnotator.Name
+        # Say what a message's label is for.
+        Label:
+            # Add LabelDescription to messages whose label is known.
+            Enabled: true
+            # Your own descriptions by label, which add to or replace the built-in ones.
+            Descriptions: {}
+            # Only provide these fields to future steps.
+            SelectedFields:
+                - ACARSProcessor.LabelDescription
+                - LabelAnnotator.LabelDescription
+        # Mark aircraft that are in a list such as plane-alert-db.
+        Watchlist:
+            # Path of the list, a CSV file. A relative path that is not in the working folder is taken from the config file's folder. Set this or URL.
+            Path: ""
+            # Address to download the list from, such as https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv. The list is under its own licence: see THIRD_PARTY_DATA.md.
+            URL: https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv
+            # Where a downloaded list is kept, so that it is there after a restart and when the service is not. Unset means plane-alert-db.csv beside the config file. A mark of the URL is added to the name, as in plane-alert-db-1a2b3c4d.csv.
+            CacheFile: plane-alert-db.csv
+            # How often to look for a new list, in hours. Unset means 168, a week.
+            RefreshHours: 168
+            # Only provide these fields to future steps.
+            SelectedFields:
+                - WatchlistAnnotator.CMPG
+                - WatchlistAnnotator.Category
+                - WatchlistAnnotator.Credit
+                - WatchlistAnnotator.Hit
+                - WatchlistAnnotator.Link
+                - WatchlistAnnotator.Operator
+                - WatchlistAnnotator.Tag1
+                - WatchlistAnnotator.Tag2
+                - WatchlistAnnotator.Tag3
+                - WatchlistAnnotator.Type
         # Ask a language model to explain, translate, extract from or score the message. It runs after the other annotators.
         LLM:
             # Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1.
@@ -848,6 +1042,18 @@ Steps:
                 - LLMAnnotator.Summary
                 - LLMAnnotator.Translation
                 - LLMAnnotator.YesNoQuestionAnswer
+      # Take out what could name a person or an aircraft before this and later steps send
+      Redact:
+        # Redact messages that pass this step's filters, after its annotators. A public receiver in this or a later step then needs no AllowUnredactedPublic, unless a later step annotates again.
+        Enabled: true
+        # What happens to the tail code, flight number and ICAO address: remove (the default), or hash, which puts the same made-up value for the same aircraft.
+        Identifiers: remove
+        # Secret for hash, at least 16 characters, so that the values cannot be worked out from the list of aircraft. May be file:PATH.
+        Salt: ""
+        # What happens to the message text: mask (the default) hides what looks personal, remove drops it all. Masking is a best effort and does not find every name.
+        Text: mask
+        # Regular expressions of your own to mask in the text.
+        Patterns: []
       # Send the message to one or more receivers in this step
       Send:
         # Send messages through an Apprise API server, which can notify many services.
@@ -902,12 +1108,16 @@ Steps:
             AllowUnredactedPublic: false
             # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
             Delay: 0s
-            # Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator has given the message a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.
+            # Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.
             MapURL: https://maps.example.com/map.png?lat={lat}&lon={lon}
             # Full URL to the Discord webhook for a channel (edit a channel in the Discord UI for the option to create a webhook).
             URL: https://discord.com/api/webhooks/1234321/unique_id1234
             # Should an embed be sent instead of a simpler message?
             Embed: true
+            # Color the embed red for an aircraft that is declaring an emergency or squawking 7500, 7600 or 7700, in place of any other color. Needs Embed and an ADS-B annotator.
+            HighlightEmergency: false
+            # ID of a role to ping for such a message, with HighlightEmergency.
+            EmergencyRoleID: ""
             # Pick one or more fields that deterministically determines the embed color
             EmbedColorFacetFields:
                 - ACARSProcessor.TailCode
@@ -1002,7 +1212,7 @@ Steps:
             AllowUnredactedPublic: false
             # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
             Delay: 0s
-            # Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator has given the message a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.
+            # Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.
             MapURL: https://maps.example.com/map.png?lat={lat}&lon={lon}
             # Full URL to the Mastodon server
             Server: https://mastodon.social

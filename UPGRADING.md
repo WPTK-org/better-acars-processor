@@ -55,7 +55,7 @@ The tagged commit must be on `main`. Release notes are in
 
 ## Unreleased
 
-Everything here is off until you turn it on. See
+The new annotators are off until you turn them on. See
 [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md) before using a new source.
 
 - New annotators `Airframes`, `AircraftDB`, `FAA`, `Airports`, `Weather` and
@@ -83,6 +83,64 @@ Everything here is off until you turn it on. See
 - `LLMProcessedNumberAbove`, `LLMProcessedNumberBelow` and the 1.x
   `ACARSProcessor.LLM...` fields work again.
 - The database gains one small table, `llm_usages`, for the daily limits.
+- A CPDLC reply whose whole content is `WILCO` or `ROGER` is now dropped when
+  received. To keep these, set
+  `ACARSProcessorSettings.ACARSHub.Intake.KeepCPDLCAcknowledgments: true`. A
+  reply with anything more in it is always kept.
+- `ACARSProcessor.Kind` is `CPDLC` or `ADS-C` for ACARS messages that carry one
+  (it was `ACARS`).
+- New fields: `ACARSProcessor.Translation`, `TranslatedText`,
+  `DecodedLatitude`, `DecodedLongitude`, `DecodedAltitudeFeet` and
+  `DecodedPositionSource`. If you use `SelectedFields`, add the ones you want.
+  `DepartureAirport`, `DestinationAirport` and the gate and wheels times are now
+  also filled from the message's text when the feed leaves them empty.
+- `StaticMap` draws a map from the message's own position when no annotator
+  gave one, so more posts carry a map, and your map service is told those
+  positions.
+- The program is larger and uses more memory, about 30 MB, for the decoder,
+  which is loaded at the first message.
+- `Filter.Geofence` and `HTTPServer.Tracks` are new and off unless set. A source's
+  or filter's `SelectedFields` does not affect them. An ADS-B annotator's does:
+  keep its position fields there.
+
+Filtering, watchlists and privacy, also off unless you set it:
+
+- New filter options `TailCodes`, `FlightNumbers`, `FlightPrefixes`,
+  `StationIDs` and their `Exclude...` forms, and `ExcludeLabels`. They ignore
+  case, and tail codes also hyphens, periods and spaces. `TailCode`,
+  `FlightNumber` and `StationID` still compare exactly.
+- New `Filter.Cooldown` block: a per-aircraft, per-flight or per-station limit.
+  It is kept in memory and never drops an emergency.
+- New filter option `Fields`: conditions (`eq`, `in`, `regex`, `gt`, `gte`, `lt`,
+  `lte`, `nonempty`) on any field. A missing field meets none.
+- New filter option `Expression` (the `expr` language), checked when the config
+  loads.
+- New filter options `MaximumDecodeErrors` and `MaximumGarbledShare`.
+- New `InvertResult` option, and `Unless` and `SkipRemainingFilters` in a filter
+  step. `Invert` means what it did.
+- New filter options `Squawks` and `EmergencyStatus`, and Discord
+  `HighlightEmergency` and `EmergencyRoleID`.
+- New `ACARSHub.Intake.DropBlankText`, which drops ACARS messages with no text
+  before they are saved.
+- New `WordAlerts` filter option: whole words, built-in keyword packs and
+  regexes, with labels to skip and phrases to leave out. `RequireTerms` and the
+  other old text options are unchanged.
+- New filter options `MinTextLength` and `MaxTextLength`, in characters.
+- New `DatabaseFlags` on `Tar1090` and `ADSBProviders`, and `Military` and
+  `Interesting` filter options. They know only aircraft the database lists.
+- New `Annotate.Label` annotator (`LabelDescription`), and `group:NAME` entries
+  in label lists.
+- New `Annotate.Watchlist` annotator. With `URL` it downloads a list and keeps
+  a copy (`plane-alert-db-<mark of the URL>.csv`) beside the config file, which
+  must then be writable.
+- New filter options `WatchlistHit` and `WatchlistCategories`.
+- New `Redact` step member, off unless `Enabled`.
+- In a step after a redacting one, tail, flight and station lists and most
+  cooldowns are refused at start.
+- A `Public` receiver now also starts without `AllowUnredactedPublic` when
+  `Redact` is on in front of it. Masking text is a best effort: check what it
+  leaves before posting. `Forward` and the digest still need the setting.
+
 
 ## 3.0.0
 

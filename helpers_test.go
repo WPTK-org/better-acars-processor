@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -42,7 +43,9 @@ func TestMain(m *testing.M) {
 		log.SetOutput(io.Discard)
 	}
 	// Fails the run if a test leaves a goroutine behind.
-	goleak.VerifyTestMain(m)
+	// The decoder's regular expression timeouts run a clock, which ends by
+	// itself some seconds after the last match.
+	goleak.VerifyTestMain(m, goleak.IgnoreAnyFunction("github.com/dlclark/regexp2/v2.runClock"))
 }
 
 // useConfig replaces the global config for one test.
@@ -208,4 +211,13 @@ func writeLines(t testing.TB, lines ...string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// compiledPattern compiles a regex as loading the config does.
+func compiledPattern(t *testing.T, pattern string) {
+	t.Helper()
+	if CompiledRegexes[pattern] == nil {
+		CompiledRegexes[pattern] = regexp.MustCompile(pattern)
+		t.Cleanup(func() { delete(CompiledRegexes, pattern) })
+	}
 }

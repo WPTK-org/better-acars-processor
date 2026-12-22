@@ -79,6 +79,10 @@
               "ACARSProcessor.ACARSDramaTailNumberLink",
               "ACARSProcessor.ARINC622",
               "ACARSProcessor.BlockID",
+              "ACARSProcessor.DecodedAltitudeFeet",
+              "ACARSProcessor.DecodedLatitude",
+              "ACARSProcessor.DecodedLongitude",
+              "ACARSProcessor.DecodedPositionSource",
               "ACARSProcessor.DepartureAirport",
               "ACARSProcessor.DestinationAirport",
               "ACARSProcessor.ETA",
@@ -108,6 +112,8 @@
               "ACARSProcessor.ThumbnailLink",
               "ACARSProcessor.TrackingLink",
               "ACARSProcessor.TranslateLink",
+              "ACARSProcessor.TranslatedText",
+              "ACARSProcessor.Translation",
               "ACARSProcessor.UnixTimestamp",
               "ACARSProcessor.UnixTimestampMs",
               "ACARSProcessor.WheelsOffTime",
@@ -433,6 +439,11 @@
           "type": "string",
           "description": "Geolocation to use for distance calculations (LAT,LON)."
         },
+        "DatabaseFlags": {
+          "type": "boolean",
+          "description": "Add Military, Interesting, PIA and LADD, from the service's aircraft database.",
+          "default": false
+        },
         "SelectedFields": {
           "items": {
             "type": "string"
@@ -479,9 +490,12 @@
               "ADSBProvidersAnnotator.GoogleMapsLink",
               "ADSBProvidersAnnotator.GroundSpeedKnots",
               "ADSBProvidersAnnotator.Hex",
+              "ADSBProvidersAnnotator.Interesting",
+              "ADSBProvidersAnnotator.LADD",
               "ADSBProvidersAnnotator.Latitude",
               "ADSBProvidersAnnotator.Longitude",
               "ADSBProvidersAnnotator.MessageCount",
+              "ADSBProvidersAnnotator.Military",
               "ADSBProvidersAnnotator.NACP",
               "ADSBProvidersAnnotator.NACV",
               "ADSBProvidersAnnotator.NICBarometric",
@@ -490,6 +504,7 @@
               "ADSBProvidersAnnotator.NavQNH",
               "ADSBProvidersAnnotator.NavigationIntegrityCategory",
               "ADSBProvidersAnnotator.OSMLink",
+              "ADSBProvidersAnnotator.PIA",
               "ADSBProvidersAnnotator.RSSISignalPowerdBm",
               "ADSBProvidersAnnotator.RadiusOfContainment",
               "ADSBProvidersAnnotator.Registration",
@@ -821,6 +836,14 @@
           "$ref": "#/$defs/GroundStationAnnotator",
           "description": "Name the ground station a VDL2 message was sent to, from your file."
         },
+        "Label": {
+          "$ref": "#/$defs/LabelAnnotator",
+          "description": "Say what a message's label is for."
+        },
+        "Watchlist": {
+          "$ref": "#/$defs/WatchlistAnnotator",
+          "description": "Mark aircraft that are in a list such as plane-alert-db."
+        },
         "LLM": {
           "$ref": "#/$defs/LLMAnnotator",
           "description": "Ask a language model to explain, translate, extract from or score the message. It runs after the other annotators."
@@ -973,9 +996,23 @@
           "type": "boolean",
           "description": "Inverse logic (for example, Inverse: true, HasText: true means messages with text are FILTERED).\nIt does not apply to an option that cannot be checked."
         },
+        "InvertResult": {
+          "type": "boolean",
+          "description": "Turn the result of all the options together around: filter the message only if it would otherwise have passed. Unlike Invert, which turns each option around on its own. If an option cannot be checked and none of the others filters, FilterOnFailure decides."
+        },
         "HasText": {
           "type": "boolean",
           "description": "Generic Filters\n\nOnly process messages with text included (false: only messages without text)."
+        },
+        "MinTextLength": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Only process messages whose text has at least this many characters (0: off)."
+        },
+        "MaxTextLength": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Only process messages whose text has at most this many characters (0: off)."
         },
         "TailCode": {
           "type": "string",
@@ -986,11 +1023,92 @@
             "type": "string"
           },
           "type": "array",
-          "description": "Only process messages that have one of these labels"
+          "description": "Only process messages that have one of these labels. group:link, group:oooi, group:atc and group:freetext stand for sets of them."
+        },
+        "Kinds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only process messages of one of these kinds, from the ACARSProcessor.Kind field: ACARS, CPDLC, ADS-C, XID or X25."
         },
         "FlightNumber": {
           "type": "string",
           "description": "Only process messages that have this flight number."
+        },
+        "TailCodes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only process messages with one of these tail codes. In this and the other lists case does not matter, and in tail codes neither do hyphens, periods and spaces."
+        },
+        "ExcludeTailCodes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Filter messages with one of these tail codes."
+        },
+        "FlightNumbers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only process messages with one of these flight numbers, written as they are received."
+        },
+        "ExcludeFlightNumbers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Filter messages with one of these flight numbers."
+        },
+        "FlightPrefixes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only process messages whose flight number starts with one of these, such as an airline code."
+        },
+        "ExcludeFlightPrefixes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Filter messages whose flight number starts with one of these."
+        },
+        "StationIDs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only process messages with one of these station IDs."
+        },
+        "ExcludeStationIDs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Filter messages with one of these station IDs."
+        },
+        "ExcludeLabels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Filter messages that have one of these labels."
+        },
+        "Fields": {
+          "items": {
+            "$ref": "#/$defs/FieldCondition"
+          },
+          "type": "array",
+          "description": "Only process messages whose fields meet every one of these conditions, such as one an annotator added."
+        },
+        "Expression": {
+          "type": "string",
+          "description": "Only process messages for which this expression (https://expr-lang.org) is true. It reads Text, Label, TailCode, FlightNumber, ICAO, StationID, From, Kind, DistanceNm, DistanceMi, SignalLeveldB, FrequencyMHz, Emergency and fields[\"any field\"]."
         },
         "ASSStatus": {
           "type": "string",
@@ -1052,6 +1170,39 @@
           "type": "boolean",
           "description": "Only process messages from aircraft that are declaring an emergency or\nsquawking 7500, 7600 or 7700 (false: only those that are not). Requires\nADS-B or tar1090."
         },
+        "Squawks": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only process messages from aircraft squawking one of these codes. Requires ADS-B or tar1090."
+        },
+        "EmergencyStatus": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only process messages from aircraft reporting one of these emergency states: none, general, lifeguard, minfuel, nordo, unlawful, downed or reserved. Requires ADS-B or tar1090."
+        },
+        "Military": {
+          "type": "boolean",
+          "description": "Only process messages from aircraft the receiver's database marks as military (false: only others). Requires an annotator with DatabaseFlags on."
+        },
+        "Interesting": {
+          "type": "boolean",
+          "description": "Only process messages from aircraft the database marks as interesting (false: only others). Requires an annotator with DatabaseFlags on."
+        },
+        "WatchlistHit": {
+          "type": "boolean",
+          "description": "Only process messages from aircraft that are in the watchlist (false: only those that are not). Requires the Watchlist annotator in an earlier step."
+        },
+        "WatchlistCategories": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only process messages from listed aircraft with one of these as their Category, CMPG (Civ, Mil, Gov or Pol) or tag. Requires the Watchlist annotator in an earlier step."
+        },
         "DictionaryPhraseLengthMinimum": {
           "type": "integer",
           "description": "Only process messages that have at least this many valid dictionary words in a row."
@@ -1075,6 +1226,13 @@
           "additionalProperties": false,
           "type": "object",
           "description": "Filter a message whose text is at least this similar (ex: 0.8 for 80 percent) to one of the newest MaximumLookBehind processed messages."
+        },
+        "WordAlerts": {
+          "items": {
+            "$ref": "#/$defs/WordAlert"
+          },
+          "type": "array",
+          "description": "Only process messages in which at least one of these word alerts finds something."
         },
         "RequireAllTerms": {
           "items": {
@@ -1139,6 +1297,17 @@
           "additionalProperties": false,
           "type": "object",
           "description": "Require at least a certain number of these regexes to match or else filter the message. If the regex does not compile, the app will not run."
+        },
+        "MaximumDecodeErrors": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Filter a message the decoder had to correct more than this many times (ACARS; acarsdec reports up to 3 repaired errors on a valid message). Any VDLM2 message marked with an error is filtered."
+        },
+        "MaximumGarbledShare": {
+          "type": "number",
+          "maximum": 1,
+          "minimum": 0,
+          "description": "Filter a message whose text is more than this share (0 to 1) replacement or unprintable characters (0: off)."
         },
         "DuplicateWindowSeconds": {
           "type": "integer",
@@ -1207,6 +1376,35 @@
       ],
       "description": "Main configuration for acars-processor. Have fun!"
     },
+    "CooldownFilter": {
+      "properties": {
+        "Seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How long, in seconds, a message counts against its aircraft, flight or station (0: off).",
+          "default": 0
+        },
+        "By": {
+          "type": "string",
+          "enum": [
+            "tail",
+            "flight",
+            "station"
+          ],
+          "description": "What is counted: tail (the default), flight or station.",
+          "default": "tail"
+        },
+        "Messages": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many messages go on in that time. Unset means 1.",
+          "default": 1
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "CooldownFilter lets only so many messages of one aircraft, flight or station\nthrough in a time. It runs after the step's other filters, so what they drop\ndoes not count, and it never drops an emergency. Kept in memory, so it starts\nempty."
+    },
     "DigestConfig": {
       "properties": {
         "Schedule": {
@@ -1270,7 +1468,7 @@
         },
         "MapURL": {
           "type": "string",
-          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator has given the message a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded."
+          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded."
         },
         "URL": {
           "type": "string",
@@ -1280,6 +1478,15 @@
           "type": "boolean",
           "description": "Should an embed be sent instead of a simpler message?",
           "default": false
+        },
+        "HighlightEmergency": {
+          "type": "boolean",
+          "description": "Color the embed red for an aircraft that is declaring an emergency or squawking 7500, 7600 or 7700, in place of any other color. Needs Embed and an ADS-B annotator.",
+          "default": false
+        },
+        "EmergencyRoleID": {
+          "type": "string",
+          "description": "ID of a role to ping for such a message, with HighlightEmergency."
         },
         "EmbedColorFacetFields": {
           "items": {
@@ -1344,6 +1551,10 @@
               "ACARSProcessor.AircraftLongitude",
               "ACARSProcessor.AirlineName",
               "ACARSProcessor.BlockID",
+              "ACARSProcessor.DecodedAltitudeFeet",
+              "ACARSProcessor.DecodedLatitude",
+              "ACARSProcessor.DecodedLongitude",
+              "ACARSProcessor.DecodedPositionSource",
               "ACARSProcessor.DepartureAirport",
               "ACARSProcessor.DestinationAirport",
               "ACARSProcessor.ETA",
@@ -1373,6 +1584,7 @@
               "ACARSProcessor.LLMTranslation",
               "ACARSProcessor.LLMYesNoQuestionAnswer",
               "ACARSProcessor.Label",
+              "ACARSProcessor.LabelDescription",
               "ACARSProcessor.Libacars",
               "ACARSProcessor.MFI",
               "ACARSProcessor.MessageNumber",
@@ -1392,6 +1604,8 @@
               "ACARSProcessor.ThumbnailLink",
               "ACARSProcessor.TrackingLink",
               "ACARSProcessor.TranslateLink",
+              "ACARSProcessor.TranslatedText",
+              "ACARSProcessor.Translation",
               "ACARSProcessor.UnixTimestamp",
               "ACARSProcessor.UnixTimestampMs",
               "ACARSProcessor.WheelsOffTime",
@@ -1473,9 +1687,12 @@
               "ADSBProvidersAnnotator.GoogleMapsLink",
               "ADSBProvidersAnnotator.GroundSpeedKnots",
               "ADSBProvidersAnnotator.Hex",
+              "ADSBProvidersAnnotator.Interesting",
+              "ADSBProvidersAnnotator.LADD",
               "ADSBProvidersAnnotator.Latitude",
               "ADSBProvidersAnnotator.Longitude",
               "ADSBProvidersAnnotator.MessageCount",
+              "ADSBProvidersAnnotator.Military",
               "ADSBProvidersAnnotator.NACP",
               "ADSBProvidersAnnotator.NACV",
               "ADSBProvidersAnnotator.NICBarometric",
@@ -1484,6 +1701,7 @@
               "ADSBProvidersAnnotator.NavQNH",
               "ADSBProvidersAnnotator.NavigationIntegrityCategory",
               "ADSBProvidersAnnotator.OSMLink",
+              "ADSBProvidersAnnotator.PIA",
               "ADSBProvidersAnnotator.RSSISignalPowerdBm",
               "ADSBProvidersAnnotator.RadiusOfContainment",
               "ADSBProvidersAnnotator.Registration",
@@ -1579,6 +1797,7 @@
               "LLMAnnotator.Summary",
               "LLMAnnotator.Translation",
               "LLMAnnotator.YesNoQuestionAnswer",
+              "LabelAnnotator.LabelDescription",
               "Tar1090Annotator.ADSBExchangeLink",
               "Tar1090Annotator.AircraftDescription",
               "Tar1090Annotator.AircraftDistanceKm",
@@ -1603,9 +1822,12 @@
               "Tar1090Annotator.GoogleMapsLink",
               "Tar1090Annotator.GroundSpeedKnots",
               "Tar1090Annotator.Hex",
+              "Tar1090Annotator.Interesting",
+              "Tar1090Annotator.LADD",
               "Tar1090Annotator.Latitude",
               "Tar1090Annotator.Longitude",
               "Tar1090Annotator.MessageCount",
+              "Tar1090Annotator.Military",
               "Tar1090Annotator.NACP",
               "Tar1090Annotator.NACV",
               "Tar1090Annotator.NICBarometric",
@@ -1614,6 +1836,7 @@
               "Tar1090Annotator.NavQNH",
               "Tar1090Annotator.NavigationIntegrityCategory",
               "Tar1090Annotator.OSMLink",
+              "Tar1090Annotator.PIA",
               "Tar1090Annotator.RSSISignalPowerdBm",
               "Tar1090Annotator.RadiusOfContainment",
               "Tar1090Annotator.Registration",
@@ -1681,6 +1904,16 @@
               "VDLM2Message.VDL2.Station",
               "VDLM2Message.VDL2.Timestamp.Microseconds",
               "VDLM2Message.VDL2.Timestamp.UnixTimestamp",
+              "WatchlistAnnotator.CMPG",
+              "WatchlistAnnotator.Category",
+              "WatchlistAnnotator.Credit",
+              "WatchlistAnnotator.Hit",
+              "WatchlistAnnotator.Link",
+              "WatchlistAnnotator.Operator",
+              "WatchlistAnnotator.Tag1",
+              "WatchlistAnnotator.Tag2",
+              "WatchlistAnnotator.Tag3",
+              "WatchlistAnnotator.Type",
               "WeatherAnnotator.FlightCategory",
               "WeatherAnnotator.METAR",
               "WeatherAnnotator.Source",
@@ -1748,6 +1981,10 @@
             "ACARSProcessor.AircraftLongitude",
             "ACARSProcessor.AirlineName",
             "ACARSProcessor.BlockID",
+            "ACARSProcessor.DecodedAltitudeFeet",
+            "ACARSProcessor.DecodedLatitude",
+            "ACARSProcessor.DecodedLongitude",
+            "ACARSProcessor.DecodedPositionSource",
             "ACARSProcessor.DepartureAirport",
             "ACARSProcessor.DestinationAirport",
             "ACARSProcessor.ETA",
@@ -1777,6 +2014,7 @@
             "ACARSProcessor.LLMTranslation",
             "ACARSProcessor.LLMYesNoQuestionAnswer",
             "ACARSProcessor.Label",
+            "ACARSProcessor.LabelDescription",
             "ACARSProcessor.Libacars",
             "ACARSProcessor.MFI",
             "ACARSProcessor.MessageNumber",
@@ -1796,6 +2034,8 @@
             "ACARSProcessor.ThumbnailLink",
             "ACARSProcessor.TrackingLink",
             "ACARSProcessor.TranslateLink",
+            "ACARSProcessor.TranslatedText",
+            "ACARSProcessor.Translation",
             "ACARSProcessor.UnixTimestamp",
             "ACARSProcessor.UnixTimestampMs",
             "ACARSProcessor.WheelsOffTime",
@@ -1877,9 +2117,12 @@
             "ADSBProvidersAnnotator.GoogleMapsLink",
             "ADSBProvidersAnnotator.GroundSpeedKnots",
             "ADSBProvidersAnnotator.Hex",
+            "ADSBProvidersAnnotator.Interesting",
+            "ADSBProvidersAnnotator.LADD",
             "ADSBProvidersAnnotator.Latitude",
             "ADSBProvidersAnnotator.Longitude",
             "ADSBProvidersAnnotator.MessageCount",
+            "ADSBProvidersAnnotator.Military",
             "ADSBProvidersAnnotator.NACP",
             "ADSBProvidersAnnotator.NACV",
             "ADSBProvidersAnnotator.NICBarometric",
@@ -1888,6 +2131,7 @@
             "ADSBProvidersAnnotator.NavQNH",
             "ADSBProvidersAnnotator.NavigationIntegrityCategory",
             "ADSBProvidersAnnotator.OSMLink",
+            "ADSBProvidersAnnotator.PIA",
             "ADSBProvidersAnnotator.RSSISignalPowerdBm",
             "ADSBProvidersAnnotator.RadiusOfContainment",
             "ADSBProvidersAnnotator.Registration",
@@ -1983,6 +2227,7 @@
             "LLMAnnotator.Summary",
             "LLMAnnotator.Translation",
             "LLMAnnotator.YesNoQuestionAnswer",
+            "LabelAnnotator.LabelDescription",
             "Tar1090Annotator.ADSBExchangeLink",
             "Tar1090Annotator.AircraftDescription",
             "Tar1090Annotator.AircraftDistanceKm",
@@ -2007,9 +2252,12 @@
             "Tar1090Annotator.GoogleMapsLink",
             "Tar1090Annotator.GroundSpeedKnots",
             "Tar1090Annotator.Hex",
+            "Tar1090Annotator.Interesting",
+            "Tar1090Annotator.LADD",
             "Tar1090Annotator.Latitude",
             "Tar1090Annotator.Longitude",
             "Tar1090Annotator.MessageCount",
+            "Tar1090Annotator.Military",
             "Tar1090Annotator.NACP",
             "Tar1090Annotator.NACV",
             "Tar1090Annotator.NICBarometric",
@@ -2018,6 +2266,7 @@
             "Tar1090Annotator.NavQNH",
             "Tar1090Annotator.NavigationIntegrityCategory",
             "Tar1090Annotator.OSMLink",
+            "Tar1090Annotator.PIA",
             "Tar1090Annotator.RSSISignalPowerdBm",
             "Tar1090Annotator.RadiusOfContainment",
             "Tar1090Annotator.Registration",
@@ -2085,6 +2334,16 @@
             "VDLM2Message.VDL2.Station",
             "VDLM2Message.VDL2.Timestamp.Microseconds",
             "VDLM2Message.VDL2.Timestamp.UnixTimestamp",
+            "WatchlistAnnotator.CMPG",
+            "WatchlistAnnotator.Category",
+            "WatchlistAnnotator.Credit",
+            "WatchlistAnnotator.Hit",
+            "WatchlistAnnotator.Link",
+            "WatchlistAnnotator.Operator",
+            "WatchlistAnnotator.Tag1",
+            "WatchlistAnnotator.Tag2",
+            "WatchlistAnnotator.Tag3",
+            "WatchlistAnnotator.Type",
             "WeatherAnnotator.FlightCategory",
             "WeatherAnnotator.METAR",
             "WeatherAnnotator.Source",
@@ -2178,15 +2437,74 @@
         "Enabled"
       ]
     },
+    "FieldCondition": {
+      "properties": {
+        "Field": {
+          "type": "string",
+          "description": "The field, such as ACARSProcessor.Label. One the message does not have meets no condition.",
+          "examples": [
+            "ACARSProcessor.Label"
+          ]
+        },
+        "Op": {
+          "type": "string",
+          "enum": [
+            "eq",
+            "in",
+            "regex",
+            "gt",
+            "gte",
+            "lt",
+            "lte",
+            "nonempty"
+          ],
+          "description": "eq (equal to Value), in (equal to one of Values), regex (Value matches), gt, gte, lt, lte (a number compared with Value) or nonempty. eq and in compare numbers where the field holds a number, and text exactly otherwise."
+        },
+        "Value": {
+          "type": "string",
+          "description": "What the field is compared with."
+        },
+        "Values": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "The values for in."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Field",
+        "Op"
+      ],
+      "description": "FieldCondition is one thing a field of the message has to be."
+    },
     "FilterStep": {
       "properties": {
         "Builtin": {
           "$ref": "#/$defs/BuiltinFilter",
           "description": "Built-in filters"
         },
+        "Geofence": {
+          "$ref": "#/$defs/GeofenceFilter",
+          "description": "Pass messages by where their aircraft is. It runs after Builtin and before LLM and Cooldown."
+        },
         "LLM": {
           "$ref": "#/$defs/LLMFilter",
           "description": "Ask a language model whether a message matches what you describe. It runs after the built-in filters. It drops a message with no text without asking, unless Shadow is set."
+        },
+        "Cooldown": {
+          "$ref": "#/$defs/CooldownFilter",
+          "description": "Let only so many messages of one aircraft, flight or station through in a time."
+        },
+        "Unless": {
+          "$ref": "#/$defs/BuiltinFilter",
+          "description": "Keep a message Builtin would drop if it passes every option here. An option that cannot be checked does not keep it. Cooldown still applies to what is kept."
+        },
+        "SkipRemainingFilters": {
+          "type": "boolean",
+          "description": "When the step's filters keep a message with every option checked, do not run the filters of later steps on it. Their SelectedFields still apply."
         },
         "SelectedFields": {
           "items": {
@@ -2247,6 +2565,69 @@
         "Address"
       ]
     },
+    "GeofenceFilter": {
+      "properties": {
+        "Zones": {
+          "items": {
+            "$ref": "#/$defs/GeofenceZone"
+          },
+          "type": "array",
+          "description": "The places."
+        },
+        "Mode": {
+          "type": "string",
+          "enum": [
+            "inside",
+            "outside",
+            "enter",
+            "exit"
+          ],
+          "description": "inside passes messages from in any zone, outside those from in none. enter and exit pass only the message with which an aircraft is first seen in, or first seen out of, a zone it was on the other side of."
+        },
+        "FilterOnFailure": {
+          "type": "boolean",
+          "description": "Whether or not to filter a message without a position under inside and outside. By default it is not filtered. enter and exit always filter it: it is no crossing."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "GeofenceFilter passes messages by where their aircraft is. The position is the\none decoded from the message, unless a ground station sent it, or else the one\nan earlier ADS-B annotator gave."
+    },
+    "GeofenceZone": {
+      "properties": {
+        "Name": {
+          "type": "string",
+          "description": "Used in the log.",
+          "examples": [
+            "home"
+          ]
+        },
+        "Center": {
+          "type": "string",
+          "description": "The middle of a circle, as LAT,LON."
+        },
+        "RadiusNm": {
+          "type": "number",
+          "description": "The circle's radius in nautical miles.",
+          "examples": [
+            25
+          ]
+        },
+        "Polygon": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "The corners of a polygon, in order, each as LAT,LON. An edge goes the short way round, so one from longitude 179 to -179 crosses the antimeridian. An edge that would span 180 degrees or more needs a corner along it."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Name"
+      ],
+      "description": "GeofenceZone is a circle (Center and RadiusNm) or a polygon."
+    },
     "GroundStationAnnotator": {
       "properties": {
         "File": {
@@ -2282,6 +2663,10 @@
           "examples": [
             "127.0.0.1:8080"
           ]
+        },
+        "Tracks": {
+          "type": "boolean",
+          "description": "Keep every position a message or an ADS-B annotator gives, in the database, and serve them: /api/tracks lists the aircraft, and /api/tracks/{tail or ICAO} gives one as GeoJSON. Positions are deleted with messages (Database.RetentionDays; without a database, after a day and at a stop). Needs Address."
         }
       },
       "additionalProperties": false,
@@ -2302,6 +2687,11 @@
           "type": "array",
           "description": "Messages with one of these ACARS labels are dropped. Unset means _d, Q0 and SQ, which carry no content. An empty list ([]) drops no labels."
         },
+        "DropBlankText": {
+          "type": "boolean",
+          "description": "Drop ACARS messages with no text, before they are saved. Frames kept for their CPDLC, ADS-C, XID or X.25 data are not affected.",
+          "default": false
+        },
         "DropOutOfSequence": {
           "type": "boolean",
           "description": "Drop blocks the decoder received out of sequence. When kept (the default) they are marked partial.",
@@ -2321,6 +2711,17 @@
           "type": "boolean",
           "description": "Keep VDLM2 frames without ACARS text that carry decoded CPDLC or ADS-C.",
           "default": false
+        },
+        "KeepCPDLCAcknowledgments": {
+          "type": "boolean",
+          "description": "Keep CPDLC replies with nothing but WILCO or ROGER in them. By default they are dropped; a reply that says anything more is always kept.",
+          "default": false
+        },
+        "WaitForLongestSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "For feeds that send no block status (assstat or reassembly): hold each block this many seconds and keep only its longest copy. 0, the default, is off. Messages with a status, or without a tail code and message number, do not wait.",
+          "default": 0
         },
         "KeepXID": {
           "type": "boolean",
@@ -2598,6 +2999,38 @@
       "type": "object",
       "description": "LLMSettings are the limits shared by every LLM filter and annotator."
     },
+    "LabelAnnotator": {
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "description": "Add LabelDescription to messages whose label is known.",
+          "default": false
+        },
+        "Descriptions": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object",
+          "description": "Your own descriptions by label, which add to or replace the built-in ones."
+        },
+        "SelectedFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only provide these fields to future steps.",
+          "examples": [
+            [
+              "ACARSProcessor.LabelDescription",
+              "LabelAnnotator.LabelDescription"
+            ]
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "LabelAnnotator says what a message's label is for."
+    },
     "MQTTReceiver": {
       "properties": {
         "Public": {
@@ -2683,7 +3116,7 @@
         },
         "MapURL": {
           "type": "string",
-          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator has given the message a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded."
+          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded."
         },
         "Server": {
           "type": "string",
@@ -2836,6 +3269,10 @@
           "$ref": "#/$defs/AnnotateStep",
           "description": "Add annotations from one or more annotators in this step"
         },
+        "Redact": {
+          "$ref": "#/$defs/RedactStep",
+          "description": "Take out what could name a person or an aircraft before this and later steps send"
+        },
         "Send": {
           "$ref": "#/$defs/ReceiverStep",
           "description": "Send the message to one or more receivers in this step"
@@ -2895,6 +3332,47 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "RedactStep": {
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "description": "Redact messages that pass this step's filters, after its annotators. A public receiver in this or a later step then needs no AllowUnredactedPublic, unless a later step annotates again.",
+          "default": false
+        },
+        "Identifiers": {
+          "type": "string",
+          "enum": [
+            "remove",
+            "hash"
+          ],
+          "description": "What happens to the tail code, flight number and ICAO address: remove (the default), or hash, which puts the same made-up value for the same aircraft.",
+          "default": "remove"
+        },
+        "Salt": {
+          "type": "string",
+          "description": "Secret for hash, at least 16 characters, so that the values cannot be worked out from the list of aircraft. May be file:PATH."
+        },
+        "Text": {
+          "type": "string",
+          "enum": [
+            "mask",
+            "remove"
+          ],
+          "description": "What happens to the message text: mask (the default) hides what looks personal, remove drops it all. Masking is a best effort and does not find every name.",
+          "default": "mask"
+        },
+        "Patterns": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Regular expressions of your own to mask in the text."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "RedactStep takes out of a message what could name a person or an aircraft.\nOnly a short list of fields is left, so everything else is gone, whatever\nadded it: the source, an annotator or a decoder. It applies to what this and\nlater steps send."
+    },
     "Tar1090Annotator": {
       "properties": {
         "URL": {
@@ -2911,6 +3389,11 @@
         "ReferenceGeolocation": {
           "type": "string",
           "description": "Geolocation to use for distance calculations (LAT,LON)."
+        },
+        "DatabaseFlags": {
+          "type": "boolean",
+          "description": "Add Military, Interesting, PIA and LADD from tar1090's aircraft database.",
+          "default": false
         },
         "SelectedFields": {
           "items": {
@@ -2957,9 +3440,12 @@
               "Tar1090Annotator.GoogleMapsLink",
               "Tar1090Annotator.GroundSpeedKnots",
               "Tar1090Annotator.Hex",
+              "Tar1090Annotator.Interesting",
+              "Tar1090Annotator.LADD",
               "Tar1090Annotator.Latitude",
               "Tar1090Annotator.Longitude",
               "Tar1090Annotator.MessageCount",
+              "Tar1090Annotator.Military",
               "Tar1090Annotator.NACP",
               "Tar1090Annotator.NACV",
               "Tar1090Annotator.NICBarometric",
@@ -2968,6 +3454,7 @@
               "Tar1090Annotator.NavQNH",
               "Tar1090Annotator.NavigationIntegrityCategory",
               "Tar1090Annotator.OSMLink",
+              "Tar1090Annotator.PIA",
               "Tar1090Annotator.RSSISignalPowerdBm",
               "Tar1090Annotator.RadiusOfContainment",
               "Tar1090Annotator.Registration",
@@ -3087,6 +3574,10 @@
               "ACARSProcessor.ACARSDramaTailNumberLink",
               "ACARSProcessor.ARINC622",
               "ACARSProcessor.BlockID",
+              "ACARSProcessor.DecodedAltitudeFeet",
+              "ACARSProcessor.DecodedLatitude",
+              "ACARSProcessor.DecodedLongitude",
+              "ACARSProcessor.DecodedPositionSource",
               "ACARSProcessor.FlightNumber",
               "ACARSProcessor.FrequencyHz",
               "ACARSProcessor.FrequencyMHz",
@@ -3110,6 +3601,8 @@
               "ACARSProcessor.ThumbnailLink",
               "ACARSProcessor.TrackingLink",
               "ACARSProcessor.TranslateLink",
+              "ACARSProcessor.TranslatedText",
+              "ACARSProcessor.Translation",
               "ACARSProcessor.UnixTimestamp",
               "ACARSProcessor.UnixTimestampMs",
               "ACARSProcessor.X25",
@@ -3176,6 +3669,52 @@
       "required": [
         "Port"
       ]
+    },
+    "WatchlistAnnotator": {
+      "properties": {
+        "Path": {
+          "type": "string",
+          "description": "Path of the list, a CSV file. A relative path that is not in the working folder is taken from the config file's folder. Set this or URL."
+        },
+        "URL": {
+          "type": "string",
+          "description": "Address to download the list from, such as https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv. The list is under its own licence: see THIRD_PARTY_DATA.md."
+        },
+        "CacheFile": {
+          "type": "string",
+          "description": "Where a downloaded list is kept, so that it is there after a restart and when the service is not. Unset means plane-alert-db.csv beside the config file. A mark of the URL is added to the name, as in plane-alert-db-1a2b3c4d.csv."
+        },
+        "RefreshHours": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How often to look for a new list, in hours. Unset means 168, a week.",
+          "default": 168
+        },
+        "SelectedFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only provide these fields to future steps.",
+          "examples": [
+            [
+              "WatchlistAnnotator.CMPG",
+              "WatchlistAnnotator.Category",
+              "WatchlistAnnotator.Credit",
+              "WatchlistAnnotator.Hit",
+              "WatchlistAnnotator.Link",
+              "WatchlistAnnotator.Operator",
+              "WatchlistAnnotator.Tag1",
+              "WatchlistAnnotator.Tag2",
+              "WatchlistAnnotator.Tag3",
+              "WatchlistAnnotator.Type"
+            ]
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "WatchlistAnnotator marks aircraft that are in a list in the format of\nplane-alert-db."
     },
     "WeatherAnnotator": {
       "properties": {
@@ -3287,6 +3826,54 @@
         "Name",
         "Value"
       ]
+    },
+    "WordAlert": {
+      "properties": {
+        "Words": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Words or phrases to find as whole words, whatever their case. Characters such as / - and + mean themselves."
+        },
+        "Packs": {
+          "items": {
+            "type": "string",
+            "enum": [
+              "emergency",
+              "medical",
+              "diversion",
+              "maintenance"
+            ]
+          },
+          "type": "array",
+          "description": "Built-in word lists to add to Words: emergency, medical, diversion or maintenance."
+        },
+        "Regexes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Regular expressions, matched as written. Start one with (?i) to ignore case."
+        },
+        "SkipLabels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Do not look in messages with these labels."
+        },
+        "ExcludePhrases": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Phrases to leave out of the text before looking, such as no smoking. Matched like Words."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "WordAlert is a set of words to look for in the text of a message."
     }
   }
 }

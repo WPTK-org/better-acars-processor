@@ -97,11 +97,17 @@ func LoadConfig() (warnings []string, err error) {
 		if b := &config.Steps[i].Filter.Builtin; b.DuplicateWindowSeconds > 0 {
 			b.duplicates = newDuplicateMemory()
 		}
+		if g := &config.Steps[i].Filter.Geofence; g.Configured() {
+			g.memory = newZoneMemory()
+		}
+		if cooldown := &config.Steps[i].Filter.Cooldown; cooldown.Configured() {
+			cooldown.memory = newCooldownMemory()
+		}
 	}
 
 	// Since the regexes will stay the same, compile them once rather than every time a regex step is called
 	if err := compileRegexes(config); err != nil {
-		invalid = errors.Join(invalid, fmt.Errorf("bad regex in %s:\n%w", configFilePath, err))
+		invalid = errors.Join(invalid, fmt.Errorf("bad regex or expression in %s:\n%w", configFilePath, err))
 	}
 	return warnings, errors.Join(decodeErr, invalid)
 }
@@ -110,6 +116,12 @@ func LoadConfig() (warnings []string, err error) {
 func checkOptions(c Config) (errs error) {
 	s := c.ACARSProcessorSettings
 	errs = errors.Join(checkSettings(s), checkDigest(c))
+	for i, step := range c.Steps {
+		for _, err := range step.Filter.checkStep() {
+			errs = errors.Join(errs, fmt.Errorf("step %d: %w", i+1, err))
+		}
+	}
+	errs = errors.Join(errs, checkAfterRedaction(c))
 	for _, group := range c.moduleGroups() {
 		for _, m := range group.modules {
 			info := m.info()
@@ -126,8 +138,8 @@ func checkOptions(c Config) (errs error) {
 				}
 			}
 			if r, ok := m.(Receiver); ok {
-				if r.unredactedPublic() {
-					problems = append(problems, fmt.Errorf("%s is Public and messages are sent as received: set AllowUnredactedPublic: true there to accept that", info.block))
+				if r.unredactedPublic() && (!group.redacted || !redactable(r)) {
+					problems = append(problems, fmt.Errorf("%s is Public and messages reach it as received: %s, or set AllowUnredactedPublic: true there to accept that", info.block, howToRedact(r, group.name)))
 				}
 				if _, err := r.delay(); err != nil {
 					problems = append(problems, fmt.Errorf("%s: Delay: %w", info.block, err))
@@ -188,6 +200,9 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 			fail("HTTPServer.Address %q is not HOST:PORT such as 127.0.0.1:8080", address)
 		}
 	}
+	if s.HTTPServer.Tracks && s.HTTPServer.Address == "" {
+		fail("HTTPServer.Tracks needs HTTPServer.Address")
+	}
 	for _, number := range []struct {
 		name       string
 		value, max int
@@ -198,6 +213,7 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 		{"LLM.MaxConcurrentCalls", s.LLM.MaxConcurrentCalls, 100},
 		{"LLM.DailyRequestLimit", s.LLM.DailyRequestLimit, math.MaxInt32},
 		{"LLM.DailyTokenLimit", s.LLM.DailyTokenLimit, math.MaxInt32},
+		{"ACARSHub.Intake.WaitForLongestSeconds", s.ACARSHub.Intake.WaitForLongestSeconds, 60},
 		{"ACARSHub.MaxConcurrentRequests", s.ACARSHub.MaxConcurrentRequests, math.MaxInt32},
 		{"ACARSHub.ACARS.Port", s.ACARSHub.ACARS.Port, 65535},
 		{"ACARSHub.VDLM2.Port", s.ACARSHub.VDLM2.Port, 65535},
@@ -258,43 +274,72 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 // the filters only know the new names. checkKeys reports the old names.
 func renameOldOptions(c *Config) (warnings []string) {
 	for i := range c.Steps {
-		b := &c.Steps[i].Filter.Builtin
-		rename := func(oldName, newName string, oldValue, newValue **float64) {
-			if *oldValue == nil {
-				return
+		for _, b := range c.Steps[i].Filter.builtins() {
+			rename := func(oldName, newName string, oldValue, newValue **float64) {
+				if *oldValue == nil {
+					return
+				}
+				if *newValue == nil {
+					*newValue = *oldValue
+				} else {
+					warnings = append(warnings, fmt.Sprintf("step %d: both %s and %s are set, using %s", i+1, oldName, newName, newName))
+				}
+				*oldValue = nil
 			}
-			if *newValue == nil {
-				*newValue = *oldValue
-			} else {
-				warnings = append(warnings, fmt.Sprintf("step %d: both %s and %s are set, using %s", i+1, oldName, newName, newName))
-			}
-			*oldValue = nil
+			rename("AboveSignaldBm", "AboveSignaldB", &b.AboveSignaldBm, &b.AboveSignaldB)
+			rename("BelowSignaldBm", "BelowSignaldB", &b.BelowSignaldBm, &b.BelowSignaldB)
 		}
-		rename("AboveSignaldBm", "AboveSignaldB", &b.AboveSignaldBm, &b.AboveSignaldB)
-		rename("BelowSignaldBm", "BelowSignaldB", &b.BelowSignaldBm, &b.BelowSignaldB)
 	}
 	return warnings
 }
 
-// compileRegexes fills CompiledRegexes with every regex the filter steps use
-// and reports each one that does not compile.
+// compileRegexes compiles every regex and expression the filter steps use and
+// reports each one that does not compile.
 func compileRegexes(c Config) (errs error) {
 	for i, step := range c.Steps {
-		builtin := step.Filter.Builtin
-		for option, terms := range map[string][]string{
-			"RequireRegexMatches":    builtin.RequireRegexMatches.Terms,
-			"RequireAllRegexMatches": builtin.RequireAllRegexMatches,
-		} {
-			for _, term := range terms {
-				if CompiledRegexes[term] != nil {
-					continue
+		for _, pattern := range step.Redact.Patterns {
+			exp, err := regexp.Compile(pattern)
+			if err != nil {
+				errs = errors.Join(errs, fmt.Errorf("step %d: Redact.Patterns: %q: %w", i+1, pattern, err))
+				continue
+			}
+			CompiledRegexes[pattern] = exp
+		}
+	}
+	for i := range c.Steps {
+		for _, builtin := range c.Steps[i].Filter.builtins() {
+			var fieldPatterns []string
+			for _, c := range builtin.Fields {
+				if c.Op == "regex" {
+					fieldPatterns = append(fieldPatterns, c.Value)
 				}
-				exp, err := regexp.Compile(term)
-				if err != nil {
-					errs = errors.Join(errs, fmt.Errorf("step %d: %s: %q: %w", i+1, option, term, err))
-					continue
+			}
+			if builtin.Expression != "" {
+				if _, err := compileExpression(builtin.Expression); err != nil {
+					errs = errors.Join(errs, fmt.Errorf("step %d: Expression: %w", i+1, err))
 				}
-				CompiledRegexes[term] = exp
+			}
+			var wordPatterns []string
+			for _, a := range builtin.WordAlerts {
+				wordPatterns = append(wordPatterns, a.Regexes...)
+			}
+			for option, terms := range map[string][]string{
+				"WordAlerts":             wordPatterns,
+				"Fields":                 fieldPatterns,
+				"RequireRegexMatches":    builtin.RequireRegexMatches.Terms,
+				"RequireAllRegexMatches": builtin.RequireAllRegexMatches,
+			} {
+				for _, term := range terms {
+					if CompiledRegexes[term] != nil {
+						continue
+					}
+					exp, err := regexp.Compile(term)
+					if err != nil {
+						errs = errors.Join(errs, fmt.Errorf("step %d: %s: %q: %w", i+1, option, term, err))
+						continue
+					}
+					CompiledRegexes[term] = exp
+				}
 			}
 		}
 	}
@@ -325,12 +370,17 @@ func (c *Config) forwards() bool {
 type moduleGroup struct {
 	name    string
 	modules []Module
+	// The messages its receivers get have been redacted.
+	redacted bool
 }
 
 // moduleGroups is every module the config can set, by where it is.
 func (c *Config) moduleGroups() (groups []moduleGroup) {
+	var redacted bool
 	for i := range c.Steps {
-		groups = append(groups, moduleGroup{fmt.Sprintf("step %d", i+1), c.Steps[i].modules()})
+		step := &c.Steps[i]
+		redacted = step.redactedAfter(redacted)
+		groups = append(groups, moduleGroup{fmt.Sprintf("step %d", i+1), step.modules(), redacted})
 	}
 	digest := moduleGroup{name: "digest"}
 	for _, m := range c.Digest.Send.modules() {
@@ -523,6 +573,10 @@ type Delivery struct {
 	skipped *bool
 	// Closed to end the waits of a delayed send. nil for any other.
 	stop <-chan struct{}
+	// Message was redacted and has had nothing added since.
+	redacted bool
+	// A step redacted it, so there is nothing to look the aircraft up by.
+	anonymised bool
 }
 
 // A Deleter is a receiver that can take down what it posted.
@@ -535,6 +589,8 @@ type ProcessingStep struct {
 	Filter FilterStep `json:",omitempty"`
 	// Add annotations from one or more annotators in this step
 	Annotate AnnotateStep `json:",omitempty"`
+	// Take out what could name a person or an aircraft before this and later steps send
+	Redact RedactStep `json:",omitempty"`
 	// Send the message to one or more receivers in this step
 	Send ReceiverStep `json:",omitempty"`
 }
@@ -542,8 +598,16 @@ type ProcessingStep struct {
 type FilterStep struct {
 	// Built-in filters
 	Builtin BuiltinFilter
+	// Pass messages by where their aircraft is. It runs after Builtin and before LLM and Cooldown.
+	Geofence GeofenceFilter `json:",omitempty"`
 	// Ask a language model whether a message matches what you describe. It runs after the built-in filters. It drops a message with no text without asking, unless Shadow is set.
 	LLM LLMFilter
+	// Let only so many messages of one aircraft, flight or station through in a time.
+	Cooldown CooldownFilter `json:",omitempty"`
+	// Keep a message Builtin would drop if it passes every option here. An option that cannot be checked does not keep it. Cooldown still applies to what is kept.
+	Unless *BuiltinFilter `json:",omitempty"`
+	// When the step's filters keep a message with every option checked, do not run the filters of later steps on it. Their SelectedFields still apply.
+	SkipRemainingFilters bool `json:",omitempty" default:"false"`
 	// Remove all but these fields for this filter step. You can have a filter step that only selects fields.
 	SelectedFields []string
 }
@@ -571,6 +635,10 @@ type AnnotateStep struct {
 	Weather WeatherAnnotator
 	// Name the ground station a VDL2 message was sent to, from your file.
 	GroundStation GroundStationAnnotator
+	// Say what a message's label is for.
+	Label LabelAnnotator `json:",omitempty"`
+	// Mark aircraft that are in a list such as plane-alert-db.
+	Watchlist WatchlistAnnotator `json:",omitempty"`
 	// Ask a language model to explain, translate, extract from or score the message. It runs after the other annotators.
 	LLM LLMAnnotator
 }
@@ -591,6 +659,7 @@ func (s *ProcessingStep) modules() (modules []Module) {
 	for _, m := range s.Annotate.modules() {
 		modules = append(modules, m)
 	}
+	modules = append(modules, &s.Redact)
 	for _, m := range s.Send.modules() {
 		modules = append(modules, m)
 	}

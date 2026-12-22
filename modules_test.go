@@ -27,6 +27,11 @@ func TestEveryModuleIsListed(t *testing.T) {
 			}
 		}
 	}
+	// Redact is a module that is not one of a kind.
+	blocks++
+	if listed[Module(&step.Redact)] != "Redact" {
+		t.Errorf("ProcessingStep.Redact is listed as %q", listed[Module(&step.Redact)])
+	}
 	if blocks != len(listed) {
 		t.Errorf("%d modules listed, the steps have %d", len(listed), blocks)
 	}

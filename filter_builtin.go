@@ -71,16 +71,46 @@ type BuiltinFilter struct {
 	// Inverse logic (for example, Inverse: true, HasText: true means messages with text are FILTERED).
 	// It does not apply to an option that cannot be checked.
 	Invert bool `json:",omitempty" default:"false"`
+	// Turn the result of all the options together around: filter the message only if it would otherwise have passed. Unlike Invert, which turns each option around on its own. If an option cannot be checked and none of the others filters, FilterOnFailure decides.
+	InvertResult bool `json:",omitempty" default:"false"`
 	// Generic Filters
 	//
 	// Only process messages with text included (false: only messages without text).
 	HasText *bool `json:",omitempty" default:"false"`
+	// Only process messages whose text has at least this many characters (0: off).
+	MinTextLength int `json:",omitempty" jsonschema:"minimum=0" default:"10"`
+	// Only process messages whose text has at most this many characters (0: off).
+	MaxTextLength int `json:",omitempty" jsonschema:"minimum=0" default:"2000"`
 	// Only process messages that have this tail code.
 	TailCode string `json:",omitempty" default:"N999AP"`
-	// Only process messages that have one of these labels
+	// Only process messages that have one of these labels. group:link, group:oooi, group:atc and group:freetext stand for sets of them.
 	Labels []string `json:",omitempty" default:"[H1]"`
+	// Only process messages of one of these kinds, from the ACARSProcessor.Kind field: ACARS, CPDLC, ADS-C, XID or X25.
+	Kinds []string `json:",omitempty" default:"[CPDLC,ADS-C]"`
 	// Only process messages that have this flight number.
 	FlightNumber string `json:",omitempty" default:"N999AP"`
+	// Only process messages with one of these tail codes. In this and the other lists case does not matter, and in tail codes neither do hyphens, periods and spaces.
+	TailCodes []string `json:",omitempty" default:"[N999AP,G-ABCD]"`
+	// Filter messages with one of these tail codes.
+	ExcludeTailCodes []string `json:",omitempty" default:"[N998AP]"`
+	// Only process messages with one of these flight numbers, written as they are received.
+	FlightNumbers []string `json:",omitempty" default:"[XY0001]"`
+	// Filter messages with one of these flight numbers.
+	ExcludeFlightNumbers []string `json:",omitempty" default:"[XY0002]"`
+	// Only process messages whose flight number starts with one of these, such as an airline code.
+	FlightPrefixes []string `json:",omitempty" default:"[XY]"`
+	// Filter messages whose flight number starts with one of these.
+	ExcludeFlightPrefixes []string `json:",omitempty" default:"[ZZ]"`
+	// Only process messages with one of these station IDs.
+	StationIDs []string `json:",omitempty" default:"[N12346]"`
+	// Filter messages with one of these station IDs.
+	ExcludeStationIDs []string `json:",omitempty" default:"[N12347]"`
+	// Filter messages that have one of these labels.
+	ExcludeLabels []string `json:",omitempty" default:"[SA]"`
+	// Only process messages whose fields meet every one of these conditions, such as one an annotator added.
+	Fields []FieldCondition `json:",omitempty"`
+	// Only process messages for which this expression (https://expr-lang.org) is true. It reads Text, Label, TailCode, FlightNumber, ICAO, StationID, From, Kind, DistanceNm, DistanceMi, SignalLeveldB, FrequencyMHz, Emergency and fields["any field"].
+	Expression string `json:",omitempty" default:"Label == \"H1\" or Emergency"`
 	// Only process messages that have this ASS Status (ACARS only).
 	ASSStatus string `json:",omitempty" default:"anything"`
 	// Only process messages with a signal level of at least this. The level is in
@@ -116,6 +146,18 @@ type BuiltinFilter struct {
 	// squawking 7500, 7600 or 7700 (false: only those that are not). Requires
 	// ADS-B or tar1090.
 	Emergency *bool `json:",omitempty" default:"true"`
+	// Only process messages from aircraft squawking one of these codes. Requires ADS-B or tar1090.
+	Squawks []string `json:",omitempty" default:"[7500,7600,7700]"`
+	// Only process messages from aircraft reporting one of these emergency states: none, general, lifeguard, minfuel, nordo, unlawful, downed or reserved. Requires ADS-B or tar1090.
+	EmergencyStatus []string `json:",omitempty" default:"[general,minfuel]"`
+	// Only process messages from aircraft the receiver's database marks as military (false: only others). Requires an annotator with DatabaseFlags on.
+	Military *bool `json:",omitempty" default:"true"`
+	// Only process messages from aircraft the database marks as interesting (false: only others). Requires an annotator with DatabaseFlags on.
+	Interesting *bool `json:",omitempty" default:"true"`
+	// Only process messages from aircraft that are in the watchlist (false: only those that are not). Requires the Watchlist annotator in an earlier step.
+	WatchlistHit *bool `json:",omitempty" default:"true"`
+	// Only process messages from listed aircraft with one of these as their Category, CMPG (Civ, Mil, Gov or Pol) or tag. Requires the Watchlist annotator in an earlier step.
+	WatchlistCategories []string `json:",omitempty" default:"[Mil,Flying Doctors]"`
 	// Only process messages that have at least this many valid dictionary words in a row.
 	DictionaryPhraseLengthMinimum int `json:",omitempty" default:"5"`
 	// Only process messages that have common freetext terms in them. This also looks for messages that start with DISP since just containing DISP is not effective for fiding non-automated messages.
@@ -126,6 +168,8 @@ type BuiltinFilter struct {
 		MaximumLookBehind  int     `default:"100"`
 		DontFilterIfLonger bool    `default:"true"`
 	}
+	// Only process messages in which at least one of these word alerts finds something.
+	WordAlerts []WordAlert `json:",omitempty"`
 	// Require all of these terms to be present or else filter the message.
 	RequireAllTerms []string `jsonschema:"example=[LAV,COFFEE]" default:"[LAV,COFFEE]"`
 	// Require at least a certain number of these terms to be present or else filter the message.
@@ -140,6 +184,10 @@ type BuiltinFilter struct {
 		Count int      `jsonschema:"example=1" default:"1"`
 		Terms []string `jsonschema:"example=[.*LAV.*,.*COFFEE.*]" default:"[.*LAV.*,.*COFFEE.*]"`
 	}
+	// Filter a message the decoder had to correct more than this many times (ACARS; acarsdec reports up to 3 repaired errors on a valid message). Any VDLM2 message marked with an error is filtered.
+	MaximumDecodeErrors *int `json:",omitempty" jsonschema:"minimum=0" default:"2"`
+	// Filter a message whose text is more than this share (0 to 1) replacement or unprintable characters (0: off).
+	MaximumGarbledShare float64 `json:",omitempty" jsonschema:"minimum=0,maximum=1" default:"0.2"`
 	// Filter a message already seen in this step within this many seconds (0: off).
 	// Same means the same aircraft (ICAO address, or tail code), label, message
 	// number and text, ignoring line endings. Kept in memory, so it needs no
@@ -165,7 +213,12 @@ func (f BuiltinFilter) Configured() bool {
 }
 
 func (f BuiltinFilter) info() moduleInfo {
-	return moduleInfo{block: "Builtin", problems: checkFilter(f)}
+	info := moduleInfo{block: "Builtin", problems: checkFilter(f)}
+	// Warns about a name no message can have.
+	for _, c := range f.Fields {
+		info.fields = append(info.fields, fieldSetting{"Fields", []string{c.Field}})
+	}
+	return info
 }
 
 // checkFilter reports built-in filter settings that cannot do what they say: a
@@ -175,7 +228,7 @@ func checkFilter(b BuiltinFilter) (errs []error) {
 		errs = append(errs, fmt.Errorf(format, args...))
 	}
 	if !reflect.DeepEqual(b, BuiltinFilter{}) && !slices.ContainsFunc(NonZeroFields(b), func(name string) bool {
-		return name != "FilterOnFailure" && name != "Invert"
+		return !filterSettings[name]
 	}) {
 		fail("the filter sets no check, only how checks behave")
 	}
@@ -184,12 +237,57 @@ func checkFilter(b BuiltinFilter) (errs []error) {
 		terms []string
 	}{
 		{"Labels", b.Labels},
+		{"Squawks", b.Squawks},
+		{"EmergencyStatus", b.EmergencyStatus},
+		{"Kinds", b.Kinds},
 		{"RequireAllTerms", b.RequireAllTerms},
 		{"RequireAllRegexMatches", b.RequireAllRegexMatches},
 	} {
 		if list.terms != nil && len(list.terms) == 0 {
 			fail("%s: the list is empty", list.name)
 		}
+	}
+	for name, labels := range map[string][]string{"Labels": b.Labels, "ExcludeLabels": b.ExcludeLabels} {
+		if err := checkLabels(labels); err != nil {
+			fail("%s: %w", name, err)
+		}
+	}
+	for name, terms := range b.listOptions() {
+		if terms != nil && len(terms) == 0 {
+			fail("%s: the list is empty", name)
+		}
+		if slices.ContainsFunc(terms, func(t string) bool { return strings.TrimSpace(t) == "" }) {
+			fail("%s: the list has an empty entry", name)
+		}
+	}
+	if b.Fields != nil && len(b.Fields) == 0 {
+		fail("Fields: the list is empty")
+	}
+	for i, c := range b.Fields {
+		if err := c.check(); err != nil {
+			fail("Fields[%d]: %w", i, err)
+		}
+	}
+	for _, squawk := range b.Squawks {
+		if len(squawk) != 4 || strings.Trim(squawk, "01234567") != "" {
+			fail("Squawks: %q is not four digits from 0 to 7", squawk)
+		}
+	}
+	for _, state := range b.EmergencyStatus {
+		if !slices.ContainsFunc(emergencyStates, func(s string) bool { return strings.EqualFold(s, state) }) {
+			fail("EmergencyStatus: %q is not one of %s", state, strings.Join(emergencyStates, ", "))
+		}
+	}
+	if b.WordAlerts != nil && len(b.WordAlerts) == 0 {
+		fail("WordAlerts: the list is empty")
+	}
+	for i, a := range b.WordAlerts {
+		if err := a.check(); err != nil {
+			fail("WordAlerts[%d]: %w", i, err)
+		}
+	}
+	if b.MaxTextLength > 0 && b.MinTextLength > b.MaxTextLength {
+		fail("MinTextLength %d is above MaxTextLength %d, so every message is filtered", b.MinTextLength, b.MaxTextLength)
 	}
 	for _, some := range []struct {
 		name  string
@@ -207,6 +305,11 @@ func checkFilter(b BuiltinFilter) (errs []error) {
 			fail("%s: Count is %d, it must be from 1 to %d, the number of Terms", some.name, some.count, len(some.terms))
 		}
 	}
+	for _, kind := range b.Kinds {
+		if !slices.ContainsFunc(messageKinds, func(k string) bool { return strings.EqualFold(k, kind) }) {
+			fail("Kinds: %q is not one of %s", kind, strings.Join(messageKinds, ", "))
+		}
+	}
 	if similar := b.PreviousMessageSimilarity; !reflect.ValueOf(similar).IsZero() {
 		if !(similar.Similarity > 0 && similar.Similarity <= 1) {
 			fail("PreviousMessageSimilarity: Similarity is %g, it must be above 0 and at most 1", similar.Similarity)
@@ -215,12 +318,20 @@ func checkFilter(b BuiltinFilter) (errs []error) {
 			fail("PreviousMessageSimilarity: MaximumLookBehind: %d is negative", similar.MaximumLookBehind)
 		}
 	}
+	if b.MaximumDecodeErrors != nil && *b.MaximumDecodeErrors < 0 {
+		fail("MaximumDecodeErrors: %d is negative", *b.MaximumDecodeErrors)
+	}
+	if !(b.MaximumGarbledShare >= 0 && b.MaximumGarbledShare <= 1) {
+		fail("MaximumGarbledShare: %g is not from 0 to 1", b.MaximumGarbledShare)
+	}
 	for _, number := range []struct {
 		name  string
 		value float64
 	}{
 		{"DictionaryPhraseLengthMinimum", float64(b.DictionaryPhraseLengthMinimum)},
 		{"Frequency", b.Frequency},
+		{"MinTextLength", float64(b.MinTextLength)},
+		{"MaxTextLength", float64(b.MaxTextLength)},
 		{"AboveDistanceNm", b.AboveDistanceNm},
 		{"BelowDistanceNm", b.BelowDistanceNm},
 		{"AboveDistanceMi", b.AboveDistanceMi},
@@ -237,33 +348,49 @@ func checkFilter(b BuiltinFilter) (errs []error) {
 	return errs
 }
 
-// Return true if a message passes a filter, false otherwise
+// The fields of a filter that say how checks behave; the others are checks.
+var filterSettings = map[string]bool{"FilterOnFailure": true, "Invert": true, "InvertResult": true}
+
+// Filter returns true if a message is to be dropped.
 func (f BuiltinFilter) Filter(_ *store, m APMessage) (filterThisMessage bool, reason string, errs error) {
+	filterThisMessage, _, reason, errs = f.evaluate(m)
+	return filterThisMessage, reason, errs
+}
+
+// evaluate is Filter. unchecked means some option could not be checked.
+func (f BuiltinFilter) evaluate(m APMessage) (filterThisMessage, unchecked bool, reason string, errs error) {
+	// Whether an option that could be checked filters the message.
+	var failed bool
 	configuredFields := NonZeroFields(f)
 	var reasons []string
 	var inverted string
 	var filterResult bool
 	for _, field := range configuredFields {
 		// These are not functions but settings, so we skip them
-		if field == "FilterOnFailure" || field == "Invert" {
+		if filterSettings[field] {
 			continue
 		}
 		if _, ok := BuiltinFilterFunctions[field]; !ok {
 			errs = errors.Join(errs, fmt.Errorf("%s: tried to call %s but it is not a built-in filter function", f.Name(), field))
 			filterThisMessage = filterThisMessage || f.FilterOnFailure
+			unchecked = true
 		} else {
 			var err error
 			var filterReason string
 			filterResult, filterReason, err = BuiltinFilterFunctions[field](f, m)
 			if err != nil {
 				filterResult = f.FilterOnFailure
+				unchecked = true
 				// Missing data is normal, so it is not reported.
 				if !errors.Is(err, errNoData) {
 					errs = errors.Join(errs, err)
 				}
-			} else if f.Invert {
-				filterResult = !filterResult
-				inverted = "_INVERTED_"
+			} else {
+				if f.Invert {
+					filterResult = !filterResult
+					inverted = "_INVERTED_"
+				}
+				failed = failed || filterResult
 			}
 			filterThisMessage = filterThisMessage || filterResult
 			if filterReason == "" {
@@ -273,7 +400,11 @@ func (f BuiltinFilter) Filter(_ *store, m APMessage) (filterThisMessage bool, re
 			}
 		}
 	}
-	return filterThisMessage, strings.Join(reasons, ",") + inverted, errs
+	if f.InvertResult {
+		inverted += "_RESULT_INVERTED_"
+		filterThisMessage = !failed && (!unchecked || f.FilterOnFailure)
+	}
+	return filterThisMessage, unchecked, strings.Join(reasons, ",") + inverted, errs
 }
 
 var (
@@ -287,6 +418,13 @@ var (
 			tc := GetAPMessageCommonFieldAsString(m, "TailCode")
 			tailCodeMatches := f.TailCode == tc
 			return !tailCodeMatches, reason, nil
+		},
+		"Kinds": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+			kind := GetAPMessageCommonFieldAsString(m, "Kind")
+			if kind == "" {
+				return false, fmt.Sprintf(fieldWasEmpty, "Kind"), errNoData
+			}
+			return !slices.ContainsFunc(f.Kinds, func(k string) bool { return strings.EqualFold(k, kind) }), reason, nil
 		},
 		"FlightNumber": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
 			fn := GetAPMessageCommonFieldAsString(m, "FlightNumber")
@@ -433,13 +571,7 @@ var (
 			return number >= int64(f.LLMProcessedNumberBelow), reason, nil
 		},
 		"Labels": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
-			field := "Label"
-			label := GetAPMessageCommonFieldAsString(m, field)
-			var match bool
-			if slices.Contains(f.Labels, label) {
-				match = true
-			}
-			return !match, reason, nil
+			return !hasLabel(f.Labels, GetAPMessageCommonFieldAsString(m, "Label")), reason, nil
 		},
 		"RequireRegexMatches": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
 			field := "MessageText"
@@ -644,6 +776,13 @@ func (d BuiltinFilter) FilterSimilarAPMessage(m APMessage) (filter bool, reason 
 // normalizeText gives text one kind of line ending and no control characters
 // but line breaks and tabs, without space around it. Messages are cleaned with
 // it when received; the filters use it again for what was stored before that.
+func normalized(s string) (text, original string) {
+	if text = normalizeText(s); text != s {
+		original = s
+	}
+	return text, original
+}
+
 func normalizeText(s string) string {
 	s = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s)
 	s = strings.Map(func(r rune) rune {

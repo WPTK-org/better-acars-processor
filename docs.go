@@ -56,6 +56,12 @@ func GenerateDocs() (updated bool) {
 		{R: 255, G: 0, B: 0},
 	}
 
+	// One zone of each shape.
+	defaultConfig.Steps[0].Filter.Geofence.Zones = []GeofenceZone{
+		{Name: "home", Center: "35.6244416,139.7753782", RadiusNm: 25},
+		{Name: "bay", Polygon: []string{"35.7,139.7", "35.7,140.1", "35.4,140.1", "35.4,139.7"}},
+	}
+
 	// The order to try them in, with your own receiver first.
 	defaultConfig.Steps[0].Annotate.ADSBProviders.Providers = []ADSBProvider{
 		{Name: providerTar1090, URL: "http://tar1090/"},
@@ -76,6 +82,11 @@ func GenerateDocs() (updated bool) {
 	for _, a := range defaultConfig.Steps[0].Annotate.modules() {
 		reflect.ValueOf(a).Elem().FieldByName("SelectedFields").Set(reflect.ValueOf(a.GetDefaultFields()))
 	}
+
+	// One entry, so that its settings are listed.
+	defaultConfig.Steps[0].Filter.Builtin.Fields = []FieldCondition{{}}
+
+	defaultConfig.Steps[0].Filter.Builtin.WordAlerts = []WordAlert{{Packs: []string{"medical"}}}
 
 	defaults.SetDefaults(&defaultConfig)
 	// go-defaults leaves pointers alone.

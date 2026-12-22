@@ -45,6 +45,12 @@ func migrate() error {
 	if err := db.AutoMigrate(&LLMUsage{}); err != nil {
 		return err
 	}
+	// Only when asked for, so that other databases stay as they were.
+	if config.ACARSProcessorSettings.HTTPServer.Tracks {
+		if err := db.AutoMigrate(&TrackPoint{}); err != nil {
+			return err
+		}
+	}
 	if err := createIndexes(); err != nil {
 		return fmt.Errorf("unable to create indexes: %w", err)
 	}

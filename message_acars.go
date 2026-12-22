@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"math"
 	"strings"
@@ -14,7 +15,9 @@ func (a ACARSMessage) Name() string {
 }
 
 func (a ACARSMessage) GetDefaultFields() APMessage {
-	return withoutOldNames(ACARSMessage{}.allFields())
+	m := withoutOldNames(ACARSMessage{}.allFields())
+	addPosition(m, examplePosition)
+	return m
 }
 
 // This is the format ACARSHub sends for ACARS messages
@@ -28,6 +31,9 @@ type ACARSMessage struct {
 	// The line as received, kept only when a Forward receiver is configured.
 	// Never read from the input.
 	RawLine string `json:"-" ap:"-"`
+	// MessageText as received, when normalizing changed it: the decoders need
+	// its line endings.
+	OriginalText string `json:"-" ap:"-"`
 
 	// Worked out when the message is decoded, and stored so that a saved
 	// message still has them.
@@ -101,20 +107,26 @@ func (a *ACARSMessage) UnmarshalJSON(b []byte) error {
 	a.AircraftTailCode = string(decoded.AircraftTailCode)
 	a.MessageNumber = string(decoded.MessageNumber)
 	a.ICAO = string(decoded.ICAO)
-	a.MessageText = normalizeText(a.MessageText)
+	a.MessageText, a.OriginalText = normalized(a.MessageText)
 	a.derive()
 	return nil
 }
 
 func (a ACARSMessage) Prepare() APMessage {
+	m, _ := a.prepare()
+	return m
+}
+
+func (a ACARSMessage) prepare() (APMessage, sighting) {
 	result := a.allFields()
+	seen := sightingOf(result)
 	// Only messages from additional connections have a tag.
 	if a.SourceTag == "" {
 		delete(result, a.Name()+".SourceTag")
 		delete(result, ACARSProcessorPrefix+"SourceTag")
 	}
 	selectFields(result, config.ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields)
-	return result
+	return result, seen
 }
 
 // allFields is the message with every field, selected or not.
@@ -126,13 +138,23 @@ func (a ACARSMessage) allFields() (result APMessage) {
 	millis := int64(math.Round(a.Timestamp * 1000))
 	addCommonFields(result, a.AircraftTailCode, a.MessageText, int64(a.Timestamp), millis)
 	result[ACARSProcessorPrefix+"FrequencyHz"] = int(math.Round(a.FrequencyMHz * 1000000))
+	result[ACARSProcessorPrefix+"ARINC622"] = a.arinc622()
+	addDecoding(result, translate(a.Label, cmp.Or(a.OriginalText, a.MessageText), a.From, a.arinc622()))
+	return result
+}
+
+// arinc622 is the CPDLC or ADS-C part of the libacars output, if any.
+func (a ACARSMessage) arinc622() string {
 	var libacars struct {
 		ARINC622 json.RawMessage `json:"arinc622"`
 	}
 	// No libacars data, or none of this kind, leaves it empty.
 	_ = json.Unmarshal([]byte(a.Libacars), &libacars)
-	result[ACARSProcessorPrefix+"ARINC622"] = string(libacars.ARINC622)
-	return result
+	return string(libacars.ARINC622)
+}
+
+func (a *ACARSMessage) acknowledgement() bool {
+	return isCPDLCAcknowledgement(a.Label, a.From, cmp.Or(a.OriginalText, a.MessageText), a.arinc622())
 }
 
 func (a *ACARSMessage) summary() summary {
@@ -140,7 +162,7 @@ func (a *ACARSMessage) summary() summary {
 	if a.Timestamp > 0 {
 		at = time.UnixMilli(int64(math.Round(a.Timestamp * 1000)))
 	}
-	return summary{"acars", a.Kind, a.ASSStatus, a.Label, a.MessageText, a.Partial, at}
+	return summary{"acars", a.Kind, a.ASSStatus, a.Label, a.MessageText, a.Partial, blockName(a.AircraftTailCode, a.Label, a.MessageNumber), at}
 }
 
 func (a *ACARSMessage) row() row {

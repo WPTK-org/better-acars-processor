@@ -47,13 +47,20 @@ func (f *LLMFilter) secrets() []secretSetting {
 
 // Filter asks the model about the message's text.
 func (f LLMFilter) Filter(s *store, m APMessage) (filtered bool, reason string, err error) {
+	filtered, _, reason, err = f.evaluate(s, m)
+	return filtered, reason, err
+}
+
+// evaluate is Filter. unchecked means the message went on without a verdict.
+// Shadow mode is no check, so it never says so.
+func (f LLMFilter) evaluate(s *store, m APMessage) (filtered, unchecked bool, reason string, err error) {
 	state := llmStateOf(s)
 	if state.off {
-		return false, "", nil
+		return false, !f.Shadow, "", nil
 	}
 	text := GetAPMessageCommonFieldAsString(m, "MessageText")
 	if strings.TrimSpace(text) == "" {
-		return !f.Shadow, "message blank", nil
+		return !f.Shadow, false, "message blank", nil
 	}
 	var v llmVerdict
 	err = state.ask(llmRequest{
@@ -69,10 +76,11 @@ func (f LLMFilter) Filter(s *store, m APMessage) (filtered bool, reason string, 
 		filtered = f.FilterOnFailure && !f.Shadow
 		state.say(f.Shadow, text, "LLM filter: no verdict, %s: %v", keptOrDropped(filtered), err)
 		reason = "no verdict"
+		unchecked = !filtered && !f.Shadow
 		if errors.Is(err, errNotAsked) {
-			return filtered, reason, nil
+			return filtered, unchecked, reason, nil
 		}
-		return filtered, reason, fmt.Errorf("%s: %w", f.Name(), err)
+		return filtered, unchecked, reason, fmt.Errorf("%s: %w", f.Name(), err)
 	}
 	filtered = v.Interesting == f.Invert
 	score, category, why := min(100, max(0, v.Score)), cleanReply(v.Category, 40, false), cleanReply(v.Reason, 200, false)
@@ -86,7 +94,7 @@ func (f LLMFilter) Filter(s *store, m APMessage) (filtered bool, reason string, 
 	if f.Invert {
 		reason += " _INVERTED_"
 	}
-	return filtered, reason, nil
+	return filtered, false, reason, nil
 }
 
 func keptOrDropped(filtered bool) string {
