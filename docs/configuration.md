@@ -166,7 +166,18 @@ InfluxDB and OpenSearch, see the [webhook recipes](webhook-recipes.md).
 - `Public: true` marks a receiver anyone can read. The program then does not
   start without `AllowUnredactedPublic: true`, because messages are sent as
   received. The one exception: it is not sent the `ADSBdbAnnotator.Route`
-  fields, and no setting changes that.
+  fields, and no setting changes that. `Public` and `AllowUnredactedPublic`
+  anywhere else stop the program, except in a top-level `x-` anchor merged into
+  receivers:
+
+  ```yaml
+  x-public: &public {Public: true, AllowUnredactedPublic: true}
+  Steps:
+    - Send:
+        Webhook:
+          <<: *public
+          URL: https://example.com/hook
+  ```
 - While the file named by `ACARSProcessorSettings.PublicKillSwitchFile` exists,
   nothing is sent to public receivers.
 - `MapURL` (`Discord` with `Embed`, and `Mastodon`) adds a static map from a

@@ -52,7 +52,15 @@ The tagged commit must be on `main`. Release notes are in
 
 ## Unreleased
 
-Everything here is off until you turn it on. See
+Check these before you restart:
+
+- `Public` and `AllowUnredactedPublic` are read only under a receiver, such as
+  `Send.Discord`. Anywhere else, at any spelling of the case, the program now
+  does not start: it used to warn and treat the feed as private. To share them
+  between receivers, put the anchor under a top-level key starting `x-` and
+  merge it with `<<:`. Run `-check` to find them.
+
+The new features are off until you turn them on. See
 [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md) before using a new source.
 
 - New annotators `Airframes`, `AircraftDB`, `FAA`, `Airports`, `Weather` and

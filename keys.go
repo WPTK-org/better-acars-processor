@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -22,39 +23,101 @@ var (
 	}
 )
 
+// The settings that mark a receiver anyone can read. A key with one of these
+// names that does nothing would leave a public feed treated as private.
+var publicKeys = []string{"Public", "AllowUnredactedPublic"}
+
+// publicKey is the setting key names, whatever its case, or "".
+func publicKey(key string) string {
+	for _, setting := range publicKeys {
+		if strings.EqualFold(key, setting) {
+			return setting
+		}
+	}
+	return ""
+}
+
+// misplacedKey is a public setting where no receiver has read it yet.
+type misplacedKey struct {
+	line    int
+	path    string
+	setting string
+}
+
 // keyCheck compares the keys of a config with the settings there are.
 type keyCheck struct {
 	warnings []string
 	// How many keys were renamed in the tree so that decoding skips them.
 	renamed int
+	// The public settings no receiver has used, and the order they were found.
+	misplaced map[*yaml.Node]misplacedKey
+	order     []*yaml.Node
+}
+
+// findPublicKeys notes every public setting under n. Top-level x- keys are left
+// alone: they hold anchors, which are checked wherever they are merged.
+func (c *keyCheck) findPublicKeys(n *yaml.Node, path string, depth int) {
+	for i, child := range n.Content {
+		switch {
+		case n.Kind == yaml.SequenceNode:
+			c.findPublicKeys(child, fmt.Sprintf("%s[%d]", path, i), depth+1)
+		case n.Kind == yaml.MappingNode && i%2 == 0:
+			key, value := child, n.Content[i+1]
+			if depth == 0 && strings.HasPrefix(key.Value, "x-") {
+				continue
+			}
+			full := strings.TrimPrefix(path+"."+key.Value, ".")
+			if setting := publicKey(key.Value); setting != "" {
+				c.misplaced[key] = misplacedKey{key.Line, full, setting}
+				c.order = append(c.order, key)
+			}
+			// What is merged belongs to the mapping it is merged into.
+			if key.Value == "<<" {
+				full = path
+			}
+			c.findPublicKeys(value, full, depth+1)
+		}
+	}
+}
+
+func (c *keyCheck) misplacedErrors() (errs error) {
+	for _, key := range c.order {
+		if found, ok := c.misplaced[key]; ok {
+			errs = errors.Join(errs, fmt.Errorf("line %d: %s does nothing here: %s belongs under each receiver, such as Steps[].Send.Discord.%[3]s", found.line, found.path, found.setting))
+		}
+	}
+	return errs
 }
 
 // checkKeys warns about every key in config that is not exactly the name of a
 // setting. The decoder matches names whatever their case, so a key that differs
 // from another only in case is renamed here: the exact one is used. The config
-// to decode is returned.
-func checkKeys(config []byte) (decode []byte, warnings []string) {
+// to decode is returned. The error is for what the program must not start with: a
+// public setting that no receiver reads.
+func checkKeys(config []byte) (decode []byte, warnings []string, err error) {
 	var document yaml.Node
 	// The decoder reports a config that cannot be parsed.
 	if yaml.Unmarshal(config, &document) != nil || len(document.Content) == 0 {
-		return config, nil
+		return config, nil, nil
 	}
 	budget := 100_000
 	root := expandAliases(document.Content[0], &budget)
 	if root == nil {
-		return config, []string{"the keys were not checked: the config expands to too many values"}
+		return config, nil, errors.New("the keys cannot be checked: the config expands to too many values, use fewer anchors")
 	}
-	c := keyCheck{}
+	c := keyCheck{misplaced: map[*yaml.Node]misplacedKey{}}
+	c.findPublicKeys(root, "", 0)
 	c.walk(root, reflect.TypeFor[Config](), "", 0)
+	misplaced := c.misplacedErrors()
 	if c.renamed == 0 {
-		return config, c.warnings
+		return config, c.warnings, misplaced
 	}
 	keepPlainScalars(root)
 	out, err := yaml.Marshal(root)
 	if err != nil {
-		return config, c.warnings
+		return config, c.warnings, errors.Join(misplaced, err)
 	}
-	return out, c.warnings
+	return out, c.warnings, misplaced
 }
 
 // keepPlainScalars stops the encoder from quoting values such as yes, which the
@@ -176,6 +239,12 @@ func (c *keyCheck) walkKeys(n *yaml.Node, m mapping, path string, depth int) {
 		name := key.Value
 		// A key already kept overrides this merged one.
 		if m.kept[name] {
+			if setting := publicKey(name); m.known[setting] != nil {
+				// The decoder lets a merge written after the key override it.
+				delete(c.misplaced, key)
+				key.Value = "ignored " + name
+				c.renamed++
+			}
 			continue
 		}
 		full := name
@@ -213,6 +282,9 @@ func (c *keyCheck) walkKeys(n *yaml.Node, m mapping, path string, depth int) {
 		}
 		m.used[name] = true
 		m.kept[key.Value] = true
+		if publicKey(name) != "" {
+			delete(c.misplaced, key)
+		}
 		if newName, ok := renamedKeys[name]; ok {
 			warn("is now called %s: the old name stops working in a later release", newName)
 		}

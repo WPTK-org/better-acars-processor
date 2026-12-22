@@ -2,6 +2,7 @@ package main
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -162,8 +163,8 @@ ACARSProcessorSettings:
 
 // Aliases are expanded to check the keys, but not without end.
 func TestKeyCheckGivesUpOnAliasLoops(t *testing.T) {
-	_, warnings := checkKeys([]byte("Steps: &a [*a]\n"))
-	if !containing(warnings, "the keys were not checked") {
-		t.Errorf("warnings %q", warnings)
+	_, _, err := checkKeys([]byte("Steps: &a [*a]\n"))
+	if err == nil || !strings.Contains(err.Error(), "too many values") {
+		t.Errorf("error %v", err)
 	}
 }

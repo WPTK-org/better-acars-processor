@@ -12,6 +12,18 @@ All notable changes to this project are recorded here. The format follows
   `GroundStation`.
 - `ReferenceDataDirectory`, where downloaded reference data is kept.
 
+### Changed
+
+- A `Public` or `AllowUnredactedPublic` key anywhere but in a receiver's
+  settings, or in a top-level `x-` anchor merged into them, stops the program. It
+  used to be ignored with a warning, which left a public feed treated as
+  private. A config with too many aliases to check stops it too.
+
+### Fixed
+
+- A receiver's own `Public` or `AllowUnredactedPublic` wins over a merged one
+  when the `<<` line comes after it.
+
 ## [3.0.0]
 
 The first release of this fork, from upstream's v2.0.3. Read
