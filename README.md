@@ -140,7 +140,26 @@ for VDLM2. `Transport: tcp-listen` or `udp-listen` waits on `Port`, which must b
 set, for a decoder to send instead. `ACARSHub.Additional` lists more ACARS-format
 connections, such as Inmarsat or Iridium, each with a `Tag`.
 `ACARSHub.Intake` says which messages are kept: by default partial and repeated
-blocks, frames without ACARS text and labels `_d`, `Q0` and `SQ` are dropped.
+blocks, frames without ACARS text, CPDLC replies that only say `WILCO` or
+`ROGER` and labels `_d`, `Q0` and `SQ` are dropped. For a feed that sends no
+block status, `Intake.WaitForLongestSeconds` keeps only the longest copy of a
+block.
+
+## Decoding
+
+Each message is marked in `ACARSProcessor.Translation` as `plain language`,
+`translated` or `untranslated`, and a translation is put in `TranslatedText`.
+The [Airframes decoder](https://github.com/airframesio/acars-decoder-typescript)
+runs inside the program (no Node needed), with our own decoders for some forms
+of labels 18, 32, 39, 19 and 4R. A translation can hold only part of a message,
+and is not a check that the message is right.
+[Measuring the decode time](docs/decode-benchmark.md) says how to time it on a
+Raspberry Pi.
+
+CPDLC and ADS-C come out in words, with `ACARSProcessor.Kind` set to `CPDLC` or
+`ADS-C`. Where a message gives a position, it is in `DecodedLatitude`,
+`DecodedLongitude`, `DecodedAltitudeFeet` (not always given) and
+`DecodedPositionSource`. These are what the message says, not a measurement.
 
 ## Fields
 
@@ -156,7 +175,7 @@ step, limits which fields later steps get. A `Filter` step may hold only
 - text: `HasText`, `DictionaryPhraseLengthMinimum`, `FreetextTermPresent`,
   `RequireAllTerms`, `RequireTerms`, `RequireAllRegexMatches`,
   `RequireRegexMatches`
-- the message: `Labels`, `TailCode`, `FlightNumber`, `StationID`, `Frequency`,
+- the message: `Kinds`, `Labels`, `TailCode`, `FlightNumber`, `StationID`, `Frequency`,
   `ASSStatus`, `More`, `FromTower`, `FromAircraft`, `AboveSignaldB`,
   `BelowSignaldB`
 - the aircraft, after an ADS-B annotator: `AboveDistanceNm`, `BelowDistanceNm`,

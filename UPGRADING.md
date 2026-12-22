@@ -50,6 +50,25 @@ release leaves it alone. Any other `v*` tag name fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Unreleased
+
+- A CPDLC reply whose whole content is `WILCO` or `ROGER` is now dropped when
+  received. To keep these, set
+  `ACARSProcessorSettings.ACARSHub.Intake.KeepCPDLCAcknowledgments: true`. A
+  reply with anything more in it is always kept.
+- `ACARSProcessor.Kind` is `CPDLC` or `ADS-C` for ACARS messages that carry one
+  (it was `ACARS`).
+- New fields: `ACARSProcessor.Translation`, `TranslatedText`,
+  `DecodedLatitude`, `DecodedLongitude`, `DecodedAltitudeFeet` and
+  `DecodedPositionSource`. If you use `SelectedFields`, add the ones you want.
+  `DepartureAirport`, `DestinationAirport` and the gate and wheels times are now
+  also filled from the message's text when the feed leaves them empty.
+- `StaticMap` draws a map from the message's own position when no annotator
+  gave one, so more posts carry a map, and your map service is told those
+  positions.
+- The program is larger and uses more memory, about 30 MB, for the decoder,
+  which is loaded at the first message.
+
 ## 3.0.0
 
 ### Rename

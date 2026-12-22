@@ -147,8 +147,13 @@ var decodeMessage = (label, text) => {
 	}
 }
 
+// docs/decode-benchmark.md says how to run this on another computer.
 func BenchmarkTranslate(b *testing.B) {
-	messages := madeUpReports()
+	messages := append(madeUpReports(),
+		[2]string{"18", "010203,N999ZZ/XX0001,N3130.00 W08115.00,112246,16041,370,271132"},
+		[2]string{"19", "POS ABCDE /1819/13597/FL360/273051"},
+		[2]string{"39", "010239 KAAA KBBB7\r\n/FN 0001\r\n2250 \r\n/TCI "},
+		[2]string{"81", "SMOOTH RIDE UP HERE"})
 	if _, err := airframes(); err != nil {
 		b.Fatal(err)
 	}

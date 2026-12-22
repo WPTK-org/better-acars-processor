@@ -6,6 +6,23 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Every message is marked plain language, translated or untranslated
+  (`Translation`), with the translation in `TranslatedText`, from the Airframes
+  decoder run inside the program.
+- Our own decoders for labels 18, 32, 39, 19 and 4R.
+- CPDLC and ADS-C are read into words, and `Kind` says which.
+- Positions from message text and ADS-C in the `Decoded...` fields, used by
+  `StaticMap` when no annotator gave a position.
+- The `Kinds` filter.
+- `Intake.WaitForLongestSeconds` for feeds that send no block status.
+
+### Changed
+
+- CPDLC replies that only say `WILCO` or `ROGER` are dropped unless
+  `Intake.KeepCPDLCAcknowledgments` is on. See [UPGRADING.md](UPGRADING.md).
+
 ## [3.0.0]
 
 The first release of this fork, from upstream's v2.0.3. Read
