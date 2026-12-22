@@ -35,6 +35,8 @@ const (
 	// Bluesky takes 300 graphemes. Counting characters cuts no later.
 	blueskyCharacters = 300
 	blueskyPost       = "app.bsky.feed.post"
+	// How long a refused login is not tried again.
+	blueskyLoginCooldown = 15 * time.Minute
 )
 
 // What a record key may hold.
@@ -77,6 +79,9 @@ type blueskySession struct {
 	Access  string `json:"accessJwt"`
 	Refresh string `json:"refreshJwt"`
 	DID     string `json:"did"`
+	// A login the server refused, not tried again before then.
+	refused      error
+	refusedUntil time.Time
 }
 
 // xrpc calls a method of the server. body and result may be nil. A refusal
@@ -118,6 +123,9 @@ func (b BlueskyReceiver) xrpc(method, token string, body, result any) (code stri
 
 // login makes a new session. The lock is held.
 func (b BlueskyReceiver) login(session *blueskySession) error {
+	if time.Now().Before(session.refusedUntil) {
+		return session.refused
+	}
 	_, err := b.xrpc("com.atproto.server.createSession", "",
 		map[string]string{"identifier": b.Identifier, "password": b.AppPassword}, session)
 	if err != nil {
@@ -125,6 +133,10 @@ func (b BlueskyReceiver) login(session *blueskySession) error {
 		// Nothing was posted, so whatever may pass is worth another try.
 		if after, retry := shouldRetry(err, true); retry {
 			return &RetriableError{Err: err, RetryAfter: after}
+		}
+		var status *statusError
+		if errors.As(err, &status) && status.code == http.StatusUnauthorized {
+			session.refused, session.refusedUntil = err, time.Now().Add(blueskyLoginCooldown)
 		}
 		return err
 	}

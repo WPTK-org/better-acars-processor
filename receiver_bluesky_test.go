@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -110,5 +111,32 @@ func TestBlueskyLoginIsRetried(t *testing.T) {
 	}
 	if n := len(f.all()); n != 3 {
 		t.Errorf("%d requests, want two logins and a post", n)
+	}
+}
+
+// A refused password is not tried again with every message: servers allow few
+// logins.
+func TestBlueskyRefusedLoginIsRemembered(t *testing.T) {
+	f := newFakeServer(t)
+	f.respond = func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"error":"AuthenticationRequired"}`)
+	}
+	r := BlueskyReceiver{Service: f.URL, Identifier: "a", AppPassword: "made-up"}
+	state := newStore()
+	for range 3 {
+		if err := send(r, state, receivedMessage()); err == nil || !strings.Contains(err.Error(), "AuthenticationRequired") {
+			t.Fatalf("%v", err)
+		}
+	}
+	if n := len(f.all()); n != 1 {
+		t.Errorf("%d logins, want 1", n)
+	}
+	// Once the cooldown is over.
+	session := keep(state, blueskyKey{f.URL, "a", "made-up"}, func() *blueskySession { return nil })
+	session.refusedUntil = time.Now()
+	_ = send(r, state, receivedMessage())
+	if n := len(f.all()); n != 2 {
+		t.Errorf("%d logins, want 2", n)
 	}
 }
