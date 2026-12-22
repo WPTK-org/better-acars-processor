@@ -5,6 +5,7 @@ package main
 // loopback requests through.
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -12,12 +13,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
 	log "github.com/sirupsen/logrus"
 )
+
+// Run `go test -update` to rewrite the golden files, then read the diff.
+var update = flag.Bool("update", false, "rewrite golden files in testdata")
 
 type guardTransport struct{ loopback http.RoundTripper }
 
@@ -131,4 +136,67 @@ func (f *fakeServer) all() []fakeRequest {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]fakeRequest(nil), f.seen...)
+}
+
+func decodeACARS(t testing.TB, data string) (m ACARSMessage) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(data), &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func decodeVDLM2(t testing.TB, data string) (m VDLM2Message) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(data), &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func readFile(t testing.TB, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// samples returns the input files in testdata/<kind>, without golden files.
+func samples(t testing.TB, kind string) (paths []string) {
+	t.Helper()
+	all, err := filepath.Glob(filepath.Join("testdata", kind, "*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range all {
+		if !strings.HasSuffix(p, ".golden.json") {
+			paths = append(paths, p)
+		}
+	}
+	if len(paths) == 0 {
+		t.Fatalf("no samples in testdata/%s", kind)
+	}
+	return paths
+}
+
+// compareGolden compares got, as indented JSON, with the golden file.
+func compareGolden(t testing.TB, golden string, got any) {
+	t.Helper()
+	b, err := json.MarshalIndent(got, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = append(b, '\n')
+	if *update {
+		if err := os.WriteFile(golden, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want := strings.ReplaceAll(readFile(t, golden), "\r\n", "\n")
+	if string(b) != want {
+		t.Errorf("%s differs, got:\n%s", golden, b)
+	}
 }
