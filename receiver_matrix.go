@@ -121,8 +121,9 @@ func (m MatrixReceiver) Send(_ *store, d Delivery) (string, error) {
 		return "", err
 	}
 	text = truncate(text, "", matrixCharacters)
-	// Of the whole message, so that the same text received again is posted.
-	txn, err := transaction(d.Message)
+	// The step, so that two Matrix blocks both post; the message's own ID, so
+	// that the same text received again is posted too.
+	txn, err := transaction([]any{d.Step, d.ID, text})
 	if err != nil {
 		return "", err
 	}

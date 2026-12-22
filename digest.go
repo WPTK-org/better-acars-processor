@@ -155,7 +155,7 @@ func sendDigest(s *store, from, to time.Time) {
 		return
 	}
 	message := APMessage{ACARSProcessorPrefix + "MessageText": text}
-	if err := config.Digest.Send.Send(s, Delivery{Message: message, Step: digestStep}); err != nil {
+	if err := config.Digest.Send.Send(s, Delivery{Message: message, Step: digestStep, ID: strconv.FormatInt(to.Unix(), 10)}); err != nil {
 		log.Warn(Attention("error sending the digest: %s", err))
 	}
 }

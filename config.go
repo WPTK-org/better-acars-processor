@@ -427,6 +427,9 @@ type Delivery struct {
 	Raw []byte
 	// The number of the step that sends it, from 1, or digestStep.
 	Step int
+	// Tells this message from every other one, the same after it is read back
+	// from the database. "" for a message that does not come from a source.
+	ID string
 	// Set when the kill switch keeps the message from a public receiver. nil
 	// when nothing asks.
 	skipped *bool

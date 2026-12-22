@@ -137,7 +137,7 @@ func (a *ACARSMessage) summary() summary {
 }
 
 func (a *ACARSMessage) row() row {
-	return row{rowRef{id: a.ID}, &a.ProcessingStartedAt, &a.ProcessingFinishedAt, &a.Processed, &a.SendAttempts, &a.RawLine}
+	return row{rowRef{id: a.ID}, &a.CreatedAt, &a.ProcessingStartedAt, &a.ProcessingFinishedAt, &a.Processed, &a.SendAttempts, &a.RawLine}
 }
 
 func (a *ACARSMessage) restore() {

@@ -74,3 +74,39 @@ func TestMatrixRetries(t *testing.T) {
 		t.Errorf("requests: %v", got)
 	}
 }
+
+// The homeserver drops a repeated transaction, so two Matrix steps, and the
+// same text received twice, each need their own. A message read back from the
+// database keeps its transaction.
+func TestMatrixTransactions(t *testing.T) {
+	f := newFakeServer(t)
+	f.respond = func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"event_id":"$1"}`) }
+	newTestDB(t)
+	step := ReceiverStep{Matrix: MatrixReceiver{Homeserver: f.URL, AccessToken: "made-up", RoomID: "!a:b", MessageGoTemplate: "same"}}
+	useConfig(t, Config{Steps: []ProcessingStep{{Send: step}, {Send: step}}})
+	p := newPipeline(config.Steps, newStore())
+	for _, id := range []uint{1, 2} {
+		m := &ACARSMessage{MessageText: "made up"}
+		if err := db.Create(m).Error; err != nil {
+			t.Fatal(err)
+		}
+		p.process(APMessageQeueueItem{Message: m, APMessage: m.Prepare()})
+		// Sent again after a restart.
+		again, err := loadSaved(rowRef{id: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.process(again)
+	}
+	got := f.all()
+	if len(got) != 8 {
+		t.Fatalf("%d requests, want 8", len(got))
+	}
+	distinct := map[string]bool{}
+	for _, r := range got {
+		distinct[r.Path] = true
+	}
+	if len(distinct) != 4 || got[0].Path != got[2].Path || got[1].Path != got[3].Path {
+		t.Errorf("%d transactions: %v", len(distinct), got)
+	}
+}

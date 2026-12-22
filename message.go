@@ -29,6 +29,7 @@ type summary struct {
 type row struct {
 	// ref.id is 0 for a message that was not saved.
 	ref               rowRef
+	created           *time.Time
 	started, finished *time.Time
 	processed         *bool
 	sendAttempts      *int

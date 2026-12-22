@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"runtime/debug"
 	"strings"
@@ -115,6 +116,12 @@ func stepKinds(s ProcessingStep) pipelineStep {
 // process runs one message through the steps.
 func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 	start := time.Now()
+	var id string
+	if message.Message != nil {
+		saved := message.Message.row()
+		// Whole seconds: a database may keep no more.
+		id = fmt.Sprintf("%t/%d/%d", saved.ref.vdlm2, saved.ref.id, saved.created.Unix())
+	}
 	var filtered, skipped bool
 	var stoppedStep int
 	var stoppedBy string
@@ -153,7 +160,7 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 				}
 			}
 		} else if s.sends {
-			err := s.Send.Send(p.state, Delivery{Message: message.APMessage, Raw: message.Raw, Step: stepNum, skipped: &skipped})
+			err := s.Send.Send(p.state, Delivery{Message: message.APMessage, Raw: message.Raw, Step: stepNum, ID: id, skipped: &skipped})
 			if err != nil {
 				var pending *pendingError
 				unsent = unsent || errors.As(err, &pending)

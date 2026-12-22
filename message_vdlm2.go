@@ -177,7 +177,7 @@ func (v *VDLM2Message) summary() summary {
 }
 
 func (v *VDLM2Message) row() row {
-	return row{rowRef{vdlm2: true, id: v.ID}, &v.ProcessingStartedAt, &v.ProcessingFinishedAt, &v.Processed, &v.SendAttempts, &v.RawLine}
+	return row{rowRef{vdlm2: true, id: v.ID}, &v.CreatedAt, &v.ProcessingStartedAt, &v.ProcessingFinishedAt, &v.Processed, &v.SendAttempts, &v.RawLine}
 }
 
 func (v *VDLM2Message) restore() {
