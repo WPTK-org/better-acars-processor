@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"sort"
 	"sync"
-	"time"
 
 	"github.com/newrelic/newrelic-telemetry-sdk-go/telemetry"
 	log "github.com/sirupsen/logrus"
@@ -95,7 +94,8 @@ func (n NewRelicReceiver) Send(a APMessage) (err error) {
 
 	// Flush events to New Relic. HarvestNow sends any recorded events immediately.
 	log.Debug(Content("%s: calling receiver", n.Name()))
-	ctx, cancel := context.WithTimeout(shutdownContext, 10*time.Second)
+	// Longer than dialTimeout. The SDK's own HarvestTimeout is 15 seconds too.
+	ctx, cancel := context.WithTimeout(shutdownContext, httpTimeout)
 	defer cancel()
 	harvestError, harvestStop = nil, cancel
 	harvester.HarvestNow(ctx)

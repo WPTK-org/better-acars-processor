@@ -16,6 +16,9 @@ import (
 const (
 	// Longest a single outside call may take.
 	httpTimeout = 15 * time.Second
+	// Longest a connection may take to come up. Shorter than every request's
+	// limit.
+	dialTimeout = 10 * time.Second
 	// Largest reply read from a receiver or a lookup service.
 	replyLimit = 1 << 20
 	// A busy tar1090 sends every aircraft it can see.
@@ -26,7 +29,7 @@ const (
 // before httpTimeout turns it into one that says nothing about what was sent.
 func init() {
 	if t, ok := http.DefaultTransport.(*http.Transport); ok {
-		t.DialContext = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+		t.DialContext = (&net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}).DialContext
 	}
 }
 
