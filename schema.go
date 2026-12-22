@@ -51,6 +51,30 @@ func (a ADSBdbAnnotator) JSONSchemaExtend(j *jsonschema.Schema) {
 	addFieldExamples(j, a.GetDefaultFields())
 }
 
+func (a AircraftDBAnnotator) JSONSchemaExtend(j *jsonschema.Schema) {
+	addFieldExamples(j, a.GetDefaultFields())
+}
+
+func (a FAAAnnotator) JSONSchemaExtend(j *jsonschema.Schema) {
+	addFieldExamples(j, a.GetDefaultFields())
+}
+
+func (a AirportsAnnotator) JSONSchemaExtend(j *jsonschema.Schema) {
+	addFieldExamples(j, a.GetDefaultFields())
+}
+
+func (a WeatherAnnotator) JSONSchemaExtend(j *jsonschema.Schema) {
+	addFieldExamples(j, a.GetDefaultFields())
+}
+
+func (a AirframesAnnotator) JSONSchemaExtend(j *jsonschema.Schema) {
+	addFieldExamples(j, a.GetDefaultFields())
+}
+
+func (a GroundStationAnnotator) JSONSchemaExtend(j *jsonschema.Schema) {
+	addFieldExamples(j, a.GetDefaultFields())
+}
+
 func (a LabelAnnotator) JSONSchemaExtend(j *jsonschema.Schema) {
 	addFieldExamples(j, a.GetDefaultFields())
 }

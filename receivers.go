@@ -82,12 +82,7 @@ func sendTo(s *store, a Receiver, d Delivery) error {
 		if d.redacted && a.unredactedPublic() {
 			d.Raw = nil
 		}
-		// adsbdb does not allow its routes to be published. The others still get
-		// the message as it is.
-		d.Message = maps.Clone(d.Message)
-		maps.DeleteFunc(d.Message, func(field string, _ any) bool {
-			return strings.HasPrefix(field, "ADSBdbAnnotator.Route.")
-		})
+		d.Message = forPublic(d.Message)
 	}
 	var repeatable bool
 	switch a.(type) {
@@ -120,6 +115,23 @@ func sendTo(s *store, a Receiver, d Delivery) error {
 		log.Info(Content("posted, take it down with -takedown "), Note("%s/%s/%s", stepName(d.Step), a.info().block, postID))
 	}
 	return err
+}
+
+// forPublic is a copy of the message as a receiver that anyone can read may have
+// it. It has no looked-up route: adsbdb does not allow its routes to be
+// published, and Airframes' are kept back too. The rest of what Airframes said
+// is left out unless every Airframes annotator allows posting it again.
+func forPublic(m APMessage) APMessage {
+	public := withoutRoute(m)
+	airframes := slices.ContainsFunc(config.Steps, func(step ProcessingStep) bool {
+		a := step.Annotate.Airframes
+		return a.Enabled && !a.AllowPublicRepost
+	})
+	maps.DeleteFunc(public, func(field string, _ any) bool {
+		return strings.HasPrefix(field, "ADSBdbAnnotator.Route.") ||
+			airframes && strings.HasPrefix(field, AirframesAnnotator{}.Name()+".")
+	})
+	return public
 }
 
 // takedown deletes the post a reference from the log names:

@@ -175,6 +175,7 @@ func startQueue(ctx context.Context) (*messageQueue, error) {
 	q.stopping = ctx.Done()
 	p := newPipeline(config.Steps, q.state)
 	p.noSend = dryRun
+	startModules(q.state)
 	feed, err := startHTTP(ctx, q)
 	if err != nil {
 		return nil, err

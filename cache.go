@@ -81,6 +81,8 @@ type lookup struct {
 	nothingLifetime time.Duration
 	// gate is asked before a request is really made; an error stops it.
 	gate func() error
+	// header is shown the headers of every reply that was really received.
+	header func(http.Header)
 }
 
 // get returns the reply to l, from the cache if it can, once read has taken it.
@@ -101,7 +103,10 @@ func (l lookup) get(s *store, read func([]byte) error) ([]byte, error) {
 			return nil, err
 		}
 	}
-	body, _, err := doRequest(l.req, replyLimit)
+	body, header, err := doRequest(l.req, replyLimit)
+	if l.header != nil && header != nil {
+		l.header(header)
+	}
 	lifetime := l.lifetime
 	var status *statusError
 	if l.missingLifetime > 0 && errors.As(err, &status) && status.code == http.StatusNotFound {
