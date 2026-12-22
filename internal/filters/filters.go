@@ -3,6 +3,7 @@ package filters
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
@@ -24,6 +25,12 @@ func (f FilterStep) Filter(s *core.Store, m core.APMessage) (name string, filter
 // sure means the message was kept with every check made, not for want of the
 // data.
 func (f FilterStep) Run(s *core.Store, m core.APMessage, seen core.Sighting) (name string, filtered, sure bool, errs error) {
+	return f.RunTraced(s, m, seen, nil)
+}
+
+// RunTraced is Run, and adds a row to rows for each module that ran, with
+// no step id. A module that was not asked has no row. rows may be nil.
+func (f FilterStep) RunTraced(s *core.Store, m core.APMessage, seen core.Sighting, rows *[]core.TraceRow) (name string, filtered, sure bool, errs error) {
 	sure = true
 	for _, filter := range f.Modules() {
 		if !filter.Configured() {
@@ -32,25 +39,41 @@ func (f FilterStep) Run(s *core.Store, m core.APMessage, seen core.Sighting) (na
 		var filterResult, unchecked, shadow bool
 		var reason string
 		var err error
+		row := core.TraceRow{Kind: core.KindFilter, Module: filter.Name(), Result: core.ResultPassed}
+		began := time.Now()
 		switch filter := filter.(type) {
 		case *BuiltinFilter:
-			filterResult, unchecked, reason, err = filter.evaluate(m)
+			var result BuiltinResult
+			result, err = filter.evaluate(m)
+			filterResult, unchecked, reason = result.Filtered, result.Unchecked, result.Reason()
+			row.Option, row.Detail, row.Inverted = result.Option, result.Detail, result.Inverted || result.InvertedResult
 		case *CooldownFilter:
 			filterResult, unchecked, reason, err = filter.evaluate(m)
+			// The key is the flight number or station, text from the air. It is
+			// cleaned once, for the row, the name and the log.
+			reason = core.CleanRemoteText(reason)
+			row.Detail = reason
 		case *LLMFilter:
 			// The cooldown counts only what reaches it, so it comes after the
 			// model, which is not asked about what it would drop anyway.
 			if f.Cooldown.Configured() && f.Cooldown.full(m) {
+				if rows != nil {
+					row.Result, row.Skipped = core.ResultNotReached, true
+					*rows = append(*rows, row)
+				}
 				continue
 			}
 			shadow = filter.Shadow
-			filterResult, unchecked, reason, err = filter.evaluate(s, m)
+			filterResult, unchecked, row.Inverted, reason, err = filter.evaluate(s, m)
+			row.Detail = core.CleanRemoteText(reason)
 		case *GeofenceFilter:
 			// It goes by what SelectedFields may have removed from m.
 			filterResult, reason, err = filter.filterSighting(seen)
 			unchecked = !filterResult && seen.Position() == nil
+			row.Detail = core.CleanRemoteText(reason)
 		default:
 			filterResult, reason, err = filter.Filter(s, m)
+			row.Detail = core.CleanRemoteText(reason)
 		}
 		// A filter in Shadow mode changes nothing, so neither does its failing.
 		sure = sure && !unchecked && (err == nil || shadow)
@@ -67,19 +90,47 @@ func (f FilterStep) Run(s *core.Store, m core.APMessage, seen core.Sighting) (na
 				log.Debug(core.Aside("%s would have filtered the message, but Unless keeps it", filter.Name()))
 				// Not checked by every filter. The ones after this still run.
 				filterResult, sure = false, false
+				row.Rescued, row.Detail = true, fmt.Sprintf("%d conditions", len(NonZeroFields(f.Unless))-countSettings(f.Unless))
 			}
 		}
 		if filterResult {
 			filtered = true
 			name = fmt.Sprintf("%s%s", filter.Name(), reason)
+		} else {
+			log.Debug(core.Aside("message ending in \""),
+				core.Note(core.Last20Characters(core.GetAPMessageCommonFieldAsString(m, "MessageText"))),
+				core.Aside("\" was not filtered by %s%s", filter.Name(), reason))
+		}
+		if rows != nil {
+			row.Ms = elapsed(began)
+			row.Unchecked = unchecked
+			if filterResult {
+				row.Result = core.ResultFiltered
+			}
+			*rows = append(*rows, row)
+		}
+		if filterResult {
 			break
 		}
-		log.Debug(core.Aside("message ending in \""),
-			core.Note(core.Last20Characters(core.GetAPMessageCommonFieldAsString(m, "MessageText"))),
-			core.Aside("\" was not filtered by %s%s", filter.Name(), reason))
 	}
 	core.SelectFields(m, f.SelectedFields)
 	return name, filtered, sure && !filtered, errs
+}
+
+// elapsed is the time since began in milliseconds.
+func elapsed(began time.Time) *float64 {
+	ms := float64(time.Since(began).Microseconds()) / 1000
+	return &ms
+}
+
+// countSettings is how many of a filter's set fields are settings, not checks.
+func countSettings(b *BuiltinFilter) (n int) {
+	for _, field := range NonZeroFields(b) {
+		if filterSettings[field] {
+			n++
+		}
+	}
+	return n
 }
 
 // rescues reports whether Unless keeps a message the Builtin filter would drop.

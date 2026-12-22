@@ -128,7 +128,8 @@ func (w WebHookReceiver) Send(_ *core.Store, d core.Delivery) (string, error) {
 	}
 
 	log.Debug(core.Content("%s: calling receiver", w.Name()))
-	_, _, err = core.DoRequest(h, core.ReplyLimit)
+	_, _, status, err := core.DoRequestStatus(h, core.ReplyLimit)
+	d.Ref.NoteStatus(status)
 	if err != nil {
 		return "", fmt.Errorf("error making webhook request: %w", err)
 	}

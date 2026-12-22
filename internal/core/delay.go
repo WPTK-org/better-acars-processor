@@ -36,6 +36,12 @@ func (p PublicationDelay) DelayFor() (time.Duration, error) {
 // receiver; keep them in the database if that matters.
 var DelayQueueSize = 5000
 
+// Why a delayed send was dropped, as the trace says it.
+const (
+	stoppedWhy = "stopped before it was sent"
+	fullWhy    = "too many were waiting to be sent"
+)
+
 // DelayKey is the delayed receiver a queue belongs to.
 type DelayKey struct {
 	Step  int
@@ -49,6 +55,9 @@ type DelayedSend struct {
 	tries int
 	// Send ends its waits when stop is closed.
 	Send func(stop <-chan struct{}) error
+	// The send row of the message's trace, nil without one. The queue ends its
+	// wait when the send is over, one way or another.
+	Ref *SendRef
 }
 
 // DelayQueue sends one receiver's messages in the order they came, each once
@@ -94,34 +103,42 @@ func (q *DelayQueue) Run() {
 		}
 		// Both may have been ready.
 		if q.ctx.Err() != nil {
+			next.Ref.Dropped(stoppedWhy)
 			return
 		}
 		if err := next.Send(q.ctx.Done()); err != nil {
 			var pending *PendingError
 			// Cut short by the stop, so it counts as dropped.
 			if errors.As(err, &pending) && q.ctx.Err() != nil {
+				next.Ref.Dropped(stoppedWhy)
 				return
 			}
 			log.Warn(Attention("error sending to %s after its delay: %s", q.name, err))
-			if pending != nil {
-				q.again(next)
+			if pending == nil || !q.again(next) {
+				next.Ref.Done()
 			}
+		} else {
+			next.Ref.Done()
 		}
 		q.holding.Store(false)
 	}
 }
 
-// again queues a send that failed once more, unless it has had its tries.
-func (q *DelayQueue) again(d DelayedSend) {
+// again queues a send that failed once more, unless it has had its tries. It
+// reports whether it did.
+func (q *DelayQueue) again(d DelayedSend) bool {
 	if d.tries++; d.tries >= MaxSendStarts {
 		log.Error(Attention("%s: a delayed message could not be sent in %d tries, giving up on it", q.name, d.tries))
-		return
+		return false
 	}
 	d.Due = time.Now().Add(d.Wait)
 	select {
 	case q.waiting <- d:
+		d.Ref.Again()
+		return true
 	default:
 		log.Warn(Attention("%s: %d messages are already waiting, dropped one that was to be tried again", q.name, DelayQueueSize))
+		return false
 	}
 }
 
@@ -131,6 +148,7 @@ func (q *DelayQueue) Add(d DelayedSend) {
 	case q.waiting <- d:
 	default:
 		q.dropped++
+		d.Ref.Dropped(fullWhy)
 		log.Warn(Attention("%s: %d messages are already waiting, dropped one (%d dropped so far)", q.name, DelayQueueSize, q.dropped))
 	}
 }
@@ -148,6 +166,15 @@ func (q *DelayQueue) Close() (err error) {
 	if q.holding.Load() {
 		n++
 	}
+	// What is left in the queue will not be sent.
+	for drained := false; !drained; {
+		select {
+		case d := <-q.waiting:
+			d.Ref.Dropped(stoppedWhy)
+		default:
+			drained = true
+		}
+	}
 	if n > 0 {
 		log.Warn(Attention("%s: stopping, dropped %d delayed messages", q.name, n))
 	}
@@ -161,6 +188,7 @@ func (s *Store) Later(key DelayKey, name string, d DelayedSend) {
 	defer s.lock.Unlock()
 	if s.closed {
 		log.Warn(Attention("%s: stopping, dropped a delayed message", name))
+		d.Ref.Dropped(stoppedWhy)
 		return
 	}
 	q := s.Delays[key]
