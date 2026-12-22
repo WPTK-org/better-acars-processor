@@ -292,7 +292,7 @@ Steps:
             # Only process messages that have one of these labels
             Labels:
                 - H1
-            # Only process messages of one of these kinds, from the ACARSProcessor.Kind field: ACARS, CPDLC, ADS-C, XID or X.25.
+            # Only process messages of one of these kinds, from the ACARSProcessor.Kind field: ACARS, CPDLC, ADS-C, XID or X25.
             Kinds:
                 - CPDLC
                 - ADS-C

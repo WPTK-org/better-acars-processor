@@ -79,7 +79,7 @@ type BuiltinFilter struct {
 	TailCode string `json:",omitempty" default:"N999AP"`
 	// Only process messages that have one of these labels
 	Labels []string `json:",omitempty" default:"[H1]"`
-	// Only process messages of one of these kinds, from the ACARSProcessor.Kind field: ACARS, CPDLC, ADS-C, XID or X.25.
+	// Only process messages of one of these kinds, from the ACARSProcessor.Kind field: ACARS, CPDLC, ADS-C, XID or X25.
 	Kinds []string `json:",omitempty" default:"[CPDLC,ADS-C]"`
 	// Only process messages that have this flight number.
 	FlightNumber string `json:",omitempty" default:"N999AP"`
