@@ -16,6 +16,7 @@ import (
 	log "github.com/sirupsen/logrus"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 var (
@@ -57,7 +58,7 @@ func InitSQLite() (err error) {
 			return err
 		}
 	}
-	db, err = gorm.Open(gormlite.Open(sqliteDSN(sqlitePath)), &gorm.Config{})
+	db, err = openGorm(gormlite.Open(sqliteDSN(sqlitePath)))
 	if err != nil {
 		return err
 	}
@@ -114,6 +115,13 @@ func sqliteDSN(path string) string {
 	return "file:" + escaped + "?" + query
 }
 
+// openGorm opens a database with gorm's logger off. It writes to standard
+// output, in colour, with the values of a query, which can be message text.
+// Errors are logged by whoever made the query.
+func openGorm(dialector gorm.Dialector) (*gorm.DB, error) {
+	return gorm.Open(dialector, &gorm.Config{Logger: logger.Discard})
+}
+
 // mariaDBDSN checks the connection string and asks for times as time.Time.
 func mariaDBDSN(dsn string) (string, error) {
 	if dsn == "" {
@@ -133,7 +141,7 @@ func InitMariaDB() (err error) {
 	if err != nil {
 		return err
 	}
-	db, err = gorm.Open(mysql.Open(dsn), &gorm.Config{})
+	db, err = openGorm(mysql.Open(dsn))
 	return err
 }
 
