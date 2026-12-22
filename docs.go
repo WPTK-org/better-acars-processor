@@ -107,7 +107,11 @@ func GenerateDocs() (updated bool) {
 		a.GetDefaultFields()
 		fieldsDoc = fieldsDoc + fmt.Sprintf("\n### %s\n\n- %s\n", a.Name(), strings.Join(a.GetDefaultFields(), "\n- "))
 	}
-	updated = updated || UpdateFile(fieldsDocPath, []byte(fieldsDoc))
+	// Not "updated || UpdateFile(...)": that skips writing the file when the
+	// config example already changed, so a second run was needed.
+	if UpdateFile(fieldsDocPath, []byte(fieldsDoc)) {
+		updated = true
+	}
 
 	return updated
 }
