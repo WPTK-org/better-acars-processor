@@ -276,6 +276,11 @@ func (h *endOfInputHook) Fire(e *log.Entry) error {
 // Standard input cannot be stopped, so a second start would read it twice.
 func TestStdinRefusesRestart(t *testing.T) {
 	useProgramGlobals(t)
+	// Everything that registers a cleanup comes before the stdin reader is set
+	// up, so that its wait runs first: the reader reads the globals those
+	// cleanups put back.
+	host := servedHost(t, true)
+	broken := brokenDBConfig(t, t.TempDir())
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -301,10 +306,9 @@ func TestStdinRefusesRestart(t *testing.T) {
 		os.Stdin = oldStdin
 		log.SetLevel(oldLevel)
 	})
-	host := servedHost(t, true)
 	// A first start that fails before there is a reader leaves nothing to
 	// double, so the next one is allowed.
-	if err := host.Start(context.Background(), brokenDBConfig(t, t.TempDir()), t.TempDir(), "broken.yaml"); err == nil {
+	if err := host.Start(context.Background(), broken, t.TempDir(), "broken.yaml"); err == nil {
 		t.Fatal("the broken config started")
 	}
 	if err := host.Start(context.Background(), []byte("Steps: []\n"), t.TempDir(), "stdin.yaml"); err != nil {

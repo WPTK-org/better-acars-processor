@@ -123,14 +123,22 @@ func TestBrokenFileKeepsItsAddress(t *testing.T) {
 		}
 		return false
 	})
-	resp, err := http.Get("http://" + address + "/healthz")
-	if err != nil {
-		t.Fatal(err)
-	}
-	text, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(text), "error: ") {
-		t.Errorf("/healthz: %d %q", resp.StatusCode, text)
+	// The server logs its address before the start has failed, so the page
+	// answers 200 until the failure is recorded.
+	var status int
+	var text []byte
+	waitFor(t, "the failed start to show in /healthz", func() bool {
+		resp, err := http.Get("http://" + address + "/healthz")
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, _ = io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		status = resp.StatusCode
+		return status != http.StatusOK
+	})
+	if status != http.StatusServiceUnavailable || !strings.Contains(string(text), "error: ") {
+		t.Errorf("/healthz: %d %q", status, text)
 	}
 	stop()
 	select {
