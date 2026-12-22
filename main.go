@@ -35,7 +35,7 @@ var (
 )
 
 func main() {
-	var generateSchema, interactive, showVersion, check bool
+	var generateSchema, interactive, showVersion, check, askHealth bool
 	var replayFile string
 	fromEnvironment := os.Getenv(configEnv)
 	if fromEnvironment != "" {
@@ -50,6 +50,7 @@ func main() {
 	flag.BoolVar(&check, "check", false, "Check the config without starting anything, then exit (78 if it cannot be used). With -s, check the generated files instead of writing them.")
 	flag.StringVar(&replayFile, "replay", "", "Run saved JSON lines from this file (- for STDIN) through the config without sending or looking up anything, print totals and exit.")
 	flag.BoolVar(&dryRun, "dry-run", false, "Receive and process as usual, but log what would be sent instead of sending it. Uses a database in memory.")
+	flag.BoolVar(&askHealth, "healthcheck", false, "Ask the running program's /healthz, then exit: 1 if it is unhealthy. 0 when HTTPServer.Address is not set. For the container's HEALTHCHECK.")
 	flag.BoolVar(&showVersion, "version", false, "Print version, commit and build date, then exit.")
 	flag.Parse()
 	configGiven := fromEnvironment != ""
@@ -85,6 +86,10 @@ func main() {
 			os.Exit(100)
 		}
 		os.Exit(0)
+	}
+
+	if askHealth {
+		os.Exit(healthcheck(os.Stdout))
 	}
 
 	if check {

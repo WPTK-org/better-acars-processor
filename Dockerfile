@@ -35,4 +35,8 @@ WORKDIR /data
 VOLUME /data
 USER 10001:10001
 
+# Checks nothing unless the config sets HTTPServer.Address. Then it fails while
+# a source has been disconnected for over 2 minutes, not when no messages come.
+HEALTHCHECK --interval=1m --timeout=10s --start-period=1m CMD ["/better-acars-processor", "-healthcheck"]
+
 CMD ["/better-acars-processor"]

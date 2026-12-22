@@ -39,6 +39,7 @@ All notable changes to this project are recorded here. The format follows
 - Images for `linux/arm64` and `linux/arm/v7`, and binaries for armv7, Intel
   Macs and ARM Windows. Releases carry build attestations.
 - A native Windows service mode and a `-log` option.
+- `-healthcheck`, used by the container image's `HEALTHCHECK`.
 - `BlockPrivateAddresses` and `AllowedPrivateAddresses`, and a warning for a
   Discord URL that is not a webhook.
 - `-replay FILE` runs saved messages through the config and prints totals;

@@ -27,6 +27,12 @@ The tagged commit must be on `main`. Release notes are in
 
 ## Unreleased: container
 
+- The image has a health check. It does nothing until you set
+  `ACARSProcessorSettings.HTTPServer.Address` (`127.0.0.1:8080` stays inside
+  the container). Then the container is unhealthy while a source has been
+  disconnected for over 2 minutes. No messages is not a failure. It reads the
+  config the same way the program does without flags: if you name another file,
+  use `ACARS_PROCESSOR_CONFIG` rather than `-c`.
 - Release images are built for `linux/amd64`, `linux/arm64` and
   `linux/arm/v7`.
 - The container runs as user `10001`, not root, and works in `/data`. It reads
