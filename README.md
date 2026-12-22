@@ -232,8 +232,9 @@ A step can also say more about its filters:
   later steps. A message kept only because something could not be checked does
   not count.
 
-The watchlist options read what the `Watchlist` annotator of an earlier step
-added:
+`WatchlistCategories` (matched against `Category`, `CMPG` and the tags) and
+`WatchlistHit` read what the `Watchlist` annotator of an earlier step added.
+`WatchlistHit: true` keeps listed aircraft, `false` the others:
 
 ```yaml
 Steps:
