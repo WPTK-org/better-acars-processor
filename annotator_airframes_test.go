@@ -220,3 +220,26 @@ func TestFeedHasNoAirframesRoute(t *testing.T) {
 		t.Error("the message itself was changed")
 	}
 }
+
+// A later step that selects Airframes fields gets the credit with them.
+func TestFilterKeepsTheAirframesCredit(t *testing.T) {
+	message := func() APMessage {
+		return APMessage{"AirframesAnnotator.TypeCode": "C680", "AirframesAnnotator.Model": "JET 1",
+			"AirframesAnnotator.Credit": airframesCredit, ACARSProcessorPrefix + "TailCode": "N00001"}
+	}
+	for _, tc := range []struct {
+		selected []string
+		credit   bool
+	}{
+		{[]string{"AirframesAnnotator.TypeCode"}, true},
+		{[]string{ACARSProcessorPrefix + "TailCode"}, false},
+	} {
+		m := message()
+		if _, _, err := (FilterStep{SelectedFields: tc.selected}).Filter(m); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := m["AirframesAnnotator.Credit"]; ok != tc.credit || m["AirframesAnnotator.Model"] != nil {
+			t.Errorf("%v: %v", tc.selected, m)
+		}
+	}
+}
