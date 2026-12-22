@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -113,6 +114,14 @@ func (t *refTable) find(icao, registration string) (fields []string, hex uint32)
 		return nil, 0
 	}
 	return t.fields(t.byReg[i]), t.byHex[t.byReg[i]].hex
+}
+
+// icaoFromNumber writes an address back, "" for none.
+func icaoFromNumber(n uint32) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%06X", n)
 }
 
 // hexNumber is an ICAO address as a number, 0 if it is not one.

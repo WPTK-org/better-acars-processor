@@ -422,3 +422,16 @@
 - ADSBdbAnnotator.Route.Origin.Longitude
 - ADSBdbAnnotator.Route.Origin.Municipality
 - ADSBdbAnnotator.Route.Origin.Name
+
+### AircraftDBAnnotator
+
+- AircraftDBAnnotator.Description
+- AircraftDBAnnotator.ICAO
+- AircraftDBAnnotator.Interesting
+- AircraftDBAnnotator.LADD
+- AircraftDBAnnotator.Military
+- AircraftDBAnnotator.Owner
+- AircraftDBAnnotator.PIA
+- AircraftDBAnnotator.Registration
+- AircraftDBAnnotator.TypeCode
+- AircraftDBAnnotator.Year

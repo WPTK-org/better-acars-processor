@@ -658,6 +658,26 @@ Steps:
                 - ADSBdbAnnotator.Route.Origin.Longitude
                 - ADSBdbAnnotator.Route.Origin.Municipality
                 - ADSBdbAnnotator.Route.Origin.Name
+        # Look up the aircraft in the downloaded tar1090-db database.
+        AircraftDB:
+            # Add the aircraft's registration, type and database flags from the tar1090-db aircraft database, which is downloaded once a week into the reference data folder. It takes about 30 MB of memory (40 with owners), and about 100 MB while it loads. See THIRD_PARTY_DATA.md.
+            Enabled: true
+            # Also add the owner or operator, which can be a person's name.
+            IncludeOwner: false
+            # Another address of the file, such as a copy of yours, over https.
+            URL: ""
+            # Only provide these fields to future steps.
+            SelectedFields:
+                - AircraftDBAnnotator.Description
+                - AircraftDBAnnotator.ICAO
+                - AircraftDBAnnotator.Interesting
+                - AircraftDBAnnotator.LADD
+                - AircraftDBAnnotator.Military
+                - AircraftDBAnnotator.Owner
+                - AircraftDBAnnotator.PIA
+                - AircraftDBAnnotator.Registration
+                - AircraftDBAnnotator.TypeCode
+                - AircraftDBAnnotator.Year
       # Send the message to one or more receivers in this step
       Send:
         # Send messages through an Apprise API server, which can notify many services.

@@ -36,6 +36,27 @@ To update it, download `airports.csv` from
 `go run data/ourairports/trim.go airports.csv data/ourairports/airports.csv`
 and change the commit above.
 
+## Downloaded while running
+
+These are not part of the program or its source. Each is downloaded only if you
+turn its annotator on, into `ReferenceDataDirectory` on your own machine.
+
+### tar1090-db / Mictronics aircraft database
+
+- Used for: the `AircraftDB` annotator
+- File: <https://raw.githubusercontent.com/wiedehopf/tar1090-db/csv/aircraft.csv.gz>
+- Licence: **none is stated.** [wiedehopf/tar1090-db](https://github.com/wiedehopf/tar1090-db)
+  has no licence file and says it uses the database maintained by Mictronics.
+  The page it links, <https://www.mictronics.de/aircraft-database/>, could not
+  be read (HTTP 404, December 2026), and the licence of
+  [Mictronics/readsb-protobuf](https://github.com/Mictronics/readsb-protobuf)
+  covers its program code and says nothing about the data. So it is not shipped
+- Credit: [Mictronics](https://www.mictronics.de/) and
+  [wiedehopf](https://github.com/wiedehopf/tar1090-db)
+- Memory: about 30 MB (40 MB with `IncludeOwner`), and about 100 MB while it is
+  read, on a file of 600,000 aircraft (December 2026). A refresh reads the new
+  one while the old is in use
+
 ## Services asked while running
 
 Each is used only if you configure it. The tail code, ICAO address or callsign

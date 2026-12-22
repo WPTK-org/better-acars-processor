@@ -610,6 +610,49 @@
       ],
       "description": "AdditionalConnectionConfig is one more source of ACARS-format JSON."
     },
+    "AircraftDBAnnotator": {
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "description": "Add the aircraft's registration, type and database flags from the tar1090-db aircraft database, which is downloaded once a week into the reference data folder. It takes about 30 MB of memory (40 with owners), and about 100 MB while it loads. See THIRD_PARTY_DATA.md."
+        },
+        "IncludeOwner": {
+          "type": "boolean",
+          "description": "Also add the owner or operator, which can be a person's name.",
+          "default": false
+        },
+        "URL": {
+          "type": "string",
+          "description": "Another address of the file, such as a copy of yours, over https."
+        },
+        "SelectedFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only provide these fields to future steps.",
+          "examples": [
+            [
+              "AircraftDBAnnotator.Description",
+              "AircraftDBAnnotator.ICAO",
+              "AircraftDBAnnotator.Interesting",
+              "AircraftDBAnnotator.LADD",
+              "AircraftDBAnnotator.Military",
+              "AircraftDBAnnotator.Owner",
+              "AircraftDBAnnotator.PIA",
+              "AircraftDBAnnotator.Registration",
+              "AircraftDBAnnotator.TypeCode",
+              "AircraftDBAnnotator.Year"
+            ]
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Enabled"
+      ]
+    },
     "AirlineAnnotator": {
       "properties": {
         "Enabled": {
@@ -670,6 +713,10 @@
         "ADSBdb": {
           "$ref": "#/$defs/ADSBdbAnnotator",
           "description": "Look up the aircraft and its flight's route at adsbdb.com."
+        },
+        "AircraftDB": {
+          "$ref": "#/$defs/AircraftDBAnnotator",
+          "description": "Look up the aircraft in the downloaded tar1090-db database."
         }
       },
       "additionalProperties": false,
@@ -1349,6 +1396,16 @@
               "ADSBdbAnnotator.Route.Origin.Longitude",
               "ADSBdbAnnotator.Route.Origin.Municipality",
               "ADSBdbAnnotator.Route.Origin.Name",
+              "AircraftDBAnnotator.Description",
+              "AircraftDBAnnotator.ICAO",
+              "AircraftDBAnnotator.Interesting",
+              "AircraftDBAnnotator.LADD",
+              "AircraftDBAnnotator.Military",
+              "AircraftDBAnnotator.Owner",
+              "AircraftDBAnnotator.PIA",
+              "AircraftDBAnnotator.Registration",
+              "AircraftDBAnnotator.TypeCode",
+              "AircraftDBAnnotator.Year",
               "AirlineAnnotator.AirlineIATA",
               "AirlineAnnotator.AirlineICAO",
               "AirlineAnnotator.AirlineName",
@@ -1691,6 +1748,16 @@
             "ADSBdbAnnotator.Route.Origin.Longitude",
             "ADSBdbAnnotator.Route.Origin.Municipality",
             "ADSBdbAnnotator.Route.Origin.Name",
+            "AircraftDBAnnotator.Description",
+            "AircraftDBAnnotator.ICAO",
+            "AircraftDBAnnotator.Interesting",
+            "AircraftDBAnnotator.LADD",
+            "AircraftDBAnnotator.Military",
+            "AircraftDBAnnotator.Owner",
+            "AircraftDBAnnotator.PIA",
+            "AircraftDBAnnotator.Registration",
+            "AircraftDBAnnotator.TypeCode",
+            "AircraftDBAnnotator.Year",
             "AirlineAnnotator.AirlineIATA",
             "AirlineAnnotator.AirlineICAO",
             "AirlineAnnotator.AirlineName",
