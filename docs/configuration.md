@@ -315,7 +315,10 @@ In the text, the message's own tail code, flight number and address are hidden,
 and so are other registrations and flight numbers, positions, mail and web
 addresses, telephone numbers and long numbers, seats, booking and staff numbers,
 and names after words such as `CAPT` or `PAX` or written `SURNAME/FIRSTNAME`. A
-text with medical words is hidden whole. `Patterns` adds your own regular
+text with medical words is hidden whole. The own flight number is found with the
+IATA or ICAO airline code, however the code and number are split (`UA/42`,
+`UA - 42`), and as the bare number (`42`), so a flight with a short number such
+as 7 hides every 7 that stands alone. `Patterns` adds your own regular
 expressions, and `Text: remove` drops the text altogether.
 
 **Masking is a best effort.** It does not find a name written on its own, and
