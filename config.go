@@ -425,6 +425,8 @@ type AnnotateStep struct {
 	ADSBProviders ADSBProvidersAnnotator
 	// Name the airline of a flight number and give the number in both forms.
 	Airline AirlineAnnotator
+	// Look up the aircraft and its flight's route at adsbdb.com.
+	ADSBdb ADSBdbAnnotator
 }
 
 // PublicPosting marks a receiver that anyone can read.

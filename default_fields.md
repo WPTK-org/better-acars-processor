@@ -388,3 +388,37 @@
 - AirlineAnnotator.AirlineName
 - AirlineAnnotator.FlightNumberIATA
 - AirlineAnnotator.FlightNumberICAO
+
+### ADSBdbAnnotator
+
+- ADSBdbAnnotator.Aircraft.ICAOType
+- ADSBdbAnnotator.Aircraft.Manufacturer
+- ADSBdbAnnotator.Aircraft.ModeS
+- ADSBdbAnnotator.Aircraft.OperatorFlagCode
+- ADSBdbAnnotator.Aircraft.OwnerCountry
+- ADSBdbAnnotator.Aircraft.PhotoLink
+- ADSBdbAnnotator.Aircraft.RegisteredOwner
+- ADSBdbAnnotator.Aircraft.Registration
+- ADSBdbAnnotator.Aircraft.ThumbnailLink
+- ADSBdbAnnotator.Aircraft.Type
+- ADSBdbAnnotator.Credit
+- ADSBdbAnnotator.Route.Airline.IATA
+- ADSBdbAnnotator.Route.Airline.ICAO
+- ADSBdbAnnotator.Route.Airline.Name
+- ADSBdbAnnotator.Route.Callsign
+- ADSBdbAnnotator.Route.CallsignIATA
+- ADSBdbAnnotator.Route.CallsignICAO
+- ADSBdbAnnotator.Route.Destination.Country
+- ADSBdbAnnotator.Route.Destination.IATACode
+- ADSBdbAnnotator.Route.Destination.ICAOCode
+- ADSBdbAnnotator.Route.Destination.Latitude
+- ADSBdbAnnotator.Route.Destination.Longitude
+- ADSBdbAnnotator.Route.Destination.Municipality
+- ADSBdbAnnotator.Route.Destination.Name
+- ADSBdbAnnotator.Route.Origin.Country
+- ADSBdbAnnotator.Route.Origin.IATACode
+- ADSBdbAnnotator.Route.Origin.ICAOCode
+- ADSBdbAnnotator.Route.Origin.Latitude
+- ADSBdbAnnotator.Route.Origin.Longitude
+- ADSBdbAnnotator.Route.Origin.Municipality
+- ADSBdbAnnotator.Route.Origin.Name

@@ -59,9 +59,9 @@ type replyKey struct{}
 type lookup struct {
 	req      *http.Request
 	lifetime time.Duration
-	// A 404 says the service does not know what was asked about, which is
-	// remembered like any other answer and gives an empty reply.
-	missing404 bool
+	// Set when a 404 says the service does not know what was asked about. That
+	// is then remembered this long and gives an empty reply.
+	missingLifetime time.Duration
 	// gate is asked before a request is really made; an error stops it.
 	gate func() error
 }
@@ -81,13 +81,14 @@ func (l lookup) get(s *store) ([]byte, error) {
 		}
 	}
 	body, _, err := doRequest(l.req, replyLimit)
+	lifetime := l.lifetime
 	var status *statusError
-	if l.missing404 && errors.As(err, &status) && status.code == http.StatusNotFound {
-		body, err = []byte{}, nil
+	if l.missingLifetime > 0 && errors.As(err, &status) && status.code == http.StatusNotFound {
+		body, err, lifetime = []byte{}, nil, l.missingLifetime
 	}
 	if err != nil {
 		return nil, err
 	}
-	cache.put(key, body, l.lifetime)
+	cache.put(key, body, lifetime)
 	return body, nil
 }

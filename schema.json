@@ -474,6 +474,65 @@
         "Providers"
       ]
     },
+    "ADSBdbAnnotator": {
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "description": "Look up the aircraft, and the route of its flight, at adsbdb.com. The registration or ICAO address and the callsign are sent to it. Routes may not be copied or published: see THIRD_PARTY_DATA.md."
+        },
+        "URL": {
+          "type": "string",
+          "description": "Base URL, if not adsbdb's own."
+        },
+        "SelectedFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only provide these fields to future steps.",
+          "examples": [
+            [
+              "ADSBdbAnnotator.Aircraft.ICAOType",
+              "ADSBdbAnnotator.Aircraft.Manufacturer",
+              "ADSBdbAnnotator.Aircraft.ModeS",
+              "ADSBdbAnnotator.Aircraft.OperatorFlagCode",
+              "ADSBdbAnnotator.Aircraft.OwnerCountry",
+              "ADSBdbAnnotator.Aircraft.PhotoLink",
+              "ADSBdbAnnotator.Aircraft.RegisteredOwner",
+              "ADSBdbAnnotator.Aircraft.Registration",
+              "ADSBdbAnnotator.Aircraft.ThumbnailLink",
+              "ADSBdbAnnotator.Aircraft.Type",
+              "ADSBdbAnnotator.Credit",
+              "ADSBdbAnnotator.Route.Airline.IATA",
+              "ADSBdbAnnotator.Route.Airline.ICAO",
+              "ADSBdbAnnotator.Route.Airline.Name",
+              "ADSBdbAnnotator.Route.Callsign",
+              "ADSBdbAnnotator.Route.CallsignIATA",
+              "ADSBdbAnnotator.Route.CallsignICAO",
+              "ADSBdbAnnotator.Route.Destination.Country",
+              "ADSBdbAnnotator.Route.Destination.IATACode",
+              "ADSBdbAnnotator.Route.Destination.ICAOCode",
+              "ADSBdbAnnotator.Route.Destination.Latitude",
+              "ADSBdbAnnotator.Route.Destination.Longitude",
+              "ADSBdbAnnotator.Route.Destination.Municipality",
+              "ADSBdbAnnotator.Route.Destination.Name",
+              "ADSBdbAnnotator.Route.Origin.Country",
+              "ADSBdbAnnotator.Route.Origin.IATACode",
+              "ADSBdbAnnotator.Route.Origin.ICAOCode",
+              "ADSBdbAnnotator.Route.Origin.Latitude",
+              "ADSBdbAnnotator.Route.Origin.Longitude",
+              "ADSBdbAnnotator.Route.Origin.Municipality",
+              "ADSBdbAnnotator.Route.Origin.Name"
+            ]
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Enabled"
+      ]
+    },
     "AdditionalConnectionConfig": {
       "properties": {
         "Tag": {
@@ -570,6 +629,10 @@
         "Airline": {
           "$ref": "#/$defs/AirlineAnnotator",
           "description": "Name the airline of a flight number and give the number in both forms."
+        },
+        "ADSBdb": {
+          "$ref": "#/$defs/ADSBdbAnnotator",
+          "description": "Look up the aircraft and its flight's route at adsbdb.com."
         }
       },
       "additionalProperties": false,
@@ -1027,6 +1090,37 @@
               "ADSBProvidersAnnotator.Track",
               "ADSBProvidersAnnotator.Type",
               "ADSBProvidersAnnotator.Version",
+              "ADSBdbAnnotator.Aircraft.ICAOType",
+              "ADSBdbAnnotator.Aircraft.Manufacturer",
+              "ADSBdbAnnotator.Aircraft.ModeS",
+              "ADSBdbAnnotator.Aircraft.OperatorFlagCode",
+              "ADSBdbAnnotator.Aircraft.OwnerCountry",
+              "ADSBdbAnnotator.Aircraft.PhotoLink",
+              "ADSBdbAnnotator.Aircraft.RegisteredOwner",
+              "ADSBdbAnnotator.Aircraft.Registration",
+              "ADSBdbAnnotator.Aircraft.ThumbnailLink",
+              "ADSBdbAnnotator.Aircraft.Type",
+              "ADSBdbAnnotator.Credit",
+              "ADSBdbAnnotator.Route.Airline.IATA",
+              "ADSBdbAnnotator.Route.Airline.ICAO",
+              "ADSBdbAnnotator.Route.Airline.Name",
+              "ADSBdbAnnotator.Route.Callsign",
+              "ADSBdbAnnotator.Route.CallsignIATA",
+              "ADSBdbAnnotator.Route.CallsignICAO",
+              "ADSBdbAnnotator.Route.Destination.Country",
+              "ADSBdbAnnotator.Route.Destination.IATACode",
+              "ADSBdbAnnotator.Route.Destination.ICAOCode",
+              "ADSBdbAnnotator.Route.Destination.Latitude",
+              "ADSBdbAnnotator.Route.Destination.Longitude",
+              "ADSBdbAnnotator.Route.Destination.Municipality",
+              "ADSBdbAnnotator.Route.Destination.Name",
+              "ADSBdbAnnotator.Route.Origin.Country",
+              "ADSBdbAnnotator.Route.Origin.IATACode",
+              "ADSBdbAnnotator.Route.Origin.ICAOCode",
+              "ADSBdbAnnotator.Route.Origin.Latitude",
+              "ADSBdbAnnotator.Route.Origin.Longitude",
+              "ADSBdbAnnotator.Route.Origin.Municipality",
+              "ADSBdbAnnotator.Route.Origin.Name",
               "AirlineAnnotator.AirlineIATA",
               "AirlineAnnotator.AirlineICAO",
               "AirlineAnnotator.AirlineName",
@@ -1338,6 +1432,37 @@
             "ADSBProvidersAnnotator.Track",
             "ADSBProvidersAnnotator.Type",
             "ADSBProvidersAnnotator.Version",
+            "ADSBdbAnnotator.Aircraft.ICAOType",
+            "ADSBdbAnnotator.Aircraft.Manufacturer",
+            "ADSBdbAnnotator.Aircraft.ModeS",
+            "ADSBdbAnnotator.Aircraft.OperatorFlagCode",
+            "ADSBdbAnnotator.Aircraft.OwnerCountry",
+            "ADSBdbAnnotator.Aircraft.PhotoLink",
+            "ADSBdbAnnotator.Aircraft.RegisteredOwner",
+            "ADSBdbAnnotator.Aircraft.Registration",
+            "ADSBdbAnnotator.Aircraft.ThumbnailLink",
+            "ADSBdbAnnotator.Aircraft.Type",
+            "ADSBdbAnnotator.Credit",
+            "ADSBdbAnnotator.Route.Airline.IATA",
+            "ADSBdbAnnotator.Route.Airline.ICAO",
+            "ADSBdbAnnotator.Route.Airline.Name",
+            "ADSBdbAnnotator.Route.Callsign",
+            "ADSBdbAnnotator.Route.CallsignIATA",
+            "ADSBdbAnnotator.Route.CallsignICAO",
+            "ADSBdbAnnotator.Route.Destination.Country",
+            "ADSBdbAnnotator.Route.Destination.IATACode",
+            "ADSBdbAnnotator.Route.Destination.ICAOCode",
+            "ADSBdbAnnotator.Route.Destination.Latitude",
+            "ADSBdbAnnotator.Route.Destination.Longitude",
+            "ADSBdbAnnotator.Route.Destination.Municipality",
+            "ADSBdbAnnotator.Route.Destination.Name",
+            "ADSBdbAnnotator.Route.Origin.Country",
+            "ADSBdbAnnotator.Route.Origin.IATACode",
+            "ADSBdbAnnotator.Route.Origin.ICAOCode",
+            "ADSBdbAnnotator.Route.Origin.Latitude",
+            "ADSBdbAnnotator.Route.Origin.Longitude",
+            "ADSBdbAnnotator.Route.Origin.Municipality",
+            "ADSBdbAnnotator.Route.Origin.Name",
             "AirlineAnnotator.AirlineIATA",
             "AirlineAnnotator.AirlineICAO",
             "AirlineAnnotator.AirlineName",

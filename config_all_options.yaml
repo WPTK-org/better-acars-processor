@@ -605,6 +605,45 @@ Steps:
                 - AirlineAnnotator.AirlineName
                 - AirlineAnnotator.FlightNumberIATA
                 - AirlineAnnotator.FlightNumberICAO
+        # Look up the aircraft and its flight's route at adsbdb.com.
+        ADSBdb:
+            # Look up the aircraft, and the route of its flight, at adsbdb.com. The registration or ICAO address and the callsign are sent to it. Routes may not be copied or published: see THIRD_PARTY_DATA.md.
+            Enabled: true
+            # Base URL, if not adsbdb's own.
+            URL: ""
+            # Only provide these fields to future steps.
+            SelectedFields:
+                - ADSBdbAnnotator.Aircraft.ICAOType
+                - ADSBdbAnnotator.Aircraft.Manufacturer
+                - ADSBdbAnnotator.Aircraft.ModeS
+                - ADSBdbAnnotator.Aircraft.OperatorFlagCode
+                - ADSBdbAnnotator.Aircraft.OwnerCountry
+                - ADSBdbAnnotator.Aircraft.PhotoLink
+                - ADSBdbAnnotator.Aircraft.RegisteredOwner
+                - ADSBdbAnnotator.Aircraft.Registration
+                - ADSBdbAnnotator.Aircraft.ThumbnailLink
+                - ADSBdbAnnotator.Aircraft.Type
+                - ADSBdbAnnotator.Credit
+                - ADSBdbAnnotator.Route.Airline.IATA
+                - ADSBdbAnnotator.Route.Airline.ICAO
+                - ADSBdbAnnotator.Route.Airline.Name
+                - ADSBdbAnnotator.Route.Callsign
+                - ADSBdbAnnotator.Route.CallsignIATA
+                - ADSBdbAnnotator.Route.CallsignICAO
+                - ADSBdbAnnotator.Route.Destination.Country
+                - ADSBdbAnnotator.Route.Destination.IATACode
+                - ADSBdbAnnotator.Route.Destination.ICAOCode
+                - ADSBdbAnnotator.Route.Destination.Latitude
+                - ADSBdbAnnotator.Route.Destination.Longitude
+                - ADSBdbAnnotator.Route.Destination.Municipality
+                - ADSBdbAnnotator.Route.Destination.Name
+                - ADSBdbAnnotator.Route.Origin.Country
+                - ADSBdbAnnotator.Route.Origin.IATACode
+                - ADSBdbAnnotator.Route.Origin.ICAOCode
+                - ADSBdbAnnotator.Route.Origin.Latitude
+                - ADSBdbAnnotator.Route.Origin.Longitude
+                - ADSBdbAnnotator.Route.Origin.Municipality
+                - ADSBdbAnnotator.Route.Origin.Name
       # Send the message to one or more receivers in this step
       Send:
         # Send messages to a Discord channel using a webhook created from that channel.
