@@ -122,6 +122,10 @@ func certainLink(text string) int {
 	if len(host) > 253 || !slices.Contains(linkEndings, ending) || slices.ContainsFunc(labels, func(l string) bool { return len(l) > 63 }) {
 		return 0
 	}
+	// twitter-text takes t.co only with a path of letters and digits.
+	if strings.EqualFold(host, "t.co") {
+		return 0
+	}
 	// co.uk and the like are no one's host.
 	if len(labels) == 2 && len(ending) == 2 && slices.Contains([]string{"ac", "co", "com", "edu", "gov", "net", "org"}, strings.ToLower(labels[0])) {
 		return 0

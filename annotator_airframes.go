@@ -318,8 +318,10 @@ func withoutRoute(m APMessage) APMessage {
 	for _, field := range airframesRouteFields {
 		delete(without, AirframesAnnotator{}.Name()+"."+field)
 	}
+	weather := weatherFromRoute(m)
 	maps.DeleteFunc(without, func(field string, _ any) bool {
-		return strings.HasPrefix(field, "ADSBdbAnnotator.Route.")
+		return strings.HasPrefix(field, "ADSBdbAnnotator.Route.") ||
+			weather && strings.HasPrefix(field, WeatherAnnotator{}.Name()+".")
 	})
 	return without
 }

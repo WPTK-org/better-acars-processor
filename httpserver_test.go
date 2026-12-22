@@ -147,6 +147,37 @@ func TestFeedHasNoRoute(t *testing.T) {
 	}
 }
 
+// Weather for the airport of an adsbdb route gives the destination away.
+func TestFeedHasNoRouteWeather(t *testing.T) {
+	adsbdb := []ProcessingStep{{Annotate: AnnotateStep{ADSBdb: ADSBdbAnnotator{Enabled: true}}}}
+	for name, tc := range map[string]struct {
+		steps  []ProcessingStep
+		source any
+		shown  bool
+	}{
+		"from the route":            {adsbdb, "ADSBdb route", false},
+		"from the message":          {adsbdb, "message", true},
+		"source removed":            {adsbdb, nil, false},
+		"source removed, no adsbdb": {nil, nil, true},
+	} {
+		useConfig(t, Config{Steps: tc.steps})
+		m := APMessage{"WeatherAnnotator.Station": "KAAA", "WeatherAnnotator.METAR": "KAAA 1", "Other": "kept"}
+		if tc.source != nil {
+			m["WeatherAnnotator.Source"] = tc.source
+		}
+		feed := &messageFeed{}
+		feed.publish(m, 0, "")
+		got := string(feed.recent[0])
+		if strings.Contains(got, "KAAA") != tc.shown || !strings.Contains(got, "kept") {
+			t.Errorf("%s: %s", name, got)
+		}
+		// Receivers still get it.
+		if m["WeatherAnnotator.METAR"] != "KAAA 1" {
+			t.Errorf("%s: the message was changed", name)
+		}
+	}
+}
+
 // Events are streamed, and a stop ends the stream and the server.
 func TestEventsAndShutdown(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

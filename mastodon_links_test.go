@@ -39,6 +39,9 @@ func TestMastodonLinkCounting(t *testing.T) {
 		// Two links run together.
 		"https://example.com,https://example.com": 23 + 23,
 		"a.example.com": 13,
+		// twitter-text takes only t.co/<slug> for a link.
+		"https://t.co/?" + long: 114,
+		"https://T.co/-" + long: 114,
 	} {
 		if got := mastodonLength(text); got != want {
 			t.Errorf("%.60q: %d, want %d", text, got, want)

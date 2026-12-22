@@ -217,8 +217,10 @@ InfluxDB and OpenSearch, see the [webhook recipes](webhook-recipes.md).
   start without `AllowUnredactedPublic: true`, because messages are sent as
   received. The one exception: it is not sent the `ADSBdbAnnotator.Route`
   fields, and no setting changes that. `Public` and `AllowUnredactedPublic`
-  anywhere else stop the program, except in a top-level `x-` anchor merged into
-  receivers:
+  anywhere else stop the program, as does one with no value, except in a
+  top-level `x-` anchor merged into receivers. A key set twice in one mapping,
+  including a second `<<`, stops it too. A mapping's own keys win over merged
+  ones, and in `<<: [*a, *b]` those of `*a` win over `*b`:
 
   ```yaml
   x-public: &public {Public: true, AllowUnredactedPublic: true}
@@ -275,8 +277,11 @@ Steps:
 `ACARSProcessorSettings.HTTPServer.Address`, such as `127.0.0.1:8080`, serves
 `/healthz` (503 while a source has been disconnected for over 2 minutes),
 `/metrics` for Prometheus, and recent messages at `/api/messages` and `/events`,
-without a route looked up at Airframes or adsbdb. There is no login, so keep it
-on loopback. `LogFormat: json` writes one JSON object per log line.
+without a route looked up at Airframes or adsbdb, or the weather at the
+destination of an adsbdb route. With `ADSBdb` on, keep
+`WeatherAnnotator.Source` in any `SelectedFields`, or no weather is shown there.
+There is no login, so keep it on loopback. `LogFormat: json` writes one JSON
+object per log line.
 
 `HTTPServer.Tracks: true` also keeps every position, from a message or an ADS-B
 annotator, in the database. `/api/tracks` lists the aircraft, and

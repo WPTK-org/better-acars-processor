@@ -599,6 +599,10 @@ func (s *ProcessingStep) modules() (modules []Module) {
 
 func (p PublicPosting) isPublic() bool { return p.Public }
 
+// pointlessAllow tells whether unredacted posting is accepted for a receiver
+// that is not marked Public.
+func (p PublicPosting) pointlessAllow() bool { return p.AllowUnredactedPublic && !p.Public }
+
 // unredactedPublic tells whether the receiver is public without the user having
 // accepted that messages are sent as received.
 func (p PublicPosting) unredactedPublic() bool {

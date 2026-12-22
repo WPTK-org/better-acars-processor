@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -92,5 +93,84 @@ func TestTooManyAliasesStopTheProgram(t *testing.T) {
 	contents := "x-a: &a " + list("1", 5000) + "\nx-b: " + list("*a", 25) + "\n"
 	if got := loadError(t, contents+"Steps: []\n"); !strings.Contains(got, "too many values") {
 		t.Errorf("error %q", got)
+	}
+}
+
+const publicHook = "Webhook: {" + hook + ", Public: true, AllowUnredactedPublic: true}"
+const plainHook = "Webhook: {" + hook + "}"
+
+// The check and the decoder must agree on which key wins: each of these either
+// stops the program or leaves the receiver public.
+func TestPublicIsNeverQuietlyLost(t *testing.T) {
+	for name, contents := range map[string]string{
+		"twice in a receiver":  "Steps:\n  - Send:\n      Webhook: {" + hook + ", Public: false, AllowUnredactedPublic: true, Public: true}\n",
+		"merge after receiver": "x-s: &s {" + plainHook + "}\nSteps:\n  - Send:\n      " + publicHook + "\n      <<: *s\n",
+		"merge after Send":     "x-s: &s {Send: {" + plainHook + "}}\nSteps:\n  - Send:\n      " + publicHook + "\n    <<: *s\n",
+		"receiver twice":       "Steps:\n  - Send:\n      " + publicHook + "\n      " + plainHook + "\n",
+		"Steps twice":          "Steps:\n  - Send: {" + publicHook + "}\nSteps:\n  - Send: {" + plainHook + "}\n",
+		"two merges":           "x-a: &a {" + publicHook + "}\nx-b: &b {" + plainHook + "}\nSteps:\n  - Send:\n      <<: *a\n      <<: *b\n",
+		"merge list":           "x-a: &a {" + publicHook + "}\nx-b: &b {" + plainHook + "}\nSteps:\n  - Send:\n      <<: [*a, *b]\n",
+		"nested merge":         "x-a: &a {" + publicHook + "}\nx-b: &b {<<: *a}\nSteps:\n  - Send:\n      <<: *b\n",
+	} {
+		if got := loadError(t, contents); got == "" && !config.Steps[0].Send.Webhook.Public {
+			t.Errorf("%s: loaded and not Public", name)
+		}
+	}
+}
+
+func TestKeyProblemsStopTheProgram(t *testing.T) {
+	for name, tc := range map[string]struct{ contents, want string }{
+		"duplicate key":    {"ACARSProcessorSettings: {LogLevel: info, LogLevel: warn}\n", "set twice"},
+		"duplicate merge":  {"x-a: &a {LogLevel: info}\nACARSProcessorSettings:\n  <<: *a\n  <<: *a\n", "set twice"},
+		"merge of a list":  {"ACARSProcessorSettings:\n  <<: [1]\n", "needs a mapping"},
+		"quoted merge":     {"x-p: &p {Public: true}\nSteps:\n  - Send:\n      Webhook: {" + hook + ", \"<<\": *p}\n", "belongs under each receiver"},
+		"Public empty":     {"Steps:\n  - Send:\n      Webhook:\n        URL: http://example.invalid/\n        PayloadGoTemplate: x\n        Public:\n", "has no value"},
+		"Public null":      {"Steps:\n  - Send:\n      Webhook: {" + hook + ", Public: ~}\n", "has no value"},
+		"Allow null":       {"Steps:\n  - Send:\n      Webhook: {" + hook + ", AllowUnredactedPublic: null}\n", "has no value"},
+		"trailing space":   {"Steps:\n  - Send:\n      Webhook: {" + hook + ", \"Public \": true}\n", "space"},
+		"leading space":    {"Steps:\n  - Send:\n      Webhook: {" + hook + ", \" allowunredactedpublic\": true}\n", "space"},
+		"cannot be parsed": {"Steps: [\n", "cannot be checked"},
+	} {
+		if got := loadError(t, tc.contents); !strings.Contains(got, tc.want) {
+			t.Errorf("%s: error %q lacks %q", name, got, tc.want)
+		}
+	}
+}
+
+func TestAllowWithoutPublicIsReported(t *testing.T) {
+	_, warnings := loadWarnings(t, "Steps:\n  - Send:\n      Webhook: {"+hook+", AllowUnredactedPublic: true}\n")
+	if !containing(warnings, "AllowUnredactedPublic does nothing without Public: true") {
+		t.Errorf("warnings %q", warnings)
+	}
+	_, warnings = loadWarnings(t, "Steps:\n  - Send: {"+publicHook+"}\n")
+	if containing(warnings, "does nothing without") {
+		t.Errorf("warnings %q", warnings)
+	}
+}
+
+// Resolving a merge changes nothing else about how values are read.
+func TestMergedValuesReadAsWritten(t *testing.T) {
+	settings := `
+  ColorOutput: yes
+  LogLevel: warn # a comment
+  MessageQueueSize: 0x10
+  Timezone:
+  ReferenceDataDirectory: "null"
+  AllowedPrivateAddresses: [10.0.0.1, 'yes']
+  ACARSHub:
+    ACARS: {Host: two
+      words, Port: 1_000}
+    VDLM2:
+      Host: |
+        block
+`
+	plain, _ := loadWarnings(t, "ACARSProcessorSettings:"+settings)
+	merged, _ := loadWarnings(t, "x-s: &s"+settings+"ACARSProcessorSettings:\n  <<: *s\n")
+	if a, b := fmt.Sprintf("%+v", plain.ACARSProcessorSettings), fmt.Sprintf("%+v", merged.ACARSProcessorSettings); a != b {
+		a = strings.ReplaceAll(a, fmt.Sprintf("%p", plain.ACARSProcessorSettings.ColorOutput), "P")
+		b = strings.ReplaceAll(b, fmt.Sprintf("%p", merged.ACARSProcessorSettings.ColorOutput), "P")
+		if a != b {
+			t.Errorf("written:\n%s\nmerged:\n%s", a, b)
+		}
 	}
 }

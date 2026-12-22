@@ -173,6 +173,21 @@ func textDestination(table airportTable, text string, found []string) string {
 	return ""
 }
 
+// The Source of the weather at the destination of adsbdb's route.
+const weatherFromADSBdb = "ADSBdb route"
+
+// weatherFromRoute tells whether the weather fields of m may name the
+// destination of a looked-up route. A SelectedFields can have removed what
+// says so, and then they may whenever a route could have been used.
+func weatherFromRoute(m APMessage) bool {
+	if source, ok := m[WeatherAnnotator{}.Name()+".Source"]; ok {
+		return source == weatherFromADSBdb
+	}
+	return !anyPublicReceiver(config) && slices.ContainsFunc(config.Steps, func(step ProcessingStep) bool {
+		return step.Annotate.ADSBdb.Configured()
+	})
+}
+
 // weatherStation picks the airport to report on, and says what named it.
 func weatherStation(s *store, m APMessage) (station, source string) {
 	text := func(key string) string {
@@ -191,7 +206,7 @@ func weatherStation(s *store, m APMessage) (station, source string) {
 	}
 	for _, from := range [][2]string{
 		{text(ACARSProcessorPrefix + "DestinationAirport"), "message"},
-		{route, "ADSBdb route"},
+		{route, weatherFromADSBdb},
 		{mentioned, "message text"},
 	} {
 		code := strings.ToUpper(strings.TrimSpace(from[0]))

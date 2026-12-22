@@ -291,7 +291,10 @@ you, unless you have that permission:
   them from a receiver with the annotator's `SelectedFields`, which applies to
   every receiver after it, or with a template that does not name them.
 - With no receiver marked `Public`, `Weather` can name the route's destination
-  in its `WeatherAnnotator` fields, which `/api/messages` and `/events` do show.
+  in its `WeatherAnnotator` fields. `/api/messages` and `/events` leave those
+  fields out when `WeatherAnnotator.Source` is `ADSBdb route`. If a
+  `SelectedFields` removes `Source` and `ADSBdb` is on, they leave out all
+  weather, as it cannot be told where the airport came from.
 
 ## Services messages are sent to
 

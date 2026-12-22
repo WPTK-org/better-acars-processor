@@ -59,9 +59,20 @@ Check these before you restart:
   `Send.Discord`. Anywhere else, at any spelling of the case, the program now
   does not start: it used to warn and treat the feed as private. To share them
   between receivers, put the anchor under a top-level key starting `x-` and
-  merge it with `<<:`. Run `-check` to find them.
+  merge it with `<<:`. Run `-check` to find them. `Public:` with no value is an
+  error too.
+- A key set twice in one mapping, including two `<<:` lines, now stops the
+  program. Before, one of them silently replaced the other. Merge several
+  anchors with `<<: [*a, *b]`.
+- Merges follow the YAML rule wherever the `<<:` line is: a mapping's own keys
+  win over merged ones, and in a list the earlier anchor wins. Before, a `<<:`
+  written after a key replaced it. A merge replaces a whole block such as
+  `Webhook:`, it does not combine the two.
 - A plain (`Embed: false`) Discord post whose text is over 2,000 characters now
-  carries the whole text as an attached file, `message.txt`.
+  carries the whole text as an attached file, `message.txt`. The file has every
+  field, including ones that used to be cut off, such as the raw decoder fields
+  and the station ID. If the channel is public, choose what is sent with a
+  `Filter` step's `SelectedFields`.
 - Mastodon posts are cut by a stricter count of links: an address without a
   common ending such as `.com`, or not after a space, counts as written.
 - Discord's `EmbedColorGradientSteps` now does something. A config that lists
@@ -69,7 +80,7 @@ Check these before you restart:
   `config_all_options.yaml`, gets those colors from now on. Remove the list to
   keep the built-in gradient.
 - `/api/messages` and `/events` no longer carry the `ADSBdbAnnotator.Route`
-  fields.
+  fields, or weather for the destination of an adsbdb route.
 
 The new annotators are off until you turn them on. See
 [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md) before using a new source.

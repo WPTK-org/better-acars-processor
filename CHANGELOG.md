@@ -31,7 +31,10 @@ All notable changes to this project are recorded here. The format follows
 - A `Public` or `AllowUnredactedPublic` key anywhere but in a receiver's
   settings, or in a top-level `x-` anchor merged into them, stops the program. It
   used to be ignored with a warning, which left a public feed treated as
-  private. A config with too many aliases to check stops it too.
+  private. A config with too many aliases to check stops it too, as does
+  `Public` with no value. `AllowUnredactedPublic` without `Public` is warned
+  about.
+- A key set twice in one mapping, including a second `<<`, stops the program.
 - With `ACARSHub.Intake.KeepPartialBlocks` on, the program warns at startup that
   partial messages can affect filter results.
 
@@ -47,8 +50,11 @@ All notable changes to this project are recorded here. The format follows
   the listed colors; without any it is the built-in one.
 - `/api/messages` and `/events` showed the `ADSBdbAnnotator.Route` fields. They
   are left out, as for a public receiver.
-- A receiver's own `Public` or `AllowUnredactedPublic` wins over a merged one
-  when the `<<` line comes after it.
+- A `<<` merge written after a key replaced it, which could make a public
+  receiver private. A mapping's own keys now win wherever the merge is, and a
+  quoted `"<<"` is not a merge.
+- `/api/messages` and `/events` showed the weather for the destination of an
+  adsbdb route.
 
 ## [3.0.0]
 
