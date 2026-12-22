@@ -104,3 +104,21 @@ func TestReceiverStepWithoutReceiversLooksNothingUp(t *testing.T) {
 		t.Errorf("error %v, requests %v", err, *asked)
 	}
 }
+
+// A slow photo site must not hold a message for the full HTTP timeout.
+func TestPhotoLookupHasAShortTimeout(t *testing.T) {
+	old := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = old; photos.clear() })
+	var left time.Duration
+	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if deadline, ok := r.Context().Deadline(); ok {
+			left = time.Until(deadline)
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(onePhoto)), Request: r}, nil
+	})
+	photos.clear()
+	getImageByRegistration("N00001")
+	if left <= 0 || left > 5*time.Second {
+		t.Errorf("the lookup had %s, want at most 5s", left)
+	}
+}

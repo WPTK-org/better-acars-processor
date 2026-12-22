@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -33,6 +34,9 @@ type Image struct {
 type ImagesData struct {
 	Images []Image `json:"photos"`
 }
+
+// A photo is extra: do not hold the message long for it.
+const photoTimeout = 5 * time.Second
 
 const (
 	// How long a lookup is remembered: a photo, no photo, and a failure.
@@ -110,7 +114,9 @@ func requestImage(registration string) (*Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	body, _, err := doRequest(req, replyLimit)
+	ctx, cancel := context.WithTimeout(req.Context(), photoTimeout)
+	defer cancel()
+	body, _, err := doRequest(req.WithContext(ctx), replyLimit)
 	if err != nil {
 		return nil, err
 	}

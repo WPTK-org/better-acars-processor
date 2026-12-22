@@ -17,7 +17,7 @@ The tagged commit must be on `main`. Release notes are in
 ## Unreleased: outside calls, receivers and lookups
 
 - Every call to a receiver or lookup service has a timeout (15 seconds, 10 for
-  New Relic, 30 for a Mastodon post), and a reply outside 2xx is now a failure.
+  New Relic, 30 for a Mastodon post, 5 for a photo lookup), and a reply outside 2xx is now a failure.
   Failures that were silent before will show up in the log.
 - A webhook or lookup address that answers a POST with a 301, 302 or 303
   redirect is a failure. Put the final address in the config.
