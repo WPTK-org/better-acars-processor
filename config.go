@@ -444,6 +444,8 @@ func (p PublicPosting) unredactedPublic() bool {
 type ReceiverStep struct {
 	// Send messages to a Discord channel using a webhook created from that channel.
 	Discord DiscordReceiver
+	// Append messages to a JSON Lines file.
+	JSONLines JSONLinesReceiver
 	// Create posts with messages using Mastodon.
 	Mastodon MastodonReceiver
 	// Send messages to NewRelic as a custom event type.

@@ -10,10 +10,11 @@ import (
 // A public receiver needs an explicit yes while nothing can redact for it.
 func TestPublicReceiverNeedsAllowUnredactedPublic(t *testing.T) {
 	for receiver, block := range map[string]string{
-		"Discord":  `URL: http://example.invalid`,
-		"Webhook":  `URL: http://example.invalid`,
-		"Mastodon": `Server: http://example.invalid, AccessToken: made-up`,
-		"NewRelic": `APIKey: made-up`,
+		"Discord":   `URL: http://example.invalid`,
+		"Webhook":   `URL: http://example.invalid`,
+		"Mastodon":  `Server: http://example.invalid, AccessToken: made-up`,
+		"NewRelic":  `APIKey: made-up`,
+		"JSONLines": `Path: made-up.jsonl`,
 	} {
 		for extra, ok := range map[string]bool{
 			"Public: true": false,
