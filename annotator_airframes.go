@@ -24,11 +24,11 @@ const (
 )
 
 type AirframesAnnotator struct {
-	// Add the aircraft's type, airline and route as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public, unless AllowPublicRepost is set, and the flight and route never are. See THIRD_PARTY_DATA.md.
+	// Add the aircraft's type and airline, and the route of the message's flight number, as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public, unless AllowPublicRepost is set, and the flight, its airline and its route never are. See THIRD_PARTY_DATA.md.
 	Enabled bool `json:",omitempty" jsonschema:"required" default:"true"`
 	// API key of your Airframes account.
 	APIKey string `json:",omitempty" jsonschema:"required" default:"af_your_key"`
-	// Also send the type and airline Airframes gave to receivers marked Public, never the flight or route. Its terms require arrangement for some kinds of redistribution: ask them first.
+	// Also send the type and the aircraft's airline Airframes gave to receivers marked Public, never the flight, its airline or its route. Its terms require arrangement for some kinds of redistribution: ask them first.
 	AllowPublicRepost bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Base URL, if not Airframes' own.
 	URL string `json:",omitempty"`
@@ -69,11 +69,14 @@ type airframesFields struct {
 	TypeCode     string
 	Manufacturer string
 	Model        string
-	Airline      string
-	Flight       string
-	Origin       string
-	Destination  string
-	Credit       string
+	// The aircraft's, and the looked-up flight's, which differs for one flown
+	// for another.
+	Airline       string
+	Flight        string
+	FlightAirline string
+	Origin        string
+	Destination   string
+	Credit        string
 }
 
 func (a AirframesAnnotator) samples() []any {
@@ -154,7 +157,10 @@ func (a AirframesAnnotator) get(s *store, lifetime time.Duration, query string, 
 	if err != nil {
 		return err
 	}
-	req.URL.RawQuery = query
+	// What the configured URL holds stays.
+	if query != "" {
+		req.URL.RawQuery = strings.TrimPrefix(req.URL.RawQuery+"&"+query, "&")
+	}
 	req.Header.Set("X-API-Key", a.APIKey)
 	pace := limiterFor(s, base)
 	said := keep(s, airframesKey{base}, func() *airframesPace { return &airframesPace{interval: airframesInterval} })
@@ -171,9 +177,12 @@ func (a AirframesAnnotator) get(s *store, lifetime time.Duration, query string, 
 			if !ok {
 				return
 			}
-			said.lock.Lock()
-			said.interval = interval
-			said.lock.Unlock()
+			// None when only a longer window is named: the pace stays.
+			if interval > 0 {
+				said.lock.Lock()
+				said.interval = interval
+				said.lock.Unlock()
+			}
 			if stop > 0 {
 				pace.block(stop)
 			}
@@ -222,16 +231,9 @@ func flightNumber(s string) string {
 	return s
 }
 
-// route finds, among the aircraft's recent messages, the newest flight with a
-// route. When the message names a flight, it has to be that one.
+// route finds, among the aircraft's recent messages, the newest route of the
+// flight the message names.
 func (a AirframesAnnotator) route(s *store, icao string, m APMessage) (airframesFlight, error) {
-	var recent []struct {
-		Flight *airframesFlight `json:"flight"`
-	}
-	query := "icao=" + icao + "&timeframe=last-6-hours&limit=10"
-	if err := a.get(s, airframesRouteLifetime, query, &recent, "v1", "messages"); err != nil {
-		return airframesFlight{}, err
-	}
 	var ours []string
 	if flight := GetAPMessageCommonFieldAsString(m, "FlightNumber"); flight != "" {
 		forms := flightForms(s, flight, GetAPMessageCommonFieldAsString(m, "TailCode"), nil)
@@ -241,12 +243,23 @@ func (a AirframesAnnotator) route(s *store, icao string, m APMessage) (airframes
 			}
 		}
 	}
+	// Without a flight number the newest route may be the previous leg's.
+	if len(ours) == 0 {
+		return airframesFlight{}, nil
+	}
+	var recent []struct {
+		Flight *airframesFlight `json:"flight"`
+	}
+	query := "icao=" + icao + "&timeframe=last-6-hours&limit=10"
+	if err := a.get(s, airframesRouteLifetime, query, &recent, "v1", "messages"); err != nil {
+		return airframesFlight{}, err
+	}
 	for _, message := range recent {
 		f := message.Flight
 		if f == nil || f.Origin == "" && f.Destination == "" {
 			continue
 		}
-		matches := len(ours) == 0
+		matches := false
 		for _, theirs := range []string{f.Flight, f.ICAO, f.IATA} {
 			for _, form := range ours {
 				matches = matches || theirs != "" && flightNumber(theirs) == form
@@ -278,9 +291,7 @@ func (a AirframesAnnotator) lookUp(s *store, m APMessage) (found airframesFields
 	}
 	flight, err := a.route(s, icao, m)
 	found.Flight, found.Origin, found.Destination = flight.Flight, flight.Origin, flight.Destination
-	if flight.Airline.Name != "" {
-		found.Airline = flight.Airline.Name
-	}
+	found.FlightAirline = flight.Airline.Name
 	return found, err
 }
 
@@ -298,7 +309,7 @@ func (a AirframesAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
 }
 
 // The fields of a looked-up route, which no public receiver is ever sent.
-var airframesRouteFields = []string{"Flight", "Origin", "Destination"}
+var airframesRouteFields = []string{"Flight", "FlightAirline", "Origin", "Destination"}
 
 // forPublic is the message as a receiver that anyone can read may have it:
 // without a looked-up route, and without the rest of what Airframes said unless

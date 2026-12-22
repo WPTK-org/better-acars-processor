@@ -188,7 +188,8 @@ code, ICAO address or callsign: see
   from a built-in list.
 - `ADSBdb`: the aircraft and the flight's route from adsbdb.com. Its route data
   may not be published or stored.
-- `Airframes`: type, airline and route from Airframes, with your API key.
+- `Airframes`: type and airline, and the route of a message that has a flight
+  number, from Airframes, with your API key.
 - `OpenSky`: position from the OpenSky Network, for non-commercial research use.
 - `AircraftDB`: registration, type and database flags from the tar1090-db
   database, downloaded weekly.
@@ -232,7 +233,8 @@ hex digits in `VDL2.AVLC.Destination.Address`:
 ```
 
 `Weather` reads what the annotators before it found. No looked-up route is sent
-to a receiver marked `Public`: not the Airframes flight, origin or destination,
+to a receiver marked `Public`: not the Airframes flight, flight airline, origin
+or destination,
 and the weather is not taken from a route while any receiver is `Public`. The
 `ADSBdb` route fields are not covered by this.
 

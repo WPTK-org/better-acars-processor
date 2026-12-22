@@ -660,11 +660,11 @@ Steps:
                 - ADSBdbAnnotator.Route.Origin.Name
         # Look up the aircraft's type, airline and route at Airframes.
         Airframes:
-            # Add the aircraft's type, airline and route as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public, unless AllowPublicRepost is set, and the flight and route never are. See THIRD_PARTY_DATA.md.
+            # Add the aircraft's type and airline, and the route of the message's flight number, as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public, unless AllowPublicRepost is set, and the flight, its airline and its route never are. See THIRD_PARTY_DATA.md.
             Enabled: true
             # API key of your Airframes account.
             APIKey: af_your_key
-            # Also send the type and airline Airframes gave to receivers marked Public, never the flight or route. Its terms require arrangement for some kinds of redistribution: ask them first.
+            # Also send the type and the aircraft's airline Airframes gave to receivers marked Public, never the flight, its airline or its route. Its terms require arrangement for some kinds of redistribution: ask them first.
             AllowPublicRepost: false
             # Base URL, if not Airframes' own.
             URL: ""
@@ -674,6 +674,7 @@ Steps:
                 - AirframesAnnotator.Credit
                 - AirframesAnnotator.Destination
                 - AirframesAnnotator.Flight
+                - AirframesAnnotator.FlightAirline
                 - AirframesAnnotator.Manufacturer
                 - AirframesAnnotator.Model
                 - AirframesAnnotator.Origin

@@ -16,7 +16,7 @@ func airframesServer(t *testing.T) *fakeServer {
 		w.Header().Set("RateLimit", "minute;a=199;w=60, hour;a=4999;w=1980, day;a=49949;w=41580")
 		switch r.URL.Path {
 		case "/v1/airframes/icao/ABC123", "/v1/airframes/tail/N00001":
-			_, _ = io.WriteString(w, `{"icao":"ABC123","icaoType":"C680","manufacturer":"MADE UP WORKS","manufacturerModel":"JET 1","owner":"A MADE UP PERSON"}`)
+			_, _ = io.WriteString(w, `{"icao":"ABC123","icaoType":"C680","manufacturer":"MADE UP WORKS","manufacturerModel":"JET 1","owner":"A MADE UP PERSON","airline":{"name":"Made Up Owner"}}`)
 		case "/v1/messages":
 			_, _ = io.WriteString(w, `[{"flight":null},
 				{"flight":{"flight":"ZZ9","departingAirport":"KBOS","destinationAirport":"KSFO"}},
@@ -41,7 +41,7 @@ func TestAirframes(t *testing.T) {
 			t.Fatal(err)
 		}
 		for key, want := range map[string]any{
-			"TypeCode": "C680", "Model": "JET 1", "Airline": "Made Up Air", "Flight": "AAL42",
+			"TypeCode": "C680", "Model": "JET 1", "Airline": "Made Up Owner", "FlightAirline": "Made Up Air", "Flight": "AAL42",
 			"Origin": "KJFK", "Destination": "KMIA", "Credit": airframesCredit,
 		} {
 			if got[a.Name()+"."+key] != want {
@@ -114,15 +114,15 @@ func TestAirframesStopsAtTheLimit(t *testing.T) {
 // Nothing Airframes said reaches a public receiver unless that is allowed, and
 // the route does not even then.
 func TestAirframesIsNotRepostedPublicly(t *testing.T) {
-	fields := []string{"TypeCode", "Flight", "Origin", "Destination"}
+	fields := []string{"TypeCode", "Flight", "FlightAirline", "Origin", "Destination"}
 	for _, tc := range []struct {
 		public, allow bool
 		want          string
 	}{
 		{true, false, ""},
 		{true, true, "TypeCode"},
-		{false, false, "TypeCode Flight Origin Destination"},
-		{false, true, "TypeCode Flight Origin Destination"},
+		{false, false, "TypeCode Flight FlightAirline Origin Destination"},
+		{false, true, "TypeCode Flight FlightAirline Origin Destination"},
 	} {
 		f := newFakeServer(t)
 		useConfig(t, Config{Steps: []ProcessingStep{{Annotate: AnnotateStep{Airframes: AirframesAnnotator{
@@ -154,5 +154,53 @@ func TestAirframesIsNotRepostedPublicly(t *testing.T) {
 		if m["AirframesAnnotator.Origin"] != "value-of-Origin" {
 			t.Error("the message itself was changed")
 		}
+	}
+}
+
+// A reply that names only a longer window says nothing against the pace.
+func TestAirframesKeepsItsPace(t *testing.T) {
+	f := newFakeServer(t)
+	f.respond = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("RateLimit-Policy", "minute;q=200;w=60, hour;q=5000;w=3600")
+		w.Header().Set("RateLimit", "hour;a=4999;w=1980")
+		_, _ = io.WriteString(w, `{}`)
+	}
+	a, s := AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}, newStore()
+	if _, err := a.Annotate(s, refMessage("ABC123", "")); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.kept[airframesKey{f.URL}].(*airframesPace).interval; got != airframesInterval {
+		t.Errorf("interval %v, want %v", got, airframesInterval)
+	}
+}
+
+func TestAirframesKeepsTheURLsQuery(t *testing.T) {
+	f := airframesServer(t)
+	a := AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL + "?mine=1"}
+	if _, err := a.Annotate(newStore(), airframesMessage("ABC123", "", "AA42")); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"mine=1", "mine=1&icao=ABC123&timeframe=last-6-hours&limit=10"} {
+		if got := f.all()[i].Query; got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}
+
+// Without a flight number the newest route may be the previous leg's.
+func TestAirframesNeedsAFlightForARoute(t *testing.T) {
+	f := airframesServer(t)
+	a := AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}
+	got, err := a.Annotate(newStore(), airframesMessage("ABC123", "", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range airframesRouteFields {
+		if value, ok := got[a.Name()+"."+field]; ok {
+			t.Errorf("%s = %v", field, value)
+		}
+	}
+	if n := len(f.all()); n != 1 {
+		t.Errorf("%d requests, want only the aircraft's", n)
 	}
 }

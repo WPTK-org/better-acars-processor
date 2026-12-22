@@ -63,8 +63,9 @@ Everything here is off until you turn it on. See
   so `/data/reference-data` in the container, which must stay writable). A file
   with fewer than 100,000 aircraft, such as a trimmed copy named in `URL`, is
   refused.
-- `Airframes` sends a `Public` receiver no flight, origin or destination, and
-  nothing else either unless `AllowPublicRepost` is set.
+- `Airframes` sends a `Public` receiver no flight, flight airline, origin or
+  destination, and nothing else either unless `AllowPublicRepost` is set. It
+  gives a route only for a message with a flight number.
 - `OpenSky` uses its `ClientID` and `ClientSecret` only when `URL` is empty or a
   host of opensky-network.org.
 - The program does not start with `OpenSky` on and a `Public` receiver, unless

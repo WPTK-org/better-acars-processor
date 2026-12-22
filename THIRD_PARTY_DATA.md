@@ -118,8 +118,8 @@ arrangement", forbids trying to identify people from station or message data,
 and says the terms are still being written. The `AirframesAnnotator.Credit`
 field holds the credit line: show it wherever you show the rest. Unless
 `AllowPublicRepost` is set, no `AirframesAnnotator` field is sent to a receiver
-marked `Public`, and the flight, origin and destination are not sent to one even
-then. Only the aircraft, flight, airline and route are read from the
+marked `Public`, and the flight, its airline, origin and destination are not
+sent to one even then. Only the aircraft, flight, airline and route are read from the
 replies, none of the station or user data.
 
 ### OpenSky Network

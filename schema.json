@@ -657,7 +657,7 @@
       "properties": {
         "Enabled": {
           "type": "boolean",
-          "description": "Add the aircraft's type, airline and route as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public, unless AllowPublicRepost is set, and the flight and route never are. See THIRD_PARTY_DATA.md."
+          "description": "Add the aircraft's type and airline, and the route of the message's flight number, as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public, unless AllowPublicRepost is set, and the flight, its airline and its route never are. See THIRD_PARTY_DATA.md."
         },
         "APIKey": {
           "type": "string",
@@ -665,7 +665,7 @@
         },
         "AllowPublicRepost": {
           "type": "boolean",
-          "description": "Also send the type and airline Airframes gave to receivers marked Public, never the flight or route. Its terms require arrangement for some kinds of redistribution: ask them first.",
+          "description": "Also send the type and the aircraft's airline Airframes gave to receivers marked Public, never the flight, its airline or its route. Its terms require arrangement for some kinds of redistribution: ask them first.",
           "default": false
         },
         "URL": {
@@ -684,6 +684,7 @@
               "AirframesAnnotator.Credit",
               "AirframesAnnotator.Destination",
               "AirframesAnnotator.Flight",
+              "AirframesAnnotator.FlightAirline",
               "AirframesAnnotator.Manufacturer",
               "AirframesAnnotator.Model",
               "AirframesAnnotator.Origin",
@@ -1513,6 +1514,7 @@
               "AirframesAnnotator.Credit",
               "AirframesAnnotator.Destination",
               "AirframesAnnotator.Flight",
+              "AirframesAnnotator.FlightAirline",
               "AirframesAnnotator.Manufacturer",
               "AirframesAnnotator.Model",
               "AirframesAnnotator.Origin",
@@ -1906,6 +1908,7 @@
             "AirframesAnnotator.Credit",
             "AirframesAnnotator.Destination",
             "AirframesAnnotator.Flight",
+            "AirframesAnnotator.FlightAirline",
             "AirframesAnnotator.Manufacturer",
             "AirframesAnnotator.Model",
             "AirframesAnnotator.Origin",
