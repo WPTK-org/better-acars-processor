@@ -134,7 +134,7 @@ func TestShutdownDoesNotWaitForAHungSave(t *testing.T) {
 		t.Error("still waiting")
 		close(release)
 		<-saved
-		<-stopped
+		t.Log(<-stopped)
 	}
 }
 
