@@ -399,6 +399,23 @@ func TestAirframesInstructionIsAskedEveryTime(t *testing.T) {
 	}
 }
 
+// A VDL2 reply the Airframes decoder cannot read is read from libacars.
+func TestAirframesInstructionFromLibacars(t *testing.T) {
+	useConfig(t, Config{})
+	for facility, want := range map[string]any{"USADCXA": "STANDBY", "YQXE2YA": nil} {
+		f := instructionServer(t, uplinkBefore(time.Minute, cpdlcText("USADCXA", 5, -1, uplinkSTANDBY)))
+		a := AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}
+		m := decodeVDLM2(t, fmt.Sprintf(`{"vdl2":{"t":{"sec":%d},"avlc":{"src":{"addr":"ABC123","type":"Aircraft"},"acars":{"label":"H1","msg_text":"made up","arinc622":{"crc_ok":true,"gs_addr":%q,"cpdlc":{"atc_downlink_msg":{"header":{"msg_id":9,"msg_ref":5},"atc_downlink_msg_element_id":{"choice_label":"UNABLE"}}}}}}}}`, replyAt, facility)).Prepare()
+		got, err := a.Annotate(newStore(), m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got[a.Name()+".Instruction"] != want {
+			t.Errorf("%s: %v, want %v", facility, got[a.Name()+".Instruction"], want)
+		}
+	}
+}
+
 // Only an aircraft's reply has an instruction to look for.
 func TestAirframesInstructionOnlyForReplies(t *testing.T) {
 	useConfig(t, Config{})
