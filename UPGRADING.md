@@ -71,6 +71,13 @@ The new annotators are off until you turn them on. See
   `/api/messages` and `/events` carry none of those four either. It gives a
   route only for a message with a flight number. A `Filter`'s `SelectedFields`
   keeps the credit line with any Airframes field it keeps.
+- `Airframes` also adds `AirframesAnnotator.Instruction` to a CPDLC reply from an
+  aircraft: the ground's message it answers, sent in the 5 minutes before. No
+  `Public` receiver, `/api/messages` or `/events` gets it. Replies that only say
+  `WILCO` or `ROGER` are dropped by default (below), so they get one only with
+  `Intake.KeepCPDLCAcknowledgments` on. Ground messages are heard less often
+  than replies (about 1 reply in 6 found its instruction in one live hour), so
+  the field is often absent.
 - A CPDLC reply whose whole content is `WILCO` or `ROGER` is now dropped when
   received. To keep these, set
   `ACARSProcessorSettings.ACARSHub.Intake.KeepCPDLCAcknowledgments: true`. A
