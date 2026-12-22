@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/url"
 	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -65,8 +66,9 @@ func LoadConfig() (warnings []string, err error) {
 	}
 
 	warnings = append(warnings, renameOldOptions(&config)...)
+	unreadable := readSecretFiles(&config, filepath.Dir(configFilePath))
 	// Every problem is reported, not only the first.
-	invalid := checkOptions(config)
+	invalid := errors.Join(unreadable, checkOptions(config))
 	if invalid != nil {
 		invalid = fmt.Errorf("bad option in %s:\n%w", configFilePath, invalid)
 	}

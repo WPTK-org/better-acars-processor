@@ -57,6 +57,22 @@ The tagged commit must be on `main`. Release notes are in
   quotes in it and always sent `<no value>`, and the Discord and Mastodon ones
   did so for VDLM2 messages. If you copied them, use
   `ACARSProcessor.TailCode` and `ACARSProcessor.MessageText`.
+- Secrets can be read from files: a `URL` (Discord, webhook, tar1090),
+  `APIKey`, `ClientID`, `ClientSecret`, `AccessToken`, `ConnectionString` or
+  header `Value` of the form `file:PATH` is replaced with the trimmed contents of
+  that file. A relative path starts at the config file's folder. A Docker
+  Compose example:
+
+  ```yaml
+  services:
+    better-acars-processor:
+      secrets: [discord_webhook]
+  secrets:
+    discord_webhook:
+      file: ./discord_webhook.txt
+  ```
+
+  with `URL: file:/run/secrets/discord_webhook` in the config.
 - `AboveSignaldB: 0` and `BelowSignaldB: 0` are now used. They were ignored.
 
 ## Unreleased: outside calls, receivers and lookups
