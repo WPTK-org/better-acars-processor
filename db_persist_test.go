@@ -23,8 +23,6 @@ func TestDatabaseKeepsACARSMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	got.Model, got.ProcessingStartedAt, got.ProcessingFinishedAt = gorm.Model{}, time.Time{}, time.Time{}
-	// An empty `ack` column reads back as a nil pointer, not nil (B38).
-	got.Acknowledge = nil
 	if got != want {
 		t.Errorf("read back\n%+v\nwant\n%+v", got, want)
 	}
@@ -48,7 +46,6 @@ func TestDatabaseKeepsVDLM2Message(t *testing.T) {
 		t.Fatal(err)
 	}
 	got.Model, got.ProcessingStartedAt, got.ProcessingFinishedAt = gorm.Model{}, time.Time{}, time.Time{}
-	got.VDL2.AVLC.ACARS.Acknowledge = nil
 	// shortcut: source and destination share columns, so the source is not
 	// stored (B22); compare it once it has its own.
 	got.VDL2.AVLC.Source = want.VDL2.AVLC.Source

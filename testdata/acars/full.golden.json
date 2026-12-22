@@ -1,5 +1,6 @@
 {
   "ACARSMessage.ASSStatus": "made up",
+  "ACARSMessage.Acknowledge": "false",
   "ACARSMessage.AircraftTailCode": "N00001",
   "ACARSMessage.App.ACARSRouterUUID": "00000000-0000-0000-0000-000000000000",
   "ACARSMessage.App.ACARSRouterVersion": "1.0",

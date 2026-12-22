@@ -11,9 +11,6 @@ import (
 func goldenFields(m APMessage) APMessage {
 	for key, value := range m {
 		switch {
-		// shortcut: how `ack` is flattened is B38; compare it once that is settled.
-		case strings.HasSuffix(key, ".Acknowledge"):
-			delete(m, key)
 		// shortcut: From is guessed from the flight number (B36).
 		case key == ACARSProcessorPrefix+"From":
 			delete(m, key)

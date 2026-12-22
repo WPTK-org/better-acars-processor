@@ -45,7 +45,7 @@ type ACARSMessage struct {
 	Mode             string `json:"mode" ap:"Mode"`
 	Label            string `json:"label" ap:"Label"`
 	BlockID          string `json:"block_id"`
-	Acknowledge      any    `json:"ack" gorm:"type:string"` // Can be bool or string
+	Acknowledge      Ack    `json:"ack" gorm:"type:text"`
 	AircraftTailCode string `json:"tail" ap:"TailCode"`
 	MessageText      string `json:"text" ap:"MessageText"`
 	MessageNumber    string `json:"msgno"`

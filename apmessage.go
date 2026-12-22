@@ -20,8 +20,8 @@ func FormatAsAPMessage(s any, prefix string) APMessage {
 // the map with string keys and any value
 func squashValueIntoMapStringAny(prefix string, v reflect.Value) APMessage {
 	m := APMessage{}
-	// Dereference pointers
-	if v.Kind() == reflect.Ptr {
+	// Dereference pointers and interfaces
+	for v.Kind() == reflect.Ptr || v.Kind() == reflect.Interface {
 		if v.IsNil() {
 			return m
 		}
@@ -78,26 +78,25 @@ func squashValueIntoMapStringAny(prefix string, v reflect.Value) APMessage {
 			m = MergeAPMessages(m, squashValueIntoMapStringAny(newPrefix, v.Index(i)))
 		}
 
-	case reflect.Int:
-		m = MergeAPMessages(m, APMessage{prefix: v.Int()})
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		m[prefix] = v.Int()
 
-	case reflect.Int64:
-		m = MergeAPMessages(m, APMessage{prefix: v.Int()})
-
-	case reflect.Uint:
-		m = MergeAPMessages(m, APMessage{prefix: v.Uint()})
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		m[prefix] = v.Uint()
 
 	case reflect.String:
-		m = MergeAPMessages(m, APMessage{prefix: v.String()})
+		m[prefix] = v.String()
 
-	case reflect.Float64:
-		m = MergeAPMessages(m, APMessage{prefix: v.Float()})
+	case reflect.Float32, reflect.Float64:
+		m[prefix] = v.Float()
 
 	case reflect.Bool:
-		m = MergeAPMessages(m, APMessage{prefix: v.Bool()})
+		m[prefix] = v.Bool()
+
+	case reflect.Invalid:
 
 	default:
-		m = MergeAPMessages(m, APMessage{prefix: fmt.Sprintf("%s", v)})
+		m[prefix] = fmt.Sprint(v.Interface())
 	}
 	return m
 }

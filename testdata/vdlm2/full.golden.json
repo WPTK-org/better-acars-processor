@@ -18,6 +18,7 @@
   "VDLM2Message.Model.DeletedAt.Valid": false,
   "VDLM2Message.Model.ID": 0,
   "VDLM2Message.Processed": false,
+  "VDLM2Message.VDL2.AVLC.ACARS.Acknowledge": "!",
   "VDLM2Message.VDL2.AVLC.ACARS.BlockID": "4",
   "VDLM2Message.VDL2.AVLC.ACARS.CRCOK": true,
   "VDLM2Message.VDL2.AVLC.ACARS.Error": false,
