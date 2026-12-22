@@ -2,9 +2,7 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"math"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -110,13 +108,10 @@ func (a ACARSMessage) Prepare() (result APMessage) {
 	result[ACARSProcessorPrefix+"TailCode"] = strings.TrimLeft(a.AircraftTailCode, ".")
 
 	// Extra helper or common fields
-	result[ACARSProcessorPrefix+"TrackingLink"] = FlightAwareRoot + a.AircraftTailCode
-	result[ACARSProcessorPrefix+"PhotosLink"] = FlightAwarePhotos + a.AircraftTailCode
 	// Photos are looked up after the filters, not for every message.
 	result[ACARSProcessorPrefix+"ThumbnailLink"] = ""
 	result[ACARSProcessorPrefix+"ImageLink"] = ""
-	result[ACARSProcessorPrefix+"TranslateLink"] = fmt.Sprintf(GoogleTranslateLink, url.QueryEscape(a.MessageText))
-	result[ACARSProcessorPrefix+"ACARSDramaTailNumberLink"] = fmt.Sprintf(ACARSDramaTailNumberLink, a.AircraftTailCode)
+	addLinks(result, a.AircraftTailCode, a.MessageText)
 	result[ACARSProcessorPrefix+"UnixTimestamp"] = int64(a.Timestamp)
 	millis := int64(math.Round(a.Timestamp * 1000))
 	result[ACARSProcessorPrefix+"UnixTimestampMs"] = millis

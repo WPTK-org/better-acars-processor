@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -61,4 +62,30 @@ func ingestedAgo(m APMessage, now time.Time) string {
 		return ""
 	}
 	return fmt.Sprintf(" and was ingested %.2f seconds ago", now.Sub(time.UnixMilli(millis)).Seconds())
+}
+
+// Characters of a message put in the translation link, which would otherwise be
+// too long for anywhere it is posted.
+const translateLimit = 1000
+
+// addLinks adds the links made from a message's tail code and text. A link with
+// nothing to point at is empty.
+func addLinks(m APMessage, tail, text string) {
+	var tracking, photos, drama, translate string
+	if tail = outboundID(tail); tail != "" {
+		escaped := url.PathEscape(tail)
+		tracking = FlightAwareRoot + escaped
+		photos = FlightAwarePhotos + escaped
+		drama = fmt.Sprintf(ACARSDramaTailNumberLink, escaped)
+	}
+	if strings.TrimSpace(text) != "" {
+		if r := []rune(text); len(r) > translateLimit {
+			text = string(r[:translateLimit])
+		}
+		translate = fmt.Sprintf(GoogleTranslateLink, url.QueryEscape(text))
+	}
+	m[ACARSProcessorPrefix+"TrackingLink"] = tracking
+	m[ACARSProcessorPrefix+"PhotosLink"] = photos
+	m[ACARSProcessorPrefix+"ACARSDramaTailNumberLink"] = drama
+	m[ACARSProcessorPrefix+"TranslateLink"] = translate
 }

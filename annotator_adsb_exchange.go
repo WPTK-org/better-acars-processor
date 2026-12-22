@@ -87,9 +87,9 @@ type SingleAircraftPosition struct {
 	ServerProcessingTime int64  `json:"ptime"`
 }
 
-// Wrapper around the SingleAircraftPositionByRegistration API
-func (a ADSBExchangeAnnotator) SingleAircraftPositionByRegistration(reg string) (ac SingleAircraftPosition, source map[string]json.RawMessage, err error) {
-	req, err := newRequest("GET", fmt.Sprintf(adsbapiv2, fmt.Sprintf("registration/%s/", url.PathEscape(reg))), nil)
+// position asks for one aircraft, kind being "icao" or "registration".
+func (a ADSBExchangeAnnotator) position(kind, id string) (ac SingleAircraftPosition, source map[string]json.RawMessage, err error) {
+	req, err := newRequest("GET", fmt.Sprintf(adsbapiv2, fmt.Sprintf("%s/%s/", kind, url.PathEscape(id))), nil)
 	if err != nil {
 		return ac, nil, err
 	}
@@ -124,11 +124,20 @@ func (a ADSBExchangeAnnotator) SingleAircraftPositionByRegistration(reg string) 
 
 func (a ADSBExchangeAnnotator) Annotate(m APMessage) (APMessage, error) {
 	tailcode := outboundID(GetAPMessageCommonFieldAsString(m, "TailCode"))
-	if tailcode == "" {
-		log.Debug(Note("%s: did not find a tail code in message, this is normal.", a.Name()))
+	icao := icaoAddress(GetAPMessageCommonFieldAsString(m, "ICAO"))
+	if tailcode == "" && icao == "" {
+		log.Debug(Note("%s: did not find a tail code or ICAO address in message, this is normal.", a.Name()))
 		return m, nil
 	}
-	pos, source, err := a.SingleAircraftPositionByRegistration(tailcode)
+	var pos SingleAircraftPosition
+	var source map[string]json.RawMessage
+	var err error
+	if icao != "" {
+		pos, source, err = a.position("icao", icao)
+	}
+	if err == nil && len(pos.Aircraft) == 0 && tailcode != "" {
+		pos, source, err = a.position("registration", tailcode)
+	}
 	if err != nil {
 		return m, fmt.Errorf("error finding aircraft position: %w", err)
 	}

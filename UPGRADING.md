@@ -146,6 +146,13 @@ The tagged commit must be on `main`. Release notes are in
   `ACARSProcessor.ReceivedAtISO8601` to get it.
 - New field `ACARSProcessor.UnixTimestampMs`, the time in milliseconds.
 
+- Tracking, photo and ACARS Drama links are escaped, and empty when a message
+  has no tail code. `TranslateLink` carries at most 1000 characters of the text
+  and is empty without text.
+- ADS-B Exchange and the photo lookup ask by `ACARSProcessor.ICAO` first, then by
+  tail code. An aircraft ADS-B Exchange does not know by address now costs two
+  calls. If `SelectedFields` is set on a source, add `ACARSProcessor.ICAO`.
+
 ## Unreleased: sources, messages and database
 
 ### Connecting
