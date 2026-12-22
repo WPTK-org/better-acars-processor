@@ -229,3 +229,16 @@ func TestDigestSkippedMidnight(t *testing.T) {
 		}
 	}
 }
+
+// A config whose only receiver is the digest's has a receiver.
+func TestDigestReceiverCounts(t *testing.T) {
+	useConfig(t, Config{Digest: DigestConfig{Schedule: "daily", Send: ReceiverStep{Discord: DiscordReceiver{URL: "http://example.invalid"}}}})
+	for _, warning := range stepWarnings(config) {
+		if strings.Contains(warning, "no receiver") {
+			t.Error(warning)
+		}
+	}
+	if got := startupSummary(false); !strings.Contains(got, "receivers: Discord") {
+		t.Error(got)
+	}
+}

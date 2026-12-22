@@ -256,6 +256,7 @@ func stepWarnings(c Config) (warnings []string) {
 			}
 		}
 	}
+	sends = sends || slices.ContainsFunc(c.Digest.Send.modules(), Receiver.Configured)
 	warnings = append(warnings, unknownFieldWarnings(c)...)
 	if !sends {
 		warnings = append(warnings, "no receiver is configured, so messages go nowhere")

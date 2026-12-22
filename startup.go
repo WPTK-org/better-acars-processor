@@ -36,8 +36,12 @@ func startupSummary(interactive bool) string {
 			sources = append(sources, "vdlm2")
 		}
 	}
+	var sending []ReceiverStep
 	for _, step := range config.Steps {
-		for _, r := range step.Send.modules() {
+		sending = append(sending, step.Send)
+	}
+	for _, send := range append(sending, config.Digest.Send) {
+		for _, r := range send.modules() {
 			if block := r.info().block; r.Configured() && !slices.Contains(receivers, block) {
 				receivers = append(receivers, block)
 			}
