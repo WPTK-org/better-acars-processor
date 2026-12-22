@@ -32,6 +32,7 @@ type row struct {
 	started, finished *time.Time
 	processed         *bool
 	sendAttempts      *int
+	raw               *string
 }
 
 // rowRef names a saved message.
@@ -52,7 +53,7 @@ func (r rowRef) empty() Message {
 type APMessageQeueueItem struct {
 	Message Message
 	APMessage
-	// The line the message came from, as received. Not stored.
+	// The line the message came from, as received.
 	Raw []byte
 }
 

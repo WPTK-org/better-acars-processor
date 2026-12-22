@@ -33,8 +33,11 @@ The tagged commit must be on `main`. Release notes are in
   `Address`, over TCP or UDP (`Protocol`). It adds `InstanceID` to
   `app.forwarded_by` (`vdl2.app.forwarded_by` for VDLM2) and does not forward a
   message that already lists it. The whole line is sent, whatever
-  `SelectedFields` says, and a message read back from the database after a
-  restart is not forwarded.
+  `SelectedFields` says.
+- With a `Forward` receiver configured, each saved message also keeps the line
+  it came from, in a new `raw_line` column that the first start adds. A message
+  saved without it, such as one still waiting from before the upgrade, is not
+  forwarded and is counted as a failed send.
 - New receiver setting `Delay`, such as `5m`, holds each message that long
   before it is sent. Held messages are in memory only: those still waiting at a
   stop are dropped and counted in the log, and at most 5000 wait per receiver.

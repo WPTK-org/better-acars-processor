@@ -58,17 +58,14 @@ func receive[T any](t *testing.T, from chan T) (value T) {
 
 func forward(t *testing.T, f ForwardReceiver, s *store, raw string) {
 	t.Helper()
-	d := Delivery{Message: receivedMessage()}
-	if raw != "" {
-		d.Raw = []byte(raw)
-	}
+	d := Delivery{Message: receivedMessage(), Raw: []byte(raw)}
 	if _, err := f.Send(s, d); err != nil {
 		t.Fatal(err)
 	}
 }
 
 // The decoder's line is passed on with our mark, its numbers as they were, and
-// a line already marked, or no line, is not.
+// a line already marked is not.
 func TestForwardReceiver(t *testing.T) {
 	address, lines, _ := tcpLines(t)
 	state := newStore()
@@ -85,7 +82,6 @@ func TestForwardReceiver(t *testing.T) {
 		}
 	}
 	// Neither of these two arrives before the one that follows them.
-	forward(t, f, state, "")
 	forward(t, f, state, `{"app":{"forwarded_by":["better-acars-processor"]},"label":"Q0"}`)
 	forward(t, ForwardReceiver{Address: address, InstanceID: "me"}, state, `{"vdl2":{"app":{"forwarded_by":["me"]}}}`)
 	forward(t, f, state, `{"label":"last"}`)
@@ -154,6 +150,53 @@ func TestForwardIsChecked(t *testing.T) {
 		err := checkOptions(Config{Steps: []ProcessingStep{{Send: ReceiverStep{Forward: ForwardReceiver{Address: c.address, Protocol: c.protocol}}}}})
 		if (err == nil) != c.ok {
 			t.Errorf("%q %q: %v", c.address, c.protocol, err)
+		}
+	}
+}
+
+// A saved message keeps its line when something forwards, so that it can still
+// be forwarded once it has been read back. A row without one is not a success.
+func TestForwardAfterReload(t *testing.T) {
+	const line = `{"timestamp":1760000000,"label":"H1","text":"made up","raw_line":"not from input"}`
+	address, lines, _ := tcpLines(t)
+	forwarding := []ProcessingStep{{Send: ReceiverStep{Forward: ForwardReceiver{Address: address}}}}
+	for name, c := range map[string]struct {
+		steps []ProcessingStep
+		kept  bool
+	}{"forwards": {forwarding, true}, "does not": {nil, false}} {
+		useConfig(t, Config{Steps: c.steps})
+		// An existing database, without the column.
+		openDB(t, copyFixtureDB(t))
+		if err := migrate(); err != nil {
+			t.Fatal(err)
+		}
+		old, err := loadSaved(rowRef{id: 4})
+		if err != nil || old.Raw != nil {
+			t.Fatalf("%s: a row of an earlier release: %q, %v", name, old.Raw, err)
+		}
+		state := newStore()
+		t.Cleanup(state.close)
+		if err := (ReceiverStep{Forward: ForwardReceiver{Address: address}}).Send(state, Delivery{Message: old.APMessage}); err == nil {
+			t.Errorf("%s: a message without its line counted as forwarded", name)
+		}
+		q := newMessageQueue(1)
+		var saved rowRef
+		ingest("test", []byte(line), q, func(item APMessageQeueueItem) { saved = item.Message.row().ref })
+		item, err := loadSaved(saved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(item.Raw); c.kept && got != line || !c.kept && got != "" {
+			t.Errorf("%s: kept %q", name, got)
+		}
+		if !c.kept {
+			continue
+		}
+		if err := (ReceiverStep{Forward: ForwardReceiver{Address: address}}).Send(state, Delivery{Message: item.APMessage, Raw: item.Raw}); err != nil {
+			t.Fatal(err)
+		}
+		if got := receive(t, lines); !strings.Contains(got, "made up") {
+			t.Errorf("forwarded %s", got)
 		}
 	}
 }

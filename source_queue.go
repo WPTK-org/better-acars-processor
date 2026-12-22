@@ -162,7 +162,11 @@ func loadSaved(ref rowRef) (item APMessageQeueueItem, err error) {
 	}
 	message.restore()
 	// Prepare() fills calculated fields
-	return APMessageQeueueItem{Message: message, APMessage: message.Prepare()}, nil
+	item = APMessageQeueueItem{Message: message, APMessage: message.Prepare()}
+	if line := *message.row().raw; line != "" {
+		item.Raw = []byte(line)
+	}
+	return item, nil
 }
 
 // backlog lists the saved messages that were never processed.

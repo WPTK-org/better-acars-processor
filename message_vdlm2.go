@@ -24,6 +24,9 @@ type VDLM2Message struct {
 	Processed            bool `gorm:"index"`
 	// Starts at which a send of it failed and was worth trying again.
 	SendAttempts int `json:"-" ap:"-"`
+	// The line as received, kept only when a Forward receiver is configured.
+	// Never read from the input.
+	RawLine string `json:"-" ap:"-"`
 	// Worked out when the message is decoded, and stored so that a saved
 	// message still has them.
 	HasACARS bool   `json:"-"`
@@ -174,7 +177,7 @@ func (v *VDLM2Message) summary() summary {
 }
 
 func (v *VDLM2Message) row() row {
-	return row{rowRef{vdlm2: true, id: v.ID}, &v.ProcessingStartedAt, &v.ProcessingFinishedAt, &v.Processed, &v.SendAttempts}
+	return row{rowRef{vdlm2: true, id: v.ID}, &v.ProcessingStartedAt, &v.ProcessingFinishedAt, &v.Processed, &v.SendAttempts, &v.RawLine}
 }
 
 func (v *VDLM2Message) restore() {

@@ -543,7 +543,7 @@ Steps:
             AllowUnredactedPublic: false
             # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
             Delay: 0s
-            # Where to send each message as the decoder wrote it, as host:port. The whole line is sent: SelectedFields and annotations do not apply to it. A message read back from the database after a restart has no line and is not forwarded. Feeding a community service such as Airframes (https://airframes.io) needs your own station ident, set in your decoder.
+            # Where to send each message as the decoder wrote it, as host:port. The whole line is sent: SelectedFields and annotations do not apply to it. The line is saved with each message in the database, for one that is sent later; a message saved without it is not forwarded and counts as a failed send. Feeding a community service such as Airframes (https://airframes.io) needs your own station ident, set in your decoder.
             Address: feed.example.com:5550
             # tcp or udp
             Protocol: tcp

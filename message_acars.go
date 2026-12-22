@@ -25,6 +25,9 @@ type ACARSMessage struct {
 	Processed            bool `gorm:"index"`
 	// Starts at which a send of it failed and was worth trying again.
 	SendAttempts int `json:"-" ap:"-"`
+	// The line as received, kept only when a Forward receiver is configured.
+	// Never read from the input.
+	RawLine string `json:"-" ap:"-"`
 
 	// Worked out when the message is decoded, and stored so that a saved
 	// message still has them.
@@ -134,7 +137,7 @@ func (a *ACARSMessage) summary() summary {
 }
 
 func (a *ACARSMessage) row() row {
-	return row{rowRef{id: a.ID}, &a.ProcessingStartedAt, &a.ProcessingFinishedAt, &a.Processed, &a.SendAttempts}
+	return row{rowRef{id: a.ID}, &a.ProcessingStartedAt, &a.ProcessingFinishedAt, &a.Processed, &a.SendAttempts, &a.RawLine}
 }
 
 func (a *ACARSMessage) restore() {

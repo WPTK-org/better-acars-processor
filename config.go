@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -248,6 +249,12 @@ type Config struct {
 	Digest DigestConfig `json:",omitempty"`
 }
 
+// forwards tells whether a step passes on decoder lines, which are then saved
+// with the messages.
+func (c *Config) forwards() bool {
+	return slices.ContainsFunc(c.Steps, func(s ProcessingStep) bool { return s.Send.Forward.Configured() })
+}
+
 // moduleGroup is the modules of one step, or of the digest.
 type moduleGroup struct {
 	name    string
@@ -415,7 +422,8 @@ type Receiver interface {
 type Delivery struct {
 	Message APMessage
 	// The line the message came from, as received. A message read back from
-	// the database after a restart has none.
+	// the database has it only if it was saved with a Forward receiver
+	// configured.
 	Raw []byte
 	// The number of the step that sends it, from 1, or digestStep.
 	Step int

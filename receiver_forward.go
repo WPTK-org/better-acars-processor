@@ -19,7 +19,7 @@ import (
 type ForwardReceiver struct {
 	PublicPosting
 	PublicationDelay
-	// Where to send each message as the decoder wrote it, as host:port. The whole line is sent: SelectedFields and annotations do not apply to it. A message read back from the database after a restart has no line and is not forwarded. Feeding a community service such as Airframes (https://airframes.io) needs your own station ident, set in your decoder.
+	// Where to send each message as the decoder wrote it, as host:port. The whole line is sent: SelectedFields and annotations do not apply to it. The line is saved with each message in the database, for one that is sent later; a message saved without it is not forwarded and counts as a failed send. Feeding a community service such as Airframes (https://airframes.io) needs your own station ident, set in your decoder.
 	Address string `jsonschema:"required,example=feed.example.com:5550" default:"feed.example.com:5550"`
 	// tcp or udp
 	Protocol string `json:",omitempty" jsonschema:"default=tcp,enum=tcp,enum=udp" default:"tcp"`
@@ -169,8 +169,7 @@ func (c *forwardConn) write(key forwardKey, line []byte) error {
 
 func (f ForwardReceiver) Send(s *store, d Delivery) (string, error) {
 	if len(d.Raw) == 0 {
-		log.Debug(Aside("%s: the message has no line from a decoder, not forwarded", f.Name()))
-		return "", nil
+		return "", errors.New("the message has no line from a decoder, not forwarded")
 	}
 	line, fresh, err := markForwarded(d.Raw, cmp.Or(f.InstanceID, "better-acars-processor"))
 	if err != nil {
