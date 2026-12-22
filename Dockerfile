@@ -13,13 +13,17 @@ RUN CGO_ENABLED=0 go build -o /out/better-acars-processor \
 
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
-LABEL org.opencontainers.image.source="https://github.com/WPTK-org/better-acars-processor"
+LABEL org.opencontainers.image.source="https://github.com/WPTK-org/better-acars-processor" \
+      org.opencontainers.image.title="better-acars-processor" \
+      org.opencontainers.image.licenses="GPL-3.0-only"
 
 # The program stays in / and works in /data: config.yaml and the database are
 # read from there.
 COPY --from=build /out/better-acars-processor /better-acars-processor
 COPY --from=build --chown=10001:10001 /out/data /data
 WORKDIR /data
+# Keeps the database when nothing is mounted.
+VOLUME /data
 USER 10001:10001
 
 CMD ["/better-acars-processor"]

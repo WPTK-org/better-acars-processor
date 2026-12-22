@@ -63,6 +63,7 @@ func TestDockerfileFinalStage(t *testing.T) {
 	}
 	has("USER 10001:10001")
 	has("WORKDIR /data")
+	has("VOLUME /data")
 	for _, line := range final {
 		// A RUN there would need the target's processor, or emulation of it.
 		if strings.HasPrefix(line, "RUN ") {
