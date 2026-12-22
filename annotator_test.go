@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"net/http"
 	"strings"
 	"testing"
@@ -72,7 +73,7 @@ func TestAbsentValuesGiveNoFields(t *testing.T) {
 	}
 	for name, m := range map[string]APMessage{"tar1090": tar, "adsb": adsb} {
 		for key := range m {
-			for _, field := range []string{"Altitude", "GsFIXME", "GroundSpeed", "Squawk"} {
+			for _, field := range []string{"Latitude", "Longitude", "Geolocation", "Distance", "Altitude", "GsFIXME", "GroundSpeed", "Squawk"} {
 				if strings.Contains(key, field) {
 					t.Errorf("%s: %s = %v, want no such field", name, key, m[key])
 				}
@@ -81,5 +82,110 @@ func TestAbsentValuesGiveNoFields(t *testing.T) {
 	}
 	if tar["Tar1090Annotator.Hex"] != "abc123" || adsb["ADSBExchangeAnnotator.Aircraft.[0].HexCode"] != "abc123" {
 		t.Error("the fields that were sent are missing")
+	}
+}
+
+// position is what one annotator adds for an aircraft, run after an earlier one
+// has already set a position.
+func bothAnnotators(t *testing.T, tarBody, adsbBody, reference string) map[string]APMessage {
+	t.Helper()
+	pointADSBAt(t, serveJSON(t, adsbBody))
+	f := serveJSON(t, tarBody)
+	tar, err := Tar1090Annotator{URL: f.URL, ReferenceGeolocation: reference}.Annotate(receivedMessage())
+	if err != nil {
+		t.Fatal(err)
+	}
+	adsb, err := ADSBExchangeAnnotator{APIKey: "made-up", ReferenceGeolocation: reference}.Annotate(receivedMessage())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return map[string]APMessage{"tar1090": tar, "adsb": adsb}
+}
+
+const (
+	oneDegreeNorth = `{"r":"N00001","lat":1,"lon":0}`
+	distanceNm     = "ACARSProcessor.AircraftDistanceNm"
+)
+
+func TestAircraftDistanceInNauticalMiles(t *testing.T) {
+	got := bothAnnotators(t, `{"aircraft":[`+oneDegreeNorth+`]}`, `{"ac":[`+oneDegreeNorth+`]}`, " 0.0, 0.0 ")
+	for name, m := range got {
+		nm, _ := m[distanceNm].(float64)
+		km, _ := m[ACARSProcessorPrefix+"AircraftDistanceKm"].(float64)
+		if nm < 59 || nm > 61 || math.Abs(nm*1.852-km) > 0.001 {
+			t.Errorf("%s: %v Nm and %v km", name, nm, km)
+		}
+	}
+}
+
+// Not found, or found without a position, must not set a position at all.
+func TestNoPositionLeavesEarlierOneAlone(t *testing.T) {
+	for name, entry := range map[string]string{
+		"not found":   ``,
+		"no position": `{"r":"N00001"}`,
+		"null island": `{"r":"N00001","lat":0,"lon":0}`,
+	} {
+		earlier := receivedMessage()
+		earlier[ACARSProcessorPrefix+"AircraftLatitude"] = 12.0
+		f := serveJSON(t, `{"aircraft":[`+entry+`]}`)
+		m, err := Tar1090Annotator{URL: f.URL, ReferenceGeolocation: "1,1"}.Annotate(earlier)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pointADSBAt(t, serveJSON(t, `{"ac":[`+entry+`]}`))
+		adsb, err := ADSBExchangeAnnotator{APIKey: "made-up", ReferenceGeolocation: "1,1"}.Annotate(receivedMessage())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m[ACARSProcessorPrefix+"AircraftLatitude"] != 12.0 {
+			t.Errorf("tar1090, %s: latitude = %v", name, m[ACARSProcessorPrefix+"AircraftLatitude"])
+		}
+		for _, got := range []APMessage{m, adsb} {
+			for key, value := range got {
+				if strings.Contains(key, "AircraftLongitude") || strings.Contains(key, "Distance") || strings.Contains(key, "Geolocation") {
+					t.Errorf("%s: %s = %v, want no such field", name, key, value)
+				}
+			}
+		}
+	}
+}
+
+func TestBadReferenceGeolocationGivesNoDistance(t *testing.T) {
+	for _, reference := range []string{"", "1", "1,east", "91,0", "0,181", "NaN,0"} {
+		f := serveJSON(t, `{"aircraft":[`+oneDegreeNorth+`]}`)
+		m, err := Tar1090Annotator{URL: f.URL, ReferenceGeolocation: reference}.Annotate(receivedMessage())
+		if (err == nil) != (reference == "") {
+			t.Errorf("%q: error = %v", reference, err)
+		}
+		if _, ok := m[distanceNm]; ok {
+			t.Errorf("%q: distance = %v, want none", reference, m[distanceNm])
+		}
+		if m[ACARSProcessorPrefix+"AircraftLatitude"] != 1.0 {
+			t.Errorf("%q: the position is missing", reference)
+		}
+	}
+}
+
+func TestTar1090LastPosition(t *testing.T) {
+	f := serveJSON(t, `{"aircraft":[{"r":"N00001","lastPosition":{"lat":1,"lon":2,"seen_pos":90}}]}`)
+	m, err := Tar1090Annotator{URL: f.URL}.Annotate(receivedMessage())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m[ACARSProcessorPrefix+"AircraftLatitude"] != 1.0 || m["Tar1090Annotator.SeenPosition"] != 90.0 {
+		t.Errorf("latitude %v, age %v", m[ACARSProcessorPrefix+"AircraftLatitude"], m["Tar1090Annotator.SeenPosition"])
+	}
+}
+
+func TestTar1090URL(t *testing.T) {
+	for _, suffix := range []string{"", "/", "/tar1090/"} {
+		f := serveJSON(t, `{}`)
+		if _, err := (Tar1090Annotator{URL: f.URL + suffix}).Annotate(receivedMessage()); err != nil {
+			t.Fatal(err)
+		}
+		want := strings.TrimSuffix(suffix, "/") + "/data/aircraft.json"
+		if got := onlyRequest(t, f); got.Path != want {
+			t.Errorf("%q: asked for %q, want %q", suffix, got.Path, want)
+		}
 	}
 }

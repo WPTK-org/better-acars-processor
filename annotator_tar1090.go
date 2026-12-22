@@ -3,13 +3,13 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"reflect"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/jftuga/geodist"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -30,7 +30,7 @@ func (a Tar1090Annotator) Name() string {
 
 func (a Tar1090Annotator) GetDefaultFields() (s []string) {
 	taj := FormatAsAPMessage(Tar1090AircraftJSON{}, "Tar1090")
-	c := FormatAsAPMessage(TAR1090Calculated{}, "Tar1090")
+	c := FormatAsAPMessage(AircraftPosition{}, "Tar1090")
 	for f := range MergeAPMessages(taj, c) {
 		s = append(s, f)
 	}
@@ -97,14 +97,6 @@ type TJSONAircraft struct {
 	RSSISignalPowerdBm float64 `json:"rssi,omitempty"`
 }
 
-type TAR1090Calculated struct {
-	AircraftGeolocation          string  `ap:"AircraftGeolocation"`
-	AircraftGeolocationLatitude  float64 `ap:"AircraftLatitude"`
-	AircraftGeolocationLongitude float64 `ap:"AircraftLongitude"`
-	AircraftDistanceKm           float64 `ap:"AircraftDistanceKm"`
-	AircraftDistanceMi           float64 `ap:"AircraftDistanceMi"`
-}
-
 func NormalizeAircraftRegistration(reg string) string {
 	s := []string{
 		".",
@@ -120,7 +112,15 @@ func NormalizeAircraftRegistration(reg string) string {
 // Wrapper around the SingleAircraftQueryByRegistration API
 func (a Tar1090Annotator) SingleAircraftQueryByRegistration(reg string) (aircraft TJSONAircraft, source map[string]json.RawMessage, err error) {
 	reg = NormalizeAircraftRegistration(reg)
-	req, err := newRequest("GET", fmt.Sprintf("%s/data/aircraft.json?_=%d/", a.URL, time.Now().Unix()), nil)
+	address, err := url.Parse(a.URL)
+	if err != nil {
+		return aircraft, nil, redactError(err)
+	}
+	address = address.JoinPath("data", "aircraft.json")
+	query := address.Query()
+	query.Set("_", strconv.FormatInt(time.Now().Unix(), 10)) // defeats caches
+	address.RawQuery = query.Encode()
+	req, err := newRequest("GET", address.String(), nil)
 	if err != nil {
 		return aircraft, nil, err
 	}
@@ -151,25 +151,31 @@ func (a Tar1090Annotator) SingleAircraftQueryByRegistration(reg string) (aircraf
 		if err := json.Unmarshal(entry, &source); err != nil {
 			return aircraft, nil, err
 		}
+		useLastPosition(&found, source)
 		return found, source, nil
 	}
 	log.Debug(Aside("%s: aircraft not found", a.Name()))
 	return aircraft, nil, nil
 }
 
-func (a Tar1090Annotator) Annotate(m APMessage) (APMessage, error) {
-	if a.ReferenceGeolocation == "" {
-		log.Info(Note("%s enabled but geolocation not set, using '0,0'", a.Name()))
-		a.ReferenceGeolocation = "0,0"
+// useLastPosition fills in a position tar1090 has moved to lastPosition because
+// it is old. SeenPosition then gives its age in seconds.
+func useLastPosition(aircraft *TJSONAircraft, source map[string]json.RawMessage) {
+	if source["lat"] != nil || source["lon"] != nil {
+		return
 	}
-	coords := strings.Split(a.ReferenceGeolocation, ",")
-	if len(coords) != 2 {
-		return m, fmt.Errorf("geolocation coordinates are not in the format 'LAT,LON'")
+	var last map[string]json.RawMessage
+	if json.Unmarshal(source["lastPosition"], &last) != nil || last["lat"] == nil || last["lon"] == nil {
+		return
 	}
-	olat, _ := strconv.ParseFloat(coords[0], 64)
-	olon, _ := strconv.ParseFloat(coords[1], 64)
-	origin := geodist.Coord{Lat: olat, Lon: olon}
+	// The keys of lastPosition are the same as the aircraft's own.
+	if json.Unmarshal(source["lastPosition"], aircraft) != nil {
+		return
+	}
+	source["lat"], source["lon"], source["seen_pos"] = last["lat"], last["lon"], last["seen_pos"]
+}
 
+func (a Tar1090Annotator) Annotate(m APMessage) (APMessage, error) {
 	tailcode := GetAPMessageCommonFieldAsString(m, "TailCode")
 	if tailcode == "" {
 		log.Debug(Aside("%s: did not find a tail code in message, this is not unusual", a.Name()))
@@ -179,33 +185,17 @@ func (a Tar1090Annotator) Annotate(m APMessage) (APMessage, error) {
 	if err != nil {
 		return m, fmt.Errorf("error finding aircraft position from tar1090: %w", err)
 	}
-
-	aircraft := geodist.Coord{Lat: aircraftInfo.Latitude, Lon: aircraftInfo.Longitude}
-	var mi,km float64
-	if aircraft.Lat == 0.0 && aircraft.Lon == 0.0 {
-		// 0 distance but 0,0 geolocation should indicate geolocation failed.
-		mi, km = 0,0
-	} else {
-		mi, km, err = geodist.VincentyDistance(origin, aircraft)
-		if err != nil {
-			return m, fmt.Errorf("error calculating distance: %s", err)
-		}
+	// Not found: add nothing, so that an earlier annotator's data stays.
+	if source == nil {
+		return m, nil
 	}
 
-	c := TAR1090Calculated{
-		AircraftGeolocation:          fmt.Sprintf("%f,%f", aircraftInfo.Latitude, aircraftInfo.Longitude),
-		AircraftGeolocationLatitude:  aircraft.Lat,
-		AircraftGeolocationLongitude: aircraft.Lon,
-		AircraftDistanceKm:           km,
-		AircraftDistanceMi:           mi,
-	}
-	// Create AP Messages from the API response and the calculated type above
-	// then merge them.
+	// Create AP Messages from the API response and the position calculated
+	// from it, then merge them.
 	acinfo := FormatAsAPMessage(aircraftInfo, a.Name())
 	dropAbsent(acinfo, reflect.TypeFor[TJSONAircraft](), a.Name(), source)
-	calc := FormatAsAPMessage(c, a.Name())
-	ac := MergeAPMessages(acinfo, calc)
+	position, err := positionFields(a.Name(), a.ReferenceGeolocation, aircraftInfo.Latitude, aircraftInfo.Longitude)
 
 	// Merge with the main AP Message and return
-	return MergeAPMessages(m, ac), nil
+	return MergeAPMessages(m, MergeAPMessages(acinfo, position)), err
 }

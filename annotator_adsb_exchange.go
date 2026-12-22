@@ -6,10 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
-	"strconv"
-	"strings"
 
-	"github.com/jftuga/geodist"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -33,7 +30,7 @@ func (a ADSBExchangeAnnotator) Name() string {
 
 func (a ADSBExchangeAnnotator) GetDefaultFields() (s []string) {
 	sap := FormatAsAPMessage(SingleAircraftPosition{}, a.Name())
-	c := FormatAsAPMessage(ADSBExchangeCalculated{}, a.Name())
+	c := FormatAsAPMessage(AircraftPosition{}, a.Name())
 	for f := range MergeAPMessages(sap, c) {
 		s = append(s, f)
 	}
@@ -44,55 +41,47 @@ func (a ADSBExchangeAnnotator) GetDefaultFields() (s []string) {
 // https://www.adsbexchange.com/api/aircraft/v2/docs along with some guesswork
 type SingleAircraftPosition struct {
 	Aircraft []struct {
-		HexCode                                       string  `json:"hex"`
-		Type                                          string  `json:"type"`
-		FlightNumber                                  string  `json:"flight"`
-		AircraftTailCode                              string  `json:"r"`
-		AircraftModel                                 string  `json:"t"`
+		HexCode                                       string   `json:"hex"`
+		Type                                          string   `json:"type"`
+		FlightNumber                                  string   `json:"flight"`
+		AircraftTailCode                              string   `json:"r"`
+		AircraftModel                                 string   `json:"t"`
 		AltimeterBarometerFeet                        altitude `json:"alt_baro"`
-		AltimeterGeometricFeet                        int64   `json:"alt_geom"`
-		GroundSpeedKnots                              float64 `json:"gs"`
-		TrueGroundTrack                               float64 `json:"track"`
-		AltimeterBarometerRateOfChangeFeet            int64   `json:"baro_rate"`
-		Squawk                                        string  `json:"squawk"`
-		Emergency                                     string  `json:"emergency"`
-		EmitterCategory                               string  `json:"category"`
-		NavAltimeterSettinghPa                        float64 `json:"nav_qnh"`
-		NacAltitudeMCP                                float64 `json:"nav_altitude_mcp"`
-		Latitude                                      float64 `json:"lat"`
-		Longitude                                     float64 `json:"lon"`
-		NavigationIntegrityCategory                   float64 `json:"nic"`
-		RadiusOfContainment                           float64 `json:"rc"`
-		SecondsSincePositionUpdated                   float64 `json:"seen_pos"`
-		Version                                       float64 `json:"version"`
-		NavigationIntegrityCategoryBarometricAltitude float64 `json:"nic_baro" ap:"AircraftAltitudeFeet"`
-		NavigationalPositionAccuracy                  float64 `json:"nac_p"`
-		NavigationalVelocityAccuracy                  float64 `json:"nac_v"`
-		SourceIntegrityLevel                          float64 `json:"sil"`
-		SourceIntegrityLevelType                      string  `json:"sil_type"`
-		GeometricVerticalAccuracy                     float64 `json:"gva"`
-		SystemDesignAssurance                         float64 `json:"sda"`
-		FlightStatusAlert                             float64 `json:"alert"`
-		SpecialPositionIdentification                 float64 `json:"spi"`
-		MLAT                                          []any   `json:"mlat"`
-		TISB                                          []any   `json:"tisb"`
-		AircraftTotalModeSMessages                    int64   `json:"messages"`
-		SecondsSinceLastMessage                       float64 `json:"seen"`
-		RSSISignalPowerdBm                            float64 `json:"rssi"`
+		AltimeterGeometricFeet                        int64    `json:"alt_geom"`
+		GroundSpeedKnots                              float64  `json:"gs"`
+		TrueGroundTrack                               float64  `json:"track"`
+		AltimeterBarometerRateOfChangeFeet            int64    `json:"baro_rate"`
+		Squawk                                        string   `json:"squawk"`
+		Emergency                                     string   `json:"emergency"`
+		EmitterCategory                               string   `json:"category"`
+		NavAltimeterSettinghPa                        float64  `json:"nav_qnh"`
+		NacAltitudeMCP                                float64  `json:"nav_altitude_mcp"`
+		Latitude                                      float64  `json:"lat"`
+		Longitude                                     float64  `json:"lon"`
+		NavigationIntegrityCategory                   float64  `json:"nic"`
+		RadiusOfContainment                           float64  `json:"rc"`
+		SecondsSincePositionUpdated                   float64  `json:"seen_pos"`
+		Version                                       float64  `json:"version"`
+		NavigationIntegrityCategoryBarometricAltitude float64  `json:"nic_baro" ap:"AircraftAltitudeFeet"`
+		NavigationalPositionAccuracy                  float64  `json:"nac_p"`
+		NavigationalVelocityAccuracy                  float64  `json:"nac_v"`
+		SourceIntegrityLevel                          float64  `json:"sil"`
+		SourceIntegrityLevelType                      string   `json:"sil_type"`
+		GeometricVerticalAccuracy                     float64  `json:"gva"`
+		SystemDesignAssurance                         float64  `json:"sda"`
+		FlightStatusAlert                             float64  `json:"alert"`
+		SpecialPositionIdentification                 float64  `json:"spi"`
+		MLAT                                          []any    `json:"mlat"`
+		TISB                                          []any    `json:"tisb"`
+		AircraftTotalModeSMessages                    int64    `json:"messages"`
+		SecondsSinceLastMessage                       float64  `json:"seen"`
+		RSSISignalPowerdBm                            float64  `json:"rssi"`
 	} `json:"ac"`
 	Message              string `json:"msg"`
 	APITimestamp         int64  `json:"now"`
 	TotalAircraftResults int64  `json:"total"`
 	CacheTime            int64  `json:"ctime"`
 	ServerProcessingTime int64  `json:"ptime"`
-}
-
-type ADSBExchangeCalculated struct {
-	AircraftGeolocation          string  `ap:"AircraftGeolocation"`
-	AircraftGeolocationLatitude  float64 `ap:"AircraftLatitude"`
-	AircraftGeolocationLongitude float64 `ap:"AircraftLongitude"`
-	AircraftDistanceKm           float64 `ap:"AircraftDistanceKm"`
-	AircraftDistanceMi           float64 `ap:"AircraftDistanceMi"`
 }
 
 // Wrapper around the SingleAircraftPositionByRegistration API
@@ -127,17 +116,6 @@ func (a ADSBExchangeAnnotator) SingleAircraftPositionByRegistration(reg string) 
 }
 
 func (a ADSBExchangeAnnotator) Annotate(m APMessage) (APMessage, error) {
-	if a.ReferenceGeolocation == "" {
-		log.Info(Note("%s enabled but geolocation not set, using '0,0'", a.Name()))
-		a.ReferenceGeolocation = "0,0"
-	}
-	coords := strings.Split(a.ReferenceGeolocation, ",")
-	if len(coords) != 2 {
-		return m, fmt.Errorf("%s: geolocation coordinates are not in the format 'LAT,LON'", a.Name())
-	}
-	olat, _ := strconv.ParseFloat(coords[0], 64)
-	olon, _ := strconv.ParseFloat(coords[1], 64)
-	origin := geodist.Coord{Lat: olat, Lon: olon}
 	tailcode := GetAPMessageCommonFieldAsString(m, "TailCode")
 	if tailcode == "" {
 		log.Debug(Note("%s: did not find a tail code in message, this is normal.", a.Name()))
@@ -154,27 +132,8 @@ func (a ADSBExchangeAnnotator) Annotate(m APMessage) (APMessage, error) {
 	}
 	apm := FormatAsAPMessage(pos, a.Name())
 	dropAbsent(apm, reflect.TypeOf(pos.Aircraft).Elem(), a.Name()+".Aircraft.[0]", source)
-	var alat, alon float64
-	alat, alon = pos.Aircraft[0].Latitude, pos.Aircraft[0].Longitude
-	aircraft := geodist.Coord{Lat: alat, Lon: alon}
-	if alat == 0.0 && alon == 0.0 {
-		// Make the origin the aircraft so distance is zero, which is more
-		// helpful than if the origin was Null Island.
-		origin = aircraft
-	}
-	mi, km, err := geodist.VincentyDistance(origin, aircraft)
-	if err != nil {
-		log.Warn(Attention("%s: error calculating distance: %s", a.Name(), err))
-	}
-	calc := ADSBExchangeCalculated{
-		AircraftGeolocation:          fmt.Sprintf("%f,%f", alat, alon),
-		AircraftGeolocationLatitude:  alat,
-		AircraftGeolocationLongitude: alon,
-		AircraftDistanceKm:           km,
-		AircraftDistanceMi:           mi,
-	}
-	calcapm := FormatAsAPMessage(calc, a.Name())
-	apm = MergeAPMessages(apm, calcapm)
+	position, positionErr := positionFields(a.Name(), a.ReferenceGeolocation, pos.Aircraft[0].Latitude, pos.Aircraft[0].Longitude)
+	apm = MergeAPMessages(apm, position)
 	// Remove all but any selected fields
 	if len(a.SelectedFields) > 0 {
 		for field := range apm {
@@ -183,7 +142,7 @@ func (a ADSBExchangeAnnotator) Annotate(m APMessage) (APMessage, error) {
 			}
 		}
 	}
-	return apm, nil
+	return apm, positionErr
 }
 
 func (a ADSBExchangeAnnotator) Configured() bool {
