@@ -27,7 +27,8 @@ The tagged commit must be on `main`. Release notes are in
   program with the usage and code 2. Extra arguments used to be ignored.
 - New: `-dry-run` receives, filters and annotates as usual, but logs what would
   be sent instead of sending it, without photo lookups. Its database is in
-  memory, so a saved backlog is left alone.
+  memory, so a saved backlog is left alone. If the HTTP server's address is
+  taken, a dry run warns and carries on without it.
 - New: `LogFormat: json` writes one JSON object per log line, without colour.
 - With `ColorOutput` unset, a non-empty `NO_COLOR` environment variable turns
   colour off.

@@ -214,3 +214,23 @@ func TestHeadEventsTakesNoSlot(t *testing.T) {
 		t.Errorf("%d %v", w.Code, w.Header())
 	}
 }
+
+// A dry run beside the running program carries on without the server.
+func TestDryRunWithAddressInUse(t *testing.T) {
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = taken.Close() }()
+	useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{HTTPServer: HTTPServerConfig{Address: taken.Addr().String()}}})
+	old := dryRun
+	t.Cleanup(func() { dryRun = old })
+	dryRun = false
+	if _, err := startHTTP(context.Background(), newMessageQueue(1)); err == nil {
+		t.Error("a taken address did not stop a normal run")
+	}
+	dryRun = true
+	if feed, err := startHTTP(context.Background(), newMessageQueue(1)); err != nil || feed != nil {
+		t.Errorf("dry run: %v, %v", feed, err)
+	}
+}

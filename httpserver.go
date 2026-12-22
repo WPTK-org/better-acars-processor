@@ -109,6 +109,11 @@ func startHTTP(ctx context.Context, q *messageQueue) (*messageFeed, error) {
 		return nil, nil
 	}
 	listener, err := net.Listen("tcp", address)
+	if err != nil && dryRun {
+		// Most likely the running program has the address.
+		log.Warn(Attention("dry run without the HTTP server: %v", err))
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("unable to start the HTTP server: %w", err)
 	}
