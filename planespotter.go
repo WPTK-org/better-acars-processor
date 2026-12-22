@@ -72,6 +72,11 @@ func getImageByICAO(ICAO string) (image *Image) {
 }
 
 func getImageByRegistration(registration string) (image *Image) {
+	// Nothing to look up. This also keeps schema and docs generation, which
+	// build messages with empty fields, from calling the network.
+	if registration == "" {
+		return nil
+	}
 	var images ImagesData
 	URL := fmt.Sprintf("https://api.planespotters.net/pub/photos/reg/%s", registration)
 	req, err := http.NewRequest("GET", URL, nil)

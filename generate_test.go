@@ -1,0 +1,94 @@
+package main
+
+import (
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	log "github.com/sirupsen/logrus"
+)
+
+type refuseNetwork struct{ urls []string }
+
+func (r *refuseNetwork) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.urls = append(r.urls, req.URL.String())
+	return nil, errors.New("no network in tests")
+}
+
+// blockNetwork makes http.DefaultClient fail and records what was asked for.
+func blockNetwork(t *testing.T) *refuseNetwork {
+	r := &refuseNetwork{}
+	old := http.DefaultClient.Transport
+	http.DefaultClient.Transport = r
+	t.Cleanup(func() { http.DefaultClient.Transport = old })
+	return r
+}
+
+func restoreLogLevel(t *testing.T) {
+	level := log.GetLevel()
+	t.Cleanup(func() { log.SetLevel(level) })
+}
+
+func TestEmptyRegistrationMakesNoRequest(t *testing.T) {
+	network := blockNetwork(t)
+	getImageByRegistration("")
+	if len(network.urls) != 0 {
+		t.Errorf("requested %v for an empty registration", network.urls)
+	}
+}
+
+func TestGenerateDocsWritesBothFilesInOneRun(t *testing.T) {
+	network := blockNetwork(t)
+	restoreLogLevel(t)
+	oldExample, oldFields, oldDoc := exampleConfigPath, fieldsDocPath, fieldsDoc
+	t.Cleanup(func() { exampleConfigPath, fieldsDocPath, fieldsDoc = oldExample, oldFields, oldDoc })
+	dir := t.TempDir()
+	exampleConfigPath = filepath.Join(dir, "config_all_options.yaml")
+	fieldsDocPath = filepath.Join(dir, "default_fields.md")
+
+	// Neither file exists, so the example config counts as changed. That must
+	// not stop the fields document from being written.
+	GenerateDocs()
+
+	for _, path := range []string{exampleConfigPath, fieldsDocPath} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("not written: %v", err)
+		}
+	}
+	if len(network.urls) != 0 {
+		t.Errorf("generation used the network: %v", network.urls)
+	}
+}
+
+func TestGenerateSchemaHasIDAndIsIndented(t *testing.T) {
+	blockNetwork(t)
+	restoreLogLevel(t)
+	// GenerateSchema reads Go comments from "./" and writes to a relative path.
+	dir, err := os.MkdirTemp(".", "test-schema-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := schemaFilePath
+	t.Cleanup(func() {
+		schemaFilePath = old
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	schemaFilePath = filepath.Join(dir, "schema.json")
+
+	GenerateSchema()
+
+	got, err := os.ReadFile(schemaFilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"\n  \"$id\": \"" + schemaID + "\"", "\n  \"$defs\": {"} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("schema lacks %q", want)
+		}
+	}
+}

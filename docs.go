@@ -13,7 +13,7 @@ import (
 var (
 	schemaLine = `# yaml-language-server: $schema=./schema.json
 # This file (and schema.json) are automatically generated 
-# from the code by running ./acars-processor -s
+# from the code by running ./better-acars-processor -s
 
 `
 	fieldsDoc = `# Default Fields
@@ -107,7 +107,11 @@ func GenerateDocs() (updated bool) {
 		a.GetDefaultFields()
 		fieldsDoc = fieldsDoc + fmt.Sprintf("\n### %s\n\n- %s\n", a.Name(), strings.Join(a.GetDefaultFields(), "\n- "))
 	}
-	updated = updated || UpdateFile(fieldsDocPath, []byte(fieldsDoc))
+	// Not "updated || UpdateFile(...)": that skips writing the file when the
+	// config example already changed, so a second run was needed.
+	if UpdateFile(fieldsDocPath, []byte(fieldsDoc)) {
+		updated = true
+	}
 
 	return updated
 }

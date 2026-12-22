@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -19,6 +20,9 @@ import (
 )
 
 var schemaFilePath = "schema.json"
+
+// Where editors fetch the schema from. Also the schema's $id.
+const schemaID = "https://raw.githubusercontent.com/WPTK-org/better-acars-processor/refs/heads/main/schema.json"
 
 // These are called when jsonschema Reflects, so we don't need to call these.
 func (ac ACARSConnectionConfig) JSONSchemaExtend(j *jsonschema.Schema) {
@@ -80,8 +84,13 @@ func GenerateSchema() (schemaUpdated bool) {
 	schema := r.Reflect(&Config{})
 	// Suppress further for clean output
 	log.SetLevel(log.InfoLevel)
-	json, _ := schema.MarshalJSON()
-	if UpdateFile(fmt.Sprintf("./%s", schemaFilePath), json) {
+	schema.ID = jsonschema.ID(schemaID)
+	out, err := json.MarshalIndent(schema, "", "  ")
+	if err != nil {
+		log.Fatal(Attention("unable to marshal schema, %s", err))
+	}
+	out = append(out, '\n')
+	if UpdateFile(fmt.Sprintf("./%s", schemaFilePath), out) {
 		schemaUpdated = true
 		log.Info(Success("Updated schema at %s", schemaFilePath))
 	}

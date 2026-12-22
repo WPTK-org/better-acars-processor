@@ -1,6 +1,10 @@
-FROM golang:1.27-alpine as build
+FROM golang:1.27-alpine AS build
 
-LABEL org.opencontainers.image.source="https://github.com/tyzbit/acars-processor"
+LABEL org.opencontainers.image.source="https://github.com/WPTK-org/better-acars-processor"
+
+ARG VERSION=dev
+ARG COMMIT=unknown
+ARG DATE=unknown
 
 WORKDIR /
 COPY . ./
@@ -8,10 +12,11 @@ COPY . ./
 RUN apk add \
     build-base \
     git \
-    &&  go build -ldflags="-s -w"
+    &&  go build -o /better-acars-processor \
+        -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" .
 
 FROM alpine
 
-COPY --from=build /acars-processor /
+COPY --from=build /better-acars-processor /
 
-CMD ["/acars-processor"]
+CMD ["/better-acars-processor"]
