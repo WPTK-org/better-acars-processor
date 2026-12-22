@@ -131,15 +131,24 @@ func (a ACARSMessage) allFields() (result APMessage) {
 
 	millis := int64(math.Round(a.Timestamp * 1000))
 	addCommonFields(result, a.AircraftTailCode, a.MessageText, int64(a.Timestamp), millis)
-	addDecoding(result, translate(a.Label, cmp.Or(a.OriginalText, a.MessageText)))
 	result[ACARSProcessorPrefix+"FrequencyHz"] = int(math.Round(a.FrequencyMHz * 1000000))
+	result[ACARSProcessorPrefix+"ARINC622"] = a.arinc622()
+	addDecoding(result, translate(a.Label, cmp.Or(a.OriginalText, a.MessageText), a.From, a.arinc622()))
+	return result
+}
+
+// arinc622 is the CPDLC or ADS-C part of the libacars output, if any.
+func (a ACARSMessage) arinc622() string {
 	var libacars struct {
 		ARINC622 json.RawMessage `json:"arinc622"`
 	}
 	// No libacars data, or none of this kind, leaves it empty.
 	_ = json.Unmarshal([]byte(a.Libacars), &libacars)
-	result[ACARSProcessorPrefix+"ARINC622"] = string(libacars.ARINC622)
-	return result
+	return string(libacars.ARINC622)
+}
+
+func (a *ACARSMessage) acknowledgement() bool {
+	return isCPDLCAcknowledgement(a.Label, a.From, cmp.Or(a.OriginalText, a.MessageText), a.arinc622())
 }
 
 func (a *ACARSMessage) summary() summary {

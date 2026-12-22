@@ -32,16 +32,42 @@ type decoding struct {
 	// Times of the flight, as HHMM UTC, by field name.
 	times    map[string]string
 	position *Position
+	// kindCPDLC or kindADSC for those, which is what Kind then says.
+	kind string
 }
 
 // translate works out what a message says. text is as received, with its line
-// endings, which the decoders need.
-func translate(label, text string) decoding {
+// endings, which the decoders need. from is who sent it and arinc622 what the
+// receiving decoder's libacars made of it, if anything.
+func translate(label, text, from, arinc622 string) decoding {
+	var result *airframesResult
+	var d decoding
+	decoded := false
+	if strings.TrimSpace(text) != "" {
+		if r, err := decodeAirframes(label, text); err != nil {
+			log.Warn(Attention("unable to decode a label %s message: %v", label, err))
+		} else {
+			result = &r
+			d, decoded = airframesDecoding(label, text, r)
+		}
+	}
+	if ats, ok := readATS(from, result, arinc622); ok {
+		d.translation, d.kind = translationDone, ats.kind
+		// The decoder's own words for an ADS-C report say more, and both
+		// readings of a CPDLC message.
+		if ats.kind == kindCPDLC || !decoded {
+			d.text = strings.Join(ats.lines, "\n")
+		}
+		if d.position == nil {
+			d.position = ats.position
+		}
+		return d
+	}
+	if decoded {
+		return d
+	}
 	if strings.TrimSpace(text) == "" {
 		return decoding{translation: translationNone}
-	}
-	if d, ok := translateAirframes(label, text); ok {
-		return d
 	}
 	if isPlainLanguage(label, text) {
 		return decoding{translation: translationPlain}
@@ -72,14 +98,9 @@ func isPlainLanguage(label, text string) bool {
 	return false
 }
 
-// translateAirframes reports false unless the decoder says it decoded the
+// airframesDecoding reports false unless the decoder says it decoded the
 // message and returns at least one field.
-func translateAirframes(label, text string) (decoding, bool) {
-	result, err := decodeAirframes(label, text)
-	if err != nil {
-		log.Warn(Attention("unable to decode a label %s message: %v", label, err))
-		return decoding{}, false
-	}
+func airframesDecoding(label, text string, result airframesResult) (decoding, bool) {
 	if !result.Decoded || result.Decoder.Level == "none" {
 		return decoding{}, false
 	}
@@ -185,4 +206,7 @@ func addDecoding(m APMessage, d decoding) {
 		}
 	}
 	addPosition(m, d.position)
+	if d.kind != "" {
+		m[ACARSProcessorPrefix+"Kind"] = d.kind
+	}
 }

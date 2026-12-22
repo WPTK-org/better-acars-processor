@@ -261,6 +261,8 @@ ACARSProcessorSettings:
             KeepDuplicateBlocks: false
             # Keep VDLM2 frames without ACARS text that carry decoded CPDLC or ADS-C.
             KeepCPDLC: false
+            # Keep CPDLC replies with nothing but WILCO or ROGER in them. By default they are dropped; a reply that says anything more is always kept.
+            KeepCPDLCAcknowledgments: false
             # Keep VDLM2 XID frames (link setup and handoff).
             KeepXID: false
             # Keep other VDLM2 X.25 frames without ACARS text.
@@ -286,6 +288,10 @@ Steps:
             # Only process messages that have one of these labels
             Labels:
                 - H1
+            # Only process messages of one of these kinds, from the ACARSProcessor.Kind field: ACARS, CPDLC, ADS-C, XID or X.25.
+            Kinds:
+                - CPDLC
+                - ADS-C
             # Only process messages that have this flight number.
             FlightNumber: N999AP
             # Only process messages that have this ASS Status (ACARS only).

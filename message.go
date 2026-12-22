@@ -10,6 +10,8 @@ import (
 type Message interface {
 	// Prepare makes the fields the steps work on.
 	Prepare() APMessage
+	// acknowledgement tells whether it is a CPDLC WILCO or ROGER and no more.
+	acknowledgement() bool
 	// summary is what intake and the log need to know.
 	summary() summary
 	// row is the message as saved in the database.

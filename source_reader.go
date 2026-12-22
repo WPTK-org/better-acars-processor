@@ -111,6 +111,10 @@ func ingest(source, tag string, line []byte, q *messageQueue, enqueue func(APMes
 		countDropped(source, reason)
 		return
 	}
+	if !intake.KeepCPDLCAcknowledgments && message.acknowledgement() {
+		countDropped(source, "CPDLC acknowledgement")
+		return
+	}
 	item := APMessageQeueueItem{Message: message, APMessage: message.Prepare(), Raw: line}
 	if config.forwards() {
 		*message.row().raw = string(line)

@@ -19,6 +19,8 @@ type IntakeConfig struct {
 	KeepDuplicateBlocks bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Keep VDLM2 frames without ACARS text that carry decoded CPDLC or ADS-C.
 	KeepCPDLC bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+	// Keep CPDLC replies with nothing but WILCO or ROGER in them. By default they are dropped; a reply that says anything more is always kept.
+	KeepCPDLCAcknowledgments bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Keep VDLM2 XID frames (link setup and handoff).
 	KeepXID bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Keep other VDLM2 X.25 frames without ACARS text.

@@ -835,6 +835,13 @@
           "type": "array",
           "description": "Only process messages that have one of these labels"
         },
+        "Kinds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only process messages of one of these kinds, from the ACARSProcessor.Kind field: ACARS, CPDLC, ADS-C, XID or X.25."
+        },
         "FlightNumber": {
           "type": "string",
           "description": "Only process messages that have this flight number."
@@ -1965,6 +1972,11 @@
         "KeepCPDLC": {
           "type": "boolean",
           "description": "Keep VDLM2 frames without ACARS text that carry decoded CPDLC or ADS-C.",
+          "default": false
+        },
+        "KeepCPDLCAcknowledgments": {
+          "type": "boolean",
+          "description": "Keep CPDLC replies with nothing but WILCO or ROGER in them. By default they are dropped; a reply that says anything more is always kept.",
           "default": false
         },
         "KeepXID": {

@@ -155,6 +155,6 @@ func BenchmarkTranslate(b *testing.B) {
 	b.ResetTimer()
 	for i := range b.N {
 		m := messages[i%len(messages)]
-		translate(m[0], m[1])
+		translate(m[0], m[1], "", "")
 	}
 }

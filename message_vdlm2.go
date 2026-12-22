@@ -171,8 +171,13 @@ func (v VDLM2Message) allFields() (result APMessage) {
 	result[ACARSProcessorPrefix+"FrequencyMHz"] = float64(v.VDL2.FrequencyHz) / 1000000
 	result[ACARSProcessorPrefix+"MessageNumber"] = v.VDL2.AVLC.ACARS.MessageNumber + v.VDL2.AVLC.ACARS.MessageNumberSequence
 	acars := v.VDL2.AVLC.ACARS
-	addDecoding(result, translate(acars.Label, cmp.Or(v.OriginalText, acars.MessageText)))
+	addDecoding(result, translate(acars.Label, cmp.Or(v.OriginalText, acars.MessageText), v.From, string(acars.ARINC622)))
 	return result
+}
+
+func (v *VDLM2Message) acknowledgement() bool {
+	acars := v.VDL2.AVLC.ACARS
+	return isCPDLCAcknowledgement(acars.Label, v.From, cmp.Or(v.OriginalText, acars.MessageText), string(acars.ARINC622))
 }
 
 func (v *VDLM2Message) summary() summary {
