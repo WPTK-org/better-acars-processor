@@ -139,7 +139,12 @@ func (a *Auth) serveSetup(w http.ResponseWriter, r *http.Request) {
 	if !readBody(w, r, &body) || a.refuseUnlessSetupOpen(w) {
 		return
 	}
-	try, wait, ok := a.limit.reserve(a.limitKey(r))
+	key, local := a.limitKey(r)
+	if wait := a.codeLockedFor(key); wait > 0 {
+		slowDown(w, wait)
+		return
+	}
+	try, wait, ok := a.limit.reserve(key, local)
 	if !ok {
 		slowDown(w, wait)
 		return

@@ -75,13 +75,15 @@ func InitSQLite() (err error) {
 var restrictFile = func(path string) error { return restrictToOwner(path, false) }
 
 // CreatePrivateFile creates the folders of path, and the file, readable by its
-// owner only, if it does not exist. A file system that cannot hold
-// permissions (FAT, exFAT, some network shares) leaves the file as it is, with a
-// warning, because the database opened there before permissions were set at all;
-// auth.json is written with WriteAtomic, which refuses instead.
-//
-// shortcut: the warning is the only sign of an unprotected database file; make it
-// an error if the database ever holds something that must not be shared.
+// owner only, if it does not exist. Its callers are the database file when it is opened
+// and the partial file of a database backup (db_backup.go). A file system that
+// cannot hold permissions at all (permissionsUnsupported: FAT, exFAT, some
+// network shares) leaves the file as it is, with a warning, because the
+// database opened there before permissions were set at all. Any other failure to
+// restrict the file, such as a refused access-list change on NTFS, removes the
+// file again and is returned: a database or backup that may be readable by every
+// local user is not left behind. auth.json is written with WriteAtomic, which
+// refuses in both cases.
 func CreatePrivateFile(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
@@ -94,10 +96,16 @@ func CreatePrivateFile(path string) error {
 		return err
 	}
 	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
 		return err
 	}
 	if err := restrictFile(path); err != nil {
-		log.Warn(Attention("unable to make %s private to its owner; it keeps the permissions its file system gives: %v", path, err))
+		if permissionsUnsupported(err) {
+			log.Warn(Attention("this file system cannot hold permissions, so %s keeps the ones it gives: %v", path, err))
+			return nil
+		}
+		_ = os.Remove(path)
+		return fmt.Errorf("unable to make %s private to its owner: %w", path, err)
 	}
 	return nil
 }

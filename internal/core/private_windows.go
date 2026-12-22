@@ -3,6 +3,7 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 
 	"golang.org/x/sys/windows"
@@ -48,3 +49,12 @@ func restrictToOwner(path string, dir bool) error {
 	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
 		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
 }
+
+// permissionsUnsupported reports whether err from restrictToOwner means the
+// volume has no access lists (FAT, exFAT), and not that setting this one failed.
+func permissionsUnsupported(err error) bool {
+	return errors.Is(err, windows.ERROR_NOT_SUPPORTED) || errors.Is(err, windows.ERROR_INVALID_FUNCTION)
+}
+
+// errNoPermissions is an error permissionsUnsupported accepts; a test uses it.
+var errNoPermissions error = windows.ERROR_NOT_SUPPORTED
