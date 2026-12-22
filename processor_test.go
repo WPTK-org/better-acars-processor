@@ -85,3 +85,21 @@ func TestRunReportsAFailedStart(t *testing.T) {
 		t.Errorf("error = %v", err)
 	}
 }
+
+// The age in the log is left out for a message without a time.
+func TestIngestedAgo(t *testing.T) {
+	useConfig(t, Config{})
+	now := time.UnixMilli(1750000002750)
+	for name, tc := range map[string]struct {
+		m    APMessage
+		want string
+	}{
+		"milliseconds": {APMessage{ACARSProcessorPrefix + "UnixTimestampMs": int64(1750000000250)}, " and was ingested 2.50 seconds ago"},
+		"seconds only": {APMessage{ACARSProcessorPrefix + "UnixTimestamp": int64(1750000000)}, " and was ingested 2.75 seconds ago"},
+		"no time":      {APMessage{ACARSProcessorPrefix + "UnixTimestamp": int64(0)}, ""},
+	} {
+		if got := ingestedAgo(tc.m, now); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}

@@ -49,3 +49,16 @@ func Last20Characters(s string) string {
 	}
 	return string(r[len(r)-20:])
 }
+
+// ingestedAgo ends the log line about a message with its age, or with nothing
+// for a message that carries no time.
+func ingestedAgo(m APMessage, now time.Time) string {
+	millis := GetAPMessageCommonFieldAsInt64(m, "UnixTimestampMs")
+	if millis == 0 {
+		millis = GetAPMessageCommonFieldAsInt64(m, "UnixTimestamp") * 1000
+	}
+	if millis == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" and was ingested %.2f seconds ago", now.Sub(time.UnixMilli(millis)).Seconds())
+}
