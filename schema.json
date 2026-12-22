@@ -2717,7 +2717,7 @@
         },
         "KeepCPDLCAcknowledgments": {
           "type": "boolean",
-          "description": "Keep CPDLC replies with nothing but WILCO or ROGER in them. By default they are dropped; a reply that says anything more is always kept.",
+          "description": "Keep CPDLC messages whose whole content is WILCO or ROGER. While this is off they are dropped as soon as they arrive, so they are not saved, filtered or sent; a reply that says anything more is always kept. Turn it on to see which ground instruction an aircraft accepted: with the Airframes annotator, such a reply gets the instruction it answers, if Airframes heard it in the 5 minutes before. That instruction is never sent to a public receiver. Leave it off otherwise, as on its own the reply only says that something was acknowledged. Off is recommended.",
           "default": false
         },
         "WaitForLongestSeconds": {
