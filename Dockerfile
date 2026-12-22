@@ -10,9 +10,8 @@ WORKDIR /
 COPY . ./
 
 RUN apk add \
-    build-base \
     git \
-    &&  go build -o /better-acars-processor \
+    && CGO_ENABLED=0 go build -o /better-acars-processor \
         -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" .
 
 FROM alpine

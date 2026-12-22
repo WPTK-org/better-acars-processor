@@ -1,0 +1,70 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/tyzbit/acars-processor/refs/heads/main/schema.json
+
+# Environment variables are substituted at runtime by acars-processor
+ACARSProcessorSettings:
+  Database:
+    Enabled: true
+    SQLiteDatabasePath: ./messages.db
+    Type: sqlite
+  ACARSHub:
+    MaxConcurrentRequests: 1
+    ACARS:
+      Host: &acarshubhost acarshub
+      Port: 15550
+      SelectedFields: &selectedfields
+        - ACARSProcessor.ACARSDramaTailNumberLink
+        - ACARSProcessor.FlightNumber
+        - ACARSProcessor.FrequencyMHz
+        - ACARSProcessor.From
+        - ACARSProcessor.ImageLink
+        - ACARSProcessor.MessageText
+        - ACARSProcessor.PhotosLink
+        - ACARSProcessor.SignalLeveldBm
+        - ACARSProcessor.TailCode
+        - ACARSProcessor.ThumbnailLink
+        - ACARSProcessor.TrackingLink
+        - ACARSProcessor.TranslateLink
+        - ACARSProcessor.UnixTimestamp
+
+    VDLM2:
+      Host: *acarshubhost
+      Port: 15555
+      SelectedFields: *selectedfields
+
+Steps:
+  # HIGHLY recommended if you only care about message text.
+  - Filter: { Builtin: { HasText: true } }
+  - Filter: { Builtin: { DictionaryPhraseLengthMinimum: 2 } }
+  - Filter:
+      Builtin:
+        PreviousMessageSimilarity:
+          Similarity: 0.9
+          MaximumLookBehind: 10000
+          DontFilterIfLonger: false
+  - Annotate:
+      Tar1090:
+        URL: http://tar1090
+        ReferenceGeolocation: ${reference_geolocation}
+  - Filter:
+      Builtin:
+        # If we don't have geolocation for an aircraft, the message stops here
+        # because of FilterOnFailure.
+        # Anything that gets past this point came from an aircraft within 100
+        # miles of the reference geolocation.
+        FilterOnFailure: true
+        BelowDistanceMi: 100.0
+
+  - Send:
+      Discord:
+        Embed: true
+        # Since "From" is only ever going to be "Tower" or "Aircraft",
+        # each message will be one color or the other - which colors are not
+        # guaranteed, but right now it's orangeish and yellow.
+        EmbedColorFacetFields: [ACARSProcessor.From]
+        # Uncomment this to have the message differently colored in a
+        # generally neutral to critical color scheme based on the
+        # field from a previous annotator
+        # EmbedColorGradientField: ACARSProcessor.SignalLeveldBm
+        URL: "${acars_discord_webhook}"
+        FormatText: true
+        FormatTimestamps: true

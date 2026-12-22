@@ -16,7 +16,11 @@ All notable changes to this project are recorded here. The format follows
 - `schema.json` is indented, has an `$id` pointing at this repository, and the
   example config points editors at it.
 - `go.mod` requires Go 1.27.5.
-- `go-sqlite3` 1.14.55 and `go-sql-driver/mysql` 1.11.0.
+- `go-sql-driver/mysql` 1.11.0.
+- The SQLite driver is `ncruces/go-sqlite3`, which needs no CGO. It uses one
+  connection, and a database file runs in WAL mode with a busy timeout and
+  `synchronous=NORMAL`.
+- Release binaries and the container image are built with CGO off.
 
 ### Added
 
@@ -40,6 +44,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- A binary built without CGO could not open its database, so it did not start.
 - The release workflow could not build: it pinned Go 1.23.6 and its matrix
   excluded every Windows build.
 - The image workflow published `latest` on every push to main and put the tag
@@ -51,5 +56,6 @@ All notable changes to this project are recorded here. The format follows
 
 ### Removed
 
+- The `mattn/go-sqlite3` and `gorm.io/driver/sqlite` dependencies.
 - The unused `github.com/avast/retry-go` dependency.
 - The `build.yaml` workflow and the `wangyoucao577/go-release-action` action.

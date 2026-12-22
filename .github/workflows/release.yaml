@@ -17,13 +17,13 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          # SQLite still needs CGO, so each binary is built on its own platform.
+          # Each binary is built on its own platform.
           - { os: ubuntu-24.04, goos: linux, goarch: amd64, ext: "" }
           - { os: ubuntu-24.04-arm, goos: linux, goarch: arm64, ext: "" }
           - { os: windows-2025, goos: windows, goarch: amd64, ext: ".exe" }
           - { os: macos-15, goos: darwin, goarch: arm64, ext: "" }
     env:
-      CGO_ENABLED: "1"
+      CGO_ENABLED: "0"
       OUT: better-acars-processor-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
     steps:
       - uses: actions/checkout@v7.0.1

@@ -34,3 +34,11 @@ The tagged commit must be on `main`. Release notes are in
   (or use `./schema.json`).
 - If you build from source, the Go module path is
   `github.com/WPTK-org/better-acars-processor/v3`.
+- The SQLite database now runs in WAL mode, so `messages.db-wal` and
+  `messages.db-shm` sit beside `messages.db`. Keep and copy all three files
+  together, even when the program is stopped: stopping it does not fold the
+  `-wal` file into `messages.db`. In Docker, mount the folder that holds the
+  database, not the single database file.
+- The database must be on a local disk. SQLite's WAL mode does not work on
+  network shares (SMB, NFS).
+- An existing v2.0.3 database is used as it is.
