@@ -199,3 +199,22 @@ func TestReceiversRefuseBadTemplate(t *testing.T) {
 		})
 	}
 }
+
+func TestReceiverStepCallsEveryReceiver(t *testing.T) {
+	failing := newFakeServer(t)
+	failing.respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }
+	working := newFakeServer(t)
+	err := ReceiverStep{
+		Discord:  DiscordReceiver{URL: failing.URL},
+		Webhook:  WebHookReceiver{URL: working.URL, Method: "POST", PayloadGoTemplate: "x"},
+		Mastodon: MastodonReceiver{Server: failing.URL, PostGoTemplate: "x"},
+	}.Send(receivedMessage())
+	if n := len(working.all()); n != 1 {
+		t.Errorf("the webhook got %d requests, want 1", n)
+	}
+	for _, name := range []string{"DiscordReceiver", "MastodonReceiver"} {
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("error = %v, want it to name %s", err, name)
+		}
+	}
+}
