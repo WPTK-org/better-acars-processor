@@ -102,6 +102,29 @@ func TestRunShutsDownSlowStart(t *testing.T) {
 	}
 }
 
+// A start that returns the cancel error because of the stop is a clean stop.
+func TestRunStopDuringStartIsClean(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- app.Run(ctx, func() (func(), error) {
+			<-release
+			return nil, ctx.Err()
+		})
+	}()
+	stop()
+	close(release)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Run = %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return")
+	}
+}
+
 func TestRunReportsAFailedStart(t *testing.T) {
 	failed := errors.New("made up")
 	if err := app.Run(context.Background(), func() (func(), error) { return nil, failed }); !errors.Is(err, failed) {

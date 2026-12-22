@@ -87,7 +87,8 @@ func ReadFile(path string, emptyIfMissing bool) (data []byte, warnings []string,
 	return data, warnings, err
 }
 
-// LoadConfig reads the file at core.ConfigFilePath and makes it the config.
+// LoadConfig reads the file at core.ConfigFilePath and makes it the config. It
+// is only for tools and tests that still use it; the program uses Parse and Commit.
 // The warnings are things to fix that do not stop the program; err lists
 // everything that does. The config is made the active one either way, so that
 // the log can follow its settings while the program says why it will not start.

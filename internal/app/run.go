@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -52,7 +53,7 @@ func RunProgram(parent context.Context, interactive bool, replayFile string) int
 	emptyIfMissing := replayFile == "" && listen != ListenOff
 	dir := filepath.Dir(core.ConfigFilePath)
 	data, notices, readErr := config.ReadFile(core.ConfigFilePath, emptyIfMissing)
-	var loaded config.Loaded
+	loaded := config.Loaded{Regexes: core.PrecompiledRegex{}}
 	var warnings []string
 	parseErr := readErr
 	if readErr == nil {
@@ -85,6 +86,12 @@ func RunProgram(parent context.Context, interactive bool, replayFile string) int
 	// Cancelled on the first signal from the OS, which stops the intake.
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// After the first signal the OS default applies again, so a second one ends
+	// the program even while the start is still blocked.
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
 	err = Run(ctx, func() (func(), error) {
 		var err error
 		if readErr != nil {
@@ -101,10 +108,7 @@ func RunProgram(parent context.Context, interactive bool, replayFile string) int
 		if err != nil && host.Addr() == "" {
 			return nil, err
 		}
-		return func() {
-			stop() // a second signal ends the program at once
-			host.Stop()
-		}, nil
+		return host.Stop, nil
 	})
 	if err != nil {
 		return ExitCode(err)
@@ -216,16 +220,17 @@ func Run(ctx context.Context, start func() (shutdown func(), err error)) error {
 	var r result
 	select {
 	case r = <-started:
-		if r.err != nil {
-			return r.err
-		}
-		<-ctx.Done()
 	case <-ctx.Done():
 		r = <-started
-		if r.err != nil {
-			return r.err
-		}
 	}
+	if r.err != nil {
+		// A start that gave up because of the stop is a clean stop.
+		if ctx.Err() != nil && errors.Is(r.err, context.Canceled) {
+			return nil
+		}
+		return r.err
+	}
+	<-ctx.Done()
 	if r.shutdown != nil {
 		r.shutdown()
 	}
