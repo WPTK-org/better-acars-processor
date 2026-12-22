@@ -143,6 +143,8 @@ func (a ADSBExchangeAnnotator) Annotate(m APMessage) (APMessage, error) {
 		log.Info(Note("%s: no aircraft were returned from ADS-B API, response message was: %s", a.Name(), pos.Message))
 		return m, nil
 	}
+	// The service's "now" is in milliseconds; every other time is in seconds.
+	pos.APITimestamp /= 1000
 	apm := FormatAsAPMessage(pos, a.Name())
 	dropAbsent(apm, reflect.TypeOf(pos.Aircraft).Elem(), a.Name()+".Aircraft.[0]", source)
 	position, positionErr := positionFields(a.Name(), a.ReferenceGeolocation, pos.Aircraft[0].Latitude, pos.Aircraft[0].Longitude)

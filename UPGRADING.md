@@ -181,6 +181,11 @@ The tagged commit must be on `main`. Release notes are in
 - `-check` and the start warn about a field name in `SelectedFields` or the
   Discord color fields that no message has.
 
+- Discord without a template: empty fields are left out, the `ACARSProcessor.`
+  fields come first, so that a message too long for Discord loses the source's
+  own copies and the decoded JSON, not those. Only the known time fields are shown as Discord timestamps.
+- `ADSBExchangeAnnotator.APITimestamp` is in seconds. It was in milliseconds.
+
 ## Unreleased: sources, messages and database
 
 ### Connecting

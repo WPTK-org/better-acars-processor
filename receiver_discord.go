@@ -189,18 +189,31 @@ type DiscordThumbnail struct {
 var (
 	textFieldPattern      = regexp.MustCompile(`[Tt]ext$`)
 	linkFieldPattern      = regexp.MustCompile(`[Ll]ink$`)
-	timestampFieldPattern = regexp.MustCompile(`[Tt]imestamp$`)
 	thumbnailFieldPattern = regexp.MustCompile(`[Tt]humbnail[Ll]ink$`)
 	linkPrefixPattern     = regexp.MustCompile(`^.*[._]`)
 	jsonFieldPattern      = regexp.MustCompile(`\.(Libacars|ARINC622|XID|X25)$`)
 )
 
-// jsonRank is 1 for a field holding decoded JSON and 0 for any other.
-func jsonRank(key string) int {
-	if jsonFieldPattern.MatchString(key) {
-		return 1
+// The fields holding a Unix time in seconds.
+var secondsFields = map[string]bool{
+	ACARSProcessorPrefix + "UnixTimestamp":      true,
+	"ACARSMessage.Timestamp":                    true,
+	"VDLM2Message.VDL2.Timestamp.UnixTimestamp": true,
+	"ADSBExchangeAnnotator.APITimestamp":        true,
+}
+
+// listRank orders the field list: common fields, then annotators', then the
+// source's own, then the decoded JSON, which is long.
+func listRank(key string) int {
+	switch {
+	case jsonFieldPattern.MatchString(key):
+		return 3
+	case strings.HasPrefix(key, "ACARSMessage."), strings.HasPrefix(key, "VDLM2Message."):
+		return 2
+	case strings.HasPrefix(key, ACARSProcessorPrefix):
+		return 0
 	}
-	return 0
+	return 1
 }
 
 // toFloat reads a number of any of the types a field can hold.
@@ -258,7 +271,6 @@ func (d DiscordReceiver) Send(m APMessage) error {
 		}
 	}
 	sort.Strings(keys)
-	buff := bytes.Buffer{}
 	var embeds []DiscordEmbed
 	var title, content, signature string
 	if d.MessageGoTemplate != "" {
@@ -267,41 +279,39 @@ func (d DiscordReceiver) Send(m APMessage) error {
 			return err
 		}
 	} else {
-		// The decoded JSON fields go last, so that a long one is cut off rather
-		// than the rest of the message.
 		ordered := slices.Clone(keys)
 		slices.SortStableFunc(ordered, func(a, b string) int {
-			return jsonRank(a) - jsonRank(b)
+			return listRank(a) - listRank(b)
 		})
 		for _, key := range ordered {
-			textField := textFieldPattern.MatchString(key)
-			linkField := linkFieldPattern.MatchString(key)
 			v := m[key]
-			if d.FormatText &&
-				v != "" && textField {
-				// Break up backticks so the text cannot close the fence.
-				text := strings.ReplaceAll(fmt.Sprintf("%v", v), "``", "`\u200b`")
-				v = fmt.Sprintf("```%s```", text)
+			text := asText(v)
+			if text == "" {
+				continue
 			}
-			if linkField && v != "" {
+			// Break up backticks so the text cannot open or close a fence.
+			text = strings.ReplaceAll(text, "``", "`\u200b`")
+			switch {
+			case d.FormatText && textFieldPattern.MatchString(key):
+				text = "```" + text + "```"
+			case linkFieldPattern.MatchString(key):
 				///////////////////////// kawaii ^.*
 				linkType := linkPrefixPattern.ReplaceAllString(key, "")
 				linkType = strings.TrimSuffix(linkType, "Link")
-				v = fmt.Sprintf("[%s](%s)", linkType, v)
-			}
-			if timestampFieldPattern.MatchString(key) {
+				text = fmt.Sprintf("[%s](%s)", linkType, text)
+			case secondsFields[key]:
 				if seconds, ok := toFloat(v); ok {
-					v = strconv.FormatFloat(seconds, 'f', 0, 64)
+					text = strconv.FormatInt(int64(math.Floor(seconds)), 10)
 					if d.FormatTimestamps {
 						style := d.TimestampStyle
 						if style == "" {
 							style = "R"
 						}
-						v = fmt.Sprintf("<t:%s:%s>", v, style)
+						text = discordTimestamp(seconds, style)
 					}
 				}
 			}
-			content = fmt.Sprintf("%s**%s**: %v\n", content, key, v)
+			content = fmt.Sprintf("%s**%s**: %s\n", content, key, text)
 		}
 		signature = footer
 	}
@@ -364,8 +374,8 @@ func (d DiscordReceiver) Send(m APMessage) error {
 		AllowedMentions: DiscordAllowedMentions{Parse: []string{}},
 	}
 
-	err := json.NewEncoder(&buff).Encode(message)
-	if err != nil {
+	var buff bytes.Buffer
+	if err := json.NewEncoder(&buff).Encode(message); err != nil {
 		return err
 	}
 	req, err := newRequest("POST", d.URL, &buff)
