@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"sort"
+	"strings"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -38,6 +40,19 @@ const (
 // listens tells whether the connection waits for a sender.
 func (c ACARSJSONConnection) listens() bool {
 	return c.Transport == transportTCPListen || c.Transport == transportUDPListen
+}
+
+// listenIP is the address a listener's Host names, as far as can be told
+// without asking the network. Unset is every address.
+func listenIP(host string) (netip.Addr, bool) {
+	switch host = strings.Trim(host, "[]"); {
+	case host == "":
+		return netip.IPv6Unspecified(), true
+	case strings.EqualFold(host, "localhost"):
+		host = "127.0.0.1"
+	}
+	ip, err := netip.ParseAddr(host)
+	return ip, err == nil
 }
 
 // feed is one configured connection.

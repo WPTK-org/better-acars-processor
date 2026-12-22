@@ -177,7 +177,23 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 			fail("%s.Host is needed to connect", setting)
 		}
 	}
+	var listeners []feed
 	for _, f := range s.ACARSHub.feeds() {
+		if f.listens() {
+			ip, ok := listenIP(f.Host)
+			if !ok {
+				fail("ACARSHub.%s.Host %q cannot be listened on: with Transport %s, leave it unset or use an IP address or localhost", f.setting, f.Host, f.Transport)
+			} else if f.used() {
+				// Every address includes each single one.
+				for _, other := range listeners {
+					taken, _ := listenIP(other.Host)
+					if f.Transport == other.Transport && f.port == other.port && (ip == taken || ip.IsUnspecified() || taken.IsUnspecified()) {
+						fail("ACARSHub.%s listens on the same address and port as ACARSHub.%s", f.setting, other.setting)
+					}
+				}
+				listeners = append(listeners, f)
+			}
+		}
 		switch f.Transport {
 		case "", transportTCP:
 		case transportTCPListen, transportUDPListen:

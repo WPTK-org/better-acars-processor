@@ -374,3 +374,72 @@ func TestTCPListenerSurvivesAcceptErrors(t *testing.T) {
 	send(t, nil, l.Addr().String(), "two", got)
 	send(t, first, "", "three", got)
 }
+
+// -check must refuse a listen address that cannot be this machine's.
+func TestListenHostIsChecked(t *testing.T) {
+	for host, ok := range map[string]bool{
+		"": true, "0.0.0.0": true, "127.0.0.1": true, "::": true, "[::1]": true,
+		"fe80::1%eth0": true, "localhost": true,
+		"acars_router": false, "example.com": false, "127.0.0.1:5550": false, "300.0.0.1": false,
+	} {
+		for _, transport := range []string{transportTCPListen, transportUDPListen} {
+			var s ACARSProcessorSettings
+			s.ACARSHub.ACARS = ACARSConnectionConfig{ACARSJSONConnection: ACARSJSONConnection{Host: host, Transport: transport}, Port: 5550}
+			err := checkSettings(s)
+			if ok && err != nil {
+				t.Errorf("%q: %v", host, err)
+			}
+			if !ok && (err == nil || !strings.Contains(err.Error(), "ACARSHub.ACARS.Host")) {
+				t.Errorf("%q: %v, want an error about Host", host, err)
+			}
+		}
+	}
+}
+
+func TestDuplicateListenersAreRefused(t *testing.T) {
+	connection := func(host, transport string) ACARSJSONConnection {
+		return ACARSJSONConnection{Host: host, Transport: transport}
+	}
+	for name, tc := range map[string]struct {
+		a, b ACARSJSONConnection
+		port int
+		ok   bool
+	}{
+		"same":                 {connection("", transportUDPListen), connection("", transportUDPListen), 5550, false},
+		"every address":        {connection("", transportTCPListen), connection("127.0.0.1", transportTCPListen), 5550, false},
+		"wildcard":             {connection("0.0.0.0", transportTCPListen), connection("::", transportTCPListen), 5550, false},
+		"localhost":            {connection("localhost", transportUDPListen), connection("127.0.0.1", transportUDPListen), 5550, false},
+		"another port":         {connection("", transportUDPListen), connection("", transportUDPListen), 5551, true},
+		"another transport":    {connection("", transportUDPListen), connection("", transportTCPListen), 5550, true},
+		"another address":      {connection("127.0.0.1", transportTCPListen), connection("192.0.2.1", transportTCPListen), 5550, true},
+		"connecting, not both": {connection("a", transportTCP), connection("a", transportTCP), 5550, true},
+	} {
+		var s ACARSProcessorSettings
+		s.ACARSHub.ACARS = ACARSConnectionConfig{ACARSJSONConnection: tc.a, Port: 5550}
+		s.ACARSHub.Additional = []AdditionalConnectionConfig{{Tag: "IMSL", ACARSJSONConnection: tc.b, Port: tc.port}}
+		err := checkSettings(s)
+		if tc.ok && err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if !tc.ok && (err == nil || !strings.Contains(err.Error(), "ACARSHub.Additional[0]")) {
+			t.Errorf("%s: %v, want an error about the second one", name, err)
+		}
+	}
+}
+
+// A VDLM2 message carries no tag, which the user is told once.
+func TestVDLM2OnATaggedConnectionIsWarnedAbout(t *testing.T) {
+	useConfig(t, Config{})
+	newTestDB(t)
+	logs := captureLogs(t)
+	q := newMessageQueue(5)
+	for range 2 {
+		ingest("MADEUPTAG", "MADEUPTAG", []byte(strings.TrimSpace(line(madeUpVDLM2, "TEXT"))), q, q.add)
+	}
+	if got := strings.Count(logs.String(), "SourceTag"); got != 1 {
+		t.Errorf("%d warnings, want 1:\n%s", got, logs.String())
+	}
+	if len(q.messages) != 2 {
+		t.Errorf("%d messages, want both kept", len(q.messages))
+	}
+}

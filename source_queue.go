@@ -25,6 +25,8 @@ type messageQueue struct {
 	messages chan APMessageQeueueItem
 	// What the modules remember, until shutdown.
 	state *store
+	// The connections already said to send messages that get no tag.
+	untagged sync.Map
 
 	mu      sync.Mutex
 	pending []rowRef
