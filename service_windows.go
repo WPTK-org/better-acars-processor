@@ -63,16 +63,16 @@ func (h *serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, 
 	for {
 		select {
 		case h.code = <-done:
-			return h.code != 0, uint32(h.code)
+			return h.code != 0, uint32(h.code) //nolint:gosec // an exit code, never negative
 		case request := <-requests:
 			switch request.Cmd {
 			case svc.Interrogate:
 				status <- request.CurrentStatus
 			case svc.Stop, svc.Shutdown:
-				status <- svc.Status{State: svc.StopPending, WaitHint: uint32(serviceStopWait.Milliseconds())}
+				status <- svc.Status{State: svc.StopPending, WaitHint: uint32(serviceStopWait.Milliseconds())} //nolint:gosec // 30 seconds
 				cancel()
 				h.code = <-done
-				return h.code != 0, uint32(h.code)
+				return h.code != 0, uint32(h.code) //nolint:gosec // as above
 			}
 		}
 	}

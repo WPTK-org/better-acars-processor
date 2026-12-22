@@ -26,7 +26,7 @@ var colorStops = []Color{
 // rgbForString is a 0xRRGGBB color that is always the same for the same string.
 func rgbForString(s string) int {
 	hash := sha256.Sum256([]byte(s))
-	return int(new(big.Int).SetBytes(hash[:3]).Uint64())
+	return int(new(big.Int).SetBytes(hash[:3]).Uint64()) //nolint:gosec // three bytes fit
 }
 
 // rgbForInt is the 0xRRGGBB color of value on the gradient from 1 to 100.

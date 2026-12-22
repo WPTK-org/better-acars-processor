@@ -40,7 +40,7 @@ func sendWithRetry(discord bool, send func() error) error {
 		}
 		wait := retryDelays[attempt]
 		if wait > 0 {
-			wait -= rand.N(wait / 2)
+			wait -= rand.N(wait / 2) //nolint:gosec // jitter needs no secrecy
 		}
 		wait = max(wait, after)
 		if waited+wait > retryBudget {

@@ -11,3 +11,16 @@ linters:
     - govet
     - staticcheck
     - bodyclose
+    - gosec
+  settings:
+    gosec:
+      excludes:
+        # The paths this program opens come from the person running it: -c, -log
+        # and the settings in their own config file.
+        - G304
+  exclusions:
+    rules:
+      # Tests run programs and write files of their own making.
+      - path: _test\.go
+        linters:
+          - gosec
