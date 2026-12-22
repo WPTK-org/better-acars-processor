@@ -1,5 +1,6 @@
 # Kept out of the image build: history, local secrets and data, build output.
 .git
+.env
 **/.env
 config.yaml
 **/*.db*
