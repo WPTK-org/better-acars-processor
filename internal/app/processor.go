@@ -196,8 +196,8 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 			if redacts {
 				known = append(known, core.Identities(message.APMessage)...)
 			}
-			// The geofence and the tracks keep the aircraft's own name, not
-			// the made-up one a redacted message has.
+			// The geofence keeps the aircraft's own name, not the made-up one
+			// a redacted message has.
 			tail, icao := seen.Tail, seen.ICAO
 			seen.Read(message.APMessage)
 			if anonymised {
@@ -247,7 +247,9 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 		Finished.Add(1)
 	}
 	p.Feed.Publish(message.APMessage, stoppedStep, stoppedBy)
-	if p.Tracks {
+	// Tracks name aircraft and where they were to anyone who reaches the server,
+	// so a message a step redacted is not kept, hashed or not.
+	if p.Tracks && !anonymised {
 		RecordPosition(seen)
 	}
 	mt := core.GetAPMessageCommonFieldAsString(message.APMessage, "MessageText")

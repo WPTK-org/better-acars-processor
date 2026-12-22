@@ -176,6 +176,7 @@ Filtering, watchlists and privacy, also off unless you set it:
 - New `Redact` step member, off unless `Enabled`.
 - In a step after a redacting one, tail, flight and station lists and most
   cooldowns are refused at start.
+- `HTTPServer.Tracks` keeps no position of a message that a step redacts.
 - A `Public` receiver now also starts without `AllowUnredactedPublic` when
   `Redact` is on in front of it. Masking text is a best effort: check what it
   leaves before posting. `Forward` and the digest still need the setting.

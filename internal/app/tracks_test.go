@@ -16,6 +16,7 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
@@ -285,5 +286,25 @@ func TestSightingKeepsFirstDecodedPosition(t *testing.T) {
 	s.Read(m)
 	if s.Decoded.Source != "ADS-C" || s.Decoded.AltitudeFeet == nil {
 		t.Errorf("trimmed message replaced the position: %+v", s.Decoded)
+	}
+}
+
+// The tracks name aircraft and where they were, to anyone who reaches the
+// server, so a message a step redacts is not kept.
+func TestTracksLeaveOutRedacted(t *testing.T) {
+	for name, redact := range map[string]receivers.RedactStep{
+		"removed": {Enabled: true},
+		"hashed":  {Enabled: true, Identifiers: "hash", Salt: "made-up-salt-16-characters"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testutil.TrackDB(t)
+			p := app.NewPipeline([]config.ProcessingStep{{Redact: redact}}, core.NewStore())
+			p.Tracks = true
+			p.Process(core.APMessageQeueueItem{APMessage: testutil.Fix("N00001", 0, 40, -75)})
+			var points []app.TrackPoint
+			if err := core.DB.Find(&points).Error; err != nil || len(points) != 0 {
+				t.Errorf("%v: kept %+v", err, points)
+			}
+		})
 	}
 }

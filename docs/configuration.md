@@ -336,6 +336,11 @@ flight still works. A public `Forward` with `AllowUnredactedPublic: true` sends
 the decoder's line as received, redaction or not. `-dry-run` logs the redacted
 text.
 
+`HTTPServer.Tracks` keeps nothing of a message a step redacts, with `hash` too:
+`/api/tracks` has no login and would name the aircraft and where it was. A
+message that a filter stops before it reaches the redacting step was not
+redacted, and is kept under its real tail code.
+
 ## Receivers
 
 Each goes under `Send`: `Discord`, `Mastodon`, `Bluesky`, `Telegram`, `Matrix`,
