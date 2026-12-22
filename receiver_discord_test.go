@@ -143,10 +143,12 @@ func TestDiscordColourFromAnyField(t *testing.T) {
 	}
 }
 
-func TestDiscordTimestampFromAnyField(t *testing.T) {
-	m := APMessage{"A.Timestamp": int64(5), "B.Timestamp": 6.0, "C.Timestamp": "soon", "D.Timestamp": nil}
+// Only the fields known to hold seconds are shown as times, whatever their type.
+func TestDiscordTimestampOfAnyType(t *testing.T) {
+	const acars, vdlm2 = "ACARSMessage.Timestamp", "VDLM2Message.VDL2.Timestamp.UnixTimestamp"
+	m := APMessage{acars: int64(5), vdlm2: 6.0, ACARSProcessorPrefix + "UnixTimestamp": "soon", "D.Timestamp": nil}
 	got := decodeDiscord(t, sentToDiscord(t, DiscordReceiver{FormatTimestamps: true}, m)).Content
-	for _, want := range []string{"**A.Timestamp**: <t:5:R>", "**B.Timestamp**: <t:6:R>", "**C.Timestamp**: soon"} {
+	for _, want := range []string{"**" + acars + "**: <t:5:R>", "**" + vdlm2 + "**: <t:6:R>", "UnixTimestamp**: soon"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("content lacks %q: %s", want, got)
 		}

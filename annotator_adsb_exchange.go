@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
-	"sort"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -31,14 +30,18 @@ func (a ADSBExchangeAnnotator) Name() string {
 	return reflect.TypeOf(a).Name()
 }
 
-func (a ADSBExchangeAnnotator) GetDefaultFields() (s []string) {
-	sap := FormatAsAPMessage(SingleAircraftPosition{}, a.Name())
-	c := FormatAsAPMessage(AircraftPosition{}, a.Name())
-	for f := range MergeAPMessages(sap, c) {
-		s = append(s, f)
-	}
-	sort.Strings(s)
-	return s
+func (a ADSBExchangeAnnotator) GetDefaultFields() []string {
+	return fieldNames(a.Name(), a.samples()...)
+}
+
+// samples are empty values of what the annotator reads.
+func (a ADSBExchangeAnnotator) samples() []any {
+	// One aircraft with one of everything, so that its fields are listed.
+	var sample SingleAircraftPosition
+	sample.Aircraft = slices.Grow(sample.Aircraft, 1)[:1]
+	sample.Aircraft[0].MLAT, sample.Aircraft[0].TISB = make([]any, 1), make([]any, 1)
+	sample.Aircraft[0].MLAT[0], sample.Aircraft[0].TISB[0] = "", ""
+	return []any{sample, AircraftPosition{}}
 }
 
 // https://www.adsbexchange.com/api/aircraft/v2/docs along with some guesswork
@@ -57,7 +60,7 @@ type SingleAircraftPosition struct {
 		Squawk                                        string   `json:"squawk"`
 		Emergency                                     string   `json:"emergency"`
 		EmitterCategory                               string   `json:"category"`
-		NavAltimeterSettinghPa                        float64  `json:"nav_qnh"`
+		NavAltimeterSettingHPa                        float64  `json:"nav_qnh"`
 		NacAltitudeMCP                                float64  `json:"nav_altitude_mcp"`
 		Latitude                                      float64  `json:"lat"`
 		Longitude                                     float64  `json:"lon"`
@@ -87,9 +90,9 @@ type SingleAircraftPosition struct {
 	ServerProcessingTime int64  `json:"ptime"`
 }
 
-// Wrapper around the SingleAircraftPositionByRegistration API
-func (a ADSBExchangeAnnotator) SingleAircraftPositionByRegistration(reg string) (ac SingleAircraftPosition, source map[string]json.RawMessage, err error) {
-	req, err := newRequest("GET", fmt.Sprintf(adsbapiv2, fmt.Sprintf("registration/%s/", url.PathEscape(reg))), nil)
+// position asks for one aircraft, kind being "icao" or "registration".
+func (a ADSBExchangeAnnotator) position(kind, id string) (ac SingleAircraftPosition, source map[string]json.RawMessage, err error) {
+	req, err := newRequest("GET", fmt.Sprintf(adsbapiv2, fmt.Sprintf("%s/%s/", kind, url.PathEscape(id))), nil)
 	if err != nil {
 		return ac, nil, err
 	}
@@ -124,11 +127,20 @@ func (a ADSBExchangeAnnotator) SingleAircraftPositionByRegistration(reg string) 
 
 func (a ADSBExchangeAnnotator) Annotate(m APMessage) (APMessage, error) {
 	tailcode := outboundID(GetAPMessageCommonFieldAsString(m, "TailCode"))
-	if tailcode == "" {
-		log.Debug(Note("%s: did not find a tail code in message, this is normal.", a.Name()))
+	icao := icaoAddress(GetAPMessageCommonFieldAsString(m, "ICAO"))
+	if tailcode == "" && icao == "" {
+		log.Debug(Note("%s: did not find a tail code or ICAO address in message, this is normal.", a.Name()))
 		return m, nil
 	}
-	pos, source, err := a.SingleAircraftPositionByRegistration(tailcode)
+	var pos SingleAircraftPosition
+	var source map[string]json.RawMessage
+	var err error
+	if icao != "" {
+		pos, source, err = a.position("icao", icao)
+	}
+	if err == nil && len(pos.Aircraft) == 0 && tailcode != "" {
+		pos, source, err = a.position("registration", tailcode)
+	}
 	if err != nil {
 		return m, fmt.Errorf("error finding aircraft position: %w", err)
 	}
@@ -136,18 +148,14 @@ func (a ADSBExchangeAnnotator) Annotate(m APMessage) (APMessage, error) {
 		log.Info(Note("%s: no aircraft were returned from ADS-B API, response message was: %s", a.Name(), pos.Message))
 		return m, nil
 	}
+	// The service's "now" is in milliseconds; every other time is in seconds.
+	pos.APITimestamp /= 1000
 	apm := FormatAsAPMessage(pos, a.Name())
 	dropAbsent(apm, reflect.TypeOf(pos.Aircraft).Elem(), a.Name()+".Aircraft.[0]", source)
 	position, positionErr := positionFields(a.Name(), a.ReferenceGeolocation, pos.Aircraft[0].Latitude, pos.Aircraft[0].Longitude)
 	apm = MergeAPMessages(apm, position)
-	// Remove all but any selected fields
-	if len(a.SelectedFields) > 0 {
-		for field := range apm {
-			if !slices.Contains(a.SelectedFields, field) {
-				delete(apm, field)
-			}
-		}
-	}
+	addOldNames(apm)
+	selectFields(apm, a.SelectedFields)
 	return apm, positionErr
 }
 

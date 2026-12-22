@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -36,5 +37,18 @@ func TestFilterActionIsColoured(t *testing.T) {
 		if got := filterAction(filtered); !strings.Contains(got, "\x1b") {
 			t.Errorf("filtered %t: %q is not coloured", filtered, got)
 		}
+	}
+}
+
+// A value that is not a string is printed, not a panic.
+func TestColorSprintfTakesAnyValue(t *testing.T) {
+	useConfig(t, Config{})
+	off := false
+	config.ACARSProcessorSettings.ColorOutput = &off
+	if got := Note(errors.New("made up")); got != "made up" {
+		t.Errorf("got %q", got)
+	}
+	if got := Note(7, "x"); got != "7 x" {
+		t.Errorf("got %q", got)
 	}
 }

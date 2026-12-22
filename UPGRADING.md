@@ -128,6 +128,74 @@ The tagged commit must be on `main`. Release notes are in
   `nic_baro`, and `AircraftBarometerAltitudeFeet` is new.
 - Photo lookups are cached.
 
+## Unreleased: receivers, fields and links
+
+- The webhook sends `Content-Type: application/json` unless `Headers` sets one.
+- A webhook template written as `"text": "{{ index . "ACARSProcessor.MessageText" }}"`
+  still renders as before, but a quote or line break in a message makes its JSON
+  invalid. `-check` and the start now warn about it. Write
+  `"text": {{ json (index . "ACARSProcessor.MessageText") }}`, without quotes.
+
+- Templates have the functions `trunc`, `default`, `code`, `ts`, `formatTime`
+  and `footer`. A Discord template can use `ts`, `code` and `footer` for what
+  `FormatTimestamps`, `FormatText` and the field list do on their own.
+  `ts` takes the value last, with an optional style before it:
+  `{{ index . "ACARSProcessor.UnixTimestamp" | ts "F" }}`.
+- New: the `ACARSProcessor.ReceivedAtISO8601` field, the
+  `ACARSProcessorSettings.Timezone` setting (unset is UTC) and Discord
+  `TimestampStyle`. A time zone or style that does not exist stops the program.
+  Time zone data is built into the program. If you use `SelectedFields`, add
+  `ACARSProcessor.ReceivedAtISO8601` to get it.
+- New field `ACARSProcessor.UnixTimestampMs`, the time in milliseconds.
+
+- Tracking, photo and ACARS Drama links are escaped, and empty when a message
+  has no tail code. `TranslateLink` carries at most 1000 characters of the text
+  and is empty without text.
+- ADS-B Exchange and the photo lookup ask by `ACARSProcessor.ICAO` first, then by
+  tail code. An aircraft ADS-B Exchange does not know by address now costs two
+  calls. If `SelectedFields` is set on a source, add `ACARSProcessor.ICAO`.
+
+- `ACARSHub.VDLM2.SelectedFields` now applies to VDLM2 messages. They used the
+  ACARS list, so check the VDLM2 one has every field your steps need.
+
+- tar1090 `SelectedFields` is now applied to the fields tar1090 adds. It did
+  nothing before, so check the list, or remove it to keep every field.
+- The default field lists of both annotators now name the fields they really add
+  (`Tar1090Annotator.Squawk`, `ADSBExchangeAnnotator.Aircraft.[0].Squawk`). The
+  old lists had `Tar1090.` names that nothing emits. Selecting a list such as
+  `Tar1090Annotator.NavModes` keeps all of its items.
+
+- Message text is cleaned when it is received: line endings become `\n`, other
+  control characters are removed and space at both ends is trimmed.
+
+- Renamed fields. Messages carry both names until the release after v3.0, and a
+  `SelectedFields` list with an old name still selects the field, so move
+  templates and lists to the new names:
+
+  | Old | New |
+  | --- | --- |
+  | `ACARSProcessor.SignalLeveldBm` | `ACARSProcessor.SignalLeveldB` |
+  | `Tar1090Annotator.GsFIXME` | `Tar1090Annotator.GroundSpeedKnots` |
+  | `Tar1090Annotator.NICFIXME` | `Tar1090Annotator.NavigationIntegrityCategory` |
+  | `Tar1090Annotator.RCFIXME` | `Tar1090Annotator.RadiusOfContainment` |
+  | `ADSBExchangeAnnotator.Aircraft.[0].NavAltimeterSettinghPa` | `...NavAltimeterSettingHPa` |
+
+- `-check` and the start warn about a field name in `SelectedFields` or the
+  Discord color fields that no message has.
+
+- Discord without a template: empty fields are left out, the `ACARSProcessor.`
+  fields come first, so that a message too long for Discord loses the source's
+  own copies and the decoded JSON, not those. Only the known time fields are shown as Discord timestamps.
+- `ADSBExchangeAnnotator.APITimestamp` is in seconds. It was in milliseconds.
+
+- A Mastodon post over 500 characters is cut instead of refused by the server.
+  Set `MaxCharacters` if your server allows more.
+
+- New, off unless set: mark a receiver `Public: true` when anyone can read it.
+  The program then stops at the start unless that receiver also has
+  `AllowUnredactedPublic: true`. Set `Public` on existing public channels and
+  accounts.
+
 ## Unreleased: sources, messages and database
 
 ### Connecting

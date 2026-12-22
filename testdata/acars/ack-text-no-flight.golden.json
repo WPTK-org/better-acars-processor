@@ -62,14 +62,17 @@
   "ACARSProcessor.Mode": "2",
   "ACARSProcessor.Partial": false,
   "ACARSProcessor.PhotosLink": "https://www.flightaware.com/photos/aircraft/N00002",
+  "ACARSProcessor.ReceivedAtISO8601": "2025-10-09T08:53:21Z",
+  "ACARSProcessor.SignalLeveldB": -30,
   "ACARSProcessor.SignalLeveldBm": -30,
   "ACARSProcessor.StationId": "TEST-STATION",
   "ACARSProcessor.Sublabel": "",
   "ACARSProcessor.TailCode": "N00002",
   "ACARSProcessor.ThumbnailLink": "",
   "ACARSProcessor.TrackingLink": "https://flightaware.com/live/flight/N00002",
-  "ACARSProcessor.TranslateLink": "https://translate.google.com/?sl=auto\u0026tl=en\u0026text=\u0026op=translate",
+  "ACARSProcessor.TranslateLink": "",
   "ACARSProcessor.UnixTimestamp": 1760000001,
+  "ACARSProcessor.UnixTimestampMs": 1760000001000,
   "ACARSProcessor.WheelsOffTime": "",
   "ACARSProcessor.WheelsOnTime": ""
 }

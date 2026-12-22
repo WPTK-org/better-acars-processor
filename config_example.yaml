@@ -17,10 +17,11 @@ ACARSProcessorSettings:
         - ACARSProcessor.FlightNumber
         - ACARSProcessor.FrequencyMHz
         - ACARSProcessor.From
+        - ACARSProcessor.ICAO
         - ACARSProcessor.ImageLink
         - ACARSProcessor.MessageText
         - ACARSProcessor.PhotosLink
-        - ACARSProcessor.SignalLeveldBm
+        - ACARSProcessor.SignalLeveldB
         - ACARSProcessor.TailCode
         - ACARSProcessor.ThumbnailLink
         - ACARSProcessor.TrackingLink

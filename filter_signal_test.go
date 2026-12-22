@@ -6,7 +6,7 @@ import (
 )
 
 func level(level float64) APMessage {
-	return APMessage{ACARSProcessorPrefix + "SignalLeveldBm": level}
+	return APMessage{ACARSProcessorPrefix + "SignalLeveldB": level}
 }
 
 func TestSignalFilters(t *testing.T) {

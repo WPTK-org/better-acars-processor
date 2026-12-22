@@ -149,7 +149,7 @@ func TestRedirectedPostIsAnError(t *testing.T) {
 func useNewRelicAt(t *testing.T, url string) {
 	t.Helper()
 	old := newRelicOptions
-	reset := func() { harvester, configured = nil, false }
+	reset := func() { clear(harvesters) }
 	reset()
 	newRelicOptions = []func(*telemetry.Config){telemetry.ConfigEventsURLOverride(url + "/events")}
 	t.Cleanup(func() { newRelicOptions = old; reset() })

@@ -136,6 +136,7 @@ func headerSeconds(h http.Header, name string) time.Duration {
 type DiscordReceiver struct {
 	Module   `json:"-"`
 	Receiver `json:"-"`
+	PublicPosting
 	// Full URL to the Discord webhook for a channel (edit a channel in the Discord UI for the option to create a webhook).
 	URL string `jsonschema:"required" default:"https://discord.com/api/webhooks/1234321/unique_id1234"`
 	// Should an embed be sent instead of a simpler message?
@@ -146,11 +147,13 @@ type DiscordReceiver struct {
 	EmbedColorGradientField string `default:"ACARSProcessor.AircraftDistanceNm"`
 	// An array of colors that corresponds with EmbedColorGradientField values
 	EmbedColorGradientSteps []Color `default:"{{R:0,G:100,B:0}}"`
-	// Surround fields with message content with backticks so they are monospaced and stand out.
+	// Surround fields with message content with backticks so they are monospaced and stand out. Only without MessageGoTemplate; in a template use `code`.
 	FormatText bool `jsonschema:"default=false" default:"true"`
-	// Add Discord-specific formatting to show human-readable instants from timestamps
+	// Add Discord-specific formatting to show human-readable instants from timestamps. Only without MessageGoTemplate; in a template use `ts`.
 	FormatTimestamps bool `jsonschema:"default=false" default:"true"`
-	// Go template for the message. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`
+	// How FormatTimestamps shows a time: R (in 5 minutes), f (date and time) or F (with the weekday)
+	TimestampStyle string `json:",omitempty" jsonschema:"default=R,enum=R,enum=f,enum=F" default:"R"`
+	// Go template for the message, used instead of the list of fields. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`. Functions: json, trunc, default, code, ts, formatTime and footer. Embed and the embed color options still apply.
 	MessageGoTemplate string `jsonschema:"example=New message from aircraft! Message is {{ index . \"ACARSProcessor.MessageText\" }}" default:"New message from aircraft! Message is: {{ index . \"ACARSProcessor.MessageText\" }}"`
 }
 
@@ -187,18 +190,31 @@ type DiscordThumbnail struct {
 var (
 	textFieldPattern      = regexp.MustCompile(`[Tt]ext$`)
 	linkFieldPattern      = regexp.MustCompile(`[Ll]ink$`)
-	timestampFieldPattern = regexp.MustCompile(`[Tt]imestamp$`)
 	thumbnailFieldPattern = regexp.MustCompile(`[Tt]humbnail[Ll]ink$`)
 	linkPrefixPattern     = regexp.MustCompile(`^.*[._]`)
 	jsonFieldPattern      = regexp.MustCompile(`\.(Libacars|ARINC622|XID|X25)$`)
 )
 
-// jsonRank is 1 for a field holding decoded JSON and 0 for any other.
-func jsonRank(key string) int {
-	if jsonFieldPattern.MatchString(key) {
-		return 1
+// The fields holding a Unix time in seconds.
+var secondsFields = map[string]bool{
+	ACARSProcessorPrefix + "UnixTimestamp":      true,
+	"ACARSMessage.Timestamp":                    true,
+	"VDLM2Message.VDL2.Timestamp.UnixTimestamp": true,
+	"ADSBExchangeAnnotator.APITimestamp":        true,
+}
+
+// listRank orders the field list: common fields, then annotators', then the
+// source's own, then the decoded JSON, which is long.
+func listRank(key string) int {
+	switch {
+	case jsonFieldPattern.MatchString(key):
+		return 3
+	case strings.HasPrefix(key, "ACARSMessage."), strings.HasPrefix(key, "VDLM2Message."):
+		return 2
+	case strings.HasPrefix(key, ACARSProcessorPrefix):
+		return 0
 	}
-	return 0
+	return 1
 }
 
 // toFloat reads a number of any of the types a field can hold.
@@ -250,7 +266,6 @@ func (d DiscordReceiver) Send(m APMessage) error {
 	}
 
 	sort.Strings(keys)
-	buff := bytes.Buffer{}
 	var embeds []DiscordEmbed
 	var title, content, signature string
 	if d.MessageGoTemplate != "" {
@@ -259,37 +274,46 @@ func (d DiscordReceiver) Send(m APMessage) error {
 			return err
 		}
 	} else {
-		// The decoded JSON fields go last, so that a long one is cut off rather
-		// than the rest of the message.
 		ordered := slices.Clone(keys)
+		// A renamed field is in the message twice; list it once. keys has both,
+		// so that the embed options can still name the old one.
+		for name, old := range renamedFields {
+			if _, both := m[name]; both {
+				ordered = slices.DeleteFunc(ordered, func(k string) bool { return k == old })
+			}
+		}
 		slices.SortStableFunc(ordered, func(a, b string) int {
-			return jsonRank(a) - jsonRank(b)
+			return listRank(a) - listRank(b)
 		})
 		for _, key := range ordered {
-			textField := textFieldPattern.MatchString(key)
-			linkField := linkFieldPattern.MatchString(key)
 			v := m[key]
-			if d.FormatText &&
-				v != "" && textField {
-				// Break up backticks so the text cannot close the fence.
-				text := strings.ReplaceAll(fmt.Sprintf("%v", v), "``", "`\u200b`")
-				v = fmt.Sprintf("```%s```", text)
+			text := asText(v)
+			if text == "" {
+				continue
 			}
-			if linkField && v != "" {
+			// Break up backticks so the text cannot open or close a fence.
+			text = strings.ReplaceAll(text, "``", "`\u200b`")
+			switch {
+			case d.FormatText && textFieldPattern.MatchString(key):
+				text = "```" + text + "```"
+			case linkFieldPattern.MatchString(key):
 				///////////////////////// kawaii ^.*
 				linkType := linkPrefixPattern.ReplaceAllString(key, "")
 				linkType = strings.TrimSuffix(linkType, "Link")
-				v = fmt.Sprintf("[%s](%s)", linkType, v)
-			}
-			if timestampFieldPattern.MatchString(key) {
+				text = fmt.Sprintf("[%s](%s)", linkType, text)
+			case secondsFields[key]:
 				if seconds, ok := toFloat(v); ok {
-					v = strconv.FormatFloat(seconds, 'f', 0, 64)
+					text = strconv.FormatInt(int64(math.Floor(seconds)), 10)
 					if d.FormatTimestamps {
-						v = fmt.Sprintf("<t:%s:R>", v)
+						style := d.TimestampStyle
+						if style == "" {
+							style = "R"
+						}
+						text = discordTimestamp(seconds, style)
 					}
 				}
 			}
-			content = fmt.Sprintf("%s**%s**: %v\n", content, key, v)
+			content = fmt.Sprintf("%s**%s**: %s\n", content, key, text)
 		}
 		signature = footer
 	}
@@ -352,8 +376,8 @@ func (d DiscordReceiver) Send(m APMessage) error {
 		AllowedMentions: DiscordAllowedMentions{Parse: []string{}},
 	}
 
-	err := json.NewEncoder(&buff).Encode(message)
-	if err != nil {
+	var buff bytes.Buffer
+	if err := json.NewEncoder(&buff).Encode(message); err != nil {
 		return err
 	}
 	req, err := newRequest("POST", d.URL, &buff)

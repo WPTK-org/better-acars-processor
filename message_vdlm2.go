@@ -2,9 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
-	"net/url"
-	"slices"
 	"strings"
 	"time"
 
@@ -19,7 +16,7 @@ func (v VDLM2Message) Name() string {
 }
 
 func (v VDLM2Message) GetDefaultFields() APMessage {
-	return VDLM2Message{}.Prepare()
+	return withoutOldNames(VDLM2Message{}.allFields())
 }
 
 // This is the format VDLM2Hub sends
@@ -88,7 +85,7 @@ type VDLM2Message struct {
 		HDRBitsFixed         int     `json:"hdr_bits_fixed"`
 		NoiseLevel           float64 `json:"noise_level" ap:"NoiseLevel"`
 		OctetsCorrectedByFEC int     `json:"octets_corrected_by_fec"`
-		SignalLevel          float64 `json:"sig_level" ap:"SignalLeveldBm"`
+		SignalLevel          float64 `json:"sig_level" ap:"SignalLeveldB"`
 		Station              string  `json:"station" ap:"StationId"`
 		Timestamp            struct {
 			UnixTimestamp int64 `json:"sec" ap:"UnixTimestamp"`
@@ -115,6 +112,7 @@ func (v *VDLM2Message) UnmarshalJSON(b []byte) error {
 	}
 	acars := present.VDL2.AVLC.ACARS
 	v.HasACARS = len(acars) > 0 && string(acars) != "null"
+	v.VDL2.AVLC.ACARS.MessageText = normalizeText(v.VDL2.AVLC.ACARS.MessageText)
 	v.derive()
 	return nil
 }
@@ -147,7 +145,14 @@ func (v *VDLM2Message) derive() {
 	v.Partial = isPartial(avlc.ACARS.ReassemblyStatus, avlc.ACARS.More)
 }
 
-func (v VDLM2Message) Prepare() (result APMessage) {
+func (v VDLM2Message) Prepare() APMessage {
+	result := v.allFields()
+	selectFields(result, config.ACARSProcessorSettings.ACARSHub.VDLM2.SelectedFields)
+	return result
+}
+
+// allFields is the message with every field, selected or not.
+func (v VDLM2Message) allFields() (result APMessage) {
 	// Chop off leading periods
 	v.VDL2.AVLC.ACARS.Registration, _ = strings.CutPrefix(v.VDL2.AVLC.ACARS.Registration, ".")
 	result = FormatAsAPMessage(v, v.Name())
@@ -156,25 +161,18 @@ func (v VDLM2Message) Prepare() (result APMessage) {
 	result[ACARSProcessorPrefix+"TailCode"] = strings.TrimPrefix(v.VDL2.AVLC.ACARS.Registration, ".")
 
 	// Extra helper or common fields
-	result[ACARSProcessorPrefix+"TrackingLink"] = FlightAwareRoot + v.VDL2.AVLC.ACARS.Registration
-	result[ACARSProcessorPrefix+"PhotosLink"] = FlightAwarePhotos + v.VDL2.AVLC.ACARS.Registration
 	// Photos are looked up after the filters, not for every message.
 	result[ACARSProcessorPrefix+"ThumbnailLink"] = ""
 	result[ACARSProcessorPrefix+"ImageLink"] = ""
-	result[ACARSProcessorPrefix+"TranslateLink"] = fmt.Sprintf(GoogleTranslateLink, url.QueryEscape(v.VDL2.AVLC.ACARS.MessageText))
-	result[ACARSProcessorPrefix+"ACARSDramaTailNumberLink"] = fmt.Sprintf(ACARSDramaTailNumberLink, v.VDL2.AVLC.ACARS.Registration)
+	addLinks(result, v.VDL2.AVLC.ACARS.Registration, v.VDL2.AVLC.ACARS.MessageText)
 	result[ACARSProcessorPrefix+"UnixTimestamp"] = int64(v.VDL2.Timestamp.UnixTimestamp)
+	at := v.VDL2.Timestamp
+	millis := at.UnixTimestamp*1000 + at.Microseconds/1000
+	result[ACARSProcessorPrefix+"UnixTimestampMs"] = millis
+	result[ACARSProcessorPrefix+"ReceivedAtISO8601"] = receivedAt(millis)
 	result[ACARSProcessorPrefix+"FrequencyMHz"] = float64(v.VDL2.FrequencyHz) / 1000000
 	result[ACARSProcessorPrefix+"MessageNumber"] = v.VDL2.AVLC.ACARS.MessageNumber + v.VDL2.AVLC.ACARS.MessageNumberSequence
 
-	selectedFields := config.ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields
-	// Remove all but any selected fields
-	if len(selectedFields) > 0 {
-		for field := range result {
-			if !slices.Contains(selectedFields, field) {
-				delete(result, field)
-			}
-		}
-	}
+	addOldNames(result)
 	return result
 }

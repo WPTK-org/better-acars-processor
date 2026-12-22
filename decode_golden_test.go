@@ -7,18 +7,6 @@ import (
 	"testing"
 )
 
-// goldenFields drops the keys whose current values should not be locked in.
-func goldenFields(m APMessage) APMessage {
-	for key, value := range m {
-		switch {
-		// shortcut: links built from an empty tail code are B39.
-		case strings.HasSuffix(key, "Link") && m[ACARSProcessorPrefix+"TailCode"] == "" && value != "":
-			delete(m, key)
-		}
-	}
-	return m
-}
-
 func TestDecodeGolden(t *testing.T) {
 	useConfig(t, Config{})
 	decoders := map[string]func(*testing.T, string) APMessage{
@@ -28,7 +16,7 @@ func TestDecodeGolden(t *testing.T) {
 	for kind, prepare := range decoders {
 		for _, path := range samples(t, kind) {
 			t.Run(path, func(t *testing.T) {
-				got := goldenFields(prepare(t, readFile(t, path)))
+				got := prepare(t, readFile(t, path))
 				compareGolden(t, strings.TrimSuffix(path, ".json")+".golden.json", got)
 			})
 		}

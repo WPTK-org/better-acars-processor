@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/url"
 	"reflect"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -28,14 +27,14 @@ func (a Tar1090Annotator) Name() string {
 	return reflect.TypeOf(a).Name()
 }
 
-func (a Tar1090Annotator) GetDefaultFields() (s []string) {
-	taj := FormatAsAPMessage(Tar1090AircraftJSON{}, "Tar1090")
-	c := FormatAsAPMessage(AircraftPosition{}, "Tar1090")
-	for f := range MergeAPMessages(taj, c) {
-		s = append(s, f)
-	}
-	sort.Strings(s)
-	return s
+func (a Tar1090Annotator) GetDefaultFields() []string {
+	return fieldNames(a.Name(), a.samples()...)
+}
+
+// samples are empty values of what the annotator reads.
+func (a Tar1090Annotator) samples() []any {
+	// One of everything, so that the lists are named too.
+	return []any{TJSONAircraft{NavModes: make([]string, 1)}, AircraftPosition{}}
 }
 
 func (a Tar1090Annotator) Configured() bool {
@@ -48,7 +47,6 @@ type Tar1090AircraftJSON struct {
 	Aircraft []TJSONAircraft `json:"aircraft,omitempty"`
 }
 
-// The FIXME values are because I don't know what they are
 type TJSONAircraft struct {
 	Hex                        string   `json:"hex,omitempty"`
 	Type                       string   `json:"type,omitempty"`
@@ -67,13 +65,13 @@ type TJSONAircraft struct {
 	NavModes                   []string `json:"nav_modes,omitempty"`
 
 	AltimeterGeometricFeet       float64 `json:"alt_geom,omitempty" ap:"AircraftAltitudeFeet"`
-	GsFIXME                      float64 `json:"gs,omitempty"`
+	GroundSpeedKnots             float64 `json:"gs,omitempty"`
 	Track                        float64 `json:"track,omitempty"`
 	Category                     string  `json:"category,omitempty"`
 	Latitude                     float64 `json:"lat,omitempty"`
 	Longitude                    float64 `json:"lon,omitempty"`
-	NICFIXME                     int64   `json:"nic,omitempty"`
-	RCFIXME                      int64   `json:"rc,omitempty"`
+	NavigationIntegrityCategory  int64   `json:"nic,omitempty"`
+	RadiusOfContainment          int64   `json:"rc,omitempty"`
 	SeenPosition                 float64 `json:"seen_pos,omitempty"`
 	DistanceFromReceiverNm       float64 `json:"r_dst,omitempty"`
 	DirectionFromReceiverDegrees float64 `json:"r_dir,omitempty"`
@@ -213,6 +211,9 @@ func (a Tar1090Annotator) Annotate(m APMessage) (APMessage, error) {
 	dropAbsent(acinfo, reflect.TypeFor[TJSONAircraft](), a.Name(), source)
 	position, err := positionFields(a.Name(), a.ReferenceGeolocation, aircraftInfo.Latitude, aircraftInfo.Longitude)
 
-	// Merge with the main AP Message and return
-	return MergeAPMessages(m, MergeAPMessages(acinfo, position)), err
+	// Select among what was added here, then merge with the main AP Message
+	added := MergeAPMessages(acinfo, position)
+	addOldNames(added)
+	selectFields(added, a.SelectedFields)
+	return MergeAPMessages(m, added), err
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/fatih/color"
 )
@@ -29,12 +30,20 @@ func ColorSprintf(c color.Color, n ...any) string {
 	} else {
 		c.DisableColor()
 	}
-	if len(n) == 1 {
-		// Simple message
-		return c.Sprint(n[0].(string))
+	format, isText := n[0].(string)
+	switch {
+	case !isText:
+		// Printed one at a time: passing n on whole would make go vet read
+		// every caller as a print call.
+		parts := make([]string, len(n))
+		for i, value := range n {
+			parts[i] = fmt.Sprint(value)
+		}
+		return c.Sprint(strings.Join(parts, " "))
+	case len(n) == 1:
+		return c.Sprint(format)
 	}
-	// Message with formatting
-	return c.Sprint(fmt.Sprintf(n[0].(string), n[1:]...))
+	return c.Sprint(fmt.Sprintf(format, n[1:]...))
 }
 
 // green

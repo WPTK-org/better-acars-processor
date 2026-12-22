@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"slices"
 
 	log "github.com/sirupsen/logrus"
 	// English only
@@ -34,13 +33,6 @@ func (f FilterStep) Filter(m APMessage) (name string, filtered bool, errs error)
 			Note(Last20Characters(GetAPMessageCommonFieldAsString(m, "MessageText"))),
 			Aside("\" was not filtered by %s%s", filter.Name(), reason))
 	}
-	// Only keep SelectedFields
-	if len(f.SelectedFields) > 0 {
-		for messageField := range m {
-			if !slices.Contains(f.SelectedFields, messageField) {
-				delete(m, messageField)
-			}
-		}
-	}
+	selectFields(m, f.SelectedFields)
 	return name, filtered, errs
 }

@@ -82,20 +82,34 @@ func (c *photoCache) clear() {
 	clear(c.entries)
 }
 
-// getImageByRegistration returns a planespotters.net photo of the aircraft, or
-// nil if there is none or it cannot be had.
-// shortcut: workers asking for the same new aircraft at once each send a request.
-func getImageByRegistration(registration string) *Image {
-	// Nothing to look up. This also keeps schema and docs generation, which
-	// build messages with empty fields, from calling the network.
-	registration = outboundID(registration)
-	if registration == "" {
-		return nil
-	}
-	if image, ok := photos.get(registration); ok {
+// getImage returns a planespotters.net photo of the aircraft, by ICAO address
+// first and by registration if that finds none. Either may be empty.
+func getImage(icao, registration string) *Image {
+	if image := cachedLookup("hex", icaoAddress(icao)); image != nil {
 		return image
 	}
-	image, err := requestImage(registration)
+	return getImageByRegistration(registration)
+}
+
+// getImageByRegistration returns a photo of the aircraft, or nil if there is
+// none or it cannot be had.
+func getImageByRegistration(registration string) *Image {
+	return cachedLookup("reg", outboundID(registration))
+}
+
+// cachedLookup asks for the photo of one aircraft, kind being how id names it.
+// shortcut: workers asking for the same new aircraft at once each send a request.
+func cachedLookup(kind, id string) *Image {
+	// Nothing to look up. This also keeps schema and docs generation, which
+	// build messages with empty fields, from calling the network.
+	if id == "" {
+		return nil
+	}
+	key := kind + "/" + id
+	if image, ok := photos.get(key); ok {
+		return image
+	}
+	image, err := requestImage(kind, id)
 	keep := photoFound
 	switch {
 	case err != nil:
@@ -104,12 +118,12 @@ func getImageByRegistration(registration string) *Image {
 	case image == nil:
 		keep = photoMissing
 	}
-	photos.put(registration, image, keep)
+	photos.put(key, image, keep)
 	return image
 }
 
-func requestImage(registration string) (*Image, error) {
-	address := fmt.Sprintf("https://api.planespotters.net/pub/photos/reg/%s", url.PathEscape(registration))
+func requestImage(kind, id string) (*Image, error) {
+	address := fmt.Sprintf("https://api.planespotters.net/pub/photos/%s/%s", kind, url.PathEscape(id))
 	req, err := newRequest(http.MethodGet, address, nil)
 	if err != nil {
 		return nil, err
@@ -142,7 +156,7 @@ func addPhotoLinks(m APMessage) {
 	if len(wanted) == 0 {
 		return
 	}
-	image := getImageByRegistration(GetAPMessageCommonFieldAsString(m, "TailCode"))
+	image := getImage(GetAPMessageCommonFieldAsString(m, "ICAO"), GetAPMessageCommonFieldAsString(m, "TailCode"))
 	if image == nil {
 		return
 	}

@@ -120,3 +120,50 @@ func TestComputedFieldsAreStored(t *testing.T) {
 		t.Errorf("read back has ACARS %t, kind %q, from %q, ICAO %q, partial %t", got.HasACARS, got.Kind, got.From, got.ICAO, got.Partial)
 	}
 }
+
+func TestUnixTimestampMs(t *testing.T) {
+	useConfig(t, Config{})
+	key := ACARSProcessorPrefix + "UnixTimestampMs"
+	for name, tc := range map[string]struct {
+		m    APMessage
+		want int64
+	}{
+		"acars":       {decodeACARS(t, `{"timestamp":1750000000.2569}`).Prepare(), 1750000000257},
+		"vdlm2":       {decodeVDLM2(t, `{"vdl2":{"t":{"sec":1750000000,"usec":256900}}}`).Prepare(), 1750000000256},
+		"acars unset": {decodeACARS(t, `{}`).Prepare(), 0},
+	} {
+		if got := tc.m[key]; got != tc.want {
+			t.Errorf("%s: %v, want %d", name, got, tc.want)
+		}
+	}
+}
+
+func TestEachSourceSelectsItsOwnFields(t *testing.T) {
+	p := ACARSProcessorPrefix
+	var c Config
+	c.ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields = []string{p + "Label"}
+	c.ACARSProcessorSettings.ACARSHub.VDLM2.SelectedFields = []string{p + "MessageText"}
+	useConfig(t, c)
+	for name, tc := range map[string]struct {
+		m    APMessage
+		want string
+	}{
+		"acars": {decodeACARS(t, `{}`).Prepare(), p + "Label"},
+		"vdlm2": {decodeVDLM2(t, `{}`).Prepare(), p + "MessageText"},
+	} {
+		if _, ok := tc.m[tc.want]; !ok || len(tc.m) != 1 {
+			t.Errorf("%s: fields = %v, want only %s", name, tc.m, tc.want)
+		}
+	}
+}
+
+func TestMessageTextIsNormalised(t *testing.T) {
+	const raw = `"  one\r\ntwo\rthree\u0000\u0007\u001b\u007f\u0085\tfour \n "`
+	const want = "one\ntwo\nthree\tfour"
+	if got := decodeACARS(t, `{"text":`+raw+`}`).MessageText; got != want {
+		t.Errorf("acars: %q", got)
+	}
+	if got := decodeVDLM2(t, `{"vdl2":{"avlc":{"acars":{"msg_text":`+raw+`}}}}`).VDL2.AVLC.ACARS.MessageText; got != want {
+		t.Errorf("vdlm2: %q", got)
+	}
+}

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	// Named time zones must work in small containers and on Windows.
+	_ "time/tzdata"
 
 	log "github.com/sirupsen/logrus"
 	"gorm.io/gorm"

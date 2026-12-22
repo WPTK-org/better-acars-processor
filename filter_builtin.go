@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/adrg/strutil/metrics"
 	log "github.com/sirupsen/logrus"
@@ -27,8 +28,7 @@ type MessageText struct {
 
 const (
 	fieldWasEmpty = "%s field was empty"
-	// The common field still says dBm; the value is a relative level.
-	signalField = "SignalLeveldBm"
+	signalField   = "SignalLeveldB"
 )
 
 // A filter function returns errNoData when the message does not carry what it
@@ -550,11 +550,18 @@ func (d BuiltinFilter) FilterSimilarAPMessage(m APMessage) (filter bool, reason 
 	return false, "", nil
 }
 
-// normalizeText makes texts that differ only in line endings or surrounding
-// white space compare equal.
+// normalizeText gives text one kind of line ending and no control characters
+// but line breaks and tabs, without space around it. Messages are cleaned with
+// it when received; the filters use it again for what was stored before that.
 func normalizeText(s string) string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	return strings.TrimSpace(strings.ReplaceAll(s, "\r", "\n"))
+	s = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s)
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return -1
+		}
+		return r
+	}, s)
+	return strings.TrimSpace(s)
 }
 
 // The dictionary as a set of lower-case words, built on first use.
