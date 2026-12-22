@@ -157,3 +157,12 @@ func TestAirframesADSC(t *testing.T) {
 		}
 	}
 }
+
+// The decimal position may also end its line or the text.
+func TestDecimalPositionEndings(t *testing.T) {
+	useConfig(t, Config{})
+	for _, end := range []string{"", `\r\nFOB 39`} {
+		m := decodeACARS(t, `{"label":"80","text":"3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ/POS N 31.500W 82.250`+end+`"}`).Prepare()
+		common(t, m, map[string]any{"DecodedLatitude": 31.5, "DecodedLongitude": -82.25})
+	}
+}

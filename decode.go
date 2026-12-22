@@ -148,7 +148,7 @@ func airframesDecoding(label, text string, result airframesResult) (decoding, bo
 	return d, true
 }
 
-var decimalPositionForm = regexp.MustCompile(`/POS ([NS]) ?(\d{1,2}\.\d{3}) ?([EW]) ?(\d{1,3}\.\d{3})/`)
+var decimalPositionForm = regexp.MustCompile(`/POS ([NS]) ?(\d{1,2}\.\d{3}) ?([EW]) ?(\d{1,3}\.\d{3})(?:/|\s|$)`)
 
 var positionLine = regexp.MustCompile(`(?m)^Aircraft Position: .*$`)
 
