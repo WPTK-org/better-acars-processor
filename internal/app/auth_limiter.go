@@ -36,8 +36,9 @@ type clientTries struct {
 
 // ticket is a reserved try.
 type ticket struct {
-	key string
-	at  time.Time
+	key   string
+	at    time.Time
+	local bool // took no place in the global window
 }
 
 func newLimiter(now func() time.Time) *limiter {
@@ -84,7 +85,7 @@ func (l *limiter) reserve(key string, local bool) (t ticket, retryAfter time.Dur
 		l.globalFails = append(l.globalFails, now)
 		l.lastGlobal = now
 	}
-	return ticket{key: key, at: now}, 0, true
+	return ticket{key: key, at: now, local: local}, 0, true
 }
 
 // refund gives back a try that turned out to be right, and forgets the
@@ -93,6 +94,9 @@ func (l *limiter) refund(t ticket) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.clients, t.key)
+	if t.local {
+		return
+	}
 	for i := len(l.globalFails) - 1; i >= 0; i-- {
 		if l.globalFails[i].Equal(t.at) {
 			l.globalFails = append(l.globalFails[:i], l.globalFails[i+1:]...)
