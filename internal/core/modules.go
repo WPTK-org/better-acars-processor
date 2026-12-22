@@ -102,6 +102,12 @@ type Delivery struct {
 	Redacted bool `json:"-" yaml:"-" ap:"-"`
 	// A step redacted it, so there is nothing to look the aircraft up by.
 	Anonymised bool `json:"-" yaml:"-" ap:"-"`
+	// The trace of the message and the index of the first send row of this step,
+	// nil for a message that has none.
+	Trace   *Trace `json:"-" yaml:"-" ap:"-"`
+	SendRow int    `json:"-" yaml:"-" ap:"-"`
+	// The send row of the receiver being called. Set by the step.
+	Ref *SendRef `json:"-" yaml:"-" ap:"-"`
 }
 
 // A Deleter is a receiver that can take down what it posted.
