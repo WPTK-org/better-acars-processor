@@ -116,7 +116,7 @@ func ingest(source, tag string, line []byte, q *messageQueue, enqueue func(APMes
 		countDropped(source, "CPDLC acknowledgement")
 		return
 	}
-	item := APMessageQeueueItem{Message: message, APMessage: message.Prepare()}
+	item := newItem(message)
 	if config.forwards() {
 		*message.row().raw = string(line)
 	}

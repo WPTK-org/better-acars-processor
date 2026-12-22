@@ -103,8 +103,10 @@ lacks the data, such as a distance. **The message then passes.** Set
 `FilterOnFailure: true` to filter it instead. `Invert` changes neither answer.
 
 `Filter.Geofence` passes messages by where their aircraft is, with named circles
-and polygons. It reads the position in the message, or else the one an ADS-B
-annotator in an earlier step added.
+and polygons. It reads the position in the message, unless a ground station sent
+it, or else the one an ADS-B annotator in an earlier step added. `SelectedFields`
+on a source or filter does not hide either from it; on the annotator, keep the
+position fields. A polygon's edges go the short way round the world.
 
 ```yaml
 Steps:
@@ -124,7 +126,8 @@ Most messages have no position. Under `inside` and `outside` they pass unless
 known to be there. `enter` and `exit` pass only a crossing: the aircraft has to
 have been seen on the other side within the last hour, in a message that reached
 this filter, so the first position of an aircraft is never one. What it saw is
-kept in memory only.
+kept in memory only, and a message received before the last one seen for its
+aircraft is filtered.
 
 ## Annotators
 
@@ -213,8 +216,11 @@ object per log line.
 `HTTPServer.Tracks: true` also keeps every position, from a message or an ADS-B
 annotator, in the database. `/api/tracks` lists the aircraft, and
 `/api/tracks/N00001` (tail code or ICAO address) gives one as GeoJSON, which most
-map programs open. A gap of over an hour starts a new line, and a position the
-aircraft could not have reached at 700 knots is left out. Positions are deleted
+map programs open. A gap of over an hour starts a new line, a line is cut at
+the antimeridian, and a position the aircraft could not have reached at 700
+knots is left out. The list covers the newest 50000 positions and a track the
+newest 10000. An annotator's position is not kept for a message over 5 minutes
+old, and what a ground station's message says is not kept. Positions are deleted
 when messages are. Without a database they are kept for a day, or until the
 program stops. Many are reported by the aircraft itself and are not checked
 beyond that.

@@ -375,7 +375,7 @@ Steps:
                   Center: 35.6244416,139.7753782
                   # The circle's radius in nautical miles.
                   RadiusNm: 25
-                  # The corners of a polygon, in order, each as LAT,LON.
+                  # The corners of a polygon, in order, each as LAT,LON. An edge goes the short way round, so one from longitude 179 to -179 crosses the antimeridian. An edge that would span 180 degrees or more needs a corner along it.
                   Polygon: []
                 - # Used in the log.
                   Name: bay
@@ -383,7 +383,7 @@ Steps:
                   Center: ""
                   # The circle's radius in nautical miles.
                   RadiusNm: 0
-                  # The corners of a polygon, in order, each as LAT,LON.
+                  # The corners of a polygon, in order, each as LAT,LON. An edge goes the short way round, so one from longitude 179 to -179 crosses the antimeridian. An edge that would span 180 degrees or more needs a corner along it.
                   Polygon:
                     - 35.7,139.7
                     - 35.7,140.1

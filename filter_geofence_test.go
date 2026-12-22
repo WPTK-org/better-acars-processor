@@ -95,6 +95,28 @@ func TestGeofenceEnterExit(t *testing.T) {
 	}
 }
 
+// A message older than the last one seen for its aircraft moves it nowhere.
+func TestGeofenceOlderMessage(t *testing.T) {
+	f := geofence("enter", testCircle)
+	for i, step := range []struct {
+		seconds  int
+		latitude float64
+		passes   bool
+	}{
+		{60, 42, false},
+		{120, 40, true},
+		// Said before the last one: the aircraft has not left.
+		{90, 42, false},
+		{180, 40, false},
+		{240, 42, false},
+		{300, 40, true},
+	} {
+		if filtered, reason, _ := f.Filter(fix("N00001", step.seconds, step.latitude, -75)); filtered == step.passes {
+			t.Errorf("step %d: filtered = %t (%s)", i, filtered, reason)
+		}
+	}
+}
+
 func TestCheckGeofence(t *testing.T) {
 	good := GeofenceFilter{Mode: "enter", Zones: []GeofenceZone{testCircle, testSquare}}
 	if problems := good.info().problems; len(problems) != 0 {
@@ -112,6 +134,8 @@ func TestCheckGeofence(t *testing.T) {
 		"no radius":   {GeofenceFilter{Zones: []GeofenceZone{{Name: "a", Center: "1,1"}}}, "RadiusNm"},
 		"bad centre":  {GeofenceFilter{Zones: []GeofenceZone{{Name: "a", Center: "91,1", RadiusNm: 1}}}, "LAT,LON"},
 		"two corners": {GeofenceFilter{Zones: []GeofenceZone{{Name: "a", Polygon: []string{"1,1", "2,2"}}}}, "three"},
+		"half round":  {GeofenceFilter{Zones: []GeofenceZone{{Name: "a", Polygon: []string{"1,-90", "1,90", "-1,0"}}}}, "180"},
+		"all round":   {GeofenceFilter{Zones: []GeofenceZone{{Name: "a", Polygon: []string{"1,-180", "1,180", "-1,0"}}}}, "180"},
 		"bad corner":  {GeofenceFilter{Zones: []GeofenceZone{{Name: "a", Polygon: []string{"1,1", "2,2", "x"}}}}, "LAT,LON"},
 	} {
 		problems := test.f.info().problems

@@ -165,8 +165,8 @@ func loadSaved(ref rowRef) (item APMessageQeueueItem, err error) {
 		return item, err
 	}
 	message.restore()
-	// Prepare() fills calculated fields
-	item = APMessageQeueueItem{Message: message, APMessage: message.Prepare()}
+	// newItem fills calculated fields
+	item = newItem(message)
 	if line := *message.row().raw; line != "" {
 		item.Raw = []byte(line)
 	}

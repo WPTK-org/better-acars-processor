@@ -113,14 +113,20 @@ func (a *ACARSMessage) UnmarshalJSON(b []byte) error {
 }
 
 func (a ACARSMessage) Prepare() APMessage {
+	m, _ := a.prepare()
+	return m
+}
+
+func (a ACARSMessage) prepare() (APMessage, sighting) {
 	result := a.allFields()
+	seen := sightingOf(result)
 	// Only messages from additional connections have a tag.
 	if a.SourceTag == "" {
 		delete(result, a.Name()+".SourceTag")
 		delete(result, ACARSProcessorPrefix+"SourceTag")
 	}
 	selectFields(result, config.ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields)
-	return result
+	return result, seen
 }
 
 // allFields is the message with every field, selected or not.

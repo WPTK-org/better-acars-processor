@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -14,49 +16,57 @@ import (
 const (
 	// A fix that needs more than this from the one before is left out, after
 	// allowing for how roughly some positions are given.
-	maxTrackKnots     = 700
-	trackSlackNm      = 5
-	trackLegGap       = time.Hour
+	maxTrackKnots = 700
+	trackSlackNm  = 5
+	trackLegGap   = time.Hour
+	// The most positions one request reads, as anyone who reaches the server
+	// can make one.
 	trackExportPoints = 10000
+	trackListPoints   = 50000
+	// How old a message may be for an annotator's position to go with it.
+	adsbMaxAge = 5 * time.Minute
 )
 
 // TrackPoint is one position of an aircraft, kept with HTTPServer.Tracks.
 type TrackPoint struct {
 	ID uint
 	// The tail code, or else the ICAO address.
-	Aircraft string `gorm:"size:16;index:idx_track_points_aircraft"`
-	ICAO     string `gorm:"size:6;index:idx_track_points_icao"`
-	// Milliseconds since 1970.
-	At                  int64 `gorm:"index:idx_track_points_at"`
+	Aircraft string `gorm:"size:16;index:idx_track_points_aircraft,priority:1"`
+	ICAO     string `gorm:"size:6;index:idx_track_points_icao,priority:1"`
+	// Milliseconds since 1970. Each index gives the newest without a sort.
+	At                  int64 `gorm:"index:idx_track_points_at;index:idx_track_points_aircraft,priority:2;index:idx_track_points_icao,priority:2"`
 	Latitude, Longitude float64
 	AltitudeFeet        *int
 	Source              string `gorm:"size:32"`
 }
 
-// recordPosition keeps the message's position, if it says where its aircraft is.
-func recordPosition(m APMessage) {
-	point, ok := messagePosition(m)
-	aircraft := aircraftKey(m)
-	// What a ground station sends is not where it was said from.
-	if !ok || aircraft == "" || GetAPMessageCommonFieldAsString(m, "From") == fromTower {
+// recordPosition keeps the position, if the message says where its aircraft is.
+func recordPosition(seen sighting) {
+	p, aircraft := seen.position(), seen.aircraft()
+	if p == nil || aircraft == "" {
+		return
+	}
+	at := seen.at
+	if at == 0 {
+		at = time.Now().UnixMilli()
+	}
+	// An annotator says where the aircraft is now, which is not where an old
+	// message, from a backlog or tried again, was said from.
+	if p.Source == sourceADSB && time.Since(time.UnixMilli(at)) > adsbMaxAge {
+		return
+	}
+	// A message processed again is kept once.
+	var kept int64
+	if err := db.Model(&TrackPoint{}).Where("aircraft = ? AND at = ? AND source = ?", aircraft, at, p.Source).Count(&kept).Error; err != nil {
+		log.Warn(Attention("unable to read positions: %v", err))
+		return
+	}
+	if kept > 0 {
 		return
 	}
 	fix := TrackPoint{
-		Aircraft: aircraft, ICAO: strings.ToUpper(GetAPMessageCommonFieldAsString(m, "ICAO")),
-		At: GetAPMessageCommonFieldAsInt64(m, "UnixTimestampMs"), Latitude: point.Lat, Longitude: point.Lon,
-		Source: GetAPMessageCommonFieldAsString(m, "DecodedPositionSource"),
-	}
-	if fix.At == 0 {
-		fix.At = time.Now().UnixMilli()
-	}
-	if fix.Source == "" {
-		fix.Source = "ADS-B"
-		// Barometric, which is what messages report too.
-		if feet, ok := toFloat(m[ACARSProcessorPrefix+"AircraftBarometerAltitudeFeet"]); ok {
-			fix.AltitudeFeet = new(int(feet))
-		}
-	} else if feet, ok := m[ACARSProcessorPrefix+"DecodedAltitudeFeet"].(int); ok {
-		fix.AltitudeFeet = &feet
+		Aircraft: aircraft, ICAO: strings.ToUpper(seen.icao),
+		At: at, Latitude: p.Latitude, Longitude: p.Longitude, AltitudeFeet: p.AltitudeFeet, Source: p.Source,
 	}
 	if err := db.Create(&fix).Error; err != nil {
 		log.Warn(Attention("unable to keep a position: %v", err))
@@ -99,6 +109,33 @@ func trackLegs(fixes []TrackPoint) (legs [][]TrackPoint) {
 	return legs
 }
 
+// cutAtAntimeridian splits a leg where it crosses the antimeridian, ending one
+// part and starting the next on it, as GeoJSON wants. The two points there are
+// worked out from the fixes on each side.
+func cutAtAntimeridian(leg []TrackPoint) (parts [][]TrackPoint) {
+	part := []TrackPoint{leg[0]}
+	for _, fix := range leg[1:] {
+		last := part[len(part)-1]
+		if math.Abs(fix.Longitude-last.Longitude) > 180 {
+			side := math.Copysign(180, last.Longitude)
+			share := 0.0
+			if span := math.Remainder(fix.Longitude-last.Longitude, 360); span != 0 {
+				share = (side - last.Longitude) / span
+			}
+			edge := TrackPoint{
+				At:       last.At + int64(share*float64(fix.At-last.At)),
+				Latitude: last.Latitude + share*(fix.Latitude-last.Latitude), Longitude: side,
+				Source: "interpolated",
+			}
+			parts = append(parts, append(part, edge))
+			edge.Longitude = -side
+			part = []TrackPoint{edge}
+		}
+		part = append(part, fix)
+	}
+	return append(parts, part)
+}
+
 // trackSummary is one aircraft in the list of tracks.
 type trackSummary struct {
 	Aircraft  string `json:"aircraft"`
@@ -134,10 +171,12 @@ func legFeature(aircraft string, leg []TrackPoint) trackFeature {
 	}}
 }
 
-// serveTracks lists the aircraft that have positions.
+// serveTracks lists the aircraft among the newest trackListPoints positions,
+// and counts those.
 func serveTracks(w http.ResponseWriter, _ *http.Request) {
 	list := []trackSummary{}
-	err := db.Model(&TrackPoint{}).
+	newest := db.Model(&TrackPoint{}).Select("aircraft, at").Order("at DESC").Limit(trackListPoints)
+	err := db.Table("(?) AS newest", newest).
 		Select("aircraft, COUNT(*) AS positions, MIN(at) AS first, MAX(at) AS last").
 		Group("aircraft").Order("aircraft").Scan(&list).Error
 	writeTrackJSON(w, "application/json", list, err)
@@ -150,15 +189,28 @@ func serveTrack(w http.ResponseWriter, r *http.Request) {
 	var fixes []TrackPoint
 	// shortcut: only the newest trackExportPoints; add a time range if anyone
 	// keeps more of one aircraft.
-	err := db.Where("aircraft = ? OR icao = ?", name, name).Order("at DESC, id DESC").Limit(trackExportPoints).Find(&fixes).Error
+	var err error
+	// One query for each column, so that an index serves each.
+	for _, column := range []string{"aircraft", "icao"} {
+		var found []TrackPoint
+		if err = db.Where(column+" = ?", name).Order("at DESC, id DESC").Limit(trackExportPoints).Find(&found).Error; err != nil {
+			break
+		}
+		fixes = append(fixes, found...)
+	}
 	if err == nil && len(fixes) == 0 {
 		http.Error(w, "no positions for that aircraft", http.StatusNotFound)
 		return
 	}
-	slices.Reverse(fixes)
+	// Oldest first, and once what both found.
+	slices.SortFunc(fixes, func(a, b TrackPoint) int { return cmp.Or(cmp.Compare(a.At, b.At), cmp.Compare(a.ID, b.ID)) })
+	fixes = slices.CompactFunc(fixes, func(a, b TrackPoint) bool { return a.ID == b.ID })
+	fixes = fixes[max(0, len(fixes)-trackExportPoints):]
 	features := []trackFeature{}
 	for _, leg := range trackLegs(fixes) {
-		features = append(features, legFeature(name, leg))
+		for _, part := range cutAtAntimeridian(leg) {
+			features = append(features, legFeature(name, part))
+		}
 	}
 	writeTrackJSON(w, "application/geo+json", map[string]any{"type": "FeatureCollection", "features": features}, err)
 }

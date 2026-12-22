@@ -154,9 +154,15 @@ func (v *VDLM2Message) derive() {
 }
 
 func (v VDLM2Message) Prepare() APMessage {
+	m, _ := v.prepare()
+	return m
+}
+
+func (v VDLM2Message) prepare() (APMessage, sighting) {
 	result := v.allFields()
+	seen := sightingOf(result)
 	selectFields(result, config.ACARSProcessorSettings.ACARSHub.VDLM2.SelectedFields)
-	return result
+	return result, seen
 }
 
 // allFields is the message with every field, selected or not.

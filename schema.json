@@ -1956,7 +1956,7 @@
       },
       "additionalProperties": false,
       "type": "object",
-      "description": "GeofenceFilter passes messages by where their aircraft is. The position is the\none decoded from the message, or else the one an earlier ADS-B annotator gave."
+      "description": "GeofenceFilter passes messages by where their aircraft is. The position is the\none decoded from the message, unless a ground station sent it, or else the one\nan earlier ADS-B annotator gave."
     },
     "GeofenceZone": {
       "properties": {
@@ -1983,7 +1983,7 @@
             "type": "string"
           },
           "type": "array",
-          "description": "The corners of a polygon, in order, each as LAT,LON."
+          "description": "The corners of a polygon, in order, each as LAT,LON. An edge goes the short way round, so one from longitude 179 to -179 crosses the antimeridian. An edge that would span 180 degrees or more needs a corner along it."
         }
       },
       "additionalProperties": false,

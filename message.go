@@ -10,6 +10,8 @@ import (
 type Message interface {
 	// Prepare makes the fields the steps work on.
 	Prepare() APMessage
+	// prepare also says where the message puts its aircraft.
+	prepare() (APMessage, sighting)
 	// acknowledgement tells whether it is a CPDLC WILCO or ROGER and no more.
 	acknowledgement() bool
 	// summary is what intake and the log need to know.
@@ -61,6 +63,14 @@ type APMessageQeueueItem struct {
 	APMessage
 	// The line the message came from, as received.
 	Raw []byte
+	// From before SelectedFields.
+	seen sighting
+}
+
+// newItem prepares a message to go through the steps.
+func newItem(message Message) APMessageQeueueItem {
+	m, seen := message.prepare()
+	return APMessageQeueueItem{Message: message, APMessage: m, seen: seen}
 }
 
 // addCommonFields adds what both kinds have, from each kind's own values.

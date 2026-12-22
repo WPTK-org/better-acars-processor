@@ -25,7 +25,8 @@ const (
 const zoneMemoryFor = time.Hour
 
 // GeofenceFilter passes messages by where their aircraft is. The position is the
-// one decoded from the message, or else the one an earlier ADS-B annotator gave.
+// one decoded from the message, unless a ground station sent it, or else the one
+// an earlier ADS-B annotator gave.
 type GeofenceFilter struct {
 	// The places.
 	Zones []GeofenceZone `json:",omitempty"`
@@ -45,7 +46,7 @@ type GeofenceZone struct {
 	Center string `json:",omitempty"`
 	// The circle's radius in nautical miles.
 	RadiusNm float64 `json:",omitempty" jsonschema:"example=25"`
-	// The corners of a polygon, in order, each as LAT,LON.
+	// The corners of a polygon, in order, each as LAT,LON. An edge goes the short way round, so one from longitude 179 to -179 crosses the antimeridian. An edge that would span 180 degrees or more needs a corner along it.
 	Polygon []string `json:",omitempty"`
 }
 
@@ -77,8 +78,10 @@ func (f GeofenceFilter) info() moduleInfo {
 		case len(zone.Polygon) > 0:
 			if len(zone.Polygon) < 3 {
 				fail("zone %q: a Polygon needs at least three corners", zone.Name)
-			} else if _, err := corners(zone.Polygon); err != nil {
+			} else if points, err := corners(zone.Polygon); err != nil {
 				fail("zone %q: a corner is not in the format 'LAT,LON'", zone.Name)
+			} else if halfRound(points) {
+				fail("zone %q: an edge spans 180 degrees of longitude or more, which does not say which way it goes: add a corner along it", zone.Name)
 			}
 		case zone.Center == "":
 			fail("zone %q has neither Center nor Polygon", zone.Name)
@@ -103,6 +106,19 @@ func corners(texts []string) (points []geodist.Coord, err error) {
 		points = append(points, point)
 	}
 	return points, nil
+}
+
+// halfRound reports whether an edge of the polygon has no short way round.
+func halfRound(points []geodist.Coord) bool {
+	last := points[len(points)-1]
+	for _, corner := range points {
+		span := math.Abs(corner.Lon - last.Lon)
+		if span == 180 || span == 360 {
+			return true
+		}
+		last = corner
+	}
+	return false
 }
 
 // contains reports whether the point is in the zone, which info has checked.
@@ -132,28 +148,21 @@ func (z GeofenceZone) contains(point geodist.Coord) bool {
 	return inside
 }
 
-// messagePosition is the message's own position, or else an annotator's.
-func messagePosition(m APMessage) (geodist.Coord, bool) {
-	for _, names := range [][2]string{{"DecodedLatitude", "DecodedLongitude"}, {"AircraftLatitude", "AircraftLongitude"}} {
-		latitude, latitudeOK := toFloat(m[ACARSProcessorPrefix+names[0]])
-		longitude, longitudeOK := toFloat(m[ACARSProcessorPrefix+names[1]])
-		if latitudeOK && longitudeOK && newPosition(latitude, longitude, "") != nil {
-			return geodist.Coord{Lat: latitude, Lon: longitude}, true
-		}
-	}
-	return geodist.Coord{}, false
+func (f GeofenceFilter) Filter(m APMessage) (filtered bool, reason string, err error) {
+	return f.filterSighting(sightingOf(m))
 }
 
-func (f GeofenceFilter) Filter(m APMessage) (filtered bool, reason string, err error) {
+func (f GeofenceFilter) filterSighting(seen sighting) (filtered bool, reason string, err error) {
 	crossing := f.Mode == zoneEnter || f.Mode == zoneExit
-	point, ok := messagePosition(m)
-	if !ok {
+	at := seen.position()
+	if at == nil {
 		if crossing {
 			return true, "no position", nil
 		}
 		// Not an error: most messages have no position.
 		return f.FilterOnFailure, "no position", nil
 	}
+	point := geodist.Coord{Lat: at.Latitude, Lon: at.Longitude}
 	var in []string
 	for _, zone := range f.Zones {
 		if zone.contains(point) {
@@ -163,11 +172,14 @@ func (f GeofenceFilter) Filter(m APMessage) (filtered bool, reason string, err e
 	if !crossing {
 		return (len(in) == 0) != (f.Mode == zoneOutside), strings.Join(in, ","), nil
 	}
-	aircraft := aircraftKey(m)
+	aircraft := seen.aircraft()
 	if aircraft == "" || f.memory == nil {
 		return true, "aircraft unknown", nil
 	}
-	before, known := f.memory.swap(aircraft, in)
+	before, known, older := f.memory.swap(aircraft, in, seen.at)
+	if older {
+		return true, "older than the last position", nil
+	}
 	from, to := before, in
 	if f.Mode == zoneEnter {
 		from, to = in, before
@@ -181,15 +193,6 @@ func (f GeofenceFilter) Filter(m APMessage) (filtered bool, reason string, err e
 	return len(crossed) == 0, strings.Join(crossed, ","), nil
 }
 
-// aircraftKey names the aircraft by tail code, which both kinds of message
-// carry, or else by ICAO address. "" when the message has neither.
-func aircraftKey(m APMessage) string {
-	if tail := GetAPMessageCommonFieldAsString(m, "TailCode"); tail != "" {
-		return strings.ToUpper(tail)
-	}
-	return strings.ToUpper(GetAPMessageCommonFieldAsString(m, "ICAO"))
-}
-
 // zoneMemory holds the zones each aircraft was last seen in.
 type zoneMemory struct {
 	mu    sync.Mutex
@@ -200,7 +203,9 @@ type zoneMemory struct {
 
 type zoneSighting struct {
 	zones []string
-	at    time.Time
+	// When it was remembered, and when its message was received.
+	at   time.Time
+	said int64
 }
 
 func newZoneMemory() *zoneMemory {
@@ -208,8 +213,9 @@ func newZoneMemory() *zoneMemory {
 }
 
 // swap remembers the aircraft's zones and returns those it was in before, if it
-// was seen.
-func (z *zoneMemory) swap(aircraft string, zones []string) (before []string, known bool) {
+// was seen. A message received before the last one seen, such as one from a
+// backlog, is older and changes nothing. said is 0 for a message without a time.
+func (z *zoneMemory) swap(aircraft string, zones []string, said int64) (before []string, known, older bool) {
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	now := z.now()
@@ -222,9 +228,13 @@ func (z *zoneMemory) swap(aircraft string, zones []string) (before []string, kno
 		z.swept = now
 	}
 	last, ok := z.seen[aircraft]
-	z.seen[aircraft] = zoneSighting{zones: zones, at: now}
-	if !ok || now.Sub(last.at).Abs() >= zoneMemoryFor {
-		return nil, false
+	ok = ok && now.Sub(last.at).Abs() < zoneMemoryFor
+	if ok && said != 0 && said < last.said {
+		return nil, false, true
 	}
-	return last.zones, true
+	z.seen[aircraft] = zoneSighting{zones: zones, at: now, said: said}
+	if !ok {
+		return nil, false, false
+	}
+	return last.zones, true, false
 }
