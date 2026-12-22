@@ -43,7 +43,8 @@ All notable changes to this project are recorded here. The format follows
   name into a shell script.
 - Generating `schema.json`, `config_all_options.yaml` and `default_fields.md`
   needed two runs and called planespotters.net.
-- ACARS and VDLM2 sources could not connect to IPv6 addresses.
+- ACARS and VDLM2 sources could not connect to IPv6 addresses, written with or
+  without brackets.
 
 ### Removed
 

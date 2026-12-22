@@ -6,7 +6,6 @@ import (
 	"io"
 	"net"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -57,7 +56,7 @@ func SubscribeToACARSHub(APMessageQueue chan APMessageQeueueItem) {
 }
 
 func ReadACARSHubACARSMessages(APMessageQueue chan APMessageQeueueItem) {
-	address := net.JoinHostPort(config.ACARSProcessorSettings.ACARSHub.ACARS.Host, strconv.Itoa(config.ACARSProcessorSettings.ACARSHub.ACARS.Port))
+	address := HostPort(config.ACARSProcessorSettings.ACARSHub.ACARS.Host, config.ACARSProcessorSettings.ACARSHub.ACARS.Port)
 	for {
 		log.Debug(Aside("connecting to "), Note(config.ACARSProcessorSettings.ACARSHub.ACARS.Host), Aside(" on acars json port "), Note(fmt.Sprint(config.ACARSProcessorSettings.ACARSHub.ACARS.Port)))
 		s, err := net.Dial("tcp", address)
@@ -108,7 +107,7 @@ func ReadACARSHubACARSMessages(APMessageQueue chan APMessageQeueueItem) {
 }
 
 func ReadACARSHubVDLM2Messages(APMessageQueue chan APMessageQeueueItem) {
-	address := net.JoinHostPort(config.ACARSProcessorSettings.ACARSHub.VDLM2.Host, strconv.Itoa(config.ACARSProcessorSettings.ACARSHub.VDLM2.Port))
+	address := HostPort(config.ACARSProcessorSettings.ACARSHub.VDLM2.Host, config.ACARSProcessorSettings.ACARSHub.VDLM2.Port)
 	for {
 		log.Debug(Aside("connecting to "), Note(config.ACARSProcessorSettings.ACARSHub.VDLM2.Host), Aside(" on vdlm2 json port "), Note(fmt.Sprint(config.ACARSProcessorSettings.ACARSHub.VDLM2.Port)))
 		s, err := net.Dial("tcp", address)

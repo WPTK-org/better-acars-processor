@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"net"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -24,6 +26,15 @@ func SanitizeJSONString(s string) string {
 		"’", "'",
 	)
 	return replacer.Replace(s)
+}
+
+// HostPort joins a configured host and port for dialling. An IPv6 host may be
+// written with or without brackets.
+func HostPort(host string, port int) string {
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port))
 }
 
 // Returns just the last 20 characters with whitespace characters removed
