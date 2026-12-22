@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -75,5 +76,27 @@ func TestOldContainerConfigPlace(t *testing.T) {
 		if c.warns && !strings.Contains(notice, "/data/config.yaml") {
 			t.Errorf("the notice does not say where to move it: %q", notice)
 		}
+	}
+}
+
+// The notice is given even when the old config cannot be read, as when it
+// belongs to another user.
+func TestOldContainerNoticeWithUnreadableConfig(t *testing.T) {
+	useConfig(t, Config{})
+	t.Chdir(t.TempDir())
+	workDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldDir, oldPath := containerDataDir, configFilePath
+	t.Cleanup(func() { containerDataDir, configFilePath = oldDir, oldPath })
+	// Nothing to read at /config.yaml on a test machine.
+	containerDataDir, configFilePath = filepath.ToSlash(workDir), "/config.yaml"
+	warnings, err := LoadConfig()
+	if err == nil {
+		t.Skip("this machine has a /config.yaml")
+	}
+	if !slices.ContainsFunc(warnings, func(w string) bool { return strings.Contains(w, "/data/config.yaml") }) {
+		t.Errorf("warnings %q with error %v", warnings, err)
 	}
 }

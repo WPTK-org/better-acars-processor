@@ -8,6 +8,9 @@ import (
 	"strings"
 )
 
+// The working folder of the container image. Tests replace it.
+var containerDataDir = "/data"
+
 const defaultConfigPath = "config.yaml"
 
 // exists is false only when there is certainly nothing at path.
@@ -31,7 +34,7 @@ func findConfig(programDir string) string {
 // the container image used to read it. The image's program is in /, works in
 // /data and runs as a user that cannot write /. It is "" everywhere else.
 func oldConfigNotice(configPath, workDir string) string {
-	if filepath.ToSlash(configPath) != "/config.yaml" || filepath.ToSlash(workDir) != "/data" {
+	if filepath.ToSlash(configPath) != "/config.yaml" || filepath.ToSlash(workDir) != containerDataDir {
 		return ""
 	}
 	return "/config.yaml is where the container used to read its config. It now reads /data/config.yaml: " +
