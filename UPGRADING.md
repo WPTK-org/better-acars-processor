@@ -8,8 +8,10 @@ this fork. Newest first.
 This fork continues the upstream numbering at **v3.0.0**. Before v3.0.0 ships,
 test builds are prereleases named `v3.0.0-beta.1`, `v3.0.0-beta.2` and so on.
 A tag containing `-` is a prerelease: it gets a GitHub prerelease and a
-version-tagged image, and never moves the `latest` image tag. Only tags without
-a `-` move `latest`. Release notes are in [CHANGELOG.md](CHANGELOG.md).
+version-tagged image, and never moves the `latest` image tag. `latest` moves only
+for a tag without a `-` that is the highest such version, so a fix to an older
+release leaves it alone. Any other `v*` tag name fails the release workflow.
+Release notes are in [CHANGELOG.md](CHANGELOG.md).
 
 ## Unreleased: rename
 
