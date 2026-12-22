@@ -63,15 +63,53 @@ var (
 	llmTime    = regexp.MustCompile(`^([01][0-9]|2[0-3]):?[0-5][0-9]$`)
 )
 
-// stated returns value in upper case if it has the shape and the message holds
-// it, a colon in a time aside, else nothing.
-func stated(value string, shape *regexp.Regexp, text string) string {
+var (
+	// The words of a message.
+	llmWord = regexp.MustCompile(`[A-Z0-9]+`)
+	// The colon in a time or after a prefix, which would split a word.
+	llmColon = regexp.MustCompile(`([0-9]):([0-9])|\b(RW|RWY|GATE|GTE?|ETA):`)
+)
+
+// wordsOf are the message's words in upper case.
+func wordsOf(message string) []string {
+	return llmWord.FindAllString(llmColon.ReplaceAllString(strings.ToUpper(message), "$1$2$3"), -1)
+}
+
+// stated returns value in upper case if it has the shape and is one of the
+// words, after one of the prefixes wordPattern allows, else nothing. A word that
+// only contains it does not count: 27 is not in 12750.
+func stated(value string, shape *regexp.Regexp, message []string, wordPattern func(string) string) string {
 	value = strings.ToUpper(value)
-	plain := func(s string) string { return strings.ReplaceAll(strings.ToUpper(s), ":", "") }
-	if !shape.MatchString(value) || !strings.Contains(plain(text), plain(value)) {
+	if !shape.MatchString(value) || !slices.ContainsFunc(message, regexp.MustCompile("^(?:"+wordPattern(value)+")$").MatchString) {
 		return ""
 	}
 	return value
+}
+
+func airportWord(code string) string { return code }
+
+func runwayWord(runway string) string {
+	runway = strings.TrimPrefix(runway, "0")
+	// A side the model left off may be in the message.
+	if last := runway[len(runway)-1]; last >= '0' && last <= '9' {
+		runway += "[LRC]?"
+	}
+	return "(?:RWY?)?0?" + runway
+}
+
+func gateWord(gate string) string { return "(?:GATE|GTE?)?" + gate }
+
+func timeWord(at string) string { return "(?:ETA)?" + strings.ReplaceAll(at, ":", "") + "Z?" }
+
+// airports checks the origin and destination. Two codes written as one word
+// count only when the model read both from it, in order: either alone could be
+// part of any word.
+func airports(origin, destination string, message []string) (string, string) {
+	from, to := strings.ToUpper(origin), strings.ToUpper(destination)
+	if len(from) == len(to) && llmAirport.MatchString(from) && llmAirport.MatchString(to) && slices.Contains(message, from+to) {
+		return from, to
+	}
+	return stated(origin, llmAirport, message, airportWord), stated(destination, llmAirport, message, airportWord)
 }
 
 // clean makes every text safe to pass on, keeps the number in range and drops
@@ -83,11 +121,11 @@ func (a *llmAnswer) clean(message string) {
 	a.Explanation = cleanReply(a.Explanation, 1000, true)
 	a.Translation = cleanReply(a.Translation, llmMaxInputChars, true)
 	e := &a.Extracted
-	e.Origin = stated(e.Origin, llmAirport, message)
-	e.Destination = stated(e.Destination, llmAirport, message)
-	e.Runway = stated(e.Runway, llmRunway, message)
-	e.Gate = stated(e.Gate, llmGate, message)
-	e.EstimatedArrival = stated(e.EstimatedArrival, llmTime, message)
+	said := wordsOf(message)
+	e.Origin, e.Destination = airports(e.Origin, e.Destination, said)
+	e.Runway = stated(e.Runway, llmRunway, said, runwayWord)
+	e.Gate = stated(e.Gate, llmGate, said, gateWord)
+	e.EstimatedArrival = stated(e.EstimatedArrival, llmTime, said, timeWord)
 	// 0 is no number. 1.x kept the others from 1 to 100.
 	if a.ProcessedNumber != 0 {
 		a.ProcessedNumber = min(100, max(1, a.ProcessedNumber))

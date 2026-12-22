@@ -159,3 +159,39 @@ func TestLLMExtractedValuesAreChecked(t *testing.T) {
 		}
 	}
 }
+
+// A value must be a word of the message, not part of one.
+func TestLLMExtractedValuesAreWords(t *testing.T) {
+	for _, tc := range []struct {
+		text, origin, destination, runway, gate, arrival string
+		kept                                             string
+	}{
+		{text: "FUEL 12750 LBS", runway: "27"},
+		{text: "SEAT 21 PAX 31", gate: "1"},
+		{text: "WEATHER THERE", origin: "THE"},
+		{text: "SQ 118305 REF AB7", gate: "B7", arrival: "1830"},
+		{text: "CLRD RW27L", runway: "27L", kept: "27L"},
+		{text: "CLRD RWY27", runway: "27", kept: "27"},
+		{text: "RWY 27L IN USE", runway: "27", kept: "27"},
+		{text: "RW27 IN USE", runway: "27L"},
+		{text: "GATE B7", gate: "B7", kept: "B7"},
+		{text: "GATE:B7", gate: "B7", kept: "B7"},
+		{text: "GTB7", gate: "B7", kept: "B7"},
+		{text: "ETA1830Z", arrival: "1830", kept: "1830"},
+		{text: "ETA 18:30", arrival: "1830", kept: "1830"},
+		{text: "DEST:KZZB", destination: "KZZB", kept: "KZZB"},
+		// Two codes written together count when both are read from the word.
+		{text: "KZZAKZZB", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
+		{text: "ZZAZZB", origin: "ZZA", destination: "ZZB", kept: "ZZA ZZB"},
+		{text: "KZZAKZZB", origin: "KZZA"},
+		{text: "KZZAKZZB", origin: "KZZB", destination: "KZZA"},
+	} {
+		a := llmAnswer{Extracted: llmExtracted{tc.origin, tc.destination, tc.runway, tc.gate, tc.arrival}}
+		a.clean(tc.text)
+		e := a.Extracted
+		got := strings.Join(strings.Fields(strings.Join([]string{e.Origin, e.Destination, e.Runway, e.Gate, e.EstimatedArrival}, " ")), " ")
+		if got != tc.kept {
+			t.Errorf("%q: kept %q, want %q", tc.text, got, tc.kept)
+		}
+	}
+}
