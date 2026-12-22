@@ -66,6 +66,32 @@ The tagged commit must be on `main`. Release notes are in
   in `/data`, the program stops and says so. Move the database (with its `-wal`
   and `-shm` files) into the folder mounted at `/data`, owned by user 10001.
 
+## Unreleased: inputs, ADS-B providers and routes
+
+- The `Tar1090` and `ADSB` annotators you already use now cache what they were
+  told. The `ADSB` annotator asks ADS-B Exchange about the same aircraft once in
+  30 seconds, so a position can be up to 30 seconds old, and once in 5 minutes
+  about one it did not know. tar1090's list is read at most once a second. A
+  failed or unreadable reply is not remembered. After tar1090 fails to answer
+  in time or replies with a server error, it is not asked again for a minute.
+- `-check` and the start now refuse a `tcp-listen` or `udp-listen` `Host` that
+  is not empty, `localhost` or an IP address, and two listeners on one address
+  and port.
+- New, off unless set: `Annotate.ADSBProviders` looks an aircraft up in your
+  tar1090 and in adsb.lol, airplanes.live and adsb.fi, in the order you list
+  them. These are outside services: the tail code or ICAO address is sent to
+  them. Read their terms in [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md).
+- The ADS-B annotators add map links for the aircraft they find:
+  `ACARSProcessor.ADSBExchangeLink`, `OSMLink` and `GoogleMapsLink`, and
+  `Tar1090Link` once the new `PublicURL` setting is set. A receiver that sends
+  every field, such as Discord without `SelectedFields`, now shows them.
+- New, off unless set: `Annotate.Airline` adds the airline's name and the flight
+  number as both `DL42` and `DAL42`, from a list built into the program.
+- New, off unless set: `Annotate.ADSBdb` looks up the aircraft and the flight's
+  route at adsbdb.com. Its route data may not be copied or published, so do not
+  send the `ADSBdbAnnotator.Route` fields to a public receiver or into a
+  database.
+
 ## Unreleased: replay, stats and health
 
 - A summary of the counts since the start (received, skipped, dropped, filtered,
@@ -228,6 +254,8 @@ The tagged commit must be on `main`. Release notes are in
 - ADS-B Exchange: `AircraftAltitudeFeet` is now the altitude (`alt_geom`), not
   `nic_baro`, and `AircraftBarometerAltitudeFeet` is new.
 - Photo lookups are cached.
+- The callsigns from tar1090 (`Tar1090Annotator.Callsign`) and ADS-B Exchange
+  (`...Aircraft.[0].FlightNumber`) have no padding spaces at the end any more.
 
 ## Unreleased: receivers, fields and links
 
@@ -279,6 +307,7 @@ The tagged commit must be on `main`. Release notes are in
   | `Tar1090Annotator.GsFIXME` | `Tar1090Annotator.GroundSpeedKnots` |
   | `Tar1090Annotator.NICFIXME` | `Tar1090Annotator.NavigationIntegrityCategory` |
   | `Tar1090Annotator.RCFIXME` | `Tar1090Annotator.RadiusOfContainment` |
+  | `Tar1090Annotator.AircraftTailCode` | `Tar1090Annotator.Callsign` |
   | `ADSBExchangeAnnotator.Aircraft.[0].NavAltimeterSettinghPa` | `...NavAltimeterSettingHPa` |
 
 - `-check` and the start warn about a field name in `SelectedFields` or the
@@ -301,9 +330,42 @@ The tagged commit must be on `main`. Release notes are in
 
 ### Connecting
 
+- New, off unless set: `Transport: tcp-listen` or `udp-listen` on
+  `ACARSHub.ACARS` or `ACARSHub.VDLM2` waits on `Port` for a decoder or router
+  to send JSON to this program, one message to a line. `Host` is then the
+  address to listen on, and unset means every address. Nothing checks who sends,
+  so do not open the port to a network you do not trust. In Docker, publish the
+  port (`5550:5550/udp` for UDP). Unset `Transport` is `tcp`, which connects as
+  before. ZMQ is not supported.
 - The default host is `acars_router`, ports 15550 (ACARS) and 15555 (VDLM2).
-  ACARS Hub no longer serves JSON on these ports. A config that names
-  `acarshub` as the host needs to point at your router.
+  ACARS Hub v4 removed its relay ports (TCP 15550 to 15558), so a config that
+  names `acarshub` as the host needs to point at your router. ACARS Hub itself
+  now reads the router's ZMQ ports, which this program does not.
+- New, off unless set: `ACARSHub.Additional` lists more connections that carry
+  ACARS-format JSON, such as IMSL and IRDM, each with `Tag`, `Host`, `Port` and
+  `Transport`. Their messages, and only theirs, have the tag in
+  `ACARSProcessor.SourceTag`, and are handled as ACARS ones with `ACARS.SelectedFields`, so add that field to
+  the list if it has one. For example:
+
+  ```yaml
+  ACARSHub:
+    Additional:
+      - { Tag: IMSL, Host: acars_router, Port: 15557 }
+      - { Tag: IRDM, Host: acars_router, Port: 15558 }
+  ```
+
+- acars_router's ports, by kind of message:
+
+  | Kind | It serves TCP (this program connects) | It can send to a listener here |
+  | --- | --- | --- |
+  | ACARS | 15550 | `AR_SEND_UDP_ACARS`, `AR_SEND_TCP_ACARS` |
+  | VDLM2 | 15555 | `AR_SEND_UDP_VDLM2`, `AR_SEND_TCP_VDLM2` |
+  | Inmarsat L-band (IMSL) | 15557 | `AR_SEND_UDP_IMSL`, `AR_SEND_TCP_IMSL` |
+  | Iridium (IRDM) | 15558 | `AR_SEND_UDP_IRDM`, `AR_SEND_TCP_IRDM` |
+
+  Each `AR_SEND_` variable takes `host:port`: this program's host and the `Port`
+  of a `udp-listen` or `tcp-listen` connection. The router does not serve the
+  ports inside its container to other hosts unless they are published.
 - A line that is not a message, or is longer than 1 MiB, is skipped and
   logged; the connection stays open.
 - With `-i`, a bad line no longer ends the program, and at the end of the input

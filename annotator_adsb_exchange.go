@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"strings"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -55,7 +56,7 @@ func (a ADSBExchangeAnnotator) samples() []any {
 	sample.Aircraft = slices.Grow(sample.Aircraft, 1)[:1]
 	sample.Aircraft[0].MLAT, sample.Aircraft[0].TISB = make([]any, 1), make([]any, 1)
 	sample.Aircraft[0].MLAT[0], sample.Aircraft[0].TISB[0] = "", ""
-	return []any{sample, AircraftPosition{}}
+	return []any{sample, AircraftPosition{}, MapLinks{}}
 }
 
 // https://www.adsbexchange.com/api/aircraft/v2/docs along with some guesswork
@@ -105,7 +106,7 @@ type SingleAircraftPosition struct {
 }
 
 // position asks for one aircraft, kind being "icao" or "registration".
-func (a ADSBExchangeAnnotator) position(kind, id string) (ac SingleAircraftPosition, source map[string]json.RawMessage, err error) {
+func (a ADSBExchangeAnnotator) position(s *store, kind, id string) (ac SingleAircraftPosition, source map[string]json.RawMessage, err error) {
 	req, err := newRequest("GET", fmt.Sprintf(adsbapiv2, fmt.Sprintf("%s/%s/", kind, url.PathEscape(id))), nil)
 	if err != nil {
 		return ac, nil, err
@@ -113,7 +114,21 @@ func (a ADSBExchangeAnnotator) position(kind, id string) (ac SingleAircraftPosit
 	req.Header.Add(adsbapikeyheader, a.APIKey)
 
 	log.Debug(Aside("%s: making call to ads-b exchange", a.Name()))
-	body, _, err := doRequest(req, replyLimit)
+	var raw struct {
+		Aircraft []map[string]json.RawMessage `json:"ac"`
+	}
+	_, err = lookup{req: req, lifetime: positionLifetime, nothingLifetime: unseenLifetime}.get(s, func(body []byte) error {
+		if err := json.Unmarshal(body, &ac); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(body, &raw); err != nil {
+			return err
+		}
+		if len(raw.Aircraft) == 0 {
+			return errNothing
+		}
+		return nil
+	})
 	if err != nil {
 		var status *statusError
 		if errors.As(err, &status) && (status.code == http.StatusUnauthorized || status.code == http.StatusForbidden) {
@@ -121,25 +136,16 @@ func (a ADSBExchangeAnnotator) position(kind, id string) (ac SingleAircraftPosit
 		}
 		return ac, nil, err
 	}
-	err = json.Unmarshal(body, &ac)
-	if err != nil {
-		return ac, nil, err
-	}
-	var raw struct {
-		Aircraft []map[string]json.RawMessage `json:"ac"`
-	}
-	if err := json.Unmarshal(body, &raw); err != nil {
-		return ac, nil, err
-	}
 	if len(raw.Aircraft) > 0 {
 		// Every entry writes the same common fields, so keep only the first.
 		ac.Aircraft, source = ac.Aircraft[:1], raw.Aircraft[0]
+		ac.Aircraft[0].FlightNumber = strings.TrimSpace(ac.Aircraft[0].FlightNumber)
 	}
 
 	return ac, source, nil
 }
 
-func (a ADSBExchangeAnnotator) Annotate(m APMessage) (APMessage, error) {
+func (a ADSBExchangeAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
 	tailcode := outboundID(GetAPMessageCommonFieldAsString(m, "TailCode"))
 	icao := icaoAddress(GetAPMessageCommonFieldAsString(m, "ICAO"))
 	if tailcode == "" && icao == "" {
@@ -150,10 +156,10 @@ func (a ADSBExchangeAnnotator) Annotate(m APMessage) (APMessage, error) {
 	var source map[string]json.RawMessage
 	var err error
 	if icao != "" {
-		pos, source, err = a.position("icao", icao)
+		pos, source, err = a.position(s, "icao", icao)
 	}
 	if err == nil && len(pos.Aircraft) == 0 && tailcode != "" {
-		pos, source, err = a.position("registration", tailcode)
+		pos, source, err = a.position(s, "registration", tailcode)
 	}
 	if err != nil {
 		return m, fmt.Errorf("error finding aircraft position: %w", err)
@@ -168,6 +174,7 @@ func (a ADSBExchangeAnnotator) Annotate(m APMessage) (APMessage, error) {
 	dropAbsent(apm, reflect.TypeOf(pos.Aircraft).Elem(), a.Name()+".Aircraft.[0]", source)
 	position, positionErr := positionFields(a.Name(), a.ReferenceGeolocation, pos.Aircraft[0].Latitude, pos.Aircraft[0].Longitude)
 	apm = MergeAPMessages(apm, position)
+	MergeAPMessages(apm, mapLinks(a.Name(), "", pos.Aircraft[0].HexCode, pos.Aircraft[0].Latitude, pos.Aircraft[0].Longitude))
 	addOldNames(apm)
 	selectFields(apm, a.SelectedFields)
 	return apm, positionErr

@@ -34,7 +34,7 @@ func TestShutdownCancelsCallsInFlight(t *testing.T) {
 			return MastodonReceiver{Server: url, PostGoTemplate: "x"}.Send(newStore(), receivedMessage())
 		},
 		"tar1090": func(url string) error {
-			_, err := Tar1090Annotator{URL: url}.Annotate(receivedMessage())
+			_, err := Tar1090Annotator{URL: url}.Annotate(newStore(), receivedMessage())
 			return err
 		},
 	}
@@ -89,14 +89,14 @@ func TestErrorStatusIsAnError(t *testing.T) {
 			return DiscordReceiver{URL: url}.Send(newStore(), receivedMessage())
 		},
 		"tar1090": func(_ *testing.T, url string) error {
-			_, err := Tar1090Annotator{URL: url}.Annotate(receivedMessage())
+			_, err := Tar1090Annotator{URL: url}.Annotate(newStore(), receivedMessage())
 			return err
 		},
 		"adsb": func(t *testing.T, url string) error {
 			old := adsbapiv2
 			adsbapiv2 = url + "/v2/%s"
 			t.Cleanup(func() { adsbapiv2 = old })
-			_, err := ADSBExchangeAnnotator{APIKey: "made-up"}.Annotate(receivedMessage())
+			_, err := ADSBExchangeAnnotator{APIKey: "made-up"}.Annotate(newStore(), receivedMessage())
 			return err
 		},
 		"new relic": func(t *testing.T, url string) error {
@@ -237,7 +237,7 @@ func TestURLPathAndQueryStayOut(t *testing.T) {
 		}
 	}
 	for name, target := range targets {
-		_, err := Tar1090Annotator{URL: target}.Annotate(receivedMessage())
+		_, err := Tar1090Annotator{URL: target}.Annotate(newStore(), receivedMessage())
 		if err != nil && strings.Contains(err.Error(), "secret") {
 			t.Errorf("tar1090, %s: %s", name, err)
 		}

@@ -42,9 +42,11 @@ ACARSProcessorSettings:
     ACARSHub:
         # ACARS-specific settings when connecting to ACARSHub.
         ACARS:
-            # IP or DNS to your ACARSHub instance serving JSON data from a particular port.
+            # With Transport tcp, the IP or DNS name serving JSON on Port. With a listen transport, the local address to listen on, where unset means every address.
             Host: acars_router
-            # ACARS JSON port.
+            # How messages arrive. tcp connects to Host and Port. tcp-listen and udp-listen wait on Port for a decoder or router to send to this program; anyone who can reach the port can send messages.
+            Transport: tcp
+            # ACARS JSON port. With tcp, acars_router serves ACARS on 15550 (and Inmarsat L-band on 15557, Iridium on 15558). With a listen transport, the port to send to, such as 5550. ACARS Hub v4 serves no JSON port: use acars_router.
             Port: 15550
             # Only provide these fields to configured steps.
             SelectedFields:
@@ -83,6 +85,7 @@ ACARSProcessorSettings:
                 - ACARSMessage.Partial
                 - ACARSMessage.Processed
                 - ACARSMessage.SignaldBm
+                - ACARSMessage.SourceTag
                 - ACARSMessage.StationID
                 - ACARSMessage.Sublabel
                 - ACARSMessage.Timestamp
@@ -113,6 +116,7 @@ ACARSProcessorSettings:
                 - ACARSProcessor.PhotosLink
                 - ACARSProcessor.ReceivedAtISO8601
                 - ACARSProcessor.SignalLeveldB
+                - ACARSProcessor.SourceTag
                 - ACARSProcessor.StationId
                 - ACARSProcessor.Sublabel
                 - ACARSProcessor.TailCode
@@ -125,9 +129,11 @@ ACARSProcessorSettings:
                 - ACARSProcessor.WheelsOnTime
         # VDLM2-specific settings when connecting to ACARSHub.
         VDLM2:
-            # IP or DNS to your ACARSHub instance serving JSON data from a particular port.
+            # With Transport tcp, the IP or DNS name serving JSON on Port. With a listen transport, the local address to listen on, where unset means every address.
             Host: acars_router
-            # VDLM2 JSON port.
+            # How messages arrive. tcp connects to Host and Port. tcp-listen and udp-listen wait on Port for a decoder or router to send to this program; anyone who can reach the port can send messages.
+            Transport: tcp
+            # VDLM2 JSON port. With tcp, acars_router serves VDLM2 on 15555. With a listen transport, the port to send to, such as 5555. ACARS Hub v4 serves no JSON port: use acars_router.
             Port: 15555
             # Only provide these fields to configured steps.
             SelectedFields:
@@ -214,6 +220,16 @@ ACARSProcessorSettings:
                 - VDLM2Message.VDL2.Station
                 - VDLM2Message.VDL2.Timestamp.Microseconds
                 - VDLM2Message.VDL2.Timestamp.UnixTimestamp
+        # More connections carrying ACARS-format JSON, such as Inmarsat L-band (IMSL) and Iridium (IRDM) from acars_router. Their messages are handled as ACARS ones, with ACARS.SelectedFields.
+        Additional:
+            - # Put in ACARSProcessor.SourceTag on every message from this connection, to tell the sources apart.
+              Tag: IMSL
+              # With Transport tcp, the IP or DNS name serving JSON on Port. With a listen transport, the local address to listen on, where unset means every address.
+              Host: acars_router
+              # How messages arrive. tcp connects to Host and Port. tcp-listen and udp-listen wait on Port for a decoder or router to send to this program; anyone who can reach the port can send messages.
+              Transport: tcp
+              # JSON port, as for ACARS. acars_router serves IMSL on 15557 and IRDM on 15558.
+              Port: 15557
         # Maximum number of requests from ACARSHub to process at once.
         MaxConcurrentRequests: 1
         # Which messages are kept when they are received.
@@ -333,10 +349,13 @@ Steps:
         Tar1090:
             # URL to your tar1090 instance
             URL: http://tar1090/
+            # Address of your tar1090 that people reading your messages can open. Set it to add Tar1090Link; URL is never linked.
+            PublicURL: ""
             # Geolocation to use for distance calculations (LAT,LON).
             ReferenceGeolocation: 35.6244416,139.7753782
             # Only provide these fields to future steps.
             SelectedFields:
+                - ACARSProcessor.ADSBExchangeLink
                 - ACARSProcessor.AircraftAltitudeFeet
                 - ACARSProcessor.AircraftBarometerAltitudeFeet
                 - ACARSProcessor.AircraftBarometerAltitudeRateFeet
@@ -346,6 +365,10 @@ Steps:
                 - ACARSProcessor.AircraftGeolocation
                 - ACARSProcessor.AircraftLatitude
                 - ACARSProcessor.AircraftLongitude
+                - ACARSProcessor.GoogleMapsLink
+                - ACARSProcessor.OSMLink
+                - ACARSProcessor.Tar1090Link
+                - Tar1090Annotator.ADSBExchangeLink
                 - Tar1090Annotator.AircraftDescription
                 - Tar1090Annotator.AircraftDistanceKm
                 - Tar1090Annotator.AircraftDistanceMi
@@ -355,17 +378,18 @@ Steps:
                 - Tar1090Annotator.AircraftGeolocationLongitude
                 - Tar1090Annotator.AircraftManufactureYear
                 - Tar1090Annotator.AircraftOwnerOperator
-                - Tar1090Annotator.AircraftTailCode
                 - Tar1090Annotator.AircraftType
                 - Tar1090Annotator.Alert
                 - Tar1090Annotator.AltimeterBarometerFeet
                 - Tar1090Annotator.AltimeterBarometerRateFeet
                 - Tar1090Annotator.AltimeterGeometricFeet
+                - Tar1090Annotator.Callsign
                 - Tar1090Annotator.Category
                 - Tar1090Annotator.DirectionFromReceiverDegrees
                 - Tar1090Annotator.DistanceFromReceiverNm
                 - Tar1090Annotator.Emergency
                 - Tar1090Annotator.GVA
+                - Tar1090Annotator.GoogleMapsLink
                 - Tar1090Annotator.GroundSpeedKnots
                 - Tar1090Annotator.Hex
                 - Tar1090Annotator.Latitude
@@ -378,6 +402,7 @@ Steps:
                 - Tar1090Annotator.NavModes
                 - Tar1090Annotator.NavQNH
                 - Tar1090Annotator.NavigationIntegrityCategory
+                - Tar1090Annotator.OSMLink
                 - Tar1090Annotator.RSSISignalPowerdBm
                 - Tar1090Annotator.RadiusOfContainment
                 - Tar1090Annotator.Registration
@@ -388,6 +413,7 @@ Steps:
                 - Tar1090Annotator.Seen
                 - Tar1090Annotator.SeenPosition
                 - Tar1090Annotator.Squawk
+                - Tar1090Annotator.Tar1090Link
                 - Tar1090Annotator.Track
                 - Tar1090Annotator.Type
                 - Tar1090Annotator.Version
@@ -399,6 +425,7 @@ Steps:
             ReferenceGeolocation: 35.6244416,139.7753782
             # Only provide these fields to future steps.
             SelectedFields:
+                - ACARSProcessor.ADSBExchangeLink
                 - ACARSProcessor.AircraftAltitudeFeet
                 - ACARSProcessor.AircraftBarometerAltitudeFeet
                 - ACARSProcessor.AircraftDistanceKm
@@ -407,6 +434,10 @@ Steps:
                 - ACARSProcessor.AircraftGeolocation
                 - ACARSProcessor.AircraftLatitude
                 - ACARSProcessor.AircraftLongitude
+                - ACARSProcessor.GoogleMapsLink
+                - ACARSProcessor.OSMLink
+                - ACARSProcessor.Tar1090Link
+                - ADSBExchangeAnnotator.ADSBExchangeLink
                 - ADSBExchangeAnnotator.APITimestamp
                 - ADSBExchangeAnnotator.Aircraft.[0].AircraftModel
                 - ADSBExchangeAnnotator.Aircraft.[0].AircraftTailCode
@@ -450,9 +481,179 @@ Steps:
                 - ADSBExchangeAnnotator.AircraftGeolocationLatitude
                 - ADSBExchangeAnnotator.AircraftGeolocationLongitude
                 - ADSBExchangeAnnotator.CacheTime
+                - ADSBExchangeAnnotator.GoogleMapsLink
                 - ADSBExchangeAnnotator.Message
+                - ADSBExchangeAnnotator.OSMLink
                 - ADSBExchangeAnnotator.ServerProcessingTime
+                - ADSBExchangeAnnotator.Tar1090Link
                 - ADSBExchangeAnnotator.TotalAircraftResults
+        # Look up the aircraft in your tar1090 and in free ADS-B services, in the order you list them.
+        ADSBProviders:
+            # Where to look up an aircraft, in order, until one has its position. tar1090 is your own receiver; adsb.lol, airplanes.live and adsb.fi are free services with their own terms (see THIRD_PARTY_DATA.md). airplanes.live may only answer people who feed it.
+            Providers:
+                - # Which service this is: tar1090 (your own), adsb.lol, airplanes.live or adsb.fi.
+                  Name: tar1090
+                  # Base URL. Required for tar1090; the others have their public address.
+                  URL: http://tar1090/
+                  # For tar1090: its address that people reading your messages can open. Set it to add Tar1090Link; URL is never linked.
+                  PublicURL: ""
+                  # Key to send, if you have one. An adsb.lol feeder key raises its daily limit from 500 to 7,200.
+                  APIKey: ""
+                  # Header the key is sent in. Unset means x-api-key.
+                  APIKeyHeader: ""
+                - # Which service this is: tar1090 (your own), adsb.lol, airplanes.live or adsb.fi.
+                  Name: adsb.lol
+                  # Base URL. Required for tar1090; the others have their public address.
+                  URL: ""
+                  # For tar1090: its address that people reading your messages can open. Set it to add Tar1090Link; URL is never linked.
+                  PublicURL: ""
+                  # Key to send, if you have one. An adsb.lol feeder key raises its daily limit from 500 to 7,200.
+                  APIKey: ""
+                  # Header the key is sent in. Unset means x-api-key.
+                  APIKeyHeader: ""
+                - # Which service this is: tar1090 (your own), adsb.lol, airplanes.live or adsb.fi.
+                  Name: airplanes.live
+                  # Base URL. Required for tar1090; the others have their public address.
+                  URL: ""
+                  # For tar1090: its address that people reading your messages can open. Set it to add Tar1090Link; URL is never linked.
+                  PublicURL: ""
+                  # Key to send, if you have one. An adsb.lol feeder key raises its daily limit from 500 to 7,200.
+                  APIKey: ""
+                  # Header the key is sent in. Unset means x-api-key.
+                  APIKeyHeader: ""
+                - # Which service this is: tar1090 (your own), adsb.lol, airplanes.live or adsb.fi.
+                  Name: adsb.fi
+                  # Base URL. Required for tar1090; the others have their public address.
+                  URL: ""
+                  # For tar1090: its address that people reading your messages can open. Set it to add Tar1090Link; URL is never linked.
+                  PublicURL: ""
+                  # Key to send, if you have one. An adsb.lol feeder key raises its daily limit from 500 to 7,200.
+                  APIKey: ""
+                  # Header the key is sent in. Unset means x-api-key.
+                  APIKeyHeader: ""
+            # Geolocation to use for distance calculations (LAT,LON).
+            ReferenceGeolocation: 35.6244416,139.7753782
+            # Only provide these fields to future steps.
+            SelectedFields:
+                - ACARSProcessor.ADSBExchangeLink
+                - ACARSProcessor.AircraftAltitudeFeet
+                - ACARSProcessor.AircraftBarometerAltitudeFeet
+                - ACARSProcessor.AircraftBarometerAltitudeRateFeet
+                - ACARSProcessor.AircraftDistanceKm
+                - ACARSProcessor.AircraftDistanceMi
+                - ACARSProcessor.AircraftDistanceNm
+                - ACARSProcessor.AircraftGeolocation
+                - ACARSProcessor.AircraftLatitude
+                - ACARSProcessor.AircraftLongitude
+                - ACARSProcessor.GoogleMapsLink
+                - ACARSProcessor.OSMLink
+                - ACARSProcessor.Tar1090Link
+                - ADSBProvidersAnnotator.ADSBExchangeLink
+                - ADSBProvidersAnnotator.AircraftDescription
+                - ADSBProvidersAnnotator.AircraftDistanceKm
+                - ADSBProvidersAnnotator.AircraftDistanceMi
+                - ADSBProvidersAnnotator.AircraftDistanceNm
+                - ADSBProvidersAnnotator.AircraftGeolocation
+                - ADSBProvidersAnnotator.AircraftGeolocationLatitude
+                - ADSBProvidersAnnotator.AircraftGeolocationLongitude
+                - ADSBProvidersAnnotator.AircraftManufactureYear
+                - ADSBProvidersAnnotator.AircraftOwnerOperator
+                - ADSBProvidersAnnotator.AircraftType
+                - ADSBProvidersAnnotator.Alert
+                - ADSBProvidersAnnotator.AltimeterBarometerFeet
+                - ADSBProvidersAnnotator.AltimeterBarometerRateFeet
+                - ADSBProvidersAnnotator.AltimeterGeometricFeet
+                - ADSBProvidersAnnotator.Callsign
+                - ADSBProvidersAnnotator.Category
+                - ADSBProvidersAnnotator.Credit
+                - ADSBProvidersAnnotator.DirectionFromReceiverDegrees
+                - ADSBProvidersAnnotator.DistanceFromReceiverNm
+                - ADSBProvidersAnnotator.Emergency
+                - ADSBProvidersAnnotator.GVA
+                - ADSBProvidersAnnotator.GoogleMapsLink
+                - ADSBProvidersAnnotator.GroundSpeedKnots
+                - ADSBProvidersAnnotator.Hex
+                - ADSBProvidersAnnotator.Latitude
+                - ADSBProvidersAnnotator.Longitude
+                - ADSBProvidersAnnotator.MessageCount
+                - ADSBProvidersAnnotator.NACP
+                - ADSBProvidersAnnotator.NACV
+                - ADSBProvidersAnnotator.NICBarometric
+                - ADSBProvidersAnnotator.NavAltitudeMCP
+                - ADSBProvidersAnnotator.NavModes
+                - ADSBProvidersAnnotator.NavQNH
+                - ADSBProvidersAnnotator.NavigationIntegrityCategory
+                - ADSBProvidersAnnotator.OSMLink
+                - ADSBProvidersAnnotator.RSSISignalPowerdBm
+                - ADSBProvidersAnnotator.RadiusOfContainment
+                - ADSBProvidersAnnotator.Registration
+                - ADSBProvidersAnnotator.SDA
+                - ADSBProvidersAnnotator.SIL
+                - ADSBProvidersAnnotator.SILType
+                - ADSBProvidersAnnotator.SPI
+                - ADSBProvidersAnnotator.Seen
+                - ADSBProvidersAnnotator.SeenPosition
+                - ADSBProvidersAnnotator.Source
+                - ADSBProvidersAnnotator.Squawk
+                - ADSBProvidersAnnotator.Tar1090Link
+                - ADSBProvidersAnnotator.Track
+                - ADSBProvidersAnnotator.Type
+                - ADSBProvidersAnnotator.Version
+        # Name the airline of a flight number and give the number in both forms.
+        Airline:
+            # Add the airline's name and the flight number in both forms (DL42 and DAL42), from a list built into the program.
+            Enabled: true
+            # Your choice of ICAO code for an IATA code that several airlines use, or one the list lacks, such as ZZ: ZZZ.
+            Codes: {}
+            # Only provide these fields to future steps.
+            SelectedFields:
+                - ACARSProcessor.AirlineName
+                - ACARSProcessor.FlightNumberIATA
+                - ACARSProcessor.FlightNumberICAO
+                - AirlineAnnotator.AirlineIATA
+                - AirlineAnnotator.AirlineICAO
+                - AirlineAnnotator.AirlineName
+                - AirlineAnnotator.FlightNumberIATA
+                - AirlineAnnotator.FlightNumberICAO
+        # Look up the aircraft and its flight's route at adsbdb.com.
+        ADSBdb:
+            # Look up the aircraft, and the route of its flight, at adsbdb.com. The registration or ICAO address and the callsign are sent to it. Routes may not be copied or published: see THIRD_PARTY_DATA.md.
+            Enabled: true
+            # Base URL, if not adsbdb's own.
+            URL: ""
+            # Only provide these fields to future steps.
+            SelectedFields:
+                - ADSBdbAnnotator.Aircraft.ICAOType
+                - ADSBdbAnnotator.Aircraft.Manufacturer
+                - ADSBdbAnnotator.Aircraft.ModeS
+                - ADSBdbAnnotator.Aircraft.OperatorFlagCode
+                - ADSBdbAnnotator.Aircraft.OwnerCountry
+                - ADSBdbAnnotator.Aircraft.PhotoLink
+                - ADSBdbAnnotator.Aircraft.RegisteredOwner
+                - ADSBdbAnnotator.Aircraft.Registration
+                - ADSBdbAnnotator.Aircraft.ThumbnailLink
+                - ADSBdbAnnotator.Aircraft.Type
+                - ADSBdbAnnotator.Credit
+                - ADSBdbAnnotator.Route.Airline.IATA
+                - ADSBdbAnnotator.Route.Airline.ICAO
+                - ADSBdbAnnotator.Route.Airline.Name
+                - ADSBdbAnnotator.Route.Callsign
+                - ADSBdbAnnotator.Route.CallsignIATA
+                - ADSBdbAnnotator.Route.CallsignICAO
+                - ADSBdbAnnotator.Route.Destination.Country
+                - ADSBdbAnnotator.Route.Destination.IATACode
+                - ADSBdbAnnotator.Route.Destination.ICAOCode
+                - ADSBdbAnnotator.Route.Destination.Latitude
+                - ADSBdbAnnotator.Route.Destination.Longitude
+                - ADSBdbAnnotator.Route.Destination.Municipality
+                - ADSBdbAnnotator.Route.Destination.Name
+                - ADSBdbAnnotator.Route.Origin.Country
+                - ADSBdbAnnotator.Route.Origin.IATACode
+                - ADSBdbAnnotator.Route.Origin.ICAOCode
+                - ADSBdbAnnotator.Route.Origin.Latitude
+                - ADSBdbAnnotator.Route.Origin.Longitude
+                - ADSBdbAnnotator.Route.Origin.Municipality
+                - ADSBdbAnnotator.Route.Origin.Name
       # Send the message to one or more receivers in this step
       Send:
         # Send messages to a Discord channel using a webhook created from that channel.

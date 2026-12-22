@@ -39,6 +39,18 @@ func (a ADSBExchangeAnnotator) JSONSchemaExtend(j *jsonschema.Schema) {
 	addFieldExamples(j, a.GetDefaultFields())
 }
 
+func (a ADSBProvidersAnnotator) JSONSchemaExtend(j *jsonschema.Schema) {
+	addFieldExamples(j, a.GetDefaultFields())
+}
+
+func (a AirlineAnnotator) JSONSchemaExtend(j *jsonschema.Schema) {
+	addFieldExamples(j, a.GetDefaultFields())
+}
+
+func (a ADSBdbAnnotator) JSONSchemaExtend(j *jsonschema.Schema) {
+	addFieldExamples(j, a.GetDefaultFields())
+}
+
 func (DiscordReceiver) JSONSchemaExtend(j *jsonschema.Schema) {
 	fields := knownFields()
 	facets, ok := j.Properties.Get("EmbedColorFacetFields")

@@ -39,7 +39,7 @@ func TestStatsCountWhatHappensToMessages(t *testing.T) {
 		`{"timestamp":1760000002,"label":"Q0","tail":"N00001"}`,
 		`not json`,
 	} {
-		ingest("acars", []byte(line), q, func(item APMessageQeueueItem) { p.process(item) })
+		ingest("acars", "", []byte(line), q, func(item APMessageQeueueItem) { p.process(item) })
 	}
 	if got := received.snapshot()["acars"]; got != 3 {
 		t.Errorf("received %d, want 3", got)

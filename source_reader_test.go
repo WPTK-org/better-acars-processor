@@ -25,7 +25,7 @@ func runReader(t *testing.T, address string) chan APMessageQeueueItem {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		readTCP(ctx, "test", address, q)
+		readTCP(ctx, "test", address, func(l []byte) { ingest("test", "", l, q, q.add) })
 	}()
 	t.Cleanup(func() {
 		cancel()

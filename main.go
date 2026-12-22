@@ -96,16 +96,16 @@ func main() {
 		os.Exit(checkConfig(os.Stdout))
 	}
 
-	serveWith := func(ctx context.Context) int { return serve(ctx, interactive, replayFile) }
+	serveWith := func(ctx context.Context) int { return runProgram(ctx, interactive, replayFile) }
 	if code, isService := runAsService(serveWith); isService {
 		os.Exit(code)
 	}
 	os.Exit(serveWith(context.Background()))
 }
 
-// serve runs the program until a signal or the end of parent, and returns the
+// runProgram runs the program until a signal or the end of parent, and returns the
 // exit code.
-func serve(parent context.Context, interactive bool, replayFile string) int {
+func runProgram(parent context.Context, interactive bool, replayFile string) int {
 	if logFilePath != "" {
 		file, err := openLogFile(logFilePath)
 		if err != nil {

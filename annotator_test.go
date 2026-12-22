@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"net/http"
 	"slices"
@@ -21,7 +22,7 @@ func TestADSBExchangeHangUpIsAnError(t *testing.T) {
 	f.respond = func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
 	pointADSBAt(t, f)
 	a := ADSBExchangeAnnotator{APIKey: "made-up"}
-	if _, err := a.Annotate(receivedMessage()); err == nil {
+	if _, err := a.Annotate(newStore(), receivedMessage()); err == nil {
 		t.Error("no error when the server hangs up")
 	}
 }
@@ -36,7 +37,7 @@ func serveJSON(t *testing.T, body string) *fakeServer {
 
 func TestTar1090AircraftOnTheGround(t *testing.T) {
 	f := serveJSON(t, `{"aircraft":[{"r":"N00009","alt_baro":"ground"},{"r":"N-00001","alt_baro":"ground","squawk":"1200"}]}`)
-	m, err := Tar1090Annotator{URL: f.URL}.Annotate(receivedMessage())
+	m, err := Tar1090Annotator{URL: f.URL}.Annotate(newStore(), receivedMessage())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +51,7 @@ func TestTar1090AircraftOnTheGround(t *testing.T) {
 
 func TestADSBExchangeAltitudeOnTheGround(t *testing.T) {
 	pointADSBAt(t, serveJSON(t, `{"ac":[{"r":"N00001","alt_baro":"ground","squawk":"1200"}]}`))
-	m, err := ADSBExchangeAnnotator{APIKey: "made-up"}.Annotate(receivedMessage())
+	m, err := ADSBExchangeAnnotator{APIKey: "made-up"}.Annotate(newStore(), receivedMessage())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,12 +64,12 @@ func TestADSBExchangeAltitudeOnTheGround(t *testing.T) {
 func TestAbsentValuesGiveNoFields(t *testing.T) {
 	aircraft := `{"r":"N00001","hex":"abc123","gs":null}`
 	f := serveJSON(t, `{"aircraft":[`+aircraft+`]}`)
-	tar, err := Tar1090Annotator{URL: f.URL}.Annotate(receivedMessage())
+	tar, err := Tar1090Annotator{URL: f.URL}.Annotate(newStore(), receivedMessage())
 	if err != nil {
 		t.Fatal(err)
 	}
 	pointADSBAt(t, serveJSON(t, `{"ac":[`+aircraft+`,{"r":"N00002","lat":1,"lon":2,"gs":3}]}`))
-	adsb, err := ADSBExchangeAnnotator{APIKey: "made-up"}.Annotate(receivedMessage())
+	adsb, err := ADSBExchangeAnnotator{APIKey: "made-up"}.Annotate(newStore(), receivedMessage())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,11 +93,11 @@ func bothAnnotators(t *testing.T, tarBody, adsbBody, reference string) map[strin
 	t.Helper()
 	pointADSBAt(t, serveJSON(t, adsbBody))
 	f := serveJSON(t, tarBody)
-	tar, err := Tar1090Annotator{URL: f.URL, ReferenceGeolocation: reference}.Annotate(receivedMessage())
+	tar, err := Tar1090Annotator{URL: f.URL, ReferenceGeolocation: reference}.Annotate(newStore(), receivedMessage())
 	if err != nil {
 		t.Fatal(err)
 	}
-	adsb, err := ADSBExchangeAnnotator{APIKey: "made-up", ReferenceGeolocation: reference}.Annotate(receivedMessage())
+	adsb, err := ADSBExchangeAnnotator{APIKey: "made-up", ReferenceGeolocation: reference}.Annotate(newStore(), receivedMessage())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,12 +130,12 @@ func TestNoPositionLeavesEarlierOneAlone(t *testing.T) {
 		earlier := receivedMessage()
 		earlier[ACARSProcessorPrefix+"AircraftLatitude"] = 12.0
 		f := serveJSON(t, `{"aircraft":[`+entry+`]}`)
-		m, err := Tar1090Annotator{URL: f.URL, ReferenceGeolocation: "1,1"}.Annotate(earlier)
+		m, err := Tar1090Annotator{URL: f.URL, ReferenceGeolocation: "1,1"}.Annotate(newStore(), earlier)
 		if err != nil {
 			t.Fatal(err)
 		}
 		pointADSBAt(t, serveJSON(t, `{"ac":[`+entry+`]}`))
-		adsb, err := ADSBExchangeAnnotator{APIKey: "made-up", ReferenceGeolocation: "1,1"}.Annotate(receivedMessage())
+		adsb, err := ADSBExchangeAnnotator{APIKey: "made-up", ReferenceGeolocation: "1,1"}.Annotate(newStore(), receivedMessage())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -154,7 +155,7 @@ func TestNoPositionLeavesEarlierOneAlone(t *testing.T) {
 func TestBadReferenceGeolocationGivesNoDistance(t *testing.T) {
 	for _, reference := range []string{"", "1", "1,east", "91,0", "0,181", "NaN,0"} {
 		f := serveJSON(t, `{"aircraft":[`+oneDegreeNorth+`]}`)
-		m, err := Tar1090Annotator{URL: f.URL, ReferenceGeolocation: reference}.Annotate(receivedMessage())
+		m, err := Tar1090Annotator{URL: f.URL, ReferenceGeolocation: reference}.Annotate(newStore(), receivedMessage())
 		if (err == nil) != (reference == "") {
 			t.Errorf("%q: error = %v", reference, err)
 		}
@@ -169,7 +170,7 @@ func TestBadReferenceGeolocationGivesNoDistance(t *testing.T) {
 
 func TestTar1090LastPosition(t *testing.T) {
 	f := serveJSON(t, `{"aircraft":[{"r":"N00001","lastPosition":{"lat":1,"lon":2,"seen_pos":90}}]}`)
-	m, err := Tar1090Annotator{URL: f.URL}.Annotate(receivedMessage())
+	m, err := Tar1090Annotator{URL: f.URL}.Annotate(newStore(), receivedMessage())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +182,7 @@ func TestTar1090LastPosition(t *testing.T) {
 func TestTar1090URL(t *testing.T) {
 	for _, suffix := range []string{"", "/", "/tar1090/"} {
 		f := serveJSON(t, `{}`)
-		if _, err := (Tar1090Annotator{URL: f.URL + suffix}).Annotate(receivedMessage()); err != nil {
+		if _, err := (Tar1090Annotator{URL: f.URL + suffix}).Annotate(newStore(), receivedMessage()); err != nil {
 			t.Fatal(err)
 		}
 		want := strings.TrimSuffix(suffix, "/") + "/data/aircraft.json"
@@ -194,7 +195,7 @@ func TestTar1090URL(t *testing.T) {
 // alt_geom is the altitude; nic_baro is an integrity flag.
 func TestADSBExchangeAltitude(t *testing.T) {
 	pointADSBAt(t, serveJSON(t, `{"ac":[{"r":"N00001","alt_geom":35100,"alt_baro":35000,"nic_baro":1}]}`))
-	m, err := ADSBExchangeAnnotator{APIKey: "made-up"}.Annotate(receivedMessage())
+	m, err := ADSBExchangeAnnotator{APIKey: "made-up"}.Annotate(newStore(), receivedMessage())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +240,7 @@ func TestADSBExchangeTailInURL(t *testing.T) {
 		}
 		pointADSBAt(t, f)
 		m := APMessage{ACARSProcessorPrefix + "TailCode": tail}
-		if _, err := (ADSBExchangeAnnotator{APIKey: "made-up"}).Annotate(m); err != nil {
+		if _, err := (ADSBExchangeAnnotator{APIKey: "made-up"}).Annotate(newStore(), m); err != nil {
 			t.Fatal(err)
 		}
 		if !slices.Equal(asked, want) {
@@ -252,7 +253,7 @@ func TestADSBExchangeTailInURL(t *testing.T) {
 // has none.
 func TestTar1090PunctuationTailMatchesNothing(t *testing.T) {
 	f := serveJSON(t, `{"aircraft":[{"hex":"abc123","squawk":"1200"}]}`)
-	m, err := Tar1090Annotator{URL: f.URL}.Annotate(APMessage{ACARSProcessorPrefix + "TailCode": "-"})
+	m, err := Tar1090Annotator{URL: f.URL}.Annotate(newStore(), APMessage{ACARSProcessorPrefix + "TailCode": "-"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +275,7 @@ func TestTar1090MatchesByICAOAddress(t *testing.T) {
 		"unknown address":           {"N00001", "AAAAAA", "1111"},
 		"neither":                   {"", "AAAAAA", nil},
 	} {
-		m, err := Tar1090Annotator{URL: f.URL}.Annotate(APMessage{
+		m, err := Tar1090Annotator{URL: f.URL}.Annotate(newStore(), APMessage{
 			ACARSProcessorPrefix + "TailCode": tc.tail,
 			ACARSProcessorPrefix + "ICAO":     tc.icao,
 		})
@@ -297,7 +298,7 @@ func annotate(t *testing.T, a Annotator, body string) APMessage {
 		tar1090.URL = f.URL
 		a = tar1090
 	}
-	m, err := a.Annotate(receivedMessage())
+	m, err := a.Annotate(newStore(), receivedMessage())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,6 +334,50 @@ func TestDefaultFieldsMatchEmittedKeys(t *testing.T) {
 		only := ACARSProcessorPrefix + "AircraftLatitude"
 		if got := annotate(t, tc.build([]string{only}), tc.body); len(got) != 1 || got[only] == nil {
 			t.Errorf("%s: selecting %s gave %v", name, only, got)
+		}
+	}
+}
+
+// Both services pad the callsign to eight characters.
+func TestCallsignIsTrimmed(t *testing.T) {
+	useConfig(t, Config{})
+	body := `{"r":"N00001","flight":"XXA12   "}`
+	tar := annotate(t, Tar1090Annotator{}, `{"aircraft":[`+body+`]}`)
+	// The old name is carried for one release.
+	for _, name := range []string{"Tar1090Annotator.Callsign", "Tar1090Annotator.AircraftTailCode"} {
+		if tar[name] != "XXA12" {
+			t.Errorf("%s = %q, want XXA12", name, tar[name])
+		}
+	}
+	adsb := annotate(t, ADSBExchangeAnnotator{APIKey: "made-up"}, `{"ac":[`+body+`]}`)
+	if got := adsb["ADSBExchangeAnnotator.Aircraft.[0].FlightNumber"]; got != "XXA12" {
+		t.Errorf("ADS-B Exchange callsign = %q, want XXA12", got)
+	}
+}
+
+// A degree of longitude on the equator is 111.319 km on the WGS84 ellipsoid,
+// and a degree of latitude from it 110.574 km.
+func TestTar1090Distance(t *testing.T) {
+	useConfig(t, Config{})
+	p := ACARSProcessorPrefix
+	for name, tc := range map[string]struct {
+		lat, lon, km float64
+	}{
+		"east":  {0, 1, 111.319},
+		"west":  {0, -1, 111.319},
+		"north": {1, 0, 110.574},
+		"south": {-1, 0, 110.574},
+	} {
+		body := fmt.Sprintf(`{"aircraft":[{"r":"N00001","lat":%v,"lon":%v}]}`, tc.lat, tc.lon)
+		got := annotate(t, Tar1090Annotator{ReferenceGeolocation: "0,0"}, body)
+		for field, want := range map[string]float64{
+			"AircraftDistanceKm": tc.km,
+			"AircraftDistanceMi": tc.km / 1.609344,
+			"AircraftDistanceNm": tc.km / 1.852,
+		} {
+			if value, _ := got[p+field].(float64); math.Abs(value-want) > 0.05 {
+				t.Errorf("%s: %s = %v, want %.3f", name, field, got[p+field], want)
+			}
 		}
 	}
 }

@@ -32,7 +32,7 @@ func startSending(t *testing.T) (q *messageQueue, stop, cancelWork context.Cance
 		t.Fatal(err)
 	}
 	for range 2 {
-		ingest("test", []byte(strings.TrimSpace(line(madeUpACARS, "MADE UP"))), q, q.add)
+		ingest("test", "", []byte(strings.TrimSpace(line(madeUpACARS, "MADE UP"))), q, q.add)
 	}
 	select {
 	case <-f.requests:
@@ -68,7 +68,7 @@ func TestShutdownFinishesWorkInFlight(t *testing.T) {
 		t.Error("the database is still open")
 	}
 	logs := captureLogs(t)
-	ingest("stdin", []byte(strings.TrimSpace(line(madeUpACARS, "TOO LATE"))), q, q.addWait)
+	ingest("stdin", "", []byte(strings.TrimSpace(line(madeUpACARS, "TOO LATE"))), q, q.addWait)
 	if strings.Contains(logs.String(), "unable to save") {
 		t.Error("wrote after closing")
 	}
