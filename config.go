@@ -533,7 +533,7 @@ type ProcessingStep struct {
 type FilterStep struct {
 	// Built-in filters
 	Builtin BuiltinFilter
-	// Ask a language model whether a message matches what you describe. It runs after the built-in filters.
+	// Ask a language model whether a message matches what you describe. It runs after the built-in filters. It drops a message with no text without asking, unless Shadow is set.
 	LLM LLMFilter
 	// Remove all but these fields for this filter step. You can have a filter step that only selects fields.
 	SelectedFields []string

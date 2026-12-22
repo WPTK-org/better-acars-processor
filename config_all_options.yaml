@@ -357,7 +357,7 @@ Steps:
             LLMProcessedNumberAbove: 1
             # Only process messages whose ACARSProcessor.LLMProcessedNumber is less than this (0: off).
             LLMProcessedNumberBelow: 80
-        # Ask a language model whether a message matches what you describe. It runs after the built-in filters.
+        # Ask a language model whether a message matches what you describe. It runs after the built-in filters. It drops a message with no text without asking, unless Shadow is set.
         LLM:
             # Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1.
             URL: http://127.0.0.1:11434/v1

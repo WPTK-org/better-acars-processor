@@ -1914,7 +1914,7 @@
         },
         "LLM": {
           "$ref": "#/$defs/LLMFilter",
-          "description": "Ask a language model whether a message matches what you describe. It runs after the built-in filters."
+          "description": "Ask a language model whether a message matches what you describe. It runs after the built-in filters. It drops a message with no text without asking, unless Shadow is set."
         },
         "SelectedFields": {
           "items": {

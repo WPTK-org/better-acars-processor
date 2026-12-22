@@ -53,6 +53,9 @@ The filter asks for `interesting` (true or false), `score` (0 to 100),
 `category` and `reason`. It keeps a message when `interesting` is true, and the
 log names the score, category and reason.
 
+A message with no text, or only blank space, is dropped without asking the model,
+as in 1.x. `Shadow: true` keeps it.
+
 The annotator adds these fields, each also under `ACARSProcessor.`:
 
 | Field | Holds |
