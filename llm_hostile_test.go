@@ -348,3 +348,31 @@ func TestLLMSavedMessagesAndTheWait(t *testing.T) {
 		}
 	}
 }
+
+// A model is sent the label and the text and nothing that was looked up, so its
+// reply cannot carry a route or anything else kept from a public receiver.
+func TestLLMIsSentOnlyLabelAndText(t *testing.T) {
+	s := llmEnv(t, LLMSettings{})
+	server := fakeModel(t, annotation("x"))
+	m := receivedMessage()
+	m[ACARSProcessorPrefix+"Label"] = "H1"
+	for _, field := range []string{
+		"AirframesAnnotator.Origin", "AirframesAnnotator.Destination", "ADSBdbAnnotator.Route.Destination.ICAOCode",
+		"FAAAnnotator.OwnerName", "WeatherAnnotator.METAR", ACARSProcessorPrefix + "DestinationAirport",
+	} {
+		m[field] = "LOOKEDUP"
+	}
+	// The filter refuses this reply, which is an annotator's: only what was
+	// sent matters here.
+	_, _ = llmAnnotator(server.URL).Annotate(s, m)
+	_, _, _ = llmFilter(server.URL).Filter(s, m)
+	if len(server.all()) != 2 {
+		t.Fatalf("%d requests", len(server.all()))
+	}
+	for _, request := range server.all() {
+		_, data, _ := strings.Cut(sentChat(t, request).Messages[1].Content, "\n")
+		if data != `{"label":"H1","message_text":"MADE UP MESSAGE"}` || strings.Contains(request.Body, "LOOKEDUP") {
+			t.Errorf("sent %s", request.Body)
+		}
+	}
+}
