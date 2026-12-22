@@ -1,10 +1,11 @@
 # better-acars-processor
 
-Airplanes send short text messages to the ground, and if you have your own radio
-receiver you can catch them. A lot of it is machines talking to machines.
-better-acars-processor picks out the ones you care about and sends them
-somewhere you'll see them, like a Discord channel, with the plane's distance from
-you if you want it. It runs in Docker or as a single program.
+Airliners text the ground all day: gate changes, weather requests, maintenance
+faults. With a radio receiver and a decoder you can catch those messages, but
+they arrive as a firehose, much of it machine readouts. better-acars-processor
+sits between your decoder and wherever you want to read them. You give it a list
+of steps: throw out the noise, look up where the plane is, then send what's left
+to Discord, Mastodon, Telegram, a webhook or a file.
 
 [![ci](https://github.com/WPTK-org/better-acars-processor/actions/workflows/ci.yaml/badge.svg)](https://github.com/WPTK-org/better-acars-processor/actions/workflows/ci.yaml) [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
@@ -12,16 +13,27 @@ you if you want it. It runs in Docker or as a single program.
 
 ## Why the name change
 
-All of the features of the original acars-processor, without the bugs and
-pretentiousness about AI. Enjoy better-acars-processor without a scolding!
+It's acars-processor without the bugs, and without the lecture about AI. Run it,
+enjoy it, and nobody will scold you.
 
 It's a fork of [tyzbit/acars-processor](https://github.com/tyzbit/acars-processor).
 Coming from that one? Read [UPGRADING.md](UPGRADING.md) first.
 
+## Improvements over the original acars-processor
+
+- 50 bugs fixed, plus 29 reliability problems.
+- 19 security fixes and hardening changes, and 15 dependency alerts closed.
+- More than 30 new features, including Telegram, Matrix, Bluesky and MQTT
+  output, free ADS-B lookups, a daily digest, dry runs and a Windows service.
+- AI filtering and annotation, rebuilt. Lands after 3.0.
+- An actual GUI. Also after 3.0.
+- A revolutionary policy of letting you use your own software however you want.
+  What you do with it is between you and your receiver.
+
 ## Install
 
-You need Docker, decoders such as acarsdec or dumpvdl2, and an ADS-B receiver
-that serves Beast data.
+You need Docker, an ACARS or VDLM2 decoder (acarsdec or dumpvdl2, say), and an
+ADS-B receiver such as readsb or dump1090 so it can tell where the planes are.
 
 ```sh
 git clone https://github.com/WPTK-org/better-acars-processor
@@ -50,4 +62,4 @@ More: [other ways to install](docs/install.md) ·
 ## License
 
 [GNU GPL version 3](LICENSE). Since 2026-12-21 this has been a modified version
-of tyzbit/acars-processor; [CHANGELOG.md](CHANGELOG.md) says what changed.
+of tyzbit/acars-processor.
