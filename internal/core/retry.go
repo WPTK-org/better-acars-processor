@@ -49,7 +49,7 @@ func SendWithRetry(repeatable bool, stop <-chan struct{}, send func() error) err
 		waited += wait
 		log.Debug(Aside("send failed, trying again in %s: %s", wait, err))
 		select {
-		case <-ShutdownContext.Done():
+		case <-Shutdown().Done():
 			return &PendingError{err}
 		case <-stop:
 			return &PendingError{err}
@@ -110,6 +110,9 @@ type RefuseRateLimits struct{}
 
 func (RefuseRateLimits) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := BaseTransport().RoundTrip(req)
+	if err == nil {
+		NoteReplyStatus(req.Context(), resp.StatusCode)
+	}
 	if err != nil || resp.StatusCode != http.StatusTooManyRequests {
 		return resp, err
 	}

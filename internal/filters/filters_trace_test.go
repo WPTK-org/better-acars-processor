@@ -51,7 +51,7 @@ func TestFilterRowRescued(t *testing.T) {
 	if filtered || sure || len(rows) != 1 {
 		t.Fatalf("filtered %v, sure %v, rows %+v", filtered, sure, rows)
 	}
-	if r := rows[0]; !r.Rescued || r.Result != core.ResultPassed || r.Option != "MinTextLength" || r.Detail != "1 conditions" {
+	if r := rows[0]; !r.Rescued || r.Result != core.ResultPassed || r.Option != "MinTextLength" || r.Detail != "1 condition" {
 		t.Errorf("row %+v", r)
 	}
 }
@@ -112,5 +112,39 @@ func TestCooldownDetailIsCleaned(t *testing.T) {
 	}
 	if len([]rune(rows[0].Detail)) != core.RemoteTextLimit {
 		t.Errorf("detail %q", rows[0].Detail)
+	}
+}
+
+// The detail of a rescued row counts the conditions of Unless in words.
+func TestUnlessDetailWording(t *testing.T) {
+	for want, unless := range map[string]filters.BuiltinFilter{
+		"1 condition":  {TailCode: "N00001"},
+		"2 conditions": {TailCode: "N00001", MinTextLength: 3},
+	} {
+		step := filters.FilterStep{Builtin: filters.BuiltinFilter{MinTextLength: 30}, Unless: &unless}
+		var rows []core.TraceRow
+		_, _, _, _ = step.RunTraced(nil, core.APMessage{p + "MessageText": "MADE UP", p + "TailCode": "N00001"}, core.Sighting{}, &rows)
+		if len(rows) != 1 || !rows[0].Rescued || rows[0].Detail != want {
+			t.Errorf("want %q: rows %+v", want, rows)
+		}
+	}
+}
+
+// A reason is put in parentheses by its caller, so it has none of its own when
+// no option filtered, and the name and the row carry the cleaned text.
+func TestReasonHasNoNestedParentheses(t *testing.T) {
+	for name, r := range map[string]filters.BuiltinResult{
+		"result inverted": {InvertedResult: true},
+		"inverted":        {Inverted: true},
+		"both":            {Inverted: true, InvertedResult: true},
+	} {
+		if got := r.Reason(); strings.ContainsAny(got, "()") {
+			t.Errorf("%s: %q has parentheses", name, got)
+		}
+	}
+	step := filters.FilterStep{Builtin: filters.BuiltinFilter{InvertResult: true, MinTextLength: 3}}
+	name, filtered, _, _ := step.RunTraced(nil, core.APMessage{p + "MessageText": "MADE UP"}, core.Sighting{}, nil)
+	if !filtered || strings.Contains(name, "((") {
+		t.Errorf("filtered %v, name %q", filtered, name)
 	}
 }

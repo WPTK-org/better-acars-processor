@@ -106,7 +106,18 @@ func SendTo(s *core.Store, a core.Receiver, d core.Delivery) error {
 		}
 		began := time.Now()
 		d.Ref.TakeStatus()
+		// A panic in the receiver leaves the try open: it is closed as failed, and
+		// not retried, so that the trace can settle. The panic goes on, with its
+		// stack, to whatever recovers it.
+		returned := false
+		defer func() {
+			if !returned {
+				d.Ref.AddTry(core.TryOf(began, d.Ref.TakeStatus(), errors.New("the receiver panicked")))
+				d.Ref.Result(core.ResultFailed, false)
+			}
+		}()
 		postID, err = a.Send(s, d)
+		returned = true
 		d.Ref.AddTry(core.TryOf(began, d.Ref.TakeStatus(), err))
 		return err
 	})

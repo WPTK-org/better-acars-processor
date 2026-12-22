@@ -3,6 +3,7 @@ package filters_test
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -45,9 +46,17 @@ func TestBuiltinDetailsArePlain(t *testing.T) {
 		{},
 		{p + "MessageText": "cat zzzqx bird", p + "Label": "H1", p + "Kind": "ACARS", p + "TailCode": "N00001", p + "From": "Aircraft"},
 		{p + "MessageText": "COFFEE AND LAV", p + "FlightNumber": "XX0001", p + "StationId": "ST1", p + "AircraftDistanceNm": 50.0, p + "AircraftDistanceMi": 57.0, p + "SignalLeveldB": -20.0},
+		// What only a decoded message or an annotator brings.
+		{
+			p + "MessageText": "made up text", p + "UnixTimestamp": int64(1), p + "LLMProcessedNumber": int64(5), p + "FrequencyMHz": 131.55,
+			"ACARSMessage.ASSStatus": "x", "ACARSMessage.More": true, "ACARSMessage.ErrorCode": 9.0,
+			"ADSBAnnotator.Squawk": "1200", "ADSBAnnotator.Emergency": "none", "ADSBAnnotator.Military": false, "ADSBAnnotator.Interesting": false,
+			"WatchlistAnnotator.Hit": false, "WatchlistAnnotator.Category": "Zzz",
+		},
 	}
 	// PreviousMessageSimilarity reads the saved messages.
 	testutil.NewTestDB(t)
+	testutil.CompiledPattern(t, "x")
 	var gives, never []string
 	for name, fn := range filters.BuiltinFilterFunctions {
 		f := filters.BuiltinFilter{}
@@ -84,12 +93,20 @@ func TestBuiltinDetailsArePlain(t *testing.T) {
 	// nothing, or one that gains a phrase, changes these lists and fails here.
 	slices.Sort(gives)
 	slices.Sort(never)
+	conditions := builtinConditions()
+	if len(conditions) != len(filters.BuiltinFilterFunctions) {
+		t.Errorf("%d conditions are set in a BuiltinFilter, %d have a function", len(conditions), len(filters.BuiltinFilterFunctions))
+	}
+	reached := len(filters.BuiltinFilterFunctions) - len(never)
+	t.Logf("%d of %d conditions reached, %d named in unreachable", reached, len(conditions), len(unreachable))
+	if want := len(conditions) - len(unreachable); reached != want {
+		t.Errorf("%d conditions reached, want %d: %v could not be run", reached, want, never)
+	}
 	if want := []string{"DictionaryPhraseLengthMinimum", "Fields"}; !slices.Equal(gives, want) {
 		t.Errorf("conditions with a detail: %v", gives)
 	}
-	// These read fields only a decoded message has, or need set-up the test does not make.
-	if want := []string{"ASSStatus", "DuplicateWindowSeconds", "Emergency", "EmergencyStatus", "Expression", "Frequency", "Interesting", "LLMProcessedNumberAbove", "LLMProcessedNumberBelow", "MaxAgeSeconds", "MaximumDecodeErrors", "Military", "More", "RequireAllRegexMatches", "RequireRegexMatches", "Squawks", "WatchlistCategories", "WatchlistHit", "WordAlerts"}; !slices.Equal(never, want) {
-		t.Errorf("conditions this test could not run: %v", never)
+	if want := slices.Sorted(maps.Keys(unreachable)); !slices.Equal(never, want) {
+		t.Errorf("conditions this test could not run: %v, want %v", never, want)
 	}
 }
 
@@ -185,7 +202,30 @@ func TestInvertResultRow(t *testing.T) {
 		t.Errorf("name %q", name)
 	}
 	_, reason, _ := step.Builtin.Filter(nil, core.APMessage{p + "MessageText": "MADE UP"})
-	if !strings.Contains(reason, "(result inverted)") {
+	if reason != "result inverted" {
 		t.Errorf("reason %q", reason)
 	}
+}
+
+// unreachable are the conditions this test cannot run, and why.
+var unreachable = map[string]string{
+	"DuplicateWindowSeconds": "it remembers messages in memory that only a loaded filter sets up",
+	"Expression":             "its program is compiled when the config is loaded",
+}
+
+// builtinConditions are the names of the checks of a BuiltinFilter that are not
+// deprecated: its exported fields except the settings and the old names that
+// are kept out of the config.
+func builtinConditions() (names []string) {
+	typ := reflect.TypeFor[filters.BuiltinFilter]()
+	for i := range typ.NumField() {
+		field := typ.Field(i)
+		switch {
+		case !field.IsExported(), field.Tag.Get("yaml") == "-":
+		case slices.Contains([]string{"FilterOnFailure", "Invert", "InvertResult"}, field.Name):
+		default:
+			names = append(names, field.Name)
+		}
+	}
+	return names
 }

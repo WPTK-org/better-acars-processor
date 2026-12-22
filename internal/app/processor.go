@@ -42,7 +42,7 @@ func StartWorkers(ctx context.Context, running *sync.WaitGroup, apm chan core.AP
 // Work is one worker. A stop (ctx) lets it finish its message; shutdownContext
 // is what cancels that too.
 func Work(ctx context.Context, apm chan core.APMessageQeueueItem, process Processor) {
-	for ctx.Err() == nil && core.ShutdownContext.Err() == nil {
+	for ctx.Err() == nil && core.Shutdown().Err() == nil {
 		var message core.APMessageQeueueItem
 		var open bool
 		select {
@@ -51,13 +51,13 @@ func Work(ctx context.Context, apm chan core.APMessageQeueueItem, process Proces
 		case message, open = <-apm:
 		}
 		// Both may have been ready, and the select picks either.
-		if !open || ctx.Err() != nil || core.ShutdownContext.Err() != nil {
+		if !open || ctx.Err() != nil || core.Shutdown().Err() != nil {
 			return
 		}
 		*message.Message.Row().Started = time.Now()
 		unsent := recoverProcessing(message, process)
 		// A stop cancels the sends, so leave the message for the next start.
-		if core.ShutdownContext.Err() != nil {
+		if core.Shutdown().Err() != nil {
 			return
 		}
 		if unsent {
@@ -324,7 +324,7 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 	}
 	// Running the message again would post to the receiver the kill switch
 	// skipped, so it is done with now, also when a stop cut a send short.
-	if skipped && (unsent || core.ShutdownContext.Err() != nil) {
+	if skipped && (unsent || core.Shutdown().Err() != nil) {
 		log.Warn(core.Attention("the public kill switch skipped a receiver for this message, so the send that failed will not be tried again"))
 		MarkProcessed(message)
 		unsent = false
