@@ -1,0 +1,1 @@
+{"vdl2":{"avlc":{"cr":"Command","src":{"addr":"ABC001","type":"Aircraft"},"dst":{"addr":"DEF002","type":"Ground station"},"frame_type":"I","x25":{"pkt_type_name":"Data","clnp":{"cotp":{"cpdlc":{"err":false,"msg":"made up"}}}}},"freq":136975000,"sig_level":-30,"station":"TEST-STATION","t":{"sec":1760000103,"usec":0}}}

@@ -13,7 +13,7 @@ func TestDatabaseKeepsACARSMessage(t *testing.T) {
 	want := decodeACARS(t, `{"timestamp":1760000000.5,"station_id":"TEST-STATION","channel":1,"freq":131.55,
 		"level":-12.5,"error":1,"mode":"2","label":"H1","block_id":"3","tail":"N00001","flight":"XX0001",
 		"msgno":"M01A","text":"MADE UP MESSAGE","assstat":"made up",
-		"app":{"name":"decoder","version":"1","proxied":true,"proxied_by":"router"}}`)
+		"app":{"name":"decoder","ver":"1","proxied":true,"proxied_by":"router"}}`)
 	m := want
 	if err := db.Create(&m).Error; err != nil {
 		t.Fatal(err)
@@ -23,8 +23,6 @@ func TestDatabaseKeepsACARSMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	got.Model, got.ProcessingStartedAt, got.ProcessingFinishedAt = gorm.Model{}, time.Time{}, time.Time{}
-	// An empty `ack` column reads back as a nil pointer, not nil (B38).
-	got.Acknowledge = nil
 	if got != want {
 		t.Errorf("read back\n%+v\nwant\n%+v", got, want)
 	}
@@ -48,7 +46,6 @@ func TestDatabaseKeepsVDLM2Message(t *testing.T) {
 		t.Fatal(err)
 	}
 	got.Model, got.ProcessingStartedAt, got.ProcessingFinishedAt = gorm.Model{}, time.Time{}, time.Time{}
-	got.VDL2.AVLC.ACARS.Acknowledge = nil
 	// shortcut: source and destination share columns, so the source is not
 	// stored (B22); compare it once it has its own.
 	got.VDL2.AVLC.Source = want.VDL2.AVLC.Source

@@ -1,0 +1,1 @@
+{"vdl2":{"avlc":{"cr":"Command","src":{"addr":"DEF002","type":"Ground station"},"dst":{"addr":"ABC001","type":"Aircraft"},"frame_type":"U","xid":{"type":"XID_CMD_LPM","vdl_params":[{"name":"made up","value":1}]}},"freq":136975000,"sig_level":-30,"noise_level":-47,"station":"TEST-STATION","t":{"sec":1760000102,"usec":0}}}

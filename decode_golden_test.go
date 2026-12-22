@@ -1,7 +1,7 @@
 package main
 
 import (
-	"io"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -11,12 +11,6 @@ import (
 func goldenFields(m APMessage) APMessage {
 	for key, value := range m {
 		switch {
-		// shortcut: how `ack` is flattened is B38; compare it once that is settled.
-		case strings.HasSuffix(key, ".Acknowledge"):
-			delete(m, key)
-		// shortcut: From is guessed from the flight number (B36).
-		case key == ACARSProcessorPrefix+"From":
-			delete(m, key)
 		// shortcut: links built from an empty tail code are B39.
 		case strings.HasSuffix(key, "Link") && m[ACARSProcessorPrefix+"TailCode"] == "" && value != "":
 			delete(m, key)
@@ -59,30 +53,20 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func TestPreparePhotoLinks(t *testing.T) {
+// Receiving a message asks nothing of an outside service. The photo keys stay,
+// empty, for the lookup that runs after the filters.
+func TestPrepareMakesNoRequest(t *testing.T) {
 	useConfig(t, Config{})
 	old := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = old })
-	var asked []string
 	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		asked = append(asked, r.URL.String())
-		body := `{"photos":[{"thumbnail_large":{"src":"https://example.invalid/thumb.jpg"},"link":"https://example.invalid/photo"}]}`
-		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+		t.Errorf("asked for %s", r.URL)
+		return nil, errors.New("no network")
 	})
 
 	acars := decodeACARS(t, `{"tail":".N00001"}`).Prepare()
 	vdlm2 := decodeVDLM2(t, `{"vdl2":{"avlc":{"acars":{"reg":".N00001"}}}}`).Prepare()
-	for kind, m := range map[string]APMessage{"acars": acars, "vdlm2": vdlm2} {
-		if got := m[ACARSProcessorPrefix+"ThumbnailLink"]; got != "https://example.invalid/thumb.jpg" {
-			t.Errorf("%s ThumbnailLink = %v", kind, got)
-		}
-		if got := m[ACARSProcessorPrefix+"ImageLink"]; got != "https://example.invalid/photo" {
-			t.Errorf("%s ImageLink = %v", kind, got)
-		}
-	}
-	for _, url := range asked {
-		if url != "https://api.planespotters.net/pub/photos/reg/N00001" {
-			t.Errorf("asked for %s", url)
-		}
+	for _, m := range []APMessage{acars, vdlm2} {
+		common(t, m, map[string]any{"ThumbnailLink": "", "ImageLink": ""})
 	}
 }

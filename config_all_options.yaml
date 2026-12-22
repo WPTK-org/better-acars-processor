@@ -14,7 +14,7 @@ ACARSProcessorSettings:
         Type: sqlite
         # Connection string (if using an external database)
         ConnectionString: user:pass@tcp(127.0.0.1:3306)/dbname?charset=utf8mb4&parseTime=True&loc=Local
-        # Path to the database file (if using SQLITE). If set to an empty string (""), database will be in-memory only.
+        # Path to the database file (if using SQLITE). Unset or "" means ./messages.db; ":memory:" keeps the database in memory.
         SQLiteDatabasePath: ./messages.db
     # Set logging verbosity.
     LogLevel: info
@@ -29,7 +29,7 @@ ACARSProcessorSettings:
         # ACARS-specific settings when connecting to ACARSHub.
         ACARS:
             # IP or DNS to your ACARSHub instance serving JSON data from a particular port.
-            Host: acarshub
+            Host: acars_router
             # ACARS JSON port.
             Port: 15550
             # Only provide these fields to configured steps.
@@ -45,76 +45,128 @@ ACARSProcessorSettings:
                 - ACARSMessage.App.Version
                 - ACARSMessage.BlockID
                 - ACARSMessage.Channel
+                - ACARSMessage.Departure
+                - ACARSMessage.Destination
+                - ACARSMessage.ETA
                 - ACARSMessage.ErrorCode
                 - ACARSMessage.FlightNumber
                 - ACARSMessage.FrequencyMHz
+                - ACARSMessage.From
+                - ACARSMessage.GateIn
+                - ACARSMessage.GateOut
+                - ACARSMessage.HasACARS
+                - ACARSMessage.ICAO
+                - ACARSMessage.Kind
                 - ACARSMessage.Label
+                - ACARSMessage.Libacars
+                - ACARSMessage.MFI
                 - ACARSMessage.MessageNumber
                 - ACARSMessage.MessageText
                 - ACARSMessage.Mode
                 - ACARSMessage.Model.DeletedAt.Valid
                 - ACARSMessage.Model.ID
+                - ACARSMessage.More
+                - ACARSMessage.Partial
                 - ACARSMessage.Processed
                 - ACARSMessage.SignaldBm
                 - ACARSMessage.StationID
+                - ACARSMessage.Sublabel
                 - ACARSMessage.Timestamp
+                - ACARSMessage.WheelsOff
+                - ACARSMessage.WheelsOn
                 - ACARSProcessor.ACARSDramaTailNumberLink
+                - ACARSProcessor.ARINC622
+                - ACARSProcessor.BlockID
+                - ACARSProcessor.DepartureAirport
+                - ACARSProcessor.DestinationAirport
+                - ACARSProcessor.ETA
                 - ACARSProcessor.FlightNumber
                 - ACARSProcessor.FrequencyHz
                 - ACARSProcessor.FrequencyMHz
                 - ACARSProcessor.From
+                - ACARSProcessor.GateInTime
+                - ACARSProcessor.GateOutTime
+                - ACARSProcessor.ICAO
                 - ACARSProcessor.ImageLink
+                - ACARSProcessor.Kind
                 - ACARSProcessor.Label
+                - ACARSProcessor.Libacars
+                - ACARSProcessor.MFI
+                - ACARSProcessor.MessageNumber
                 - ACARSProcessor.MessageText
                 - ACARSProcessor.Mode
+                - ACARSProcessor.Partial
                 - ACARSProcessor.PhotosLink
                 - ACARSProcessor.SignalLeveldBm
                 - ACARSProcessor.StationId
+                - ACARSProcessor.Sublabel
                 - ACARSProcessor.TailCode
                 - ACARSProcessor.ThumbnailLink
                 - ACARSProcessor.TrackingLink
                 - ACARSProcessor.TranslateLink
                 - ACARSProcessor.UnixTimestamp
+                - ACARSProcessor.WheelsOffTime
+                - ACARSProcessor.WheelsOnTime
         # VDLM2-specific settings when connecting to ACARSHub.
         VDLM2:
             # IP or DNS to your ACARSHub instance serving JSON data from a particular port.
-            Host: acarshub
+            Host: acars_router
             # VDLM2 JSON port.
             Port: 15555
             # Only provide these fields to configured steps.
             SelectedFields:
                 - ACARSProcessor.ACARSDramaTailNumberLink
+                - ACARSProcessor.ARINC622
+                - ACARSProcessor.BlockID
                 - ACARSProcessor.FlightNumber
                 - ACARSProcessor.FrequencyHz
                 - ACARSProcessor.FrequencyMHz
                 - ACARSProcessor.From
+                - ACARSProcessor.ICAO
                 - ACARSProcessor.ImageLink
+                - ACARSProcessor.Kind
                 - ACARSProcessor.Label
+                - ACARSProcessor.MFI
+                - ACARSProcessor.MessageNumber
                 - ACARSProcessor.MessageText
                 - ACARSProcessor.Mode
+                - ACARSProcessor.NoiseLevel
+                - ACARSProcessor.Partial
                 - ACARSProcessor.PhotosLink
                 - ACARSProcessor.SignalLeveldBm
                 - ACARSProcessor.StationId
+                - ACARSProcessor.Sublabel
                 - ACARSProcessor.TailCode
                 - ACARSProcessor.ThumbnailLink
                 - ACARSProcessor.TrackingLink
                 - ACARSProcessor.TranslateLink
                 - ACARSProcessor.UnixTimestamp
+                - ACARSProcessor.X25
+                - ACARSProcessor.XID
+                - VDLM2Message.From
+                - VDLM2Message.HasACARS
+                - VDLM2Message.ICAO
+                - VDLM2Message.Kind
                 - VDLM2Message.Model.DeletedAt.Valid
                 - VDLM2Message.Model.ID
+                - VDLM2Message.Partial
                 - VDLM2Message.Processed
+                - VDLM2Message.VDL2.AVLC.ACARS.ARINC622
                 - VDLM2Message.VDL2.AVLC.ACARS.Acknowledge
                 - VDLM2Message.VDL2.AVLC.ACARS.BlockID
                 - VDLM2Message.VDL2.AVLC.ACARS.CRCOK
                 - VDLM2Message.VDL2.AVLC.ACARS.Error
                 - VDLM2Message.VDL2.AVLC.ACARS.FlightNumber
                 - VDLM2Message.VDL2.AVLC.ACARS.Label
+                - VDLM2Message.VDL2.AVLC.ACARS.MFI
                 - VDLM2Message.VDL2.AVLC.ACARS.MessageNumber
                 - VDLM2Message.VDL2.AVLC.ACARS.MessageNumberSequence
                 - VDLM2Message.VDL2.AVLC.ACARS.MessageText
                 - VDLM2Message.VDL2.AVLC.ACARS.Mode
                 - VDLM2Message.VDL2.AVLC.ACARS.More
+                - VDLM2Message.VDL2.AVLC.ACARS.ReassemblyStatus
                 - VDLM2Message.VDL2.AVLC.ACARS.Registration
+                - VDLM2Message.VDL2.AVLC.ACARS.Sublabel
                 - VDLM2Message.VDL2.AVLC.CR
                 - VDLM2Message.VDL2.AVLC.Destination.Address
                 - VDLM2Message.VDL2.AVLC.Destination.Type
@@ -125,6 +177,8 @@ ACARSProcessorSettings:
                 - VDLM2Message.VDL2.AVLC.Source.Address
                 - VDLM2Message.VDL2.AVLC.Source.Status
                 - VDLM2Message.VDL2.AVLC.Source.Type
+                - VDLM2Message.VDL2.AVLC.X25
+                - VDLM2Message.VDL2.AVLC.XID
                 - VDLM2Message.VDL2.App.ACARSRouterUUID
                 - VDLM2Message.VDL2.App.ACARSRouterVersion
                 - VDLM2Message.VDL2.App.Name
@@ -144,6 +198,25 @@ ACARSProcessorSettings:
                 - VDLM2Message.VDL2.Timestamp.UnixTimestamp
         # Maximum number of requests from ACARSHub to process at once.
         MaxConcurrentRequests: 0
+        # Which messages are kept when they are received.
+        Intake:
+            # Messages with one of these ACARS labels are dropped. Unset means _d, Q0 and SQ, which carry no content. An empty list ([]) drops no labels.
+            DropLabels:
+                - _d
+                - Q0
+                - SQ
+            # Drop blocks the decoder received out of sequence. When kept (the default) they are marked partial.
+            DropOutOfSequence: false
+            # Keep blocks that are only part of a longer message, marked partial. By default only whole messages are kept.
+            KeepPartialBlocks: false
+            # Keep blocks the decoder reports as repeats of a block already received.
+            KeepDuplicateBlocks: false
+            # Keep VDLM2 frames without ACARS text that carry decoded CPDLC or ADS-C.
+            KeepCPDLC: false
+            # Keep VDLM2 XID frames (link setup and handoff).
+            KeepXID: false
+            # Keep other VDLM2 X.25 frames without ACARS text.
+            KeepX25: false
 # Actions to take on messages in the order they should be taken.
 Steps:
     - # Apply one or more filters in this step

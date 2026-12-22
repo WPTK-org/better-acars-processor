@@ -1,9 +1,7 @@
 package main
 
 import (
-	"encoding/json"
-	"fmt"
-	"io"
+	"context"
 	"net"
 	"sort"
 	"strings"
@@ -16,6 +14,8 @@ type APMessageQeueueItem struct {
 	ACARSMessage
 	VDLM2Message
 	APMessage
+	// The line the message came from, as received. Not stored.
+	Raw []byte
 }
 
 func (ac ACARSConnectionConfig) GetDefaultFields() (s []string) {
@@ -37,17 +37,17 @@ func (vc VDLM2ConnectionConfig) GetDefaultFields() (s []string) {
 }
 
 // Connects to ACARS and starts listening to messages
-func SubscribeToACARSHub(APMessageQueue chan APMessageQeueueItem) {
+func SubscribeToACARSHub(ctx context.Context, q *messageQueue) {
 	launched := false
-	if config.ACARSProcessorSettings.ACARSHub.ACARS.Host != "" && config.ACARSProcessorSettings.ACARSHub.ACARS.Port != 0 {
-		go ReadACARSHubACARSMessages(APMessageQueue)
+	hub := config.ACARSProcessorSettings.ACARSHub
+	if hub.ACARS.Host != "" && hub.ACARS.Port != 0 {
+		go readTCP(ctx, "acars", HostPort(hub.ACARS.Host, hub.ACARS.Port), q)
 		launched = true
 	}
-	if config.ACARSProcessorSettings.ACARSHub.VDLM2.Host != "" && config.ACARSProcessorSettings.ACARSHub.VDLM2.Port != 0 {
-		go ReadACARSHubVDLM2Messages(APMessageQueue)
+	if hub.VDLM2.Host != "" && hub.VDLM2.Port != 0 {
+		go readTCP(ctx, "vdlm2", HostPort(hub.VDLM2.Host, hub.VDLM2.Port), q)
 		launched = true
 	}
-	go HandleAPMessageQueue(APMessageQueue)
 	if !launched {
 		log.Warn(Attention("no acarshub subscribers set, please check configuration (%s)()", configFilePath))
 	} else {
@@ -55,105 +55,56 @@ func SubscribeToACARSHub(APMessageQueue chan APMessageQeueueItem) {
 	}
 }
 
-func ReadACARSHubACARSMessages(APMessageQueue chan APMessageQeueueItem) {
-	address := HostPort(config.ACARSProcessorSettings.ACARSHub.ACARS.Host, config.ACARSProcessorSettings.ACARSHub.ACARS.Port)
-	for {
-		log.Debug(Aside("connecting to "), Note(config.ACARSProcessorSettings.ACARSHub.ACARS.Host), Aside(" on acars json port "), Note(fmt.Sprint(config.ACARSProcessorSettings.ACARSHub.ACARS.Port)))
-		s, err := net.Dial("tcp", address)
-		if err != nil {
-			log.Error(Attention("error connecting to acars json: %v", err))
-			time.Sleep(time.Second * 1)
-			continue
-		}
-		defer s.Close()
-		log.Info(Success("connected to acarshub acars json port successfully"))
-		readJson := json.NewDecoder(io.Reader(s))
-		log.Debug(Aside("handling acars json messages"))
-		for {
-			var next ACARSMessage
-			if err := readJson.Decode(&next); err != nil {
-				// Might have connection issues, exit to reconnect
-				log.Error(Attention("error decoding acars message: %v", err))
-				break
-			}
-			log.Info(Content("new acars message received ending in \""),
-				Note(Last20Characters(next.MessageText)),
-				Content("\""))
-			if (next == ACARSMessage{}) {
-				log.Error(Attention("json message did not match expected structure, we got: "),
-					Emphasised("%+v", next))
-				continue
-			} else {
-				queueLength := len(APMessageQueue)
-				nextap := next.Prepare()
-				if msgJson, err := json.Marshal(next); err == nil {
-					log.Debug(Emphasised("new acars message content "),
-						Note("(%d already in queue)", queueLength),
-						Content(": "),
-						Aside("%s", strings.ReplaceAll(string(msgJson), "\n", "\t")))
-				}
-				db.Create(&next)
-				APMessageQueue <- APMessageQeueueItem{
-					ACARSMessage: next,
-					APMessage:    nextap,
-				}
-				continue
-			}
-		}
+// The wait before reconnecting doubles from retryMin to retryMax, and starts
+// again once a connection has delivered something.
+const (
+	retryMin = time.Second
+	retryMax = 30 * time.Second
+)
 
-		log.Warn(Attention("acars handler exited, reconnecting"))
-		time.Sleep(time.Second * 1)
+// readTCP reads JSON lines from address until ctx is cancelled, reconnecting
+// whenever the connection fails or ends.
+func readTCP(ctx context.Context, name, address string, q *messageQueue) {
+	wait := retryMin
+	for ctx.Err() == nil {
+		received, err := readSession(ctx, name, address, q)
+		if ctx.Err() != nil {
+			return
+		}
+		if received {
+			wait = retryMin
+		}
+		if err != nil {
+			log.Error(Attention("%s connection: %v", name, err))
+		}
+		log.Warn(Attention("%s disconnected, reconnecting in %s", name, wait))
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		wait = min(2*wait, retryMax)
 	}
 }
 
-func ReadACARSHubVDLM2Messages(APMessageQueue chan APMessageQeueueItem) {
-	address := HostPort(config.ACARSProcessorSettings.ACARSHub.VDLM2.Host, config.ACARSProcessorSettings.ACARSHub.VDLM2.Port)
-	for {
-		log.Debug(Aside("connecting to "), Note(config.ACARSProcessorSettings.ACARSHub.VDLM2.Host), Aside(" on vdlm2 json port "), Note(fmt.Sprint(config.ACARSProcessorSettings.ACARSHub.VDLM2.Port)))
-		s, err := net.Dial("tcp", address)
-		if err != nil {
-			log.Error(Attention("error connecting to vdlm2 json: %v", err))
-			time.Sleep(time.Second * 1)
-			break
-		}
-		defer s.Close()
-		log.Info(Success("connected to acarshub vdlm2 json port successfully"))
-		readJson := json.NewDecoder(io.Reader(s))
-		log.Debug(Aside("handling vdlm2 json messages"))
-		for {
-			var next VDLM2Message
-			if err := readJson.Decode(&next); err != nil {
-				// Might have connection issues, exit to reconnect
-				log.Error(Attention("error decoding vdlm2 message: %v", err))
-				break
-			}
-			log.Info(Content("new vdlm2 message received ending in \""),
-				Note(Last20Characters(next.VDL2.AVLC.ACARS.MessageText)),
-				Content("\""))
-			if (next == VDLM2Message{}) {
-				log.Error(Attention("json message did not match expected structure, we got: %+v", next))
-				continue
-			} else {
-				queueLength := len(APMessageQueue)
-				nextap := next.Prepare()
-				if msgJson, err := json.Marshal(next); err == nil {
-					log.Debug(Emphasised("new vdlm2 message content "),
-						Note("(%d already in queue)", queueLength),
-						Content(": "),
-						Aside("%s", strings.ReplaceAll(string(msgJson), "\n", "\t")))
-				}
-				db.Create(&next)
-				APMessageQueue <- APMessageQeueueItem{
-					VDLM2Message: next,
-					APMessage:    nextap,
-				}
-				continue
-			}
-		}
+var dialer = net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 
-		log.Warn(Attention("vdlm2 handler exited, reconnecting"))
-		time.Sleep(time.Second * 1)
+// readSession reads one connection until it ends.
+func readSession(ctx context.Context, name, address string, q *messageQueue) (received bool, err error) {
+	log.Debug(Aside("connecting to "), Note(address), Aside(" for %s json", name))
+	conn, err := dialer.DialContext(ctx, "tcp", address)
+	if err != nil {
+		return false, err
 	}
+	defer func() { _ = conn.Close() }()
+	// Closing the connection unblocks the read.
+	defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
+	log.Info(Success("connected to %s json port successfully", name))
+	err = readLines(name, conn, func(line []byte) {
+		received = true
+		ingest(name, line, q, q.add)
+	})
+	return received, err
 }
 
 // Returns Tower if the flightNumber has any text

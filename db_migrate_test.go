@@ -121,3 +121,137 @@ func TestSQLiteMigratesV203Database(t *testing.T) {
 		t.Errorf("integrity_check = %q", check)
 	}
 }
+
+// The upgrade keeps the indexes, including the one on the rebuilt table.
+func TestSQLiteUpgradeKeepsIndexesAndTypes(t *testing.T) {
+	openDB(t, copyFixtureDB(t))
+	if err := migrate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range models {
+		for _, index := range []string{"Processed", "DeletedAt"} {
+			if !db.Migrator().HasIndex(model, index) {
+				t.Errorf("%T has no index on %s", model, index)
+			}
+		}
+	}
+	var schema []string
+	db.Raw("SELECT sql FROM sqlite_master WHERE type = 'table' ORDER BY name").Scan(&schema)
+	t.Log(schema)
+}
+
+// v2.0.3 stored false and true as 0 and 1. The upgrade converts them once;
+// after that 0 and 1 are the block being acknowledged (B38).
+func TestUpgradeConvertsAcknowledgeNumbersOnce(t *testing.T) {
+	openDB(t, copyFixtureDB(t))
+	tables := []string{"acars_messages", "vdlm2_messages"}
+	for _, table := range tables {
+		for id, ack := range map[int]any{1: "0", 2: "1", 3: nil} {
+			if err := db.Exec("UPDATE "+table+" SET acknowledge = ? WHERE id = ?", ack, id).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	read := func(table string, id uint) Ack {
+		t.Helper()
+		if table == "acars_messages" {
+			var m ACARSMessage
+			if err := db.First(&m, id).Error; err != nil {
+				t.Fatal(err)
+			}
+			return m.Acknowledge
+		}
+		var m VDLM2Message
+		if err := db.First(&m, id).Error; err != nil {
+			t.Fatal(err)
+		}
+		return m.VDL2.AVLC.ACARS.Acknowledge
+	}
+
+	if err := migrate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range tables {
+		for id, want := range map[uint]Ack{1: "false", 2: "true", 3: ""} {
+			if got := read(table, id); got != want {
+				t.Errorf("%s row %d: ack %q, want %q", table, id, got, want)
+			}
+		}
+	}
+
+	added := map[string][]uint{}
+	for _, ack := range []Ack{"0", "1"} {
+		a, v := ACARSMessage{Acknowledge: ack}, VDLM2Message{}
+		v.VDL2.AVLC.ACARS.Acknowledge = ack
+		if err := db.Create(&a).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&v).Error; err != nil {
+			t.Fatal(err)
+		}
+		added["acars_messages"] = append(added["acars_messages"], a.ID)
+		added["vdlm2_messages"] = append(added["vdlm2_messages"], v.ID)
+	}
+	// The next start migrates again.
+	if err := migrate(); err != nil {
+		t.Fatal(err)
+	}
+	for table, ids := range added {
+		for i, want := range []Ack{"0", "1"} {
+			if got := read(table, ids[i]); got != want {
+				t.Errorf("%s new row: ack %q, want %q", table, got, want)
+			}
+		}
+	}
+}
+
+// Messages v2.0.3 never processed are replayed with the fields it did not
+// store worked out, and are then marked processed.
+func TestReplayV203Backlog(t *testing.T) {
+	useConfig(t, Config{})
+	openDB(t, copyFixtureDB(t))
+	if err := migrate(); err != nil {
+		t.Fatal(err)
+	}
+	refs, err := backlog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 3 {
+		t.Fatalf("backlog of %d, want 3", len(refs))
+	}
+	for _, ref := range refs {
+		item, err := loadSaved(ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var hasACARS bool
+		if ref.vdlm2 {
+			hasACARS = item.VDLM2Message.HasACARS
+		} else {
+			hasACARS = item.ACARSMessage.HasACARS
+		}
+		kind := GetAPMessageCommonFieldAsString(item.APMessage, "Kind")
+		from := GetAPMessageCommonFieldAsString(item.APMessage, "From")
+		// All three have a digit block ID: they came from aircraft.
+		if !hasACARS || kind != kindACARS || from != fromAircraft {
+			t.Errorf("%+v: HasACARS %t, Kind %q, From %q", ref, hasACARS, kind, from)
+		}
+		if ref.vdlm2 {
+			// v2.0.3 kept one address of the two: the destination's.
+			source := item.APMessage["VDLM2Message.VDL2.AVLC.Source.Address"]
+			destination := item.APMessage["VDLM2Message.VDL2.AVLC.Destination.Address"]
+			if source != "" || destination != "DEF002" {
+				t.Errorf("source %q, destination %q", source, destination)
+			}
+		}
+		markProcessed(item)
+	}
+	if refs, err = backlog(); err != nil || len(refs) != 0 {
+		t.Errorf("still unprocessed: %v, %v", refs, err)
+	}
+	var address string
+	if err := db.Raw("SELECT address FROM vdlm2_messages WHERE id = 3").Scan(&address).Error; err != nil || address != "DEF002" {
+		t.Errorf("stored address %q, %v", address, err)
+	}
+}
