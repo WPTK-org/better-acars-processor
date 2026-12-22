@@ -1,0 +1,6 @@
+ACARSProcessorSettings: {}
+Steps:
+  # The names used before v3.0.0.
+  - Filter: { Builtin: { AboveSignaldBm: -20, BelowSignaldBm: -10 } }
+  # The new name wins over the old one.
+  - Filter: { Builtin: { AboveSignaldBm: -30, AboveSignaldB: -15 } }
