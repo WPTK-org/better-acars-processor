@@ -20,6 +20,7 @@ All notable changes to this project are recorded here. The format follows
 - The SQLite driver is `ncruces/go-sqlite3`, which needs no CGO. It uses one
   connection, and a database file runs in WAL mode with a busy timeout and
   `synchronous=NORMAL`.
+- Release binaries and the container image are built with CGO off.
 
 ### Added
 
