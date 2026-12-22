@@ -229,6 +229,7 @@ func TestLLMConfigProblems(t *testing.T) {
 // The numbers an earlier step's model gave can be filtered on, as in 1.x.
 func TestLLMProcessedNumberFilters(t *testing.T) {
 	m := APMessage{ACARSProcessorPrefix + "LLMProcessedNumber": int64(50)}
+	zero := APMessage{ACARSProcessorPrefix + "LLMProcessedNumber": int64(0)}
 	for name, tc := range map[string]struct {
 		filter   BuiltinFilter
 		message  APMessage
@@ -240,6 +241,9 @@ func TestLLMProcessedNumberFilters(t *testing.T) {
 		"not below":         {BuiltinFilter{LLMProcessedNumberBelow: 50}, m, true},
 		"no number":         {BuiltinFilter{LLMProcessedNumberAbove: 1}, APMessage{}, false},
 		"no number, strict": {BuiltinFilter{LLMProcessedNumberAbove: 1, FilterOnFailure: true}, APMessage{}, true},
+		// 0 is the model saying it has no number.
+		"zero, above":         {BuiltinFilter{LLMProcessedNumberAbove: 1}, zero, false},
+		"zero, below, strict": {BuiltinFilter{LLMProcessedNumberBelow: 60, FilterOnFailure: true}, zero, true},
 	} {
 		if filtered, _, _ := tc.filter.Filter(nil, tc.message); filtered != tc.filtered {
 			t.Errorf("%s: filtered %v", name, filtered)

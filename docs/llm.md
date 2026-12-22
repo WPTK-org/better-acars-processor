@@ -67,7 +67,9 @@ The annotator adds these fields, each also under `ACARSProcessor.`:
 | `LLMExtracted.Origin`, `.Destination`, `.Runway`, `.Gate`, `.EstimatedArrival` | Present only when the model reports them |
 
 A later step can filter on the number with `Filter.Builtin`'s
-`LLMProcessedNumberAbove` and `LLMProcessedNumberBelow`.
+`LLMProcessedNumberAbove` and `LLMProcessedNumberBelow`. To them 0 is no number,
+like a missing one: the message goes on unless `Filter.Builtin`'s
+`FilterOnFailure` is set.
 
 A reply is used only if it is exactly the JSON object asked for. In its texts
 `@` becomes `＠`, `<` becomes `‹` and `://` becomes `: //`, so that a message
