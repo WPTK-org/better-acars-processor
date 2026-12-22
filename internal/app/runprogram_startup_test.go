@@ -1,0 +1,135 @@
+package app_test
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	log "github.com/sirupsen/logrus"
+)
+
+// runUntilServing starts the program and waits for its web server. It returns
+// the address and a function that stops the program and returns its exit code.
+func runUntilServing(t *testing.T, logs *capturedLog) (address string, stop func() int) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	exit := make(chan int, 1)
+	go func() { exit <- app.RunProgram(ctx, false, "") }()
+	serving := regexp.MustCompile(`serving health, metrics and recent messages on http://(\S+)`)
+	waitFor(t, "the web server", func() bool {
+		logs.mu.Lock()
+		defer logs.mu.Unlock()
+		for _, m := range logs.messages {
+			if found := serving.FindStringSubmatch(m); found != nil {
+				address = found[1]
+				return true
+			}
+		}
+		return false
+	})
+	return address, func() int {
+		cancel()
+		select {
+		case code := <-exit:
+			return code
+		case <-time.After(15 * time.Second):
+			t.Fatal("the program did not end")
+			return -1
+		}
+	}
+}
+
+// A file whose HTTPServer.Address is not an address is refused, and the page
+// that says so is served on the default address.
+func TestBadFileAddressStillServesFailedPage(t *testing.T) {
+	const content = "ACARSProcessorSettings: {HTTPServer: {Address: 'not an address'}}\nSteps: []\n"
+	useStartFlags(t, content)
+	logs := captureLog(t)
+	log.SetLevel(log.InfoLevel)
+	oldDefault := app.DefaultListen
+	t.Cleanup(func() { app.DefaultListen = oldDefault })
+	app.DefaultListen = "127.0.0.1:0"
+
+	lines, exit := app.CheckBytes([]byte(content), t.TempDir(), "the config")
+	if exit != config.ExitConfig || !strings.Contains(strings.Join(lines, "\n"), "not an address") {
+		t.Errorf("check: exit %d, lines %q", exit, lines)
+	}
+
+	address, stop := runUntilServing(t, logs)
+	var code int
+	var text []byte
+	waitFor(t, "the failed start to show", func() bool {
+		resp, err := http.Get("http://" + address + "/healthz")
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, _ = io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		code = resp.StatusCode
+		return code != http.StatusOK
+	})
+	if code != http.StatusServiceUnavailable {
+		t.Errorf("/healthz: %d %q", code, text)
+	}
+	if got := stop(); got != 0 {
+		t.Errorf("exit %d", got)
+	}
+}
+
+// A port that -profile-port asks for and cannot be had ends the start, naming
+// the port. The same port in the file only warns: a file must not be able to
+// stop the program this way.
+func TestProfilePortFlagBindFailureStopsStart(t *testing.T) {
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = taken.Close() }()
+	port := taken.Addr().(*net.TCPAddr).Port
+
+	t.Run("flag", func(t *testing.T) {
+		useStartFlags(t, "Steps: []\n")
+		logs := captureLog(t)
+		app.ListenFlag, app.ProfilePortFlag = "127.0.0.1:0", port
+		if code := app.RunProgram(context.Background(), false, ""); code != 1 {
+			t.Errorf("exit %d", code)
+		}
+		if logs.Count(fmt.Sprint(port)) == 0 {
+			t.Errorf("no message names port %d", port)
+		}
+	})
+	t.Run("variable", func(t *testing.T) {
+		useStartFlags(t, "Steps: []\n")
+		logs := captureLog(t)
+		app.ListenFlag = "127.0.0.1:0"
+		t.Setenv(app.ProfilePortEnv, fmt.Sprint(port))
+		if code := app.RunProgram(context.Background(), false, ""); code != 1 {
+			t.Errorf("exit %d", code)
+		}
+		if logs.Count(fmt.Sprint(port)) == 0 {
+			t.Errorf("no message names port %d", port)
+		}
+	})
+	t.Run("file", func(t *testing.T) {
+		useStartFlags(t, fmt.Sprintf("ACARSProcessorSettings: {ProfilingPort: %d}\nSteps: []\n", port))
+		logs := captureLog(t)
+		log.SetLevel(log.InfoLevel)
+		app.ListenFlag = "127.0.0.1:0"
+		_, stop := runUntilServing(t, logs)
+		if logs.Count("profiling is off") == 0 {
+			t.Error("no warning that profiling is off")
+		}
+		if got := stop(); got != 0 {
+			t.Errorf("exit %d", got)
+		}
+	})
+}
