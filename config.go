@@ -134,8 +134,8 @@ func checkOptions(c Config) (errs error) {
 				}
 			}
 			if r, ok := m.(Receiver); ok {
-				if r.unredactedPublic() {
-					problems = append(problems, fmt.Errorf("%s is Public and messages are sent as received: set AllowUnredactedPublic: true there to accept that", info.block))
+				if r.unredactedPublic() && !(group.redacted && redactable(r)) {
+					problems = append(problems, fmt.Errorf("%s is Public and messages reach it as received: %s, or set AllowUnredactedPublic: true there to accept that", info.block, howToRedact(r, group.name)))
 				}
 				if _, err := r.delay(); err != nil {
 					problems = append(problems, fmt.Errorf("%s: Delay: %w", info.block, err))
@@ -278,6 +278,16 @@ func renameOldOptions(c *Config) (warnings []string) {
 // compileRegexes compiles every regex and expression the filter steps use and
 // reports each one that does not compile.
 func compileRegexes(c Config) (errs error) {
+	for i, step := range c.Steps {
+		for _, pattern := range step.Redact.Patterns {
+			exp, err := regexp.Compile(pattern)
+			if err != nil {
+				errs = errors.Join(errs, fmt.Errorf("step %d: Redact.Patterns: %q: %w", i+1, pattern, err))
+				continue
+			}
+			CompiledRegexes[pattern] = exp
+		}
+	}
 	for i := range c.Steps {
 		for _, builtin := range c.Steps[i].Filter.builtins() {
 			var fieldPatterns []string
@@ -342,12 +352,17 @@ func (c *Config) forwards() bool {
 type moduleGroup struct {
 	name    string
 	modules []Module
+	// The messages its receivers get have been redacted.
+	redacted bool
 }
 
 // moduleGroups is every module the config can set, by where it is.
 func (c *Config) moduleGroups() (groups []moduleGroup) {
+	var redacted bool
 	for i := range c.Steps {
-		groups = append(groups, moduleGroup{fmt.Sprintf("step %d", i+1), c.Steps[i].modules()})
+		step := &c.Steps[i]
+		redacted = step.redactedAfter(redacted)
+		groups = append(groups, moduleGroup{fmt.Sprintf("step %d", i+1), step.modules(), redacted})
 	}
 	digest := moduleGroup{name: "digest"}
 	for _, m := range c.Digest.Send.modules() {

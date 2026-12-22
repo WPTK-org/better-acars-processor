@@ -85,6 +85,9 @@ an existing config behaves as before.
   writable.
 - New filter options `WatchlistHit` and `WatchlistCategories`.
 - New `Redact` step member, off unless `Enabled`.
+- A `Public` receiver now also starts without `AllowUnredactedPublic` when
+  `Redact` is on in front of it. Masking text is a best effort: check what it
+  leaves before posting. `Forward` and the digest still need the setting.
 
 
 ## 3.0.0

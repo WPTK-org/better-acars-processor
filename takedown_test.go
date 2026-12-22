@@ -99,7 +99,7 @@ func TestPublicKillSwitch(t *testing.T) {
 	configFilePath = filepath.Join(t.TempDir(), "config.yaml")
 	config.ACARSProcessorSettings.PublicKillSwitchFile = "stop"
 	step := ReceiverStep{
-		Discord: DiscordReceiver{URL: public.URL, PublicPosting: PublicPosting{Public: true}},
+		Discord: DiscordReceiver{URL: public.URL, PublicPosting: PublicPosting{Public: true, AllowUnredactedPublic: true}},
 		Webhook: WebHookReceiver{URL: private.URL, Method: "POST", PayloadGoTemplate: "x"},
 	}
 	state, logs := newStore(), captureLogs(t)

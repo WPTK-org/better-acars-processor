@@ -2626,7 +2626,7 @@
       "properties": {
         "Enabled": {
           "type": "boolean",
-          "description": "Redact messages that pass this step's filters, after its annotators. The message text is removed.",
+          "description": "Redact messages that pass this step's filters, after its annotators. A public receiver in this or a later step then needs no AllowUnredactedPublic, unless a later step annotates again.",
           "default": false
         },
         "Identifiers": {
@@ -2641,6 +2641,22 @@
         "Salt": {
           "type": "string",
           "description": "Secret for hash, at least 16 characters, so that the values cannot be worked out from the list of aircraft. May be file:PATH."
+        },
+        "Text": {
+          "type": "string",
+          "enum": [
+            "mask",
+            "remove"
+          ],
+          "description": "What happens to the message text: mask (the default) hides what looks personal, remove drops it all. Masking is a best effort and does not find every name.",
+          "default": "mask"
+        },
+        "Patterns": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Regular expressions of your own to mask in the text."
         }
       },
       "additionalProperties": false,

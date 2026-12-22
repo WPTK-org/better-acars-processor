@@ -164,7 +164,11 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 			redacted = false
 		}
 		if s.Redact.Enabled {
-			message.APMessage = s.Redact.apply(message.APMessage)
+			var known []identity
+			if message.Message != nil {
+				known = append(known, message.Message.identity())
+			}
+			message.APMessage = s.Redact.apply(message.APMessage, known...)
 			redacted = true
 		}
 		if s.sends && p.noSend {

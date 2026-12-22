@@ -280,12 +280,28 @@ code, ICAO address or callsign: see
 
 A step with `Redact: {Enabled: true}` removes what names the aircraft from the
 messages this and later steps send. Only the label, direction, kind, time,
-frequency and label description are kept: the tail code, flight number, ICAO
-address, message text, links, decoder output and everything an annotator added
-are gone. With `Identifiers: hash` and a `Salt` of 16 characters or more (or
+frequency, label description and the masked text are kept: the tail code, flight
+number, ICAO address, links, decoder output and everything an annotator added
+are gone, and so are photos and maps. With `Identifiers: hash` and a `Salt` of 16 characters or more (or
 `file:PATH`), an aircraft keeps one made-up value instead, so its messages can be
 told apart. Put private receivers in earlier steps. The database and `Forward`
 receivers still have the message as received.
+
+In the text, the message's own tail code, flight number and address are hidden,
+and so are other registrations and flight numbers, positions, mail and web
+addresses, telephone numbers and long numbers, seats, booking and staff numbers,
+and names after words such as `CAPT` or `PAX` or written `SURNAME/FIRSTNAME`. A
+text with medical words is hidden whole. `Patterns` adds your own regular
+expressions, and `Text: remove` drops the text altogether.
+
+**Masking is a best effort.** It does not find a name written on its own, and
+the time and what is left of a message may still identify a flight. Read what a
+`-dry-run` or your own copy of the output shows before posting anything.
+
+A `Public` receiver is accepted without `AllowUnredactedPublic` when `Redact` is
+on in its step or an earlier one and no step in between annotates. `Forward`
+(it sends the decoder's own line) and the `Digest` (it lists tail codes) cannot
+be redacted and still need `AllowUnredactedPublic`.
 
 ## Receivers
 
@@ -302,8 +318,8 @@ Settings that several of them have:
 - `Delay`, such as `5m`, holds each message before it is sent. Held messages are
   lost if the program stops.
 - `Public: true` marks a receiver anyone can read. The program then does not
-  start without `AllowUnredactedPublic: true`, because messages are sent as
-  received. While the file named by
+  start without `AllowUnredactedPublic: true` or [redaction](#redaction),
+  because messages are otherwise sent as received. While the file named by
   `ACARSProcessorSettings.PublicKillSwitchFile` exists, nothing is sent to
   public receivers.
 - `HighlightEmergency` (`Discord`) colors the embed red for an emergency, and

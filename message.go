@@ -16,6 +16,8 @@ type Message interface {
 	row() row
 	// restore fills in what a row saved by an earlier release lacks.
 	restore()
+	// identity names the aircraft and flight, whatever fields are selected.
+	identity() identity
 }
 
 type summary struct {
@@ -70,4 +72,16 @@ func addCommonFields(m APMessage, tail, text string, seconds, millis int64) {
 	m[ACARSProcessorPrefix+"UnixTimestampMs"] = millis
 	m[ACARSProcessorPrefix+"ReceivedAtISO8601"] = receivedAt(millis)
 	addOldNames(m)
+}
+
+// identity is what names a message's aircraft and flight.
+type identity struct{ tail, flight, icao string }
+
+func (a *ACARSMessage) identity() identity {
+	return identity{a.AircraftTailCode, a.FlightNumber, a.ICAO}
+}
+
+func (v *VDLM2Message) identity() identity {
+	acars := v.VDL2.AVLC.ACARS
+	return identity{acars.Registration, acars.FlightNumber, v.ICAO}
 }

@@ -6,6 +6,9 @@ import (
 	"encoding/hex"
 	"fmt"
 	"reflect"
+	"regexp"
+	"slices"
+	"strings"
 )
 
 // RedactStep takes out of a message what could name a person or an aircraft.
@@ -13,16 +16,23 @@ import (
 // added it: the source, an annotator or a decoder. It applies to what this and
 // later steps send.
 type RedactStep struct {
-	// Redact messages that pass this step's filters, after its annotators. The message text is removed.
+	// Redact messages that pass this step's filters, after its annotators. A public receiver in this or a later step then needs no AllowUnredactedPublic, unless a later step annotates again.
 	Enabled bool `json:",omitempty" jsonschema:"default=false" default:"true"`
 	// What happens to the tail code, flight number and ICAO address: remove (the default), or hash, which puts the same made-up value for the same aircraft.
 	Identifiers string `json:",omitempty" jsonschema:"default=remove,enum=remove,enum=hash" default:"remove"`
 	// Secret for hash, at least 16 characters, so that the values cannot be worked out from the list of aircraft. May be file:PATH.
 	Salt string `json:",omitempty"`
+	// What happens to the message text: mask (the default) hides what looks personal, remove drops it all. Masking is a best effort and does not find every name.
+	Text string `json:",omitempty" jsonschema:"default=mask,enum=mask,enum=remove" default:"mask"`
+	// Regular expressions of your own to mask in the text.
+	Patterns []string `json:",omitempty"`
 }
 
-// Shortest Salt taken.
-const saltLength = 16
+const (
+	redacted = "[redacted]"
+	// Shortest Salt taken.
+	saltLength = 16
+)
 
 func (r RedactStep) Name() string { return reflect.TypeOf(r).Name() }
 
@@ -39,6 +49,9 @@ func (r RedactStep) info() moduleInfo {
 	}
 	if r.Identifiers != "" && r.Identifiers != "remove" && r.Identifiers != "hash" {
 		fail("Identifiers %q is not remove or hash", r.Identifiers)
+	}
+	if r.Text != "" && r.Text != "mask" && r.Text != "remove" {
+		fail("Text %q is not mask or remove", r.Text)
 	}
 	if r.Identifiers == "hash" && len(r.Salt) < saltLength {
 		fail("hash needs a Salt of at least %d characters", saltLength)
@@ -73,8 +86,9 @@ func safeFields(m APMessage) APMessage {
 var emptiedFields = []string{"TailCode", "FlightNumber", "ICAO", "MessageText", "TrackingLink", "PhotosLink",
 	"ACARSDramaTailNumberLink", "TranslateLink", "ThumbnailLink", "ImageLink"}
 
-// apply returns the redacted copy of m.
-func (r RedactStep) apply(m APMessage) APMessage {
+// apply returns the redacted copy of m. known is what else names the aircraft,
+// for when m no longer has the fields.
+func (r RedactStep) apply(m APMessage, known ...identity) APMessage {
 	out := safeFields(m)
 	for _, name := range emptiedFields {
 		out[ACARSProcessorPrefix+name] = ""
@@ -91,6 +105,10 @@ func (r RedactStep) apply(m APMessage) APMessage {
 			}
 		}
 	}
+	if r.Text != "remove" {
+		out[ACARSProcessorPrefix+"MessageText"] = r.redactText(
+			GetAPMessageCommonFieldAsString(m, "MessageText"), ownPatterns(m, append(known, identity{tail, flight, icao})))
+	}
 	return out
 }
 
@@ -98,4 +116,166 @@ func (r RedactStep) hash(kind, value string) string {
 	mac := hmac.New(sha256.New, []byte(r.Salt))
 	mac.Write([]byte(kind + "\x00" + value))
 	return hex.EncodeToString(mac.Sum(nil)[:6])
+}
+
+var flightParts = regexp.MustCompile(`^([A-Z][A-Z0-9]|[0-9][A-Z]|[A-Z]{3})0*([0-9]{1,4}[A-Z]?)$`)
+
+// spaced matches the characters of s with any spaces, hyphens or periods
+// between them.
+func spaced(s string) string {
+	var parts []string
+	for _, c := range s {
+		parts = append(parts, regexp.QuoteMeta(string(c)))
+	}
+	return strings.Join(parts, `[-. ]?`)
+}
+
+// identifierPatterns finds the message's own tail code, flight number and
+// address however they are written in the text.
+func identifierPatterns(tail, flight, icao string) (patterns []*regexp.Regexp) {
+	add := func(pattern string) { patterns = append(patterns, regexp.MustCompile(`(?i)`+pattern)) }
+	if t := NormalizeAircraftRegistration(tail); len(t) >= 3 {
+		add(spaced(t))
+	}
+	if i := icaoAddress(icao); i != "" {
+		add(i)
+	}
+	if f := upperTrimmed(flight); f != "" {
+		if len(f) >= 3 {
+			add(regexp.QuoteMeta(f))
+		}
+		if parts := flightParts.FindStringSubmatch(f); parts != nil {
+			add(regexp.QuoteMeta(parts[1]) + `\s?0*` + parts[2] + `\b`)
+			if len(parts[2]) >= 3 {
+				add(`\b0*` + parts[2] + `\b`)
+			}
+		}
+	}
+	return patterns
+}
+
+// ownPatterns finds what the message itself and the annotators say names this
+// aircraft and flight.
+func ownPatterns(m APMessage, known []identity) (patterns []*regexp.Regexp) {
+	for key, value := range m {
+		if s, ok := value.(string); ok && (hasFieldName(key, "Registration") || hasFieldName(key, "AircraftTailCode")) {
+			known = append(known, identity{tail: s})
+		}
+	}
+	for _, id := range known {
+		patterns = append(patterns, identifierPatterns(id.tail, id.flight, id.icao)...)
+	}
+	return patterns
+}
+
+// masks compiles patterns that ignore case. Of one with a group named hide,
+// only that group is hidden.
+func masks(patterns ...string) (out []*regexp.Regexp) {
+	for _, p := range patterns {
+		out = append(out, regexp.MustCompile(`(?i)`+p))
+	}
+	return out
+}
+
+// What is hidden in every text. These lean to hiding too much.
+var textMasks = masks(
+	// Addresses of mail and web.
+	`[a-z0-9._%+-]+(@|\(a\))[a-z0-9.-]+\.[a-z]{2,}`,
+	`(https?://|www\.)\S+`,
+	// Positions.
+	`[NS] ?[0-9]{2}[0-9. ]{0,8}[,/ ]{0,3}[EW] ?[0-9]{2,3}[0-9]*(\.[0-9]+)?`,
+	`\b(LAT|LON|LONG)\b[ :]*(?P<hide>[+-]?[NSEW]? ?[0-9]{1,3}(\.[0-9]+)?)`,
+	`[+-]?[0-9]{1,2}\.[0-9]{3,}[,/ ]{1,3}[+-]?[0-9]{1,3}\.[0-9]{3,}`,
+	// Telephone numbers, and any run of 5 or more digits.
+	`\+?\(?[0-9]{3}\)?[-. ][0-9]{3}[-. ][0-9]{4}`,
+	`\+[0-9][0-9 ().-]{7,}[0-9]`,
+	`[0-9]{5,}`,
+	// Registrations: the United States, those with a hyphen, Japan and Korea.
+	`\bN[1-9][0-9]{0,4}[A-HJ-NP-Z]{0,2}\b`,
+	`\b([A-Z]-[A-Z]{4}|[A-Z]{2}-[A-Z]{3}|[0-9][A-Z]-[A-Z]{3}|JA[0-9]{3}[0-9A-Z]|HL[0-9]{4})\b`,
+	// A name after what usually precedes one, and SURNAME/FIRSTNAME.
+	`\b(CAPT|CAPTAIN|CPT|CA|FO|F/O|FA|PURSER|MR|MRS|MS|DR|NAME|PAX|PASSENGER)\b[.: ]+(?P<hide>[A-Z][A-Z'-]+([ ,/]+[A-Z][A-Z'-]+)?)`,
+	`\b[A-Z][A-Z'-]+/[A-Z][A-Z'-]+\b`,
+	// A flight number without its airline.
+	`\b(FLT|FLIGHT|FN)\b[ :#.]*(?P<hide>[0-9]{1,4})\b`,
+	// Seats, booking references and staff numbers.
+	`\b(SEAT|ROW)S?[ :#]*(?P<hide>[0-9]{1,3} ?[A-L]?)\b`,
+	`\b[0-9]{1,2}[A-HJK]\b`,
+	`\b(PNR|RECLOC|RECORD LOCATOR|LOCATOR|BOOKING|CONF)\b[ :#]*(?P<hide>[A-Z0-9]{5,8})\b`,
+	`\b(EMP|EMPLOYEE|ID|FILE|CREW)\b[ :#]*(NO|NR|NUM)?[ :#.]*(?P<hide>[0-9]{3,})`,
+)
+
+// A flight number of another flight. FL350 is an altitude.
+var otherFlight = regexp.MustCompile(`(?i)\b(([A-Z]{2,3}|[A-Z][0-9]|[0-9][A-Z])[0-9]{2,4}|[A-Z]{3}-[0-9]{3,4})\b`)
+
+// hide replaces what exp finds in text, or only its group named hide.
+func hide(text string, exp *regexp.Regexp) string {
+	group := max(exp.SubexpIndex("hide"), 0)
+	found := exp.FindAllStringSubmatchIndex(text, -1)
+	for _, at := range slices.Backward(found) {
+		if start, end := at[2*group], at[2*group+1]; start >= 0 && start < end {
+			text = text[:start] + redacted + text[end:]
+		}
+	}
+	return text
+}
+
+// redactText hides what looks personal in text. A text with medical words is
+// hidden whole.
+func (r RedactStep) redactText(text string, own []*regexp.Regexp) string {
+	if strings.TrimSpace(text) == "" {
+		return ""
+	}
+	medical := WordAlert{Packs: []string{"medical"}}
+	// Without regexes nothing can fail.
+	if found, _ := medical.match("", text); found != "" {
+		return redacted
+	}
+	for _, pattern := range r.Patterns {
+		exp := CompiledRegexes[pattern]
+		if exp == nil {
+			// Never publish what a pattern should have hidden.
+			return redacted
+		}
+		text = hide(text, exp)
+	}
+	for _, exp := range own {
+		text = hide(text, exp)
+	}
+	for _, exp := range textMasks {
+		text = hide(text, exp)
+	}
+	return otherFlight.ReplaceAllStringFunc(text, func(s string) string {
+		if strings.HasPrefix(strings.ToUpper(s), "FL") {
+			return s
+		}
+		return redacted
+	})
+}
+
+// redactedAfter tells whether a message that was redacted or not before the
+// step's annotators is redacted when the step sends it: an annotator adds what
+// was taken out.
+func (s *ProcessingStep) redactedAfter(redacted bool) bool {
+	if slices.ContainsFunc(s.Annotate.modules(), Annotator.Configured) {
+		redacted = false
+	}
+	return redacted || s.Redact.Enabled
+}
+
+// redactable tells whether redacting the message redacts what r is sent.
+// Forward passes on the line as the decoder wrote it.
+func redactable(r Receiver) bool {
+	_, raw := r.(*ForwardReceiver)
+	return !raw
+}
+
+func howToRedact(r Receiver, where string) string {
+	switch {
+	case !redactable(r):
+		return "it is sent the decoder's own line, which cannot be redacted"
+	case where == "digest":
+		return "a digest lists tail codes and cannot be redacted"
+	}
+	return "add Redact: {Enabled: true} to this step or an earlier one, with no annotator in a step between"
 }

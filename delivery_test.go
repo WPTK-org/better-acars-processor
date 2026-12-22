@@ -114,7 +114,7 @@ func TestKillSwitchSkipIsNotRunAgain(t *testing.T) {
 		}
 		config.ACARSProcessorSettings.PublicKillSwitchFile = stop
 		config.Steps = append(config.Steps, ProcessingStep{Send: ReceiverStep{Discord: DiscordReceiver{
-			URL: f.URL, PublicPosting: PublicPosting{Public: true}, PublicationDelay: PublicationDelay{Delay: delay},
+			URL: f.URL, PublicPosting: PublicPosting{Public: true, AllowUnredactedPublic: true}, PublicationDelay: PublicationDelay{Delay: delay},
 		}}})
 		logs := captureLogs(t)
 		if m := runSaved(t, id); !m.Processed {

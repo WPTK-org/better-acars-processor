@@ -802,12 +802,16 @@ Steps:
                 - WatchlistAnnotator.Type
       # Take out what could name a person or an aircraft before this and later steps send
       Redact:
-        # Redact messages that pass this step's filters, after its annotators. The message text is removed.
+        # Redact messages that pass this step's filters, after its annotators. A public receiver in this or a later step then needs no AllowUnredactedPublic, unless a later step annotates again.
         Enabled: true
         # What happens to the tail code, flight number and ICAO address: remove (the default), or hash, which puts the same made-up value for the same aircraft.
         Identifiers: remove
         # Secret for hash, at least 16 characters, so that the values cannot be worked out from the list of aircraft. May be file:PATH.
         Salt: ""
+        # What happens to the message text: mask (the default) hides what looks personal, remove drops it all. Masking is a best effort and does not find every name.
+        Text: mask
+        # Regular expressions of your own to mask in the text.
+        Patterns: []
       # Send the message to one or more receivers in this step
       Send:
         # Send messages through an Apprise API server, which can notify many services.
