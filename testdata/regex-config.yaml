@@ -1,0 +1,8 @@
+ACARSProcessorSettings: {}
+Steps:
+  - Filter:
+      Builtin:
+        RequireRegexMatches:
+          Count: 1
+          Terms: ["AB+C"]
+        RequireAllRegexMatches: ["D.F"]
