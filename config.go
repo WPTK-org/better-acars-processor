@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"regexp"
 	"strings"
 
@@ -29,23 +31,33 @@ func ConfigureLogging() {
 	}
 }
 
-func LoadConfig() {
-	// Load config file, if present
-	cb := ReadFile(configFilePath)
+// exitConfig is the exit code for a config the program cannot use.
+const exitConfig = 78
+
+// LoadConfig reads configFilePath into config. The warnings are things to fix
+// that do not stop the program; err lists everything that does.
+func LoadConfig() (warnings []string, err error) {
+	cb, err := os.ReadFile(configFilePath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("config file %q not found: copy config_example.yaml or pass -c: %w", configFilePath, err)
+	}
+	if err != nil {
+		return nil, err
+	}
 
 	// Replace environment variables, if present
 	envEvalYaml, err := envsubst.EvalEnv(string(cb))
 	if err != nil {
-		log.Fatalf("there was a problem replacing environment variables: %s", err)
+		return nil, fmt.Errorf("unable to replace environment variables: %w", err)
 	}
 
 	// Marshal the YAML config into the config struct
 	if err := yaml.Unmarshal([]byte(envEvalYaml), &config); err != nil {
-		log.Fatalf("unable to load config from %s, err: %s", configFilePath, err)
+		return nil, fmt.Errorf("unable to read %s: %w", configFilePath, err)
 	}
 
 	if err := checkOptions(config); err != nil {
-		log.Fatal(Attention("bad option in %s:\n%s", configFilePath, err))
+		return nil, fmt.Errorf("bad option in %s:\n%w", configFilePath, err)
 	}
 
 	renameOldOptions(&config)
@@ -59,8 +71,9 @@ func LoadConfig() {
 
 	// Since the regexes will stay the same, compile them once rather than every time a regex step is called
 	if err := compileRegexes(config); err != nil {
-		log.Fatal(Attention("bad regex in %s:\n%s", configFilePath, err))
+		return nil, fmt.Errorf("bad regex in %s:\n%w", configFilePath, err)
 	}
+	return nil, nil
 }
 
 // checkOptions reports options with values that make no sense.

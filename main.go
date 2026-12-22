@@ -54,8 +54,15 @@ func main() {
 		os.Exit(0)
 	}
 
-	LoadConfig()
+	warnings, err := LoadConfig()
 	ConfigureLogging()
+	for _, warning := range warnings {
+		log.Warn(Attention("%s", warning))
+	}
+	if err != nil {
+		log.Error(Attention("%s", err))
+		os.Exit(exitConfig)
+	}
 	log.Info(Content("better-acars-processor %s (commit %s, built %s)", version, commit, date))
 	if config.ACARSProcessorSettings.ProfilingPort != 0 {
 		addr := fmt.Sprintf("localhost:%d", config.ACARSProcessorSettings.ProfilingPort)
@@ -69,7 +76,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	shutdownContext = ctx
-	err := run(ctx, func() error { return LoadSavedMessages(ctx, interactive) })
+	err = run(ctx, func() error { return LoadSavedMessages(ctx, interactive) })
 	if err != nil {
 		log.Fatal(Attention("unable to start: %s", err))
 	}

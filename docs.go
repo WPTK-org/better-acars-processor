@@ -70,16 +70,15 @@ func GenerateDocs() (updated bool) {
 
 	defaults.SetDefaults(&defaultConfig)
 	configYaml, err := MarshalWithYAMLComments(defaultConfig)
+	if err != nil {
+		log.Fatal(Attention("unable to marshal %s, %s", exampleConfigPath, err))
+	}
 	// Ugly hack for pointers, this assumes everything is a *bool
 	configYaml = []byte(strings.ReplaceAll(string(configYaml), "<nil>", "true"))
-	if err != nil {
-		// Squelch errors
-		log.Fatal(Attention("Error marshaling YAML: %w", err))
-	}
 
 	// Add the schema line so editors can use it
 	configYaml = append([]byte(schemaLine), configYaml...)
-	if UpdateFile(exampleConfigPath, configYaml) {
+	if writeGenerated(exampleConfigPath, configYaml) {
 		updated = true
 		log.SetLevel(log.InfoLevel)
 		log.Info(Success("Updated %s", exampleConfigPath))
@@ -108,9 +107,18 @@ func GenerateDocs() (updated bool) {
 	}
 	// Not "updated || UpdateFile(...)": that skips writing the file when the
 	// config example already changed, so a second run was needed.
-	if UpdateFile(fieldsDocPath, []byte(fieldsDoc)) {
+	if writeGenerated(fieldsDocPath, []byte(fieldsDoc)) {
 		updated = true
 	}
 
 	return updated
+}
+
+// writeGenerated writes a generated file and reports whether it changed.
+func writeGenerated(path string, contents []byte) bool {
+	changed, err := UpdateFile(path, contents)
+	if err != nil {
+		log.Fatal(Attention("unable to write %s, %s", path, err))
+	}
+	return changed
 }

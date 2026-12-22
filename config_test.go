@@ -13,7 +13,9 @@ func loadConfig(t *testing.T, path string) Config {
 	oldPath, oldRegexes := configFilePath, CompiledRegexes
 	t.Cleanup(func() { configFilePath, CompiledRegexes = oldPath, oldRegexes })
 	configFilePath, CompiledRegexes = path, PrecompiledRegex{}
-	LoadConfig()
+	if _, err := LoadConfig(); err != nil {
+		t.Fatal(err)
+	}
 	return config
 }
 
