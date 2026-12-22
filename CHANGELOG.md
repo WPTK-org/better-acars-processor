@@ -38,6 +38,8 @@ All notable changes to this project are recorded here. The format follows
   message number, sublabel, MFI, OOOI times, airports, noise level, ARINC 622,
   libacars, XID and X.25.
 - A backup of the SQLite database before its schema changes.
+- `Database.RetentionDays`: processed messages older than this are deleted at
+  start and then hourly, and SQLite gives the space back.
 - Filter options `DuplicateWindowSeconds` (exact duplicates, in memory) and
   `MaxAgeSeconds`.
 - `-version` flag. The version, commit and build date are set at build time and
@@ -60,6 +62,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- The database grew without limit, in memory and on disk.
 - A failure to write the processed mark to the database was not logged, empty
   and false values were not written back, and the time processing started was
   never recorded.

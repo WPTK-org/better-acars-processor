@@ -192,6 +192,15 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
 - A new database file is readable by its owner only, and missing folders are
   created.
 - `SQLiteDatabasePath` unset or `""` still means `./messages.db`.
+- The first start turns on SQLite's incremental `auto_vacuum`, which rewrites
+  the whole file once (`VACUUM`), after the backup. It needs free disk space of
+  about twice the database's size, and a large database takes a while.
+- Indexes are added for reading recent and old messages.
+- `Database.RetentionDays` is new. A database on disk keeps everything unless
+  you set it. A database in memory, including a disabled one, now keeps
+  processed messages for 1 day instead of until the program stops. Unprocessed
+  messages, and the newest `MaximumLookBehind` processed ones the similarity
+  filter needs, are never deleted. A negative value stops the program.
 
 ### Queue
 

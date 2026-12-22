@@ -1,0 +1,217 @@
+package main
+
+import (
+	"context"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"gorm.io/gorm"
+)
+
+// migratedDB opens and migrates a database file for a config that keeps rows
+// for days.
+func migratedDB(t *testing.T, days int) string {
+	t.Helper()
+	useConfig(t, Config{})
+	path := filepath.Join(t.TempDir(), "messages.db")
+	openDB(t, path)
+	config.ACARSProcessorSettings.Database.RetentionDays = days
+	if err := migrate(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// addRows stores n ACARS rows of the given age in days.
+func addRows(t *testing.T, n, age int, processed bool, text string) {
+	t.Helper()
+	rows := make([]ACARSMessage, n)
+	for i := range rows {
+		rows[i] = ACARSMessage{MessageText: text, Processed: processed}
+		rows[i].CreatedAt = time.Now().AddDate(0, 0, -age)
+	}
+	if err := db.CreateInBatches(rows, 200).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func texts(t *testing.T) (got []string) {
+	t.Helper()
+	if err := db.Unscoped().Model(&ACARSMessage{}).Order("id").Pluck("message_text", &got).Error; err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func similarityStep(lookBehind int) ProcessingStep {
+	b := BuiltinFilter{}
+	b.PreviousMessageSimilarity.Similarity = 0.9
+	b.PreviousMessageSimilarity.MaximumLookBehind = lookBehind
+	return ProcessingStep{Filter: FilterStep{Builtin: b}}
+}
+
+func TestPruneDeletesOldProcessedRows(t *testing.T) {
+	migratedDB(t, 2)
+	addRows(t, 1, 3, true, "old")
+	addRows(t, 1, 3, false, "old unprocessed")
+	addRows(t, 1, 1, true, "new")
+	if err := pruneDatabase(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := texts(t), []string{"old unprocessed", "new"}; !slices.Equal(got, want) {
+		t.Errorf("kept %q, want %q", got, want)
+	}
+}
+
+// The similarity filter still has the rows it looks back at, however old.
+func TestPruneKeepsSimilarityHistory(t *testing.T) {
+	migratedDB(t, 1)
+	config.Steps = []ProcessingStep{similarityStep(2), similarityStep(3)}
+	for i := range 5 {
+		addRows(t, 1, 10, true, strconv.Itoa(i))
+	}
+	if err := pruneDatabase(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := texts(t), []string{"2", "3", "4"}; !slices.Equal(got, want) {
+		t.Errorf("kept %q, want %q", got, want)
+	}
+}
+
+func TestPruneDeletesInBatches(t *testing.T) {
+	migratedDB(t, 1)
+	addRows(t, 1201, 3, true, strings.Repeat("made up ", 50))
+	var batches []int64
+	err := db.Callback().Delete().After("gorm:delete").Register("test:count", func(tx *gorm.DB) {
+		batches = append(batches, tx.RowsAffected)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := strconv.Atoi(pragma(t, "page_count"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pruneDatabase(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := []int64{500, 500, 201}; !slices.Equal(batches, want) {
+		t.Errorf("batches %v, want %v", batches, want)
+	}
+	after, err := strconv.Atoi(pragma(t, "page_count"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after > before/2 || pragma(t, "freelist_count") != "0" {
+		t.Errorf("%d pages before, %d after: the space was not given back", before, after)
+	}
+}
+
+func TestRetention(t *testing.T) {
+	for name, c := range map[string]struct {
+		database ACARSProcessorDatabaseConfig
+		days     int
+	}{
+		"off":                 {ACARSProcessorDatabaseConfig{}, 1},
+		"off, set":            {ACARSProcessorDatabaseConfig{RetentionDays: 7}, 7},
+		"in memory":           {ACARSProcessorDatabaseConfig{Enabled: true, SQLiteDatabasePath: ":memory:"}, 1},
+		"on disk":             {ACARSProcessorDatabaseConfig{Enabled: true}, 0},
+		"on disk, set":        {ACARSProcessorDatabaseConfig{Enabled: true, RetentionDays: 30}, 30},
+		"mariadb":             {ACARSProcessorDatabaseConfig{Enabled: true, Type: "mariadb"}, 0},
+		"mariadb, set":        {ACARSProcessorDatabaseConfig{Enabled: true, Type: "mariadb", RetentionDays: 2}, 2},
+		"off, mariadb, unset": {ACARSProcessorDatabaseConfig{Type: "mariadb"}, 1},
+	} {
+		useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{Database: c.database}})
+		if got := retentionDays(); got != c.days {
+			t.Errorf("%s: %d days, want %d", name, got, c.days)
+		}
+	}
+}
+
+func TestNegativeRetentionIsAConfigError(t *testing.T) {
+	err := checkSettings(ACARSProcessorSettings{Database: ACARSProcessorDatabaseConfig{RetentionDays: -1}})
+	if err == nil || !strings.Contains(err.Error(), "Database.RetentionDays") {
+		t.Errorf("error = %v", err)
+	}
+}
+
+func TestHotQueriesUseIndexes(t *testing.T) {
+	migratedDB(t, 1)
+	for query, index := range map[string]string{
+		"SELECT message_text FROM acars_messages WHERE processed = 1 AND deleted_at IS NULL ORDER BY id DESC LIMIT 5": "idx_acars_messages_recent",
+		"SELECT id FROM vdlm2_messages WHERE processed = 1 AND created_at < '2026' ORDER BY created_at LIMIT 500":     "idx_vdlm2_messages_age",
+	} {
+		var plan []struct{ Detail string }
+		if err := db.Raw("EXPLAIN QUERY PLAN " + query).Scan(&plan).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(plan) != 1 || !strings.Contains(plan[0].Detail, index) {
+			t.Errorf("%s: plan %v, want only %s", query, plan, index)
+		}
+	}
+}
+
+// The upgrade switches to incremental auto_vacuum, after a backup, also when
+// that is the only change.
+func TestUpgradeTurnsOnIncrementalVacuum(t *testing.T) {
+	path := migratedDB(t, 0)
+	addRows(t, 3, 1, true, "made up")
+	if got := pragma(t, "auto_vacuum"); got != "2" {
+		t.Fatalf("new database: auto_vacuum %s", got)
+	}
+	if found := backups(t, path); len(found) != 0 {
+		t.Fatalf("new database was backed up: %v", found)
+	}
+	for _, statement := range []string{"PRAGMA auto_vacuum = 0", "VACUUM"} {
+		if err := db.Exec(statement).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := pragma(t, "auto_vacuum"); got != "2" {
+		t.Errorf("auto_vacuum %s, want 2", got)
+	}
+	found := backups(t, path)
+	if len(found) != 1 {
+		t.Fatalf("backups = %v", found)
+	}
+	openDB(t, found[0])
+	if got := pragma(t, "auto_vacuum"); got != "0" {
+		t.Errorf("the backup was taken after the change: auto_vacuum %s", got)
+	}
+}
+
+// A run stopped part way through the upgrade finishes it the next time.
+func TestInterruptedUpgradeRunsAgain(t *testing.T) {
+	openDB(t, copyFixtureDB(t))
+	for _, statement := range []string{
+		"ALTER TABLE vdlm2_messages RENAME COLUMN address TO dst_address",
+		"ALTER TABLE vdlm2_messages ADD COLUMN src_address text",
+	} {
+		if err := db.Exec(statement).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := migrate(); err != nil {
+		t.Fatal(err)
+	}
+	var m VDLM2Message
+	if err := db.First(&m, 3).Error; err != nil {
+		t.Fatal(err)
+	}
+	if d, s := m.VDL2.AVLC.Destination, m.VDL2.AVLC.Source; d.Address != "DEF002" || d.Type != "Ground station" || s.Status != "Airborne" {
+		t.Errorf("destination %+v, source %+v", d, s)
+	}
+	if got := pragma(t, "auto_vacuum"); got != "2" {
+		t.Errorf("auto_vacuum %s", got)
+	}
+	if len(allRows(t, "vdlm2_messages")) != 3 || len(allRows(t, "acars_messages")) != 5 {
+		t.Error("rows were lost")
+	}
+}

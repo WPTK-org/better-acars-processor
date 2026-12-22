@@ -157,6 +157,7 @@ func startQueue(ctx context.Context) (*messageQueue, error) {
 		log.Info(Content("Loaded %d unprocessed messages from the db", len(refs)))
 	}
 	HandleAPMessageQueue(q.messages)
+	go pruneLoop(ctx)
 	go q.feed(ctx)
 	return q, nil
 }

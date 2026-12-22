@@ -11,10 +11,21 @@ import (
 )
 
 // The tables the program keeps messages in.
-var models = []any{ACARSMessage{}, VDLM2Message{}}
+var models = []any{&ACARSMessage{}, &VDLM2Message{}}
+
+// The indexes for the two queries that run all the time: the newest processed
+// rows, and the old rows to prune.
+var queryIndexes = []struct{ suffix, columns string }{
+	{"recent", "processed, deleted_at, id"},
+	{"age", "processed, created_at"},
+}
+
+// SQLite's number for auto_vacuum = INCREMENTAL.
+const incrementalVacuum = 2
 
 // migrate creates or updates the tables, backing up an existing SQLite database
-// first if that will add anything to it.
+// first if that will change anything in it. Every step looks at what is there,
+// so a start that was interrupted can run it again.
 func migrate() error {
 	if config.ACARSProcessorSettings.Database.Enabled && db.Name() == "sqlite" {
 		if err := backupBeforeChange(); err != nil {
@@ -27,7 +38,64 @@ func migrate() error {
 	if err := convertOldAcknowledge(); err != nil {
 		return fmt.Errorf("unable to convert old acknowledgements: %w", err)
 	}
-	return db.AutoMigrate(models...)
+	if err := db.AutoMigrate(models...); err != nil {
+		return err
+	}
+	if err := createIndexes(); err != nil {
+		return fmt.Errorf("unable to create indexes: %w", err)
+	}
+	if db.Name() == "sqlite" {
+		if err := enableIncrementalVacuum(); err != nil {
+			return fmt.Errorf("unable to turn on auto_vacuum: %w", err)
+		}
+	}
+	return nil
+}
+
+func tableName(model any) (string, error) {
+	statement := &gorm.Statement{DB: db}
+	err := statement.Parse(model)
+	if err != nil {
+		return "", err
+	}
+	return statement.Schema.Table, nil
+}
+
+func createIndexes() error {
+	for _, model := range models {
+		table, err := tableName(model)
+		if err != nil {
+			return err
+		}
+		for _, index := range queryIndexes {
+			name := "idx_" + table + "_" + index.suffix
+			if db.Migrator().HasIndex(model, name) {
+				continue
+			}
+			if err := db.Exec("CREATE INDEX " + name + " ON " + table + " (" + index.columns + ")").Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func autoVacuum() (mode int, err error) {
+	err = db.Raw("PRAGMA auto_vacuum").Scan(&mode).Error
+	return mode, err
+}
+
+// enableIncrementalVacuum lets pruning give space back. An existing database
+// only takes the setting when it is rewritten by VACUUM, once.
+func enableIncrementalVacuum() error {
+	mode, err := autoVacuum()
+	if err != nil || mode == incrementalVacuum {
+		return err
+	}
+	if err := db.Exec("PRAGMA auto_vacuum = INCREMENTAL").Error; err != nil {
+		return err
+	}
+	return db.Exec("VACUUM").Error
 }
 
 // Columns of the VDLM2 table that had no prefix. Source and destination shared
@@ -102,8 +170,8 @@ func backupBeforeChange() error {
 	if file == "" || tables == 0 {
 		return nil
 	}
-	missing, err := columnsMissing()
-	if err != nil || !missing {
+	needed, err := changeNeeded()
+	if err != nil || !needed {
 		return err
 	}
 	backup := fmt.Sprintf("%s.%s.bak", file, time.Now().Format("20060102-150405.000"))
@@ -119,19 +187,29 @@ func backupBeforeChange() error {
 	return nil
 }
 
-// columnsMissing tells whether a table lacks any column the program uses.
-func columnsMissing() (bool, error) {
+// changeNeeded tells whether migrate will change an existing database.
+func changeNeeded() (bool, error) {
+	mode, err := autoVacuum()
+	if err != nil || mode != incrementalVacuum {
+		return true, err
+	}
 	for _, model := range models {
 		statement := &gorm.Statement{DB: db}
 		if err := statement.Parse(model); err != nil {
 			return false, err
 		}
-		existing, err := tableColumns(statement.Schema.Table)
+		table := statement.Schema.Table
+		existing, err := tableColumns(table)
 		if err != nil {
 			return false, err
 		}
 		for _, column := range statement.Schema.DBNames {
 			if !slices.Contains(existing, column) {
+				return true, nil
+			}
+		}
+		for _, index := range queryIndexes {
+			if !db.Migrator().HasIndex(model, "idx_"+table+"_"+index.suffix) {
 				return true, nil
 			}
 		}

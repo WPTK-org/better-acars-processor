@@ -70,7 +70,23 @@ func (q *messageQueue) add(item APMessageQeueueItem) {
 	case saved && item.VDLM2Message.ID != 0:
 		q.later(rowRef{vdlm2: true, id: item.VDLM2Message.ID})
 	default:
+		forget(item)
 		log.Warn(Attention("the queue is full, dropped a message (%d dropped so far)", queueDrops.Add(1)))
+	}
+}
+
+// forget deletes the row of a dropped message: it will never be processed, and
+// unprocessed rows are not pruned.
+func forget(item APMessageQeueueItem) {
+	var err error
+	switch {
+	case item.ACARSMessage.ID != 0:
+		err = db.Unscoped().Delete(&ACARSMessage{}, item.ACARSMessage.ID).Error
+	case item.VDLM2Message.ID != 0:
+		err = db.Unscoped().Delete(&VDLM2Message{}, item.VDLM2Message.ID).Error
+	}
+	if err != nil {
+		log.Error(Attention("unable to delete a dropped message: %v", err))
 	}
 }
 
