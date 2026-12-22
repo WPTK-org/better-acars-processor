@@ -37,7 +37,7 @@ func main() {
 	// flags declaration using flag package
 	flag.StringVar(&core.ConfigFilePath, "c", core.ConfigFilePath, "Config file path. Without it, config.yaml in the working folder, or else beside the program.")
 	flag.StringVar(&app.LogFilePath, "log", "", "Write the log to this file instead of standard error. A Windows service without it writes better-acars-processor.log beside the config file.")
-	flag.BoolVar(&generateSchema, "s", false, "Generate schema.json, config_all_options.yaml and default_fields.md, then exit. Run from the root of the source code.")
+	flag.BoolVar(&generateSchema, "s", false, "Generate schema.json, examples/config_all_options.yaml and docs/default_fields.md, then exit. Run from the root of the source code.")
 	flag.BoolVar(&interactive, "i", false, "Interactive - read from STDIN only.")
 	flag.BoolVar(&check, "check", false, "Check the config without starting anything, then exit (78 if it cannot be used). With -s, check the generated files instead of writing them.")
 	flag.StringVar(&replayFile, "replay", "", "Run saved JSON lines from this file (- for STDIN) through the config without sending or looking up anything, print totals and exit. With -dry-run, an LLM is asked and its answers printed.")

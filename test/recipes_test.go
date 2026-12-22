@@ -104,7 +104,7 @@ func TestWebhookRecipes(t *testing.T) {
 	}
 	// A source passes on only its SelectedFields, so the recipes must get what
 	// they need from the example config's list.
-	loadExample(t, testutil.Repo("config_example.yaml"), map[string]string{
+	loadExample(t, testutil.Repo("examples/config_example.yaml"), map[string]string{
 		"reference_geolocation": "35.0,-40.0",
 		"acars_discord_webhook": "https://discord.com/api/webhooks/1/made-up",
 	})

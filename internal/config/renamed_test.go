@@ -64,10 +64,10 @@ func TestRenamedFieldsKeepTheirOldNames(t *testing.T) {
 }
 
 func TestDefaultFieldsDocHasUnits(t *testing.T) {
-	got := testutil.ReadFile(t, testutil.Repo("default_fields.md"))
+	got := testutil.ReadFile(t, testutil.Repo("docs/default_fields.md"))
 	for _, want := range []string{"ACARSProcessor.SignalLeveldB (dB", "Tar1090Annotator.GroundSpeedKnots (knots)", "ACARSProcessor.AircraftDistanceNm (nautical miles)"} {
 		if !strings.Contains(got, want) {
-			t.Errorf("default_fields.md lacks %q", want)
+			t.Errorf("docs/default_fields.md lacks %q", want)
 		}
 	}
 }

@@ -12,7 +12,7 @@ documentation for its limits.
 
 If a source has `SelectedFields`, it must list every field the recipe reads, or
 the field is empty and Loki, for one, refuses the message. The list in
-[config_example.yaml](../config_example.yaml) has them all.
+[config_example.yaml](../examples/config_example.yaml) has them all.
 
 `json` writes a value with its quotes and escaping, so use it, without quotes of
 your own, for anything that goes into JSON.

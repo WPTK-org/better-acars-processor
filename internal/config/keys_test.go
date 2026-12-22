@@ -100,7 +100,7 @@ func TestStepsThatDoNothingAreReported(t *testing.T) {
 func TestShippedConfigsHaveNoKeyWarnings(t *testing.T) {
 	t.Setenv("reference_geolocation", "0,0")
 	t.Setenv("acars_discord_webhook", "https://discord.com/api/webhooks/1/made-up")
-	for _, path := range []string{testutil.Repo("config_example.yaml"), testutil.Repo("config_all_options.yaml")} {
+	for _, path := range []string{testutil.Repo("examples/config_example.yaml"), testutil.Repo("examples/config_all_options.yaml")} {
 		testutil.UseConfig(t, config.Config{})
 		old := core.ConfigFilePath
 		t.Cleanup(func() { core.ConfigFilePath = old })

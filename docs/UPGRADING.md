@@ -22,7 +22,7 @@ Do these in order. The sections under 3.0.0 give the details.
    [Unreleased](#unreleased).
 3. **Install it under its new name**: the binary `better-acars-processor` or the
    image `ghcr.io/wptk-org/better-acars-processor` (not released yet: see
-   [docs/install.md](docs/install.md)). In Docker, mount a folder at
+   [docs/install.md](install.md)). In Docker, mount a folder at
    `/data`, owned by user 10001, holding `config.yaml` and the database (see
    [Container](#container)).
 4. **Point the sources at acars_router** (TCP 15550 and 15555) if they name ACARS
@@ -82,7 +82,7 @@ Check these before you restart:
   common ending such as `.com`, or not after a space, counts as written.
 - Discord's `EmbedColorGradientSteps` now does something. A config that lists
   colors there, such as the green, yellow and red of
-  `config_all_options.yaml`, gets those colors from now on. Remove the list to
+  `examples/config_all_options.yaml`, gets those colors from now on. Remove the list to
   keep the built-in gradient.
 - `/api/messages` and `/events` no longer carry the `ADSBdbAnnotator.Route`
   fields, or weather for the destination of an adsbdb route.
@@ -91,7 +91,7 @@ The new annotators are off until you turn them on. See
 [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md) before using a new source.
 
 - New annotators `Airframes`, `AircraftDB`, `FAA`, `Airports`, `Weather` and
-  `GroundStation`: see the [configuration](docs/configuration.md#annotators). The new
+  `GroundStation`: see the [configuration](configuration.md#annotators). The new
   fields appear wherever a receiver sends every field.
 - `Weather` takes the destination from the message text, not the first airport
   named there.
@@ -113,7 +113,7 @@ The new annotators are off until you turn them on. See
   than replies (about 1 reply in 6 found its instruction in one live hour), so
   the field is often absent.
 - `Filter.LLM` and `Annotate.LLM` are new, off until configured: see
-  [docs/llm.md](docs/llm.md). For 1.x `Ollama` and `OpenAI` blocks: move them to
+  [docs/llm.md](llm.md). For 1.x `Ollama` and `OpenAI` blocks: move them to
   `LLM`, end `URL` in `/v1`, keep `UserPrompt`, `SystemPrompt`, `Model`,
   `APIKey`, `Timeout`, `FilterOnFailure`, `Invert` and `SelectedFields`, and drop
   `Options` and the retry settings (context size is set in Ollama). A cloud
@@ -232,7 +232,7 @@ Filtering, watchlists and privacy, also off unless you set it:
   use `ACARS_PROCESSOR_CONFIG` rather than `-c`. The server starts after the
   database is ready, and the first 10 minutes of failed checks are not counted,
   to leave time for the upgrade of a large database.
-- [examples/docker-compose.yml](examples/docker-compose.yml) is a complete
+- [examples/docker-compose.yml](../examples/docker-compose.yml) is a complete
   setup with acars_router and tar1090.
 - Release images are built for `linux/amd64`, `linux/arm64` and
   `linux/arm/v7`.

@@ -62,7 +62,7 @@ func LoadConfig() (warnings []string, err error) {
 
 	cb, err := os.ReadFile(core.ConfigFilePath)
 	if errors.Is(err, fs.ErrNotExist) {
-		return warnings, fmt.Errorf("config file %q not found: copy config_example.yaml or pass -c: %w", core.ConfigFilePath, err)
+		return warnings, fmt.Errorf("config file %q not found: copy examples/config_example.yaml or pass -c: %w", core.ConfigFilePath, err)
 	}
 	if err != nil {
 		return warnings, err

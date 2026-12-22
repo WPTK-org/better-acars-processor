@@ -40,7 +40,7 @@ func OldConfigNotice(configPath, workDir string) string {
 		return ""
 	}
 	return "/config.yaml is where the container used to read its config. It now reads /data/config.yaml: " +
-		"mount a folder that holds config.yaml and the database at /data, owned by user 10001 (see UPGRADING.md)"
+		"mount a folder that holds config.yaml and the database at /data, owned by user 10001 (see docs/UPGRADING.md)"
 }
 
 // StrandedDatabase stops a container from starting on a new, empty database
@@ -57,7 +57,7 @@ func StrandedDatabase(configured, resolved, workDir string, exists func(string) 
 		return nil
 	}
 	return fmt.Errorf("there is a database at %s, where the container used to keep it, and %q would now be a new, empty one: "+
-		"move it, with its -wal and -shm files, into the folder mounted at /data and give it to user 10001 (see UPGRADING.md)",
+		"move it, with its -wal and -shm files, into the folder mounted at /data and give it to user 10001 (see docs/UPGRADING.md)",
 		old, configured)
 }
 
