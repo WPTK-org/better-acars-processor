@@ -92,3 +92,20 @@ func TestGenerateSchemaHasIDAndIsIndented(t *testing.T) {
 		}
 	}
 }
+
+// The example shows each pointer's own example value, not true for all.
+func TestExampleConfigPointerValues(t *testing.T) {
+	restoreLogLevel(t)
+	oldExample, oldFields, oldDoc := exampleConfigPath, fieldsDocPath, fieldsDoc
+	t.Cleanup(func() { exampleConfigPath, fieldsDocPath, fieldsDoc = oldExample, oldFields, oldDoc })
+	dir := t.TempDir()
+	exampleConfigPath = filepath.Join(dir, "config_all_options.yaml")
+	fieldsDocPath = filepath.Join(dir, "default_fields.md")
+	GenerateDocs()
+	got := readFile(t, exampleConfigPath)
+	for _, want := range []string{"HasText: false\n", "FreetextTermPresent: false\n", "FromTower: true\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("example lacks %q", want)
+		}
+	}
+}

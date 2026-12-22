@@ -9,12 +9,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"strconv"
 	"strings"
 
 	"github.com/invopop/jsonschema"
 
-	//"github.com/creasty/defaults"
 	log "github.com/sirupsen/logrus"
 	"gopkg.in/yaml.v3"
 )
@@ -101,57 +99,36 @@ func GenerateSchema() (schemaUpdated bool) {
 	return schemaUpdated
 }
 
-// SetBoolPointerDefaults walks through a struct and sets *bool fields according to the `default` tag.
-func SetBoolPointerDefaults(s interface{}) error {
-	// Ensure s ultimately points to a struct
-	v := reflect.ValueOf(s)
-	if v.Kind() != reflect.Ptr || v.IsNil() {
-		return fmt.Errorf("expected a non-nil pointer to struct")
-	}
-	v = v.Elem()
-	if v.Kind() != reflect.Struct {
-		return fmt.Errorf("expected a pointer to struct")
-	}
-
-	return setBoolDefaultsRecursive(v)
-}
-
-// Reads the `default` struct tags for bools and populates them
-func setBoolDefaultsRecursive(v reflect.Value) error {
-	t := v.Type()
-
-	for i := 0; i < v.NumField(); i++ {
-		field := v.Field(i)
-		fieldType := t.Field(i)
-
-		// If field is embedded struct, recurse
-		if field.Kind() == reflect.Struct {
-			if err := setBoolDefaultsRecursive(field); err != nil {
+// setPointerDefaults sets every nil pointer in v that has a `default` tag to
+// the tag's value.
+func setPointerDefaults(v reflect.Value) error {
+	switch v.Kind() {
+	case reflect.Slice:
+		for i := range v.Len() {
+			if err := setPointerDefaults(v.Index(i)); err != nil {
 				return err
 			}
-			continue
 		}
-
-		// Only process *bool fields
-		if field.Kind() == reflect.Ptr && field.Type().Elem().Kind() == reflect.Bool {
-			tagVal := fieldType.Tag.Get("default")
-			if tagVal == "" {
+	case reflect.Struct:
+		for i := range v.NumField() {
+			field, info := v.Field(i), v.Type().Field(i)
+			if !info.IsExported() {
 				continue
 			}
-
-			// Parse the string value of the tag into a bool
-			boolVal, err := strconv.ParseBool(tagVal)
-			if err != nil {
-				return fmt.Errorf("invalid default tag for field %s: %w", fieldType.Name, err)
+			tag := info.Tag.Get("default")
+			if field.Kind() != reflect.Pointer || tag == "" || !field.IsNil() {
+				if err := setPointerDefaults(field); err != nil {
+					return err
+				}
+				continue
 			}
-
-			// Only set if the pointer is nil
-			if field.IsNil() {
-				field.Set(reflect.ValueOf(&boolVal))
+			value := reflect.New(field.Type().Elem())
+			if err := yaml.Unmarshal([]byte(tag), value.Interface()); err != nil {
+				return fmt.Errorf("invalid default tag for field %s: %w", info.Name, err)
 			}
+			field.Set(value)
 		}
 	}
-
 	return nil
 }
 
@@ -187,11 +164,14 @@ func encodeToYAMLNode(val reflect.Value, comments commentMap) (*yaml.Node, error
 		return encodeSequenceNode(val, comments)
 	case reflect.Map:
 		return encodeMapNode(val, comments)
+	case reflect.Pointer, reflect.Interface:
+		if val.IsNil() {
+			return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}, nil
+		}
+		return encodeToYAMLNode(val.Elem(), comments)
 	default:
-		return &yaml.Node{
-			Kind:  yaml.ScalarNode,
-			Value: fmt.Sprint(val.Interface()),
-		}, nil
+		node := &yaml.Node{}
+		return node, node.Encode(val.Interface())
 	}
 }
 

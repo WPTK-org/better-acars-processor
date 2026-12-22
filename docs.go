@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -69,12 +70,14 @@ func GenerateDocs() (updated bool) {
 	t.SelectedFields = t.GetDefaultFields()
 
 	defaults.SetDefaults(&defaultConfig)
+	// go-defaults leaves pointers alone.
+	if err := setPointerDefaults(reflect.ValueOf(&defaultConfig).Elem()); err != nil {
+		log.Fatal(Attention("unable to set example values, %s", err))
+	}
 	configYaml, err := MarshalWithYAMLComments(defaultConfig)
 	if err != nil {
 		log.Fatal(Attention("unable to marshal %s, %s", exampleConfigPath, err))
 	}
-	// Ugly hack for pointers, this assumes everything is a *bool
-	configYaml = []byte(strings.ReplaceAll(string(configYaml), "<nil>", "true"))
 
 	// Add the schema line so editors can use it
 	configYaml = append([]byte(schemaLine), configYaml...)
