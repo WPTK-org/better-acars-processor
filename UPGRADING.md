@@ -14,6 +14,21 @@ release leaves it alone. Any other `v*` tag name fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Unreleased: configuration
+
+- A config file that does not exist stops the program and names the path. It
+  used to run as an empty config. A config the program cannot use exits with
+  code 78.
+- Unset settings now get their runtime value when the config loads:
+  `LogLevel: info`, `MessageQueueSize: 1000`, `MaxConcurrentRequests: 1`,
+  `Database.Type: sqlite` and `SQLiteDatabasePath: ./messages.db`. An ACARSHub
+  `Host` without a `Port` uses 15550 (ACARS) or 15555 (VDLM2). A negative
+  number stops the program.
+- A webhook without `Method` uses `POST`. A Mastodon receiver without
+  `Visibility` posts as `unlisted`, not with the account's own default.
+- The schema now says that Discord `Embed`, `FormatText` and `FormatTimestamps`
+  are off when unset, which is what the program always did.
+
 ## Unreleased: outside calls, receivers and lookups
 
 - Every call to a receiver or lookup service has a timeout (15 seconds, 10 for

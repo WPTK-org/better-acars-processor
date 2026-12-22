@@ -48,6 +48,7 @@ func useConfig(t testing.TB, c Config) {
 	t.Helper()
 	old := config
 	config = c
+	applyDefaults(&config) // as a loaded config has them
 	photos.clear() // earlier tests' lookups must not answer this one's
 	t.Cleanup(func() { config = old })
 }

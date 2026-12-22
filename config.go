@@ -61,6 +61,7 @@ func LoadConfig() (warnings []string, err error) {
 	}
 
 	renameOldOptions(&config)
+	applyDefaults(&config)
 
 	// Each step with a duplicate window remembers its own messages.
 	for i := range config.Steps {
@@ -78,6 +79,18 @@ func LoadConfig() (warnings []string, err error) {
 
 // checkOptions reports options with values that make no sense.
 func checkOptions(c Config) (errs error) {
+	s := c.ACARSProcessorSettings
+	for _, number := range []struct {
+		name  string
+		value int
+	}{
+		{"MessageQueueSize", s.MessageQueueSize},
+		{"ACARSHub.MaxConcurrentRequests", s.ACARSHub.MaxConcurrentRequests},
+	} {
+		if number.value < 0 {
+			errs = errors.Join(errs, fmt.Errorf("%s: %d is negative (0 means the default)", number.name, number.value))
+		}
+	}
 	for i, step := range c.Steps {
 		b := step.Filter.Builtin
 		if b.DuplicateWindowSeconds < 0 {
@@ -194,7 +207,7 @@ type ACARSHubConfig struct {
 	// VDLM2-specific settings when connecting to ACARSHub.
 	VDLM2 VDLM2ConnectionConfig
 	// Maximum number of requests from ACARSHub to process at once.
-	MaxConcurrentRequests int
+	MaxConcurrentRequests int `jsonschema:"default=1" default:"1"`
 	// Which messages are kept when they are received.
 	Intake IntakeConfig
 }

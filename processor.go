@@ -27,13 +27,8 @@ func HandleAPMessageQueue(apm chan APMessageQeueueItem) {
 
 // startWorkers runs the workers, which call process with each queued message.
 func startWorkers(apm chan APMessageQeueueItem, process func(APMessageQeueueItem)) {
-	workerCount := config.ACARSProcessorSettings.ACARSHub.MaxConcurrentRequests
-	if workerCount <= 0 {
-		workerCount = 1 // fallback safety
-	}
-
 	// Start workers (they run forever, waiting for channel messages)
-	for i := 0; i < workerCount; i++ {
+	for range config.ACARSProcessorSettings.ACARSHub.MaxConcurrentRequests {
 		go work(apm, process)
 	}
 }

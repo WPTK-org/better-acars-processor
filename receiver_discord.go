@@ -141,7 +141,7 @@ type DiscordReceiver struct {
 	// Full URL to the Discord webhook for a channel (edit a channel in the Discord UI for the option to create a webhook).
 	URL string `jsonschema:"required" default:"https://discord.com/api/webhooks/1234321/unique_id1234"`
 	// Should an embed be sent instead of a simpler message?
-	Embed bool `jsonschema:"default=true" default:"true"`
+	Embed bool `jsonschema:"default=false" default:"true"`
 	// Pick one or more fields that deterministically determines the embed color
 	EmbedColorFacetFields []string `default:"[ACARSProcessor.TailCode]"`
 	// Pick a numeric field that sets the embed color on a gradient from 1 to 100. Fractions are rounded and values outside the range count as 1 or 100. No color is taken from a missing or non-numeric field
@@ -149,9 +149,9 @@ type DiscordReceiver struct {
 	// An array of colors that corresponds with EmbedColorGradientField values
 	EmbedColorGradientSteps []Color `default:"{{R:0,G:100,B:0}}"`
 	// Surround fields with message content with backticks so they are monospaced and stand out.
-	FormatText bool `jsonschema:"default=true" default:"true"`
+	FormatText bool `jsonschema:"default=false" default:"true"`
 	// Add Discord-specific formatting to show human-readable instants from timestamps
-	FormatTimestamps bool `jsonschema:"default=true" default:"true"`
+	FormatTimestamps bool `jsonschema:"default=false" default:"true"`
 	// Go template for the message. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`
 	MessageGoTemplate string `jsonschema:"example=New message from aircraft! Message is {{ index . \"ACARSProcessor.MessageText\" }}" default:"New message from aircraft! Message is: {{ index . \"ACARSMessage.MessageText\" }}"`
 }

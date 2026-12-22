@@ -120,7 +120,8 @@
         },
         "MaxConcurrentRequests": {
           "type": "integer",
-          "description": "Maximum number of requests from ACARSHub to process at once."
+          "description": "Maximum number of requests from ACARSHub to process at once.",
+          "default": 1
         },
         "Intake": {
           "$ref": "#/$defs/IntakeConfig",
@@ -502,7 +503,7 @@
         "Embed": {
           "type": "boolean",
           "description": "Should an embed be sent instead of a simpler message?",
-          "default": true
+          "default": false
         },
         "EmbedColorFacetFields": {
           "items": {
@@ -525,12 +526,12 @@
         "FormatText": {
           "type": "boolean",
           "description": "Surround fields with message content with backticks so they are monospaced and stand out.",
-          "default": true
+          "default": false
         },
         "FormatTimestamps": {
           "type": "boolean",
           "description": "Add Discord-specific formatting to show human-readable instants from timestamps",
-          "default": true
+          "default": false
         },
         "MessageGoTemplate": {
           "type": "string",

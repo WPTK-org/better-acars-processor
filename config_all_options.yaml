@@ -197,7 +197,7 @@ ACARSProcessorSettings:
                 - VDLM2Message.VDL2.Timestamp.Microseconds
                 - VDLM2Message.VDL2.Timestamp.UnixTimestamp
         # Maximum number of requests from ACARSHub to process at once.
-        MaxConcurrentRequests: 0
+        MaxConcurrentRequests: 1
         # Which messages are kept when they are received.
         Intake:
             # Messages with one of these ACARS labels are dropped. Unset means _d, Q0 and SQ, which carry no content. An empty list ([]) drops no labels.
