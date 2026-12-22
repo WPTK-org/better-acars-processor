@@ -17,8 +17,8 @@ var adsbapiv2 = "https://adsbexchange-com1.p.rapidapi.com/v2/%s" // replaced in 
 const adsbapikeyheader = "x-rapidapi-key"
 
 type ADSBExchangeAnnotator struct {
-	Annotator
-	Module
+	Annotator `json:"-"`
+	Module    `json:"-"`
 	// APIKey provided by signing up at ADSB-Exchange.
 	APIKey string `jsonschema:"required" default:"example_key"`
 	// Geolocation to use for distance calculations (LAT,LON).

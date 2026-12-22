@@ -14,8 +14,8 @@ import (
 )
 
 type Tar1090Annotator struct {
-	Annotator
-	Module
+	Annotator `json:"-"`
+	Module    `json:"-"`
 	// URL to your tar1090 instance
 	URL string `jsonschema:"required,example:http://tar1090/" default:"http://tar1090/"`
 	// Geolocation to use for distance calculations (LAT,LON).

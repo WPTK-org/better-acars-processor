@@ -214,7 +214,7 @@ type ACARSJSONConnection struct {
 }
 
 type ACARSConnectionConfig struct {
-	Module
+	Module `json:"-"`
 	ACARSJSONConnection
 	// ACARS JSON port.
 	Port int `jsonschema:"required,default=15550" default:"15550"`
@@ -223,7 +223,7 @@ type ACARSConnectionConfig struct {
 }
 
 type VDLM2ConnectionConfig struct {
-	Module
+	Module `json:"-"`
 	ACARSJSONConnection
 	// VDLM2 JSON port.
 	Port int `jsonschema:"required,default=15555" default:"15555"`

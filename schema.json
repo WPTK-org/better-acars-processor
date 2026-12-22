@@ -5,7 +5,6 @@
   "$defs": {
     "ACARSConnectionConfig": {
       "properties": {
-        "Module": true,
         "Host": {
           "type": "string",
           "description": "IP or DNS to your ACARSHub instance serving JSON data from a particular port.",
@@ -206,8 +205,6 @@
     },
     "ADSBExchangeAnnotator": {
       "properties": {
-        "Annotator": true,
-        "Module": true,
         "APIKey": {
           "type": "string",
           "description": "APIKey provided by signing up at ADSB-Exchange."
@@ -267,7 +264,6 @@
     },
     "BuiltinFilter": {
       "properties": {
-        "Filterer": true,
         "FilterOnFailure": {
           "type": "boolean",
           "description": "Whether or not to filter the message if an option cannot be checked, either\nbecause of an error or because the message lacks the data (such as a\ndistance). By default the message is not filtered."
@@ -494,8 +490,6 @@
     },
     "DiscordReceiver": {
       "properties": {
-        "Module": true,
-        "Receiver": true,
         "URL": {
           "type": "string",
           "description": "Full URL to the Discord webhook for a channel (edit a channel in the Discord UI for the option to create a webhook)."
@@ -615,8 +609,6 @@
     },
     "MastodonReceiver": {
       "properties": {
-        "Module": true,
-        "Receiver": true,
         "Server": {
           "type": "string",
           "description": "Full URL to the Mastodon server",
@@ -671,8 +663,6 @@
     },
     "NewRelicReceiver": {
       "properties": {
-        "Module": true,
-        "Receiver": true,
         "APIKey": {
           "type": "string",
           "description": "API License key to use New Relic."
@@ -730,8 +720,6 @@
     },
     "Tar1090Annotator": {
       "properties": {
-        "Annotator": true,
-        "Module": true,
         "URL": {
           "type": "string",
           "description": "URL to your tar1090 instance"
@@ -774,7 +762,6 @@
     },
     "VDLM2ConnectionConfig": {
       "properties": {
-        "Module": true,
         "Host": {
           "type": "string",
           "description": "IP or DNS to your ACARSHub instance serving JSON data from a particular port.",
@@ -887,8 +874,6 @@
     },
     "WebHookReceiver": {
       "properties": {
-        "Module": true,
-        "Receiver": true,
         "URL": {
           "type": "string",
           "description": "URL, including port and params, to the desired webhook.",

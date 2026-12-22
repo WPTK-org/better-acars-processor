@@ -64,7 +64,7 @@ var (
 )
 
 type BuiltinFilter struct {
-	Filterer
+	Filterer `json:"-"`
 	// Whether or not to filter the message if an option cannot be checked, either
 	// because of an error or because the message lacks the data (such as a
 	// distance). By default the message is not filtered.
