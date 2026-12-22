@@ -231,6 +231,8 @@ func (q *messageQueue) shutdown(cancelWork context.CancelFunc, grace time.Durati
 			log.Error(Attention("some work did not stop"))
 		}
 	}
+	// Saved unprocessed, so that the next start sends them.
+	q.hold.flush()
 	q.state.close()
 	// Standard input cannot be interrupted, so it may still hand in a line.
 	// Closing the gate waits for a save in progress, which may hang.

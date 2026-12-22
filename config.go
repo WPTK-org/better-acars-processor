@@ -188,6 +188,7 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 		{"MessageQueueSize", s.MessageQueueSize, math.MaxInt32},
 		{"Database.RetentionDays", s.Database.RetentionDays, math.MaxInt32},
 		{"ProfilingPort", s.ProfilingPort, 65535},
+		{"ACARSHub.Intake.WaitForLongestSeconds", s.ACARSHub.Intake.WaitForLongestSeconds, 60},
 		{"ACARSHub.MaxConcurrentRequests", s.ACARSHub.MaxConcurrentRequests, math.MaxInt32},
 		{"ACARSHub.ACARS.Port", s.ACARSHub.ACARS.Port, 65535},
 		{"ACARSHub.VDLM2.Port", s.ACARSHub.VDLM2.Port, 65535},

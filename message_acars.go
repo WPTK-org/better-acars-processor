@@ -156,7 +156,7 @@ func (a *ACARSMessage) summary() summary {
 	if a.Timestamp > 0 {
 		at = time.UnixMilli(int64(math.Round(a.Timestamp * 1000)))
 	}
-	return summary{"acars", a.Kind, a.ASSStatus, a.Label, a.MessageText, a.Partial, at}
+	return summary{"acars", a.Kind, a.ASSStatus, a.Label, a.MessageText, a.Partial, blockName(a.AircraftTailCode, a.Label, a.MessageNumber), at}
 }
 
 func (a *ACARSMessage) row() row {

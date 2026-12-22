@@ -23,6 +23,9 @@ type Message interface {
 type summary struct {
 	source, kind, status, label, text string
 	partial                           bool
+	// block names the aircraft's block, so that copies of it can be told, and is
+	// empty when the message does not say enough.
+	block string
 	// at is when the message was received, zero if it does not say.
 	at time.Time
 }
@@ -61,6 +64,14 @@ type APMessageQeueueItem struct {
 }
 
 // addCommonFields adds what both kinds have, from each kind's own values.
+// blockName is summary.block: aircraft, label and message number.
+func blockName(tail, label, number string) string {
+	if tail == "" || number == "" {
+		return ""
+	}
+	return tail + "/" + label + "/" + number
+}
+
 func addCommonFields(m APMessage, tail, text string, seconds, millis int64) {
 	// Sometimes tail numbers lead with periods, chop them off
 	m[ACARSProcessorPrefix+"TailCode"] = strings.TrimLeft(tail, ".")

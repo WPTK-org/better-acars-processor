@@ -21,6 +21,8 @@ type IntakeConfig struct {
 	KeepCPDLC bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Keep CPDLC replies with nothing but WILCO or ROGER in them. By default they are dropped; a reply that says anything more is always kept.
 	KeepCPDLCAcknowledgments bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+	// For feeds that send no block status (assstat or reassembly): hold each block this many seconds and keep only its longest copy. 0, the default, is off. Messages with a status, or without a tail code and message number, do not wait.
+	WaitForLongestSeconds int `json:",omitempty" jsonschema:"default=0,minimum=0" default:"0"`
 	// Keep VDLM2 XID frames (link setup and handoff).
 	KeepXID bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Keep other VDLM2 X.25 frames without ACARS text.

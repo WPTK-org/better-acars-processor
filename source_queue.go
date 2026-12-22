@@ -27,6 +27,8 @@ type messageQueue struct {
 	state *store
 	// The connections already said to send messages that get no tag.
 	untagged sync.Map
+	// Blocks waiting for a longer copy.
+	hold longestHold
 
 	mu      sync.Mutex
 	pending []rowRef

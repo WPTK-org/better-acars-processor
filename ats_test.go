@@ -85,7 +85,7 @@ func TestATSFields(t *testing.T) {
 
 func TestCPDLCAcknowledgementDropped(t *testing.T) {
 	useConfig(t, Config{})
-	openDB(t, "")
+	newTestDB(t)
 	reply := func(label string) string {
 		return `{"label":"H1","block_id":"1","text":"made up","libacars":{"arinc622":{"crc_ok":true,"cpdlc":{"atc_downlink_msg":{"atc_downlink_msg_element_id":{"choice_label":"` + label + `"}}}}}}`
 	}
