@@ -15,6 +15,8 @@ import (
 type Tar1090Annotator struct {
 	// URL to your tar1090 instance
 	URL string `jsonschema:"required,example=http://tar1090/" default:"http://tar1090/"`
+	// Address of your tar1090 that people reading your messages can open. Set it to add Tar1090Link; URL is never linked.
+	PublicURL string `json:",omitempty"`
 	// Geolocation to use for distance calculations (LAT,LON).
 	ReferenceGeolocation string `default:"35.6244416,139.7753782"`
 	// Only provide these fields to future steps.
@@ -25,7 +27,7 @@ func (a Tar1090Annotator) info() moduleInfo {
 	info := moduleInfo{
 		block:     "Tar1090",
 		required:  []string{"URL"},
-		addresses: []textSetting{{"URL", a.URL}},
+		addresses: []textSetting{{"URL", a.URL}, {"PublicURL", a.PublicURL}},
 		fields:    []fieldSetting{{"SelectedFields", a.SelectedFields}},
 	}
 	if err := checkReference(info.block, a.ReferenceGeolocation); err != nil {
@@ -50,7 +52,7 @@ func (a Tar1090Annotator) GetDefaultFields() []string {
 // samples are empty values of what the annotator reads.
 func (a Tar1090Annotator) samples() []any {
 	// One of everything, so that the lists are named too.
-	return []any{TJSONAircraft{NavModes: make([]string, 1)}, AircraftPosition{}}
+	return []any{TJSONAircraft{NavModes: make([]string, 1)}, AircraftPosition{}, MapLinks{}}
 }
 
 func (a Tar1090Annotator) Configured() bool {
@@ -269,6 +271,7 @@ func (a Tar1090Annotator) Annotate(s *store, m APMessage) (APMessage, error) {
 
 	// Select among what was added here, then merge with the main AP Message
 	added := MergeAPMessages(acinfo, position)
+	MergeAPMessages(added, mapLinks(a.Name(), a.PublicURL, aircraftInfo.Hex, aircraftInfo.Latitude, aircraftInfo.Longitude))
 	addOldNames(added)
 	selectFields(added, a.SelectedFields)
 	return MergeAPMessages(m, added), err

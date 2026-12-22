@@ -339,10 +339,13 @@ Steps:
         Tar1090:
             # URL to your tar1090 instance
             URL: http://tar1090/
+            # Address of your tar1090 that people reading your messages can open. Set it to add Tar1090Link; URL is never linked.
+            PublicURL: ""
             # Geolocation to use for distance calculations (LAT,LON).
             ReferenceGeolocation: 35.6244416,139.7753782
             # Only provide these fields to future steps.
             SelectedFields:
+                - ACARSProcessor.ADSBExchangeLink
                 - ACARSProcessor.AircraftAltitudeFeet
                 - ACARSProcessor.AircraftBarometerAltitudeFeet
                 - ACARSProcessor.AircraftBarometerAltitudeRateFeet
@@ -352,6 +355,10 @@ Steps:
                 - ACARSProcessor.AircraftGeolocation
                 - ACARSProcessor.AircraftLatitude
                 - ACARSProcessor.AircraftLongitude
+                - ACARSProcessor.GoogleMapsLink
+                - ACARSProcessor.OSMLink
+                - ACARSProcessor.Tar1090Link
+                - Tar1090Annotator.ADSBExchangeLink
                 - Tar1090Annotator.AircraftDescription
                 - Tar1090Annotator.AircraftDistanceKm
                 - Tar1090Annotator.AircraftDistanceMi
@@ -372,6 +379,7 @@ Steps:
                 - Tar1090Annotator.DistanceFromReceiverNm
                 - Tar1090Annotator.Emergency
                 - Tar1090Annotator.GVA
+                - Tar1090Annotator.GoogleMapsLink
                 - Tar1090Annotator.GroundSpeedKnots
                 - Tar1090Annotator.Hex
                 - Tar1090Annotator.Latitude
@@ -384,6 +392,7 @@ Steps:
                 - Tar1090Annotator.NavModes
                 - Tar1090Annotator.NavQNH
                 - Tar1090Annotator.NavigationIntegrityCategory
+                - Tar1090Annotator.OSMLink
                 - Tar1090Annotator.RSSISignalPowerdBm
                 - Tar1090Annotator.RadiusOfContainment
                 - Tar1090Annotator.Registration
@@ -394,6 +403,7 @@ Steps:
                 - Tar1090Annotator.Seen
                 - Tar1090Annotator.SeenPosition
                 - Tar1090Annotator.Squawk
+                - Tar1090Annotator.Tar1090Link
                 - Tar1090Annotator.Track
                 - Tar1090Annotator.Type
                 - Tar1090Annotator.Version
@@ -405,6 +415,7 @@ Steps:
             ReferenceGeolocation: 35.6244416,139.7753782
             # Only provide these fields to future steps.
             SelectedFields:
+                - ACARSProcessor.ADSBExchangeLink
                 - ACARSProcessor.AircraftAltitudeFeet
                 - ACARSProcessor.AircraftBarometerAltitudeFeet
                 - ACARSProcessor.AircraftDistanceKm
@@ -413,6 +424,10 @@ Steps:
                 - ACARSProcessor.AircraftGeolocation
                 - ACARSProcessor.AircraftLatitude
                 - ACARSProcessor.AircraftLongitude
+                - ACARSProcessor.GoogleMapsLink
+                - ACARSProcessor.OSMLink
+                - ACARSProcessor.Tar1090Link
+                - ADSBExchangeAnnotator.ADSBExchangeLink
                 - ADSBExchangeAnnotator.APITimestamp
                 - ADSBExchangeAnnotator.Aircraft.[0].AircraftModel
                 - ADSBExchangeAnnotator.Aircraft.[0].AircraftTailCode
@@ -456,8 +471,11 @@ Steps:
                 - ADSBExchangeAnnotator.AircraftGeolocationLatitude
                 - ADSBExchangeAnnotator.AircraftGeolocationLongitude
                 - ADSBExchangeAnnotator.CacheTime
+                - ADSBExchangeAnnotator.GoogleMapsLink
                 - ADSBExchangeAnnotator.Message
+                - ADSBExchangeAnnotator.OSMLink
                 - ADSBExchangeAnnotator.ServerProcessingTime
+                - ADSBExchangeAnnotator.Tar1090Link
                 - ADSBExchangeAnnotator.TotalAircraftResults
         # Look up the aircraft in your tar1090 and in free ADS-B services, in the order you list them.
         ADSBProviders:
@@ -467,6 +485,8 @@ Steps:
                   Name: tar1090
                   # Base URL. Required for tar1090; the others have their public address.
                   URL: http://tar1090/
+                  # For tar1090: its address that people reading your messages can open. Set it to add Tar1090Link; URL is never linked.
+                  PublicURL: ""
                   # Key to send, if you have one. An adsb.lol feeder key raises its daily limit from 500 to 7,200.
                   APIKey: ""
                   # Header the key is sent in. Unset means x-api-key.
@@ -475,6 +495,8 @@ Steps:
                   Name: adsb.lol
                   # Base URL. Required for tar1090; the others have their public address.
                   URL: ""
+                  # For tar1090: its address that people reading your messages can open. Set it to add Tar1090Link; URL is never linked.
+                  PublicURL: ""
                   # Key to send, if you have one. An adsb.lol feeder key raises its daily limit from 500 to 7,200.
                   APIKey: ""
                   # Header the key is sent in. Unset means x-api-key.
@@ -483,6 +505,8 @@ Steps:
                   Name: airplanes.live
                   # Base URL. Required for tar1090; the others have their public address.
                   URL: ""
+                  # For tar1090: its address that people reading your messages can open. Set it to add Tar1090Link; URL is never linked.
+                  PublicURL: ""
                   # Key to send, if you have one. An adsb.lol feeder key raises its daily limit from 500 to 7,200.
                   APIKey: ""
                   # Header the key is sent in. Unset means x-api-key.
@@ -491,6 +515,8 @@ Steps:
                   Name: adsb.fi
                   # Base URL. Required for tar1090; the others have their public address.
                   URL: ""
+                  # For tar1090: its address that people reading your messages can open. Set it to add Tar1090Link; URL is never linked.
+                  PublicURL: ""
                   # Key to send, if you have one. An adsb.lol feeder key raises its daily limit from 500 to 7,200.
                   APIKey: ""
                   # Header the key is sent in. Unset means x-api-key.
@@ -499,6 +525,7 @@ Steps:
             ReferenceGeolocation: 35.6244416,139.7753782
             # Only provide these fields to future steps.
             SelectedFields:
+                - ACARSProcessor.ADSBExchangeLink
                 - ACARSProcessor.AircraftAltitudeFeet
                 - ACARSProcessor.AircraftBarometerAltitudeFeet
                 - ACARSProcessor.AircraftBarometerAltitudeRateFeet
@@ -508,6 +535,10 @@ Steps:
                 - ACARSProcessor.AircraftGeolocation
                 - ACARSProcessor.AircraftLatitude
                 - ACARSProcessor.AircraftLongitude
+                - ACARSProcessor.GoogleMapsLink
+                - ACARSProcessor.OSMLink
+                - ACARSProcessor.Tar1090Link
+                - ADSBProvidersAnnotator.ADSBExchangeLink
                 - ADSBProvidersAnnotator.AircraftDescription
                 - ADSBProvidersAnnotator.AircraftDistanceKm
                 - ADSBProvidersAnnotator.AircraftDistanceMi
@@ -529,6 +560,7 @@ Steps:
                 - ADSBProvidersAnnotator.DistanceFromReceiverNm
                 - ADSBProvidersAnnotator.Emergency
                 - ADSBProvidersAnnotator.GVA
+                - ADSBProvidersAnnotator.GoogleMapsLink
                 - ADSBProvidersAnnotator.GroundSpeedKnots
                 - ADSBProvidersAnnotator.Hex
                 - ADSBProvidersAnnotator.Latitude
@@ -541,6 +573,7 @@ Steps:
                 - ADSBProvidersAnnotator.NavModes
                 - ADSBProvidersAnnotator.NavQNH
                 - ADSBProvidersAnnotator.NavigationIntegrityCategory
+                - ADSBProvidersAnnotator.OSMLink
                 - ADSBProvidersAnnotator.RSSISignalPowerdBm
                 - ADSBProvidersAnnotator.RadiusOfContainment
                 - ADSBProvidersAnnotator.Registration
@@ -552,6 +585,7 @@ Steps:
                 - ADSBProvidersAnnotator.SeenPosition
                 - ADSBProvidersAnnotator.Source
                 - ADSBProvidersAnnotator.Squawk
+                - ADSBProvidersAnnotator.Tar1090Link
                 - ADSBProvidersAnnotator.Track
                 - ADSBProvidersAnnotator.Type
                 - ADSBProvidersAnnotator.Version

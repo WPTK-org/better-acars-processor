@@ -24,6 +24,10 @@ The tagged commit must be on `main`. Release notes are in
   tar1090 and in adsb.lol, airplanes.live and adsb.fi, in the order you list
   them. These are outside services: the tail code or ICAO address is sent to
   them. Read their terms in [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md).
+- The ADS-B annotators add map links for the aircraft they find:
+  `ACARSProcessor.ADSBExchangeLink`, `OSMLink` and `GoogleMapsLink`, and
+  `Tar1090Link` once the new `PublicURL` setting is set. A receiver that sends
+  every field, such as Discord without `SelectedFields`, now shows them.
 
 ## Unreleased: one message path
 

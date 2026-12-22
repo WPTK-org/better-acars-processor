@@ -49,6 +49,8 @@ type ADSBProvider struct {
 	Name string `jsonschema:"required,enum=tar1090,enum=adsb.lol,enum=airplanes.live,enum=adsb.fi" default:"adsb.lol"`
 	// Base URL. Required for tar1090; the others have their public address.
 	URL string `json:",omitempty"`
+	// For tar1090: its address that people reading your messages can open. Set it to add Tar1090Link; URL is never linked.
+	PublicURL string `json:",omitempty"`
 	// Key to send, if you have one. An adsb.lol feeder key raises its daily limit from 500 to 7,200.
 	APIKey string `json:",omitempty"`
 	// Header the key is sent in. Unset means x-api-key.
@@ -72,7 +74,7 @@ func (a ADSBProvidersAnnotator) info() moduleInfo {
 	}
 	for i, p := range a.Providers {
 		setting := fmt.Sprintf("Providers[%d]", i)
-		info.addresses = append(info.addresses, textSetting{setting + ".URL", p.URL})
+		info.addresses = append(info.addresses, textSetting{setting + ".URL", p.URL}, textSetting{setting + ".PublicURL", p.PublicURL})
 		if _, ok := adsbServiceNamed(p.Name); !ok {
 			info.problems = append(info.problems, fmt.Errorf("%s: %s.Name %q is not one of tar1090, adsb.lol, airplanes.live, adsb.fi", info.block, setting, p.Name))
 		}
@@ -114,7 +116,7 @@ type providerCredit struct {
 }
 
 func (a ADSBProvidersAnnotator) samples() []any {
-	return []any{TJSONAircraft{NavModes: make([]string, 1)}, AircraftPosition{}, providerCredit{}}
+	return []any{TJSONAircraft{NavModes: make([]string, 1)}, AircraftPosition{}, MapLinks{}, providerCredit{}}
 }
 
 // foundAircraft is an answer: source is nil if there is none.
@@ -228,6 +230,12 @@ func (a ADSBProvidersAnnotator) Annotate(s *store, m APMessage) (APMessage, erro
 	dropAbsent(added, reflect.TypeFor[TJSONAircraft](), a.Name(), best.source)
 	position, err := positionFields(a.Name(), a.ReferenceGeolocation, best.aircraft.Latitude, best.aircraft.Longitude)
 	MergeAPMessages(added, position)
+	// Only your own tar1090 is known to show what it found.
+	public := ""
+	if best.provider.Name == providerTar1090 {
+		public = best.provider.PublicURL
+	}
+	MergeAPMessages(added, mapLinks(a.Name(), public, best.aircraft.Hex, best.aircraft.Latitude, best.aircraft.Longitude))
 	added[a.Name()+".Source"] = best.provider.Name
 	if service, _ := adsbServiceNamed(best.provider.Name); service.credit != "" {
 		added[a.Name()+".Credit"] = service.credit

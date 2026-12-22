@@ -56,7 +56,7 @@ func (a ADSBExchangeAnnotator) samples() []any {
 	sample.Aircraft = slices.Grow(sample.Aircraft, 1)[:1]
 	sample.Aircraft[0].MLAT, sample.Aircraft[0].TISB = make([]any, 1), make([]any, 1)
 	sample.Aircraft[0].MLAT[0], sample.Aircraft[0].TISB[0] = "", ""
-	return []any{sample, AircraftPosition{}}
+	return []any{sample, AircraftPosition{}, MapLinks{}}
 }
 
 // https://www.adsbexchange.com/api/aircraft/v2/docs along with some guesswork
@@ -170,6 +170,7 @@ func (a ADSBExchangeAnnotator) Annotate(s *store, m APMessage) (APMessage, error
 	dropAbsent(apm, reflect.TypeOf(pos.Aircraft).Elem(), a.Name()+".Aircraft.[0]", source)
 	position, positionErr := positionFields(a.Name(), a.ReferenceGeolocation, pos.Aircraft[0].Latitude, pos.Aircraft[0].Longitude)
 	apm = MergeAPMessages(apm, position)
+	MergeAPMessages(apm, mapLinks(a.Name(), "", pos.Aircraft[0].HexCode, pos.Aircraft[0].Latitude, pos.Aircraft[0].Longitude))
 	addOldNames(apm)
 	selectFields(apm, a.SelectedFields)
 	return apm, positionErr
