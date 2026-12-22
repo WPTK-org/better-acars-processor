@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,6 +27,9 @@ func ConfigureLogging() {
 		DisableColors:    !colorOutput(),
 		DisableTimestamp: config.ACARSProcessorSettings.LogHideTimestamps,
 	})
+	if config.ACARSProcessorSettings.LogFormat == "json" {
+		log.SetFormatter(&log.JSONFormatter{DisableTimestamp: config.ACARSProcessorSettings.LogHideTimestamps})
+	}
 	loglevel := strings.ToLower(config.ACARSProcessorSettings.LogLevel)
 	if l, err := log.ParseLevel(loglevel); err == nil {
 		log.SetLevel(l)
@@ -136,6 +141,9 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 	if _, err := log.ParseLevel(s.LogLevel); err != nil && s.LogLevel != "" {
 		fail("LogLevel %q is not one of trace, debug, info, warn, error, fatal, panic", s.LogLevel)
 	}
+	if f := s.LogFormat; f != "" && f != "text" && f != "json" {
+		fail("LogFormat %q is not text or json", f)
+	}
 	if _, err := time.LoadLocation(s.Timezone); err != nil {
 		fail("Timezone %q is not a time zone name such as America/New_York", s.Timezone)
 	}
@@ -149,6 +157,12 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 		}
 	default:
 		fail("unknown database type %q, use sqlite or mariadb", s.Database.Type)
+	}
+	if address := s.HTTPServer.Address; address != "" {
+		_, port, err := net.SplitHostPort(address)
+		if _, portErr := strconv.ParseUint(port, 10, 16); err != nil || portErr != nil {
+			fail("HTTPServer.Address %q is not HOST:PORT such as 127.0.0.1:8080", address)
+		}
 	}
 	for _, number := range []struct {
 		name       string
@@ -280,8 +294,12 @@ type ACARSProcessorSettings struct {
 	ProfilingPort int `json:",omitempty" jsonschema:"default=0,minimum=0,maximum=65535" default:"0"`
 	// How many messages to queue. If your steps take a long time, recommend no less than 1000. Works out to about 1KB memory used per message (this may become outdated).
 	MessageQueueSize int `json:",omitempty" jsonschema:"default=1000,minimum=0" default:"1000"`
+	// How log lines are written: text, or json with one object per line and never any colour.
+	LogFormat string `json:",omitempty" jsonschema:"default=text,enum=text,enum=json" default:"text"`
 	// Whether to refrain from printing timestamps in logs.
 	LogHideTimestamps bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+	// Health check, metrics and recent messages over HTTP.
+	HTTPServer HTTPServerConfig `json:",omitempty"`
 	// ACARSHub connection settings.
 	ACARSHub ACARSHubConfig `jsonschema:"required"`
 }

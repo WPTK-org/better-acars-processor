@@ -103,6 +103,13 @@ func (q *messageQueue) later(refs ...rowRef) {
 	}
 }
 
+// depth is how many messages wait for a worker.
+func (q *messageQueue) depth() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.messages) + len(q.pending)
+}
+
 func (q *messageQueue) next() (ref rowRef, ok bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()

@@ -22,6 +22,8 @@ var (
 	db              = new(gorm.DB)
 	configFilePath  = defaultConfigPath
 	CompiledRegexes = PrecompiledRegex{}
+	// Set by -dry-run: receivers are not called.
+	dryRun bool
 
 	// Set at build time with -ldflags "-X main.version=... -X main.commit=... -X main.date=...".
 	// A plain "go build" leaves these at their defaults.
@@ -32,15 +34,34 @@ var (
 
 func main() {
 	var generateSchema, interactive, showVersion, check bool
+	var replayFile string
+	fromEnvironment := os.Getenv(configEnv)
+	if fromEnvironment != "" {
+		configFilePath = fromEnvironment
+	}
+	flag.Usage = usage
 	// flags declaration using flag package
 	flag.StringVar(&configFilePath, "c", configFilePath, "Config file path. Without it, config.yaml in the working folder, or else beside the program.")
 	flag.BoolVar(&generateSchema, "s", false, "Generate schema.json, config_all_options.yaml and default_fields.md, then exit. Run from the root of the source code.")
 	flag.BoolVar(&interactive, "i", false, "Interactive - read from STDIN only.")
 	flag.BoolVar(&check, "check", false, "Check the config without starting anything, then exit (78 if it cannot be used). With -s, check the generated files instead of writing them.")
+	flag.StringVar(&replayFile, "replay", "", "Run saved JSON lines from this file (- for STDIN) through the config without sending or looking up anything, print totals and exit.")
+	flag.BoolVar(&dryRun, "dry-run", false, "Receive and process as usual, but log what would be sent instead of sending it. Uses a database in memory.")
 	flag.BoolVar(&showVersion, "version", false, "Print version, commit and build date, then exit.")
 	flag.Parse()
-	configGiven := false
-	flag.Visit(func(f *flag.Flag) { configGiven = configGiven || f.Name == "c" })
+	configGiven := fromEnvironment != ""
+	replaying := false
+	flag.Visit(func(f *flag.Flag) {
+		configGiven = configGiven || f.Name == "c"
+		replaying = replaying || f.Name == "replay"
+	})
+	// Either would otherwise start a live run that sends. flag stops at the
+	// first argument that is not a flag, so later flags are lost too.
+	if flag.NArg() > 0 || replaying && replayFile == "" {
+		_, _ = fmt.Fprintf(flag.CommandLine.Output(), "-replay needs a file or -, and there are no other arguments than flags: %q\n\n", flag.Args())
+		flag.Usage()
+		os.Exit(2)
+	}
 	if program, err := os.Executable(); err == nil && !configGiven {
 		configFilePath = findConfig(filepath.Dir(program))
 	}
@@ -80,7 +101,18 @@ func main() {
 		log.Error(Attention("%s", err))
 		os.Exit(exitConfig)
 	}
-	log.Info(Content("better-acars-processor %s (commit %s, built %s)", version, commit, date))
+	if replayFile != "" {
+		// Only the totals: the log for each message would bury them.
+		log.SetLevel(min(log.GetLevel(), log.WarnLevel))
+		os.Exit(replay(replayFile, os.Stdout))
+	}
+	if dryRun {
+		// The configured database must not have messages marked processed.
+		config.ACARSProcessorSettings.Database.Enabled = false
+		// The "would send" lines are the point of it.
+		log.SetLevel(max(log.GetLevel(), log.InfoLevel))
+	}
+	log.Info(Content("%s", startupSummary(interactive)))
 	if config.ACARSProcessorSettings.ProfilingPort != 0 {
 		server := profilingServer(config.ACARSProcessorSettings.ProfilingPort)
 		log.Info(Content("Enabling debug profiling on http://%s", server.Addr))

@@ -104,6 +104,7 @@ func ingest(source, tag string, line []byte, q *messageQueue, enqueue func(APMes
 	} else if _, said := q.untagged.LoadOrStore(source, true); tag != "" && !said {
 		log.Warn(Attention("%s sends VDLM2 messages, which get no SourceTag: an additional connection is for ACARS-format JSON", source))
 	}
+	received.add(source)
 	info := message.summary()
 	intake := config.ACARSProcessorSettings.ACARSHub.Intake
 	if reason := intake.dropReason(info.kind, info.status, info.label, info.partial); reason != "" {

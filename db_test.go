@@ -1,10 +1,14 @@
 package main
 
 import (
+	stdlog "log"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"gorm.io/gorm/logger"
 )
 
 func pragma(t *testing.T, name string) string {
@@ -132,5 +136,23 @@ func TestSQLiteTimeFormat(t *testing.T) {
 	}
 	if !back.ProcessingFinishedAt.Equal(when) {
 		t.Errorf("read time = %s, want %s", back.ProcessingFinishedAt, when)
+	}
+}
+
+// gorm's own logger writes to standard output, in colour, with the values of the
+// query, which can be message text. Our errors are logged where they are
+// returned, so it is off.
+func TestGormDoesNotLog(t *testing.T) {
+	var out strings.Builder
+	old := logger.Default
+	t.Cleanup(func() { logger.Default = old })
+	logger.Default = logger.New(stdlog.New(&out, "", 0), logger.Config{LogLevel: logger.Info, Colorful: true})
+	newTestDB(t)
+	var found []ACARSMessage
+	if err := db.Where("no_such_column = ?", "MADE UP SECRET").Find(&found).Error; err == nil {
+		t.Fatal("the query worked")
+	}
+	if out.Len() != 0 {
+		t.Errorf("gorm logged %q", out.String())
 	}
 }

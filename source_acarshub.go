@@ -96,6 +96,10 @@ func SubscribeToACARSHub(ctx context.Context, q *messageQueue) {
 			read = listenUDP
 		}
 		address := HostPort(f.Host, f.port)
+		// A listener has no connection to report as down.
+		if !f.listens() {
+			sourceDisconnected(f.name)
+		}
 		handle := func(line []byte) { ingest(f.name, f.tag, line, q, q.add) }
 		q.running.Go(func() { read(ctx, f.name, address, handle) })
 		launched = true
@@ -160,8 +164,11 @@ func readSession(ctx context.Context, name, address string, handle func([]byte))
 	// Closing the connection unblocks the read.
 	defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
 	log.Info(Success("connected to %s json port successfully", name))
+	sourceConnected(name)
+	defer sourceDisconnected(name)
 	err = readLines(name, conn, func(line []byte) {
 		received = true
+		sourceDelivered(name)
 		handle(line)
 	})
 	return received, err
