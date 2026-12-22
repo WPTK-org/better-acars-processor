@@ -49,7 +49,7 @@ func SendWithRetry(repeatable bool, stop <-chan struct{}, send func() error) err
 		waited += wait
 		log.Debug(Aside("send failed, trying again in %s: %s", wait, err))
 		select {
-		case <-ShutdownContext.Done():
+		case <-Shutdown().Done():
 			return &PendingError{err}
 		case <-stop:
 			return &PendingError{err}

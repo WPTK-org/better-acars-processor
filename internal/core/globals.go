@@ -1,6 +1,8 @@
 package core
 
 import (
+	"context"
+	"sync/atomic"
 	"time"
 
 	"gorm.io/gorm"
@@ -22,3 +24,23 @@ var (
 // recorded time of the message in hand, so that they act as they would have
 // when it arrived.
 var FilterNow = time.Now
+
+// The context of the run in progress, behind an atomic pointer so that work
+// that outlives its run cannot race with the next one's start.
+var shutdown atomic.Pointer[context.Context]
+
+// Shutdown is cancelled when the run stops and work in flight has had its time,
+// which cancels the calls. Until something sets it, it is never cancelled.
+func Shutdown() context.Context {
+	if p := shutdown.Load(); p != nil {
+		return *p
+	}
+	return context.Background()
+}
+
+// SetShutdown makes ctx the shutdown context and returns the function that puts
+// the previous one back.
+func SetShutdown(ctx context.Context) (restore func()) {
+	previous := shutdown.Swap(&ctx)
+	return func() { shutdown.Store(previous) }
+}

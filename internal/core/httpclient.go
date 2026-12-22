@@ -1,7 +1,6 @@
 package core
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -53,11 +52,6 @@ var HTTPClient = &http.Client{
 	},
 }
 
-// ShutdownContext is cancelled when the program stops and work in flight has
-// had its time, which cancels the calls. main sets it before anything makes a
-// call.
-var ShutdownContext = context.Background()
-
 // Matches a URL inside other text; the groups are the parts that may be shown.
 var URLInText = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)(?:[^/?#\s"']*@)?([^/?#\s"']*)[^\s"']*`)
 
@@ -93,7 +87,7 @@ func RedactError(err error) error {
 
 // NewRequest builds a request that stops when the program is asked to stop.
 func NewRequest(method, url string, body io.Reader) (*http.Request, error) {
-	req, err := http.NewRequestWithContext(ShutdownContext, method, url, body)
+	req, err := http.NewRequestWithContext(Shutdown(), method, url, body)
 	return req, RedactError(err)
 }
 

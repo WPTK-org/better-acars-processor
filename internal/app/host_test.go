@@ -112,7 +112,7 @@ func TestRunRestartsInProcess(t *testing.T) {
 			t.Errorf("run %d starts with %d counted by the run before", steps, n)
 		}
 		sendOne(t, host, f)
-		contexts = append(contexts, core.ShutdownContext)
+		contexts = append(contexts, core.Shutdown())
 		host.Stop()
 		if app.Received.Total() == 0 || app.Finished.Load() == 0 || core.SentTo.Total() == 0 {
 			t.Errorf("run %d counted nothing: received %d, finished %d, sent %d", steps, app.Received.Total(), app.Finished.Load(), core.SentTo.Total())
@@ -588,7 +588,7 @@ func TestFailedRunStartThenGoodStart(t *testing.T) {
 	bad := brokenDBConfig(t, dir)
 	before := goleak.IgnoreCurrent()
 	host := servedHost(t, false)
-	shutdown := core.ShutdownContext
+	shutdown := core.Shutdown()
 	if err := host.Start(context.Background(), bad, dir, "bad.yaml"); err == nil || !strings.Contains(err.Error(), "unable to migrate") {
 		t.Fatalf("start: %v", err)
 	}
@@ -598,7 +598,7 @@ func TestFailedRunStartThenGoodStart(t *testing.T) {
 	if sqlDB, err := core.DB.DB(); err != nil || sqlDB.Ping() == nil {
 		t.Error("the database of the failed start is still open")
 	}
-	if core.ShutdownContext != shutdown {
+	if core.Shutdown() != shutdown {
 		t.Error("a failed start left its own shutdown context in place")
 	}
 	// The config is committed before the run starts, so that the log and the
