@@ -107,7 +107,7 @@ func (r RedactStep) apply(m APMessage, known ...identity) APMessage {
 	}
 	if r.Text != "remove" {
 		out[ACARSProcessorPrefix+"MessageText"] = r.redactText(
-			GetAPMessageCommonFieldAsString(m, "MessageText"), ownPatterns(m, append(known, identity{tail, flight, icao})))
+			GetAPMessageCommonFieldAsString(m, "MessageText"), ownFinders(append(identities(m), known...)))
 	}
 	return out
 }
@@ -118,7 +118,9 @@ func (r RedactStep) hash(kind, value string) string {
 	return hex.EncodeToString(mac.Sum(nil)[:6])
 }
 
-var flightParts = regexp.MustCompile(`^([A-Z][A-Z0-9]|[0-9][A-Z]|[A-Z]{3})0*([0-9]{1,4}[A-Z]?)$`)
+// A flight number or callsign: an airline's code, then the number and perhaps
+// letters.
+var flightParts = regexp.MustCompile(`^([A-Z]{3}|[A-Z][A-Z0-9]|[0-9][A-Z])0*([0-9]{1,4}[A-Z]{0,2})$`)
 
 // spaced matches the characters of s with any spaces, hyphens or periods
 // between them.
@@ -130,42 +132,103 @@ func spaced(s string) string {
 	return strings.Join(parts, `[-. ]?`)
 }
 
-// identifierPatterns finds the message's own tail code, flight number and
-// address however they are written in the text.
-func identifierPatterns(tail, flight, icao string) (patterns []*regexp.Regexp) {
-	add := func(pattern string) { patterns = append(patterns, regexp.MustCompile(`(?i)`+pattern)) }
-	if t := NormalizeAircraftRegistration(tail); len(t) >= 3 {
-		add(spaced(t))
-	}
-	if i := icaoAddress(icao); i != "" {
-		add(i)
-	}
-	if f := upperTrimmed(flight); f != "" {
-		if len(f) >= 3 {
-			add(regexp.QuoteMeta(f))
-		}
-		if parts := flightParts.FindStringSubmatch(f); parts != nil {
-			add(regexp.QuoteMeta(parts[1]) + `\s?0*` + parts[2] + `\b`)
-			if len(parts[2]) >= 3 {
-				add(`\b0*` + parts[2] + `\b`)
-			}
-		}
-	}
-	return patterns
+// finder finds one thing to hide.
+type finder func(text string) []span
+
+func matching(pattern string) finder {
+	exp := regexp.MustCompile(`(?i)` + pattern)
+	return func(text string) []span { return find(text, exp) }
 }
 
-// ownPatterns finds what the message itself and the annotators say names this
-// aircraft and flight.
-func ownPatterns(m APMessage, known []identity) (patterns []*regexp.Regexp) {
-	for key, value := range m {
-		if s, ok := value.(string); ok && (hasFieldName(key, "Registration") || hasFieldName(key, "AircraftTailCode")) {
-			known = append(known, identity{tail: s})
+var digitRun = regexp.MustCompile(`[0-9]+`)
+
+// numberRun finds number where no digit is next to it, however many zeros pad
+// it.
+func numberRun(number string) finder {
+	return func(text string) (spans []span) {
+		for _, at := range find(text, digitRun) {
+			if strings.TrimLeft(text[at.start:at.end], "0") == number {
+				spans = append(spans, at)
+			}
+		}
+		return spans
+	}
+}
+
+// identifierFinders finds the message's own tail code, flight number and
+// address however they are written in the text.
+func identifierFinders(tail, flight, icao string) (finders []finder) {
+	if t := NormalizeAircraftRegistration(tail); len(t) >= 3 {
+		finders = append(finders, matching(spaced(t)))
+	}
+	if i := icaoAddress(icao); i != "" {
+		finders = append(finders, matching(i))
+	}
+	f := upperTrimmed(flight)
+	if len(f) >= 3 {
+		finders = append(finders, matching(regexp.QuoteMeta(f)))
+	}
+	if parts := flightParts.FindStringSubmatch(f); parts != nil {
+		finders = append(finders, matching(`(?P<hide>`+regexp.QuoteMeta(parts[1])+`[-. ]?0*`+parts[2]+`)(?:[^0-9]|$)`))
+		// A short number on its own is too likely to be something else.
+		if len(parts[2]) >= 3 {
+			finders = append(finders, numberRun(parts[2]))
 		}
 	}
-	for _, id := range known {
-		patterns = append(patterns, identifierPatterns(id.tail, id.flight, id.icao)...)
+	return finders
+}
+
+// identities is what the fields of m, the annotators' included, say names this
+// aircraft and flight.
+func identities(m APMessage) (found []identity) {
+	for key, value := range m {
+		s, _ := value.(string)
+		if s = strings.TrimSpace(s); s == "" {
+			continue
+		}
+		named := func(names ...string) bool {
+			return slices.ContainsFunc(names, func(name string) bool { return hasFieldName(key, name) })
+		}
+		switch {
+		case named("TailCode", "AircraftTailCode", "Registration"):
+			found = append(found, identity{tail: s})
+		case named("FlightNumber", "FlightNumberICAO", "FlightNumberIATA", "Callsign", "CallsignICAO", "CallsignIATA"):
+			found = append(found, identity{flight: s})
+		case named("ICAO", "AircraftHexCode", "HexCode", "ModeS"):
+			found = append(found, identity{icao: s})
+		}
 	}
-	return patterns
+	return found
+}
+
+// otherForms is the flight number with each other code its airline has, so that
+// UA23 is also found as UAL23.
+func otherForms(s *store, flight string) (forms []identity) {
+	parts := flightParts.FindStringSubmatch(upperTrimmed(flight))
+	if parts == nil {
+		return nil
+	}
+	data := keep(s, airlineKey{}, loadAirlines)
+	if len(parts[1]) == 3 {
+		if iata := data.byICAO[parts[1]].iata; iata != "" {
+			forms = append(forms, identity{flight: iata + parts[2]})
+		}
+		return forms
+	}
+	for _, a := range data.byIATA[parts[1]] {
+		forms = append(forms, identity{flight: a.icao + parts[2]})
+	}
+	if icao, ok := preferredAirline(parts[1]); ok {
+		forms = append(forms, identity{flight: icao + parts[2]})
+	}
+	return forms
+}
+
+func ownFinders(known []identity) (finders []finder) {
+	for _, id := range known {
+		finders = append(finders, identifierFinders(id.tail, id.flight, id.icao)...)
+	}
+	return finders
 }
 
 // masks compiles patterns that ignore case. Of one with a group named hide,
@@ -209,7 +272,7 @@ var textMasks = masks(
 var flightLevel = regexp.MustCompile(`(?i)^FL[0-9]{2,3}$`)
 
 // A flight number of another flight.
-var otherFlight = regexp.MustCompile(`(?i)\b(([A-Z]{2,3}|[A-Z][0-9]|[0-9][A-Z])[0-9]{2,4}|[A-Z]{3}-[0-9]{3,4})\b`)
+var otherFlight = regexp.MustCompile(`(?i)\b(([A-Z]{2,3}|[A-Z][0-9]|[0-9][A-Z])[0-9]{2,4}|[A-Z]{3}-[0-9]{3,4}|[A-Z]{3}[0-9]{1,3}[A-Z]{1,2})\b`)
 
 // span is a part of the text to hide.
 type span struct{ start, end int }
@@ -246,7 +309,7 @@ func hide(text string, spans []span) string {
 // redactText hides what looks personal in text. A text with medical words is
 // hidden whole. Every mask reads the text as it is, so that none can hide part
 // of what another would have recognised.
-func (r RedactStep) redactText(text string, own []*regexp.Regexp) string {
+func (r RedactStep) redactText(text string, own []finder) string {
 	if strings.TrimSpace(text) == "" {
 		return ""
 	}
@@ -264,7 +327,10 @@ func (r RedactStep) redactText(text string, own []*regexp.Regexp) string {
 		}
 		spans = append(spans, find(text, exp)...)
 	}
-	for _, exp := range slices.Concat(own, textMasks) {
+	for _, f := range own {
+		spans = append(spans, f(text)...)
+	}
+	for _, exp := range textMasks {
 		spans = append(spans, find(text, exp)...)
 	}
 	for _, at := range find(text, otherFlight) {

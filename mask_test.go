@@ -42,3 +42,68 @@ func TestMasksDoNotBreakEachOther(t *testing.T) {
 	}
 }
 
+func TestOwnFlightNumberIsHidden(t *testing.T) {
+	useConfig(t, Config{})
+	for _, c := range []struct {
+		flight, text string
+		secrets      []string
+	}{
+		{"UA1234", "SEE FLT1234 NOW", []string{"1234"}},
+		{"UA1234", "SEE FLE1234 NOW", []string{"1234"}},
+		{"UA1234", "REF AB1234CD AND X001234Y", []string{"1234"}},
+		{"UA0023", "THIS IS UAL 23 HERE", []string{"23"}},
+		{"UA5", "THIS IS UAL5 HERE", []string{"UAL5"}},
+		{"UAL0023", "THIS IS UA 23 HERE", []string{"23"}},
+		{"BAW12K", "THIS IS BAW 12K HERE", []string{"12K"}},
+		{"EZY38HK", "THIS IS EZY38HK HERE", []string{"38HK"}},
+		{"", "BEHIND BAW12K AND EZY38HK", []string{"BAW12K", "EZY38HK"}},
+	} {
+		sent := sentText(t, &ACARSMessage{FlightNumber: c.flight, MessageText: c.text}, RedactStep{Enabled: true})
+		assertHidden(t, c.text, sent, c.secrets...)
+	}
+	// Flight levels are still readable.
+	if sent := sentText(t, &ACARSMessage{FlightNumber: "UA1234", MessageText: "CLIMB FL350 AND FL90"}, RedactStep{Enabled: true}); sent != "CLIMB FL350 AND FL90" {
+		t.Errorf("flight levels: %q", sent)
+	}
+}
+
+func TestTitledNamesAreHidden(t *testing.T) {
+	useConfig(t, Config{})
+	for _, text := range []string{
+		"CAPT J SMITH OK", "CAPT J. SMITH OK", "MR J SMITH OK", "CAPT JOHN Q SMITH OK",
+		"CAPT/JONES OK", "CAPT-JONES OK", "CAPT\nJONES OK", "FO:\r\nJ JONES OK",
+	} {
+		assertHidden(t, text, sentText(t, &ACARSMessage{MessageText: text}, RedactStep{Enabled: true}), "SMITH", "JONES", "JOHN")
+	}
+}
+
+func TestMoreRegistrationsAreHidden(t *testing.T) {
+	useConfig(t, Config{})
+	for _, reg := range []string{"A6-EDA", "T7-ABC", "P4-XYZ", "B-1234", "B-LAB", "HK-4321", "RA-12345", "CFABC", "CGXYZ"} {
+		text := "BEHIND " + reg + " NOW"
+		assertHidden(t, text, sentText(t, &ACARSMessage{MessageText: text}, RedactStep{Enabled: true}), reg)
+	}
+}
+
+func TestMorePositionsAreHidden(t *testing.T) {
+	useConfig(t, Config{})
+	for text, secrets := range map[string][]string{
+		"AT 40.71N 74.01W OK":  {"40", "74", ".01"},
+		"AT 4030.5N/07345.2W":  {"4030", "7345", ".2"},
+		"AT 40N074W OK":        {"40N", "074"},
+		"LAT N35 21.5 OK":      {"35", "21"},
+		"LAT 35 21.5N LON 80W": {"35", "21", "80"},
+	} {
+		assertHidden(t, text, sentText(t, &ACARSMessage{MessageText: text}, RedactStep{Enabled: true}), secrets...)
+	}
+}
+
+// A flight number or callsign an annotator found is the aircraft's too.
+func TestOwnCallsignFromAnAnnotatorIsHidden(t *testing.T) {
+	useConfig(t, Config{})
+	for _, field := range []string{"Tar1090Annotator.Callsign", "ADSBdbAnnotator.Route.CallsignIATA", "ADSBExchangeAnnotator.Aircraft.[0].FlightNumber"} {
+		m := APMessage{field: "QQ7 ", ACARSProcessorPrefix + "MessageText": "AS QQ 7 NOW"}
+		got := (RedactStep{Enabled: true}).apply(m)
+		assertHidden(t, field, got[ACARSProcessorPrefix+"MessageText"].(string), "QQ 7")
+	}
+}
