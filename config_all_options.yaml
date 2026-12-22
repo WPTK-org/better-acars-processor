@@ -202,7 +202,7 @@ Steps:
             DictionaryPhraseLengthMinimum: 5
             # Only process messages that have common freetext terms in them. This also looks for messages that start with DISP since just containing DISP is not effective for fiding non-automated messages.
             FreetextTermPresent: true
-            # Only process ACARS messages that are at least this percent (ex: 0.8 for 80 percent) different than any other message received.
+            # Filter a message whose text is at least this similar (ex: 0.8 for 80 percent) to one of the newest MaximumLookBehind processed messages.
             PreviousMessageSimilarity:
                 Similarity: 0.9
                 MaximumLookBehind: 100

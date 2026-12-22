@@ -338,7 +338,7 @@
           },
           "additionalProperties": false,
           "type": "object",
-          "description": "Only process ACARS messages that are at least this percent (ex: 0.8 for 80 percent) different than any other message received."
+          "description": "Filter a message whose text is at least this similar (ex: 0.8 for 80 percent) to one of the newest MaximumLookBehind processed messages."
         },
         "RequireAllTerms": {
           "items": {

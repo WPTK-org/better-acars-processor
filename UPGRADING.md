@@ -47,6 +47,9 @@ The tagged commit must be on `main`. Release notes are in
 - `DictionaryPhraseLengthMinimum` counts only words that follow one another. A
   shorter run used to carry on past other words, so some messages now have a
   lower count and are filtered.
+- `PreviousMessageSimilarity` compares with the newest messages. It compared
+  with the oldest ones, so on an existing database expect more messages to be
+  filtered.
 
 ## Unreleased: rename
 

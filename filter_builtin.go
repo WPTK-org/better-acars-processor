@@ -12,7 +12,6 @@ import (
 	"github.com/adrg/strutil/metrics"
 	log "github.com/sirupsen/logrus"
 	"github.com/tidwall/words"
-	"gorm.io/gorm/clause"
 )
 
 type StringMetric interface {
@@ -36,8 +35,10 @@ const (
 // and Invert does not.
 var errNoData = errors.New("no data")
 
+// Used when MaximumLookBehind is not set.
+const defaultMaxLookbehind = 1000
+
 var (
-	defaultMaxLookbehind = 1000
 	hamming              = metrics.NewHamming()
 	freetextTerms        = []string{
 		"BINGO",
@@ -119,7 +120,7 @@ type BuiltinFilter struct {
 	DictionaryPhraseLengthMinimum int `json:",omitempty" default:"5"`
 	// Only process messages that have common freetext terms in them. This also looks for messages that start with DISP since just containing DISP is not effective for fiding non-automated messages.
 	FreetextTermPresent *bool `json:",omitempty" default:"false"`
-	// Only process ACARS messages that are at least this percent (ex: 0.8 for 80 percent) different than any other message received.
+	// Filter a message whose text is at least this similar (ex: 0.8 for 80 percent) to one of the newest MaximumLookBehind processed messages.
 	PreviousMessageSimilarity struct {
 		Similarity         float64 `default:"0.9"`
 		MaximumLookBehind  int     `default:"100"`
@@ -473,48 +474,56 @@ func RequireAllRegexMatches(sl []string, m string) (present bool, err error) {
 	return present, nil
 }
 
-// Compares current message to last MaximumLookBehind messages
-// using Hamming distance. If similarity is greater than Similarity,
-// filter out the message.
+// Compares current message to the newest MaximumLookBehind processed messages
+// (half ACARS, half VDLM2) using Hamming distance. If similarity is at least
+// Similarity, filter out the message.
 func (d BuiltinFilter) FilterSimilarAPMessage(m APMessage) (filter bool, reason string, err error) {
 	// Don't filter if 0 similarity or unset
 	if d.PreviousMessageSimilarity.Similarity == 0.0 {
 		return false, "similarity was 0.0", nil
 	}
-	field := "MessageText"
-	mt := GetAPMessageCommonFieldAsString(m, field)
-	if d.PreviousMessageSimilarity.MaximumLookBehind != 0 {
-		defaultMaxLookbehind = d.PreviousMessageSimilarity.MaximumLookBehind
+	mt := normalizeText(GetAPMessageCommonFieldAsString(m, "MessageText"))
+	if mt == "" {
+		return false, "message had no text", nil
+	}
+	lookBehind := d.PreviousMessageSimilarity.MaximumLookBehind
+	if lookBehind <= 0 {
+		lookBehind = defaultMaxLookbehind
 	}
 	// Nice way to grab just the "MessageText" field in the next queries
-	var am, vm, msgs []MessageText
-	db.Model(ACARSMessage{}).
-		Where(struct{ Processed bool }{Processed: true}).
-		Order(clause.Column{Name: "updated_at"}).
-		Limit(defaultMaxLookbehind / 2).
-		Find(&am)
-	db.Model(VDLM2Message{}).
-		Where(VDLM2Message{Processed: true}).
-		Order(clause.Column{Name: "updated_at"}).
-		Limit(defaultMaxLookbehind / 2).
-		Find(&vm)
-	msgs = append(am, vm...)
-	for _, mcmp := range msgs {
-		similarity := hamming.Compare(mt, mcmp.MessageText)
-		if similarity >= d.PreviousMessageSimilarity.Similarity {
-			pctSimilar := int(similarity * 100)
-			if len(mt) > len(mcmp.MessageText) && d.PreviousMessageSimilarity.DontFilterIfLonger {
-				log.Debug(Aside("%s: message is greater than %d%% similarity(%.2f%%) but not filtering due to DontFilterIfLonger",
-					d.Name(), pctSimilar, d.PreviousMessageSimilarity.Similarity*100))
-			} else {
-				// Message is too similar, filter it out
-				filter = true
-				reason = fmt.Sprintf("%s: message is %d%% similar to a previous message", d.Name(), pctSimilar)
-			}
-			break
+	var am, vm []MessageText
+	for model, rows := range map[any]*[]MessageText{&ACARSMessage{}: &am, &VDLM2Message{}: &vm} {
+		if err := db.Model(model).
+			Where("processed = ?", true).
+			Order("id DESC").
+			Limit((lookBehind + 1) / 2).
+			Find(rows).Error; err != nil {
+			return false, "", fmt.Errorf("reading previous messages: %w", err)
 		}
 	}
-	return filter, reason, err
+	for _, mcmp := range append(am, vm...) {
+		previous := normalizeText(mcmp.MessageText)
+		similarity := hamming.Compare(mt, previous)
+		if similarity < d.PreviousMessageSimilarity.Similarity {
+			continue
+		}
+		pctSimilar := int(similarity * 100)
+		if len(mt) > len(previous) && d.PreviousMessageSimilarity.DontFilterIfLonger {
+			log.Debug(Aside("%s: message is greater than %d%% similarity(%.2f%%) but not filtering due to DontFilterIfLonger",
+				d.Name(), pctSimilar, d.PreviousMessageSimilarity.Similarity*100))
+			continue
+		}
+		// Message is too similar, filter it out
+		return true, fmt.Sprintf("%s: message is %d%% similar to a previous message", d.Name(), pctSimilar), nil
+	}
+	return false, "", nil
+}
+
+// normalizeText makes texts that differ only in line endings or surrounding
+// white space compare equal.
+func normalizeText(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	return strings.TrimSpace(strings.ReplaceAll(s, "\r", "\n"))
 }
 
 // The dictionary as a set of lower-case words, built on first use.
