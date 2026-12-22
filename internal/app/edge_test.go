@@ -227,6 +227,7 @@ var routeRules = []route{
 	{"GET /events", "session"},
 	{"GET /api/tracks", "session"},
 	{"GET /api/tracks/{aircraft}", "session"},
+	{"GET /api/config", "session"},
 	{"GET /api/session", "open"},
 	{"POST /api/setup", "open"},
 	{"POST /api/login", "open"},
