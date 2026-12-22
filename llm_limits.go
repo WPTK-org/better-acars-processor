@@ -117,11 +117,16 @@ func (r *reservation) used(tokens int64) {
 	}
 }
 
+// refused releases the tokens of a call the service answered with an error. The
+// request still counts.
+func (r *reservation) refused() { r.adjust(0, -r.tokens) }
+
 // notSent takes back a call that never reached the service.
 func (r *reservation) notSent() { r.adjust(-1, -r.tokens) }
 
 // llmBreaker stops the calls to a service that keeps failing, and lets one
-// through after a pause to see whether it is back.
+// through after a pause to see whether it is back. It also stops them for as long
+// as a service's Retry-After asks.
 type llmBreaker struct {
 	lock     sync.Mutex
 	failures int
@@ -132,32 +137,36 @@ type llmBreaker struct {
 func (b *llmBreaker) allow() bool {
 	b.lock.Lock()
 	defer b.lock.Unlock()
-	if b.failures < breakerFailures {
-		return true
-	}
 	if b.now().Before(b.until) {
 		return false
 	}
-	b.until = b.now().Add(breakerPause)
+	if b.failures >= breakerFailures {
+		b.until = b.now().Add(breakerPause)
+	}
 	return true
 }
 
-func (b *llmBreaker) failed() {
+// failed counts a failure. retryAfter is what the service asked for, or 0.
+func (b *llmBreaker) failed(retryAfter time.Duration) {
 	b.lock.Lock()
 	defer b.lock.Unlock()
 	b.failures++
+	wait := retryAfter
 	if b.failures >= breakerFailures {
-		b.until = b.now().Add(breakerPause)
+		wait = max(wait, breakerPause)
 		if b.failures == breakerFailures {
 			log.Warn(Attention("an LLM service failed %d times in a row: asking it at most once a minute until it answers", breakerFailures))
 		}
+	}
+	if until := b.now().Add(wait); wait > 0 && until.After(b.until) {
+		b.until = until
 	}
 }
 
 func (b *llmBreaker) succeeded() {
 	b.lock.Lock()
 	defer b.lock.Unlock()
-	b.failures = 0
+	b.failures, b.until = 0, time.Time{}
 }
 
 // replyCache keeps the newest replies, so that the same text is not asked about

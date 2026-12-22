@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"net/http"
 	"path/filepath"
 	"testing"
 	"time"
@@ -80,7 +81,7 @@ func TestBreaker(t *testing.T) {
 		if !b.allow() {
 			t.Fatal("open too early")
 		}
-		b.failed()
+		b.failed(0)
 	}
 	if b.allow() {
 		t.Fatal("still closed after repeated failures")
@@ -108,5 +109,59 @@ func TestReplyCacheIsBounded(t *testing.T) {
 	}
 	if v, ok := c.get("c"); !ok || v != "3" {
 		t.Errorf("c = %q, %v", v, ok)
+	}
+}
+
+// A refused call used no tokens, a call that timed out may have.
+func TestLLMTokensOfAFailedCall(t *testing.T) {
+	for name, tc := range map[string]struct {
+		server func(t *testing.T) *fakeServer
+		held   bool
+	}{
+		"refused": {func(t *testing.T) *fakeServer {
+			f := newFakeServer(t)
+			f.respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }
+			return f
+		}, false},
+		"timed out": {stalled, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := llmEnv(t, LLMSettings{})
+			f := llmFilter(tc.server(t).URL)
+			f.Timeout = 1
+			if _, _, err := f.Filter(s, receivedMessage()); err == nil {
+				t.Fatal("no error")
+			}
+			var usage LLMUsage
+			if err := db.First(&usage).Error; err != nil {
+				t.Fatal(err)
+			}
+			if usage.Requests != 1 || (usage.Tokens > 0) != tc.held {
+				t.Errorf("usage %+v", usage)
+			}
+		})
+	}
+}
+
+func TestBreakerWaitsAsAsked(t *testing.T) {
+	s := llmEnv(t, LLMSettings{})
+	server := newFakeServer(t)
+	server.respond = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "600")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}
+	f := llmFilter(server.URL)
+	for _, text := range []string{"ONE", "TWO", "THREE"} {
+		m := receivedMessage()
+		m[ACARSProcessorPrefix+"MessageText"] = text
+		_, _, _ = f.Filter(s, m)
+	}
+	if n := len(server.all()); n != 1 {
+		t.Errorf("%d requests", n)
+	}
+	b := llmStateOf(s).breaker(f.URL + "\n" + f.Model)
+	b.now = func() time.Time { return time.Now().Add(11 * time.Minute) }
+	if !b.allow() {
+		t.Error("still closed after Retry-After")
 	}
 }

@@ -92,6 +92,7 @@ and the annotator adds nothing.
   answers. A cut-off reply or a refused request (400, 413, 422) is not counted,
   as a message's own content can cause it. It is logged, so check the log for a
   400 that a setting causes.
+- A service that answers with `Retry-After` is not asked again before then.
 - The same question about the same text is answered from memory.
 
 ## Daily limits
@@ -109,7 +110,9 @@ Both limits cover all LLM filters and annotators together, per day in your
 `Timezone`. The count is kept in the database (SQLite or MariaDB). **With
 `Database.Enabled: false` it is in memory and starts again at every start.**
 Before a call, the most it could use is counted, and replaced afterwards by what
-the service reports, so calls in progress cannot pass a limit.
+the service reports, so calls in progress cannot pass a limit. A call the service
+answers with an error counts as a request and no tokens. One that times out keeps
+what was counted.
 
 ## Where the message text goes
 

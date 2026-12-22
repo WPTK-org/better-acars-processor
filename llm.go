@@ -455,9 +455,16 @@ func (st *llmState) call(e LLMEndpoint, body []byte, maxTokens int) (string, err
 	}
 	reply, tokens, err := st.post(ctx, e, body)
 	var dial *net.OpError
-	if errors.As(err, &dial) && dial.Op == "dial" {
+	var status *statusError
+	var retryAfter time.Duration
+	switch {
+	case errors.As(err, &dial) && dial.Op == "dial":
 		reserved.notSent()
-	} else {
+	case errors.As(err, &status):
+		retryAfter = status.retryAfter
+		reserved.refused()
+	default:
+		// After a timeout the service may still have used them.
 		reserved.used(tokens)
 	}
 	switch {
@@ -467,7 +474,7 @@ func (st *llmState) call(e LLMEndpoint, body []byte, maxTokens int) (string, err
 	// the calls for the others.
 	case contentCaused(err):
 	case shutdownContext.Err() == nil:
-		breaker.failed()
+		breaker.failed(retryAfter)
 	}
 	return reply, err
 }
