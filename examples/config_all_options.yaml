@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=./schema.json
+# yaml-language-server: $schema=../schema.json
 # This file (and schema.json) are automatically generated 
 # from the code by running ./better-acars-processor -s
 
@@ -693,7 +693,7 @@ Steps:
                 - ADSBExchangeAnnotator.TotalAircraftResults
         # Look up the aircraft in your tar1090 and in free ADS-B services, in the order you list them.
         ADSBProviders:
-            # Where to look up an aircraft, in order, until one has its position. tar1090 is your own receiver; adsb.lol, airplanes.live and adsb.fi are free services with their own terms (see THIRD_PARTY_DATA.md). airplanes.live may only answer people who feed it.
+            # Where to look up an aircraft, in order, until one has its position. tar1090 is your own receiver; adsb.lol, airplanes.live and adsb.fi are free services with their own terms (see docs/THIRD_PARTY_DATA.md). airplanes.live may only answer people who feed it.
             Providers:
                 - # Which service this is: tar1090 (your own), adsb.lol, airplanes.live or adsb.fi.
                   Name: tar1090
@@ -908,7 +908,7 @@ Steps:
                 - AircraftDBAnnotator.Year
         # Look up US aircraft in the downloaded FAA aircraft registry.
         FAA:
-            # Add the make, model and year of US aircraft from the FAA's aircraft registry, which is downloaded once a day into the reference data folder. The data takes about 25 MB of memory (35 with owners), and the program grows by some 65 MB (80) when it loads it. See THIRD_PARTY_DATA.md.
+            # Add the make, model and year of US aircraft from the FAA's aircraft registry, which is downloaded once a day into the reference data folder. The data takes about 25 MB of memory (35 with owners), and the program grows by some 65 MB (80) when it loads it. See docs/THIRD_PARTY_DATA.md.
             Enabled: true
             # Also add the registered owner's name, which can be a private person's, and state. Street addresses are never read.
             IncludeOwner: false
@@ -975,7 +975,7 @@ Steps:
         Watchlist:
             # Path of the list, a CSV file. A relative path that is not in the working folder is taken from the config file's folder. Set this or URL.
             Path: ""
-            # Address to download the list from, such as https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv. The list is under its own licence: see THIRD_PARTY_DATA.md.
+            # Address to download the list from, such as https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv. The list is under its own licence: see docs/THIRD_PARTY_DATA.md.
             URL: https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv
             # Where a downloaded list is kept, so that it is there after a restart and when the service is not. Unset means plane-alert-db.csv beside the config file. A mark of the URL is added to the name, as in plane-alert-db-1a2b3c4d.csv.
             CacheFile: plane-alert-db.csv

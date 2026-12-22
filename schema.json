@@ -433,7 +433,7 @@
             "$ref": "#/$defs/ADSBProvider"
           },
           "type": "array",
-          "description": "Where to look up an aircraft, in order, until one has its position. tar1090 is your own receiver; adsb.lol, airplanes.live and adsb.fi are free services with their own terms (see THIRD_PARTY_DATA.md). airplanes.live may only answer people who feed it."
+          "description": "Where to look up an aircraft, in order, until one has its position. tar1090 is your own receiver; adsb.lol, airplanes.live and adsb.fi are free services with their own terms (see docs/THIRD_PARTY_DATA.md). airplanes.live may only answer people who feed it."
         },
         "ReferenceGeolocation": {
           "type": "string",
@@ -1440,7 +1440,7 @@
         },
         "Send": {
           "$ref": "#/$defs/ReceiverStep",
-          "description": "The receivers the digest goes to, under Send, set up as those of a step are. Its text is in ACARSProcessor.MessageText.\nLeft out of config_all_options.yaml, where the steps show every receiver."
+          "description": "The receivers the digest goes to, under Send, set up as those of a step are. Its text is in ACARSProcessor.MessageText.\nLeft out of examples/config_all_options.yaml, where the steps show every receiver."
         }
       },
       "additionalProperties": false,
@@ -2399,7 +2399,7 @@
       "properties": {
         "Enabled": {
           "type": "boolean",
-          "description": "Add the make, model and year of US aircraft from the FAA's aircraft registry, which is downloaded once a day into the reference data folder. The data takes about 25 MB of memory (35 with owners), and the program grows by some 65 MB (80) when it loads it. See THIRD_PARTY_DATA.md."
+          "description": "Add the make, model and year of US aircraft from the FAA's aircraft registry, which is downloaded once a day into the reference data folder. The data takes about 25 MB of memory (35 with owners), and the program grows by some 65 MB (80) when it loads it. See docs/THIRD_PARTY_DATA.md."
         },
         "IncludeOwner": {
           "type": "boolean",
@@ -3681,7 +3681,7 @@
         },
         "URL": {
           "type": "string",
-          "description": "Address to download the list from, such as https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv. The list is under its own licence: see THIRD_PARTY_DATA.md."
+          "description": "Address to download the list from, such as https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv. The list is under its own licence: see docs/THIRD_PARTY_DATA.md."
         },
         "CacheFile": {
           "type": "string",

@@ -1,7 +1,7 @@
 # Configuration
 
-The program reads one YAML file. [config_example.yaml](../config_example.yaml) is
-a place to start, [config_all_options.yaml](../config_all_options.yaml) shows
+The program reads one YAML file. [config_example.yaml](../examples/config_example.yaml) is
+a place to start, [config_all_options.yaml](../examples/config_all_options.yaml) shows
 every option with a comment, and [schema.json](../schema.json) lets your editor
 check the file as you type.
 
@@ -224,7 +224,7 @@ before it.
 ## Annotators
 
 Each goes under `Annotate`. The ones that ask an outside service send it the tail
-code, ICAO address or callsign. [THIRD_PARTY_DATA.md](../THIRD_PARTY_DATA.md)
+code, ICAO address or callsign. [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md)
 has their terms and credit.
 
 | Annotator | What it adds |
@@ -298,7 +298,7 @@ when it changes.
 
 ## Fields
 
-[default_fields.md](../default_fields.md) lists every field sources and
+[default_fields.md](default_fields.md) lists every field sources and
 annotators produce. `SelectedFields`, on a source, an annotator or a `Filter`
 step, limits which fields later steps get.
 

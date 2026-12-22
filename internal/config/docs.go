@@ -17,7 +17,7 @@ import (
 )
 
 var (
-	schemaLine = `# yaml-language-server: $schema=./schema.json
+	schemaLine = `# yaml-language-server: $schema=../schema.json
 # This file (and schema.json) are automatically generated 
 # from the code by running ./better-acars-processor -s
 
@@ -25,8 +25,8 @@ var (
 	FieldsDoc = `# Default Fields
 
 > [!NOTE] 
-> This file is generated like [schema.json](schema.json) and
-> [config_all_options.yaml](config_all_options.yaml). Every available field for
+> This file is generated like [schema.json](../schema.json) and
+> [config_all_options.yaml](../examples/config_all_options.yaml). Every available field for
 > every step that adds fields is listed.
 
 > [!TIP]
@@ -37,8 +37,8 @@ var (
 
 `
 	sourceDoc         = "## Sources\n\n### ACARS Messages\n\n- %s\n\n### VDLM2 Messages\n\n- %s\n\n"
-	FieldsDocPath     = "default_fields.md"
-	ExampleConfigPath = "config_all_options.yaml"
+	FieldsDocPath     = "docs/default_fields.md"
+	ExampleConfigPath = "examples/config_all_options.yaml"
 )
 
 func GenerateDocs() (updated bool) {

@@ -58,7 +58,7 @@ type ADSBProvider struct {
 }
 
 type ADSBProvidersAnnotator struct {
-	// Where to look up an aircraft, in order, until one has its position. tar1090 is your own receiver; adsb.lol, airplanes.live and adsb.fi are free services with their own terms (see THIRD_PARTY_DATA.md). airplanes.live may only answer people who feed it.
+	// Where to look up an aircraft, in order, until one has its position. tar1090 is your own receiver; adsb.lol, airplanes.live and adsb.fi are free services with their own terms (see docs/THIRD_PARTY_DATA.md). airplanes.live may only answer people who feed it.
 	Providers []ADSBProvider `jsonschema:"required"`
 	// Geolocation to use for distance calculations (LAT,LON).
 	ReferenceGeolocation string `default:"35.6244416,139.7753782"`

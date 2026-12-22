@@ -18,7 +18,7 @@ import (
 
 const (
 	// The FAA's releasable aircraft database, refreshed daily. Downloaded, never
-	// shipped: see THIRD_PARTY_DATA.md.
+	// shipped: see docs/THIRD_PARTY_DATA.md.
 	faaURL = "https://registry.faa.gov/database/ReleasableAircraft.zip"
 	// The zip is about 70 MB, and its largest file some 200 MB.
 	faaMaxBytes    = 256 << 20
@@ -30,7 +30,7 @@ const (
 var FAAMinAircraft = 100_000
 
 type FAAAnnotator struct {
-	// Add the make, model and year of US aircraft from the FAA's aircraft registry, which is downloaded once a day into the reference data folder. The data takes about 25 MB of memory (35 with owners), and the program grows by some 65 MB (80) when it loads it. See THIRD_PARTY_DATA.md.
+	// Add the make, model and year of US aircraft from the FAA's aircraft registry, which is downloaded once a day into the reference data folder. The data takes about 25 MB of memory (35 with owners), and the program grows by some 65 MB (80) when it loads it. See docs/THIRD_PARTY_DATA.md.
 	Enabled bool `json:",omitempty" jsonschema:"required" default:"true"`
 	// Also add the registered owner's name, which can be a private person's, and state. Street addresses are never read.
 	IncludeOwner bool `json:",omitempty" jsonschema:"default=false" default:"false"`

@@ -16,7 +16,7 @@ All notable changes to this project are recorded here. The format follows
 - `ReferenceDataDirectory`, where downloaded reference data is kept.
 - An opt-in LLM filter and annotator for any OpenAI-compatible API, with daily
   limits, and `LLMProcessedNumberAbove` and `LLMProcessedNumberBelow` again. See
-  [docs/llm.md](docs/llm.md).
+  [docs/llm.md](llm.md).
 - Every message is marked plain language, translated or untranslated
   (`Translation`), with the translation in `TranslatedText`, from the Airframes
   decoder run inside the program.
@@ -33,7 +33,7 @@ All notable changes to this project are recorded here. The format follows
   address, leaves out links and annotator fields, and masks or removes the
   message text. A `Public` receiver behind it does not need
   `AllowUnredactedPublic`. Masking is a best effort: check what it leaves. See
-  [Redaction](docs/configuration.md#redaction).
+  [Redaction](configuration.md#redaction).
 - Redaction hides the message's own flight number however its airline and number
   are split, and also where the number stands alone or without its letters.
 - `HTTPServer.Tracks` keeps nothing while any step redacts, and the program says
@@ -71,6 +71,8 @@ All notable changes to this project are recorded here. The format follows
   as does a second YAML document or a `!!binary` key.
 - With `ACARSHub.Intake.KeepPartialBlocks` on, the program warns at startup that
   partial messages can affect filter results.
+- Project documents moved to `docs/`, and `config_example.yaml` and
+  `config_all_options.yaml` to `examples/`. `schema.json` has not moved.
 
 ### Fixed
 

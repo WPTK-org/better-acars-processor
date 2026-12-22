@@ -38,7 +38,7 @@ func TestLoadUpstreamConfig(t *testing.T) {
 }
 
 func TestLoadShippedConfigs(t *testing.T) {
-	for _, path := range []string{testutil.Repo("config_example.yaml"), testutil.Repo("config_all_options.yaml")} {
+	for _, path := range []string{testutil.Repo("examples/config_example.yaml"), testutil.Repo("examples/config_all_options.yaml")} {
 		if c := testutil.LoadTestConfig(t, path); len(c.Steps) == 0 {
 			t.Errorf("%s: no steps", path)
 		}
@@ -79,7 +79,7 @@ func TestCheckReferenceGeolocation(t *testing.T) {
 // example's field lists keep both.
 func TestExampleConfigSelectsAircraftIdentifiers(t *testing.T) {
 	t.Setenv("reference_geolocation", "0,0")
-	hub := testutil.LoadTestConfig(t, testutil.Repo("config_example.yaml")).ACARSProcessorSettings.ACARSHub
+	hub := testutil.LoadTestConfig(t, testutil.Repo("examples/config_example.yaml")).ACARSProcessorSettings.ACARSHub
 	for kind, selected := range map[string][]string{"ACARS": hub.ACARS.SelectedFields, "VDLM2": hub.VDLM2.SelectedFields} {
 		for _, field := range []string{core.ACARSProcessorPrefix + "ICAO", core.ACARSProcessorPrefix + "TailCode"} {
 			if !slices.Contains(selected, field) {

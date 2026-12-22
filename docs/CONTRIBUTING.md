@@ -1,6 +1,6 @@
 # Contributing
 
-With the Go version named in [go.mod](go.mod):
+With the Go version named in [go.mod](../go.mod):
 
 ```sh
 go build .
@@ -8,8 +8,8 @@ go test ./...
 go run . -s -check   # fails if the generated files are out of date
 ```
 
-`schema.json`, `config_all_options.yaml` and `default_fields.md` are generated
-from the code. Regenerate them with `go run . -s`; do not edit them by hand.
+`schema.json`, `examples/config_all_options.yaml` and `docs/default_fields.md`
+are generated from the code. Regenerate them with `go run . -s`; do not edit them by hand.
 
 ## Layout
 
@@ -33,7 +33,7 @@ whole, which are in `test/`. The sample messages tests share are in `testdata/`.
 ## Log colors
 
 So that log colors keep meaning one thing each, use the helpers in
-[logging.go](internal/core/logging.go):
+[logging.go](../internal/core/logging.go):
 
 | Helper | Use for | Color |
 | --- | --- | --- |

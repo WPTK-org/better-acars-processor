@@ -40,7 +40,7 @@ There is no release to download yet: until then, build [from
 source](#from-source). The
 [releases page](https://github.com/WPTK-org/better-acars-processor/releases)
 will have programs for Linux (amd64, arm64, armv7), Windows (amd64, arm64) and macOS
-(amd64, arm64). Copy [config_example.yaml](../config_example.yaml) to
+(amd64, arm64). Copy [config_example.yaml](../examples/config_example.yaml) to
 `config.yaml`, edit it, then:
 
 ```sh
@@ -53,7 +53,7 @@ The example config filters on distance and posts to Discord, so it needs the
 `reference_geolocation` and `acars_discord_webhook` environment variables. On
 Windows the program can run as a service: see [windows.md](windows.md).
 
-[RELEASING.md](../RELEASING.md#checking-a-download) shows how to check that a
+[RELEASING.md](RELEASING.md#checking-a-download) shows how to check that a
 download or image is the one the release built.
 
 ## From source
@@ -66,5 +66,5 @@ go build .
 
 ## Upgrading
 
-[UPGRADING.md](../UPGRADING.md) says what changes for a setup from
+[UPGRADING.md](UPGRADING.md) says what changes for a setup from
 `tyzbit/acars-processor`.

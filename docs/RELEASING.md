@@ -64,7 +64,7 @@ It does not cover releases published before it was turned on.
 
 ## Draft, attach, publish
 
-1. Move the `[Unreleased]` notes in `CHANGELOG.md` under the new version, by
+1. Move the `[Unreleased]` notes in `docs/CHANGELOG.md` under the new version, by
    pull request.
 2. Tag the commit on `main` and push the tag:
 
@@ -93,7 +93,7 @@ this by pull request:
 - `docs/install.md`: use the published image in "The Compose example" (with
   `BAP_VERSION` in the table) and "The image on its own", and drop the "no
   release to download yet" sentence.
-- `docs/windows.md` and `UPGRADING.md`: drop the "not released yet" notes.
+- `docs/windows.md` and `docs/UPGRADING.md`: drop the "not released yet" notes.
 - Delete this section.
 
 ## A bad release
@@ -146,7 +146,7 @@ Do this once before v3.0.0, and after any change to the release workflow.
    be unchanged.
 7. Run it with a copy of a real setup: a folder holding `config.yaml`, owned by
    user 10001, mounted at `/data` (see [UPGRADING.md](UPGRADING.md)).
-8. On Windows, install the service as [docs/windows.md](docs/windows.md) says
+8. On Windows, install the service as [docs/windows.md](windows.md) says
    with the downloaded `.exe`, then stop it and read the log.
 9. Delete the draft, or publish it as a prerelease. Either way the next try is
    `v3.0.0-rc.2`.

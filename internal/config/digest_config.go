@@ -19,7 +19,7 @@ type DigestConfig struct {
 	// Day a weekly digest is sent. Unset means Monday.
 	Weekday string `json:",omitempty" jsonschema:"enum=Monday,enum=Tuesday,enum=Wednesday,enum=Thursday,enum=Friday,enum=Saturday,enum=Sunday,default=Monday" default:"Monday"`
 	// The receivers the digest goes to, under Send, set up as those of a step are. Its text is in ACARSProcessor.MessageText.
-	// Left out of config_all_options.yaml, where the steps show every receiver.
+	// Left out of examples/config_all_options.yaml, where the steps show every receiver.
 	Send receivers.ReceiverStep `json:",omitempty" yaml:"-"`
 }
 

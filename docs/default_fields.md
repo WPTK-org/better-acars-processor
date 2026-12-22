@@ -1,8 +1,8 @@
 # Default Fields
 
 > [!NOTE] 
-> This file is generated like [schema.json](schema.json) and
-> [config_all_options.yaml](config_all_options.yaml). Every available field for
+> This file is generated like [schema.json](../schema.json) and
+> [config_all_options.yaml](../examples/config_all_options.yaml). Every available field for
 > every step that adds fields is listed.
 
 > [!TIP]

@@ -37,7 +37,7 @@ const (
 type WatchlistAnnotator struct {
 	// Path of the list, a CSV file. A relative path that is not in the working folder is taken from the config file's folder. Set this or URL.
 	Path string `json:",omitempty"`
-	// Address to download the list from, such as https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv. The list is under its own licence: see THIRD_PARTY_DATA.md.
+	// Address to download the list from, such as https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv. The list is under its own licence: see docs/THIRD_PARTY_DATA.md.
 	URL string `json:",omitempty" default:"https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv"`
 	// Where a downloaded list is kept, so that it is there after a restart and when the service is not. Unset means plane-alert-db.csv beside the config file. A mark of the URL is added to the name, as in plane-alert-db-1a2b3c4d.csv.
 	CacheFile string `json:",omitempty" default:"plane-alert-db.csv"`

@@ -19,5 +19,5 @@ feeder network, check its terms (for example the
 Those terms do not move responsibility for re-posting away from you.
 
 Some fields (`ACARSDramaTailNumberLink`, `TrackingLink`, `PhotosLink`) link to
-third-party sites by tail number. [THIRD_PARTY_DATA.md](../THIRD_PARTY_DATA.md)
+third-party sites by tail number. [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md)
 covers the data built into the program and the terms of the services it can ask.

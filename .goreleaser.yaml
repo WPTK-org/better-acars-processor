@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://goreleaser.com/static/schema.json
 # Makes the release binaries, SHA256SUMS and the release notes. It publishes
 # nothing: the release workflow creates the draft, and images are built by
-# docker/build-push-action. See RELEASING.md.
+# docker/build-push-action. See docs/RELEASING.md.
 version: 2
 
 project_name: better-acars-processor

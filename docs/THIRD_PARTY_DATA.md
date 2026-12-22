@@ -11,7 +11,7 @@ on them.
 - Used for: the `Airline` annotator, and the callsigns `ADSBdb` asks for
 - Files: `data/vrs/airlines.csv`, from `airlines/schema-01/` at commit
   [`524a76d99488e018f88fde02ae3d1f05112d3192`](https://github.com/vradarserver/standing-data/tree/524a76d99488e018f88fde02ae3d1f05112d3192)
-- Licence: [CC0 1.0](data/vrs/LICENSE)
+- Licence: [CC0 1.0](../data/vrs/LICENSE)
 - Credit: [vradarserver/standing-data](https://github.com/vradarserver/standing-data)
   and its contributors
 

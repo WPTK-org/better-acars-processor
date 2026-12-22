@@ -18,7 +18,7 @@ It's acars-processor without the bugs, and without the lecture about AI. Run it,
 enjoy it, and nobody will scold you.
 
 It's a fork of [tyzbit/acars-processor](https://github.com/tyzbit/acars-processor).
-Coming from that one? Read [UPGRADING.md](UPGRADING.md) first.
+Coming from that one? Read [UPGRADING.md](docs/UPGRADING.md) first.
 
 ## Improvements over the original acars-processor
 
