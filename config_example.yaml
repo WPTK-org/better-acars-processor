@@ -64,7 +64,7 @@ Steps:
         # Uncomment this to have the message differently colored in a
         # generally neutral to critical color scheme based on the
         # field from a previous annotator
-        # EmbedColorGradientField: ACARSProcessor.SignalLeveldBm
+        # EmbedColorGradientField: ACARSProcessor.AircraftDistanceNm
         URL: "${acars_discord_webhook}"
         FormatText: true
         FormatTimestamps: true

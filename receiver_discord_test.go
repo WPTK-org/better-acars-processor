@@ -2,9 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"unicode/utf16"
+
+	hue "codeberg.org/tyzbit/huenique"
 )
 
 // sentToDiscord sends m and returns the request body.
@@ -105,6 +109,58 @@ func TestDiscordPayloadShape(t *testing.T) {
 	for _, key := range []string{"fields", "thumbnail", "url"} {
 		if v, ok := e[key]; ok {
 			t.Errorf("%s = %v, want it left out", key, v)
+		}
+	}
+}
+
+// Any type, or no value at all, in a colour or timestamp field must not panic.
+func TestDiscordColourFromAnyField(t *testing.T) {
+	field := ACARSProcessorPrefix + "AircraftDistanceNm"
+	colour := func(value any) int {
+		m := textMessage("x")
+		if value != nil {
+			m[field] = value
+		}
+		d := DiscordReceiver{Embed: true, EmbedColorGradientField: field}
+		return decodeDiscord(t, sentToDiscord(t, d, m)).Embeds[0].Color
+	}
+	for _, value := range []any{50.2, int64(50), 50, uint64(50), "50"} {
+		if got, want := colour(value), hue.PickRGBValueForInt(50); got != want {
+			t.Errorf("%T: colour %d, want %d", value, got, want)
+		}
+	}
+	// 0 is a value, and out of range values are clamped.
+	for value, clamped := range map[float64]int{0: 1, -12.5: 1, 1e300: 100} {
+		if got, want := colour(value), hue.PickRGBValueForInt(clamped); got != want {
+			t.Errorf("%v: colour %d, want %d", value, got, want)
+		}
+	}
+	for _, value := range []any{nil, "", "far", true, math.NaN()} {
+		if got := colour(value); got != 0 {
+			t.Errorf("%#v: colour %d, want none", value, got)
+		}
+	}
+}
+
+func TestDiscordTimestampFromAnyField(t *testing.T) {
+	m := APMessage{"A.Timestamp": int64(5), "B.Timestamp": 6.0, "C.Timestamp": "soon", "D.Timestamp": nil}
+	got := decodeDiscord(t, sentToDiscord(t, DiscordReceiver{FormatTimestamps: true}, m)).Content
+	for _, want := range []string{"**A.Timestamp**: <t:5:R>", "**B.Timestamp**: <t:6:R>", "**C.Timestamp**: soon"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("content lacks %q: %s", want, got)
+		}
+	}
+}
+
+func TestDiscordDefaultsNameRealFields(t *testing.T) {
+	d := reflect.TypeOf(DiscordReceiver{})
+	for field, want := range map[string]string{
+		"EmbedColorFacetFields":   "[" + ACARSProcessorPrefix + "TailCode]",
+		"EmbedColorGradientField": ACARSProcessorPrefix + "AircraftDistanceNm",
+	} {
+		f, _ := d.FieldByName(field)
+		if got := f.Tag.Get("default"); got != want {
+			t.Errorf("%s default = %q, want %q", field, got, want)
 		}
 	}
 }

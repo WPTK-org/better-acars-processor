@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"reflect"
 	"regexp"
 	"slices"
@@ -20,7 +21,7 @@ import (
 )
 
 const (
-	footer            = "-# Message generated with [better-acars-processor](<https://github.com/WPTK-org/better-acars-processor>)"
+	footer = "-# Message generated with [better-acars-processor](<https://github.com/WPTK-org/better-acars-processor>)"
 
 	// Discord's limits. One embed with a title and description stays under
 	// the 6000 allowed for all of an embed's text.
@@ -70,9 +71,9 @@ type DiscordReceiver struct {
 	// Should an embed be sent instead of a simpler message?
 	Embed bool `jsonschema:"default=true" default:"true"`
 	// Pick one or more fields that deterministically determines the embed color
-	EmbedColorFacetFields []string `default:"[acarsAircraftTailCode]"`
-	// Pick one or more fields that determines the embed color according to this field, which should be an integer between 1 and 100
-	EmbedColorGradientField string `default:"ACARSMessage.SignaldBm"`
+	EmbedColorFacetFields []string `default:"[ACARSProcessor.TailCode]"`
+	// Pick a numeric field that sets the embed color on a gradient from 1 to 100. Fractions are rounded and values outside the range count as 1 or 100. No color is taken from a missing or non-numeric field
+	EmbedColorGradientField string `default:"ACARSProcessor.AircraftDistanceNm"`
 	// An array of colors that corresponds with EmbedColorGradientField values
 	EmbedColorGradientSteps []hue.Color `default:"{{R:0,G:100,B:0}}"`
 	// Surround fields with message content with backticks so they are monospaced and stand out.
@@ -95,9 +96,9 @@ type DiscordAllowedMentions struct {
 }
 
 type DiscordEmbed struct {
-	Title       string           `json:"title,omitempty"`
-	Description string           `json:"description,omitempty"`
-	URL         string           `json:"url,omitempty"`
+	Title       string            `json:"title,omitempty"`
+	Description string            `json:"description,omitempty"`
+	URL         string            `json:"url,omitempty"`
 	Color       int               `json:"color,omitempty"`
 	Thumbnail   *DiscordThumbnail `json:"thumbnail,omitempty"`
 	Fields      []DiscordField    `json:"fields,omitempty"`
@@ -111,6 +112,38 @@ type DiscordField struct {
 
 type DiscordThumbnail struct {
 	URL string `json:"url,omitempty"`
+}
+
+var (
+	textFieldPattern      = regexp.MustCompile(`[Tt]ext$`)
+	linkFieldPattern      = regexp.MustCompile(`[Ll]ink$`)
+	timestampFieldPattern = regexp.MustCompile(`[Tt]imestamp$`)
+	flightFieldPattern    = regexp.MustCompile(`[Ff]light[Nn]umber$`)
+	thumbnailFieldPattern = regexp.MustCompile(`[Tt]humbnail[Ll]ink$`)
+	fromFieldPattern      = regexp.MustCompile(`[Ff]rom$`)
+	linkPrefixPattern     = regexp.MustCompile(`^.*[._]`)
+)
+
+// toFloat reads a number of any of the types a field can hold.
+func toFloat(v any) (f float64, ok bool) {
+	switch n := v.(type) {
+	case int:
+		f = float64(n)
+	case int64:
+		f = float64(n)
+	case uint64:
+		f = float64(n)
+	case float64:
+		f = n
+	case string:
+		var err error
+		if f, err = strconv.ParseFloat(strings.TrimSpace(n), 64); err != nil {
+			return 0, false
+		}
+	default:
+		return 0, false
+	}
+	return f, !math.IsNaN(f)
 }
 
 func (d DiscordReceiver) Name() string {
@@ -141,9 +174,6 @@ func (d DiscordReceiver) Send(m APMessage) error {
 
 	sort.Strings(keys)
 	buff := bytes.Buffer{}
-	r, _ := regexp.Compile(".*[Tt]ext$")
-	l, _ := regexp.Compile(".*[Ll]ink$")
-	ts, _ := regexp.Compile(".*[Tt]imestamp$")
 	var embeds []DiscordEmbed
 	var title, content, signature string
 	if d.MessageGoTemplate != "" {
@@ -164,8 +194,8 @@ func (d DiscordReceiver) Send(m APMessage) error {
 		content = string(br)
 	} else {
 		for _, key := range keys {
-			textField := r.MatchString(key)
-			linkField := l.MatchString(key)
+			textField := textFieldPattern.MatchString(key)
+			linkField := linkFieldPattern.MatchString(key)
 			v := m[key]
 			if d.FormatText &&
 				v != "" && textField {
@@ -175,19 +205,16 @@ func (d DiscordReceiver) Send(m APMessage) error {
 			}
 			if linkField && v != "" {
 				///////////////////////// kawaii ^.*
-				re := regexp.MustCompile(`^.*[._]`)
-				linkType := re.ReplaceAllString(key, "")
+				linkType := linkPrefixPattern.ReplaceAllString(key, "")
 				linkType = strings.TrimSuffix(linkType, "Link")
 				v = fmt.Sprintf("[%s](%s)", linkType, v)
 			}
-			if ts.MatchString(key) {
-				if key == "ACARSMessage.Timestamp" {
-					v = fmt.Sprintf("%0.f", v.(float64))
-				} else {
-					v = fmt.Sprintf("%d", v.(int64))
-				}
-				if d.FormatTimestamps {
-					v = fmt.Sprintf("<t:%s:R>", v)
+			if timestampFieldPattern.MatchString(key) {
+				if seconds, ok := toFloat(v); ok {
+					v = strconv.FormatFloat(seconds, 'f', 0, 64)
+					if d.FormatTimestamps {
+						v = fmt.Sprintf("<t:%s:R>", v)
+					}
 				}
 			}
 			content = fmt.Sprintf("%s**%s**: %v\n", content, key, v)
@@ -197,34 +224,29 @@ func (d DiscordReceiver) Send(m APMessage) error {
 	if d.Embed {
 		var url, transmitter, thumbnail, embedColorString string
 		var embedColorValue int
+		var haveColorValue bool
 
 		for _, key := range keys {
 			v := fmt.Sprintf("%v", m[key])
-			if ts, _ := regexp.Compile(".*[Ff]light[Nn]umber$"); ts.Match([]byte(key)) {
+			if flightFieldPattern.MatchString(key) {
 				transmitter = " from " + AircraftOrTower(v)
 			}
-			if ts, _ := regexp.Compile(".*[Tt]humbnail[Ll]ink$"); ts.Match([]byte(key)) {
+			if thumbnailFieldPattern.MatchString(key) {
 				thumbnail = v
 			}
-			if ts, _ := regexp.Compile(".*[Ff]rom$"); ts.Match([]byte(key)) {
+			if fromFieldPattern.MatchString(key) {
 				transmitter = " from " + v
 			}
 			if slices.Contains(d.EmbedColorFacetFields, key) {
 				embedColorString = embedColorString + v
 			}
 			if key == d.EmbedColorGradientField {
-				var value int
-				var err error
-				// The value might be string cast it to an int
-				if _, ok := m[key].(int); !ok {
-					value, err = strconv.Atoi(m[key].(string))
-					if err != nil {
-						return fmt.Errorf("%w, field needs to be a number", err)
-					}
+				if value, ok := toFloat(m[key]); ok {
+					embedColorValue = int(math.Round(min(max(value, 1), 100)))
+					haveColorValue = true
 				} else {
-					value = m[key].(int)
+					log.Debug(Aside("%s: %s is not a number, no gradient color", d.Name(), key))
 				}
-				embedColorValue = value
 			}
 		}
 
@@ -232,7 +254,7 @@ func (d DiscordReceiver) Send(m APMessage) error {
 		if d.EmbedColorFacetFields != nil {
 			color = hue.GetRGBValueForString(embedColorString)
 		}
-		if embedColorValue != 0 {
+		if haveColorValue {
 			color = hue.PickRGBValueForInt(embedColorValue)
 		}
 		var image *DiscordThumbnail
