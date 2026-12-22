@@ -37,7 +37,8 @@ var httpClient = &http.Client{
 		// A 301, 302 or 303 turns a POST into a GET and drops the body, so
 		// return the redirect itself, which then counts as a failed call.
 		// A redirect to another host is returned the same way.
-		if req.Method != via[0].Method || req.URL.Host != via[0].URL.Host {
+		downgraded := via[0].URL.Scheme == "https" && req.URL.Scheme != "https"
+		if req.Method != via[0].Method || req.URL.Host != via[0].URL.Host || downgraded {
 			return http.ErrUseLastResponse
 		}
 		if len(via) >= 10 {

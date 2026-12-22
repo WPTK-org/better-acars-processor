@@ -34,6 +34,7 @@ All notable changes to this project are recorded here. The format follows
 ### Added
 
 - Failed sends are retried, honouring `Retry-After`.
+- Tightened which redirects are followed.
 - `ACARSHub.Intake` settings for which messages are kept.
 - Message fields for direction, ICAO address, kind, partial blocks, block ID,
   message number, sublabel, MFI, OOOI times, airports, noise level, ARINC 622,

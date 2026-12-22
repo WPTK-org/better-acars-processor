@@ -264,3 +264,26 @@ func TestRedirects(t *testing.T) {
 		t.Errorf("followed to %s with Referer %q", last.Path, last.Header.Get("Referer"))
 	}
 }
+
+func TestWhichRedirectsAreFollowed(t *testing.T) {
+	for _, c := range []struct {
+		from, to string
+		followed bool
+	}{
+		{"https://example.invalid/a", "https://example.invalid/b", true},
+		{"http://example.invalid/a", "https://example.invalid/b", true},
+		{"https://example.invalid/a", "http://example.invalid/b", false},
+	} {
+		from, err := newRequest("GET", c.from, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		to, err := newRequest("GET", c.to, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := httpClient.CheckRedirect(to, []*http.Request{from}); (err == nil) != c.followed {
+			t.Errorf("%s to %s: %v", c.from, c.to, err)
+		}
+	}
+}
