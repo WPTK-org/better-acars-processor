@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -175,5 +176,141 @@ func TestDatasetRefusesALargeShrink(t *testing.T) {
 		if *d.get() != tc.kept || readFile(t, d.path) != strconv.Itoa(int(tc.kept)) || (err == nil) != (tc.reply != "79") {
 			t.Errorf("%s: %v, in use %d", tc.reply, err, *d.get())
 		}
+	}
+}
+
+// Two steps that differ in IncludeOwner use one copy and one set of data, so
+// that neither is left with an old one.
+func TestOwnerStepsShareADataset(t *testing.T) {
+	smallFiles(t)
+	without := Config{ACARSProcessorSettings: ACARSProcessorSettings{ReferenceDataDirectory: t.TempDir()}}
+	file := gzipped(t, "ABC123;N00001;C680;00;MADE UP JET;1999;A MADE UP PERSON;\n")
+	f := newFakeServer(t)
+	f.respond = func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(file) }
+	plain := AircraftDBAnnotator{Enabled: true, URL: f.URL}
+	owner := AircraftDBAnnotator{Enabled: true, URL: f.URL, IncludeOwner: true}
+	without.Steps = []ProcessingStep{{Annotate: AnnotateStep{AircraftDB: plain}}, {Annotate: AnnotateStep{AircraftDB: owner}}}
+	useConfig(t, without)
+	s := newStore()
+	defer s.close()
+	startModules(s)
+	if plain.data(s) != owner.data(s) {
+		t.Fatal("two datasets write the same file")
+	}
+	waitFor(t, "the database", func() bool { return plain.data(s).get() != nil })
+	for _, a := range []AircraftDBAnnotator{plain, owner} {
+		got, _ := a.Annotate(s, refMessage("ABC123", ""))
+		if _, ok := got[a.Name()+".Owner"]; ok != a.IncludeOwner {
+			t.Errorf("IncludeOwner %v: the owner is there: %v", a.IncludeOwner, ok)
+		}
+	}
+
+	faaWithout := FAAAnnotator{Enabled: true, URL: f.URL}
+	faaOwner := FAAAnnotator{Enabled: true, URL: f.URL, IncludeOwner: true}
+	config.Steps = []ProcessingStep{{Annotate: AnnotateStep{FAA: faaWithout}}, {Annotate: AnnotateStep{FAA: faaOwner}}}
+	if faaWithout.data(s) != faaOwner.data(s) {
+		t.Error("two FAA datasets write the same file")
+	}
+}
+
+// A copy that cannot be read may only be unreadable for now: it is replaced by
+// a good download, never just removed.
+func TestDatasetKeepsAnUnreadableCopy(t *testing.T) {
+	useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{ReferenceDataDirectory: t.TempDir()}})
+	f := answers(t, http.StatusInternalServerError, "")
+	source := testSource(f.URL)
+	d := startDataset(source, parseGood)
+	_ = d.Close()
+	if err := os.WriteFile(d.path, []byte("odd"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := len(f.all())
+	again := startDataset(source, parseGood)
+	waitFor(t, "the download", func() bool { return len(f.all()) > before })
+	_ = again.Close()
+	if got := readFile(t, d.path); got != "odd" {
+		t.Errorf("the copy: %q", got)
+	}
+}
+
+// What an interrupted download left is removed, one that may still be running
+// is not.
+func TestDatasetSweepsAbandonedDownloads(t *testing.T) {
+	dir := t.TempDir()
+	useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{ReferenceDataDirectory: dir}})
+	old, running := filepath.Join(dir, "download-1.tmp"), filepath.Join(dir, "download-2.tmp")
+	for _, path := range []string{old, running} {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	then := time.Now().Add(-3 * downloadTimeout)
+	if err := os.Chtimes(old, then, then); err != nil {
+		t.Fatal(err)
+	}
+	f := answers(t, http.StatusInternalServerError, "")
+	d := startDataset(testSource(f.URL), parseGood)
+	waitFor(t, "the request", func() bool { return len(f.all()) > 0 })
+	_ = d.Close()
+	if exists(old) || !exists(running) {
+		t.Errorf("old there: %v, running there: %v", exists(old), exists(running))
+	}
+}
+
+// halting closes only once every one of its group has been told to stop.
+type halting struct {
+	group  *sync.WaitGroup
+	halted sync.Once
+}
+
+func (h *halting) halt() { h.halted.Do(h.group.Done) }
+
+func (h *halting) Close() error {
+	h.halt()
+	h.group.Wait()
+	return nil
+}
+
+func TestStoreHaltsAllBeforeWaiting(t *testing.T) {
+	s := newStore()
+	group := &sync.WaitGroup{}
+	group.Add(3)
+	for i := range 3 {
+		keep(s, i, func() *halting { return &halting{group: group} })
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); s.close() }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("waited for one before telling the others")
+	}
+}
+
+// Stopping does not wait for a file that takes forever to read.
+func TestDatasetCloseIsBounded(t *testing.T) {
+	useConfig(t, Config{})
+	source := testSource("")
+	source.file = filepath.Join(t.TempDir(), "mine.txt")
+	if err := os.WriteFile(source.file, []byte("good"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reading, release := make(chan struct{}), make(chan struct{})
+	d := startDataset(source, func(string) (*string, error) {
+		close(reading)
+		<-release
+		return nil, errors.New("too late")
+	})
+	t.Cleanup(func() { close(release); <-d.done })
+	<-reading
+	closed := make(chan error)
+	go func() { closed <- d.Close() }()
+	select {
+	case err := <-closed:
+		if err == nil {
+			t.Error("no error for a load that did not end")
+		}
+	case <-time.After(cancelGrace + 5*time.Second):
+		t.Error("Close waited for the load")
 	}
 }

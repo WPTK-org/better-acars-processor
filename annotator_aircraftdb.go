@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 )
@@ -76,21 +77,25 @@ func (a AircraftDBAnnotator) samples() []any {
 	return []any{aircraftDBFields{}}
 }
 
-type aircraftDBKey struct {
-	url   string
-	owner bool
-}
+// One dataset for each address, whatever IncludeOwner says: two would write the
+// same copy, and one of them would go on with the old data.
+type aircraftDBKey struct{ url string }
 
 func (a AircraftDBAnnotator) data(s *store) *dataset[refTable] {
 	address := a.URL
 	if address == "" {
 		address = aircraftDBURL
 	}
-	return keep(s, aircraftDBKey{address, a.IncludeOwner}, func() *dataset[refTable] {
+	return keep(s, aircraftDBKey{address}, func() *dataset[refTable] {
+		// Owners are read if any step wants them; Annotate leaves them out for
+		// the others.
+		owner := a.IncludeOwner || slices.ContainsFunc(config.Steps, func(step ProcessingStep) bool {
+			return step.Annotate.AircraftDB.Enabled && step.Annotate.AircraftDB.IncludeOwner
+		})
 		return startDataset(datasetSource{
 			name: a.Name(), url: address, cacheName: "aircraft.csv.gz",
 			refresh: 7 * 24 * time.Hour, maxBytes: aircraftDBMaxBytes,
-		}, func(path string) (*refTable, error) { return readAircraftDB(path, a.IncludeOwner) })
+		}, func(path string) (*refTable, error) { return readAircraftDB(path, owner) })
 	})
 }
 
@@ -149,6 +154,9 @@ func (a AircraftDBAnnotator) Annotate(s *store, m APMessage) (APMessage, error) 
 	found := aircraftDBFields{
 		Registration: row[0], ICAO: icaoFromNumber(hex), TypeCode: row[1],
 		Description: row[3], Year: row[4], Owner: row[5],
+	}
+	if !a.IncludeOwner {
+		found.Owner = ""
 	}
 	// The flags are written as a row of 0 and 1, in this order.
 	for i, flag := range []*bool{&found.Military, &found.Interesting, &found.PIA, &found.LADD} {

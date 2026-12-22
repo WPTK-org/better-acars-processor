@@ -103,11 +103,19 @@ func startDataset[T any](source datasetSource, parse func(string) (*T, error)) *
 // get is the data in hand, nil while there is none.
 func (d *dataset[T]) get() *T { return d.current.Load() }
 
-// Close stops the refreshing.
+// halt tells the refreshing to stop, without waiting for it.
+func (d *dataset[T]) halt() { d.cancel() }
+
+// Close stops the refreshing. A file being read cannot be interrupted, so it
+// is not waited for longer than cancelGrace.
 func (d *dataset[T]) Close() error {
-	d.cancel()
-	<-d.done
-	return nil
+	d.halt()
+	select {
+	case <-d.done:
+		return nil
+	case <-time.After(cancelGrace):
+		return fmt.Errorf("%s: a load did not end", d.name)
+	}
 }
 
 func (d *dataset[T]) run(ctx context.Context) {
@@ -142,8 +150,9 @@ func (d *dataset[T]) loadCopy() {
 	}
 	data, err := d.parse(d.path)
 	if err != nil {
+		// Kept: it may only be unreadable for now, and a good download
+		// replaces it.
 		log.Warn(Attention("%s: the saved copy cannot be read, downloading it again: %s", d.name, err))
-		_ = os.Remove(d.path)
 		return
 	}
 	d.current.Store(data)
@@ -169,6 +178,7 @@ func (d *dataset[T]) update(ctx context.Context) (time.Duration, error) {
 		d.loaded = info.ModTime()
 		return look, nil
 	}
+	sweepDownloads(filepath.Dir(d.path))
 	if info, err := os.Stat(d.path); err == nil && d.get() != nil {
 		if age := time.Since(info.ModTime()); age < d.refresh {
 			return d.refresh - age, nil
@@ -178,6 +188,21 @@ func (d *dataset[T]) update(ctx context.Context) (time.Duration, error) {
 		return min(downloadRetry, d.refresh), err
 	}
 	return d.refresh, nil
+}
+
+// sweepDownloads removes what downloads that never ended left behind. One still
+// running, here or in another process, has been written to more recently than
+// a download may take.
+func sweepDownloads(dir string) {
+	entries, _ := os.ReadDir(dir) // none before the first download
+	for _, entry := range entries {
+		if ok, _ := filepath.Match("download-*.tmp", entry.Name()); !ok {
+			continue
+		}
+		if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > 2*downloadTimeout {
+			_ = os.Remove(filepath.Join(dir, entry.Name()))
+		}
+	}
 }
 
 // download fetches the source, and replaces the copy and the data in hand only

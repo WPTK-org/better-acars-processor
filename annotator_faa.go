@@ -95,10 +95,9 @@ type faaData struct {
 
 func (d *faaData) size() int { return d.table.addressed() }
 
-type faaKey struct {
-	url, file string
-	owner     bool
-}
+// One dataset for each source, whatever IncludeOwner says: two would write the
+// same copy, and one of them would go on with the old data.
+type faaKey struct{ url, file string }
 
 func (a FAAAnnotator) data(s *store) *dataset[faaData] {
 	address := a.URL
@@ -109,11 +108,16 @@ func (a FAAAnnotator) data(s *store) *dataset[faaData] {
 	if file != "" && !filepath.IsAbs(file) {
 		file = filepath.Join(filepath.Dir(configFilePath), file)
 	}
-	return keep(s, faaKey{address, file, a.IncludeOwner}, func() *dataset[faaData] {
+	return keep(s, faaKey{address, file}, func() *dataset[faaData] {
+		// Owners are read if any step wants them; Annotate leaves them out for
+		// the others.
+		owner := a.IncludeOwner || slices.ContainsFunc(config.Steps, func(step ProcessingStep) bool {
+			return step.Annotate.FAA.Enabled && step.Annotate.FAA.IncludeOwner
+		})
 		return startDataset(datasetSource{
 			name: a.Name(), url: address, file: file, cacheName: "ReleasableAircraft.zip",
 			refresh: 24 * time.Hour, maxBytes: faaMaxBytes,
-		}, func(path string) (*faaData, error) { return readFAA(path, a.IncludeOwner) })
+		}, func(path string) (*faaData, error) { return readFAA(path, owner) })
 	})
 }
 
@@ -223,6 +227,9 @@ func (a FAAAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
 		return m, nil
 	}
 	model := data.models[row[1]]
+	if !a.IncludeOwner {
+		row[3], row[5] = "", ""
+	}
 	return addFields(m, faaFields{
 		Registration: row[0], ICAO: icaoFromNumber(hex), Manufacturer: model[0], Model: model[1],
 		Year: row[2], State: row[3], Category: faaCategories[row[4]], Owner: row[5],

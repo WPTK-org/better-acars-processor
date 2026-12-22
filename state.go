@@ -58,11 +58,19 @@ func (s *store) close() {
 	kept := s.kept
 	s.kept = map[any]any{}
 	s.lock.Unlock()
+	// Again, all are told before any is waited for, so that the waits overlap.
 	for _, value := range kept {
-		if c, ok := value.(io.Closer); ok {
-			closeKept(c)
+		if h, ok := value.(interface{ halt() }); ok {
+			h.halt()
 		}
 	}
+	var closing sync.WaitGroup
+	for _, value := range kept {
+		if c, ok := value.(io.Closer); ok {
+			closing.Go(func() { closeKept(c) })
+		}
+	}
+	closing.Wait()
 	httpClient.CloseIdleConnections()
 }
 
