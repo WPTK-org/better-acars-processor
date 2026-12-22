@@ -63,6 +63,9 @@ Check these before you restart:
 - A plain (`Embed: false`) Discord post whose text is over 2,000 characters now
   carries the whole text as an attached file, `message.txt`.
 
+- Mastodon posts are cut by a stricter count of links: an address without a
+  common ending such as `.com`, or not after a space, counts as written.
+
 The new features are off until you turn them on. See
 [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md) before using a new source.
 

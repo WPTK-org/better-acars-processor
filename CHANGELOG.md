@@ -24,6 +24,9 @@ All notable changes to this project are recorded here. The format follows
 - A plain (`Embed: false`) Discord message over 2,000 characters lost its later
   fields. It is still one post, cut as before, with the whole text attached as
   `message.txt`.
+- Mastodon: anything starting `http://` was counted as 23 characters, so a long
+  string that is not a link could make a post too long to be taken. Only what
+  Mastodon takes for a link counts as 23 now.
 - A receiver's own `Public` or `AllowUnredactedPublic` wins over a merged one
   when the `<<` line comes after it.
 
