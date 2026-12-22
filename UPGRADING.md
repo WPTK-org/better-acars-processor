@@ -27,6 +27,13 @@ The tagged commit must be on `main`. Release notes are in
   position, and an inverted distance filter no longer drops them. No annotator
   fills nautical miles yet, so `AboveDistanceNm` and `BelowDistanceNm` cannot be
   checked until one does.
+- `HasText: false` now means "only messages without text". It used to act like
+  `true`.
+- `More` and `ASSStatus` work. They used to filter every message. `More: false`
+  keeps only messages without the flag. `ASSStatus` can only be checked on ACARS
+  messages that carry it, and `More` needs the field
+  `ACARSMessage.More` or `VDLM2Message.VDL2.AVLC.ACARS.More`, so a
+  `SelectedFields` list that drops it leaves the option unchecked.
 
 ## Unreleased: rename
 

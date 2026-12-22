@@ -158,7 +158,7 @@ Steps:
             # It does not apply to an option that cannot be checked.
             Invert: false
             # Generic Filters
-            # Only process messages with text included.
+            # Only process messages with text included (false: only messages without text).
             HasText: true
             # Only process messages that have this tail code.
             TailCode: N999AP
@@ -167,7 +167,7 @@ Steps:
                 - H1
             # Only process messages that have this flight number.
             FlightNumber: N999AP
-            # Only process messages that have ASS Status.
+            # Only process messages that have this ASS Status (ACARS only).
             ASSStatus: anything
             # Only process messages that were received above this signal strength (in dBm).
             AboveSignaldBm: -9.9
@@ -181,7 +181,7 @@ Steps:
             FromTower: true
             # Only process messages that were from an aircraft - determined by the presence (From aircraft) or lack of (From ground) a flight number.
             FromAircraft: true
-            # Only process messages that have the "More" flag set.
+            # Only process messages that have the "More" flag set (false: only those without it).
             More: true
             # Only process messages that came from aircraft further than this many nautical miles away (requires ADS-B or tar1090).
             AboveDistanceNm: 15.5

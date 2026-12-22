@@ -239,7 +239,7 @@
         },
         "HasText": {
           "type": "boolean",
-          "description": "Generic Filters\n\nOnly process messages with text included."
+          "description": "Generic Filters\n\nOnly process messages with text included (false: only messages without text)."
         },
         "TailCode": {
           "type": "string",
@@ -258,7 +258,7 @@
         },
         "ASSStatus": {
           "type": "string",
-          "description": "Only process messages that have ASS Status."
+          "description": "Only process messages that have this ASS Status (ACARS only)."
         },
         "AboveSignaldBm": {
           "type": "number",
@@ -286,7 +286,7 @@
         },
         "More": {
           "type": "boolean",
-          "description": "Only process messages that have the \"More\" flag set."
+          "description": "Only process messages that have the \"More\" flag set (false: only those without it)."
         },
         "AboveDistanceNm": {
           "type": "number",

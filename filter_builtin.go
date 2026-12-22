@@ -68,7 +68,7 @@ type BuiltinFilter struct {
 	Invert bool `json:",omitempty" default:"false"`
 	// Generic Filters
 	//
-	// Only process messages with text included.
+	// Only process messages with text included (false: only messages without text).
 	HasText *bool `json:",omitempty" default:"false"`
 	// Only process messages that have this tail code.
 	TailCode string `json:",omitempty" default:"N999AP"`
@@ -76,7 +76,7 @@ type BuiltinFilter struct {
 	Labels []string `json:",omitempty" default:"[H1]"`
 	// Only process messages that have this flight number.
 	FlightNumber string `json:",omitempty" default:"N999AP"`
-	// Only process messages that have ASS Status.
+	// Only process messages that have this ASS Status (ACARS only).
 	ASSStatus string `json:",omitempty" default:"anything"`
 	// Only process messages that were received above this signal strength (in dBm).
 	AboveSignaldBm float64 `json:",omitempty" default:"-9.9"`
@@ -90,7 +90,7 @@ type BuiltinFilter struct {
 	FromTower *bool `json:",omitempty" default:"true"`
 	// Only process messages that were from an aircraft - determined by the presence (From aircraft) or lack of (From ground) a flight number.
 	FromAircraft *bool `json:",omitempty" default:"true"`
-	// Only process messages that have the "More" flag set.
+	// Only process messages that have the "More" flag set (false: only those without it).
 	More *bool `json:",omitempty" default:"true"`
 	// Only process messages that came from aircraft further than this many nautical miles away (requires ADS-B or tar1090).
 	AboveDistanceNm float64 `json:",omitempty" default:"15.5"`
@@ -179,8 +179,8 @@ var (
 	BuiltinFilterFunctions = map[string]func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error){
 		"HasText": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
 			mt := GetAPMessageCommonFieldAsString(m, "MessageText")
-			empty := strings.TrimSpace(mt) == ""
-			return empty, reason, nil
+			hasText := strings.TrimSpace(mt) != ""
+			return hasText != *f.HasText, reason, nil
 		},
 		"TailCode": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
 			tc := GetAPMessageCommonFieldAsString(m, "TailCode")
@@ -221,7 +221,11 @@ var (
 			return !belowSignalStrength, reason, nil
 		},
 		"ASSStatus": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
-			ass := GetAPMessageCommonFieldAsString(m, "ASSStatus")
+			// Only ACARS carries this.
+			ass, _ := m["ACARSMessage.ASSStatus"].(string)
+			if ass == "" {
+				return false, fmt.Sprintf(fieldWasEmpty, "ASSStatus"), errNoData
+			}
 			assMatches := f.ASSStatus == ass
 			return !assMatches, reason, nil
 		},
@@ -238,8 +242,12 @@ var (
 			return !FromAircraft, reason, nil
 		},
 		"More": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
-			hasMore := GetAPMessageCommonFieldAsBoolean(m, "More")
-			return !hasMore, reason, nil
+			for _, key := range []string{"ACARSMessage.More", "VDLM2Message.VDL2.AVLC.ACARS.More"} {
+				if more, ok := m[key].(bool); ok {
+					return more != *f.More, reason, nil
+				}
+			}
+			return false, fmt.Sprintf(fieldWasEmpty, "More"), errNoData
 		},
 		"AboveDistanceNm": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
 			field := "AircraftDistanceNm"
