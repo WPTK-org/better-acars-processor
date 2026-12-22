@@ -91,3 +91,24 @@ func TestBlueskyLoginRefused(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+// A login that may work a moment later is tried again: nothing was posted.
+func TestBlueskyLoginIsRetried(t *testing.T) {
+	noRetryWait(t)
+	useConfig(t, Config{})
+	f := newFakeServer(t)
+	f.respond = func(w http.ResponseWriter, _ *http.Request) {
+		if len(f.all()) == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		_, _ = io.WriteString(w, `{"accessJwt":"a","refreshJwt":"r","did":"did:plc:made-up","uri":"at://did:plc:made-up/app.bsky.feed.post/3kabc"}`)
+	}
+	r := BlueskyReceiver{Service: f.URL, Identifier: "a", AppPassword: "made-up"}
+	if err := sendTo(newStore(), &r, Delivery{Message: receivedMessage(), Step: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.all()); n != 3 {
+		t.Errorf("%d requests, want two logins and a post", n)
+	}
+}

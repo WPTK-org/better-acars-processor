@@ -121,7 +121,12 @@ func (b BlueskyReceiver) login(session *blueskySession) error {
 	_, err := b.xrpc("com.atproto.server.createSession", "",
 		map[string]string{"identifier": b.Identifier, "password": b.AppPassword}, session)
 	if err != nil {
-		return fmt.Errorf("logging in: %w", err)
+		err = fmt.Errorf("logging in: %w", err)
+		// Nothing was posted, so whatever may pass is worth another try.
+		if after, retry := shouldRetry(err, true); retry {
+			return &RetriableError{Err: err, RetryAfter: after}
+		}
+		return err
 	}
 	return nil
 }
