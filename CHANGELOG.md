@@ -8,8 +8,8 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
-- Annotators: `Airframes`, `OpenSky`, `AircraftDB`, `FAA`, `Airports`,
-  `Weather` and `GroundStation`.
+- Annotators: `Airframes`, `AircraftDB`, `FAA`, `Airports`, `Weather` and
+  `GroundStation`.
 - `ReferenceDataDirectory`, where downloaded reference data is kept.
 
 ## [3.0.0]

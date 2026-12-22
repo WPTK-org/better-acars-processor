@@ -90,7 +90,6 @@ Whatever you publish from them is under their terms.
 | [adsb.lol](https://www.adsb.lol/docs/open-data/api/) | `ADSBProviders` | Data under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). 500 requests a day without a key, 7,200 with a feeder's | adsb.lol |
 | [airplanes.live](https://airplanes.live/) | `ADSBProviders` | Its terms could not be read. Others report non-commercial use, one request a second, and since 2026 answers only to people who feed it | airplanes.live |
 | [adsb.fi](https://github.com/adsbfi/opendata) | `ADSBProviders` | Personal, non-commercial use only; one request a second; cite adsb.fi with a link | [adsb.fi](https://adsb.fi) |
-| [OpenSky Network](https://openskynetwork.github.io/opensky-api/rest.html) | `OpenSky` | See below. 400 credits a day without an account, 4,000 with an API client; one lookup is counted as 4. The ICAO address is sent | The OpenSky Network, <https://opensky-network.org> |
 | [Airframes API](https://docs.airframes.io/api) | `Airframes` | See below. Paced from the limits its replies report. The ICAO address or tail code is sent, with your key | See below |
 | [aviationweather.gov](https://aviationweather.gov/data/api/) | `Weather` | US National Weather Service data. At most 100 requests a minute. An airport code is sent | NOAA / NWS Aviation Weather Center |
 | [adsbdb](https://www.adsbdb.com/) | `ADSBdb` | See below | adsbdb |
@@ -122,19 +121,12 @@ marked `Public`, and the flight, its airline, origin and destination are not
 sent to one even then. Only the aircraft, flight, airline and route are read from the
 replies, none of the station or user data.
 
-### OpenSky Network
+### Not used
 
-The [API documentation](https://openskynetwork.github.io/opensky-api/index.html)
-says the API is for "research and non-commerical purposes". The terms of use at
-<https://opensky-network.org/about/terms-of-use> **could not be read** (HTTP
-403, December 2026). A
-[copy of them published with a dataset](https://zenodo.org/records/6325961/files/LICENSE.txt)
-allows non-profit research, non-profit education, government use and commercial
-testing only, forbids passing the data to others, and asks publications to cite
-"The OpenSky Network, http://www.opensky-network.org". Whether hobby use is
-covered is for you to settle with OpenSky. Because of this the program does not
-start with `OpenSky` on and a receiver marked `Public`, unless
-`AllowPublicRepost` is set.
+The OpenSky Network's
+[terms of use](https://opensky-network.org/about/terms-of-use) (read December
+2026) require a written licence for any operational use of its API, so there is
+no OpenSky annotator.
 
 ### adsbdb routes
 

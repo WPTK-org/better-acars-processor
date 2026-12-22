@@ -190,7 +190,6 @@ code, ICAO address or callsign: see
   may not be published or stored.
 - `Airframes`: type and airline, and the route of a message that has a flight
   number, from Airframes, with your API key.
-- `OpenSky`: position from the OpenSky Network, for non-commercial research use.
 - `AircraftDB`: registration, type and database flags from the tar1090-db
   database, downloaded weekly.
 - `FAA`: make, model and year of US aircraft from the FAA registry,

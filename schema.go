@@ -67,10 +67,6 @@ func (a WeatherAnnotator) JSONSchemaExtend(j *jsonschema.Schema) {
 	addFieldExamples(j, a.GetDefaultFields())
 }
 
-func (a OpenSkyAnnotator) JSONSchemaExtend(j *jsonschema.Schema) {
-	addFieldExamples(j, a.GetDefaultFields())
-}
-
 func (a AirframesAnnotator) JSONSchemaExtend(j *jsonschema.Schema) {
 	addFieldExamples(j, a.GetDefaultFields())
 }

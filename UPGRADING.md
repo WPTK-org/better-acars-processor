@@ -55,8 +55,8 @@ The tagged commit must be on `main`. Release notes are in
 Everything here is off until you turn it on. See
 [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md) before using a new source.
 
-- New annotators `Airframes`, `OpenSky`, `AircraftDB`, `FAA`, `Airports`,
-  `Weather` and `GroundStation`: see the [README](README.md#annotators). The new
+- New annotators `Airframes`, `AircraftDB`, `FAA`, `Airports`, `Weather` and
+  `GroundStation`: see the [README](README.md#annotators). The new
   fields appear wherever a receiver sends every field.
 - `Weather` takes the destination from the message text, not the first airport
   named there.
@@ -70,10 +70,6 @@ Everything here is off until you turn it on. See
   `/api/messages` and `/events` carry none of those four either. It gives a
   route only for a message with a flight number. A `Filter`'s `SelectedFields`
   keeps the credit line with any Airframes field it keeps.
-- `OpenSky` uses its `ClientID` and `ClientSecret` only when `URL` is empty or a
-  host of opensky-network.org.
-- The program does not start with `OpenSky` on and a `Public` receiver, unless
-  `AllowPublicRepost` is set in `OpenSky`.
 
 ## 3.0.0
 

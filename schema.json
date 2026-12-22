@@ -797,10 +797,6 @@
           "$ref": "#/$defs/AirframesAnnotator",
           "description": "Look up the aircraft's type, airline and route at Airframes."
         },
-        "OpenSky": {
-          "$ref": "#/$defs/OpenSkyAnnotator",
-          "description": "Look up the aircraft's position at the OpenSky Network."
-        },
         "AircraftDB": {
           "$ref": "#/$defs/AircraftDBAnnotator",
           "description": "Look up the aircraft in the downloaded tar1090-db database."
@@ -1537,20 +1533,6 @@
               "FAAAnnotator.Year",
               "GroundStationAnnotator.Address",
               "GroundStationAnnotator.Name",
-              "OpenSkyAnnotator.AircraftBarometerAltitudeFeet",
-              "OpenSkyAnnotator.AircraftDistanceKm",
-              "OpenSkyAnnotator.AircraftDistanceMi",
-              "OpenSkyAnnotator.AircraftDistanceNm",
-              "OpenSkyAnnotator.AircraftGeolocation",
-              "OpenSkyAnnotator.AircraftGeolocationLatitude",
-              "OpenSkyAnnotator.AircraftGeolocationLongitude",
-              "OpenSkyAnnotator.Callsign",
-              "OpenSkyAnnotator.GroundSpeedKnots",
-              "OpenSkyAnnotator.ICAO",
-              "OpenSkyAnnotator.OnGround",
-              "OpenSkyAnnotator.OriginCountry",
-              "OpenSkyAnnotator.Squawk",
-              "OpenSkyAnnotator.TrackDegrees",
               "Tar1090Annotator.ADSBExchangeLink",
               "Tar1090Annotator.AircraftDescription",
               "Tar1090Annotator.AircraftDistanceKm",
@@ -1931,20 +1913,6 @@
             "FAAAnnotator.Year",
             "GroundStationAnnotator.Address",
             "GroundStationAnnotator.Name",
-            "OpenSkyAnnotator.AircraftBarometerAltitudeFeet",
-            "OpenSkyAnnotator.AircraftDistanceKm",
-            "OpenSkyAnnotator.AircraftDistanceMi",
-            "OpenSkyAnnotator.AircraftDistanceNm",
-            "OpenSkyAnnotator.AircraftGeolocation",
-            "OpenSkyAnnotator.AircraftGeolocationLatitude",
-            "OpenSkyAnnotator.AircraftGeolocationLongitude",
-            "OpenSkyAnnotator.Callsign",
-            "OpenSkyAnnotator.GroundSpeedKnots",
-            "OpenSkyAnnotator.ICAO",
-            "OpenSkyAnnotator.OnGround",
-            "OpenSkyAnnotator.OriginCountry",
-            "OpenSkyAnnotator.Squawk",
-            "OpenSkyAnnotator.TrackDegrees",
             "Tar1090Annotator.ADSBExchangeLink",
             "Tar1090Annotator.AircraftDescription",
             "Tar1090Annotator.AircraftDistanceKm",
@@ -2552,71 +2520,6 @@
       "type": "object",
       "required": [
         "APIKey"
-      ]
-    },
-    "OpenSkyAnnotator": {
-      "properties": {
-        "Enabled": {
-          "type": "boolean",
-          "description": "Look up the aircraft's position by its ICAO address at the OpenSky Network. Its terms allow non-profit research and education, not commercial use, and not passing the data on: read THIRD_PARTY_DATA.md first. Without an account about 100 aircraft a day can be asked about."
-        },
-        "ClientID": {
-          "type": "string",
-          "description": "ID of an API client of your OpenSky account, for 1,000 aircraft a day."
-        },
-        "ClientSecret": {
-          "type": "string",
-          "description": "Secret of that API client."
-        },
-        "ReferenceGeolocation": {
-          "type": "string",
-          "description": "Geolocation to calculate the aircraft's distance from (LAT,LON)."
-        },
-        "AllowPublicRepost": {
-          "type": "boolean",
-          "description": "Start even though a receiver is Public and would be sent OpenSky's data. Only with OpenSky's permission.",
-          "default": false
-        },
-        "URL": {
-          "type": "string",
-          "description": "Base URL, if not OpenSky's own. The account is not used for a host outside opensky-network.org."
-        },
-        "SelectedFields": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array",
-          "description": "Only provide these fields to future steps.",
-          "examples": [
-            [
-              "ACARSProcessor.AircraftDistanceKm",
-              "ACARSProcessor.AircraftDistanceMi",
-              "ACARSProcessor.AircraftDistanceNm",
-              "ACARSProcessor.AircraftGeolocation",
-              "ACARSProcessor.AircraftLatitude",
-              "ACARSProcessor.AircraftLongitude",
-              "OpenSkyAnnotator.AircraftBarometerAltitudeFeet",
-              "OpenSkyAnnotator.AircraftDistanceKm",
-              "OpenSkyAnnotator.AircraftDistanceMi",
-              "OpenSkyAnnotator.AircraftDistanceNm",
-              "OpenSkyAnnotator.AircraftGeolocation",
-              "OpenSkyAnnotator.AircraftGeolocationLatitude",
-              "OpenSkyAnnotator.AircraftGeolocationLongitude",
-              "OpenSkyAnnotator.Callsign",
-              "OpenSkyAnnotator.GroundSpeedKnots",
-              "OpenSkyAnnotator.ICAO",
-              "OpenSkyAnnotator.OnGround",
-              "OpenSkyAnnotator.OriginCountry",
-              "OpenSkyAnnotator.Squawk",
-              "OpenSkyAnnotator.TrackDegrees"
-            ]
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "type": "object",
-      "required": [
-        "Enabled"
       ]
     },
     "ProcessingStep": {

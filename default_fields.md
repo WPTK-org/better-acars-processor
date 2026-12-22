@@ -181,29 +181,6 @@
 
 ## Annotators
 
-### OpenSkyAnnotator
-
-- ACARSProcessor.AircraftDistanceKm (kilometres)
-- ACARSProcessor.AircraftDistanceMi (miles)
-- ACARSProcessor.AircraftDistanceNm (nautical miles)
-- ACARSProcessor.AircraftGeolocation
-- ACARSProcessor.AircraftLatitude
-- ACARSProcessor.AircraftLongitude
-- OpenSkyAnnotator.AircraftBarometerAltitudeFeet (feet)
-- OpenSkyAnnotator.AircraftDistanceKm (kilometres)
-- OpenSkyAnnotator.AircraftDistanceMi (miles)
-- OpenSkyAnnotator.AircraftDistanceNm (nautical miles)
-- OpenSkyAnnotator.AircraftGeolocation
-- OpenSkyAnnotator.AircraftGeolocationLatitude
-- OpenSkyAnnotator.AircraftGeolocationLongitude
-- OpenSkyAnnotator.Callsign
-- OpenSkyAnnotator.GroundSpeedKnots (knots)
-- OpenSkyAnnotator.ICAO
-- OpenSkyAnnotator.OnGround
-- OpenSkyAnnotator.OriginCountry
-- OpenSkyAnnotator.Squawk
-- OpenSkyAnnotator.TrackDegrees (degrees)
-
 ### ADSBExchangeAnnotator
 
 - ACARSProcessor.ADSBExchangeLink
