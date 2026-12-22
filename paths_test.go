@@ -79,6 +79,30 @@ func TestOldContainerConfigPlace(t *testing.T) {
 	}
 }
 
+// A database left where the old image kept it is not passed over for a new,
+// empty one.
+func TestStrandedDatabase(t *testing.T) {
+	for name, c := range map[string]struct {
+		configured, resolved, workDir string
+		files                         []string
+		stops                         bool
+	}{
+		"old place, mounted":        {"./messages.db", "./messages.db", "/data", []string{"/messages.db"}, true},
+		"config moved, still there": {"./messages.db", "/data/messages.db", "/data", []string{"/messages.db"}, true},
+		"other name":                {"db/acars.db", "db/acars.db", "/data", []string{"/db/acars.db"}, true},
+		"already moved":             {"./messages.db", "./messages.db", "/data", []string{"/messages.db", "./messages.db"}, false},
+		"nothing left behind":       {"./messages.db", "./messages.db", "/data", nil, false},
+		"asked for by full path":    {"/messages.db", "/messages.db", "/data", []string{"/messages.db"}, false},
+		"in memory":                 {":memory:", ":memory:", "/data", []string{"/:memory:"}, false},
+		"not the container":         {"./messages.db", "./messages.db", "/srv", []string{"/messages.db"}, false},
+	} {
+		err := strandedDatabase(c.configured, c.resolved, c.workDir, func(path string) bool { return slices.Contains(c.files, path) })
+		if (err != nil) != c.stops {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 // The notice is given even when the old config cannot be read, as when it
 // belongs to another user.
 func TestOldContainerNoticeWithUnreadableConfig(t *testing.T) {

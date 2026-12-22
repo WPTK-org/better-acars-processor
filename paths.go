@@ -2,8 +2,10 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -39,6 +41,24 @@ func oldConfigNotice(configPath, workDir string) string {
 	}
 	return "/config.yaml is where the container used to read its config. It now reads /data/config.yaml: " +
 		"mount a folder that holds config.yaml and the database at /data, owned by user 10001 (see UPGRADING.md)"
+}
+
+// strandedDatabase stops a container from starting on a new, empty database
+// while the one the old image used is still where it was mounted: the image
+// now works in /data, so the same relative path names another file. resolved is
+// the file the configured path leads to now.
+func strandedDatabase(configured, resolved, workDir string, exists func(string) bool) error {
+	if filepath.ToSlash(workDir) != containerDataDir || filepath.IsAbs(configured) ||
+		configured == ":memory:" || strings.HasPrefix(configured, "file:") || exists(resolved) {
+		return nil
+	}
+	old := path.Join("/", filepath.ToSlash(configured))
+	if !exists(old) {
+		return nil
+	}
+	return fmt.Errorf("there is a database at %s, where the container used to keep it, and %q would now be a new, empty one: "+
+		"move it, with its -wal and -shm files, into the folder mounted at /data and give it to user 10001, "+
+		"or set SQLiteDatabasePath: %s (see UPGRADING.md)", old, configured, old)
 }
 
 // besideConfig resolves a relative database path. A file already at the path
