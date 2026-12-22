@@ -450,6 +450,8 @@ type ReceiverStep struct {
 	Forward ForwardReceiver
 	// Append messages to a JSON Lines file.
 	JSONLines JSONLinesReceiver
+	// Post messages in a Matrix room.
+	Matrix MatrixReceiver
 	// Publish messages to an MQTT broker, and announce them to Home Assistant.
 	MQTT MQTTReceiver
 	// Create posts with messages using Mastodon.

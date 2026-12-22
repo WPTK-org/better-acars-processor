@@ -14,7 +14,7 @@ import (
 
 // The receivers, in the order they are called. A new one is added here.
 func (r *ReceiverStep) modules() []Receiver {
-	return []Receiver{&r.Apprise, &r.Discord, &r.Forward, &r.JSONLines, &r.MQTT, &r.NewRelic, &r.Telegram, &r.Webhook, &r.Mastodon}
+	return []Receiver{&r.Apprise, &r.Discord, &r.Forward, &r.JSONLines, &r.Matrix, &r.MQTT, &r.NewRelic, &r.Telegram, &r.Webhook, &r.Mastodon}
 }
 
 // Send calls every configured receiver; one failing does not stop the others.
@@ -57,9 +57,15 @@ func killSwitchOn() bool {
 
 // sendTo sends to one receiver, now.
 func sendTo(s *store, a Receiver, d Delivery) error {
-	_, discord := a.(*DiscordReceiver)
+	var repeatable bool
+	switch a.(type) {
+	// A rare double post to Discord is better than a lost message, and Matrix
+	// posts a repeated send once.
+	case *DiscordReceiver, *MatrixReceiver:
+		repeatable = true
+	}
 	var postID string
-	err := sendWithRetry(discord, func() (err error) {
+	err := sendWithRetry(repeatable, func() (err error) {
 		// Here, so that it also stops a retry and a send that was held back.
 		if a.isPublic() && killSwitchOn() {
 			log.Warn(Attention("%s: the public kill switch is on, not sent (%d skipped so far)", a.Name(), killedSends.Add(1)))

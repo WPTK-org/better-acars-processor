@@ -535,6 +535,22 @@ Steps:
             Delay: 0s
             # File each message is appended to, as one JSON object per line. It is made if it does not exist. A relative path to a new file starts at the config file's folder. The file is not rotated.
             Path: ./messages.jsonl
+        # Post messages in a Matrix room.
+        Matrix:
+            # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.
+            Public: false
+            # Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.
+            AllowUnredactedPublic: false
+            # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
+            Delay: 0s
+            # Address of your homeserver.
+            Homeserver: https://matrix.org
+            # An access token of the account that posts.
+            AccessToken: syt_made-up
+            # The room to post in, by its ID (it starts with !), not by an alias. The account must have joined it. Encrypted rooms get the message unencrypted.
+            RoomID: '!abcdefgh:matrix.org'
+            # Go template for the message. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`. Unset sends the tail code and the text.
+            MessageGoTemplate: 'New message from aircraft! Message is: {{ index . "ACARSProcessor.MessageText" }}'
         # Publish messages to an MQTT broker, and announce them to Home Assistant.
         MQTT:
             # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.

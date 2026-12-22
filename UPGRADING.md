@@ -50,6 +50,10 @@ The tagged commit must be on `main`. Release notes are in
   of messages is escaped and its `@` broken up, link previews are off, and a
   message over 4096 characters is sent cut and without markup. `-takedown` can
   delete a post for 48 hours.
+- New receiver `Matrix` posts to a room (`Homeserver`, `AccessToken`, `RoomID`),
+  mentions nobody, and cuts the text at 8000 characters. It does not encrypt. An
+  event ID starts with `$`, so quote the reference you give `-takedown`, such as
+  `-takedown '1/Matrix/$abc'`.
 
 ## Unreleased: one message path
 

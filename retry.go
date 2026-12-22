@@ -27,11 +27,11 @@ func (e *pendingError) Unwrap() error { return e.err }
 // sendWithRetry calls send, and again while it fails in a way that is worth
 // it, within the retry budget. If it still does at the end, or the program is
 // stopping, the error is a *pendingError.
-func sendWithRetry(discord bool, send func() error) error {
+func sendWithRetry(repeatable bool, send func() error) error {
 	var waited time.Duration
 	for attempt := 0; ; attempt++ {
 		err := send()
-		after, retry := shouldRetry(err, discord)
+		after, retry := shouldRetry(err, repeatable)
 		if !retry {
 			return err
 		}
@@ -57,9 +57,9 @@ func sendWithRetry(discord bool, send func() error) error {
 }
 
 // shouldRetry says whether a failed send may be repeated, and how long the
-// server asked to wait. A send that may have arrived is only repeated for
-// Discord, where a rare double post is better than a lost message.
-func shouldRetry(err error, discord bool) (after time.Duration, retry bool) {
+// server asked to wait. A send that may have arrived is only repeated when
+// repeatable, which the receiver's kind decides.
+func shouldRetry(err error, repeatable bool) (after time.Duration, retry bool) {
 	var limited *RetriableError
 	var status *statusError
 	var operation *net.OpError
@@ -70,12 +70,12 @@ func shouldRetry(err error, discord bool) (after time.Duration, retry bool) {
 	case errors.As(err, &limited):
 		return limited.RetryAfter, true
 	case errors.As(err, &status):
-		return status.retryAfter, status.code == http.StatusTooManyRequests || discord && status.code >= 500
+		return status.retryAfter, status.code == http.StatusTooManyRequests || repeatable && status.code >= 500
 	// Nothing was sent.
 	case errors.As(err, &operation) && (operation.Op == "dial" || operation.Op == "proxyconnect"):
 		return 0, true
 	}
-	return 0, discord && (errors.As(err, &network) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF))
+	return 0, repeatable && (errors.As(err, &network) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF))
 }
 
 // retryAfterHeader reads the Retry-After header, in seconds or as a date, 0 if

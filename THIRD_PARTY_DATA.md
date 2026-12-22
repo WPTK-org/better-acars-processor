@@ -15,6 +15,12 @@ The `Telegram` receiver posts through the
 [Telegram Bot API](https://core.telegram.org/bots/api) with a bot of yours,
 under [Telegram's bot terms](https://telegram.org/tos/bot-developers).
 
+## Matrix
+
+The `Matrix` receiver posts through the
+[Client-Server API](https://spec.matrix.org/latest/client-server-api/) of the
+homeserver you name, under that server's terms.
+
 ## Airframes
 
 [Airframes](https://airframes.io) collects ACARS and VDL messages that
