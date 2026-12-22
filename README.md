@@ -69,6 +69,22 @@ Their terms do not shift responsibility for re-posting to you. Some fields
 (`ACARSDramaTailNumberLink`, `TrackingLink`, `PhotosLink`) link to third-party
 sites by tail number. This is not legal advice.
 
+# Sizing
+
+The defaults suit one station. If the log shows that the queue is full, or the
+counts logged every 10 minutes show `queued` growing:
+
+- Put the cheap filters (`HasText`, `Labels`, `DuplicateWindowSeconds`) before
+  any annotator step, so that fewer messages cause a lookup.
+- Raise `ACARSHub.MaxConcurrentRequests` (1 when unset) to process several
+  messages at once. They can then finish out of order.
+- `MessageQueueSize` (1000 when unset) is how many wait in memory. When it is
+  full, messages are dropped, unless the database is enabled: then they are
+  saved and processed later.
+
+Receivers with rate limits, such as Discord, set their own pace whatever these
+are.
+
 # Docker Compose
 
 [examples/docker-compose.yml](examples/docker-compose.yml) runs acars_router,

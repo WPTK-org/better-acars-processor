@@ -142,7 +142,7 @@
         "MaxConcurrentRequests": {
           "type": "integer",
           "minimum": 0,
-          "description": "Maximum number of requests from ACARSHub to process at once.",
+          "description": "Maximum number of requests from ACARSHub to process at once. Unset means 1.",
           "default": 1
         },
         "Intake": {
@@ -234,7 +234,7 @@
         "MessageQueueSize": {
           "type": "integer",
           "minimum": 0,
-          "description": "How many messages to queue. If your steps take a long time, recommend no less than 1000. Works out to about 1KB memory used per message (this may become outdated).",
+          "description": "How many messages to queue. Unset means 1000, and if your steps take a long time, use no less. Works out to about 1KB memory used per message (this may become outdated).",
           "default": 1000
         },
         "PublicKillSwitchFile": {

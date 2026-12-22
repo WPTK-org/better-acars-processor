@@ -340,7 +340,7 @@ type ACARSProcessorSettings struct {
 	LogLevel string `json:",omitempty" jsonschema:"default=info,enum=trace,enum=debug,enum=info,enum=warn,enum=warning,enum=error,enum=fatal,enum=panic" default:"info"`
 	// Debugging only: a port to serve the Go profiler on, to this machine only (example: http://127.0.0.1:6060/debug/pprof/heap). 0 is off.
 	ProfilingPort int `json:",omitempty" jsonschema:"default=0,minimum=0,maximum=65535" default:"0"`
-	// How many messages to queue. If your steps take a long time, recommend no less than 1000. Works out to about 1KB memory used per message (this may become outdated).
+	// How many messages to queue. Unset means 1000, and if your steps take a long time, use no less. Works out to about 1KB memory used per message (this may become outdated).
 	MessageQueueSize int `json:",omitempty" jsonschema:"default=1000,minimum=0" default:"1000"`
 	// A kill switch for public posts: while a file exists at this path, nothing is sent to any receiver marked Public. Create it to stop posting and delete it to go on. Messages skipped meanwhile are not sent later. A relative path starts at the config file's folder.
 	PublicKillSwitchFile string `json:",omitempty" jsonschema:"example=./stop-public-posts" default:"./stop-public-posts"`
@@ -378,7 +378,7 @@ type ACARSHubConfig struct {
 	VDLM2 VDLM2ConnectionConfig
 	// More connections carrying ACARS-format JSON, such as Inmarsat L-band (IMSL) and Iridium (IRDM) from acars_router. Their messages are handled as ACARS ones, with ACARS.SelectedFields.
 	Additional []AdditionalConnectionConfig `json:",omitempty"`
-	// Maximum number of requests from ACARSHub to process at once.
+	// Maximum number of requests from ACARSHub to process at once. Unset means 1.
 	MaxConcurrentRequests int `jsonschema:"default=1,minimum=0" default:"1"`
 	// Which messages are kept when they are received.
 	Intake IntakeConfig
