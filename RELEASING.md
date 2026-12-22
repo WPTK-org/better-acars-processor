@@ -3,10 +3,17 @@
 Releases are made from version tags on `main`. Only a maintainer tags,
 approves and publishes.
 
+## Version numbers
+
+Versions have two numbers. After 3.0.0 comes 3.1, then 3.2, and 3.10 follows
+3.9. Fixes and features both take the next number, and there is no `v3.1.0` or
+`v3.0.1`. Go does not read a two-number tag as a module version, so
+`go install ...@v3.1` does not work: use the binaries or the image.
+
 ## What a tag does
 
-1. The `release` workflow checks that the tag is a strict version (`v3.0.0`,
-   `v3.0.0-rc.1`) and that the tagged commit is on `main`.
+1. The `release` workflow checks that the tag is a version (`v3.1`,
+   `v3.1-rc.1`) and that the tagged commit is on `main`.
 2. GoReleaser builds the binaries, `SHA256SUMS` and the release notes. Nothing
    is published yet. The notes list the commits since the newest stable tag
    before this one (before the first, since upstream's v2.0.3), so a release
@@ -76,7 +83,7 @@ It does not cover releases published before it was turned on.
 ## A bad release
 
 Never move, delete or reuse a tag, and never replace the files of a published
-release. Fix the problem on `main` and release the next number (`v3.0.1`, or
+release. Fix the problem on `main` and release the next number (`v3.1`, or
 the next `-rc`). Say what was wrong in the notes of the bad release. A draft
 that was never published can be deleted, but its number stays used if the image
 was pushed.
