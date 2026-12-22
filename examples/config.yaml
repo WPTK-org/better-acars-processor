@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/WPTK-org/better-acars-processor/refs/heads/main/schema.json
+# The config for docker-compose.yml. ${NAME} is read from the environment,
+# which docker-compose.yml fills from .env.
+ACARSProcessorSettings:
+  Database:
+    Enabled: true
+    SQLiteDatabasePath: ./messages.db # in /data, beside this file
+  HTTPServer:
+    Address: 127.0.0.1:8080 # inside the container, for its health check
+  ACARSHub:
+    ACARS:
+      Host: acars_router
+      Port: 15550
+    VDLM2:
+      Host: acars_router
+      Port: 15555
+
+Steps:
+  - Filter:
+      Builtin:
+        HasText: true
+  - Annotate:
+      Tar1090:
+        URL: http://tar1090
+        ReferenceGeolocation: "${REFERENCE_GEOLOCATION}"
+  - Send:
+      Discord:
+        URL: "${DISCORD_WEBHOOK}"
+        Embed: true

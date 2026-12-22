@@ -10,3 +10,4 @@ messages.db*
 heap*
 profile*
 dist/
+!examples/config.yaml

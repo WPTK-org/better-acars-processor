@@ -102,6 +102,12 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      # The example config itself is loaded by a Go test.
+      - name: Check the example compose file
+        run: |
+          cp examples/.env.example examples/.env
+          docker compose -f examples/docker-compose.yml config --quiet
+          rm examples/.env
       - uses: docker/setup-buildx-action@v4.4.1
       # Build only, so a broken Dockerfile is found before a release tag. The
       # same platforms as a release, cross-compiled without emulation.

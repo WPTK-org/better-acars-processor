@@ -69,6 +69,14 @@ Their terms do not shift responsibility for re-posting to you. Some fields
 (`ACARSDramaTailNumberLink`, `TrackingLink`, `PhotosLink`) link to third-party
 sites by tail number. This is not legal advice.
 
+# Docker Compose
+
+[examples/docker-compose.yml](examples/docker-compose.yml) runs acars_router,
+tar1090 and better-acars-processor together. In `examples/`, copy
+`.env.example` to `.env`, fill it in and run `docker compose up -d`. Its config
+is [examples/config.yaml](examples/config.yaml), and the database is kept in a
+volume.
+
 # General Configuration
 
 By default, it loads config from [config.yaml](config.yaml) and there is a
