@@ -101,3 +101,13 @@ func TestTelegramErrors(t *testing.T) {
 		t.Error(bad)
 	}
 }
+
+// A field the message lacks is left empty: Telegram refuses the tag that
+// "<no value>" reads as.
+func TestTelegramMissingField(t *testing.T) {
+	r := TelegramReceiver{ParseMode: "HTML", MessageGoTemplate: `<b>{{ index . "Made.Up" }}</b> {{ .Gone }}`}
+	text, _, err := r.text(receivedMessage())
+	if err != nil || text != "<b></b> " {
+		t.Errorf("%q, %v", text, err)
+	}
+}

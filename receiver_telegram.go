@@ -145,6 +145,9 @@ func (t TelegramReceiver) text(m APMessage) (text, parseMode string, err error) 
 	}
 	plain := text
 	if asHTML {
+		// What a template writes for a field the message lacks, which Telegram
+		// refuses as a tag. Text from the radio cannot hold it: it is escaped.
+		text = strings.ReplaceAll(text, "<no value>", "")
 		parseMode, plain = "HTML", html.UnescapeString(htmlTag.ReplaceAllString(text, ""))
 	}
 	// Cutting markup could leave a tag open, which Telegram refuses, so a
