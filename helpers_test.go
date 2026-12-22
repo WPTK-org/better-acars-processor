@@ -79,7 +79,11 @@ func openDB(t testing.TB, path string) {
 		t.Fatal(err)
 	}
 	// Runs before the restore above, and before TempDir removal.
-	t.Cleanup(func() { sqlDB.Close() })
+	t.Cleanup(func() {
+		if err := sqlDB.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 // newTestDB gives the test an empty in-memory database with the schema.
@@ -126,7 +130,7 @@ func newFakeServer(t testing.TB) *fakeServer {
 			f.respond(w, r)
 			return
 		}
-		io.WriteString(w, "{}")
+		_, _ = io.WriteString(w, "{}")
 	}))
 	t.Cleanup(f.Close)
 	return f

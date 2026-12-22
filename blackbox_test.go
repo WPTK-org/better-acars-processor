@@ -93,8 +93,8 @@ Steps:
 	}
 	// Kill rather than close stdin and wait for the program to leave.
 	defer func() {
-		cmd.Process.Kill()
-		cmd.Wait()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait() // reports the kill
 	}()
 
 	for _, message := range []struct{ line, want string }{
