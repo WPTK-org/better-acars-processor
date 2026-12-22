@@ -100,7 +100,56 @@ has their terms and credit.
 | `ADSBProviders` | The same from your tar1090, adsb.lol, airplanes.live and adsb.fi, tried in the order you list them |
 | `Airline` | The airline's name and the flight number as `DL42` and `DAL42`, from a built-in list |
 | `ADSBdb` | The aircraft and the flight's route from adsbdb.com, which does not allow its route data to be published or stored. Receivers marked `Public` are not sent it; keeping it from private receivers, databases and services that store messages is up to you |
+| `Airframes` | Type and airline, and the route of a message that has a flight number, from Airframes, with your API key |
+| `AircraftDB` | Registration, type and database flags from the tar1090-db database, downloaded weekly |
+| `FAA` | Make, model and year of US aircraft from the FAA registry, downloaded daily. The owner's name and state only with `IncludeOwner` |
+| `Airports` | Names the airports the message text mentions, from a built-in table |
+| `Weather` | METAR, and optionally TAF, at the destination |
+| `GroundStation` | Names the ground station a VDL2 message was sent to, from a file of yours |
 | `LLM` | A language model's summary, explanation, translation, extraction or score. See [llm.md](llm.md) |
+
+### Reference data and lookups
+
+```yaml
+Steps:
+  - Annotate:
+      AircraftDB: {Enabled: true}
+      Airframes:
+        Enabled: true
+        APIKey: file:airframes.key
+      Airports: {Enabled: true}
+      Weather: {Enabled: true, TAF: true}
+      GroundStation: {File: ground-stations.csv}
+```
+
+`ground-stations.csv` holds lines of `ADDRESS,NAME`, the address being the six
+hex digits in `VDL2.AVLC.Destination.Address`:
+
+```csv
+# address,name
+10A1B2,Newark
+```
+
+`Weather` reads what the annotators before it found. No looked-up route is sent
+to a receiver marked `Public`: not the Airframes flight, flight airline, origin
+or destination, and the weather is not taken from a route while any receiver is
+`Public`. The `ADSBdb` route fields are not sent to one either.
+
+`AircraftDB` and `FAA` keep what they download in
+`ACARSProcessorSettings.ReferenceDataDirectory`, by default `reference-data`
+beside the config file, so on the data volume in the container. It needs about
+100 MB of disk. A download that fails changes nothing, and until the first one
+works those annotators add nothing. A file that looks cut short is refused the
+same way: one with fewer than 100,000 aircraft, or with under four fifths of
+those in use. If the source really has shrunk that much, delete the saved copy
+and restart.
+
+The FAA's server refused the program's download with a 403 in December 2026. For
+`FAA`, download
+[ReleasableAircraft.zip](https://registry.faa.gov/database/ReleasableAircraft.zip)
+in a browser and name it: `FAA: {Enabled: true, File: ReleasableAircraft.zip}`,
+a relative path starting at the config file's folder. The file is read again
+when it changes.
 
 ## Fields
 
@@ -168,9 +217,9 @@ Steps:
 
 `ACARSProcessorSettings.HTTPServer.Address`, such as `127.0.0.1:8080`, serves
 `/healthz` (503 while a source has been disconnected for over 2 minutes),
-`/metrics` for Prometheus, and recent messages at `/api/messages` and `/events`.
-There is no login, so keep it on loopback. `LogFormat: json` writes one JSON
-object per log line.
+`/metrics` for Prometheus, and recent messages at `/api/messages` and `/events`,
+without a route looked up at Airframes. There is no login, so keep it on
+loopback. `LogFormat: json` writes one JSON object per log line.
 
 ## If the queue fills up
 

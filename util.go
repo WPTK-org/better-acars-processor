@@ -98,6 +98,19 @@ func selectFields(m APMessage, selected []string) {
 	if len(selected) == 0 {
 		return
 	}
+	creditKey := AirframesAnnotator{}.Name() + ".Credit"
+	credit, credited := m[creditKey]
+	// Deferred, so that it sees what is left.
+	defer func() {
+		prefix := strings.TrimSuffix(creditKey, "Credit")
+		for field := range m {
+			// Airframes asks to be credited wherever its data is.
+			if credited && strings.HasPrefix(field, prefix) {
+				m[creditKey] = credit
+				return
+			}
+		}
+	}()
 	for field := range m {
 		// Selecting a list selects each of its items, and selecting an old name
 		// selects the field that replaced it.

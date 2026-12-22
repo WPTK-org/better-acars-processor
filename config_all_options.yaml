@@ -28,6 +28,8 @@ ACARSProcessorSettings:
     MessageQueueSize: 1000
     # A kill switch for public posts: while a file exists at this path, nothing is sent to any receiver marked Public. Create it to stop posting and delete it to go on. Messages skipped meanwhile are not sent later. A relative path starts at the config file's folder.
     PublicKillSwitchFile: ./stop-public-posts
+    # The folder where reference data that is downloaded is kept, such as the aircraft database. A relative path starts at the config file's folder, so in the container it is on the data volume. Unset means reference-data.
+    ReferenceDataDirectory: reference-data
     # How log lines are written: text, or json with one object per line and never any colour.
     LogFormat: text
     # Whether to refrain from printing timestamps in logs.
@@ -700,6 +702,102 @@ Steps:
                 - ADSBdbAnnotator.Route.Origin.Longitude
                 - ADSBdbAnnotator.Route.Origin.Municipality
                 - ADSBdbAnnotator.Route.Origin.Name
+        # Look up the aircraft's type, airline and route at Airframes.
+        Airframes:
+            # Add the aircraft's type and airline, and the route of the message's flight number, as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public, unless AllowPublicRepost is set, and the flight, its airline and its route never are. See THIRD_PARTY_DATA.md.
+            Enabled: true
+            # API key of your Airframes account.
+            APIKey: af_your_key
+            # Also send the type and the aircraft's airline Airframes gave to receivers marked Public, never the flight, its airline or its route. Its terms require arrangement for some kinds of redistribution: ask them first.
+            AllowPublicRepost: false
+            # Base URL, if not Airframes' own.
+            URL: ""
+            # Only provide these fields to future steps. The credit line is kept with any of them.
+            SelectedFields:
+                - AirframesAnnotator.Airline
+                - AirframesAnnotator.Credit
+                - AirframesAnnotator.Destination
+                - AirframesAnnotator.Flight
+                - AirframesAnnotator.FlightAirline
+                - AirframesAnnotator.Manufacturer
+                - AirframesAnnotator.Model
+                - AirframesAnnotator.Origin
+                - AirframesAnnotator.TypeCode
+        # Look up the aircraft in the downloaded tar1090-db database.
+        AircraftDB:
+            # Add the aircraft's registration, type and database flags from the tar1090-db aircraft database, which is downloaded once a week into the reference data folder. It takes about 30 MB of memory (40 with owners), and about 100 MB while it loads. See THIRD_PARTY_DATA.md.
+            Enabled: true
+            # Also add the owner or operator, which can be a person's name.
+            IncludeOwner: false
+            # Another address of the file, such as a copy of yours, over https.
+            URL: ""
+            # Only provide these fields to future steps.
+            SelectedFields:
+                - AircraftDBAnnotator.Description
+                - AircraftDBAnnotator.ICAO
+                - AircraftDBAnnotator.Interesting
+                - AircraftDBAnnotator.LADD
+                - AircraftDBAnnotator.Military
+                - AircraftDBAnnotator.Owner
+                - AircraftDBAnnotator.PIA
+                - AircraftDBAnnotator.Registration
+                - AircraftDBAnnotator.TypeCode
+                - AircraftDBAnnotator.Year
+        # Look up US aircraft in the downloaded FAA aircraft registry.
+        FAA:
+            # Add the make, model and year of US aircraft from the FAA's aircraft registry, which is downloaded once a day into the reference data folder. The data takes about 25 MB of memory (35 with owners), and the program grows by some 65 MB (80) when it loads it. See THIRD_PARTY_DATA.md.
+            Enabled: true
+            # Also add the registered owner's name, which can be a private person's, and state. Street addresses are never read.
+            IncludeOwner: false
+            # A ReleasableAircraft.zip that you keep up to date yourself, read instead of downloading. In December 2026 the FAA's server refused this program's download (403), so set this to a file you fetch in a browser. A relative path starts at the config file's folder.
+            File: ""
+            # Another address of the file, over https.
+            URL: ""
+            # Only provide these fields to future steps.
+            SelectedFields:
+                - FAAAnnotator.Category
+                - FAAAnnotator.ICAO
+                - FAAAnnotator.Manufacturer
+                - FAAAnnotator.Model
+                - FAAAnnotator.Owner
+                - FAAAnnotator.Registration
+                - FAAAnnotator.State
+                - FAAAnnotator.Year
+        # Name the airports the message text mentions.
+        Airports:
+            # Name the airports whose four letter ICAO codes are in the message text, from a table built into the program. A code that is also an English word, such as WILL, or is spelled with A to F alone, only counts after a word such as DEST or ETA. Encoded or scrambled text can still give a wrong one.
+            Enabled: true
+            # Also take three letter IATA codes that follow a word such as DEST, ORIG or ETA. Guesses more, and is wrong more often.
+            IATA: false
+            # Only provide these fields to future steps.
+            SelectedFields:
+                - AirportsAnnotator.IATA
+                - AirportsAnnotator.ICAO
+                - AirportsAnnotator.Names
+        # Add the weather at the destination.
+        Weather:
+            # Add the latest METAR, from aviationweather.gov, for the message's destination: the one it names itself, else the one of the ADSBdb route (only while no receiver is Public), else the destination among those the Airports annotator found in the text: the one at its place after labels such as ORIG/DEST, else the one marked as such, else the second of two, else the only one, and none when that cannot be told. The airport's ICAO code is sent there. Put this annotator in the same step as those, or a later one.
+            Enabled: true
+            # Also add the forecast (TAF).
+            TAF: false
+            # Base URL, if not aviationweather.gov's.
+            URL: ""
+            # Only provide these fields to future steps.
+            SelectedFields:
+                - WeatherAnnotator.FlightCategory
+                - WeatherAnnotator.METAR
+                - WeatherAnnotator.Source
+                - WeatherAnnotator.Station
+                - WeatherAnnotator.TAF
+        # Name the ground station a VDL2 message was sent to, from your file.
+        GroundStation:
+            # A file of yours that names VDL2 ground stations: lines of ADDRESS,NAME, such as 10A1B2,Newark. The annotator adds the name of the station a message was sent to. It reads the VDLM2Message.VDL2.AVLC.Destination fields, so keep those if VDLM2 has SelectedFields. A relative path starts at the config file's folder.
+            File: ground-stations.csv
+            # Only provide these fields to future steps.
+            SelectedFields:
+                - ACARSProcessor.GroundStationName
+                - GroundStationAnnotator.Address
+                - GroundStationAnnotator.Name
         # Ask a language model to explain, translate, extract from or score the message. It runs after the other annotators.
         LLM:
             # Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1.

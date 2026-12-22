@@ -141,6 +141,13 @@ func checkOptions(c Config) (errs error) {
 	return errs
 }
 
+// anyPublicReceiver tells whether a step sends to a receiver anyone can read.
+func anyPublicReceiver(c Config) bool {
+	return slices.ContainsFunc(c.Steps, func(step ProcessingStep) bool {
+		return slices.ContainsFunc(step.Send.modules(), func(r Receiver) bool { return r.Configured() && r.isPublic() })
+	})
+}
+
 func isWebAddress(s string) bool {
 	u, err := url.Parse(s)
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
@@ -347,6 +354,8 @@ type ACARSProcessorSettings struct {
 	MessageQueueSize int `json:",omitempty" jsonschema:"default=1000,minimum=0" default:"1000"`
 	// A kill switch for public posts: while a file exists at this path, nothing is sent to any receiver marked Public. Create it to stop posting and delete it to go on. Messages skipped meanwhile are not sent later. A relative path starts at the config file's folder.
 	PublicKillSwitchFile string `json:",omitempty" jsonschema:"example=./stop-public-posts" default:"./stop-public-posts"`
+	// The folder where reference data that is downloaded is kept, such as the aircraft database. A relative path starts at the config file's folder, so in the container it is on the data volume. Unset means reference-data.
+	ReferenceDataDirectory string `json:",omitempty" jsonschema:"default=reference-data" default:"reference-data"`
 	// How log lines are written: text, or json with one object per line and never any colour.
 	LogFormat string `json:",omitempty" jsonschema:"default=text,enum=text,enum=json" default:"text"`
 	// Whether to refrain from printing timestamps in logs.
@@ -550,6 +559,18 @@ type AnnotateStep struct {
 	Airline AirlineAnnotator
 	// Look up the aircraft and its flight's route at adsbdb.com.
 	ADSBdb ADSBdbAnnotator
+	// Look up the aircraft's type, airline and route at Airframes.
+	Airframes AirframesAnnotator
+	// Look up the aircraft in the downloaded tar1090-db database.
+	AircraftDB AircraftDBAnnotator
+	// Look up US aircraft in the downloaded FAA aircraft registry.
+	FAA FAAAnnotator
+	// Name the airports the message text mentions.
+	Airports AirportsAnnotator
+	// Add the weather at the destination.
+	Weather WeatherAnnotator
+	// Name the ground station a VDL2 message was sent to, from your file.
+	GroundStation GroundStationAnnotator
 	// Ask a language model to explain, translate, extract from or score the message. It runs after the other annotators.
 	LLM LLMAnnotator
 }

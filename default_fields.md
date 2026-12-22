@@ -423,6 +423,62 @@
 - ADSBdbAnnotator.Route.Origin.Municipality
 - ADSBdbAnnotator.Route.Origin.Name
 
+### AirframesAnnotator
+
+- AirframesAnnotator.Airline
+- AirframesAnnotator.Credit
+- AirframesAnnotator.Destination
+- AirframesAnnotator.Flight
+- AirframesAnnotator.FlightAirline
+- AirframesAnnotator.Manufacturer
+- AirframesAnnotator.Model
+- AirframesAnnotator.Origin
+- AirframesAnnotator.TypeCode
+
+### AircraftDBAnnotator
+
+- AircraftDBAnnotator.Description
+- AircraftDBAnnotator.ICAO
+- AircraftDBAnnotator.Interesting
+- AircraftDBAnnotator.LADD
+- AircraftDBAnnotator.Military
+- AircraftDBAnnotator.Owner
+- AircraftDBAnnotator.PIA
+- AircraftDBAnnotator.Registration
+- AircraftDBAnnotator.TypeCode
+- AircraftDBAnnotator.Year
+
+### FAAAnnotator
+
+- FAAAnnotator.Category
+- FAAAnnotator.ICAO
+- FAAAnnotator.Manufacturer
+- FAAAnnotator.Model
+- FAAAnnotator.Owner
+- FAAAnnotator.Registration
+- FAAAnnotator.State
+- FAAAnnotator.Year
+
+### AirportsAnnotator
+
+- AirportsAnnotator.IATA
+- AirportsAnnotator.ICAO
+- AirportsAnnotator.Names
+
+### WeatherAnnotator
+
+- WeatherAnnotator.FlightCategory
+- WeatherAnnotator.METAR
+- WeatherAnnotator.Source
+- WeatherAnnotator.Station
+- WeatherAnnotator.TAF
+
+### GroundStationAnnotator
+
+- ACARSProcessor.GroundStationName
+- GroundStationAnnotator.Address
+- GroundStationAnnotator.Name
+
 ### LLMAnnotator
 
 - ACARSProcessor.LLMExplanation

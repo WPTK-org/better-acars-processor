@@ -244,6 +244,11 @@
             "./stop-public-posts"
           ]
         },
+        "ReferenceDataDirectory": {
+          "type": "string",
+          "description": "The folder where reference data that is downloaded is kept, such as the aircraft database. A relative path starts at the config file's folder, so in the container it is on the data volume. Unset means reference-data.",
+          "default": "reference-data"
+        },
         "LogFormat": {
           "type": "string",
           "enum": [
@@ -609,6 +614,96 @@
       ],
       "description": "AdditionalConnectionConfig is one more source of ACARS-format JSON."
     },
+    "AircraftDBAnnotator": {
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "description": "Add the aircraft's registration, type and database flags from the tar1090-db aircraft database, which is downloaded once a week into the reference data folder. It takes about 30 MB of memory (40 with owners), and about 100 MB while it loads. See THIRD_PARTY_DATA.md."
+        },
+        "IncludeOwner": {
+          "type": "boolean",
+          "description": "Also add the owner or operator, which can be a person's name.",
+          "default": false
+        },
+        "URL": {
+          "type": "string",
+          "description": "Another address of the file, such as a copy of yours, over https."
+        },
+        "SelectedFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only provide these fields to future steps.",
+          "examples": [
+            [
+              "AircraftDBAnnotator.Description",
+              "AircraftDBAnnotator.ICAO",
+              "AircraftDBAnnotator.Interesting",
+              "AircraftDBAnnotator.LADD",
+              "AircraftDBAnnotator.Military",
+              "AircraftDBAnnotator.Owner",
+              "AircraftDBAnnotator.PIA",
+              "AircraftDBAnnotator.Registration",
+              "AircraftDBAnnotator.TypeCode",
+              "AircraftDBAnnotator.Year"
+            ]
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Enabled"
+      ]
+    },
+    "AirframesAnnotator": {
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "description": "Add the aircraft's type and airline, and the route of the message's flight number, as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public, unless AllowPublicRepost is set, and the flight, its airline and its route never are. See THIRD_PARTY_DATA.md."
+        },
+        "APIKey": {
+          "type": "string",
+          "description": "API key of your Airframes account."
+        },
+        "AllowPublicRepost": {
+          "type": "boolean",
+          "description": "Also send the type and the aircraft's airline Airframes gave to receivers marked Public, never the flight, its airline or its route. Its terms require arrangement for some kinds of redistribution: ask them first.",
+          "default": false
+        },
+        "URL": {
+          "type": "string",
+          "description": "Base URL, if not Airframes' own."
+        },
+        "SelectedFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only provide these fields to future steps. The credit line is kept with any of them.",
+          "examples": [
+            [
+              "AirframesAnnotator.Airline",
+              "AirframesAnnotator.Credit",
+              "AirframesAnnotator.Destination",
+              "AirframesAnnotator.Flight",
+              "AirframesAnnotator.FlightAirline",
+              "AirframesAnnotator.Manufacturer",
+              "AirframesAnnotator.Model",
+              "AirframesAnnotator.Origin",
+              "AirframesAnnotator.TypeCode"
+            ]
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Enabled",
+        "APIKey"
+      ]
+    },
     "AirlineAnnotator": {
       "properties": {
         "Enabled": {
@@ -648,6 +743,38 @@
         "Enabled"
       ]
     },
+    "AirportsAnnotator": {
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "description": "Name the airports whose four letter ICAO codes are in the message text, from a table built into the program. A code that is also an English word, such as WILL, or is spelled with A to F alone, only counts after a word such as DEST or ETA. Encoded or scrambled text can still give a wrong one."
+        },
+        "IATA": {
+          "type": "boolean",
+          "description": "Also take three letter IATA codes that follow a word such as DEST, ORIG or ETA. Guesses more, and is wrong more often.",
+          "default": false
+        },
+        "SelectedFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only provide these fields to future steps.",
+          "examples": [
+            [
+              "AirportsAnnotator.IATA",
+              "AirportsAnnotator.ICAO",
+              "AirportsAnnotator.Names"
+            ]
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Enabled"
+      ]
+    },
     "AnnotateStep": {
       "properties": {
         "Tar1090": {
@@ -669,6 +796,30 @@
         "ADSBdb": {
           "$ref": "#/$defs/ADSBdbAnnotator",
           "description": "Look up the aircraft and its flight's route at adsbdb.com."
+        },
+        "Airframes": {
+          "$ref": "#/$defs/AirframesAnnotator",
+          "description": "Look up the aircraft's type, airline and route at Airframes."
+        },
+        "AircraftDB": {
+          "$ref": "#/$defs/AircraftDBAnnotator",
+          "description": "Look up the aircraft in the downloaded tar1090-db database."
+        },
+        "FAA": {
+          "$ref": "#/$defs/FAAAnnotator",
+          "description": "Look up US aircraft in the downloaded FAA aircraft registry."
+        },
+        "Airports": {
+          "$ref": "#/$defs/AirportsAnnotator",
+          "description": "Name the airports the message text mentions."
+        },
+        "Weather": {
+          "$ref": "#/$defs/WeatherAnnotator",
+          "description": "Add the weather at the destination."
+        },
+        "GroundStation": {
+          "$ref": "#/$defs/GroundStationAnnotator",
+          "description": "Name the ground station a VDL2 message was sent to, from your file."
         },
         "LLM": {
           "$ref": "#/$defs/LLMAnnotator",
@@ -1205,6 +1356,7 @@
               "ACARSProcessor.GateInTime",
               "ACARSProcessor.GateOutTime",
               "ACARSProcessor.GoogleMapsLink",
+              "ACARSProcessor.GroundStationName",
               "ACARSProcessor.ICAO",
               "ACARSProcessor.ImageLink",
               "ACARSProcessor.Kind",
@@ -1378,11 +1530,43 @@
               "ADSBdbAnnotator.Route.Origin.Longitude",
               "ADSBdbAnnotator.Route.Origin.Municipality",
               "ADSBdbAnnotator.Route.Origin.Name",
+              "AircraftDBAnnotator.Description",
+              "AircraftDBAnnotator.ICAO",
+              "AircraftDBAnnotator.Interesting",
+              "AircraftDBAnnotator.LADD",
+              "AircraftDBAnnotator.Military",
+              "AircraftDBAnnotator.Owner",
+              "AircraftDBAnnotator.PIA",
+              "AircraftDBAnnotator.Registration",
+              "AircraftDBAnnotator.TypeCode",
+              "AircraftDBAnnotator.Year",
+              "AirframesAnnotator.Airline",
+              "AirframesAnnotator.Credit",
+              "AirframesAnnotator.Destination",
+              "AirframesAnnotator.Flight",
+              "AirframesAnnotator.FlightAirline",
+              "AirframesAnnotator.Manufacturer",
+              "AirframesAnnotator.Model",
+              "AirframesAnnotator.Origin",
+              "AirframesAnnotator.TypeCode",
               "AirlineAnnotator.AirlineIATA",
               "AirlineAnnotator.AirlineICAO",
               "AirlineAnnotator.AirlineName",
               "AirlineAnnotator.FlightNumberIATA",
               "AirlineAnnotator.FlightNumberICAO",
+              "AirportsAnnotator.IATA",
+              "AirportsAnnotator.ICAO",
+              "AirportsAnnotator.Names",
+              "FAAAnnotator.Category",
+              "FAAAnnotator.ICAO",
+              "FAAAnnotator.Manufacturer",
+              "FAAAnnotator.Model",
+              "FAAAnnotator.Owner",
+              "FAAAnnotator.Registration",
+              "FAAAnnotator.State",
+              "FAAAnnotator.Year",
+              "GroundStationAnnotator.Address",
+              "GroundStationAnnotator.Name",
               "LLMAnnotator.Explanation",
               "LLMAnnotator.Extracted.Destination",
               "LLMAnnotator.Extracted.EstimatedArrival",
@@ -1496,7 +1680,12 @@
               "VDLM2Message.VDL2.SignalLevel",
               "VDLM2Message.VDL2.Station",
               "VDLM2Message.VDL2.Timestamp.Microseconds",
-              "VDLM2Message.VDL2.Timestamp.UnixTimestamp"
+              "VDLM2Message.VDL2.Timestamp.UnixTimestamp",
+              "WeatherAnnotator.FlightCategory",
+              "WeatherAnnotator.METAR",
+              "WeatherAnnotator.Source",
+              "WeatherAnnotator.Station",
+              "WeatherAnnotator.TAF"
             ]
           ]
         },
@@ -1571,6 +1760,7 @@
             "ACARSProcessor.GateInTime",
             "ACARSProcessor.GateOutTime",
             "ACARSProcessor.GoogleMapsLink",
+            "ACARSProcessor.GroundStationName",
             "ACARSProcessor.ICAO",
             "ACARSProcessor.ImageLink",
             "ACARSProcessor.Kind",
@@ -1744,11 +1934,43 @@
             "ADSBdbAnnotator.Route.Origin.Longitude",
             "ADSBdbAnnotator.Route.Origin.Municipality",
             "ADSBdbAnnotator.Route.Origin.Name",
+            "AircraftDBAnnotator.Description",
+            "AircraftDBAnnotator.ICAO",
+            "AircraftDBAnnotator.Interesting",
+            "AircraftDBAnnotator.LADD",
+            "AircraftDBAnnotator.Military",
+            "AircraftDBAnnotator.Owner",
+            "AircraftDBAnnotator.PIA",
+            "AircraftDBAnnotator.Registration",
+            "AircraftDBAnnotator.TypeCode",
+            "AircraftDBAnnotator.Year",
+            "AirframesAnnotator.Airline",
+            "AirframesAnnotator.Credit",
+            "AirframesAnnotator.Destination",
+            "AirframesAnnotator.Flight",
+            "AirframesAnnotator.FlightAirline",
+            "AirframesAnnotator.Manufacturer",
+            "AirframesAnnotator.Model",
+            "AirframesAnnotator.Origin",
+            "AirframesAnnotator.TypeCode",
             "AirlineAnnotator.AirlineIATA",
             "AirlineAnnotator.AirlineICAO",
             "AirlineAnnotator.AirlineName",
             "AirlineAnnotator.FlightNumberIATA",
             "AirlineAnnotator.FlightNumberICAO",
+            "AirportsAnnotator.IATA",
+            "AirportsAnnotator.ICAO",
+            "AirportsAnnotator.Names",
+            "FAAAnnotator.Category",
+            "FAAAnnotator.ICAO",
+            "FAAAnnotator.Manufacturer",
+            "FAAAnnotator.Model",
+            "FAAAnnotator.Owner",
+            "FAAAnnotator.Registration",
+            "FAAAnnotator.State",
+            "FAAAnnotator.Year",
+            "GroundStationAnnotator.Address",
+            "GroundStationAnnotator.Name",
             "LLMAnnotator.Explanation",
             "LLMAnnotator.Extracted.Destination",
             "LLMAnnotator.Extracted.EstimatedArrival",
@@ -1862,7 +2084,12 @@
             "VDLM2Message.VDL2.SignalLevel",
             "VDLM2Message.VDL2.Station",
             "VDLM2Message.VDL2.Timestamp.Microseconds",
-            "VDLM2Message.VDL2.Timestamp.UnixTimestamp"
+            "VDLM2Message.VDL2.Timestamp.UnixTimestamp",
+            "WeatherAnnotator.FlightCategory",
+            "WeatherAnnotator.METAR",
+            "WeatherAnnotator.Source",
+            "WeatherAnnotator.Station",
+            "WeatherAnnotator.TAF"
           ]
         },
         "EmbedColorGradientSteps": {
@@ -1904,6 +2131,51 @@
       "type": "object",
       "required": [
         "URL"
+      ]
+    },
+    "FAAAnnotator": {
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "description": "Add the make, model and year of US aircraft from the FAA's aircraft registry, which is downloaded once a day into the reference data folder. The data takes about 25 MB of memory (35 with owners), and the program grows by some 65 MB (80) when it loads it. See THIRD_PARTY_DATA.md."
+        },
+        "IncludeOwner": {
+          "type": "boolean",
+          "description": "Also add the registered owner's name, which can be a private person's, and state. Street addresses are never read.",
+          "default": false
+        },
+        "File": {
+          "type": "string",
+          "description": "A ReleasableAircraft.zip that you keep up to date yourself, read instead of downloading. In December 2026 the FAA's server refused this program's download (403), so set this to a file you fetch in a browser. A relative path starts at the config file's folder."
+        },
+        "URL": {
+          "type": "string",
+          "description": "Another address of the file, over https."
+        },
+        "SelectedFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only provide these fields to future steps.",
+          "examples": [
+            [
+              "FAAAnnotator.Category",
+              "FAAAnnotator.ICAO",
+              "FAAAnnotator.Manufacturer",
+              "FAAAnnotator.Model",
+              "FAAAnnotator.Owner",
+              "FAAAnnotator.Registration",
+              "FAAAnnotator.State",
+              "FAAAnnotator.Year"
+            ]
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Enabled"
       ]
     },
     "FilterStep": {
@@ -1973,6 +2245,33 @@
       "type": "object",
       "required": [
         "Address"
+      ]
+    },
+    "GroundStationAnnotator": {
+      "properties": {
+        "File": {
+          "type": "string",
+          "description": "A file of yours that names VDL2 ground stations: lines of ADDRESS,NAME, such as 10A1B2,Newark. The annotator adds the name of the station a message was sent to. It reads the VDLM2Message.VDL2.AVLC.Destination fields, so keep those if VDLM2 has SelectedFields. A relative path starts at the config file's folder."
+        },
+        "SelectedFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only provide these fields to future steps.",
+          "examples": [
+            [
+              "ACARSProcessor.GroundStationName",
+              "GroundStationAnnotator.Address",
+              "GroundStationAnnotator.Name"
+            ]
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "File"
       ]
     },
     "HTTPServerConfig": {
@@ -2876,6 +3175,44 @@
       "type": "object",
       "required": [
         "Port"
+      ]
+    },
+    "WeatherAnnotator": {
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "description": "Add the latest METAR, from aviationweather.gov, for the message's destination: the one it names itself, else the one of the ADSBdb route (only while no receiver is Public), else the destination among those the Airports annotator found in the text: the one at its place after labels such as ORIG/DEST, else the one marked as such, else the second of two, else the only one, and none when that cannot be told. The airport's ICAO code is sent there. Put this annotator in the same step as those, or a later one."
+        },
+        "TAF": {
+          "type": "boolean",
+          "description": "Also add the forecast (TAF).",
+          "default": false
+        },
+        "URL": {
+          "type": "string",
+          "description": "Base URL, if not aviationweather.gov's."
+        },
+        "SelectedFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only provide these fields to future steps.",
+          "examples": [
+            [
+              "WeatherAnnotator.FlightCategory",
+              "WeatherAnnotator.METAR",
+              "WeatherAnnotator.Source",
+              "WeatherAnnotator.Station",
+              "WeatherAnnotator.TAF"
+            ]
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Enabled"
       ]
     },
     "WebHookReceiver": {

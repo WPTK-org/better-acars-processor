@@ -101,10 +101,10 @@ func gateWord(gate string) string { return "(?:GATE|GTE?)?" + gate }
 
 func timeWord(at string) string { return "(?:ETA)?" + strings.ReplaceAll(at, ":", "") + "Z?" }
 
-// airports checks the origin and destination. Two codes written as one word
+// statedAirports checks the origin and destination. Two codes written as one word
 // count only when the model read both from it, in order: either alone could be
 // part of any word.
-func airports(origin, destination string, message []string) (string, string) {
+func statedAirports(origin, destination string, message []string) (string, string) {
 	from, to := strings.ToUpper(strings.TrimSpace(origin)), strings.ToUpper(strings.TrimSpace(destination))
 	if len(from) == len(to) && llmAirport.MatchString(from) && llmAirport.MatchString(to) && slices.Contains(message, from+to) {
 		return from, to
@@ -122,7 +122,7 @@ func (a *llmAnswer) clean(message string) {
 	a.Translation = cleanReply(a.Translation, llmMaxInputChars, true)
 	e := &a.Extracted
 	said := wordsOf(message)
-	e.Origin, e.Destination = airports(e.Origin, e.Destination, said)
+	e.Origin, e.Destination = statedAirports(e.Origin, e.Destination, said)
 	e.Runway = stated(e.Runway, llmRunway, said, runwayWord)
 	e.Gate = stated(e.Gate, llmGate, said, gateWord)
 	e.EstimatedArrival = stated(e.EstimatedArrival, llmTime, said, timeWord)

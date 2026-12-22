@@ -26,9 +26,8 @@ Coming from that one? Read [UPGRADING.md](UPGRADING.md) first.
 - 19 security fixes and hardening changes, and 15 dependency alerts closed.
 - More than 30 new features, including Telegram, Matrix, Bluesky and MQTT
   output, free ADS-B lookups, a daily digest, dry runs and a Windows service.
-- AI filtering and annotation, rebuilt: an opt-in
-  [LLM filter and annotator](docs/llm.md). Lands after 3.0.
-- An actual GUI. Also after 3.0.
+- AI filtering and annotation, rebuilt. Coming soon.
+- An actual GUI. Coming soon.
 - A revolutionary policy of letting you use your own software however you want.
   What you do with it is between you and your receiver.
 
