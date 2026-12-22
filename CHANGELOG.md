@@ -108,8 +108,8 @@ The first release of this fork, from upstream's v2.0.3. Read
   every workflow, and the nightly workflow verifies it against GitHub.
 - `SECURITY.md`, `UPGRADING.md`, issue forms and a pull request template.
 - `THIRD_PARTY_DATA.md` and `docs/windows.md`.
-- README notice of modification, privacy and legal notice, and a
-  "Differences from upstream" section.
+- A short README with a notice of modification, and `docs/` pages for
+  installing, configuration, and privacy and legal notes.
 
 ### Fixed
 

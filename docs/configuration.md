@@ -1,0 +1,292 @@
+# Configuration
+
+The program reads one YAML file. [config_example.yaml](../config_example.yaml) is
+a place to start, [config_all_options.yaml](../config_all_options.yaml) shows
+every option with a comment, and [schema.json](../schema.json) lets your editor
+check the file as you type.
+
+A message comes in from a **source** and goes through the **steps** in order. A
+step can filter it, annotate it (add fields) or send it to a receiver.
+
+```yaml
+ACARSProcessorSettings:
+  ACARSHub:
+    ACARS:
+      Host: acars_router
+    VDLM2:
+      Host: acars_router
+Steps:
+  - Filter:
+      Builtin:
+        HasText: true
+  - Send:
+      Discord:
+        URL: "${DISCORD_WEBHOOK}"
+```
+
+## The file and the command line
+
+The config file is the one `-c` names, or else `$ACARS_PROCESSOR_CONFIG`, or else
+`config.yaml` in the working folder, or else beside the program.
+
+| Flag | What it does |
+| --- | --- |
+| `-c FILE` | Use this config file |
+| `-check` | Report everything wrong with the config, then exit (78 if it cannot be used) |
+| `-dry-run` | Receive and process as usual, but log what would be sent. The database is in memory |
+| `-replay FILE` | Run saved JSON lines (`-` is standard input) through the config and print totals. Nothing is sent or looked up, so annotators are skipped |
+| `-i` | Read messages from standard input only |
+| `-takedown REF` | Delete a post from Discord, Mastodon, Telegram, Matrix or Bluesky, by the reference the log gave when it was made |
+| `-log FILE` | Write the log to this file instead of standard error |
+| `-healthcheck` | Ask the running program's `/healthz`; exits 1 if unhealthy |
+| `-s` | Regenerate `schema.json` and the other generated files, from the source folder. With `-check`, only compare them |
+| `-version` | Print the version |
+
+## Secrets
+
+`${NAME}` anywhere in the file is replaced from the environment before the file
+is read. Quote it (`"${NAME}"`), because YAML types an unquoted value: `1` would
+arrive as a number.
+
+A secret setting, such as a receiver's `APIKey`, `AccessToken`, `BotToken`,
+`Password`, Discord `URL` or header `Value`, can also be `file:PATH`, which reads
+the value from that file. A relative path starts at the config file's folder.
+
+## Sources
+
+Messages are the JSON the decoders write, under
+`ACARSProcessorSettings.ACARSHub`, in `ACARS` and `VDLM2`.
+
+- Set `Host`, for example to your
+  [acars_router](https://github.com/sdr-enthusiasts/acars_router). Without it the
+  program does not connect. `Port` is 15550 for ACARS and 15555 for VDLM2.
+- `Transport: tcp-listen` or `udp-listen` waits on `Port`, which must be set, for
+  a decoder to send instead.
+- `Additional` lists more ACARS-format connections, such as Inmarsat or Iridium,
+  each with its own `Tag`.
+- `Intake` says which messages are kept. By default partial and repeated blocks,
+  frames without ACARS text and labels `_d`, `Q0` and `SQ` are dropped.
+  `DropBlankText: true` also drops ACARS messages with no text.
+
+## Filters
+
+A message must pass every option set in a `Filter.Builtin` step.
+
+| About | Options |
+| --- | --- |
+| Words | `WordAlerts`, described below |
+| Text | `HasText`, `MinTextLength`, `MaxTextLength`, `DictionaryPhraseLengthMinimum`, `FreetextTermPresent`, `RequireTerms`, `RequireAllTerms`, `RequireRegexMatches`, `RequireAllRegexMatches` |
+| The message | `Labels`, `ExcludeLabels`, `TailCode`, `TailCodes`, `ExcludeTailCodes`, `FlightNumber`, `FlightNumbers`, `ExcludeFlightNumbers`, `FlightPrefixes`, `ExcludeFlightPrefixes`, `StationID`, `StationIDs`, `ExcludeStationIDs`, `Frequency`, `ASSStatus`, `More`, `FromTower`, `FromAircraft`, `AboveSignaldB`, `BelowSignaldB` |
+| The aircraft (after an ADS-B annotator) | `AboveDistanceNm`, `BelowDistanceNm`, `AboveDistanceMi`, `BelowDistanceMi`, `Emergency`, `Squawks`, `EmergencyStatus`, `Military`, `Interesting` (the last two with `DatabaseFlags: true` on `Tar1090` or `ADSBProviders`) |
+| Reception | `MaximumDecodeErrors`, `MaximumGarbledShare` |
+| Repeats and age | `PreviousMessageSimilarity`, `DuplicateWindowSeconds`, `MaxAgeSeconds` |
+| Watchlist (after the annotator) | `WatchlistHit`, `WatchlistCategories` |
+| Any field | `Fields` |
+
+`Fields` is a list of conditions that all have to hold. A field the message does
+not have meets none. To ignore what ground stations send about link tests:
+`Fields: [{Field: ACARSProcessor.From, Op: eq, Value: Aircraft}]`
+
+`Invert: true` turns each option in the step around.
+
+An option can be impossible to check, because of an error or because the message
+lacks the data, such as a distance. **The message then passes.** Set
+`FilterOnFailure: true` to filter it instead. `Invert` changes neither answer.
+
+### Word alerts
+
+`WordAlerts` keeps a message when any one entry finds something in its text:
+
+```yaml
+WordAlerts:
+  - Words: [smoke, A/C, "737-800"]
+    ExcludePhrases: [no smoking, smoke detector]
+    SkipLabels: [H1]
+  - Words: [thanks, lol]
+    SkipLabels: [H1]
+  - Packs: [medical, diversion]
+```
+
+`Words` and `Packs` find whole words as ACARS Hub does (no letter, digit or
+underscore on either side), whatever the case, but the word is taken as written:
+`A.C` finds only `A.C`. For regular expressions use `Regexes`.
+`ExcludePhrases` are taken out of the text first, so the word still counts when
+it also appears elsewhere. `SkipLabels` matters in practice: on one receiver
+`LOL` outside label `H1` was pilots joking, while inside `H1` it was encoded
+data. The packs (`emergency`, `medical`, `diversion`, `maintenance`) are short
+starter lists; try them with `-replay` before relying on them.
+
+`Filter.Cooldown` lets only `Messages` (default 1) of one aircraft through in
+`Seconds`. `By: flight` or `By: station` counts those instead. It runs after the
+`Builtin` filter of the step, and an emergency (known after an ADS-B annotator)
+always goes on. For exact repeats use `DuplicateWindowSeconds`.
+
+`Expression` takes what one list of options cannot say, such as "either of these":
+
+```yaml
+Expression: Label == "H1" and (DistanceNm < 50 or Text contains "DIVERT")
+```
+
+The language is [expr](https://expr-lang.org/docs/language-definition). A number
+the message does not have compares false both ways, so `not (DistanceNm < 50)`
+is true for an unknown distance. An expression that does not compile stops the
+program at the start; one that fails on a message follows `FilterOnFailure`.
+
+A step can also say more about its filters:
+
+- `InvertResult: true`, under `Builtin`, filters only what the step would
+  otherwise keep. `Invert` turns each option around on its own instead.
+- `Unless`, beside `Builtin`, takes the same options. A message the step would
+  drop is kept when it passes all of them, such as `Unless: {Emergency: true}`.
+- `SkipRemainingFilters: true` lets a message this step keeps past the filters of
+  later steps. A message kept only because something could not be checked does
+  not count.
+
+`WatchlistCategories` (matched against `Category`, `CMPG` and the tags) and
+`WatchlistHit` read what the `Watchlist` annotator of an earlier step added.
+`WatchlistHit: true` keeps listed aircraft, `false` the others:
+
+```yaml
+Steps:
+  - Annotate:
+      Watchlist:
+        URL: https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv
+  - Filter:
+      Builtin:
+        WatchlistCategories: [Mil, Flying Doctors]
+        FilterOnFailure: true # also filter while there is no list
+    Send:
+      Discord:
+        URL: https://discord.com/api/webhooks/...
+```
+
+## Annotators
+
+Each goes under `Annotate`. The ones that ask an outside service send it the tail
+code, ICAO address or callsign. [THIRD_PARTY_DATA.md](../THIRD_PARTY_DATA.md)
+has their terms and credit.
+
+| Annotator | What it adds |
+| --- | --- |
+| `Tar1090` | Position and distance from your own tar1090. `PublicURL` also adds a link readers can open |
+| `ADSB` | Position and distance from ADS-B Exchange (needs an API key) |
+| `ADSBProviders` | The same from your tar1090, adsb.lol, airplanes.live and adsb.fi, tried in the order you list them |
+| `Airline` | The airline's name and the flight number as `DL42` and `DAL42`, from a built-in list |
+| `Label` | With `Enabled: true`, `LabelDescription`: what the message's label is for. `Descriptions` adds or replaces texts. In `Labels`, `ExcludeLabels` and `SkipLabels`, `group:link`, `group:oooi`, `group:atc` and `group:freetext` stand for sets of labels |
+| `Watchlist` | Marks aircraft listed in a CSV in the format of [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db), from `Path`, or downloaded from `URL`, kept in `CacheFile` and looked for again every `RefreshHours` (168). Matches the ICAO address, then the tail code, and adds `WatchlistAnnotator.Hit` and for a hit `Operator`, `Type`, `CMPG`, `Category`, `Tag1` to `Tag3`, `Link` and `Credit`. Nothing about your messages is sent. The list is under ODbL: credit it where you publish from it |
+| `ADSBdb` | The aircraft and the flight's route from adsbdb.com, which does not allow its route data to be published or stored. Receivers marked `Public` are not sent it; keeping it from private receivers, databases and services that store messages is up to you |
+
+## Fields
+
+[default_fields.md](../default_fields.md) lists every field sources and
+annotators produce. `SelectedFields`, on a source, an annotator or a `Filter`
+step, limits which fields later steps get.
+
+## Redaction
+
+A step with `Redact: {Enabled: true}` removes what names the aircraft from the
+messages this and later steps send. Only the label, direction, kind, time,
+frequency, label description and the masked text are kept: the tail code, flight
+number, ICAO address, links, decoder output and everything an annotator added
+are gone, and so are photos and maps. With `Identifiers: hash` and a `Salt` of 16 characters or more (or
+`file:PATH`), an aircraft keeps one made-up value instead, so its messages can be
+told apart. Put private receivers in earlier steps. The database and `Forward`
+receivers still have the message as received.
+
+In the text, the message's own tail code, flight number and address are hidden,
+and so are other registrations and flight numbers, positions, mail and web
+addresses, telephone numbers and long numbers, seats, booking and staff numbers,
+and names after words such as `CAPT` or `PAX` or written `SURNAME/FIRSTNAME`. A
+text with medical words is hidden whole. `Patterns` adds your own regular
+expressions, and `Text: remove` drops the text altogether.
+
+**Masking is a best effort.** It does not find a name written on its own, and
+the time and what is left of a message may still identify a flight. Read what a
+`-dry-run` or your own copy of the output shows before posting anything.
+
+A `Public` receiver is accepted without `AllowUnredactedPublic` when `Redact` is
+on in its step or an earlier one and no step in between annotates. `Forward`
+(it sends the decoder's own line) and the `Digest` (it lists tail codes) cannot
+be redacted and still need `AllowUnredactedPublic`.
+
+## Receivers
+
+Each goes under `Send`: `Discord`, `Mastodon`, `Bluesky`, `Telegram`, `Matrix`,
+`Apprise` (an Apprise API server you run), `MQTT` (with Home Assistant
+discovery), `Webhook`, `NewRelic`, `JSONLines` (appends to a file) and `Forward`
+(passes the decoder's own line on over TCP or UDP). For ntfy, Pushover, Loki,
+InfluxDB and OpenSearch, see the [webhook recipes](webhook-recipes.md).
+
+- `Delay`, such as `5m`, holds each message before it is sent. Held messages are
+  lost if the program stops.
+- `Public: true` marks a receiver anyone can read. The program then does not
+  start without `AllowUnredactedPublic: true` or [redaction](#redaction),
+  because messages are otherwise sent as received. It is never sent the
+  `ADSBdbAnnotator.Route` fields, and no setting changes that.
+- While the file named by `ACARSProcessorSettings.PublicKillSwitchFile` exists,
+  nothing is sent to public receivers.
+- `HighlightEmergency` (`Discord`) colors the embed red for an emergency, and
+  `EmergencyRoleID` pings that role. Both need an ADS-B annotator, and an
+  emergency aircraft often sends no ACARS at all.
+- `MapURL` (`Discord` with `Embed`, and `Mastodon`) adds a static map from a
+  service you name, which is told the aircraft's position.
+
+A top-level `Digest` block sends a `daily` or `weekly` count of the saved
+messages to its own `Send` receivers. It needs `Database.Enabled`.
+
+## Templates
+
+Discord, Mastodon, Bluesky, Telegram, Matrix, Apprise and Webhook take
+[Go templates](https://pkg.go.dev/text/template). Field names have periods in
+them, so read them with `index`:
+
+```yaml
+Steps:
+  - Send:
+      Mastodon:
+        Server: https://mastodon.example
+        AccessToken: "${MASTODON_TOKEN}"
+        PostGoTemplate: |
+          {{ index . "ACARSProcessor.TailCode" }}: {{ index . "ACARSProcessor.MessageText" }}
+```
+
+`{{ .ACARSProcessor.TailCode }}` does not work. A field the message lacks prints
+`<no value>`; use `| default "..."`. A field name no message can have is warned
+about at the start.
+
+The extra functions are `json`, `trunc`, `default`, `code`, `ts`, `formatTime`
+and `footer`. `ACARSProcessorSettings.Timezone` sets the zone for `formatTime`.
+In a JSON payload, write each value with `json`:
+
+```yaml
+Steps:
+  - Send:
+      Webhook:
+        URL: https://example.com/hook
+        Method: POST
+        PayloadGoTemplate: |
+          {"tail": {{ json (index . "ACARSProcessor.TailCode") }}}
+```
+
+## Health, metrics and logs
+
+`ACARSProcessorSettings.HTTPServer.Address`, such as `127.0.0.1:8080`, serves
+`/healthz` (503 while a source has been disconnected for over 2 minutes),
+`/metrics` for Prometheus, and recent messages at `/api/messages` and `/events`.
+There is no login, so keep it on loopback. `LogFormat: json` writes one JSON
+object per log line.
+
+## If the queue fills up
+
+The defaults suit one station. If the log says the queue is full, or the counts
+logged every 10 minutes show a growing number `in the queue`:
+
+- Put the cheap filters (`HasText`, `Labels`, `DuplicateWindowSeconds`) before
+  any annotator, so fewer messages cause a lookup.
+- Raise `ACARSHub.MaxConcurrentRequests` (1 when unset) to work on several
+  messages at once. They can then finish out of order.
+- `MessageQueueSize` (1000 when unset) is how many wait in memory. Past that,
+  messages are dropped, unless the database is on: then they are saved and done
+  later.
+
+Receivers with rate limits, such as Discord, set their own pace.
