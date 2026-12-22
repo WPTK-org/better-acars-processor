@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
-	"sort"
 	"sync"
 
 	"github.com/newrelic/newrelic-telemetry-sdk-go/telemetry"
@@ -27,8 +26,6 @@ var (
 )
 
 type NewRelicReceiver struct {
-	Module   `json:"-"`
-	Receiver `json:"-"`
 	PublicPosting
 	// API License key to use New Relic.
 	APIKey string `jsonschema:"required" default:"api_key"`
@@ -127,14 +124,10 @@ func (newRelicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, err
 }
 
-func (f NewRelicReceiver) Configured() bool {
-	return f.APIKey != ""
+func (n NewRelicReceiver) info() moduleInfo {
+	return moduleInfo{block: "NewRelic", required: []string{"APIKey"}}
 }
 
-func (f NewRelicReceiver) GetDefaultFields() (s []string) {
-	for f := range FormatAsAPMessage(NewRelicReceiver{}, "NewRelicReceiver") {
-		s = append(s, f)
-	}
-	sort.Strings(s)
-	return s
+func (f NewRelicReceiver) Configured() bool {
+	return f.APIKey != ""
 }

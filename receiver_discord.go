@@ -144,8 +144,6 @@ func headerSeconds(h http.Header, name string) time.Duration {
 }
 
 type DiscordReceiver struct {
-	Module   `json:"-"`
-	Receiver `json:"-"`
 	PublicPosting
 	// Full URL to the Discord webhook for a channel (edit a channel in the Discord UI for the option to create a webhook).
 	URL string `jsonschema:"required" default:"https://discord.com/api/webhooks/1234321/unique_id1234"`
@@ -253,16 +251,28 @@ func (d DiscordReceiver) Name() string {
 	return reflect.TypeOf(d).Name()
 }
 
-func (f DiscordReceiver) Configured() bool {
-	return f.URL != ""
+func (d DiscordReceiver) info() moduleInfo {
+	info := moduleInfo{
+		block:     "Discord",
+		required:  []string{"URL"},
+		addresses: []textSetting{{"URL", d.URL}},
+		templates: []templateSetting{{textSetting: textSetting{"MessageGoTemplate", d.MessageGoTemplate}}},
+		fields: []fieldSetting{
+			{"EmbedColorFacetFields", d.EmbedColorFacetFields},
+			{"EmbedColorGradientField", []string{d.EmbedColorGradientField}},
+		},
+	}
+	if v := d.TimestampStyle; v != "" && !slices.Contains(timestampStyles, v) {
+		info.problems = []error{fmt.Errorf("Discord: TimestampStyle %q is not one of %s", v, strings.Join(timestampStyles, ", "))}
+	}
+	return info
 }
 
-func (f DiscordReceiver) GetDefaultFields() (s []string) {
-	for f := range FormatAsAPMessage(DiscordReceiver{}, "") {
-		s = append(s, f)
-	}
-	sort.Strings(s)
-	return s
+// Discord's ways of showing a time: relative, short and long.
+var timestampStyles = []string{"R", "f", "F"}
+
+func (f DiscordReceiver) Configured() bool {
+	return f.URL != ""
 }
 
 func (d DiscordReceiver) Send(m APMessage) error {

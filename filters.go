@@ -8,12 +8,14 @@ import (
 	// English only
 )
 
+// The filters, in the order they run. A new one is added here.
+func (f *FilterStep) modules() []Filterer {
+	return []Filterer{&f.Builtin}
+}
+
 // Filter
 func (f FilterStep) Filter(m APMessage) (name string, filtered bool, errs error) {
-	filters := []Filterer{
-		f.Builtin,
-	}
-	for _, filter := range filters {
+	for _, filter := range f.modules() {
 		if !filter.Configured() {
 			continue
 		}

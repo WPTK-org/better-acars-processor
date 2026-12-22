@@ -4,15 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"sort"
 	"strings"
 
 	log "github.com/sirupsen/logrus"
 )
 
 type WebHookReceiver struct {
-	Module   `json:"-"`
-	Receiver `json:"-"`
 	PublicPosting
 	// URL, including port and params, to the desired webhook.
 	URL string `jsonschema:"required,example=https://webhook:8443/webhook/?enable_feature=yes" default:"https://webhook:8443/webhook/?enable_feature=yes"`
@@ -71,16 +68,17 @@ func (w WebHookReceiver) Name() string {
 	return reflect.TypeOf(w).Name()
 }
 
-func (f WebHookReceiver) Configured() bool {
-	return f.URL != ""
+func (w WebHookReceiver) info() moduleInfo {
+	return moduleInfo{
+		block:     "Webhook",
+		required:  []string{"URL"},
+		addresses: []textSetting{{"URL", w.URL}},
+		templates: []templateSetting{{textSetting{"PayloadGoTemplate", w.PayloadGoTemplate}, true}},
+	}
 }
 
-func (f WebHookReceiver) GetDefaultFields() (s []string) {
-	for f := range FormatAsAPMessage(WebHookReceiver{}, f.Name()) {
-		s = append(s, f)
-	}
-	sort.Strings(s)
-	return s
+func (f WebHookReceiver) Configured() bool {
+	return f.URL != ""
 }
 
 func (w WebHookReceiver) Send(a APMessage) error {

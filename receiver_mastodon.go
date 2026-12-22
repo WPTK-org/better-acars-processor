@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -15,8 +15,6 @@ import (
 )
 
 type MastodonReceiver struct {
-	Module   `json:"-"`
-	Receiver `json:"-"`
 	PublicPosting
 	// Full URL to the Mastodon server
 	Server string `jsonschema:"required,example=https://mastodon.social,default=https://mastodon.social" default:"https://mastodon.social"`
@@ -38,16 +36,26 @@ func (mr MastodonReceiver) Name() string {
 	return reflect.TypeOf(mr).Name()
 }
 
-func (f MastodonReceiver) Configured() bool {
-	return f.Server != "" && f.AccessToken != ""
+func (mr MastodonReceiver) info() moduleInfo {
+	info := moduleInfo{
+		block:     "Mastodon",
+		required:  []string{"Server", "AccessToken"},
+		addresses: []textSetting{{"Server", mr.Server}},
+		templates: []templateSetting{{textSetting: textSetting{"PostGoTemplate", mr.PostGoTemplate}}},
+	}
+	if n := mr.MaxCharacters; n < 0 {
+		info.problems = append(info.problems, fmt.Errorf("Mastodon: MaxCharacters: %d is negative", n))
+	}
+	if v := mr.Visibility; v != "" && !slices.Contains(mastodonVisibilities, v) {
+		info.problems = append(info.problems, fmt.Errorf("Mastodon: Visibility %q is not one of %s", v, strings.Join(mastodonVisibilities, ", ")))
+	}
+	return info
 }
 
-func (f MastodonReceiver) GetDefaultFields() (s []string) {
-	for f := range FormatAsAPMessage(MastodonReceiver{}, "") {
-		s = append(s, f)
-	}
-	sort.Strings(s)
-	return s
+var mastodonVisibilities = []string{"public", "unlisted", "private", "direct"}
+
+func (f MastodonReceiver) Configured() bool {
+	return f.Server != "" && f.AccessToken != ""
 }
 
 // Mastodon's own limit, and what it counts any link as.
