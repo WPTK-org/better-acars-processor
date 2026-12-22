@@ -63,6 +63,8 @@ an existing config behaves as before.
   It is kept in memory and never drops an emergency.
 - New filter option `Fields`: conditions (`eq`, `in`, `regex`, `gt`, `gte`, `lt`,
   `lte`, `nonempty`) on any field. A missing field meets none.
+- New filter option `Expression` (the `expr` language), checked when the config
+  loads.
 
 
 ## 3.0.0

@@ -104,7 +104,7 @@ func LoadConfig() (warnings []string, err error) {
 
 	// Since the regexes will stay the same, compile them once rather than every time a regex step is called
 	if err := compileRegexes(config); err != nil {
-		invalid = errors.Join(invalid, fmt.Errorf("bad regex in %s:\n%w", configFilePath, err))
+		invalid = errors.Join(invalid, fmt.Errorf("bad regex or expression in %s:\n%w", configFilePath, err))
 	}
 	return warnings, errors.Join(decodeErr, invalid)
 }
@@ -269,8 +269,8 @@ func renameOldOptions(c *Config) (warnings []string) {
 	return warnings
 }
 
-// compileRegexes fills CompiledRegexes with every regex the filter steps use
-// and reports each one that does not compile.
+// compileRegexes compiles every regex and expression the filter steps use and
+// reports each one that does not compile.
 func compileRegexes(c Config) (errs error) {
 	for i, step := range c.Steps {
 		builtin := step.Filter.Builtin
@@ -278,6 +278,11 @@ func compileRegexes(c Config) (errs error) {
 		for _, c := range builtin.Fields {
 			if c.Op == "regex" {
 				fieldPatterns = append(fieldPatterns, c.Value)
+			}
+		}
+		if builtin.Expression != "" {
+			if _, err := compileExpression(builtin.Expression); err != nil {
+				errs = errors.Join(errs, fmt.Errorf("step %d: Expression: %w", i+1, err))
 			}
 		}
 		for option, terms := range map[string][]string{

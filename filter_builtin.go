@@ -101,6 +101,8 @@ type BuiltinFilter struct {
 	ExcludeLabels []string `json:",omitempty" default:"[SA]"`
 	// Only process messages whose fields meet every one of these conditions, such as one an annotator added.
 	Fields []FieldCondition `json:",omitempty"`
+	// Only process messages for which this expression (https://expr-lang.org) is true. It reads Text, Label, TailCode, FlightNumber, ICAO, StationID, From, Kind, DistanceNm, DistanceMi, SignalLeveldB, FrequencyMHz, Emergency and fields["any field"].
+	Expression string `json:",omitempty" default:"Label == \"H1\" or Emergency"`
 	// Only process messages that have this ASS Status (ACARS only).
 	ASSStatus string `json:",omitempty" default:"anything"`
 	// Only process messages with a signal level of at least this. The level is in

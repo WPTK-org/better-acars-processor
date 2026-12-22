@@ -183,6 +183,17 @@ answer.
 `Builtin` filter of the step, and an emergency (known after an ADS-B annotator)
 always goes on. For exact repeats use `DuplicateWindowSeconds`.
 
+`Expression` takes what one list of options cannot say, such as "either of these":
+
+```yaml
+Expression: Label == "H1" and (DistanceNm < 50 or Text contains "DIVERT")
+```
+
+The language is [expr](https://expr-lang.org/docs/language-definition). A number
+the message does not have compares false both ways, so `not (DistanceNm < 50)`
+is true for an unknown distance. An expression that does not compile stops the
+program at the start; one that fails on a message follows `FilterOnFailure`.
+
 ## Annotators
 
 Each is under `Annotate`. Those that ask an outside service send it the tail
