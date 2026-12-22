@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
+	"net/http"
 	"net/url"
 	"reflect"
 	"regexp"
@@ -153,6 +155,10 @@ func (a AppriseReceiver) Send(_ *store, d Delivery) (string, error) {
 		req.SetBasicAuth(a.Username, a.Password)
 	}
 	log.Debug(Content("%s: calling receiver", a.Name()))
-	_, _, err = doRequest(req, replyLimit)
+	_, _, status, err := doRequestStatus(req, replyLimit)
+	// What Apprise API before 2.4 says when nothing was notified.
+	if err == nil && status == http.StatusNoContent {
+		err = errors.New("the Apprise server notified nothing (status 204): check ConfigKey, Tag and URLs")
+	}
 	return "", err
 }

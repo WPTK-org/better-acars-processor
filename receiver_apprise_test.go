@@ -83,3 +83,12 @@ func TestAppriseEscapesMarkdown(t *testing.T) {
 		t.Errorf("body = %s, want %s", got.Body, want)
 	}
 }
+
+// Apprise API before 2.4 says 204 when it had nobody to notify.
+func TestAppriseNothingNotified(t *testing.T) {
+	f := newFakeServer(t)
+	f.respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }
+	if err := send(AppriseReceiver{URL: f.URL}, newStore(), receivedMessage()); err == nil {
+		t.Error("no error")
+	}
+}

@@ -122,24 +122,31 @@ func (e *replyError) Unwrap() error { return e.err }
 // for a service that says there what is wrong. The reply's headers are returned
 // whenever there was a reply.
 func doRequest(req *http.Request, limit int64) ([]byte, http.Header, error) {
+	body, header, _, err := doRequestStatus(req, limit)
+	return body, header, err
+}
+
+// doRequestStatus is doRequest for a service whose kinds of success differ. It
+// also returns the reply's status, 0 without a reply.
+func doRequestStatus(req *http.Request, limit int64) ([]byte, http.Header, int, error) {
 	if req.Header.Get("User-Agent") == "" {
 		req.Header.Set("User-Agent", WebhookUserAgent)
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, nil, redactError(err)
+		return nil, nil, 0, redactError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
-		return body, resp.Header, &statusError{req.Method, req.URL.Host, resp.StatusCode, retryAfterHeader(resp.Header)}
+		return body, resp.Header, resp.StatusCode, &statusError{req.Method, req.URL.Host, resp.StatusCode, retryAfterHeader(resp.Header)}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, resp.Header, &replyError{redactError(err)}
+		return nil, resp.Header, resp.StatusCode, &replyError{redactError(err)}
 	}
 	if int64(len(body)) > limit {
-		return nil, resp.Header, &replyError{fmt.Errorf("it is larger than %d bytes", limit)}
+		return nil, resp.Header, resp.StatusCode, &replyError{fmt.Errorf("it is larger than %d bytes", limit)}
 	}
-	return body, resp.Header, nil
+	return body, resp.Header, resp.StatusCode, nil
 }
