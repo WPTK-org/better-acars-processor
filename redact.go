@@ -247,7 +247,10 @@ var textMasks = masks(
 	`(https?://|www\.)\S+`,
 	// Positions.
 	`[NS] ?[0-9]{2}[0-9. ]{0,8}[,/ ]{0,3}[EW] ?[0-9]{2,3}[0-9]*(\.[0-9]+)?`,
-	`\b(LAT|LON|LONG)\b[ :]*(?P<hide>[+-]?[NSEW]? ?[0-9]{1,3}(\.[0-9]+)?)`,
+	// Hemisphere last: 40.71N 74.01W, 4030.5N/07345.2W, 40N074W.
+	`\b[0-9]{1,6}(\.[0-9]+)? ?[NS][ ,/-]{0,3}[0-9]{1,7}(\.[0-9]+)? ?[EW]\b`,
+	// After LAT or LON, degrees and perhaps minutes.
+	`\b(LAT|LON|LONG)\b[ :]*(?P<hide>[+-]?[NSEW]? ?[0-9]{1,3}(\.[0-9]+)?( [0-9]{1,2}(\.[0-9]+)?)?( ?[NSEW]\b)?)`,
 	`[+-]?[0-9]{1,2}\.[0-9]{3,}[,/ ]{1,3}[+-]?[0-9]{1,3}\.[0-9]{3,}`,
 	// Telephone numbers, and any run of 5 or more digits.
 	`\+?\(?[0-9]{3}\)?[-. ][0-9]{3}[-. ][0-9]{4}`,
@@ -255,9 +258,13 @@ var textMasks = masks(
 	`[0-9]{5,}`,
 	// Registrations: the United States, those with a hyphen, Japan and Korea.
 	`\bN[1-9][0-9]{0,4}[A-HJ-NP-Z]{0,2}\b`,
-	`\b([A-Z]-[A-Z]{4}|[A-Z]{2}-[A-Z]{3}|[0-9][A-Z]-[A-Z]{3}|JA[0-9]{3}[0-9A-Z]|HL[0-9]{4})\b`,
+	`\b([A-Z]-[A-Z]{4}|[A-Z]{2}-[A-Z]{3}|[0-9][A-Z]-[A-Z]{3}|[A-Z][0-9]-[A-Z]{3,4}|JA[0-9]{3}[0-9A-Z]|HL[0-9]{4})\b`,
+	// China, Colombia, Russia, Uzbekistan and Venezuela, and Canada with or
+	// without its hyphen.
+	`\b(B-[A-Z]{3}|B-[0-9]{4,5}[A-Z]?|HK-[0-9]{4}|RA-[0-9]{5}|UK-[0-9]{5}|YV[0-9]{4}|C[FG][A-Z]{3})\b`,
 	// A name after what usually precedes one, and SURNAME/FIRSTNAME.
-	`\b(CAPT|CAPTAIN|CPT|CA|FO|F/O|FA|PURSER|MR|MRS|MS|DR|NAME|PAX|PASSENGER)\b[.: ]+(?P<hide>[A-Z][A-Z'-]+([ ,/]+[A-Z][A-Z'-]+)?)`,
+	// Initials may come before the surname, and the name may be on the next line.
+	`\b(CAPT|CAPTAIN|CPT|CA|FO|F/O|FA|PURSER|MR|MRS|MS|DR|NAME|PAX|PASSENGER)\b[\s.:/,-]+(?P<hide>([A-Z]\b\.?\s*){0,3}[A-Z][A-Z'-]+([ ,/]+([A-Z]\b\.?[ \t]*){0,2}[A-Z][A-Z'-]+)?)`,
 	`\b[A-Z][A-Z'-]+/[A-Z][A-Z'-]+\b`,
 	// A flight number without its airline.
 	`\b(FLT|FLIGHT|FN)\b[ :#.]*(?P<hide>[0-9]{1,4})\b`,
