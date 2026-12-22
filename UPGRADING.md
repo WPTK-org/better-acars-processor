@@ -14,6 +14,12 @@ release leaves it alone. Any other `v*` tag name fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Unreleased: filters
+
+- A bad regex now stops the program when the config loads, with the step number
+  and option name. A regex used twice no longer leaves the ones after it
+  unusable.
+
 ## Unreleased: rename
 
 - The binary is `better-acars-processor` (it was `acars-processor`). Update

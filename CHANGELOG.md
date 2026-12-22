@@ -44,6 +44,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- A regex listed twice, or used in two steps, left later ones uncompiled and the
+  program exited on the first matching message. A bad regex is now a plain error
+  at load.
 - A binary built without CGO could not open its database, so it did not start.
 - The release workflow could not build: it pinned Go 1.23.6 and its matrix
   excluded every Windows build.

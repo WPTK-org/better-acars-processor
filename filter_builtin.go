@@ -311,14 +311,14 @@ var (
 		"RequireRegexMatches": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
 			field := "MessageText"
 			mt := GetAPMessageCommonFieldAsString(m, field)
-			requiredTermsPresent := RequireNRegexMatches(f.RequireRegexMatches.Terms, mt, f.RequireRegexMatches.Count)
-			return !requiredTermsPresent, reason, nil
+			requiredTermsPresent, err := RequireNRegexMatches(f.RequireRegexMatches.Terms, mt, f.RequireRegexMatches.Count)
+			return !requiredTermsPresent, reason, err
 		},
 		"RequireAllRegexMatches": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
 			field := "MessageText"
 			mt := GetAPMessageCommonFieldAsString(m, field)
-			requiredTermsPresent := RequireAllRegexMatches(f.RequireAllRegexMatches, mt)
-			return !requiredTermsPresent, reason, nil
+			requiredTermsPresent, err := RequireAllRegexMatches(f.RequireAllRegexMatches, mt)
+			return !requiredTermsPresent, reason, err
 		},
 	}
 )
@@ -361,13 +361,13 @@ func RequireNTerms(sl []string, m string, count int) (present bool) {
 }
 
 // N regexes from the string slice must be present in string. If so, return true
-func RequireNRegexMatches(sl []string, m string, count int) (present bool) {
+func RequireNRegexMatches(sl []string, m string, count int) (present bool, err error) {
 	termsFound := 0
 	regexesMatched := []string{}
 	for _, compiledRegex := range sl {
 		crex := CompiledRegexes[compiledRegex]
 		if crex == nil {
-			log.Fatal(Attention("error getting compiled regex for %s, we have: %+v", compiledRegex, CompiledRegexes))
+			return false, fmt.Errorf("regex %q was not compiled", compiledRegex)
 		}
 		if crex.MatchString(m) {
 			termsFound += 1
@@ -379,23 +379,23 @@ func RequireNRegexMatches(sl []string, m string, count int) (present bool) {
 			break
 		}
 	}
-	return present
+	return present, nil
 }
 
 // All regexes from the string slice must be present in string. If so, return true
-func RequireAllRegexMatches(sl []string, m string) (present bool) {
+func RequireAllRegexMatches(sl []string, m string) (present bool, err error) {
 	present = true
 	for _, compiledRegex := range sl {
 		crex := CompiledRegexes[compiledRegex]
 		if crex == nil {
-			log.Fatal(Attention("error getting compiled regex for %s, we have: %+v", compiledRegex, CompiledRegexes))
+			return false, fmt.Errorf("regex %q was not compiled", compiledRegex)
 		}
 		if !crex.MatchString(m) {
 			present = false
 			break
 		}
 	}
-	return present
+	return present, nil
 }
 
 // Compares current message to last MaximumLookBehind messages

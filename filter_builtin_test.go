@@ -71,10 +71,24 @@ func TestRegexMatches(t *testing.T) {
 	}
 	terms := []string{"LAV", "COF+EE"}
 
-	if !RequireNRegexMatches(terms, "COFFEE", 1) || RequireNRegexMatches(terms, "COFFEE", 2) {
+	n := func(s string, count int) bool {
+		ok, err := RequireNRegexMatches(terms, s, count)
+		if err != nil {
+			t.Error(err)
+		}
+		return ok
+	}
+	all := func(s string) bool {
+		ok, err := RequireAllRegexMatches(terms, s)
+		if err != nil {
+			t.Error(err)
+		}
+		return ok
+	}
+	if !n("COFFEE", 1) || n("COFFEE", 2) {
 		t.Error("RequireNRegexMatches counted COFFEE wrongly")
 	}
-	if !RequireAllRegexMatches(terms, "COFFFEE LAV") || RequireAllRegexMatches(terms, "LAV") {
+	if !all("COFFFEE LAV") || all("LAV") {
 		t.Error("RequireAllRegexMatches matched wrongly")
 	}
 }

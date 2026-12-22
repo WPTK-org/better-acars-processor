@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -42,39 +44,35 @@ func LoadConfig() {
 		log.Fatalf("unable to load config from %s, err: %s", configFilePath, err)
 	}
 
-	// This regex must not match any possible message
-	// We need to add the regex so the number of terms line up when processing
-	MatchNothingRegex := regexp.MustCompile(`\b\B`) // https://stackoverflow.com/a/2930280
-
 	// Since the regexes will stay the same, compile them once rather than every time a regex step is called
-	for _, step := range config.Steps {
-		for _, term := range step.Filter.Builtin.RequireRegexMatches.Terms {
-			for rexstr := range CompiledRegexes {
-				if rexstr == term {
-					goto skip
-				}
-			}
-			exp, err := regexp.Compile(term)
-			if err != nil {
-				log.Panic(Attention("unable to compile regex string '%s', err: %s", term, err))
-				exp = MatchNothingRegex
-			}
-			CompiledRegexes[term] = exp
-		}
+	if err := compileRegexes(config); err != nil {
+		log.Fatal(Attention("bad regex in %s:\n%s", configFilePath, err))
+	}
+}
 
-	skip:
-		for _, term := range step.Filter.Builtin.RequireAllRegexMatches {
-			if CompiledRegexes[term] != nil {
-				continue
+// compileRegexes fills CompiledRegexes with every regex the filter steps use
+// and reports each one that does not compile.
+func compileRegexes(c Config) (errs error) {
+	for i, step := range c.Steps {
+		builtin := step.Filter.Builtin
+		for option, terms := range map[string][]string{
+			"RequireRegexMatches":    builtin.RequireRegexMatches.Terms,
+			"RequireAllRegexMatches": builtin.RequireAllRegexMatches,
+		} {
+			for _, term := range terms {
+				if CompiledRegexes[term] != nil {
+					continue
+				}
+				exp, err := regexp.Compile(term)
+				if err != nil {
+					errs = errors.Join(errs, fmt.Errorf("step %d: %s: %q: %w", i+1, option, term, err))
+					continue
+				}
+				CompiledRegexes[term] = exp
 			}
-			exp, err := regexp.Compile(term)
-			if err != nil {
-				log.Panic(Attention("unable to compile regex string '%s', err: %s", term, err))
-				exp = MatchNothingRegex
-			}
-			CompiledRegexes[term] = exp
 		}
 	}
+	return errs
 }
 
 // Special message format internal to ACARS-Processor. Not ACARS/VDLM2 specific.
