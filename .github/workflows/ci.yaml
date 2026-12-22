@@ -1,0 +1,111 @@
+name: ci
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+
+# Cancel superseded pull request runs only. Merge queue and main runs finish,
+# so the cache on main stays warm and a queued merge is never dropped.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  test:
+    name: build, vet, test, generated files
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: go build -o better-acars-processor .
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test -race ./...
+      - name: Generated files are up to date
+        run: |
+          # The generator exits 100 when it had to change a file.
+          ./better-acars-processor -s || [ "$?" -eq 100 ]
+          git diff --exit-code -- schema.json config_all_options.yaml default_fields.md
+
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # New code only for now. Old findings are fixed by the change that owns
+      # the file; a later change switches this to the whole repository.
+      - uses: golangci/golangci-lint-action@v10.0.0
+        with:
+          version: v2.16.0
+          args: --new-from-merge-base=origin/main
+
+  licenses:
+    name: dependency licences
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Check licences
+        # This project is GPL-3.0, so every dependency licence below is compatible.
+        run: |
+          go install github.com/google/go-licenses/v2@v2.0.1
+          go-licenses check ./... \
+            --allowed_licenses=MIT,Apache-2.0,BSD-2-Clause,BSD-3-Clause,ISC,MPL-2.0,GPL-3.0,Unlicense
+
+  workflows:
+    name: workflow lint
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: zizmorcore/zizmor-action@v0.9.2
+        with:
+          advanced-security: false
+
+  # The one required check. It fails if any job above failed or was skipped.
+  ci:
+    name: ci
+    if: always()
+    needs: [test, lint, licenses, workflows]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Require every job to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then
+              echo "A required job finished as: $r"
+              exit 1
+            fi
+          done
