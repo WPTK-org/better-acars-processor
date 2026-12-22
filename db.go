@@ -188,7 +188,8 @@ const (
 
 // shutdown ends the program's work, after the context given to startQueue was
 // cancelled. It waits for the sources, the feeder and the workers, cancels
-// what is left after grace with cancelWork, and closes the database.
+// what is left after grace with cancelWork, and closes the database, unless a
+// save does not end.
 func (q *messageQueue) shutdown(cancelWork context.CancelFunc, grace time.Duration) error {
 	log.Info(Content("stopping"))
 	done := make(chan struct{})
@@ -208,9 +209,19 @@ func (q *messageQueue) shutdown(cancelWork context.CancelFunc, grace time.Durati
 		}
 	}
 	// Standard input cannot be interrupted, so it may still hand in a line.
-	q.gate.Lock()
-	defer q.gate.Unlock()
-	q.closed = true
+	// Closing the gate waits for a save in progress, which may hang.
+	closed := make(chan struct{})
+	go func() {
+		q.gate.Lock()
+		q.closed = true
+		q.gate.Unlock()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(cancelGrace):
+		return errors.New("a message is still being saved, leaving the database open")
+	}
 	sqlDB, err := db.DB()
 	if err != nil {
 		return err

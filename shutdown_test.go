@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 // startSending starts the program's queue on a database file, with a webhook
@@ -92,6 +94,47 @@ func TestShutdownCancelsSlowWork(t *testing.T) {
 	}
 	if got := processedRows(t, path); len(got) != 2 || got[0] || got[1] {
 		t.Errorf("processed = %v", got)
+	}
+}
+
+// A save that hangs, as on a frozen database server, does not hold up a stop
+// for ever, and the database is not closed under it.
+func TestShutdownDoesNotWaitForAHungSave(t *testing.T) {
+	newTestDB(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	err := db.Callback().Create().Before("gorm:create").Register("test:hang", func(*gorm.DB) {
+		close(entered)
+		<-release
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := newMessageQueue(1)
+	saved := make(chan struct{})
+	go func() {
+		defer close(saved)
+		q.save(&ACARSMessage{MessageText: "made up"})
+	}()
+	<-entered
+	stopped := make(chan error, 1)
+	go func() { stopped <- q.shutdown(func() {}, time.Second) }()
+	select {
+	case err = <-stopped:
+		if err == nil {
+			t.Error("no error for the save left behind")
+		}
+		close(release)
+		<-saved
+		// The save held the only connection until now.
+		var one int
+		if err := db.Raw("SELECT 1").Scan(&one).Error; err != nil {
+			t.Errorf("the database was closed: %v", err)
+		}
+	case <-time.After(cancelGrace + 5*time.Second):
+		t.Error("still waiting")
+		close(release)
+		<-saved
+		<-stopped
 	}
 }
 
