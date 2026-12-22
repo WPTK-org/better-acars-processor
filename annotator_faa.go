@@ -111,8 +111,8 @@ func (a FAAAnnotator) data(s *store) *dataset[faaData] {
 	return keep(s, faaKey{address, file}, func() *dataset[faaData] {
 		// Owners are read if any step wants them; Annotate leaves them out for
 		// the others.
-		owner := a.IncludeOwner || slices.ContainsFunc(config.Steps, func(step ProcessingStep) bool {
-			return step.Annotate.FAA.Enabled && step.Annotate.FAA.IncludeOwner
+		owner := a.IncludeOwner || slices.ContainsFunc(annotateSteps(), func(step AnnotateStep) bool {
+			return step.FAA.Enabled && step.FAA.IncludeOwner
 		})
 		return startDataset(datasetSource{
 			name: a.Name(), url: address, file: file, cacheName: "ReleasableAircraft.zip",

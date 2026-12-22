@@ -9,30 +9,6 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-// tally is a set of atomic counters, one per key.
-type tally[K comparable] struct{ m sync.Map }
-
-func (t *tally[K]) add(key K) {
-	n, _ := t.m.LoadOrStore(key, new(atomic.Uint64))
-	n.(*atomic.Uint64).Add(1)
-}
-
-func (t *tally[K]) snapshot() map[K]uint64 {
-	all := map[K]uint64{}
-	t.m.Range(func(key, n any) bool {
-		all[key.(K)] = n.(*atomic.Uint64).Load()
-		return true
-	})
-	return all
-}
-
-func (t *tally[K]) total() (sum uint64) {
-	for _, n := range t.snapshot() {
-		sum += n
-	}
-	return sum
-}
-
 // stepModule names a module of a step, counted from 1.
 type stepModule struct {
 	step   int
@@ -47,8 +23,6 @@ var (
 	// Messages a filter stopped, and those that passed every step.
 	filteredBy       tally[stepModule]
 	finished, panics atomic.Uint64
-	// Sends, by receiver.
-	sentTo, sendFailures tally[string]
 	// Sends a replay or dry run left out, by receiver.
 	wouldSend tally[string]
 )

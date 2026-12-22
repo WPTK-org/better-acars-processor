@@ -18,14 +18,6 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-// HTTPServerConfig is the server for health, metrics and recent messages.
-type HTTPServerConfig struct {
-	// Address to serve /healthz, /metrics, /api/messages (the last 200 messages) and /events (the same as they happen) on. Empty is off. There is no login: anyone who can reach an address that is not loopback can read message text and positions. Such an address also has no Host check, so a web page can reach it through DNS rebinding even if it is published only to localhost, as with a container port.
-	Address string `json:",omitempty" jsonschema:"example=127.0.0.1:8080" default:"127.0.0.1:8080"`
-	// Keep every position a message or an ADS-B annotator gives, in the database, and serve them: /api/tracks lists the aircraft, and /api/tracks/{tail or ICAO} gives one as GeoJSON. Positions are deleted with messages (Database.RetentionDays; without a database, after a day and at a stop). Needs Address.
-	Tracks bool `json:",omitempty" default:"false"`
-}
-
 const (
 	recentMessages = 200
 	// Most /events clients at once, and the events one may fall behind.
@@ -107,7 +99,7 @@ func (f *messageFeed) unsubscribe(client chan []byte) {
 // startHTTP listens on the configured address and serves until ctx is
 // cancelled. It returns the feed for the pipeline, nil when the server is off.
 func startHTTP(ctx context.Context, q *messageQueue) (*messageFeed, error) {
-	address := config.ACARSProcessorSettings.HTTPServer.Address
+	address := Settings.HTTPServer.Address
 	if address == "" {
 		return nil, nil
 	}
@@ -177,7 +169,7 @@ func httpHandler(feed *messageFeed, depth func() int, loopbackOnly bool) http.Ha
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(recent) // the client went away
 	})
-	if config.ACARSProcessorSettings.HTTPServer.Tracks {
+	if Settings.HTTPServer.Tracks {
 		mux.HandleFunc("GET /api/tracks", serveTracks)
 		mux.HandleFunc("GET /api/tracks/{aircraft}", serveTrack)
 	}

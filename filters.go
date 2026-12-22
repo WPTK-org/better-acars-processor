@@ -126,3 +126,23 @@ func (f *FilterStep) builtins() []*BuiltinFilter {
 	}
 	return []*BuiltinFilter{&f.Builtin, f.Unless}
 }
+
+type FilterStep struct {
+	// Built-in filters
+	Builtin BuiltinFilter
+	// Pass messages by where their aircraft is. It runs after Builtin and before LLM and Cooldown.
+	Geofence GeofenceFilter `json:",omitempty"`
+	// Ask a language model whether a message matches what you describe. It runs after the built-in filters. It drops a message with no text without asking, unless Shadow is set.
+	LLM LLMFilter
+	// Let only so many messages of one aircraft, flight or station through in a time.
+	Cooldown CooldownFilter `json:",omitempty"`
+	// Keep a message Builtin would drop if it passes every option here. An option that cannot be checked does not keep it. Cooldown still applies to what is kept.
+	Unless *BuiltinFilter `json:",omitempty"`
+	// When the step's filters keep a message with every option checked, do not run the filters of later steps on it. Their SelectedFields still apply.
+	SkipRemainingFilters bool `json:",omitempty" default:"false"`
+	// Remove all but these fields for this filter step. You can have a filter step that only selects fields.
+	SelectedFields []string
+}
+
+// filterSteps is the Filter of every step of the loaded config.
+var filterSteps = func() []FilterStep { return nil }

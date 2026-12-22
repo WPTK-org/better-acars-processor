@@ -82,7 +82,7 @@ func (q *messageQueue) add(item APMessageQeueueItem) {
 	// A database in memory is history for the similarity filter, not a place to
 	// wait: without an enabled one the message is dropped.
 	ref := item.Message.row().ref
-	if config.ACARSProcessorSettings.Database.Enabled && ref.id != 0 {
+	if Settings.Database.Enabled && ref.id != 0 {
 		q.wait(pendingRow{ref, item.since})
 		return
 	}

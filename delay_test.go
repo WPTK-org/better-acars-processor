@@ -87,7 +87,7 @@ func TestDelayedSendChecksKillSwitch(t *testing.T) {
 	state := newStore()
 	t.Cleanup(state.close)
 	stop := filepath.Join(t.TempDir(), "stop")
-	config.ACARSProcessorSettings.PublicKillSwitchFile = stop
+	Settings.PublicKillSwitchFile = stop
 	step := delayedWebhook(f.URL, "100ms")
 	step.Webhook.Public, step.Webhook.AllowUnredactedPublic = true, true
 	before := killedSends.Load()

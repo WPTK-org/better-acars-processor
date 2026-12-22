@@ -105,7 +105,7 @@ func TestTracksAreOffAndPruned(t *testing.T) {
 	recordPosition(sightingOf(old))
 	fresh := at("N00002", 1, 2)
 	recordPosition(sightingOf(fresh))
-	config.ACARSProcessorSettings.Database.RetentionDays = 1
+	Settings.Database.RetentionDays = 1
 	if err := pruneDatabase(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestTracksAreOffAndPruned(t *testing.T) {
 	if !slices.Equal(left, []string{"N00002"}) {
 		t.Error("left:", left)
 	}
-	config.ACARSProcessorSettings.HTTPServer.Tracks = false
+	Settings.HTTPServer.Tracks = false
 	if code, _ := getTrack(t, "/api/tracks"); code != 404 {
 		t.Error("tracks off:", code)
 	}
@@ -149,7 +149,7 @@ func TestPositionWithoutSelectedFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	only := []string{"ACARSProcessor.MessageText"}
-	config.ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields = only
+	Settings.ACARSHub.ACARS.SelectedFields = only
 	p := newPipeline([]ProcessingStep{
 		{Filter: FilterStep{SelectedFields: only}},
 		{Filter: FilterStep{Geofence: geofence(zoneInside, GeofenceZone{Name: "far", Center: "0,10", RadiusNm: 1})}},
@@ -282,8 +282,8 @@ func TestTracksPrunedWhenOff(t *testing.T) {
 	if err := db.CreateInBatches(old, 500).Error; err != nil {
 		t.Fatal(err)
 	}
-	config.ACARSProcessorSettings.HTTPServer.Tracks = false
-	config.ACARSProcessorSettings.Database.RetentionDays = 1
+	Settings.HTTPServer.Tracks = false
+	Settings.Database.RetentionDays = 1
 	if err := pruneDatabase(context.Background()); err != nil {
 		t.Fatal(err)
 	}

@@ -48,7 +48,7 @@ func TestFilterActionIsColoured(t *testing.T) {
 func TestColorSprintfTakesAnyValue(t *testing.T) {
 	useConfig(t, Config{})
 	off := false
-	config.ACARSProcessorSettings.ColorOutput = &off
+	Settings.ColorOutput = &off
 	if got := Note(errors.New("made up")); got != "made up" {
 		t.Errorf("got %q", got)
 	}

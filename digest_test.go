@@ -59,7 +59,7 @@ func TestDigestIsSent(t *testing.T) {
 	useConfig(t, Config{Digest: DigestConfig{Schedule: "daily", Time: "08:00",
 		Send: ReceiverStep{Discord: DiscordReceiver{URL: f.URL}}}})
 	openDB(t, filepath.Join(t.TempDir(), "messages.db"))
-	config.ACARSProcessorSettings.Timezone = "America/New_York"
+	Settings.Timezone = "America/New_York"
 	if err := migrate(); err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestDigestDelayAndKillSwitch(t *testing.T) {
 	if err := os.WriteFile(stop, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	config.ACARSProcessorSettings.PublicKillSwitchFile = stop
+	Settings.PublicKillSwitchFile = stop
 	if err := sendTo(s, &receiver, Delivery{Message: textMessage("made up"), Step: digestStep}); err != nil || len(f.requests) != 0 {
 		t.Errorf("%v, %d requests", err, len(f.requests))
 	}

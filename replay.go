@@ -10,11 +10,6 @@ import (
 	"time"
 )
 
-// filterNow is what the time-based filters take as now. A replay makes it the
-// recorded time of the message in hand, so that they act as they would have
-// when it arrived.
-var filterNow = time.Now
-
 // replay runs the messages saved in the file at path ("-" for standard input)
 // through the loaded config, one at a time, with nothing sent or looked up, and
 // writes totals to out. It returns the exit code.
@@ -30,7 +25,7 @@ func replay(path string, out io.Writer) int {
 		input = f
 	}
 	// Never the configured database. A disabled one is in memory.
-	config.ACARSProcessorSettings.Database.Enabled = false
+	Settings.Database.Enabled = false
 	err := InitDatabase()
 	if err == nil {
 		err = migrate()

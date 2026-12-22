@@ -12,7 +12,7 @@ import (
 func TestWaitForLongest(t *testing.T) {
 	useConfig(t, Config{})
 	newTestDB(t)
-	config.ACARSProcessorSettings.ACARSHub.Intake.WaitForLongestSeconds = 1
+	Settings.ACARSHub.Intake.WaitForLongestSeconds = 1
 	q := newMessageQueue(10)
 	send := func(line string) { ingest("test", "", []byte(line), q, q.add) }
 

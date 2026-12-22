@@ -114,7 +114,7 @@ func discordTimestamp(seconds float64, style string) string {
 // displayZone is the Timezone setting, UTC when unset. Loading the config checks
 // that it can be loaded.
 func displayZone() *time.Location {
-	name := config.ACARSProcessorSettings.Timezone
+	name := Settings.Timezone
 	if zone, ok := zones.Load(name); ok {
 		return zone.(*time.Location)
 	}

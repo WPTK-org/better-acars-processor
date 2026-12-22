@@ -163,3 +163,7 @@ func GetAPMessageCommonFieldAsBoolean(a APMessage, s string) bool {
 	}
 	return false
 }
+
+// Special message format internal to ACARS-Processor. Not ACARS/VDLM2 specific.
+// These are the fields and values that are given to receviers.
+type APMessage map[string]any

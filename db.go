@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	gomysql "github.com/go-sql-driver/mysql"
 	"github.com/ncruces/go-sqlite3/gormlite"
 	log "github.com/sirupsen/logrus"
 	"gorm.io/driver/mysql"
@@ -26,7 +25,7 @@ var (
 // InitDatabase opens the configured database. A disabled database is SQLite in
 // memory, whatever its type says.
 func InitDatabase() error {
-	c := config.ACARSProcessorSettings.Database
+	c := Settings.Database
 	if !c.Enabled {
 		return InitSQLite()
 	}
@@ -41,12 +40,12 @@ func InitDatabase() error {
 
 // InitSQLite opens the SQLite database, creating it and its folder if needed.
 func InitSQLite() (err error) {
-	if !config.ACARSProcessorSettings.Database.Enabled {
+	if !Settings.Database.Enabled {
 		log.Info(Content("Database is not enabled"))
 		sqlitePath = ":memory:"
 	} else {
-		if config.ACARSProcessorSettings.Database.SQLiteDatabasePath != "" {
-			sqlitePath = config.ACARSProcessorSettings.Database.SQLiteDatabasePath
+		if Settings.Database.SQLiteDatabasePath != "" {
+			sqlitePath = Settings.Database.SQLiteDatabasePath
 		}
 		configured := sqlitePath
 		sqlitePath = besideConfig(configured)
@@ -128,22 +127,8 @@ func openGorm(dialector gorm.Dialector) (*gorm.DB, error) {
 	return gorm.Open(dialector, &gorm.Config{Logger: logger.Discard})
 }
 
-// mariaDBDSN checks the connection string and asks for times as time.Time.
-func mariaDBDSN(dsn string) (string, error) {
-	if dsn == "" {
-		return "", errors.New("mariadb specified but connection string is not set")
-	}
-	c, err := gomysql.ParseDSN(dsn)
-	if err != nil {
-		// The error may quote the connection string, which holds the password.
-		return "", errors.New("unable to parse the mariadb connection string, expected user:password@tcp(host:port)/database")
-	}
-	c.ParseTime = true
-	return c.FormatDSN(), nil
-}
-
 func InitMariaDB() (err error) {
-	dsn, err := mariaDBDSN(config.ACARSProcessorSettings.Database.ConnectionString)
+	dsn, err := mariaDBDSN(Settings.Database.ConnectionString)
 	if err != nil {
 		return err
 	}
@@ -162,9 +147,9 @@ func startQueue(ctx context.Context) (*messageQueue, error) {
 	if err := migrate(); err != nil {
 		return nil, fmt.Errorf("unable to migrate the database: %w", err)
 	}
-	q := newMessageQueue(config.ACARSProcessorSettings.MessageQueueSize)
+	q := newMessageQueue(Settings.MessageQueueSize)
 	// Read before the sources start, so no new message is in the list.
-	if config.ACARSProcessorSettings.Database.Enabled {
+	if Settings.Database.Enabled {
 		refs, err := backlog()
 		if err != nil {
 			return nil, fmt.Errorf("unable to read saved messages: %w", err)
@@ -181,7 +166,7 @@ func startQueue(ctx context.Context) (*messageQueue, error) {
 		return nil, err
 	}
 	p.feed = feed
-	p.tracks = config.ACARSProcessorSettings.HTTPServer.Tracks
+	p.tracks = Settings.HTTPServer.Tracks
 	startWorkers(ctx, &q.running, q.messages, p.process)
 	q.running.Go(func() { pruneLoop(ctx) })
 	q.running.Go(func() { digestLoop(ctx, q.state, time.Now, sleepFor) })
@@ -221,7 +206,7 @@ func (q *messageQueue) shutdown(cancelWork context.CancelFunc, grace time.Durati
 	go func() {
 		// Saved unprocessed, so that the next start sends them. Before the
 		// wait, which may outlast the time a stop is given.
-		if held := q.hold.flush(); held > 0 && !config.ACARSProcessorSettings.Database.Enabled {
+		if held := q.hold.flush(); held > 0 && !Settings.Database.Enabled {
 			log.Warn(Attention("lost %d held messages: without an enabled database they cannot wait for the next start", held))
 		}
 		q.running.Wait()

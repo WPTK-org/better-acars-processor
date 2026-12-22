@@ -99,12 +99,12 @@ func TestCPDLCAcknowledgementDropped(t *testing.T) {
 		if (len(q.messages) == 0) != want {
 			t.Errorf("%s: queued %d", text, len(q.messages))
 		}
-		config.ACARSProcessorSettings.ACARSHub.Intake.KeepCPDLCAcknowledgments = true
+		Settings.ACARSHub.Intake.KeepCPDLCAcknowledgments = true
 		ingest("test", "", []byte(text), q, q.add)
 		if len(q.messages) == 0 {
 			t.Errorf("%s was dropped with KeepCPDLCAcknowledgments", text)
 		}
-		config.ACARSProcessorSettings.ACARSHub.Intake.KeepCPDLCAcknowledgments = false
+		Settings.ACARSHub.Intake.KeepCPDLCAcknowledgments = false
 	}
 }
 

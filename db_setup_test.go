@@ -12,7 +12,7 @@ func setupDatabase(t *testing.T, c ACARSProcessorDatabaseConfig) error {
 	t.Helper()
 	oldConfig, oldDB, oldPath := config, db, sqlitePath
 	t.Cleanup(func() { config, db, sqlitePath = oldConfig, oldDB, oldPath })
-	config.ACARSProcessorSettings.Database = c
+	Settings.Database = c
 	err := InitDatabase()
 	if err == nil {
 		sqlDB, dbErr := db.DB()

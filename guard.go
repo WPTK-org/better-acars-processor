@@ -66,7 +66,7 @@ func allowedIP(ip netip.Addr, allowed []string) bool {
 // proxy that address is the proxy's.
 func guardedDial(dialer net.Dialer) func(context.Context, string, string) (net.Conn, error) {
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
-		settings := config.ACARSProcessorSettings
+		settings := Settings
 		host, _, err := net.SplitHostPort(address)
 		if !settings.BlockPrivateAddresses || err == nil && allowedHost(host, settings.AllowedPrivateAddresses) {
 			return dialer.DialContext(ctx, network, address)

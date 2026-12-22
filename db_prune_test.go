@@ -20,7 +20,7 @@ func migratedDB(t *testing.T, days int) string {
 	useConfig(t, Config{})
 	path := filepath.Join(t.TempDir(), "messages.db")
 	openDB(t, path)
-	config.ACARSProcessorSettings.Database.RetentionDays = days
+	Settings.Database.RetentionDays = days
 	if err := migrate(); err != nil {
 		t.Fatal(err)
 	}

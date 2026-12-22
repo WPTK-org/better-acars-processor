@@ -24,12 +24,12 @@ Usage: better-acars-processor [flags]
 // startupSummary says what is about to run. It holds no address, key or other
 // setting that could be secret.
 func startupSummary(interactive bool) string {
-	s := config.ACARSProcessorSettings
+	s := Settings
 	var sources, receivers []string
 	if interactive {
 		sources = []string{"stdin"}
 	} else {
-		for _, f := range s.ACARSHub.feeds() {
+		for _, f := range feedsOf(s.ACARSHub) {
 			if f.used() {
 				sources = append(sources, f.name)
 			}

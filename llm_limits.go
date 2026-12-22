@@ -70,7 +70,7 @@ type reservation struct {
 
 // reserveLLM counts one request of at most tokens against today's limits.
 func reserveLLM(tokens int64) (*reservation, error) {
-	limits := config.ACARSProcessorSettings.LLM
+	limits := Settings.LLM
 	requests, allTokens := int64(limits.DailyRequestLimit), int64(limits.DailyTokenLimit)
 	if requests == 0 {
 		requests = defaultDailyRequests

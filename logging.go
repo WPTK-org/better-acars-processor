@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/fatih/color"
+	log "github.com/sirupsen/logrus"
 )
 
 var (
@@ -19,8 +20,8 @@ var (
 // colorOutput is whether the log is coloured. It is not until the config says
 // so or applyDefaults finds a terminal.
 func colorOutput() bool {
-	on := config.ACARSProcessorSettings.ColorOutput
-	return on != nil && *on && config.ACARSProcessorSettings.LogFormat != "json"
+	on := Settings.ColorOutput
+	return on != nil && *on && Settings.LogFormat != "json"
 }
 
 // Render n strings using c color, returning a string with color escape sequences
@@ -79,4 +80,22 @@ func Emphasised(s ...any) string {
 // Custom
 func Custom(c *color.Color, s ...any) string {
 	return ColorSprintf(*c, s...)
+}
+
+func ConfigureLogging() {
+	log.SetFormatter(&log.TextFormatter{
+		FullTimestamp:    true,
+		ForceColors:      colorOutput(),
+		DisableColors:    !colorOutput(),
+		DisableTimestamp: Settings.LogHideTimestamps,
+	})
+	if Settings.LogFormat == "json" {
+		log.SetFormatter(&log.JSONFormatter{DisableTimestamp: Settings.LogHideTimestamps})
+	}
+	loglevel := strings.ToLower(Settings.LogLevel)
+	if l, err := log.ParseLevel(loglevel); err == nil {
+		log.SetLevel(l)
+	} else {
+		log.SetLevel(log.InfoLevel)
+	}
 }

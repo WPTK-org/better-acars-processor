@@ -34,7 +34,7 @@ const maxSendStarts = 3
 // startWorkers runs the workers, which call process with each queued message
 // until ctx is cancelled.
 func startWorkers(ctx context.Context, running *sync.WaitGroup, apm chan APMessageQeueueItem, process processor) {
-	for range config.ACARSProcessorSettings.ACARSHub.MaxConcurrentRequests {
+	for range Settings.ACARSHub.MaxConcurrentRequests {
 		running.Go(func() { work(ctx, apm, process) })
 	}
 }
@@ -291,7 +291,7 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 // no longer happen.
 func keepForNextStart(message Message) bool {
 	saved := message.row()
-	if !config.ACARSProcessorSettings.Database.Enabled || saved.ref.id == 0 {
+	if !Settings.Database.Enabled || saved.ref.id == 0 {
 		return false
 	}
 	*saved.sendAttempts++

@@ -3,32 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
-	"net"
 	"net/netip"
-	"sort"
 	"strings"
 	"time"
 
 	log "github.com/sirupsen/logrus"
 )
-
-func (ac ACARSConnectionConfig) GetDefaultFields() (s []string) {
-	a := ACARSMessage{}.GetDefaultFields()
-	for f := range a {
-		s = append(s, f)
-	}
-	sort.Strings(s)
-	return s
-}
-
-func (vc VDLM2ConnectionConfig) GetDefaultFields() (s []string) {
-	v := VDLM2Message{}.GetDefaultFields()
-	for f := range v {
-		s = append(s, f)
-	}
-	sort.Strings(s)
-	return s
-}
 
 // The values of Transport. Unset is tcp.
 const (
@@ -70,7 +50,7 @@ func (f feed) used() bool {
 	return f.port != 0 && (f.listens() || f.Host != "")
 }
 
-func (h ACARSHubConfig) feeds() []feed {
+func feedsOf(h ACARSHubConfig) []feed {
 	feeds := []feed{
 		{name: "acars", setting: "ACARS", ACARSJSONConnection: h.ACARS.ACARSJSONConnection, port: h.ACARS.Port},
 		{name: "vdlm2", setting: "VDLM2", ACARSJSONConnection: h.VDLM2.ACARSJSONConnection, port: h.VDLM2.Port},
@@ -84,7 +64,7 @@ func (h ACARSHubConfig) feeds() []feed {
 // Connects to ACARS and starts listening to messages
 func SubscribeToACARSHub(ctx context.Context, q *messageQueue) {
 	launched := false
-	for _, f := range config.ACARSProcessorSettings.ACARSHub.feeds() {
+	for _, f := range feedsOf(Settings.ACARSHub) {
 		if !f.used() {
 			continue
 		}
@@ -150,8 +130,6 @@ func retry(ctx context.Context, name, ended string, session func() (bool, error)
 		wait = min(2*wait, retryMax)
 	}
 }
-
-var dialer = net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 
 // readSession reads one connection until it ends.
 func readSession(ctx context.Context, name, address string, handle func([]byte)) (received bool, err error) {

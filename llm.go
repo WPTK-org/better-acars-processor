@@ -146,7 +146,7 @@ func newLLMClient(leaves bool) *http.Client {
 				if err != nil || !localAddress(to.Addr()) {
 					return errLeavesMachine
 				}
-				s := config.ACARSProcessorSettings
+				s := Settings
 				if s.BlockPrivateAddresses && !allowedHost(host, s.AllowedPrivateAddresses) && !allowedIP(to.Addr(), s.AllowedPrivateAddresses) {
 					return errBlockedAddress
 				}
@@ -179,7 +179,7 @@ type llmKey struct{}
 func llmStateOf(s *store) *llmState {
 	return keep(s, llmKey{}, func() *llmState {
 		return &llmState{
-			slots:    make(chan struct{}, max(config.ACARSProcessorSettings.LLM.MaxConcurrentCalls, 1)),
+			slots:    make(chan struct{}, max(Settings.LLM.MaxConcurrentCalls, 1)),
 			clients:  map[bool]*http.Client{false: newLLMClient(false), true: newLLMClient(true)},
 			cache:    newReplyCache(replyCacheSize),
 			breakers: map[string]*llmBreaker{},
@@ -454,7 +454,7 @@ func (st *llmState) call(e LLMEndpoint, body []byte, maxTokens int) (string, err
 		return "", err
 	}
 	llmRequests.Add(1)
-	if config.ACARSProcessorSettings.LLM.LogPrompts {
+	if Settings.LLM.LogPrompts {
 		log.Info(Aside("LLM request: %s", body))
 	}
 	reply, tokens, err := st.post(ctx, e, body)
@@ -532,7 +532,7 @@ func (st *llmState) post(ctx context.Context, e LLMEndpoint, body []byte) (strin
 	if len(raw) > llmReplyLimit {
 		return "", 0, fmt.Errorf("the reply is larger than %d bytes", llmReplyLimit)
 	}
-	if config.ACARSProcessorSettings.LLM.LogPrompts {
+	if Settings.LLM.LogPrompts {
 		log.Info(Aside("LLM reply: %s", raw))
 	}
 	var reply struct {

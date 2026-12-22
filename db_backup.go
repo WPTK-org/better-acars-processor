@@ -27,7 +27,7 @@ const incrementalVacuum = 2
 // first if that will change its tables or indexes. Every step looks at what is there,
 // so a start that was interrupted can run it again.
 func migrate() error {
-	if config.ACARSProcessorSettings.Database.Enabled && db.Name() == "sqlite" {
+	if Settings.Database.Enabled && db.Name() == "sqlite" {
 		if err := backupBeforeChange(); err != nil {
 			return fmt.Errorf("unable to back up the database: %w", err)
 		}
@@ -46,7 +46,7 @@ func migrate() error {
 		return err
 	}
 	// Only when asked for, so that other databases stay as they were.
-	if config.ACARSProcessorSettings.HTTPServer.Tracks {
+	if Settings.HTTPServer.Tracks {
 		if err := db.AutoMigrate(&TrackPoint{}); err != nil {
 			return err
 		}

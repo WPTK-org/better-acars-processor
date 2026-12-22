@@ -1,11 +1,9 @@
 package main
 
 import (
-	"cmp"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"reflect"
 	"regexp"
@@ -189,43 +187,6 @@ func identifierFinders(tail, flight, icao string) (finders []finder) {
 		}
 	}
 	return finders
-}
-
-// identities is what the fields of m, the annotators' included, say names this
-// aircraft and flight.
-func identities(m APMessage) (found []identity) {
-	for key, value := range m {
-		s, _ := value.(string)
-		if s = strings.TrimSpace(s); s == "" {
-			continue
-		}
-		named := func(names ...string) bool {
-			return slices.ContainsFunc(names, func(name string) bool { return hasFieldName(key, name) })
-		}
-		switch {
-		case named("TailCode", "AircraftTailCode", "Registration"):
-			found = append(found, identity{tail: s})
-		case named("FlightNumber", "FlightNumberICAO", "FlightNumberIATA", "Callsign", "CallsignICAO", "CallsignIATA"):
-			found = append(found, identity{flight: s})
-		case named("ICAO", "AircraftHexCode", "HexCode", "ModeS"):
-			found = append(found, identity{icao: s})
-		}
-	}
-	return found
-}
-
-// The key under which the pipeline gives annotators the place to note what
-// they found about the aircraft. It is there only while they run.
-const seenKey = "\x00identities"
-
-// selectAnnotated selects among the fields an annotator added to m, after
-// noting what they say names the aircraft: redaction has to know that even if
-// it is not selected.
-func selectAnnotated(m, added APMessage, selected []string) {
-	if seen, ok := m[seenKey].(*[]identity); ok {
-		*seen = append(*seen, identities(added)...)
-	}
-	selectFields(added, selected)
 }
 
 // otherForms is the flight number with each other code its airline has, so that
@@ -415,60 +376,6 @@ func identifying(text string, own []finder) (spans []span) {
 		}
 	}
 	return spans
-}
-
-// checkAfterRedaction reports filters that cannot work once an earlier step
-// has taken the identifiers out: an exclude list would keep everything and a
-// cooldown would count nothing. A hash keeps the aircraft and flight apart but
-// matches no list.
-func checkAfterRedaction(c Config) (errs error) {
-	var removed, hashed bool
-	for i, step := range c.Steps {
-		var dead []string
-		if removed || hashed {
-			for _, f := range step.Filter.builtins() {
-				lists := f.listOptions()
-				delete(lists, "ExcludeLabels")
-				delete(lists, "WatchlistCategories")
-				for name, list := range lists {
-					if len(list) > 0 {
-						dead = append(dead, name)
-					}
-				}
-				for name, value := range map[string]string{"TailCode": f.TailCode, "FlightNumber": f.FlightNumber, "StationID": f.StationID} {
-					if value != "" {
-						dead = append(dead, name)
-					}
-				}
-			}
-			if cooldown := step.Filter.Cooldown; cooldown.Configured() && (removed || cooldown.By == "station") {
-				dead = append(dead, "Cooldown by "+cmp.Or(cooldown.By, "tail"))
-			}
-		}
-		if len(dead) > 0 {
-			slices.Sort(dead)
-			errs = errors.Join(errs, fmt.Errorf("step %d: %s cannot work after an earlier step has redacted the message: put it in that step or before it", i+1, strings.Join(slices.Compact(dead), ", ")))
-		}
-		if step.Redact.Enabled {
-			// The first step to redact decides what there is left to hash.
-			if !removed && step.Redact.Identifiers == "hash" {
-				hashed = true
-			} else {
-				removed, hashed = true, false
-			}
-		}
-	}
-	return errs
-}
-
-// redactedAfter tells whether a message that was redacted or not before the
-// step's annotators is redacted when the step sends it: an annotator adds what
-// was taken out.
-func (s *ProcessingStep) redactedAfter(redacted bool) bool {
-	if slices.ContainsFunc(s.Annotate.modules(), Annotator.Configured) {
-		redacted = false
-	}
-	return redacted || s.Redact.Enabled
 }
 
 // redactable tells whether redacting the message redacts what r is sent.

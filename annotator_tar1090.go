@@ -116,18 +116,6 @@ type TJSONAircraft struct {
 	RSSISignalPowerdBm float64 `json:"rssi,omitempty"`
 }
 
-func NormalizeAircraftRegistration(reg string) string {
-	s := []string{
-		".",
-		" ",
-		"-",
-	}
-	for _, r := range s {
-		reg = strings.ReplaceAll(reg, r, "")
-	}
-	return strings.ToLower(reg)
-}
-
 type snapshotKey struct{}
 
 // tarEntry is one aircraft of a list, as far as it is matched on.

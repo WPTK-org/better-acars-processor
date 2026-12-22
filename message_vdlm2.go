@@ -161,7 +161,7 @@ func (v VDLM2Message) Prepare() APMessage {
 func (v VDLM2Message) prepare() (APMessage, sighting) {
 	result := v.allFields()
 	seen := sightingOf(result)
-	selectFields(result, config.ACARSProcessorSettings.ACARSHub.VDLM2.SelectedFields)
+	selectFields(result, Settings.ACARSHub.VDLM2.SelectedFields)
 	return result, seen
 }
 

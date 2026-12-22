@@ -25,7 +25,6 @@ import (
 )
 
 const (
-	footer = "-# Message generated with [better-acars-processor](<https://github.com/WPTK-org/better-acars-processor>)"
 
 	// Discord's limits. One embed with a title and description stays under
 	// the 6000 allowed for all of an embed's text.
@@ -244,28 +243,6 @@ func listRank(key string) int {
 		return 0
 	}
 	return 1
-}
-
-// toFloat reads a number of any of the types a field can hold.
-func toFloat(v any) (f float64, ok bool) {
-	switch n := v.(type) {
-	case int:
-		f = float64(n)
-	case int64:
-		f = float64(n)
-	case uint64:
-		f = float64(n)
-	case float64:
-		f = n
-	case string:
-		var err error
-		if f, err = strconv.ParseFloat(strings.TrimSpace(n), 64); err != nil {
-			return 0, false
-		}
-	default:
-		return 0, false
-	}
-	return f, !math.IsNaN(f)
 }
 
 func (d DiscordReceiver) Name() string {

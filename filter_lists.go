@@ -45,10 +45,6 @@ func init() {
 	}
 }
 
-func upperTrimmed(s string) string {
-	return strings.ToUpper(strings.TrimSpace(s))
-}
-
 // listOptions is every list option of a filter with its name, to check them.
 func (f BuiltinFilter) listOptions() map[string][]string {
 	return map[string][]string{

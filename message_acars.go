@@ -125,7 +125,7 @@ func (a ACARSMessage) prepare() (APMessage, sighting) {
 		delete(result, a.Name()+".SourceTag")
 		delete(result, ACARSProcessorPrefix+"SourceTag")
 	}
-	selectFields(result, config.ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields)
+	selectFields(result, Settings.ACARSHub.ACARS.SelectedFields)
 	return result, seen
 }
 

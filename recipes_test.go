@@ -104,7 +104,7 @@ func TestWebhookRecipes(t *testing.T) {
 		"reference_geolocation": "35.0,-40.0",
 		"acars_discord_webhook": "https://discord.com/api/webhooks/1/made-up",
 	})
-	selected := config.ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields
+	selected := Settings.ACARSHub.ACARS.SelectedFields
 	if len(selected) == 0 {
 		t.Fatal("config_example.yaml selects no fields")
 	}

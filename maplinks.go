@@ -57,3 +57,8 @@ func webLink(s string) string {
 	}
 	return s
 }
+
+func isWebAddress(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}

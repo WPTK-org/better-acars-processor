@@ -183,8 +183,8 @@ func weatherFromRoute(m APMessage) bool {
 	if source, ok := m[WeatherAnnotator{}.Name()+".Source"]; ok {
 		return source == weatherFromADSBdb
 	}
-	return !anyPublicReceiver(config) && slices.ContainsFunc(config.Steps, func(step ProcessingStep) bool {
-		return step.Annotate.ADSBdb.Configured()
+	return !anyPublicReceiverConfigured() && slices.ContainsFunc(annotateSteps(), func(step AnnotateStep) bool {
+		return step.ADSBdb.Configured()
 	})
 }
 
@@ -201,7 +201,7 @@ func weatherStation(s *store, m APMessage) (station, source string) {
 	// A route that was looked up must not reach a public reader, and the
 	// airport to report on would give its destination away.
 	route := text("ADSBdbAnnotator.Route.Destination.ICAOCode")
-	if anyPublicReceiver(config) {
+	if anyPublicReceiverConfigured() {
 		route = ""
 	}
 	for _, from := range [][2]string{

@@ -21,19 +21,7 @@ var vacuumPages = 1000
 // memory is only history for the similarity filter; what is on disk is the
 // user's, and is only deleted when asked for.
 func retentionDays() int {
-	return keptDays(config.ACARSProcessorSettings.Database)
-}
-
-// keptDays is retentionDays for the database settings c.
-func keptDays(c ACARSProcessorDatabaseConfig) int {
-	if c.RetentionDays > 0 {
-		return c.RetentionDays
-	}
-	inMemory := c.Type != "mariadb" && c.Type != "mysql" && c.SQLiteDatabasePath == ":memory:"
-	if !c.Enabled || inMemory {
-		return 1
-	}
-	return 0
+	return keptDays(Settings.Database)
 }
 
 // similarityHistory is how many processed rows the similarity filters look back

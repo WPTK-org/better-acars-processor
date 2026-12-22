@@ -5,19 +5,10 @@ import (
 	"fmt"
 	"math"
 	"reflect"
-	"strconv"
 	"strings"
 
 	"github.com/jftuga/geodist"
 	log "github.com/sirupsen/logrus"
-)
-
-const (
-	FlightAwareRoot          = "https://flightaware.com/live/flight/"
-	FlightAwarePhotos        = "https://www.flightaware.com/photos/aircraft/"
-	WebhookUserAgent         = "github.com/WPTK-org/better-acars-processor"
-	GoogleTranslateLink      = "https://translate.google.com/?sl=auto&tl=en&text=%s&op=translate"
-	ACARSDramaTailNumberLink = "https://live.acarsdrama.com/tags/%s"
 )
 
 // altitude is a number of feet, or "ground" for an aircraft on the surface,
@@ -64,8 +55,6 @@ type AircraftPosition struct {
 	AircraftDistanceMi           float64 `ap:"AircraftDistanceMi"`
 	AircraftDistanceNm           float64 `ap:"AircraftDistanceNm"`
 }
-
-const kmPerNauticalMile = 1.852
 
 // positionFields makes the position and distance fields of an annotator. There
 // are none without a position (0,0 is how a missing one reads), and no distance
@@ -116,35 +105,6 @@ func checkReference(annotator, reference string) error {
 	return nil
 }
 
-// parseLatLon reads "LAT,LON".
-func parseLatLon(s string) (c geodist.Coord, err error) {
-	lat, lon, ok := strings.Cut(s, ",")
-	if ok {
-		c.Lat, err = strconv.ParseFloat(strings.TrimSpace(lat), 64)
-		if err == nil {
-			c.Lon, err = strconv.ParseFloat(strings.TrimSpace(lon), 64)
-		}
-	}
-	// Written so that NaN is out of range too.
-	if !ok || err != nil || !(math.Abs(c.Lat) <= 90 && math.Abs(c.Lon) <= 180) {
-		return c, fmt.Errorf("ReferenceGeolocation %q is not in the format 'LAT,LON'", s)
-	}
-	return c, nil
-}
-
-// outboundID prepares a tail code or aircraft address from a message to be sent
-// to an outside service. It returns "" for one that must not be sent: empty, or
-// starting with ~, which marks an address that is not a real ICAO one. Escape
-// the result when it goes into a URL.
-func outboundID(id string) string {
-	// Leading dots are padding in ACARS, and ".." would change a URL's path.
-	id = strings.TrimLeft(strings.TrimSpace(id), ".")
-	if strings.HasPrefix(id, "~") {
-		return ""
-	}
-	return id
-}
-
 // The annotators, in the order they run. A new one is added here.
 func (as *AnnotateStep) modules() []Annotator {
 	return []Annotator{&as.ADSB, &as.Tar1090, &as.ADSBProviders, &as.Airline, &as.ADSBdb, &as.Airframes, &as.AircraftDB, &as.FAA, &as.Airports, &as.Weather, &as.GroundStation, &as.Label, &as.Watchlist, &as.LLM}
@@ -163,3 +123,41 @@ func (as AnnotateStep) Annotate(s *store, m APMessage) APMessage {
 	}
 	return m
 }
+
+type AnnotateStep struct {
+	// Look up geolocation, including distance from a reference point to aircraft, from a tar1090 instance (which can be self-hosted)
+	Tar1090 Tar1090Annotator
+	// 	// Look up geolocation, including distance from a reference point to aircraft, from ADSB-Exchange
+	ADSB ADSBExchangeAnnotator
+	// Look up the aircraft in your tar1090 and in free ADS-B services, in the order you list them.
+	ADSBProviders ADSBProvidersAnnotator
+	// Name the airline of a flight number and give the number in both forms.
+	Airline AirlineAnnotator
+	// Look up the aircraft and its flight's route at adsbdb.com.
+	ADSBdb ADSBdbAnnotator
+	// Look up the aircraft's type, airline, route and CPDLC instruction at Airframes.
+	Airframes AirframesAnnotator
+	// Look up the aircraft in the downloaded tar1090-db database.
+	AircraftDB AircraftDBAnnotator
+	// Look up US aircraft in the downloaded FAA aircraft registry.
+	FAA FAAAnnotator
+	// Name the airports the message text mentions.
+	Airports AirportsAnnotator
+	// Add the weather at the destination.
+	Weather WeatherAnnotator
+	// Name the ground station a VDL2 message was sent to, from your file.
+	GroundStation GroundStationAnnotator
+	// Say what a message's label is for.
+	Label LabelAnnotator `json:",omitempty"`
+	// Mark aircraft that are in a list such as plane-alert-db.
+	Watchlist WatchlistAnnotator `json:",omitempty"`
+	// Ask a language model to explain, translate, extract from or score the message. It runs after the other annotators.
+	LLM LLMAnnotator
+}
+
+// annotateSteps is the Annotate of every step of the loaded config.
+var annotateSteps = func() []AnnotateStep { return nil }
+
+// anyPublicReceiverConfigured tells whether a step of the loaded config sends
+// to a receiver anyone can read.
+var anyPublicReceiverConfigured = func() bool { return false }

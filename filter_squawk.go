@@ -38,8 +38,3 @@ func init() {
 		return oneOfAnnotated(m, "Emergency", f.EmergencyStatus)
 	}
 }
-
-// hasFieldName tells whether key is the field name of an annotator.
-func hasFieldName(key, name string) bool {
-	return strings.HasSuffix(key, "."+name)
-}

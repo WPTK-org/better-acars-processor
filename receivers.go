@@ -6,7 +6,6 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 
@@ -60,7 +59,7 @@ var killedSends atomic.Uint64
 // killSwitchOn tells whether the file that stops public posts is there. A path
 // that cannot be checked counts as there.
 func killSwitchOn() bool {
-	path := config.ACARSProcessorSettings.PublicKillSwitchFile
+	path := Settings.PublicKillSwitchFile
 	if path == "" {
 		return false
 	}
@@ -124,8 +123,8 @@ func sendTo(s *store, a Receiver, d Delivery) error {
 // posting it again.
 func forPublic(m APMessage) APMessage {
 	public := withoutRoute(m)
-	airframes := slices.ContainsFunc(config.Steps, func(step ProcessingStep) bool {
-		a := step.Annotate.Airframes
+	airframes := slices.ContainsFunc(annotateSteps(), func(step AnnotateStep) bool {
+		a := step.Airframes
 		return a.Enabled && !a.AllowPublicRepost
 	})
 	maps.DeleteFunc(public, func(field string, _ any) bool {
@@ -134,35 +133,27 @@ func forPublic(m APMessage) APMessage {
 	return public
 }
 
-// takedown deletes the post a reference from the log names:
-// <step>/<receiver>/<post ID>, or digest/<receiver>/<post ID>.
-func takedown(s *store, ref string) error {
-	// A post ID may hold slashes of its own.
-	parts := strings.SplitN(ref, "/", 3)
-	if len(parts) != 3 || parts[2] == "" {
-		return fmt.Errorf("%q is not a takedown reference such as 1/Discord/123", ref)
-	}
-	send, where := config.Digest.Send, "the digest"
-	if parts[0] != stepName(digestStep) {
-		step, err := strconv.Atoi(parts[0])
-		if err != nil || step < 1 || step > len(config.Steps) {
-			return fmt.Errorf("the config has no step %q", parts[0])
-		}
-		send, where = config.Steps[step-1].Send, "step "+parts[0]
-	}
-	for _, a := range send.modules() {
-		if a.info().block != parts[1] {
-			continue
-		}
-		deleter, ok := a.(Deleter)
-		if !ok {
-			return fmt.Errorf("%s posts cannot be taken down", parts[1])
-		}
-		if !a.Configured() {
-			return fmt.Errorf("%s has no %s receiver", where, parts[1])
-		}
-		// Deleting twice does no harm, so it is retried as Discord sends are.
-		return sendWithRetry(true, nil, func() error { return deleter.Delete(s, parts[2]) })
-	}
-	return fmt.Errorf("there is no receiver %q", parts[1])
+type ReceiverStep struct {
+	// Send messages through an Apprise API server, which can notify many services.
+	Apprise AppriseReceiver
+	// Post messages on Bluesky.
+	Bluesky BlueskyReceiver
+	// Send messages to a Discord channel using a webhook created from that channel.
+	Discord DiscordReceiver
+	// Pass each message on, as the decoder wrote it, over TCP or UDP.
+	Forward ForwardReceiver
+	// Append messages to a JSON Lines file.
+	JSONLines JSONLinesReceiver
+	// Post messages in a Matrix room.
+	Matrix MatrixReceiver
+	// Publish messages to an MQTT broker, and announce them to Home Assistant.
+	MQTT MQTTReceiver
+	// Create posts with messages using Mastodon.
+	Mastodon MastodonReceiver
+	// Send messages to NewRelic as a custom event type.
+	NewRelic NewRelicReceiver
+	// Post messages in a Telegram chat through a bot.
+	Telegram TelegramReceiver
+	// Generic webhook receiver. Please read README for how to use custom payloads.
+	Webhook WebHookReceiver
 }

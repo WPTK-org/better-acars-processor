@@ -32,7 +32,7 @@ func healthcheck(out io.Writer) int {
 		_, _ = fmt.Fprintln(out, "not checked: the config cannot be read:", err)
 		return 0
 	}
-	address := config.ACARSProcessorSettings.HTTPServer.Address
+	address := Settings.HTTPServer.Address
 	if address == "" {
 		_, _ = fmt.Fprintln(out, "not checked: HTTPServer.Address is not set")
 		return 0

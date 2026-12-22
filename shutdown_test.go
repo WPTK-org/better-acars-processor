@@ -25,7 +25,7 @@ func startSending(t *testing.T) (q *messageQueue, stop, cancelWork context.Cance
 		Webhook: WebHookReceiver{URL: f.URL, PayloadGoTemplate: "x"},
 	}}}})
 	openDB(t, path) // restores the globals startQueue replaces
-	config.ACARSProcessorSettings.Database = ACARSProcessorDatabaseConfig{Enabled: true, SQLiteDatabasePath: path}
+	Settings.Database = ACARSProcessorDatabaseConfig{Enabled: true, SQLiteDatabasePath: path}
 	ctx, stop := context.WithCancel(context.Background())
 	q, err := startQueue(ctx)
 	if err != nil {

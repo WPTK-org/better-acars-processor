@@ -166,8 +166,8 @@ func (a ADSBdbAnnotator) lookUp(s *store, m APMessage) (found adsbdbFields, errs
 	callsign := GetAPMessageCommonFieldAsString(m, "FlightNumberICAO")
 	if callsign == "" {
 		var airlines []AirlineAnnotator
-		for _, step := range config.Steps {
-			airlines = append(airlines, step.Annotate.Airline)
+		for _, step := range annotateSteps() {
+			airlines = append(airlines, step.Airline)
 		}
 		callsign = flightForms(s, GetAPMessageCommonFieldAsString(m, "FlightNumber"),
 			GetAPMessageCommonFieldAsString(m, "TailCode"), userAirlineCodes(airlines...)).FlightNumberICAO

@@ -141,12 +141,12 @@ func addPhotoLinks(s *store, m APMessage) {
 }
 
 func selectingFields() bool {
-	hub := config.ACARSProcessorSettings.ACARSHub
+	hub := Settings.ACARSHub
 	if len(hub.ACARS.SelectedFields) > 0 || len(hub.VDLM2.SelectedFields) > 0 {
 		return true
 	}
-	for _, step := range config.Steps {
-		if len(step.Filter.SelectedFields) > 0 {
+	for _, step := range filterSteps() {
+		if len(step.SelectedFields) > 0 {
 			return true
 		}
 	}

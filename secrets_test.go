@@ -45,7 +45,7 @@ Steps:
 	if got := send.Webhook.PayloadGoTemplate; got != "file:key" {
 		t.Errorf("template = %q", got)
 	}
-	if got := config.ACARSProcessorSettings.Database.SQLiteDatabasePath; got != "file:some.db?mode=memory" {
+	if got := Settings.Database.SQLiteDatabasePath; got != "file:some.db?mode=memory" {
 		t.Errorf("database path = %q", got)
 	}
 }

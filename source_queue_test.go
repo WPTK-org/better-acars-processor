@@ -22,7 +22,7 @@ func TestStartupWithBacklog(t *testing.T) {
 			if err := migrate(); err != nil {
 				t.Fatal(err)
 			}
-			config.ACARSProcessorSettings.MessageQueueSize = size
+			Settings.MessageQueueSize = size
 			for range 3 {
 				if err := db.Create(&ACARSMessage{MessageText: "made up"}).Error; err != nil {
 					t.Fatal(err)
@@ -87,7 +87,7 @@ func TestFullQueue(t *testing.T) {
 	for _, enabled := range []bool{true, false} {
 		useConfig(t, Config{})
 		newTestDB(t)
-		config.ACARSProcessorSettings.Database.Enabled = enabled
+		Settings.Database.Enabled = enabled
 		q := newMessageQueue(1)
 		before := queueDrops.Load()
 		read := make(chan struct{})

@@ -39,7 +39,7 @@ func deliveryDB(t *testing.T, enabled bool, url string) uint {
 	if err := migrate(); err != nil {
 		t.Fatal(err)
 	}
-	config.ACARSProcessorSettings.Database.Enabled = enabled
+	Settings.Database.Enabled = enabled
 	m := ACARSMessage{MessageText: "made up"}
 	if err := db.Create(&m).Error; err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestKillSwitchSkipIsNotRunAgain(t *testing.T) {
 		if err := os.WriteFile(stop, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		config.ACARSProcessorSettings.PublicKillSwitchFile = stop
+		Settings.PublicKillSwitchFile = stop
 		config.Steps = append(config.Steps, ProcessingStep{Send: ReceiverStep{Discord: DiscordReceiver{
 			URL: f.URL, PublicPosting: PublicPosting{Public: true, AllowUnredactedPublic: true}, PublicationDelay: PublicationDelay{Delay: delay},
 		}}})

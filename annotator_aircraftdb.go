@@ -89,8 +89,8 @@ func (a AircraftDBAnnotator) data(s *store) *dataset[refTable] {
 	return keep(s, aircraftDBKey{address}, func() *dataset[refTable] {
 		// Owners are read if any step wants them; Annotate leaves them out for
 		// the others.
-		owner := a.IncludeOwner || slices.ContainsFunc(config.Steps, func(step ProcessingStep) bool {
-			return step.Annotate.AircraftDB.Enabled && step.Annotate.AircraftDB.IncludeOwner
+		owner := a.IncludeOwner || slices.ContainsFunc(annotateSteps(), func(step AnnotateStep) bool {
+			return step.AircraftDB.Enabled && step.AircraftDB.IncludeOwner
 		})
 		return startDataset(datasetSource{
 			name: a.Name(), url: address, cacheName: "aircraft.csv.gz",

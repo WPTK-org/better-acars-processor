@@ -63,7 +63,7 @@ func openDB(t testing.TB, path string) {
 	t.Helper()
 	oldConfig, oldDB, oldPath := config, db, sqlitePath
 	t.Cleanup(func() { config, db, sqlitePath = oldConfig, oldDB, oldPath })
-	config.ACARSProcessorSettings.Database = ACARSProcessorDatabaseConfig{
+	Settings.Database = ACARSProcessorDatabaseConfig{
 		Enabled:            path != "",
 		Type:               "sqlite",
 		SQLiteDatabasePath: path,

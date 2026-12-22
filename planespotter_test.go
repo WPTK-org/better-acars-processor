@@ -80,7 +80,7 @@ func TestReceiverStepAddsPhotoLinks(t *testing.T) {
 		"selected":     {APMessage{thumb: ""}, []string{thumb}, "https://example.invalid/thumb.jpg", 1},
 	} {
 		asked := fakePlanespotters(t, 200, onePhoto)
-		config.ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields = tc.selected
+		Settings.ACARSHub.ACARS.SelectedFields = tc.selected
 		m := tc.fields
 		m[ACARSProcessorPrefix+"TailCode"] = "N00001"
 		f := newFakeServer(t)

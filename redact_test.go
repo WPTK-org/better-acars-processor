@@ -196,7 +196,7 @@ func TestUnredactedIsNeverSentToAPublicReceiver(t *testing.T) {
 func TestRedactKnowsIdentifiersThatWereNotSelected(t *testing.T) {
 	network := newFakeServer(t)
 	useConfig(t, Config{})
-	config.ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields = []string{ACARSProcessorPrefix + "MessageText"}
+	Settings.ACARSHub.ACARS.SelectedFields = []string{ACARSProcessorPrefix + "MessageText"}
 	message := &ACARSMessage{AircraftTailCode: "CFMUP", FlightNumber: "XY0042", MessageText: "SHIP CFMUP FLT 42 AT GATE, was xy99 near cfabc"}
 	prepared := message.Prepare()
 	steps := []ProcessingStep{{Redact: RedactStep{Enabled: true}, Send: ReceiverStep{Webhook: WebHookReceiver{

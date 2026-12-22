@@ -185,7 +185,7 @@ func TestLLMWithoutAVerdictDoesNotSkipLaterFilters(t *testing.T) {
 // A block held for its longest copy has not waited for the workers.
 func TestLLMAsksAboutAHeldBlock(t *testing.T) {
 	s := llmEnv(t, LLMSettings{})
-	config.ACARSProcessorSettings.ACARSHub.Intake.WaitForLongestSeconds = 2
+	Settings.ACARSHub.Intake.WaitForLongestSeconds = 2
 	server := fakeModel(t, yes)
 	f := llmFilter(server.URL)
 	f.Timeout = 1
