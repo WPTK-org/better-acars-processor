@@ -93,7 +93,7 @@ jobs:
 
   image:
     name: container image
-    needs: build
+    needs: [build, release]
     runs-on: ubuntu-24.04
     environment: release
     permissions:
