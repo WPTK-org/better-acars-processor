@@ -67,9 +67,9 @@ turn its annotator on, into `ReferenceDataDirectory` on your own machine.
   December 2026). Works of the US government are generally not under copyright
   there, but the file holds names and addresses of private people. The page says
   owners can ask to have them withheld from public display. So it is not shipped
-- What is read: registration, ICAO address, make and model, year, state and kind
-  of aircraft. The owner's name only with `IncludeOwner`. Addresses are never
-  read
+- What is read: registration, ICAO address, make and model, year and kind of
+  aircraft. The owner's name and state only with `IncludeOwner`. Street
+  addresses are never read
 - Credit: Federal Aviation Administration
 - The FAA's server refused (HTTP 403) a command line download in December 2026.
   If it refuses the program too, download the file in a browser and name it in

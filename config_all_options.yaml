@@ -736,9 +736,9 @@ Steps:
                 - AircraftDBAnnotator.Year
         # Look up US aircraft in the downloaded FAA aircraft registry.
         FAA:
-            # Add the make, model, year and state of US aircraft from the FAA's aircraft registry, which is downloaded once a day into the reference data folder. It takes about 25 MB of memory (35 with owners). See THIRD_PARTY_DATA.md.
+            # Add the make, model and year of US aircraft from the FAA's aircraft registry, which is downloaded once a day into the reference data folder. It takes about 25 MB of memory (35 with owners). See THIRD_PARTY_DATA.md.
             Enabled: true
-            # Also add the registered owner's name, which can be a private person's. Addresses are never read.
+            # Also add the registered owner's name, which can be a private person's, and state. Street addresses are never read.
             IncludeOwner: false
             # A ReleasableAircraft.zip that you keep up to date yourself, read instead of downloading. The FAA's server refuses some programs; a browser can fetch the file. A relative path starts at the config file's folder.
             File: ""

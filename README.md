@@ -192,8 +192,8 @@ code, ICAO address or callsign: see
 - `OpenSky`: position from the OpenSky Network, for non-commercial research use.
 - `AircraftDB`: registration, type and database flags from the tar1090-db
   database, downloaded weekly.
-- `FAA`: make, model, year and state of US aircraft from the FAA registry,
-  downloaded daily.
+- `FAA`: make, model and year of US aircraft from the FAA registry,
+  downloaded daily. The owner's name and state only with `IncludeOwner`.
 - `Airports`: names the airports the message text mentions, from a built-in
   table.
 - `Weather`: METAR, and optionally TAF, at the destination.

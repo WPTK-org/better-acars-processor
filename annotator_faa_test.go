@@ -104,14 +104,16 @@ func TestFAA(t *testing.T) {
 			}
 			for key, want := range map[string]any{
 				"Registration": "N1AB", "ICAO": "ABC123", "Manufacturer": "MADE UP WORKS", "Model": "JET 1",
-				"Year": "1999", "State": "ZZ", "Category": "Fixed wing single engine",
+				"Year": "1999", "Category": "Fixed wing single engine",
 			} {
 				if got[a.Name()+"."+key] != want {
 					t.Errorf("%s: %s = %v, want %v", name, key, got[a.Name()+"."+key], want)
 				}
 			}
-			if _, ok := got[a.Name()+".Owner"]; ok != a.IncludeOwner {
-				t.Errorf("%s: the owner is there: %v", name, ok)
+			for _, key := range []string{"Owner", "State"} {
+				if _, ok := got[a.Name()+"."+key]; ok != a.IncludeOwner {
+					t.Errorf("%s: %s is there: %v", name, key, ok)
+				}
 			}
 			for _, value := range got {
 				if text, _ := value.(string); strings.Contains(text, "SECRET") || strings.Contains(text, "NOWHERE") {
@@ -162,5 +164,23 @@ func TestFAAQuotes(t *testing.T) {
 		if got != year {
 			t.Errorf("%s: year %q, want %q", icao, got, year)
 		}
+	}
+}
+
+// A line without a registration number would otherwise be the aircraft "N".
+func TestFAAWithoutARegistration(t *testing.T) {
+	smallFiles(t)
+	rows := "1AB,123,XYZ0001,A,1 SECRET STREET,NOWHERE,ZZ,1999,4,ABC123,\r\n" +
+		"     ,124,XYZ0001,B,2 SECRET STREET,NOWHERE,ZZ,2000,4,ABC124,\r\n"
+	path := filepath.Join(t.TempDir(), "registry.zip")
+	if err := os.WriteFile(path, faaZipOf(t, faaTestHeader, rows), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := readFAA(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row, _ := data.table.find("ABC124", ""); row != nil {
+		t.Errorf("kept: %q", row)
 	}
 }

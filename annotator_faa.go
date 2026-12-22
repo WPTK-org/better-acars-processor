@@ -28,9 +28,9 @@ const (
 var faaMinAircraft = 100_000
 
 type FAAAnnotator struct {
-	// Add the make, model, year and state of US aircraft from the FAA's aircraft registry, which is downloaded once a day into the reference data folder. It takes about 25 MB of memory (35 with owners). See THIRD_PARTY_DATA.md.
+	// Add the make, model and year of US aircraft from the FAA's aircraft registry, which is downloaded once a day into the reference data folder. It takes about 25 MB of memory (35 with owners). See THIRD_PARTY_DATA.md.
 	Enabled bool `json:",omitempty" jsonschema:"required" default:"true"`
-	// Also add the registered owner's name, which can be a private person's. Addresses are never read.
+	// Also add the registered owner's name, which can be a private person's, and state. Street addresses are never read.
 	IncludeOwner bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// A ReleasableAircraft.zip that you keep up to date yourself, read instead of downloading. The FAA's server refuses some programs; a browser can fetch the file. A relative path starts at the config file's folder.
 	File string `json:",omitempty"`
@@ -137,16 +137,20 @@ func readFAA(path string, owner bool) (*faaData, error) {
 		return nil, errors.New("it holds no models")
 	}
 	// The owner's address is in this file too, and is never read.
-	columns := []string{"N-NUMBER", "MFR MDL CODE", "YEAR MFR", "STATE", "TYPE AIRCRAFT", "MODE S CODE HEX"}
+	columns := []string{"N-NUMBER", "MFR MDL CODE", "YEAR MFR", "TYPE AIRCRAFT", "MODE S CODE HEX"}
+	// Where the owner is says about as much as who it is.
 	if owner {
-		columns = append(columns, "NAME")
+		columns = append(columns, "STATE", "NAME")
 	}
 	err = readFAAFile(&archive.Reader, "MASTER.txt", columns, func(v []string) {
-		name := ""
-		if owner {
-			name = v[6]
+		if v[0] == "" {
+			return
 		}
-		data.table.add(hexNumber(v[5]), "N"+v[0], v[1], v[2], v[3], v[4], name)
+		state, name := "", ""
+		if owner {
+			state, name = v[5], v[6]
+		}
+		data.table.add(hexNumber(v[4]), "N"+v[0], v[1], v[2], state, v[3], name)
 	})
 	if err != nil {
 		return nil, err
