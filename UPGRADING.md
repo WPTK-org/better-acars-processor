@@ -78,6 +78,8 @@ an existing config behaves as before.
 - New filter options `MinTextLength` and `MaxTextLength`, in characters.
 - New `DatabaseFlags` on `Tar1090` and `ADSBProviders`, and `Military` and
   `Interesting` filter options. They know only aircraft the database lists.
+- New `Annotate.Label` annotator (`LabelDescription`), and `group:NAME` entries
+  in label lists.
 
 
 ## 3.0.0

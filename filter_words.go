@@ -97,7 +97,7 @@ func without(text string, phrases []string) string {
 
 // match returns what of the alert is in a message, or "".
 func (a WordAlert) match(label, text string) (string, error) {
-	if slices.ContainsFunc(a.SkipLabels, func(l string) bool { return normalLabel(l) == normalLabel(label) }) {
+	if hasLabel(a.SkipLabels, label) {
 		return "", nil
 	}
 	text = without(text, a.ExcludePhrases)
@@ -131,6 +131,9 @@ func (a WordAlert) check() error {
 		if keywordPacks[pack] == nil {
 			return fmt.Errorf("there is no pack %q, use one of %s", pack, strings.Join(slices.Sorted(maps.Keys(keywordPacks)), ", "))
 		}
+	}
+	if err := checkLabels(a.SkipLabels); err != nil {
+		return fmt.Errorf("SkipLabels: %w", err)
 	}
 	blank := func(s string) bool { return strings.TrimSpace(s) == "" }
 	if slices.ContainsFunc(a.Words, blank) || slices.ContainsFunc(a.ExcludePhrases, blank) || slices.Contains(a.Regexes, "") {

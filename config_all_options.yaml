@@ -279,7 +279,7 @@ Steps:
             MaxTextLength: 2000
             # Only process messages that have this tail code.
             TailCode: N999AP
-            # Only process messages that have one of these labels
+            # Only process messages that have one of these labels. group:link, group:oooi, group:atc and group:freetext stand for sets of them.
             Labels:
                 - H1
             # Only process messages that have this flight number.
@@ -762,6 +762,16 @@ Steps:
                 - ADSBdbAnnotator.Route.Origin.Longitude
                 - ADSBdbAnnotator.Route.Origin.Municipality
                 - ADSBdbAnnotator.Route.Origin.Name
+        # Say what a message's label is for.
+        Label:
+            # Add LabelDescription to messages whose label is known.
+            Enabled: true
+            # Your own descriptions by label, which add to or replace the built-in ones.
+            Descriptions: {}
+            # Only provide these fields to future steps.
+            SelectedFields:
+                - ACARSProcessor.LabelDescription
+                - LabelAnnotator.LabelDescription
       # Send the message to one or more receivers in this step
       Send:
         # Send messages through an Apprise API server, which can notify many services.

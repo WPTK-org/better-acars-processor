@@ -430,3 +430,8 @@
 - ADSBdbAnnotator.Route.Origin.Longitude
 - ADSBdbAnnotator.Route.Origin.Municipality
 - ADSBdbAnnotator.Route.Origin.Name
+
+### LabelAnnotator
+
+- ACARSProcessor.LabelDescription
+- LabelAnnotator.LabelDescription

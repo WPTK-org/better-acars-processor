@@ -245,6 +245,10 @@ code, ICAO address or callsign: see
   the order you list them.
 - `Airline`: the airline's name and the flight number as `DL42` and `DAL42`,
   from a built-in list.
+- `Label`: with `Enabled: true`, adds `LabelDescription`, what the message's
+  label is for. `Descriptions` adds or replaces texts. In `Labels`,
+  `ExcludeLabels` and `SkipLabels`, `group:link`, `group:oooi`, `group:atc` and
+  `group:freetext` stand for sets of labels.
 - `ADSBdb`: the aircraft and the flight's route from adsbdb.com. Its route data
   may not be published or stored.
 

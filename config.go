@@ -576,6 +576,8 @@ type AnnotateStep struct {
 	Airline AirlineAnnotator
 	// Look up the aircraft and its flight's route at adsbdb.com.
 	ADSBdb ADSBdbAnnotator
+	// Say what a message's label is for.
+	Label LabelAnnotator `json:",omitempty"`
 }
 
 // PublicPosting marks a receiver that anyone can read.

@@ -83,7 +83,7 @@ type BuiltinFilter struct {
 	MaxTextLength int `json:",omitempty" jsonschema:"minimum=0" default:"2000"`
 	// Only process messages that have this tail code.
 	TailCode string `json:",omitempty" default:"N999AP"`
-	// Only process messages that have one of these labels
+	// Only process messages that have one of these labels. group:link, group:oooi, group:atc and group:freetext stand for sets of them.
 	Labels []string `json:",omitempty" default:"[H1]"`
 	// Only process messages that have this flight number.
 	FlightNumber string `json:",omitempty" default:"N999AP"`
@@ -233,6 +233,11 @@ func checkFilter(b BuiltinFilter) (errs []error) {
 	} {
 		if list.terms != nil && len(list.terms) == 0 {
 			fail("%s: the list is empty", list.name)
+		}
+	}
+	for name, labels := range map[string][]string{"Labels": b.Labels, "ExcludeLabels": b.ExcludeLabels} {
+		if err := checkLabels(labels); err != nil {
+			fail("%s: %w", name, err)
 		}
 	}
 	for name, terms := range b.listOptions() {
@@ -526,13 +531,7 @@ var (
 			return !requiredTermsPresent, reason, nil
 		},
 		"Labels": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
-			field := "Label"
-			label := GetAPMessageCommonFieldAsString(m, field)
-			var match bool
-			if slices.Contains(f.Labels, label) {
-				match = true
-			}
-			return !match, reason, nil
+			return !hasLabel(f.Labels, GetAPMessageCommonFieldAsString(m, "Label")), reason, nil
 		},
 		"RequireRegexMatches": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
 			field := "MessageText"

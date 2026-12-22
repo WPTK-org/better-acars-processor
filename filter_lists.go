@@ -24,7 +24,6 @@ func init() {
 		"ExcludeFlightPrefixes": {"FlightNumber", func(f BuiltinFilter) []string { return f.ExcludeFlightPrefixes }, upperTrimmed, true, true},
 		"StationIDs":            {"StationId", func(f BuiltinFilter) []string { return f.StationIDs }, upperTrimmed, false, false},
 		"ExcludeStationIDs":     {"StationId", func(f BuiltinFilter) []string { return f.ExcludeStationIDs }, upperTrimmed, false, true},
-		"ExcludeLabels":         {"Label", func(f BuiltinFilter) []string { return f.ExcludeLabels }, normalLabel, false, true},
 	} {
 		BuiltinFilterFunctions[name] = func(f BuiltinFilter, m APMessage) (bool, string, error) {
 			value := l.form(GetAPMessageCommonFieldAsString(m, l.field))
@@ -37,6 +36,12 @@ func init() {
 			})
 			return found == l.exclude, "", nil
 		}
+	}
+}
+
+func init() {
+	BuiltinFilterFunctions["ExcludeLabels"] = func(f BuiltinFilter, m APMessage) (bool, string, error) {
+		return hasLabel(f.ExcludeLabels, GetAPMessageCommonFieldAsString(m, "Label")), "", nil
 	}
 }
 
