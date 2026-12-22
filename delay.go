@@ -21,7 +21,7 @@ func (p PublicationDelay) delay() (time.Duration, error) {
 	}
 	d, err := time.ParseDuration(p.Delay)
 	if err != nil || d < 0 {
-		return 0, fmt.Errorf("Delay %q is not a duration such as 30s or 5m", p.Delay)
+		return 0, fmt.Errorf("%q is not a duration such as 30s or 5m", p.Delay)
 	}
 	return d, nil
 }

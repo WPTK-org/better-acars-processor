@@ -116,7 +116,7 @@ func checkOptions(c Config) (errs error) {
 					problems = append(problems, fmt.Errorf("%s is Public and messages are sent as received: set AllowUnredactedPublic: true there to accept that", info.block))
 				}
 				if _, err := r.delay(); err != nil {
-					problems = append(problems, fmt.Errorf("%s: %w", info.block, err))
+					problems = append(problems, fmt.Errorf("%s: Delay: %w", info.block, err))
 				}
 			}
 			for _, err := range problems {

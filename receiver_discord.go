@@ -282,7 +282,7 @@ func (f DiscordReceiver) Configured() bool {
 
 func (d DiscordReceiver) Send(s *store, delivery Delivery) (string, error) {
 	if d.URL == "" {
-		return "", fmt.Errorf("Discord webhook URL not specified")
+		return "", errors.New("no Discord webhook URL specified")
 	}
 	m := delivery.Message
 

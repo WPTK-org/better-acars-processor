@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"regexp"
@@ -118,7 +119,7 @@ func withoutMentions(m APMessage) APMessage {
 // client is a client of the server that lets our own retries handle limits.
 func (mr MastodonReceiver) client() (*mastodon.Client, error) {
 	if mr.Server == "" {
-		return nil, fmt.Errorf("Mastodon server URL not specified")
+		return nil, errors.New("no Mastodon server URL specified")
 	}
 	mstdn := mastodon.NewClient(&mastodon.Config{
 		Server:       mr.Server,
