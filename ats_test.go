@@ -120,3 +120,16 @@ func TestKindsFilter(t *testing.T) {
 		t.Error(problems)
 	}
 }
+
+// Only a reply read as going the way it was sent is dropped.
+func TestAcknowledgementDirection(t *testing.T) {
+	downlink := `{"kind":"message","direction":"downlink","crc_ok":true,"complete":true,"elements":[{"text":"WILCO"}]}`
+	libacars := `{"crc_ok":true,"cpdlc":{"atc_downlink_msg":{"atc_downlink_msg_element_id":{"choice_label":"WILCO"}}}}`
+	for from, want := range map[string]bool{fromAircraft: true, fromTower: false, "": false} {
+		airframes, _ := readATS(from, cpdlcResult(t, downlink), "")
+		other, _ := readATS(from, nil, libacars)
+		if airframes.acknowledgement != want || other.acknowledgement != want {
+			t.Errorf("from %q: %v and libacars %v, want %v", from, airframes.acknowledgement, other.acknowledgement, want)
+		}
+	}
+}

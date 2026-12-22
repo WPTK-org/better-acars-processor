@@ -24,6 +24,9 @@ type atsMessage struct {
 // The element that is only a version number.
 const versionLabel = "[versionnumber]"
 
+// The way a message goes, by who sent its block.
+var sentDirection = map[string]string{fromAircraft: "downlink", fromTower: "uplink"}
+
 var cpdlcFrom = map[string]string{"downlink": "from the aircraft", "uplink": "from air traffic control"}
 
 // readATS reads a CPDLC or ADS-C message from the Airframes answer, which may
@@ -36,7 +39,7 @@ func readATS(from string, airframes *airframesResult, arinc622 string) (atsMessa
 			}
 		}
 	}
-	return readLibacars(arinc622)
+	return readLibacars(from, arinc622)
 }
 
 // cpdlcReading is one way of reading the bytes of a CPDLC message.
@@ -76,7 +79,7 @@ func readCPDLC(from string, raw map[string]any) (atsMessage, bool) {
 	// Some bytes read both as a message from the aircraft and as one to it.
 	// Who sent the block settles that.
 	if c.Ambiguous && other != nil {
-		sent := map[string]string{fromAircraft: "downlink", fromTower: "uplink"}[from]
+		sent := sentDirection[from]
 		if sent == other.Direction {
 			reading, other = *other, &c.cpdlcReading
 		}
@@ -109,7 +112,7 @@ func readCPDLC(from string, raw map[string]any) (atsMessage, bool) {
 	if !c.CRCOK {
 		m.lines = append(m.lines, "(damaged: the checksum does not match)")
 	}
-	m.acknowledgement = c.CRCOK && c.Complete && other == nil && isAcknowledgement(reading.texts())
+	m.acknowledgement = c.CRCOK && c.Complete && other == nil && sentDirection[from] == reading.Direction && isAcknowledgement(reading.texts())
 	return m, true
 }
 
@@ -136,7 +139,7 @@ type libacarsCPDLC struct {
 	} `json:"atc_uplink_msg_element_id_seq"`
 }
 
-func readLibacars(arinc622 string) (atsMessage, bool) {
+func readLibacars(from, arinc622 string) (atsMessage, bool) {
 	var l struct {
 		CRCOK bool `json:"crc_ok"`
 		CPDLC struct {
@@ -179,7 +182,7 @@ func readLibacars(arinc622 string) (atsMessage, bool) {
 		if len(texts) == 0 {
 			return atsMessage{}, false
 		}
-		m = atsMessage{kind: kindCPDLC, lines: []string{"CPDLC " + cpdlcFrom[direction]}, acknowledgement: l.CRCOK && isAcknowledgement(texts)}
+		m = atsMessage{kind: kindCPDLC, lines: []string{"CPDLC " + cpdlcFrom[direction]}, acknowledgement: l.CRCOK && sentDirection[from] == direction && isAcknowledgement(texts)}
 		if ref := message.Header.MRN; ref != nil {
 			m.lines = append(m.lines, fmt.Sprintf("In reply to message %d", *ref))
 		}
