@@ -265,12 +265,6 @@ func (d DiscordReceiver) Send(m APMessage) error {
 		keys = append(keys, k)
 	}
 
-	// A renamed field is in the message twice; list it once.
-	for name, old := range renamedFields {
-		if _, both := m[name]; both {
-			keys = slices.DeleteFunc(keys, func(k string) bool { return k == old })
-		}
-	}
 	sort.Strings(keys)
 	var embeds []DiscordEmbed
 	var title, content, signature string
@@ -281,6 +275,13 @@ func (d DiscordReceiver) Send(m APMessage) error {
 		}
 	} else {
 		ordered := slices.Clone(keys)
+		// A renamed field is in the message twice; list it once. keys has both,
+		// so that the embed options can still name the old one.
+		for name, old := range renamedFields {
+			if _, both := m[name]; both {
+				ordered = slices.DeleteFunc(ordered, func(k string) bool { return k == old })
+			}
+		}
 		slices.SortStableFunc(ordered, func(a, b string) int {
 			return listRank(a) - listRank(b)
 		})

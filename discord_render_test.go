@@ -56,3 +56,27 @@ func TestADSBExchangeTimeIsInSeconds(t *testing.T) {
 		t.Errorf("APITimestamp = %v", got["ADSBExchangeAnnotator.APITimestamp"])
 	}
 }
+
+// An old field name still colors the embed for one release, though the list of
+// fields shows the value once.
+func TestDiscordColorByOldFieldName(t *testing.T) {
+	p := ACARSProcessorPrefix
+	m := APMessage{p + "SignalLeveldB": 42.0, "Tar1090Annotator.GroundSpeedKnots": 250.0}
+	addOldNames(m)
+	for name, tc := range map[string]struct {
+		receiver DiscordReceiver
+		want     int
+	}{
+		"gradient": {DiscordReceiver{EmbedColorGradientField: p + "SignalLeveldBm"}, rgbForInt(42)},
+		"facet":    {DiscordReceiver{EmbedColorFacetFields: []string{"Tar1090Annotator.GsFIXME"}}, rgbForString("250")},
+	} {
+		tc.receiver.Embed = true
+		got := discordPayloadOf(t, tc.receiver, m).Embeds[0]
+		if got.Color != tc.want {
+			t.Errorf("%s: color = %d, want %d", name, got.Color, tc.want)
+		}
+		if strings.Contains(got.Description, "SignalLeveldBm") || strings.Contains(got.Description, "GsFIXME") {
+			t.Errorf("%s: old name listed: %s", name, got.Description)
+		}
+	}
+}
