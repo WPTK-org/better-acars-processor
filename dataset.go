@@ -17,7 +17,9 @@ func fetchDataset(address, path string, limit int64, valid func([]byte) error) e
 		return err
 	}
 	tagPath := path + ".etag"
-	if exists(path) {
+	// The ETag is sent only for a copy that can be used: a damaged one has to be
+	// downloaded again, not confirmed.
+	if cached, err := os.ReadFile(path); err == nil && valid(cached) == nil {
 		if tag, err := os.ReadFile(tagPath); err == nil && len(tag) > 0 {
 			req.Header.Set("If-None-Match", string(tag))
 		}
@@ -58,6 +60,10 @@ func writeAtomic(path string, data []byte) (err error) {
 		}
 	}()
 	_, err = f.Write(data)
+	if err == nil {
+		// On disk before it takes the old copy's place.
+		err = f.Sync()
+	}
 	if err = errors.Join(err, f.Close()); err != nil {
 		return err
 	}

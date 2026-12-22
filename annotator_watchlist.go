@@ -2,11 +2,15 @@ package main
 
 import (
 	"bytes"
+	"cmp"
+	"crypto/sha256"
 	"encoding/csv"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -34,7 +38,7 @@ type WatchlistAnnotator struct {
 	Path string `json:",omitempty"`
 	// Address to download the list from, such as https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv. The list is under its own licence: see THIRD_PARTY_DATA.md.
 	URL string `json:",omitempty" default:"https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv"`
-	// Where a downloaded list is kept, so that it is there after a restart and when the service is not. Unset means plane-alert-db.csv beside the config file.
+	// Where a downloaded list is kept, so that it is there after a restart and when the service is not. Unset means plane-alert-db.csv beside the config file. A mark of the URL is added to the name, as in plane-alert-db-1a2b3c4d.csv.
 	CacheFile string `json:",omitempty" default:"plane-alert-db.csv"`
 	// How often to look for a new list, in hours. Unset means 168, a week.
 	RefreshHours int `json:",omitempty" jsonschema:"default=168,minimum=0" default:"168"`
@@ -154,15 +158,16 @@ func (w *watchlistState) Close() error {
 	return nil
 }
 
-// file is where the list is read from.
+// file is where the list is read from. A downloaded list's name carries a mark
+// of its address, so that a list from one is never taken for another's.
 func (a WatchlistAnnotator) file() string {
 	if a.Path != "" {
 		return besideConfig(a.Path)
 	}
-	if a.CacheFile != "" {
-		return besideConfig(a.CacheFile)
-	}
-	return besideConfig(watchlistCacheFile)
+	name := cmp.Or(a.CacheFile, watchlistCacheFile)
+	ext := filepath.Ext(name)
+	mark := sha256.Sum256([]byte(a.URL))
+	return besideConfig(strings.TrimSuffix(name, ext) + "-" + hex.EncodeToString(mark[:4]) + ext)
 }
 
 func (a WatchlistAnnotator) refresh() time.Duration {

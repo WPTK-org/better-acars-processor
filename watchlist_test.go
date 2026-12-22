@@ -83,7 +83,7 @@ func TestWatchlistFromAURL(t *testing.T) {
 	}
 	// An old copy is refreshed in the background, and close waits for it.
 	old := time.Now().Add(-48 * time.Hour)
-	if err := os.Chtimes(a.CacheFile, old, old); err != nil {
+	if err := os.Chtimes(a.file(), old, old); err != nil {
 		t.Fatal(err)
 	}
 	s := newStore()

@@ -81,8 +81,8 @@ an existing config behaves as before.
 - New `Annotate.Label` annotator (`LabelDescription`), and `group:NAME` entries
   in label lists.
 - New `Annotate.Watchlist` annotator. With `URL` it downloads a list and keeps
-  a copy (`plane-alert-db.csv`) beside the config file, which must then be
-  writable.
+  a copy (`plane-alert-db-<mark of the URL>.csv`) beside the config file, which
+  must then be writable.
 - New filter options `WatchlistHit` and `WatchlistCategories`.
 - New `Redact` step member, off unless `Enabled`.
 - A `Public` receiver now also starts without `AllowUnredactedPublic` when
