@@ -25,6 +25,9 @@ func ConfigureLogging() {
 		DisableColors:    !colorOutput(),
 		DisableTimestamp: config.ACARSProcessorSettings.LogHideTimestamps,
 	})
+	if config.ACARSProcessorSettings.LogFormat == "json" {
+		log.SetFormatter(&log.JSONFormatter{DisableTimestamp: config.ACARSProcessorSettings.LogHideTimestamps})
+	}
 	loglevel := strings.ToLower(config.ACARSProcessorSettings.LogLevel)
 	if l, err := log.ParseLevel(loglevel); err == nil {
 		log.SetLevel(l)
@@ -136,6 +139,9 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 	if _, err := log.ParseLevel(s.LogLevel); err != nil && s.LogLevel != "" {
 		fail("LogLevel %q is not one of trace, debug, info, warn, error, fatal, panic", s.LogLevel)
 	}
+	if f := s.LogFormat; f != "" && f != "text" && f != "json" {
+		fail("LogFormat %q is not text or json", f)
+	}
 	if _, err := time.LoadLocation(s.Timezone); err != nil {
 		fail("Timezone %q is not a time zone name such as America/New_York", s.Timezone)
 	}
@@ -240,6 +246,8 @@ type ACARSProcessorSettings struct {
 	ProfilingPort int `json:",omitempty" jsonschema:"default=0,minimum=0,maximum=65535" default:"0"`
 	// How many messages to queue. If your steps take a long time, recommend no less than 1000. Works out to about 1KB memory used per message (this may become outdated).
 	MessageQueueSize int `json:",omitempty" jsonschema:"default=1000,minimum=0" default:"1000"`
+	// How log lines are written: text, or json with one object per line and never any colour.
+	LogFormat string `json:",omitempty" jsonschema:"default=text,enum=text,enum=json" default:"text"`
 	// Whether to refrain from printing timestamps in logs.
 	LogHideTimestamps bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// ACARSHub connection settings.

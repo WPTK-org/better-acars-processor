@@ -20,7 +20,7 @@ var (
 // so or applyDefaults finds a terminal.
 func colorOutput() bool {
 	on := config.ACARSProcessorSettings.ColorOutput
-	return on != nil && *on
+	return on != nil && *on && config.ACARSProcessorSettings.LogFormat != "json"
 }
 
 // Render n strings using c color, returning a string with color escape sequences

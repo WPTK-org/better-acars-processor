@@ -219,6 +219,15 @@
           "description": "How many messages to queue. If your steps take a long time, recommend no less than 1000. Works out to about 1KB memory used per message (this may become outdated).",
           "default": 1000
         },
+        "LogFormat": {
+          "type": "string",
+          "enum": [
+            "text",
+            "json"
+          ],
+          "description": "How log lines are written: text, or json with one object per line and never any colour.",
+          "default": "text"
+        },
         "LogHideTimestamps": {
           "type": "boolean",
           "description": "Whether to refrain from printing timestamps in logs.",

@@ -26,6 +26,8 @@ ACARSProcessorSettings:
     ProfilingPort: 0
     # How many messages to queue. If your steps take a long time, recommend no less than 1000. Works out to about 1KB memory used per message (this may become outdated).
     MessageQueueSize: 1000
+    # How log lines are written: text, or json with one object per line and never any colour.
+    LogFormat: text
     # Whether to refrain from printing timestamps in logs.
     LogHideTimestamps: false
     # ACARSHub connection settings.
