@@ -12,9 +12,6 @@ import (
 
 	log "github.com/sirupsen/logrus"
 	"gorm.io/gorm"
-
-	"net/http"
-	_ "net/http/pprof"
 )
 
 var (
@@ -72,10 +69,10 @@ func main() {
 	}
 	log.Info(Content("better-acars-processor %s (commit %s, built %s)", version, commit, date))
 	if config.ACARSProcessorSettings.ProfilingPort != 0 {
-		addr := fmt.Sprintf("localhost:%d", config.ACARSProcessorSettings.ProfilingPort)
-		log.Info(Content("Enabling debug profiling on http://%s", addr))
+		server := profilingServer(config.ACARSProcessorSettings.ProfilingPort)
+		log.Info(Content("Enabling debug profiling on http://%s", server.Addr))
 		go func() {
-			log.Println(http.ListenAndServe(addr, nil))
+			log.Error(Attention("profiling stopped: %v", server.ListenAndServe()))
 		}()
 	}
 	// Cancelled on the first signal from the OS, which also stops the calls in

@@ -77,6 +77,8 @@ The tagged commit must be on `main`. Release notes are in
   so files and `docker logs` get no escape codes. `true` and `false` force it on
   or off. Copies of the old example config set `true`; remove that line to get
   the new behaviour.
+- The profiler listens on `127.0.0.1` only. The old example config set
+  `ProfilingPort: 6060`, which turns it on; remove that line unless you want it.
 - `AboveSignaldB: 0` and `BelowSignaldB: 0` are now used. They were ignored.
 
 ## Unreleased: outside calls, receivers and lookups

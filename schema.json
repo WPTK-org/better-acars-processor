@@ -195,7 +195,7 @@
           "type": "integer",
           "maximum": 65535,
           "minimum": 0,
-          "description": "Port to listen on for profiling (example: http://localhost:6060/debug/pprof/heap)",
+          "description": "Debugging only: a port to serve the Go profiler on, to this machine only (example: http://127.0.0.1:6060/debug/pprof/heap). 0 is off.",
           "default": 0
         },
         "MessageQueueSize": {
