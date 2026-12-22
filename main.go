@@ -68,7 +68,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := LoadSavedMessages(ctx, interactive); err != nil {
-		log.Fatal(Attention("unable to initialize database: %s", err))
+		log.Fatal(Attention("unable to start: %s", err))
 	}
 
 	<-ctx.Done()

@@ -7,6 +7,7 @@ require (
 	github.com/adrg/strutil v0.3.1
 	github.com/fatih/color v1.19.0
 	github.com/ghodss/yaml v1.0.0
+	github.com/go-sql-driver/mysql v1.11.0
 	github.com/invopop/jsonschema v0.14.0
 	github.com/jftuga/geodist v1.1.0
 	github.com/mattn/go-mastodon v0.0.13
@@ -25,7 +26,6 @@ require (
 	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
 	github.com/buger/jsonparser v1.6.1 // indirect
-	github.com/go-sql-driver/mysql v1.11.0 // indirect
 	github.com/gorilla/websocket v1.5.3 // indirect
 	github.com/jinzhu/inflection v1.0.0 // indirect
 	github.com/jinzhu/now v1.1.5 // indirect

@@ -76,6 +76,16 @@ func decodeLine(line []byte) (any, error) {
 	return nil, errors.New("neither an ACARS nor a VDLM2 message")
 }
 
+// save stores a new message, if the database is enabled.
+func save(message any) {
+	if !config.ACARSProcessorSettings.Database.Enabled {
+		return
+	}
+	if err := db.Create(message).Error; err != nil {
+		log.Error(Attention("unable to save a message: %v", err))
+	}
+}
+
 // ingest decodes one line and queues the message.
 func ingest(source string, line []byte, queue chan APMessageQeueueItem) {
 	message, err := decodeLine(line)
@@ -94,7 +104,7 @@ func ingest(source string, line []byte, queue chan APMessageQeueueItem) {
 		}
 		kind, text = "acars", m.MessageText
 		item.APMessage = m.Prepare()
-		db.Create(m)
+		save(m)
 		item.ACARSMessage = *m
 	case *VDLM2Message:
 		acars := m.VDL2.AVLC.ACARS
@@ -104,7 +114,7 @@ func ingest(source string, line []byte, queue chan APMessageQeueueItem) {
 		}
 		kind, text = "vdlm2", acars.MessageText
 		item.APMessage = m.Prepare()
-		db.Create(m)
+		save(m)
 		item.VDLM2Message = *m
 	}
 	log.Info(Content("new %s message received ending in \"", kind),

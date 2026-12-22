@@ -16,8 +16,6 @@ var (
 	EmptyFilter = FilterStep{}
 	EmptyAnnotator = AnnotateStep{}
 	EmptyReceiver = ReceiverStep{}
-	EmptyACARSMessage = ACARSMessage{}
-	EmptyVDLM2Message = VDLM2Message{}
 )
 
 // Reads ACARS-Processor messages, filters annotates and
@@ -91,12 +89,12 @@ func HandleAPMessageQueue(apm chan APMessageQeueueItem) {
 				Note("%.2f seconds", time.Since(start).Seconds()),
 				Content(" to process and was ingested "),
 				Note("%.2f seconds ago", time.Since(msgts).Seconds()))
-			if !(reflect.DeepEqual(message.ACARSMessage, EmptyACARSMessage)) {
+			if message.ACARSMessage.ID != 0 {
 				message.ACARSMessage.ProcessingFinishedAt = time.Now()
 				message.ACARSMessage.Processed = true
 				db.Updates(&message.ACARSMessage)
 			}
-			if !(reflect.DeepEqual(message.VDLM2Message, EmptyVDLM2Message)) {
+			if message.VDLM2Message.ID != 0 {
 				message.VDLM2Message.ProcessingFinishedAt = time.Now()
 				message.VDLM2Message.Processed = true
 				db.Updates(&message.VDLM2Message)
