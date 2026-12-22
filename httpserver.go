@@ -139,7 +139,7 @@ func serveHTTP(ctx context.Context, listener net.Listener, handler http.Handler)
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 	stopped := make(chan struct{})
-	go func() {
+	go func() { //nolint:gosec // ctx is done by then, and the grace must outlive it
 		defer close(stopped)
 		<-ctx.Done()
 		grace, cancel := context.WithTimeout(context.Background(), time.Second)

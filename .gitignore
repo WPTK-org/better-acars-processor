@@ -9,3 +9,4 @@ __debug*
 messages.db*
 heap*
 profile*
+dist/

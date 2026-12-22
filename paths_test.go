@@ -3,6 +3,8 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -51,5 +53,74 @@ func TestBesideConfig(t *testing.T) {
 	touch(t, "messages.db")
 	if got := besideConfig("./messages.db"); got != "./messages.db" {
 		t.Errorf("existing database: %q", got)
+	}
+}
+
+// The image used to read /config.yaml. One still mounted there is read, with a
+// warning, and a new database goes to the folder the program can write.
+func TestOldContainerConfigPlace(t *testing.T) {
+	for _, c := range []struct {
+		config, workDir string
+		warns           bool
+	}{
+		{"/config.yaml", "/data", true},
+		{"config.yaml", "/data", false},
+		{"/data/config.yaml", "/data", false},
+		{"/config.yaml", "/", false},
+		{"/config.yaml", "/home/someone", false},
+	} {
+		notice := oldConfigNotice(c.config, c.workDir)
+		if (notice != "") != c.warns {
+			t.Errorf("%s in %s: notice %q", c.config, c.workDir, notice)
+		}
+		if c.warns && !strings.Contains(notice, "/data/config.yaml") {
+			t.Errorf("the notice does not say where to move it: %q", notice)
+		}
+	}
+}
+
+// A database left where the old image kept it is not passed over for a new,
+// empty one.
+func TestStrandedDatabase(t *testing.T) {
+	for name, c := range map[string]struct {
+		configured, resolved, workDir string
+		files                         []string
+		stops                         bool
+	}{
+		"old place, mounted":        {"./messages.db", "./messages.db", "/data", []string{"/messages.db"}, true},
+		"config moved, still there": {"./messages.db", "/data/messages.db", "/data", []string{"/messages.db"}, true},
+		"other name":                {"db/acars.db", "db/acars.db", "/data", []string{"/db/acars.db"}, true},
+		"already moved":             {"./messages.db", "./messages.db", "/data", []string{"/messages.db", "./messages.db"}, false},
+		"nothing left behind":       {"./messages.db", "./messages.db", "/data", nil, false},
+		"asked for by full path":    {"/messages.db", "/messages.db", "/data", []string{"/messages.db"}, false},
+		"in memory":                 {":memory:", ":memory:", "/data", []string{"/:memory:"}, false},
+		"not the container":         {"./messages.db", "./messages.db", "/srv", []string{"/messages.db"}, false},
+	} {
+		err := strandedDatabase(c.configured, c.resolved, c.workDir, func(path string) bool { return slices.Contains(c.files, path) })
+		if (err != nil) != c.stops {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// The notice is given even when the old config cannot be read, as when it
+// belongs to another user.
+func TestOldContainerNoticeWithUnreadableConfig(t *testing.T) {
+	useConfig(t, Config{})
+	t.Chdir(t.TempDir())
+	workDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldDir, oldPath := containerDataDir, configFilePath
+	t.Cleanup(func() { containerDataDir, configFilePath = oldDir, oldPath })
+	// Nothing to read at /config.yaml on a test machine.
+	containerDataDir, configFilePath = filepath.ToSlash(workDir), "/config.yaml"
+	warnings, err := LoadConfig()
+	if err == nil {
+		t.Skip("this machine has a /config.yaml")
+	}
+	if !slices.ContainsFunc(warnings, func(w string) bool { return strings.Contains(w, "/data/config.yaml") }) {
+		t.Errorf("warnings %q with error %v", warnings, err)
 	}
 }

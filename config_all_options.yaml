@@ -34,6 +34,10 @@ ACARSProcessorSettings:
     HTTPServer:
         # Address to serve /healthz, /metrics, /api/messages (the last 200 messages) and /events (the same as they happen) on. Empty is off. There is no login: anyone who can reach an address that is not loopback can read message text and positions. Such an address also has no Host check, so a web page can reach it through DNS rebinding even if it is published only to localhost, as with a container port.
         Address: 127.0.0.1:8080
+    # Refuse HTTP calls to private, loopback and link-local addresses, except those in AllowedPrivateAddresses. Off by default, so webhooks and tar1090 on your own network work.
+    BlockPrivateAddresses: false
+    # Host names, IP addresses or ranges (192.168.1.0/24) that may be called when BlockPrivateAddresses is on.
+    AllowedPrivateAddresses: []
     # ACARSHub connection settings.
     ACARSHub:
         # ACARS-specific settings when connecting to ACARSHub.

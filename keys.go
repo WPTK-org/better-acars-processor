@@ -252,6 +252,9 @@ func stepWarnings(c Config) (warnings []string) {
 				}
 			}
 		}
+		if u := step.Send.Discord.URL; u != "" && !strings.HasPrefix(u, "file:") && !isDiscordWebhook(u) {
+			warnings = append(warnings, fmt.Sprintf("step %d: Discord: URL is not a Discord webhook address (https://discord.com/api/webhooks/...)", i+1))
+		}
 		sends = sends || slices.ContainsFunc(step.Send.modules(), Receiver.Configured)
 	}
 	warnings = append(warnings, unknownFieldWarnings(c)...)

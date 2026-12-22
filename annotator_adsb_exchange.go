@@ -14,7 +14,7 @@ import (
 )
 
 var adsbapiv2 = "https://adsbexchange-com1.p.rapidapi.com/v2/%s" // replaced in tests
-const adsbapikeyheader = "x-rapidapi-key"
+const adsbapikeyheader = "x-rapidapi-key"                        //nolint:gosec // a header name
 
 type ADSBExchangeAnnotator struct {
 	// APIKey provided by signing up at ADSB-Exchange.

@@ -255,6 +255,18 @@
           "$ref": "#/$defs/HTTPServerConfig",
           "description": "Health check, metrics and recent messages over HTTP."
         },
+        "BlockPrivateAddresses": {
+          "type": "boolean",
+          "description": "Refuse HTTP calls to private, loopback and link-local addresses, except those in AllowedPrivateAddresses. Off by default, so webhooks and tar1090 on your own network work.",
+          "default": false
+        },
+        "AllowedPrivateAddresses": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Host names, IP addresses or ranges (192.168.1.0/24) that may be called when BlockPrivateAddresses is on."
+        },
         "ACARSHub": {
           "$ref": "#/$defs/ACARSHubConfig",
           "description": "ACARSHub connection settings."

@@ -17,5 +17,5 @@ func UpdateFile(filePath string, contents []byte) (changed bool, err error) {
 	if err == nil && bytes.Equal(current, contents) {
 		return false, nil
 	}
-	return true, os.WriteFile(filePath, contents, 0o644)
+	return true, os.WriteFile(filePath, contents, 0o644) //nolint:gosec // generated files of a source checkout
 }

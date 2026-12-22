@@ -80,9 +80,19 @@ func TestDatabaseBackupIsRenamedWhenDone(t *testing.T) {
 	if err := migrate(); err != nil {
 		t.Fatal(err)
 	}
+	// SQLite names the database in full, which on Windows need not be spelled as
+	// the test's path is (RUNNER~1), so the folders are compared as files.
 	found := backups(t, path)
-	if len(found) != 1 || target != found[0]+".partial" {
-		t.Errorf("written to %q, backups = %v", target, found)
+	if len(found) != 1 || filepath.Base(target) != filepath.Base(found[0])+".partial" {
+		t.Fatalf("written to %q, backups = %v", target, found)
+	}
+	wrote, err := os.Stat(filepath.Dir(target))
+	if err != nil {
+		t.Fatal(err)
+	}
+	beside, err := os.Stat(filepath.Dir(path))
+	if err != nil || !os.SameFile(wrote, beside) {
+		t.Errorf("written to %q, not beside %q", target, path)
 	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
 		t.Errorf("the unfinished name is still there: %v", err)

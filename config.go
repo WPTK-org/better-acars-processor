@@ -44,16 +44,24 @@ const exitConfig = 78
 // LoadConfig reads configFilePath into config. The warnings are things to fix
 // that do not stop the program; err lists everything that does.
 func LoadConfig() (warnings []string, err error) {
+	// Said first, so that it is there when the old file cannot be read, such as
+	// by the container's user.
+	if workDir, err := os.Getwd(); err == nil {
+		if notice := oldConfigNotice(configFilePath, workDir); notice != "" {
+			warnings = append(warnings, notice)
+		}
+	}
+
 	cb, err := os.ReadFile(configFilePath)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("config file %q not found: copy config_example.yaml or pass -c: %w", configFilePath, err)
+		return warnings, fmt.Errorf("config file %q not found: copy config_example.yaml or pass -c: %w", configFilePath, err)
 	}
 	if err != nil {
-		return nil, err
+		return warnings, err
 	}
 
 	// Replace environment variables, if present
-	warnings = unsetVariables(string(cb))
+	warnings = append(warnings, unsetVariables(string(cb))...)
 	envEvalYaml, err := envsubst.EvalEnv(string(cb))
 	if err != nil {
 		return warnings, fmt.Errorf("unable to replace environment variables: %w", err)
@@ -146,6 +154,9 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 	}
 	if _, err := time.LoadLocation(s.Timezone); err != nil {
 		fail("Timezone %q is not a time zone name such as America/New_York", s.Timezone)
+	}
+	if err := checkAllowedAddresses(s.AllowedPrivateAddresses); err != nil {
+		errs = errors.Join(errs, err)
 	}
 	switch s.Database.Type {
 	case "", "sqlite":
@@ -305,6 +316,10 @@ type ACARSProcessorSettings struct {
 	LogHideTimestamps bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Health check, metrics and recent messages over HTTP.
 	HTTPServer HTTPServerConfig `json:",omitempty"`
+	// Refuse HTTP calls to private, loopback and link-local addresses, except those in AllowedPrivateAddresses. Off by default, so webhooks and tar1090 on your own network work.
+	BlockPrivateAddresses bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+	// Host names, IP addresses or ranges (192.168.1.0/24) that may be called when BlockPrivateAddresses is on.
+	AllowedPrivateAddresses []string `json:",omitempty"`
 	// ACARSHub connection settings.
 	ACARSHub ACARSHubConfig `jsonschema:"required"`
 }

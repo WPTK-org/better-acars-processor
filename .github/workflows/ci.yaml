@@ -106,17 +106,92 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      # Build only, so a broken Dockerfile is found before a release tag.
+      - uses: docker/setup-buildx-action@v4.4.1
+      # Build only, so a broken Dockerfile is found before a release tag. The
+      # same platforms as a release, cross-compiled without emulation.
       - uses: docker/build-push-action@v7.4.0
         with:
           context: .
+          platforms: linux/amd64,linux/arm64,linux/arm/v7
           push: false
+
+  binaries:
+    name: release binaries build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # The cache is safe here: a snapshot publishes nothing, and the release
+      # workflow builds without it.
+      - uses: actions/setup-go@v7.1.0 # zizmor: ignore[cache-poisoning]
+        with:
+          go-version-file: go.mod
+      # A snapshot builds what a release would and publishes nothing, so a
+      # broken .goreleaser.yaml is found before a release tag.
+      - uses: goreleaser/goreleaser-action@v7.3.0
+        with:
+          version: v2.20.6
+          args: check
+      - uses: goreleaser/goreleaser-action@v7.3.0
+        with:
+          version: v2.20.6
+          args: release --snapshot --clean
+      - name: Check the checksums
+        run: cd dist && sha256sum --check --strict SHA256SUMS
+
+  windows:
+    name: build, vet, test, service (Windows)
+    runs-on: windows-2025
+    permissions:
+      contents: read
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./...
+      # Installs the program as a real service, starts it and stops it again.
+      - name: Run as a service
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'service'
+          New-Item -ItemType Directory $dir | Out-Null
+          go build -o "$dir\better-acars-processor.exe" .
+          Set-Content "$dir\config.yaml" 'Steps: []'
+          New-Service -Name bap-ci -BinaryPathName "`"$dir\better-acars-processor.exe`" -c `"$dir\config.yaml`"" | Out-Null
+          try {
+            Start-Service bap-ci
+            Start-Sleep -Seconds 5
+            if ((Get-Service bap-ci).Status -ne 'Running') { throw 'the service did not stay running' }
+            Stop-Service bap-ci
+            (Get-Service bap-ci).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(40))
+            $code = (Get-CimInstance Win32_Service -Filter "Name='bap-ci'").ExitCode
+            if ($code -ne 0) { throw "the service stopped with code $code" }
+            if (-not (Select-String -Quiet 'better-acars-processor' "$dir\better-acars-processor.log")) {
+              throw 'the service wrote no log'
+            }
+          } finally {
+            Get-Content "$dir\better-acars-processor.log" -ErrorAction SilentlyContinue
+            sc.exe delete bap-ci
+          }
 
   # The one required check. It fails if any job above failed or was skipped.
   ci:
     name: ci
     if: always()
-    needs: [test, lint, licenses, workflows, image]
+    needs: [test, lint, licenses, workflows, image, binaries, windows]
     runs-on: ubuntu-24.04
     permissions: {}
     steps:

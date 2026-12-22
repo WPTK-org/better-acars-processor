@@ -14,6 +14,58 @@ release leaves it alone. Any other `v*` tag name fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Unreleased: outbound addresses
+
+- A Discord `URL` that is not a Discord webhook address
+  (`https://discord.com/api/webhooks/...`) is now warned about at the start. It
+  is still used.
+- New, off unless set: `ACARSProcessorSettings.BlockPrivateAddresses: true`
+  refuses HTTP calls to private, loopback and link-local addresses. List what
+  you do use on your network, such as tar1090, in `AllowedPrivateAddresses`
+  (host names, addresses or ranges). With an HTTP proxy, only the proxy's
+  address is checked.
+
+## Unreleased: container
+
+- The image has a health check. It does nothing until you set
+  `ACARSProcessorSettings.HTTPServer.Address` (`127.0.0.1:8080` stays inside
+  the container). Then the container is unhealthy while a source has been
+  disconnected for over 2 minutes. No messages is not a failure. It reads the
+  config the same way the program does without flags: if you name another file,
+  use `ACARS_PROCESSOR_CONFIG` rather than `-c`.
+- Release images are built for `linux/amd64`, `linux/arm64` and
+  `linux/arm/v7`.
+- The container runs as user `10001`, not root, and works in `/data`. It reads
+  `/data/config.yaml`, and a new database with a relative path is created in
+  `/data`.
+- Mount a folder at `/data` instead of the file at `/config.yaml`, and give it
+  to that user. With your config and any database in `./data`:
+
+  ```bash
+  sudo chown -R 10001:10001 ./data
+  ```
+
+  ```yaml
+  volumes:
+    - ./data:/data
+  ```
+
+  If you keep the database somewhere else (an absolute `SQLiteDatabasePath`),
+  `chown` that folder too: a volume that the old image wrote belongs to root,
+  and the program cannot open it. Files named by `file:` settings, and Compose
+  secrets, must be readable by user 10001. For a named volume:
+
+  ```bash
+  docker run --rm -v yourvolume:/data alpine chown -R 10001:10001 /data
+  ```
+
+- A config still mounted at `/config.yaml` is read, with a warning, when there
+  is no `/data/config.yaml`.
+- A database mounted at `/messages.db` is **not** found by a relative path any
+  more. When there is one, and `SQLiteDatabasePath` would create a new database
+  in `/data`, the program stops and says so. Move the database (with its `-wal`
+  and `-shm` files) into the folder mounted at `/data`, owned by user 10001.
+
 ## Unreleased: inputs, ADS-B providers and routes
 
 - The `Tar1090` and `ADSB` annotators you already use now cache what they were
@@ -71,6 +123,7 @@ The tagged commit must be on `main`. Release notes are in
   page can reach it through DNS rebinding even if it is published only to
   localhost. A loopback address only answers requests
   that name it as `localhost`, `127.0.0.1` or `::1`.
+
 
 ## Unreleased: one message path
 

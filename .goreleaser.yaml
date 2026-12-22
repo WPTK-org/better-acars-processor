@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+# Makes the release binaries, SHA256SUMS and the release notes. It publishes
+# nothing: the release workflow creates the draft, and images are built by
+# docker/build-push-action. See RELEASING.md.
+version: 2
+
+project_name: better-acars-processor
+
+builds:
+  - env:
+      - CGO_ENABLED=0
+    goos: [linux, windows, darwin]
+    goarch: [amd64, arm64, arm]
+    goarm: ["7"]
+    ignore:
+      - { goos: windows, goarch: arm }
+      - { goos: darwin, goarch: arm }
+    # The files are the release assets, so they carry the platform and sit
+    # together in dist/.
+    binary: >-
+      better-acars-processor-{{ .Os }}-{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}
+    no_unique_dist_dir: true
+    # The same commit and Go version give the same bytes wherever it is built,
+    # so no build path or build time goes in.
+    flags:
+      - -trimpath
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    ldflags:
+      - -s -w
+      - -X main.version={{ if .IsSnapshot }}{{ .Version }}{{ else }}{{ .Tag }}{{ end }}
+      - -X main.commit={{ .FullCommit }}
+      - -X main.date={{ .CommitDate }}
+
+archives:
+  - formats: [binary]
+    name_template: "{{ .Binary }}"
+
+checksum:
+  name_template: SHA256SUMS
+  algorithm: sha256
+
+changelog:
+  use: git
+  abbrev: 7
+  sort: asc
+  filters:
+    exclude:
+      - "^Merge "
