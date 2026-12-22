@@ -134,8 +134,10 @@ in it.
 
 - Discord: Calls a Discord webhook to post messages in a channel.
 
-- Custom Webhook: Calls a webhook however you want - See
-  [below for usage](#available-filters)
+- Custom Webhook: Calls a webhook however you want. See
+  [templating](#templating-for-receivers), and
+  [the recipes](docs/webhook-recipes.md) for ntfy, Pushover, Loki, InfluxDB and
+  OpenSearch.
 
 #### Templating for Receivers
 
