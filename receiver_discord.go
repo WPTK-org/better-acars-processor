@@ -44,8 +44,14 @@ type DiscordReceiver struct {
 }
 
 type DiscordWebhookMessage struct {
-	Content string         `json:"content,omitempty"`
-	Embeds  []DiscordEmbed `json:"embeds,omitempty"`
+	Content         string                 `json:"content,omitempty"`
+	Embeds          []DiscordEmbed         `json:"embeds,omitempty"`
+	AllowedMentions DiscordAllowedMentions `json:"allowed_mentions"`
+}
+
+// DiscordAllowedMentions lists who a message may ping.
+type DiscordAllowedMentions struct {
+	Parse []string `json:"parse"`
 }
 
 type DiscordEmbed struct {
@@ -123,7 +129,9 @@ func (d DiscordReceiver) Send(m APMessage) error {
 			v := m[key]
 			if d.FormatText &&
 				v != "" && textField {
-				v = fmt.Sprintf("```%s```", v)
+				// Break up backticks so the text cannot close the fence.
+				text := strings.ReplaceAll(fmt.Sprintf("%v", v), "``", "`\u200b`")
+				v = fmt.Sprintf("```%s```", text)
 			}
 			if linkField && v != "" {
 				///////////////////////// kawaii ^.*
@@ -207,6 +215,9 @@ func (d DiscordReceiver) Send(m APMessage) error {
 		Content: title + content,
 		// This will be an empty slice if embeds are not enabled
 		Embeds: embeds,
+		// The text comes from the radio: ping nobody. Empty, not nil, so
+		// that it is sent as [] and not null.
+		AllowedMentions: DiscordAllowedMentions{Parse: []string{}},
 	}
 
 	err := json.NewEncoder(&buff).Encode(message)
