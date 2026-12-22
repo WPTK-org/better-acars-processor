@@ -333,6 +333,9 @@ func stepWarnings(c Config) (warnings []string) {
 	}
 	sends = sends || slices.ContainsFunc(c.Digest.Send.modules(), Receiver.Configured)
 	warnings = append(warnings, unknownFieldWarnings(c)...)
+	if c.ACARSProcessorSettings.ACARSHub.Intake.KeepPartialBlocks {
+		warnings = append(warnings, "ACARSHub.Intake.KeepPartialBlocks is on: partial messages can affect filter results")
+	}
 	if !sends {
 		warnings = append(warnings, "no receiver is configured, so messages go nowhere")
 	}

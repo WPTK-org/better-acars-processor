@@ -245,7 +245,7 @@ ACARSProcessorSettings:
                 - SQ
             # Drop blocks the decoder received out of sequence. When kept (the default) they are marked partial.
             DropOutOfSequence: false
-            # Keep blocks that are only part of a longer message, marked partial. By default only whole messages are kept.
+            # Keep parts of longer messages as well as whole messages, and mark them as partial. A partial message holds only some of the text, so it can affect filter results: a filter that looks for words can miss them, and one that compares messages can treat the parts and the whole differently. Off by default.
             KeepPartialBlocks: false
             # Keep blocks the decoder reports as repeats of a block already received.
             KeepDuplicateBlocks: false

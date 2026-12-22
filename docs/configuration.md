@@ -66,6 +66,11 @@ Messages are the JSON the decoders write, under
   each with its own `Tag`.
 - `Intake` says which messages are kept. By default partial and repeated blocks,
   frames without ACARS text and labels `_d`, `Q0` and `SQ` are dropped.
+- `Intake.KeepPartialBlocks: true` also keeps blocks that are only part of a
+  longer message, with `ACARSProcessor.Partial` set. **Partial messages can
+  affect filter results:** a filter sees only that part of the text, so it can
+  miss a word, or pass a fragment that the whole message would not. The program
+  warns at startup while it is on.
 
 ## Filters
 

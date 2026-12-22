@@ -2235,7 +2235,7 @@
         },
         "KeepPartialBlocks": {
           "type": "boolean",
-          "description": "Keep blocks that are only part of a longer message, marked partial. By default only whole messages are kept.",
+          "description": "Keep parts of longer messages as well as whole messages, and mark them as partial. A partial message holds only some of the text, so it can affect filter results: a filter that looks for words can miss them, and one that compares messages can treat the parts and the whole differently. Off by default.",
           "default": false
         },
         "KeepDuplicateBlocks": {
