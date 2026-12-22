@@ -2,13 +2,19 @@ package main
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	log "github.com/sirupsen/logrus"
+	"gorm.io/gorm"
 )
 
 const defaultQueueSize = 1000
+
+// The wait after a saved message could not be loaded.
+const loadRetry = 5 * time.Second
 
 // Messages dropped because the queue was full and there was no database.
 var queueDrops atomic.Uint64
@@ -103,8 +109,18 @@ func (q *messageQueue) feed(ctx context.Context) {
 			continue
 		}
 		item, err := loadSaved(ref)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			log.Error(Attention("saved message %d is gone: %v", ref.id, err))
+			continue
+		}
 		if err != nil {
-			log.Error(Attention("unable to load saved message %d: %v", ref.id, err))
+			log.Error(Attention("unable to load saved message %d, trying again: %v", ref.id, err))
+			// Behind the others, so one bad row does not hold them all.
+			q.later(ref)
+			select {
+			case <-ctx.Done():
+			case <-time.After(loadRetry):
+			}
 			continue
 		}
 		select {

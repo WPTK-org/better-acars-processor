@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 // A saved backlog larger than the queue must not hang startup, and an unset
@@ -112,5 +116,60 @@ func TestFullQueue(t *testing.T) {
 		if got := queueDrops.Load() - before; got != dropped {
 			t.Errorf("enabled %t: dropped %d, want %d", enabled, got, dropped)
 		}
+	}
+}
+
+// failLoads makes the next n queries of the database fail.
+func failLoads(t *testing.T, n int32) *atomic.Int32 {
+	t.Helper()
+	var failed atomic.Int32
+	err := db.Callback().Query().Before("gorm:query").Register("test:fail", func(tx *gorm.DB) {
+		if failed.Load() < n {
+			failed.Add(1)
+			_ = tx.AddError(errors.New("made-up database error"))
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &failed
+}
+
+// A saved message that cannot be loaded is tried again, not forgotten until the
+// next start (B2), and the wait ends on shutdown.
+func TestFeedRetriesFailedLoad(t *testing.T) {
+	for name, failures := range map[string]int32{"one failure": 1, "keeps failing": 1000} {
+		t.Run(name, func(t *testing.T) {
+			useConfig(t, Config{})
+			newTestDB(t)
+			m := ACARSMessage{MessageText: "made up"}
+			if err := db.Create(&m).Error; err != nil {
+				t.Fatal(err)
+			}
+			failed := failLoads(t, failures)
+			q := newMessageQueue(1)
+			// A row that is gone is not tried again.
+			q.later(rowRef{id: m.ID}, rowRef{id: m.ID + 100})
+			ctx, cancel := context.WithCancel(context.Background())
+			go q.feed(ctx)
+			if failures == 1 {
+				if got := nextText(t, q.messages); got != "made up" {
+					t.Errorf("got %q", got)
+				}
+				if ref, ok := q.next(); ok {
+					t.Errorf("still pending: %+v", ref)
+				}
+			} else {
+				for deadline := time.Now().Add(10 * time.Second); failed.Load() == 0 && time.Now().Before(deadline); {
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
+			cancel()
+			select {
+			case <-q.fed:
+			case <-time.After(time.Second):
+				t.Fatal("the feeder did not stop")
+			}
+		})
 	}
 }
