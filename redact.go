@@ -129,8 +129,8 @@ func (r RedactStep) hash(kind, value string) string {
 var flightParts = regexp.MustCompile(`^([A-Z]{3}|[A-Z][A-Z0-9]|[0-9][A-Z])0*([0-9]{1,4}[A-Z]{0,2})$`)
 
 // What may break a flight number or tail code in two: a hyphen, a period, a
-// space, a tab or the end of a line.
-const gap = `(?:\r\n|[-.\s])?`
+// space, a tab or the end of a line, with spaces around it.
+const gap = `(?:[ \t]*\r?\n[ \t]*|[-.\s])?`
 
 // spaced matches the characters of s with any such gaps between them.
 func spaced(s string) string {

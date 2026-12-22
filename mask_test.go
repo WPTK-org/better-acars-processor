@@ -161,6 +161,9 @@ func TestOwnIdentifiersAcrossLinesAreHidden(t *testing.T) {
 		{"", "UA23", "RETURNING AS UA\r\n023 NOW", "023"},
 		{"N12AB", "", "THIS IS N12\r\nAB HERE", "N12"},
 		{"N12AB", "", "THIS IS N\t12AB HERE", "12AB"},
+		{"", "UA23", "RETURNING AS UA \r\n23", "23"},
+		{"", "UA23", "RETURNING AS UA\n 23", "23"},
+		{"N12AB", "", "THIS IS N12 \r\nAB HERE", "N12"},
 	} {
 		sent := sentText(t, &ACARSMessage{AircraftTailCode: c.tail, FlightNumber: c.flight, MessageText: c.text}, RedactStep{Enabled: true})
 		assertHidden(t, c.text, sent, c.secret)
