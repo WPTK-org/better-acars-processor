@@ -72,6 +72,8 @@ func (m MQTTReceiver) info() moduleInfo {
 		if u, err := url.Parse(m.Broker); err != nil || !slices.Contains(mqttSchemes, u.Scheme) || u.Host == "" ||
 			u.Port() == "" && u.Scheme != "ws" && u.Scheme != "wss" {
 			problem("Broker is not an address such as mqtt://broker:1883")
+		} else if u.User != nil {
+			problem("put the user name and password of Broker in Username and Password")
 		}
 	}
 	if p := m.TopicPrefix; strings.ContainsAny(p, "+#") || strings.HasSuffix(p, "/") {

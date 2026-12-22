@@ -302,3 +302,13 @@ func TestMQTTChecks(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// A broker address with a user name or password in it is refused.
+func TestMQTTBrokerUserInfo(t *testing.T) {
+	for _, broker := range []string{"mqtt://made-up:made-up-password@broker:1883", "wss://made-up@broker/mqtt"} {
+		got := (MQTTReceiver{Broker: broker}).info().problems
+		if len(got) != 1 || !strings.Contains(got[0].Error(), "Username and Password") || strings.Contains(got[0].Error(), "made-up-password") {
+			t.Errorf("%s: %v", broker, got)
+		}
+	}
+}
