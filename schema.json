@@ -1009,6 +1009,13 @@
           "type": "object",
           "description": "Filter a message whose text is at least this similar (ex: 0.8 for 80 percent) to one of the newest MaximumLookBehind processed messages."
         },
+        "WordAlerts": {
+          "items": {
+            "$ref": "#/$defs/WordAlert"
+          },
+          "type": "array",
+          "description": "Only process messages in which at least one of these word alerts finds something."
+        },
         "RequireAllTerms": {
           "items": {
             "type": "string",
@@ -2847,6 +2854,54 @@
         "Name",
         "Value"
       ]
+    },
+    "WordAlert": {
+      "properties": {
+        "Words": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Words or phrases to find as whole words, whatever their case. Characters such as / - and + mean themselves."
+        },
+        "Packs": {
+          "items": {
+            "type": "string",
+            "enum": [
+              "emergency",
+              "medical",
+              "diversion",
+              "maintenance"
+            ]
+          },
+          "type": "array",
+          "description": "Built-in word lists to add to Words: emergency, medical, diversion or maintenance."
+        },
+        "Regexes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Regular expressions, matched as written. Start one with (?i) to ignore case."
+        },
+        "SkipLabels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Do not look in messages with these labels."
+        },
+        "ExcludePhrases": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Phrases to leave out of the text before looking, such as no smoking. Matched like Words."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "WordAlert is a set of words to look for in the text of a message."
     }
   }
 }

@@ -369,6 +369,23 @@ Steps:
                 Similarity: 0.9
                 MaximumLookBehind: 100
                 DontFilterIfLonger: true
+            # Only process messages in which at least one of these word alerts finds something.
+            WordAlerts:
+                - # Words or phrases to find as whole words, whatever their case. Characters such as / - and + mean themselves.
+                  Words:
+                    - smoke
+                    - A/C
+                  # Built-in word lists to add to Words: emergency, medical, diversion or maintenance.
+                  Packs:
+                    - medical
+                  # Regular expressions, matched as written. Start one with (?i) to ignore case.
+                  Regexes: []
+                  # Do not look in messages with these labels.
+                  SkipLabels:
+                    - H1
+                  # Phrases to leave out of the text before looking, such as no smoking. Matched like Words.
+                  ExcludePhrases:
+                    - no smoking
             # Require all of these terms to be present or else filter the message.
             RequireAllTerms:
                 - LAV

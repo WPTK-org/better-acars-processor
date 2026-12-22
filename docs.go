@@ -80,6 +80,8 @@ func GenerateDocs() (updated bool) {
 	// One entry, so that its settings are listed.
 	defaultConfig.Steps[0].Filter.Builtin.Fields = []FieldCondition{{}}
 
+	defaultConfig.Steps[0].Filter.Builtin.WordAlerts = []WordAlert{{Packs: []string{"medical"}}}
+
 	defaults.SetDefaults(&defaultConfig)
 	// go-defaults leaves pointers alone.
 	if err := setPointerDefaults(reflect.ValueOf(&defaultConfig).Elem()); err != nil {

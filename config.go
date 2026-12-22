@@ -291,7 +291,12 @@ func compileRegexes(c Config) (errs error) {
 					errs = errors.Join(errs, fmt.Errorf("step %d: Expression: %w", i+1, err))
 				}
 			}
+			var wordPatterns []string
+			for _, a := range builtin.WordAlerts {
+				wordPatterns = append(wordPatterns, a.Regexes...)
+			}
 			for option, terms := range map[string][]string{
+				"WordAlerts":             wordPatterns,
 				"Fields":                 fieldPatterns,
 				"RequireRegexMatches":    builtin.RequireRegexMatches.Terms,
 				"RequireAllRegexMatches": builtin.RequireAllRegexMatches,

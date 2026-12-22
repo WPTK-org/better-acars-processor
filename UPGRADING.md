@@ -72,6 +72,9 @@ an existing config behaves as before.
   `HighlightEmergency` and `EmergencyRoleID`.
 - New `ACARSHub.Intake.DropBlankText`, which drops ACARS messages with no text
   before they are saved.
+- New `WordAlerts` filter option: whole words, built-in keyword packs and
+  regexes, with labels to skip and phrases to leave out. `RequireTerms` and the
+  other old text options are unchanged.
 
 
 ## 3.0.0

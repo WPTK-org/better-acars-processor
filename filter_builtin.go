@@ -154,6 +154,8 @@ type BuiltinFilter struct {
 		MaximumLookBehind  int     `default:"100"`
 		DontFilterIfLonger bool    `default:"true"`
 	}
+	// Only process messages in which at least one of these word alerts finds something.
+	WordAlerts []WordAlert `json:",omitempty"`
 	// Require all of these terms to be present or else filter the message.
 	RequireAllTerms []string `jsonschema:"example=[LAV,COFFEE]" default:"[LAV,COFFEE]"`
 	// Require at least a certain number of these terms to be present or else filter the message.
@@ -249,6 +251,14 @@ func checkFilter(b BuiltinFilter) (errs []error) {
 	for _, state := range b.EmergencyStatus {
 		if !slices.ContainsFunc(emergencyStates, func(s string) bool { return strings.EqualFold(s, state) }) {
 			fail("EmergencyStatus: %q is not one of %s", state, strings.Join(emergencyStates, ", "))
+		}
+	}
+	if b.WordAlerts != nil && len(b.WordAlerts) == 0 {
+		fail("WordAlerts: the list is empty")
+	}
+	for i, a := range b.WordAlerts {
+		if err := a.check(); err != nil {
+			fail("WordAlerts[%d]: %w", i, err)
 		}
 	}
 	for _, some := range []struct {

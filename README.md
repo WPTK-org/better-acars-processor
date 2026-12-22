@@ -154,6 +154,7 @@ step, limits which fields later steps get. A `Filter` step may hold only
 
 `Filter.Builtin` can filter on:
 
+- words: `WordAlerts`, described below
 - text: `HasText`, `DictionaryPhraseLengthMinimum`, `FreetextTermPresent`,
   `RequireAllTerms`, `RequireTerms`, `RequireAllRegexMatches`,
   `RequireRegexMatches`
@@ -171,6 +172,29 @@ step, limits which fields later steps get. A `Filter` step may hold only
 - any field: `Fields`, a list of conditions that all have to hold. A field the
   message does not have meets none. To ignore what ground stations send about
   link tests: `Fields: [{Field: ACARSProcessor.From, Op: eq, Value: Aircraft}]`
+
+### Word alerts
+
+`WordAlerts` keeps a message when any one entry finds something in its text:
+
+```yaml
+WordAlerts:
+  - Words: [smoke, A/C, "737-800"]
+    ExcludePhrases: [no smoking, smoke detector]
+    SkipLabels: [H1]
+  - Words: [thanks, lol]
+    SkipLabels: [H1]
+  - Packs: [medical, diversion]
+```
+
+`Words` and `Packs` find whole words as ACARS Hub does (no letter, digit or
+underscore on either side), whatever the case, but the word is taken as written:
+`A.C` finds only `A.C`. For regular expressions use `Regexes`.
+`ExcludePhrases` are taken out of the text first, so the word still counts when
+it also appears elsewhere. `SkipLabels` matters in practice: on one receiver
+`LOL` outside label `H1` was pilots joking, while inside `H1` it was encoded
+data. The packs (`emergency`, `medical`, `diversion`, `maintenance`) are short
+starter lists; try them with `-replay` before relying on them.
 
 A message has to pass every option in the step. `Invert: true` turns each option
 of the step around: with `DictionaryPhraseLengthMinimum: 4`, only messages
