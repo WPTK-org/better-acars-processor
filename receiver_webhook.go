@@ -36,7 +36,7 @@ func (w WebHookReceiver) Name() string {
 }
 
 func (f WebHookReceiver) Configured() bool {
-	return !reflect.DeepEqual(f, WebHookReceiver{})
+	return f.URL != ""
 }
 
 func (f WebHookReceiver) GetDefaultFields() (s []string) {

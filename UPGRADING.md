@@ -45,6 +45,10 @@ The tagged commit must be on `main`. Release notes are in
   port out of range, a URL that is not `http://` or `https://`, and MariaDB
   enabled without a usable connection string stop the program when the config
   loads.
+- A receiver or annotator without its required settings (`URL` for Discord,
+  webhook and tar1090; `Server` and `AccessToken` for Mastodon; `APIKey` for New
+  Relic and ADS-B Exchange) is now off and reported once at the start, instead
+  of failing on every message.
 - `AboveSignaldB: 0` and `BelowSignaldB: 0` are now used. They were ignored.
 
 ## Unreleased: outside calls, receivers and lookups

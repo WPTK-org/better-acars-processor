@@ -176,7 +176,29 @@ func stepWarnings(c Config) (warnings []string) {
 		if !filters && !annotates && !stepSends {
 			warnings = append(warnings, fmt.Sprintf("step %d has nothing to do", i+1))
 		}
-		sends = sends || stepSends
+		for _, block := range []struct {
+			name     string
+			value    any
+			required []string
+		}{
+			{"Tar1090", step.Annotate.Tar1090, []string{"URL"}},
+			{"ADSB", step.Annotate.ADSB, []string{"APIKey"}},
+			{"Discord", step.Send.Discord, []string{"URL"}},
+			{"Webhook", step.Send.Webhook, []string{"URL"}},
+			{"Mastodon", step.Send.Mastodon, []string{"Server", "AccessToken"}},
+			{"NewRelic", step.Send.NewRelic, []string{"APIKey"}},
+		} {
+			value := reflect.ValueOf(block.value)
+			if value.IsZero() {
+				continue
+			}
+			for _, name := range block.required {
+				if value.FieldByName(name).IsZero() {
+					warnings = append(warnings, fmt.Sprintf("step %d: %s is not used: %s is not set", i+1, block.name, name))
+				}
+			}
+		}
+		sends = sends || slices.ContainsFunc([]Receiver{step.Send.Discord, step.Send.Webhook, step.Send.Mastodon, step.Send.NewRelic}, Receiver.Configured)
 	}
 	if !sends {
 		warnings = append(warnings, "no receiver is configured, so messages go nowhere")

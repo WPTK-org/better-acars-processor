@@ -152,5 +152,5 @@ func (a ADSBExchangeAnnotator) Annotate(m APMessage) (APMessage, error) {
 }
 
 func (a ADSBExchangeAnnotator) Configured() bool {
-	return !reflect.DeepEqual(a, ADSBExchangeAnnotator{})
+	return a.APIKey != ""
 }

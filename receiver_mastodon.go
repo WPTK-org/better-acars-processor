@@ -36,7 +36,7 @@ func (mr MastodonReceiver) Name() string {
 }
 
 func (f MastodonReceiver) Configured() bool {
-	return !reflect.DeepEqual(f, MastodonReceiver{})
+	return f.Server != "" && f.AccessToken != ""
 }
 
 func (f MastodonReceiver) GetDefaultFields() (s []string) {

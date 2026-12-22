@@ -230,7 +230,7 @@ func (d DiscordReceiver) Name() string {
 }
 
 func (f DiscordReceiver) Configured() bool {
-	return !reflect.DeepEqual(f, DiscordReceiver{})
+	return f.URL != ""
 }
 
 func (f DiscordReceiver) GetDefaultFields() (s []string) {

@@ -39,7 +39,7 @@ func (a Tar1090Annotator) GetDefaultFields() (s []string) {
 }
 
 func (a Tar1090Annotator) Configured() bool {
-	return !reflect.DeepEqual(a, Tar1090Annotator{})
+	return a.URL != ""
 }
 
 type Tar1090AircraftJSON struct {
