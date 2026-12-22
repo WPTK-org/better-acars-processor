@@ -100,6 +100,9 @@ type Delivery struct {
 	Stop <-chan struct{} `json:"-" yaml:"-" ap:"-"`
 	// Message was redacted and has had nothing added since.
 	Redacted bool `json:"-" yaml:"-" ap:"-"`
+	// The owner and operator names that lookups returned, which a public
+	// receiver may have to hide.
+	Owners []string `json:"-" yaml:"-" ap:"-"`
 	// A step redacted it, so there is nothing to look the aircraft up by.
 	Anonymised bool `json:"-" yaml:"-" ap:"-"`
 	// The trace of the message and the index of the first send row of this step,

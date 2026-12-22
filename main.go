@@ -26,7 +26,7 @@ var (
 
 func main() {
 	app.BuildVersion, app.BuildCommit, app.BuildDate = version, commit, date
-	var generateSchema, interactive, showVersion, check, askHealth bool
+	var generateSchema, interactive, showVersion, check, askHealth, resetPassword bool
 	var takedownRef string
 	var replayFile string
 	fromEnvironment := os.Getenv(app.ConfigEnv)
@@ -45,6 +45,7 @@ func main() {
 	flag.StringVar(&app.ListenFlag, "listen", "", "Where the web server listens, HOST:PORT, or off to turn it off. Without it, $"+app.ListenEnv+", or else "+app.DefaultListen+". Set at start: Apply does not change it.")
 	flag.IntVar(&app.ProfilePortFlag, "profile-port", 0, "Debugging only: serve the Go profiler on this port, to this machine only. Without it, $"+app.ProfilePortEnv+". 0 is off.")
 	flag.BoolVar(&askHealth, "healthcheck", false, "Ask the running program's /healthz at the address -listen, $"+app.ListenEnv+" or the default gives, then exit: 1 if it is unhealthy. 0 when the server is off. A container's HEALTHCHECK does not see the flags the program was started with, only $"+app.ListenEnv+".")
+	flag.BoolVar(&resetPassword, "reset-password", false, "Remove the web interface's password from auth.json beside the config, then exit. The program must be stopped. The next start prints a setup code.")
 	flag.BoolVar(&showVersion, "version", false, "Print version, commit and build date, then exit.")
 	flag.StringVar(&takedownRef, "takedown", "", "Delete a post, named by the reference the log gave when it was made (<step or digest>/<receiver>/<post ID>), then exit.")
 	flag.Parse()
@@ -92,6 +93,15 @@ func main() {
 
 	if askHealth {
 		os.Exit(app.Healthcheck(os.Stdout))
+	}
+
+	if resetPassword {
+		dir, err := filepath.Abs(filepath.Dir(core.ConfigFilePath))
+		if err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
+		os.Exit(app.ResetPassword(os.Stdout, dir))
 	}
 
 	if check {

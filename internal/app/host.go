@@ -37,6 +37,9 @@ type HostOptions struct {
 	ProfilePortRequired bool
 	// Interactive is -i.
 	Interactive bool
+	// ConfigDir is the folder of auth.json, which is the config file's folder
+	// when empty.
+	ConfigDir string
 }
 
 // Host lives as long as the process: the web server and what it serves. It
@@ -57,6 +60,9 @@ type Host struct {
 	state   string
 	lines   []string
 	started bool
+
+	authOnce sync.Once
+	auth     *Auth
 
 	listener  net.Listener
 	closeHTTP context.CancelFunc
@@ -121,6 +127,8 @@ func (h *Host) Serve() error {
 	if err != nil {
 		return fmt.Errorf("unable to start the HTTP server: %w", err)
 	}
+	// Opened now so that a setup code is logged at the start, not at the first visit.
+	h.Auth()
 	h.listener = listener
 	at, ok := listener.Addr().(*net.TCPAddr)
 	h.LoopbackOnly = ok && at.IP.IsLoopback()
