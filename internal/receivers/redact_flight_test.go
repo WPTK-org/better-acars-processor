@@ -56,6 +56,59 @@ func TestRedactHidesTheOwnFlightNumberHoweverSplit(t *testing.T) {
 	}
 }
 
+// redactedText is text as redaction leaves it for a message of this flight.
+func redactedText(flight, text string) string {
+	p := core.ACARSProcessorPrefix
+	got := receivers.RedactStep{Enabled: true}.Apply(core.APMessage{p + "FlightNumber": flight, p + "MessageText": text},
+		receivers.OtherForms(core.NewStore(), flight)...)
+	return got[p+"MessageText"].(string)
+}
+
+func TestRedactHidesTheOwnFlightNumberInItsOtherShapes(t *testing.T) {
+	for name, c := range map[string]struct {
+		flights, texts []string
+		// What may not be left of a text.
+		leaks string
+	}{
+		"a suffix the text leaves out": {
+			[]string{"UA42A", "UAL42A"},
+			[]string{"RE UAL 42 OK", "RE UA/42 OK", "RE UA - 0042.", "RE 42 OK", "42", "RE UA42 OK"},
+			"42",
+		},
+		"no airline code": {
+			[]string{"42", "0042"},
+			[]string{"RE 42 OK", "42", "RE 0042 OK", "RE FOR 042/KAAA"},
+			"42",
+		},
+		"no airline code, with a suffix": {[]string{"0042A"}, []string{"RE 42A OK", "RE 42-A OK", "RE 42 OK"}, "42"},
+		"broken across a line": {
+			[]string{"UA815", "UAL815", "815", "UA815A"},
+			[]string{"RE UA81\r\n5 OK", "RE UAL8\n15 OK", "RE U\r\nA815", "RE UA 0\r\n81 \r\n 5", "RE 81\r\n5 OK", "RE 8\n1\n5"},
+			"5",
+		},
+		"letters apart, one after another": {
+			[]string{"UA42A"},
+			[]string{"42-A42-A", "42-A 42-A", "RE 42/A42/A42/A", "UA42-AUA42-A"},
+			"A",
+		},
+	} {
+		for _, flight := range c.flights {
+			for _, text := range c.texts {
+				got := redactedText(flight, text)
+				if left := strings.ReplaceAll(got, receivers.Redacted, ""); strings.Contains(left, c.leaks) {
+					t.Errorf("%s: %s in %q: %q", name, flight, text, got)
+				}
+			}
+		}
+	}
+	// Another number stays, and so does the same one inside a longer one.
+	for _, flight := range []string{"42", "UA42A"} {
+		if got := redactedText(flight, "BAY 420 AT 1420 OR 24\r\n4 2X"); got != "BAY 420 AT 1420 OR 24\r\n4 2X" {
+			t.Errorf("%s: %q", flight, got)
+		}
+	}
+}
+
 // Looking for the looser forms takes nothing from what the rest recognises in
 // what is glued to something hidden.
 func TestRedactLooserFormsRevealNothing(t *testing.T) {

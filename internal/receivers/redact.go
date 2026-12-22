@@ -137,13 +137,19 @@ var flightParts = regexp.MustCompile(`^([A-Z]{3}|[A-Z][A-Z0-9]|[0-9][A-Z])0*([0-
 // space, a tab or the end of a line, with spaces around it.
 const gap = `(?:[ \t]*\r?\n[ \t]*|[-.\s])?`
 
+// What breaks a word that runs on to the next line.
+const lineBreak = `(?:[ \t]*\r?\n[ \t]*)?`
+
 // spaced matches the characters of s with any such gaps between them.
-func spaced(s string) string {
+func spaced(s string) string { return joined(s, gap) }
+
+// joined matches the characters of s with between between them.
+func joined(s, between string) string {
 	var parts []string
 	for _, c := range s {
 		parts = append(parts, regexp.QuoteMeta(string(c)))
 	}
-	return strings.Join(parts, gap)
+	return strings.Join(parts, between)
 }
 
 // finder finds one thing to hide.
@@ -177,22 +183,57 @@ func numberRun(number string) finder {
 // letters, such as a slash, a colon, a comma or spaces.
 const apart = `[^0-9a-z]*`
 
-// lettersRun finds a number whose letters are written apart from it, as 123-A.
-func lettersRun(digits, letters string) finder {
-	exp := regexp.MustCompile(`(?i)([0-9]+)` + apart + letters + `(?:[^a-z]|$)`)
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+func isLetter(c byte) bool { return c|0x20 >= 'a' && c|0x20 <= 'z' }
+
+// bounded finds pattern where the byte before it is not one before takes, nor
+// the byte after it one after takes. nil takes none. Neither byte is part of
+// what is found, so one find cannot hide the next from the search.
+func bounded(pattern string, before, after func(byte) bool) finder {
+	exp := regexp.MustCompile(`(?i)` + pattern)
 	return func(text string) (spans []span) {
-		for _, at := range exp.FindAllStringSubmatchIndex(text, -1) {
-			if strings.TrimLeft(text[at[2]:at[3]], "0") == digits {
-				spans = append(spans, span{at[0], at[1]})
+		for _, at := range exp.FindAllStringIndex(text, -1) {
+			if before != nil && at[0] > 0 && before(text[at[0]-1]) || after != nil && at[1] < len(text) && after(text[at[1]]) {
+				continue
 			}
+			spans = append(spans, span{at[0], at[1]})
 		}
 		return spans
 	}
 }
 
+// A flight number, perhaps with letters and without an airline's code.
+var bareNumber = regexp.MustCompile(`^0*([0-9]{1,4}[A-Z]{0,2})$`)
+
+// looseFinders finds a flight number however it may be written. airline is ""
+// when the flight has no airline's code. number may end in letters, which the
+// text may leave out.
+func looseFinders(airline, number string) (finders []finder) {
+	digits := strings.TrimRight(number, "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+	letters := number[len(digits):]
+	// On its own, as it is or running on to the next line.
+	alone := `(?:0` + lineBreak + `)*` + joined(digits, lineBreak)
+	finders = append(finders, numberRun(digits), bounded(alone, isDigit, isDigit))
+	if letters != "" {
+		finders = append(finders, numberRun(number),
+			bounded(alone+apart+joined(letters, lineBreak), isDigit, isLetter))
+	}
+	if airline != "" {
+		// After its airline, broken like a tail code.
+		full := spaced(airline) + apart + `(?:0` + gap + `)*` + spaced(digits)
+		finders = append(finders, bounded(full, nil, isDigit))
+		if letters != "" {
+			finders = append(finders, bounded(full+apart+spaced(letters), nil, isLetter))
+		}
+	}
+	return finders
+}
+
 // identifierFinders finds the message's own tail code, flight number and
 // address however they are written in the text. The loose ones find the flight
-// number split in other ways or on its own; they lean to hiding too much.
+// number split in other ways, on its own or without its letters; they lean to
+// hiding too much.
 func identifierFinders(tail, flight, icao string) (finders, loose []finder) {
 	if t := core.NormalizeAircraftRegistration(tail); len(t) >= 3 {
 		finders = append(finders, matching(spaced(t)))
@@ -210,15 +251,9 @@ func identifierFinders(tail, flight, icao string) (finders, loose []finder) {
 		if len(parts[2]) >= 3 {
 			finders = append(finders, numberRun(parts[2]))
 		}
-		digits := strings.TrimRight(parts[2], "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
-		letters := parts[2][len(digits):]
-		number := digits
-		if letters != "" {
-			number += apart + letters
-			loose = append(loose, lettersRun(digits, letters))
-		}
-		loose = append(loose, numberRun(parts[2]),
-			matching(`(?P<hide>`+regexp.QuoteMeta(parts[1])+apart+`0*`+number+`)(?:[^0-9]|$)`))
+		loose = looseFinders(parts[1], parts[2])
+	} else if bare := bareNumber.FindStringSubmatch(f); bare != nil {
+		loose = looseFinders("", bare[1])
 	}
 	return finders, loose
 }

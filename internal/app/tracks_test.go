@@ -290,15 +290,19 @@ func TestSightingKeepsFirstDecodedPosition(t *testing.T) {
 }
 
 // The tracks name aircraft and where they were, to anyone who reaches the
-// server, so a message a step redacts is not kept.
-func TestTracksLeaveOutRedacted(t *testing.T) {
-	for name, redact := range map[string]receivers.RedactStep{
-		"removed": {Enabled: true},
-		"hashed":  {Enabled: true, Identifiers: "hash", Salt: "made-up-salt-16-characters"},
+// server, so none are kept when a step redacts: also not of a message that a
+// filter stops before it is redacted.
+func TestNoTracksWhenAStepRedacts(t *testing.T) {
+	redact := receivers.RedactStep{Enabled: true}
+	for name, steps := range map[string][]config.ProcessingStep{
+		"removed":                       {{Redact: redact}},
+		"hashed":                        {{Redact: receivers.RedactStep{Enabled: true, Identifiers: "hash", Salt: "made-up-salt-16-characters"}}},
+		"stopped by the redacting step": {{Redact: redact, Filter: filters.FilterStep{Builtin: filters.BuiltinFilter{Labels: []string{"80"}}}}},
+		"stopped before it":             {{Filter: filters.FilterStep{Builtin: filters.BuiltinFilter{Labels: []string{"80"}}}}, {Redact: redact}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			testutil.TrackDB(t)
-			p := app.NewPipeline([]config.ProcessingStep{{Redact: redact}}, core.NewStore())
+			p := app.NewPipeline(steps, core.NewStore())
 			p.Tracks = true
 			p.Process(core.APMessageQeueueItem{APMessage: testutil.Fix("N00001", 0, 40, -75)})
 			var points []app.TrackPoint

@@ -6,6 +6,7 @@ import (
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
 )
@@ -35,6 +36,29 @@ func TestGeofenceThatCannotGetAnADSBPositionIsRefused(t *testing.T) {
 		err := config.CheckOptions(config.Config{Steps: c.steps})
 		if refused := err != nil && strings.Contains(err.Error(), "Geofence"); refused == c.ok {
 			t.Errorf("%s: %v", name, err)
+		}
+		// Removing the annotator is a way out too.
+		if !c.ok && err != nil && !strings.Contains(err.Error(), "remove that annotator") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestTracksWithRedactionAreWarnedOf(t *testing.T) {
+	redact := []config.ProcessingStep{{Redact: receivers.RedactStep{Enabled: true}}}
+	for name, c := range map[string]struct {
+		tracks bool
+		steps  []config.ProcessingStep
+		warns  int
+	}{
+		"both":      {true, append(redact, redact...), 1},
+		"no tracks": {false, redact, 0},
+		"no redact": {true, []config.ProcessingStep{{}}, 0},
+	} {
+		settings := core.ACARSProcessorSettings{HTTPServer: core.HTTPServerConfig{Address: "127.0.0.1:0", Tracks: c.tracks}}
+		warnings := config.StepWarnings(config.Config{ACARSProcessorSettings: settings, Steps: c.steps})
+		if got := strings.Count(strings.Join(warnings, "\n"), "Tracks"); got != c.warns {
+			t.Errorf("%s: %q", name, warnings)
 		}
 	}
 }

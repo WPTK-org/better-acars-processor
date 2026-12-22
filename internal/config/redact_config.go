@@ -23,7 +23,7 @@ func checkAfterRedaction(c Config) (errs error) {
 	for i, step := range c.Steps {
 		// A step filters before it annotates, so this goes by earlier steps.
 		if step.Filter.Geofence.Configured() && lookedUpLate && !lookedUp {
-			errs = errors.Join(errs, fmt.Errorf("step %d: Geofence gets no ADS-B position: the ADS-B annotator before it comes after a step that redacted the message, so it has no aircraft to look up: move it into the redacting step or before it", i+1))
+			errs = errors.Join(errs, fmt.Errorf("step %d: Geofence gets no ADS-B position: the ADS-B annotator before it comes after a step that redacted the message, so it has no aircraft to look up: move it into the redacting step or before it, or remove that annotator if the positions in messages will do", i+1))
 		}
 		if a := step.Annotate; a.ADSB.Configured() || a.Tar1090.Configured() || a.ADSBProviders.Configured() {
 			if removed || hashed {

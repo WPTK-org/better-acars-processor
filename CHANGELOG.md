@@ -35,8 +35,9 @@ All notable changes to this project are recorded here. The format follows
   `AllowUnredactedPublic`. Masking is a best effort: check what it leaves. See
   [Redaction](docs/configuration.md#redaction).
 - Redaction hides the message's own flight number however its airline and number
-  are split, and also where the number stands alone.
-- `HTTPServer.Tracks` keeps nothing of a message that a step redacts.
+  are split, and also where the number stands alone or without its letters.
+- `HTTPServer.Tracks` keeps nothing while any step redacts, and the program says
+  so at startup.
 - A `Geofence` whose only ADS-B annotator comes after a redacting step is
   refused at startup, as it could get no position from it.
 - Filter options `TailCodes`, `FlightNumbers`, `FlightPrefixes`, `StationIDs`,

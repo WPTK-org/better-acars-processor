@@ -248,8 +248,9 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 	}
 	p.Feed.Publish(message.APMessage, stoppedStep, stoppedBy)
 	// Tracks name aircraft and where they were to anyone who reaches the server,
-	// so a message a step redacted is not kept, hashed or not.
-	if p.Tracks && !anonymised {
+	// so none are kept when a step redacts: also not of a message that a filter
+	// stopped before it was redacted, such as a copy of one that was.
+	if p.Tracks && !redacts {
 		RecordPosition(seen)
 	}
 	mt := core.GetAPMessageCommonFieldAsString(message.APMessage, "MessageText")
