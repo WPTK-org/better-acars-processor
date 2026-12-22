@@ -11,7 +11,8 @@ A tag containing `-` is a prerelease: it gets a GitHub prerelease and a
 version-tagged image, and never moves the `latest` image tag. `latest` moves only
 for a tag without a `-` that is the highest such version, so a fix to an older
 release leaves it alone. Any other `v*` tag name fails the release workflow.
-Release notes are in [CHANGELOG.md](CHANGELOG.md).
+The tagged commit must be on `main`. Release notes are in
+[CHANGELOG.md](CHANGELOG.md).
 
 ## Unreleased: rename
 

@@ -39,7 +39,7 @@ git history and in [CHANGELOG.md](CHANGELOG.md).
   `github.com/WPTK-org/better-acars-processor/v3`. See
   [UPGRADING.md](UPGRADING.md).
 - `better-acars-processor -version` prints the version, commit and build date.
-- Releases are built only from `v*` tags. Binaries for Linux (amd64, arm64),
+- Releases are built only from `v*` tags on commits in `main`. Binaries for Linux (amd64, arm64),
   Windows (amd64) and macOS (arm64) are attached to a GitHub release with
   SHA-256 checksums, and the container image is tagged with the version. Nothing
   is published from the main branch, and beta releases never move `latest`.

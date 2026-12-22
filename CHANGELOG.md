@@ -29,7 +29,7 @@ All notable changes to this project are recorded here. The format follows
 - Release workflow for `v*` tags: native builds for Linux (amd64, arm64),
   Windows (amd64) and macOS (arm64), SHA-256 checksums, a draft GitHub release
   and a container image. `latest` moves only for the highest stable version,
-  never for a prerelease or an older release. Malformed tags are rejected.
+  never for a prerelease or an older release. Malformed tags, and tags on commits that are not on main, are rejected.
 - Dependabot for Go modules, Docker and GitHub Actions.
 - `SECURITY.md`, `UPGRADING.md`, issue forms and a pull request template.
 - README notice of modification, privacy and legal notice, and a
