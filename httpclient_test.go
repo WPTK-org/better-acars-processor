@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/newrelic/newrelic-telemetry-sdk-go/telemetry"
+	log "github.com/sirupsen/logrus"
 )
 
 // useShutdownContext replaces the shutdown context for one test and returns
@@ -175,4 +176,78 @@ func useNewRelicAt(t *testing.T, url string) {
 	reset()
 	newRelicOptions = []func(*telemetry.Config){telemetry.ConfigEventsURLOverride(url + "/events")}
 	t.Cleanup(func() { newRelicOptions = old; reset() })
+}
+
+const (
+	madeUpPath  = "/api/webhooks/1234/made-up-secret"
+	madeUpQuery = "token=other-secret"
+)
+
+// No error or log line may carry a URL's path or query.
+func TestURLPathAndQueryStayOut(t *testing.T) {
+	closed := downURL(t)
+	echo := newFakeServer(t)
+	echo.respond = func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.RawQuery, "redirect") {
+			w.Header().Set("Location", "http://[bad"+madeUpPath)
+			w.WriteHeader(http.StatusTemporaryRedirect)
+			return
+		}
+		if strings.Contains(r.URL.RawQuery, "refuse") {
+			w.WriteHeader(http.StatusNotFound)
+		}
+		_, _ = w.Write([]byte("no route " + r.URL.String()))
+	}
+	suffix := madeUpPath + "?" + madeUpQuery
+	targets := map[string]string{
+		"server down":  closed + suffix,
+		"refused":      echo.URL + suffix + "&refuse=1",
+		"accepted":     echo.URL + suffix,
+		"bad redirect": echo.URL + suffix + "&redirect=1",
+		"no scheme":    "example.invalid" + suffix,
+		"unparseable":  "http://exa mple.invalid" + suffix,
+		"control char": "http://example.invalid" + suffix + "\x7f",
+		"other scheme": "htps://example.invalid" + suffix,
+	}
+	receivers := map[string]func(url string) Receiver{
+		"webhook": func(url string) Receiver {
+			return WebHookReceiver{URL: url, Method: "POST", PayloadGoTemplate: "x"}
+		},
+		"discord": func(url string) Receiver { return DiscordReceiver{URL: url} },
+		"mastodon": func(url string) Receiver {
+			return MastodonReceiver{Server: url, PostGoTemplate: "x"}
+		},
+	}
+	logs := captureLogs(t)
+	for receiver, build := range receivers {
+		for name, target := range targets {
+			logs.Reset()
+			err := build(target).Send(receivedMessage())
+			text := logs.String()
+			if err != nil {
+				text += err.Error()
+			}
+			for _, secret := range []string{"made-up-secret", "other-secret"} {
+				if strings.Contains(text, secret) {
+					t.Errorf("%s, %s: %q shown: %s", receiver, name, secret, text)
+				}
+			}
+		}
+	}
+	for name, target := range targets {
+		_, err := Tar1090Annotator{URL: target}.Annotate(receivedMessage())
+		if err != nil && strings.Contains(err.Error(), "secret") {
+			t.Errorf("tar1090, %s: %s", name, err)
+		}
+	}
+}
+
+func captureLogs(t *testing.T) *strings.Builder {
+	t.Helper()
+	b := &strings.Builder{}
+	out, level := log.StandardLogger().Out, log.GetLevel()
+	log.SetOutput(b)
+	log.SetLevel(log.DebugLevel)
+	t.Cleanup(func() { log.SetOutput(out); log.SetLevel(level) })
+	return b
 }

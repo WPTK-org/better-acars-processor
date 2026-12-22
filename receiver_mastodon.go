@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"reflect"
@@ -85,9 +84,8 @@ func (mr MastodonReceiver) Send(m APMessage) error {
 	defer cancel()
 	post, err := mstdn.PostStatus(ctx, &toot)
 	if err != nil {
-		return fmt.Errorf("posting failed, err: %w", err)
+		return fmt.Errorf("posting failed, err: %w", redactError(err))
 	}
-	postBytes, _ := json.Marshal(post)
-	log.Debug(Aside("%s: status posted, status info: %s", mr.Name(), string(postBytes)))
+	log.Debug(Aside("%s: status posted, ID %s", mr.Name(), post.ID))
 	return nil
 }

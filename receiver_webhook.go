@@ -75,11 +75,9 @@ func (w WebHookReceiver) Send(a APMessage) (err error) {
 	}
 
 	log.Debug(Content("%s: calling receiver", w.Name()))
-	body, _, err := doRequest(h, replyLimit)
+	_, _, err = doRequest(h, replyLimit)
 	if err != nil {
 		return fmt.Errorf("error making webhook request: %w", err)
 	}
-
-	log.Debug(Aside("%s: webhook returned: %s", w.Name(), string(body)))
 	return nil
 }

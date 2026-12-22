@@ -61,7 +61,7 @@ func (n NewRelicReceiver) Send(a APMessage) (err error) {
 				// The SDK only reports the outcome of a call to its loggers.
 				c.ErrorLogger = func(fields map[string]interface{}) {
 					if harvestError == nil {
-						harvestError = fmt.Errorf("New Relic: %v", fields)
+						harvestError = fmt.Errorf("New Relic: %s", urlInText.ReplaceAllString(fmt.Sprint(fields), "$1$2"))
 					}
 				}
 				c.DebugLogger = func(fields map[string]interface{}) {

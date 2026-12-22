@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"regexp"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -60,9 +63,43 @@ func watchShutdown(signals <-chan os.Signal, grace time.Duration, exit func(int)
 	return ctx
 }
 
+// Matches a URL inside other text; the groups are the parts that may be shown.
+var urlInText = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)(?:[^/?#\s"']*@)?([^/?#\s"']*)[^\s"']*`)
+
+// safeURL reduces a URL to its scheme and host.
+func safeURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "(unreadable URL)"
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// redactError removes URL paths and queries from an error of the HTTP client or
+// of a library using it. Discord and Telegram keep their secret there.
+func redactError(err error) error {
+	var urlError *url.Error
+	if !errors.As(err, &urlError) {
+		return err
+	}
+	if urlError.Op == "parse" {
+		// The reason may quote part of the URL.
+		return errors.New("invalid URL")
+	}
+	cause := urlError.Err
+	switch text := cause.Error(); {
+	case strings.Contains(text, "Location header"):
+		cause = errors.New("the server sent an invalid redirect")
+	case urlInText.MatchString(text):
+		cause = errors.New(urlInText.ReplaceAllString(text, "$1$2"))
+	}
+	return fmt.Errorf("%s %s: %w", urlError.Op, safeURL(urlError.URL), cause)
+}
+
 // newRequest builds a request that stops when the program is asked to stop.
 func newRequest(method, url string, body io.Reader) (*http.Request, error) {
-	return http.NewRequestWithContext(shutdownContext, method, url, body)
+	req, err := http.NewRequestWithContext(shutdownContext, method, url, body)
+	return req, redactError(err)
 }
 
 // statusError is a reply outside 2xx. It leaves out the URL's path and query,
@@ -84,7 +121,7 @@ func doRequest(req *http.Request, limit int64) ([]byte, *http.Response, error) {
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, redactError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
@@ -92,7 +129,7 @@ func doRequest(req *http.Request, limit int64) ([]byte, *http.Response, error) {
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, resp, fmt.Errorf("reading the reply: %w", err)
+		return nil, resp, fmt.Errorf("reading the reply: %w", redactError(err))
 	}
 	if int64(len(body)) > limit {
 		return nil, resp, fmt.Errorf("reply is larger than %d bytes", limit)

@@ -221,13 +221,6 @@ func (d DiscordReceiver) Send(m APMessage) error {
 	req.Header.Add("Content-Type", "application/json")
 
 	log.Debug(Aside("%s: calling receiver", d.Name()))
-	body, _, err := doRequest(req, replyLimit)
-	if err != nil {
-		return err
-	}
-
-	if response := string(body); response != "" {
-		log.Debug(Aside("%s: api returned %s", d.Name(), response))
-	}
+	_, _, err = doRequest(req, replyLimit)
 	return err
 }
