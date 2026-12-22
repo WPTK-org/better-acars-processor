@@ -76,9 +76,9 @@ func TestPublicReceiversGetNoADSBdbRoute(t *testing.T) {
 			t.Cleanup(state.close)
 			step := ReceiverStep{
 				JSONLines: JSONLinesReceiver{Path: path,
-					PublicPosting: PublicPosting{Public: c.publicJSON}, PublicationDelay: PublicationDelay{Delay: c.delay}},
+					PublicPosting: PublicPosting{Public: c.publicJSON, AllowUnredactedPublic: true}, PublicationDelay: PublicationDelay{Delay: c.delay}},
 				Webhook: WebHookReceiver{URL: f.URL, Method: "POST", PayloadGoTemplate: template,
-					PublicPosting: PublicPosting{Public: c.publicWebhook}, PublicationDelay: PublicationDelay{Delay: c.delay}},
+					PublicPosting: PublicPosting{Public: c.publicWebhook, AllowUnredactedPublic: true}, PublicationDelay: PublicationDelay{Delay: c.delay}},
 			}
 			if err := step.Send(state, Delivery{Message: m, Step: 1}); err != nil {
 				t.Fatal(err)

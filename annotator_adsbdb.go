@@ -197,6 +197,6 @@ func (a ADSBdbAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
 			delete(added, key)
 		}
 	}
-	selectFields(added, a.SelectedFields)
+	selectAnnotated(m, added, a.SelectedFields)
 	return MergeAPMessages(m, added), err
 }

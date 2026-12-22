@@ -162,6 +162,10 @@ type DiscordReceiver struct {
 	URL string `jsonschema:"required" default:"https://discord.com/api/webhooks/1234321/unique_id1234"`
 	// Should an embed be sent instead of a simpler message?
 	Embed bool `jsonschema:"default=false" default:"true"`
+	// Color the embed red for an aircraft that is declaring an emergency or squawking 7500, 7600 or 7700, in place of any other color. Needs Embed and an ADS-B annotator.
+	HighlightEmergency bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+	// ID of a role to ping for such a message, with HighlightEmergency.
+	EmergencyRoleID string `json:",omitempty"`
 	// Pick one or more fields that deterministically determines the embed color
 	EmbedColorFacetFields []string `default:"[ACARSProcessor.TailCode]"`
 	// Pick a numeric field that sets the embed color on a gradient from 1 to 100. Fractions are rounded and values outside the range count as 1 or 100. No color is taken from a missing or non-numeric field
@@ -187,7 +191,10 @@ type DiscordWebhookMessage struct {
 // DiscordAllowedMentions lists who a message may ping.
 type DiscordAllowedMentions struct {
 	Parse []string `json:"parse"`
+	Roles []string `json:"roles,omitempty"`
 }
+
+const discordRed = 0xff0000
 
 type DiscordEmbed struct {
 	Title       string            `json:"title,omitempty"`
@@ -277,6 +284,12 @@ func (d DiscordReceiver) info() moduleInfo {
 		},
 	}
 	info.problems = d.mapProblems(info.block)
+	if strings.Trim(d.EmergencyRoleID, "0123456789") != "" {
+		info.problems = append(info.problems, fmt.Errorf("%s: EmergencyRoleID is not a role ID, which is a number", info.block))
+	}
+	if !d.Embed && d.HighlightEmergency && d.EmergencyRoleID == "" {
+		info.problems = append(info.problems, fmt.Errorf("%s: HighlightEmergency does nothing without Embed or EmergencyRoleID", info.block))
+	}
 	if v := d.TimestampStyle; v != "" && !slices.Contains(timestampStyles, v) {
 		info.problems = append(info.problems, fmt.Errorf("%s: TimestampStyle %q is not one of %s", info.block, v, strings.Join(timestampStyles, ", ")))
 	}
@@ -412,6 +425,18 @@ func (d DiscordReceiver) Send(s *store, delivery Delivery) (string, error) {
 	if !d.Embed {
 		title = "# ACARS Message\n"
 	}
+	// The text comes from the radio: ping nobody. Empty, not nil, so that it
+	// is sent as [] and not null.
+	mentions := DiscordAllowedMentions{Parse: []string{}}
+	if emergency, _ := emergencyStatus(m); emergency && d.HighlightEmergency {
+		for i := range embeds {
+			embeds[i].Color = discordRed
+		}
+		if d.EmergencyRoleID != "" {
+			title = "<@&" + d.EmergencyRoleID + ">\n" + title
+			mentions.Roles = []string{d.EmergencyRoleID}
+		}
+	}
 	// One post holds only maxContent: a longer text also goes as a file.
 	var attached string
 	if full := title + content + signature; !d.Embed && utf16Len(full) > maxContent {
@@ -420,10 +445,8 @@ func (d DiscordReceiver) Send(s *store, delivery Delivery) (string, error) {
 	message := DiscordWebhookMessage{
 		Content: truncate(title+content, signature, maxContent),
 		// This will be an empty slice if embeds are not enabled
-		Embeds: embeds,
-		// The text comes from the radio: ping nobody. Empty, not nil, so
-		// that it is sent as [] and not null.
-		AllowedMentions: DiscordAllowedMentions{Parse: []string{}},
+		Embeds:          embeds,
+		AllowedMentions: mentions,
 	}
 
 	body, contentType, err := discordBody(message, attached)

@@ -108,7 +108,7 @@ func ingest(source, tag string, line []byte, q *messageQueue, enqueue func(APMes
 	received.add(source)
 	info := message.summary()
 	intake := config.ACARSProcessorSettings.ACARSHub.Intake
-	if reason := intake.dropReason(info.kind, info.status, info.label, info.partial); reason != "" {
+	if reason := intake.dropReason(info.kind, info.status, info.label, info.text, info.partial); reason != "" {
 		countDropped(source, reason)
 		return
 	}

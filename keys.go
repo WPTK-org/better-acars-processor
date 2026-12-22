@@ -326,7 +326,7 @@ func (c *keyCheck) walkMapping(n *yaml.Node, t reflect.Type, path string) {
 func stepWarnings(c Config) (warnings []string) {
 	sends := false
 	for i, step := range c.Steps {
-		if kinds := stepKinds(step); !kinds.filters && !kinds.annotates && !kinds.sends {
+		if kinds := stepKinds(step); !kinds.filters && !kinds.annotates && !kinds.sends && !step.Redact.Enabled {
 			warnings = append(warnings, fmt.Sprintf("step %d has nothing to do", i+1))
 		}
 		if u := step.Send.Discord.URL; u != "" && !strings.HasPrefix(u, "file:") && !isDiscordWebhook(u) {

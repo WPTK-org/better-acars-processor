@@ -296,6 +296,23 @@ you, unless you have that permission:
   `SelectedFields` removes `Source` and `ADSBdb` is on, they leave out all
   weather, as it cannot be told where the airport came from.
 
+## Datasets downloaded while running
+
+### plane-alert-db
+
+- Used for: the `Watchlist` annotator, only if you set it up
+- From: [sdr-enthusiasts/plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db),
+  file `plane-alert-db.csv`. It is not part of this program: you give its
+  address in `Watchlist.URL` or a copy in `Watchlist.Path`.
+- Licence: the database is under the
+  [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/),
+  its contents under the
+  [Database Contents License (DbCL) 1.0](https://opendatacommons.org/licenses/dbcl/1-0/)
+- Credit: the plane-alert-db contributors and sdr-enthusiasts
+
+The `WatchlistAnnotator.Credit` field holds the credit of a hit. If you publish
+anything from the list, include it.
+
 ## Services messages are sent to
 
 Each is used only when you configure it, under its own terms.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -129,6 +130,22 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 	var stoppedBy string
 	// Where the message stopped, if it did.
 	stopped := Content(" after all %d steps", len(p.steps))
+	// Set by a step with SkipRemainingFilters.
+	var skipFilters bool
+	// The message has been redacted and nothing added since.
+	var redacted bool
+	// A step has redacted it, so its identifiers are gone or made up, whatever
+	// was added since.
+	var anonymised bool
+	// What names the aircraft, noted as it turns up, for a step that redacts.
+	var known []identity
+	redacts := slices.ContainsFunc(p.steps, func(s pipelineStep) bool { return s.Redact.Enabled })
+	if redacts {
+		known = identities(message.APMessage)
+		if message.Message != nil {
+			known = append(known, message.Message.identity())
+		}
+	}
 	seen := message.seen
 	seen.read(message.APMessage)
 	// Iterate through each step and execute every filter, annotator
@@ -136,8 +153,11 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 	for stepNum, s := range p.steps {
 		// Make it human-friendly
 		stepNum++
-		if s.filters {
-			name, filter, err := s.Filter.filter(message.APMessage, seen)
+		if s.filters && skipFilters {
+			selectFields(message.APMessage, s.Filter.SelectedFields)
+		} else if s.filters {
+			name, filter, sure, err := s.Filter.run(message.APMessage, seen)
+			skipFilters = s.Filter.SkipRemainingFilters && sure
 			if err != nil {
 				// The filters take FilterOnFailure into account, so we
 				// only warn here.
@@ -154,10 +174,55 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 			}
 		}
 		if s.annotates && !p.noAnnotate {
+			if redacts {
+				message.APMessage[seenKey] = &known
+			}
+			// A hash from an earlier step is no use to a lookup service and is
+			// not sent to one.
+			hashes := APMessage{}
+			if anonymised {
+				for _, name := range identifierFields {
+					if value, ok := message.APMessage[ACARSProcessorPrefix+name]; ok {
+						hashes[ACARSProcessorPrefix+name] = value
+						message.APMessage[ACARSProcessorPrefix+name] = ""
+					}
+				}
+			}
 			message.APMessage = s.Annotate.Annotate(p.state, message.APMessage)
+			delete(message.APMessage, seenKey)
+			for field, value := range hashes {
+				if asText(message.APMessage[field]) == "" {
+					message.APMessage[field] = value
+				}
+			}
+			if redacts {
+				known = append(known, identities(message.APMessage)...)
+			}
+			// The geofence and the tracks keep the aircraft's own name, not
+			// the made-up one a redacted message has.
+			tail, icao := seen.tail, seen.icao
 			seen.read(message.APMessage)
+			if anonymised {
+				seen.tail, seen.icao = tail, icao
+			}
+		}
+		if s.annotates && !p.noAnnotate && slices.ContainsFunc(s.Annotate.modules(), Annotator.Configured) {
+			redacted = false
+		}
+		if s.Redact.Enabled {
+			all := slices.Clone(known)
+			for _, id := range known {
+				all = append(all, otherForms(p.state, id.flight)...)
+			}
+			message.APMessage = s.Redact.apply(message.APMessage, all...)
+			redacted, anonymised = true, true
 		}
 		if s.sends && p.noSend {
+			// What a redacting config would post is for its user to read first.
+			if redacted {
+				log.Info(Content("dry run: redacted text in step %d: ", stepNum),
+					Note(GetAPMessageCommonFieldAsString(message.APMessage, "MessageText")))
+			}
 			for _, r := range s.Send.modules() {
 				if r.Configured() {
 					wouldSend.add(r.Name())
@@ -165,7 +230,7 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 				}
 			}
 		} else if s.sends {
-			err := s.Send.Send(p.state, Delivery{Message: message.APMessage, Raw: message.Raw, Step: stepNum, ID: id, skipped: &skipped})
+			err := s.Send.Send(p.state, Delivery{Message: message.APMessage, Raw: message.Raw, Step: stepNum, ID: id, skipped: &skipped, redacted: redacted, anonymised: anonymised})
 			if err != nil {
 				var pending *pendingError
 				unsent = unsent || errors.As(err, &pending)

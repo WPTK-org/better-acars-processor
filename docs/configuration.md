@@ -66,7 +66,8 @@ Messages are the JSON the decoders write, under
   each with its own `Tag`.
 - `Intake` says which messages are kept. By default partial and repeated blocks,
   frames without ACARS text, CPDLC replies that only say `WILCO` or `ROGER` and
-  labels `_d`, `Q0` and `SQ` are dropped. For a feed that sends no block status,
+  labels `_d`, `Q0` and `SQ` are dropped.
+  `DropBlankText: true` also drops ACARS messages with no text. For a feed that sends no block status,
   `WaitForLongestSeconds` keeps only the longest copy of a block.
 - `Intake.KeepPartialBlocks: true` also keeps blocks that are only part of a
   longer message, with `ACARSProcessor.Partial` set. **Partial messages can
@@ -96,16 +97,93 @@ A message must pass every option set in a `Filter.Builtin` step.
 
 | About | Options |
 | --- | --- |
-| Text | `HasText`, `DictionaryPhraseLengthMinimum`, `FreetextTermPresent`, `RequireTerms`, `RequireAllTerms`, `RequireRegexMatches`, `RequireAllRegexMatches` |
-| The message | `Kinds`, `Labels`, `TailCode`, `FlightNumber`, `StationID`, `Frequency`, `ASSStatus`, `More`, `FromTower`, `FromAircraft`, `AboveSignaldB`, `BelowSignaldB` |
-| The aircraft (after an ADS-B annotator) | `AboveDistanceNm`, `BelowDistanceNm`, `AboveDistanceMi`, `BelowDistanceMi`, `Emergency` |
+| Words | `WordAlerts`, described below |
+| Text | `HasText`, `MinTextLength`, `MaxTextLength`, `DictionaryPhraseLengthMinimum`, `FreetextTermPresent`, `RequireTerms`, `RequireAllTerms`, `RequireRegexMatches`, `RequireAllRegexMatches` |
+| The message | `Kinds`, `Labels`, `ExcludeLabels`, `TailCode`, `TailCodes`, `ExcludeTailCodes`, `FlightNumber`, `FlightNumbers`, `ExcludeFlightNumbers`, `FlightPrefixes`, `ExcludeFlightPrefixes`, `StationID`, `StationIDs`, `ExcludeStationIDs`, `Frequency`, `ASSStatus`, `More`, `FromTower`, `FromAircraft`, `AboveSignaldB`, `BelowSignaldB` |
+| The aircraft (after an ADS-B annotator) | `AboveDistanceNm`, `BelowDistanceNm`, `AboveDistanceMi`, `BelowDistanceMi`, `Emergency`, `Squawks`, `EmergencyStatus`, `Military`, `Interesting` (the last two with `DatabaseFlags: true` on `Tar1090` or `ADSBProviders`) |
+| Reception | `MaximumDecodeErrors`, `MaximumGarbledShare` |
 | Repeats and age | `PreviousMessageSimilarity`, `DuplicateWindowSeconds`, `MaxAgeSeconds` |
+| Watchlist (after the annotator) | `WatchlistHit`, `WatchlistCategories` |
+| Any field | `Fields` |
+
+`Fields` is a list of conditions that all have to hold. A field the message does
+not have meets none. `eq` and `in` compare numbers where the field holds a number
+(136.950 is 136.95) and text exactly otherwise (`0700` is not `700`). To ignore what ground stations send about link tests:
+`Fields: [{Field: ACARSProcessor.From, Op: eq, Value: Aircraft}]`
 
 `Invert: true` turns each option in the step around.
 
 An option can be impossible to check, because of an error or because the message
 lacks the data, such as a distance. **The message then passes.** Set
 `FilterOnFailure: true` to filter it instead. `Invert` changes neither answer.
+
+### Word alerts
+
+`WordAlerts` keeps a message when any one entry finds something in its text:
+
+```yaml
+WordAlerts:
+  - Words: [smoke, A/C, "737-800"]
+    ExcludePhrases: [no smoking, smoke detector]
+    SkipLabels: [H1]
+  - Words: [thanks, lol]
+    SkipLabels: [H1]
+  - Packs: [medical, diversion]
+```
+
+`Words` and `Packs` find whole words as ACARS Hub does (no letter, digit or
+underscore on either side), whatever the case, but the word is taken as written:
+`A.C` finds only `A.C`. For regular expressions use `Regexes`.
+`ExcludePhrases` are taken out of the text first, so the word still counts when
+it also appears elsewhere. `SkipLabels` matters in practice: on one receiver
+`LOL` outside label `H1` was pilots joking, while inside `H1` it was encoded
+data. The packs (`emergency`, `medical`, `diversion`, `maintenance`) are short
+starter lists; try them with `-replay` before relying on them.
+
+`Filter.Cooldown` lets only `Messages` (default 1) of one aircraft through in
+`Seconds`. `By: flight` or `By: station` counts those instead. It runs after the
+`Builtin` and `Geofence` filters of the step, and an emergency (known after an ADS-B annotator)
+always goes on. For exact repeats use `DuplicateWindowSeconds`.
+
+`Expression` takes what one list of options cannot say, such as "either of these":
+
+```yaml
+Expression: Label == "H1" and (DistanceNm < 50 or Text contains "DIVERT")
+```
+
+The language is [expr](https://expr-lang.org/docs/language-definition). A number
+the message does not have compares false both ways, so `not (DistanceNm < 50)`
+is true for an unknown distance. An expression that does not compile stops the
+program at the start; one that fails on a message follows `FilterOnFailure`.
+
+A step can also say more about its filters:
+
+- `InvertResult: true`, under `Builtin`, filters only what the step would
+  otherwise keep. `Invert` turns each option around on its own instead.
+- `Unless`, beside `Builtin`, takes the same options. A message `Builtin` would
+  drop is kept when it passes all of them, such as `Unless: {Emergency: true}`.
+  `Cooldown` still applies to it (it never holds back an emergency).
+- `SkipRemainingFilters: true` lets a message this step keeps past the filters of
+  later steps. A message kept only because something could not be checked does
+  not count.
+
+`WatchlistCategories` (matched against `Category`, `CMPG` and the tags) and
+`WatchlistHit` read what the `Watchlist` annotator of an earlier step added.
+`WatchlistHit: true` keeps listed aircraft, `false` the others:
+
+```yaml
+Steps:
+  - Annotate:
+      Watchlist:
+        URL: https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv
+  - Filter:
+      Builtin:
+        WatchlistCategories: [Mil, Flying Doctors]
+        FilterOnFailure: true # also filter while there is no list
+    Send:
+      Discord:
+        URL: https://discord.com/api/webhooks/...
+```
 
 `Filter.Geofence` passes messages by where their aircraft is, with named circles
 and polygons. It reads the position in the message, unless a ground station sent
@@ -132,7 +210,9 @@ known to be there. `enter` and `exit` pass only a crossing: the aircraft has to
 have been seen on the other side within the last hour, in a message that reached
 this filter, so the first position of an aircraft is never one. What it saw is
 kept in memory only, and a message received before the last one seen for its
-aircraft is filtered.
+aircraft is filtered. A geofence also works after a redacting step: it goes by
+the position and aircraft of the message as received, so what it lets through
+can itself tell roughly where the aircraft is.
 
 ## Annotators
 
@@ -146,6 +226,8 @@ has their terms and credit.
 | `ADSB` | Position and distance from ADS-B Exchange (needs an API key) |
 | `ADSBProviders` | The same from your tar1090, adsb.lol, airplanes.live and adsb.fi, tried in the order you list them |
 | `Airline` | The airline's name and the flight number as `DL42` and `DAL42`, from a built-in list |
+| `Label` | With `Enabled: true`, `LabelDescription`: what the message's label is for. `Descriptions` adds or replaces texts. In `Labels`, `ExcludeLabels` and `SkipLabels`, `group:link`, `group:oooi`, `group:atc` and `group:freetext` stand for sets of labels |
+| `Watchlist` | Marks aircraft listed in a CSV in the format of [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db), from `Path`, or downloaded from `URL`, kept in `CacheFile` (with a mark of the URL in its name) and looked for again every `RefreshHours` (168). Matches the ICAO address, then the tail code, and adds `WatchlistAnnotator.Hit` and for a hit `Operator`, `Type`, `CMPG`, `Category`, `Tag1` to `Tag3`, `Link` and `Credit`. Nothing about your messages is sent. The list is under ODbL: credit it where you publish from it |
 | `ADSBdb` | The aircraft and the flight's route from adsbdb.com, which does not allow its route data to be published or stored. Receivers marked `Public` are not sent it; keeping it from private receivers, databases and services that store messages is up to you |
 | `Airframes` | Type and airline, and the route of a message that has a flight number, from Airframes, with your API key |
 | `AircraftDB` | Registration, type and database flags from the tar1090-db database, downloaded weekly |
@@ -203,6 +285,42 @@ when it changes.
 annotators produce. `SelectedFields`, on a source, an annotator or a `Filter`
 step, limits which fields later steps get.
 
+## Redaction
+
+A step with `Redact: {Enabled: true}` removes what names the aircraft from the
+messages this and later steps send. Only the label, direction, kind, time,
+frequency, label description and the masked text are kept: the tail code, flight
+number, ICAO address, links, decoder output and everything an annotator added
+are gone, and so are photos and maps. With `Identifiers: hash` and a `Salt` of 16 characters or more (or
+`file:PATH`), an aircraft keeps one made-up value instead, so its messages can be
+told apart. Put private receivers in earlier steps. The database and `Forward`
+receivers still have the message as received.
+
+In the text, the message's own tail code, flight number and address are hidden,
+and so are other registrations and flight numbers, positions, mail and web
+addresses, telephone numbers and long numbers, seats, booking and staff numbers,
+and names after words such as `CAPT` or `PAX` or written `SURNAME/FIRSTNAME`. A
+text with medical words is hidden whole. `Patterns` adds your own regular
+expressions, and `Text: remove` drops the text altogether.
+
+**Masking is a best effort.** It does not find a name written on its own, and
+the time and what is left of a message may still identify a flight. Read what a
+`-dry-run` or your own copy of the output shows before posting anything.
+
+A `Public` receiver is accepted without `AllowUnredactedPublic` when `Redact` is
+on in its step or an earlier one and no step in between annotates. `Forward`
+(it sends the decoder's own line) and the `Digest` (it lists tail codes) cannot
+be redacted and still need `AllowUnredactedPublic`.
+
+In a step after the one that redacts, the tail code, flight number and station
+are gone, so filters that list them and a `Cooldown` are refused at start: put
+them in that step or before it. Once redacted, a message is not used to look up
+photos, and a hash is not sent to a lookup service, even after a later step
+annotates. With `Identifiers: hash`, a `Cooldown` by tail or
+flight still works. A public `Forward` with `AllowUnredactedPublic: true` sends
+the decoder's line as received, redaction or not. `-dry-run` logs the redacted
+text.
+
 ## Receivers
 
 Each goes under `Send`: `Discord`, `Mastodon`, `Bluesky`, `Telegram`, `Matrix`,
@@ -214,9 +332,9 @@ InfluxDB and OpenSearch, see the [webhook recipes](webhook-recipes.md).
 - `Delay`, such as `5m`, holds each message before it is sent. Held messages are
   lost if the program stops.
 - `Public: true` marks a receiver anyone can read. The program then does not
-  start without `AllowUnredactedPublic: true`, because messages are sent as
-  received. The one exception: it is not sent the `ADSBdbAnnotator.Route`
-  fields, and no setting changes that. `Public` and `AllowUnredactedPublic`
+  start without `AllowUnredactedPublic: true` or [redaction](#redaction),
+  because messages are otherwise sent as received. It is never sent the
+  `ADSBdbAnnotator.Route` fields, and no setting changes that. `Public` and `AllowUnredactedPublic`
   anywhere else stop the program, as does one with no value, except in a
   top-level `x-` anchor merged into receivers. A key set twice in one mapping,
   including a second `<<`, stops it too. A mapping's own keys win over merged
@@ -232,6 +350,9 @@ InfluxDB and OpenSearch, see the [webhook recipes](webhook-recipes.md).
   ```
 - While the file named by `ACARSProcessorSettings.PublicKillSwitchFile` exists,
   nothing is sent to public receivers.
+- `HighlightEmergency` (`Discord`) colors the embed red for an emergency, and
+  `EmergencyRoleID` pings that role. Both need an ADS-B annotator, and an
+  emergency aircraft often sends no ACARS at all.
 - `MapURL` (`Discord` with `Embed`, and `Mastodon`) adds a static map from a
   service you name, which is told the aircraft's position.
 

@@ -17,7 +17,7 @@ const defaultConfigPath = "config.yaml"
 
 // exists is false only when there is certainly nothing at path.
 func exists(path string) bool {
-	_, err := os.Stat(path)
+	_, err := os.Stat(path) //nolint:gosec // the path is the operator's own setting
 	return !errors.Is(err, fs.ErrNotExist)
 }
 

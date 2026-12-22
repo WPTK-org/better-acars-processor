@@ -22,7 +22,9 @@ func (r *ReceiverStep) modules() []Receiver {
 func (r ReceiverStep) Send(s *store, d Delivery) error {
 	receivers := r.modules()
 	// Messages get here after the filters, so this is where photos are looked up.
-	if slices.ContainsFunc(receivers, Receiver.Configured) {
+	// A redacted message has nothing to look one up by, and a hash in place of
+	// a tail code must not be asked about.
+	if !d.anonymised && slices.ContainsFunc(receivers, Receiver.Configured) {
 		addPhotoLinks(s, d.Message)
 	}
 	var errs []error
@@ -71,6 +73,15 @@ func killSwitchOn() bool {
 // sendTo sends to one receiver, now. Every send goes through it.
 func sendTo(s *store, a Receiver, d Delivery) error {
 	if a.isPublic() {
+		// The config check sees to this; sending would not be undone.
+		if a.unredactedPublic() && (!d.redacted || !redactable(a)) {
+			log.Error(Attention("%s is Public and the message was not redacted, not sent", a.Name()))
+			return nil
+		}
+		// With AllowUnredactedPublic the line as received is what was agreed to.
+		if d.redacted && a.unredactedPublic() {
+			d.Raw = nil
+		}
 		d.Message = forPublic(d.Message)
 	}
 	var repeatable bool

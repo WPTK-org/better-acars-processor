@@ -20,6 +20,8 @@ type Tar1090Annotator struct {
 	PublicURL string `json:",omitempty"`
 	// Geolocation to use for distance calculations (LAT,LON).
 	ReferenceGeolocation string `default:"35.6244416,139.7753782"`
+	// Add Military, Interesting, PIA and LADD from tar1090's aircraft database.
+	DatabaseFlags bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Only provide these fields to future steps.
 	SelectedFields []string
 }
@@ -53,7 +55,7 @@ func (a Tar1090Annotator) GetDefaultFields() []string {
 // samples are empty values of what the annotator reads.
 func (a Tar1090Annotator) samples() []any {
 	// One of everything, so that the lists are named too.
-	return []any{TJSONAircraft{NavModes: make([]string, 1)}, AircraftPosition{}, MapLinks{}}
+	return []any{TJSONAircraft{NavModes: make([]string, 1)}, AircraftPosition{}, MapLinks{}, databaseFlags{}}
 }
 
 func (a Tar1090Annotator) Configured() bool {
@@ -283,6 +285,9 @@ func (a Tar1090Annotator) Annotate(s *store, m APMessage) (APMessage, error) {
 	added := MergeAPMessages(acinfo, position)
 	MergeAPMessages(added, mapLinks(a.Name(), a.PublicURL, aircraftInfo.Hex, aircraftInfo.Latitude, aircraftInfo.Longitude))
 	addOldNames(added)
-	selectFields(added, a.SelectedFields)
+	if a.DatabaseFlags {
+		MergeAPMessages(added, databaseFlagFields(a.Name(), source))
+	}
+	selectAnnotated(m, added, a.SelectedFields)
 	return MergeAPMessages(m, added), err
 }
