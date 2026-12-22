@@ -50,13 +50,13 @@ type VDLM2Message struct {
 			Destination struct {
 				Address string `json:"addr"`
 				Type    string `json:"type"`
-			} `json:"dst" gorm:"embedded"`
+			} `json:"dst" gorm:"embedded;embeddedPrefix:dst_"`
 			FrameType string `json:"frame_type"`
 			Source    struct {
 				Address string `json:"addr"`
 				Type    string `json:"type"`
 				Status  string `json:"status"`
-			} `json:"src" gorm:"embedded"`
+			} `json:"src" gorm:"embedded;embeddedPrefix:src_"`
 			RSequence int  `json:"rseq"`
 			SSequence int  `json:"sseq"`
 			Poll      bool `json:"poll"`

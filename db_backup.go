@@ -21,10 +21,54 @@ func migrate() error {
 			return fmt.Errorf("unable to back up the database: %w", err)
 		}
 	}
+	if err := renameOldColumns(); err != nil {
+		return fmt.Errorf("unable to rename columns: %w", err)
+	}
 	if err := convertOldAcknowledge(); err != nil {
 		return fmt.Errorf("unable to convert old acknowledgements: %w", err)
 	}
 	return db.AutoMigrate(models...)
+}
+
+// Columns of the VDLM2 table that had no prefix. Source and destination shared
+// them, and they hold the destination's address and type and the source's
+// status.
+var renamedColumns = [][2]string{{"address", "dst_address"}, {"type", "dst_type"}, {"status", "src_status"}}
+
+// renameOldColumns renames each old column that is still there, so that a start
+// that is interrupted carries on where it stopped.
+func renameOldColumns() error {
+	const table = "vdlm2_messages"
+	if !db.Migrator().HasTable(table) {
+		return nil
+	}
+	columns, err := tableColumns(table)
+	if err != nil {
+		return err
+	}
+	for _, c := range renamedColumns {
+		if !slices.Contains(columns, c[0]) || slices.Contains(columns, c[1]) {
+			continue
+		}
+		if err := db.Exec("ALTER TABLE " + table + " RENAME COLUMN `" + c[0] + "` TO `" + c[1] + "`").Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// tableColumns lists the columns of a table.
+func tableColumns(table string) (names []string, err error) {
+	// gorm's SQLite HasColumn searches the table's SQL text.
+	if db.Name() == "sqlite" {
+		err = db.Raw("SELECT name FROM pragma_table_info(?)", table).Scan(&names).Error
+		return names, err
+	}
+	columns, err := db.Migrator().ColumnTypes(table)
+	for _, c := range columns {
+		names = append(names, c.Name())
+	}
+	return names, err
 }
 
 // convertOldAcknowledge rewrites the 0 and 1 that v2.0.3 stored for false and
@@ -82,8 +126,8 @@ func columnsMissing() (bool, error) {
 		if err := statement.Parse(model); err != nil {
 			return false, err
 		}
-		var existing []string
-		if err := db.Raw("SELECT name FROM pragma_table_info(?)", statement.Schema.Table).Scan(&existing).Error; err != nil {
+		existing, err := tableColumns(statement.Schema.Table)
+		if err != nil {
 			return false, err
 		}
 		for _, column := range statement.Schema.DBNames {

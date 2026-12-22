@@ -44,9 +44,10 @@ func TestSQLiteMigratesV203Database(t *testing.T) {
 		before[table] = allRows(t, table)
 	}
 
-	if err := db.AutoMigrate(ACARSMessage{}, VDLM2Message{}); err != nil {
+	if err := migrate(); err != nil {
 		t.Fatal(err)
 	}
+	renamed := map[string]string{"address": "dst_address", "type": "dst_type", "status": "src_status"}
 
 	for table, want := range tables {
 		after := allRows(t, table)
@@ -56,6 +57,13 @@ func TestSQLiteMigratesV203Database(t *testing.T) {
 		for i, row := range before[table] {
 			// A migration may add columns but must not change old values.
 			for column, value := range row {
+				if new, ok := renamed[column]; ok && table == "vdlm2_messages" {
+					column = new
+				}
+				// v2.0.3 stored false as 0; see TestUpgradeConvertsAcknowledgeNumbersOnce.
+				if column == "acknowledge" {
+					continue
+				}
 				if !reflect.DeepEqual(after[i][column], value) {
 					t.Errorf("%s row %d %s: %#v became %#v", table, i, column, value, after[i][column])
 				}
@@ -110,7 +118,7 @@ func TestSQLiteMigratesV203Database(t *testing.T) {
 		return s
 	}
 	first := schema()
-	if err := db.AutoMigrate(ACARSMessage{}, VDLM2Message{}); err != nil {
+	if err := migrate(); err != nil {
 		t.Fatal(err)
 	}
 	if second := schema(); !reflect.DeepEqual(first, second) {
@@ -251,7 +259,7 @@ func TestReplayV203Backlog(t *testing.T) {
 		t.Errorf("still unprocessed: %v, %v", refs, err)
 	}
 	var address string
-	if err := db.Raw("SELECT address FROM vdlm2_messages WHERE id = 3").Scan(&address).Error; err != nil || address != "DEF002" {
+	if err := db.Raw("SELECT dst_address FROM vdlm2_messages WHERE id = 3").Scan(&address).Error; err != nil || address != "DEF002" {
 		t.Errorf("stored address %q, %v", address, err)
 	}
 }
