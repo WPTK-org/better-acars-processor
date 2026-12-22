@@ -27,23 +27,20 @@ git history and in [CHANGELOG.md](CHANGELOG.md).
 
 # Differences from upstream
 
-- Renamed: the program is `better-acars-processor`, the container image is
-  `ghcr.io/wptk-org/better-acars-processor` and the Go module is
-  `github.com/WPTK-org/better-acars-processor/v3`. See
-  [UPGRADING.md](UPGRADING.md).
-- `better-acars-processor -version` prints the version, commit and build date.
-- Releases are built only from `v*` tags on commits in `main`. Binaries for Linux (amd64, arm64),
-  Windows (amd64) and macOS (arm64) are attached to a GitHub release with
-  SHA-256 checksums, and the container image is tagged with the version. Nothing
-  is published from the main branch, and beta releases never move `latest`.
-- Every change runs build, `go vet`, tests, lint, a check that the generated
-  files are current, a dependency licence check, a workflow lint and a container
-  image build.
-- `schema.json` is readable (indented) and has an `$id`. Generating it with
-  `-s` finishes in one run and makes no network calls.
-- ACARS and VDLM2 sources connect to IPv6 addresses correctly.
-- The SQLite and MySQL database drivers are newer, and an unused dependency was
-  removed.
+This fork starts from upstream's v2.0.3 and numbers its releases from v3.0.0.
+
+- Renamed, with the image at `ghcr.io/wptk-org/better-acars-processor`.
+- Fixes for crashes, lost messages, filters that did not do what they said and
+  a database that grew without limit.
+- New sources, annotators, receivers and filter options, replay and dry runs,
+  health and metrics, and a Windows service.
+- No CGO, multi-platform images, and releases with checksums and attestations.
+- Like upstream since v2.0.0, v3.0.0 has no AI or LLM features. Upstream's
+  contribution rules are not carried over. The new features are this fork's, not
+  upstream's.
+
+[UPGRADING.md](UPGRADING.md) says what changes for an existing setup, and
+[CHANGELOG.md](CHANGELOG.md) what changed.
 
 # Privacy and legal notice
 
