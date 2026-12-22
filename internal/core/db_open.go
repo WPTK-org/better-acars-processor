@@ -71,8 +71,17 @@ func InitSQLite() (err error) {
 	return nil
 }
 
+// restrictFile is restrictToOwner for a file; a test replaces it.
+var restrictFile = func(path string) error { return restrictToOwner(path, false) }
+
 // CreatePrivateFile creates the folders of path, and the file, readable by its
-// owner only, if it does not exist.
+// owner only, if it does not exist. A file system that cannot hold
+// permissions (FAT, exFAT, some network shares) leaves the file as it is, with a
+// warning, because the database opened there before permissions were set at all;
+// auth.json is written with WriteAtomic, which refuses instead.
+//
+// shortcut: the warning is the only sign of an unprotected database file; make it
+// an error if the database ever holds something that must not be shared.
 func CreatePrivateFile(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
@@ -87,7 +96,10 @@ func CreatePrivateFile(path string) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return restrictToOwner(path, false)
+	if err := restrictFile(path); err != nil {
+		log.Warn(Attention("unable to make %s private to its owner; it keeps the permissions its file system gives: %v", path, err))
+	}
+	return nil
 }
 
 // SqliteDSN turns a database path into the URI the driver opens. Settings in

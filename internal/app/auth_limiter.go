@@ -44,8 +44,15 @@ func newLimiter(now func() time.Time) *limiter {
 	return &limiter{now: now, clients: map[string]*clientTries{}}
 }
 
-// reserve takes a try for key, or says how long to wait for the next one.
-func (l *limiter) reserve(key string) (t ticket, retryAfter time.Duration, ok bool) {
+// reserve takes a try for key, or says how long to wait for the next one. A
+// local try (see Auth.limitKey) is held to its own bucket only: it neither waits
+// for the global window nor counts in it, so guesses spread over many addresses
+// cannot lock the owner out at the machine.
+//
+// shortcut: someone who can send requests from this machine is limited per
+// client only, not globally; add a global limit for them if that ever matters.
+// A remote owner still waits in the global window during an attack.
+func (l *limiter) reserve(key string, local bool) (t ticket, retryAfter time.Duration, ok bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
@@ -61,7 +68,7 @@ func (l *limiter) reserve(key string) (t ticket, retryAfter time.Duration, ok bo
 			return ticket{}, wait, false
 		}
 	}
-	if len(l.globalFails) >= globalFreeTries {
+	if !local && len(l.globalFails) >= globalFreeTries {
 		if wait := globalRetryAfter - now.Sub(l.lastGlobal); wait > 0 {
 			return ticket{}, wait, false
 		}
@@ -73,8 +80,10 @@ func (l *limiter) reserve(key string) (t ticket, retryAfter time.Duration, ok bo
 	}
 	c.fails++
 	c.last = now
-	l.globalFails = append(l.globalFails, now)
-	l.lastGlobal = now
+	if !local {
+		l.globalFails = append(l.globalFails, now)
+		l.lastGlobal = now
+	}
 	return ticket{key: key, at: now}, 0, true
 }
 

@@ -29,7 +29,7 @@ import (
 // it at the end of the test.
 func servedHost(t *testing.T, interactive bool) *app.Host {
 	t.Helper()
-	host := app.NewHost(app.HostOptions{Listen: "127.0.0.1:0", Interactive: interactive})
+	host := app.NewHost(app.HostOptions{Listen: "127.0.0.1:0", Interactive: interactive, ConfigDir: t.TempDir()})
 	if err := host.Serve(); err != nil {
 		t.Fatal(err)
 	}
@@ -393,7 +393,7 @@ func TestProfilePortStartOnly(t *testing.T) {
 		port = free.Addr().(*net.TCPAddr).Port
 		_ = free.Close()
 		logs.Clear()
-		host = app.NewHost(app.HostOptions{Listen: app.ListenOff, ProfilePort: port})
+		host = app.NewHost(app.HostOptions{Listen: app.ListenOff, ProfilePort: port, ConfigDir: t.TempDir()})
 		if err := host.Serve(); err != nil {
 			t.Fatal(err)
 		}

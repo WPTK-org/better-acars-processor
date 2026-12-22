@@ -12,3 +12,5 @@ profile*
 dist/
 !examples/config.yaml
 decoder/node_modules/
+setup-code.txt
+auth.json
