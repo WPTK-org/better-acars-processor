@@ -137,7 +137,8 @@ not be copied, published, or incorporated into other databases without David J
 Taylor's permission.
 
 The program removes the `ADSBdbAnnotator.Route` fields from what it sends to a
-receiver marked `Public: true`, and no setting changes that. The rest is up to
+receiver marked `Public: true`, and from the `/api/messages` and `/events` pages
+of `HTTPServer`, and no setting changes that. The rest is up to
 you, unless you have that permission:
 
 - Mark every receiver that anyone can read `Public: true`. One that is not marked
@@ -145,8 +146,8 @@ you, unless you have that permission:
 - Do not send the routes to a database or a service that stores messages. Keep
   them from a receiver with the annotator's `SelectedFields`, which applies to
   every receiver after it, or with a template that does not name them.
-- The web page and `/events` of `HTTPServer` show the routes, so do not open
-  them to others.
+- With no receiver marked `Public`, `Weather` can name the route's destination
+  in its `WeatherAnnotator` fields, which `/api/messages` and `/events` do show.
 
 ## Services messages are sent to
 

@@ -129,6 +129,24 @@ func TestFeed(t *testing.T) {
 	}
 }
 
+// The server has no login: no looked-up route is shown there.
+func TestFeedHasNoRoute(t *testing.T) {
+	feed := &messageFeed{}
+	events, _ := feed.subscribe()
+	feed.publish(APMessage{
+		"ADSBdbAnnotator.Route.Destination.ICAOCode": "KAAA",
+		"ADSBdbAnnotator.Route.Callsign":             "XX1",
+		"AirframesAnnotator.Destination":             "KBBB",
+		"ADSBdbAnnotator.Credit":                     "kept",
+	}, 0, "")
+	_, body := get(t, httpHandler(feed, func() int { return 0 }, false), "x", "/api/messages")
+	for name, got := range map[string]string{"/api/messages": body, "/events": string(<-events)} {
+		if strings.Contains(got, "Route.") || strings.Contains(got, "KBBB") || !strings.Contains(got, "kept") {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+}
+
 // Events are streamed, and a stop ends the stream and the server.
 func TestEventsAndShutdown(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

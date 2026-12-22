@@ -117,8 +117,7 @@ func forPublic(m APMessage) APMessage {
 		return a.Enabled && !a.AllowPublicRepost
 	})
 	maps.DeleteFunc(public, func(field string, _ any) bool {
-		return strings.HasPrefix(field, "ADSBdbAnnotator.Route.") ||
-			airframes && strings.HasPrefix(field, AirframesAnnotator{}.Name()+".")
+		return airframes && strings.HasPrefix(field, AirframesAnnotator{}.Name()+".")
 	})
 	return public
 }

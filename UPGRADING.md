@@ -71,6 +71,9 @@ Check these before you restart:
   `config_all_options.yaml`, gets those colors from now on. Remove the list to
   keep the built-in gradient.
 
+- `/api/messages` and `/events` no longer carry the `ADSBdbAnnotator.Route`
+  fields.
+
 The new features are off until you turn them on. See
 [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md) before using a new source.
 

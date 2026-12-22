@@ -225,8 +225,8 @@ Steps:
 `ACARSProcessorSettings.HTTPServer.Address`, such as `127.0.0.1:8080`, serves
 `/healthz` (503 while a source has been disconnected for over 2 minutes),
 `/metrics` for Prometheus, and recent messages at `/api/messages` and `/events`,
-without a route looked up at Airframes. There is no login, so keep it on
-loopback. `LogFormat: json` writes one JSON object per log line.
+without a route looked up at Airframes or adsbdb. There is no login, so keep it
+on loopback. `LogFormat: json` writes one JSON object per log line.
 
 ## If the queue fills up
 

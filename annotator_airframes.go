@@ -311,11 +311,15 @@ func (a AirframesAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
 // The fields of a looked-up route, which no public receiver is ever sent.
 var airframesRouteFields = []string{"Flight", "FlightAirline", "Origin", "Destination"}
 
-// withoutRoute is a copy of the message without a looked-up route.
+// withoutRoute is a copy of the message without a looked-up route, Airframes'
+// or adsbdb's.
 func withoutRoute(m APMessage) APMessage {
 	without := maps.Clone(m)
 	for _, field := range airframesRouteFields {
 		delete(without, AirframesAnnotator{}.Name()+"."+field)
 	}
+	maps.DeleteFunc(without, func(field string, _ any) bool {
+		return strings.HasPrefix(field, "ADSBdbAnnotator.Route.")
+	})
 	return without
 }

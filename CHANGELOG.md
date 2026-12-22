@@ -29,6 +29,8 @@ All notable changes to this project are recorded here. The format follows
   Mastodon takes for a link counts as 23 now.
 - Discord's `EmbedColorGradientSteps` was never used. The gradient now takes
   the listed colors; without any it is the built-in one.
+- `/api/messages` and `/events` showed the `ADSBdbAnnotator.Route` fields. They
+  are left out, as for a public receiver.
 - A receiver's own `Public` or `AllowUnredactedPublic` wins over a merged one
   when the `<<` line comes after it.
 
