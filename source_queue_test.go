@@ -76,8 +76,8 @@ func waitProcessed(t *testing.T, wantACARS, wantVDLM2 int64) {
 	t.Fatalf("processed %d and %d, want %d and %d", a, v, wantACARS, wantVDLM2)
 }
 
-// A full queue never blocks the reader: a saved message is picked up later, and
-// without a database it is dropped and counted.
+// A full queue never blocks a TCP reader: a saved message is picked up later,
+// and without a database it is dropped and counted.
 func TestFullQueue(t *testing.T) {
 	input := line(madeUpACARS, "ONE") + line(madeUpVDLM2, "TWO") + line(madeUpACARS, "THREE")
 	for _, enabled := range []bool{true, false} {
@@ -89,7 +89,7 @@ func TestFullQueue(t *testing.T) {
 		read := make(chan struct{})
 		go func() {
 			defer close(read)
-			readStdin(strings.NewReader(input), q)
+			_ = readLines("test", strings.NewReader(input), func(l []byte) { ingest("test", l, q, q.add) })
 		}()
 		select {
 		case <-read:

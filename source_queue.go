@@ -42,6 +42,12 @@ func newMessageQueue(size int) *messageQueue {
 	}
 }
 
+// addWait queues a message once there is room. It is for input that can be
+// read at any pace, such as a file on standard input.
+func (q *messageQueue) addWait(item APMessageQeueueItem) {
+	q.messages <- item
+}
+
 // add queues a newly received message without ever blocking the reader.
 func (q *messageQueue) add(item APMessageQeueueItem) {
 	select {

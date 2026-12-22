@@ -102,7 +102,7 @@ func readSession(ctx context.Context, name, address string, q *messageQueue) (re
 	log.Info(Success("connected to %s json port successfully", name))
 	err = readLines(name, conn, func(line []byte) {
 		received = true
-		ingest(name, line, q)
+		ingest(name, line, q, q.add)
 	})
 	return received, err
 }

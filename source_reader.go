@@ -84,8 +84,8 @@ func save(message any) {
 	}
 }
 
-// ingest decodes one line and queues the message.
-func ingest(source string, line []byte, q *messageQueue) {
+// ingest decodes one line and hands the message to enqueue, q.add or q.addWait.
+func ingest(source string, line []byte, q *messageQueue, enqueue func(APMessageQeueueItem)) {
 	message, err := decodeLine(line)
 	if err != nil {
 		skipLine(source, err.Error())
@@ -122,5 +122,5 @@ func ingest(source string, line []byte, q *messageQueue) {
 		Note("(%d already in queue)", len(q.messages)),
 		Content(": "),
 		Aside("%s", strings.ReplaceAll(string(line), "\t", " ")))
-	q.add(item)
+	enqueue(item)
 }

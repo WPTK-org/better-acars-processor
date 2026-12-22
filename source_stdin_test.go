@@ -36,3 +36,32 @@ func TestStdinSkipsBadLinesAndStopsAtEOF(t *testing.T) {
 		t.Errorf("%d more messages queued", len(q.messages))
 	}
 }
+
+// Standard input can wait, so a full queue without a database holds the reader
+// instead of dropping messages (B12).
+func TestStdinWaitsForRoom(t *testing.T) {
+	useConfig(t, Config{})
+	newTestDB(t)
+	q := newMessageQueue(1)
+	before := queueDrops.Load()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		readStdin(strings.NewReader(line(madeUpACARS, "ONE")+line(madeUpVDLM2, "TWO")+line(madeUpACARS, "THREE")), q)
+	}()
+	// Let the reader fill the queue before anything is taken from it.
+	select {
+	case <-done:
+		t.Error("the reader did not wait")
+	case <-time.After(time.Second):
+	}
+	for _, want := range []string{"ONE", "TWO", "THREE"} {
+		if got := nextText(t, q.messages); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+	<-done
+	if got := queueDrops.Load() - before; got != 0 {
+		t.Errorf("dropped %d", got)
+	}
+}

@@ -77,7 +77,8 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
 
 - `MessageQueueSize` unset or 0 means 1000.
 - When the queue is full, saved messages wait for room; without a database they
-  are dropped and counted in the log.
+  are dropped and counted in the log. Standard input (`-i`) instead stops
+  reading until there is room.
 
 ## Unreleased: filters
 
