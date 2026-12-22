@@ -58,7 +58,7 @@ var (
 		"ETA", "ALTN", "ALTERNATE", "APT", "AIRPORT", "DIVERT", "DIVERTING"}
 	// Airport codes that in a message almost always mean something else and
 	// are not English words.
-	notAirports = []string{"DISP"}
+	notAirports = []string{"DISP", "FWCS", "SATC"}
 	// Three letter words that are also IATA codes.
 	notIATA = []string{"AIR", "ALL", "AND", "ANY", "APU", "ARE", "BUT", "CAN", "DAY", "ETA", "FOR", "FUL", "GEN",
 		"GET", "HAS", "MAY", "MIN", "NEW", "NOT", "NOW", "OFF", "OUR", "OUT", "PAX", "PER", "THE", "TIM", "USE", "WAS", "WILL", "YES", "YOU"}

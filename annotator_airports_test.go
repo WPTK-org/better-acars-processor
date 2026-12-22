@@ -27,6 +27,9 @@ func TestAirportsInText(t *testing.T) {
 		{"WE ARE AT ATL", true, ""},
 		{"ETA FOR ARR PAX", true, ""},
 		{"KJFK KJFK", false, "KJFK"},
+		// Avionics, though airports too.
+		{"SATC DATA LOST, FWCS FAULT", false, ""},
+		{"DEST SATC", false, "SATC"},
 		{"AEZ EDAD ZAZ FACF", false, ""},
 	} {
 		var got []string
