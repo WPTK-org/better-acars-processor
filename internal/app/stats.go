@@ -35,6 +35,7 @@ func resetRunCounters() {
 		m.Clear()
 	}
 	Sources.Clear()
+	StepCounts.clear()
 	Finished.Store(0)
 	Panics.Store(0)
 	BadLines.Store(0)
@@ -128,4 +129,117 @@ func logStats(ctx context.Context, q *MessageQueue) {
 			log.Info(StatsLine(q.depth()))
 		}
 	}
+}
+
+// StepCount is what happened at one step to the messages counted so far, each
+// message once. They are made from the traces, so they cannot disagree with them.
+type StepCount struct {
+	Reached  uint64 `json:"reached"`
+	Filtered uint64 `json:"filtered"`
+	Passed   uint64 `json:"passed"`
+	Added    uint64 `json:"added"`
+	Nothing  uint64 `json:"nothing"`
+	Sent     uint64 `json:"sent"`
+	Failed   uint64 `json:"failed"`
+	Held     uint64 `json:"held"`
+	Waiting  uint64 `json:"waiting"`
+	Killed   uint64 `json:"killed"`
+	// Sends tried, retries included.
+	Tries uint64 `json:"tries"`
+}
+
+type stepCounts struct {
+	mu sync.Mutex
+	m  map[string]*StepCount
+}
+
+// StepCounts is the count of each step, by step id, since the run started.
+var StepCounts stepCounts
+
+// addRecord counts a message whose trace has settled.
+func (c *stepCounts) addRecord(t *core.Trace) {
+	type seen struct{ filtered, executed, added, annotated, sent, failed, held, waiting, killed, reached bool }
+	steps := map[string]*seen{}
+	tries := map[string]uint64{}
+	var order []string
+	for _, row := range t.Rows {
+		s := steps[row.StepID]
+		if s == nil {
+			s = &seen{}
+			steps[row.StepID] = s
+			order = append(order, row.StepID)
+		}
+		if row.Result == core.ResultNotReached {
+			continue
+		}
+		s.reached = true
+		tries[row.StepID] += uint64(len(row.Tries))
+		switch row.Kind {
+		case core.KindFilter:
+			s.executed = true
+			s.filtered = s.filtered || row.Result == core.ResultFiltered
+		case core.KindAnnotate:
+			s.annotated = true
+			s.added = s.added || row.Result == core.ResultAdded
+		case core.KindSend:
+			switch row.Result {
+			case core.ResultSent:
+				s.sent = true
+			case core.ResultFailed:
+				s.failed = true
+			case core.ResultHeld:
+				s.held = true
+			case core.ResultWaiting:
+				s.waiting = true
+			case core.ResultKilled:
+				s.killed = true
+			}
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.m == nil {
+		c.m = map[string]*StepCount{}
+	}
+	for _, id := range order {
+		s := steps[id]
+		n := c.m[id]
+		if n == nil {
+			n = &StepCount{}
+			c.m[id] = n
+		}
+		add := func(counter *uint64, when bool) {
+			if when {
+				*counter++
+			}
+		}
+		add(&n.Reached, s.reached)
+		add(&n.Filtered, s.filtered)
+		add(&n.Passed, s.executed && !s.filtered)
+		add(&n.Added, s.added)
+		add(&n.Nothing, s.annotated && !s.added)
+		add(&n.Sent, s.sent)
+		add(&n.Failed, s.failed)
+		add(&n.Held, s.held)
+		add(&n.Waiting, s.waiting)
+		add(&n.Killed, s.killed)
+		n.Tries += tries[id]
+	}
+}
+
+// Snapshot is a copy of the counts, by step id.
+func (c *stepCounts) Snapshot() map[string]StepCount {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make(map[string]StepCount, len(c.m))
+	for id, n := range c.m {
+		out[id] = *n
+	}
+	return out
+}
+
+func (c *stepCounts) clear() {
+	c.mu.Lock()
+	c.m = nil
+	c.mu.Unlock()
 }

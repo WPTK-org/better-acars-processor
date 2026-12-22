@@ -9,10 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
@@ -190,4 +192,131 @@ func TestFinishedMessageLog(t *testing.T) {
 			t.Errorf("label %s: log lacks %q: %s", label, want, got)
 		}
 	}
+}
+
+const traceLine = `{"timestamp":1760000000,"label":"H1","tail":"N00001","text":"MADE UP ONE"}`
+
+// process runs one made-up message through steps, with the records kept in a store.
+func process(t *testing.T, steps []config.ProcessingStep, line string) (*core.Trace, *app.RecordStore) {
+	t.Helper()
+	testutil.UseConfig(t, config.Config{Steps: steps})
+	state := core.NewStore()
+	t.Cleanup(state.Close)
+	m := testutil.DecodeACARS(t, line)
+	item := core.NewItem(&m)
+	p := app.NewPipeline(config.Active.Steps, state)
+	p.Records = app.NewRecordStore(time.Now())
+	p.Process(item)
+	return item.Trace, p.Records
+}
+
+// Each block of each step has a row, in order, with its step's id.
+func TestTraceRowsPerBlock(t *testing.T) {
+	server := testutil.NewFakeServer(t)
+	steps := []config.ProcessingStep{
+		{Filter: filters.FilterStep{Builtin: filters.BuiltinFilter{TailCode: "N00001"}, Cooldown: filters.CooldownFilter{Seconds: 60}},
+			Annotate: annotators.AnnotateStep{Label: annotators.LabelAnnotator{Enabled: true}}},
+		{Redact: receivers.RedactStep{Enabled: true},
+			Send: receivers.ReceiverStep{Webhook: receivers.WebHookReceiver{URL: server.URL, PayloadGoTemplate: "x"}}},
+	}
+	steps[0].Filter.InitMemory()
+	trace, _ := process(t, steps, traceLine)
+	got := trace.Snapshot()
+	want := []struct{ step, kind, module, result string }{
+		{"s1", core.KindFilter, "BuiltinFilter", core.ResultPassed},
+		{"s1", core.KindFilter, "CooldownFilter", core.ResultPassed},
+		{"s1", core.KindAnnotate, "LabelAnnotator", core.ResultAdded},
+		{"s2", core.KindRedact, "Redact", core.ResultApplied},
+		{"s2", core.KindSend, "WebHookReceiver", core.ResultSent},
+	}
+	if len(got.Rows) != len(want) {
+		t.Fatalf("rows %+v", got.Rows)
+	}
+	for i, w := range want {
+		r := got.Rows[i]
+		if r.StepID != w.step || r.Kind != w.kind || r.Module != w.module || r.Result != w.result || r.Ms == nil {
+			t.Errorf("row %d: %+v, want %+v", i, r, w)
+		}
+	}
+	if got.State != core.StateSent || got.Head.Tail != "N00001" || got.Head.Link != "ACARS" || got.Head.Label != "H1" || got.Head.Text != "MADE UP ONE" || got.TookMs <= 0 {
+		t.Errorf("state %q, head %+v, took %v", got.State, got.Head, got.TookMs)
+	}
+}
+
+// What a filter stopped has a row each for the steps it never reached.
+func TestTraceNotReachedAfterFilter(t *testing.T) {
+	server := testutil.NewFakeServer(t)
+	steps := []config.ProcessingStep{
+		{Filter: filters.FilterStep{Builtin: filters.BuiltinFilter{Labels: []string{"H1"}, TailCode: "N00002"}}},
+		{Annotate: annotators.AnnotateStep{Label: annotators.LabelAnnotator{Enabled: true}},
+			Send: receivers.ReceiverStep{Webhook: receivers.WebHookReceiver{URL: server.URL, PayloadGoTemplate: "x"}}},
+	}
+	trace, records := process(t, steps, traceLine)
+	got := trace.Snapshot()
+	if got.State != core.StateFiltered || got.StepID != "s1" || got.Option != "TailCode" || len(got.Rows) != 3 {
+		t.Fatalf("state %q, step %q, option %q, rows %+v", got.State, got.StepID, got.Option, got.Rows)
+	}
+	if r := got.Rows[0]; r.Result != core.ResultFiltered || r.Ms == nil {
+		t.Errorf("filter row %+v", r)
+	}
+	for _, r := range got.Rows[1:] {
+		if r.Result != core.ResultNotReached || r.Ms != nil || r.StepID != "s2" {
+			t.Errorf("row %+v", r)
+		}
+	}
+	if n := len(server.All()); n != 0 {
+		t.Errorf("%d requests", n)
+	}
+	if rec, ok := records.Get("m1"); !ok || rec.Outcome.State != core.StateFiltered || rec.Outcome.Option != "TailCode" {
+		t.Errorf("record %+v", rec.Outcome)
+	}
+}
+
+// The counts of a step are made from the traces, a message at a time.
+func TestStepCountsFromTraces(t *testing.T) {
+	server := testutil.NewFakeServer(t)
+	testutil.UseConfig(t, config.Config{Steps: []config.ProcessingStep{
+		{Filter: filters.FilterStep{Builtin: filters.BuiltinFilter{TailCode: "N00001"}}},
+		{Annotate: annotators.AnnotateStep{Label: annotators.LabelAnnotator{Enabled: true}},
+			Send: receivers.ReceiverStep{Webhook: receivers.WebHookReceiver{URL: server.URL, PayloadGoTemplate: "x"}}},
+	}})
+	testutil.ResetStats(t)
+	state := core.NewStore()
+	defer state.Close()
+	p := app.NewPipeline(config.Active.Steps, state)
+	p.Records = app.NewRecordStore(time.Now())
+	for _, line := range []string{
+		traceLine,
+		`{"timestamp":1760000001,"label":"H1","tail":"N00002","text":"MADE UP TWO"}`,
+		`{"timestamp":1760000002,"label":"H1","tail":"N00001","text":"MADE UP THREE"}`,
+	} {
+		m := testutil.DecodeACARS(t, line)
+		p.Process(core.NewItem(&m))
+	}
+	got := app.StepCounts.Snapshot()
+	if want := (app.StepCount{Reached: 3, Filtered: 1, Passed: 2}); got["s1"] != want {
+		t.Errorf("s1 = %+v, want %+v", got["s1"], want)
+	}
+	if want := (app.StepCount{Reached: 2, Added: 2, Sent: 2, Tries: 2}); got["s2"] != want {
+		t.Errorf("s2 = %+v, want %+v", got["s2"], want)
+	}
+	// What the traces say is what is counted.
+	var filtered, sent int
+	for _, rec := range p.Records.List() {
+		for _, row := range rec.Trace {
+			filtered += map[bool]int{true: 1}[row.Result == core.ResultFiltered]
+			sent += map[bool]int{true: 1}[row.Result == core.ResultSent]
+		}
+	}
+	if uint64(filtered) != got["s1"].Filtered || uint64(sent) != got["s2"].Sent {
+		t.Errorf("traces say %d filtered, %d sent", filtered, sent)
+	}
+	app.ResetRunCounters()
+	if n := len(app.StepCounts.Snapshot()); n != 0 {
+		t.Errorf("%d steps counted after a reset", n)
+	}
+}
+
+func webhookSteps(url string) []config.ProcessingStep {
+	return []config.ProcessingStep{{Send: receivers.ReceiverStep{Webhook: receivers.WebHookReceiver{URL: url, PayloadGoTemplate: "x"}}}}
 }

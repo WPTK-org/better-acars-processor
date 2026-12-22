@@ -60,8 +60,12 @@ func Work(ctx context.Context, apm chan core.APMessageQeueueItem, process Proces
 		if core.ShutdownContext.Err() != nil {
 			return
 		}
-		if unsent && keepForNextStart(message.Message) {
-			continue
+		if unsent {
+			if keepForNextStart(message.Message) {
+				message.Trace.Hold()
+				continue
+			}
+			message.Trace.Settle()
 		}
 		// Also after a panic, so the message is not tried again at every start.
 		MarkProcessed(message)
@@ -73,6 +77,7 @@ func recoverProcessing(message core.APMessageQeueueItem, process Processor) (uns
 	defer func() {
 		if r := recover(); r != nil {
 			Panics.Add(1)
+			message.Trace.Settle()
 			log.Error(core.Attention("panic while processing a message, skipping it: %v\n%s", r, debug.Stack()))
 		}
 	}()
@@ -92,7 +97,18 @@ type pipeline struct {
 	Feed *MessageFeed
 	// Set when positions are kept.
 	Tracks bool
+	// Where finished traces go, nil to keep none. RunID is shown with each.
+	Records *RecordStore
+	RunID   int
+	// The trace rows of a message that reaches no step, and where each step's
+	// rows begin in them.
+	template []core.TraceRow
+	rows     []stepRows
 }
+
+// stepRows is where the rows of a step begin in the pipeline's template, -1
+// for a kind the step has none of.
+type stepRows struct{ filter, annotate, redact, send int }
 
 // NewPipeline prepares steps to run with the modules' state kept in state.
 func NewPipeline(steps []config.ProcessingStep, state *core.Store) *pipeline {
@@ -100,12 +116,65 @@ func NewPipeline(steps []config.ProcessingStep, state *core.Store) *pipeline {
 	for _, s := range steps {
 		p.steps = append(p.steps, config.StepKinds(s))
 	}
+	p.makeTemplate()
 	return p
+}
+
+// StepID names step number n, counted from 1.
+// shortcut: made here, from the position; the run makes the ids once there is one.
+func StepID(n int) string { return fmt.Sprintf("s%d", n) }
+
+// makeTemplate lists a row for each module of each step, none reached yet.
+func (p *pipeline) makeTemplate() {
+	add := func(id, kind, module string) int {
+		p.template = append(p.template, core.TraceRow{StepID: id, Kind: kind, Module: module, Result: core.ResultNotReached})
+		return len(p.template) - 1
+	}
+	for i := range p.steps {
+		s, id, r := &p.steps[i], StepID(i+1), stepRows{-1, -1, -1, -1}
+		if s.Filters {
+			r.filter = len(p.template)
+			for _, m := range s.Filter.Modules() {
+				if m.Configured() {
+					add(id, core.KindFilter, m.Name())
+				}
+			}
+		}
+		if s.Annotates {
+			r.annotate = len(p.template)
+			for _, m := range s.Annotate.Modules() {
+				if m.Configured() {
+					add(id, core.KindAnnotate, m.Name())
+				}
+			}
+		}
+		if s.Redact.Enabled {
+			r.redact = add(id, core.KindRedact, "Redact")
+		}
+		if s.Sends {
+			r.send = len(p.template)
+			for _, m := range s.Send.Modules() {
+				if m.Configured() {
+					p.template[add(id, core.KindSend, m.Name())].Receiver = m.Info().Block
+				}
+			}
+		}
+		p.rows = append(p.rows, r)
+	}
 }
 
 // Process runs one message through the steps.
 func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 	start := time.Now()
+	trace := message.Trace
+	if trace == nil {
+		trace = core.NewTrace()
+		message.Trace = trace
+	}
+	trace.Begin(traceHead(message), slices.Clone(p.template))
+	if p.Records != nil {
+		trace.OnChange(p.Records.Hook(p.RunID))
+	}
 	var id string
 	if message.Message != nil {
 		saved := message.Message.Row()
@@ -144,8 +213,14 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 		s.Filter.LLM.Received, s.Annotate.LLM.Received = message.Since, message.Since
 		if s.Filters && skipFilters {
 			core.SelectFields(message.APMessage, s.Filter.SelectedFields)
+			p.skipRows(trace, stepNum)
 		} else if s.Filters {
-			name, filter, sure, err := s.Filter.Run(p.state, message.APMessage, seen)
+			var rows []core.TraceRow
+			name, filter, sure, err := s.Filter.RunTraced(p.state, message.APMessage, seen, &rows)
+			for k, row := range rows {
+				row.StepID = StepID(stepNum)
+				trace.Edit(p.rows[stepNum-1].filter+k, func(r *core.TraceRow) { *r = row })
+			}
 			skipFilters = s.Filter.SkipRemainingFilters && sure
 			if err != nil {
 				// The filters take FilterOnFailure into account, so we
@@ -186,7 +261,10 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 					}
 				}
 			}
-			message.APMessage = annotate.Annotate(p.state, message.APMessage)
+			var rows []core.TraceRow
+			message.APMessage = annotate.AnnotateTraced(p.state, message.APMessage, &rows)
+			p.annotated(trace, stepNum, rows)
+			trace.NoteAircraft(message.APMessage)
 			delete(message.APMessage, core.SeenKey)
 			for field, value := range hashes {
 				if core.AsText(message.APMessage[field]) == "" {
@@ -212,7 +290,10 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 			for _, id := range known {
 				all = append(all, receivers.OtherForms(p.state, id.Flight)...)
 			}
+			began := time.Now()
 			message.APMessage = s.Redact.Apply(message.APMessage, all...)
+			ms := float64(time.Since(began).Microseconds()) / 1000
+			trace.Edit(p.rows[stepNum-1].redact, func(r *core.TraceRow) { r.Result, r.Ms = core.ResultApplied, &ms })
 			redacted, anonymised = true, true
 		}
 		if s.Sends && p.NoSend {
@@ -221,14 +302,17 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 				log.Info(core.Content("dry run: redacted text in step %d: ", stepNum),
 					core.Note(core.GetAPMessageCommonFieldAsString(message.APMessage, "MessageText")))
 			}
+			row := p.rows[stepNum-1].send
 			for _, r := range s.Send.Modules() {
 				if r.Configured() {
+					trace.Edit(row, func(r *core.TraceRow) { r.Result = core.ResultWouldSend })
+					row++
 					WouldSend.Add(r.Name())
 					log.Info(core.Content("dry run: would send to %s in step %d", r.Name(), stepNum))
 				}
 			}
 		} else if s.Sends {
-			err := s.Send.Send(p.state, core.Delivery{Message: message.APMessage, Raw: message.Raw, Step: stepNum, ID: id, Skipped: &skipped, Redacted: redacted, Anonymised: anonymised})
+			err := s.Send.Send(p.state, core.Delivery{Message: message.APMessage, Raw: message.Raw, Step: stepNum, ID: id, Skipped: &skipped, Redacted: redacted, Anonymised: anonymised, Trace: trace, SendRow: p.rows[stepNum-1].send})
 			if err != nil {
 				var pending *core.PendingError
 				unsent = unsent || errors.As(err, &pending)
@@ -247,6 +331,8 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 		Finished.Add(1)
 	}
 	p.Feed.Publish(message.APMessage, stoppedStep, stoppedBy)
+	trace.SetDist(core.GetAPMessageCommonFieldAsFloat64(message.APMessage, "AircraftDistanceNm"))
+	defer func() { trace.EndProcess(time.Since(start), unsent) }()
 	// Tracks name aircraft and where they were to anyone who reaches the server,
 	// so none are kept when a step redacts: also not of a message that a filter
 	// stopped before it was redacted, such as a copy of one that was.
@@ -309,5 +395,59 @@ func MarkProcessed(item core.APMessageQeueueItem) {
 func updateSaved(message core.Message) {
 	if err := core.DB.Select("*").Updates(message).Error; err != nil {
 		log.Error(core.Attention("unable to update a saved message: %v", err))
+	}
+}
+
+// traceHead is what names the message in its trace, taken before a step can
+// change it.
+func traceHead(message core.APMessageQeueueItem) core.TraceHead {
+	if message.Message == nil {
+		return core.HeadOf(message.APMessage, nil, message.Since)
+	}
+	summary := message.Message.Summary()
+	return core.HeadOf(message.APMessage, &summary, message.Since)
+}
+
+// span is where the rows of a kind begin in the template for step number n
+// (from 1), and how many there are.
+func (p *pipeline) span(n int, kind string) (start, count int) {
+	rows := p.rows[n-1]
+	switch kind {
+	case core.KindFilter:
+		start = rows.filter
+	case core.KindAnnotate:
+		start = rows.annotate
+	}
+	if start < 0 {
+		return 0, 0
+	}
+	for start+count < len(p.template) && p.template[start+count].Kind == kind && p.template[start+count].StepID == StepID(n) {
+		count++
+	}
+	return start, count
+}
+
+// skipRows marks the filters of a step as left out because an earlier step's
+// SkipRemainingFilters says so.
+func (p *pipeline) skipRows(trace *core.Trace, n int) {
+	start, count := p.span(n, core.KindFilter)
+	for i := start; i < start+count; i++ {
+		trace.Edit(i, func(r *core.TraceRow) { r.Skipped = true })
+	}
+}
+
+// annotated puts the rows of the annotators that ran in the trace. A replay
+// runs none, and its rows say so.
+func (p *pipeline) annotated(trace *core.Trace, n int, rows []core.TraceRow) {
+	start, count := p.span(n, core.KindAnnotate)
+	for i := start; i < start+count; i++ {
+		module := p.template[i].Module
+		if k := slices.IndexFunc(rows, func(r core.TraceRow) bool { return r.Module == module }); k >= 0 {
+			row := rows[k]
+			row.StepID = StepID(n)
+			trace.Edit(i, func(r *core.TraceRow) { *r = row })
+		} else if p.noAnnotate {
+			trace.Edit(i, func(r *core.TraceRow) { r.Result = core.ResultSkipped })
+		}
 	}
 }
