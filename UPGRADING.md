@@ -23,6 +23,8 @@ The tagged commit must be on `main`. Release notes are in
   annotators are skipped and the configured database is not opened.
   `MaxAgeSeconds` and `DuplicateWindowSeconds` go by the time each message was
   recorded, so they can stay on.
+- An argument that is not a flag, and `-replay` without a file, now stop the
+  program with the usage and code 2. Extra arguments used to be ignored.
 - New: `-dry-run` receives, filters and annotates as usual, but logs what would
   be sent instead of sending it, without photo lookups. Its database is in
   memory, so a saved backlog is left alone.

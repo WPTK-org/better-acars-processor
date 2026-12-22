@@ -6,6 +6,7 @@ package main_test
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -205,6 +206,32 @@ func TestConfigPathFromEnvironment(t *testing.T) {
 		out, err := cmd.CombinedOutput()
 		if code := cmd.ProcessState.ExitCode(); code != c.exit {
 			t.Errorf("%s %q: exit %d (%v), want %d\n%s", c.env, c.args, code, err, c.exit, out)
+		}
+	}
+}
+
+// A mistyped replay must not turn into a live run that sends.
+func TestReplayUsageErrors(t *testing.T) {
+	dir := t.TempDir()
+	program := buildProgram(t, dir)
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte("Steps: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"-replay", ""},
+		{"-replay="},
+		{"saved.jsonl", "-dry-run"},
+		{"-dry-run", "saved.jsonl"},
+	} {
+		// A live run would not end by itself.
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		cmd := exec.CommandContext(ctx, program, append([]string{"-c", path}, args...)...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		cancel()
+		if code := cmd.ProcessState.ExitCode(); code != 2 || !strings.Contains(string(out), "Usage:") {
+			t.Errorf("%q: exit %d (%v), want 2 and the usage\n%s", args, code, err, out)
 		}
 	}
 }

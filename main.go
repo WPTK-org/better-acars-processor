@@ -50,7 +50,18 @@ func main() {
 	flag.BoolVar(&showVersion, "version", false, "Print version, commit and build date, then exit.")
 	flag.Parse()
 	configGiven := fromEnvironment != ""
-	flag.Visit(func(f *flag.Flag) { configGiven = configGiven || f.Name == "c" })
+	replaying := false
+	flag.Visit(func(f *flag.Flag) {
+		configGiven = configGiven || f.Name == "c"
+		replaying = replaying || f.Name == "replay"
+	})
+	// Either would otherwise start a live run that sends. flag stops at the
+	// first argument that is not a flag, so later flags are lost too.
+	if flag.NArg() > 0 || replaying && replayFile == "" {
+		_, _ = fmt.Fprintf(flag.CommandLine.Output(), "-replay needs a file or -, and there are no other arguments than flags: %q\n\n", flag.Args())
+		flag.Usage()
+		os.Exit(2)
+	}
 	if program, err := os.Executable(); err == nil && !configGiven {
 		configFilePath = findConfig(filepath.Dir(program))
 	}
