@@ -3,6 +3,41 @@
 better-acars-processor runs as a Windows service by itself. You do not need a
 wrapper.
 
+## Downloading
+
+The program is not code-signed, so Windows may warn that it is from an unknown
+publisher. Check that the file is the one the release built before you run it.
+
+1. Download the `.exe` and `SHA256SUMS` from the
+   [releases page](https://github.com/WPTK-org/better-acars-processor/releases).
+2. Compare the checksum. The two lines must show the same value:
+
+   ```powershell
+   (Get-FileHash .\better-acars-processor-windows-amd64.exe -Algorithm SHA256).Hash.ToLower()
+   Select-String windows-amd64 .\SHA256SUMS
+   ```
+
+3. With the [GitHub CLI](https://cli.github.com) you can also check which
+   workflow run built it:
+
+   ```powershell
+   gh attestation verify .\better-acars-processor-windows-amd64.exe -R WPTK-org/better-acars-processor
+   ```
+
+4. **SmartScreen** ("Windows protected your PC"): once the checksum matches,
+   choose **More info** > **Run anyway**, or clear the download mark with
+   `Unblock-File .\better-acars-processor-windows-amd64.exe`.
+5. **Microsoft Defender** sometimes flags unsigned Go programs by mistake. Do
+   not turn Defender off. You can report the file at
+   <https://www.microsoft.com/wdsi/filesubmission>, or build it yourself with
+   [Go](https://go.dev/dl/):
+
+   ```powershell
+   git clone https://github.com/WPTK-org/better-acars-processor
+   cd better-acars-processor
+   go build .
+   ```
+
 ## Install as a service
 
 1. Make a folder, such as `C:\better-acars-processor`, and put the program and
