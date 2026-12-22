@@ -28,9 +28,13 @@ func (a Tar1090Annotator) Name() string {
 }
 
 func (a Tar1090Annotator) GetDefaultFields() []string {
+	return fieldNames(a.Name(), a.samples()...)
+}
+
+// samples are empty values of what the annotator reads.
+func (a Tar1090Annotator) samples() []any {
 	// One of everything, so that the lists are named too.
-	sample := TJSONAircraft{NavModes: make([]string, 1)}
-	return fieldNames(a.Name(), sample, AircraftPosition{})
+	return []any{TJSONAircraft{NavModes: make([]string, 1)}, AircraftPosition{}}
 }
 
 func (a Tar1090Annotator) Configured() bool {

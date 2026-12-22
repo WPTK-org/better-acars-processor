@@ -41,3 +41,23 @@ func TestWarnsOfUnescapedJSONTemplate(t *testing.T) {
 		}
 	}
 }
+
+// Any field can show that a template leaves out json, and a number may be put
+// in without it.
+func TestWarnsOfUnescapedJSONWithAnyField(t *testing.T) {
+	useConfig(t, Config{})
+	for template, warned := range map[string]bool{
+		`{"f": {{ index . "ACARSProcessor.FrequencyMHz" }}, "t": "{{ index . "ACARSProcessor.MessageText" }}"}`:    true,
+		`{"text": "{{ index . "ACARSMessage.MessageText" }}"}`:                                                     true,
+		`{"text": "{{ index . "VDLM2Message.VDL2.AVLC.ACARS.MessageText" }}"}`:                                     true,
+		`{"reg": "{{ index . "Tar1090Annotator.Registration" }}"}`:                                                 true,
+		`{"squawk": "{{ index . "ADSBExchangeAnnotator.Aircraft.[0].Squawk" }}"}`:                                  true,
+		`{"f": {{ index . "ACARSProcessor.FrequencyMHz" }}}`:                                                       false,
+		`{"f": {{ index . "ACARSProcessor.FrequencyMHz" }}, "t": {{ json (index . "ACARSMessage.MessageText") }}}`: false,
+		`{"km": {{ index . "Tar1090Annotator.GsFIXME" }}, "at": {{ index . "ACARSProcessor.UnixTimestamp" }}}`:     false,
+	} {
+		if got := unescapedJSON("test", template); got != warned {
+			t.Errorf("%s: warned = %v", template, got)
+		}
+	}
+}

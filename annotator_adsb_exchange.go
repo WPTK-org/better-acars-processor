@@ -31,12 +31,17 @@ func (a ADSBExchangeAnnotator) Name() string {
 }
 
 func (a ADSBExchangeAnnotator) GetDefaultFields() []string {
+	return fieldNames(a.Name(), a.samples()...)
+}
+
+// samples are empty values of what the annotator reads.
+func (a ADSBExchangeAnnotator) samples() []any {
 	// One aircraft with one of everything, so that its fields are listed.
 	var sample SingleAircraftPosition
 	sample.Aircraft = slices.Grow(sample.Aircraft, 1)[:1]
 	sample.Aircraft[0].MLAT, sample.Aircraft[0].TISB = make([]any, 1), make([]any, 1)
 	sample.Aircraft[0].MLAT[0], sample.Aircraft[0].TISB[0] = "", ""
-	return fieldNames(a.Name(), sample, AircraftPosition{})
+	return []any{sample, AircraftPosition{}}
 }
 
 // https://www.adsbexchange.com/api/aircraft/v2/docs along with some guesswork

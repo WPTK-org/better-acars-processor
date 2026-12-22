@@ -163,6 +163,26 @@ func knownFields() []string {
 	return slices.Compact(names)
 }
 
+// sampleMessage has every known field, each with a value of its type.
+func sampleMessage() APMessage {
+	m := MergeAPMessages(ACARSMessage{}.allFields(), VDLM2Message{}.allFields())
+	tar1090, adsb := Tar1090Annotator{}, ADSBExchangeAnnotator{}
+	for _, sample := range tar1090.samples() {
+		MergeAPMessages(m, FormatAsAPMessage(sample, tar1090.Name()))
+	}
+	for _, sample := range adsb.samples() {
+		MergeAPMessages(m, FormatAsAPMessage(sample, adsb.Name()))
+	}
+	// A list is also known by its own name.
+	for _, name := range knownFields() {
+		if _, ok := m[name]; !ok {
+			m[name] = ""
+		}
+	}
+	addOldNames(m)
+	return m
+}
+
 // unknownFieldWarnings reports the field names in c that no message can have,
 // which are otherwise silently without effect.
 func unknownFieldWarnings(c Config) (warnings []string) {

@@ -34,10 +34,21 @@ type WebHookReceiverHeaders struct {
 // unescapedJSON tells whether a template writes JSON that a quote or line break
 // from the radio would break, which is what leaving out json does.
 func unescapedJSON(name, text string) bool {
+	fields := sampleMessage()
+	// Every text field gets value. Numbers are 1, which needs no escaping.
 	render := func(value string) (string, bool) {
 		m := APMessage{}
-		for _, field := range []string{"MessageText", "TailCode", "FlightNumber"} {
-			m[ACARSProcessorPrefix+field] = value
+		for field, sample := range fields {
+			switch sample.(type) {
+			case string:
+				m[field] = value
+			case bool:
+				m[field] = true
+			case float64:
+				m[field] = 1.0
+			default:
+				m[field] = int64(1)
+			}
 		}
 		out, err := renderTemplate(name, text, m)
 		return out, err == nil
