@@ -66,6 +66,11 @@ Check these before you restart:
 - Mastodon posts are cut by a stricter count of links: an address without a
   common ending such as `.com`, or not after a space, counts as written.
 
+- Discord's `EmbedColorGradientSteps` now does something. A config that lists
+  colors there, such as the green, yellow and red of
+  `config_all_options.yaml`, gets those colors from now on. Remove the list to
+  keep the built-in gradient.
+
 The new features are off until you turn them on. See
 [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md) before using a new source.
 

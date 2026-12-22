@@ -67,7 +67,7 @@ func TestDiscordColorByOldFieldName(t *testing.T) {
 		receiver DiscordReceiver
 		want     int
 	}{
-		"gradient": {DiscordReceiver{EmbedColorGradientField: p + "SignalLeveldBm"}, rgbForInt(42)},
+		"gradient": {DiscordReceiver{EmbedColorGradientField: p + "SignalLeveldBm"}, rgbForInt(42, nil)},
 		"facet":    {DiscordReceiver{EmbedColorFacetFields: []string{"Tar1090Annotator.GsFIXME"}}, rgbForString("250")},
 	} {
 		tc.receiver.Embed = true

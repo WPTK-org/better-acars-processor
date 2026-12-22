@@ -2027,7 +2027,7 @@
             "$ref": "#/$defs/Color"
           },
           "type": "array",
-          "description": "An array of colors that corresponds with EmbedColorGradientField values"
+          "description": "The colors of the EmbedColorGradientField gradient, each with R, G and B from 0 to 255. They are spread evenly from value 1 to value 100 and the colors between are mixed; a single color is used for every value. Unset uses the built-in gradient from blue through purple, amber and orange to pink."
         },
         "FormatText": {
           "type": "boolean",

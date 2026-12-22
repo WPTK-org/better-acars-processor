@@ -166,8 +166,8 @@ type DiscordReceiver struct {
 	EmbedColorFacetFields []string `default:"[ACARSProcessor.TailCode]"`
 	// Pick a numeric field that sets the embed color on a gradient from 1 to 100. Fractions are rounded and values outside the range count as 1 or 100. No color is taken from a missing or non-numeric field
 	EmbedColorGradientField string `default:"ACARSProcessor.AircraftDistanceNm"`
-	// An array of colors that corresponds with EmbedColorGradientField values
-	EmbedColorGradientSteps []Color `default:"{{R:0,G:100,B:0}}"`
+	// The colors of the EmbedColorGradientField gradient, each with R, G and B from 0 to 255. They are spread evenly from value 1 to value 100 and the colors between are mixed; a single color is used for every value. Unset uses the built-in gradient from blue through purple, amber and orange to pink.
+	EmbedColorGradientSteps []Color
 	// Surround fields with message content with backticks so they are monospaced and stand out. Only without MessageGoTemplate; in a template use `code`.
 	FormatText bool `jsonschema:"default=false" default:"true"`
 	// Add Discord-specific formatting to show human-readable instants from timestamps. Only without MessageGoTemplate; in a template use `ts`.
@@ -385,7 +385,7 @@ func (d DiscordReceiver) Send(s *store, delivery Delivery) (string, error) {
 			color = rgbForString(embedColorString)
 		}
 		if haveColorValue {
-			color = rgbForInt(embedColorValue)
+			color = rgbForInt(embedColorValue, d.EmbedColorGradientSteps)
 		}
 		var image *DiscordThumbnail
 		if thumbnail != "" {

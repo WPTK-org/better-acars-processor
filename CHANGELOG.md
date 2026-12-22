@@ -27,6 +27,8 @@ All notable changes to this project are recorded here. The format follows
 - Mastodon: anything starting `http://` was counted as 23 characters, so a long
   string that is not a link could make a post too long to be taken. Only what
   Mastodon takes for a link counts as 23 now.
+- Discord's `EmbedColorGradientSteps` was never used. The gradient now takes
+  the listed colors; without any it is the built-in one.
 - A receiver's own `Public` or `AllowUnredactedPublic` wins over a merged one
   when the `<<` line comes after it.
 

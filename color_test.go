@@ -13,7 +13,7 @@ func TestColors(t *testing.T) {
 		-5: 0x648fff, 1: 0x648fff, 13: 0x6d77f7, 26: 0x785ef0, 50: 0xf9ac09,
 		75: 0xfe6400, 99: 0xde2a74, 100: 0xdd2879, 200: 0xdd2879,
 	} {
-		if got := rgbForInt(value); got != want {
+		if got := rgbForInt(value, nil); got != want {
 			t.Errorf("%d: %#06x, want %#06x", value, got, want)
 		}
 	}
