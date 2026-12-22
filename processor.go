@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -27,9 +26,6 @@ func filterAction(filtered bool) string {
 // processor handles one message. unsent means a send failed that is worth
 // trying again later.
 type processor func(APMessageQeueueItem) (unsent bool)
-
-// Most starts a message is processed at while a send of it keeps failing.
-const maxSendStarts = 3
 
 // startWorkers runs the workers, which call process with each queued message
 // until ctx is cancelled.
@@ -94,12 +90,6 @@ type pipeline struct {
 	tracks bool
 }
 
-// pipelineStep is a step and the kinds of work it has.
-type pipelineStep struct {
-	ProcessingStep
-	filters, annotates, sends bool
-}
-
 // newPipeline prepares steps to run with the modules' state kept in state.
 func newPipeline(steps []ProcessingStep, state *store) *pipeline {
 	p := &pipeline{state: state}
@@ -107,15 +97,6 @@ func newPipeline(steps []ProcessingStep, state *store) *pipeline {
 		p.steps = append(p.steps, stepKinds(s))
 	}
 	return p
-}
-
-func stepKinds(s ProcessingStep) pipelineStep {
-	return pipelineStep{
-		ProcessingStep: s,
-		filters:        !reflect.ValueOf(s.Filter).IsZero(),
-		annotates:      !reflect.ValueOf(s.Annotate).IsZero(),
-		sends:          !reflect.ValueOf(s.Send).IsZero(),
-	}
 }
 
 // process runs one message through the steps.

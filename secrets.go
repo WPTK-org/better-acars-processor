@@ -12,13 +12,6 @@ import (
 // A secret setting with this prefix names a file that holds the value.
 const secretFilePrefix = "file:"
 
-// secretSetting is a module setting that may name a file. A module with any
-// lists them in a secrets method.
-type secretSetting struct {
-	name  string
-	value *string
-}
-
 // readSecretFiles replaces every secret setting of the form file:PATH with the
 // trimmed contents of that file. A relative PATH starts at dir. Errors name the
 // setting and never the value.

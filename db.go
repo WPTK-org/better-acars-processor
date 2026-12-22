@@ -62,13 +62,6 @@ func LoadSavedMessages(ctx context.Context, interactive bool) (*messageQueue, er
 	return q, nil
 }
 
-// How long a stop waits for work in flight, and then for it to end once it has
-// been cancelled.
-const (
-	shutdownGrace = 10 * time.Second
-	cancelGrace   = 3 * time.Second
-)
-
 // shutdown ends the program's work, after the context given to startQueue was
 // cancelled. It waits for the sources, the feeder and the workers, cancels
 // what is left after grace with cancelWork, and closes the database, unless a

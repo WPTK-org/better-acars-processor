@@ -20,20 +20,6 @@ func databaseFlagFields(annotator string, source map[string]json.RawMessage) APM
 	return FormatAsAPMessage(databaseFlags{flags&1 != 0, flags&2 != 0, flags&4 != 0, flags&8 != 0}, annotator)
 }
 
-// flagged filters by a yes or no an annotator added under name.
-func flagged(m APMessage, name string, wanted bool) (bool, string, error) {
-	var value, known bool
-	for key, v := range m {
-		if b, ok := v.(bool); ok && hasFieldName(key, name) {
-			value, known = value || b, true
-		}
-	}
-	if !known {
-		return false, name + " field was empty", errNoData
-	}
-	return value != wanted, "", nil
-}
-
 func init() {
 	BuiltinFilterFunctions["Military"] = func(f BuiltinFilter, m APMessage) (bool, string, error) {
 		return flagged(m, "Military", *f.Military)

@@ -13,6 +13,12 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+// What the build set, passed in by main.
+var buildVersion, buildCommit, buildDate = "dev", "unknown", "unknown"
+
+// logFilePath is the -log flag.
+var logFilePath string
+
 // runProgram runs the program until a signal or the end of parent, and returns the
 // exit code.
 func runProgram(parent context.Context, interactive bool, replayFile string) int {

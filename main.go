@@ -14,7 +14,6 @@ import (
 )
 
 var (
-	logFilePath string
 
 	// Set at build time with -ldflags "-X main.version=... -X main.commit=... -X main.date=...".
 	// A plain "go build" leaves these at their defaults.
@@ -24,6 +23,7 @@ var (
 )
 
 func main() {
+	buildVersion, buildCommit, buildDate = version, commit, date
 	var generateSchema, interactive, showVersion, check, askHealth bool
 	var takedownRef string
 	var replayFile string

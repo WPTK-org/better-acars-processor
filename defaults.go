@@ -46,10 +46,3 @@ func applyDefaults(c *Config) {
 		}
 	}
 }
-
-func setIfUnset[T comparable](value *T, fallback T) {
-	var unset T
-	if *value == unset {
-		*value = fallback
-	}
-}

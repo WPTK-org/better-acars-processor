@@ -144,15 +144,6 @@ func postToDiscord(s *store, req *http.Request, stop <-chan struct{}) (reply []b
 	return reply, err
 }
 
-// headerSeconds reads a header holding a number of seconds, 0 if there is none.
-func headerSeconds(h http.Header, name string) time.Duration {
-	seconds, err := strconv.ParseFloat(h.Get(name), 64)
-	if err != nil || seconds <= 0 {
-		return 0
-	}
-	return time.Duration(seconds * float64(time.Second))
-}
-
 type DiscordReceiver struct {
 	PublicPosting
 	PublicationDelay

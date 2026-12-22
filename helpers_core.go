@@ -3,8 +3,10 @@ package main
 import (
 	"fmt"
 	"math"
+	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jftuga/geodist"
 )
@@ -85,3 +87,38 @@ func outboundID(id string) string {
 }
 
 const kmPerNauticalMile = 1.852
+
+// headerSeconds reads a header holding a number of seconds, 0 if there is none.
+func headerSeconds(h http.Header, name string) time.Duration {
+	seconds, err := strconv.ParseFloat(h.Get(name), 64)
+	if err != nil || seconds <= 0 {
+		return 0
+	}
+	return time.Duration(seconds * float64(time.Second))
+}
+
+const defaultQueueSize = 1000
+
+// Most starts a message is processed at while a send of it keeps failing.
+const maxSendStarts = 3
+
+// flagged filters by a yes or no an annotator added under name.
+func flagged(m APMessage, name string, wanted bool) (bool, string, error) {
+	var value, known bool
+	for key, v := range m {
+		if b, ok := v.(bool); ok && hasFieldName(key, name) {
+			value, known = value || b, true
+		}
+	}
+	if !known {
+		return false, name + " field was empty", errNoData
+	}
+	return value != wanted, "", nil
+}
+
+func setIfUnset[T comparable](value *T, fallback T) {
+	var unset T
+	if *value == unset {
+		*value = fallback
+	}
+}

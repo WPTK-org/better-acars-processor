@@ -130,3 +130,10 @@ func (p PublicPosting) unredactedPublic() bool {
 }
 
 type PrecompiledRegex map[string]*regexp.Regexp
+
+// secretSetting is a module setting that may name a file. A module with any
+// lists them in a secrets method.
+type secretSetting struct {
+	name  string
+	value *string
+}

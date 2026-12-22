@@ -16,7 +16,7 @@ func usage() {
 
 Usage: better-acars-processor [flags]
 
-`, version)
+`, buildVersion)
 	flag.PrintDefaults()
 	_, _ = fmt.Fprintf(out, "\nThe config file is the one -c names, or else $%s, or else %s.\n", configEnv, defaultConfigPath)
 }
@@ -57,5 +57,5 @@ func startupSummary(interactive bool) string {
 		return strings.Join(names, ", ")
 	}
 	return fmt.Sprintf("better-acars-processor %s (commit %s, built %s): config %s, %d steps, sources: %s, receivers: %s, database: %s",
-		version, commit, date, configFilePath, len(config.Steps), list(sources), list(receivers), database)
+		buildVersion, buildCommit, buildDate, configFilePath, len(config.Steps), list(sources), list(receivers), database)
 }

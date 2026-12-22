@@ -96,7 +96,7 @@ func LoadConfig() (warnings []string, err error) {
 	warnings = append(warnings, stepWarnings(config)...)
 
 	for i := range config.Steps {
-		config.Steps[i].Filter.prepare()
+		config.Steps[i].Filter.initMemory()
 	}
 
 	// Since the regexes will stay the same, compile them once rather than every time a regex step is called

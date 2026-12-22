@@ -11,8 +11,6 @@ import (
 	"gorm.io/gorm"
 )
 
-const defaultQueueSize = 1000
-
 // The wait after a saved message could not be loaded.
 const loadRetry = 5 * time.Second
 
