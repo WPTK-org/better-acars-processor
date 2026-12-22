@@ -146,6 +146,7 @@ func headerSeconds(h http.Header, name string) time.Duration {
 type DiscordReceiver struct {
 	PublicPosting
 	PublicationDelay
+	StaticMap
 	// Full URL to the Discord webhook for a channel (edit a channel in the Discord UI for the option to create a webhook).
 	URL string `jsonschema:"required" default:"https://discord.com/api/webhooks/1234321/unique_id1234"`
 	// Should an embed be sent instead of a simpler message?
@@ -184,6 +185,7 @@ type DiscordEmbed struct {
 	Color       int               `json:"color,omitempty"`
 	Thumbnail   *DiscordThumbnail `json:"thumbnail,omitempty"`
 	Fields      []DiscordField    `json:"fields,omitempty"`
+	Image       *DiscordThumbnail `json:"image,omitempty"`
 }
 
 type DiscordField struct {
@@ -256,21 +258,22 @@ func (d DiscordReceiver) info() moduleInfo {
 	info := moduleInfo{
 		block:     "Discord",
 		required:  []string{"URL"},
-		addresses: []textSetting{{"URL", d.URL}},
+		addresses: []textSetting{{"URL", d.URL}, {"MapURL", d.MapURL}},
 		templates: []templateSetting{{textSetting: textSetting{"MessageGoTemplate", d.MessageGoTemplate}}},
 		fields: []fieldSetting{
 			{"EmbedColorFacetFields", d.EmbedColorFacetFields},
 			{"EmbedColorGradientField", []string{d.EmbedColorGradientField}},
 		},
 	}
+	info.problems = d.mapProblems(info.block)
 	if v := d.TimestampStyle; v != "" && !slices.Contains(timestampStyles, v) {
-		info.problems = []error{fmt.Errorf("%s: TimestampStyle %q is not one of %s", info.block, v, strings.Join(timestampStyles, ", "))}
+		info.problems = append(info.problems, fmt.Errorf("%s: TimestampStyle %q is not one of %s", info.block, v, strings.Join(timestampStyles, ", ")))
 	}
 	return info
 }
 
 func (d *DiscordReceiver) secrets() []secretSetting {
-	return []secretSetting{{"URL", &d.URL}}
+	return []secretSetting{{"URL", &d.URL}, {"MapURL", &d.MapURL}}
 }
 
 // Discord's ways of showing a time: relative, short and long.
@@ -380,7 +383,12 @@ func (d DiscordReceiver) Send(s *store, delivery Delivery) (string, error) {
 		if from := GetAPMessageCommonFieldAsString(m, "From"); from != "" {
 			transmitter = " from " + from
 		}
+		var mapImage *DiscordThumbnail
+		if address, _ := d.mapFor(m); address != "" {
+			mapImage = &DiscordThumbnail{URL: address}
+		}
 		embeds = append(embeds, DiscordEmbed{
+			Image:       mapImage,
 			Title:       truncate("ACARS Message"+transmitter, "", maxTitle),
 			Description: truncate(content, signature, maxDescription),
 			Color:       color,

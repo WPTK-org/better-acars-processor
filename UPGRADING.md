@@ -38,6 +38,9 @@ The tagged commit must be on `main`. Release notes are in
   stop are dropped and counted in the log, and at most 5000 wait per receiver.
   A send that fails after its delay is logged, not tried again at the next
   start. The kill switch is checked when the message is sent.
+- New `MapURL` setting on `Discord` (with `Embed` on) and `Mastodon`: a static
+  map address with `{lat}` and `{lon}`, shown with messages that have a position.
+  There is no default, and the service you name receives aircraft positions.
 - New receiver `Apprise` posts to an [Apprise API](https://github.com/caronc/apprise-api)
   server you run, with a saved `ConfigKey` or a list of `URLs`. `@` in the text
   is broken up, and the body is cut at 8000 characters.

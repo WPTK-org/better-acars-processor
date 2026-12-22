@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"reflect"
 	"regexp"
 	"slices"
@@ -19,6 +21,7 @@ import (
 type MastodonReceiver struct {
 	PublicPosting
 	PublicationDelay
+	StaticMap
 	// Full URL to the Mastodon server
 	Server string `jsonschema:"required,example=https://mastodon.social,default=https://mastodon.social" default:"https://mastodon.social"`
 	// Get this from your Mastodon server
@@ -43,9 +46,10 @@ func (mr MastodonReceiver) info() moduleInfo {
 	info := moduleInfo{
 		block:     "Mastodon",
 		required:  []string{"Server", "AccessToken"},
-		addresses: []textSetting{{"Server", mr.Server}},
+		addresses: []textSetting{{"Server", mr.Server}, {"MapURL", mr.MapURL}},
 		templates: []templateSetting{{textSetting: textSetting{"PostGoTemplate", mr.PostGoTemplate}}},
 	}
+	info.problems = mr.mapProblems(info.block)
 	if n := mr.MaxCharacters; n < 0 {
 		info.problems = append(info.problems, fmt.Errorf("%s: MaxCharacters: %d is negative", info.block, n))
 	}
@@ -56,7 +60,7 @@ func (mr MastodonReceiver) info() moduleInfo {
 }
 
 func (mr *MastodonReceiver) secrets() []secretSetting {
-	return []secretSetting{{"ClientID", &mr.ClientID}, {"ClientSecret", &mr.ClientSecret}, {"AccessToken", &mr.AccessToken}}
+	return []secretSetting{{"ClientID", &mr.ClientID}, {"ClientSecret", &mr.ClientSecret}, {"AccessToken", &mr.AccessToken}, {"MapURL", &mr.MapURL}}
 }
 
 // Without a Visibility the account's own default applies, which may be public.
@@ -142,11 +146,38 @@ func (mr MastodonReceiver) Send(_ *store, d Delivery) (string, error) {
 	log.Debug(Aside("%s: calling receiver", mr.Name()))
 	ctx, cancel := context.WithTimeout(shutdownContext, 2*httpTimeout)
 	defer cancel()
+	if address, position := mr.mapFor(d.Message); address != "" {
+		if id, err := uploadMap(ctx, mstdn, address, position); err != nil {
+			log.Warn(Attention("%s: posting without a map: %v", mr.Name(), err))
+		} else {
+			toot.MediaIDs = []mastodon.ID{id}
+		}
+	}
 	post, err := mstdn.PostStatus(ctx, &toot)
 	if err != nil {
 		return "", fmt.Errorf("posting failed, err: %w", redactError(err))
 	}
 	return string(post.ID), nil
+}
+
+// uploadMap fetches the map at address and uploads it, to go with a post.
+func uploadMap(ctx context.Context, mstdn *mastodon.Client, address, position string) (mastodon.ID, error) {
+	req, err := newRequest(http.MethodGet, address, nil)
+	if err != nil {
+		return "", err
+	}
+	image, _, err := doRequest(req.WithContext(ctx), mapImageLimit)
+	if err != nil {
+		return "", fmt.Errorf("fetching it: %w", err)
+	}
+	media, err := mstdn.UploadMediaFromMedia(ctx, &mastodon.Media{
+		File:        bytes.NewReader(image),
+		Description: "Map of the aircraft's position, " + position,
+	})
+	if err != nil {
+		return "", fmt.Errorf("uploading it: %w", redactError(err))
+	}
+	return media.ID, nil
 }
 
 // Delete takes down a status.

@@ -718,6 +718,10 @@
             "5m"
           ]
         },
+        "MapURL": {
+          "type": "string",
+          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator has given the message a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded."
+        },
         "URL": {
           "type": "string",
           "description": "Full URL to the Discord webhook for a channel (edit a channel in the Discord UI for the option to create a webhook)."
@@ -1474,6 +1478,10 @@
           "examples": [
             "5m"
           ]
+        },
+        "MapURL": {
+          "type": "string",
+          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator has given the message a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded."
         },
         "Server": {
           "type": "string",
