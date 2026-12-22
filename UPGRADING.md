@@ -67,6 +67,8 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
 - An existing SQLite database is copied to
   `<database>.<date>-<time>.bak` beside it before new columns are added. Delete
   the copy when you are satisfied.
+- MariaDB users: dump the database before upgrading. No automatic backup is
+  made for MariaDB.
 - `Type` must be empty, `sqlite`, `mariadb` or `mysql`. Anything else stops the
   program.
 - A new database file is readable by its owner only, and missing folders are
