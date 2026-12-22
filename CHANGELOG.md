@@ -57,7 +57,8 @@ All notable changes to this project are recorded here. The format follows
   options are renamed to `AboveSignaldB` and `BelowSignaldB`.
 - `Frequency` did not match ACARS messages given in MHz.
 - The dictionary phrase count carried on across words that are not in the
-  dictionary. Looking words up is also much faster.
+  dictionary. Looking words up is also much faster. Words separated only by a
+  line break or tab were read as one.
 - `PreviousMessageSimilarity` compared with the oldest stored messages, stopped
   at a shorter match under `DontFilterIfLonger`, and ignored database errors.
 - `FromAircraft` behaved like `FromTower`.

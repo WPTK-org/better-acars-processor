@@ -515,7 +515,7 @@ func (d BuiltinFilter) FilterSimilarAPMessage(m APMessage) (filter bool, reason 
 	}
 	mt := normalizeText(GetAPMessageCommonFieldAsString(m, "MessageText"))
 	if mt == "" {
-		return false, "message had no text", nil
+		return false, "message had no text", errNoData
 	}
 	lookBehind := d.PreviousMessageSimilarity.MaximumLookBehind
 	if lookBehind <= 0 {
@@ -591,7 +591,7 @@ func LongestDictionaryWordPhraseLength(messageText string) (wc int64, reason str
 }
 
 func SplitOnCommonWordSeparators(r rune) bool {
-	return r == ' ' || r == ',' || r == '.'
+	return r == ' ' || r == ',' || r == '.' || r == '\r' || r == '\n' || r == '\t'
 }
 
 // NonZeroFields returns all struct field names that are non-zero.

@@ -44,6 +44,10 @@ func LoadConfig() {
 		log.Fatalf("unable to load config from %s, err: %s", configFilePath, err)
 	}
 
+	if err := checkOptions(config); err != nil {
+		log.Fatal(Attention("bad option in %s:\n%s", configFilePath, err))
+	}
+
 	renameOldOptions(&config)
 
 	// Each step with a duplicate window remembers its own messages.
@@ -57,6 +61,20 @@ func LoadConfig() {
 	if err := compileRegexes(config); err != nil {
 		log.Fatal(Attention("bad regex in %s:\n%s", configFilePath, err))
 	}
+}
+
+// checkOptions reports filter options with values that make no sense.
+func checkOptions(c Config) (errs error) {
+	for i, step := range c.Steps {
+		b := step.Filter.Builtin
+		if b.DuplicateWindowSeconds < 0 {
+			errs = errors.Join(errs, fmt.Errorf("step %d: DuplicateWindowSeconds: %d is negative (0 turns it off)", i+1, b.DuplicateWindowSeconds))
+		}
+		if b.MaxAgeSeconds < 0 {
+			errs = errors.Join(errs, fmt.Errorf("step %d: MaxAgeSeconds: %d is negative (0 turns it off)", i+1, b.MaxAgeSeconds))
+		}
+	}
+	return errs
 }
 
 // renameOldOptions moves options given by their old names to the new ones, so

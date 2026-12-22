@@ -63,3 +63,18 @@ func TestSimilarityDatabaseErrorFollowsFilterOnFailure(t *testing.T) {
 		}
 	}
 }
+
+// A message with no text cannot be compared, so Invert leaves it alone.
+func TestSimilarityNoText(t *testing.T) {
+	newTestDB(t)
+	for _, onFailure := range []bool{false, true} {
+		for _, invert := range []bool{false, true} {
+			f := similarity(10, false)
+			f.FilterOnFailure, f.Invert = onFailure, invert
+			got, reason, err := f.Filter(text(" \r\n"))
+			if err != nil || got != onFailure {
+				t.Errorf("FilterOnFailure %t, Invert %t: filtered = %t (%s, %v)", onFailure, invert, got, reason, err)
+			}
+		}
+	}
+}

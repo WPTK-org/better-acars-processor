@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -139,4 +140,23 @@ func TestMaxAge(t *testing.T) {
 		"no timestamp":         {f, APMessage{}, false},
 		"no timestamp, strict": {strict, APMessage{}, true},
 	})
+}
+
+func TestNegativeWindowsAreRejected(t *testing.T) {
+	for _, option := range []string{"DuplicateWindowSeconds", "MaxAgeSeconds"} {
+		c := Config{Steps: []ProcessingStep{{}, {}}}
+		b := &c.Steps[1].Filter.Builtin
+		if option == "MaxAgeSeconds" {
+			b.MaxAgeSeconds = -1
+		} else {
+			b.DuplicateWindowSeconds = -1
+		}
+		err := checkOptions(c)
+		if err == nil || !strings.Contains(err.Error(), "step 2: "+option) {
+			t.Errorf("%s: error = %v", option, err)
+		}
+	}
+	if err := checkOptions(Config{Steps: []ProcessingStep{{}}}); err != nil {
+		t.Error(err)
+	}
 }

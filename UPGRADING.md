@@ -46,18 +46,24 @@ The tagged commit must be on `main`. Release notes are in
   Hz, which used to match VDLM2 only, now matches nothing.
 - `DictionaryPhraseLengthMinimum` counts only words that follow one another. A
   shorter run used to carry on past other words, so some messages now have a
-  lower count and are filtered.
+  lower count and are filtered. Line breaks and tabs now separate words, so text
+  laid out over several lines can get a higher count.
 - `PreviousMessageSimilarity` compares with the newest messages. It compared
   with the oldest ones, so on an existing database expect more messages to be
-  filtered.
+  filtered. A message with no text cannot be compared, so it follows
+  `FilterOnFailure` and `Invert` does not apply.
 - `FromTower` and `FromAircraft` use the direction in `ACARSProcessor.From`
   instead of the flight number. `FromAircraft` used to act like `FromTower`, so
   `FromAircraft: true` now gives the opposite result. `false` asks for the other
-  direction.
+  direction. A `SelectedFields` list on a source now needs
+  `ACARSProcessor.From`, or the direction cannot be checked.
 - New, off unless set: `DuplicateWindowSeconds` filters exact repeats (same
   ICAO address or tail code, label, message number and text) and needs no
   database. A `SelectedFields` list on the source that drops
-  `ACARSProcessor.ICAO`, `Label` or `MessageNumber` makes the match looser.
+  `ACARSProcessor.ICAO`, `ACARSProcessor.TailCode`, `ACARSProcessor.Label`,
+  `ACARSProcessor.MessageNumber` or `ACARSProcessor.MessageText` makes the match
+  looser, and without both of the last two nothing is checked. A negative value
+  here or in `MaxAgeSeconds` stops the program at load.
   `MaxAgeSeconds` filters messages older than that; do not use it when replaying
   saved traffic.
 
