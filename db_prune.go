@@ -14,6 +14,9 @@ const (
 	pruneEvery = time.Hour
 )
 
+// Most free pages given back at once, for the same reason.
+var vacuumPages = 1000
+
 // retentionDays is how long processed rows are kept, 0 for ever. A database in
 // memory is only history for the similarity filter; what is on disk is the
 // user's, and is only deleted when asked for.
@@ -105,13 +108,34 @@ func pruneDatabase(ctx context.Context) error {
 			deleted += result.RowsAffected
 		}
 	}
-	if deleted == 0 {
-		return nil
+	if deleted > 0 {
+		log.Info(Content("Deleted %d messages older than %d days", deleted, days))
 	}
-	log.Info(Content("Deleted %d messages older than %d days", deleted, days))
+	// Also when nothing was deleted: a stop may have left pages from the last
+	// run.
 	if db.Name() == "sqlite" {
-		if err := db.Exec("PRAGMA incremental_vacuum").Error; err != nil {
+		if err := giveSpaceBack(ctx); err != nil {
 			return fmt.Errorf("unable to give space back: %w", err)
+		}
+	}
+	return nil
+}
+
+// giveSpaceBack shrinks the file by its free pages, vacuumPages at a time,
+// until none are left or ctx is cancelled.
+func giveSpaceBack(ctx context.Context) error {
+	// Without incremental auto_vacuum the free pages stay.
+	mode, err := autoVacuum()
+	if err != nil || mode != incrementalVacuum {
+		return err
+	}
+	for ctx.Err() == nil {
+		var free int
+		if err := db.Raw("PRAGMA freelist_count").Scan(&free).Error; err != nil || free == 0 {
+			return err
+		}
+		if err := db.Exec(fmt.Sprintf("PRAGMA incremental_vacuum(%d)", vacuumPages)).Error; err != nil {
+			return err
 		}
 	}
 	return nil

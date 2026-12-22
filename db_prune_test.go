@@ -112,6 +112,42 @@ func TestPruneDeletesInBatches(t *testing.T) {
 	}
 }
 
+// The space is given back a few pages at a time, so that saves get the database
+// in between and a stop ends it. The next run carries on.
+func TestPruneGivesSpaceBackInSteps(t *testing.T) {
+	migratedDB(t, 1)
+	addRows(t, 200, 3, true, strings.Repeat("made up ", 500))
+	old := vacuumPages
+	t.Cleanup(func() { vacuumPages = old })
+	vacuumPages = 10
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	err := db.Callback().Raw().After("gorm:raw").Register("test:stop", func(tx *gorm.DB) {
+		if strings.Contains(tx.Statement.SQL.String(), "incremental_vacuum") {
+			stop()
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pruneDatabase(ctx); err != nil {
+		t.Fatal(err)
+	}
+	left, err := strconv.Atoi(pragma(t, "freelist_count"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left <= vacuumPages {
+		t.Fatalf("%d free pages left, want the stop to end it after one step", left)
+	}
+	if err := pruneDatabase(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := pragma(t, "freelist_count"); got != "0" {
+		t.Errorf("%s free pages left after the next run", got)
+	}
+}
+
 func TestRetention(t *testing.T) {
 	for name, c := range map[string]struct {
 		database ACARSProcessorDatabaseConfig
