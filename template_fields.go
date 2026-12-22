@@ -14,6 +14,8 @@ func templateFields(name, text string) (fields []string) {
 	if err != nil || parsed.Tree == nil {
 		return nil
 	}
+	// The {{ define }} and {{ block }} templates already looked at.
+	seen := map[string]bool{}
 	// atRoot is whether dot is still the message, which with and range change.
 	var walk func(node parse.Node, atRoot bool)
 	walkList := func(list *parse.ListNode, atRoot bool) {
@@ -39,6 +41,14 @@ func templateFields(name, text string) (fields []string) {
 			walkBranch(n.BranchNode, atRoot, false)
 		case *parse.RangeNode:
 			walkBranch(n.BranchNode, atRoot, false)
+		case *parse.TemplateNode:
+			walk(n.Pipe, atRoot)
+			// One that is given something else than the message looks up fields
+			// in that.
+			if inner := parsed.Lookup(n.Name); inner != nil && inner.Tree != nil && !seen[n.Name] && isMessage(n.Pipe, atRoot) {
+				seen[n.Name] = true
+				walkList(inner.Root, true)
+			}
 		case *parse.PipeNode:
 			if n != nil {
 				for _, command := range n.Cmds {
@@ -67,6 +77,20 @@ func templateFields(name, text string) (fields []string) {
 	}
 	walkList(parsed.Root, true)
 	return fields
+}
+
+// isMessage tells whether a pipeline is the message itself, "." or "$".
+func isMessage(pipe *parse.PipeNode, atRoot bool) bool {
+	if pipe == nil || len(pipe.Cmds) != 1 || len(pipe.Cmds[0].Args) != 1 {
+		return false
+	}
+	switch arg := pipe.Cmds[0].Args[0].(type) {
+	case *parse.DotNode:
+		return atRoot
+	case *parse.VariableNode:
+		return len(arg.Ident) == 1 && arg.Ident[0] == "$"
+	}
+	return false
 }
 
 // indexedField is the name in "index . name" or "index $ name".

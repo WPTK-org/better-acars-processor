@@ -61,6 +61,10 @@ func TestWarnsOfUnknownFieldNamesInTemplates(t *testing.T) {
 		`{{ with index . "Typo5" }}{{ index $ "Typo6" }}{{ end }}`:                              {"Typo5", "Typo6"},
 		`{{ .ACARSProcessor.TailCode }}`:                                                        {".ACARSProcessor.TailCode"},
 		`{{ with index . "ACARSProcessor.TailCode" }}{{ .Anything }}{{ index . "x" }}{{ end }}`: nil,
+		`{{ block "b" . }}{{ index . "Typo7" }}{{ end }}`:                                       {"Typo7"},
+		`{{ define "d" }}{{ .Typo8 }}{{ template "d" . }}{{ end }}{{ template "d" $ }}`:         {".Typo8"},
+		`{{ define "d" }}{{ .Anything }}{{ end }}{{ template "d" index . "ACARSProcessor.TailCode" }}`: nil,
+		`{{ define "d" }}{{ index . "Typo9" }}{{ end }}{{ template "d" index . "Typo10" }}`:           {"Typo10"},
 	} {
 		for receiver, send := range map[string]ReceiverStep{
 			"Discord: MessageGoTemplate": {Discord: DiscordReceiver{URL: "http://example.invalid", MessageGoTemplate: template}},
