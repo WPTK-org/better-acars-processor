@@ -29,7 +29,7 @@ import (
 // it at the end of the test.
 func servedHost(t *testing.T, interactive bool) *app.Host {
 	t.Helper()
-	host := app.NewHost(app.HostOptions{Listen: "127.0.0.1:0", Interactive: interactive, ConfigDir: t.TempDir()})
+	host := app.NewHost(app.HostOptions{Listen: "127.0.0.1:0", Interactive: interactive})
 	if err := host.Serve(); err != nil {
 		t.Fatal(err)
 	}
@@ -276,10 +276,8 @@ func (h *endOfInputHook) Fire(e *log.Entry) error {
 // Standard input cannot be stopped, so a second start would read it twice.
 func TestStdinRefusesRestart(t *testing.T) {
 	useProgramGlobals(t)
-	// Everything that registers a cleanup comes before the stdin reader is set
-	// up, so that its wait runs first: the reader reads the globals those
-	// cleanups put back.
-	host := servedHost(t, true)
+	// Made before the reader's cleanup is registered: its own cleanup puts the
+	// globals back, and must run after the reader has ended, not before.
 	broken := brokenDBConfig(t, t.TempDir())
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -306,6 +304,7 @@ func TestStdinRefusesRestart(t *testing.T) {
 		os.Stdin = oldStdin
 		log.SetLevel(oldLevel)
 	})
+	host := servedHost(t, true)
 	// A first start that fails before there is a reader leaves nothing to
 	// double, so the next one is allowed.
 	if err := host.Start(context.Background(), broken, t.TempDir(), "broken.yaml"); err == nil {
