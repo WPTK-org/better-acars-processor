@@ -10,14 +10,19 @@ import (
 )
 
 var (
-	formatFilterAction = map[bool]string{
-		true:  Custom(color.New(color.FgYellow), "filtered"),
-		false: Custom(color.New(color.FgCyan), "finished"),
-	}
 	EmptyFilter    = FilterStep{}
 	EmptyAnnotator = AnnotateStep{}
 	EmptyReceiver  = ReceiverStep{}
 )
+
+// filterAction is the word for what happened to a message. It is coloured when
+// it is logged: at start there is no config to say whether to.
+func filterAction(filtered bool) string {
+	if filtered {
+		return Custom(color.New(color.FgYellow), "filtered")
+	}
+	return Custom(color.New(color.FgCyan), "finished")
+}
 
 // Reads ACARS-Processor messages, filters annotates and
 // sends off to configured receivers
@@ -114,7 +119,7 @@ func processMessage(message APMessageQeueueItem) {
 	}
 	log.Info(textPreview,
 		Content(" was "),
-		formatFilterAction[filter],
+		filterAction(filter),
 		Content(" in step %d", exitStep),
 		filterActionDescription,
 		Content(" took "),
