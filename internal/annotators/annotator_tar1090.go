@@ -138,7 +138,7 @@ func readEntries(annotator string, list []json.RawMessage) []tarEntry {
 		entry := tarEntry{hex: found.Hex, registration: core.NormalizeAircraftRegistration(found.Registration), raw: raw}
 		if err != nil {
 			log.Debug(core.Aside("%s: skipping an aircraft: %s", annotator, err))
-			entry.unfit = &core.Identity{Tail: found.Registration, Flight: found.Callsign, ICAO: found.Hex}
+			entry.unfit = &core.Identity{Tail: found.Registration, Flight: found.Callsign, ICAO: found.Hex, Owner: found.AircraftOwnerOperator}
 		}
 		entries = append(entries, entry)
 	}

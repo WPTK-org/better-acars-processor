@@ -378,6 +378,11 @@ InfluxDB and OpenSearch, see the [webhook recipes](webhook-recipes.md).
   ```
 - While the file named by `ACARSProcessorSettings.PublicKillSwitchFile` exists,
   nothing is sent to public receivers.
+- Aircraft owner and operator names that lookups return are sent to public
+  receivers, unless `ACARSProcessorSettings.HideOwnerNamesFromPublic` is on.
+  Their fields then say `[redacted]`, and so does the name where the message text
+  spells it the same way. Other spellings are not found, and `Forward` passes on
+  the decoder's own line.
 - `HighlightEmergency` (`Discord`) colors the embed red for an emergency, and
   `EmergencyRoleID` pings that role. Both need an ADS-B annotator, and an
   emergency aircraft often sends no ACARS at all.
