@@ -84,20 +84,40 @@ func TestWriteAtomicPrivateAndNoSymlink(t *testing.T) {
 		t.Errorf("%d files left in the folder, want only the target", len(entries))
 	}
 
-	// A link is refused, and what it points at is left alone.
+	// A link is refused, and what it points at is left alone. Windows needs a
+	// privilege to make a link, so the case is skipped there; on every other
+	// system a link that cannot be made fails the test, so a pass shows the
+	// refusal ran.
 	target := filepath.Join(dir, "elsewhere")
 	if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(dir, "link.json")
 	if err := os.Symlink(target, link); err != nil {
-		t.Skipf("symbolic links are not available: %v", err)
+		if runtime.GOOS == "windows" {
+			t.Skipf("symbolic links are not available: %v", err)
+		}
+		t.Fatalf("symbolic links are not available: %v", err)
 	}
 	if err := core.WriteAtomic(link, []byte("x")); err == nil {
 		t.Error("a symbolic link was written")
 	}
 	if got, _ := os.ReadFile(target); string(got) != "keep" {
 		t.Errorf("the link's target was changed to %q", got)
+	}
+}
+
+// A file system that cannot hold permissions must not stop the database from
+// being created.
+func TestCreatePrivateFileSurvivesNoPermissions(t *testing.T) {
+	restore := core.SetRestrictFile(func(string) error { return errors.New("no permissions here") })
+	defer restore()
+	path := filepath.Join(t.TempDir(), "sub", "messages.db")
+	if err := core.CreatePrivateFile(path); err != nil {
+		t.Fatalf("a file system without permissions stopped the file: %v", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("no file: %v", err)
 	}
 }
 

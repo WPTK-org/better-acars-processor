@@ -3,6 +3,7 @@ package app_test
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -681,5 +682,79 @@ func TestAccessSettersValidate(t *testing.T) {
 	}
 	if err := e.a.SetMetricsTokenHash(nil); err != nil || e.a.MetricsTokenHash() != nil {
 		t.Errorf("remove: %v", err)
+	}
+}
+
+func TestOwnerAtTheMachineGetsInDuringAnAttack(t *testing.T) {
+	e := newAuthEnv(t)
+	e.setUp()
+	for i := range 40 { // one failure each from many addresses
+		e.login("wrong password!", from(fmt.Sprintf("203.0.113.%d:1", i+1)))
+	}
+	wantStatus(t, e.login("wrong password!", from("198.51.100.200:1")), http.StatusTooManyRequests)
+	wantStatus(t, e.login(goodPassword, from("127.0.0.1:4000")), http.StatusNoContent)
+	// A request relayed for someone else is not local, even from loopback.
+	wantStatus(t, e.login(goodPassword, from("127.0.0.1:4000"), withHeader("X-Forwarded-For", "203.0.113.99")), http.StatusTooManyRequests)
+}
+
+func TestWrongCodesFromOneClientDoNotReplaceTheCodeForOthers(t *testing.T) {
+	e := newAuthEnv(t)
+	first := e.code()
+	// Four wrong codes from each of three clients: nobody has made five.
+	for _, addr := range []string{"203.0.113.1:1", "203.0.113.2:1", "203.0.113.3:1"} {
+		for range 4 {
+			wantStatus(t, e.do("POST", "/api/setup", asJSON(map[string]string{"code": "AAAA-AAAA-AAAA-AAAA", "password": goodPassword}), from(addr)), http.StatusForbidden)
+		}
+	}
+	if got := e.code(); got != first {
+		t.Fatal("wrong codes from different clients replaced the code")
+	}
+	e.setUp(from("127.0.0.1:1"))
+}
+
+func TestOldSessionsDoNotPushOutLiveOnes(t *testing.T) {
+	e := newAuthEnv(t)
+	now := time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
+	e.a.SetClock(func() time.Time { return now })
+	e.setUp()
+	var old []*http.Cookie
+	for range 19 {
+		now = now.Add(time.Minute)
+		old = append(old, sessionCookie(t, e.login(goodPassword)))
+	}
+	now = now.Add(13 * time.Hour) // the 20 so far are idle
+	live := sessionCookie(t, e.login(goodPassword))
+	now = now.Add(time.Minute)
+	sessionCookie(t, e.login(goodPassword)) // would have evicted the live one before
+	if got := e.state(withCookie(live)); got != "in" {
+		t.Errorf("a live session next to expired ones: state %q", got)
+	}
+	if got := e.state(withCookie(old[0])); got != "login" {
+		t.Errorf("an idle session: state %q", got)
+	}
+}
+
+func TestForwardedHeadersAreReadFromTheNearestProxy(t *testing.T) {
+	e := newAuthEnv(t)
+	e.setUp()
+	if err := e.a.SetTrustedProxies([]string{"127.0.0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	proxy := from("127.0.0.1:5000")
+	// A proxy that is not Cloudflare passes the client's own CF-Connecting-IP
+	// on: the client does not get a bucket per guess.
+	for i := range 5 {
+		wantStatus(t, e.login("wrong password!", proxy, withHeader("X-Forwarded-For", "203.0.113.50"), withHeader("CF-Connecting-IP", fmt.Sprintf("9.9.9.%d", i))), http.StatusUnauthorized)
+	}
+	wantStatus(t, e.login("wrong password!", proxy, withHeader("X-Forwarded-For", "203.0.113.50"), withHeader("CF-Connecting-IP", "9.9.9.99")), http.StatusTooManyRequests)
+
+	// An appending proxy: the first X-Forwarded-Proto is the client's.
+	plain := sessionCookie(t, e.login(goodPassword, proxy, withHeader("X-Forwarded-For", "203.0.113.60"), withHeader("X-Forwarded-Proto", "https, http")))
+	if plain.Secure {
+		t.Errorf("a client's https made the cookie %+v", plain)
+	}
+	secure := sessionCookie(t, e.login(goodPassword, proxy, withHeader("X-Forwarded-For", "203.0.113.61"), withHeader("X-Forwarded-Proto", "http, https")))
+	if !secure.Secure {
+		t.Errorf("the proxy's https did not make the cookie %+v", secure)
 	}
 }

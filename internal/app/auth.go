@@ -100,8 +100,8 @@ type Auth struct {
 	blocked   error // why auth.json cannot be used, nil when it can
 	proxies   []netip.Prefix
 	sessions  map[[sha256.Size]byte]*session
-	code      string // the setup code, empty when none is open
-	codeFails int
+	code      string         // the setup code, empty when none is open
+	codeFails map[string]int // wrong codes by client key
 }
 
 // OpenAuth reads auth.json in dir. If it holds no password, a setup code is
@@ -191,7 +191,7 @@ func (a *Auth) newSetupCode() {
 	_, _ = rand.Read(raw) // never fails
 	text := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw)
 	a.code = text[0:4] + "-" + text[4:8] + "-" + text[8:12] + "-" + text[12:16]
-	a.codeFails = 0
+	a.codeFails = map[string]int{}
 	if err := core.WriteAtomic(a.codePath, []byte(a.code+"\n")); err != nil {
 		log.Warn(core.Attention("unable to save the setup code in %s: %v", a.codePath, err))
 	}
@@ -199,8 +199,9 @@ func (a *Auth) newSetupCode() {
 }
 
 // checkCode compares a setup code in constant time. After setupCodeFails wrong
-// ones in a row there is a new code.
-func (a *Auth) checkCode(given string) bool {
+// ones from one client (key) there is a new code, so one client cannot keep
+// replacing the code the owner is copying by guessing from elsewhere.
+func (a *Auth) checkCode(given, key string) bool {
 	given = strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(given))
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -211,7 +212,10 @@ func (a *Auth) checkCode(given string) bool {
 	if subtle.ConstantTimeCompare([]byte(given), []byte(want)) == 1 {
 		return true
 	}
-	if a.codeFails++; a.codeFails >= setupCodeFails {
+	if len(a.codeFails) >= limiterMaxClients {
+		clear(a.codeFails)
+	}
+	if a.codeFails[key]++; a.codeFails[key] >= setupCodeFails {
 		a.newSetupCode()
 	}
 	return false
@@ -324,6 +328,12 @@ func (a *Auth) newSessionLocked() string {
 	_, _ = rand.Read(raw) // never fails
 	token := base64.RawURLEncoding.EncodeToString(raw)
 	now := a.now()
+	// Dead sessions go first, so they never push out a live one.
+	for key, s := range a.sessions {
+		if now.Sub(s.lastSeen) >= sessionIdle || now.Sub(s.created) >= sessionAbsolute {
+			delete(a.sessions, key)
+		}
+	}
 	for len(a.sessions) >= sessionMax {
 		var oldest [sha256.Size]byte
 		var oldestAt time.Time
@@ -413,7 +423,14 @@ func (a *Auth) Secure(r *http.Request) bool {
 	if r.TLS != nil {
 		return true
 	}
-	return a.fromTrustedProxy(r) && strings.EqualFold(strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]), "https")
+	return a.fromTrustedProxy(r) && lastForwardedProto(r) == "https"
+}
+
+// lastForwardedProto is the last X-Forwarded-Proto value, the one the nearest
+// proxy added; the ones before it can be set by the client.
+func lastForwardedProto(r *http.Request) string {
+	names := strings.Split(strings.Join(r.Header.Values("X-Forwarded-Proto"), ","), ",")
+	return strings.ToLower(strings.TrimSpace(names[len(names)-1]))
 }
 
 func (a *Auth) fromTrustedProxy(r *http.Request) bool {
@@ -428,8 +445,10 @@ func (a *Auth) isTrusted(addr netip.Addr) bool {
 }
 
 // ClientAddr is the address a request is held to: the peer, or, when the peer
-// is a trusted proxy, the client it names in CF-Connecting-IP or
-// X-Forwarded-For (the last name in that list that is not a trusted proxy).
+// is a trusted proxy, the client it names in X-Forwarded-For (the last name in
+// that list that is not a trusted proxy) or, when there is no such list, in
+// CF-Connecting-IP. A proxy that is not Cloudflare passes the client's own
+// CF-Connecting-IP through, so it is not read beside an X-Forwarded-For.
 // The invalid address is returned for a peer that cannot be read.
 func (a *Auth) ClientAddr(r *http.Request) netip.Addr {
 	peer, err := netip.ParseAddrPort(r.RemoteAddr)
@@ -439,8 +458,11 @@ func (a *Auth) ClientAddr(r *http.Request) netip.Addr {
 	if !a.isTrusted(peer.Addr()) {
 		return peer.Addr()
 	}
-	if given, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))); err == nil {
-		return given
+	if len(r.Header.Values("X-Forwarded-For")) == 0 {
+		if given, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))); err == nil {
+			return given
+		}
+		return peer.Addr()
 	}
 	names := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
 	for i := len(names) - 1; i >= 0; i-- {
@@ -453,6 +475,17 @@ func (a *Auth) ClientAddr(r *http.Request) netip.Addr {
 		}
 	}
 	return peer.Addr()
+}
+
+// limitKey is the limiter bucket of a request, and whether the request is
+// local: from a loopback peer that carries no forwarding header, so it was not
+// relayed for someone else.
+func (a *Auth) limitKey(r *http.Request) (key string, local bool) {
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	local = err == nil && peer.Addr().Unmap().IsLoopback() &&
+		r.Header.Get("X-Forwarded-For") == "" && r.Header.Get("CF-Connecting-IP") == "" &&
+		r.Header.Get("Forwarded") == "" && r.Header.Get("X-Forwarded-Proto") == ""
+	return clientKey(a.ClientAddr(r)), local
 }
 
 // ---- what the edge reads: allowed host names, proxies, metrics token ----

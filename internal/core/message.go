@@ -70,12 +70,14 @@ type APMessageQeueueItem struct {
 	Since time.Time `json:"-" yaml:"-" ap:"-"`
 	// From before SelectedFields.
 	Seen Sighting `json:"-" yaml:"-" ap:"-"`
+	// What happened to the message, step by step. Made with the item.
+	Trace *Trace `json:"-" yaml:"-" ap:"-"`
 }
 
 // NewItem prepares a message to go through the steps.
 func NewItem(message Message) APMessageQeueueItem {
 	m, seen := message.prepare()
-	return APMessageQeueueItem{Message: message, APMessage: m, Seen: seen}
+	return APMessageQeueueItem{Message: message, APMessage: m, Seen: seen, Trace: NewTrace()}
 }
 
 // addCommonFields adds what both kinds have, from each kind's own values.

@@ -68,7 +68,11 @@ func (c CooldownFilter) evaluate(m core.APMessage) (filtered, unchecked bool, re
 	if key == "" {
 		return false, true, "", nil
 	}
-	return !c.Memory.Allow(key, time.Duration(c.Seconds)*time.Second, max(c.Messages, 1)), false, "", nil
+	if c.Memory.Allow(key, time.Duration(c.Seconds)*time.Second, max(c.Messages, 1)) {
+		return false, false, "", nil
+	}
+	// What it counts by, such as the tail code.
+	return true, false, key, nil
 }
 
 // key is what m is counted by, "" when it lacks it.

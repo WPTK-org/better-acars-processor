@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
@@ -29,9 +30,15 @@ func (r ReceiverStep) Send(s *core.Store, d core.Delivery) error {
 		AddPhotoLinks(s, d.Message)
 	}
 	var errs []error
+	row := -1
 	for _, a := range receivers {
 		if !a.Configured() {
 			continue
+		}
+		// The step's send rows are one for each configured receiver, in this order.
+		row++
+		if d.Trace != nil {
+			d.Ref = &core.SendRef{T: d.Trace, I: d.SendRow + row}
 		}
 		// Loading the config checks Delay.
 		if wait, _ := a.DelayFor(); wait > 0 {
@@ -40,6 +47,7 @@ func (r ReceiverStep) Send(s *core.Store, d core.Delivery) error {
 			if a.IsPublic() && killSwitchOn() {
 				d.Skip()
 			}
+			d.Ref.Wait()
 			hold(s, a, d, wait)
 		} else if err := SendTo(s, a, d); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", a.Name(), err))
@@ -70,6 +78,7 @@ func SendTo(s *core.Store, a core.Receiver, d core.Delivery) error {
 		// The config check sees to this; sending would not be undone.
 		if a.UnredactedPublic() && (!d.Redacted || !Redactable(a)) {
 			log.Error(core.Attention("%s is Public and the message was not redacted, not sent", a.Name()))
+			d.Ref.Result(core.ResultRefused, false)
 			return nil
 		}
 		// With AllowUnredactedPublic the line as received is what was agreed to.
@@ -95,15 +104,23 @@ func SendTo(s *core.Store, a core.Receiver, d core.Delivery) error {
 			log.Warn(core.Attention("%s: the public kill switch is on, not sent (%d skipped so far)", a.Name(), KilledSends.Add(1)))
 			return nil
 		}
+		began := time.Now()
+		d.Ref.TakeStatus()
 		postID, err = a.Send(s, d)
+		d.Ref.AddTry(core.TryOf(began, d.Ref.TakeStatus(), err))
 		return err
 	})
 	// Counted here, so that a send that was held back counts too.
 	switch {
 	case err != nil:
 		core.SendFailures.Add(a.Name())
+		var pending *core.PendingError
+		d.Ref.Result(core.ResultFailed, errors.As(err, &pending))
 	case !killed:
 		core.SentTo.Add(a.Name())
+		d.Ref.Result(core.ResultSent, false)
+	default:
+		d.Ref.Result(core.ResultKilled, false)
 	}
 	if _, ok := a.(core.Deleter); ok && err == nil && postID != "" {
 		log.Info(core.Content("posted, take it down with -takedown "), core.Note("%s/%s/%s", StepName(d.Step), a.Info().Block, postID))
