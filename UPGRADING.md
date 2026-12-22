@@ -195,6 +195,10 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
 - The first start turns on SQLite's incremental `auto_vacuum`, which rewrites
   the whole file once (`VACUUM`), after the backup. It needs free disk space of
   about twice the database's size, and a large database takes a while.
+  `VACUUM` writes its temporary copy to `SQLITE_TMPDIR`, or else the system's
+  temporary folder (`/tmp` in the container), not beside the database. If it
+  fails, the program logs a warning, runs without it and tries again at the
+  next start. No backup is made when this is the only change.
 - Indexes are added for reading recent and old messages.
 - `Database.RetentionDays` is new. A database on disk keeps everything unless
   you set it. A database in memory, including a disabled one, now keeps

@@ -24,7 +24,7 @@ var queryIndexes = []struct{ suffix, columns string }{
 const incrementalVacuum = 2
 
 // migrate creates or updates the tables, backing up an existing SQLite database
-// first if that will change anything in it. Every step looks at what is there,
+// first if that will change its tables or indexes. Every step looks at what is there,
 // so a start that was interrupted can run it again.
 func migrate() error {
 	if config.ACARSProcessorSettings.Database.Enabled && db.Name() == "sqlite" {
@@ -45,8 +45,10 @@ func migrate() error {
 		return fmt.Errorf("unable to create indexes: %w", err)
 	}
 	if db.Name() == "sqlite" {
+		// It only lets pruning give space back, so the program runs without
+		// it. A full disk would otherwise stop every start.
 		if err := enableIncrementalVacuum(); err != nil {
-			return fmt.Errorf("unable to turn on auto_vacuum: %w", err)
+			log.Warn(Attention("unable to turn on auto_vacuum, trying again at the next start: %v", err))
 		}
 	}
 	return nil
@@ -187,12 +189,9 @@ func backupBeforeChange() error {
 	return nil
 }
 
-// changeNeeded tells whether migrate will change an existing database.
+// changeNeeded tells whether migrate will change the tables or indexes of an
+// existing database. Turning on auto_vacuum does not count: VACUUM is atomic.
 func changeNeeded() (bool, error) {
-	mode, err := autoVacuum()
-	if err != nil || mode != incrementalVacuum {
-		return true, err
-	}
 	for _, model := range models {
 		statement := &gorm.Statement{DB: db}
 		if err := statement.Parse(model); err != nil {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -155,35 +156,75 @@ func TestHotQueriesUseIndexes(t *testing.T) {
 	}
 }
 
-// The upgrade switches to incremental auto_vacuum, after a backup, also when
-// that is the only change.
+// noIncrementalVacuum turns auto_vacuum off, as in a database from before it.
+func noIncrementalVacuum(t *testing.T) {
+	t.Helper()
+	for _, statement := range []string{"PRAGMA auto_vacuum = 0", "VACUUM"} {
+		if err := db.Exec(statement).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The switch to incremental auto_vacuum changes nothing else, and VACUUM is
+// atomic, so on its own it takes no backup.
 func TestUpgradeTurnsOnIncrementalVacuum(t *testing.T) {
 	path := migratedDB(t, 0)
 	addRows(t, 3, 1, true, "made up")
 	if got := pragma(t, "auto_vacuum"); got != "2" {
 		t.Fatalf("new database: auto_vacuum %s", got)
 	}
-	if found := backups(t, path); len(found) != 0 {
-		t.Fatalf("new database was backed up: %v", found)
-	}
-	for _, statement := range []string{"PRAGMA auto_vacuum = 0", "VACUUM"} {
-		if err := db.Exec(statement).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
+	noIncrementalVacuum(t)
 	if err := migrate(); err != nil {
 		t.Fatal(err)
 	}
 	if got := pragma(t, "auto_vacuum"); got != "2" {
 		t.Errorf("auto_vacuum %s, want 2", got)
 	}
-	found := backups(t, path)
-	if len(found) != 1 {
-		t.Fatalf("backups = %v", found)
+	if found := backups(t, path); len(found) != 0 {
+		t.Errorf("backups = %v", found)
 	}
-	openDB(t, found[0])
-	if got := pragma(t, "auto_vacuum"); got != "0" {
-		t.Errorf("the backup was taken after the change: auto_vacuum %s", got)
+}
+
+// A VACUUM that cannot run does not stop the program. The next start tries
+// again.
+func TestFailedVacuumIsTriedAgain(t *testing.T) {
+	path := migratedDB(t, 0)
+	noIncrementalVacuum(t)
+	if err := db.Exec("PRAGMA busy_timeout = 1").Error; err != nil {
+		t.Fatal(err)
+	}
+	// Another program writing to the database.
+	other, err := sql.Open("sqlite3", sqliteDSN(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Close() }()
+	tx, err := other.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec("DELETE FROM acars_messages"); err != nil {
+		t.Fatal(err)
+	}
+	logs := captureLogs(t)
+	if err := migrate(); err != nil {
+		t.Fatalf("the program would not start: %v", err)
+	}
+	if !strings.Contains(logs.String(), "auto_vacuum") {
+		t.Errorf("no warning, log: %s", logs)
+	}
+	if found := backups(t, path); len(found) != 0 {
+		t.Errorf("backups = %v", found)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := pragma(t, "auto_vacuum"); got != "2" {
+		t.Errorf("auto_vacuum %s after another start, want 2", got)
 	}
 }
 
