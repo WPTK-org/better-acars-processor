@@ -22,50 +22,30 @@ var schemaFilePath = "schema.json"
 // Where editors fetch the schema from. Also the schema's $id.
 const schemaID = "https://raw.githubusercontent.com/WPTK-org/better-acars-processor/refs/heads/main/schema.json"
 
-// These are called when jsonschema Reflects, so we don't need to call these.
+// jsonschema calls these while it reflects. Each gives SelectedFields the
+// module's fields as an example.
 func (ac ACARSConnectionConfig) JSONSchemaExtend(j *jsonschema.Schema) {
-	s, ok := j.Properties.Get("SelectedFields")
-	if !ok {
-		log.Error(Attention("couldn't get selectedfields for acars annotator config type"))
-		return
-	}
-	f := ac.GetDefaultFields()
-	s.Examples = append(s.Examples, f)
-	j.Properties.Set("SelectedFields", s)
+	addFieldExamples(j, ac.GetDefaultFields())
 }
 
-// These are called when jsonschema Reflects, so we don't need to call these.
 func (vc VDLM2ConnectionConfig) JSONSchemaExtend(j *jsonschema.Schema) {
-	s, ok := j.Properties.Get("SelectedFields")
-	if !ok {
-		log.Error(Attention("couldn't get selectedfields for acars annotator config type"))
-		return
-	}
-	f := vc.GetDefaultFields()
-	s.Examples = append(s.Examples, f)
-	j.Properties.Set("SelectedFields", s)
+	addFieldExamples(j, vc.GetDefaultFields())
 }
 
 func (t Tar1090Annotator) JSONSchemaExtend(j *jsonschema.Schema) {
-	s, ok := j.Properties.Get("SelectedFields")
-	if !ok {
-		log.Error(Attention("couldn't get selectedfields for tar1090 annotator config type"))
-		return
-	}
-	f := t.GetDefaultFields()
-	s.Examples = append(s.Examples, f)
-	j.Properties.Set("SelectedFields", s)
+	addFieldExamples(j, t.GetDefaultFields())
 }
 
 func (a ADSBExchangeAnnotator) JSONSchemaExtend(j *jsonschema.Schema) {
+	addFieldExamples(j, a.GetDefaultFields())
+}
+
+func addFieldExamples(j *jsonschema.Schema, fields []string) {
 	s, ok := j.Properties.Get("SelectedFields")
 	if !ok {
-		log.Error(Attention("couldn't get selectedfields for adsb annotator config type"))
-		return
+		log.Fatal(Attention("a schema that takes field examples has no SelectedFields"))
 	}
-	f := a.GetDefaultFields()
-	s.Examples = append(s.Examples, f)
-	j.Properties.Set("SelectedFields", s)
+	s.Examples = append(s.Examples, fields)
 }
 
 func GenerateSchema() (schemaUpdated bool) {
@@ -80,8 +60,6 @@ func GenerateSchema() (schemaUpdated bool) {
 	// Generate the schema and save it as a file
 	r.RequiredFromJSONSchemaTags = true
 	schema := r.Reflect(&Config{})
-	// Suppress further for clean output
-	log.SetLevel(log.InfoLevel)
 	schema.ID = jsonschema.ID(schemaID)
 	out, err := json.MarshalIndent(schema, "", "  ")
 	if err != nil {

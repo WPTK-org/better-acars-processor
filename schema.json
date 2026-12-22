@@ -740,7 +740,10 @@
       "properties": {
         "URL": {
           "type": "string",
-          "description": "URL to your tar1090 instance"
+          "description": "URL to your tar1090 instance",
+          "examples": [
+            "http://tar1090/"
+          ]
         },
         "ReferenceGeolocation": {
           "type": "string",

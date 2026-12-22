@@ -83,9 +83,7 @@ func GenerateDocs() (updated bool) {
 	configYaml = append([]byte(schemaLine), configYaml...)
 	if writeGenerated(exampleConfigPath, configYaml) {
 		updated = true
-		log.SetLevel(log.InfoLevel)
 		log.Info(Success("Updated %s", exampleConfigPath))
-		log.SetLevel(log.FatalLevel)
 	}
 
 	// Generate a Markdown document of all fields

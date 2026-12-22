@@ -125,3 +125,21 @@ func TestSchemaRejectsEmptyStep(t *testing.T) {
 		t.Errorf("minProperties = %d, want 1", got)
 	}
 }
+
+// Generating does not change the log level, and each SelectedFields gets
+// examples.
+func TestGeneratorLeavesLogLevelAlone(t *testing.T) {
+	restoreLogLevel(t)
+	old := schemaFilePath
+	t.Cleanup(func() { schemaFilePath = old })
+	schemaFilePath = filepath.Join(t.TempDir(), "schema.json")
+	log.SetLevel(log.WarnLevel)
+	GenerateSchema()
+	if got := log.GetLevel(); got != log.WarnLevel {
+		t.Errorf("level = %v", got)
+	}
+	got := readFile(t, schemaFilePath)
+	if !strings.Contains(got, `"http://tar1090/"`) {
+		t.Error("schema lacks the tar1090 URL example")
+	}
+}
