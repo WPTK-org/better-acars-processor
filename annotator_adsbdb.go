@@ -161,10 +161,15 @@ func (a ADSBdbAnnotator) lookUp(s *store, m APMessage) (found adsbdbFields, errs
 	found.Aircraft = aircraft.Aircraft
 
 	// adsbdb knows far more routes by the ICAO form. The Airline annotator, if
-	// it ran, has made it with the user's codes.
+	// it ran and passed it on, has made it with the user's codes.
 	callsign := GetAPMessageCommonFieldAsString(m, "FlightNumberICAO")
 	if callsign == "" {
-		callsign = flightForms(s, GetAPMessageCommonFieldAsString(m, "FlightNumber"), nil).FlightNumberICAO
+		var airlines []AirlineAnnotator
+		for _, step := range config.Steps {
+			airlines = append(airlines, step.Annotate.Airline)
+		}
+		callsign = flightForms(s, GetAPMessageCommonFieldAsString(m, "FlightNumber"),
+			GetAPMessageCommonFieldAsString(m, "TailCode"), userAirlineCodes(airlines...)).FlightNumberICAO
 	}
 	if callsign != "" {
 		var route struct {

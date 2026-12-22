@@ -42,3 +42,14 @@ func TestMapLinksNeedSomething(t *testing.T) {
 		t.Errorf("links = %v", got)
 	}
 }
+
+func TestPublicURLKeepsItsQuery(t *testing.T) {
+	for public, want := range map[string]string{
+		"https://maps.example/?layer=a%20b&hideSidebar": "https://maps.example/?layer=a%20b&hideSidebar&icao=abc123&zoom=9",
+		"https://maps.example/tar1090?key=1#top":        "https://maps.example/tar1090/?key=1&icao=abc123&zoom=9#top",
+	} {
+		if got := mapLinks("A", public, "abc123", 0, 0)["A.Tar1090Link"]; got != want {
+			t.Errorf("%s: %v, want %s", public, got, want)
+		}
+	}
+}

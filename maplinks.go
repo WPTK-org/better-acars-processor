@@ -25,7 +25,11 @@ func mapLinks(annotator, publicURL, hex string, lat, lon float64) APMessage {
 			if !strings.HasSuffix(u.Path, "/") {
 				u = u.JoinPath("/")
 			}
-			u.RawQuery = "icao=" + hex + "&zoom=9"
+			// Added to what is there, as it is written.
+			if u.RawQuery != "" {
+				u.RawQuery += "&"
+			}
+			u.RawQuery += "icao=" + hex + "&zoom=9"
 			links.Tar1090Link = u.String()
 		}
 	}

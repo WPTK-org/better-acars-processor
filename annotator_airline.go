@@ -53,8 +53,9 @@ func loadAirlines() airlineData {
 // subsidiaries or with others.
 func preferredAirline(iata string) (icao string, ok bool) {
 	icao, ok = map[string]string{
-		"BA": "BAW", "JL": "JAL", "LH": "DLH", "MQ": "ENY", "OH": "JIA",
-		"QF": "QFA", "U2": "EZY", "XP": "VXP", "YX": "RPA",
+		"BA": "BAW", "CA": "CCA", "CZ": "CSN", "JL": "JAL", "LH": "DLH",
+		"MH": "MAS", "MQ": "ENY", "MU": "CES", "OH": "JIA", "QF": "QFA",
+		"SQ": "SIA", "TR": "TGW", "U2": "EZY", "XP": "VXP", "YX": "RPA",
 	}[iata]
 	return icao, ok
 }
@@ -62,6 +63,26 @@ func preferredAirline(iata string) (icao string, ok bool) {
 // A flight number: an airline's ICAO code (DAL) or IATA code (DL, B6), then up
 // to four digits and perhaps letters. ACARS pads the number with zeros.
 var flightNumberForm = regexp.MustCompile(`^([A-Z]{3}|[A-Z]{2}|[A-Z][0-9]|[0-9][A-Z])([0-9]{1,4}[A-Z]{0,2})$`)
+
+// A US registration, such as N999AP, which can read as a flight of airline N9.
+// shortcut: it also rejects a flight of an airline whose IATA code is N and a
+// digit other than 0, when nothing but digits and two letters follow. Accept
+// those if one turns up.
+var usRegistrationForm = regexp.MustCompile(`^N[1-9]([0-9]{0,4}|[0-9]{0,3}[A-HJ-NP-Z]|[0-9]{0,2}[A-HJ-NP-Z]{2})$`)
+
+// userAirlineCodes is the user's choices of ICAO code for IATA codes, in upper
+// case, of every Airline annotator that is on.
+func userAirlineCodes(annotators ...AirlineAnnotator) map[string]string {
+	codes := map[string]string{}
+	for _, a := range annotators {
+		if a.Enabled {
+			for iata, icao := range a.Codes {
+				codes[strings.ToUpper(iata)] = strings.ToUpper(icao)
+			}
+		}
+	}
+	return codes
+}
 
 // airlineFields are what a flight number says about its airline.
 type airlineFields struct {
@@ -74,9 +95,13 @@ type airlineFields struct {
 
 // flightForms gives a flight number in both its forms, as far as the airline's
 // code is known. codes are the user's choices, IATA to ICAO, in upper case.
-func flightForms(s *store, flight string, codes map[string]string) (out airlineFields) {
-	parts := flightNumberForm.FindStringSubmatch(strings.ToUpper(strings.TrimSpace(flight)))
-	if parts == nil {
+// Decoders may put the aircraft's registration where the flight number goes,
+// which gives nothing: tail is the message's, if it has one.
+func flightForms(s *store, flight, tail string, codes map[string]string) (out airlineFields) {
+	flight = strings.ToUpper(strings.TrimSpace(flight))
+	parts := flightNumberForm.FindStringSubmatch(flight)
+	if parts == nil || usRegistrationForm.MatchString(flight) ||
+		NormalizeAircraftRegistration(flight) == NormalizeAircraftRegistration(tail) {
 		return out
 	}
 	prefix, number := parts[1], strings.TrimLeft(parts[2], "0")
@@ -158,11 +183,8 @@ func (a AirlineAnnotator) samples() []any {
 }
 
 func (a AirlineAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
-	codes := map[string]string{}
-	for iata, icao := range a.Codes {
-		codes[strings.ToUpper(iata)] = strings.ToUpper(icao)
-	}
-	forms := flightForms(s, GetAPMessageCommonFieldAsString(m, "FlightNumber"), codes)
+	forms := flightForms(s, GetAPMessageCommonFieldAsString(m, "FlightNumber"),
+		GetAPMessageCommonFieldAsString(m, "TailCode"), userAirlineCodes(a))
 	if forms == (airlineFields{}) {
 		return m, nil
 	}

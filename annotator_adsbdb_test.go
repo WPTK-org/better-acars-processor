@@ -100,3 +100,29 @@ func TestADSBdbUsesTheAirlineAnnotator(t *testing.T) {
 		t.Errorf("asked for %q", got)
 	}
 }
+
+// The user's codes apply even when the Airline annotator does not pass on the
+// field it made with them.
+func TestADSBdbUsesTheUsersCodes(t *testing.T) {
+	f := adsbdbServer(t)
+	step := AnnotateStep{
+		Airline: AirlineAnnotator{Enabled: true, Codes: map[string]string{"dl": "xyz"}, SelectedFields: []string{"AirlineAnnotator.AirlineName"}},
+		ADSBdb:  ADSBdbAnnotator{Enabled: true, URL: f.URL},
+	}
+	useConfig(t, Config{Steps: []ProcessingStep{{Annotate: step}}})
+	step.Annotate(newStore(), flightMessage("", "DL0042"))
+	if got := askedFor(f); len(got) != 1 || got[0] != "/v0/callsign/XYZ42" {
+		t.Errorf("asked for %q", got)
+	}
+}
+
+// A registration in the flight field is not asked about as a callsign.
+func TestADSBdbDoesNotAskForARegistrationAsACallsign(t *testing.T) {
+	f := adsbdbServer(t)
+	if _, err := (ADSBdbAnnotator{Enabled: true, URL: f.URL}).Annotate(newStore(), flightMessage("", "N999AP")); err != nil {
+		t.Fatal(err)
+	}
+	if got := askedFor(f); len(got) != 0 {
+		t.Errorf("asked for %q", got)
+	}
+}

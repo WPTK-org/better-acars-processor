@@ -19,7 +19,7 @@ func TestFlightNumberForms(t *testing.T) {
 		"N123AB": {},
 		"??0001": {},
 	} {
-		got := flightForms(newStore(), flight, user)
+		got := flightForms(newStore(), flight, "", user)
 		if [3]string{got.FlightNumberICAO, got.FlightNumberIATA, got.AirlineName} != want {
 			t.Errorf("%q = %+v, want %q", flight, got, want)
 		}
@@ -41,7 +41,7 @@ func TestSharedAirlineCodeIsNotGuessed(t *testing.T) {
 	data := loadAirlines()
 	for code, list := range data.byIATA {
 		if _, chosen := preferredAirline(code); len(list) > 1 && !chosen {
-			if got := flightForms(newStore(), code+"1", nil); got != (airlineFields{}) {
+			if got := flightForms(newStore(), code+"1", "", nil); got != (airlineFields{}) {
 				t.Errorf("%s1 = %+v", code, got)
 			}
 			return
@@ -54,6 +54,35 @@ func TestAirlineCodesAreChecked(t *testing.T) {
 	for _, codes := range []map[string]string{{"DAL": "DAL"}, {"DL": "DL"}, {"DL": "D4L"}} {
 		if info := (AirlineAnnotator{Enabled: true, Codes: codes}).info(); len(info.problems) == 0 {
 			t.Errorf("%v: no problem reported", codes)
+		}
+	}
+}
+
+// Decoders put a private aircraft's registration in the flight field.
+func TestRegistrationsAreNotFlights(t *testing.T) {
+	a := AirlineAnnotator{Enabled: true}
+	for name, tc := range map[string]struct{ tail, flight string }{
+		"a US registration":     {"", "N999AP"},
+		"digits only":           {"", "N12345"},
+		"one letter":            {"", "N812Q"},
+		"the tail code":         {"9V-ABC", "9VABC"},
+		"the tail code, padded": {".B-1234", "B1234"},
+	} {
+		got, err := a.Annotate(newStore(), flightMessage(tc.tail, tc.flight))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v := GetAPMessageCommonFieldAsString(got, "FlightNumberICAO"); v != "" {
+			t.Errorf("%s: %s read as flight %s", name, tc.flight, v)
+		}
+	}
+}
+
+func TestPreferredAirlineCodes(t *testing.T) {
+	for iata, icao := range map[string]string{"SQ": "SIA", "CA": "CCA", "CZ": "CSN", "MU": "CES", "MH": "MAS", "TR": "TGW"} {
+		got := flightForms(newStore(), iata+"0012", "", nil)
+		if got.FlightNumberICAO != icao+"12" || got.AirlineName == "" {
+			t.Errorf("%s = %+v, want %s", iata, got, icao)
 		}
 	}
 }
