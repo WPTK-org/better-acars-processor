@@ -10,7 +10,6 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -81,6 +80,8 @@ const (
 	mastodonCharacters = 500
 	mastodonLinkLength = 23
 )
+
+var mastodonID = regexp.MustCompile(`^[0-9A-Za-z]+$`)
 
 var linkStart = regexp.MustCompile(`^https?://\S+`)
 
@@ -182,8 +183,9 @@ func uploadMap(ctx context.Context, mstdn *mastodon.Client, address, position st
 
 // Delete takes down a status.
 func (mr MastodonReceiver) Delete(_ *store, postID string) error {
-	// Mastodon's IDs are numbers; anything else could change the path.
-	if _, err := strconv.ParseUint(postID, 10, 64); err != nil {
+	// Mastodon's IDs are numbers, other servers use letters too; anything else
+	// could change the path.
+	if !mastodonID.MatchString(postID) {
 		return fmt.Errorf("%q is not a Mastodon status ID", postID)
 	}
 	mstdn, err := mr.client()

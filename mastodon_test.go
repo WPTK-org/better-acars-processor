@@ -33,3 +33,18 @@ func TestMastodonStatusIsCut(t *testing.T) {
 		}
 	}
 }
+
+// GoToSocial and Pleroma name statuses with letters; nothing else gets into the
+// path.
+func TestMastodonDeleteIDs(t *testing.T) {
+	f := newFakeServer(t)
+	mr := MastodonReceiver{Server: f.URL, AccessToken: "made-up"}
+	for id, ok := range map[string]bool{
+		"113": true, "01HZX4K9QJ7C2M8N5P3R6T0VWY": true, "AbC9zkQ": true,
+		"": false, "../1": false, "1/2": false, "a?b": false,
+	} {
+		if err := mr.Delete(nil, id); (err == nil) != ok {
+			t.Errorf("%q: %v", id, err)
+		}
+	}
+}
