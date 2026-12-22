@@ -443,3 +443,19 @@ func TestVDLM2OnATaggedConnectionIsWarnedAbout(t *testing.T) {
 		t.Errorf("%d messages, want both kept", len(q.messages))
 	}
 }
+
+// Health and counters are kept under a feed's name, so two feeds can't share one.
+func TestFeedTagsAreUnique(t *testing.T) {
+	connection := func(tag string) AdditionalConnectionConfig {
+		return AdditionalConnectionConfig{Tag: tag, ACARSJSONConnection: ACARSJSONConnection{Host: "a"}, Port: 15557}
+	}
+	for _, tags := range [][]string{{"IMSL", "IMSL"}, {"IMSL", "imsl"}, {"acars"}, {"VDLM2"}} {
+		var s ACARSProcessorSettings
+		for _, tag := range tags {
+			s.ACARSHub.Additional = append(s.ACARSHub.Additional, connection(tag))
+		}
+		if err := checkSettings(s); err == nil || !strings.Contains(err.Error(), ".Tag ") {
+			t.Errorf("tags %v: %v, want an error about Tag", tags, err)
+		}
+	}
+}

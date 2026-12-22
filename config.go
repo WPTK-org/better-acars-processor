@@ -179,11 +179,16 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 			fail("%s: %d is not from 0 to %d", number.name, number.value, number.max)
 		}
 	}
+	// Health and counters are kept under a feed's name, so each needs its own.
+	tags := map[string]bool{"acars": true, "vdlm2": true}
 	for i, a := range s.ACARSHub.Additional {
 		setting := fmt.Sprintf("ACARSHub.Additional[%d]", i)
 		if a.Tag == "" {
 			fail("%s.Tag is needed", setting)
+		} else if tags[strings.ToLower(a.Tag)] {
+			fail("%s.Tag %q is already in use: give each connection its own, other than acars and vdlm2", setting, a.Tag)
 		}
+		tags[strings.ToLower(a.Tag)] = true
 		if a.Port < 1 || a.Port > 65535 {
 			fail("%s.Port: %d is not from 1 to 65535", setting, a.Port)
 		}
