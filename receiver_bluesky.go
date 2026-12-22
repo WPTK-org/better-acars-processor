@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"reflect"
 	"regexp"
 	"strings"
@@ -35,6 +36,7 @@ const (
 	// Bluesky takes 300 graphemes. Counting characters cuts no later.
 	blueskyCharacters = 300
 	blueskyPost       = "app.bsky.feed.post"
+	blueskyGetRecord  = "com.atproto.repo.getRecord"
 	// How long a refused login is not tried again.
 	blueskyLoginCooldown = 15 * time.Minute
 )
@@ -95,7 +97,16 @@ func (b BlueskyReceiver) xrpc(method, token string, body, result any) (code stri
 		}
 		reader = bytes.NewReader(encoded)
 	}
-	req, err := newRequest(http.MethodPost, strings.TrimSuffix(cmp.Or(b.Service, blueskyService), "/")+"/xrpc/"+method, reader)
+	verb, address := http.MethodPost, strings.TrimSuffix(cmp.Or(b.Service, blueskyService), "/")+"/xrpc/"+method
+	// getRecord only reads, so its parameters go in the address.
+	if parameters, ok := body.(map[string]any); ok && method == blueskyGetRecord {
+		query := url.Values{}
+		for name, value := range parameters {
+			query.Set(name, fmt.Sprint(value))
+		}
+		verb, address, body, reader = http.MethodGet, address+"?"+query.Encode(), nil, nil
+	}
+	req, err := newRequest(verb, address, reader)
 	if err != nil {
 		return "", err
 	}
@@ -207,6 +218,13 @@ func (b BlueskyReceiver) Send(s *store, d Delivery) (string, error) {
 func (b BlueskyReceiver) Delete(s *store, postID string) error {
 	if !blueskyRecordKey.MatchString(postID) {
 		return fmt.Errorf("%q is not a Bluesky record key", postID)
+	}
+	// deleteRecord succeeds also when there is nothing to delete.
+	if err := b.do(s, blueskyGetRecord, map[string]any{"collection": blueskyPost, "rkey": postID}, nil); err != nil {
+		if strings.Contains(err.Error(), "RecordNotFound") {
+			return fmt.Errorf("post %s was not found: %w", postID, err)
+		}
+		return fmt.Errorf("looking for the post: %w", err)
 	}
 	return b.do(s, "com.atproto.repo.deleteRecord", map[string]any{"collection": blueskyPost, "rkey": postID}, nil)
 }

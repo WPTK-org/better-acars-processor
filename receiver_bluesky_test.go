@@ -57,9 +57,10 @@ func TestBlueskyReceiver(t *testing.T) {
 		"repo.createRecord Bearer access",
 		"server.refreshSession Bearer refresh",
 		"repo.createRecord Bearer access2",
-		"repo.deleteRecord Bearer access2",
+		"repo.getRecord Bearer access2",
 		"server.refreshSession Bearer refresh2",
 		"server.createSession ",
+		"repo.getRecord Bearer access",
 		"repo.deleteRecord Bearer access",
 	}
 	if strings.Join(calls, "\n") != strings.Join(want, "\n") || logins != 2 {
@@ -138,5 +139,30 @@ func TestBlueskyRefusedLoginIsRemembered(t *testing.T) {
 	_ = send(r, state, receivedMessage())
 	if n := len(f.all()); n != 2 {
 		t.Errorf("%d logins, want 2", n)
+	}
+}
+
+// The server says a delete worked whether or not there was a post, so it is
+// looked for first.
+func TestBlueskyDeleteMissingPost(t *testing.T) {
+	f := newFakeServer(t)
+	f.respond = func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".getRecord") {
+			q := r.URL.Query()
+			if r.Method != http.MethodGet || q.Get("repo") != "did:plc:made-up" || q.Get("collection") != "app.bsky.feed.post" || q.Get("rkey") != "3gone" {
+				t.Errorf("%s %s", r.Method, r.URL)
+			}
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":"RecordNotFound"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"accessJwt":"a","refreshJwt":"r","did":"did:plc:made-up"}`)
+	}
+	err := BlueskyReceiver{Service: f.URL, Identifier: "a", AppPassword: "made-up"}.Delete(newStore(), "3gone")
+	if err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Errorf("%v", err)
+	}
+	if n := len(f.all()); n != 2 {
+		t.Errorf("%d requests, want a login and a look", n)
 	}
 }
