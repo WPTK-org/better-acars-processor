@@ -26,6 +26,8 @@
   "ACARSProcessor.ThumbnailLink": "",
   "ACARSProcessor.TrackingLink": "https://flightaware.com/live/flight/N00005",
   "ACARSProcessor.TranslateLink": "",
+  "ACARSProcessor.TranslatedText": "",
+  "ACARSProcessor.Translation": "untranslated",
   "ACARSProcessor.UnixTimestamp": 1760000101,
   "ACARSProcessor.UnixTimestampMs": 1760000101000,
   "ACARSProcessor.X25": "",

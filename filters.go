@@ -10,18 +10,19 @@ import (
 
 // The filters, in the order they run. A new one is added here.
 func (f *FilterStep) modules() []Filterer {
-	return []Filterer{&f.Builtin, &f.Cooldown}
+	return []Filterer{&f.Builtin, &f.Geofence, &f.Cooldown}
 }
 
 // Filter runs the step's filters and field selection on m.
 func (f FilterStep) Filter(m APMessage) (name string, filtered bool, errs error) {
-	name, filtered, _, errs = f.run(m)
+	name, filtered, _, errs = f.run(m, sightingOf(m))
 	return name, filtered, errs
 }
 
-// run is Filter. sure means the message was kept with every check made, not for
-// want of the data.
-func (f FilterStep) run(m APMessage) (name string, filtered, sure bool, errs error) {
+// run is Filter, for a message of which seen says where it puts its aircraft.
+// sure means the message was kept with every check made, not for want of the
+// data.
+func (f FilterStep) run(m APMessage, seen sighting) (name string, filtered, sure bool, errs error) {
 	sure = true
 	for _, filter := range f.modules() {
 		if !filter.Configured() {
@@ -35,6 +36,10 @@ func (f FilterStep) run(m APMessage) (name string, filtered, sure bool, errs err
 			filterResult, unchecked, reason, err = filter.evaluate(m)
 		case *CooldownFilter:
 			filterResult, unchecked, reason, err = filter.evaluate(m)
+		case *GeofenceFilter:
+			// It goes by what SelectedFields may have removed from m.
+			filterResult, reason, err = filter.filterSighting(seen)
+			unchecked = !filterResult && seen.position() == nil
 		default:
 			filterResult, reason, err = filter.Filter(m)
 		}
@@ -78,7 +83,7 @@ func (f FilterStep) rescues(m APMessage) (bool, error) {
 
 // checkStep reports settings of a filter step that cannot do what they say.
 func (f FilterStep) checkStep() (errs []error) {
-	checks := f.Builtin.Configured() || f.Cooldown.Configured()
+	checks := f.Builtin.Configured() || f.Geofence.Configured() || f.Cooldown.Configured()
 	if f.SkipRemainingFilters && !checks {
 		errs = append(errs, errors.New("SkipRemainingFilters: the step has no filter"))
 	}

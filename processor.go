@@ -88,6 +88,8 @@ type pipeline struct {
 	noSend, noAnnotate bool
 	// nil without the HTTP server.
 	feed *messageFeed
+	// Set when positions are kept.
+	tracks bool
 }
 
 // pipelineStep is a step and the kinds of work it has.
@@ -136,14 +138,16 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 	// was added since.
 	var anonymised bool
 	// What names the aircraft, noted as it turns up, for a step that redacts.
-	var seen []identity
+	var known []identity
 	redacts := slices.ContainsFunc(p.steps, func(s pipelineStep) bool { return s.Redact.Enabled })
 	if redacts {
-		seen = identities(message.APMessage)
+		known = identities(message.APMessage)
 		if message.Message != nil {
-			seen = append(seen, message.Message.identity())
+			known = append(known, message.Message.identity())
 		}
 	}
+	seen := message.seen
+	seen.read(message.APMessage)
 	// Iterate through each step and execute every filter, annotator
 	// and receiver.
 	for stepNum, s := range p.steps {
@@ -152,7 +156,7 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 		if s.filters && skipFilters {
 			selectFields(message.APMessage, s.Filter.SelectedFields)
 		} else if s.filters {
-			name, filter, sure, err := s.Filter.run(message.APMessage)
+			name, filter, sure, err := s.Filter.run(message.APMessage, seen)
 			skipFilters = s.Filter.SkipRemainingFilters && sure
 			if err != nil {
 				// The filters take FilterOnFailure into account, so we
@@ -171,7 +175,7 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 		}
 		if s.annotates && !p.noAnnotate {
 			if redacts {
-				message.APMessage[seenKey] = &seen
+				message.APMessage[seenKey] = &known
 			}
 			// A hash from an earlier step is no use to a lookup service and is
 			// not sent to one.
@@ -192,18 +196,25 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 				}
 			}
 			if redacts {
-				seen = append(seen, identities(message.APMessage)...)
+				known = append(known, identities(message.APMessage)...)
+			}
+			// The geofence and the tracks keep the aircraft's own name, not
+			// the made-up one a redacted message has.
+			tail, icao := seen.tail, seen.icao
+			seen.read(message.APMessage)
+			if anonymised {
+				seen.tail, seen.icao = tail, icao
 			}
 		}
 		if s.annotates && !p.noAnnotate && slices.ContainsFunc(s.Annotate.modules(), Annotator.Configured) {
 			redacted = false
 		}
 		if s.Redact.Enabled {
-			known := slices.Clone(seen)
+			all := slices.Clone(known)
 			for _, id := range known {
-				known = append(known, otherForms(p.state, id.flight)...)
+				all = append(all, otherForms(p.state, id.flight)...)
 			}
-			message.APMessage = s.Redact.apply(message.APMessage, known...)
+			message.APMessage = s.Redact.apply(message.APMessage, all...)
 			redacted, anonymised = true, true
 		}
 		if s.sends && p.noSend {
@@ -238,6 +249,9 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 		finished.Add(1)
 	}
 	p.feed.publish(message.APMessage, stoppedStep, stoppedBy)
+	if p.tracks {
+		recordPosition(seen)
+	}
 	mt := GetAPMessageCommonFieldAsString(message.APMessage, "MessageText")
 	var textPreview string
 	if len(mt) > 0 {

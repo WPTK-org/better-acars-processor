@@ -11,6 +11,23 @@ All notable changes to this project are recorded here. The format follows
 - Annotators: `Airframes`, `AircraftDB`, `FAA`, `Airports`, `Weather` and
   `GroundStation`.
 - `ReferenceDataDirectory`, where downloaded reference data is kept.
+- Every message is marked plain language, translated or untranslated
+  (`Translation`), with the translation in `TranslatedText`, from the Airframes
+  decoder run inside the program.
+- Our own decoders for labels 18, 32, 39, 19 and 4R.
+- CPDLC and ADS-C are read into words, and `Kind` says which.
+- Positions from message text and ADS-C in the `Decoded...` fields, used by
+  `StaticMap` when no annotator gave a position.
+- The `Kinds` filter.
+- The `Geofence` filter: named circles and polygons, inside, outside, enter and
+  exit.
+- `Intake.WaitForLongestSeconds` for feeds that send no block status.
+- `HTTPServer.Tracks`: each aircraft's positions, kept and served as GeoJSON.
+
+### Changed
+
+- CPDLC replies that only say `WILCO` or `ROGER` are dropped unless
+  `Intake.KeepCPDLCAcknowledgments` is on. See [UPGRADING.md](UPGRADING.md).
 
 ## [3.0.0]
 

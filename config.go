@@ -97,6 +97,9 @@ func LoadConfig() (warnings []string, err error) {
 		if b := &config.Steps[i].Filter.Builtin; b.DuplicateWindowSeconds > 0 {
 			b.duplicates = newDuplicateMemory()
 		}
+		if g := &config.Steps[i].Filter.Geofence; g.Configured() {
+			g.memory = newZoneMemory()
+		}
 		if cooldown := &config.Steps[i].Filter.Cooldown; cooldown.Configured() {
 			cooldown.memory = newCooldownMemory()
 		}
@@ -197,6 +200,9 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 			fail("HTTPServer.Address %q is not HOST:PORT such as 127.0.0.1:8080", address)
 		}
 	}
+	if s.HTTPServer.Tracks && s.HTTPServer.Address == "" {
+		fail("HTTPServer.Tracks needs HTTPServer.Address")
+	}
 	for _, number := range []struct {
 		name       string
 		value, max int
@@ -204,6 +210,7 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 		{"MessageQueueSize", s.MessageQueueSize, math.MaxInt32},
 		{"Database.RetentionDays", s.Database.RetentionDays, math.MaxInt32},
 		{"ProfilingPort", s.ProfilingPort, 65535},
+		{"ACARSHub.Intake.WaitForLongestSeconds", s.ACARSHub.Intake.WaitForLongestSeconds, 60},
 		{"ACARSHub.MaxConcurrentRequests", s.ACARSHub.MaxConcurrentRequests, math.MaxInt32},
 		{"ACARSHub.ACARS.Port", s.ACARSHub.ACARS.Port, 65535},
 		{"ACARSHub.VDLM2.Port", s.ACARSHub.VDLM2.Port, 65535},
@@ -586,6 +593,8 @@ type ProcessingStep struct {
 type FilterStep struct {
 	// Built-in filters
 	Builtin BuiltinFilter
+	// Pass messages by where their aircraft is. It runs after Builtin and before Cooldown.
+	Geofence GeofenceFilter `json:",omitempty"`
 	// Let only so many messages of one aircraft, flight or station through in a time.
 	Cooldown CooldownFilter `json:",omitempty"`
 	// Keep a message Builtin would drop if it passes every option here. An option that cannot be checked does not keep it. Cooldown still applies to what is kept.

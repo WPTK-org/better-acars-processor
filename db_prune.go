@@ -112,6 +112,21 @@ func pruneDatabase(ctx context.Context) error {
 			deleted += result.RowsAffected
 		}
 	}
+	// Also once Tracks is off again.
+	if db.Migrator().HasTable(&TrackPoint{}) {
+		for ctx.Err() == nil {
+			var ids []uint
+			if err := db.Model(&TrackPoint{}).Where("at < ?", cutoff.UnixMilli()).Order("at").Limit(pruneBatch).Pluck("id", &ids).Error; err != nil {
+				return err
+			}
+			if len(ids) == 0 {
+				break
+			}
+			if err := db.Delete(&TrackPoint{}, ids).Error; err != nil {
+				return err
+			}
+		}
+	}
 	if deleted > 0 {
 		log.Info(Content("Deleted %d messages older than %d days", deleted, days))
 	}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -111,11 +112,27 @@ func ingest(source, tag string, line []byte, q *messageQueue, enqueue func(APMes
 		countDropped(source, reason)
 		return
 	}
-	item := APMessageQeueueItem{Message: message, APMessage: message.Prepare(), Raw: line}
+	if !intake.KeepCPDLCAcknowledgments && message.acknowledgement() {
+		countDropped(source, "CPDLC acknowledgement")
+		return
+	}
+	item := newItem(message)
 	if config.forwards() {
 		*message.row().raw = string(line)
 	}
-	if !q.save(message) {
+	// The line is the reader's to reuse.
+	item.Raw = bytes.Clone(line)
+	deliver := func() { q.deliver(info, item, enqueue) }
+	if wait := intake.WaitForLongestSeconds; wait > 0 && info.status == "" && info.block != "" {
+		q.hold.add(source+"/"+info.block, len(info.text), time.Duration(wait)*time.Second, deliver)
+		return
+	}
+	deliver()
+}
+
+// deliver saves a message intake kept and hands it to enqueue.
+func (q *messageQueue) deliver(info summary, item APMessageQeueueItem, enqueue func(APMessageQeueueItem)) {
+	if !q.save(item.Message) {
 		return
 	}
 	log.Info(Content("new %s message received ending in \"", info.source),
@@ -124,6 +141,6 @@ func ingest(source, tag string, line []byte, q *messageQueue, enqueue func(APMes
 	log.Debug(Emphasised("new %s message content ", info.source),
 		Note("(%d already in queue)", len(q.messages)),
 		Content(": "),
-		Aside("%s", strings.ReplaceAll(string(line), "\t", " ")))
+		Aside("%s", strings.ReplaceAll(string(item.Raw), "\t", " ")))
 	enqueue(item)
 }

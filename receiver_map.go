@@ -16,7 +16,7 @@ var mapTimeout = 10 * time.Second
 
 // StaticMap adds a map of where the aircraft is to a post.
 type StaticMap struct {
-	// Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator has given the message a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.
+	// Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.
 	MapURL string `json:",omitempty" default:"https://maps.example.com/map.png?lat={lat}&lon={lon}"`
 }
 
@@ -33,6 +33,11 @@ func (s StaticMap) mapProblems(block string) []error {
 func (s StaticMap) mapFor(m APMessage) (address, position string) {
 	lat, latOK := toFloat(m[ACARSProcessorPrefix+"AircraftLatitude"])
 	lon, lonOK := toFloat(m[ACARSProcessorPrefix+"AircraftLongitude"])
+	// Without an annotator's position, the message may have said one.
+	if !latOK || !lonOK {
+		lat, latOK = toFloat(m[ACARSProcessorPrefix+"DecodedLatitude"])
+		lon, lonOK = toFloat(m[ACARSProcessorPrefix+"DecodedLongitude"])
+	}
 	if s.MapURL == "" || !latOK || !lonOK {
 		return "", ""
 	}

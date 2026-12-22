@@ -78,6 +78,8 @@ const (
 	kindX25   = "X25"
 )
 
+var messageKinds = []string{kindACARS, kindCPDLC, kindADSC, kindXID, kindX25}
+
 // The values of the From field.
 const (
 	fromAircraft = "Aircraft"

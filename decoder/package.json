@@ -1,0 +1,8 @@
+{
+  "name": "better-acars-processor-decoder",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "scripts": { "build": "node build.mjs" },
+  "dependencies": { "@airframes/acars-decoder": "1.22.0" },
+  "devDependencies": { "esbuild": "0.28.2" }
+}

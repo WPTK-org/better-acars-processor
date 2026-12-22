@@ -27,10 +27,10 @@ func TestCooldownAppliesToWhatUnlessKeeps(t *testing.T) {
 
 func TestUncheckedCooldownDoesNotSkipLaterFilters(t *testing.T) {
 	f := FilterStep{Cooldown: CooldownFilter{Seconds: 60, memory: newCooldownMemory()}, SkipRemainingFilters: true}
-	if _, filtered, sure, _ := f.run(APMessage{}); filtered || sure {
+	if _, filtered, sure, _ := f.run(APMessage{}, sighting{}); filtered || sure {
 		t.Errorf("filtered %t, sure %t", filtered, sure)
 	}
-	if _, _, sure, _ := f.run(APMessage{ACARSProcessorPrefix + "TailCode": "N1"}); !sure {
+	if _, _, sure, _ := f.run(APMessage{ACARSProcessorPrefix + "TailCode": "N1"}, sighting{}); !sure {
 		t.Error("a checked cooldown is not sure")
 	}
 }

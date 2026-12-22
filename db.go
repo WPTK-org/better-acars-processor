@@ -181,6 +181,7 @@ func startQueue(ctx context.Context) (*messageQueue, error) {
 		return nil, err
 	}
 	p.feed = feed
+	p.tracks = config.ACARSProcessorSettings.HTTPServer.Tracks
 	startWorkers(ctx, &q.running, q.messages, p.process)
 	q.running.Go(func() { pruneLoop(ctx) })
 	q.running.Go(func() { digestLoop(ctx, q.state, time.Now, sleepFor) })
@@ -218,6 +219,11 @@ func (q *messageQueue) shutdown(cancelWork context.CancelFunc, grace time.Durati
 	log.Info(Content("stopping"))
 	done := make(chan struct{})
 	go func() {
+		// Saved unprocessed, so that the next start sends them. Before the
+		// wait, which may outlast the time a stop is given.
+		if held := q.hold.flush(); held > 0 && !config.ACARSProcessorSettings.Database.Enabled {
+			log.Warn(Attention("lost %d held messages: without an enabled database they cannot wait for the next start", held))
+		}
 		q.running.Wait()
 		close(done)
 	}()

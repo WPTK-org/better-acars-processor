@@ -79,6 +79,10 @@
               "ACARSProcessor.ACARSDramaTailNumberLink",
               "ACARSProcessor.ARINC622",
               "ACARSProcessor.BlockID",
+              "ACARSProcessor.DecodedAltitudeFeet",
+              "ACARSProcessor.DecodedLatitude",
+              "ACARSProcessor.DecodedLongitude",
+              "ACARSProcessor.DecodedPositionSource",
               "ACARSProcessor.DepartureAirport",
               "ACARSProcessor.DestinationAirport",
               "ACARSProcessor.ETA",
@@ -108,6 +112,8 @@
               "ACARSProcessor.ThumbnailLink",
               "ACARSProcessor.TrackingLink",
               "ACARSProcessor.TranslateLink",
+              "ACARSProcessor.TranslatedText",
+              "ACARSProcessor.Translation",
               "ACARSProcessor.UnixTimestamp",
               "ACARSProcessor.UnixTimestampMs",
               "ACARSProcessor.WheelsOffTime",
@@ -1011,6 +1017,13 @@
           "type": "array",
           "description": "Only process messages that have one of these labels. group:link, group:oooi, group:atc and group:freetext stand for sets of them."
         },
+        "Kinds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only process messages of one of these kinds, from the ACARSProcessor.Kind field: ACARS, CPDLC, ADS-C, XID or X25."
+        },
         "FlightNumber": {
           "type": "string",
           "description": "Only process messages that have this flight number."
@@ -1433,7 +1446,7 @@
         },
         "MapURL": {
           "type": "string",
-          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator has given the message a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded."
+          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded."
         },
         "URL": {
           "type": "string",
@@ -1516,6 +1529,10 @@
               "ACARSProcessor.AircraftLongitude",
               "ACARSProcessor.AirlineName",
               "ACARSProcessor.BlockID",
+              "ACARSProcessor.DecodedAltitudeFeet",
+              "ACARSProcessor.DecodedLatitude",
+              "ACARSProcessor.DecodedLongitude",
+              "ACARSProcessor.DecodedPositionSource",
               "ACARSProcessor.DepartureAirport",
               "ACARSProcessor.DestinationAirport",
               "ACARSProcessor.ETA",
@@ -1553,6 +1570,8 @@
               "ACARSProcessor.ThumbnailLink",
               "ACARSProcessor.TrackingLink",
               "ACARSProcessor.TranslateLink",
+              "ACARSProcessor.TranslatedText",
+              "ACARSProcessor.Translation",
               "ACARSProcessor.UnixTimestamp",
               "ACARSProcessor.UnixTimestampMs",
               "ACARSProcessor.WheelsOffTime",
@@ -1916,6 +1935,10 @@
             "ACARSProcessor.AircraftLongitude",
             "ACARSProcessor.AirlineName",
             "ACARSProcessor.BlockID",
+            "ACARSProcessor.DecodedAltitudeFeet",
+            "ACARSProcessor.DecodedLatitude",
+            "ACARSProcessor.DecodedLongitude",
+            "ACARSProcessor.DecodedPositionSource",
             "ACARSProcessor.DepartureAirport",
             "ACARSProcessor.DestinationAirport",
             "ACARSProcessor.ETA",
@@ -1953,6 +1976,8 @@
             "ACARSProcessor.ThumbnailLink",
             "ACARSProcessor.TrackingLink",
             "ACARSProcessor.TranslateLink",
+            "ACARSProcessor.TranslatedText",
+            "ACARSProcessor.Translation",
             "ACARSProcessor.UnixTimestamp",
             "ACARSProcessor.UnixTimestampMs",
             "ACARSProcessor.WheelsOffTime",
@@ -2391,6 +2416,10 @@
           "$ref": "#/$defs/BuiltinFilter",
           "description": "Built-in filters"
         },
+        "Geofence": {
+          "$ref": "#/$defs/GeofenceFilter",
+          "description": "Pass messages by where their aircraft is. It runs after Builtin and before Cooldown."
+        },
         "Cooldown": {
           "$ref": "#/$defs/CooldownFilter",
           "description": "Let only so many messages of one aircraft, flight or station through in a time."
@@ -2462,6 +2491,69 @@
         "Address"
       ]
     },
+    "GeofenceFilter": {
+      "properties": {
+        "Zones": {
+          "items": {
+            "$ref": "#/$defs/GeofenceZone"
+          },
+          "type": "array",
+          "description": "The places."
+        },
+        "Mode": {
+          "type": "string",
+          "enum": [
+            "inside",
+            "outside",
+            "enter",
+            "exit"
+          ],
+          "description": "inside passes messages from in any zone, outside those from in none. enter and exit pass only the message with which an aircraft is first seen in, or first seen out of, a zone it was on the other side of."
+        },
+        "FilterOnFailure": {
+          "type": "boolean",
+          "description": "Whether or not to filter a message without a position under inside and outside. By default it is not filtered. enter and exit always filter it: it is no crossing."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "GeofenceFilter passes messages by where their aircraft is. The position is the\none decoded from the message, unless a ground station sent it, or else the one\nan earlier ADS-B annotator gave."
+    },
+    "GeofenceZone": {
+      "properties": {
+        "Name": {
+          "type": "string",
+          "description": "Used in the log.",
+          "examples": [
+            "home"
+          ]
+        },
+        "Center": {
+          "type": "string",
+          "description": "The middle of a circle, as LAT,LON."
+        },
+        "RadiusNm": {
+          "type": "number",
+          "description": "The circle's radius in nautical miles.",
+          "examples": [
+            25
+          ]
+        },
+        "Polygon": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "The corners of a polygon, in order, each as LAT,LON. An edge goes the short way round, so one from longitude 179 to -179 crosses the antimeridian. An edge that would span 180 degrees or more needs a corner along it."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Name"
+      ],
+      "description": "GeofenceZone is a circle (Center and RadiusNm) or a polygon."
+    },
     "GroundStationAnnotator": {
       "properties": {
         "File": {
@@ -2497,6 +2589,10 @@
           "examples": [
             "127.0.0.1:8080"
           ]
+        },
+        "Tracks": {
+          "type": "boolean",
+          "description": "Keep every position a message or an ADS-B annotator gives, in the database, and serve them: /api/tracks lists the aircraft, and /api/tracks/{tail or ICAO} gives one as GeoJSON. Positions are deleted with messages (Database.RetentionDays; without a database, after a day and at a stop). Needs Address."
         }
       },
       "additionalProperties": false,
@@ -2541,6 +2637,17 @@
           "type": "boolean",
           "description": "Keep VDLM2 frames without ACARS text that carry decoded CPDLC or ADS-C.",
           "default": false
+        },
+        "KeepCPDLCAcknowledgments": {
+          "type": "boolean",
+          "description": "Keep CPDLC replies with nothing but WILCO or ROGER in them. By default they are dropped; a reply that says anything more is always kept.",
+          "default": false
+        },
+        "WaitForLongestSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "For feeds that send no block status (assstat or reassembly): hold each block this many seconds and keep only its longest copy. 0, the default, is off. Messages with a status, or without a tail code and message number, do not wait.",
+          "default": 0
         },
         "KeepXID": {
           "type": "boolean",
@@ -2705,7 +2812,7 @@
         },
         "MapURL": {
           "type": "string",
-          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator has given the message a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded."
+          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded."
         },
         "Server": {
           "type": "string",
@@ -3163,6 +3270,10 @@
               "ACARSProcessor.ACARSDramaTailNumberLink",
               "ACARSProcessor.ARINC622",
               "ACARSProcessor.BlockID",
+              "ACARSProcessor.DecodedAltitudeFeet",
+              "ACARSProcessor.DecodedLatitude",
+              "ACARSProcessor.DecodedLongitude",
+              "ACARSProcessor.DecodedPositionSource",
               "ACARSProcessor.FlightNumber",
               "ACARSProcessor.FrequencyHz",
               "ACARSProcessor.FrequencyMHz",
@@ -3186,6 +3297,8 @@
               "ACARSProcessor.ThumbnailLink",
               "ACARSProcessor.TrackingLink",
               "ACARSProcessor.TranslateLink",
+              "ACARSProcessor.TranslatedText",
+              "ACARSProcessor.Translation",
               "ACARSProcessor.UnixTimestamp",
               "ACARSProcessor.UnixTimestampMs",
               "ACARSProcessor.X25",

@@ -38,6 +38,8 @@ ACARSProcessorSettings:
     HTTPServer:
         # Address to serve /healthz, /metrics, /api/messages (the last 200 messages) and /events (the same as they happen) on. Empty is off. There is no login: anyone who can reach an address that is not loopback can read message text and positions. Such an address also has no Host check, so a web page can reach it through DNS rebinding even if it is published only to localhost, as with a container port.
         Address: 127.0.0.1:8080
+        # Keep every position a message or an ADS-B annotator gives, in the database, and serve them: /api/tracks lists the aircraft, and /api/tracks/{tail or ICAO} gives one as GeoJSON. Positions are deleted with messages (Database.RetentionDays; without a database, after a day and at a stop). Needs Address.
+        Tracks: false
     # Refuse HTTP calls to private, loopback and link-local addresses, except those in AllowedPrivateAddresses. Off by default, so webhooks and tar1090 on your own network work.
     BlockPrivateAddresses: false
     # Host names, IP addresses or ranges (192.168.1.0/24) that may be called when BlockPrivateAddresses is on.
@@ -98,6 +100,10 @@ ACARSProcessorSettings:
                 - ACARSProcessor.ACARSDramaTailNumberLink
                 - ACARSProcessor.ARINC622
                 - ACARSProcessor.BlockID
+                - ACARSProcessor.DecodedAltitudeFeet
+                - ACARSProcessor.DecodedLatitude
+                - ACARSProcessor.DecodedLongitude
+                - ACARSProcessor.DecodedPositionSource
                 - ACARSProcessor.DepartureAirport
                 - ACARSProcessor.DestinationAirport
                 - ACARSProcessor.ETA
@@ -127,6 +133,8 @@ ACARSProcessorSettings:
                 - ACARSProcessor.ThumbnailLink
                 - ACARSProcessor.TrackingLink
                 - ACARSProcessor.TranslateLink
+                - ACARSProcessor.TranslatedText
+                - ACARSProcessor.Translation
                 - ACARSProcessor.UnixTimestamp
                 - ACARSProcessor.UnixTimestampMs
                 - ACARSProcessor.WheelsOffTime
@@ -144,6 +152,10 @@ ACARSProcessorSettings:
                 - ACARSProcessor.ACARSDramaTailNumberLink
                 - ACARSProcessor.ARINC622
                 - ACARSProcessor.BlockID
+                - ACARSProcessor.DecodedAltitudeFeet
+                - ACARSProcessor.DecodedLatitude
+                - ACARSProcessor.DecodedLongitude
+                - ACARSProcessor.DecodedPositionSource
                 - ACARSProcessor.FlightNumber
                 - ACARSProcessor.FrequencyHz
                 - ACARSProcessor.FrequencyMHz
@@ -167,6 +179,8 @@ ACARSProcessorSettings:
                 - ACARSProcessor.ThumbnailLink
                 - ACARSProcessor.TrackingLink
                 - ACARSProcessor.TranslateLink
+                - ACARSProcessor.TranslatedText
+                - ACARSProcessor.Translation
                 - ACARSProcessor.UnixTimestamp
                 - ACARSProcessor.UnixTimestampMs
                 - ACARSProcessor.X25
@@ -253,6 +267,10 @@ ACARSProcessorSettings:
             KeepDuplicateBlocks: false
             # Keep VDLM2 frames without ACARS text that carry decoded CPDLC or ADS-C.
             KeepCPDLC: false
+            # Keep CPDLC replies with nothing but WILCO or ROGER in them. By default they are dropped; a reply that says anything more is always kept.
+            KeepCPDLCAcknowledgments: false
+            # For feeds that send no block status (assstat or reassembly): hold each block this many seconds and keep only its longest copy. 0, the default, is off. Messages with a status, or without a tail code and message number, do not wait.
+            WaitForLongestSeconds: 0
             # Keep VDLM2 XID frames (link setup and handoff).
             KeepXID: false
             # Keep other VDLM2 X.25 frames without ACARS text.
@@ -284,6 +302,10 @@ Steps:
             # Only process messages that have one of these labels. group:link, group:oooi, group:atc and group:freetext stand for sets of them.
             Labels:
                 - H1
+            # Only process messages of one of these kinds, from the ACARSProcessor.Kind field: ACARS, CPDLC, ADS-C, XID or X25.
+            Kinds:
+                - CPDLC
+                - ADS-C
             # Only process messages that have this flight number.
             FlightNumber: N999AP
             # Only process messages with one of these tail codes. In this and the other lists case does not matter, and in tail codes neither do hyphens, periods and spaces.
@@ -433,6 +455,34 @@ Steps:
             DuplicateWindowSeconds: 60
             # Filter a message whose timestamp is more than this many seconds old (0: off).
             MaxAgeSeconds: 300
+        # Pass messages by where their aircraft is. It runs after Builtin and before Cooldown.
+        Geofence:
+            # The places.
+            Zones:
+                - # Used in the log.
+                  Name: home
+                  # The middle of a circle, as LAT,LON.
+                  Center: 35.6244416,139.7753782
+                  # The circle's radius in nautical miles.
+                  RadiusNm: 25
+                  # The corners of a polygon, in order, each as LAT,LON. An edge goes the short way round, so one from longitude 179 to -179 crosses the antimeridian. An edge that would span 180 degrees or more needs a corner along it.
+                  Polygon: []
+                - # Used in the log.
+                  Name: bay
+                  # The middle of a circle, as LAT,LON.
+                  Center: ""
+                  # The circle's radius in nautical miles.
+                  RadiusNm: 0
+                  # The corners of a polygon, in order, each as LAT,LON. An edge goes the short way round, so one from longitude 179 to -179 crosses the antimeridian. An edge that would span 180 degrees or more needs a corner along it.
+                  Polygon:
+                    - 35.7,139.7
+                    - 35.7,140.1
+                    - 35.4,140.1
+                    - 35.4,139.7
+            # inside passes messages from in any zone, outside those from in none. enter and exit pass only the message with which an aircraft is first seen in, or first seen out of, a zone it was on the other side of.
+            Mode: inside
+            # Whether or not to filter a message without a position under inside and outside. By default it is not filtered. enter and exit always filter it: it is no crossing.
+            FilterOnFailure: false
         # Let only so many messages of one aircraft, flight or station through in a time.
         Cooldown:
             # How long, in seconds, a message counts against its aircraft, flight or station (0: off).
@@ -964,7 +1014,7 @@ Steps:
             AllowUnredactedPublic: false
             # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
             Delay: 0s
-            # Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator has given the message a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.
+            # Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.
             MapURL: https://maps.example.com/map.png?lat={lat}&lon={lon}
             # Full URL to the Discord webhook for a channel (edit a channel in the Discord UI for the option to create a webhook).
             URL: https://discord.com/api/webhooks/1234321/unique_id1234
@@ -1068,7 +1118,7 @@ Steps:
             AllowUnredactedPublic: false
             # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
             Delay: 0s
-            # Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator has given the message a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.
+            # Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.
             MapURL: https://maps.example.com/map.png?lat={lat}&lon={lon}
             # Full URL to the Mastodon server
             Server: https://mastodon.social

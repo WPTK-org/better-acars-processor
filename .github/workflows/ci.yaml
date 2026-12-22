@@ -70,10 +70,14 @@ jobs:
         # This project is GPL-3.0, so every dependency licence below is compatible.
         # go-sqlite3-wasm is MIT-0, which go-licenses cannot classify, so it
         # is ignored here. Its LICENSE file was checked by hand.
+        # sobek/ftoa carries David Gay's number formatting under a short
+        # permissive Lucent notice, also checked by hand. Only that package
+        # of sobek is ignored.
         run: |
           go install github.com/google/go-licenses/v2@v2.0.1
           go-licenses check ./... \
             --ignore github.com/ncruces/go-sqlite3-wasm \
+            --ignore github.com/grafana/sobek/ftoa \
             --allowed_licenses=MIT,Apache-2.0,BSD-2-Clause,BSD-3-Clause,ISC,MPL-2.0,GPL-3.0,Unlicense
 
   workflows:

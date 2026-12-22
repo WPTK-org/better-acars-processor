@@ -65,8 +65,26 @@ Messages are the JSON the decoders write, under
 - `Additional` lists more ACARS-format connections, such as Inmarsat or Iridium,
   each with its own `Tag`.
 - `Intake` says which messages are kept. By default partial and repeated blocks,
-  frames without ACARS text and labels `_d`, `Q0` and `SQ` are dropped.
-  `DropBlankText: true` also drops ACARS messages with no text.
+  frames without ACARS text, CPDLC replies that only say `WILCO` or `ROGER` and
+  labels `_d`, `Q0` and `SQ` are dropped.
+  `DropBlankText: true` also drops ACARS messages with no text. For a feed that sends no block status,
+  `WaitForLongestSeconds` keeps only the longest copy of a block.
+
+## Decoding
+
+Each message is marked in `ACARSProcessor.Translation` as `plain language`,
+`translated` or `untranslated`, and a translation is put in `TranslatedText`.
+The [Airframes decoder](https://github.com/airframesio/acars-decoder-typescript)
+runs inside the program (no Node needed), with our own decoders for some forms
+of labels 18, 32, 39, 19 and 4R. A translation can hold only part of a message,
+and is not a check that the message is right.
+[Measuring the decode time](decode-benchmark.md) says how to time it on a
+Raspberry Pi.
+
+CPDLC and ADS-C come out in words, with `ACARSProcessor.Kind` set to `CPDLC` or
+`ADS-C`. Where a message gives a position, it is in `DecodedLatitude`,
+`DecodedLongitude`, `DecodedAltitudeFeet` (not always given) and
+`DecodedPositionSource`. These are what the message says, not a measurement.
 
 ## Filters
 
@@ -76,7 +94,7 @@ A message must pass every option set in a `Filter.Builtin` step.
 | --- | --- |
 | Words | `WordAlerts`, described below |
 | Text | `HasText`, `MinTextLength`, `MaxTextLength`, `DictionaryPhraseLengthMinimum`, `FreetextTermPresent`, `RequireTerms`, `RequireAllTerms`, `RequireRegexMatches`, `RequireAllRegexMatches` |
-| The message | `Labels`, `ExcludeLabels`, `TailCode`, `TailCodes`, `ExcludeTailCodes`, `FlightNumber`, `FlightNumbers`, `ExcludeFlightNumbers`, `FlightPrefixes`, `ExcludeFlightPrefixes`, `StationID`, `StationIDs`, `ExcludeStationIDs`, `Frequency`, `ASSStatus`, `More`, `FromTower`, `FromAircraft`, `AboveSignaldB`, `BelowSignaldB` |
+| The message | `Kinds`, `Labels`, `ExcludeLabels`, `TailCode`, `TailCodes`, `ExcludeTailCodes`, `FlightNumber`, `FlightNumbers`, `ExcludeFlightNumbers`, `FlightPrefixes`, `ExcludeFlightPrefixes`, `StationID`, `StationIDs`, `ExcludeStationIDs`, `Frequency`, `ASSStatus`, `More`, `FromTower`, `FromAircraft`, `AboveSignaldB`, `BelowSignaldB` |
 | The aircraft (after an ADS-B annotator) | `AboveDistanceNm`, `BelowDistanceNm`, `AboveDistanceMi`, `BelowDistanceMi`, `Emergency`, `Squawks`, `EmergencyStatus`, `Military`, `Interesting` (the last two with `DatabaseFlags: true` on `Tar1090` or `ADSBProviders`) |
 | Reception | `MaximumDecodeErrors`, `MaximumGarbledShare` |
 | Repeats and age | `PreviousMessageSimilarity`, `DuplicateWindowSeconds`, `MaxAgeSeconds` |
@@ -119,7 +137,7 @@ starter lists; try them with `-replay` before relying on them.
 
 `Filter.Cooldown` lets only `Messages` (default 1) of one aircraft through in
 `Seconds`. `By: flight` or `By: station` counts those instead. It runs after the
-`Builtin` filter of the step, and an emergency (known after an ADS-B annotator)
+`Builtin` and `Geofence` filters of the step, and an emergency (known after an ADS-B annotator)
 always goes on. For exact repeats use `DuplicateWindowSeconds`.
 
 `Expression` takes what one list of options cannot say, such as "either of these":
@@ -161,6 +179,35 @@ Steps:
       Discord:
         URL: https://discord.com/api/webhooks/...
 ```
+
+`Filter.Geofence` passes messages by where their aircraft is, with named circles
+and polygons. It reads the position in the message, unless a ground station sent
+it, or else the one an ADS-B annotator in an earlier step added. `SelectedFields`
+on a source or filter does not hide either from it; on the annotator, keep the
+position fields. A polygon's edges go the short way round the world.
+
+```yaml
+Steps:
+  - Filter:
+      Geofence:
+        Mode: enter # inside (default), outside, enter or exit
+        Zones:
+          - Name: home
+            Center: "35.55,139.78"
+            RadiusNm: 25
+          - Name: bay
+            Polygon: ["35.7,139.7", "35.7,140.1", "35.4,140.1", "35.4,139.7"]
+```
+
+Most messages have no position. Under `inside` and `outside` they pass unless
+`FilterOnFailure: true` is set on the geofence, so set it to get only what is
+known to be there. `enter` and `exit` pass only a crossing: the aircraft has to
+have been seen on the other side within the last hour, in a message that reached
+this filter, so the first position of an aircraft is never one. What it saw is
+kept in memory only, and a message received before the last one seen for its
+aircraft is filtered. A geofence also works after a redacting step: it goes by
+the position and aircraft of the message as received, so what it lets through
+can itself tell roughly where the aircraft is.
 
 ## Annotators
 
@@ -335,6 +382,18 @@ Steps:
 `/metrics` for Prometheus, and recent messages at `/api/messages` and `/events`,
 without a route looked up at Airframes. There is no login, so keep it on
 loopback. `LogFormat: json` writes one JSON object per log line.
+
+`HTTPServer.Tracks: true` also keeps every position, from a message or an ADS-B
+annotator, in the database. `/api/tracks` lists the aircraft, and
+`/api/tracks/N00001` (tail code or ICAO address) gives one as GeoJSON, which most
+map programs open. A gap of over an hour starts a new line, a line is cut at
+the antimeridian, and a position the aircraft could not have reached at 700
+knots is left out. The list covers the newest 50000 positions and a track the
+newest 10000. An annotator's position is not kept for a message over 5 minutes
+old, and what a ground station's message says is not kept. Positions are deleted
+when messages are. Without a database they are kept for a day, or until the
+program stops. Many are reported by the aircraft itself and are not checked
+beyond that.
 
 ## If the queue fills up
 

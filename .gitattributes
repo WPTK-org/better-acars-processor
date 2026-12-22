@@ -8,3 +8,7 @@
 go.mod text eol=lf
 go.sum text eol=lf
 Dockerfile text eol=lf
+
+# The bundle is compared with what build.mjs replaced, so a checkout must not
+# turn its line endings into CRLF.
+/decoder/** text eol=lf
