@@ -30,6 +30,12 @@ The tagged commit must be on `main`. Release notes are in
   are off when unset, which is what the program always did.
 - A `${VAR}` that is not set is still replaced with nothing, but is now
   reported with its line number. Write `${VAR:-}` to say that is intended.
+- `-check` loads the config, reports every problem and exits without starting
+  anything: 0 when it can be used, 78 when it cannot.
+- A key that is not a setting is now reported with its line number. In this
+  beta it is only a warning; a later release rejects it. A key in the wrong
+  case (`loglevel`) is still used, with a warning, unless the right one is also
+  there; a later release rejects it too.
 
 ## Unreleased: outside calls, receivers and lookups
 

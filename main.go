@@ -4,8 +4,10 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	log "github.com/sirupsen/logrus"
@@ -29,11 +31,12 @@ var (
 )
 
 func main() {
-	var generateSchema, interactive, showVersion bool
+	var generateSchema, interactive, showVersion, check bool
 	// flags declaration using flag package
 	flag.StringVar(&configFilePath, "c", configFilePath, "Config file path.")
 	flag.BoolVar(&generateSchema, "s", false, "Generate schema.json, then exit.")
 	flag.BoolVar(&interactive, "i", false, "Interactive - read from STDIN only.")
+	flag.BoolVar(&check, "check", false, "Check the config without starting anything, then exit (78 if it cannot be used).")
 	flag.BoolVar(&showVersion, "version", false, "Print version, commit and build date, then exit.")
 	flag.Parse()
 
@@ -52,6 +55,10 @@ func main() {
 			os.Exit(100)
 		}
 		os.Exit(0)
+	}
+
+	if check {
+		os.Exit(checkConfig(os.Stdout))
 	}
 
 	warnings, err := LoadConfig()
@@ -80,6 +87,23 @@ func main() {
 	if err != nil {
 		log.Fatal(Attention("unable to start: %s", err))
 	}
+}
+
+// checkConfig loads the config, prints what is wrong with it and returns the
+// exit code.
+func checkConfig(out io.Writer) int {
+	warnings, err := LoadConfig()
+	for _, warning := range warnings {
+		fmt.Fprintln(out, "warning:", warning)
+	}
+	if err != nil {
+		for _, line := range strings.Split(err.Error(), "\n") {
+			fmt.Fprintln(out, "error:", line)
+		}
+		return exitConfig
+	}
+	fmt.Fprintf(out, "%s can be used\n", configFilePath)
+	return 0
 }
 
 // run starts the program and waits until ctx is cancelled. A stop also ends a

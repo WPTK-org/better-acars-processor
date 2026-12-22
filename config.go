@@ -52,15 +52,19 @@ func LoadConfig() (warnings []string, err error) {
 		return warnings, fmt.Errorf("unable to replace environment variables: %w", err)
 	}
 
+	decode, keyWarnings := checkKeys([]byte(envEvalYaml))
+	warnings = append(warnings, keyWarnings...)
+
 	// Marshal the YAML config into the config struct
-	if err := yaml.Unmarshal([]byte(envEvalYaml), &config); err != nil {
+	if err := yaml.Unmarshal(decode, &config); err != nil {
 		return warnings, fmt.Errorf("unable to read %s: %w", configFilePath, err)
 	}
 
 	// Every problem is reported, not only the first.
 	invalid := checkOptions(config)
-	renameOldOptions(&config)
+	warnings = append(warnings, renameOldOptions(&config)...)
 	applyDefaults(&config)
+	warnings = append(warnings, stepWarnings(config)...)
 
 	// Each step with a duplicate window remembers its own messages.
 	for i := range config.Steps {
@@ -111,8 +115,8 @@ func checkOptions(c Config) (errs error) {
 }
 
 // renameOldOptions moves options given by their old names to the new ones, so
-// the filters only know the new names.
-func renameOldOptions(c *Config) {
+// the filters only know the new names. checkKeys reports the old names.
+func renameOldOptions(c *Config) (warnings []string) {
 	for i := range c.Steps {
 		b := &c.Steps[i].Filter.Builtin
 		rename := func(oldName, newName string, oldValue, newValue *float64) {
@@ -121,15 +125,15 @@ func renameOldOptions(c *Config) {
 			}
 			if *newValue == 0 {
 				*newValue = *oldValue
-				log.Warn(Attention("step %d: %s is now called %s; the old name stops working in a later release", i+1, oldName, newName))
 			} else {
-				log.Warn(Attention("step %d: both %s and %s are set, using %s", i+1, oldName, newName, newName))
+				warnings = append(warnings, fmt.Sprintf("step %d: both %s and %s are set, using %s", i+1, oldName, newName, newName))
 			}
 			*oldValue = 0
 		}
 		rename("AboveSignaldBm", "AboveSignaldB", &b.AboveSignaldBm, &b.AboveSignaldB)
 		rename("BelowSignaldBm", "BelowSignaldB", &b.BelowSignaldBm, &b.BelowSignaldB)
 	}
+	return warnings
 }
 
 // compileRegexes fills CompiledRegexes with every regex the filter steps use

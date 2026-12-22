@@ -36,15 +36,9 @@ func (o *output) String() string {
 	return o.b.String()
 }
 
-func TestProgramFromStdinToWebhook(t *testing.T) {
-	bodies := make(chan string, 10)
-	webhook := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		bodies <- string(body)
-	}))
-	defer webhook.Close()
-
-	dir := t.TempDir()
+// buildProgram builds the program into dir and returns its path.
+func buildProgram(t *testing.T, dir string) string {
+	t.Helper()
 	program := filepath.Join(dir, "acars-processor")
 	if runtime.GOOS == "windows" {
 		program += ".exe"
@@ -54,6 +48,49 @@ func TestProgramFromStdinToWebhook(t *testing.T) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %s\n%s", err, out)
 	}
+	return program
+}
+
+func TestCheckFlag(t *testing.T) {
+	dir := t.TempDir()
+	program := buildProgram(t, dir)
+	for name, c := range map[string]struct {
+		config string // none if empty
+		exit   int
+		want   string
+	}{
+		"good with a warning": {"Stepz: []\n", 0, "warning: line 1: Stepz is not a setting"},
+		"bad value":           {"Steps:\n  - Filter: {Builtin: {RequireAllRegexMatches: ['(']}}\n", 78, "error: "},
+		"no file":             {"", 78, "not found"},
+	} {
+		path := filepath.Join(dir, name+".yaml")
+		if c.config != "" {
+			if err := os.WriteFile(path, []byte(c.config), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command(program, "-check", "-c", path)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if code := cmd.ProcessState.ExitCode(); code != c.exit {
+			t.Errorf("%s: exit %d (%v), want %d\n%s", name, code, err, c.exit, out)
+		}
+		if !strings.Contains(string(out), c.want) {
+			t.Errorf("%s: output lacks %q:\n%s", name, c.want, out)
+		}
+	}
+}
+
+func TestProgramFromStdinToWebhook(t *testing.T) {
+	bodies := make(chan string, 10)
+	webhook := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		bodies <- string(body)
+	}))
+	defer webhook.Close()
+
+	dir := t.TempDir()
+	program := buildProgram(t, dir)
 
 	config := filepath.Join(dir, "config.yaml")
 	err := os.WriteFile(config, []byte(`
