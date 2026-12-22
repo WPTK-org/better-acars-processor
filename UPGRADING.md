@@ -50,6 +50,22 @@ release leaves it alone. Any other `v*` tag name fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Unreleased
+
+Everything here is off until you turn it on. See
+[THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md) before using a new source.
+
+- New annotators `Airframes`, `OpenSky`, `AircraftDB`, `FAA`, `Airports`,
+  `Weather` and `GroundStation`: see the [README](README.md#annotators). The new
+  fields appear wherever a receiver sends every field.
+- `AircraftDB` and `FAA` download data while running, into
+  `ReferenceDataDirectory` (by default `reference-data` beside the config file,
+  so `/data/reference-data` in the container, which must stay writable).
+- `Airframes` sends a `Public` receiver no flight, origin or destination, and
+  nothing else either unless `AllowPublicRepost` is set.
+- The program does not start with `OpenSky` on and a `Public` receiver, unless
+  `AllowPublicRepost` is set in `OpenSky`.
+
 ## 3.0.0
 
 ### Rename

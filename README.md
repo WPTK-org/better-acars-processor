@@ -188,6 +188,50 @@ code, ICAO address or callsign: see
   from a built-in list.
 - `ADSBdb`: the aircraft and the flight's route from adsbdb.com. Its route data
   may not be published or stored.
+- `Airframes`: type, airline and route from Airframes, with your API key.
+- `OpenSky`: position from the OpenSky Network, for non-commercial research use.
+- `AircraftDB`: registration, type and database flags from the tar1090-db
+  database, downloaded weekly.
+- `FAA`: make, model, year and state of US aircraft from the FAA registry,
+  downloaded daily.
+- `Airports`: names the airports the message text mentions, from a built-in
+  table.
+- `Weather`: METAR, and optionally TAF, at the destination.
+- `GroundStation`: names the ground station a VDL2 message was sent to, from a
+  file of yours.
+
+`AircraftDB` and `FAA` keep what they download in
+`ACARSProcessorSettings.ReferenceDataDirectory`, by default `reference-data`
+beside the config file, so on the data volume in the container. It needs about
+100 MB of disk. A download that fails changes nothing, and until the first one
+works those annotators add nothing. See [the settings below](#reference-data-and-lookups).
+
+### Reference data and lookups
+
+```yaml
+Steps:
+  - Annotate:
+      AircraftDB: {Enabled: true}
+      Airframes:
+        Enabled: true
+        APIKey: file:airframes.key
+      Airports: {Enabled: true}
+      Weather: {Enabled: true, TAF: true}
+      GroundStation: {File: ground-stations.csv}
+```
+
+`ground-stations.csv` holds lines of `ADDRESS,NAME`, the address being the six
+hex digits in `VDL2.AVLC.Destination.Address`:
+
+```csv
+# address,name
+10A1B2,Newark
+```
+
+`Weather` reads what the annotators before it found. No looked-up route is sent
+to a receiver marked `Public`: not the Airframes flight, origin or destination,
+and the weather is not taken from a route while any receiver is `Public`. The
+`ADSBdb` route fields are not covered by this.
 
 ## Receivers
 
