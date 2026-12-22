@@ -65,7 +65,7 @@ func TestDockerfileFinalStage(t *testing.T) {
 	has("USER 10001:10001")
 	has("WORKDIR /data")
 	has("VOLUME /data")
-	has(`HEALTHCHECK --interval=1m --timeout=10s --start-period=1m CMD ["/better-acars-processor", "-healthcheck"]`)
+	has(`HEALTHCHECK --interval=1m --timeout=10s --start-period=10m CMD ["/better-acars-processor", "-healthcheck"]`)
 	for _, line := range final {
 		// A RUN there would need the target's processor, or emulation of it.
 		if strings.HasPrefix(line, "RUN ") {
