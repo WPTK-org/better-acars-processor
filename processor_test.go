@@ -17,7 +17,7 @@ func TestPanicOnOneMessage(t *testing.T) {
 		queue <- APMessageQeueueItem{ACARSMessage: m}
 	}
 	startWorkers(queue, func(item APMessageQeueueItem) {
-		if item.ACARSMessage.MessageText == "PANIC" {
+		if item.MessageText == "PANIC" {
 			panic("made up")
 		}
 	})

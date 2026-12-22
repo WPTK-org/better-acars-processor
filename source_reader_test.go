@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"strings"
@@ -94,7 +95,7 @@ func TestTCPReaderSkipsBadLinesAndReconnects(t *testing.T) {
 	if got := badLines.Load() - before; got != 3 {
 		t.Errorf("bad lines = %d, want 3", got)
 	}
-	if err := <-closed; err != io.EOF {
+	if err := <-closed; !errors.Is(err, io.EOF) {
 		t.Errorf("the first socket was not closed: %v", err)
 	}
 }
