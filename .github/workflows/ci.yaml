@@ -91,11 +91,26 @@ jobs:
         with:
           advanced-security: false
 
+  image:
+    name: container image build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Build only, so a broken Dockerfile is found before a release tag.
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: false
+
   # The one required check. It fails if any job above failed or was skipped.
   ci:
     name: ci
     if: always()
-    needs: [test, lint, licenses, workflows]
+    needs: [test, lint, licenses, workflows, image]
     runs-on: ubuntu-24.04
     permissions: {}
     steps:

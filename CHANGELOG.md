@@ -23,8 +23,8 @@ All notable changes to this project are recorded here. The format follows
 - `-version` flag. The version, commit and build date are set at build time and
   logged at startup.
 - CI workflow with one required check named `ci`: build, vet, `go test -race`,
-  lint on new code, generated-file check, dependency licence check and
-  workflow lint.
+  lint on new code, generated-file check, dependency licence check, workflow
+  lint and a container image build.
 - Nightly workflow with `govulncheck` and a check for new upstream commits.
 - Release workflow for `v*` tags: native builds for Linux (amd64, arm64),
   Windows (amd64) and macOS (arm64), SHA-256 checksums, a draft GitHub release

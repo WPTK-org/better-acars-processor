@@ -44,7 +44,8 @@ git history and in [CHANGELOG.md](CHANGELOG.md).
   SHA-256 checksums, and the container image is tagged with the version. Nothing
   is published from the main branch, and beta releases never move `latest`.
 - Every change runs build, `go vet`, tests, lint, a check that the generated
-  files are current, a dependency licence check and a workflow lint.
+  files are current, a dependency licence check, a workflow lint and a container
+  image build.
 - `schema.json` is readable (indented) and has an `$id`. Generating it with
   `-s` finishes in one run and makes no network calls.
 - ACARS and VDLM2 sources connect to IPv6 addresses correctly.
