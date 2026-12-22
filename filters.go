@@ -10,16 +10,16 @@ import (
 
 // The filters, in the order they run. A new one is added here.
 func (f *FilterStep) modules() []Filterer {
-	return []Filterer{&f.Builtin}
+	return []Filterer{&f.Builtin, &f.LLM}
 }
 
 // Filter
-func (f FilterStep) Filter(m APMessage) (name string, filtered bool, errs error) {
+func (f FilterStep) Filter(s *store, m APMessage) (name string, filtered bool, errs error) {
 	for _, filter := range f.modules() {
 		if !filter.Configured() {
 			continue
 		}
-		filterResult, reason, err := filter.Filter(m)
+		filterResult, reason, err := filter.Filter(s, m)
 		if err != nil {
 			errs = errors.Join(errs, err)
 		}

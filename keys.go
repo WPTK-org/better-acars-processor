@@ -195,7 +195,7 @@ func (c *keyCheck) walkKeys(n *yaml.Node, m mapping, path string, depth int) {
 			switch {
 			case canonical == "":
 				if release, removed := removedKeys[name]; removed {
-					warn("was removed in %s and is ignored", release)
+					warn("was removed in %s and is ignored: use LLM, whose settings differ (see docs/llm.md)", release)
 				} else {
 					warn("is not a setting and is ignored")
 				}

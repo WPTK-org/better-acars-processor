@@ -353,6 +353,40 @@ Steps:
             DuplicateWindowSeconds: 60
             # Filter a message whose timestamp is more than this many seconds old (0: off).
             MaxAgeSeconds: 300
+            # Only process messages whose ACARSProcessor.LLMProcessedNumber, from an LLM annotator in an earlier step, is greater than this (0: off).
+            LLMProcessedNumberAbove: 1
+            # Only process messages whose ACARSProcessor.LLMProcessedNumber is less than this (0: off).
+            LLMProcessedNumberBelow: 80
+        # Ask a language model whether a message matches what you describe. It runs after the built-in filters.
+        LLM:
+            # Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1.
+            URL: http://127.0.0.1:11434/v1
+            # Model to use, by the service's name for it.
+            Model: qwen3:8b
+            # API key, if the service wants one.
+            APIKey: ""
+            # Your criteria or instructions for the model. More detail is better.
+            UserPrompt: Does this message talk about coffee makers or lavatories (shorthand LAV is sometimes used)?
+            # Replaces the built-in opening instructions, which are in the prompts folder of the source. The rules about the reply and about not trusting the message are always added.
+            SystemPrompt: ""
+            # Seconds a message may wait for its answer, waiting for a turn included, before it goes on without one. Unset means 10.
+            Timeout: 10
+            # Needed for a model that is not on this machine or a private network: accept that message text is sent there.
+            MessageTextLeavesThisMachine: false
+            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing.
+            ReasoningEffort: none
+            # Unset means 0, the most repeatable. -1 sends none, for services that only take their own.
+            Temperature: 0
+            # Message text is cut to this many characters. Unset means 4000.
+            MaxInputChars: 4000
+            # Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.
+            MaxOutputTokens: 0
+            # Whether to filter a message the model gave no usable answer for: an error, too slow or over a daily limit. By default the message goes on.
+            FilterOnFailure: false
+            # Keep the messages that do not match instead. It does not apply without an answer.
+            Invert: false
+            # Shadow mode: ask and log the verdict, but filter nothing.
+            Shadow: false
         # Remove all but these fields for this filter step. You can have a filter step that only selects fields.
         SelectedFields: []
       # Add annotations from one or more annotators in this step

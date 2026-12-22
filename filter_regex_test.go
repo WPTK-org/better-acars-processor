@@ -74,7 +74,7 @@ func TestRegexFilterOptions(t *testing.T) {
 		"all match":         {all, text("LAV COFFEE"), false},
 		"one does not":      {all, text("LAV"), true},
 	} {
-		got, reason, err := test.filter.Filter(test.m)
+		got, reason, err := test.filter.Filter(nil, test.m)
 		if err != nil || got != test.want {
 			t.Errorf("%s: filtered = %t (%s, %v), want %t", name, got, reason, err, test.want)
 		}

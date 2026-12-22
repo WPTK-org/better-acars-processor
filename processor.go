@@ -133,7 +133,7 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 		// Make it human-friendly
 		stepNum++
 		if s.filters {
-			name, filter, err := s.Filter.Filter(message.APMessage)
+			name, filter, err := s.Filter.Filter(p.state, message.APMessage)
 			if err != nil {
 				// The filters take FilterOnFailure into account, so we
 				// only warn here.

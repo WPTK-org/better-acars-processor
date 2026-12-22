@@ -479,8 +479,8 @@ type Annotator interface {
 type Filterer interface {
 	Module
 	// The main entrypoint into a Filterer, returns true if the message
-	// should be filtered.
-	Filter(APMessage) (filter bool, reason string, err error)
+	// should be filtered. It keeps in the store what it needs for the next.
+	Filter(*store, APMessage) (filter bool, reason string, err error)
 }
 
 // Receivers are destinations where annotated and filtered messages are sent.
@@ -533,6 +533,8 @@ type ProcessingStep struct {
 type FilterStep struct {
 	// Built-in filters
 	Builtin BuiltinFilter
+	// Ask a language model whether a message matches what you describe. It runs after the built-in filters.
+	LLM LLMFilter
 	// Remove all but these fields for this filter step. You can have a filter step that only selects fields.
 	SelectedFields []string
 }

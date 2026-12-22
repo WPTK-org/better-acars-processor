@@ -1,0 +1,526 @@
+package main
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/sha256"
+	_ "embed" // the prompts
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	log "github.com/sirupsen/logrus"
+)
+
+// One client for the OpenAI-compatible /chat/completions API, which Ollama and
+// most services serve, shared by the LLM filter and annotator. Neither the radio
+// text sent to the model nor its reply is trusted.
+
+// LLMEndpoint is the model a filter or annotator asks, and how.
+type LLMEndpoint struct {
+	// Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1.
+	URL string `json:",omitempty" jsonschema:"required,example=http://127.0.0.1:11434/v1" default:"http://127.0.0.1:11434/v1"`
+	// Model to use, by the service's name for it.
+	Model string `json:",omitempty" jsonschema:"required,example=qwen3:8b" default:"qwen3:8b"`
+	// API key, if the service wants one.
+	APIKey string `json:",omitempty" default:""`
+	// Your criteria or instructions for the model. More detail is better.
+	UserPrompt string `json:",omitempty" jsonschema:"required" default:"Does this message talk about coffee makers or lavatories (shorthand LAV is sometimes used)?"`
+	// Replaces the built-in opening instructions, which are in the prompts folder of the source. The rules about the reply and about not trusting the message are always added.
+	SystemPrompt string `json:",omitempty" default:""`
+	// Seconds a message may wait for its answer, waiting for a turn included, before it goes on without one. Unset means 10.
+	Timeout int `json:",omitempty" jsonschema:"default=10,minimum=0" default:"10"`
+	// Needed for a model that is not on this machine or a private network: accept that message text is sent there.
+	MessageTextLeavesThisMachine bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+	// Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing.
+	ReasoningEffort string `json:",omitempty" jsonschema:"default=none,example=none,example=low,example=omit" default:"none"`
+	// Unset means 0, the most repeatable. -1 sends none, for services that only take their own.
+	Temperature *float64 `json:",omitempty" default:"0"`
+	// Message text is cut to this many characters. Unset means 4000.
+	MaxInputChars int `json:",omitempty" jsonschema:"default=4000,minimum=0" default:"4000"`
+	// Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.
+	MaxOutputTokens int `json:",omitempty" jsonschema:"default=0,minimum=0" default:"0"`
+}
+
+const (
+	llmTimeout       = 10 * time.Second
+	llmMaxInputChars = 4000
+	// Largest reply read from a model.
+	llmReplyLimit = 256 << 10
+)
+
+func (e LLMEndpoint) configured() bool { return e.URL != "" && e.Model != "" && e.UserPrompt != "" }
+
+func (e LLMEndpoint) info(block string) moduleInfo {
+	info := moduleInfo{
+		block:     block,
+		required:  []string{"URL", "Model", "UserPrompt"},
+		addresses: []textSetting{{"URL", e.URL}},
+	}
+	problem := func(format string, args ...any) {
+		info.problems = append(info.problems, fmt.Errorf(block+": "+format, args...))
+	}
+	for _, number := range []struct {
+		name  string
+		value int
+	}{{"Timeout", e.Timeout}, {"MaxInputChars", e.MaxInputChars}, {"MaxOutputTokens", e.MaxOutputTokens}} {
+		if number.value < 0 {
+			problem("%s: %d is negative", number.name, number.value)
+		}
+	}
+	if e.configured() && !e.MessageTextLeavesThisMachine && leavesMachine(e.URL, e.Model) {
+		problem("this model is not on this machine or network: set MessageTextLeavesThisMachine: true to accept that message text is sent to it")
+	}
+	return info
+}
+
+// Services anyone would know to be elsewhere. The connection is checked too,
+// which catches every other address.
+var cloudHosts = []string{
+	"api.anthropic.com", "api.deepseek.com", "api.groq.com", "api.mistral.ai", "api.openai.com",
+	"api.together.xyz", "api.x.ai", "generativelanguage.googleapis.com", "ollama.com", "openrouter.ai",
+}
+
+// leavesMachine tells whether an address or model name is plainly elsewhere.
+func leavesMachine(address, model string) bool {
+	// Ollama runs these on its own servers, though it is asked here.
+	if strings.HasSuffix(model, ":cloud") || strings.HasSuffix(model, "-cloud") {
+		return true
+	}
+	u, err := url.Parse(address)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return !localAddress(ip)
+	}
+	return slices.Contains(cloudHosts, host)
+}
+
+// localAddress is this machine or a private network.
+func localAddress(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()
+}
+
+var errLeavesMachine = errors.New("the address is not on this machine or a private network; set MessageTextLeavesThisMachine: true to send message text there")
+
+// newLLMClient makes the client that calls models. Without leaves it connects
+// only to local addresses, whatever a name leads to, and through no proxy.
+func newLLMClient(leaves bool) *http.Client {
+	dialer := net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}
+	transport := &http.Transport{
+		DialContext:     guardedDial(dialer),
+		Proxy:           http.ProxyFromEnvironment,
+		IdleConnTimeout: 90 * time.Second,
+	}
+	if !leaves {
+		transport.Proxy = nil
+		transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				return nil, err
+			}
+			checked := dialer
+			checked.Control = func(_, resolved string, _ syscall.RawConn) error {
+				to, err := netip.ParseAddrPort(resolved)
+				if err != nil || !localAddress(to.Addr()) {
+					return errLeavesMachine
+				}
+				s := config.ACARSProcessorSettings
+				if s.BlockPrivateAddresses && !allowedHost(host, s.AllowedPrivateAddresses) && !allowedIP(to.Addr(), s.AllowedPrivateAddresses) {
+					return errBlockedAddress
+				}
+				return nil
+			}
+			return checked.DialContext(ctx, network, address)
+		}
+	}
+	// A redirect is never followed: it would move the message text elsewhere.
+	return &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+// llmState is what the LLM modules keep for a run.
+type llmState struct {
+	// Set for a replay, which asks no model without -dry-run.
+	off bool
+	// Set for a replay, to show what the models said.
+	report func(line string)
+	// A place for each call in progress.
+	slots   chan struct{}
+	clients map[bool]*http.Client
+	cache   *replyCache
+	lock    sync.Mutex
+	// By address and model.
+	breakers map[string]*llmBreaker
+}
+
+type llmKey struct{}
+
+func llmStateOf(s *store) *llmState {
+	return keep(s, llmKey{}, func() *llmState {
+		return &llmState{
+			slots:    make(chan struct{}, max(config.ACARSProcessorSettings.LLM.MaxConcurrentCalls, 1)),
+			clients:  map[bool]*http.Client{false: newLLMClient(false), true: newLLMClient(true)},
+			cache:    newReplyCache(replyCacheSize),
+			breakers: map[string]*llmBreaker{},
+		}
+	})
+}
+
+func (st *llmState) Close() error {
+	for _, c := range st.clients {
+		c.CloseIdleConnections()
+	}
+	return nil
+}
+
+func (st *llmState) breaker(key string) *llmBreaker {
+	st.lock.Lock()
+	defer st.lock.Unlock()
+	b, ok := st.breakers[key]
+	if !ok {
+		b = &llmBreaker{now: time.Now}
+		st.breakers[key] = b
+	}
+	return b
+}
+
+// say shows what a model said: to a replay's output, else in the log, where
+// only a dry run or shadow mode shows it at the usual level.
+func (st *llmState) say(shown bool, message, format string, args ...any) {
+	line := fmt.Sprintf(format, args...)
+	switch {
+	case st.report != nil:
+		st.report(fmt.Sprintf("%s\n  message: %q", line, message))
+	case shown || dryRun:
+		log.Info(Content("%s", line), Aside(" for the message ending in %q", Last20Characters(message)))
+	default:
+		log.Debug(Aside("%s for the message ending in %q", line, Last20Characters(message)))
+	}
+}
+
+// llmSchema is the reply a module asks for: an object whose keys are all
+// required, each a type name or a nested object.
+type llmSchema map[string]any
+
+// json is the schema in JSON Schema, using only what strict mode takes
+// everywhere.
+func (s llmSchema) json() map[string]any {
+	properties := map[string]any{}
+	keys := []string{}
+	for key, kind := range s {
+		keys = append(keys, key)
+		if nested, ok := kind.(llmSchema); ok {
+			properties[key] = nested.json()
+		} else {
+			properties[key] = map[string]any{"type": kind}
+		}
+	}
+	slices.Sort(keys)
+	return map[string]any{"type": "object", "properties": properties, "required": keys, "additionalProperties": false}
+}
+
+// check refuses a reply with other keys than the schema's, or a null. The
+// types are checked when it is decoded.
+func (s llmSchema) check(reply []byte) error {
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(reply, &object); err != nil {
+		return errors.New("it is not one JSON object")
+	}
+	if len(object) != len(s) {
+		return fmt.Errorf("it has %d keys, not %d", len(object), len(s))
+	}
+	for key, kind := range s {
+		value, ok := object[key]
+		if !ok || string(value) == "null" {
+			return fmt.Errorf("it lacks %q", key)
+		}
+		if nested, ok := kind.(llmSchema); ok {
+			if err := nested.check(value); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+var thinkBlock = regexp.MustCompile(`(?s)^<(think|thinking)>.*?</(think|thinking)>`)
+
+// stripThinking returns the answer of a reply that may show the model's
+// thinking first, or wrap the answer in a code fence.
+func stripThinking(reply string) string {
+	reply = strings.TrimSpace(reply)
+	for thinkBlock.MatchString(reply) {
+		reply = strings.TrimSpace(thinkBlock.ReplaceAllString(reply, ""))
+	}
+	// Some templates open the block in the prompt, so only its end is seen.
+	// An answer starts with { or a fence, and may quote the tag.
+	if !strings.HasPrefix(reply, "{") && !strings.HasPrefix(reply, "```") {
+		for _, tag := range []string{"</think>", "</thinking>"} {
+			if i := strings.LastIndex(reply, tag); i >= 0 {
+				reply = strings.TrimSpace(reply[i+len(tag):])
+			}
+		}
+	}
+	if inner, ok := strings.CutPrefix(reply, "```"); ok {
+		if inner, ok = strings.CutSuffix(inner, "```"); ok {
+			reply = strings.TrimSpace(strings.TrimPrefix(inner, "json"))
+		}
+	}
+	return reply
+}
+
+// decodeReply reads a model's reply into out, if it is exactly what was asked
+// for.
+func decodeReply(reply string, schema llmSchema, out any) error {
+	answer := []byte(stripThinking(reply))
+	err := schema.check(answer)
+	if err == nil && json.Unmarshal(answer, out) != nil {
+		err = errors.New("a value has the wrong type")
+	}
+	if err != nil {
+		return fmt.Errorf("the model's reply was refused: %w", err)
+	}
+	return nil
+}
+
+// Characters that change how the text around them is shown.
+func isBidiControl(r rune) bool { return r >= 0x202A && r <= 0x202E || r >= 0x2066 && r <= 0x2069 }
+
+// What a model wrote must not mention anyone or make a link: a message can tell
+// it to.
+var defuse = strings.NewReplacer("@", "\uff20", "<", "\u2039", "://", ": //")
+
+// cleanReply makes text from a model safe to pass on, cut to most characters.
+// Without lines it is put on one line.
+func cleanReply(s string, most int, lines bool) string {
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\t':
+			if lines {
+				return r
+			}
+			return ' '
+		case unicode.IsControl(r) || isBidiControl(r):
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(s, ""))
+	return trunc(most, strings.TrimSpace(defuse.Replace(s)))
+}
+
+// clipText cuts text to most characters.
+func clipText(s string, most int) string {
+	if utf8.RuneCountInString(s) <= most {
+		return s
+	}
+	return string([]rune(s)[:most])
+}
+
+// llmRequest is one question to a model.
+type llmRequest struct {
+	endpoint LLMEndpoint
+	// The one system message.
+	system string
+	// The radio message, and its label.
+	label, text string
+	// The schema's name.
+	name      string
+	schema    llmSchema
+	maxTokens int
+}
+
+// errNotAsked is why a model was not asked, which the limits have already said.
+var errNotAsked = errors.New("not asked")
+
+func (q llmRequest) body() ([]byte, error) {
+	data, err := json.Marshal(map[string]string{
+		"label":        clipText(q.label, 8),
+		"message_text": clipText(q.text, cmp.Or(q.endpoint.MaxInputChars, llmMaxInputChars)),
+	})
+	if err != nil {
+		return nil, err
+	}
+	body := map[string]any{
+		"model": q.endpoint.Model,
+		"messages": []any{
+			map[string]string{"role": "system", "content": q.system},
+			map[string]string{"role": "user", "content": "The radio message, as data:\n" + string(data)},
+		},
+		"max_completion_tokens": cmp.Or(q.endpoint.MaxOutputTokens, q.maxTokens),
+		"response_format": map[string]any{
+			"type":        "json_schema",
+			"json_schema": map[string]any{"name": q.name, "strict": true, "schema": q.schema.json()},
+		},
+	}
+	if effort := cmp.Or(q.endpoint.ReasoningEffort, "none"); effort != "omit" {
+		body["reasoning_effort"] = effort
+	}
+	temperature := 0.0
+	if q.endpoint.Temperature != nil {
+		temperature = *q.endpoint.Temperature
+	}
+	if temperature >= 0 {
+		body["temperature"] = temperature
+	}
+	return json.Marshal(body)
+}
+
+// ask puts a question to the model and decodes the answer into out. The answer
+// is from the cache when the same was asked before.
+func (st *llmState) ask(q llmRequest, out any) error {
+	body, err := q.body()
+	if err != nil {
+		return err
+	}
+	// The body holds the model, the prompts, the settings and the message.
+	sum := sha256.Sum256(append([]byte(q.endpoint.URL+"\n"), body...))
+	key := hex.EncodeToString(sum[:])
+	if reply, ok := st.cache.get(key); ok {
+		llmCacheHits.Add(1)
+		return decodeReply(reply, q.schema, out)
+	}
+	reply, err := st.call(q.endpoint, body, cmp.Or(q.endpoint.MaxOutputTokens, q.maxTokens))
+	if err == nil {
+		err = decodeReply(reply, q.schema, out)
+	}
+	switch {
+	case err == nil:
+		st.cache.put(key, reply)
+	case errors.Is(err, errNotAsked):
+		llmSkipped.Add(1)
+	default:
+		llmFailures.Add(1)
+	}
+	return err
+}
+
+// call sends body and returns the text of the reply, within the limits.
+func (st *llmState) call(e LLMEndpoint, body []byte, maxTokens int) (string, error) {
+	timeout := llmTimeout
+	if e.Timeout > 0 {
+		timeout = time.Duration(e.Timeout) * time.Second
+	}
+	// Covers the wait for a turn too.
+	ctx, cancel := context.WithTimeout(shutdownContext, timeout)
+	defer cancel()
+
+	breaker := st.breaker(e.URL + "\n" + e.Model)
+	select {
+	case st.slots <- struct{}{}:
+		defer func() { <-st.slots }()
+	case <-ctx.Done():
+		return "", fmt.Errorf("%w: no turn within %s, as many calls as LLM.MaxConcurrentCalls allows were in progress", errNotAsked, timeout)
+	}
+	if !breaker.allow() {
+		return "", fmt.Errorf("%w: the service keeps failing", errNotAsked)
+	}
+	// A token is at least one byte, so this is the most the call can use.
+	reserved, err := reserveLLM(int64(len(body) + maxTokens))
+	if errors.Is(err, errLLMCap) {
+		return "", fmt.Errorf("%w: %w", errNotAsked, err)
+	}
+	if err != nil {
+		return "", err
+	}
+	llmRequests.Add(1)
+	if config.ACARSProcessorSettings.LLM.LogPrompts {
+		log.Info(Aside("LLM request: %s", body))
+	}
+	reply, tokens, err := st.post(ctx, e, body)
+	var dial *net.OpError
+	if errors.As(err, &dial) && dial.Op == "dial" {
+		reserved.notSent()
+	} else {
+		reserved.used(tokens)
+	}
+	switch {
+	case err == nil:
+		breaker.succeeded()
+	case shutdownContext.Err() == nil:
+		breaker.failed()
+	}
+	return reply, err
+}
+
+// post makes the HTTP call and returns the reply's text and the tokens the
+// service says it used. No error repeats the reply.
+func (st *llmState) post(ctx context.Context, e LLMEndpoint, body []byte) (string, int64, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(e.URL, "/")+"/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return "", 0, redactError(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", WebhookUserAgent)
+	if e.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+e.APIKey)
+	}
+	resp, err := st.clients[e.MessageTextLeavesThisMachine].Do(req)
+	if err != nil {
+		return "", 0, redactError(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		err = &statusError{req.Method, req.URL.Host, resp.StatusCode, retryAfterHeader(resp.Header)}
+		switch resp.StatusCode {
+		case http.StatusBadRequest:
+			err = fmt.Errorf("%w: check that the model takes structured replies, and ReasoningEffort and Temperature", err)
+		case http.StatusNotFound:
+			err = fmt.Errorf("%w: check the model's name and that URL ends in the API's base, such as /v1", err)
+		}
+		return "", 0, err
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, llmReplyLimit+1))
+	if err != nil {
+		return "", 0, redactError(err)
+	}
+	if len(raw) > llmReplyLimit {
+		return "", 0, fmt.Errorf("the reply is larger than %d bytes", llmReplyLimit)
+	}
+	if config.ACARSProcessorSettings.LLM.LogPrompts {
+		log.Info(Aside("LLM reply: %s", raw))
+	}
+	var reply struct {
+		Choices []struct {
+			FinishReason string `json:"finish_reason"`
+			Message      struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+		Usage struct {
+			TotalTokens int64 `json:"total_tokens"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal(raw, &reply) != nil || len(reply.Choices) == 0 {
+		return "", reply.Usage.TotalTokens, errors.New("the reply is not a chat completion")
+	}
+	if reply.Choices[0].FinishReason == "length" {
+		return "", reply.Usage.TotalTokens, errors.New("the reply was cut off: raise MaxOutputTokens or switch thinking off")
+	}
+	return reply.Choices[0].Message.Content, reply.Usage.TotalTokens, nil
+}
+
+// llmSystem is the one system message: the opening instructions, the user's,
+// and the rules that always apply.
+func llmSystem(e LLMEndpoint, opening, rules string) string {
+	return strings.TrimSpace(cmp.Or(e.SystemPrompt, opening)) +
+		"\n\nThe operator's instructions:\n" + strings.TrimSpace(e.UserPrompt) +
+		"\n\n" + strings.TrimSpace(rules)
+}

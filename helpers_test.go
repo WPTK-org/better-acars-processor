@@ -199,3 +199,13 @@ func compareGolden(t testing.TB, golden string, got any) {
 		t.Errorf("%s differs, got:\n%s", golden, b)
 	}
 }
+
+// writeLines is a file holding the lines, for a replay.
+func writeLines(t testing.TB, lines ...string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "saved.jsonl")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}

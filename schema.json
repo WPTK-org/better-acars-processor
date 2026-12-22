@@ -992,6 +992,20 @@
         "MaxAgeSeconds": {
           "type": "integer",
           "description": "Filter a message whose timestamp is more than this many seconds old (0: off)."
+        },
+        "LLMProcessedNumberAbove": {
+          "type": "integer",
+          "description": "Only process messages whose ACARSProcessor.LLMProcessedNumber, from an LLM annotator in an earlier step, is greater than this (0: off).",
+          "examples": [
+            1
+          ]
+        },
+        "LLMProcessedNumberBelow": {
+          "type": "integer",
+          "description": "Only process messages whose ACARSProcessor.LLMProcessedNumber is less than this (0: off).",
+          "examples": [
+            80
+          ]
         }
       },
       "additionalProperties": false,
@@ -1846,6 +1860,10 @@
           "$ref": "#/$defs/BuiltinFilter",
           "description": "Built-in filters"
         },
+        "LLM": {
+          "$ref": "#/$defs/LLMFilter",
+          "description": "Ask a language model whether a message matches what you describe. It runs after the built-in filters."
+        },
         "SelectedFields": {
           "items": {
             "type": "string"
@@ -1998,6 +2016,96 @@
       "required": [
         "Path"
       ]
+    },
+    "LLMFilter": {
+      "properties": {
+        "URL": {
+          "type": "string",
+          "description": "Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1.",
+          "examples": [
+            "http://127.0.0.1:11434/v1"
+          ]
+        },
+        "Model": {
+          "type": "string",
+          "description": "Model to use, by the service's name for it.",
+          "examples": [
+            "qwen3:8b"
+          ]
+        },
+        "APIKey": {
+          "type": "string",
+          "description": "API key, if the service wants one."
+        },
+        "UserPrompt": {
+          "type": "string",
+          "description": "Your criteria or instructions for the model. More detail is better."
+        },
+        "SystemPrompt": {
+          "type": "string",
+          "description": "Replaces the built-in opening instructions, which are in the prompts folder of the source. The rules about the reply and about not trusting the message are always added."
+        },
+        "Timeout": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds a message may wait for its answer, waiting for a turn included, before it goes on without one. Unset means 10.",
+          "default": 10
+        },
+        "MessageTextLeavesThisMachine": {
+          "type": "boolean",
+          "description": "Needed for a model that is not on this machine or a private network: accept that message text is sent there.",
+          "default": false
+        },
+        "ReasoningEffort": {
+          "type": "string",
+          "description": "Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing.",
+          "default": "none",
+          "examples": [
+            "none",
+            "low",
+            "omit"
+          ]
+        },
+        "Temperature": {
+          "type": "number",
+          "description": "Unset means 0, the most repeatable. -1 sends none, for services that only take their own."
+        },
+        "MaxInputChars": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Message text is cut to this many characters. Unset means 4000.",
+          "default": 4000
+        },
+        "MaxOutputTokens": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.",
+          "default": 0
+        },
+        "FilterOnFailure": {
+          "type": "boolean",
+          "description": "Whether to filter a message the model gave no usable answer for: an error, too slow or over a daily limit. By default the message goes on.",
+          "default": false
+        },
+        "Invert": {
+          "type": "boolean",
+          "description": "Keep the messages that do not match instead. It does not apply without an answer.",
+          "default": false
+        },
+        "Shadow": {
+          "type": "boolean",
+          "description": "Shadow mode: ask and log the verdict, but filter nothing.",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "URL",
+        "Model",
+        "UserPrompt"
+      ],
+      "description": "LLMFilter keeps the messages a model says match the user's criteria."
     },
     "LLMSettings": {
       "properties": {
