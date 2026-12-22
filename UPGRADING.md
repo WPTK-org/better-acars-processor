@@ -18,6 +18,8 @@ Do these in order. The sections under 3.0.0 give the details.
    you go live. One exception: a `Builtin` filter holding only
    `LLMProcessedNumberAbove` or `Below` with `FilterOnFailure` or `Invert` stops
    the program at the start ("the filter sets no check"), so remove it.
+   Releases after 3.0.0 have an LLM filter and annotator again: see
+   [Unreleased](#unreleased).
 3. **Install it under its new name**: the binary `better-acars-processor` or the
    image `ghcr.io/wptk-org/better-acars-processor`. In Docker, mount a folder at
    `/data`, owned by user 10001, holding `config.yaml` and the database (see
@@ -49,6 +51,19 @@ for a tag without a `-` that is the highest such version, so a fix to an older
 release leaves it alone. Any other `v*` tag name fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
 [CHANGELOG.md](CHANGELOG.md).
+
+## Unreleased
+
+- `Filter.LLM` and `Annotate.LLM` are new, off until configured: see
+  [docs/llm.md](docs/llm.md). For 1.x `Ollama` and `OpenAI` blocks: move them to
+  `LLM`, end `URL` in `/v1`, keep `UserPrompt`, `SystemPrompt`, `Model`,
+  `APIKey`, `Timeout`, `FilterOnFailure`, `Invert` and `SelectedFields`, and drop
+  `Options` and the retry settings (context size is set in Ollama). A cloud
+  service needs `MessageTextLeavesThisMachine: true`. `FilterOnFailure` defaults
+  to false, and on an annotator it is gone, as it did nothing.
+- `LLMProcessedNumberAbove`, `LLMProcessedNumberBelow` and the 1.x
+  `ACARSProcessor.LLM...` fields work again.
+- The database gains one small table, `llm_usages`, for the daily limits.
 
 ## 3.0.0
 

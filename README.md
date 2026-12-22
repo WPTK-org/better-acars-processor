@@ -35,9 +35,10 @@ This fork starts from upstream's v2.0.3 and numbers its releases from v3.0.0.
 - New sources, annotators, receivers and filter options, replay and dry runs,
   health and metrics, and a Windows service.
 - No CGO, multi-platform images, and releases with checksums and attestations.
-- Like upstream since v2.0.0, v3.0.0 has no AI or LLM features. Upstream's
-  contribution rules are not carried over. The new features are this fork's, not
-  upstream's.
+- v3.0.0 has no AI or LLM features, like upstream since v2.0.0. Later releases
+  have an opt-in [LLM filter and annotator](docs/llm.md) of this fork's own.
+  Upstream's contribution rules are not carried over. The new features are this
+  fork's, not upstream's.
 
 [UPGRADING.md](UPGRADING.md) says what changes for an existing setup, and
 [CHANGELOG.md](CHANGELOG.md) what changed.
@@ -80,7 +81,7 @@ else `config.yaml` in the working folder, or else beside the program.
 | --- | --- |
 | `-c FILE` | Use this config file |
 | `-check` | Report everything wrong with the config, then exit (78 if it cannot be used) |
-| `-replay FILE` | Run saved JSON lines (`-` is standard input) through the config and print totals. Nothing is sent or looked up, and annotators are skipped |
+| `-replay FILE` | Run saved JSON lines (`-` is standard input) through the config and print totals. Nothing is sent or looked up, and annotators are skipped. With `-dry-run`, the [LLM](docs/llm.md) is asked and its answers printed |
 | `-dry-run` | Receive and process as usual, but log what would be sent. The database is in memory |
 | `-takedown REF` | Delete a post from Discord, Mastodon, Telegram, Matrix or Bluesky, by the reference the log gave when it was made |
 | `-i` | Read messages from standard input only |
@@ -164,6 +165,9 @@ step, limits which fields later steps get. A `Filter` step may hold only
 - repeats and age: `PreviousMessageSimilarity`, `DuplicateWindowSeconds`,
   `MaxAgeSeconds`
 
+`Filter.LLM` asks a language model instead, and runs after `Builtin`: see
+[docs/llm.md](docs/llm.md).
+
 A message has to pass every option in the step. `Invert: true` turns each option
 of the step around: with `DictionaryPhraseLengthMinimum: 4`, only messages
 without 4 dictionary words in a row go on.
@@ -188,6 +192,8 @@ code, ICAO address or callsign: see
   from a built-in list.
 - `ADSBdb`: the aircraft and the flight's route from adsbdb.com. Its route data
   may not be published or stored.
+- `LLM`: a language model's summary, explanation, translation, extraction or
+  score. See [docs/llm.md](docs/llm.md).
 
 ## Receivers
 

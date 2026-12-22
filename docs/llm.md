@@ -1,0 +1,167 @@
+# The LLM filter and annotator
+
+A language model can do two jobs in a step. Both are off until you configure
+them.
+
+- `Filter.LLM` keeps the messages that match what you describe. It runs after
+  `Filter.Builtin`, so cheap filters spare the model most of the traffic.
+- `Annotate.LLM` explains, translates, extracts or scores a message. It runs
+  after the other annotators.
+
+Any service with the OpenAI `/chat/completions` API and structured replies
+(`response_format` with `json_schema`) works. A model can be wrong, can invent
+facts and can be talked round by the text of a message. Read its answers next to
+the message, and do not rely on them for anything that matters.
+
+```yaml
+Steps:
+  - Filter:
+      Builtin: {HasText: true, DictionaryPhraseLengthMinimum: 3}
+      LLM:
+        URL: http://127.0.0.1:11434/v1
+        Model: qwen3:8b
+        UserPrompt: Is a person writing about a problem on board?
+        Shadow: true # log the verdicts, filter nothing
+    Annotate:
+      LLM:
+        URL: http://127.0.0.1:11434/v1
+        Model: qwen3:8b
+        UserPrompt: Rate from 1 to 100 how unusual this message is.
+    Send:
+      Discord:
+        URL: ${DISCORD_WEBHOOK}
+        MessageGoTemplate: |
+          {{ index . "ACARSProcessor.MessageText" | default "(no text)" }}
+          {{ index . "ACARSProcessor.LLMSummary" | default "" }}
+```
+
+## Trying it on saved traffic
+
+```bash
+better-acars-processor -c config.yaml -replay saved.jsonl -dry-run
+```
+
+This asks the model about the saved messages and prints each verdict and field
+beside the message. Nothing is sent to a receiver and no other service is asked.
+Without `-dry-run` a replay asks no model. The daily limits apply to each replay
+on its own, so raise them for a large file. Live, `-dry-run` or `Shadow: true`
+logs the answers.
+
+## What you get
+
+The filter asks for `interesting` (true or false), `score` (0 to 100),
+`category` and `reason`. It keeps a message when `interesting` is true, and the
+log names the score, category and reason.
+
+The annotator adds these fields, each also under `ACARSProcessor.`:
+
+| Field | Holds |
+| --- | --- |
+| `LLMModelFeedbackText` | The model's comment on what it did |
+| `LLMProcessedNumber` | The number your prompt asked for, 1 to 100, or 0 |
+| `LLMProcessedText` | The text your prompt asked for |
+| `LLMYesNoQuestionAnswer` | The answer to your yes or no question |
+| `LLMSummary` | One line |
+| `LLMExplanation` | The message in plain words |
+| `LLMTranslation` | The message in English, if it was not |
+| `LLMExtracted.Origin`, `.Destination`, `.Runway`, `.Gate`, `.EstimatedArrival` | Present only when the model reports them |
+
+A later step can filter on the number with `Filter.Builtin`'s
+`LLMProcessedNumberAbove` and `LLMProcessedNumberBelow`.
+
+A reply is used only if it is exactly the JSON object asked for. In its texts
+`@` becomes `＠`, `<` becomes `‹` and `://` becomes `: //`, so that a message
+cannot make the model mention anyone or post a link. These fields can repeat the
+message's text, names included, so treat them like the text itself on a `Public`
+receiver.
+
+## When there is no answer
+
+A model that is slow, down, or over a limit does not hold up the pipeline. The
+message goes on without AI: the filter keeps it unless `FilterOnFailure` is set,
+and the annotator adds nothing.
+
+- `Timeout` (10 seconds) is the longest a message waits, the wait for a turn
+  included.
+- `ACARSProcessorSettings.LLM.MaxConcurrentCalls` (1) is how many calls run at
+  once.
+- After 5 failed calls in a row, a model is asked at most once a minute until it
+  answers.
+- The same question about the same text is answered from memory.
+
+## Daily limits
+
+```yaml
+ACARSProcessorSettings:
+  Database:
+    Enabled: true
+  LLM:
+    DailyRequestLimit: 1000
+    DailyTokenLimit: 500000
+```
+
+Both limits cover all LLM filters and annotators together, per day in your
+`Timezone`. The count is kept in the database (SQLite or MariaDB). **With
+`Database.Enabled: false` it is in memory and starts again at every start.**
+Before a call, the most it could use is counted, and replaced afterwards by what
+the service reports, so calls in progress cannot pass a limit.
+
+## Where the message text goes
+
+Without `MessageTextLeavesThisMachine: true`, only loopback and private network
+addresses are connected to, whatever a name resolves to, without any HTTP proxy
+and without following redirects. Setting it accepts that message text, which can
+name people, is sent to that service. Ollama's `-cloud` models need it too: they
+run on Ollama's servers. A server of your own that passes requests on elsewhere
+cannot be detected.
+
+## Ollama
+
+Keep Ollama listening on `127.0.0.1` (its default): it has no login. In Docker
+Compose, reach it by its service name on the compose network and publish no
+port.
+
+Two settings are Ollama's own, not part of the shared API, so set them there:
+
+- `OLLAMA_KEEP_ALIVE`, an environment variable of the Ollama server, such as
+  `24h`, keeps the model loaded. A model that has to load first often misses the
+  `Timeout`.
+- The context size, with a Modelfile. Then use the new name as `Model`:
+
+  ```text
+  FROM qwen3:8b
+  PARAMETER num_ctx 8192
+  ```
+
+  ```bash
+  ollama create acars -f Modelfile
+  ```
+
+## Reasoning models and hosted services
+
+Thinking is slow and costs tokens, so `reasoning_effort: none` is sent unless
+`ReasoningEffort` says otherwise, and `<think>` blocks are removed before a reply
+is read. Services differ in what they accept. These notes come from their
+documentation and have not been tried against the services; a refused request is
+logged with a hint.
+
+| Service | `URL` | Settings |
+| --- | --- | --- |
+| Ollama | `http://127.0.0.1:11434/v1` | The defaults. A model that cannot stop thinking needs a larger `Timeout` |
+| [OpenAI](https://developers.openai.com/api/docs/guides/reasoning) | `https://api.openai.com/v1` | Reasoning models: `Temperature: -1`, and `ReasoningEffort: low` if `none` is refused. Other models: `ReasoningEffort: omit` if it is refused |
+| [Anthropic](https://platform.claude.com/docs/en/api/openai-sdk) | `https://api.anthropic.com/v1` | `Temperature: -1`. `ReasoningEffort` is ignored, so allow for thinking with a larger `MaxOutputTokens` and `Timeout` |
+| [Gemini](https://ai.google.dev/gemini-api/docs/openai) | `https://generativelanguage.googleapis.com/v1beta/openai` | `none` switches thinking off on 2.5 models; later ones need `ReasoningEffort: low` |
+
+All but Ollama on your own machine also need `APIKey` and
+`MessageTextLeavesThisMachine: true`.
+
+## Prompts and privacy
+
+The built-in instructions are [prompts/filter.md](../prompts/filter.md) and
+[prompts/annotate.md](../prompts/annotate.md), which `SystemPrompt` replaces.
+[prompts/filter_reply.md](../prompts/filter_reply.md) and
+[prompts/annotate_reply.md](../prompts/annotate_reply.md) are always added after
+your `UserPrompt`. The message is sent separately, as data.
+
+Requests and replies are not logged.
+`ACARSProcessorSettings.LLM.LogPrompts: true` logs them, message text included.

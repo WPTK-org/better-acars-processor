@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- An opt-in LLM filter and annotator for any OpenAI-compatible API, with daily
+  limits, and `LLMProcessedNumberAbove` and `LLMProcessedNumberBelow` again. See
+  [docs/llm.md](docs/llm.md).
+
 ## [3.0.0]
 
 The first release of this fork, from upstream's v2.0.3. Read
