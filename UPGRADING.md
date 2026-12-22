@@ -59,6 +59,8 @@ an existing config behaves as before.
   `StationIDs` and their `Exclude...` forms, and `ExcludeLabels`. They ignore
   case, and tail codes also hyphens, periods and spaces. `TailCode`,
   `FlightNumber` and `StationID` still compare exactly.
+- New `Filter.Cooldown` block: a per-aircraft, per-flight or per-station limit.
+  It is kept in memory and never drops an emergency.
 
 
 ## 3.0.0

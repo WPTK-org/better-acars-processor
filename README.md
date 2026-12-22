@@ -175,6 +175,11 @@ lacks the data, such as a distance. **By default the message then passes.** Set
 `FilterOnFailure: true` to filter it instead. `Invert` does not change either
 answer.
 
+`Filter.Cooldown` lets only `Messages` (default 1) of one aircraft through in
+`Seconds`. `By: flight` or `By: station` counts those instead. It runs after the
+`Builtin` filter of the step, and an emergency (known after an ADS-B annotator)
+always goes on. For exact repeats use `DuplicateWindowSeconds`.
+
 ## Annotators
 
 Each is under `Annotate`. Those that ask an outside service send it the tail

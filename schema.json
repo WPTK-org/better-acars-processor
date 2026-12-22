@@ -1097,6 +1097,35 @@
       ],
       "description": "Main configuration for acars-processor. Have fun!"
     },
+    "CooldownFilter": {
+      "properties": {
+        "Seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How long, in seconds, a message counts against its aircraft, flight or station (0: off).",
+          "default": 0
+        },
+        "By": {
+          "type": "string",
+          "enum": [
+            "tail",
+            "flight",
+            "station"
+          ],
+          "description": "What is counted: tail (the default), flight or station.",
+          "default": "tail"
+        },
+        "Messages": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many messages go on in that time. Unset means 1.",
+          "default": 1
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "CooldownFilter lets only so many messages of one aircraft, flight or station\nthrough in a time. It runs after the step's other filters, so what they drop\ndoes not count, and it never drops an emergency. Kept in memory, so it starts\nempty."
+    },
     "DigestConfig": {
       "properties": {
         "Schedule": {
@@ -1904,6 +1933,10 @@
         "Builtin": {
           "$ref": "#/$defs/BuiltinFilter",
           "description": "Built-in filters"
+        },
+        "Cooldown": {
+          "$ref": "#/$defs/CooldownFilter",
+          "description": "Let only so many messages of one aircraft, flight or station through in a time."
         },
         "SelectedFields": {
           "items": {
