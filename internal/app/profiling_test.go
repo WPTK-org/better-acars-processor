@@ -16,8 +16,8 @@ import (
 func TestProfilingServer(t *testing.T) {
 	var settings core.ACARSProcessorSettings
 	defaults.SetDefaults(&settings)
-	if settings.ProfilingPort != 0 {
-		t.Errorf("the example turns profiling on (port %d)", settings.ProfilingPort)
+	if settings.ProfilingPort != 0 { //nolint:staticcheck // exercises the deprecated key, which still works
+		t.Errorf("the example turns profiling on (port %d)", settings.ProfilingPort) //nolint:staticcheck // exercises the deprecated key, which still works
 	}
 
 	s := profilingServer(6060)

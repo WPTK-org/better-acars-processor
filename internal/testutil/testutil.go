@@ -875,7 +875,7 @@ func GetTrack(t *testing.T, path string) (int, map[string]any) {
 
 func TrackDB(t *testing.T) {
 	t.Helper()
-	UseConfig(t, config.Config{ACARSProcessorSettings: core.ACARSProcessorSettings{HTTPServer: core.HTTPServerConfig{Address: "127.0.0.1:0", Tracks: true}}})
+	UseConfig(t, config.Config{ACARSProcessorSettings: core.ACARSProcessorSettings{HTTPServer: core.HTTPServerConfig{Address: "127.0.0.1:0", Tracks: true}}}) //nolint:staticcheck // tests start the server on a free port through the legacy key
 	OpenDB(t, "")
 	if err := app.Migrate(); err != nil {
 		t.Fatal(err)

@@ -409,10 +409,10 @@ func StepWarnings(c Config) (warnings []string) {
 	if c.ACARSProcessorSettings.HTTPServer.Tracks && slices.ContainsFunc(c.Steps, func(s ProcessingStep) bool { return s.Redact.Enabled }) {
 		warnings = append(warnings, "HTTPServer.Tracks keeps nothing while a step redacts, as tracks would name the aircraft")
 	}
-	if c.ACARSProcessorSettings.HTTPServer.Address != "" {
+	if c.ACARSProcessorSettings.HTTPServer.Address != "" { //nolint:staticcheck // the deprecated key is still reported as set
 		warnings = append(warnings, "HTTPServer.Address is deprecated: start the program with -listen or ACARS_PROCESSOR_LISTEN instead, which win over it")
 	}
-	if c.ACARSProcessorSettings.ProfilingPort != 0 {
+	if c.ACARSProcessorSettings.ProfilingPort != 0 { //nolint:staticcheck // the deprecated key is still reported as set
 		warnings = append(warnings, "ProfilingPort is deprecated: start the program with -profile-port or ACARS_PROCESSOR_PROFILE_PORT instead, which win over it")
 	}
 	if !sends {

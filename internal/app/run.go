@@ -64,11 +64,11 @@ func RunProgram(parent context.Context, interactive bool, replayFile string) int
 	}
 	// What is set in the file only fills in for the flags and variables.
 	settings := loaded.Config.ACARSProcessorSettings
-	if listen, err = ResolveListen(ListenFlag, os.Getenv(ListenEnv), settings.HTTPServer.Address); err != nil {
+	if listen, err = ResolveListen(ListenFlag, os.Getenv(ListenEnv), settings.HTTPServer.Address); err != nil { //nolint:staticcheck // exercises the deprecated key, which still works
 		log.Error(core.Attention("%s", err))
 		return config.ExitConfig
 	}
-	profilePort, err := ResolveProfilePort(ProfilePortFlag, os.Getenv(ProfilePortEnv), settings.ProfilingPort)
+	profilePort, err := ResolveProfilePort(ProfilePortFlag, os.Getenv(ProfilePortEnv), settings.ProfilingPort) //nolint:staticcheck // the deprecated key is read here to warn and still honour it
 	if err != nil {
 		log.Error(core.Attention("%s", err))
 		return config.ExitConfig

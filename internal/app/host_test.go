@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
+	log "github.com/sirupsen/logrus"
 	"go.uber.org/goleak"
 )
 
@@ -212,6 +214,17 @@ func TestNoConfigFileStarts(t *testing.T) {
 	}
 }
 
+// endOfInputHook calls fn when the stdin reader logs that its input ended.
+type endOfInputHook struct{ fn func() }
+
+func (*endOfInputHook) Levels() []log.Level { return []log.Level{log.InfoLevel} }
+func (h *endOfInputHook) Fire(e *log.Entry) error {
+	if strings.Contains(e.Message, "end of standard input") {
+		h.fn()
+	}
+	return nil
+}
+
 // Standard input cannot be stopped, so a second start would read it twice.
 func TestStdinRefusesRestart(t *testing.T) {
 	useProgramGlobals(t)
@@ -221,13 +234,31 @@ func TestStdinRefusesRestart(t *testing.T) {
 	}
 	oldStdin := os.Stdin
 	os.Stdin = r
-	t.Cleanup(func() { os.Stdin = oldStdin; _ = w.Close(); _ = r.Close() })
+	// The stdin reader outlives the Runner and logs when its input ends, which
+	// reads core.Settings. Wait for that line before the globals are restored.
+	ended := make(chan struct{})
+	var once sync.Once
+	oldLevel := log.GetLevel()
+	log.SetLevel(log.InfoLevel)
+	hook := &endOfInputHook{func() { once.Do(func() { close(ended) }) }}
+	log.AddHook(hook)
+	t.Cleanup(func() {
+		_ = w.Close()
+		select {
+		case <-ended:
+		case <-time.After(5 * time.Second):
+			t.Error("the stdin reader did not end")
+		}
+		_ = r.Close()
+		os.Stdin = oldStdin
+		log.SetLevel(oldLevel)
+	})
 	host := servedHost(t, true)
 	if err := host.Start(context.Background(), []byte("Steps: []\n"), t.TempDir(), "stdin.yaml"); err != nil {
 		t.Fatal(err)
 	}
 	host.Stop()
-	if err := host.Start(context.Background(), []byte("Steps: []\n"), t.TempDir(), "stdin.yaml"); err != app.ErrStdinRestart {
+	if err := host.Start(context.Background(), []byte("Steps: []\n"), t.TempDir(), "stdin.yaml"); !errors.Is(err, app.ErrStdinRestart) {
 		t.Errorf("a second start: %v", err)
 	}
 	if code, _, err := healthz(host); err != nil || code != http.StatusOK {

@@ -55,7 +55,7 @@ func TestTracksWithRedactionAreWarnedOf(t *testing.T) {
 		"no tracks": {false, redact, 0},
 		"no redact": {true, []config.ProcessingStep{{}}, 0},
 	} {
-		settings := core.ACARSProcessorSettings{HTTPServer: core.HTTPServerConfig{Address: "127.0.0.1:0", Tracks: c.tracks}}
+		settings := core.ACARSProcessorSettings{HTTPServer: core.HTTPServerConfig{Address: "127.0.0.1:0", Tracks: c.tracks}} //nolint:staticcheck // exercises the deprecated key, which still works
 		warnings := config.StepWarnings(config.Config{ACARSProcessorSettings: settings, Steps: c.steps})
 		if got := strings.Count(strings.Join(warnings, "\n"), "Tracks"); got != c.warns {
 			t.Errorf("%s: %q", name, warnings)

@@ -37,7 +37,7 @@ func Healthcheck(out io.Writer) int {
 	if err == nil && ListenFlag == "" && os.Getenv(ListenEnv) == "" {
 		// Only the file may say otherwise. Without a usable file it is the default.
 		if _, loadErr := config.LoadConfig(); loadErr == nil {
-			address, err = ResolveListen("", "", core.Settings.HTTPServer.Address)
+			address, err = ResolveListen("", "", core.Settings.HTTPServer.Address) //nolint:staticcheck // exercises the deprecated key, which still works
 		}
 	}
 	if err != nil {
