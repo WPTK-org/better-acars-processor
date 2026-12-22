@@ -41,12 +41,13 @@ tested with a 2.0.3 database.
 
 ## Versions
 
-This fork continues the upstream numbering at **v3.0.0**. Test builds are
-prereleases named such as `v3.0.0-beta.1` or `v3.0.0-rc.1`.
+This fork continues the upstream numbering at **v3.0.0**. After that, versions
+have two numbers: 3.1, 3.2, and 3.10 follows 3.9. Test builds are prereleases
+named such as `v3.0.0-rc.1` or `v3.1-beta.1`.
 A tag containing `-` is a prerelease: it gets a GitHub prerelease and a
 version-tagged image, and never moves the `latest` image tag. `latest` moves only
-for a tag without a `-` that is the highest such version, so a fix to an older
-release leaves it alone. Any other `v*` tag name fails the release workflow.
+for a tag without a `-` that is the highest such version. Any other `v*` tag name
+fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
 [CHANGELOG.md](CHANGELOG.md).
 
