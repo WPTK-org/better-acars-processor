@@ -43,10 +43,14 @@ func RunProgram(parent context.Context, interactive bool, replayFile string) int
 		// Relative to where the program was started, whatever it does later.
 		core.ConfigFilePath = abs
 	}
-	listen, err := ResolveListen(ListenFlag, os.Getenv(ListenEnv), "")
-	if err != nil {
-		log.Error(core.Attention("%s", err))
-		return config.ExitConfig
+	// A replay starts no server, so no address of one can fail it.
+	listen := ListenOff
+	if replayFile == "" {
+		var err error
+		if listen, err = ResolveListen(ListenFlag, os.Getenv(ListenEnv), ""); err != nil {
+			log.Error(core.Attention("%s", err))
+			return config.ExitConfig
+		}
 	}
 	// A missing file is an empty config, for the web interface to fill in,
 	// but only where there is a web interface.
@@ -62,18 +66,26 @@ func RunProgram(parent context.Context, interactive bool, replayFile string) int
 	if replayFile != "" {
 		return replay(loaded, append(notices, warnings...), parseErr, replayFile)
 	}
-	// What is set in the file only fills in for the flags and variables.
-	settings := loaded.Config.ACARSProcessorSettings
-	if listen, err = ResolveListen(ListenFlag, os.Getenv(ListenEnv), settings.HTTPServer.Address); err != nil { //nolint:staticcheck // exercises the deprecated key, which still works
+	// What is set in the file only fills in for the flags and variables. A file
+	// that cannot be used still says where its server is to answer, so that the
+	// page which says what is wrong can be reached.
+	fileListen, fileProfilePort := loaded.Config.ACARSProcessorSettings.HTTPServer.Address, loaded.Config.ACARSProcessorSettings.ProfilingPort //nolint:staticcheck // the deprecated keys still work
+	if parseErr != nil {
+		fileListen, fileProfilePort = startOnlyKeys(data)
+	}
+	listen, err := ResolveListen(ListenFlag, os.Getenv(ListenEnv), fileListen)
+	if err != nil {
 		log.Error(core.Attention("%s", err))
 		return config.ExitConfig
 	}
-	profilePort, err := ResolveProfilePort(ProfilePortFlag, os.Getenv(ProfilePortEnv), settings.ProfilingPort) //nolint:staticcheck // the deprecated key is read here to warn and still honour it
+	profilePort, err := ResolveProfilePort(ProfilePortFlag, os.Getenv(ProfilePortEnv), fileProfilePort)
 	if err != nil {
 		log.Error(core.Attention("%s", err))
 		return config.ExitConfig
 	}
 	host := NewHost(HostOptions{Listen: listen, ProfilePort: profilePort, Interactive: interactive})
+	// Before Serve, which may have started the profiler when the bind fails.
+	defer host.Close()
 	if err := host.Serve(); err != nil {
 		if !core.DryRun {
 			log.Error(core.Attention("%s", err))
@@ -82,7 +94,6 @@ func RunProgram(parent context.Context, interactive bool, replayFile string) int
 		// Most likely the running program has the address.
 		log.Warn(core.Attention("dry run without the HTTP server: %v", err))
 	}
-	defer host.Close()
 	// Cancelled on the first signal from the OS, which stops the intake.
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()

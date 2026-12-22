@@ -191,9 +191,8 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 		log.SetLevel(max(log.GetLevel(), log.InfoLevel))
 	}
 	log.Info(core.Content("%s", StartupSummary(h.opts.Interactive)))
-	h.mu.Lock()
-	h.started = true
-	h.mu.Unlock()
+	// What the run before counted is not this run's.
+	resetRunCounters()
 	runner, err := startRunner(parent, h.opts.Interactive)
 	if err != nil {
 		log.Error(core.Attention("unable to start: %s", err))
@@ -201,7 +200,8 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 		return err
 	}
 	h.mu.Lock()
-	h.runner, h.state, h.lines = runner, RunRunning, nil
+	// Only now is there a reader of standard input, if there is to be one.
+	h.runner, h.state, h.lines, h.started = runner, RunRunning, nil, true
 	h.mu.Unlock()
 	return nil
 }

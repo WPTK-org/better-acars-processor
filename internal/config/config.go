@@ -251,10 +251,10 @@ func CheckSettings(s core.ACARSProcessorSettings) (errs error) {
 	default:
 		fail("unknown database type %q, use sqlite or mariadb", s.Database.Type)
 	}
-	if address := s.HTTPServer.Address; address != "" { //nolint:staticcheck // the deprecated key is read here to warn and still honour it
+	if address := s.HTTPServer.Address; address != "" && !strings.EqualFold(address, "off") { //nolint:staticcheck // the deprecated key is read here to warn and still honour it
 		_, port, err := net.SplitHostPort(address)
 		if _, portErr := strconv.ParseUint(port, 10, 16); err != nil || portErr != nil {
-			fail("HTTPServer.Address %q is not HOST:PORT such as 127.0.0.1:8080", address)
+			fail("HTTPServer.Address %q is not HOST:PORT such as 127.0.0.1:8080, or off", address)
 		}
 	}
 	for _, number := range []struct {

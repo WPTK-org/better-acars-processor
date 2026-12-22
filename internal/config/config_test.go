@@ -88,3 +88,14 @@ func TestExampleConfigSelectsAircraftIdentifiers(t *testing.T) {
 		}
 	}
 }
+
+// The deprecated HTTPServer.Address is the same HOST:PORT or off that -listen
+// takes, so a file that says off is not refused.
+func TestCheckSettingsAddress(t *testing.T) {
+	for address, ok := range map[string]bool{"": true, "off": true, "OFF": true, "127.0.0.1:8080": true, ":8080": true, "nonsense": false, "127.0.0.1:99999": false} {
+		settings := core.ACARSProcessorSettings{HTTPServer: core.HTTPServerConfig{Address: address}} //nolint:staticcheck // exercises the deprecated key, which still works
+		if err := config.CheckSettings(settings); (err == nil) != ok {
+			t.Errorf("%q: %v", address, err)
+		}
+	}
+}
