@@ -1,4 +1,4 @@
-package main
+package test_test
 
 import (
 	"regexp"
@@ -32,7 +32,7 @@ func loadExample(t *testing.T, path string, env map[string]string) {
 }
 
 func TestComposeExampleConfig(t *testing.T) {
-	loadExample(t, "examples/config.yaml", map[string]string{
+	loadExample(t, testutil.Repo("examples/config.yaml"), map[string]string{
 		"REFERENCE_GEOLOCATION": "35.0,-40.0",
 		"DISCORD_WEBHOOK":       "https://discord.com/api/webhooks/1/made-up",
 	})

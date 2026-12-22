@@ -1,8 +1,9 @@
-package main_test
+package test_test
 
 // This test builds the real program and uses only what a user can: the command
 // line, the config file, stdin and HTTP. It must keep passing unchanged when
-// the code is restructured, so it must not refer to anything in the package.
+// the code is restructured, so apart from finding the sources it must not use any
+// of the program's code.
 
 import (
 	"bytes"
@@ -18,6 +19,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 type output struct {
@@ -44,7 +47,11 @@ func buildProgram(t *testing.T, dir string) string {
 	if runtime.GOOS == "windows" {
 		program += ".exe"
 	}
+	// Read main.go so that a change to it reruns a cached pass: nothing here
+	// imports it.
+	testutil.ReadFile(t, testutil.Repo("main.go"))
 	build := exec.Command("go", "build", "-p", "2", "-o", program, ".")
+	build.Dir = testutil.Repo(".")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %s\n%s", err, out)
