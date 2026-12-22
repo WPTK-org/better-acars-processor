@@ -19,6 +19,7 @@ var (
 	renamedKeys = map[string]string{
 		"AboveSignaldBm": "AboveSignaldB",
 		"BelowSignaldBm": "BelowSignaldB",
+		"FromTower":      "FromGroundStation",
 	}
 	// Keys an older release had.
 	removedKeys = map[string]string{

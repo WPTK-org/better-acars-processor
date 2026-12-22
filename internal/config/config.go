@@ -89,10 +89,11 @@ func LoadConfig() (warnings []string, err error) {
 		}
 	}
 
-	warnings = append(warnings, renameOldOptions(&Active)...)
+	renamed, renameErr := renameOldOptions(&Active)
+	warnings = append(warnings, renamed...)
 	unreadable := readSecretFiles(&Active, filepath.Dir(core.ConfigFilePath))
 	// Every problem is reported, not only the first.
-	invalid := errors.Join(keyErr, unreadable, CheckOptions(Active))
+	invalid := errors.Join(keyErr, renameErr, unreadable, CheckOptions(Active))
 	if invalid != nil {
 		invalid = fmt.Errorf("bad option in %s:\n%w", core.ConfigFilePath, invalid)
 	}
@@ -265,10 +266,12 @@ func CheckSettings(s core.ACARSProcessorSettings) (errs error) {
 }
 
 // renameOldOptions moves options given by their old names to the new ones, so
-// the filters only know the new names. checkKeys reports the old names.
-func renameOldOptions(c *Config) (warnings []string) {
+// the filters only know the new names. checkKeys reports the old names. An old
+// name set against a new one that says the opposite is an error: neither can be
+// the one to keep.
+func renameOldOptions(c *Config) (warnings []string, err error) {
 	for i := range c.Steps {
-		for _, b := range c.Steps[i].Filter.Builtins() {
+		for j, b := range c.Steps[i].Filter.Builtins() {
 			rename := func(oldName, newName string, oldValue, newValue **float64) {
 				if *oldValue == nil {
 					return
@@ -282,9 +285,21 @@ func renameOldOptions(c *Config) (warnings []string) {
 			}
 			rename("AboveSignaldBm", "AboveSignaldB", &b.AboveSignaldBm, &b.AboveSignaldB) //nolint:staticcheck // reads the old name to replace it
 			rename("BelowSignaldBm", "BelowSignaldB", &b.BelowSignaldBm, &b.BelowSignaldB) //nolint:staticcheck // reads the old name to replace it
+			if old := b.FromTower; old != nil {                                            //nolint:staticcheck // reads the old name to replace it
+				place := "Builtin"
+				if j > 0 {
+					place = "Unless"
+				}
+				if b.FromGroundStation == nil {
+					b.FromGroundStation = old
+				} else if *b.FromGroundStation != *old {
+					err = errors.Join(err, fmt.Errorf("step %d: %s: FromTower is %t and FromGroundStation is %t: they are the same option, set only FromGroundStation", i+1, place, *old, *b.FromGroundStation))
+				}
+				b.FromTower = nil //nolint:staticcheck // reads the old name to replace it
+			}
 		}
 	}
-	return warnings
+	return warnings, err
 }
 
 // CompileRegexes compiles every regex and expression the filter steps use and
