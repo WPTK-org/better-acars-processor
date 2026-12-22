@@ -19,6 +19,15 @@ type atsMessage struct {
 	// A CPDLC reply of which WILCO or ROGER is the whole content.
 	acknowledgement bool
 	position        *Position
+
+	// The rest is of a CPDLC message with a good checksum that reads one way, as
+	// going the way it was sent: its number, the number it answers, the ground
+	// station and the words of its elements. intact also says all of it was
+	// read.
+	number, reference *int
+	facility          string
+	elements          []string
+	intact            bool
 }
 
 // The element that is only a version number.
@@ -44,8 +53,9 @@ func readATS(from string, airframes *airframesResult, arinc622 string) (atsMessa
 
 // cpdlcReading is one way of reading the bytes of a CPDLC message.
 type cpdlcReading struct {
-	Direction string   `json:"direction"`
-	MRN       *float64 `json:"mrn"`
+	Direction string `json:"direction"`
+	MIN       *int   `json:"min"`
+	MRN       *int   `json:"mrn"`
 	Elements  []struct {
 		Label string `json:"label"`
 		Text  string `json:"text"`
@@ -66,6 +76,7 @@ func readCPDLC(from string, raw map[string]any) (atsMessage, bool) {
 	var c struct {
 		cpdlcReading
 		Kind        string        `json:"kind"`
+		Facility    string        `json:"facility"`
 		CRCOK       bool          `json:"crc_ok"`
 		Complete    bool          `json:"complete"`
 		Ambiguous   bool          `json:"ambiguous"`
@@ -100,7 +111,7 @@ func readCPDLC(from string, raw map[string]any) (atsMessage, bool) {
 	add := func(r cpdlcReading) {
 		m.lines = append(m.lines, strings.TrimSpace(name+" "+cpdlcFrom[r.Direction]))
 		if r.MRN != nil {
-			m.lines = append(m.lines, fmt.Sprintf("In reply to message %.0f", *r.MRN))
+			m.lines = append(m.lines, fmt.Sprintf("In reply to message %d", *r.MRN))
 		}
 		m.lines = append(m.lines, r.texts()...)
 	}
@@ -112,7 +123,11 @@ func readCPDLC(from string, raw map[string]any) (atsMessage, bool) {
 	if !c.CRCOK {
 		m.lines = append(m.lines, "(damaged: the checksum does not match)")
 	}
-	m.acknowledgement = c.CRCOK && c.Complete && other == nil && sentDirection[from] == reading.Direction && isAcknowledgement(reading.texts())
+	if c.CRCOK && other == nil && sentDirection[from] == reading.Direction {
+		m.number, m.reference, m.facility, m.elements = reading.MIN, reading.MRN, c.Facility, reading.texts()
+		m.intact = c.Complete
+	}
+	m.acknowledgement = m.intact && isAcknowledgement(m.elements)
 	return m, true
 }
 
@@ -127,6 +142,7 @@ type libacarsElement struct {
 
 type libacarsCPDLC struct {
 	Header struct {
+		MIN *int `json:"msg_id"`
 		MRN *int `json:"msg_ref"`
 	} `json:"header"`
 	Down    *libacarsElement `json:"atc_downlink_msg_element_id"`
@@ -141,8 +157,9 @@ type libacarsCPDLC struct {
 
 func readLibacars(from, arinc622 string) (atsMessage, bool) {
 	var l struct {
-		CRCOK bool `json:"crc_ok"`
-		CPDLC struct {
+		CRCOK    bool   `json:"crc_ok"`
+		Facility string `json:"gs_addr"`
+		CPDLC    struct {
 			Down *libacarsCPDLC `json:"atc_downlink_msg"`
 			Up   *libacarsCPDLC `json:"atc_uplink_msg"`
 		} `json:"cpdlc"`
@@ -182,7 +199,12 @@ func readLibacars(from, arinc622 string) (atsMessage, bool) {
 		if len(texts) == 0 {
 			return atsMessage{}, false
 		}
-		m = atsMessage{kind: kindCPDLC, lines: []string{"CPDLC " + cpdlcFrom[direction]}, acknowledgement: l.CRCOK && sentDirection[from] == direction && isAcknowledgement(texts)}
+		m = atsMessage{kind: kindCPDLC, lines: []string{"CPDLC " + cpdlcFrom[direction]}}
+		if l.CRCOK && sentDirection[from] == direction {
+			m.number, m.reference, m.facility, m.elements = message.Header.MIN, message.Header.MRN, l.Facility, texts
+			m.intact = true
+		}
+		m.acknowledgement = m.intact && isAcknowledgement(texts)
 		if ref := message.Header.MRN; ref != nil {
 			m.lines = append(m.lines, fmt.Sprintf("In reply to message %d", *ref))
 		}
@@ -269,13 +291,19 @@ const cpdlcApplication = ".AT1"
 // isCPDLCAcknowledgement tells whether a message is a CPDLC reply with nothing
 // but WILCO or ROGER in it.
 func isCPDLCAcknowledgement(label, from, text, arinc622 string) bool {
+	m, ok := readCPDLCMessage(label, from, text, arinc622)
+	return ok && m.acknowledgement
+}
+
+// readCPDLCMessage is readATS of a message's text, decoded only if it may be
+// CPDLC.
+func readCPDLCMessage(label, from, text, arinc622 string) (atsMessage, bool) {
 	var result *airframesResult
 	if strings.Contains(text, cpdlcApplication) {
-		// A message the decoder cannot read is not dropped.
+		// A message the decoder cannot read is left to libacars, and not dropped.
 		if r, err := decodeAirframes(label, text); err == nil {
 			result = &r
 		}
 	}
-	m, ok := readATS(from, result, arinc622)
-	return ok && m.acknowledgement
+	return readATS(from, result, arinc622)
 }

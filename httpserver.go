@@ -59,7 +59,7 @@ func (f *messageFeed) publish(m APMessage, step int, filter string) {
 	if f == nil {
 		return
 	}
-	// The server has no login: no looked-up route goes there.
+	// The server has no login: no looked-up route or CPDLC instruction goes there.
 	event := messageEvent{Time: time.Now(), Outcome: "finished", Message: withoutRoute(m)}
 	if filter != "" {
 		event.Outcome, event.Step, event.Filter = "filtered", step, filter

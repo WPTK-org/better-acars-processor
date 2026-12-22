@@ -135,3 +135,32 @@ func TestPositionsDoNotEvictAdsbdb(t *testing.T) {
 }
 
 func readsAnything([]byte) error { return nil }
+
+// A lifetime of 0 keeps nothing, whatever the reply holds.
+func TestLookupWithNoLifetimeKeepsNothing(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		read   func([]byte) error
+	}{
+		"an answer": {200, readsAnything},
+		"nothing":   {200, func([]byte) error { return errNothing }},
+		"not found": {404, readsAnything},
+	} {
+		f := answers(t, tc.status, `{}`)
+		s := newStore()
+		for range 2 {
+			req, err := newRequest("GET", f.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			l := lookup{req: req, missingLifetime: time.Hour, nothingLifetime: time.Hour}
+			if _, err := l.get(s, tc.read); err != nil {
+				t.Fatal(name, err)
+			}
+		}
+		cache := keep(s, replyKey{strings.TrimPrefix(f.URL, "http://")}, newTTLCache[[]byte])
+		if n := len(f.all()); n != 2 || len(cache.entries) != 0 {
+			t.Errorf("%s: %d requests, %d entries kept", name, n, len(cache.entries))
+		}
+	}
+}

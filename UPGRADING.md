@@ -21,7 +21,8 @@ Do these in order. The sections under 3.0.0 give the details.
    An LLM filter and annotator are coming back: see
    [Unreleased](#unreleased).
 3. **Install it under its new name**: the binary `better-acars-processor` or the
-   image `ghcr.io/wptk-org/better-acars-processor`. In Docker, mount a folder at
+   image `ghcr.io/wptk-org/better-acars-processor` (not released yet: see
+   [docs/install.md](docs/install.md)). In Docker, mount a folder at
    `/data`, owned by user 10001, holding `config.yaml` and the database (see
    [Container](#container)).
 4. **Point the sources at acars_router** (TCP 15550 and 15555) if they name ACARS
@@ -73,6 +74,13 @@ The new annotators are off until you turn them on. See
   `/api/messages` and `/events` carry none of those four either. It gives a
   route only for a message with a flight number. A `Filter`'s `SelectedFields`
   keeps the credit line with any Airframes field it keeps.
+- `Airframes` also adds `AirframesAnnotator.Instruction` to a CPDLC reply from an
+  aircraft: the ground's message it answers, sent in the 5 minutes before. No
+  `Public` receiver, `/api/messages` or `/events` gets it. Replies that only say
+  `WILCO` or `ROGER` are dropped by default (below), so they get one only with
+  `Intake.KeepCPDLCAcknowledgments` on. Ground messages are heard less often
+  than replies (about 1 reply in 6 found its instruction in one live hour), so
+  the field is often absent.
 - `Filter.LLM` and `Annotate.LLM` are new, off until configured: see
   [docs/llm.md](docs/llm.md). For 1.x `Ollama` and `OpenAI` blocks: move them to
   `LLM`, end `URL` in `/v1`, keep `UserPrompt`, `SystemPrompt`, `Model`,

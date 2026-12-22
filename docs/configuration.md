@@ -228,7 +228,7 @@ has their terms and credit.
 | `Label` | With `Enabled: true`, `LabelDescription`: what the message's label is for. `Descriptions` adds or replaces texts. In `Labels`, `ExcludeLabels` and `SkipLabels`, `group:link`, `group:oooi`, `group:atc` and `group:freetext` stand for sets of labels |
 | `Watchlist` | Marks aircraft listed in a CSV in the format of [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db), from `Path`, or downloaded from `URL`, kept in `CacheFile` (with a mark of the URL in its name) and looked for again every `RefreshHours` (168). Matches the ICAO address, then the tail code, and adds `WatchlistAnnotator.Hit` and for a hit `Operator`, `Type`, `CMPG`, `Category`, `Tag1` to `Tag3`, `Link` and `Credit`. Nothing about your messages is sent. The list is under ODbL: credit it where you publish from it |
 | `ADSBdb` | The aircraft and the flight's route from adsbdb.com, which does not allow its route data to be published or stored. Receivers marked `Public` are not sent it; keeping it from private receivers, databases and services that store messages is up to you |
-| `Airframes` | Type and airline, and the route of a message that has a flight number, from Airframes, with your API key |
+| `Airframes` | Type and airline, the route of a message that has a flight number, and the ground instruction a CPDLC reply answers, from Airframes, with your API key |
 | `AircraftDB` | Registration, type and database flags from the tar1090-db database, downloaded weekly |
 | `FAA` | Make, model and year of US aircraft from the FAA registry, downloaded daily. The owner's name and state only with `IncludeOwner` |
 | `Airports` | Names the airports the message text mentions, from a built-in table |
@@ -260,8 +260,17 @@ hex digits in `VDL2.AVLC.Destination.Address`:
 
 `Weather` reads what the annotators before it found. No looked-up route is sent
 to a receiver marked `Public`: not the Airframes flight, flight airline, origin
-or destination, and the weather is not taken from a route while any receiver is
+or destination (nor its CPDLC instruction, below), and the weather is not taken from a route while any receiver is
 `Public`. The `ADSBdb` route fields are not sent to one either.
+
+To a CPDLC reply from an aircraft, `Airframes` adds `Instruction`: the ground's
+message that the reply answers, matched by aircraft and message number in the 5
+minutes before. It may hold a route clearance, so no `Public` receiver gets it.
+It is often absent, as ground messages are heard less often than replies (about 1
+reply in 6 found its instruction in one live hour), and one split over several
+blocks is not matched. Replies that only say `WILCO` or `ROGER` are dropped by
+default, so they get one only with
+`ACARSProcessorSettings.ACARSHub.Intake.KeepCPDLCAcknowledgments` on.
 
 `AircraftDB` and `FAA` keep what they download in
 `ACARSProcessorSettings.ReferenceDataDirectory`, by default `reference-data`
@@ -386,7 +395,7 @@ Steps:
 `ACARSProcessorSettings.HTTPServer.Address`, such as `127.0.0.1:8080`, serves
 `/healthz` (503 while a source has been disconnected for over 2 minutes),
 `/metrics` for Prometheus, and recent messages at `/api/messages` and `/events`,
-without a route looked up at Airframes. There is no login, so keep it on
+without a route or CPDLC instruction looked up at Airframes. There is no login, so keep it on
 loopback. `LogFormat: json` writes one JSON object per log line.
 
 `HTTPServer.Tracks: true` also keeps every position, from a message or an ADS-B

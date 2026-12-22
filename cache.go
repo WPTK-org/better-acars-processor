@@ -72,7 +72,9 @@ type replyKey struct{ host string }
 
 // lookup is one GET of a service that is asked about aircraft.
 type lookup struct {
-	req      *http.Request
+	req *http.Request
+	// How long a reply is used again. 0 keeps none, not even one that says
+	// nothing or a 404.
 	lifetime time.Duration
 	// Set when a 404 says the service does not know what was asked about. That
 	// is then remembered this long and gives an empty reply.
@@ -103,6 +105,11 @@ func (l lookup) get(s *store, read func([]byte) error) ([]byte, error) {
 			return nil, err
 		}
 	}
+	keepFor := func(body []byte, lifetime time.Duration) {
+		if l.lifetime > 0 {
+			cache.put(key, body, lifetime)
+		}
+	}
 	body, header, err := doRequest(l.req, replyLimit)
 	if l.header != nil && header != nil {
 		l.header(header)
@@ -110,7 +117,7 @@ func (l lookup) get(s *store, read func([]byte) error) ([]byte, error) {
 	lifetime := l.lifetime
 	var status *statusError
 	if l.missingLifetime > 0 && errors.As(err, &status) && status.code == http.StatusNotFound {
-		cache.put(key, []byte{}, l.missingLifetime)
+		keepFor([]byte{}, l.missingLifetime)
 		return []byte{}, nil
 	}
 	if err == nil {
@@ -121,6 +128,6 @@ func (l lookup) get(s *store, read func([]byte) error) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	cache.put(key, body, lifetime)
+	keepFor(body, lifetime)
 	return body, nil
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -19,16 +20,20 @@ const (
 	// Aircraft change little; routes change at every turnaround.
 	airframesAircraftLifetime = 24 * time.Hour
 	airframesRouteLifetime    = 10 * time.Minute
+	// How long before a CPDLC reply its instruction may have been sent, and how
+	// far the receiver's clock and Airframes' may differ.
+	airframesInstructionAge   = 5 * time.Minute
+	airframesInstructionSlack = 5 * time.Second
 	// The line Airframes asks to be credited with.
 	airframesCredit = "Data provided by Airframes.io and its community of feeders. https://airframes.io" //nolint:gosec // a credit line, not a credential
 )
 
 type AirframesAnnotator struct {
-	// Add the aircraft's type and airline, and the route of the message's flight number, as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public, unless AllowPublicRepost is set, and the flight, its airline and its route never are. See THIRD_PARTY_DATA.md.
+	// Add the aircraft's type and airline, the route of the message's flight number and, to a CPDLC reply from the aircraft, the ground instruction it answers, as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public, unless AllowPublicRepost is set, and the flight, its airline, its route and the instruction never are. See THIRD_PARTY_DATA.md.
 	Enabled bool `json:",omitempty" jsonschema:"required" default:"true"`
 	// API key of your Airframes account.
 	APIKey string `json:",omitempty" jsonschema:"required" default:"af_your_key"`
-	// Also send the type and the aircraft's airline Airframes gave to receivers marked Public, never the flight, its airline or its route. Its terms require arrangement for some kinds of redistribution: ask them first.
+	// Also send the type and the aircraft's airline Airframes gave to receivers marked Public, never the flight, its airline, its route or a CPDLC instruction. Its terms require arrangement for some kinds of redistribution: ask them first.
 	AllowPublicRepost bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Base URL, if not Airframes' own.
 	URL string `json:",omitempty"`
@@ -76,7 +81,10 @@ type airframesFields struct {
 	FlightAirline string
 	Origin        string
 	Destination   string
-	Credit        string
+	// The elements of the ground's CPDLC message that this reply answers, one to
+	// a line, if Airframes heard it in the 5 minutes before.
+	Instruction string
+	Credit      string
 }
 
 func (a AirframesAnnotator) samples() []any {
@@ -272,6 +280,49 @@ func (a AirframesAnnotator) route(s *store, icao string, m APMessage) (airframes
 	return airframesFlight{}, nil
 }
 
+// instruction finds, among the aircraft's recent CPDLC messages, the ground's
+// message that this one replies to.
+// shortcut: an instruction split over several ACARS blocks is not matched; join
+// the blocks if long clearances are wanted.
+func (a AirframesAnnotator) instruction(s *store, icao string, m APMessage) (string, error) {
+	if GetAPMessageCommonFieldAsString(m, "Kind") != kindCPDLC || GetAPMessageCommonFieldAsString(m, "From") != fromAircraft {
+		return "", nil
+	}
+	reply, ok := readCPDLCMessage(GetAPMessageCommonFieldAsString(m, "Label"), fromAircraft,
+		GetAPMessageCommonFieldAsString(m, "MessageText"), GetAPMessageCommonFieldAsString(m, "ARINC622"))
+	if !ok || reply.reference == nil {
+		return "", nil
+	}
+	var sent []struct {
+		Label     string    `json:"label"`
+		Text      string    `json:"text"`
+		Direction string    `json:"linkDirection"`
+		Timestamp time.Time `json:"timestamp"`
+	}
+	// Never from the cache: the instruction may be seconds old.
+	query := "icao=" + icao + "&timeframe=last-hour&limit=100&text=" + cpdlcApplication
+	if err := a.get(s, 0, query, &sent, "v1", "messages"); err != nil {
+		return "", err
+	}
+	at := time.Unix(GetAPMessageCommonFieldAsInt64(m, "UnixTimestamp"), 0)
+	var latest time.Time
+	var instruction string
+	for _, message := range sent {
+		age := at.Sub(message.Timestamp)
+		if message.Direction != sentDirection[fromTower] || age > airframesInstructionAge ||
+			age < -airframesInstructionSlack || message.Timestamp.Before(latest) {
+			continue
+		}
+		asked, ok := readCPDLCMessage(message.Label, fromTower, message.Text, "")
+		if !ok || !asked.intact || asked.number == nil || *asked.number != *reply.reference ||
+			asked.facility != "" && reply.facility != "" && asked.facility != reply.facility {
+			continue
+		}
+		latest, instruction = message.Timestamp, strings.Join(asked.elements, "\n")
+	}
+	return trunc(translatedTextLimit, normalizeText(instruction)), nil
+}
+
 func (a AirframesAnnotator) lookUp(s *store, m APMessage) (found airframesFields, err error) {
 	icao := icaoAddress(GetAPMessageCommonFieldAsString(m, "ICAO"))
 	var aircraft airframesAircraft
@@ -289,10 +340,12 @@ func (a AirframesAnnotator) lookUp(s *store, m APMessage) (found airframesFields
 	if err != nil || icao == "" {
 		return found, err
 	}
-	flight, err := a.route(s, icao, m)
+	flight, routeErr := a.route(s, icao, m)
 	found.Flight, found.Origin, found.Destination = flight.Flight, flight.Origin, flight.Destination
 	found.FlightAirline = flight.Airline.Name
-	return found, err
+	// Neither lookup waits for the other to work.
+	found.Instruction, err = a.instruction(s, icao, m)
+	return found, errors.Join(quietRateLimit(a.Name(), routeErr), quietRateLimit(a.Name(), err))
 }
 
 func (a AirframesAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
@@ -308,10 +361,11 @@ func (a AirframesAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
 	return MergeAPMessages(m, added), err
 }
 
-// The fields of a looked-up route, which no public receiver is ever sent.
-var airframesRouteFields = []string{"Flight", "FlightAirline", "Origin", "Destination"}
+// The fields of a looked-up route, and the CPDLC instruction, which may hold a
+// route clearance. No public receiver is ever sent them.
+var airframesRouteFields = []string{"Flight", "FlightAirline", "Origin", "Destination", "Instruction"}
 
-// withoutRoute is a copy of the message without a looked-up route.
+// withoutRoute is a copy of the message without those.
 func withoutRoute(m APMessage) APMessage {
 	without := maps.Clone(m)
 	for _, field := range airframesRouteFields {
