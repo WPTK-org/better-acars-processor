@@ -1,0 +1,69 @@
+package main
+
+import (
+	"strings"
+	"time"
+)
+
+// Message is a decoded message of either kind: *ACARSMessage or *VDLM2Message.
+// What differs between the kinds is behind it.
+type Message interface {
+	// Prepare makes the fields the steps work on.
+	Prepare() APMessage
+	// summary is what intake and the log need to know.
+	summary() summary
+	// row is the message as saved in the database.
+	row() row
+	// restore fills in what a row saved by an earlier release lacks.
+	restore()
+}
+
+type summary struct {
+	source, kind, status, label, text string
+	partial                           bool
+}
+
+// row is a message's saved row. The pointers are to the message's own fields.
+type row struct {
+	// ref.id is 0 for a message that was not saved.
+	ref               rowRef
+	started, finished *time.Time
+	processed         *bool
+	sendAttempts      *int
+}
+
+// rowRef names a saved message.
+type rowRef struct {
+	vdlm2 bool
+	id    uint
+}
+
+// empty is a message of the referred kind, to read a row into.
+func (r rowRef) empty() Message {
+	if r.vdlm2 {
+		return &VDLM2Message{}
+	}
+	return &ACARSMessage{}
+}
+
+// APMessageQeueueItem is a message on its way through the steps.
+type APMessageQeueueItem struct {
+	Message Message
+	APMessage
+	// The line the message came from, as received. Not stored.
+	Raw []byte
+}
+
+// addCommonFields adds what both kinds have, from each kind's own values.
+func addCommonFields(m APMessage, tail, text string, seconds, millis int64) {
+	// Sometimes tail numbers lead with periods, chop them off
+	m[ACARSProcessorPrefix+"TailCode"] = strings.TrimLeft(tail, ".")
+	// Photos are looked up after the filters, not for every message.
+	m[ACARSProcessorPrefix+"ThumbnailLink"] = ""
+	m[ACARSProcessorPrefix+"ImageLink"] = ""
+	addLinks(m, tail, text)
+	m[ACARSProcessorPrefix+"UnixTimestamp"] = seconds
+	m[ACARSProcessorPrefix+"UnixTimestampMs"] = millis
+	m[ACARSProcessorPrefix+"ReceivedAtISO8601"] = receivedAt(millis)
+	addOldNames(m)
+}

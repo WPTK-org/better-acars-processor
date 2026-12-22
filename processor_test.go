@@ -20,10 +20,10 @@ func TestPanicOnOneMessage(t *testing.T) {
 		if err := db.Create(&m).Error; err != nil {
 			t.Fatal(err)
 		}
-		queue <- APMessageQeueueItem{ACARSMessage: m}
+		queue <- APMessageQeueueItem{Message: &m}
 	}
 	runWorkers(t, queue, func(item APMessageQeueueItem) bool {
-		if item.MessageText == "PANIC" {
+		if item.Message.summary().text == "PANIC" {
 			panic("made up")
 		}
 		return false
@@ -43,12 +43,12 @@ func TestShutdownLeavesMessagesUnprocessed(t *testing.T) {
 		if err := db.Create(&m).Error; err != nil {
 			t.Fatal(err)
 		}
-		queue <- APMessageQeueueItem{ACARSMessage: m}
+		queue <- APMessageQeueueItem{Message: &m}
 	}
 	close(queue)
 	var taken []string
 	work(context.Background(), queue, func(item APMessageQeueueItem) bool {
-		taken = append(taken, item.MessageText)
+		taken = append(taken, item.Message.summary().text)
 		stop() // the send is cancelled
 		return true
 	})
@@ -100,7 +100,7 @@ func TestMarkProcessedWritesEveryValue(t *testing.T) {
 	}
 	queue := make(chan APMessageQeueueItem, 1)
 	m.MessageText, m.Partial = "", false
-	queue <- APMessageQeueueItem{ACARSMessage: m}
+	queue <- APMessageQeueueItem{Message: &m}
 	close(queue)
 	work(context.Background(), queue, func(APMessageQeueueItem) bool { return false })
 	var got ACARSMessage
@@ -118,7 +118,7 @@ func TestMarkProcessedWritesEveryValue(t *testing.T) {
 	if err := db.Migrator().DropTable(&ACARSMessage{}); err != nil {
 		t.Fatal(err)
 	}
-	markProcessed(APMessageQeueueItem{ACARSMessage: m})
+	markProcessed(APMessageQeueueItem{Message: &m})
 	if !strings.Contains(logs.String(), "unable to update") {
 		t.Errorf("nothing logged: %q", logs.String())
 	}

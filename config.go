@@ -418,13 +418,6 @@ type Module interface {
 	GetDefaultFields() []string
 }
 
-// Here we add some extra fields for convenience and to have common
-// fields between ACARS and VDLM2 when each has a different measuring unit
-// Only ACARS and VDLM2, there probably won't be more sources.
-type Source interface {
-	Prepare() APMessage
-}
-
 // An Annotator provides annotations to received messages. Annotations here just
 // means additional fields and values.
 type Annotator interface {

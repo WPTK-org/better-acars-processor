@@ -19,6 +19,8 @@ The tagged commit must be on `main`. Release notes are in
 - The startup warning that a webhook template "puts a value in without json" no
   longer appears for a link field or `ACARSProcessor.ReceivedAtISO8601`, which
   cannot break the JSON.
+- `ACARSProcessor.TailCode` has all the periods that pad a tail code removed
+  for VDLM2 too, as for ACARS. VDLM2 kept the third and later ones.
 
 ## Unreleased: configuration
 

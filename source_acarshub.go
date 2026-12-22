@@ -9,14 +9,6 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-type APMessageQeueueItem struct {
-	ACARSMessage
-	VDLM2Message
-	APMessage
-	// The line the message came from, as received. Not stored.
-	Raw []byte
-}
-
 func (ac ACARSConnectionConfig) GetDefaultFields() (s []string) {
 	a := ACARSMessage{}.GetDefaultFields()
 	for f := range a {

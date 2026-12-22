@@ -57,14 +57,13 @@ func work(ctx context.Context, apm chan APMessageQeueueItem, process processor) 
 		if !open || ctx.Err() != nil || shutdownContext.Err() != nil {
 			return
 		}
-		started := time.Now()
-		message.ACARSMessage.ProcessingStartedAt, message.VDLM2Message.ProcessingStartedAt = started, started
+		*message.Message.row().started = time.Now()
 		unsent := recoverProcessing(message, process)
 		// A stop cancels the sends, so leave the message for the next start.
 		if shutdownContext.Err() != nil {
 			return
 		}
-		if unsent && keepForNextStart(&message) {
+		if unsent && keepForNextStart(message.Message) {
 			continue
 		}
 		// Also after a panic, so the message is not tried again at every start.
@@ -150,49 +149,36 @@ func processMessage(message APMessageQeueueItem) (unsent bool) {
 // keepForNextStart leaves a saved message unprocessed, so that the next start
 // sends it again, to every receiver. It reports false when that cannot or will
 // no longer happen.
-func keepForNextStart(message *APMessageQeueueItem) bool {
-	if !config.ACARSProcessorSettings.Database.Enabled {
+func keepForNextStart(message Message) bool {
+	saved := message.row()
+	if !config.ACARSProcessorSettings.Database.Enabled || saved.ref.id == 0 {
 		return false
 	}
-	var saved any
-	var attempts *int
-	switch {
-	case message.ACARSMessage.ID != 0:
-		saved, attempts = &message.ACARSMessage, &message.ACARSMessage.SendAttempts
-	case message.VDLM2Message.ID != 0:
-		saved, attempts = &message.VDLM2Message, &message.VDLM2Message.SendAttempts
-	default:
-		return false
-	}
-	*attempts++
-	if *attempts >= maxSendStarts {
-		log.Error(Attention("a message could not be sent at %d starts, giving up on it", *attempts))
-		updateSaved(saved)
+	*saved.sendAttempts++
+	if *saved.sendAttempts >= maxSendStarts {
+		log.Error(Attention("a message could not be sent at %d starts, giving up on it", *saved.sendAttempts))
+		updateSaved(message)
 		return false
 	}
 	log.Warn(Attention("a message could not be sent, trying again at the next start"))
-	updateSaved(saved)
+	updateSaved(message)
 	return true
 }
 
 // markProcessed records that a saved message has been handled.
-func markProcessed(message APMessageQeueueItem) {
-	now := time.Now()
-	if message.ACARSMessage.ID != 0 {
-		message.ACARSMessage.ProcessingFinishedAt = now
-		message.ACARSMessage.Processed = true
-		updateSaved(&message.ACARSMessage)
+func markProcessed(item APMessageQeueueItem) {
+	saved := item.Message.row()
+	if saved.ref.id == 0 {
+		return
 	}
-	if message.VDLM2Message.ID != 0 {
-		message.VDLM2Message.ProcessingFinishedAt = now
-		message.VDLM2Message.Processed = true
-		updateSaved(&message.VDLM2Message)
-	}
+	*saved.finished = time.Now()
+	*saved.processed = true
+	updateSaved(item.Message)
 }
 
 // updateSaved writes a saved message back, empty and false values too, which
 // Updates alone would skip.
-func updateSaved(message any) {
+func updateSaved(message Message) {
 	if err := db.Select("*").Updates(message).Error; err != nil {
 		log.Error(Attention("unable to update a saved message: %v", err))
 	}
