@@ -1,11 +1,16 @@
 package main
 
 import (
+	"bytes"
+	"compress/zlib"
+	"encoding/base64"
 	"fmt"
 	"math/rand/v2"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/grafana/sobek"
 )
@@ -161,5 +166,75 @@ func BenchmarkTranslate(b *testing.B) {
 	for i := range b.N {
 		m := messages[i%len(messages)]
 		translate(m[0], m[1], "", "")
+	}
+}
+
+// ohmaMessage is a made-up OHMA downlink: compressed JSON in base64.
+func ohmaMessage(t *testing.T, content string) string {
+	t.Helper()
+	var compressed bytes.Buffer
+	w := zlib.NewWriter(&compressed)
+	if _, err := w.Write([]byte(content)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return "OHMA" + base64.StdEncoding.EncodeToString(compressed.Bytes())
+}
+
+// A short message cannot make the decoder take much memory, which the time
+// limit does not stop.
+func TestDecoderBoundsExpansion(t *testing.T) {
+	useConfig(t, Config{})
+	if _, err := airframes(); err != nil {
+		t.Fatal(err)
+	}
+	const deep = 30000
+	for name, content := range map[string]string{
+		"nesting that indenting makes gigabytes": `{"message":"` + strings.Repeat("[", deep) + strings.Repeat("]", deep) + `"}`,
+		"inflates to megabytes":                  `{"message":"` + strings.Repeat("A", 2<<20) + `"}`,
+		"nested megabytes deep":                  strings.Repeat("[", 2<<20),
+	} {
+		text := ohmaMessage(t, content)
+		if len(text) > decodeMaxInput-2 {
+			t.Fatalf("%s: %d bytes would not be decoded", name, len(text))
+		}
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		start := time.Now()
+		d := translate("H1", text, fromAircraft, "")
+		took := time.Since(start)
+		runtime.ReadMemStats(&after)
+		if mb := (after.TotalAlloc - before.TotalAlloc) >> 20; mb > 100 || took > 2*time.Second {
+			t.Errorf("%s: %d MB and %v", name, mb, took)
+		}
+		if len(d.text) > 1<<17 {
+			t.Errorf("%s: %d bytes of translation", name, len(d.text))
+		}
+	}
+	// A real one still reads.
+	if d := translate("H1", ohmaMessage(t, `{"message":"{\"note\":\"MADE UP\"}"}`), fromAircraft, ""); d.translation != translationDone || !strings.Contains(d.text, `{"note":"MADE UP"}`) {
+		t.Errorf("%+v", d)
+	}
+}
+
+// The bounds hold for every plugin: they are on the functions plugins use.
+func TestDecoderJSONBounds(t *testing.T) {
+	d, err := newAirframesDecoder(decoderBundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for script, ok := range map[string]bool{
+		`JSON.parse('{"a":[1,"}[{",{"b\\"":2}]}')`:                  true,
+		`JSON.parse('['.repeat(32) + ']'.repeat(32))`:               true,
+		`JSON.parse('['.repeat(33) + ']'.repeat(33))`:               false,
+		`JSON.parse('{"' + 'k'.repeat(129) + '":1}')`:               false,
+		`JSON.parse('{"k":"' + 'v'.repeat(1000) + '"}')`:            true,
+		`if (JSON.stringify({a:[1]}, null, 2) !== '{"a":[1]}') x()`: true,
+	} {
+		if _, err := d.vm.RunString(script); (err == nil) != ok {
+			t.Errorf("%s: %v", script, err)
+		}
 	}
 }

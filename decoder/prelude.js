@@ -57,6 +57,33 @@
       return out.join('');
     };
   }
+  // A short message can inflate into JSON that takes gigabytes to print or
+  // much of the stack to read, inside functions the time limit cannot stop. So
+  // nothing is indented, and only shallow JSON with short names is read: a
+  // plugin names each field of a payload by its path. build.mjs bounds how far
+  // a payload inflates.
+  var parse = g.JSON.parse, stringify = g.JSON.stringify;
+  g.JSON.stringify = function (value, replacer) { return stringify(value, replacer); };
+  g.JSON.parse = function (text, reviver) {
+    var s = String(text), depth = 0, quoted = false, length = 0;
+    for (var j = 0; j < s.length; j++) {
+      var ch = s[j];
+      if (quoted) {
+        if (ch === '"') quoted = false;
+        else { length++; if (ch === '\\') j++; }
+      } else if (ch === '"') {
+        quoted = true;
+        length = 0;
+      } else if (ch === '{' || ch === '[') {
+        if (++depth > 32) throw new SyntaxError('JSON nested too deeply');
+      } else if (ch === '}' || ch === ']') {
+        depth--;
+      } else if (ch === ':' && length > 128) {
+        throw new SyntaxError('JSON name too long');
+      }
+    }
+    return parse(s, reviver);
+  };
   // The decoder works in UTC on every computer: the host's time zone must not
   // change what a message says.
   var date = g.Date.prototype;

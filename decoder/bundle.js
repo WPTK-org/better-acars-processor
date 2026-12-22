@@ -24503,6 +24503,7 @@
     const inflator = new Inflate_1({ windowBits: raw ? -15 : 15 });
     inflator.onData = (chunk) => {
       chunks.push(chunk);
+      if (chunks.reduce((n, c) => n + c.length, 0) > 65536) throw new Error("inflates to too much");
     };
     inflator.push(data, 2);
     if (inflator.err !== 0) {
@@ -24536,7 +24537,7 @@
   var END_POS_MODEL = 14;
   var FULL_DISTANCES = 128;
   var ALIGN_BITS = 4;
-  var LZMA_MAX_OUTPUT = 1 << 20;
+  var LZMA_MAX_OUTPUT = 65536;
   function lzmaAlone(src, maxOutput = LZMA_MAX_OUTPUT) {
     if (src.length < 13) throw new Error("short header");
     let d = src[0];
