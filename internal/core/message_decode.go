@@ -82,8 +82,8 @@ var MessageKinds = []string{KindACARS, KindCPDLC, KindADSC, kindXID, kindX25}
 
 // The values of the From field.
 const (
-	FromAircraft = "Aircraft"
-	FromTower    = "Tower"
+	FromAircraft      = "Aircraft"
+	FromGroundStation = "Ground station"
 )
 
 // direction tells who sent a block: aircraft number theirs with a digit and
@@ -95,13 +95,13 @@ func direction(blockID, flight, messageNumber string) string {
 		case unicode.IsDigit(r):
 			return FromAircraft
 		case unicode.IsLetter(r):
-			return FromTower
+			return FromGroundStation
 		}
 	}
 	if flight != "" && messageNumber != "" {
 		return FromAircraft
 	}
-	return FromTower
+	return FromGroundStation
 }
 
 // isPartial tells whether a block's text is less than a whole message, from the

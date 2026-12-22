@@ -61,6 +61,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- A message sent by a ground station now has `From` set to `Ground station`
+  where it said `Tower`, in templates, logs, receivers, `-replay` and the
+  database. The `FromTower` filter option is now called `FromGroundStation`; the
+  old name still works and the check warns. See [UPGRADING.md](UPGRADING.md).
 - CPDLC replies that only say `WILCO` or `ROGER` are dropped unless
   `Intake.KeepCPDLCAcknowledgments` is on. See [UPGRADING.md](UPGRADING.md).
 - A `Public` or `AllowUnredactedPublic` key anywhere but in a receiver's

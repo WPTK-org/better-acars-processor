@@ -89,10 +89,11 @@ func LoadConfig() (warnings []string, err error) {
 		}
 	}
 
-	warnings = append(warnings, renameOldOptions(&Active)...)
+	renamed, renameErr := renameOldOptions(&Active)
+	warnings = append(warnings, renamed...)
 	unreadable := readSecretFiles(&Active, filepath.Dir(core.ConfigFilePath))
 	// Every problem is reported, not only the first.
-	invalid := errors.Join(keyErr, unreadable, CheckOptions(Active))
+	invalid := errors.Join(keyErr, renameErr, unreadable, CheckOptions(Active))
 	if invalid != nil {
 		invalid = fmt.Errorf("bad option in %s:\n%w", core.ConfigFilePath, invalid)
 	}
@@ -265,26 +266,46 @@ func CheckSettings(s core.ACARSProcessorSettings) (errs error) {
 }
 
 // renameOldOptions moves options given by their old names to the new ones, so
-// the filters only know the new names. checkKeys reports the old names.
-func renameOldOptions(c *Config) (warnings []string) {
+// the filters only know the new names. checkKeys reports the old names. An old
+// name set against a new one that says the opposite is an error: neither can be
+// the one to keep.
+func renameOldOptions(c *Config) (warnings []string, err error) {
 	for i := range c.Steps {
-		for _, b := range c.Steps[i].Filter.Builtins() {
+		for j, b := range c.Steps[i].Filter.Builtins() {
 			rename := func(oldName, newName string, oldValue, newValue **float64) {
-				if *oldValue == nil {
-					return
-				}
-				if *newValue == nil {
-					*newValue = *oldValue
-				} else {
+				if bothSet, _ := moveOption(oldValue, newValue); bothSet {
 					warnings = append(warnings, fmt.Sprintf("step %d: both %s and %s are set, using %s", i+1, oldName, newName, newName))
 				}
-				*oldValue = nil
 			}
 			rename("AboveSignaldBm", "AboveSignaldB", &b.AboveSignaldBm, &b.AboveSignaldB) //nolint:staticcheck // reads the old name to replace it
 			rename("BelowSignaldBm", "BelowSignaldB", &b.BelowSignaldBm, &b.BelowSignaldB) //nolint:staticcheck // reads the old name to replace it
+			oldTower, groundStation := b.FromTower, b.FromGroundStation                    //nolint:staticcheck // reads the old name to replace it
+			if _, differ := moveOption(&b.FromTower, &b.FromGroundStation); differ {       //nolint:staticcheck // reads the old name to replace it
+				place := "Builtin"
+				if j > 0 {
+					place = "Unless"
+				}
+				err = errors.Join(err, fmt.Errorf("step %d: %s: FromTower is %t and FromGroundStation is %t: they are the same option, set only FromGroundStation", i+1, place, *oldTower, *groundStation))
+			}
 		}
 	}
-	return warnings
+	return warnings, err
+}
+
+// moveOption copies an option set by its old name to the new one when the new
+// one is not set, and clears the old one. bothSet says both were given; differ
+// says they were given different values.
+func moveOption[T comparable](oldValue, newValue **T) (bothSet, differ bool) {
+	if *oldValue == nil {
+		return false, false
+	}
+	if *newValue == nil {
+		*newValue = *oldValue
+	} else {
+		bothSet, differ = true, **newValue != **oldValue
+	}
+	*oldValue = nil
+	return bothSet, differ
 }
 
 // CompileRegexes compiles every regex and expression the filter steps use and

@@ -122,7 +122,9 @@ type BuiltinFilter struct {
 	// Only process messages with this station ID.
 	StationID string `json:",omitempty" default:"N12346"`
 	// Only process messages that were from a ground station (false: only those from an aircraft). Uses the ACARSProcessor.From field.
-	FromTower *bool `json:",omitempty" default:"true"`
+	FromGroundStation *bool `json:",omitempty" default:"true"`
+	// Deprecated: the old name of FromGroundStation, removed in the release after v3.0.
+	FromTower *bool `json:",omitempty" yaml:"-"`
 	// Only process messages that were from an aircraft (false: only those from a ground station). Uses the ACARSProcessor.From field.
 	FromAircraft *bool `json:",omitempty" default:"true"`
 	// Only process messages that have the "More" flag set (false: only those without it).
@@ -466,8 +468,8 @@ var (
 			assMatches := f.ASSStatus == ass
 			return !assMatches, reason, nil
 		},
-		"FromTower": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
-			return filterDirection(m, "Tower", *f.FromTower)
+		"FromGroundStation": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
+			return filterDirection(m, core.FromGroundStation, *f.FromGroundStation)
 		},
 		"FromAircraft": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			return filterDirection(m, "Aircraft", *f.FromAircraft)

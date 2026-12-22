@@ -67,7 +67,7 @@ func TestVDLM2KeepsDecoderFields(t *testing.T) {
 	// An uplink: the aircraft is the destination.
 	got = testutil.DecodeVDLM2(t, `{"vdl2":{"avlc":{"src":{"addr":"def002","type":"Ground station"},
 		"dst":{"addr":"abc001","type":"Aircraft"},"xid": {"type": "made up"}}}}`).Prepare()
-	common(t, got, map[string]any{"Kind": "XID", "From": "Tower", "ICAO": "ABC001", "XID": `{"type":"made up"}`})
+	common(t, got, map[string]any{"Kind": "XID", "From": "Ground station", "ICAO": "ABC001", "XID": `{"type":"made up"}`})
 }
 
 func TestMessageKind(t *testing.T) {
@@ -91,18 +91,19 @@ func TestMessageKind(t *testing.T) {
 func TestMessageDirection(t *testing.T) {
 	for data, want := range map[string]string{
 		`{"label":"H1","block_id":"3"}`:                               "Aircraft",
-		`{"label":"H1","block_id":"A","flight":"XX0001","msgno":"M"}`: "Tower",
+		`{"label":"H1","block_id":"A","flight":"XX0001","msgno":"M"}`: "Ground station",
 		`{"label":"H1","flight":"XX0001","msgno":"M01A"}`:             "Aircraft",
-		`{"label":"H1","flight":"XX0001"}`:                            "Tower",
+		`{"label":"H1","flight":"XX0001"}`:                            "Ground station",
+		`{"label":"H1"}`:                                              "Ground station",
 	} {
 		if got := testutil.DecodeACARS(t, data).From; got != want {
 			t.Errorf("%s: From %q, want %q", data, got, want)
 		}
 	}
 	for data, want := range map[string]string{
-		`{"src":{"type":"Ground station"},"acars":{"blk_id":"3"}}`: "Tower",
+		`{"src":{"type":"Ground station"},"acars":{"blk_id":"3"}}`: "Ground station",
 		`{"src":{"type":"Aircraft"},"acars":{"blk_id":"A"}}`:       "Aircraft",
-		`{"acars":{"blk_id":"A","flight":"XX0001"}}`:               "Tower",
+		`{"acars":{"blk_id":"A","flight":"XX0001"}}`:               "Ground station",
 		`{"acars":{"blk_id":"7"}}`:                                 "Aircraft",
 	} {
 		if got := testutil.DecodeVDLM2(t, `{"vdl2":{"avlc":`+data+`}}`).From; got != want {

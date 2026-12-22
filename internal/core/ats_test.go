@@ -32,7 +32,7 @@ func TestReadCPDLC(t *testing.T) {
 		want, not                   string
 	}{
 		{name: "from the aircraft", from: core.FromAircraft, cpdlc: ambiguousCPDLC, acknowledgement: true, want: "CPDLC from the aircraft\nIn reply to message 7\nWILCO", not: "UNABLE"},
-		{name: "from the tower", from: core.FromTower, cpdlc: ambiguousCPDLC, want: "UNABLE", not: "WILCO"},
+		{name: "from a ground station", from: core.FromGroundStation, cpdlc: ambiguousCPDLC, want: "UNABLE", not: "WILCO"},
 		{name: "sender unknown", cpdlc: ambiguousCPDLC, want: "or:", acknowledgement: false},
 		{name: "with free text", from: core.FromAircraft, cpdlc: `{"kind":"message","direction":"downlink","crc_ok":true,"complete":true,"elements":[{"text":"WILCO"},{"text":"MADE UP WORDS"}]}`, want: "WILCO\nMADE UP WORDS"},
 		{name: "damaged", from: core.FromAircraft, cpdlc: `{"kind":"message","direction":"downlink","crc_ok":false,"complete":true,"elements":[{"text":"ROGER"}]}`, want: "checksum"},
@@ -131,7 +131,7 @@ func TestKindsFilter(t *testing.T) {
 func TestAcknowledgementDirection(t *testing.T) {
 	downlink := `{"kind":"message","direction":"downlink","crc_ok":true,"complete":true,"elements":[{"text":"WILCO"}]}`
 	libacars := `{"crc_ok":true,"cpdlc":{"atc_downlink_msg":{"atc_downlink_msg_element_id":{"choice_label":"WILCO"}}}}`
-	for from, want := range map[string]bool{core.FromAircraft: true, core.FromTower: false, "": false} {
+	for from, want := range map[string]bool{core.FromAircraft: true, core.FromGroundStation: false, "": false} {
 		airframes, _ := core.ReadATS(from, cpdlcResult(t, downlink), "")
 		other, _ := core.ReadATS(from, nil, libacars)
 		if airframes.Acknowledgement != want || other.Acknowledgement != want {

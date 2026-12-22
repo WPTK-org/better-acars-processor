@@ -189,6 +189,17 @@ Filtering, watchlists and privacy, also off unless you set it:
 - A `Public` receiver now also starts without `AllowUnredactedPublic` when
   `Redact` is on in front of it. Masking text is a best effort: check what it
   leaves before posting. `Forward` and the digest still need the setting.
+- `ACARSProcessor.From` (and `From` in the database) is now `Ground station`
+  where it was `Tower`. A template, webhook consumer, script or query that
+  compares it with `"Tower"` must compare with `"Ground station"`. Rows already
+  in the database are rewritten at the next start (a backup is made first, as
+  for any change). A Discord embed colored by `ACARSProcessor.From` takes a
+  different color for ground stations, and the title reads "ACARS Message from
+  Ground station".
+- The filter option `FromTower` is now called `FromGroundStation`, in `Builtin`
+  and in `Unless`. The old name still works and `-check` warns, but it stops
+  working in a later release. Setting both to different values stops the
+  program.
 
 
 ## 3.0.0

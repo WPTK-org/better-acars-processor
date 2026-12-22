@@ -99,7 +99,7 @@ A message must pass every option set in a `Filter.Builtin` step.
 | --- | --- |
 | Words | `WordAlerts`, described below |
 | Text | `HasText`, `MinTextLength`, `MaxTextLength`, `DictionaryPhraseLengthMinimum`, `FreetextTermPresent`, `RequireTerms`, `RequireAllTerms`, `RequireRegexMatches`, `RequireAllRegexMatches` |
-| The message | `Kinds`, `Labels`, `ExcludeLabels`, `TailCode`, `TailCodes`, `ExcludeTailCodes`, `FlightNumber`, `FlightNumbers`, `ExcludeFlightNumbers`, `FlightPrefixes`, `ExcludeFlightPrefixes`, `StationID`, `StationIDs`, `ExcludeStationIDs`, `Frequency`, `ASSStatus`, `More`, `FromTower`, `FromAircraft`, `AboveSignaldB`, `BelowSignaldB` |
+| The message | `Kinds`, `Labels`, `ExcludeLabels`, `TailCode`, `TailCodes`, `ExcludeTailCodes`, `FlightNumber`, `FlightNumbers`, `ExcludeFlightNumbers`, `FlightPrefixes`, `ExcludeFlightPrefixes`, `StationID`, `StationIDs`, `ExcludeStationIDs`, `Frequency`, `ASSStatus`, `More`, `FromGroundStation`, `FromAircraft`, `AboveSignaldB`, `BelowSignaldB` |
 | The aircraft (after an ADS-B annotator) | `AboveDistanceNm`, `BelowDistanceNm`, `AboveDistanceMi`, `BelowDistanceMi`, `Emergency`, `Squawks`, `EmergencyStatus`, `Military`, `Interesting` (the last two with `DatabaseFlags: true` on `Tar1090` or `ADSBProviders`) |
 | Reception | `MaximumDecodeErrors`, `MaximumGarbledShare` |
 | Repeats and age | `PreviousMessageSimilarity`, `DuplicateWindowSeconds`, `MaxAgeSeconds` |

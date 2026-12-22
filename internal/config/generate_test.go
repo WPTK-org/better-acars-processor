@@ -110,7 +110,7 @@ func TestExampleConfigPointerValues(t *testing.T) {
 	config.FieldsDocPath = filepath.Join(dir, "default_fields.md")
 	config.GenerateDocs()
 	got := testutil.ReadFile(t, config.ExampleConfigPath)
-	for _, want := range []string{"HasText: false\n", "FreetextTermPresent: false\n", "FromTower: true\n"} {
+	for _, want := range []string{"HasText: false\n", "FreetextTermPresent: false\n", "FromGroundStation: true\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("example lacks %q", want)
 		}

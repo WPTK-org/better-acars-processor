@@ -1139,9 +1139,13 @@
           "type": "string",
           "description": "Only process messages with this station ID."
         },
-        "FromTower": {
+        "FromGroundStation": {
           "type": "boolean",
           "description": "Only process messages that were from a ground station (false: only those from an aircraft). Uses the ACARSProcessor.From field."
+        },
+        "FromTower": {
+          "type": "boolean",
+          "description": "Deprecated: the old name of FromGroundStation, removed in the release after v3.0."
         },
         "FromAircraft": {
           "type": "boolean",

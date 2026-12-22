@@ -57,7 +57,7 @@ func TestEveryOptionHasAFunction(t *testing.T) {
 	settings := map[string]bool{
 		"FilterOnFailure": true, "Invert": true, "InvertResult": true,
 		// Replaced by their new names when the config loads.
-		"AboveSignaldBm": true, "BelowSignaldBm": true,
+		"AboveSignaldBm": true, "BelowSignaldBm": true, "FromTower": true,
 	}
 	typ := reflect.TypeOf(filters.BuiltinFilter{})
 	for i := range typ.NumField() {

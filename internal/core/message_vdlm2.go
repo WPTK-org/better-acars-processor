@@ -140,7 +140,7 @@ func (v *VDLM2Message) derive() {
 	case "Aircraft":
 		v.From = FromAircraft
 	case "Ground station":
-		v.From = FromTower
+		v.From = FromGroundStation
 	default:
 		v.From = direction(avlc.ACARS.BlockID, avlc.ACARS.FlightNumber, avlc.ACARS.MessageNumber)
 	}

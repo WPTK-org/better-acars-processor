@@ -246,7 +246,7 @@ func TestDiscordTitleSender(t *testing.T) {
 	for _, tc := range []struct {
 		from, flight, want string
 	}{
-		{"Tower", "XX0001", "ACARS Message from Tower"},
+		{"Ground station", "XX0001", "ACARS Message from Ground station"},
 		{"Aircraft", "", "ACARS Message from Aircraft"},
 		{"", "XX0001", "ACARS Message"},
 	} {

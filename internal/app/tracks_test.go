@@ -44,7 +44,7 @@ func legs(t *testing.T, track map[string]any) (got [][][]float64) {
 func TestTracks(t *testing.T) {
 	testutil.TrackDB(t)
 	uplink := testutil.Fix("N00001", 100, 10, 10)
-	uplink[core.ACARSProcessorPrefix+"From"] = core.FromTower
+	uplink[core.ACARSProcessorPrefix+"From"] = core.FromGroundStation
 	for _, m := range []core.APMessage{
 		// A first position far from the rest.
 		testutil.Fix("N00001", 0, -30, 20),
@@ -160,7 +160,7 @@ func TestUplinkPositions(t *testing.T) {
 	testutil.TrackDB(t)
 	uplink := func(tail string) core.APMessage {
 		m := testutil.Fix(tail, 0, 40, -75)
-		m[core.ACARSProcessorPrefix+"From"] = core.FromTower
+		m[core.ACARSProcessorPrefix+"From"] = core.FromGroundStation
 		return m
 	}
 	far := filters.GeofenceZone{Name: "annotated", Center: "10,10", RadiusNm: 10}

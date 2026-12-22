@@ -62,7 +62,7 @@ Steps:
   - Send:
       Discord:
         Embed: true
-        # Since "From" is only ever going to be "Tower" or "Aircraft",
+        # Since "From" is only ever going to be "Ground station" or "Aircraft",
         # each message will be one color or the other - which colors are not
         # guaranteed, but right now it's orangeish and yellow.
         EmbedColorFacetFields: [ACARSProcessor.From]

@@ -200,6 +200,46 @@ func TestUpgradeConvertsAcknowledgeNumbersOnce(t *testing.T) {
 	}
 }
 
+// Rows written when a ground station was called "Tower" read "Ground station"
+// after the upgrade, once; aircraft rows and rows written since are not touched.
+func TestUpgradeRewritesTowerDirection(t *testing.T) {
+	testutil.OpenDB(t, testutil.CopyFixtureDB(t))
+	// The database of a 3.0 build from before the rename.
+	if err := app.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	tables := []string{"acars_messages", "vdlm2_messages"}
+	for _, table := range tables {
+		for id, from := range map[int]string{1: "Tower", 2: "Aircraft", 3: ""} {
+			if err := core.DB.Exec("UPDATE "+table+" SET direction = ? WHERE id = ?", from, id).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := app.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	read := func(table string, id uint) (from string) {
+		t.Helper()
+		if err := core.DB.Table(table).Select("direction").Where("id = ?", id).Scan(&from).Error; err != nil {
+			t.Fatal(err)
+		}
+		return from
+	}
+	for _, table := range tables {
+		for id, want := range map[uint]string{1: "Ground station", 2: "Aircraft", 3: ""} {
+			if got := read(table, id); got != want {
+				t.Errorf("%s row %d: direction %q, want %q", table, id, got, want)
+			}
+		}
+	}
+	// The row is read as a message with the new word.
+	var m core.ACARSMessage
+	if err := core.DB.First(&m, 1).Error; err != nil || m.From != core.FromGroundStation {
+		t.Errorf("From = %q, %v, want %q", m.From, err, core.FromGroundStation)
+	}
+}
+
 // Messages v2.0.3 never processed are replayed with the fields it did not
 // store worked out, and are then marked processed.
 func TestReplayV203Backlog(t *testing.T) {

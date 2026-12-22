@@ -14,6 +14,9 @@ import (
 // The tables the program keeps messages in.
 var Models = []any{&core.ACARSMessage{}, &core.VDLM2Message{}}
 
+// The names of the tables of Models.
+var messageTables = []string{"acars_messages", "vdlm2_messages"}
+
 // The indexes for the two queries that run all the time: the newest processed
 // rows, and the old rows to prune.
 var queryIndexes = []struct{ suffix, columns string }{
@@ -41,6 +44,9 @@ func Migrate() error {
 	}
 	if err := core.DB.AutoMigrate(Models...); err != nil {
 		return err
+	}
+	if err := convertOldDirection(); err != nil {
+		return fmt.Errorf("unable to convert old directions: %w", err)
 	}
 	// Not one of models: it holds no messages, so it has none of their indexes.
 	if err := core.DB.AutoMigrate(&core.LLMUsage{}); err != nil {
@@ -157,7 +163,7 @@ func tableColumns(table string) (names []string, err error) {
 // the block being acknowledged. It runs before the columns are added, so a
 // start that is interrupted converts again instead of never.
 func convertOldAcknowledge() error {
-	for _, table := range []string{"acars_messages", "vdlm2_messages"} {
+	for _, table := range messageTables {
 		if !core.DB.Migrator().HasTable(table) || core.DB.Migrator().HasColumn(table, "has_acars") {
 			continue
 		}
@@ -165,6 +171,30 @@ func convertOldAcknowledge() error {
 			if err := core.DB.Exec("UPDATE "+table+" SET acknowledge = ? WHERE acknowledge = ?", text, old).Error; err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// oldDirection and newDirection are the stored words for a ground station,
+// before and after it stopped being called the tower.
+const oldDirection, newDirection = "Tower", core.FromGroundStation
+
+// convertOldDirection rewrites the direction of rows stored as "Tower". Every
+// table holds the word in the direction column, and no other value is touched.
+// It writes only when there is a row to change, so a start finds a locked or
+// read-only database no worse than before.
+func convertOldDirection() error {
+	for _, table := range messageTables {
+		var old int64
+		if err := core.DB.Table(table).Where("direction = ?", oldDirection).Limit(1).Count(&old).Error; err != nil || old == 0 {
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		if err := core.DB.Exec("UPDATE "+table+" SET direction = ? WHERE direction = ?", newDirection, oldDirection).Error; err != nil {
+			return err
 		}
 	}
 	return nil
@@ -221,6 +251,16 @@ func changeNeeded() (bool, error) {
 		}
 		for _, column := range statement.Schema.DBNames {
 			if !slices.Contains(existing, column) {
+				return true, nil
+			}
+		}
+		// A table from before the rename may hold the old word.
+		if slices.Contains(existing, "direction") {
+			var old int64
+			if err := core.DB.Table(table).Where("direction = ?", oldDirection).Limit(1).Count(&old).Error; err != nil {
+				return false, err
+			}
+			if old > 0 {
 				return true, nil
 			}
 		}

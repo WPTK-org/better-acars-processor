@@ -191,3 +191,16 @@ func TestRedactKnowsIdentifiersThatWereNotSelected(t *testing.T) {
 		}
 	}
 }
+
+// A message from a ground station keeps its direction, which templates and the
+// Discord title and colour read: "Ground station" is longer than "Aircraft".
+func TestRedactKeepsGroundStationDirection(t *testing.T) {
+	for _, from := range []string{core.FromAircraft, core.FromGroundStation} {
+		m := testutil.SensitiveMessage()
+		m[core.ACARSProcessorPrefix+"From"] = from
+		got := receivers.RedactStep{Enabled: true}.Apply(m)
+		if got[core.ACARSProcessorPrefix+"From"] != from {
+			t.Errorf("From %q became %v", from, got[core.ACARSProcessorPrefix+"From"])
+		}
+	}
+}

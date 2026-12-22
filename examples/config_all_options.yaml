@@ -372,7 +372,7 @@ Steps:
             # Only process messages with this station ID.
             StationID: N12346
             # Only process messages that were from a ground station (false: only those from an aircraft). Uses the ACARSProcessor.From field.
-            FromTower: true
+            FromGroundStation: true
             # Only process messages that were from an aircraft (false: only those from a ground station). Uses the ACARSProcessor.From field.
             FromAircraft: true
             # Only process messages that have the "More" flag set (false: only those without it).
