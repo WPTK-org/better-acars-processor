@@ -51,9 +51,13 @@ const (
 	mqttAnnounceTimeout = 5 * time.Second
 	mqttKeepAlive       = 30 * time.Second
 	// The wait before connecting again doubles from the first up to the second.
-	mqttRetryFirst = time.Second
-	mqttRetryMost  = 30 * time.Second
+	mqttRetryMost = 30 * time.Second
+	// How long a connection has to last for the wait to start over.
+	mqttSettled = time.Minute
 )
+
+// The first wait before connecting again. Tests lower it.
+var mqttRetryFirst = time.Second
 
 var (
 	mqttSchemes    = []string{"mqtt", "tcp", "mqtts", "tls", "ssl", "ws", "wss"}
@@ -160,7 +164,7 @@ func (c *mqttClient) run(ctx context.Context) {
 			c.failure.Store(&err)
 			log.Debug(Aside("MQTT: unable to connect: %s", err))
 		} else {
-			wait = mqttRetryFirst
+			connected := time.Now()
 			c.failure.Store(nil)
 			c.lock.Lock()
 			c.conn, c.network = conn, network
@@ -174,6 +178,11 @@ func (c *mqttClient) run(ctx context.Context) {
 			c.up = make(chan struct{})
 			c.lock.Unlock()
 			log.Debug(Aside("MQTT: connection lost"))
+			// Not at once: a broker that drops each connection, as it does
+			// when two clients share an ID, would be connected to every second.
+			if time.Since(connected) >= mqttSettled {
+				wait = mqttRetryFirst
+			}
 		}
 		select {
 		case <-ctx.Done():

@@ -416,3 +416,35 @@ func TestMQTTWebsocket(t *testing.T) {
 	state.close()
 	b.next(t, "test/status")
 }
+
+// A broker that drops each connection at once, as two clients with one ID make
+// it do, is not connected to again every second.
+func TestMQTTBacksOffFromShortConnections(t *testing.T) {
+	useConfig(t, Config{})
+	old := mqttRetryFirst
+	t.Cleanup(func() { mqttRetryFirst = old })
+	mqttRetryFirst = 20 * time.Millisecond
+	b := newFakeBroker(t)
+	client := newMQTTClient(mqttKey{broker: b.address, prefix: "test"})
+	if err := client.start(); err != nil {
+		t.Fatal(err)
+	}
+	connects := 0
+	for end := time.After(time.Second); end != nil; {
+		select {
+		case <-b.connects:
+			connects++
+			<-b.published
+			_ = b.latest().Close()
+		case <-end:
+			end = nil
+		}
+	}
+	if err := client.Close(); err != nil {
+		t.Error(err)
+	}
+	// After waits of 20, 40, 80, 160 and 320ms: without them there are about 50.
+	if connects < 2 || connects > 8 {
+		t.Errorf("%d connections in a second", connects)
+	}
+}
