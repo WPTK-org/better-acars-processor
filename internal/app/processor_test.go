@@ -84,8 +84,8 @@ func TestRunShutsDownSlowStart(t *testing.T) {
 	}()
 	stop()
 	select {
-	case <-done:
-		t.Fatal("Run returned while the start was still going")
+	case err := <-done:
+		t.Fatalf("Run returned while the start was still going: %v", err)
 	case <-time.After(100 * time.Millisecond):
 	}
 	close(release)
