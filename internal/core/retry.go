@@ -110,6 +110,9 @@ type RefuseRateLimits struct{}
 
 func (RefuseRateLimits) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := BaseTransport().RoundTrip(req)
+	if err == nil {
+		NoteReplyStatus(req.Context(), resp.StatusCode)
+	}
 	if err != nil || resp.StatusCode != http.StatusTooManyRequests {
 		return resp, err
 	}

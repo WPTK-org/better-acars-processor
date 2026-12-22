@@ -428,7 +428,7 @@ func (d DiscordReceiver) Send(s *core.Store, delivery core.Delivery) (string, er
 	if err != nil {
 		return "", err
 	}
-	req, err := core.NewRequest("POST", address, body)
+	req, err := core.NewRequestFor(delivery.Ref, "POST", address, body)
 	if err != nil {
 		return "", err
 	}

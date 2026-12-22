@@ -105,7 +105,7 @@ func (n NewRelicReceiver) Send(s *core.Store, d core.Delivery) (postID string, e
 	// Flush events to New Relic. HarvestNow sends any recorded events immediately.
 	log.Debug(core.Content("%s: calling receiver", n.Name()))
 	// Longer than dialTimeout. The SDK's own HarvestTimeout is 15 seconds too.
-	ctx, cancel := context.WithTimeout(core.Shutdown(), core.HTTPTimeout)
+	ctx, cancel := context.WithTimeout(core.WithSendRef(core.Shutdown(), d.Ref), core.HTTPTimeout)
 	defer cancel()
 	pool.err, pool.stop = nil, cancel
 	harvester.HarvestNow(ctx)
@@ -122,6 +122,9 @@ type newRelicTransport struct{ pool *harvesters }
 
 func (t newRelicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := core.BaseTransport().RoundTrip(req)
+	if err == nil {
+		core.NoteReplyStatus(req.Context(), resp.StatusCode)
+	}
 	failed := err
 	if err == nil && resp.StatusCode > 299 {
 		failed = &core.StatusError{Method: req.Method, Host: req.URL.Host, Code: resp.StatusCode, RetryAfter: core.RetryAfterHeader(resp.Header)}

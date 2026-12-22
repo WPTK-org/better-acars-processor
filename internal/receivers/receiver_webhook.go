@@ -116,7 +116,7 @@ func (w WebHookReceiver) Send(_ *core.Store, d core.Delivery) (string, error) {
 		return "", fmt.Errorf("error executing template, err: %w", err)
 	}
 
-	h, err := core.NewRequest(w.Method, w.URL, strings.NewReader(body))
+	h, err := core.NewRequestFor(d.Ref, w.Method, w.URL, strings.NewReader(body))
 	if err != nil {
 		return "", fmt.Errorf("error preparing new webhook request: %w", err)
 	}
@@ -128,8 +128,7 @@ func (w WebHookReceiver) Send(_ *core.Store, d core.Delivery) (string, error) {
 	}
 
 	log.Debug(core.Content("%s: calling receiver", w.Name()))
-	_, _, status, err := core.DoRequestStatus(h, core.ReplyLimit)
-	d.Ref.NoteStatus(status)
+	_, _, err = core.DoRequest(h, core.ReplyLimit)
 	if err != nil {
 		return "", fmt.Errorf("error making webhook request: %w", err)
 	}

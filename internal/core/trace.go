@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 )
@@ -394,17 +395,8 @@ func (t *Trace) SetID(id string) {
 type SendRef struct {
 	T *Trace
 	I int
-	// The status of the last reply, noted by a receiver.
-	status int
-}
-
-// NoteStatus is for a receiver to say what the service replied.
-// shortcut: a receiver that does not say leaves the status of its tries at 0;
-// the webhook and Apprise receivers say. Add the call where a status is wanted.
-func (r *SendRef) NoteStatus(code int) {
-	if r != nil {
-		r.status = code
-	}
+	// The status of the last reply, noted through the request's context.
+	status atomic.Int32
 }
 
 // TakeStatus returns the noted status and forgets it.
@@ -412,9 +404,7 @@ func (r *SendRef) TakeStatus() int {
 	if r == nil {
 		return 0
 	}
-	s := r.status
-	r.status = 0
-	return s
+	return int(r.status.Swap(0))
 }
 
 // AddTry records one attempt.

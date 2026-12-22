@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -87,8 +88,34 @@ func RedactError(err error) error {
 
 // NewRequest builds a request that stops when the program is asked to stop.
 func NewRequest(method, url string, body io.Reader) (*http.Request, error) {
-	req, err := http.NewRequestWithContext(Shutdown(), method, url, body)
+	return NewRequestFor(nil, method, url, body)
+}
+
+// NewRequestFor is NewRequest for a request of a send try. DoRequestStatus and
+// the transports that wrap a library note the reply status on the try, so a
+// receiver does nothing more. A nil ref notes nothing.
+func NewRequestFor(ref *SendRef, method, url string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(WithSendRef(Shutdown(), ref), method, url, body)
 	return req, RedactError(err)
+}
+
+type sendRefKey struct{}
+
+// WithSendRef is ctx with the send try that the requests made with it belong to.
+func WithSendRef(ctx context.Context, ref *SendRef) context.Context {
+	if ref == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, sendRefKey{}, ref)
+}
+
+// NoteReplyStatus tells the send try of ctx, if it has one, what a service
+// replied. The last reply noted is the one that is kept: a login or an upload
+// comes before the post.
+func NoteReplyStatus(ctx context.Context, code int) {
+	if ref, ok := ctx.Value(sendRefKey{}).(*SendRef); ok {
+		ref.status.Store(int32(code)) // #nosec G115 -- an HTTP status
+	}
 }
 
 // StatusError is a reply outside 2xx. It leaves out the URL's path and query,
@@ -130,6 +157,7 @@ func DoRequestStatus(req *http.Request, limit int64) ([]byte, http.Header, int, 
 	if err != nil {
 		return nil, nil, 0, RedactError(err)
 	}
+	NoteReplyStatus(req.Context(), resp.StatusCode)
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
