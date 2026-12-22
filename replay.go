@@ -48,6 +48,7 @@ func replay(path string, out io.Writer) int {
 	// A model is only asked in a dry run too: it is sent the message text.
 	llm := llmStateOf(q.state)
 	llm.off = !dryRun
+	p.askModels = dryRun
 	llm.report = func(line string) { _, _ = fmt.Fprintln(out, line) }
 
 	recorded := filterNow()
@@ -83,9 +84,10 @@ func writeTotals(out io.Writer) {
 		}
 	}
 	var annotators []string
-	for i, step := range config.Steps {
-		for _, a := range step.Annotate.modules() {
-			if a.Configured() {
+	for i := range config.Steps {
+		for _, a := range config.Steps[i].Annotate.modules() {
+			ran := asked && a == Annotator(&config.Steps[i].Annotate.LLM)
+			if a.Configured() && !ran {
 				annotators = append(annotators, fmt.Sprintf("step %d %s", i+1, a.Name()))
 			}
 		}
@@ -128,7 +130,7 @@ func writeTotals(out io.Writer) {
 // usesLLM tells whether a step asks a model.
 func usesLLM() bool {
 	for i := range config.Steps {
-		if config.Steps[i].Filter.LLM.Configured() {
+		if config.Steps[i].Filter.LLM.Configured() || config.Steps[i].Annotate.LLM.Configured() {
 			return true
 		}
 	}

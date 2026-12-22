@@ -669,6 +669,10 @@
         "ADSBdb": {
           "$ref": "#/$defs/ADSBdbAnnotator",
           "description": "Look up the aircraft and its flight's route at adsbdb.com."
+        },
+        "LLM": {
+          "$ref": "#/$defs/LLMAnnotator",
+          "description": "Ask a language model to explain, translate, extract from or score the message. It runs after the other annotators."
         }
       },
       "additionalProperties": false,
@@ -1204,6 +1208,18 @@
               "ACARSProcessor.ICAO",
               "ACARSProcessor.ImageLink",
               "ACARSProcessor.Kind",
+              "ACARSProcessor.LLMExplanation",
+              "ACARSProcessor.LLMExtracted.Destination",
+              "ACARSProcessor.LLMExtracted.EstimatedArrival",
+              "ACARSProcessor.LLMExtracted.Gate",
+              "ACARSProcessor.LLMExtracted.Origin",
+              "ACARSProcessor.LLMExtracted.Runway",
+              "ACARSProcessor.LLMModelFeedbackText",
+              "ACARSProcessor.LLMProcessedNumber",
+              "ACARSProcessor.LLMProcessedText",
+              "ACARSProcessor.LLMSummary",
+              "ACARSProcessor.LLMTranslation",
+              "ACARSProcessor.LLMYesNoQuestionAnswer",
               "ACARSProcessor.Label",
               "ACARSProcessor.Libacars",
               "ACARSProcessor.MFI",
@@ -1367,6 +1383,18 @@
               "AirlineAnnotator.AirlineName",
               "AirlineAnnotator.FlightNumberIATA",
               "AirlineAnnotator.FlightNumberICAO",
+              "LLMAnnotator.Explanation",
+              "LLMAnnotator.Extracted.Destination",
+              "LLMAnnotator.Extracted.EstimatedArrival",
+              "LLMAnnotator.Extracted.Gate",
+              "LLMAnnotator.Extracted.Origin",
+              "LLMAnnotator.Extracted.Runway",
+              "LLMAnnotator.ModelFeedbackText",
+              "LLMAnnotator.ProcessedNumber",
+              "LLMAnnotator.ProcessedText",
+              "LLMAnnotator.Summary",
+              "LLMAnnotator.Translation",
+              "LLMAnnotator.YesNoQuestionAnswer",
               "Tar1090Annotator.ADSBExchangeLink",
               "Tar1090Annotator.AircraftDescription",
               "Tar1090Annotator.AircraftDistanceKm",
@@ -1546,6 +1574,18 @@
             "ACARSProcessor.ICAO",
             "ACARSProcessor.ImageLink",
             "ACARSProcessor.Kind",
+            "ACARSProcessor.LLMExplanation",
+            "ACARSProcessor.LLMExtracted.Destination",
+            "ACARSProcessor.LLMExtracted.EstimatedArrival",
+            "ACARSProcessor.LLMExtracted.Gate",
+            "ACARSProcessor.LLMExtracted.Origin",
+            "ACARSProcessor.LLMExtracted.Runway",
+            "ACARSProcessor.LLMModelFeedbackText",
+            "ACARSProcessor.LLMProcessedNumber",
+            "ACARSProcessor.LLMProcessedText",
+            "ACARSProcessor.LLMSummary",
+            "ACARSProcessor.LLMTranslation",
+            "ACARSProcessor.LLMYesNoQuestionAnswer",
             "ACARSProcessor.Label",
             "ACARSProcessor.Libacars",
             "ACARSProcessor.MFI",
@@ -1709,6 +1749,18 @@
             "AirlineAnnotator.AirlineName",
             "AirlineAnnotator.FlightNumberIATA",
             "AirlineAnnotator.FlightNumberICAO",
+            "LLMAnnotator.Explanation",
+            "LLMAnnotator.Extracted.Destination",
+            "LLMAnnotator.Extracted.EstimatedArrival",
+            "LLMAnnotator.Extracted.Gate",
+            "LLMAnnotator.Extracted.Origin",
+            "LLMAnnotator.Extracted.Runway",
+            "LLMAnnotator.ModelFeedbackText",
+            "LLMAnnotator.ProcessedNumber",
+            "LLMAnnotator.ProcessedText",
+            "LLMAnnotator.Summary",
+            "LLMAnnotator.Translation",
+            "LLMAnnotator.YesNoQuestionAnswer",
             "Tar1090Annotator.ADSBExchangeLink",
             "Tar1090Annotator.AircraftDescription",
             "Tar1090Annotator.AircraftDistanceKm",
@@ -2016,6 +2068,116 @@
       "required": [
         "Path"
       ]
+    },
+    "LLMAnnotator": {
+      "properties": {
+        "URL": {
+          "type": "string",
+          "description": "Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1.",
+          "examples": [
+            "http://127.0.0.1:11434/v1"
+          ]
+        },
+        "Model": {
+          "type": "string",
+          "description": "Model to use, by the service's name for it.",
+          "examples": [
+            "qwen3:8b"
+          ]
+        },
+        "APIKey": {
+          "type": "string",
+          "description": "API key, if the service wants one."
+        },
+        "UserPrompt": {
+          "type": "string",
+          "description": "Your criteria or instructions for the model. More detail is better."
+        },
+        "SystemPrompt": {
+          "type": "string",
+          "description": "Replaces the built-in opening instructions, which are in the prompts folder of the source. The rules about the reply and about not trusting the message are always added."
+        },
+        "Timeout": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds a message may wait for its answer, waiting for a turn included, before it goes on without one. Unset means 10.",
+          "default": 10
+        },
+        "MessageTextLeavesThisMachine": {
+          "type": "boolean",
+          "description": "Needed for a model that is not on this machine or a private network: accept that message text is sent there.",
+          "default": false
+        },
+        "ReasoningEffort": {
+          "type": "string",
+          "description": "Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing.",
+          "default": "none",
+          "examples": [
+            "none",
+            "low",
+            "omit"
+          ]
+        },
+        "Temperature": {
+          "type": "number",
+          "description": "Unset means 0, the most repeatable. -1 sends none, for services that only take their own."
+        },
+        "MaxInputChars": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Message text is cut to this many characters. Unset means 4000.",
+          "default": 4000
+        },
+        "MaxOutputTokens": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.",
+          "default": 0
+        },
+        "SelectedFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only provide these fields to future steps.",
+          "examples": [
+            [
+              "ACARSProcessor.LLMExplanation",
+              "ACARSProcessor.LLMExtracted.Destination",
+              "ACARSProcessor.LLMExtracted.EstimatedArrival",
+              "ACARSProcessor.LLMExtracted.Gate",
+              "ACARSProcessor.LLMExtracted.Origin",
+              "ACARSProcessor.LLMExtracted.Runway",
+              "ACARSProcessor.LLMModelFeedbackText",
+              "ACARSProcessor.LLMProcessedNumber",
+              "ACARSProcessor.LLMProcessedText",
+              "ACARSProcessor.LLMSummary",
+              "ACARSProcessor.LLMTranslation",
+              "ACARSProcessor.LLMYesNoQuestionAnswer",
+              "LLMAnnotator.Explanation",
+              "LLMAnnotator.Extracted.Destination",
+              "LLMAnnotator.Extracted.EstimatedArrival",
+              "LLMAnnotator.Extracted.Gate",
+              "LLMAnnotator.Extracted.Origin",
+              "LLMAnnotator.Extracted.Runway",
+              "LLMAnnotator.ModelFeedbackText",
+              "LLMAnnotator.ProcessedNumber",
+              "LLMAnnotator.ProcessedText",
+              "LLMAnnotator.Summary",
+              "LLMAnnotator.Translation",
+              "LLMAnnotator.YesNoQuestionAnswer"
+            ]
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "URL",
+        "Model",
+        "UserPrompt"
+      ],
+      "description": "LLMAnnotator adds what a model says about a message. Its fields are the ones\nbelow and no others."
     },
     "LLMFilter": {
       "properties": {

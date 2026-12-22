@@ -422,3 +422,30 @@
 - ADSBdbAnnotator.Route.Origin.Longitude
 - ADSBdbAnnotator.Route.Origin.Municipality
 - ADSBdbAnnotator.Route.Origin.Name
+
+### LLMAnnotator
+
+- ACARSProcessor.LLMExplanation
+- ACARSProcessor.LLMExtracted.Destination
+- ACARSProcessor.LLMExtracted.EstimatedArrival
+- ACARSProcessor.LLMExtracted.Gate
+- ACARSProcessor.LLMExtracted.Origin
+- ACARSProcessor.LLMExtracted.Runway
+- ACARSProcessor.LLMModelFeedbackText
+- ACARSProcessor.LLMProcessedNumber
+- ACARSProcessor.LLMProcessedText
+- ACARSProcessor.LLMSummary
+- ACARSProcessor.LLMTranslation
+- ACARSProcessor.LLMYesNoQuestionAnswer
+- LLMAnnotator.Explanation
+- LLMAnnotator.Extracted.Destination
+- LLMAnnotator.Extracted.EstimatedArrival
+- LLMAnnotator.Extracted.Gate
+- LLMAnnotator.Extracted.Origin
+- LLMAnnotator.Extracted.Runway
+- LLMAnnotator.ModelFeedbackText
+- LLMAnnotator.ProcessedNumber
+- LLMAnnotator.ProcessedText
+- LLMAnnotator.Summary
+- LLMAnnotator.Translation
+- LLMAnnotator.YesNoQuestionAnswer

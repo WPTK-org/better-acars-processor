@@ -700,6 +700,56 @@ Steps:
                 - ADSBdbAnnotator.Route.Origin.Longitude
                 - ADSBdbAnnotator.Route.Origin.Municipality
                 - ADSBdbAnnotator.Route.Origin.Name
+        # Ask a language model to explain, translate, extract from or score the message. It runs after the other annotators.
+        LLM:
+            # Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1.
+            URL: http://127.0.0.1:11434/v1
+            # Model to use, by the service's name for it.
+            Model: qwen3:8b
+            # API key, if the service wants one.
+            APIKey: ""
+            # Your criteria or instructions for the model. More detail is better.
+            UserPrompt: Does this message talk about coffee makers or lavatories (shorthand LAV is sometimes used)?
+            # Replaces the built-in opening instructions, which are in the prompts folder of the source. The rules about the reply and about not trusting the message are always added.
+            SystemPrompt: ""
+            # Seconds a message may wait for its answer, waiting for a turn included, before it goes on without one. Unset means 10.
+            Timeout: 10
+            # Needed for a model that is not on this machine or a private network: accept that message text is sent there.
+            MessageTextLeavesThisMachine: false
+            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing.
+            ReasoningEffort: none
+            # Unset means 0, the most repeatable. -1 sends none, for services that only take their own.
+            Temperature: 0
+            # Message text is cut to this many characters. Unset means 4000.
+            MaxInputChars: 4000
+            # Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.
+            MaxOutputTokens: 0
+            # Only provide these fields to future steps.
+            SelectedFields:
+                - ACARSProcessor.LLMExplanation
+                - ACARSProcessor.LLMExtracted.Destination
+                - ACARSProcessor.LLMExtracted.EstimatedArrival
+                - ACARSProcessor.LLMExtracted.Gate
+                - ACARSProcessor.LLMExtracted.Origin
+                - ACARSProcessor.LLMExtracted.Runway
+                - ACARSProcessor.LLMModelFeedbackText
+                - ACARSProcessor.LLMProcessedNumber
+                - ACARSProcessor.LLMProcessedText
+                - ACARSProcessor.LLMSummary
+                - ACARSProcessor.LLMTranslation
+                - ACARSProcessor.LLMYesNoQuestionAnswer
+                - LLMAnnotator.Explanation
+                - LLMAnnotator.Extracted.Destination
+                - LLMAnnotator.Extracted.EstimatedArrival
+                - LLMAnnotator.Extracted.Gate
+                - LLMAnnotator.Extracted.Origin
+                - LLMAnnotator.Extracted.Runway
+                - LLMAnnotator.ModelFeedbackText
+                - LLMAnnotator.ProcessedNumber
+                - LLMAnnotator.ProcessedText
+                - LLMAnnotator.Summary
+                - LLMAnnotator.Translation
+                - LLMAnnotator.YesNoQuestionAnswer
       # Send the message to one or more receivers in this step
       Send:
         # Send messages through an Apprise API server, which can notify many services.

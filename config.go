@@ -550,6 +550,8 @@ type AnnotateStep struct {
 	Airline AirlineAnnotator
 	// Look up the aircraft and its flight's route at adsbdb.com.
 	ADSBdb ADSBdbAnnotator
+	// Ask a language model to explain, translate, extract from or score the message. It runs after the other annotators.
+	LLM LLMAnnotator
 }
 
 // PublicPosting marks a receiver that anyone can read.

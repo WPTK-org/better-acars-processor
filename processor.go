@@ -85,6 +85,8 @@ type pipeline struct {
 	// Set for a replay or dry run: receivers are not called, and in a replay
 	// neither are annotators.
 	noSend, noAnnotate bool
+	// Set for a dry replay, which runs the LLM annotator all the same.
+	askModels bool
 	// nil without the HTTP server.
 	feed *messageFeed
 }
@@ -149,8 +151,13 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 				break
 			}
 		}
-		if s.annotates && !p.noAnnotate {
+		switch {
+		case !s.annotates:
+		case !p.noAnnotate:
 			message.APMessage = s.Annotate.Annotate(p.state, message.APMessage)
+		case p.askModels:
+			// A replay looks nothing up, but a dry one asks the model.
+			message.APMessage = AnnotateStep{LLM: s.Annotate.LLM}.Annotate(p.state, message.APMessage)
 		}
 		if s.sends && p.noSend {
 			for _, r := range s.Send.modules() {
