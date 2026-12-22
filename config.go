@@ -118,6 +118,7 @@ func checkOptions(c Config) (errs error) {
 			errs = errors.Join(errs, fmt.Errorf("step %d: %w", i+1, err))
 		}
 	}
+	errs = errors.Join(errs, checkAfterRedaction(c))
 	for _, group := range c.moduleGroups() {
 		for _, m := range group.modules {
 			info := m.info()

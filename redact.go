@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"reflect"
 	"regexp"
@@ -387,6 +389,50 @@ func identifying(text string, own []finder) (spans []span) {
 		}
 	}
 	return spans
+}
+
+// checkAfterRedaction reports filters that cannot work once an earlier step
+// has taken the identifiers out: an exclude list would keep everything and a
+// cooldown would count nothing. A hash keeps the aircraft and flight apart but
+// matches no list.
+func checkAfterRedaction(c Config) (errs error) {
+	var removed, hashed bool
+	for i, step := range c.Steps {
+		var dead []string
+		if removed || hashed {
+			for _, f := range step.Filter.builtins() {
+				lists := f.listOptions()
+				delete(lists, "ExcludeLabels")
+				delete(lists, "WatchlistCategories")
+				for name, list := range lists {
+					if len(list) > 0 {
+						dead = append(dead, name)
+					}
+				}
+				for name, value := range map[string]string{"TailCode": f.TailCode, "FlightNumber": f.FlightNumber, "StationID": f.StationID} {
+					if value != "" {
+						dead = append(dead, name)
+					}
+				}
+			}
+			if cooldown := step.Filter.Cooldown; cooldown.Configured() && (removed || cooldown.By == "station") {
+				dead = append(dead, "Cooldown by "+cmp.Or(cooldown.By, "tail"))
+			}
+		}
+		if len(dead) > 0 {
+			slices.Sort(dead)
+			errs = errors.Join(errs, fmt.Errorf("step %d: %s cannot work after an earlier step has redacted the message: put it in that step or before it", i+1, strings.Join(slices.Compact(dead), ", ")))
+		}
+		if step.Redact.Enabled {
+			// The first step to redact decides what there is left to hash.
+			if !removed && step.Redact.Identifiers == "hash" {
+				hashed = true
+			} else {
+				removed, hashed = true, false
+			}
+		}
+	}
+	return errs
 }
 
 // redactedAfter tells whether a message that was redacted or not before the
