@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -237,4 +239,138 @@ func TestAdditionalConnectionsAreChecked(t *testing.T) {
 			t.Errorf("%s: %v, want an error about %s", name, err, tc.want)
 		}
 	}
+}
+
+// serve runs serveSenders on l until the test ends and gives the messages.
+func serve(t *testing.T, l net.Listener) chan string {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	got, done := make(chan string, 20), make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = serveSenders(ctx, "acars", l, func(b []byte) { got <- string(b) })
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	return got
+}
+
+func localListener(t *testing.T) net.Listener {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+// send connects if c is nil, writes text and waits for it to arrive.
+func send(t *testing.T, c net.Conn, address, text string, got chan string) net.Conn {
+	t.Helper()
+	if c == nil {
+		var err error
+		if c, err = net.Dial("tcp", address); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+	}
+	if _, err := io.WriteString(c, text+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case line := <-got:
+		if line != text {
+			t.Fatalf("got %q, want %q", line, text)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("%q did not arrive", text)
+	}
+	return c
+}
+
+// closedByPeer tells whether the other end closes c soon.
+func closedByPeer(c net.Conn) bool {
+	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, err := c.Read(make([]byte, 1))
+	return err != nil && !errors.Is(err, os.ErrDeadlineExceeded)
+}
+
+func TestTCPListenerCapsSenders(t *testing.T) {
+	old := maxSenders
+	t.Cleanup(func() { maxSenders = old })
+	maxSenders = 2
+	l := localListener(t)
+	got := serve(t, l)
+	address := l.Addr().String()
+	first := send(t, nil, address, "one", got)
+	send(t, nil, address, "two", got)
+	extra, err := net.Dial("tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = extra.Close() }()
+	if !closedByPeer(extra) {
+		t.Error("a sender over the limit was kept")
+	}
+	// A sender that leaves frees its place.
+	_ = first.Close()
+	for range 100 {
+		c, err := net.Dial("tcp", address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = c.Close() }()
+		_, _ = io.WriteString(c, "three\n")
+		select {
+		case <-got:
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	t.Error("no place was freed")
+}
+
+func TestTCPListenerDropsOnlySilentSenders(t *testing.T) {
+	old := senderIdleTimeout
+	t.Cleanup(func() { senderIdleTimeout = old })
+	senderIdleTimeout = time.Second
+	l := localListener(t)
+	got := serve(t, l)
+	silent, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = silent.Close() }()
+	busy := send(t, nil, l.Addr().String(), "first", got)
+	for range 8 {
+		time.Sleep(200 * time.Millisecond)
+		send(t, busy, "", "again", got)
+	}
+	if !closedByPeer(silent) {
+		t.Error("a silent sender was kept")
+	}
+}
+
+// flakyListener fails its second and third Accept.
+type flakyListener struct {
+	net.Listener
+	calls int
+}
+
+func (l *flakyListener) Accept() (net.Conn, error) {
+	l.calls++
+	if l.calls == 2 || l.calls == 3 {
+		return nil, errors.New("accept: too many open files")
+	}
+	return l.Listener.Accept()
+}
+
+func TestTCPListenerSurvivesAcceptErrors(t *testing.T) {
+	l := localListener(t)
+	got := serve(t, &flakyListener{Listener: l})
+	first := send(t, nil, l.Addr().String(), "one", got)
+	send(t, nil, l.Addr().String(), "two", got)
+	send(t, first, "", "three", got)
 }

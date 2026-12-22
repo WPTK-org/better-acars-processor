@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -18,6 +20,25 @@ const (
 	udpReceiveBuffer = 4 << 20
 )
 
+var (
+	// The most senders one TCP listener serves at once. A station has a few;
+	// the limit bounds what a stranger who reaches the port can use.
+	maxSenders = 32
+	// How long a TCP sender may send nothing before it is dropped. A decoder can
+	// be quiet all night, and one that has gone is found by TCP keep-alive.
+	senderIdleTimeout = 24 * time.Hour
+)
+
+// idleConn fails a read that waits longer than senderIdleTimeout.
+type idleConn struct{ net.Conn }
+
+func (c idleConn) Read(b []byte) (int, error) {
+	if err := c.SetReadDeadline(time.Now().Add(senderIdleTimeout)); err != nil {
+		return 0, err
+	}
+	return c.Conn.Read(b)
+}
+
 // listenTCP reads JSON lines from whoever connects to address until ctx is
 // cancelled.
 func listenTCP(ctx context.Context, name, address string, handle func([]byte)) {
@@ -28,30 +49,64 @@ func listenTCP(ctx context.Context, name, address string, handle func([]byte)) {
 
 // acceptSession listens once, until that fails or ctx is cancelled.
 func acceptSession(ctx context.Context, name, address string, handle func([]byte)) (bool, error) {
-	var received atomic.Bool
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", address)
 	if err != nil {
 		return false, err
 	}
+	return serveSenders(ctx, name, listener, handle)
+}
+
+// serveSenders serves whoever connects to listener until it is closed or ctx is
+// cancelled, and then closes it and every connection.
+func serveSenders(ctx context.Context, name string, listener net.Listener, handle func([]byte)) (bool, error) {
+	var received atomic.Bool
 	var connections sync.WaitGroup
 	defer connections.Wait()
-	// Cancelled before the wait, so that a failed listener closes what it
+	// Cancelled before the wait, so that a closed listener closes what it
 	// accepted.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer func() { _ = listener.Close() }()
 	defer context.AfterFunc(ctx, func() { _ = listener.Close() })()
 	log.Info(Success("listening for %s json on tcp %s", name, listener.Addr()))
+	places := make(chan struct{}, maxSenders)
+	refusing := false
+	wait := retryMin
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
-			return received.Load(), err
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				return received.Load(), err
+			}
+			// Such as too many open files: the senders connected are still fine.
+			log.Error(Attention("%s: unable to accept a sender, trying again in %s: %v", name, wait, err))
+			select {
+			case <-ctx.Done():
+				return received.Load(), err
+			case <-time.After(wait):
+			}
+			wait = min(2*wait, retryMax)
+			continue
+		}
+		wait = retryMin
+		select {
+		case places <- struct{}{}:
+			refusing = false
+		default:
+			// Said once, not for every attempt.
+			if !refusing {
+				log.Warn(Attention("%s: %d senders are connected, refusing %s and any more", name, maxSenders, conn.RemoteAddr()))
+			}
+			refusing = true
+			_ = conn.Close()
+			continue
 		}
 		log.Info(Success("%s sender %s connected", name, conn.RemoteAddr()))
 		connections.Go(func() {
+			defer func() { <-places }()
 			defer func() { _ = conn.Close() }()
 			defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
-			err := readLines(name, conn, func(line []byte) {
+			err := readLines(name, idleConn{conn}, func(line []byte) {
 				received.Store(true)
 				handle(line)
 			})
