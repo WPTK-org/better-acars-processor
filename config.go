@@ -46,20 +46,19 @@ func LoadConfig() (warnings []string, err error) {
 	}
 
 	// Replace environment variables, if present
+	warnings = unsetVariables(string(cb))
 	envEvalYaml, err := envsubst.EvalEnv(string(cb))
 	if err != nil {
-		return nil, fmt.Errorf("unable to replace environment variables: %w", err)
+		return warnings, fmt.Errorf("unable to replace environment variables: %w", err)
 	}
 
 	// Marshal the YAML config into the config struct
 	if err := yaml.Unmarshal([]byte(envEvalYaml), &config); err != nil {
-		return nil, fmt.Errorf("unable to read %s: %w", configFilePath, err)
+		return warnings, fmt.Errorf("unable to read %s: %w", configFilePath, err)
 	}
 
-	if err := checkOptions(config); err != nil {
-		return nil, fmt.Errorf("bad option in %s:\n%w", configFilePath, err)
-	}
-
+	// Every problem is reported, not only the first.
+	invalid := checkOptions(config)
 	renameOldOptions(&config)
 	applyDefaults(&config)
 
@@ -71,10 +70,7 @@ func LoadConfig() (warnings []string, err error) {
 	}
 
 	// Since the regexes will stay the same, compile them once rather than every time a regex step is called
-	if err := compileRegexes(config); err != nil {
-		return nil, fmt.Errorf("bad regex in %s:\n%w", configFilePath, err)
-	}
-	return nil, nil
+	return warnings, errors.Join(invalid, compileRegexes(config))
 }
 
 // checkOptions reports options with values that make no sense.

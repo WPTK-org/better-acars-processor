@@ -3,6 +3,8 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -61,4 +63,9 @@ Steps:
 	if empty := c.Steps[1].Send; empty.Webhook.Method != "" || empty.Mastodon.Visibility != "" {
 		t.Errorf("an unused receiver was filled in: %+v", empty)
 	}
+}
+
+// containing reports whether one of the messages contains part.
+func containing(messages []string, part string) bool {
+	return slices.ContainsFunc(messages, func(m string) bool { return strings.Contains(m, part) })
 }

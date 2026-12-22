@@ -28,6 +28,8 @@ The tagged commit must be on `main`. Release notes are in
   `Visibility` posts as `unlisted`, not with the account's own default.
 - The schema now says that Discord `Embed`, `FormatText` and `FormatTimestamps`
   are off when unset, which is what the program always did.
+- A `${VAR}` that is not set is still replaced with nothing, but is now
+  reported with its line number. Write `${VAR:-}` to say that is intended.
 
 ## Unreleased: outside calls, receivers and lookups
 
