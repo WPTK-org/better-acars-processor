@@ -56,3 +56,32 @@ func TestJSONLinesPathBesideConfig(t *testing.T) {
 	}
 	readFile(t, filepath.Join(filepath.Dir(configFilePath), "made-up.jsonl"))
 }
+
+// A line cut off by a failed write does not take the next one with it, and the
+// file is opened again after a write error.
+func TestJSONLinesAfterFailedWrite(t *testing.T) {
+	useConfig(t, Config{})
+	path := filepath.Join(t.TempDir(), "messages.jsonl")
+	if err := os.WriteFile(path, []byte(`{"cut":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := JSONLinesReceiver{Path: path}
+	state := newStore()
+	t.Cleanup(state.close)
+	if err := send(r, state, receivedMessage()); err != nil {
+		t.Fatal(err)
+	}
+	// The handle stops working.
+	file := keep(state, jsonLinesKey(path), func() *jsonLinesFile { return nil })
+	_ = file.file.Close()
+	if err := send(r, state, receivedMessage()); err == nil {
+		t.Error("no error from a closed file")
+	}
+	if err := send(r, state, receivedMessage()); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(readFile(t, path), "\n"), "\n")
+	if len(lines) != 3 || lines[0] != `{"cut":` || !strings.HasPrefix(lines[1], "{") || !strings.HasPrefix(lines[2], "{") {
+		t.Errorf("%q", lines)
+	}
+}

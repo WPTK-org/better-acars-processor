@@ -557,7 +557,7 @@ Steps:
             AllowUnredactedPublic: false
             # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
             Delay: 0s
-            # File each message is appended to, as one JSON object per line. It is made if it does not exist. A relative path to a new file starts at the config file's folder. The file is not rotated.
+            # File each message is appended to, as one JSON object per line. It is made if it does not exist. A relative path to a new file starts at the config file's folder. The file is not rotated, and it is held open: restart after moving or deleting it.
             Path: ./messages.jsonl
         # Post messages in a Matrix room.
         Matrix:
