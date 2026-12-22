@@ -68,6 +68,9 @@ The tagged commit must be on `main`. Release notes are in
   positions.
 - The program is larger and uses more memory, about 30 MB, for the decoder,
   which is loaded at the first message.
+- `Filter.Geofence` and `HTTPServer.Tracks` are new and off unless set. Both
+  need `ACARSProcessor.TailCode` and the position fields, so keep those in
+  `SelectedFields` if you use it.
 
 ## 3.0.0
 
