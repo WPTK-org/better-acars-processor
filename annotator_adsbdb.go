@@ -117,20 +117,22 @@ func (a ADSBdbAnnotator) ask(s *store, lifetime time.Duration, kind, id string, 
 		return err
 	}
 	pace := keep(s, limiterKey{base}, newLimiter)
-	body, err := lookup{
+	_, err = lookup{
 		req: req, lifetime: lifetime, missingLifetime: unknownLifetime,
 		gate: func() error { return pace.wait(adsbdbInterval, 0) },
-	}.get(s)
+	}.get(s, func(body []byte) error {
+		// Empty is what a 404 leaves: adsbdb does not know.
+		if len(body) == 0 {
+			return nil
+		}
+		return json.Unmarshal(body, &struct {
+			Response any `json:"response"`
+		}{out})
+	})
 	if err != nil {
 		pace.failed(err)
-		return err
 	}
-	if len(body) == 0 {
-		return nil
-	}
-	return json.Unmarshal(body, &struct {
-		Response any `json:"response"`
-	}{out})
+	return err
 }
 
 // lookUp finds what adsbdb knows. Either part may be empty.

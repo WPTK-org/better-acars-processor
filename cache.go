@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"maps"
 	"net/http"
 	"sync"
 	"time"
@@ -48,12 +49,19 @@ func (c *ttlCache[V]) put(key string, value V, lifetime time.Duration) {
 	c.lock.Lock()
 	defer c.lock.Unlock()
 	if len(c.entries) >= cacheSize {
-		clear(c.entries)
+		now := c.now()
+		maps.DeleteFunc(c.entries, func(_ string, entry cached[V]) bool { return !now.Before(entry.expires) })
+		// Nothing had expired: start again.
+		if len(c.entries) >= cacheSize {
+			clear(c.entries)
+		}
 	}
 	c.entries[key] = cached[V]{value, c.now().Add(lifetime)}
 }
 
-type replyKey struct{}
+// Each service has its own cache, so that one asked often does not push out
+// what another's answers, which are kept for longer.
+type replyKey struct{ host string }
 
 // lookup is one GET of a service that is asked about aircraft.
 type lookup struct {
@@ -66,14 +74,15 @@ type lookup struct {
 	gate func() error
 }
 
-// get returns the reply to l, from the cache if it can. Errors are not kept.
+// get returns the reply to l, from the cache if it can, once read has taken it.
+// Errors, and replies read refuses, are not kept.
 // shortcut: workers asking about the same new aircraft at once each send a
 // request.
-func (l lookup) get(s *store) ([]byte, error) {
-	cache := keep(s, replyKey{}, newTTLCache[[]byte])
+func (l lookup) get(s *store, read func([]byte) error) ([]byte, error) {
+	cache := keep(s, replyKey{l.req.URL.Host}, newTTLCache[[]byte])
 	key := l.req.URL.String()
 	if body, ok := cache.get(key); ok {
-		return body, nil
+		return body, read(body)
 	}
 	if l.gate != nil {
 		if err := l.gate(); err != nil {
@@ -84,7 +93,11 @@ func (l lookup) get(s *store) ([]byte, error) {
 	lifetime := l.lifetime
 	var status *statusError
 	if l.missingLifetime > 0 && errors.As(err, &status) && status.code == http.StatusNotFound {
-		body, err, lifetime = []byte{}, nil, l.missingLifetime
+		cache.put(key, []byte{}, l.missingLifetime)
+		return []byte{}, nil
+	}
+	if err == nil {
+		err = read(body)
 	}
 	if err != nil {
 		return nil, err

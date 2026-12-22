@@ -180,20 +180,17 @@ func (a ADSBProvidersAnnotator) ask(s *store, p ADSBProvider, service adsbServic
 		perDay = service.perDayWithKey
 	}
 	pace := keep(s, limiterKey{base}, newLimiter)
-	body, err := lookup{
-		req: req, lifetime: positionLifetime,
-		gate: func() error { return pace.wait(adsbInterval, perDay) },
-	}.get(s)
-	if err != nil {
-		pace.failed(err)
-		return nil, err
-	}
 	// readsb calls the list "ac" here and "aircraft" elsewhere.
 	var reply struct {
 		AC       []json.RawMessage `json:"ac"`
 		Aircraft []json.RawMessage `json:"aircraft"`
 	}
-	if err := json.Unmarshal(body, &reply); err != nil {
+	_, err = lookup{
+		req: req, lifetime: positionLifetime,
+		gate: func() error { return pace.wait(adsbInterval, perDay) },
+	}.get(s, func(body []byte) error { return json.Unmarshal(body, &reply) })
+	if err != nil {
+		pace.failed(err)
 		return nil, err
 	}
 	return readEntries(a.Name(), slices.Concat(reply.AC, reply.Aircraft)), nil

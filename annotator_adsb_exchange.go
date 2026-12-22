@@ -114,22 +114,20 @@ func (a ADSBExchangeAnnotator) position(s *store, kind, id string) (ac SingleAir
 	req.Header.Add(adsbapikeyheader, a.APIKey)
 
 	log.Debug(Aside("%s: making call to ads-b exchange", a.Name()))
-	body, err := lookup{req: req, lifetime: positionLifetime}.get(s)
+	var raw struct {
+		Aircraft []map[string]json.RawMessage `json:"ac"`
+	}
+	_, err = lookup{req: req, lifetime: positionLifetime}.get(s, func(body []byte) error {
+		if err := json.Unmarshal(body, &ac); err != nil {
+			return err
+		}
+		return json.Unmarshal(body, &raw)
+	})
 	if err != nil {
 		var status *statusError
 		if errors.As(err, &status) && (status.code == http.StatusUnauthorized || status.code == http.StatusForbidden) {
 			err = fmt.Errorf("%w, check APIKey", err)
 		}
-		return ac, nil, err
-	}
-	err = json.Unmarshal(body, &ac)
-	if err != nil {
-		return ac, nil, err
-	}
-	var raw struct {
-		Aircraft []map[string]json.RawMessage `json:"ac"`
-	}
-	if err := json.Unmarshal(body, &raw); err != nil {
 		return ac, nil, err
 	}
 	if len(raw.Aircraft) > 0 {

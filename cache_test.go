@@ -2,6 +2,8 @@ package main
 
 import (
 	"net/http"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -62,3 +64,74 @@ func TestTTLCacheExpiresAndIsBounded(t *testing.T) {
 		t.Errorf("%d entries, at most %d", len(c.entries), cacheSize)
 	}
 }
+
+// A reply that cannot be read, such as a captive portal's page, is not kept.
+func TestUnreadableRepliesAreNotCached(t *testing.T) {
+	for annotator, make := range map[string]func(*testing.T, *fakeServer) Annotator{
+		"adsb": func(t *testing.T, f *fakeServer) Annotator {
+			pointADSBAt(t, f)
+			return ADSBExchangeAnnotator{APIKey: "made-up"}
+		},
+		"providers": func(_ *testing.T, f *fakeServer) Annotator {
+			return ADSBProvidersAnnotator{Providers: []ADSBProvider{{Name: "adsb.fi", URL: f.URL}}}
+		},
+		"adsbdb":  func(_ *testing.T, f *fakeServer) Annotator { return ADSBdbAnnotator{Enabled: true, URL: f.URL} },
+		"tar1090": func(_ *testing.T, f *fakeServer) Annotator { return Tar1090Annotator{URL: f.URL} },
+	} {
+		f := answers(t, 200, "<html>Sign in to continue</html>")
+		a, s := make(t, f), newStore()
+		for range 2 {
+			if _, err := a.Annotate(s, receivedMessage()); err == nil {
+				t.Errorf("%s: no error", annotator)
+			}
+		}
+		if got := len(f.all()); got != 2 {
+			t.Errorf("%s: %d requests, want 2", annotator, got)
+		}
+	}
+}
+
+// A full cache drops what has expired before anything else.
+func TestFullCacheDropsExpiredEntriesFirst(t *testing.T) {
+	c, now := newTTLCache[int](), time.Now()
+	c.now = func() time.Time { return now }
+	c.put("long", 1, time.Hour)
+	for i := range cacheSize - 1 {
+		c.put(strconv.Itoa(i), i, time.Second)
+	}
+	now = now.Add(time.Minute)
+	c.put("new", 2, time.Minute)
+	if _, ok := c.get("long"); !ok {
+		t.Error("an entry still in date was dropped")
+	}
+	if len(c.entries) != 2 {
+		t.Errorf("%d entries, want 2", len(c.entries))
+	}
+}
+
+// Positions, of which there are many, must not push out adsbdb's answers.
+func TestPositionsDoNotEvictAdsbdb(t *testing.T) {
+	db, positions := adsbdbServer(t), answers(t, 200, `{}`)
+	s := newStore()
+	ask := func(base, id string) {
+		req, err := newRequest("GET", base+id, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := (lookup{req: req, lifetime: time.Hour}).get(s, readsAnything); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask(db.URL, "/v0/aircraft/N00001")
+	ask(positions.URL, "/first")
+	cache := keep(s, replyKey{strings.TrimPrefix(positions.URL, "http://")}, newTTLCache[[]byte])
+	for i := range cacheSize {
+		cache.put(strconv.Itoa(i), nil, time.Hour)
+	}
+	ask(db.URL, "/v0/aircraft/N00001")
+	if got := len(db.all()); got != 1 {
+		t.Errorf("%d requests to adsbdb, want 1", got)
+	}
+}
+
+func readsAnything([]byte) error { return nil }
