@@ -146,15 +146,19 @@ func matching(pattern string) finder {
 	return func(text string) []span { return find(text, exp) }
 }
 
-var digitRun = regexp.MustCompile(`[0-9]+`)
+var numberAndLetters = regexp.MustCompile(`([0-9]+)([A-Za-z]*)`)
 
 // numberRun finds number where no digit is next to it, however many zeros pad
-// it.
+// it: its digits alone, or with the letters it ends in.
 func numberRun(number string) finder {
 	return func(text string) (spans []span) {
-		for _, at := range find(text, digitRun) {
-			if strings.TrimLeft(text[at.start:at.end], "0") == number {
-				spans = append(spans, at)
+		for _, at := range numberAndLetters.FindAllStringSubmatchIndex(text, -1) {
+			digits := strings.TrimLeft(text[at[2]:at[3]], "0")
+			switch {
+			case digits == number:
+				spans = append(spans, span{at[2], at[3]})
+			case strings.EqualFold(digits+text[at[4]:at[5]], number):
+				spans = append(spans, span{at[0], at[1]})
 			}
 		}
 		return spans

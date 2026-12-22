@@ -126,3 +126,17 @@ func TestMasksLeaveOrdinaryTextAlone(t *testing.T) {
 		}
 	}
 }
+
+// The number is also hidden alone when it ends in letters.
+func TestOwnSuffixedNumberIsHidden(t *testing.T) {
+	useConfig(t, Config{})
+	for _, c := range []struct{ flight, text, secret string }{
+		{"EZY38HK", "CALLSIGN 38HK CHECK IN", "38HK"},
+		{"EZY38HK", "CALLSIGN 038hk CHECK IN", "38hk"},
+		{"BAW123A", "AS 123A NOW", "123A"},
+		{"BAW123", "AS 123A NOW", "123"},
+	} {
+		sent := sentText(t, &ACARSMessage{FlightNumber: c.flight, MessageText: c.text}, RedactStep{Enabled: true})
+		assertHidden(t, c.text, sent, c.secret)
+	}
+}
