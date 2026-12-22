@@ -4,6 +4,7 @@ go 1.27.5
 
 require (
 	github.com/adrg/strutil v0.3.1
+	github.com/eclipse/paho.golang v0.24.0
 	github.com/fatih/color v1.19.0
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/invopop/jsonschema v0.14.0
@@ -39,6 +40,7 @@ require (
 	github.com/pb33f/ordered-map/v2 v2.3.2 // indirect
 	github.com/tomnomnom/linkheader v0.0.0-20250811210735-e5fe3b51442e // indirect
 	go.yaml.in/yaml/v2 v2.4.2 // indirect
+	golang.org/x/net v0.58.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	gopkg.in/check.v1 v1.0.0-20201130134442-10cb98267c6c // indirect

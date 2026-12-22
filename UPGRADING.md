@@ -41,6 +41,11 @@ The tagged commit must be on `main`. Release notes are in
 - New receiver `Apprise` posts to an [Apprise API](https://github.com/caronc/apprise-api)
   server you run, with a saved `ConfigKey` or a list of `URLs`. `@` in the text
   is broken up, and the body is cut at 8000 characters.
+- New receiver `MQTT` publishes each message as JSON to `<TopicPrefix>/message`
+  and keeps `online` or `offline` in the retained `<TopicPrefix>/status`, with a
+  Last Will. The broker must speak MQTT 5. `HomeAssistant: true` also announces
+  an event entity through MQTT discovery, at the first message and again when
+  Home Assistant starts.
 
 ## Unreleased: one message path
 

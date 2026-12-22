@@ -535,6 +535,28 @@ Steps:
             Delay: 0s
             # File each message is appended to, as one JSON object per line. It is made if it does not exist. A relative path to a new file starts at the config file's folder. The file is not rotated.
             Path: ./messages.jsonl
+        # Publish messages to an MQTT broker, and announce them to Home Assistant.
+        MQTT:
+            # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.
+            Public: false
+            # Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.
+            AllowUnredactedPublic: false
+            # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
+            Delay: 0s
+            # The broker, which must speak MQTT 5 (Mosquitto 1.6 or later does). Use mqtt:// or, for TLS, mqtts://, with the port.
+            Broker: mqtt://broker:1883
+            # User name, if the broker asks for one.
+            Username: ""
+            # Password that goes with Username.
+            Password: ""
+            # The client ID to connect with. Unset makes a new one at each start.
+            ClientID: ""
+            # Messages are published as JSON to <TopicPrefix>/message, and <TopicPrefix>/status holds online or offline.
+            TopicPrefix: better-acars-processor
+            # MQTT quality of service: 0, 1 or 2.
+            QoS: 0
+            # Announce an event entity to Home Assistant through MQTT discovery, under the homeassistant prefix. It appears once the first message is sent.
+            HomeAssistant: false
         # Create posts with messages using Mastodon.
         Mastodon:
             # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.

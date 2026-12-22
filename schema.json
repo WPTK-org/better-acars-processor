@@ -1347,6 +1347,69 @@
         "Path"
       ]
     },
+    "MQTTReceiver": {
+      "properties": {
+        "Public": {
+          "type": "boolean",
+          "description": "Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.",
+          "default": false
+        },
+        "AllowUnredactedPublic": {
+          "type": "boolean",
+          "description": "Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.",
+          "default": false
+        },
+        "Delay": {
+          "type": "string",
+          "description": "How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.",
+          "default": "0s",
+          "examples": [
+            "5m"
+          ]
+        },
+        "Broker": {
+          "type": "string",
+          "description": "The broker, which must speak MQTT 5 (Mosquitto 1.6 or later does). Use mqtt:// or, for TLS, mqtts://, with the port.",
+          "examples": [
+            "mqtt://broker:1883"
+          ]
+        },
+        "Username": {
+          "type": "string",
+          "description": "User name, if the broker asks for one."
+        },
+        "Password": {
+          "type": "string",
+          "description": "Password that goes with Username."
+        },
+        "ClientID": {
+          "type": "string",
+          "description": "The client ID to connect with. Unset makes a new one at each start."
+        },
+        "TopicPrefix": {
+          "type": "string",
+          "description": "Messages are published as JSON to \u003cTopicPrefix\u003e/message, and \u003cTopicPrefix\u003e/status holds online or offline.",
+          "default": "better-acars-processor"
+        },
+        "QoS": {
+          "type": "integer",
+          "maximum": 2,
+          "minimum": 0,
+          "description": "MQTT quality of service: 0, 1 or 2.",
+          "default": 0
+        },
+        "HomeAssistant": {
+          "type": "boolean",
+          "description": "Announce an event entity to Home Assistant through MQTT discovery, under the homeassistant prefix. It appears once the first message is sent.",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Broker"
+      ]
+    },
     "MastodonReceiver": {
       "properties": {
         "Public": {
@@ -1496,6 +1559,10 @@
         "JSONLines": {
           "$ref": "#/$defs/JSONLinesReceiver",
           "description": "Append messages to a JSON Lines file."
+        },
+        "MQTT": {
+          "$ref": "#/$defs/MQTTReceiver",
+          "description": "Publish messages to an MQTT broker, and announce them to Home Assistant."
         },
         "Mastodon": {
           "$ref": "#/$defs/MastodonReceiver",
