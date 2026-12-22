@@ -56,7 +56,7 @@ type LLMEndpoint struct {
 	// Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.
 	MaxOutputTokens int `json:",omitempty" jsonschema:"default=0,minimum=0" default:"0"`
 
-	// When the message in hand arrived, which the pipeline sets.
+	// The since of the message in hand, which the pipeline sets.
 	received time.Time
 }
 
@@ -422,9 +422,8 @@ func (st *llmState) call(e LLMEndpoint, body []byte, maxTokens int) (string, err
 		timeout = time.Duration(e.Timeout) * time.Second
 	}
 	// Calls are made in the message workers: without this a slow model lets the
-	// queue back up until it drops messages. A replay reads no faster than it
-	// processes, so waits are expected there.
-	if st.report == nil && !e.received.IsZero() && time.Since(e.received) > timeout {
+	// queue back up until it drops messages.
+	if !e.received.IsZero() && time.Since(e.received) > timeout {
 		return "", fmt.Errorf("%w: the message has waited more than %s since it arrived", errNotAsked, timeout)
 	}
 	// Covers the wait for a turn too.

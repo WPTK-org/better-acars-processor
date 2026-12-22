@@ -29,7 +29,7 @@ type messageQueue struct {
 	untagged sync.Map
 
 	mu      sync.Mutex
-	pending []rowRef
+	pending []pendingRow
 	wake    chan struct{}
 	// Closed when feed returns.
 	fed chan struct{}
@@ -40,6 +40,12 @@ type messageQueue struct {
 	// closed, once the database is, under gate.
 	gate   sync.RWMutex
 	closed bool
+}
+
+// pendingRow is a saved message waiting for room, with its item's since.
+type pendingRow struct {
+	rowRef
+	since time.Time
 }
 
 func newMessageQueue(size int) *messageQueue {
@@ -75,7 +81,7 @@ func (q *messageQueue) add(item APMessageQeueueItem) {
 	// wait: without an enabled one the message is dropped.
 	ref := item.Message.row().ref
 	if config.ACARSProcessorSettings.Database.Enabled && ref.id != 0 {
-		q.later(ref)
+		q.wait(pendingRow{ref, item.since})
 		return
 	}
 	forget(item.Message)
@@ -93,9 +99,16 @@ func forget(message Message) {
 	}
 }
 
+// later queues messages left over from the last run.
 func (q *messageQueue) later(refs ...rowRef) {
+	for _, ref := range refs {
+		q.wait(pendingRow{rowRef: ref})
+	}
+}
+
+func (q *messageQueue) wait(row pendingRow) {
 	q.mu.Lock()
-	q.pending = append(q.pending, refs...)
+	q.pending = append(q.pending, row)
 	q.mu.Unlock()
 	select {
 	case q.wake <- struct{}{}:
@@ -110,15 +123,15 @@ func (q *messageQueue) depth() int {
 	return len(q.messages) + len(q.pending)
 }
 
-func (q *messageQueue) next() (ref rowRef, ok bool) {
+func (q *messageQueue) next() (row pendingRow, ok bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if len(q.pending) == 0 {
-		return ref, false
+		return row, false
 	}
-	ref = q.pending[0]
+	row = q.pending[0]
 	q.pending = q.pending[1:]
-	return ref, true
+	return row, true
 }
 
 // feed moves pending messages into the queue as there is room, until ctx is
@@ -126,7 +139,7 @@ func (q *messageQueue) next() (ref rowRef, ok bool) {
 func (q *messageQueue) feed(ctx context.Context) {
 	defer close(q.fed)
 	for ctx.Err() == nil {
-		ref, ok := q.next()
+		row, ok := q.next()
 		if !ok {
 			select {
 			case <-ctx.Done():
@@ -134,6 +147,7 @@ func (q *messageQueue) feed(ctx context.Context) {
 			}
 			continue
 		}
+		ref := row.rowRef
 		item, err := loadSaved(ref)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			log.Error(Attention("saved message %d is gone: %v", ref.id, err))
@@ -142,13 +156,14 @@ func (q *messageQueue) feed(ctx context.Context) {
 		if err != nil {
 			log.Error(Attention("unable to load saved message %d, trying again: %v", ref.id, err))
 			// Behind the others, so one bad row does not hold them all.
-			q.later(ref)
+			q.wait(row)
 			select {
 			case <-ctx.Done():
 			case <-time.After(loadRetry):
 			}
 			continue
 		}
+		item.since = row.since
 		select {
 		case <-ctx.Done():
 		case q.messages <- item:

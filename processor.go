@@ -135,10 +135,7 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 		// Make it human-friendly
 		stepNum++
 		// s is a copy, so this is this message's alone.
-		if message.Message != nil {
-			at := *message.Message.row().created
-			s.Filter.LLM.received, s.Annotate.LLM.received = at, at
-		}
+		s.Filter.LLM.received, s.Annotate.LLM.received = message.since, message.since
 		if s.filters {
 			name, filter, err := s.Filter.Filter(p.state, message.APMessage)
 			if err != nil {

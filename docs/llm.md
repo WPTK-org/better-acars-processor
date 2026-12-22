@@ -98,7 +98,12 @@ and the annotator adds nothing.
   for a turn included.
 - A live message that has already waited longer than `Timeout` since it arrived,
   in the queue or on earlier steps, is not sent to the model, so a backlog
-  clears at full speed. A replay is exempt.
+  clears at full speed. That includes one kept in the database because the
+  queue was full.
+- A message saved by an earlier run (a failed send, a stop, a restart with a
+  backlog) is asked about however old it is, as is each message of a replay.
+  After a restart the saved ones come first, one after another, so new messages
+  behind a long backlog can wait past `Timeout` and go on without the model.
 - `ACARSProcessorSettings.LLM.MaxConcurrentCalls` (1) is how many calls run at
   once.
 - After 5 failed calls in a row, a model is asked at most once a minute until it

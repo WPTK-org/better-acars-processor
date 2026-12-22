@@ -59,6 +59,8 @@ func replay(path string, out io.Writer) int {
 		if at := item.Message.summary().at; !at.IsZero() {
 			recorded = at
 		}
+		// The file is read no faster than this processes it.
+		item.since = time.Time{}
 		recoverProcessing(item, p.process)
 		markProcessed(item)
 	}

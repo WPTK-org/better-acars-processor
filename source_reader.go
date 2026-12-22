@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -111,7 +112,7 @@ func ingest(source, tag string, line []byte, q *messageQueue, enqueue func(APMes
 		countDropped(source, reason)
 		return
 	}
-	item := APMessageQeueueItem{Message: message, APMessage: message.Prepare(), Raw: line}
+	item := APMessageQeueueItem{Message: message, APMessage: message.Prepare(), Raw: line, since: time.Now()}
 	if config.forwards() {
 		*message.row().raw = string(line)
 	}

@@ -56,6 +56,9 @@ type APMessageQeueueItem struct {
 	APMessage
 	// The line the message came from, as received.
 	Raw []byte
+	// When this run received the message. Zero for one that may wait: it was
+	// left over from an earlier run or send attempt, or a replay reads it.
+	since time.Time
 }
 
 // addCommonFields adds what both kinds have, from each kind's own values.

@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -232,7 +234,7 @@ func TestSelectedFieldsDropLLMFields(t *testing.T) {
 }
 
 // A live message that already waited longer than Timeout is not asked about, so
-// a backlog drains at full speed. A replay's waits are expected.
+// a backlog drains at full speed. One that may wait is.
 func TestLLMBacklogGoesOnWithoutTheModel(t *testing.T) {
 	s := llmEnv(t, LLMSettings{})
 	server := fakeModel(t, no)
@@ -241,11 +243,13 @@ func TestLLMBacklogGoesOnWithoutTheModel(t *testing.T) {
 	p := newPipeline([]ProcessingStep{{Filter: FilterStep{LLM: f}, Annotate: AnnotateStep{LLM: a}}}, s)
 	run := func(waited time.Duration) int {
 		before := len(server.all())
-		saved := &ACARSMessage{}
-		saved.CreatedAt = time.Now().Add(-waited)
 		m := receivedMessage()
 		m[ACARSProcessorPrefix+"MessageText"] = waited.String()
-		p.process(APMessageQeueueItem{Message: saved, APMessage: m})
+		var since time.Time
+		if waited >= 0 {
+			since = time.Now().Add(-waited)
+		}
+		p.process(APMessageQeueueItem{Message: &ACARSMessage{}, APMessage: m, since: since})
 		return len(server.all()) - before
 	}
 	if n := run(2 * time.Second); n != 0 {
@@ -254,9 +258,8 @@ func TestLLMBacklogGoesOnWithoutTheModel(t *testing.T) {
 	if n := run(0); n != 2 {
 		t.Errorf("a new message: %d requests", n)
 	}
-	llmStateOf(s).report = func(string) {}
-	if n := run(time.Hour); n != 2 {
-		t.Errorf("in a replay: %d requests", n)
+	if n := run(-1); n != 2 {
+		t.Errorf("one that may wait: %d requests", n)
 	}
 }
 
@@ -294,6 +297,54 @@ func TestLLMBreakerIgnoresWhatContentCauses(t *testing.T) {
 		}
 		if n := len(server.all()); n != tc.requests {
 			t.Errorf("%s: %d requests, want %d", name, n, tc.requests)
+		}
+	}
+}
+
+// A saved message from an earlier run or send attempt is old by nature, and is
+// still asked about. One that overflowed to the database in this run waited here
+// like any other, and is not.
+func TestLLMSavedMessagesAndTheWait(t *testing.T) {
+	s := llmEnv(t, LLMSettings{})
+	openDB(t, filepath.Join(t.TempDir(), "queue.db"))
+	if err := migrate(); err != nil {
+		t.Fatal(err)
+	}
+	server := fakeModel(t, yes)
+	f := llmFilter(server.URL)
+	f.Timeout, f.FilterOnFailure = 1, true
+	p := newPipeline([]ProcessingStep{{Filter: FilterStep{LLM: f}}}, s)
+	q := newMessageQueue(1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer func() { cancel(); <-q.fed }()
+	go q.feed(ctx)
+	asked := func() int {
+		before := len(server.all())
+		p.process(<-q.messages)
+		return len(server.all()) - before
+	}
+
+	old := &ACARSMessage{MessageText: "FROM THE LAST RUN"}
+	old.CreatedAt = time.Now().Add(-time.Hour)
+	if err := db.Create(old).Error; err != nil {
+		t.Fatal(err)
+	}
+	refs, err := backlog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.later(refs...)
+	if n := asked(); n != 1 {
+		t.Errorf("from the last run: %d requests", n)
+	}
+
+	for _, text := range []string{"FIRST", "OVERFLOWS"} {
+		ingest("test", "", []byte(`{"timestamp":1600000000,"label":"H1","tail":"N00001","text":"`+text+`"}`), q, q.add)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	for _, name := range []string{"queued", "overflowed"} {
+		if n := asked(); n != 0 {
+			t.Errorf("%s in this run and waited: %d requests", name, n)
 		}
 	}
 }
