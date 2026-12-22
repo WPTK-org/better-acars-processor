@@ -712,7 +712,8 @@
         }
       },
       "additionalProperties": false,
-      "type": "object"
+      "type": "object",
+      "minProperties": 1
     },
     "ReceiverStep": {
       "properties": {

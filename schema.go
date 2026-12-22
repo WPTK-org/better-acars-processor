@@ -345,3 +345,9 @@ func extractStructFieldComments() (commentMap, error) {
 
 	return comments, nil
 }
+
+// A step with nothing in it does nothing.
+func (ProcessingStep) JSONSchemaExtend(j *jsonschema.Schema) {
+	one := uint64(1)
+	j.MinProperties = &one
+}

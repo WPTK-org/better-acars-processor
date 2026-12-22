@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -107,5 +108,20 @@ func TestExampleConfigPointerValues(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("example lacks %q", want)
 		}
+	}
+}
+
+// An empty step is flagged by editors.
+func TestSchemaRejectsEmptyStep(t *testing.T) {
+	var schema struct {
+		Defs map[string]struct {
+			MinProperties int `json:"minProperties"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal([]byte(readFile(t, "schema.json")), &schema); err != nil {
+		t.Fatal(err)
+	}
+	if got := schema.Defs["ProcessingStep"].MinProperties; got != 1 {
+		t.Errorf("minProperties = %d, want 1", got)
 	}
 }
