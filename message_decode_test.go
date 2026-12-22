@@ -53,3 +53,14 @@ func TestFlattenEveryKind(t *testing.T) {
 		t.Errorf("got %#v, want %#v", got, want)
 	}
 }
+
+// A frequency that is not exact in binary must not lose a hertz.
+func TestFrequencyHzIsRounded(t *testing.T) {
+	useConfig(t, Config{})
+	for mhz, want := range map[float64]int{131.825: 131825000, 131.55: 131550000, 129.125: 129125000, 136.975: 136975000, 130.025: 130025000, 128.003: 128003000} {
+		got := ACARSMessage{FrequencyMHz: mhz}.Prepare()[ACARSProcessorPrefix+"FrequencyHz"]
+		if got != want {
+			t.Errorf("%v MHz = %v Hz, want %d", mhz, got, want)
+		}
+	}
+}
