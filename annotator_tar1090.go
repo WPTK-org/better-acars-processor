@@ -112,6 +112,10 @@ func NormalizeAircraftRegistration(reg string) string {
 // Wrapper around the SingleAircraftQueryByRegistration API
 func (a Tar1090Annotator) SingleAircraftQueryByRegistration(reg string) (aircraft TJSONAircraft, source map[string]json.RawMessage, err error) {
 	reg = NormalizeAircraftRegistration(reg)
+	if reg == "" {
+		// It would match every aircraft without a registration.
+		return aircraft, nil, nil
+	}
 	address, err := url.Parse(a.URL)
 	if err != nil {
 		return aircraft, nil, redactError(err)

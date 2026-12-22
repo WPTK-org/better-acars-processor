@@ -247,3 +247,16 @@ func TestADSBExchangeTailInURL(t *testing.T) {
 		}
 	}
 }
+
+// A tail code of punctuation only is not the registration of an aircraft that
+// has none.
+func TestTar1090PunctuationTailMatchesNothing(t *testing.T) {
+	f := serveJSON(t, `{"aircraft":[{"hex":"abc123","squawk":"1200"}]}`)
+	m, err := Tar1090Annotator{URL: f.URL}.Annotate(APMessage{ACARSProcessorPrefix + "TailCode": "-"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := m["Tar1090Annotator.Squawk"]; ok {
+		t.Errorf("matched an aircraft without a registration, squawk %v", got)
+	}
+}
