@@ -19,7 +19,7 @@ const (
 	aircraftLifetime = 24 * time.Hour
 	routeLifetime    = 6 * time.Hour
 	unknownLifetime  = time.Hour
-	adsbdbCredit     = "Data: adsbdb https://www.adsbdb.com"
+	adsbdbCredit     = "Data: adsbdb https://www.adsbdb.com" //nolint:gosec // a credit line, not a credential
 )
 
 type ADSBdbAnnotator struct {

@@ -164,7 +164,7 @@ func serviceURL(base string, path ...string) (string, error) {
 	for i := range path {
 		path[i] = url.PathEscape(path[i])
 	}
-	return u.JoinPath(path...).String(), nil
+	return u.JoinPath(path...).String(), nil //nolint:gosec // each part is escaped above, and the host is from the config
 }
 
 // ask makes one lookup of the v2 API that ADS-B Exchange started and the free

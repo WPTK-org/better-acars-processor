@@ -674,7 +674,7 @@ func SplitOnCommonWordSeparators(r rune) bool {
 // NonZeroFields returns all struct field names that are non-zero.
 func NonZeroFields(v interface{}) []string {
 	val := reflect.ValueOf(v)
-	if val.Kind() == reflect.Ptr {
+	if val.Kind() == reflect.Pointer {
 		val = val.Elem()
 	}
 	if val.Kind() != reflect.Struct {
