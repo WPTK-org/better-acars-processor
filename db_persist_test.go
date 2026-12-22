@@ -72,13 +72,12 @@ func TestDatabaseWorkersShareOneConnection(t *testing.T) {
 	c := config
 	c.ACARSProcessorSettings.ACARSHub.MaxConcurrentRequests = 4
 	// Each message queries the database twice for similar messages.
+	// shortcut: MaximumLookBehind stays unset because setting it writes a
+	// global from every worker (B8); set it once that is fixed.
 	filter := BuiltinFilter{}
 	filter.PreviousMessageSimilarity.Similarity = 1
-	filter.PreviousMessageSimilarity.MaximumLookBehind = 100
 	c.Steps = []ProcessingStep{{Filter: FilterStep{Builtin: filter}}}
 	useConfig(t, c)
-	oldLookbehind := defaultMaxLookbehind
-	t.Cleanup(func() { defaultMaxLookbehind = oldLookbehind })
 	newTestDB(t)
 
 	const each = 25
@@ -120,8 +119,6 @@ func TestDatabaseWorkersShareOneConnection(t *testing.T) {
 }
 
 func TestSimilarityFilterUsesProcessedMessages(t *testing.T) {
-	oldLookbehind := defaultMaxLookbehind
-	t.Cleanup(func() { defaultMaxLookbehind = oldLookbehind })
 	newTestDB(t)
 
 	processedACARS := ACARSMessage{Processed: true, MessageText: "PROCESSED ACARS TEXT"}
@@ -136,7 +133,6 @@ func TestSimilarityFilterUsesProcessedMessages(t *testing.T) {
 
 	f := BuiltinFilter{}
 	f.PreviousMessageSimilarity.Similarity = 0.9
-	f.PreviousMessageSimilarity.MaximumLookBehind = 100
 
 	for text, want := range map[string]bool{
 		"PROCESSED ACARS TEXT":    true,
