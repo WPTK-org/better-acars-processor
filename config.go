@@ -49,6 +49,11 @@ func LoadConfig() (warnings []string, err error) {
 
 	// Replace environment variables, if present
 	warnings = unsetVariables(string(cb))
+	if workDir, err := os.Getwd(); err == nil {
+		if notice := oldConfigNotice(configFilePath, workDir); notice != "" {
+			warnings = append(warnings, notice)
+		}
+	}
 	envEvalYaml, err := envsubst.EvalEnv(string(cb))
 	if err != nil {
 		return warnings, fmt.Errorf("unable to replace environment variables: %w", err)

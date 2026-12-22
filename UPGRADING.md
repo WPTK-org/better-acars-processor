@@ -14,6 +14,36 @@ release leaves it alone. Any other `v*` tag name fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Unreleased: container
+
+- The container runs as user `10001`, not root, and works in `/data`. It reads
+  `/data/config.yaml`, and a new database with a relative path is created in
+  `/data`.
+- Mount a folder at `/data` instead of the file at `/config.yaml`, and give it
+  to that user. With your config and any database in `./data`:
+
+  ```bash
+  sudo chown -R 10001:10001 ./data
+  ```
+
+  ```yaml
+  volumes:
+    - ./data:/data
+  ```
+
+  If you keep the database somewhere else (an absolute `SQLiteDatabasePath`),
+  `chown` that folder too: a volume that the old image wrote belongs to root,
+  and the program cannot open it. Files named by `file:` settings, and Compose
+  secrets, must be readable by user 10001. For a named volume:
+
+  ```bash
+  docker run --rm -v yourvolume:/data alpine chown -R 10001:10001 /data
+  ```
+
+- A config still mounted at `/config.yaml` is read, with a warning, when there
+  is no `/data/config.yaml`. A database mounted at `/messages.db` is still
+  found then, but not once the config moves: move it into the data folder too.
+
 ## Unreleased: one message path
 
 - The startup warning that a webhook template "puts a value in without json" no

@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -51,5 +52,28 @@ func TestBesideConfig(t *testing.T) {
 	touch(t, "messages.db")
 	if got := besideConfig("./messages.db"); got != "./messages.db" {
 		t.Errorf("existing database: %q", got)
+	}
+}
+
+// The image used to read /config.yaml. One still mounted there is read, with a
+// warning, and a new database goes to the folder the program can write.
+func TestOldContainerConfigPlace(t *testing.T) {
+	for _, c := range []struct {
+		config, workDir string
+		warns           bool
+	}{
+		{"/config.yaml", "/data", true},
+		{"config.yaml", "/data", false},
+		{"/data/config.yaml", "/data", false},
+		{"/config.yaml", "/", false},
+		{"/config.yaml", "/home/someone", false},
+	} {
+		notice := oldConfigNotice(c.config, c.workDir)
+		if (notice != "") != c.warns {
+			t.Errorf("%s in %s: notice %q", c.config, c.workDir, notice)
+		}
+		if c.warns && !strings.Contains(notice, "/data/config.yaml") {
+			t.Errorf("the notice does not say where to move it: %q", notice)
+		}
 	}
 }

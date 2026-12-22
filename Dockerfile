@@ -1,21 +1,25 @@
-FROM golang:1.27-alpine AS build
-
-LABEL org.opencontainers.image.source="https://github.com/WPTK-org/better-acars-processor"
+FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS build
 
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG DATE=unknown
 
-WORKDIR /
+WORKDIR /src
 COPY . ./
 
-RUN apk add \
-    git \
-    && CGO_ENABLED=0 go build -o /better-acars-processor \
-        -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" .
+RUN CGO_ENABLED=0 go build -o /out/better-acars-processor \
+        -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" . \
+    && mkdir /out/data
 
-FROM alpine
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
-COPY --from=build /better-acars-processor /
+LABEL org.opencontainers.image.source="https://github.com/WPTK-org/better-acars-processor"
+
+# The program stays in / and works in /data: config.yaml and the database are
+# read from there.
+COPY --from=build /out/better-acars-processor /better-acars-processor
+COPY --from=build --chown=10001:10001 /out/data /data
+WORKDIR /data
+USER 10001:10001
 
 CMD ["/better-acars-processor"]
