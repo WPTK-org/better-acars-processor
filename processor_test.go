@@ -81,7 +81,7 @@ func TestRunStopsDuringStartup(t *testing.T) {
 
 func TestRunReportsAFailedStart(t *testing.T) {
 	failed := errors.New("made up")
-	if err := run(context.Background(), func() error { return failed }); err != failed {
+	if err := run(context.Background(), func() error { return failed }); !errors.Is(err, failed) {
 		t.Errorf("error = %v", err)
 	}
 }
