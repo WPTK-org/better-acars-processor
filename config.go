@@ -113,7 +113,7 @@ type ACARSProcessorDatabaseConfig struct {
 	Type string `json:"" jsonschema:"example=sqlite,example=mariadb" default:"sqlite"`
 	// Connection string (if using an external database)
 	ConnectionString string `json:",omitempty" jsonschema:"example=user:pass@tcp(127.0.0.1:3306)/dbname?charset=utf8mb4&parseTime=True&loc=Local" default:"user:pass@tcp(127.0.0.1:3306)/dbname?charset=utf8mb4&parseTime=True&loc=Local"`
-	// Path to the database file (if using SQLITE). If set to an empty string (""), database will be in-memory only.
+	// Path to the database file (if using SQLITE). Unset or "" means ./messages.db; ":memory:" keeps the database in memory.
 	SQLiteDatabasePath string `json:",omitempty" jsonschema:"default=./messages.db" default:"./messages.db"`
 }
 
@@ -129,8 +129,8 @@ type ACARSHubConfig struct {
 }
 
 type ACARSJSONConnection struct {
-	// IP or DNS to your ACARSHub instance serving JSON data from a particular port.
-	Host string `jsonschema:"required,default=acarshub" default:"acarshub"`
+	// IP or DNS name of the service serving JSON data on the port, usually acars_router.
+	Host string `jsonschema:"required,default=acars_router" default:"acars_router"`
 }
 
 type ACARSConnectionConfig struct {
