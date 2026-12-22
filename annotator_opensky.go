@@ -24,8 +24,23 @@ const (
 	openskyRetryHeader     = "X-Rate-Limit-Retry-After-Seconds"
 )
 
-// Where an API client gets its token. Tests replace it.
-var openskyTokenURL = "https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token" //nolint:gosec // an address, not a credential
+// Where an API client gets its token, and the only domain the token is sent
+// to. Tests replace both.
+var (
+	openskyTokenURL = "https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token" //nolint:gosec // an address, not a credential
+	openskyDomain   = "opensky-network.org"
+)
+
+// isOpenSky tells whether base is OpenSky's own, which alone may be sent the
+// account's token.
+func isOpenSky(base string) bool {
+	u, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == openskyDomain || strings.HasSuffix(host, "."+openskyDomain)
+}
 
 type OpenSkyAnnotator struct {
 	// Look up the aircraft's position by its ICAO address at the OpenSky Network. Its terms allow non-profit research and education, not commercial use, and not passing the data on: read THIRD_PARTY_DATA.md first. Without an account about 100 aircraft a day can be asked about.
@@ -38,7 +53,7 @@ type OpenSkyAnnotator struct {
 	ReferenceGeolocation string `json:",omitempty" default:"35.6244416,139.7753782"`
 	// Start even though a receiver is Public and would be sent OpenSky's data. Only with OpenSky's permission.
 	AllowPublicRepost bool `json:",omitempty" jsonschema:"default=false" default:"false"`
-	// Base URL, if not OpenSky's own.
+	// Base URL, if not OpenSky's own. The account is not used for a host outside opensky-network.org.
 	URL string `json:",omitempty"`
 	// Only provide these fields to future steps.
 	SelectedFields []string
@@ -99,17 +114,52 @@ type openskyToken struct {
 	lock    sync.Mutex
 	value   string
 	expires time.Time
+	// Not asked for before this, after a failure.
+	retry time.Time
+}
+
+// drop forgets the token value, which the service refused.
+func (t *openskyToken) drop(value string) {
+	t.lock.Lock()
+	defer t.lock.Unlock()
+	if t.value == value {
+		t.expires = time.Time{}
+	}
 }
 
 type openskyKey struct{ id string }
 
-func (a OpenSkyAnnotator) token(s *store) (string, error) {
-	t := keep(s, openskyKey{a.ClientID}, func() *openskyToken { return &openskyToken{} })
+func (a OpenSkyAnnotator) cachedToken(s *store) *openskyToken {
+	return keep(s, openskyKey{a.ClientID}, func() *openskyToken { return &openskyToken{} })
+}
+
+func (a OpenSkyAnnotator) token(s *store) (value string, err error) {
+	t := a.cachedToken(s)
 	t.lock.Lock()
 	defer t.lock.Unlock()
 	if time.Now().Before(t.expires) {
 		return t.value, nil
 	}
+	if time.Now().Before(t.retry) {
+		return "", fmt.Errorf("no token: %w", errRateLimited)
+	}
+	defer func() {
+		if err == nil {
+			return
+		}
+		wait := brokenBlock
+		var status *statusError
+		if errors.As(err, &status) {
+			switch {
+			case status.code == http.StatusTooManyRequests:
+				wait = max(status.retryAfter, brokenBlock)
+			case status.code < http.StatusInternalServerError:
+				// Wrong credentials do not get better on their own.
+				wait = 10 * time.Minute
+			}
+		}
+		t.retry = time.Now().Add(wait)
+	}()
 	req, err := newRequest(http.MethodPost, openskyTokenURL, strings.NewReader(url.Values{
 		"grant_type": {"client_credentials"}, "client_id": {a.ClientID}, "client_secret": {a.ClientSecret},
 	}.Encode()))
@@ -150,21 +200,26 @@ func (a OpenSkyAnnotator) state(s *store, icao string) (state []json.RawMessage,
 	}
 	req.URL.RawQuery = url.Values{"icao24": {strings.ToLower(icao)}}.Encode()
 	pace := limiterFor(s, base)
+	account := a.ClientSecret != "" && isOpenSky(base)
 	perDay := openskyPerDayAnonymous
-	if a.ClientSecret != "" {
+	if account {
 		perDay = openskyPerDayAccount
 	}
+	var token string
+	var noToken bool
 	_, err = lookup{
 		req: req, lifetime: positionLifetime, nothingLifetime: unseenLifetime,
-		gate: func() error {
-			if err := pace.wait(openskyInterval, perDay); err != nil || a.ClientSecret == "" {
-				return err
-			}
-			token, err := a.token(s)
-			if err == nil {
+		// The token first: without it nothing is asked, so nothing may be
+		// counted against the day.
+		gate: func() (err error) {
+			if account {
+				if token, err = a.token(s); err != nil {
+					noToken = true
+					return err
+				}
 				req.Header.Set("Authorization", "Bearer "+token)
 			}
-			return err
+			return pace.wait(openskyInterval, perDay)
 		},
 		// OpenSky says in a header of its own when to come back.
 		header: func(h http.Header) {
@@ -185,7 +240,12 @@ func (a OpenSkyAnnotator) state(s *store, icao string) (state []json.RawMessage,
 		state = reply.States[0]
 		return nil
 	})
-	if err != nil {
+	// A failed token request has its own back off.
+	if err != nil && !noToken {
+		var status *statusError
+		if token != "" && errors.As(err, &status) && status.code == http.StatusUnauthorized {
+			a.cachedToken(s).drop(token)
+		}
 		pace.failed(err)
 	}
 	return state, err

@@ -65,6 +65,8 @@ Everything here is off until you turn it on. See
   refused.
 - `Airframes` sends a `Public` receiver no flight, origin or destination, and
   nothing else either unless `AllowPublicRepost` is set.
+- `OpenSky` uses its `ClientID` and `ClientSecret` only when `URL` is empty or a
+  host of opensky-network.org.
 - The program does not start with `OpenSky` on and a `Public` receiver, unless
   `AllowPublicRepost` is set in `OpenSky`.
 

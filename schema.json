@@ -2576,7 +2576,7 @@
         },
         "URL": {
           "type": "string",
-          "description": "Base URL, if not OpenSky's own."
+          "description": "Base URL, if not OpenSky's own. The account is not used for a host outside opensky-network.org."
         },
         "SelectedFields": {
           "items": {

@@ -690,7 +690,7 @@ Steps:
             ReferenceGeolocation: 35.6244416,139.7753782
             # Start even though a receiver is Public and would be sent OpenSky's data. Only with OpenSky's permission.
             AllowPublicRepost: false
-            # Base URL, if not OpenSky's own.
+            # Base URL, if not OpenSky's own. The account is not used for a host outside opensky-network.org.
             URL: ""
             # Only provide these fields to future steps.
             SelectedFields:
