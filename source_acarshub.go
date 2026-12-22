@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"sort"
 	"time"
@@ -43,6 +44,8 @@ func (c ACARSJSONConnection) listens() bool {
 type feed struct {
 	// The name in logs and the setting's name under ACARSHub.
 	name, setting string
+	// The SourceTag of an additional connection's messages.
+	tag string
 	ACARSJSONConnection
 	port int
 }
@@ -53,10 +56,14 @@ func (f feed) used() bool {
 }
 
 func (h ACARSHubConfig) feeds() []feed {
-	return []feed{
-		{"acars", "ACARS", h.ACARS.ACARSJSONConnection, h.ACARS.Port},
-		{"vdlm2", "VDLM2", h.VDLM2.ACARSJSONConnection, h.VDLM2.Port},
+	feeds := []feed{
+		{name: "acars", setting: "ACARS", ACARSJSONConnection: h.ACARS.ACARSJSONConnection, port: h.ACARS.Port},
+		{name: "vdlm2", setting: "VDLM2", ACARSJSONConnection: h.VDLM2.ACARSJSONConnection, port: h.VDLM2.Port},
 	}
+	for i, a := range h.Additional {
+		feeds = append(feeds, feed{a.Tag, fmt.Sprintf("Additional[%d]", i), a.Tag, a.ACARSJSONConnection, a.Port})
+	}
+	return feeds
 }
 
 // Connects to ACARS and starts listening to messages
@@ -74,7 +81,7 @@ func SubscribeToACARSHub(ctx context.Context, q *messageQueue) {
 			read = listenUDP
 		}
 		address := HostPort(f.Host, f.port)
-		handle := func(line []byte) { ingest(f.name, line, q, q.add) }
+		handle := func(line []byte) { ingest(f.name, f.tag, line, q, q.add) }
 		q.running.Go(func() { read(ctx, f.name, address, handle) })
 		launched = true
 	}

@@ -176,3 +176,65 @@ func TestTransportIsChecked(t *testing.T) {
 		}
 	}
 }
+
+// Every connection runs beside ACARS and VDLM2, and its messages carry its tag
+// into the database. The sender cannot set the tag.
+func TestAdditionalConnectionsTagTheirMessages(t *testing.T) {
+	acars, imsl, irdm := freePort(t, "udp"), freePort(t, "udp"), freePort(t, "udp")
+	listener := func() ACARSJSONConnection {
+		return ACARSJSONConnection{Host: "127.0.0.1", Transport: transportUDPListen}
+	}
+	var c Config
+	hub := &c.ACARSProcessorSettings.ACARSHub
+	hub.ACARS = ACARSConnectionConfig{ACARSJSONConnection: listener(), Port: acars}
+	hub.Additional = []AdditionalConnectionConfig{
+		{Tag: "IMSL", ACARSJSONConnection: listener(), Port: imsl},
+		{Tag: "IRDM", ACARSJSONConnection: listener(), Port: irdm},
+	}
+	q := subscribe(t, c)
+	field := ACARSProcessorPrefix + "SourceTag"
+	spoofed := `{"label":"H1","text":"MADE UP","SourceTag":"SPOOF","source_tag":"SPOOF"}`
+	// The ACARS connection's messages have no such field.
+	for port, want := range map[int]any{acars: nil, imsl: "IMSL", irdm: "IRDM"} {
+		got := sendUDP(t, HostPort("127.0.0.1", port), spoofed, q.messages)
+		if got.APMessage[field] != want {
+			t.Errorf("tag = %v, want %v", got.APMessage[field], want)
+		}
+		saved, err := loadSaved(got.Message.row().ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved.APMessage[field] != want {
+			t.Errorf("saved tag = %v, want %v", saved.APMessage[field], want)
+		}
+		// Datagrams sent again while the listener started.
+		for len(q.messages) > 0 {
+			<-q.messages
+		}
+	}
+}
+
+func TestAdditionalConnectionsAreChecked(t *testing.T) {
+	for name, tc := range map[string]struct {
+		connection AdditionalConnectionConfig
+		want       string
+	}{
+		"complete":   {AdditionalConnectionConfig{Tag: "IMSL", ACARSJSONConnection: ACARSJSONConnection{Host: "a"}, Port: 15557}, ""},
+		"listener":   {AdditionalConnectionConfig{Tag: "IMSL", ACARSJSONConnection: ACARSJSONConnection{Transport: transportUDPListen}, Port: 5557}, ""},
+		"no tag":     {AdditionalConnectionConfig{ACARSJSONConnection: ACARSJSONConnection{Host: "a"}, Port: 15557}, "Tag"},
+		"no port":    {AdditionalConnectionConfig{Tag: "IMSL", ACARSJSONConnection: ACARSJSONConnection{Host: "a"}}, "Port"},
+		"no host":    {AdditionalConnectionConfig{Tag: "IMSL", Port: 15557}, "Host"},
+		"port range": {AdditionalConnectionConfig{Tag: "IMSL", ACARSJSONConnection: ACARSJSONConnection{Host: "a"}, Port: 70000}, "Port"},
+		"transport":  {AdditionalConnectionConfig{Tag: "IMSL", ACARSJSONConnection: ACARSJSONConnection{Host: "a", Transport: "zmq"}, Port: 1}, "Transport"},
+	} {
+		var s ACARSProcessorSettings
+		s.ACARSHub.Additional = []AdditionalConnectionConfig{tc.connection}
+		err := checkSettings(s)
+		switch {
+		case tc.want == "" && err != nil:
+			t.Errorf("%s: %v", name, err)
+		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), "ACARSHub.Additional[0]."+tc.want)):
+			t.Errorf("%s: %v, want an error about %s", name, err, tc.want)
+		}
+	}
+}

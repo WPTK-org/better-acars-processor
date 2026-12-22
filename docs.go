@@ -61,6 +61,9 @@ func GenerateDocs() (updated bool) {
 	ac.ACARS.SelectedFields = ac.ACARS.GetDefaultFields()
 	ac.VDLM2.SelectedFields = ac.VDLM2.GetDefaultFields()
 
+	// One entry, so that its settings are listed.
+	ac.Additional = []AdditionalConnectionConfig{{}}
+
 	// You can also select them on Annotators, each of which has SelectedFields.
 	for _, a := range defaultConfig.Steps[0].Annotate.modules() {
 		reflect.ValueOf(a).Elem().FieldByName("SelectedFields").Set(reflect.ValueOf(a.GetDefaultFields()))

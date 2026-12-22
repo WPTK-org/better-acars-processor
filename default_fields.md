@@ -50,6 +50,7 @@
 - ACARSMessage.Partial
 - ACARSMessage.Processed
 - ACARSMessage.SignaldBm (dB, relative to the decoder's reference)
+- ACARSMessage.SourceTag
 - ACARSMessage.StationID
 - ACARSMessage.Sublabel
 - ACARSMessage.Timestamp
@@ -80,6 +81,7 @@
 - ACARSProcessor.PhotosLink
 - ACARSProcessor.ReceivedAtISO8601
 - ACARSProcessor.SignalLeveldB (dB, relative to the decoder's reference)
+- ACARSProcessor.SourceTag
 - ACARSProcessor.StationId
 - ACARSProcessor.Sublabel
 - ACARSProcessor.TailCode

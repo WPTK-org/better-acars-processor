@@ -70,6 +70,7 @@
               "ACARSMessage.Partial",
               "ACARSMessage.Processed",
               "ACARSMessage.SignaldBm",
+              "ACARSMessage.SourceTag",
               "ACARSMessage.StationID",
               "ACARSMessage.Sublabel",
               "ACARSMessage.Timestamp",
@@ -100,6 +101,7 @@
               "ACARSProcessor.PhotosLink",
               "ACARSProcessor.ReceivedAtISO8601",
               "ACARSProcessor.SignalLeveldB",
+              "ACARSProcessor.SourceTag",
               "ACARSProcessor.StationId",
               "ACARSProcessor.Sublabel",
               "ACARSProcessor.TailCode",
@@ -129,6 +131,13 @@
         "VDLM2": {
           "$ref": "#/$defs/VDLM2ConnectionConfig",
           "description": "VDLM2-specific settings when connecting to ACARSHub."
+        },
+        "Additional": {
+          "items": {
+            "$ref": "#/$defs/AdditionalConnectionConfig"
+          },
+          "type": "array",
+          "description": "More connections carrying ACARS-format JSON, such as Inmarsat L-band (IMSL) and Iridium (IRDM) from acars_router. Their messages are handled as ACARS ones, with ACARS.SelectedFields."
         },
         "MaxConcurrentRequests": {
           "type": "integer",
@@ -325,6 +334,46 @@
       "required": [
         "APIKey"
       ]
+    },
+    "AdditionalConnectionConfig": {
+      "properties": {
+        "Tag": {
+          "type": "string",
+          "description": "Put in ACARSProcessor.SourceTag on every message from this connection, to tell the sources apart.",
+          "examples": [
+            "IMSL",
+            "IRDM"
+          ]
+        },
+        "Host": {
+          "type": "string",
+          "description": "With Transport tcp, the IP or DNS name serving JSON on Port. With a listen transport, the local address to listen on, where unset means every address.",
+          "default": "acars_router"
+        },
+        "Transport": {
+          "type": "string",
+          "enum": [
+            "tcp",
+            "tcp-listen",
+            "udp-listen"
+          ],
+          "description": "How messages arrive. tcp connects to Host and Port. tcp-listen and udp-listen wait on Port for a decoder or router to send to this program; anyone who can reach the port can send messages.",
+          "default": "tcp"
+        },
+        "Port": {
+          "type": "integer",
+          "maximum": 65535,
+          "minimum": 0,
+          "description": "JSON port, as for ACARS. acars_router serves IMSL on 15557 and IRDM on 15558."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Tag",
+        "Port"
+      ],
+      "description": "AdditionalConnectionConfig is one more source of ACARS-format JSON."
     },
     "AnnotateStep": {
       "properties": {
@@ -630,6 +679,7 @@
               "ACARSMessage.Partial",
               "ACARSMessage.Processed",
               "ACARSMessage.SignaldBm",
+              "ACARSMessage.SourceTag",
               "ACARSMessage.StationID",
               "ACARSMessage.Sublabel",
               "ACARSMessage.Timestamp",
@@ -670,6 +720,7 @@
               "ACARSProcessor.PhotosLink",
               "ACARSProcessor.ReceivedAtISO8601",
               "ACARSProcessor.SignalLeveldB",
+              "ACARSProcessor.SourceTag",
               "ACARSProcessor.StationId",
               "ACARSProcessor.Sublabel",
               "ACARSProcessor.TailCode",
@@ -868,6 +919,7 @@
             "ACARSMessage.Partial",
             "ACARSMessage.Processed",
             "ACARSMessage.SignaldBm",
+            "ACARSMessage.SourceTag",
             "ACARSMessage.StationID",
             "ACARSMessage.Sublabel",
             "ACARSMessage.Timestamp",
@@ -908,6 +960,7 @@
             "ACARSProcessor.PhotosLink",
             "ACARSProcessor.ReceivedAtISO8601",
             "ACARSProcessor.SignalLeveldB",
+            "ACARSProcessor.SourceTag",
             "ACARSProcessor.StationId",
             "ACARSProcessor.Sublabel",
             "ACARSProcessor.TailCode",

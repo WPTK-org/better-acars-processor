@@ -230,6 +230,19 @@ The tagged commit must be on `main`. Release notes are in
   ACARS Hub v4 removed its relay ports (TCP 15550 to 15558), so a config that
   names `acarshub` as the host needs to point at your router. ACARS Hub itself
   now reads the router's ZMQ ports, which this program does not.
+- New, off unless set: `ACARSHub.Additional` lists more connections that carry
+  ACARS-format JSON, such as IMSL and IRDM, each with `Tag`, `Host`, `Port` and
+  `Transport`. Their messages, and only theirs, have the tag in
+  `ACARSProcessor.SourceTag`, and are handled as ACARS ones with `ACARS.SelectedFields`, so add that field to
+  the list if it has one. For example:
+
+  ```yaml
+  ACARSHub:
+    Additional:
+      - { Tag: IMSL, Host: acars_router, Port: 15557 }
+      - { Tag: IRDM, Host: acars_router, Port: 15558 }
+  ```
+
 - acars_router's ports, by kind of message:
 
   | Kind | It serves TCP (this program connects) | It can send to a listener here |

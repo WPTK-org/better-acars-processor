@@ -165,11 +165,24 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 			fail("%s: %d is not from 0 to %d", number.name, number.value, number.max)
 		}
 	}
+	for i, a := range s.ACARSHub.Additional {
+		setting := fmt.Sprintf("ACARSHub.Additional[%d]", i)
+		if a.Tag == "" {
+			fail("%s.Tag is needed", setting)
+		}
+		if a.Port < 1 || a.Port > 65535 {
+			fail("%s.Port: %d is not from 1 to 65535", setting, a.Port)
+		}
+		if a.Host == "" && !a.listens() {
+			fail("%s.Host is needed to connect", setting)
+		}
+	}
 	for _, f := range s.ACARSHub.feeds() {
 		switch f.Transport {
 		case "", transportTCP:
 		case transportTCPListen, transportUDPListen:
-			if f.port == 0 {
+			// An additional connection needs its port whatever the transport.
+			if f.port == 0 && f.tag == "" {
 				fail("ACARSHub.%s.Port is needed with Transport %s", f.setting, f.Transport)
 			}
 		default:
@@ -275,6 +288,8 @@ type ACARSHubConfig struct {
 	ACARS ACARSConnectionConfig
 	// VDLM2-specific settings when connecting to ACARSHub.
 	VDLM2 VDLM2ConnectionConfig
+	// More connections carrying ACARS-format JSON, such as Inmarsat L-band (IMSL) and Iridium (IRDM) from acars_router. Their messages are handled as ACARS ones, with ACARS.SelectedFields.
+	Additional []AdditionalConnectionConfig `json:",omitempty"`
 	// Maximum number of requests from ACARSHub to process at once.
 	MaxConcurrentRequests int `jsonschema:"default=1,minimum=0" default:"1"`
 	// Which messages are kept when they are received.
@@ -286,6 +301,15 @@ type ACARSJSONConnection struct {
 	Host string `json:",omitempty" jsonschema:"default=acars_router" default:"acars_router"`
 	// How messages arrive. tcp connects to Host and Port. tcp-listen and udp-listen wait on Port for a decoder or router to send to this program; anyone who can reach the port can send messages.
 	Transport string `json:",omitempty" jsonschema:"default=tcp,enum=tcp,enum=tcp-listen,enum=udp-listen" default:"tcp"`
+}
+
+// AdditionalConnectionConfig is one more source of ACARS-format JSON.
+type AdditionalConnectionConfig struct {
+	// Put in ACARSProcessor.SourceTag on every message from this connection, to tell the sources apart.
+	Tag string `jsonschema:"required,example=IMSL,example=IRDM" default:"IMSL"`
+	ACARSJSONConnection
+	// JSON port, as for ACARS. acars_router serves IMSL on 15557 and IRDM on 15558.
+	Port int `jsonschema:"required,minimum=0,maximum=65535" default:"15557"`
 }
 
 type ACARSConnectionConfig struct {

@@ -75,6 +75,7 @@ ACARSProcessorSettings:
                 - ACARSMessage.Partial
                 - ACARSMessage.Processed
                 - ACARSMessage.SignaldBm
+                - ACARSMessage.SourceTag
                 - ACARSMessage.StationID
                 - ACARSMessage.Sublabel
                 - ACARSMessage.Timestamp
@@ -105,6 +106,7 @@ ACARSProcessorSettings:
                 - ACARSProcessor.PhotosLink
                 - ACARSProcessor.ReceivedAtISO8601
                 - ACARSProcessor.SignalLeveldB
+                - ACARSProcessor.SourceTag
                 - ACARSProcessor.StationId
                 - ACARSProcessor.Sublabel
                 - ACARSProcessor.TailCode
@@ -208,6 +210,16 @@ ACARSProcessorSettings:
                 - VDLM2Message.VDL2.Station
                 - VDLM2Message.VDL2.Timestamp.Microseconds
                 - VDLM2Message.VDL2.Timestamp.UnixTimestamp
+        # More connections carrying ACARS-format JSON, such as Inmarsat L-band (IMSL) and Iridium (IRDM) from acars_router. Their messages are handled as ACARS ones, with ACARS.SelectedFields.
+        Additional:
+            - # Put in ACARSProcessor.SourceTag on every message from this connection, to tell the sources apart.
+              Tag: IMSL
+              # With Transport tcp, the IP or DNS name serving JSON on Port. With a listen transport, the local address to listen on, where unset means every address.
+              Host: acars_router
+              # How messages arrive. tcp connects to Host and Port. tcp-listen and udp-listen wait on Port for a decoder or router to send to this program; anyone who can reach the port can send messages.
+              Transport: tcp
+              # JSON port, as for ACARS. acars_router serves IMSL on 15557 and IRDM on 15558.
+              Port: 15557
         # Maximum number of requests from ACARSHub to process at once.
         MaxConcurrentRequests: 1
         # Which messages are kept when they are received.

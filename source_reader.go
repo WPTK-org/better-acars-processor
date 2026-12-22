@@ -92,11 +92,15 @@ func (q *messageQueue) save(message Message) bool {
 }
 
 // ingest decodes one line and hands the message to enqueue, q.add or q.addWait.
-func ingest(source string, line []byte, q *messageQueue, enqueue func(APMessageQeueueItem)) {
+// tag is the SourceTag of an ACARS message.
+func ingest(source, tag string, line []byte, q *messageQueue, enqueue func(APMessageQeueueItem)) {
 	message, err := decodeLine(line)
 	if err != nil {
 		skipLine(source, err.Error())
 		return
+	}
+	if acars, ok := message.(*ACARSMessage); ok {
+		acars.SourceTag = tag
 	}
 	info := message.summary()
 	intake := config.ACARSProcessorSettings.ACARSHub.Intake
