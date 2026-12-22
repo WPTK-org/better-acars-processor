@@ -26,7 +26,9 @@ func llmAnnotator(url string) LLMAnnotator {
 func TestLLMAnnotatorFields(t *testing.T) {
 	s := llmEnv(t, LLMSettings{})
 	server := fakeModel(t, "<think>hmm</think>"+annotation("a summary"))
-	m, err := llmAnnotator(server.URL).Annotate(s, receivedMessage())
+	input := receivedMessage()
+	input[ACARSProcessorPrefix+"MessageText"] = "MADE UP KATL KSFO 28L 1830"
+	m, err := llmAnnotator(server.URL).Annotate(s, input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +42,7 @@ func TestLLMAnnotatorFields(t *testing.T) {
 		"ACARSProcessor.LLMExtracted.Origin":      "KATL",
 		"ACARSProcessor.LLMExtracted.Runway":      "28L",
 		"LLMAnnotator.Extracted.EstimatedArrival": "1830",
-		"ACARSProcessor.MessageText":              "MADE UP MESSAGE",
+		"ACARSProcessor.MessageText":              "MADE UP KATL KSFO 28L 1830",
 	} {
 		if m[field] != want {
 			t.Errorf("%s = %#v, want %#v", field, m[field], want)
@@ -92,15 +94,68 @@ func TestDryRunReplayShowsTheFields(t *testing.T) {
 	resetStats(t)
 	dryRun = true
 	var out strings.Builder
-	if code := replay(writeLines(t, `{"timestamp":1600000000,"label":"H1","tail":"N00001","text":"MADE UP"}`), &out); code != 0 {
+	if code := replay(writeLines(t, `{"timestamp":1600000000,"label":"H1","tail":"N00001","text":"MADE UP 28L"}`), &out); code != 0 {
 		t.Fatalf("exit %d\n%s", code, out.String())
 	}
-	for _, want := range []string{`LLMSummary: "a made-up summary"`, `LLMExtracted.Runway: "28L"`, `message: "MADE UP"`} {
+	for _, want := range []string{`LLMSummary: "a made-up summary"`, `LLMExtracted.Runway: "28L"`, `message: "MADE UP 28L"`} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
 		}
 	}
 	if strings.Contains(out.String(), "Annotators were skipped") {
 		t.Errorf("output:\n%s", out.String())
+	}
+}
+
+// A small model puts machine data in these, so each must have its own shape and
+// be in the message.
+func TestLLMExtractedValuesAreChecked(t *testing.T) {
+	const text = "MADE UP ZZZA ZZB ZZ/99.9,-99.9 RWY 04L 36 37 GATE B12 T5 ETA 1830 0915 2575 FDQZZ0001 7"
+	for _, tc := range []struct{ field, value, want string }{
+		{"origin", "ZZZA", "ZZZA"},
+		{"origin", "zzb", "ZZB"},
+		{"origin", "FDQZZ0001", ""},
+		{"destination", "99.9,-99.9", ""},
+		{"destination", "ZZ", ""},
+		{"destination", "QQQQ", ""}, // not in the message
+		{"runway", "04L", "04L"},
+		{"runway", "4L", "4L"},
+		{"runway", "36", "36"},
+		{"runway", "37", ""},
+		{"runway", "2575", ""},
+		{"runway", "22", ""},
+		{"gate", "B12", "B12"},
+		{"gate", "T5", "T5"},
+		{"gate", "FDQZZ0001", ""},
+		{"gate", "ZZZA", ""},
+		{"estimated_arrival", "1830", "1830"},
+		{"estimated_arrival", "09:15", "09:15"},
+		{"estimated_arrival", "2575", ""},
+		{"estimated_arrival", "99.9,-99.9", ""},
+		{"estimated_arrival", "1200", ""},
+	} {
+		var reply map[string]any
+		if err := json.Unmarshal([]byte(annotation("kept")), &reply); err != nil {
+			t.Fatal(err)
+		}
+		extracted := map[string]any{"origin": "", "destination": "", "runway": "", "gate": "", "estimated_arrival": ""}
+		extracted[tc.field] = tc.value
+		reply["extracted"] = extracted
+		content, err := json.Marshal(reply)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := llmEnv(t, LLMSettings{})
+		m := receivedMessage()
+		m[ACARSProcessorPrefix+"MessageText"] = text
+		m, err = llmAnnotator(fakeModel(t, string(content)).URL).Annotate(s, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := map[string]string{"origin": "Origin", "destination": "Destination", "runway": "Runway", "gate": "Gate", "estimated_arrival": "EstimatedArrival"}[tc.field]
+		got, _ := m["ACARSProcessor.LLMExtracted."+name].(string)
+		if got != tc.want || m["ACARSProcessor.LLMSummary"] != "kept" {
+			t.Errorf("%s %q: %q, want %q", tc.field, tc.value, got, tc.want)
+		}
 	}
 }

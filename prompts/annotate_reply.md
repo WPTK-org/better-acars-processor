@@ -12,4 +12,8 @@ a text you have nothing for, and never guess a fact the message does not state.
 - "explanation": what it means in plain words, abbreviations spelled out.
 - "translation": the message in English, if it is written in another language.
 - "extracted": an object with exactly the keys "origin", "destination",
-  "runway", "gate" and "estimated_arrival", each as the message states it.
+  "runway", "gate" and "estimated_arrival". Leave each "" unless the message
+  states it, and never guess. Write an airport as its 3 or 4 letter code, a
+  runway as its number with L, R or C, and a time as HHMM.
+Much traffic is routine machine data. It needs no invented meaning: say that it
+is machine data and leave what you cannot read empty.

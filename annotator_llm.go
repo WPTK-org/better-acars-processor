@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -53,17 +54,40 @@ var llmAnswerSchema = llmSchema{
 	},
 }
 
-// clean makes every text safe to pass on and keeps the number in range.
-func (a *llmAnswer) clean() {
+// The shapes of the extracted values. A small model fills them with whatever
+// machine data the message holds.
+var (
+	llmAirport = regexp.MustCompile(`^[A-Z]{3,4}$`)
+	llmRunway  = regexp.MustCompile(`^(0?[1-9]|[12][0-9]|3[0-6])[LRC]?$`)
+	llmGate    = regexp.MustCompile(`^[A-Z]{0,2}[0-9]{1,3}[A-Z]?$`)
+	llmTime    = regexp.MustCompile(`^([01][0-9]|2[0-3]):?[0-5][0-9]$`)
+)
+
+// stated returns value in upper case if it has the shape and the message holds
+// it, a colon in a time aside, else nothing.
+func stated(value string, shape *regexp.Regexp, text string) string {
+	value = strings.ToUpper(value)
+	plain := func(s string) string { return strings.ReplaceAll(strings.ToUpper(s), ":", "") }
+	if !shape.MatchString(value) || !strings.Contains(plain(text), plain(value)) {
+		return ""
+	}
+	return value
+}
+
+// clean makes every text safe to pass on, keeps the number in range and drops
+// an extracted value that does not look right or is not in the message.
+func (a *llmAnswer) clean(message string) {
 	a.ModelFeedbackText = cleanReply(a.ModelFeedbackText, 500, true)
 	a.ProcessedText = cleanReply(a.ProcessedText, llmMaxInputChars, true)
 	a.Summary = cleanReply(a.Summary, 200, false)
 	a.Explanation = cleanReply(a.Explanation, 1000, true)
 	a.Translation = cleanReply(a.Translation, llmMaxInputChars, true)
 	e := &a.Extracted
-	for _, text := range []*string{&e.Origin, &e.Destination, &e.Runway, &e.Gate, &e.EstimatedArrival} {
-		*text = cleanReply(*text, 40, false)
-	}
+	e.Origin = stated(e.Origin, llmAirport, message)
+	e.Destination = stated(e.Destination, llmAirport, message)
+	e.Runway = stated(e.Runway, llmRunway, message)
+	e.Gate = stated(e.Gate, llmGate, message)
+	e.EstimatedArrival = stated(e.EstimatedArrival, llmTime, message)
 	// 0 is no number. 1.x kept the others from 1 to 100.
 	if a.ProcessedNumber != 0 {
 		a.ProcessedNumber = min(100, max(1, a.ProcessedNumber))
@@ -113,7 +137,7 @@ func (a LLMAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
 		}
 		return m, err
 	}
-	answer.clean()
+	answer.clean(text)
 	if answer == (llmAnswer{}) {
 		return m, nil
 	}

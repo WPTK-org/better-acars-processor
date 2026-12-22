@@ -67,7 +67,13 @@ The annotator adds these fields, each also under `ACARSProcessor.`:
 | `LLMSummary` | One line |
 | `LLMExplanation` | The message in plain words |
 | `LLMTranslation` | The message in English, if it was not |
-| `LLMExtracted.Origin`, `.Destination`, `.Runway`, `.Gate`, `.EstimatedArrival` | Present only when the model reports them |
+| `LLMExtracted.Origin`, `.Destination`, `.Runway`, `.Gate`, `.EstimatedArrival` | Present only when the model reports one that passes the check below |
+
+A model can put machine data in the extracted fields, so each value is kept
+only if the message holds it and it has the right shape: a 3 or 4 letter airport
+code, a runway from 01 to 36 with an optional L, R or C, a short gate name such
+as `B12`, or a time as `HHMM` or `HH:MM`. Anything else is left out. The check
+cannot tell whether the value means what the field says.
 
 A later step can filter on the number with `Filter.Builtin`'s
 `LLMProcessedNumberAbove` and `LLMProcessedNumberBelow`. To them 0 is no number,
