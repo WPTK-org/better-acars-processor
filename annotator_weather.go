@@ -74,6 +74,11 @@ var (
 	// Two or more labels in a row, such as ORIG/DEST or the heading of two
 	// columns. The airports follow in the same order.
 	routeLabels = regexp.MustCompile(`\b(?:(?:ORIG(?:IN)?|DEP(?:ARTURE)?|FROM|DEST(?:INATION)?|ARR(?:IVAL)?|ALTN|ALTERNATE)\b[\s/\\,&.:=>-]*){2,}`)
+	// The destination's alternate, which is one label and not two.
+	destinationAlternate = regexp.MustCompile(`^DEST(?:INATION)?[ .]+(?:ALTN|ALTERNATE)\b[\s:/.=-]*$`)
+	// Words joined into one, such as ORG/DEST or TO/FROM.
+	joinedWords = regexp.MustCompile(`[A-Z]+(?:(?: ?[/\\&>] ?|-)[A-Z]+)+`)
+	routeLabel  = regexp.MustCompile(`^(?:ORIG(?:IN)?|DEP(?:ARTURE)?|FROM|DEST(?:INATION)?|ARR(?:IVAL)?|ALTN|ALTERNATE)$`)
 )
 
 // What separates labels and the airports under them.
@@ -91,11 +96,42 @@ func namedAirport(table airportTable, word string) string {
 	return ""
 }
 
+// unknownLabel tells whether a label is joined to a word that is neither a
+// label nor an airport. That may name the other end of the route, so which
+// airport belongs to which cannot be told.
+func unknownLabel(table airportTable, text string) bool {
+	for _, run := range joinedWords.FindAllString(text, -1) {
+		words := strings.FieldsFunc(run, routeDelimiter)
+		for i := 1; i < len(words); i++ {
+			for _, pair := range [][2]string{{words[i-1], words[i]}, {words[i], words[i-1]}} {
+				if routeLabel.MatchString(pair[0]) && !routeLabel.MatchString(pair[1]) && namedAirport(table, pair[1]) == "" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // textDestination picks the destination among the airports found in the text,
 // "" when it cannot be told.
 func textDestination(table airportTable, text string, found []string) string {
+	if unknownLabel(table, text) {
+		return ""
+	}
 	// Labels in a row: the airport at the destination's place, or none.
 	for _, at := range routeLabels.FindAllStringIndex(text, -1) {
+		if destinationAlternate.MatchString(text[at[0]:at[1]]) {
+			// Every airport listed after it is an alternate.
+			for _, word := range strings.FieldsFunc(text[at[1]:], routeDelimiter) {
+				alternate := namedAirport(table, word)
+				if alternate == "" {
+					break
+				}
+				found = slices.DeleteFunc(found, func(code string) bool { return code == alternate })
+			}
+			continue
+		}
 		labels := strings.FieldsFunc(text[at[0]:at[1]], routeDelimiter)
 		place := slices.IndexFunc(labels, func(label string) bool {
 			return strings.HasPrefix(label, "DEST") || strings.HasPrefix(label, "ARR")
