@@ -7,9 +7,8 @@ import (
 	"testing"
 )
 
-// These cover behaviour that is meant to stay. Options with known faults
-// (signal, frequency, More, ASSStatus, FromAircraft, Invert, empty distance)
-// are not pinned here.
+// Signal, frequency, flags, direction, duplicates, similarity and missing data
+// have their own filter_*_test.go files.
 
 func TestBuiltinFilters(t *testing.T) {
 	yes, no := true, false
@@ -34,9 +33,9 @@ func TestBuiltinFilters(t *testing.T) {
 		"station differs":    {BuiltinFilter{StationID: "TEST"}, APMessage{p + "StationId": "OTHER"}, true},
 		"label listed":       {BuiltinFilter{Labels: []string{"Q0", "H1"}}, APMessage{p + "Label": "H1"}, false},
 		"label not listed":   {BuiltinFilter{Labels: []string{"Q0", "H1"}}, APMessage{p + "Label": "_d"}, true},
-		"from tower":         {BuiltinFilter{FromTower: &yes}, APMessage{p + "FlightNumber": ""}, false},
-		"not from tower":     {BuiltinFilter{FromTower: &yes}, APMessage{p + "FlightNumber": "XX0001"}, true},
-		"tower not wanted":   {BuiltinFilter{FromTower: &no}, APMessage{p + "FlightNumber": ""}, true},
+		"from tower":         {BuiltinFilter{FromTower: &yes}, APMessage{p + "From": "Tower"}, false},
+		"not from tower":     {BuiltinFilter{FromTower: &yes}, APMessage{p + "From": "Aircraft"}, true},
+		"tower not wanted":   {BuiltinFilter{FromTower: &no}, APMessage{p + "From": "Tower"}, true},
 		"all terms":          {BuiltinFilter{RequireAllTerms: []string{"LAV", "COFFEE"}}, APMessage{p + "MessageText": "COFFEE AND LAV"}, false},
 		"a term missing":     {BuiltinFilter{RequireAllTerms: []string{"LAV", "COFFEE"}}, APMessage{p + "MessageText": "COFFEE"}, true},
 		"enough terms":       {terms, APMessage{p + "MessageText": "ICE FOR THE COFFEE"}, false},
@@ -71,10 +70,24 @@ func TestRegexMatches(t *testing.T) {
 	}
 	terms := []string{"LAV", "COF+EE"}
 
-	if !RequireNRegexMatches(terms, "COFFEE", 1) || RequireNRegexMatches(terms, "COFFEE", 2) {
+	n := func(s string, count int) bool {
+		ok, err := RequireNRegexMatches(terms, s, count)
+		if err != nil {
+			t.Error(err)
+		}
+		return ok
+	}
+	all := func(s string) bool {
+		ok, err := RequireAllRegexMatches(terms, s)
+		if err != nil {
+			t.Error(err)
+		}
+		return ok
+	}
+	if !n("COFFEE", 1) || n("COFFEE", 2) {
 		t.Error("RequireNRegexMatches counted COFFEE wrongly")
 	}
-	if !RequireAllRegexMatches(terms, "COFFFEE LAV") || RequireAllRegexMatches(terms, "LAV") {
+	if !all("COFFFEE LAV") || all("LAV") {
 		t.Error("RequireAllRegexMatches matched wrongly")
 	}
 }

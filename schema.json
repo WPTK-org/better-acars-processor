@@ -267,15 +267,15 @@
         "Filterer": true,
         "FilterOnFailure": {
           "type": "boolean",
-          "description": "Whether or not to filter the message if the filter has an error"
+          "description": "Whether or not to filter the message if an option cannot be checked, either\nbecause of an error or because the message lacks the data (such as a\ndistance). By default the message is not filtered."
         },
         "Invert": {
           "type": "boolean",
-          "description": "Inverse logic (for example, Inverse: true, HasText: true means messages with text are FILTERED)"
+          "description": "Inverse logic (for example, Inverse: true, HasText: true means messages with text are FILTERED).\nIt does not apply to an option that cannot be checked."
         },
         "HasText": {
           "type": "boolean",
-          "description": "Generic Filters\n\nOnly process messages with text included."
+          "description": "Generic Filters\n\nOnly process messages with text included (false: only messages without text)."
         },
         "TailCode": {
           "type": "string",
@@ -294,19 +294,27 @@
         },
         "ASSStatus": {
           "type": "string",
-          "description": "Only process messages that have ASS Status."
+          "description": "Only process messages that have this ASS Status (ACARS only)."
+        },
+        "AboveSignaldB": {
+          "type": "number",
+          "description": "Only process messages with a signal level of at least this. The level is in\ndecibels relative to the decoder's own reference (not dBm), so it is not\ncomparable between ACARS and VDLM2. A level of 0 counts as not reported."
+        },
+        "BelowSignaldB": {
+          "type": "number",
+          "description": "Only process messages with a signal level of at most this (same unit as\nAboveSignaldB)."
         },
         "AboveSignaldBm": {
           "type": "number",
-          "description": "Only process messages that were received above this signal strength (in dBm)."
+          "description": "Deprecated: the old name of AboveSignaldB, removed in the release after v3.0."
         },
         "BelowSignaldBm": {
           "type": "number",
-          "description": "Only process messages that were received below this signal strength (in dBm)."
+          "description": "Deprecated: the old name of BelowSignaldB, removed in the release after v3.0."
         },
         "Frequency": {
           "type": "number",
-          "description": "Only process messages received on this frequency."
+          "description": "Only process messages received on this frequency (in MHz)."
         },
         "StationID": {
           "type": "string",
@@ -314,15 +322,15 @@
         },
         "FromTower": {
           "type": "boolean",
-          "description": "Only process messages that were from a ground-based transmitter - determined by the presence (From aircraft) or lack of (From ground) a flight number."
+          "description": "Only process messages that were from a ground station (false: only those from an aircraft). Uses the ACARSProcessor.From field."
         },
         "FromAircraft": {
           "type": "boolean",
-          "description": "Only process messages that were from an aircraft - determined by the presence (From aircraft) or lack of (From ground) a flight number."
+          "description": "Only process messages that were from an aircraft (false: only those from a ground station). Uses the ACARSProcessor.From field."
         },
         "More": {
           "type": "boolean",
-          "description": "Only process messages that have the \"More\" flag set."
+          "description": "Only process messages that have the \"More\" flag set (false: only those without it)."
         },
         "AboveDistanceNm": {
           "type": "number",
@@ -342,7 +350,7 @@
         },
         "Emergency": {
           "type": "boolean",
-          "description": "Only process messages that have the \"Emergency\" flag set."
+          "description": "Only process messages from aircraft that are declaring an emergency or\nsquawking 7500, 7600 or 7700 (false: only those that are not). Requires\nADS-B or tar1090."
         },
         "DictionaryPhraseLengthMinimum": {
           "type": "integer",
@@ -366,7 +374,7 @@
           },
           "additionalProperties": false,
           "type": "object",
-          "description": "Only process ACARS messages that are at least this percent (ex: 0.8 for 80 percent) different than any other message received."
+          "description": "Filter a message whose text is at least this similar (ex: 0.8 for 80 percent) to one of the newest MaximumLookBehind processed messages."
         },
         "RequireAllTerms": {
           "items": {
@@ -431,6 +439,14 @@
           "additionalProperties": false,
           "type": "object",
           "description": "Require at least a certain number of these regexes to match or else filter the message. If the regex does not compile, the app will not run."
+        },
+        "DuplicateWindowSeconds": {
+          "type": "integer",
+          "description": "Filter a message already seen in this step within this many seconds (0: off).\nSame means the same aircraft (ICAO address, or tail code), label, message\nnumber and text, ignoring line endings. Kept in memory, so it needs no\ndatabase and starts empty."
+        },
+        "MaxAgeSeconds": {
+          "type": "integer",
+          "description": "Filter a message whose timestamp is more than this many seconds old (0: off)."
         }
       },
       "additionalProperties": false,

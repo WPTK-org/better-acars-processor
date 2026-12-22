@@ -35,6 +35,8 @@ All notable changes to this project are recorded here. The format follows
   message number, sublabel, MFI, OOOI times, airports, noise level, ARINC 622,
   libacars, XID and X.25.
 - A backup of the SQLite database before its schema changes.
+- Filter options `DuplicateWindowSeconds` (exact duplicates, in memory) and
+  `MaxAgeSeconds`.
 - `-version` flag. The version, commit and build date are set at build time and
   logged at startup.
 - CI workflow with one required check named `ci`: build, vet, `go test -race`,
@@ -62,6 +64,22 @@ All notable changes to this project are recorded here. The format follows
 - A panic while processing one message ended the program.
 - Database setup: the wrong folder was created, MariaDB connected when disabled
   and mangled some passwords, and unknown types used SQLite.
+- A regex listed twice, or used in two steps, left later ones uncompiled and the
+  program exited on the first matching message. A bad regex is now a plain error
+  at load.
+- `FilterOnFailure` was ignored when data was missing, and `Invert` turned
+  missing data into a drop.
+- `More` and `ASSStatus` filtered every message, and `HasText: false` acted like
+  `true`.
+- `AboveSignaldBm`, `BelowSignaldBm` and `Emergency` never ran. The signal
+  options are renamed to `AboveSignaldB` and `BelowSignaldB`.
+- `Frequency` did not match ACARS messages given in MHz.
+- The dictionary phrase count carried on across words that are not in the
+  dictionary. Looking words up is also much faster. Words separated only by a
+  line break or tab were read as one.
+- `PreviousMessageSimilarity` compared with the oldest stored messages, stopped
+  at a shorter match under `DontFilterIfLonger`, and ignored database errors.
+- `FromAircraft` behaved like `FromTower`.
 - A binary built without CGO could not open its database, so it did not start.
 - The release workflow could not build: it pinned Go 1.23.6 and its matrix
   excluded every Windows build.
