@@ -34,7 +34,9 @@ func HealthURL(address string) (string, error) {
 // the config file's deprecated HTTPServer.Address says, as the program would.
 // A container's HEALTHCHECK is a separate process that does not get the flags
 // the program was started with, so for it only the variable (and the file) carry
-// over: a program started with -listen must also be given the variable.
+// over: a program started with -listen must also be given the variable. The image
+// sets it. The request comes from this machine, so /healthz names the source that
+// is down, which the web interface keeps from strangers.
 func Healthcheck(out io.Writer) int {
 	address, err := ResolveListen(ListenFlag, os.Getenv(ListenEnv), "")
 	if err == nil && ListenFlag == "" && os.Getenv(ListenEnv) == "" {

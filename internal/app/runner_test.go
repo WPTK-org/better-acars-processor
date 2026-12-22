@@ -22,7 +22,7 @@ func TestStopEndsEventStreams(t *testing.T) {
 	}
 	client := &http.Client{Transport: &http.Transport{}}
 	defer client.CloseIdleConnections()
-	resp, err := client.Get("http://" + host.Addr() + "/events")
+	resp, err := client.Do(signedGet(t, host, "/events"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestStopEndsEventStreams(t *testing.T) {
 		t.Fatal("the stream is still open after Stop")
 	}
 	// The server goes on, and says there is no run.
-	if resp, err := http.Get("http://" + host.Addr() + "/events"); err != nil || resp.StatusCode != http.StatusServiceUnavailable {
+	if resp, err := http.DefaultClient.Do(signedGet(t, host, "/events")); err != nil || resp.StatusCode != http.StatusServiceUnavailable {
 		t.Errorf("/events after Stop: %v %v", resp, err)
 	} else {
 		_ = resp.Body.Close()
@@ -70,7 +70,7 @@ func TestFailedStartCleansUp(t *testing.T) {
 	if host.Run() != nil {
 		t.Error("a run is up")
 	}
-	if resp, err := http.Get("http://" + host.Addr() + "/events"); err != nil || resp.StatusCode != http.StatusServiceUnavailable {
+	if resp, err := http.DefaultClient.Do(signedGet(t, host, "/events")); err != nil || resp.StatusCode != http.StatusServiceUnavailable {
 		t.Errorf("/events: %v %v", resp, err)
 	} else {
 		_ = resp.Body.Close()

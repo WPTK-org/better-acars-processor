@@ -21,12 +21,20 @@ import (
 )
 
 // handlerFor is the routes of a Host with a run that has this feed and queue
-// depth.
-func handlerFor(feed *app.MessageFeed, depth int, loopbackOnly bool) http.Handler {
-	host := app.NewHost(app.HostOptions{})
-	host.LoopbackOnly = loopbackOnly
+// depth, for a client that is signed in and uses the name "x".
+func handlerFor(t *testing.T, feed *app.MessageFeed, depth int) http.Handler {
+	t.Helper()
+	host := app.NewHost(app.HostOptions{ConfigDir: t.TempDir()})
+	if err := host.Auth().SetAllowedHosts([]string{"x"}); err != nil {
+		t.Fatal(err)
+	}
 	host.Attach(&app.Runner{Feed: feed, Depth: func() int { return depth }})
-	return host.Handler()
+	cookie := host.TestSession()
+	handler := host.Handler()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.AddCookie(cookie)
+		handler.ServeHTTP(w, r)
+	})
 }
 
 func get(t *testing.T, h http.Handler, host, path string) (int, string) {
@@ -41,25 +49,9 @@ func get(t *testing.T, h http.Handler, host, path string) (int, string) {
 	return w.Code, w.Body.String()
 }
 
-func TestLoopbackRefusesOtherHosts(t *testing.T) {
-	local := handlerFor(&app.MessageFeed{}, 0, true)
-	for host, want := range map[string]int{
-		"127.0.0.1:8080": 200, "localhost:8080": 200, "[::1]:8080": 200, "LocalHost": 200,
-		"evil.example:8080": 403, "192.0.2.1:8080": 403, "": 403,
-	} {
-		if code, _ := get(t, local, host, "/healthz"); code != want {
-			t.Errorf("Host %q: %d, want %d", host, code, want)
-		}
-	}
-	open := handlerFor(&app.MessageFeed{}, 0, false)
-	if code, _ := get(t, open, "box.lan", "/healthz"); code != 200 {
-		t.Errorf("not loopback: %d", code)
-	}
-}
-
 func TestHealth(t *testing.T) {
 	testutil.ResetStats(t)
-	h := handlerFor(&app.MessageFeed{}, 0, false)
+	h := handlerFor(t, &app.MessageFeed{}, 0)
 	check := func(want int, when string) {
 		t.Helper()
 		if code, body := get(t, h, "x", "/healthz"); code != want {
@@ -93,7 +85,7 @@ func TestMetrics(t *testing.T) {
 	app.DroppedMessages.Add(`label "x`)
 	app.FilteredBy.Add(app.StepModule{Step: 2, Module: "BuiltinFilter"})
 	core.SentTo.Add("WebHookReceiver")
-	_, body := get(t, handlerFor(&app.MessageFeed{}, 7, false), "x", "/metrics")
+	_, body := get(t, handlerFor(t, &app.MessageFeed{}, 7), "x", "/metrics")
 	for _, want := range []string{
 		`acars_processor_source_connected{source="vdlm2"} 1`,
 		`acars_processor_received_total{source="vdlm2"} 1`,
@@ -123,7 +115,7 @@ func TestFeed(t *testing.T) {
 		m := core.ACARSMessage{AircraftTailCode: tail}
 		p.Process(core.APMessageQeueueItem{Message: &m, APMessage: m.Prepare()})
 	}
-	_, body := get(t, handlerFor(feed, 0, false), "x", "/api/messages")
+	_, body := get(t, handlerFor(t, feed, 0), "x", "/api/messages")
 	var events []app.MessageEvent
 	if err := json.Unmarshal([]byte(body), &events); err != nil || len(events) != 2 {
 		t.Fatalf("%v: %s", err, body)
@@ -140,7 +132,7 @@ func TestFeed(t *testing.T) {
 	for range app.MaxEventClients - 1 {
 		feed.Subscribe()
 	}
-	if code, _ := get(t, handlerFor(feed, 0, false), "x", "/events"); code != 503 {
+	if code, _ := get(t, handlerFor(t, feed, 0), "x", "/events"); code != 503 {
 		t.Errorf("client over the limit got %d", code)
 	}
 }
@@ -155,7 +147,7 @@ func TestFeedHasNoRoute(t *testing.T) {
 		"AirframesAnnotator.Destination":             "KBBB",
 		"ADSBdbAnnotator.Credit":                     "kept",
 	}, 0, "")
-	_, body := get(t, handlerFor(feed, 0, false), "x", "/api/messages")
+	_, body := get(t, handlerFor(t, feed, 0), "x", "/api/messages")
 	for name, got := range map[string]string{"/api/messages": body, "/events": string(<-events)} {
 		if strings.Contains(got, "Route.") || strings.Contains(got, "KBBB") || !strings.Contains(got, "kept") {
 			t.Errorf("%s: %s", name, got)
@@ -206,7 +198,7 @@ func TestEventsAndShutdown(t *testing.T) {
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
-		app.ServeHTTP(ctx, listener, handlerFor(feed, 0, true))
+		app.ServeHTTP(ctx, listener, handlerFor(t, feed, 0))
 	}()
 	client := &http.Client{Transport: &http.Transport{}}
 	defer client.CloseIdleConnections()
@@ -262,7 +254,7 @@ func TestHealthWithAcceptAndClose(t *testing.T) {
 	if _, err := app.ReadSession(context.Background(), "acars", listener.Addr().String(), func([]byte) {}); err != nil {
 		t.Fatal(err)
 	}
-	if code, body := get(t, handlerFor(&app.MessageFeed{}, 0, false), "x", "/healthz"); code != 503 {
+	if code, body := get(t, handlerFor(t, &app.MessageFeed{}, 0), "x", "/healthz"); code != 503 {
 		t.Errorf("%d %s, want 503", code, body)
 	}
 }
@@ -274,7 +266,9 @@ func TestHeadEventsTakesNoSlot(t *testing.T) {
 		feed.Subscribe()
 	}
 	w := httptest.NewRecorder()
-	handlerFor(feed, 0, false).ServeHTTP(w, httptest.NewRequest(http.MethodHead, "/events", nil))
+	req := httptest.NewRequest(http.MethodHead, "/events", nil)
+	req.Host = "x"
+	handlerFor(t, feed, 0).ServeHTTP(w, req)
 	if w.Code != 200 || w.Header().Get("Content-Type") != "text/event-stream" {
 		t.Errorf("%d %v", w.Code, w.Header())
 	}

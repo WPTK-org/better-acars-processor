@@ -175,8 +175,9 @@ func serveEvents(w http.ResponseWriter, r *http.Request, run *Runner) {
 }
 
 // serveHealth fails while a source has been disconnected too long. No messages
-// is not a failure: nights are quiet.
-func serveHealth(w http.ResponseWriter, _ *http.Request) {
+// is not a failure: nights are quiet. A request that is neither a session nor
+// local is not told which source.
+func serveHealth(w http.ResponseWriter, r *http.Request) {
 	var down []string
 	for name, state := range sourceStates() {
 		if !state.up() && time.Since(state.Since) > maxDisconnected {
@@ -185,7 +186,11 @@ func serveHealth(w http.ResponseWriter, _ *http.Request) {
 	}
 	if len(down) > 0 {
 		slices.Sort(down)
-		http.Error(w, strings.Join(down, "\n"), http.StatusServiceUnavailable)
+		text := "down"
+		if detailAllowed(r) {
+			text = strings.Join(down, "\n")
+		}
+		http.Error(w, text, http.StatusServiceUnavailable)
 		return
 	}
 	_, _ = io.WriteString(w, "ok\n")

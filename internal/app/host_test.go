@@ -29,7 +29,7 @@ import (
 // it at the end of the test.
 func servedHost(t *testing.T, interactive bool) *app.Host {
 	t.Helper()
-	host := app.NewHost(app.HostOptions{Listen: "127.0.0.1:0", Interactive: interactive})
+	host := app.NewHost(app.HostOptions{Listen: "127.0.0.1:0", Interactive: interactive, ConfigDir: t.TempDir()})
 	if err := host.Serve(); err != nil {
 		t.Fatal(err)
 	}
@@ -46,6 +46,17 @@ func healthz(host *app.Host) (code int, body string, err error) {
 	defer func() { _ = resp.Body.Close() }()
 	text, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, string(text), nil
+}
+
+// signedGet is a GET to the served Host from a signed-in client.
+func signedGet(t *testing.T, host *app.Host, path string) *http.Request {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, "http://"+host.Addr()+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(host.TestSession())
+	return req
 }
 
 // useProgramGlobals saves what Host.Start replaces and puts it back.
@@ -224,7 +235,7 @@ func TestBadConfigKeepsServer(t *testing.T) {
 		t.Errorf("/healthz: %d %q %v", code, body, err)
 	}
 	for _, path := range []string{"/api/messages", "/metrics"} {
-		resp, err := http.Get("http://" + host.Addr() + path)
+		resp, err := http.DefaultClient.Do(signedGet(t, host, path))
 		if err != nil || resp.StatusCode != http.StatusOK {
 			t.Errorf("%s: %v", path, err)
 		}
