@@ -71,11 +71,12 @@ turn its annotator on, into `ReferenceDataDirectory` on your own machine.
   aircraft. The owner's name and state only with `IncludeOwner`. Street
   addresses are never read
 - Credit: Federal Aviation Administration
-- The FAA's server refused (HTTP 403) a command line download in December 2026.
-  If it refuses the program too, download the file in a browser and name it in
-  `File`
-- Memory: about 25 MB (35 MB with `IncludeOwner`) on made-up files of the size
-  of the real one. A refresh reads the new one while the old is in use
+- The FAA's server refused the program's download (HTTP 403, December 2026,
+  from Windows and from a Linux container), and a command line download too.
+  Download the file in a browser and name it in `File`
+- Memory: the data takes about 25 MB (35 MB with `IncludeOwner`). Loading it
+  made the program some 65 MB larger (80 with `IncludeOwner`), measured on the
+  December 2026 file. A refresh reads the new one while the old is in use
 
 ## Services asked while running
 

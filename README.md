@@ -209,6 +209,13 @@ same way: one with fewer than 100,000 aircraft, or with under four fifths of
 those in use. If the source really has shrunk that much, delete the saved copy
 and restart. See [the settings below](#reference-data-and-lookups).
 
+The FAA's server refused the program's download with a 403 in December 2026. For
+`FAA`, download
+[ReleasableAircraft.zip](https://registry.faa.gov/database/ReleasableAircraft.zip)
+in a browser and name it: `FAA: {Enabled: true, File: ReleasableAircraft.zip}`,
+a relative path starting at the config file's folder. The file is read again
+when it changes.
+
 ### Reference data and lookups
 
 ```yaml

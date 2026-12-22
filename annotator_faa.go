@@ -28,11 +28,11 @@ const (
 var faaMinAircraft = 100_000
 
 type FAAAnnotator struct {
-	// Add the make, model and year of US aircraft from the FAA's aircraft registry, which is downloaded once a day into the reference data folder. It takes about 25 MB of memory (35 with owners). See THIRD_PARTY_DATA.md.
+	// Add the make, model and year of US aircraft from the FAA's aircraft registry, which is downloaded once a day into the reference data folder. The data takes about 25 MB of memory (35 with owners), and the program grows by some 65 MB (80) when it loads it. See THIRD_PARTY_DATA.md.
 	Enabled bool `json:",omitempty" jsonschema:"required" default:"true"`
 	// Also add the registered owner's name, which can be a private person's, and state. Street addresses are never read.
 	IncludeOwner bool `json:",omitempty" jsonschema:"default=false" default:"false"`
-	// A ReleasableAircraft.zip that you keep up to date yourself, read instead of downloading. The FAA's server refuses some programs; a browser can fetch the file. A relative path starts at the config file's folder.
+	// A ReleasableAircraft.zip that you keep up to date yourself, read instead of downloading. In December 2026 the FAA's server refused this program's download (403), so set this to a file you fetch in a browser. A relative path starts at the config file's folder.
 	File string `json:",omitempty"`
 	// Another address of the file, over https.
 	URL string `json:",omitempty"`
