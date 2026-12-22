@@ -288,6 +288,6 @@ func (a Tar1090Annotator) Annotate(s *store, m APMessage) (APMessage, error) {
 	if a.DatabaseFlags {
 		MergeAPMessages(added, databaseFlagFields(a.Name(), source))
 	}
-	selectFields(added, a.SelectedFields)
+	selectAnnotated(m, added, a.SelectedFields)
 	return MergeAPMessages(m, added), err
 }

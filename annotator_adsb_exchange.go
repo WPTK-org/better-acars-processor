@@ -176,7 +176,7 @@ func (a ADSBExchangeAnnotator) Annotate(s *store, m APMessage) (APMessage, error
 	apm = MergeAPMessages(apm, position)
 	MergeAPMessages(apm, mapLinks(a.Name(), "", pos.Aircraft[0].HexCode, pos.Aircraft[0].Latitude, pos.Aircraft[0].Longitude))
 	addOldNames(apm)
-	selectFields(apm, a.SelectedFields)
+	selectAnnotated(m, apm, a.SelectedFields)
 	return apm, positionErr
 }
 

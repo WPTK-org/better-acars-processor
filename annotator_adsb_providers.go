@@ -259,6 +259,6 @@ func (a ADSBProvidersAnnotator) Annotate(s *store, m APMessage) (APMessage, erro
 	if a.DatabaseFlags {
 		MergeAPMessages(added, databaseFlagFields(a.Name(), best.source))
 	}
-	selectFields(added, a.SelectedFields)
+	selectAnnotated(m, added, a.SelectedFields)
 	return MergeAPMessages(m, added), errors.Join(errs, err)
 }

@@ -132,6 +132,15 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 	var skipFilters bool
 	// The message has been redacted and nothing added since.
 	var redacted bool
+	// What names the aircraft, noted as it turns up, for a step that redacts.
+	var seen []identity
+	redacts := slices.ContainsFunc(p.steps, func(s pipelineStep) bool { return s.Redact.Enabled })
+	if redacts {
+		seen = identities(message.APMessage)
+		if message.Message != nil {
+			seen = append(seen, message.Message.identity())
+		}
+	}
 	// Iterate through each step and execute every filter, annotator
 	// and receiver.
 	for stepNum, s := range p.steps {
@@ -158,16 +167,20 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 			}
 		}
 		if s.annotates && !p.noAnnotate {
+			if redacts {
+				message.APMessage[seenKey] = &seen
+			}
 			message.APMessage = s.Annotate.Annotate(p.state, message.APMessage)
+			delete(message.APMessage, seenKey)
+			if redacts {
+				seen = append(seen, identities(message.APMessage)...)
+			}
 		}
 		if s.annotates && !p.noAnnotate && slices.ContainsFunc(s.Annotate.modules(), Annotator.Configured) {
 			redacted = false
 		}
 		if s.Redact.Enabled {
-			known := identities(message.APMessage)
-			if message.Message != nil {
-				known = append(known, message.Message.identity())
-			}
+			known := slices.Clone(seen)
 			for _, id := range known {
 				known = append(known, otherForms(p.state, id.flight)...)
 			}

@@ -202,6 +202,20 @@ func identities(m APMessage) (found []identity) {
 	return found
 }
 
+// The key under which the pipeline gives annotators the place to note what
+// they found about the aircraft. It is there only while they run.
+const seenKey = "\x00identities"
+
+// selectAnnotated selects among the fields an annotator added to m, after
+// noting what they say names the aircraft: redaction has to know that even if
+// it is not selected.
+func selectAnnotated(m, added APMessage, selected []string) {
+	if seen, ok := m[seenKey].(*[]identity); ok {
+		*seen = append(*seen, identities(added)...)
+	}
+	selectFields(added, selected)
+}
+
 // otherForms is the flight number with each other code its airline has, so that
 // UA23 is also found as UAL23.
 func otherForms(s *store, flight string) (forms []identity) {
