@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -63,12 +64,12 @@ func main() {
 			log.Println(http.ListenAndServe(addr, nil))
 		}()
 	}
-	if err := LoadSavedMessages(interactive); err != nil {
+	// Cancelled on the first signal from the OS.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := LoadSavedMessages(ctx, interactive); err != nil {
 		log.Fatal(Attention("unable to initialize database: %s", err))
 	}
 
-	// Listen for signals from the OS
-	sc := make(chan os.Signal, 1)
-	signal.Notify(sc, syscall.SIGINT, syscall.SIGTERM, os.Interrupt)
-	<-sc
+	<-ctx.Done()
 }

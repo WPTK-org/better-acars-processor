@@ -121,3 +121,11 @@ func TestTCPReaderRetriesFailedDial(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// Cancelling must not wait for a dial that hangs, and every socket is dialled
+// with a timeout and keepalive (B45).
+func TestDialerHasTimeoutAndKeepalive(t *testing.T) {
+	if dialer.Timeout != 10*time.Second || dialer.KeepAlive <= 0 {
+		t.Errorf("dialer = %+v", dialer)
+	}
+}

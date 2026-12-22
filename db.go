@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"net/url"
@@ -93,7 +94,7 @@ func InitMariaDB() (err error) {
 	return err
 }
 
-func LoadSavedMessages(interactive bool) error {
+func LoadSavedMessages(ctx context.Context, interactive bool) error {
 	switch config.ACARSProcessorSettings.Database.Type {
 	case "mariadb":
 		if err := InitMariaDB(); err != nil {
@@ -149,7 +150,7 @@ func LoadSavedMessages(interactive bool) error {
 	if interactive {
 		go SubscribeToStandardIn(APMessageQueue)
 	} else {
-		go SubscribeToACARSHub(APMessageQueue)
+		go SubscribeToACARSHub(ctx, APMessageQueue)
 	}
 
 	return nil

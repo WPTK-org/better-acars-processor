@@ -37,15 +37,15 @@ func (vc VDLM2ConnectionConfig) GetDefaultFields() (s []string) {
 }
 
 // Connects to ACARS and starts listening to messages
-func SubscribeToACARSHub(APMessageQueue chan APMessageQeueueItem) {
+func SubscribeToACARSHub(ctx context.Context, APMessageQueue chan APMessageQeueueItem) {
 	launched := false
 	hub := config.ACARSProcessorSettings.ACARSHub
 	if hub.ACARS.Host != "" && hub.ACARS.Port != 0 {
-		go readTCP(context.Background(), "acars", HostPort(hub.ACARS.Host, hub.ACARS.Port), APMessageQueue)
+		go readTCP(ctx, "acars", HostPort(hub.ACARS.Host, hub.ACARS.Port), APMessageQueue)
 		launched = true
 	}
 	if hub.VDLM2.Host != "" && hub.VDLM2.Port != 0 {
-		go readTCP(context.Background(), "vdlm2", HostPort(hub.VDLM2.Host, hub.VDLM2.Port), APMessageQueue)
+		go readTCP(ctx, "vdlm2", HostPort(hub.VDLM2.Host, hub.VDLM2.Port), APMessageQueue)
 		launched = true
 	}
 	go HandleAPMessageQueue(APMessageQueue)
@@ -88,10 +88,11 @@ func readTCP(ctx context.Context, name, address string, queue chan APMessageQeue
 	}
 }
 
+var dialer = net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+
 // readSession reads one connection until it ends.
 func readSession(ctx context.Context, name, address string, queue chan APMessageQeueueItem) (received bool, err error) {
 	log.Debug(Aside("connecting to "), Note(address), Aside(" for %s json", name))
-	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "tcp", address)
 	if err != nil {
 		return false, err
