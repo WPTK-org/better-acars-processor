@@ -191,9 +191,7 @@ var (
 	textFieldPattern      = regexp.MustCompile(`[Tt]ext$`)
 	linkFieldPattern      = regexp.MustCompile(`[Ll]ink$`)
 	timestampFieldPattern = regexp.MustCompile(`[Tt]imestamp$`)
-	flightFieldPattern    = regexp.MustCompile(`[Ff]light[Nn]umber$`)
 	thumbnailFieldPattern = regexp.MustCompile(`[Tt]humbnail[Ll]ink$`)
-	fromFieldPattern      = regexp.MustCompile(`[Ff]rom$`)
 	linkPrefixPattern     = regexp.MustCompile(`^.*[._]`)
 )
 
@@ -301,14 +299,8 @@ func (d DiscordReceiver) Send(m APMessage) error {
 
 		for _, key := range keys {
 			v := fmt.Sprintf("%v", m[key])
-			if flightFieldPattern.MatchString(key) {
-				transmitter = " from " + AircraftOrTower(v)
-			}
 			if thumbnailFieldPattern.MatchString(key) {
 				thumbnail = v
-			}
-			if fromFieldPattern.MatchString(key) {
-				transmitter = " from " + v
 			}
 			if slices.Contains(d.EmbedColorFacetFields, key) {
 				embedColorString = embedColorString + v
@@ -333,6 +325,9 @@ func (d DiscordReceiver) Send(m APMessage) error {
 		var image *DiscordThumbnail
 		if thumbnail != "" {
 			image = &DiscordThumbnail{URL: thumbnail}
+		}
+		if from := GetAPMessageCommonFieldAsString(m, "From"); from != "" {
+			transmitter = " from " + from
 		}
 		embeds = append(embeds, DiscordEmbed{
 			Title:       truncate("ACARS Message"+transmitter, "", maxTitle),

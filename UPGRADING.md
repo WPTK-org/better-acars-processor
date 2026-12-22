@@ -32,6 +32,8 @@ The tagged commit must be on `main`. Release notes are in
   again at the next start, so a receiver that already had it can get it twice.
 - Discord: messages never ping anyone, long text is cut to Discord's limits,
   and sends wait for the webhook's rate limit.
+- Discord: the embed title names the sender from `ACARSProcessor.From`, not
+  from the flight number, and names none if that field is not selected.
 - Discord `EmbedColorGradientField`: any numeric field works, values are
   clamped to 1 to 100, and 0 counts as a value.
 - Annotators: `AircraftDistanceNm` is new, so `AboveDistanceNm` and

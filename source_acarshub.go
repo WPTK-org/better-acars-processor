@@ -4,7 +4,6 @@ import (
 	"context"
 	"net"
 	"sort"
-	"strings"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -105,12 +104,4 @@ func readSession(ctx context.Context, name, address string, q *messageQueue) (re
 		ingest(name, line, q, q.add)
 	})
 	return received, err
-}
-
-// Returns Tower if the flightNumber has any text
-func AircraftOrTower(flightNumber string) string {
-	if strings.TrimSpace(flightNumber) == "" {
-		return "Tower"
-	}
-	return "Aircraft"
 }

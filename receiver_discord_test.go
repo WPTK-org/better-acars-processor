@@ -246,3 +246,25 @@ func TestDiscordRateLimited(t *testing.T) {
 		t.Errorf("%d requests and waits %v, want one request and no wait", n, *waits)
 	}
 }
+
+// The title takes the sender from ACARSProcessor.From, not the flight number.
+func TestDiscordTitleSender(t *testing.T) {
+	for _, tc := range []struct {
+		from, flight, want string
+	}{
+		{"Tower", "XX0001", "ACARS Message from Tower"},
+		{"Aircraft", "", "ACARS Message from Aircraft"},
+		{"", "XX0001", "ACARS Message"},
+	} {
+		m := textMessage("x")
+		m[ACARSProcessorPrefix+"FlightNumber"] = tc.flight
+		m["VDLM2Message.VDL2.AVLC.ACARS.FlightNumber"] = tc.flight
+		if tc.from != "" {
+			m[ACARSProcessorPrefix+"From"] = tc.from
+		}
+		got := decodeDiscord(t, sentToDiscord(t, DiscordReceiver{Embed: true}, m))
+		if title := got.Embeds[0].Title; title != tc.want {
+			t.Errorf("From %q, flight %q: title %q, want %q", tc.from, tc.flight, title, tc.want)
+		}
+	}
+}
