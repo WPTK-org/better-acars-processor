@@ -170,8 +170,24 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 			if redacts {
 				message.APMessage[seenKey] = &seen
 			}
+			// A hash from an earlier step is no use to a lookup service and is
+			// not sent to one.
+			hashes := APMessage{}
+			if redacted {
+				for _, name := range identifierFields {
+					if value, ok := message.APMessage[ACARSProcessorPrefix+name]; ok {
+						hashes[ACARSProcessorPrefix+name] = value
+						message.APMessage[ACARSProcessorPrefix+name] = ""
+					}
+				}
+			}
 			message.APMessage = s.Annotate.Annotate(p.state, message.APMessage)
 			delete(message.APMessage, seenKey)
+			for field, value := range hashes {
+				if asText(message.APMessage[field]) == "" {
+					message.APMessage[field] = value
+				}
+			}
 			if redacts {
 				seen = append(seen, identities(message.APMessage)...)
 			}
@@ -188,6 +204,11 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 			redacted = true
 		}
 		if s.sends && p.noSend {
+			// What a redacting config would post is for its user to read first.
+			if redacted {
+				log.Info(Content("dry run: redacted text in step %d: ", stepNum),
+					Note(GetAPMessageCommonFieldAsString(message.APMessage, "MessageText")))
+			}
 			for _, r := range s.Send.modules() {
 				if r.Configured() {
 					wouldSend.add(r.Name())

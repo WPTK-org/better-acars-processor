@@ -82,6 +82,9 @@ func safeFields(m APMessage) APMessage {
 	return out
 }
 
+// The fields that name the aircraft, which hash puts a made-up value in.
+var identifierFields = []string{"TailCode", "FlightNumber", "ICAO"}
+
 // Fields a redacted message has even when empty, so that templates naming them
 // print nothing.
 var emptiedFields = []string{"TailCode", "FlightNumber", "ICAO", "MessageText", "TrackingLink", "PhotosLink",

@@ -78,7 +78,8 @@ func sendTo(s *store, a Receiver, d Delivery) error {
 			log.Error(Attention("%s is Public and the message was not redacted, not sent", a.Name()))
 			return nil
 		}
-		if d.redacted {
+		// With AllowUnredactedPublic the line as received is what was agreed to.
+		if d.redacted && a.unredactedPublic() {
 			d.Raw = nil
 		}
 		// adsbdb does not allow its routes to be published. The others still get
