@@ -18,6 +18,24 @@ on them.
 To update it, copy the same files from a newer commit and change the commit
 above.
 
+### OurAirports
+
+- Used for: the `Airports` annotator
+- File: `data/ourairports/airports.csv`, from `airports.csv` of
+  [`davidmegginson/ourairports-data`](https://github.com/davidmegginson/ourairports-data/tree/94e1aa5ecf4c882269de48952bcabd4f00deee78)
+  at commit `94e1aa5ecf4c882269de48952bcabd4f00deee78` (22 December 2026)
+- Kept: open large, medium and small airports with an ICAO or IATA code, and
+  only the columns the program reads
+- Licence: public domain. <https://ourairports.com/data/> says: "All data is
+  released to the Public Domain, and comes with no guarantee of accuracy or
+  fitness for use."
+- Credit (not required): [OurAirports](https://ourairports.com/)
+
+To update it, download `airports.csv` from
+<https://davidmegginson.github.io/ourairports-data/airports.csv>, run
+`go run data/ourairports/trim.go airports.csv data/ourairports/airports.csv`
+and change the commit above.
+
 ## Services asked while running
 
 Each is used only if you configure it. The tail code, ICAO address or callsign
