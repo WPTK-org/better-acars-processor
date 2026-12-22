@@ -133,10 +133,10 @@ func (f foundAircraft) hasPosition() bool {
 }
 
 // Find asks one provider about the aircraft.
-func (a ADSBProvidersAnnotator) Find(s *core.Store, p ADSBProvider, icao, tail string) (found foundAircraft, err error) {
+func (a ADSBProvidersAnnotator) Find(s *core.Store, m core.APMessage, p ADSBProvider, icao, tail string) (found foundAircraft, err error) {
 	found.provider = p
 	if p.Name == ProviderTar1090 {
-		found.aircraft, found.source, err = Tar1090Annotator{URL: p.URL}.SingleAircraftQuery(s, icao, tail)
+		found.aircraft, found.source, err = Tar1090Annotator{URL: p.URL}.SingleAircraftQuery(s, m, icao, tail)
 		return found, err
 	}
 	service, _ := adsbServiceNamed(p.Name)
@@ -154,7 +154,7 @@ func (a ADSBProvidersAnnotator) Find(s *core.Store, p ADSBProvider, icao, tail s
 	if err != nil {
 		return found, err
 	}
-	found.aircraft, found.source, err = matchAircraft(entries, icao, tail)
+	found.aircraft, found.source, err = matchAircraft(m, entries, icao, tail)
 	return found, err
 }
 
@@ -226,7 +226,9 @@ func (a ADSBProvidersAnnotator) Annotate(s *core.Store, m core.APMessage) (core.
 	var best foundAircraft
 	var errs error
 	for _, p := range a.Providers {
-		found, err := a.Find(s, p, icao, tail)
+		found, err := a.Find(s, m, p, icao, tail)
+		// Also of an answer that another one replaces.
+		core.NoteIdentities(m, core.Identity{Tail: found.aircraft.Registration, Flight: found.aircraft.Callsign, ICAO: found.aircraft.Hex})
 		switch {
 		case errors.Is(err, core.ErrRateLimited):
 			log.Debug(core.Aside("%s: %s: %s, skipping it", a.Name(), p.Name, err))

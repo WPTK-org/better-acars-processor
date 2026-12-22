@@ -216,6 +216,7 @@ type airframesAirline struct {
 
 type airframesAircraft struct {
 	ICAO         string           `json:"icao"`
+	Tail         string           `json:"tail"`
 	TypeCode     string           `json:"icaoType"`
 	Manufacturer string           `json:"manufacturer"`
 	Model        string           `json:"manufacturerModel"`
@@ -261,7 +262,15 @@ func (a AirframesAnnotator) route(s *core.Store, icao string, m core.APMessage) 
 		Flight *airframesFlight `json:"flight"`
 	}
 	query := "icao=" + icao + "&timeframe=last-6-hours&limit=10"
-	if err := a.Get(s, airframesRouteLifetime, query, &recent, "v1", "messages"); err != nil {
+	err := a.Get(s, airframesRouteLifetime, query, &recent, "v1", "messages")
+	// Every flight of this aircraft is hidden, whichever has the route, also of
+	// a reply that is only partly read.
+	for _, message := range recent {
+		if f := message.Flight; f != nil {
+			core.NoteIdentities(m, core.Identity{Flight: f.Flight}, core.Identity{Flight: f.ICAO}, core.Identity{Flight: f.IATA})
+		}
+	}
+	if err != nil {
 		return airframesFlight{}, err
 	}
 	for _, message := range recent {
@@ -335,6 +344,7 @@ func (a AirframesAnnotator) lookUp(s *core.Store, m core.APMessage) (found airfr
 		err = a.Get(s, airframesAircraftLifetime, "", &aircraft, "v1", "airframes", "tail", tail)
 		icao = core.ICAOAddress(aircraft.ICAO)
 	}
+	core.NoteIdentities(m, core.Identity{Tail: aircraft.Tail, ICAO: aircraft.ICAO})
 	found = airframesFields{
 		TypeCode: aircraft.TypeCode, Manufacturer: aircraft.Manufacturer,
 		Model: aircraft.Model, Airline: aircraft.Airline.Name,
