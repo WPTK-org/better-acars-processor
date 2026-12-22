@@ -8,16 +8,31 @@ on:
 permissions: {}
 
 jobs:
+  actions-lock:
+    name: actions lockfile
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      # Asks GitHub whether each locked commit still belongs to its ref.
+      - name: Verify the actions lockfile
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/actions-lock.sh --verify
+
   govulncheck:
     name: govulncheck
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
       - name: Scan for known vulnerabilities
@@ -38,7 +53,7 @@ jobs:
       ISSUE_TITLE: Upstream has new commits
       ISSUE_LABEL: upstream-watch
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
