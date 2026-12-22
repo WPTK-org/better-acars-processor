@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"sync"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
@@ -189,7 +190,7 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 	if err != nil {
 		log.SetLevel(max(log.GetLevel(), log.WarnLevel))
 	}
-	for _, warning := range append(notices, warnings...) {
+	for _, warning := range append(slices.Clone(notices), warnings...) {
 		log.Warn(core.Attention("%s", warning))
 	}
 	if err != nil {

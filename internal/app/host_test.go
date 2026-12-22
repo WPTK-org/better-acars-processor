@@ -713,3 +713,20 @@ func (c *capturedLog) Messages() []string {
 	defer c.mu.Unlock()
 	return append([]string(nil), c.messages...)
 }
+
+// Start reads the caller's notices and adds nothing to the array behind them.
+func TestStartLeavesTheCallersNoticesAlone(t *testing.T) {
+	useProgramGlobals(t)
+	host := servedHost(t, false)
+	spare := make([]string, 1, 8)
+	spare[0] = "made up notice"
+	// A deprecated key gives the start a warning of its own to add.
+	data := []byte("ACARSProcessorSettings: {HTTPServer: {Address: '127.0.0.1:0'}}\nSteps: []\n")
+	if err := host.Start(context.Background(), data, t.TempDir(), "the config", spare...); err != nil {
+		t.Fatal(err)
+	}
+	defer host.Stop()
+	if extra := spare[:cap(spare)][1]; extra != "" {
+		t.Errorf("Start wrote %q after the caller's notices", extra)
+	}
+}

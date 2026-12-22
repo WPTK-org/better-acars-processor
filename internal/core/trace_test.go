@@ -210,3 +210,29 @@ func TestHeadLevelZeroIsAValue(t *testing.T) {
 		}
 	}
 }
+
+// A send left for the next start is failed until Work says it is held, and a
+// failure that will not be tried again is settled as failed.
+func TestTraceHold(t *testing.T) {
+	trace := core.NewTrace()
+	trace.Begin(core.TraceHead{}, sendRows())
+	(&core.SendRef{T: trace, I: 0}).Result(core.ResultFailed, true)
+	trace.EndProcess(time.Millisecond, true)
+	if got := trace.Snapshot(); got.State != core.StateFailed || trace.Settled() {
+		t.Fatalf("state %q, settled %v", got.State, trace.Settled())
+	}
+	trace.Hold()
+	got := trace.Snapshot()
+	if got.State != core.StateHeld || got.StepID != "s1" || got.Rows[0].Result != core.ResultHeld || !trace.Settled() {
+		t.Errorf("state %q, step %q, rows %+v", got.State, got.StepID, got.Rows)
+	}
+
+	settled := core.NewTrace()
+	settled.Begin(core.TraceHead{}, sendRows())
+	(&core.SendRef{T: settled, I: 0}).Result(core.ResultFailed, true)
+	settled.EndProcess(time.Millisecond, true)
+	settled.Settle()
+	if got := settled.Snapshot(); got.State != core.StateFailed || got.Rows[0].Result != core.ResultFailed || !settled.Settled() {
+		t.Errorf("state %q, rows %+v, settled %v", got.State, got.Rows, settled.Settled())
+	}
+}
