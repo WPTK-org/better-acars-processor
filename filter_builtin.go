@@ -81,6 +81,24 @@ type BuiltinFilter struct {
 	Labels []string `json:",omitempty" default:"[H1]"`
 	// Only process messages that have this flight number.
 	FlightNumber string `json:",omitempty" default:"N999AP"`
+	// Only process messages with one of these tail codes. In this and the other lists case does not matter, and in tail codes neither do hyphens, periods and spaces.
+	TailCodes []string `json:",omitempty" default:"[N999AP,G-ABCD]"`
+	// Filter messages with one of these tail codes.
+	ExcludeTailCodes []string `json:",omitempty" default:"[N998AP]"`
+	// Only process messages with one of these flight numbers, written as they are received.
+	FlightNumbers []string `json:",omitempty" default:"[XY0001]"`
+	// Filter messages with one of these flight numbers.
+	ExcludeFlightNumbers []string `json:",omitempty" default:"[XY0002]"`
+	// Only process messages whose flight number starts with one of these, such as an airline code.
+	FlightPrefixes []string `json:",omitempty" default:"[XY]"`
+	// Filter messages whose flight number starts with one of these.
+	ExcludeFlightPrefixes []string `json:",omitempty" default:"[ZZ]"`
+	// Only process messages with one of these station IDs.
+	StationIDs []string `json:",omitempty" default:"[N12346]"`
+	// Filter messages with one of these station IDs.
+	ExcludeStationIDs []string `json:",omitempty" default:"[N12347]"`
+	// Filter messages that have one of these labels.
+	ExcludeLabels []string `json:",omitempty" default:"[SA]"`
 	// Only process messages that have this ASS Status (ACARS only).
 	ASSStatus string `json:",omitempty" default:"anything"`
 	// Only process messages with a signal level of at least this. The level is in
@@ -184,6 +202,14 @@ func checkFilter(b BuiltinFilter) (errs []error) {
 	} {
 		if list.terms != nil && len(list.terms) == 0 {
 			fail("%s: the list is empty", list.name)
+		}
+	}
+	for name, terms := range b.listOptions() {
+		if terms != nil && len(terms) == 0 {
+			fail("%s: the list is empty", name)
+		}
+		if slices.ContainsFunc(terms, func(t string) bool { return strings.TrimSpace(t) == "" }) {
+			fail("%s: the list has an empty entry", name)
 		}
 	}
 	for _, some := range []struct {

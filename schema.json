@@ -833,6 +833,69 @@
           "type": "string",
           "description": "Only process messages that have this flight number."
         },
+        "TailCodes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only process messages with one of these tail codes. In this and the other lists case does not matter, and in tail codes neither do hyphens, periods and spaces."
+        },
+        "ExcludeTailCodes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Filter messages with one of these tail codes."
+        },
+        "FlightNumbers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only process messages with one of these flight numbers, written as they are received."
+        },
+        "ExcludeFlightNumbers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Filter messages with one of these flight numbers."
+        },
+        "FlightPrefixes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only process messages whose flight number starts with one of these, such as an airline code."
+        },
+        "ExcludeFlightPrefixes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Filter messages whose flight number starts with one of these."
+        },
+        "StationIDs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only process messages with one of these station IDs."
+        },
+        "ExcludeStationIDs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Filter messages with one of these station IDs."
+        },
+        "ExcludeLabels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Filter messages that have one of these labels."
+        },
         "ASSStatus": {
           "type": "string",
           "description": "Only process messages that have this ASS Status (ACARS only)."

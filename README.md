@@ -156,9 +156,11 @@ step, limits which fields later steps get. A `Filter` step may hold only
 - text: `HasText`, `DictionaryPhraseLengthMinimum`, `FreetextTermPresent`,
   `RequireAllTerms`, `RequireTerms`, `RequireAllRegexMatches`,
   `RequireRegexMatches`
-- the message: `Labels`, `TailCode`, `FlightNumber`, `StationID`, `Frequency`,
-  `ASSStatus`, `More`, `FromTower`, `FromAircraft`, `AboveSignaldB`,
-  `BelowSignaldB`
+- the message: `Labels`, `ExcludeLabels`, `TailCode`, `TailCodes`,
+  `ExcludeTailCodes`, `FlightNumber`, `FlightNumbers`, `ExcludeFlightNumbers`,
+  `FlightPrefixes`, `ExcludeFlightPrefixes`, `StationID`, `StationIDs`,
+  `ExcludeStationIDs`, `Frequency`, `ASSStatus`, `More`, `FromTower`,
+  `FromAircraft`, `AboveSignaldB`, `BelowSignaldB`
 - the aircraft, after an ADS-B annotator: `AboveDistanceNm`, `BelowDistanceNm`,
   `AboveDistanceMi`, `BelowDistanceMi`, `Emergency`
 - repeats and age: `PreviousMessageSimilarity`, `DuplicateWindowSeconds`,

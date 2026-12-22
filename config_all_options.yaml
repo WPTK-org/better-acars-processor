@@ -276,6 +276,34 @@ Steps:
                 - H1
             # Only process messages that have this flight number.
             FlightNumber: N999AP
+            # Only process messages with one of these tail codes. In this and the other lists case does not matter, and in tail codes neither do hyphens, periods and spaces.
+            TailCodes:
+                - N999AP
+                - G-ABCD
+            # Filter messages with one of these tail codes.
+            ExcludeTailCodes:
+                - N998AP
+            # Only process messages with one of these flight numbers, written as they are received.
+            FlightNumbers:
+                - XY0001
+            # Filter messages with one of these flight numbers.
+            ExcludeFlightNumbers:
+                - XY0002
+            # Only process messages whose flight number starts with one of these, such as an airline code.
+            FlightPrefixes:
+                - XY
+            # Filter messages whose flight number starts with one of these.
+            ExcludeFlightPrefixes:
+                - ZZ
+            # Only process messages with one of these station IDs.
+            StationIDs:
+                - N12346
+            # Filter messages with one of these station IDs.
+            ExcludeStationIDs:
+                - N12347
+            # Filter messages that have one of these labels.
+            ExcludeLabels:
+                - SA
             # Only process messages that have this ASS Status (ACARS only).
             ASSStatus: anything
             # Only process messages with a signal level of at least this. The level is in

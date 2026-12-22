@@ -50,6 +50,17 @@ release leaves it alone. Any other `v*` tag name fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
 [CHANGELOG.md](CHANGELOG.md).
 
+## 3.1.0
+
+Filtering, watchlists and privacy. Everything here is off unless you set it, so
+an existing config behaves as before.
+
+- New filter options `TailCodes`, `FlightNumbers`, `FlightPrefixes`,
+  `StationIDs` and their `Exclude...` forms, and `ExcludeLabels`. They ignore
+  case, and tail codes also hyphens, periods and spaces. `TailCode`,
+  `FlightNumber` and `StationID` still compare exactly.
+
+
 ## 3.0.0
 
 ### Rename
