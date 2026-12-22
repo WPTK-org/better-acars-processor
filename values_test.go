@@ -55,3 +55,20 @@ Steps:
 		}
 	}
 }
+
+// A value of the wrong type does not hide the other problems.
+func TestWrongTypeIsReportedWithTheRest(t *testing.T) {
+	useConfig(t, Config{})
+	old := configFilePath
+	t.Cleanup(func() { configFilePath = old })
+	configFilePath = writeConfig(t, "ACARSProcessorSettings: {MessageQueueSize: many, LogLevel: loud}\n")
+	_, err := LoadConfig()
+	if err == nil {
+		t.Fatal("no error")
+	}
+	for _, want := range []string{"MessageQueueSize", "LogLevel"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: lacks %q", err, want)
+		}
+	}
+}

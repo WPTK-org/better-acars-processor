@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -57,9 +58,15 @@ func LoadConfig() (warnings []string, err error) {
 	decode, keyWarnings := checkKeys([]byte(envEvalYaml))
 	warnings = append(warnings, keyWarnings...)
 
-	// Marshal the YAML config into the config struct
-	if err := yaml.Unmarshal(decode, &config); err != nil {
-		return warnings, fmt.Errorf("unable to read %s: %w", configFilePath, err)
+	// Marshal the YAML config into the config struct. A value of the wrong type
+	// is left unset and the rest is still read, so the checks below can run.
+	var wrongType *json.UnmarshalTypeError
+	decodeErr := yaml.Unmarshal(decode, &config)
+	if decodeErr != nil {
+		decodeErr = fmt.Errorf("unable to read %s: %w", configFilePath, decodeErr)
+		if !errors.As(decodeErr, &wrongType) {
+			return warnings, decodeErr
+		}
 	}
 
 	warnings = append(warnings, renameOldOptions(&config)...)
@@ -83,7 +90,7 @@ func LoadConfig() (warnings []string, err error) {
 	if err := compileRegexes(config); err != nil {
 		invalid = errors.Join(invalid, fmt.Errorf("bad regex in %s:\n%w", configFilePath, err))
 	}
-	return warnings, invalid
+	return warnings, errors.Join(decodeErr, invalid)
 }
 
 // checkOptions reports options with values that make no sense.
