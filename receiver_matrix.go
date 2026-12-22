@@ -80,7 +80,7 @@ func (m MatrixReceiver) put(content any, path ...string) (string, error) {
 	for _, p := range path {
 		elements = append(elements, url.PathEscape(p))
 	}
-	req, err := newRequest(http.MethodPut, address.JoinPath(elements...).String(), bytes.NewReader(body))
+	req, err := newRequest(http.MethodPut, address.JoinPath(elements...).String(), bytes.NewReader(body)) // #nosec G125 -- escaped, and an ID starts with ! or $ or is hex
 	if err != nil {
 		return "", err
 	}
