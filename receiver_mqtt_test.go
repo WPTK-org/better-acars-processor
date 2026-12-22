@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -310,5 +311,31 @@ func TestMQTTBrokerUserInfo(t *testing.T) {
 		if len(got) != 1 || !strings.Contains(got[0].Error(), "Username and Password") || strings.Contains(got[0].Error(), "made-up-password") {
 			t.Errorf("%s: %v", broker, got)
 		}
+	}
+}
+
+// recordingConn is a connection that notes its write deadline and whether it
+// was closed.
+type recordingConn struct {
+	net.Conn
+	deadline time.Time
+	closed   bool
+	fail     error
+}
+
+func (c *recordingConn) SetWriteDeadline(t time.Time) error { c.deadline = t; return nil }
+func (c *recordingConn) Write(b []byte) (int, error)        { return len(b), c.fail }
+func (c *recordingConn) Close() error                       { c.closed = true; return nil }
+
+// The write deadline does not outlive the write, and a write that fails, which
+// may have left half a packet, ends the connection.
+func TestMQTTWriteDeadline(t *testing.T) {
+	c := &recordingConn{}
+	if _, err := (deadlineConn{c}).Write([]byte("x")); err != nil || !c.deadline.IsZero() || c.closed {
+		t.Errorf("%v, deadline %s, closed %t", err, c.deadline, c.closed)
+	}
+	c.fail = os.ErrDeadlineExceeded
+	if _, err := (deadlineConn{c}).Write([]byte("x")); err == nil || !c.closed {
+		t.Errorf("%v, closed %t", err, c.closed)
 	}
 }

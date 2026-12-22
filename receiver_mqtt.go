@@ -181,14 +181,21 @@ func (c *mqttClient) run(ctx context.Context) {
 }
 
 // deadlineConn gives up on a write that the broker does not take, which would
-// otherwise hold up every send after it.
+// otherwise hold up every send after it. The deadline is cleared again, as a
+// websocket writes pongs of its own. A write that fails may have sent half a
+// packet, after which the broker reads nothing, so it closes the connection.
 type deadlineConn struct{ net.Conn }
 
 func (d deadlineConn) Write(b []byte) (int, error) {
 	if err := d.SetWriteDeadline(time.Now().Add(dialTimeout)); err != nil {
 		return 0, err
 	}
-	return d.Conn.Write(b)
+	n, err := d.Conn.Write(b)
+	if err != nil {
+		_ = d.Conn.Close()
+		return n, err
+	}
+	return n, d.SetWriteDeadline(time.Time{})
 }
 
 // connect makes one connection and announces it.
