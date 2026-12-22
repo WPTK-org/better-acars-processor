@@ -17,7 +17,7 @@ import (
 
 // DigestConfig is a summary of what was received, sent on a schedule.
 type DigestConfig struct {
-	// How often a digest is sent: daily or weekly. Unset sends none. It counts the messages in the database, so Database must be Enabled, and a weekly one needs RetentionDays unset or at least 7. A digest that was due while the program was not running is not sent.
+	// How often a digest is sent: daily or weekly. Unset sends none. It counts the messages in the database, so Database must be Enabled, and RetentionDays unset or at least 2 for a daily one and 8 for a weekly one, a day more than it counts, as a week over an autumn clock change is 169 hours. A digest that was due while the program was not running is not sent.
 	Schedule string `json:",omitempty" jsonschema:"enum=daily,enum=weekly"`
 	// Time of day to send it, as HH:MM in the Timezone setting. Unset means 00:00.
 	Time string `json:",omitempty" jsonschema:"example=08:00,default=00:00" default:"08:00"`
@@ -80,8 +80,14 @@ func checkDigest(c Config) (errs error) {
 	if !database.Enabled {
 		fail("Database must be Enabled, it is what is counted")
 	}
-	if days := keptDays(database); d.Schedule == "weekly" && days > 0 && days < 7 {
-		fail("a weekly digest needs 7 days of messages, and only %d are kept: raise Database.RetentionDays", days)
+	// A day more than is counted: a week over an autumn clock change is 169
+	// hours, and pruning goes by hours.
+	need := 2
+	if d.Schedule == "weekly" {
+		need = 8
+	}
+	if days := keptDays(database); days > 0 && days < need {
+		fail("a %s digest needs %d days of messages, and only %d are kept: raise Database.RetentionDays", d.Schedule, need, days)
 	}
 	return errs
 }

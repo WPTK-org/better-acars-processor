@@ -47,8 +47,9 @@ The tagged commit must be on `main`. Release notes are in
   map address with `{lat}` and `{lon}`, shown with messages that have a position.
   There is no default, and the service you name receives aircraft positions.
 - New top-level `Digest` block: a `daily` or `weekly` count of the saved
-  messages, sent to its own `Send` receivers. It needs `Database.Enabled`, and a
-  weekly one `RetentionDays` unset or 7 or more. One due while the program was
+  messages, sent to its own `Send` receivers. It needs `Database.Enabled`, and
+  `RetentionDays` unset, or 2 or more for a daily one and 8 or more for a
+  weekly one. One due while the program was
   stopped is skipped, and `-dry-run` sends none. Its posts are taken down with `digest/<receiver>/<post ID>`.
 - New receiver `Apprise` posts to an [Apprise API](https://github.com/caronc/apprise-api)
   server you run, with a saved `ConfigKey` or a list of `URLs`. `@` in the text

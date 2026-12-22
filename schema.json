@@ -723,7 +723,7 @@
             "daily",
             "weekly"
           ],
-          "description": "How often a digest is sent: daily or weekly. Unset sends none. It counts the messages in the database, so Database must be Enabled, and a weekly one needs RetentionDays unset or at least 7. A digest that was due while the program was not running is not sent."
+          "description": "How often a digest is sent: daily or weekly. Unset sends none. It counts the messages in the database, so Database must be Enabled, and RetentionDays unset or at least 2 for a daily one and 8 for a weekly one, a day more than it counts, as a week over an autumn clock change is 169 hours. A digest that was due while the program was not running is not sent."
         },
         "Time": {
           "type": "string",

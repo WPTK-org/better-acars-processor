@@ -170,8 +170,10 @@ func TestDigestConfig(t *testing.T) {
 		"no schedule":   {database + "Digest: {Send: {" + discord + "}}", "Schedule is not set"},
 		"no receiver":   {database + "Digest: {Schedule: daily}", "no configured receiver"},
 		"bad values":    {database + "Digest: {Schedule: hourly, Time: 8am, Weekday: Someday, Send: {" + discord + "}}", `(?s)Schedule .*Time .*Weekday`},
-		"short history": {"ACARSProcessorSettings:\n  Database: {Enabled: true, RetentionDays: 6}\nDigest: {Schedule: weekly, Send: {" + discord + "}}", "needs 7 days"},
-		"memory":        {"ACARSProcessorSettings:\n  Database: {Enabled: true, SQLiteDatabasePath: \":memory:\"}\nDigest: {Schedule: weekly, Send: {" + discord + "}}", "needs 7 days"},
+		"short history": {"ACARSProcessorSettings:\n  Database: {Enabled: true, RetentionDays: 7}\nDigest: {Schedule: weekly, Send: {" + discord + "}}", "needs 8 days"},
+		"one day":       {"ACARSProcessorSettings:\n  Database: {Enabled: true, RetentionDays: 1}\nDigest: {Schedule: daily, Send: {" + discord + "}}", "needs 2 days"},
+		"enough":        {"ACARSProcessorSettings:\n  Database: {Enabled: true, RetentionDays: 8}\nDigest: {Schedule: weekly, Send: {" + discord + "}}", ""},
+		"memory":        {"ACARSProcessorSettings:\n  Database: {Enabled: true, SQLiteDatabasePath: \":memory:\"}\nDigest: {Schedule: weekly, Send: {" + discord + "}}", "needs 8 days"},
 		"public":        {database + "Digest: {Schedule: daily, Send: {Discord: {URL: \"file:hook\", Public: true}}}", "digest: Discord is Public"},
 		"forward":       {database + "Digest: {Schedule: daily, Send: {Forward: {Address: \"example.invalid:5550\"}}}", "decoder lines"},
 	} {
