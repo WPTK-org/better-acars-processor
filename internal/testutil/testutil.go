@@ -70,7 +70,11 @@ func UseConfig(t testing.TB, c config.Config) {
 	old := config.Active
 	config.Active = c
 	config.ApplyDefaults(&config.Active) // as a loaded config has them
-	t.Cleanup(func() { config.Active = old })
+	core.SetDialRules(config.Active.ACARSProcessorSettings)
+	t.Cleanup(func() {
+		config.Active = old
+		core.SetDialRules(old.ACARSProcessorSettings)
+	})
 }
 
 // OpenDB points the global db at the SQLite database at path through

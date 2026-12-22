@@ -121,6 +121,6 @@ var Dialer = net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 type HTTPServerConfig struct {
 	// Address to serve /healthz, /metrics, /api/messages (the last 200 messages) and /events (the same as they happen) on. Empty is off. There is no login: anyone who can reach an address that is not loopback can read message text and positions. Such an address also has no Host check, so a web page can reach it through DNS rebinding even if it is published only to localhost, as with a container port.
 	Address string `json:",omitempty" jsonschema:"example=127.0.0.1:8080" default:"127.0.0.1:8080"`
-	// Keep every position a message or an ADS-B annotator gives, in the database, and serve them: /api/tracks lists the aircraft, and /api/tracks/{tail or ICAO} gives one as GeoJSON. Positions are deleted with messages (Database.RetentionDays; without a database, after a day and at a stop). Needs Address.
+	// Keep every position a message or an ADS-B annotator gives, in the database, and serve them: /api/tracks lists the aircraft, and /api/tracks/{tail or ICAO} gives one as GeoJSON. None are kept while any step redacts. Positions are deleted with messages (Database.RetentionDays; without a database, after a day and at a stop). Needs Address.
 	Tracks bool `json:",omitempty" default:"false"`
 }

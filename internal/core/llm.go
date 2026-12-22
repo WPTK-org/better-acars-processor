@@ -148,8 +148,8 @@ func newLLMClient(leaves bool) *http.Client {
 				if err != nil || !localAddress(to.Addr()) {
 					return ErrLeavesMachine
 				}
-				s := Settings
-				if s.BlockPrivateAddresses && !AllowedHost(host, s.AllowedPrivateAddresses) && !allowedIP(to.Addr(), s.AllowedPrivateAddresses) {
+				// A local address is not public, so this goes by the lists alone.
+				if r := currentDialRules(); r.block && !AllowedHost(host, r.allowed) && !allowedIP(to.Addr(), r.allowed) {
 					return ErrBlockedAddress
 				}
 				return nil

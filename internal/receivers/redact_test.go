@@ -78,7 +78,7 @@ func TestRedactTextAndHashes(t *testing.T) {
 		"LOG XYZ-2600-019":              "LOG " + receivers.Redacted + "-019",
 	} {
 		r := receivers.RedactStep{Enabled: true, Patterns: []string{`ACME-\d+`}}
-		if got := r.RedactText(in, nil); got != want {
+		if got := r.RedactText(in, nil, nil); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
 		}
 	}

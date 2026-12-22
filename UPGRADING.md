@@ -176,6 +176,16 @@ Filtering, watchlists and privacy, also off unless you set it:
 - New `Redact` step member, off unless `Enabled`.
 - In a step after a redacting one, tail, flight and station lists and most
   cooldowns are refused at start.
+- Redaction hides the message's own flight number however its airline and number
+  are split, and the number on its own even when it has one or two digits.
+- A Mastodon receiver without `PostGoTemplate` posts the tail code and text
+  instead of an empty status. A webhook without `PayloadGoTemplate` sends both as
+  JSON instead of an empty body, except with `GET` or `HEAD`. On a Mastodon
+  account others can read, set `Public: true` and `Redact` before you run it, as
+  the default post holds the tail code and the text.
+- A `Geofence` whose only ADS-B annotator comes after a redacting step is
+  refused at start.
+- `HTTPServer.Tracks` keeps no positions while any step redacts.
 - A `Public` receiver now also starts without `AllowUnredactedPublic` when
   `Redact` is on in front of it. Masking text is a best effort: check what it
   leaves before posting. `Forward` and the digest still need the setting.

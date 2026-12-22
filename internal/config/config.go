@@ -97,6 +97,7 @@ func LoadConfig() (warnings []string, err error) {
 		invalid = fmt.Errorf("bad option in %s:\n%w", core.ConfigFilePath, invalid)
 	}
 	ApplyDefaults(&Active)
+	core.SetDialRules(Active.ACARSProcessorSettings)
 	warnings = append(warnings, StepWarnings(Active)...)
 
 	for i := range Active.Steps {

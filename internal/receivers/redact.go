@@ -116,8 +116,9 @@ func (r RedactStep) Apply(m core.APMessage, known ...core.Identity) core.APMessa
 		}
 	}
 	if r.Text != "remove" {
+		own, loose := ownFinders(append(core.Identities(m), known...))
 		out[core.ACARSProcessorPrefix+"MessageText"] = r.RedactText(
-			core.GetAPMessageCommonFieldAsString(m, "MessageText"), ownFinders(append(core.Identities(m), known...)))
+			core.GetAPMessageCommonFieldAsString(m, "MessageText"), own, loose)
 	}
 	return out
 }
@@ -136,13 +137,19 @@ var flightParts = regexp.MustCompile(`^([A-Z]{3}|[A-Z][A-Z0-9]|[0-9][A-Z])0*([0-
 // space, a tab or the end of a line, with spaces around it.
 const gap = `(?:[ \t]*\r?\n[ \t]*|[-.\s])?`
 
+// What breaks a word that runs on to the next line.
+const lineBreak = `(?:[ \t]*\r?\n[ \t]*)?`
+
 // spaced matches the characters of s with any such gaps between them.
-func spaced(s string) string {
+func spaced(s string) string { return joined(s, gap) }
+
+// joined matches the characters of s with between between them.
+func joined(s, between string) string {
 	var parts []string
 	for _, c := range s {
 		parts = append(parts, regexp.QuoteMeta(string(c)))
 	}
-	return strings.Join(parts, gap)
+	return strings.Join(parts, between)
 }
 
 // finder finds one thing to hide.
@@ -172,9 +179,62 @@ func numberRun(number string) finder {
 	}
 }
 
+// What may be between an airline and its flight number, or a number and its
+// letters, such as a slash, a colon, a comma or spaces.
+const apart = `[^0-9a-z]*`
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+func isLetter(c byte) bool { return c|0x20 >= 'a' && c|0x20 <= 'z' }
+
+// bounded finds pattern where the byte before it is not one before takes, nor
+// the byte after it one after takes. nil takes none. Neither byte is part of
+// what is found, so one find cannot hide the next from the search.
+func bounded(pattern string, before, after func(byte) bool) finder {
+	exp := regexp.MustCompile(`(?i)` + pattern)
+	return func(text string) (spans []span) {
+		for _, at := range exp.FindAllStringIndex(text, -1) {
+			if before != nil && at[0] > 0 && before(text[at[0]-1]) || after != nil && at[1] < len(text) && after(text[at[1]]) {
+				continue
+			}
+			spans = append(spans, span{at[0], at[1]})
+		}
+		return spans
+	}
+}
+
+// A flight number, perhaps with letters and without an airline's code.
+var bareNumber = regexp.MustCompile(`^0*([0-9]{1,4}[A-Z]{0,2})$`)
+
+// looseFinders finds a flight number however it may be written. airline is ""
+// when the flight has no airline's code. number may end in letters, which the
+// text may leave out.
+func looseFinders(airline, number string) (finders []finder) {
+	digits := strings.TrimRight(number, "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+	letters := number[len(digits):]
+	// On its own, as it is or running on to the next line.
+	alone := `(?:0` + lineBreak + `)*` + joined(digits, lineBreak)
+	finders = append(finders, numberRun(digits), bounded(alone, isDigit, isDigit))
+	if letters != "" {
+		finders = append(finders, numberRun(number),
+			bounded(alone+apart+joined(letters, lineBreak), isDigit, isLetter))
+	}
+	if airline != "" {
+		// After its airline, broken like a tail code.
+		full := spaced(airline) + apart + `(?:0` + gap + `)*` + spaced(digits)
+		finders = append(finders, bounded(full, nil, isDigit))
+		if letters != "" {
+			finders = append(finders, bounded(full+apart+spaced(letters), nil, nil))
+		}
+	}
+	return finders
+}
+
 // identifierFinders finds the message's own tail code, flight number and
-// address however they are written in the text.
-func identifierFinders(tail, flight, icao string) (finders []finder) {
+// address however they are written in the text. The loose ones find the flight
+// number split in other ways, on its own or without its letters; they lean to
+// hiding too much.
+func identifierFinders(tail, flight, icao string) (finders, loose []finder) {
 	if t := core.NormalizeAircraftRegistration(tail); len(t) >= 3 {
 		finders = append(finders, matching(spaced(t)))
 	}
@@ -185,20 +245,27 @@ func identifierFinders(tail, flight, icao string) (finders []finder) {
 	if len(f) >= 3 {
 		finders = append(finders, matching(regexp.QuoteMeta(f)))
 	}
+	// The other forms are built without any space inside the flight number.
+	f = unspaced(f)
 	if parts := flightParts.FindStringSubmatch(f); parts != nil {
 		finders = append(finders, matching(`(?P<hide>`+regexp.QuoteMeta(parts[1])+gap+`0*`+parts[2]+`)(?:[^0-9]|$)`))
 		// A short number on its own is too likely to be something else.
 		if len(parts[2]) >= 3 {
 			finders = append(finders, numberRun(parts[2]))
 		}
+		loose = looseFinders(parts[1], parts[2])
+	} else if bare := bareNumber.FindStringSubmatch(f); bare != nil {
+		loose = looseFinders("", bare[1])
 	}
-	return finders
+	return finders, loose
 }
+
+func unspaced(s string) string { return strings.Join(strings.Fields(s), "") }
 
 // OtherForms is the flight number with each other code its airline has, so that
 // UA23 is also found as UAL23.
 func OtherForms(s *core.Store, flight string) (forms []core.Identity) {
-	parts := flightParts.FindStringSubmatch(core.UpperTrimmed(flight))
+	parts := flightParts.FindStringSubmatch(unspaced(core.UpperTrimmed(flight)))
 	if parts == nil {
 		return nil
 	}
@@ -218,11 +285,12 @@ func OtherForms(s *core.Store, flight string) (forms []core.Identity) {
 	return forms
 }
 
-func ownFinders(known []core.Identity) (finders []finder) {
+func ownFinders(known []core.Identity) (finders, loose []finder) {
 	for _, id := range known {
-		finders = append(finders, identifierFinders(id.Tail, id.Flight, id.ICAO)...)
+		f, l := identifierFinders(id.Tail, id.Flight, id.ICAO)
+		finders, loose = append(finders, f...), append(loose, l...)
 	}
-	return finders
+	return finders, loose
 }
 
 // masks compiles patterns that ignore case. Of one with a group named hide,
@@ -317,28 +385,63 @@ func knownAirline(icao string) bool {
 	return known
 }
 
-// hide replaces the spans of text, taking those that overlap or touch as one.
-func hide(text string, spans []span) string {
+// merge sorts spans and makes one of those that overlap or touch.
+func merge(spans []span) (merged []span) {
 	slices.SortFunc(spans, func(a, b span) int { return a.start - b.start })
+	for _, s := range spans {
+		if last := len(merged) - 1; last >= 0 && s.start <= merged[last].end {
+			merged[last].end = max(merged[last].end, s.end)
+		} else {
+			merged = append(merged, s)
+		}
+	}
+	return merged
+}
+
+// hide replaces the spans of text.
+func hide(text string, spans []span) string {
 	var out strings.Builder
 	var done int
-	for i := 0; i < len(spans); {
-		start, end := spans[i].start, spans[i].end
-		for i++; i < len(spans) && spans[i].start <= end; i++ {
-			end = max(end, spans[i].end)
-		}
-		out.WriteString(text[done:start])
+	for _, s := range merge(spans) {
+		out.WriteString(text[done:s.start])
 		out.WriteString(Redacted)
-		done = end
+		done = s.end
 	}
 	out.WriteString(text[done:])
 	return out.String()
 }
 
+// inOriginal gives spans found in hide(text, hidden) as spans of text.
+func inOriginal(found, hidden []span) (spans []span) {
+	hidden = merge(hidden)
+	back := func(at int, end bool) int {
+		// How much further on at is than in text.
+		shift := 0
+		for _, h := range hidden {
+			start := h.start + shift
+			if at < start || end && at == start {
+				break
+			}
+			if stop := start + len(Redacted); at < stop || end && at == stop {
+				if end {
+					return h.end
+				}
+				return h.start
+			}
+			shift += len(Redacted) - (h.end - h.start)
+		}
+		return at - shift
+	}
+	for _, f := range found {
+		spans = append(spans, span{back(f.start, false), back(f.end, true)})
+	}
+	return spans
+}
+
 // RedactText hides what looks personal in text. A text with medical words is
 // hidden whole. Every mask reads the text as it is, so that none can hide part
 // of what another would have recognised.
-func (r RedactStep) RedactText(text string, own []finder) string {
+func (r RedactStep) RedactText(text string, own, loose []finder) string {
 	if strings.TrimSpace(text) == "" {
 		return ""
 	}
@@ -356,9 +459,17 @@ func (r RedactStep) RedactText(text string, own []finder) string {
 		}
 		spans = append(spans, find(text, exp)...)
 	}
-	text = hide(text, append(spans, identifying(text, own)...))
-	// Again, for what was glued to something hidden and so had no edge of its own.
-	return hide(text, identifying(text, own))
+	spans = append(spans, identifying(text, own)...)
+	// A second look, for what was glued to something hidden and so had no edge
+	// of its own. It comes before the loose finders, which could otherwise take
+	// part of what it recognises and leave the rest.
+	spans = append(spans, inOriginal(identifying(hide(text, spans), own), spans)...)
+	for _, f := range loose {
+		spans = append(spans, f(text)...)
+	}
+	text = hide(text, spans)
+	// And once more, for what is glued to what only the loose finders hid.
+	return hide(text, identifying(text, append(slices.Clip(own), loose...)))
 }
 
 // identifying is what the built-in masks and own find in text.

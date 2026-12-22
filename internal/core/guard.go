@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 )
 
@@ -60,21 +61,50 @@ func allowedIP(ip netip.Addr, allowed []string) bool {
 	})
 }
 
+// dialRules is what a dial is checked against.
+type dialRules struct {
+	block   bool
+	allowed []string
+}
+
+// net/http dials on goroutines of its own, which may still be running when the
+// request they were started for is over. So a dial never reads Settings: it
+// goes by this copy, which nothing changes once it is stored.
+var rules atomic.Pointer[dialRules]
+
+// SetDialRules puts BlockPrivateAddresses and AllowedPrivateAddresses into
+// effect. It is called whenever the settings are loaded.
+func SetDialRules(s ACARSProcessorSettings) {
+	rules.Store(&dialRules{s.BlockPrivateAddresses, slices.Clone(s.AllowedPrivateAddresses)})
+}
+
+// allows tells whether a dial may go to ip, to which host led.
+func (r dialRules) allows(host string, ip netip.Addr) bool {
+	return !r.block || AllowedHost(host, r.allowed) || PublicAddress(ip) || allowedIP(ip, r.allowed)
+}
+
+func currentDialRules() dialRules {
+	if r := rules.Load(); r != nil {
+		return *r
+	}
+	return dialRules{}
+}
+
 // guardedDial is the DialContext of every outside HTTP call. With
 // BlockPrivateAddresses on it checks the address actually being connected to,
 // so a name that leads to a private address is refused too. Through an HTTP
 // proxy that address is the proxy's.
 func guardedDial(dialer net.Dialer) func(context.Context, string, string) (net.Conn, error) {
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
-		settings := Settings
+		rules := currentDialRules()
 		host, _, err := net.SplitHostPort(address)
-		if !settings.BlockPrivateAddresses || err == nil && AllowedHost(host, settings.AllowedPrivateAddresses) {
+		if !rules.block || err == nil && AllowedHost(host, rules.allowed) {
 			return dialer.DialContext(ctx, network, address)
 		}
 		checked := dialer
 		checked.Control = func(_, resolved string, _ syscall.RawConn) error {
 			to, err := netip.ParseAddrPort(resolved)
-			if err != nil || !PublicAddress(to.Addr()) && !allowedIP(to.Addr(), settings.AllowedPrivateAddresses) {
+			if err != nil || !rules.allows(host, to.Addr()) {
 				return ErrBlockedAddress
 			}
 			return nil

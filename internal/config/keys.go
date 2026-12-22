@@ -405,6 +405,9 @@ func StepWarnings(c Config) (warnings []string) {
 	if c.ACARSProcessorSettings.ACARSHub.Intake.KeepPartialBlocks {
 		warnings = append(warnings, "ACARSHub.Intake.KeepPartialBlocks is on: partial messages can affect filter results")
 	}
+	if c.ACARSProcessorSettings.HTTPServer.Tracks && slices.ContainsFunc(c.Steps, func(s ProcessingStep) bool { return s.Redact.Enabled }) {
+		warnings = append(warnings, "HTTPServer.Tracks keeps nothing while a step redacts, as tracks would name the aircraft")
+	}
 	if !sends {
 		warnings = append(warnings, "no receiver is configured, so messages go nowhere")
 	}

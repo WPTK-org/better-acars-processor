@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -118,5 +120,50 @@ func TestDiscordURLWarning(t *testing.T) {
 		if err := config.CheckOptions(c); err != nil {
 			t.Errorf("%s: %v", address, err)
 		}
+	}
+}
+
+// getsThrough tells whether a new connection to address is made.
+func getsThrough(t *testing.T, address string) error {
+	t.Helper()
+	core.BaseTransport().(testutil.GuardTransport).Loopback.(*http.Transport).CloseIdleConnections()
+	req, err := core.NewRequest(http.MethodGet, address, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = core.DoRequest(req, core.ReplyLimit)
+	return err
+}
+
+// net/http dials on goroutines of its own, which may still be running when the
+// request is over, so a dial must not read the settings: it goes by a copy made
+// when they were loaded.
+func TestDialDoesNotReadTheSettings(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer server.Close()
+	testutil.UseConfig(t, config.Config{ACARSProcessorSettings: core.ACARSProcessorSettings{BlockPrivateAddresses: true}})
+	core.Settings.BlockPrivateAddresses = false
+	if err := getsThrough(t, server.URL); !errors.Is(err, core.ErrBlockedAddress) {
+		t.Errorf("the dial read the settings: %v", err)
+	}
+}
+
+// Loading a config is what puts BlockPrivateAddresses into effect.
+func TestLoadedConfigGuardsDials(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer server.Close()
+	testutil.UseConfig(t, config.Config{})
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("ACARSProcessorSettings:\n  BlockPrivateAddresses: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := core.ConfigFilePath
+	t.Cleanup(func() { core.ConfigFilePath = old })
+	core.ConfigFilePath = path
+	if _, err := config.LoadConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if err := getsThrough(t, server.URL); !errors.Is(err, core.ErrBlockedAddress) {
+		t.Errorf("not refused: %v", err)
 	}
 }

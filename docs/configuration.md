@@ -216,7 +216,10 @@ this filter, so the first position of an aircraft is never one. What it saw is
 kept in memory only, and a message received before the last one seen for its
 aircraft is filtered. A geofence also works after a redacting step: it goes by
 the position and aircraft of the message as received, so what it lets through
-can itself tell roughly where the aircraft is.
+can itself tell roughly where the aircraft is. An ADS-B annotator in a step
+after the redacting one has no aircraft to look up, so a geofence that would
+count on it is refused at start: put the annotator in the redacting step or
+before it.
 
 ## Annotators
 
@@ -315,7 +318,11 @@ In the text, the message's own tail code, flight number and address are hidden,
 and so are other registrations and flight numbers, positions, mail and web
 addresses, telephone numbers and long numbers, seats, booking and staff numbers,
 and names after words such as `CAPT` or `PAX` or written `SURNAME/FIRSTNAME`. A
-text with medical words is hidden whole. `Patterns` adds your own regular
+text with medical words is hidden whole. The own flight number is found with the
+IATA or ICAO airline code, however the code and number are split (`UA/42`,
+`UA - 42`, over two lines), and as the bare number (`42`), with or without the
+letters it ends in, so a flight with a short number such as 7 hides every 7 that
+stands alone. `Patterns` adds your own regular
 expressions, and `Text: remove` drops the text altogether.
 
 **Masking is a best effort.** It does not find a name written on its own, and
@@ -335,6 +342,12 @@ annotates. With `Identifiers: hash`, a `Cooldown` by tail or
 flight still works. A public `Forward` with `AllowUnredactedPublic: true` sends
 the decoder's line as received, redaction or not. `-dry-run` logs the redacted
 text.
+
+`HTTPServer.Tracks` keeps nothing while any step redacts, with `hash` too, and
+says so at start: `/api/tracks` has no login and would name the aircraft and
+where it was. That goes for every message, so that a copy a filter stops before
+it is redacted is not kept either. Positions kept before redaction was turned on
+stay until they are deleted with messages.
 
 ## Receivers
 
@@ -420,7 +433,7 @@ There is no login, so keep it on loopback. `LogFormat: json` writes one JSON
 object per log line.
 
 `HTTPServer.Tracks: true` also keeps every position, from a message or an ADS-B
-annotator, in the database. `/api/tracks` lists the aircraft, and
+annotator, in the database, unless a step [redacts](#redaction). `/api/tracks` lists the aircraft, and
 `/api/tracks/N00001` (tail code or ICAO address) gives one as GeoJSON, which most
 map programs open. A gap of over an hour starts a new line, a line is cut at
 the antimeridian, and a position the aircraft could not have reached at 700

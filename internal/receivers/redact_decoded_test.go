@@ -55,23 +55,6 @@ func TestKindsAndGeofenceWorkAfterRedaction(t *testing.T) {
 	testutil.OnlyRequest(t, out)
 }
 
-// Annotating after a hash does not make the tracks take the made-up name for
-// the aircraft's.
-func TestTracksKeepTheNameAfterHashing(t *testing.T) {
-	testutil.TrackDB(t)
-	s := core.NewStore()
-	defer s.Close()
-	p := app.NewPipeline([]config.ProcessingStep{
-		{Redact: receivers.RedactStep{Enabled: true, Identifiers: "hash", Salt: "made-up-salt-16-characters"}},
-		{Annotate: annotators.AnnotateStep{Label: annotators.LabelAnnotator{Enabled: true}}},
-	}, s)
-	p.Tracks = true
-	p.Process(core.APMessageQeueueItem{APMessage: testutil.Fix("N00001", 0, 1, 2)})
-	if code, _ := testutil.GetTrack(t, "/api/tracks/N00001"); code != 200 {
-		t.Errorf("no track under the tail code: %d", code)
-	}
-}
-
 // A message the geofence could not place was not checked, so it does not skip
 // later filters.
 func TestGeofenceWithoutAPositionIsUnsure(t *testing.T) {

@@ -20,7 +20,7 @@ type IntakeConfig struct {
 	KeepDuplicateBlocks bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Keep VDLM2 frames without ACARS text that carry decoded CPDLC or ADS-C.
 	KeepCPDLC bool `json:",omitempty" jsonschema:"default=false" default:"false"`
-	// Keep CPDLC replies with nothing but WILCO or ROGER in them. By default they are dropped; a reply that says anything more is always kept.
+	// Keep CPDLC messages whose whole content is WILCO or ROGER. While this is off they are dropped as soon as they arrive, so they are not saved, filtered or sent; a reply that says anything more is always kept. Turn it on to see which ground instruction an aircraft accepted: with the Airframes annotator, such a reply gets the instruction it answers, if Airframes heard it in the 5 minutes before. That instruction is never sent to a public receiver. Leave it off otherwise, as on its own the reply only says that something was acknowledged. Off is recommended.
 	KeepCPDLCAcknowledgments bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// For feeds that send no block status (assstat or reassembly): hold each block this many seconds and keep only its longest copy. 0, the default, is off. Messages with a status, or without a tail code and message number, do not wait.
 	WaitForLongestSeconds int `json:",omitempty" jsonschema:"default=0,minimum=0" default:"0"`
