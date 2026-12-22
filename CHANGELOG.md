@@ -21,9 +21,21 @@ All notable changes to this project are recorded here. The format follows
   connection, and a database file runs in WAL mode with a busy timeout and
   `synchronous=NORMAL`.
 - Release binaries and the container image are built with CGO off.
+- The default sources are `acars_router` ports 15550 and 15555.
+- Partial and duplicate blocks, frames without ACARS text and labels `_d`, `Q0`
+  and `SQ` are dropped when received.
+- `From` comes from the frame or block ID, and `Acknowledge` is text.
+- Photos are not looked up while receiving, so `ThumbnailLink` and `ImageLink`
+  are empty until the lookup returns after the filters.
+- With the database disabled, no message is written to it.
 
 ### Added
 
+- `ACARSHub.Intake` settings for which messages are kept.
+- Message fields for direction, ICAO address, kind, partial blocks, block ID,
+  message number, sublabel, MFI, OOOI times, airports, noise level, ARINC 622,
+  libacars, XID and X.25.
+- A backup of the SQLite database before its schema changes.
 - `-version` flag. The version, commit and build date are set at build time and
   logged at startup.
 - CI workflow with one required check named `ci`: build, vet, `go test -race`,
@@ -44,6 +56,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- One failed connection ended the VDLM2 feed, reconnecting leaked sockets, and
+  one bad line dropped the connection or ended the program.
+- Reading stdin looped forever at the end of the input.
+- Startup hung on a backlog of unprocessed messages.
+- A panic while processing one message ended the program.
+- Database setup: the wrong folder was created, MariaDB connected when disabled
+  and mangled some passwords, and unknown types used SQLite.
 - A binary built without CGO could not open its database, so it did not start.
 - The release workflow could not build: it pinned Go 1.23.6 and its matrix
   excluded every Windows build.
