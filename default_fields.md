@@ -256,12 +256,12 @@
 - Tar1090Annotator.AircraftGeolocationLongitude
 - Tar1090Annotator.AircraftManufactureYear
 - Tar1090Annotator.AircraftOwnerOperator
-- Tar1090Annotator.AircraftTailCode
 - Tar1090Annotator.AircraftType
 - Tar1090Annotator.Alert
 - Tar1090Annotator.AltimeterBarometerFeet (feet)
 - Tar1090Annotator.AltimeterBarometerRateFeet (feet per minute)
 - Tar1090Annotator.AltimeterGeometricFeet (feet)
+- Tar1090Annotator.Callsign
 - Tar1090Annotator.Category
 - Tar1090Annotator.DirectionFromReceiverDegrees (degrees)
 - Tar1090Annotator.DistanceFromReceiverNm (nautical miles)

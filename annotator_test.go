@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"net/http"
 	"slices"
@@ -333,6 +334,50 @@ func TestDefaultFieldsMatchEmittedKeys(t *testing.T) {
 		only := ACARSProcessorPrefix + "AircraftLatitude"
 		if got := annotate(t, tc.build([]string{only}), tc.body); len(got) != 1 || got[only] == nil {
 			t.Errorf("%s: selecting %s gave %v", name, only, got)
+		}
+	}
+}
+
+// Both services pad the callsign to eight characters.
+func TestCallsignIsTrimmed(t *testing.T) {
+	useConfig(t, Config{})
+	body := `{"r":"N00001","flight":"XXA12   "}`
+	tar := annotate(t, Tar1090Annotator{}, `{"aircraft":[`+body+`]}`)
+	// The old name is carried for one release.
+	for _, name := range []string{"Tar1090Annotator.Callsign", "Tar1090Annotator.AircraftTailCode"} {
+		if tar[name] != "XXA12" {
+			t.Errorf("%s = %q, want XXA12", name, tar[name])
+		}
+	}
+	adsb := annotate(t, ADSBExchangeAnnotator{APIKey: "made-up"}, `{"ac":[`+body+`]}`)
+	if got := adsb["ADSBExchangeAnnotator.Aircraft.[0].FlightNumber"]; got != "XXA12" {
+		t.Errorf("ADS-B Exchange callsign = %q, want XXA12", got)
+	}
+}
+
+// A degree of longitude on the equator is 111.319 km on the WGS84 ellipsoid,
+// and a degree of latitude from it 110.574 km.
+func TestTar1090Distance(t *testing.T) {
+	useConfig(t, Config{})
+	p := ACARSProcessorPrefix
+	for name, tc := range map[string]struct {
+		lat, lon, km float64
+	}{
+		"east":  {0, 1, 111.319},
+		"west":  {0, -1, 111.319},
+		"north": {1, 0, 110.574},
+		"south": {-1, 0, 110.574},
+	} {
+		body := fmt.Sprintf(`{"aircraft":[{"r":"N00001","lat":%v,"lon":%v}]}`, tc.lat, tc.lon)
+		got := annotate(t, Tar1090Annotator{ReferenceGeolocation: "0,0"}, body)
+		for field, want := range map[string]float64{
+			"AircraftDistanceKm": tc.km,
+			"AircraftDistanceMi": tc.km / 1.609344,
+			"AircraftDistanceNm": tc.km / 1.852,
+		} {
+			if value, _ := got[p+field].(float64); math.Abs(value-want) > 0.05 {
+				t.Errorf("%s: %s = %v, want %.3f", name, field, got[p+field], want)
+			}
 		}
 	}
 }

@@ -128,6 +128,7 @@ func fieldNames(annotator string, samples ...any) (names []string) {
 // one release, so that templates and SelectedFields naming the old one work.
 var renamedFields = map[string]string{
 	ACARSProcessorPrefix + "SignalLeveldB":                      ACARSProcessorPrefix + "SignalLeveldBm",
+	"Tar1090Annotator.Callsign":                                 "Tar1090Annotator.AircraftTailCode",
 	"Tar1090Annotator.GroundSpeedKnots":                         "Tar1090Annotator.GsFIXME",
 	"Tar1090Annotator.NavigationIntegrityCategory":              "Tar1090Annotator.NICFIXME",
 	"Tar1090Annotator.RadiusOfContainment":                      "Tar1090Annotator.RCFIXME",

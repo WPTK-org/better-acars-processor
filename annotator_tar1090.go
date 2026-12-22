@@ -66,7 +66,7 @@ type Tar1090AircraftJSON struct {
 type TJSONAircraft struct {
 	Hex                        string   `json:"hex,omitempty"`
 	Type                       string   `json:"type,omitempty"`
-	AircraftTailCode           string   `json:"flight,omitempty"`
+	Callsign                   string   `json:"flight,omitempty"`
 	Registration               string   `json:"r,omitempty"`
 	AircraftType               string   `json:"t,omitempty"`
 	AircraftDescription        string   `json:"desc,omitempty"`
@@ -185,6 +185,7 @@ func (a Tar1090Annotator) SingleAircraftQuery(icao, reg string) (aircraft TJSONA
 		return aircraft, nil, err
 	}
 	useLastPosition(&aircraft, source)
+	aircraft.Callsign = strings.TrimSpace(aircraft.Callsign)
 	return aircraft, source, nil
 }
 

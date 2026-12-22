@@ -143,6 +143,8 @@ The tagged commit must be on `main`. Release notes are in
 - ADS-B Exchange: `AircraftAltitudeFeet` is now the altitude (`alt_geom`), not
   `nic_baro`, and `AircraftBarometerAltitudeFeet` is new.
 - Photo lookups are cached.
+- The callsigns from tar1090 (`Tar1090Annotator.Callsign`) and ADS-B Exchange
+  (`...Aircraft.[0].FlightNumber`) have no padding spaces at the end any more.
 
 ## Unreleased: receivers, fields and links
 
@@ -194,6 +196,7 @@ The tagged commit must be on `main`. Release notes are in
   | `Tar1090Annotator.GsFIXME` | `Tar1090Annotator.GroundSpeedKnots` |
   | `Tar1090Annotator.NICFIXME` | `Tar1090Annotator.NavigationIntegrityCategory` |
   | `Tar1090Annotator.RCFIXME` | `Tar1090Annotator.RadiusOfContainment` |
+  | `Tar1090Annotator.AircraftTailCode` | `Tar1090Annotator.Callsign` |
   | `ADSBExchangeAnnotator.Aircraft.[0].NavAltimeterSettinghPa` | `...NavAltimeterSettingHPa` |
 
 - `-check` and the start warn about a field name in `SelectedFields` or the

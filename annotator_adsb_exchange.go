@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"strings"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -134,6 +135,7 @@ func (a ADSBExchangeAnnotator) position(kind, id string) (ac SingleAircraftPosit
 	if len(raw.Aircraft) > 0 {
 		// Every entry writes the same common fields, so keep only the first.
 		ac.Aircraft, source = ac.Aircraft[:1], raw.Aircraft[0]
+		ac.Aircraft[0].FlightNumber = strings.TrimSpace(ac.Aircraft[0].FlightNumber)
 	}
 
 	return ac, source, nil
