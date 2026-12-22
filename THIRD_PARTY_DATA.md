@@ -91,6 +91,7 @@ Whatever you publish from them is under their terms.
 | [airplanes.live](https://airplanes.live/) | `ADSBProviders` | Its terms could not be read. Others report non-commercial use, one request a second, and since 2026 answers only to people who feed it | airplanes.live |
 | [adsb.fi](https://github.com/adsbfi/opendata) | `ADSBProviders` | Personal, non-commercial use only; one request a second; cite adsb.fi with a link | [adsb.fi](https://adsb.fi) |
 | [OpenSky Network](https://openskynetwork.github.io/opensky-api/rest.html) | `OpenSky` | See below. 400 credits a day without an account, 4,000 with an API client; one lookup is counted as 4. The ICAO address is sent | The OpenSky Network, <https://opensky-network.org> |
+| [Airframes API](https://docs.airframes.io/api) | `Airframes` | See below. Paced from the limits its replies report. The ICAO address or tail code is sent, with your key | See below |
 | [aviationweather.gov](https://aviationweather.gov/data/api/) | `Weather` | US National Weather Service data. At most 100 requests a minute. An airport code is sent | NOAA / NWS Aviation Weather Center |
 | [adsbdb](https://www.adsbdb.com/) | `ADSBdb` | See below | adsbdb |
 | [planespotters.net](https://www.planespotters.net/photo/api) | Photo links | Its photo API terms | The photographer and planespotters.net |
@@ -105,6 +106,19 @@ credit of the answer in hand. If you publish it, include that field.
 
 The `WeatherAnnotator` fields name an airport. When `WeatherAnnotator.Source`
 is `ADSBdb route`, that airport is adsbdb's route data, below.
+
+### Airframes API
+
+[Data licensing](https://docs.airframes.io/api/licensing) (read December 2026)
+asks for the credit "Data provided by Airframes.io and its community of
+feeders." with a link to <https://airframes.io> appreciated, says "Bulk
+redistribution, resale, or commercial use beyond your access tier requires prior
+arrangement", forbids trying to identify people from station or message data,
+and says the terms are still being written. The `AirframesAnnotator.Credit`
+field holds the credit line: show it wherever you show the rest. Unless
+`AllowPublicRepost` is set, no `AirframesAnnotator` field is sent to a receiver
+marked `Public`. Only the aircraft, flight, airline and route are read from the
+replies, none of the station or user data.
 
 ### OpenSky Network
 

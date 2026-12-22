@@ -446,6 +446,17 @@
 - ADSBdbAnnotator.Route.Origin.Municipality
 - ADSBdbAnnotator.Route.Origin.Name
 
+### AirframesAnnotator
+
+- AirframesAnnotator.Airline
+- AirframesAnnotator.Credit
+- AirframesAnnotator.Destination
+- AirframesAnnotator.Flight
+- AirframesAnnotator.Manufacturer
+- AirframesAnnotator.Model
+- AirframesAnnotator.Origin
+- AirframesAnnotator.TypeCode
+
 ### AircraftDBAnnotator
 
 - AircraftDBAnnotator.Description

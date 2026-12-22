@@ -653,6 +653,52 @@
         "Enabled"
       ]
     },
+    "AirframesAnnotator": {
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "description": "Add the aircraft's type, airline and route as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public. See THIRD_PARTY_DATA.md."
+        },
+        "APIKey": {
+          "type": "string",
+          "description": "API key of your Airframes account."
+        },
+        "AllowPublicRepost": {
+          "type": "boolean",
+          "description": "Also send what Airframes said to receivers marked Public. Its terms require arrangement for some kinds of redistribution: ask them first.",
+          "default": false
+        },
+        "URL": {
+          "type": "string",
+          "description": "Base URL, if not Airframes' own."
+        },
+        "SelectedFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only provide these fields to future steps. The credit line is kept with any of them.",
+          "examples": [
+            [
+              "AirframesAnnotator.Airline",
+              "AirframesAnnotator.Credit",
+              "AirframesAnnotator.Destination",
+              "AirframesAnnotator.Flight",
+              "AirframesAnnotator.Manufacturer",
+              "AirframesAnnotator.Model",
+              "AirframesAnnotator.Origin",
+              "AirframesAnnotator.TypeCode"
+            ]
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Enabled",
+        "APIKey"
+      ]
+    },
     "AirlineAnnotator": {
       "properties": {
         "Enabled": {
@@ -745,6 +791,10 @@
         "ADSBdb": {
           "$ref": "#/$defs/ADSBdbAnnotator",
           "description": "Look up the aircraft and its flight's route at adsbdb.com."
+        },
+        "Airframes": {
+          "$ref": "#/$defs/AirframesAnnotator",
+          "description": "Look up the aircraft's type, airline and route at Airframes."
         },
         "OpenSky": {
           "$ref": "#/$defs/OpenSkyAnnotator",
@@ -1454,6 +1504,14 @@
               "AircraftDBAnnotator.Registration",
               "AircraftDBAnnotator.TypeCode",
               "AircraftDBAnnotator.Year",
+              "AirframesAnnotator.Airline",
+              "AirframesAnnotator.Credit",
+              "AirframesAnnotator.Destination",
+              "AirframesAnnotator.Flight",
+              "AirframesAnnotator.Manufacturer",
+              "AirframesAnnotator.Model",
+              "AirframesAnnotator.Origin",
+              "AirframesAnnotator.TypeCode",
               "AirlineAnnotator.AirlineIATA",
               "AirlineAnnotator.AirlineICAO",
               "AirlineAnnotator.AirlineName",
@@ -1836,6 +1894,14 @@
             "AircraftDBAnnotator.Registration",
             "AircraftDBAnnotator.TypeCode",
             "AircraftDBAnnotator.Year",
+            "AirframesAnnotator.Airline",
+            "AirframesAnnotator.Credit",
+            "AirframesAnnotator.Destination",
+            "AirframesAnnotator.Flight",
+            "AirframesAnnotator.Manufacturer",
+            "AirframesAnnotator.Model",
+            "AirframesAnnotator.Origin",
+            "AirframesAnnotator.TypeCode",
             "AirlineAnnotator.AirlineIATA",
             "AirlineAnnotator.AirlineICAO",
             "AirlineAnnotator.AirlineName",

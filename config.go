@@ -563,6 +563,8 @@ type AnnotateStep struct {
 	Airline AirlineAnnotator
 	// Look up the aircraft and its flight's route at adsbdb.com.
 	ADSBdb ADSBdbAnnotator
+	// Look up the aircraft's type, airline and route at Airframes.
+	Airframes AirframesAnnotator
 	// Look up the aircraft's position at the OpenSky Network.
 	OpenSky OpenSkyAnnotator
 	// Look up the aircraft in the downloaded tar1090-db database.

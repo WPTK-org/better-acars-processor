@@ -69,6 +69,9 @@ func killSwitchOn() bool {
 
 // sendTo sends to one receiver, now.
 func sendTo(s *store, a Receiver, d Delivery) error {
+	if a.isPublic() {
+		d.Message = forPublic(d.Message)
+	}
 	var repeatable bool
 	switch a.(type) {
 	// A rare double post to Discord is better than a lost message, and Matrix

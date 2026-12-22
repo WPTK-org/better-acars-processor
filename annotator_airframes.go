@@ -1,0 +1,320 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"reflect"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	airframesURL = "https://api.airframes.io"
+	// The pace until the service has said what it allows.
+	airframesInterval = time.Second
+	// Aircraft change little; routes change at every turnaround.
+	airframesAircraftLifetime = 24 * time.Hour
+	airframesRouteLifetime    = 10 * time.Minute
+	// The line Airframes asks to be credited with.
+	airframesCredit = "Data provided by Airframes.io and its community of feeders. https://airframes.io" //nolint:gosec // a credit line, not a credential
+)
+
+type AirframesAnnotator struct {
+	// Add the aircraft's type, airline and route as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public. See THIRD_PARTY_DATA.md.
+	Enabled bool `json:",omitempty" jsonschema:"required" default:"true"`
+	// API key of your Airframes account.
+	APIKey string `json:",omitempty" jsonschema:"required" default:"af_your_key"`
+	// Also send what Airframes said to receivers marked Public. Its terms require arrangement for some kinds of redistribution: ask them first.
+	AllowPublicRepost bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+	// Base URL, if not Airframes' own.
+	URL string `json:",omitempty"`
+	// Only provide these fields to future steps. The credit line is kept with any of them.
+	SelectedFields []string
+}
+
+func (a AirframesAnnotator) info() moduleInfo {
+	info := moduleInfo{
+		block:     "Airframes",
+		required:  []string{"Enabled", "APIKey"},
+		addresses: []textSetting{{"URL", a.URL}},
+		fields:    []fieldSetting{{"SelectedFields", a.SelectedFields}},
+	}
+	if a.APIKey != "" && a.URL != "" && !strings.HasPrefix(a.URL, "file:") && secureDownloadURL(a.URL) != nil {
+		info.problems = append(info.problems, errors.New("Airframes: URL must be https://, as your key is sent to it"))
+	}
+	return info
+}
+
+func (a *AirframesAnnotator) secrets() []secretSetting {
+	return []secretSetting{{"APIKey", &a.APIKey}, {"URL", &a.URL}}
+}
+
+func (a AirframesAnnotator) Name() string {
+	return reflect.TypeOf(a).Name()
+}
+
+func (a AirframesAnnotator) Configured() bool {
+	return a.Enabled && a.APIKey != ""
+}
+
+func (a AirframesAnnotator) GetDefaultFields() []string {
+	return fieldNames(a.Name(), a.samples()...)
+}
+
+type airframesFields struct {
+	TypeCode     string
+	Manufacturer string
+	Model        string
+	Airline      string
+	Flight       string
+	Origin       string
+	Destination  string
+	Credit       string
+}
+
+func (a AirframesAnnotator) samples() []any {
+	return []any{airframesFields{}}
+}
+
+// airframesPace is what the service last said about its limits.
+type airframesPace struct {
+	lock     sync.Mutex
+	interval time.Duration
+}
+
+type airframesKey struct{ base string }
+
+// rateWindows reads a header such as "minute;a=199;w=60, hour;q=5000;w=3600".
+func rateWindows(header string) map[string]map[string]int {
+	windows := map[string]map[string]int{}
+	for _, window := range strings.Split(header, ",") {
+		parts := strings.Split(strings.TrimSpace(window), ";")
+		values := map[string]int{}
+		for _, part := range parts[1:] {
+			key, value, _ := strings.Cut(strings.TrimSpace(part), "=")
+			if n, err := strconv.Atoi(value); err == nil && n >= 0 {
+				values[key] = n
+			}
+		}
+		windows[strings.Trim(parts[0], `" `)] = values
+	}
+	return windows
+}
+
+// airframesWait works out, from the headers of a reply, how long to keep between
+// requests, and how long to send none because a limit is used up. RateLimit-Policy
+// gives each window's quota q and length w; RateLimit what is left, a, and the
+// seconds w until it starts again. ok is false when the reply says nothing.
+func airframesWait(h http.Header) (interval, stop time.Duration, ok bool) {
+	policy := rateWindows(h.Get("RateLimit-Policy"))
+	shortest := 0
+	for _, p := range policy {
+		if p["q"] > 0 && (shortest == 0 || p["w"] < shortest) {
+			shortest = p["w"]
+		}
+	}
+	for name, left := range rateWindows(h.Get("RateLimit")) {
+		available, hasAvailable := left["a"]
+		reset := time.Duration(min(left["w"], 86400)) * time.Second
+		if !hasAvailable || reset <= 0 {
+			continue
+		}
+		ok = true
+		quota := policy[name]["q"]
+		switch {
+		case available == 0:
+			stop = max(stop, reset)
+		// Running low: what is left is spread over the rest of the window.
+		case available <= quota/10 || quota == 0:
+			interval = max(interval, reset/time.Duration(available))
+		// Otherwise the rate of the shortest window keeps within it.
+		case policy[name]["w"] == shortest:
+			interval = max(interval, time.Duration(shortest)*time.Second/time.Duration(quota))
+		}
+	}
+	return interval, stop, ok
+}
+
+// get asks Airframes for path and reads the reply into out, which is left as it
+// is when there is nothing.
+func (a AirframesAnnotator) get(s *store, lifetime time.Duration, query string, out any, path ...string) error {
+	base := a.URL
+	if base == "" {
+		base = airframesURL
+	}
+	address, err := serviceURL(base, path...)
+	if err != nil {
+		return err
+	}
+	req, err := newRequest("GET", address, nil)
+	if err != nil {
+		return err
+	}
+	req.URL.RawQuery = query
+	req.Header.Set("X-API-Key", a.APIKey)
+	pace := limiterFor(s, base)
+	said := keep(s, airframesKey{base}, func() *airframesPace { return &airframesPace{interval: airframesInterval} })
+	_, err = lookup{
+		req: req, lifetime: lifetime, missingLifetime: unknownLifetime, nothingLifetime: unknownLifetime,
+		gate: func() error {
+			said.lock.Lock()
+			interval := said.interval
+			said.lock.Unlock()
+			return pace.wait(interval, 0)
+		},
+		header: func(h http.Header) {
+			interval, stop, ok := airframesWait(h)
+			if !ok {
+				return
+			}
+			said.lock.Lock()
+			said.interval = interval
+			said.lock.Unlock()
+			if stop > 0 {
+				pace.block(stop)
+			}
+		},
+	}.get(s, func(body []byte) error {
+		// Not found is an empty reply.
+		if len(body) == 0 {
+			return errNothing
+		}
+		return json.Unmarshal(body, out)
+	})
+	if err != nil {
+		pace.failed(err)
+	}
+	return err
+}
+
+type airframesAirline struct {
+	Name string `json:"name"`
+}
+
+type airframesAircraft struct {
+	ICAO         string           `json:"icao"`
+	TypeCode     string           `json:"icaoType"`
+	Manufacturer string           `json:"manufacturer"`
+	Model        string           `json:"manufacturerModel"`
+	Airline      airframesAirline `json:"airline"`
+}
+
+type airframesFlight struct {
+	Flight      string           `json:"flight"`
+	ICAO        string           `json:"flightIcao"`
+	IATA        string           `json:"flightIata"`
+	Origin      string           `json:"departingAirport"`
+	Destination string           `json:"destinationAirport"`
+	Airline     airframesAirline `json:"airline"`
+}
+
+// flightNumber writes a flight number without the zeros it may be padded with,
+// so that DL0042 and DL42 are the same.
+func flightNumber(s string) string {
+	s = strings.ToUpper(strings.TrimSpace(s))
+	if parts := flightNumberForm.FindStringSubmatch(s); parts != nil {
+		return parts[1] + strings.TrimLeft(parts[2], "0")
+	}
+	return s
+}
+
+// route finds, among the aircraft's recent messages, the newest flight with a
+// route. When the message names a flight, it has to be that one.
+func (a AirframesAnnotator) route(s *store, icao string, m APMessage) (airframesFlight, error) {
+	var recent []struct {
+		Flight *airframesFlight `json:"flight"`
+	}
+	query := "icao=" + icao + "&timeframe=last-6-hours&limit=10"
+	if err := a.get(s, airframesRouteLifetime, query, &recent, "v1", "messages"); err != nil {
+		return airframesFlight{}, err
+	}
+	var ours []string
+	if flight := GetAPMessageCommonFieldAsString(m, "FlightNumber"); flight != "" {
+		forms := flightForms(s, flight, GetAPMessageCommonFieldAsString(m, "TailCode"), nil)
+		for _, form := range []string{flight, forms.FlightNumberICAO, forms.FlightNumberIATA} {
+			if form != "" {
+				ours = append(ours, flightNumber(form))
+			}
+		}
+	}
+	for _, message := range recent {
+		f := message.Flight
+		if f == nil || f.Origin == "" && f.Destination == "" {
+			continue
+		}
+		matches := len(ours) == 0
+		for _, theirs := range []string{f.Flight, f.ICAO, f.IATA} {
+			for _, form := range ours {
+				matches = matches || theirs != "" && flightNumber(theirs) == form
+			}
+		}
+		if matches {
+			return *f, nil
+		}
+	}
+	return airframesFlight{}, nil
+}
+
+func (a AirframesAnnotator) lookUp(s *store, m APMessage) (found airframesFields, err error) {
+	icao := icaoAddress(GetAPMessageCommonFieldAsString(m, "ICAO"))
+	var aircraft airframesAircraft
+	switch tail := outboundID(GetAPMessageCommonFieldAsString(m, "TailCode")); {
+	case icao != "":
+		err = a.get(s, airframesAircraftLifetime, "", &aircraft, "v1", "airframes", "icao", icao)
+	case tail != "":
+		err = a.get(s, airframesAircraftLifetime, "", &aircraft, "v1", "airframes", "tail", tail)
+		icao = icaoAddress(aircraft.ICAO)
+	}
+	found = airframesFields{
+		TypeCode: aircraft.TypeCode, Manufacturer: aircraft.Manufacturer,
+		Model: aircraft.Model, Airline: aircraft.Airline.Name,
+	}
+	if err != nil || icao == "" {
+		return found, err
+	}
+	flight, err := a.route(s, icao, m)
+	found.Flight, found.Origin, found.Destination = flight.Flight, flight.Origin, flight.Destination
+	if flight.Airline.Name != "" {
+		found.Airline = flight.Airline.Name
+	}
+	return found, err
+}
+
+func (a AirframesAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
+	found, err := a.lookUp(s, m)
+	err = quietRateLimit(a.Name(), err)
+	if found == (airframesFields{}) {
+		return m, err
+	}
+	added := addFields(APMessage{}, found, a.Name(), a.SelectedFields)
+	if len(added) > 0 {
+		added[a.Name()+".Credit"] = airframesCredit
+	}
+	return MergeAPMessages(m, added), err
+}
+
+// forPublic is the message as a receiver that anyone can read may have it:
+// without what a lookup said that may not be posted again.
+func forPublic(m APMessage) APMessage {
+	allowed, asked := true, false
+	for _, step := range config.Steps {
+		if a := step.Annotate.Airframes; a.Enabled {
+			allowed, asked = allowed && a.AllowPublicRepost, true
+		}
+	}
+	// Not asked at all, so there is nothing to leave out.
+	if !asked || allowed {
+		return m
+	}
+	public := APMessage{}
+	prefix := AirframesAnnotator{}.Name() + "."
+	for key, value := range m {
+		if !strings.HasPrefix(key, prefix) {
+			public[key] = value
+		}
+	}
+	return public
+}
