@@ -731,7 +731,7 @@ Steps:
                 - AirlineAnnotator.FlightNumberICAO
         # Look up the aircraft and its flight's route at adsbdb.com.
         ADSBdb:
-            # Look up the aircraft, and the route of its flight, at adsbdb.com. The registration or ICAO address and the callsign are sent to it. Routes may not be copied or published: see THIRD_PARTY_DATA.md.
+            # Look up the aircraft, and the route of its flight, at adsbdb.com. The registration or ICAO address and the callsign are sent to it. Routes may not be copied or published: receivers marked Public are not sent the ADSBdbAnnotator.Route fields, and what else gets them is up to you, see THIRD_PARTY_DATA.md.
             Enabled: true
             # Base URL, if not adsbdb's own.
             URL: ""
@@ -912,7 +912,7 @@ Steps:
             Address: feed.example.com:5550
             # tcp or udp
             Protocol: tcp
-            # Added to each forwarded message, under app.forwarded_by (vdl2.app for VDLM2). A message that already lists it is not forwarded, which stops loops. Give two instances that feed each other the same one.
+            # Added to each forwarded message, under app.forwarded_by (vdl2.app for VDLM2). A message that already lists it is not forwarded, which stops loops between instances that feed each other directly: give them the same one. acars_router (0.3.0) removes the mark, so do not forward to a router this program also reads from.
             InstanceID: better-acars-processor
         # Append messages to a JSON Lines file.
         JSONLines:

@@ -78,19 +78,19 @@ func (f FilterStep) checkStep() (errs []error) {
 		return errs
 	}
 	if !checks {
-		errs = append(errs, errors.New("Unless: the step has no filter"))
+		errs = append(errs, errors.New("the step has Unless but no filter"))
 	}
 	if len(NonZeroFields(u)) == 0 {
-		errs = append(errs, errors.New("Unless: it sets no check, so it would keep everything"))
+		errs = append(errs, errors.New("in Unless, it sets no check, so it would keep everything"))
 	}
 	if u.FilterOnFailure {
-		errs = append(errs, errors.New("Unless: FilterOnFailure has no effect there, what cannot be checked never keeps a message"))
+		errs = append(errs, errors.New("in Unless, FilterOnFailure has no effect there, what cannot be checked never keeps a message"))
 	}
 	if u.DuplicateWindowSeconds != 0 {
-		errs = append(errs, errors.New("Unless: DuplicateWindowSeconds cannot be used there"))
+		errs = append(errs, errors.New("in Unless, DuplicateWindowSeconds cannot be used there"))
 	}
 	for _, err := range checkFilter(*u) {
-		errs = append(errs, fmt.Errorf("Unless: %w", err))
+		errs = append(errs, fmt.Errorf("in Unless: %w", err))
 	}
 	return errs
 }

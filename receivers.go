@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -69,7 +70,7 @@ func killSwitchOn() bool {
 	return exists(path)
 }
 
-// sendTo sends to one receiver, now.
+// sendTo sends to one receiver, now. Every send goes through it.
 func sendTo(s *store, a Receiver, d Delivery) error {
 	if a.isPublic() {
 		// The config check sees to this; sending would not be undone.
@@ -80,6 +81,12 @@ func sendTo(s *store, a Receiver, d Delivery) error {
 		if d.redacted {
 			d.Raw = nil
 		}
+		// adsbdb does not allow its routes to be published. The others still get
+		// the message as it is.
+		d.Message = maps.Clone(d.Message)
+		maps.DeleteFunc(d.Message, func(field string, _ any) bool {
+			return strings.HasPrefix(field, "ADSBdbAnnotator.Route.")
+		})
 	}
 	var repeatable bool
 	switch a.(type) {

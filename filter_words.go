@@ -125,7 +125,7 @@ func (a WordAlert) match(label, text string) (string, error) {
 // check reports an alert that cannot do what it says.
 func (a WordAlert) check() error {
 	if len(a.Words)+len(a.Packs)+len(a.Regexes) == 0 {
-		return errors.New("Words, Packs and Regexes are all empty")
+		return errors.New("the Words, Packs and Regexes of a word alert are all empty")
 	}
 	for _, pack := range a.Packs {
 		if keywordPacks[pack] == nil {

@@ -64,11 +64,11 @@ func (c FieldCondition) holds(m APMessage) (bool, error) {
 func (c FieldCondition) check() error {
 	switch {
 	case c.Field == "":
-		return errors.New("Field is not set")
+		return errors.New("no Field is set")
 	case !slices.Contains(fieldOps, c.Op):
-		return fmt.Errorf("Op %q is not one of %s", c.Op, strings.Join(fieldOps, ", "))
+		return fmt.Errorf("the Op %q is not one of %s", c.Op, strings.Join(fieldOps, ", "))
 	case c.Op == "in" && len(c.Values) == 0:
-		return errors.New("Values is empty")
+		return errors.New("the Values list is empty")
 	case c.Op != "in" && c.Op != "nonempty" && c.Value == "":
 		return fmt.Errorf("Value is needed with %s", c.Op)
 	}

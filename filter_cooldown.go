@@ -41,7 +41,7 @@ func (c CooldownFilter) info() moduleInfo {
 		info.problems = append(info.problems, errors.New("the Cooldown Seconds and Messages cannot be negative"))
 	}
 	if c.By != "" && !slices.Contains(cooldownKeys, c.By) {
-		info.problems = append(info.problems, fmt.Errorf("Cooldown: By %q is not one of %s", c.By, strings.Join(cooldownKeys, ", ")))
+		info.problems = append(info.problems, fmt.Errorf("the Cooldown By %q is not one of %s", c.By, strings.Join(cooldownKeys, ", ")))
 	}
 	return info
 }
