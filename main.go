@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -17,7 +18,7 @@ import (
 var (
 	config          = Config{}
 	db              = new(gorm.DB)
-	configFilePath  = "config.yaml"
+	configFilePath  = defaultConfigPath
 	CompiledRegexes = PrecompiledRegex{}
 
 	// Set at build time with -ldflags "-X main.version=... -X main.commit=... -X main.date=...".
@@ -30,12 +31,17 @@ var (
 func main() {
 	var generateSchema, interactive, showVersion, check bool
 	// flags declaration using flag package
-	flag.StringVar(&configFilePath, "c", configFilePath, "Config file path.")
+	flag.StringVar(&configFilePath, "c", configFilePath, "Config file path. Without it, config.yaml in the working folder, or else beside the program.")
 	flag.BoolVar(&generateSchema, "s", false, "Generate schema.json, config_all_options.yaml and default_fields.md, then exit. Run from the root of the source code.")
 	flag.BoolVar(&interactive, "i", false, "Interactive - read from STDIN only.")
 	flag.BoolVar(&check, "check", false, "Check the config without starting anything, then exit (78 if it cannot be used). With -s, check the generated files instead of writing them.")
 	flag.BoolVar(&showVersion, "version", false, "Print version, commit and build date, then exit.")
 	flag.Parse()
+	configGiven := false
+	flag.Visit(func(f *flag.Flag) { configGiven = configGiven || f.Name == "c" })
+	if program, err := os.Executable(); err == nil && !configGiven {
+		configFilePath = findConfig(filepath.Dir(program))
+	}
 
 	if showVersion {
 		fmt.Printf("better-acars-processor %s (commit %s, built %s)\n", version, commit, date)

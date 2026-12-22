@@ -46,6 +46,7 @@ func InitSQLite() (err error) {
 		if config.ACARSProcessorSettings.Database.SQLiteDatabasePath != "" {
 			sqlitePath = config.ACARSProcessorSettings.Database.SQLiteDatabasePath
 		}
+		sqlitePath = besideConfig(sqlitePath)
 		log.Info(Success("Database path set to %s", sqlitePath))
 	}
 	// shortcut: a "file:" URI is left to SQLite to create, so its folder must

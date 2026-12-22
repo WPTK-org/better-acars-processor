@@ -80,6 +80,10 @@ The tagged commit must be on `main`. Release notes are in
   the new behaviour.
 - The profiler listens on `127.0.0.1` only. The old example config set
   `ProfilingPort: 6060`, which turns it on; remove that line unless you want it.
+- Without `-c`, a `config.yaml` beside the program is used when the working
+  folder has none.
+- A relative `SQLiteDatabasePath` still names an existing file from the working
+  folder. A new database is created relative to the config file's folder.
 - `AboveSignaldB: 0` and `BelowSignaldB: 0` are now used. They were ignored.
 
 ## Unreleased: outside calls, receivers and lookups
