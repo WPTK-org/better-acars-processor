@@ -8,7 +8,7 @@
         "Module": true,
         "Host": {
           "type": "string",
-          "description": "IP or DNS name of the service serving JSON data on the port, usually acars_router.",
+          "description": "IP or DNS to your ACARSHub instance serving JSON data from a particular port.",
           "default": "acars_router"
         },
         "Port": {
@@ -755,7 +755,7 @@
         "Module": true,
         "Host": {
           "type": "string",
-          "description": "IP or DNS name of the service serving JSON data on the port, usually acars_router.",
+          "description": "IP or DNS to your ACARSHub instance serving JSON data from a particular port.",
           "default": "acars_router"
         },
         "Port": {

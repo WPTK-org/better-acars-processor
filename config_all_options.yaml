@@ -28,7 +28,7 @@ ACARSProcessorSettings:
     ACARSHub:
         # ACARS-specific settings when connecting to ACARSHub.
         ACARS:
-            # IP or DNS name of the service serving JSON data on the port, usually acars_router.
+            # IP or DNS to your ACARSHub instance serving JSON data from a particular port.
             Host: acars_router
             # ACARS JSON port.
             Port: 15550
@@ -109,7 +109,7 @@ ACARSProcessorSettings:
                 - ACARSProcessor.WheelsOnTime
         # VDLM2-specific settings when connecting to ACARSHub.
         VDLM2:
-            # IP or DNS name of the service serving JSON data on the port, usually acars_router.
+            # IP or DNS to your ACARSHub instance serving JSON data from a particular port.
             Host: acars_router
             # VDLM2 JSON port.
             Port: 15555

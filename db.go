@@ -48,6 +48,8 @@ func InitSQLite() (err error) {
 		}
 		log.Info(Success("Database path set to %s", sqlitePath))
 	}
+	// shortcut: a "file:" URI is left to SQLite to create, so its folder must
+	// exist and its mode follows the umask; parse the URI if anyone uses one.
 	if sqlitePath != ":memory:" && !strings.HasPrefix(sqlitePath, "file:") {
 		if err := createPrivateFile(sqlitePath); err != nil {
 			return err

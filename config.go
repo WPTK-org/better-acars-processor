@@ -129,7 +129,7 @@ type ACARSHubConfig struct {
 }
 
 type ACARSJSONConnection struct {
-	// IP or DNS name of the service serving JSON data on the port, usually acars_router.
+	// IP or DNS to your ACARSHub instance serving JSON data from a particular port.
 	Host string `jsonschema:"required,default=acars_router" default:"acars_router"`
 }
 
