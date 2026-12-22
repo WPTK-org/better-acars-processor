@@ -14,10 +14,10 @@ import (
 )
 
 type Tar1090Annotator struct {
-	Annotator
-	Module
+	Annotator `json:"-"`
+	Module    `json:"-"`
 	// URL to your tar1090 instance
-	URL string `jsonschema:"required,example:http://tar1090/" default:"http://tar1090/"`
+	URL string `jsonschema:"required,example=http://tar1090/" default:"http://tar1090/"`
 	// Geolocation to use for distance calculations (LAT,LON).
 	ReferenceGeolocation string `default:"35.6244416,139.7753782"`
 	// Only provide these fields to future steps.
@@ -39,7 +39,7 @@ func (a Tar1090Annotator) GetDefaultFields() (s []string) {
 }
 
 func (a Tar1090Annotator) Configured() bool {
-	return !reflect.DeepEqual(a, Tar1090Annotator{})
+	return a.URL != ""
 }
 
 type Tar1090AircraftJSON struct {

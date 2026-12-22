@@ -8,13 +8,10 @@ import (
 	"go/token"
 	"path/filepath"
 	"reflect"
-	"runtime"
-	"strconv"
 	"strings"
 
 	"github.com/invopop/jsonschema"
 
-	//"github.com/creasty/defaults"
 	log "github.com/sirupsen/logrus"
 	"gopkg.in/yaml.v3"
 )
@@ -24,50 +21,30 @@ var schemaFilePath = "schema.json"
 // Where editors fetch the schema from. Also the schema's $id.
 const schemaID = "https://raw.githubusercontent.com/WPTK-org/better-acars-processor/refs/heads/main/schema.json"
 
-// These are called when jsonschema Reflects, so we don't need to call these.
+// jsonschema calls these while it reflects. Each gives SelectedFields the
+// module's fields as an example.
 func (ac ACARSConnectionConfig) JSONSchemaExtend(j *jsonschema.Schema) {
-	s, ok := j.Properties.Get("SelectedFields")
-	if !ok {
-		log.Error(Attention("couldn't get selectedfields for acars annotator config type"))
-		return
-	}
-	f := ac.GetDefaultFields()
-	s.Examples = append(s.Examples, f)
-	j.Properties.Set("SelectedFields", s)
+	addFieldExamples(j, ac.GetDefaultFields())
 }
 
-// These are called when jsonschema Reflects, so we don't need to call these.
 func (vc VDLM2ConnectionConfig) JSONSchemaExtend(j *jsonschema.Schema) {
-	s, ok := j.Properties.Get("SelectedFields")
-	if !ok {
-		log.Error(Attention("couldn't get selectedfields for acars annotator config type"))
-		return
-	}
-	f := vc.GetDefaultFields()
-	s.Examples = append(s.Examples, f)
-	j.Properties.Set("SelectedFields", s)
+	addFieldExamples(j, vc.GetDefaultFields())
 }
 
 func (t Tar1090Annotator) JSONSchemaExtend(j *jsonschema.Schema) {
-	s, ok := j.Properties.Get("SelectedFields")
-	if !ok {
-		log.Error(Attention("couldn't get selectedfields for tar1090 annotator config type"))
-		return
-	}
-	f := t.GetDefaultFields()
-	s.Examples = append(s.Examples, f)
-	j.Properties.Set("SelectedFields", s)
+	addFieldExamples(j, t.GetDefaultFields())
 }
 
 func (a ADSBExchangeAnnotator) JSONSchemaExtend(j *jsonschema.Schema) {
+	addFieldExamples(j, a.GetDefaultFields())
+}
+
+func addFieldExamples(j *jsonschema.Schema, fields []string) {
 	s, ok := j.Properties.Get("SelectedFields")
 	if !ok {
-		log.Error(Attention("couldn't get selectedfields for adsb annotator config type"))
-		return
+		log.Fatal(Attention("a schema that takes field examples has no SelectedFields"))
 	}
-	f := a.GetDefaultFields()
-	s.Examples = append(s.Examples, f)
-	j.Properties.Set("SelectedFields", s)
+	s.Examples = append(s.Examples, fields)
 }
 
 func GenerateSchema() (schemaUpdated bool) {
@@ -82,72 +59,46 @@ func GenerateSchema() (schemaUpdated bool) {
 	// Generate the schema and save it as a file
 	r.RequiredFromJSONSchemaTags = true
 	schema := r.Reflect(&Config{})
-	// Suppress further for clean output
-	log.SetLevel(log.InfoLevel)
 	schema.ID = jsonschema.ID(schemaID)
 	out, err := json.MarshalIndent(schema, "", "  ")
 	if err != nil {
 		log.Fatal(Attention("unable to marshal schema, %s", err))
 	}
 	out = append(out, '\n')
-	if UpdateFile(fmt.Sprintf("./%s", schemaFilePath), out) {
-		schemaUpdated = true
-		log.Info(Success("Updated schema at %s", schemaFilePath))
-	}
+	schemaUpdated = writeGenerated(schemaFilePath, out)
 	return schemaUpdated
 }
 
-// SetBoolPointerDefaults walks through a struct and sets *bool fields according to the `default` tag.
-func SetBoolPointerDefaults(s interface{}) error {
-	// Ensure s ultimately points to a struct
-	v := reflect.ValueOf(s)
-	if v.Kind() != reflect.Ptr || v.IsNil() {
-		return fmt.Errorf("expected a non-nil pointer to struct")
-	}
-	v = v.Elem()
-	if v.Kind() != reflect.Struct {
-		return fmt.Errorf("expected a pointer to struct")
-	}
-
-	return setBoolDefaultsRecursive(v)
-}
-
-// Reads the `default` struct tags for bools and populates them
-func setBoolDefaultsRecursive(v reflect.Value) error {
-	t := v.Type()
-
-	for i := 0; i < v.NumField(); i++ {
-		field := v.Field(i)
-		fieldType := t.Field(i)
-
-		// If field is embedded struct, recurse
-		if field.Kind() == reflect.Struct {
-			if err := setBoolDefaultsRecursive(field); err != nil {
+// setPointerDefaults sets every nil pointer in v that has a `default` tag to
+// the tag's value.
+func setPointerDefaults(v reflect.Value) error {
+	switch v.Kind() {
+	case reflect.Slice:
+		for i := range v.Len() {
+			if err := setPointerDefaults(v.Index(i)); err != nil {
 				return err
 			}
-			continue
 		}
-
-		// Only process *bool fields
-		if field.Kind() == reflect.Ptr && field.Type().Elem().Kind() == reflect.Bool {
-			tagVal := fieldType.Tag.Get("default")
-			if tagVal == "" {
+	case reflect.Struct:
+		for i := range v.NumField() {
+			field, info := v.Field(i), v.Type().Field(i)
+			if !info.IsExported() {
 				continue
 			}
-
-			// Parse the string value of the tag into a bool
-			boolVal, err := strconv.ParseBool(tagVal)
-			if err != nil {
-				return fmt.Errorf("invalid default tag for field %s: %w", fieldType.Name, err)
+			tag := info.Tag.Get("default")
+			if field.Kind() != reflect.Pointer || tag == "" || !field.IsNil() {
+				if err := setPointerDefaults(field); err != nil {
+					return err
+				}
+				continue
 			}
-
-			// Only set if the pointer is nil
-			if field.IsNil() {
-				field.Set(reflect.ValueOf(&boolVal))
+			value := reflect.New(field.Type().Elem())
+			if err := yaml.Unmarshal([]byte(tag), value.Interface()); err != nil {
+				return fmt.Errorf("invalid default tag for field %s: %w", info.Name, err)
 			}
+			field.Set(value)
 		}
 	}
-
 	return nil
 }
 
@@ -155,8 +106,8 @@ type commentMap map[string]map[string]string
 
 // MarshalWithYAMLComments marshals a Go value into YAML and injects
 // Go doc comments (on struct fields) as YAML comments.
-func MarshalWithYAMLComments(v interface{}) ([]byte, error) {
-	comments, err := extractStructFieldComments()
+func MarshalWithYAMLComments(v interface{}, sourceDir string) ([]byte, error) {
+	comments, err := extractStructFieldComments(sourceDir)
 	if err != nil {
 		return nil, err
 	}
@@ -183,11 +134,14 @@ func encodeToYAMLNode(val reflect.Value, comments commentMap) (*yaml.Node, error
 		return encodeSequenceNode(val, comments)
 	case reflect.Map:
 		return encodeMapNode(val, comments)
+	case reflect.Pointer, reflect.Interface:
+		if val.IsNil() {
+			return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}, nil
+		}
+		return encodeToYAMLNode(val.Elem(), comments)
 	default:
-		return &yaml.Node{
-			Kind:  yaml.ScalarNode,
-			Value: fmt.Sprint(val.Interface()),
-		}, nil
+		node := &yaml.Node{}
+		return node, node.Encode(val.Interface())
 	}
 }
 
@@ -309,55 +263,61 @@ func goCommentToYAMLComment(c string) string {
 	return strings.Join(out, "\n")
 }
 
-// extractStructFieldComments collects Go doc comments on struct fields
-// in the caller's package directory.
-func extractStructFieldComments() (commentMap, error) {
+// extractStructFieldComments collects the doc comments on struct fields in the
+// Go files of dir, test files aside.
+func extractStructFieldComments(dir string) (commentMap, error) {
 	comments := make(commentMap)
 
-	_, callerFile, _, ok := runtime.Caller(2)
-	if !ok {
-		return nil, fmt.Errorf("unable to locate caller source file")
-	}
-	dir := filepath.Dir(callerFile)
-
-	fset := token.NewFileSet()
-	pkgs, err := parser.ParseDir(fset, dir, nil, parser.ParseComments)
+	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
 		return nil, err
 	}
 
-	for _, pkg := range pkgs {
-		for _, file := range pkg.Files {
-			for _, decl := range file.Decls {
-				genDecl, ok := decl.(*ast.GenDecl)
+	fset := token.NewFileSet()
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
+		if err != nil {
+			return nil, err
+		}
+
+		for _, decl := range file.Decls {
+			genDecl, ok := decl.(*ast.GenDecl)
+			if !ok {
+				continue
+			}
+			for _, spec := range genDecl.Specs {
+				typeSpec, ok := spec.(*ast.TypeSpec)
 				if !ok {
 					continue
 				}
-				for _, spec := range genDecl.Specs {
-					typeSpec, ok := spec.(*ast.TypeSpec)
-					if !ok {
+				structType, ok := typeSpec.Type.(*ast.StructType)
+				if !ok {
+					continue
+				}
+
+				fieldComments := make(map[string]string)
+				for _, field := range structType.Fields.List {
+					if len(field.Names) == 0 || field.Doc == nil {
 						continue
 					}
-					structType, ok := typeSpec.Type.(*ast.StructType)
-					if !ok {
-						continue
-					}
+					fieldComments[field.Names[0].Name] = field.Doc.Text()
+				}
 
-					fieldComments := make(map[string]string)
-					for _, field := range structType.Fields.List {
-						if len(field.Names) == 0 || field.Doc == nil {
-							continue
-						}
-						fieldComments[field.Names[0].Name] = field.Doc.Text()
-					}
-
-					if len(fieldComments) > 0 {
-						comments[typeSpec.Name.Name] = fieldComments
-					}
+				if len(fieldComments) > 0 {
+					comments[typeSpec.Name.Name] = fieldComments
 				}
 			}
 		}
 	}
 
 	return comments, nil
+}
+
+// A step with nothing in it does nothing.
+func (ProcessingStep) JSONSchemaExtend(j *jsonschema.Schema) {
+	one := uint64(1)
+	j.MinProperties = &one
 }

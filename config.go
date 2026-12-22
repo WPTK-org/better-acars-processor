@@ -1,21 +1,29 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"math"
+	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
-	"github.com/fatih/color"
-	"github.com/ghodss/yaml"
 	log "github.com/sirupsen/logrus"
 	"gomodules.xyz/envsubst"
+	"sigs.k8s.io/yaml"
 )
 
 func ConfigureLogging() {
 	log.SetFormatter(&log.TextFormatter{
 		FullTimestamp:    true,
-		ForceColors:      config.ACARSProcessorSettings.ColorOutput,
+		ForceColors:      colorOutput(),
+		DisableColors:    !colorOutput(),
 		DisableTimestamp: config.ACARSProcessorSettings.LogHideTimestamps,
 	})
 	loglevel := strings.ToLower(config.ACARSProcessorSettings.LogLevel)
@@ -24,31 +32,52 @@ func ConfigureLogging() {
 	} else {
 		log.SetLevel(log.InfoLevel)
 	}
-	if config.ACARSProcessorSettings.ColorOutput {
-		color.NoColor = false
-	}
 }
 
-func LoadConfig() {
-	// Load config file, if present
-	cb := ReadFile(configFilePath)
+// exitConfig is the exit code for a config the program cannot use.
+const exitConfig = 78
+
+// LoadConfig reads configFilePath into config. The warnings are things to fix
+// that do not stop the program; err lists everything that does.
+func LoadConfig() (warnings []string, err error) {
+	cb, err := os.ReadFile(configFilePath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("config file %q not found: copy config_example.yaml or pass -c: %w", configFilePath, err)
+	}
+	if err != nil {
+		return nil, err
+	}
 
 	// Replace environment variables, if present
+	warnings = unsetVariables(string(cb))
 	envEvalYaml, err := envsubst.EvalEnv(string(cb))
 	if err != nil {
-		log.Fatalf("there was a problem replacing environment variables: %s", err)
+		return warnings, fmt.Errorf("unable to replace environment variables: %w", err)
 	}
 
-	// Marshal the YAML config into the config struct
-	if err := yaml.Unmarshal([]byte(envEvalYaml), &config); err != nil {
-		log.Fatalf("unable to load config from %s, err: %s", configFilePath, err)
+	decode, keyWarnings := checkKeys([]byte(envEvalYaml))
+	warnings = append(warnings, keyWarnings...)
+
+	// Marshal the YAML config into the config struct. A value of the wrong type
+	// is left unset and the rest is still read, so the checks below can run.
+	var wrongType *json.UnmarshalTypeError
+	decodeErr := yaml.Unmarshal(decode, &config)
+	if decodeErr != nil {
+		decodeErr = fmt.Errorf("unable to read %s: %w", configFilePath, decodeErr)
+		if !errors.As(decodeErr, &wrongType) {
+			return warnings, decodeErr
+		}
 	}
 
-	if err := checkOptions(config); err != nil {
-		log.Fatal(Attention("bad option in %s:\n%s", configFilePath, err))
+	warnings = append(warnings, renameOldOptions(&config)...)
+	unreadable := readSecretFiles(&config, filepath.Dir(configFilePath))
+	// Every problem is reported, not only the first.
+	invalid := errors.Join(unreadable, checkOptions(config))
+	if invalid != nil {
+		invalid = fmt.Errorf("bad option in %s:\n%w", configFilePath, invalid)
 	}
-
-	renameOldOptions(&config)
+	applyDefaults(&config)
+	warnings = append(warnings, stepWarnings(config)...)
 
 	// Each step with a duplicate window remembers its own messages.
 	for i := range config.Steps {
@@ -59,19 +88,18 @@ func LoadConfig() {
 
 	// Since the regexes will stay the same, compile them once rather than every time a regex step is called
 	if err := compileRegexes(config); err != nil {
-		log.Fatal(Attention("bad regex in %s:\n%s", configFilePath, err))
+		invalid = errors.Join(invalid, fmt.Errorf("bad regex in %s:\n%w", configFilePath, err))
 	}
+	return warnings, errors.Join(decodeErr, invalid)
 }
 
 // checkOptions reports options with values that make no sense.
 func checkOptions(c Config) (errs error) {
+	s := c.ACARSProcessorSettings
+	errs = checkSettings(s)
 	for i, step := range c.Steps {
-		b := step.Filter.Builtin
-		if b.DuplicateWindowSeconds < 0 {
-			errs = errors.Join(errs, fmt.Errorf("step %d: DuplicateWindowSeconds: %d is negative (0 turns it off)", i+1, b.DuplicateWindowSeconds))
-		}
-		if b.MaxAgeSeconds < 0 {
-			errs = errors.Join(errs, fmt.Errorf("step %d: MaxAgeSeconds: %d is negative (0 turns it off)", i+1, b.MaxAgeSeconds))
+		for _, err := range checkFilter(step.Filter.Builtin) {
+			errs = errors.Join(errs, fmt.Errorf("step %d: %w", i+1, err))
 		}
 		for _, annotator := range []struct{ name, reference string }{
 			{"Tar1090", step.Annotate.Tar1090.ReferenceGeolocation},
@@ -84,30 +112,168 @@ func checkOptions(c Config) (errs error) {
 				errs = errors.Join(errs, fmt.Errorf("step %d: %s: %w", i+1, annotator.name, err))
 			}
 		}
+		for _, address := range []struct{ name, value string }{
+			{"Tar1090: URL", step.Annotate.Tar1090.URL},
+			{"Discord: URL", step.Send.Discord.URL},
+			{"Webhook: URL", step.Send.Webhook.URL},
+			{"Mastodon: Server", step.Send.Mastodon.Server},
+		} {
+			// The value is not repeated: it can hold a token.
+			if address.value != "" && !isWebAddress(address.value) {
+				errs = errors.Join(errs, fmt.Errorf("step %d: %s is not an http:// or https:// address", i+1, address.name))
+			}
+		}
+		for _, tpl := range []struct {
+			receiver Receiver
+			field    string
+			text     string
+		}{
+			{step.Send.Discord, "Discord: MessageGoTemplate", step.Send.Discord.MessageGoTemplate},
+			{step.Send.Webhook, "Webhook: PayloadGoTemplate", step.Send.Webhook.PayloadGoTemplate},
+			{step.Send.Mastodon, "Mastodon: PostGoTemplate", step.Send.Mastodon.PostGoTemplate},
+		} {
+			if _, err := parseTemplate(tpl.receiver.Name(), tpl.text); err != nil {
+				errs = errors.Join(errs, fmt.Errorf("step %d: %s: %w", i+1, tpl.field, err))
+			}
+		}
+		if v := step.Send.Mastodon.Visibility; v != "" && !slices.Contains(mastodonVisibilities, v) {
+			errs = errors.Join(errs, fmt.Errorf("step %d: Mastodon: Visibility %q is not one of %s", i+1, v, strings.Join(mastodonVisibilities, ", ")))
+		}
+	}
+	return errs
+}
+
+var mastodonVisibilities = []string{"public", "unlisted", "private", "direct"}
+
+func isWebAddress(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+// checkSettings reports settings with values the program cannot use. Unset
+// ones are fine.
+func checkSettings(s ACARSProcessorSettings) (errs error) {
+	fail := func(format string, args ...any) {
+		errs = errors.Join(errs, fmt.Errorf(format, args...))
+	}
+	if _, err := log.ParseLevel(s.LogLevel); err != nil && s.LogLevel != "" {
+		fail("LogLevel %q is not one of trace, debug, info, warn, error, fatal, panic", s.LogLevel)
+	}
+	switch s.Database.Type {
+	case "", "sqlite":
+	case "mariadb", "mysql":
+		if s.Database.Enabled {
+			if _, err := mariaDBDSN(s.Database.ConnectionString); err != nil {
+				fail("Database: %w", err)
+			}
+		}
+	default:
+		fail("unknown database type %q, use sqlite or mariadb", s.Database.Type)
+	}
+	for _, number := range []struct {
+		name       string
+		value, max int
+	}{
+		{"MessageQueueSize", s.MessageQueueSize, math.MaxInt32},
+		{"ProfilingPort", s.ProfilingPort, 65535},
+		{"ACARSHub.MaxConcurrentRequests", s.ACARSHub.MaxConcurrentRequests, math.MaxInt32},
+		{"ACARSHub.ACARS.Port", s.ACARSHub.ACARS.Port, 65535},
+		{"ACARSHub.VDLM2.Port", s.ACARSHub.VDLM2.Port, 65535},
+	} {
+		if number.value < 0 || number.value > number.max {
+			fail("%s: %d is not from 0 to %d", number.name, number.value, number.max)
+		}
+	}
+	return errs
+}
+
+// checkFilter reports built-in filter settings that cannot do what they say: a
+// check that can never run, or that filters every message or none.
+func checkFilter(b BuiltinFilter) (errs []error) {
+	fail := func(format string, args ...any) {
+		errs = append(errs, fmt.Errorf(format, args...))
+	}
+	if !reflect.DeepEqual(b, BuiltinFilter{}) && !slices.ContainsFunc(NonZeroFields(b), func(name string) bool {
+		return name != "FilterOnFailure" && name != "Invert"
+	}) {
+		fail("the filter sets no check, only how checks behave")
+	}
+	for _, list := range []struct {
+		name  string
+		terms []string
+	}{
+		{"Labels", b.Labels},
+		{"RequireAllTerms", b.RequireAllTerms},
+		{"RequireAllRegexMatches", b.RequireAllRegexMatches},
+	} {
+		if list.terms != nil && len(list.terms) == 0 {
+			fail("%s: the list is empty", list.name)
+		}
+	}
+	for _, some := range []struct {
+		name  string
+		count int
+		terms []string
+	}{
+		{"RequireTerms", b.RequireTerms.Count, b.RequireTerms.Terms},
+		{"RequireRegexMatches", b.RequireRegexMatches.Count, b.RequireRegexMatches.Terms},
+	} {
+		switch {
+		case some.count == 0 && some.terms == nil: // not used
+		case len(some.terms) == 0:
+			fail("%s: Terms is empty", some.name)
+		case some.count < 1 || some.count > len(some.terms):
+			fail("%s: Count is %d, it must be from 1 to %d, the number of Terms", some.name, some.count, len(some.terms))
+		}
+	}
+	if similar := b.PreviousMessageSimilarity; !reflect.ValueOf(similar).IsZero() {
+		if !(similar.Similarity > 0 && similar.Similarity <= 1) {
+			fail("PreviousMessageSimilarity: Similarity is %g, it must be above 0 and at most 1", similar.Similarity)
+		}
+		if similar.MaximumLookBehind < 0 {
+			fail("PreviousMessageSimilarity: MaximumLookBehind: %d is negative", similar.MaximumLookBehind)
+		}
+	}
+	for _, number := range []struct {
+		name  string
+		value float64
+	}{
+		{"DictionaryPhraseLengthMinimum", float64(b.DictionaryPhraseLengthMinimum)},
+		{"Frequency", b.Frequency},
+		{"AboveDistanceNm", b.AboveDistanceNm},
+		{"BelowDistanceNm", b.BelowDistanceNm},
+		{"AboveDistanceMi", b.AboveDistanceMi},
+		{"BelowDistanceMi", b.BelowDistanceMi},
+		{"DuplicateWindowSeconds", float64(b.DuplicateWindowSeconds)},
+		{"MaxAgeSeconds", float64(b.MaxAgeSeconds)},
+	} {
+		if number.value < 0 {
+			fail("%s: %g is negative (0 turns it off)", number.name, number.value)
+		}
 	}
 	return errs
 }
 
 // renameOldOptions moves options given by their old names to the new ones, so
-// the filters only know the new names.
-func renameOldOptions(c *Config) {
+// the filters only know the new names. checkKeys reports the old names.
+func renameOldOptions(c *Config) (warnings []string) {
 	for i := range c.Steps {
 		b := &c.Steps[i].Filter.Builtin
-		rename := func(oldName, newName string, oldValue, newValue *float64) {
-			if *oldValue == 0 {
+		rename := func(oldName, newName string, oldValue, newValue **float64) {
+			if *oldValue == nil {
 				return
 			}
-			if *newValue == 0 {
+			if *newValue == nil {
 				*newValue = *oldValue
-				log.Warn(Attention("step %d: %s is now called %s; the old name stops working in a later release", i+1, oldName, newName))
 			} else {
-				log.Warn(Attention("step %d: both %s and %s are set, using %s", i+1, oldName, newName, newName))
+				warnings = append(warnings, fmt.Sprintf("step %d: both %s and %s are set, using %s", i+1, oldName, newName, newName))
 			}
-			*oldValue = 0
+			*oldValue = nil
 		}
 		rename("AboveSignaldBm", "AboveSignaldB", &b.AboveSignaldBm, &b.AboveSignaldB)
 		rename("BelowSignaldBm", "BelowSignaldB", &b.BelowSignaldBm, &b.BelowSignaldB)
 	}
+	return warnings
 }
 
 // compileRegexes fills CompiledRegexes with every regex the filter steps use
@@ -148,16 +314,16 @@ type Config struct {
 }
 
 type ACARSProcessorSettings struct {
-	// Force whether or not color output is used.
-	ColorOutput bool `json:",omitempty" jsonschema:"default=true" default:"true"`
+	// Whether to colour the log. Unset colours it only when it goes to a terminal.
+	ColorOutput *bool `json:",omitempty" default:"false"`
 	// Database configuration
 	Database ACARSProcessorDatabaseConfig `json:",omitempty"`
 	// Set logging verbosity.
-	LogLevel string `json:",omitempty" jsonschema:"default=info" default:"info"`
-	// Port to listen on for profiling (example: http://localhost:6060/debug/pprof/heap)
-	ProfilingPort int `json:",omitempty" jsonschema:"default=0" default:"6060"`
+	LogLevel string `json:",omitempty" jsonschema:"default=info,enum=trace,enum=debug,enum=info,enum=warn,enum=warning,enum=error,enum=fatal,enum=panic" default:"info"`
+	// Debugging only: a port to serve the Go profiler on, to this machine only (example: http://127.0.0.1:6060/debug/pprof/heap). 0 is off.
+	ProfilingPort int `json:",omitempty" jsonschema:"default=0,minimum=0,maximum=65535" default:"0"`
 	// How many messages to queue. If your steps take a long time, recommend no less than 1000. Works out to about 1KB memory used per message (this may become outdated).
-	MessageQueueSize int `json:",omitempty" jsonschema:"default=1000" default:"1000"`
+	MessageQueueSize int `json:",omitempty" jsonschema:"default=1000,minimum=0" default:"1000"`
 	// Whether to refrain from printing timestamps in logs.
 	LogHideTimestamps bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// ACARSHub connection settings.
@@ -168,7 +334,7 @@ type ACARSProcessorDatabaseConfig struct {
 	// Whether or not to use a database to save messages.
 	Enabled bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Type of database to use
-	Type string `json:"" jsonschema:"example=sqlite,example=mariadb" default:"sqlite"`
+	Type string `json:"" jsonschema:"default=sqlite,enum=sqlite,enum=mariadb,enum=mysql" default:"sqlite"`
 	// Connection string (if using an external database)
 	ConnectionString string `json:",omitempty" jsonschema:"example=user:pass@tcp(127.0.0.1:3306)/dbname?charset=utf8mb4&parseTime=True&loc=Local" default:"user:pass@tcp(127.0.0.1:3306)/dbname?charset=utf8mb4&parseTime=True&loc=Local"`
 	// Path to the database file (if using SQLITE). Unset or "" means ./messages.db; ":memory:" keeps the database in memory.
@@ -181,7 +347,7 @@ type ACARSHubConfig struct {
 	// VDLM2-specific settings when connecting to ACARSHub.
 	VDLM2 VDLM2ConnectionConfig
 	// Maximum number of requests from ACARSHub to process at once.
-	MaxConcurrentRequests int
+	MaxConcurrentRequests int `jsonschema:"default=1,minimum=0" default:"1"`
 	// Which messages are kept when they are received.
 	Intake IntakeConfig
 }
@@ -192,19 +358,19 @@ type ACARSJSONConnection struct {
 }
 
 type ACARSConnectionConfig struct {
-	Module
+	Module `json:"-"`
 	ACARSJSONConnection
 	// ACARS JSON port.
-	Port int `jsonschema:"required,default=15550" default:"15550"`
+	Port int `jsonschema:"required,default=15550,minimum=0,maximum=65535" default:"15550"`
 	// Only provide these fields to configured steps.
 	SelectedFields []string
 }
 
 type VDLM2ConnectionConfig struct {
-	Module
+	Module `json:"-"`
 	ACARSJSONConnection
 	// VDLM2 JSON port.
-	Port int `jsonschema:"required,default=15555" default:"15555"`
+	Port int `jsonschema:"required,default=15555,minimum=0,maximum=65535" default:"15555"`
 	// Only provide these fields to configured steps.
 	SelectedFields []string
 }

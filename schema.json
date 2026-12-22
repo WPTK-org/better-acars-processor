@@ -5,7 +5,6 @@
   "$defs": {
     "ACARSConnectionConfig": {
       "properties": {
-        "Module": true,
         "Host": {
           "type": "string",
           "description": "IP or DNS to your ACARSHub instance serving JSON data from a particular port.",
@@ -13,6 +12,8 @@
         },
         "Port": {
           "type": "integer",
+          "maximum": 65535,
+          "minimum": 0,
           "description": "ACARS JSON port.",
           "default": 15550
         },
@@ -120,7 +121,9 @@
         },
         "MaxConcurrentRequests": {
           "type": "integer",
-          "description": "Maximum number of requests from ACARSHub to process at once."
+          "minimum": 0,
+          "description": "Maximum number of requests from ACARSHub to process at once.",
+          "default": 1
         },
         "Intake": {
           "$ref": "#/$defs/IntakeConfig",
@@ -139,11 +142,13 @@
         },
         "Type": {
           "type": "string",
-          "description": "Type of database to use",
-          "examples": [
+          "enum": [
             "sqlite",
-            "mariadb"
-          ]
+            "mariadb",
+            "mysql"
+          ],
+          "description": "Type of database to use",
+          "default": "sqlite"
         },
         "ConnectionString": {
           "type": "string",
@@ -165,8 +170,7 @@
       "properties": {
         "ColorOutput": {
           "type": "boolean",
-          "description": "Force whether or not color output is used.",
-          "default": true
+          "description": "Whether to colour the log. Unset colours it only when it goes to a terminal."
         },
         "Database": {
           "$ref": "#/$defs/ACARSProcessorDatabaseConfig",
@@ -174,16 +178,29 @@
         },
         "LogLevel": {
           "type": "string",
+          "enum": [
+            "trace",
+            "debug",
+            "info",
+            "warn",
+            "warning",
+            "error",
+            "fatal",
+            "panic"
+          ],
           "description": "Set logging verbosity.",
           "default": "info"
         },
         "ProfilingPort": {
           "type": "integer",
-          "description": "Port to listen on for profiling (example: http://localhost:6060/debug/pprof/heap)",
+          "maximum": 65535,
+          "minimum": 0,
+          "description": "Debugging only: a port to serve the Go profiler on, to this machine only (example: http://127.0.0.1:6060/debug/pprof/heap). 0 is off.",
           "default": 0
         },
         "MessageQueueSize": {
           "type": "integer",
+          "minimum": 0,
           "description": "How many messages to queue. If your steps take a long time, recommend no less than 1000. Works out to about 1KB memory used per message (this may become outdated).",
           "default": 1000
         },
@@ -205,8 +222,6 @@
     },
     "ADSBExchangeAnnotator": {
       "properties": {
-        "Annotator": true,
-        "Module": true,
         "APIKey": {
           "type": "string",
           "description": "APIKey provided by signing up at ADSB-Exchange."
@@ -266,7 +281,6 @@
     },
     "BuiltinFilter": {
       "properties": {
-        "Filterer": true,
         "FilterOnFailure": {
           "type": "boolean",
           "description": "Whether or not to filter the message if an option cannot be checked, either\nbecause of an error or because the message lacks the data (such as a\ndistance). By default the message is not filtered."
@@ -467,7 +481,8 @@
         }
       },
       "additionalProperties": false,
-      "type": "object"
+      "type": "object",
+      "description": "Color is an RGB color."
     },
     "Config": {
       "properties": {
@@ -492,8 +507,6 @@
     },
     "DiscordReceiver": {
       "properties": {
-        "Module": true,
-        "Receiver": true,
         "URL": {
           "type": "string",
           "description": "Full URL to the Discord webhook for a channel (edit a channel in the Discord UI for the option to create a webhook)."
@@ -501,7 +514,7 @@
         "Embed": {
           "type": "boolean",
           "description": "Should an embed be sent instead of a simpler message?",
-          "default": true
+          "default": false
         },
         "EmbedColorFacetFields": {
           "items": {
@@ -524,12 +537,12 @@
         "FormatText": {
           "type": "boolean",
           "description": "Surround fields with message content with backticks so they are monospaced and stand out.",
-          "default": true
+          "default": false
         },
         "FormatTimestamps": {
           "type": "boolean",
           "description": "Add Discord-specific formatting to show human-readable instants from timestamps",
-          "default": true
+          "default": false
         },
         "MessageGoTemplate": {
           "type": "string",
@@ -613,8 +626,6 @@
     },
     "MastodonReceiver": {
       "properties": {
-        "Module": true,
-        "Receiver": true,
         "Server": {
           "type": "string",
           "description": "Full URL to the Mastodon server",
@@ -640,14 +651,14 @@
         },
         "Visibility": {
           "type": "string",
-          "description": "Visibility for posts. MUST BE ONE OF: public,unlisted,private,direct",
-          "default": "unlisted",
-          "examples": [
+          "enum": [
             "public",
             "unlisted",
             "private",
             "direct"
-          ]
+          ],
+          "description": "Visibility for posts. MUST BE ONE OF: public,unlisted,private,direct",
+          "default": "unlisted"
         },
         "PostGoTemplate": {
           "type": "string",
@@ -669,8 +680,6 @@
     },
     "NewRelicReceiver": {
       "properties": {
-        "Module": true,
-        "Receiver": true,
         "APIKey": {
           "type": "string",
           "description": "API License key to use New Relic."
@@ -702,7 +711,8 @@
         }
       },
       "additionalProperties": false,
-      "type": "object"
+      "type": "object",
+      "minProperties": 1
     },
     "ReceiverStep": {
       "properties": {
@@ -728,11 +738,12 @@
     },
     "Tar1090Annotator": {
       "properties": {
-        "Annotator": true,
-        "Module": true,
         "URL": {
           "type": "string",
-          "description": "URL to your tar1090 instance"
+          "description": "URL to your tar1090 instance",
+          "examples": [
+            "http://tar1090/"
+          ]
         },
         "ReferenceGeolocation": {
           "type": "string",
@@ -772,7 +783,6 @@
     },
     "VDLM2ConnectionConfig": {
       "properties": {
-        "Module": true,
         "Host": {
           "type": "string",
           "description": "IP or DNS to your ACARSHub instance serving JSON data from a particular port.",
@@ -780,6 +790,8 @@
         },
         "Port": {
           "type": "integer",
+          "maximum": 65535,
+          "minimum": 0,
           "description": "VDLM2 JSON port.",
           "default": 15555
         },
@@ -885,8 +897,6 @@
     },
     "WebHookReceiver": {
       "properties": {
-        "Module": true,
-        "Receiver": true,
         "URL": {
           "type": "string",
           "description": "URL, including port and params, to the desired webhook.",
@@ -908,9 +918,9 @@
         },
         "PayloadGoTemplate": {
           "type": "string",
-          "description": "Go template for the post. Use dot notation with double curly braces to insert fields (`{{ .ACARSProcessor.MessageText }}`)",
+          "description": "Go template for the post. Insert fields with index, and pass them through json, which adds the quotes and escaping: `{{ json (index . \"ACARSProcessor.MessageText\") }}`",
           "examples": [
-            "{\"tail_code\": \"{{ index . \"ACARSProcessor.TailCode\" }}\"}"
+            "{\"tail_code\": {{ json (index . \"ACARSProcessor.TailCode\") }}}"
           ]
         }
       },

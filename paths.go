@@ -1,0 +1,38 @@
+package main
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+const defaultConfigPath = "config.yaml"
+
+// exists is false only when there is certainly nothing at path.
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
+// findConfig picks the config file when -c is not given: the one in the working
+// folder, or else the one beside the program, for services that start in some
+// other folder.
+func findConfig(programDir string) string {
+	beside := filepath.Join(programDir, defaultConfigPath)
+	if !exists(defaultConfigPath) && exists(beside) {
+		return beside
+	}
+	return defaultConfigPath
+}
+
+// besideConfig resolves a relative database path. A file already at the path
+// from the working folder is used; a new one goes in the config file's folder.
+func besideConfig(path string) string {
+	// shortcut: a "file:" URI is left to SQLite, relative to the working folder.
+	if path == ":memory:" || strings.HasPrefix(path, "file:") || filepath.IsAbs(path) || exists(path) {
+		return path
+	}
+	return filepath.Join(filepath.Dir(configFilePath), path)
+}

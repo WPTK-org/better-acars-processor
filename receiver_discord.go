@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 	"reflect"
@@ -15,12 +14,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"text/template"
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
-	hue "codeberg.org/tyzbit/huenique"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -137,24 +134,24 @@ func headerSeconds(h http.Header, name string) time.Duration {
 }
 
 type DiscordReceiver struct {
-	Module
-	Receiver
+	Module   `json:"-"`
+	Receiver `json:"-"`
 	// Full URL to the Discord webhook for a channel (edit a channel in the Discord UI for the option to create a webhook).
 	URL string `jsonschema:"required" default:"https://discord.com/api/webhooks/1234321/unique_id1234"`
 	// Should an embed be sent instead of a simpler message?
-	Embed bool `jsonschema:"default=true" default:"true"`
+	Embed bool `jsonschema:"default=false" default:"true"`
 	// Pick one or more fields that deterministically determines the embed color
 	EmbedColorFacetFields []string `default:"[ACARSProcessor.TailCode]"`
 	// Pick a numeric field that sets the embed color on a gradient from 1 to 100. Fractions are rounded and values outside the range count as 1 or 100. No color is taken from a missing or non-numeric field
 	EmbedColorGradientField string `default:"ACARSProcessor.AircraftDistanceNm"`
 	// An array of colors that corresponds with EmbedColorGradientField values
-	EmbedColorGradientSteps []hue.Color `default:"{{R:0,G:100,B:0}}"`
+	EmbedColorGradientSteps []Color `default:"{{R:0,G:100,B:0}}"`
 	// Surround fields with message content with backticks so they are monospaced and stand out.
-	FormatText bool `jsonschema:"default=true" default:"true"`
+	FormatText bool `jsonschema:"default=false" default:"true"`
 	// Add Discord-specific formatting to show human-readable instants from timestamps
-	FormatTimestamps bool `jsonschema:"default=true" default:"true"`
+	FormatTimestamps bool `jsonschema:"default=false" default:"true"`
 	// Go template for the message. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`
-	MessageGoTemplate string `jsonschema:"example=New message from aircraft! Message is {{ index . \"ACARSProcessor.MessageText\" }}" default:"New message from aircraft! Message is: {{ index . \"ACARSMessage.MessageText\" }}"`
+	MessageGoTemplate string `jsonschema:"example=New message from aircraft! Message is {{ index . \"ACARSProcessor.MessageText\" }}" default:"New message from aircraft! Message is: {{ index . \"ACARSProcessor.MessageText\" }}"`
 }
 
 type DiscordWebhookMessage struct {
@@ -231,7 +228,7 @@ func (d DiscordReceiver) Name() string {
 }
 
 func (f DiscordReceiver) Configured() bool {
-	return !reflect.DeepEqual(f, DiscordReceiver{})
+	return f.URL != ""
 }
 
 func (f DiscordReceiver) GetDefaultFields() (s []string) {
@@ -257,21 +254,10 @@ func (d DiscordReceiver) Send(m APMessage) error {
 	var embeds []DiscordEmbed
 	var title, content, signature string
 	if d.MessageGoTemplate != "" {
-		t := template.New(d.Name())
-		tp, err := t.Parse(d.MessageGoTemplate)
-		if err != nil {
+		var err error
+		if content, err = renderTemplate(d.Name(), d.MessageGoTemplate, m); err != nil {
 			return err
 		}
-		b := bytes.Buffer{}
-		err = tp.Execute(&b, m)
-		if err != nil {
-			return err
-		}
-		br, err := io.ReadAll(&b)
-		if err != nil {
-			return err
-		}
-		content = string(br)
 	} else {
 		// The decoded JSON fields go last, so that a long one is cut off rather
 		// than the rest of the message.
@@ -332,10 +318,10 @@ func (d DiscordReceiver) Send(m APMessage) error {
 
 		var color int
 		if d.EmbedColorFacetFields != nil {
-			color = hue.GetRGBValueForString(embedColorString)
+			color = rgbForString(embedColorString)
 		}
 		if haveColorValue {
-			color = hue.PickRGBValueForInt(embedColorValue)
+			color = rgbForInt(embedColorValue)
 		}
 		var image *DiscordThumbnail
 		if thumbnail != "" {

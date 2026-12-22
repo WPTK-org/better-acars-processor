@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 	"unicode/utf16"
-
-	hue "codeberg.org/tyzbit/huenique"
 )
 
 // sentToDiscord sends m and returns the request body.
@@ -128,13 +126,13 @@ func TestDiscordColourFromAnyField(t *testing.T) {
 		return decodeDiscord(t, sentToDiscord(t, d, m)).Embeds[0].Color
 	}
 	for _, value := range []any{50.2, int64(50), 50, uint64(50), "50"} {
-		if got, want := colour(value), hue.PickRGBValueForInt(50); got != want {
+		if got, want := colour(value), rgbForInt(50); got != want {
 			t.Errorf("%T: colour %d, want %d", value, got, want)
 		}
 	}
 	// 0 is a value, and out of range values are clamped.
 	for value, clamped := range map[float64]int{0: 1, -12.5: 1, 1e300: 100} {
-		if got, want := colour(value), hue.PickRGBValueForInt(clamped); got != want {
+		if got, want := colour(value), rgbForInt(clamped); got != want {
 			t.Errorf("%v: colour %d, want %d", value, got, want)
 		}
 	}

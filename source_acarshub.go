@@ -48,7 +48,7 @@ func SubscribeToACARSHub(ctx context.Context, q *messageQueue) {
 		launched = true
 	}
 	if !launched {
-		log.Warn(Attention("no acarshub subscribers set, please check configuration (%s)()", configFilePath))
+		log.Warn(Attention("no acarshub subscribers set, please check configuration (%s)", configFilePath))
 	} else {
 		log.Debug(Aside("launched acarshub subscribers"))
 	}

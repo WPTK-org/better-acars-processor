@@ -64,7 +64,7 @@ var (
 )
 
 type BuiltinFilter struct {
-	Filterer
+	Filterer `json:"-"`
 	// Whether or not to filter the message if an option cannot be checked, either
 	// because of an error or because the message lacks the data (such as a
 	// distance). By default the message is not filtered.
@@ -87,14 +87,14 @@ type BuiltinFilter struct {
 	// Only process messages with a signal level of at least this. The level is in
 	// decibels relative to the decoder's own reference (not dBm), so it is not
 	// comparable between ACARS and VDLM2. A level of 0 counts as not reported.
-	AboveSignaldB float64 `json:",omitempty" default:"-20"`
+	AboveSignaldB *float64 `json:",omitempty" default:"-20"`
 	// Only process messages with a signal level of at most this (same unit as
 	// AboveSignaldB).
-	BelowSignaldB float64 `json:",omitempty" default:"-5"`
+	BelowSignaldB *float64 `json:",omitempty" default:"-5"`
 	// Deprecated: the old name of AboveSignaldB, removed in the release after v3.0.
-	AboveSignaldBm float64 `json:",omitempty" yaml:"-"`
+	AboveSignaldBm *float64 `json:",omitempty" yaml:"-"`
 	// Deprecated: the old name of BelowSignaldB, removed in the release after v3.0.
-	BelowSignaldBm float64 `json:",omitempty" yaml:"-"`
+	BelowSignaldBm *float64 `json:",omitempty" yaml:"-"`
 	// Only process messages received on this frequency (in MHz).
 	Frequency float64 `json:",omitempty" default:"136.950"`
 	// Only process messages with this station ID.
@@ -233,14 +233,14 @@ var (
 			if level == 0.0 {
 				return false, fmt.Sprintf(fieldWasEmpty, signalField), errNoData
 			}
-			return level < f.AboveSignaldB, reason, nil
+			return level < *f.AboveSignaldB, reason, nil
 		},
 		"BelowSignaldB": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
 			level := GetAPMessageCommonFieldAsFloat64(m, signalField)
 			if level == 0.0 {
 				return false, fmt.Sprintf(fieldWasEmpty, signalField), errNoData
 			}
-			return level > f.BelowSignaldB, reason, nil
+			return level > *f.BelowSignaldB, reason, nil
 		},
 		"Emergency": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
 			emergency, known := emergencyStatus(m)

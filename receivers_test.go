@@ -207,7 +207,7 @@ func TestReceiverStepCallsEveryReceiver(t *testing.T) {
 	err := ReceiverStep{
 		Discord:  DiscordReceiver{URL: failing.URL},
 		Webhook:  WebHookReceiver{URL: working.URL, Method: "POST", PayloadGoTemplate: "x"},
-		Mastodon: MastodonReceiver{Server: failing.URL, PostGoTemplate: "x"},
+		Mastodon: MastodonReceiver{Server: failing.URL, AccessToken: "made-up", PostGoTemplate: "x"},
 	}.Send(receivedMessage())
 	if n := len(working.all()); n != 1 {
 		t.Errorf("the webhook got %d requests, want 1", n)

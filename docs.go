@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"os"
+	"reflect"
 	"sort"
 	"strings"
 
-	hue "codeberg.org/tyzbit/huenique"
 	"github.com/mcuadros/go-defaults"
 	log "github.com/sirupsen/logrus"
 )
@@ -33,7 +35,7 @@ var (
 	sourceDoc         = "## Sources\n\n### ACARS Messages\n\n- %s\n\n### VDLM2 Messages\n\n- %s\n\n"
 	fieldsDocPath     = "default_fields.md"
 	exampleConfigPath = "config_all_options.yaml"
-	Annotators = []Annotator{
+	Annotators        = []Annotator{
 		AnnotateStep{}.ADSB,
 		AnnotateStep{}.Tar1090,
 	}
@@ -52,7 +54,7 @@ func GenerateDocs() (updated bool) {
 		Name:  "APIKey",
 		Value: "1234abcdef",
 	}}
-	defaultConfig.Steps[0].Send.Discord.EmbedColorGradientSteps = []hue.Color{
+	defaultConfig.Steps[0].Send.Discord.EmbedColorGradientSteps = []Color{
 		{R: 0, G: 255, B: 0},
 		{R: 255, G: 255, B: 0},
 		{R: 255, G: 0, B: 0},
@@ -70,21 +72,19 @@ func GenerateDocs() (updated bool) {
 	t.SelectedFields = t.GetDefaultFields()
 
 	defaults.SetDefaults(&defaultConfig)
-	configYaml, err := MarshalWithYAMLComments(defaultConfig)
-	// Ugly hack for pointers, this assumes everything is a *bool
-	configYaml = []byte(strings.ReplaceAll(string(configYaml), "<nil>", "true"))
+	// go-defaults leaves pointers alone.
+	if err := setPointerDefaults(reflect.ValueOf(&defaultConfig).Elem()); err != nil {
+		log.Fatal(Attention("unable to set example values, %s", err))
+	}
+	configYaml, err := MarshalWithYAMLComments(defaultConfig, ".")
 	if err != nil {
-		// Squelch errors
-		log.Fatal(Attention("Error marshaling YAML: %w", err))
+		log.Fatal(Attention("unable to marshal %s, %s", exampleConfigPath, err))
 	}
 
 	// Add the schema line so editors can use it
 	configYaml = append([]byte(schemaLine), configYaml...)
-	if UpdateFile(exampleConfigPath, configYaml) {
+	if writeGenerated(exampleConfigPath, configYaml) {
 		updated = true
-		log.SetLevel(log.InfoLevel)
-		log.Info(Success("Updated %s", exampleConfigPath))
-		log.SetLevel(log.FatalLevel)
 	}
 
 	// Generate a Markdown document of all fields
@@ -109,9 +109,33 @@ func GenerateDocs() (updated bool) {
 	}
 	// Not "updated || UpdateFile(...)": that skips writing the file when the
 	// config example already changed, so a second run was needed.
-	if UpdateFile(fieldsDocPath, []byte(fieldsDoc)) {
+	if writeGenerated(fieldsDocPath, []byte(fieldsDoc)) {
 		updated = true
 	}
 
 	return updated
+}
+
+// checkGeneratedOnly is set by -s -check: nothing is written.
+var checkGeneratedOnly bool
+
+// writeGenerated writes a generated file and reports whether it changed, or,
+// with -check, only whether it is out of date.
+func writeGenerated(path string, contents []byte) bool {
+	if checkGeneratedOnly {
+		current, err := os.ReadFile(path)
+		if err == nil && bytes.Equal(current, contents) {
+			return false
+		}
+		log.Error(Attention("%s is out of date, run -s", path))
+		return true
+	}
+	changed, err := UpdateFile(path, contents)
+	if err != nil {
+		log.Fatal(Attention("unable to write %s, %s", path, err))
+	}
+	if changed {
+		log.Info(Success("Updated %s", path))
+	}
+	return changed
 }

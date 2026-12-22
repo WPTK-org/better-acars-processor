@@ -14,6 +14,80 @@ release leaves it alone. Any other `v*` tag name fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Unreleased: configuration
+
+- A config file that does not exist stops the program and names the path. It
+  used to run as an empty config. A config the program cannot use exits with
+  code 78.
+- Unset settings now get their runtime value when the config loads:
+  `LogLevel: info`, `MessageQueueSize: 1000`, `MaxConcurrentRequests: 1`,
+  `Database.Type: sqlite` and `SQLiteDatabasePath: ./messages.db`. An ACARSHub
+  `Host` without a `Port` uses 15550 (ACARS) or 15555 (VDLM2). A negative
+  number stops the program.
+- A webhook without `Method` uses `POST`. A Mastodon receiver without
+  `Visibility` posts as `unlisted`, not with the account's own default.
+- The schema now says that Discord `Embed`, `FormatText` and `FormatTimestamps`
+  are off when unset, which is what the program always did.
+- A `${VAR}` that is not set is still replaced with nothing, but is now
+  reported with its line number. Write `${VAR:-}` to say that is intended.
+- `-check` loads the config, reports every problem and exits without starting
+  anything: 0 when it can be used, 78 when it cannot. With `-s` it checks the
+  generated files without writing them.
+- A key that is not a setting is now reported with its line number. In this
+  beta it is only a warning; a later release rejects it. A key in the wrong
+  case (`loglevel`) is still used, with a warning, unless the right one is also
+  there; a later release rejects it too.
+- Built-in filter settings that cannot work now stop the program: a filter with
+  only `Invert` or `FilterOnFailure`; an empty list; `RequireTerms` or
+  `RequireRegexMatches` with no `Terms`, or a `Count` (also when left out)
+  outside 1 to the number of terms; a `Similarity` outside 0 to 1; and negative
+  numbers. Some of these filtered every message and others none.
+- A `LogLevel`, `Database.Type` or Mastodon `Visibility` that does not exist, a
+  port out of range, a URL that is not `http://` or `https://`, and MariaDB
+  enabled without a usable connection string stop the program when the config
+  loads.
+- A receiver or annotator without its required settings (`URL` for Discord,
+  webhook and tar1090; `Server` and `AccessToken` for Mastodon; `APIKey` for New
+  Relic and ADS-B Exchange) is now off and reported once at the start, instead
+  of failing on every message.
+- A receiver template that does not parse stops the program when the config
+  loads, instead of failing on each message.
+- Templates have a `json` function, which writes a value with its quotes and
+  escaping: `{"tail_code": {{ json (index . "ACARSProcessor.TailCode") }}}`.
+  The examples use it. The old webhook example looked up a field name with
+  quotes in it and always sent `<no value>`, and the Discord and Mastodon ones
+  did so for VDLM2 messages. If you copied them, use
+  `ACARSProcessor.TailCode` and `ACARSProcessor.MessageText`.
+- Secrets can be read from files: a `URL` (Discord, webhook, tar1090),
+  `APIKey`, `ClientID`, `ClientSecret`, `AccessToken`, `ConnectionString` or
+  header `Value` of the form `file:PATH` is replaced with the trimmed contents of
+  that file. A relative path starts at the config file's folder. A Docker
+  Compose example:
+
+  ```yaml
+  services:
+    better-acars-processor:
+      secrets: [discord_webhook]
+  secrets:
+    discord_webhook:
+      file: ./discord_webhook.txt
+  ```
+
+  with `URL: file:/run/secrets/discord_webhook` in the config.
+- `ColorOutput` unset colours the log only when standard error is a terminal,
+  so files and `docker logs` get no escape codes. `true` and `false` force it on
+  or off. Copies of the old example config set `true`; remove that line to get
+  the new behaviour.
+- The profiler listens on `127.0.0.1` only. The old example config set
+  `ProfilingPort: 6060`, which turns it on; remove that line unless you want it.
+- Without `-c`, a `config.yaml` beside the program is used when the working
+  folder has none.
+- A relative `SQLiteDatabasePath` still names an existing file from the working
+  folder. A new database at a relative path is now created relative to the
+  config file's folder, so Docker users with a mounted data folder should use an
+  absolute `SQLiteDatabasePath` (an existing database is still found).
+- `AboveSignaldB: 0` and `BelowSignaldB: 0` are now used. They were ignored.
+
 ## Unreleased: outside calls, receivers and lookups
 
 - Every call to a receiver or lookup service has a timeout (15 seconds, 10 for

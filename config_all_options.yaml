@@ -4,8 +4,8 @@
 
 # These control acars-processor itself.
 ACARSProcessorSettings:
-    # Force whether or not color output is used.
-    ColorOutput: true
+    # Whether to colour the log. Unset colours it only when it goes to a terminal.
+    ColorOutput: false
     # Database configuration
     Database:
         # Whether or not to use a database to save messages.
@@ -18,8 +18,8 @@ ACARSProcessorSettings:
         SQLiteDatabasePath: ./messages.db
     # Set logging verbosity.
     LogLevel: info
-    # Port to listen on for profiling (example: http://localhost:6060/debug/pprof/heap)
-    ProfilingPort: 6060
+    # Debugging only: a port to serve the Go profiler on, to this machine only (example: http://127.0.0.1:6060/debug/pprof/heap). 0 is off.
+    ProfilingPort: 0
     # How many messages to queue. If your steps take a long time, recommend no less than 1000. Works out to about 1KB memory used per message (this may become outdated).
     MessageQueueSize: 1000
     # Whether to refrain from printing timestamps in logs.
@@ -197,7 +197,7 @@ ACARSProcessorSettings:
                 - VDLM2Message.VDL2.Timestamp.Microseconds
                 - VDLM2Message.VDL2.Timestamp.UnixTimestamp
         # Maximum number of requests from ACARSHub to process at once.
-        MaxConcurrentRequests: 0
+        MaxConcurrentRequests: 1
         # Which messages are kept when they are received.
         Intake:
             # Messages with one of these ACARS labels are dropped. Unset means _d, Q0 and SQ, which carry no content. An empty list ([]) drops no labels.
@@ -232,7 +232,7 @@ Steps:
             Invert: false
             # Generic Filters
             # Only process messages with text included (false: only messages without text).
-            HasText: true
+            HasText: false
             # Only process messages that have this tail code.
             TailCode: N999AP
             # Only process messages that have one of these labels
@@ -274,7 +274,7 @@ Steps:
             # Only process messages that have at least this many valid dictionary words in a row.
             DictionaryPhraseLengthMinimum: 5
             # Only process messages that have common freetext terms in them. This also looks for messages that start with DISP since just containing DISP is not effective for fiding non-automated messages.
-            FreetextTermPresent: true
+            FreetextTermPresent: false
             # Filter a message whose text is at least this similar (ex: 0.8 for 80 percent) to one of the newest MaximumLookBehind processed messages.
             PreviousMessageSimilarity:
                 Similarity: 0.9
@@ -387,7 +387,7 @@ Steps:
             # Add Discord-specific formatting to show human-readable instants from timestamps
             FormatTimestamps: true
             # Go template for the message. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`
-            MessageGoTemplate: 'New message from aircraft! Message is: {{ index . "ACARSMessage.MessageText" }}'
+            MessageGoTemplate: 'New message from aircraft! Message is: {{ index . "ACARSProcessor.MessageText" }}'
         # Create posts with messages using Mastodon.
         Mastodon:
             # Full URL to the Mastodon server
@@ -401,7 +401,7 @@ Steps:
             # Visibility for posts. MUST BE ONE OF: public,unlisted,private,direct
             Visibility: unlisted
             # Go template for the post. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`
-            PostGoTemplate: 'New message from aircraft! Message is: {{ index . "ACARSMessage.MessageText" }}'
+            PostGoTemplate: 'New message from aircraft! Message is: {{ index . "ACARSProcessor.MessageText" }}'
         # Send messages to NewRelic as a custom event type.
         NewRelic:
             # API License key to use New Relic.
@@ -420,8 +420,8 @@ Steps:
                   Name: APIKey
                   # Header value.
                   Value: 1234abcdef
-            # Go template for the post. Use dot notation with double curly braces to insert fields (`{{ .ACARSProcessor.MessageText }}`)
+            # Go template for the post. Insert fields with index, and pass them through json, which adds the quotes and escaping: `{{ json (index . "ACARSProcessor.MessageText") }}`
             PayloadGoTemplate: |-
                 {
-                 "tail_code": "{{ index . "\"ACARSProcessor.TailCode\"" }}"
+                 "tail_code": {{ json (index . "ACARSProcessor.TailCode") }}
                 }
