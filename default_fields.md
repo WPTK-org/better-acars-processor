@@ -442,6 +442,7 @@
 - AirframesAnnotator.Destination
 - AirframesAnnotator.Flight
 - AirframesAnnotator.FlightAirline
+- AirframesAnnotator.Instruction
 - AirframesAnnotator.Manufacturer
 - AirframesAnnotator.Model
 - AirframesAnnotator.Origin

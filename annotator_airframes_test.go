@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -114,15 +116,15 @@ func TestAirframesStopsAtTheLimit(t *testing.T) {
 // Nothing Airframes said reaches a public receiver unless that is allowed, and
 // the route does not even then.
 func TestAirframesIsNotRepostedPublicly(t *testing.T) {
-	fields := []string{"TypeCode", "Flight", "FlightAirline", "Origin", "Destination"}
+	fields := []string{"TypeCode", "Flight", "FlightAirline", "Origin", "Destination", "Instruction"}
 	for _, tc := range []struct {
 		public, allow bool
 		want          string
 	}{
 		{true, false, ""},
 		{true, true, "TypeCode"},
-		{false, false, "TypeCode Flight FlightAirline Origin Destination"},
-		{false, true, "TypeCode Flight FlightAirline Origin Destination"},
+		{false, false, "TypeCode Flight FlightAirline Origin Destination Instruction"},
+		{false, true, "TypeCode Flight FlightAirline Origin Destination Instruction"},
 	} {
 		f := newFakeServer(t)
 		useConfig(t, Config{Steps: []ProcessingStep{{Annotate: AnnotateStep{Airframes: AirframesAnnotator{
@@ -207,7 +209,7 @@ func TestAirframesNeedsAFlightForARoute(t *testing.T) {
 
 // The web feed has no login, so it gets no looked-up route either.
 func TestFeedHasNoAirframesRoute(t *testing.T) {
-	m := APMessage{"AirframesAnnotator.TypeCode": "kept-type"}
+	m := APMessage{"AirframesAnnotator.TypeCode": "kept-type", "AirframesAnnotator.Instruction": "route-clearance"}
 	for _, field := range airframesRouteFields {
 		m["AirframesAnnotator."+field] = "route-" + field
 	}
@@ -241,5 +243,179 @@ func TestFilterKeepsTheAirframesCredit(t *testing.T) {
 		if _, ok := m["AirframesAnnotator.Credit"]; ok != tc.credit || m["AirframesAnnotator.Model"] != nil {
 			t.Errorf("%v: %v", tc.selected, m)
 		}
+	}
+}
+
+// cpdlcText is a made-up FANS-1/A message with its checksum: number, the number
+// it answers (none if negative) and elements that carry no value.
+func cpdlcText(ground string, number, reference int, elements ...int) string {
+	var bits []byte
+	put := func(value, width int) {
+		for i := width - 1; i >= 0; i-- {
+			bits = append(bits, byte(value>>i&1))
+		}
+	}
+	// An element is chosen with as many bits in either direction.
+	const choice = 8
+	more, referred := len(elements) > 1, reference >= 0
+	flag := map[bool]int{true: 1}
+	put(flag[more], 1)
+	put(flag[referred], 1)
+	put(0, 1) // no timestamp
+	put(number, 6)
+	if referred {
+		put(reference, 6)
+	}
+	put(elements[0], choice)
+	if more {
+		put(len(elements)-2, 2)
+		for _, element := range elements[1:] {
+			put(element, choice)
+		}
+	}
+	body := make([]byte, (len(bits)+7)/8)
+	for i, bit := range bits {
+		body[i/8] |= bit << (7 - i%8)
+	}
+	// The checksum reads one byte of each rune.
+	checked := []rune("AT1.N00001")
+	for _, b := range body {
+		checked = append(checked, rune(b))
+	}
+	return fmt.Sprintf("/%s.AT1.N00001%X%04X", ground, body, crcGenibus(string(checked)))
+}
+
+// Elements by their number.
+const (
+	downlinkWILCO, downlinkUNABLE = 0, 1
+	uplinkUNABLE, uplinkSTANDBY   = 0, 1
+)
+
+const replyAt = 1750000000
+
+type airframesUplink struct {
+	Label     string `json:"label"`
+	Text      string `json:"text"`
+	Direction string `json:"linkDirection"`
+	Timestamp string `json:"timestamp"`
+}
+
+// uplinkBefore was sent this long before the reply.
+func uplinkBefore(age time.Duration, text string) airframesUplink {
+	return airframesUplink{"AA", text + "\r\n", "uplink", time.Unix(replyAt, 0).Add(-age).UTC().Format(time.RFC3339Nano)}
+}
+
+// instructionServer has the made-up aircraft and these CPDLC messages of it.
+func instructionServer(t *testing.T, sent ...airframesUplink) *fakeServer {
+	f := airframesServer(t)
+	known := f.respond
+	f.respond = func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("text") == "" {
+			known(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(sent)
+	}
+	return f
+}
+
+func cpdlcReply(t *testing.T, icao, text string) APMessage {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{"label": "BA", "block_id": "1", "tail": "N00001", "icao": icao, "text": text, "timestamp": replyAt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return decodeACARS(t, string(b)).Prepare()
+}
+
+// instructionQueries are the requests for CPDLC messages.
+func instructionQueries(f *fakeServer) (queries []string) {
+	for _, r := range f.all() {
+		if strings.Contains(r.Query, "text=") {
+			queries = append(queries, r.Query)
+		}
+	}
+	return queries
+}
+
+func TestAirframesInstruction(t *testing.T) {
+	useConfig(t, Config{})
+	const ground = "USADCXA"
+	reply := cpdlcText(ground, 9, 5, downlinkWILCO)
+	asked := cpdlcText(ground, 5, -1, uplinkSTANDBY)
+	good := uplinkBefore(time.Minute, asked)
+	downlink := good
+	downlink.Direction = "downlink"
+	damaged := good
+	damaged.Text = asked[:len(asked)-4] + "0000"
+	if strings.HasSuffix(asked, "0000") {
+		t.Fatal("the checksum is already 0000")
+	}
+	for name, tc := range map[string]struct {
+		sent []airframesUplink
+		want any
+	}{
+		"match":            {[]airframesUplink{good}, "STANDBY"},
+		"two elements":     {[]airframesUplink{uplinkBefore(time.Minute, cpdlcText(ground, 5, -1, uplinkSTANDBY, uplinkUNABLE))}, "STANDBY\nUNABLE"},
+		"the latest":       {[]airframesUplink{uplinkBefore(3*time.Minute, cpdlcText(ground, 5, -1, uplinkUNABLE)), good, uplinkBefore(2*time.Minute, cpdlcText(ground, 5, -1, uplinkUNABLE))}, "STANDBY"},
+		"clocks differ":    {[]airframesUplink{uplinkBefore(-3*time.Second, asked)}, "STANDBY"},
+		"sent afterwards":  {[]airframesUplink{uplinkBefore(-time.Minute, asked)}, nil},
+		"too old":          {[]airframesUplink{uplinkBefore(5*time.Minute+time.Second, asked)}, nil},
+		"another number":   {[]airframesUplink{uplinkBefore(time.Minute, cpdlcText(ground, 6, -1, uplinkSTANDBY))}, nil},
+		"another facility": {[]airframesUplink{uplinkBefore(time.Minute, cpdlcText("YQXE2YA", 5, -1, uplinkSTANDBY))}, nil},
+		"a downlink":       {[]airframesUplink{downlink}, nil},
+		"damaged":          {[]airframesUplink{damaged}, nil},
+		"nothing heard":    {[]airframesUplink{}, nil},
+	} {
+		f := instructionServer(t, tc.sent...)
+		a := AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}
+		got, err := a.Annotate(newStore(), cpdlcReply(t, "ABC123", reply))
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if got[a.Name()+".Instruction"] != tc.want {
+			t.Errorf("%s: %q, want %q", name, got[a.Name()+".Instruction"], tc.want)
+		}
+		if queries := instructionQueries(f); len(queries) != 1 || queries[0] != "icao=ABC123&timeframe=last-hour&limit=100&text=.AT1" {
+			t.Errorf("%s: asked %q", name, queries)
+		}
+	}
+}
+
+// The address may come from the tail code, and an answer is never used again.
+func TestAirframesInstructionIsAskedEveryTime(t *testing.T) {
+	useConfig(t, Config{})
+	f := instructionServer(t, uplinkBefore(time.Minute, cpdlcText("USADCXA", 5, -1, uplinkSTANDBY)))
+	a, s := AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}, newStore()
+	m := cpdlcReply(t, "", cpdlcText("USADCXA", 9, 5, downlinkUNABLE))
+	for range 2 {
+		got, err := a.Annotate(s, m)
+		if err != nil || got[a.Name()+".Instruction"] != "STANDBY" || got[a.Name()+".Credit"] != airframesCredit {
+			t.Fatal(err, got)
+		}
+	}
+	if n := len(instructionQueries(f)); n != 2 {
+		t.Errorf("asked %d times, want 2", n)
+	}
+}
+
+// Only an aircraft's reply has an instruction to look for.
+func TestAirframesInstructionOnlyForReplies(t *testing.T) {
+	useConfig(t, Config{})
+	f := instructionServer(t)
+	a, s := AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}, newStore()
+	reply := cpdlcText("USADCXA", 9, 5, downlinkWILCO)
+	request := cpdlcReply(t, "ABC123", cpdlcText("USADCXA", 9, -1, downlinkUNABLE))
+	fromGround := cpdlcReply(t, "ABC123", reply)
+	fromGround[ACARSProcessorPrefix+"From"] = fromTower
+	otherKind := cpdlcReply(t, "ABC123", reply)
+	otherKind[ACARSProcessorPrefix+"Kind"] = kindACARS
+	for _, m := range []APMessage{request, fromGround, otherKind} {
+		if _, err := a.Annotate(s, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if queries := instructionQueries(f); len(queries) != 0 {
+		t.Errorf("asked %q", queries)
 	}
 }

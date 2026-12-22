@@ -708,13 +708,13 @@ Steps:
                 - ADSBdbAnnotator.Route.Origin.Longitude
                 - ADSBdbAnnotator.Route.Origin.Municipality
                 - ADSBdbAnnotator.Route.Origin.Name
-        # Look up the aircraft's type, airline and route at Airframes.
+        # Look up the aircraft's type, airline, route and CPDLC instruction at Airframes.
         Airframes:
-            # Add the aircraft's type and airline, and the route of the message's flight number, as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public, unless AllowPublicRepost is set, and the flight, its airline and its route never are. See THIRD_PARTY_DATA.md.
+            # Add the aircraft's type and airline, the route of the message's flight number and, to a CPDLC reply from the aircraft, the ground instruction it answers, as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public, unless AllowPublicRepost is set, and the flight, its airline, its route and the instruction never are. See THIRD_PARTY_DATA.md.
             Enabled: true
             # API key of your Airframes account.
             APIKey: af_your_key
-            # Also send the type and the aircraft's airline Airframes gave to receivers marked Public, never the flight, its airline or its route. Its terms require arrangement for some kinds of redistribution: ask them first.
+            # Also send the type and the aircraft's airline Airframes gave to receivers marked Public, never the flight, its airline, its route or a CPDLC instruction. Its terms require arrangement for some kinds of redistribution: ask them first.
             AllowPublicRepost: false
             # Base URL, if not Airframes' own.
             URL: ""
@@ -725,6 +725,7 @@ Steps:
                 - AirframesAnnotator.Destination
                 - AirframesAnnotator.Flight
                 - AirframesAnnotator.FlightAirline
+                - AirframesAnnotator.Instruction
                 - AirframesAnnotator.Manufacturer
                 - AirframesAnnotator.Model
                 - AirframesAnnotator.Origin

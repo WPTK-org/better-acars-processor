@@ -663,7 +663,7 @@
       "properties": {
         "Enabled": {
           "type": "boolean",
-          "description": "Add the aircraft's type and airline, and the route of the message's flight number, as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public, unless AllowPublicRepost is set, and the flight, its airline and its route never are. See THIRD_PARTY_DATA.md."
+          "description": "Add the aircraft's type and airline, the route of the message's flight number and, to a CPDLC reply from the aircraft, the ground instruction it answers, as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public, unless AllowPublicRepost is set, and the flight, its airline, its route and the instruction never are. See THIRD_PARTY_DATA.md."
         },
         "APIKey": {
           "type": "string",
@@ -671,7 +671,7 @@
         },
         "AllowPublicRepost": {
           "type": "boolean",
-          "description": "Also send the type and the aircraft's airline Airframes gave to receivers marked Public, never the flight, its airline or its route. Its terms require arrangement for some kinds of redistribution: ask them first.",
+          "description": "Also send the type and the aircraft's airline Airframes gave to receivers marked Public, never the flight, its airline, its route or a CPDLC instruction. Its terms require arrangement for some kinds of redistribution: ask them first.",
           "default": false
         },
         "URL": {
@@ -691,6 +691,7 @@
               "AirframesAnnotator.Destination",
               "AirframesAnnotator.Flight",
               "AirframesAnnotator.FlightAirline",
+              "AirframesAnnotator.Instruction",
               "AirframesAnnotator.Manufacturer",
               "AirframesAnnotator.Model",
               "AirframesAnnotator.Origin",
@@ -801,7 +802,7 @@
         },
         "Airframes": {
           "$ref": "#/$defs/AirframesAnnotator",
-          "description": "Look up the aircraft's type, airline and route at Airframes."
+          "description": "Look up the aircraft's type, airline, route and CPDLC instruction at Airframes."
         },
         "AircraftDB": {
           "$ref": "#/$defs/AircraftDBAnnotator",
@@ -1530,6 +1531,7 @@
               "AirframesAnnotator.Destination",
               "AirframesAnnotator.Flight",
               "AirframesAnnotator.FlightAirline",
+              "AirframesAnnotator.Instruction",
               "AirframesAnnotator.Manufacturer",
               "AirframesAnnotator.Model",
               "AirframesAnnotator.Origin",
@@ -1916,6 +1918,7 @@
             "AirframesAnnotator.Destination",
             "AirframesAnnotator.Flight",
             "AirframesAnnotator.FlightAirline",
+            "AirframesAnnotator.Instruction",
             "AirframesAnnotator.Manufacturer",
             "AirframesAnnotator.Model",
             "AirframesAnnotator.Origin",
