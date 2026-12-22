@@ -124,3 +124,23 @@ func TestRedactLooserFormsRevealNothing(t *testing.T) {
 		}
 	}
 }
+
+// A suffix letter left behind would hide where the next thing to mask starts.
+func TestRedactSuffixedFlightGluedToSomethingElse(t *testing.T) {
+	for text, secret := range map[string]string{
+		"UA/42AN123AB":     "N123AB",
+		"UA/42ACAPT SMITH": "SMITH",
+	} {
+		if got := redactedText("UA42A", text); strings.Contains(got, secret) {
+			t.Errorf("%q: %q", text, got)
+		}
+	}
+}
+
+func TestRedactFlightNumberWithASpaceInIt(t *testing.T) {
+	for _, text := range []string{"RE UAL 42 OK", "RE UA/42 OK", "RE 42 OK"} {
+		if got := redactedText("UA 42", text); strings.Contains(got, "42") {
+			t.Errorf("%q: %q", text, got)
+		}
+	}
+}

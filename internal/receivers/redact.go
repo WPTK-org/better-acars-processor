@@ -224,7 +224,7 @@ func looseFinders(airline, number string) (finders []finder) {
 		full := spaced(airline) + apart + `(?:0` + gap + `)*` + spaced(digits)
 		finders = append(finders, bounded(full, nil, isDigit))
 		if letters != "" {
-			finders = append(finders, bounded(full+apart+spaced(letters), nil, isLetter))
+			finders = append(finders, bounded(full+apart+spaced(letters), nil, nil))
 		}
 	}
 	return finders
@@ -245,6 +245,8 @@ func identifierFinders(tail, flight, icao string) (finders, loose []finder) {
 	if len(f) >= 3 {
 		finders = append(finders, matching(regexp.QuoteMeta(f)))
 	}
+	// The other forms are built without any space inside the flight number.
+	f = unspaced(f)
 	if parts := flightParts.FindStringSubmatch(f); parts != nil {
 		finders = append(finders, matching(`(?P<hide>`+regexp.QuoteMeta(parts[1])+gap+`0*`+parts[2]+`)(?:[^0-9]|$)`))
 		// A short number on its own is too likely to be something else.
@@ -258,10 +260,12 @@ func identifierFinders(tail, flight, icao string) (finders, loose []finder) {
 	return finders, loose
 }
 
+func unspaced(s string) string { return strings.Join(strings.Fields(s), "") }
+
 // OtherForms is the flight number with each other code its airline has, so that
 // UA23 is also found as UAL23.
 func OtherForms(s *core.Store, flight string) (forms []core.Identity) {
-	parts := flightParts.FindStringSubmatch(core.UpperTrimmed(flight))
+	parts := flightParts.FindStringSubmatch(unspaced(core.UpperTrimmed(flight)))
 	if parts == nil {
 		return nil
 	}
