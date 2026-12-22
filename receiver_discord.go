@@ -145,6 +145,7 @@ func headerSeconds(h http.Header, name string) time.Duration {
 
 type DiscordReceiver struct {
 	PublicPosting
+	PublicationDelay
 	// Full URL to the Discord webhook for a channel (edit a channel in the Discord UI for the option to create a webhook).
 	URL string `jsonschema:"required" default:"https://discord.com/api/webhooks/1234321/unique_id1234"`
 	// Should an embed be sent instead of a simpler message?

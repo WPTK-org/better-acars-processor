@@ -111,8 +111,13 @@ func checkOptions(c Config) (errs error) {
 					problems = append(problems, fmt.Errorf("%s: %s: %w", info.block, tpl.name, err))
 				}
 			}
-			if r, ok := m.(Receiver); ok && r.unredactedPublic() {
-				problems = append(problems, fmt.Errorf("%s is Public and messages are sent as received: set AllowUnredactedPublic: true there to accept that", info.block))
+			if r, ok := m.(Receiver); ok {
+				if r.unredactedPublic() {
+					problems = append(problems, fmt.Errorf("%s is Public and messages are sent as received: set AllowUnredactedPublic: true there to accept that", info.block))
+				}
+				if _, err := r.delay(); err != nil {
+					problems = append(problems, fmt.Errorf("%s: %w", info.block, err))
+				}
 			}
 			for _, err := range problems {
 				errs = errors.Join(errs, fmt.Errorf("step %d: %w", i+1, err))
@@ -364,6 +369,8 @@ type Receiver interface {
 	// Provided by embedding PublicPosting.
 	unredactedPublic() bool
 	isPublic() bool
+	// Provided by embedding PublicationDelay.
+	delay() (time.Duration, error)
 }
 
 // Delivery is one message on its way to the receivers of a step.

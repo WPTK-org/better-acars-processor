@@ -25,6 +25,11 @@ The tagged commit must be on `main`. Release notes are in
 - New setting `ACARSProcessorSettings.PublicKillSwitchFile`: while a file
   exists at that path, nothing is sent to any receiver marked `Public`.
   Skipped messages are logged and are not sent later.
+- New receiver setting `Delay`, such as `5m`, holds each message that long
+  before it is sent. Held messages are in memory only: those still waiting at a
+  stop are dropped and counted in the log, and at most 5000 wait per receiver.
+  A send that fails after its delay is logged, not tried again at the next
+  start. The kill switch is checked when the message is sent.
 
 ## Unreleased: one message path
 

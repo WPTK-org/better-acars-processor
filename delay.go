@@ -1,0 +1,143 @@
+package main
+
+import (
+	"fmt"
+	"maps"
+	"time"
+
+	log "github.com/sirupsen/logrus"
+)
+
+// PublicationDelay holds a receiver's messages back before they are sent.
+type PublicationDelay struct {
+	// How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
+	Delay string `json:",omitempty" jsonschema:"example=5m,default=0s" default:"0s"`
+}
+
+// delay is the time Delay asks for, 0 if unset.
+func (p PublicationDelay) delay() (time.Duration, error) {
+	if p.Delay == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(p.Delay)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("Delay %q is not a duration such as 30s or 5m", p.Delay)
+	}
+	return d, nil
+}
+
+// Most messages a delayed receiver holds. Tests lower it.
+// shortcut: held in memory, lost at a stop and the same bound for every
+// receiver; keep them in the database if that matters.
+var delayQueueSize = 5000
+
+// delayKey is the delayed receiver a queue belongs to.
+type delayKey struct {
+	step  int
+	block string
+}
+
+type delayedSend struct {
+	due  time.Time
+	send func() error
+}
+
+// delayQueue sends one receiver's messages in the order they came, each once
+// it is due. The delay of a receiver is constant, so that order is also the
+// order they are due in.
+type delayQueue struct {
+	name    string
+	waiting chan delayedSend
+	stop    chan struct{}
+	// Closed when run returns.
+	done    chan struct{}
+	dropped int
+}
+
+func newDelayQueue(name string) *delayQueue {
+	q := &delayQueue{
+		name:    name,
+		waiting: make(chan delayedSend, delayQueueSize),
+		stop:    make(chan struct{}),
+		done:    make(chan struct{}),
+	}
+	go q.run()
+	return q
+}
+
+func (q *delayQueue) run() {
+	defer close(q.done)
+	for {
+		var next delayedSend
+		select {
+		case <-q.stop:
+			q.drop(0)
+			return
+		case next = <-q.waiting:
+		}
+		select {
+		case <-q.stop:
+			q.drop(1)
+			return
+		case <-time.After(time.Until(next.due)):
+		}
+		if err := next.send(); err != nil {
+			log.Warn(Attention("error sending to %s after its delay: %s", q.name, err))
+		}
+	}
+}
+
+// drop counts what a stop leaves unsent: held more than what waits.
+func (q *delayQueue) drop(held int) {
+	if n := held + len(q.waiting); n > 0 {
+		log.Warn(Attention("%s: stopping, dropped %d delayed messages", q.name, n))
+	}
+}
+
+// add holds a send for later. Only the store calls it, one call at a time.
+func (q *delayQueue) add(d delayedSend) {
+	select {
+	case q.waiting <- d:
+	default:
+		q.dropped++
+		log.Warn(Attention("%s: %d messages are already waiting, dropped one (%d dropped so far)", q.name, delayQueueSize, q.dropped))
+	}
+}
+
+// Close stops the queue, waiting a while for a send in progress.
+func (q *delayQueue) Close() error {
+	close(q.stop)
+	select {
+	case <-q.done:
+		return nil
+	case <-time.After(cancelGrace):
+		return fmt.Errorf("%s: a delayed send did not end", q.name)
+	}
+}
+
+// later queues a send for the delayed receiver key. Once the store is closed
+// there is nothing to run it, so it is dropped.
+func (s *store) later(key delayKey, name string, d delayedSend) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if s.closed {
+		log.Warn(Attention("%s: stopping, dropped a delayed message", name))
+		return
+	}
+	q := s.delays[key]
+	if q == nil {
+		q = newDelayQueue(name)
+		s.delays[key] = q
+	}
+	q.add(d)
+}
+
+// hold queues d for a, which is to be sent after wait. The message is copied,
+// as the steps that follow may change it.
+func hold(s *store, a Receiver, d Delivery, wait time.Duration) {
+	d.Message = maps.Clone(d.Message)
+	s.later(delayKey{d.Step, a.info().block}, a.Name(), delayedSend{
+		due:  time.Now().Add(wait),
+		send: func() error { return sendTo(s, a, d) },
+	})
+}

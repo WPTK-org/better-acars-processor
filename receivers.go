@@ -29,7 +29,10 @@ func (r ReceiverStep) Send(s *store, d Delivery) error {
 		if !a.Configured() {
 			continue
 		}
-		if err := sendTo(s, a, d); err != nil {
+		// Loading the config checks Delay.
+		if wait, _ := a.delay(); wait > 0 {
+			hold(s, a, d, wait)
+		} else if err := sendTo(s, a, d); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", a.Name(), err))
 		}
 	}

@@ -1,0 +1,107 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func delayedWebhook(url, delay string) ReceiverStep {
+	return ReceiverStep{Webhook: WebHookReceiver{URL: url, Method: "POST",
+		PublicationDelay:  PublicationDelay{Delay: delay},
+		PayloadGoTemplate: `{{ index . "ACARSProcessor.MessageText" }}`}}
+}
+
+// Messages arrive late, in order, and as they were when they were sent.
+func TestDelayedSend(t *testing.T) {
+	f := newFakeServer(t)
+	state := newStore()
+	t.Cleanup(state.close)
+	step := delayedWebhook(f.URL, "50ms")
+	start := time.Now()
+	for _, text := range []string{"first", "second"} {
+		m := APMessage{ACARSProcessorPrefix + "MessageText": text}
+		if err := step.Send(state, Delivery{Message: m, Step: 1}); err != nil {
+			t.Fatal(err)
+		}
+		m[ACARSProcessorPrefix+"MessageText"] = "changed by a later step"
+	}
+	for _, want := range []string{"first", "second"} {
+		select {
+		case r := <-f.requests:
+			if r.Body != want {
+				t.Errorf("body = %q, want %q", r.Body, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("not sent")
+		}
+	}
+	if took := time.Since(start); took < 50*time.Millisecond {
+		t.Errorf("sent after %s", took)
+	}
+}
+
+func TestDelayedSendsDropped(t *testing.T) {
+	old := delayQueueSize
+	delayQueueSize = 1
+	t.Cleanup(func() { delayQueueSize = old })
+	f := newFakeServer(t)
+	logs, state := captureLogs(t), newStore()
+	step := delayedWebhook(f.URL, "1h")
+	for range 4 {
+		if err := step.Send(state, Delivery{Message: receivedMessage(), Step: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state.close()
+	// And one that comes after the stop.
+	if err := step.Send(state, Delivery{Message: receivedMessage(), Step: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.all()); n != 0 {
+		t.Errorf("%d requests, want none", n)
+	}
+	for _, want := range []string{"already waiting", "delayed messages", "stopping, dropped a delayed message"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("the log lacks %q: %s", want, logs.String())
+		}
+	}
+}
+
+func TestDelayIsChecked(t *testing.T) {
+	for delay, ok := range map[string]bool{"": true, "0s": true, "5m": true, "5": false, "-1s": false, "soon": false} {
+		err := checkOptions(Config{Steps: []ProcessingStep{{Send: delayedWebhook("http://example.invalid", delay)}}})
+		if (err == nil) != ok {
+			t.Errorf("%q: %v", delay, err)
+		}
+	}
+}
+
+// The kill switch counts when the message goes out, not when it was queued.
+func TestDelayedSendChecksKillSwitch(t *testing.T) {
+	f := newFakeServer(t)
+	useConfig(t, Config{})
+	state := newStore()
+	t.Cleanup(state.close)
+	stop := filepath.Join(t.TempDir(), "stop")
+	config.ACARSProcessorSettings.PublicKillSwitchFile = stop
+	step := delayedWebhook(f.URL, "100ms")
+	step.Webhook.Public = true
+	before := killedSends.Load()
+	if err := step.Send(state, Delivery{Message: receivedMessage(), Step: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stop, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); killedSends.Load() == before; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("not skipped")
+		}
+	}
+	if n := len(f.all()); n != 0 {
+		t.Errorf("%d requests, want none", n)
+	}
+}
