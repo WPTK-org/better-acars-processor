@@ -678,6 +678,10 @@
         "Label": {
           "$ref": "#/$defs/LabelAnnotator",
           "description": "Say what a message's label is for."
+        },
+        "Watchlist": {
+          "$ref": "#/$defs/WatchlistAnnotator",
+          "description": "Mark aircraft that are in a list such as plane-alert-db."
         }
       },
       "additionalProperties": false,
@@ -1639,7 +1643,17 @@
               "VDLM2Message.VDL2.SignalLevel",
               "VDLM2Message.VDL2.Station",
               "VDLM2Message.VDL2.Timestamp.Microseconds",
-              "VDLM2Message.VDL2.Timestamp.UnixTimestamp"
+              "VDLM2Message.VDL2.Timestamp.UnixTimestamp",
+              "WatchlistAnnotator.CMPG",
+              "WatchlistAnnotator.Category",
+              "WatchlistAnnotator.Credit",
+              "WatchlistAnnotator.Hit",
+              "WatchlistAnnotator.Link",
+              "WatchlistAnnotator.Operator",
+              "WatchlistAnnotator.Tag1",
+              "WatchlistAnnotator.Tag2",
+              "WatchlistAnnotator.Tag3",
+              "WatchlistAnnotator.Type"
             ]
           ]
         },
@@ -1991,7 +2005,17 @@
             "VDLM2Message.VDL2.SignalLevel",
             "VDLM2Message.VDL2.Station",
             "VDLM2Message.VDL2.Timestamp.Microseconds",
-            "VDLM2Message.VDL2.Timestamp.UnixTimestamp"
+            "VDLM2Message.VDL2.Timestamp.UnixTimestamp",
+            "WatchlistAnnotator.CMPG",
+            "WatchlistAnnotator.Category",
+            "WatchlistAnnotator.Credit",
+            "WatchlistAnnotator.Hit",
+            "WatchlistAnnotator.Link",
+            "WatchlistAnnotator.Operator",
+            "WatchlistAnnotator.Tag1",
+            "WatchlistAnnotator.Tag2",
+            "WatchlistAnnotator.Tag3",
+            "WatchlistAnnotator.Type"
           ]
         },
         "EmbedColorGradientSteps": {
@@ -2873,6 +2897,52 @@
       "required": [
         "Port"
       ]
+    },
+    "WatchlistAnnotator": {
+      "properties": {
+        "Path": {
+          "type": "string",
+          "description": "Path of the list, a CSV file. A relative path that is not in the working folder is taken from the config file's folder. Set this or URL."
+        },
+        "URL": {
+          "type": "string",
+          "description": "Address to download the list from, such as https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv. The list is under its own licence: see THIRD_PARTY_DATA.md."
+        },
+        "CacheFile": {
+          "type": "string",
+          "description": "Where a downloaded list is kept, so that it is there after a restart and when the service is not. Unset means plane-alert-db.csv beside the config file."
+        },
+        "RefreshHours": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How often to look for a new list, in hours. Unset means 168, a week.",
+          "default": 168
+        },
+        "SelectedFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only provide these fields to future steps.",
+          "examples": [
+            [
+              "WatchlistAnnotator.CMPG",
+              "WatchlistAnnotator.Category",
+              "WatchlistAnnotator.Credit",
+              "WatchlistAnnotator.Hit",
+              "WatchlistAnnotator.Link",
+              "WatchlistAnnotator.Operator",
+              "WatchlistAnnotator.Tag1",
+              "WatchlistAnnotator.Tag2",
+              "WatchlistAnnotator.Tag3",
+              "WatchlistAnnotator.Type"
+            ]
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "WatchlistAnnotator marks aircraft that are in a list in the format of\nplane-alert-db."
     },
     "WebHookReceiver": {
       "properties": {

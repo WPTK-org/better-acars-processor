@@ -435,3 +435,16 @@
 
 - ACARSProcessor.LabelDescription
 - LabelAnnotator.LabelDescription
+
+### WatchlistAnnotator
+
+- WatchlistAnnotator.CMPG
+- WatchlistAnnotator.Category
+- WatchlistAnnotator.Credit
+- WatchlistAnnotator.Hit
+- WatchlistAnnotator.Link
+- WatchlistAnnotator.Operator
+- WatchlistAnnotator.Tag1
+- WatchlistAnnotator.Tag2
+- WatchlistAnnotator.Tag3
+- WatchlistAnnotator.Type

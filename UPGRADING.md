@@ -80,6 +80,9 @@ an existing config behaves as before.
   `Interesting` filter options. They know only aircraft the database lists.
 - New `Annotate.Label` annotator (`LabelDescription`), and `group:NAME` entries
   in label lists.
+- New `Annotate.Watchlist` annotator. With `URL` it downloads a list and keeps
+  a copy (`plane-alert-db.csv`) beside the config file, which must then be
+  writable.
 
 
 ## 3.0.0

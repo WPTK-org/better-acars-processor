@@ -772,6 +772,28 @@ Steps:
             SelectedFields:
                 - ACARSProcessor.LabelDescription
                 - LabelAnnotator.LabelDescription
+        # Mark aircraft that are in a list such as plane-alert-db.
+        Watchlist:
+            # Path of the list, a CSV file. A relative path that is not in the working folder is taken from the config file's folder. Set this or URL.
+            Path: ""
+            # Address to download the list from, such as https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv. The list is under its own licence: see THIRD_PARTY_DATA.md.
+            URL: https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv
+            # Where a downloaded list is kept, so that it is there after a restart and when the service is not. Unset means plane-alert-db.csv beside the config file.
+            CacheFile: plane-alert-db.csv
+            # How often to look for a new list, in hours. Unset means 168, a week.
+            RefreshHours: 168
+            # Only provide these fields to future steps.
+            SelectedFields:
+                - WatchlistAnnotator.CMPG
+                - WatchlistAnnotator.Category
+                - WatchlistAnnotator.Credit
+                - WatchlistAnnotator.Hit
+                - WatchlistAnnotator.Link
+                - WatchlistAnnotator.Operator
+                - WatchlistAnnotator.Tag1
+                - WatchlistAnnotator.Tag2
+                - WatchlistAnnotator.Tag3
+                - WatchlistAnnotator.Type
       # Send the message to one or more receivers in this step
       Send:
         # Send messages through an Apprise API server, which can notify many services.

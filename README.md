@@ -249,6 +249,13 @@ code, ICAO address or callsign: see
   label is for. `Descriptions` adds or replaces texts. In `Labels`,
   `ExcludeLabels` and `SkipLabels`, `group:link`, `group:oooi`, `group:atc` and
   `group:freetext` stand for sets of labels.
+- `Watchlist`: marks aircraft listed in a CSV in the format of
+  [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db), from
+  `Path`, or downloaded from `URL`, kept in `CacheFile` and looked for again
+  every `RefreshHours` (168). It matches the ICAO address, then the tail code,
+  and adds `WatchlistAnnotator.Hit` and for a hit `Operator`, `Type`, `CMPG`,
+  `Category`, `Tag1` to `Tag3`, `Link` and `Credit`. Nothing about your messages
+  is sent. The list is under ODbL: credit it where you publish from it.
 - `ADSBdb`: the aircraft and the flight's route from adsbdb.com. Its route data
   may not be published or stored.
 

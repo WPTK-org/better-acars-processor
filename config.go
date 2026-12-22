@@ -578,6 +578,8 @@ type AnnotateStep struct {
 	ADSBdb ADSBdbAnnotator
 	// Say what a message's label is for.
 	Label LabelAnnotator `json:",omitempty"`
+	// Mark aircraft that are in a list such as plane-alert-db.
+	Watchlist WatchlistAnnotator `json:",omitempty"`
 }
 
 // PublicPosting marks a receiver that anyone can read.
