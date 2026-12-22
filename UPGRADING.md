@@ -29,6 +29,10 @@ The tagged commit must be on `main`. Release notes are in
 - New: `LogFormat: json` writes one JSON object per log line, without colour.
 - With `ColorOutput` unset, a non-empty `NO_COLOR` environment variable turns
   colour off.
+- New: the `ACARS_PROCESSOR_CONFIG` environment variable names the config file
+  when `-c` is not given.
+- The first log line after loading the config now also names it, with the
+  number of steps, the sources, the receiver types and the database.
 
 ## Unreleased: one message path
 

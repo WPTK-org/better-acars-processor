@@ -181,3 +181,30 @@ func TestConfigErrorsAlwaysShown(t *testing.T) {
 		}
 	}
 }
+
+// ACARS_PROCESSOR_CONFIG names the config file, and -c wins over it.
+func TestConfigPathFromEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	program := buildProgram(t, dir)
+	named := filepath.Join(dir, "named.yaml")
+	if err := os.WriteFile(named, []byte("Steps: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		env  string
+		args []string
+		exit int
+	}{
+		{named, []string{"-check"}, 0},
+		{filepath.Join(dir, "missing.yaml"), []string{"-check"}, 78},
+		{filepath.Join(dir, "missing.yaml"), []string{"-check", "-c", named}, 0},
+	} {
+		cmd := exec.Command(program, c.args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "ACARS_PROCESSOR_CONFIG="+c.env)
+		out, err := cmd.CombinedOutput()
+		if code := cmd.ProcessState.ExitCode(); code != c.exit {
+			t.Errorf("%s %q: exit %d (%v), want %d\n%s", c.env, c.args, code, err, c.exit, out)
+		}
+	}
+}

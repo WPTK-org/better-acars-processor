@@ -35,6 +35,11 @@ var (
 func main() {
 	var generateSchema, interactive, showVersion, check bool
 	var replayFile string
+	fromEnvironment := os.Getenv(configEnv)
+	if fromEnvironment != "" {
+		configFilePath = fromEnvironment
+	}
+	flag.Usage = usage
 	// flags declaration using flag package
 	flag.StringVar(&configFilePath, "c", configFilePath, "Config file path. Without it, config.yaml in the working folder, or else beside the program.")
 	flag.BoolVar(&generateSchema, "s", false, "Generate schema.json, config_all_options.yaml and default_fields.md, then exit. Run from the root of the source code.")
@@ -44,7 +49,7 @@ func main() {
 	flag.BoolVar(&dryRun, "dry-run", false, "Receive and process as usual, but log what would be sent instead of sending it. Uses a database in memory.")
 	flag.BoolVar(&showVersion, "version", false, "Print version, commit and build date, then exit.")
 	flag.Parse()
-	configGiven := false
+	configGiven := fromEnvironment != ""
 	flag.Visit(func(f *flag.Flag) { configGiven = configGiven || f.Name == "c" })
 	if program, err := os.Executable(); err == nil && !configGiven {
 		configFilePath = findConfig(filepath.Dir(program))
@@ -96,7 +101,7 @@ func main() {
 		// The "would send" lines are the point of it.
 		log.SetLevel(max(log.GetLevel(), log.InfoLevel))
 	}
-	log.Info(Content("better-acars-processor %s (commit %s, built %s)", version, commit, date))
+	log.Info(Content("%s", startupSummary(interactive)))
 	if config.ACARSProcessorSettings.ProfilingPort != 0 {
 		server := profilingServer(config.ACARSProcessorSettings.ProfilingPort)
 		log.Info(Content("Enabling debug profiling on http://%s", server.Addr))
