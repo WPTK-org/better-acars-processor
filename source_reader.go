@@ -83,16 +83,26 @@ func ingest(source string, line []byte, queue chan APMessageQeueueItem) {
 		skipLine(source, err.Error())
 		return
 	}
+	intake := config.ACARSProcessorSettings.ACARSHub.Intake
 	item := APMessageQeueueItem{Raw: line}
 	var kind, text string
 	switch m := message.(type) {
 	case *ACARSMessage:
+		if reason := intake.dropReason(m.Kind, m.ASSStatus, m.Label, m.Partial); reason != "" {
+			countDropped(source, reason)
+			return
+		}
 		kind, text = "acars", m.MessageText
 		item.APMessage = m.Prepare()
 		db.Create(m)
 		item.ACARSMessage = *m
 	case *VDLM2Message:
-		kind, text = "vdlm2", m.VDL2.AVLC.ACARS.MessageText
+		acars := m.VDL2.AVLC.ACARS
+		if reason := intake.dropReason(m.Kind, acars.ReassemblyStatus, acars.Label, m.Partial); reason != "" {
+			countDropped(source, reason)
+			return
+		}
+		kind, text = "vdlm2", acars.MessageText
 		item.APMessage = m.Prepare()
 		db.Create(m)
 		item.VDLM2Message = *m

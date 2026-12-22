@@ -1,0 +1,75 @@
+package main
+
+import (
+	"slices"
+	"sync/atomic"
+
+	log "github.com/sirupsen/logrus"
+)
+
+// IntakeConfig decides which received messages are kept. It is applied before
+// a message is saved or processed.
+type IntakeConfig struct {
+	// Messages with one of these ACARS labels are dropped. Unset means _d, Q0 and SQ, which carry no content. An empty list ([]) drops no labels.
+	DropLabels []string `json:",omitempty" jsonschema:"example=_d,example=Q0,example=SQ" default:"[_d,Q0,SQ]"`
+	// Drop blocks the decoder received out of sequence. When kept (the default) they are marked partial.
+	DropOutOfSequence bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+	// Keep blocks that are only part of a longer message, marked partial. By default only whole messages are kept.
+	KeepPartialBlocks bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+	// Keep blocks the decoder reports as repeats of a block already received.
+	KeepDuplicateBlocks bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+	// Keep VDLM2 frames without ACARS text that carry decoded CPDLC or ADS-C.
+	KeepCPDLC bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+	// Keep VDLM2 XID frames (link setup and handoff).
+	KeepXID bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+	// Keep other VDLM2 X.25 frames without ACARS text.
+	KeepX25 bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+}
+
+var defaultDropLabels = []string{"_d", "Q0", "SQ"}
+
+// Messages intake did not keep.
+var droppedMessages atomic.Uint64
+
+// dropReason says why a message is not kept, or returns "" to keep it.
+func (c IntakeConfig) dropReason(kind, status, label string, partial bool) string {
+	switch {
+	case kind == "":
+		return "link control frame"
+	case (kind == kindCPDLC || kind == kindADSC) && !c.KeepCPDLC,
+		kind == kindXID && !c.KeepXID,
+		kind == kindX25 && !c.KeepX25:
+		return kind + " frame without ACARS text"
+	}
+	switch status {
+	case "duplicate":
+		if !c.KeepDuplicateBlocks {
+			return "duplicate block"
+		}
+	case "out of sequence":
+		if c.DropOutOfSequence {
+			return "block out of sequence"
+		}
+	default:
+		if partial && !c.KeepPartialBlocks {
+			return "part of a longer message"
+		}
+	}
+	labels := c.DropLabels
+	if labels == nil {
+		labels = defaultDropLabels
+	}
+	// Some decoders write the DEL character of _d as it is.
+	if label == "_\x7f" {
+		label = "_d"
+	}
+	if slices.Contains(labels, label) {
+		return "label " + label
+	}
+	return ""
+}
+
+func countDropped(source, reason string) {
+	n := droppedMessages.Add(1)
+	log.Debug(Aside("dropped a message from %s: %s (%d dropped so far)", source, reason, n))
+}

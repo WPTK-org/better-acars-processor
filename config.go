@@ -124,6 +124,8 @@ type ACARSHubConfig struct {
 	VDLM2 VDLM2ConnectionConfig
 	// Maximum number of requests from ACARSHub to process at once.
 	MaxConcurrentRequests int
+	// Which messages are kept when they are received.
+	Intake IntakeConfig
 }
 
 type ACARSJSONConnection struct {
