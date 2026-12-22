@@ -6,7 +6,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
+	"path/filepath"
 	"reflect"
 	"strings"
 
@@ -268,42 +268,46 @@ func goCommentToYAMLComment(c string) string {
 func extractStructFieldComments(dir string) (commentMap, error) {
 	comments := make(commentMap)
 
-	fset := token.NewFileSet()
-	pkgs, err := parser.ParseDir(fset, dir, func(f fs.FileInfo) bool {
-		return !strings.HasSuffix(f.Name(), "_test.go")
-	}, parser.ParseComments)
+	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
 		return nil, err
 	}
 
-	for _, pkg := range pkgs {
-		for _, file := range pkg.Files {
-			for _, decl := range file.Decls {
-				genDecl, ok := decl.(*ast.GenDecl)
+	fset := token.NewFileSet()
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
+		if err != nil {
+			return nil, err
+		}
+
+		for _, decl := range file.Decls {
+			genDecl, ok := decl.(*ast.GenDecl)
+			if !ok {
+				continue
+			}
+			for _, spec := range genDecl.Specs {
+				typeSpec, ok := spec.(*ast.TypeSpec)
 				if !ok {
 					continue
 				}
-				for _, spec := range genDecl.Specs {
-					typeSpec, ok := spec.(*ast.TypeSpec)
-					if !ok {
+				structType, ok := typeSpec.Type.(*ast.StructType)
+				if !ok {
+					continue
+				}
+
+				fieldComments := make(map[string]string)
+				for _, field := range structType.Fields.List {
+					if len(field.Names) == 0 || field.Doc == nil {
 						continue
 					}
-					structType, ok := typeSpec.Type.(*ast.StructType)
-					if !ok {
-						continue
-					}
+					fieldComments[field.Names[0].Name] = field.Doc.Text()
+				}
 
-					fieldComments := make(map[string]string)
-					for _, field := range structType.Fields.List {
-						if len(field.Names) == 0 || field.Doc == nil {
-							continue
-						}
-						fieldComments[field.Names[0].Name] = field.Doc.Text()
-					}
-
-					if len(fieldComments) > 0 {
-						comments[typeSpec.Name.Name] = fieldComments
-					}
+				if len(fieldComments) > 0 {
+					comments[typeSpec.Name.Name] = fieldComments
 				}
 			}
 		}

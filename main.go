@@ -98,15 +98,15 @@ func main() {
 func checkConfig(out io.Writer) int {
 	warnings, err := LoadConfig()
 	for _, warning := range warnings {
-		fmt.Fprintln(out, "warning:", warning)
+		_, _ = fmt.Fprintln(out, "warning:", warning)
 	}
 	if err != nil {
 		for _, line := range strings.Split(err.Error(), "\n") {
-			fmt.Fprintln(out, "error:", line)
+			_, _ = fmt.Fprintln(out, "error:", line)
 		}
 		return exitConfig
 	}
-	fmt.Fprintf(out, "%s can be used\n", configFilePath)
+	_, _ = fmt.Fprintf(out, "%s can be used\n", configFilePath)
 	return 0
 }
 
