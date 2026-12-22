@@ -67,6 +67,10 @@ func main() {
 
 	warnings, err := LoadConfig()
 	ConfigureLogging()
+	// A quiet LogLevel must not hide why the program will not start.
+	if err != nil {
+		log.SetLevel(max(log.GetLevel(), log.WarnLevel))
+	}
 	for _, warning := range warnings {
 		log.Warn(Attention("%s", warning))
 	}

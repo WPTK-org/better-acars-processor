@@ -157,3 +157,27 @@ Steps:
 		}
 	}
 }
+
+// A quiet LogLevel does not hide why the program will not start.
+func TestConfigErrorsAlwaysShown(t *testing.T) {
+	dir := t.TempDir()
+	program := buildProgram(t, dir)
+	for _, level := range []string{"fatal", "panic"} {
+		path := filepath.Join(dir, level+".yaml")
+		config := "ACARSProcessorSettings: {LogLevel: " + level + ", ProfilingPort: -1}\nStepz: []\n"
+		if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(program, "-c", path)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if code := cmd.ProcessState.ExitCode(); code != 78 {
+			t.Errorf("%s: exit %d (%v), want 78", level, code, err)
+		}
+		for _, want := range []string{"ProfilingPort", "Stepz"} {
+			if !strings.Contains(string(out), want) {
+				t.Errorf("%s: output lacks %q:\n%s", level, want, out)
+			}
+		}
+	}
+}
