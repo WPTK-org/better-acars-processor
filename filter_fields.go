@@ -1,0 +1,94 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// FieldCondition is one thing a field of the message has to be.
+type FieldCondition struct {
+	// The field, such as ACARSProcessor.Label. One the message does not have meets no condition.
+	Field string `jsonschema:"required,example=ACARSProcessor.Label" default:"ACARSProcessor.Label"`
+	// eq (equal to Value), in (equal to one of Values), regex (Value matches), gt, gte, lt, lte (a number compared with Value) or nonempty.
+	Op string `jsonschema:"required,enum=eq,enum=in,enum=regex,enum=gt,enum=gte,enum=lt,enum=lte,enum=nonempty" default:"eq"`
+	// What the field is compared with.
+	Value string `json:",omitempty" default:"H1"`
+	// The values for in.
+	Values []string `json:",omitempty"`
+}
+
+var fieldOps = []string{"eq", "in", "regex", "gt", "gte", "lt", "lte", "nonempty"}
+
+// holds reports whether the message meets the condition.
+func (c FieldCondition) holds(m APMessage) (bool, error) {
+	v, ok := m[c.Field]
+	text := asText(v)
+	if !ok || v == nil {
+		return false, nil
+	}
+	switch c.Op {
+	case "eq":
+		return text == c.Value, nil
+	case "in":
+		return slices.Contains(c.Values, text), nil
+	case "regex":
+		exp := CompiledRegexes[c.Value]
+		if exp == nil {
+			return false, fmt.Errorf("regex %q was not compiled", c.Value)
+		}
+		return exp.MatchString(text), nil
+	case "nonempty":
+		return strings.TrimSpace(text) != "", nil
+	}
+	have, isNumber := toFloat(v)
+	want, wantNumber := toFloat(c.Value)
+	if !isNumber || !wantNumber {
+		return false, nil
+	}
+	switch c.Op {
+	case "gt":
+		return have > want, nil
+	case "gte":
+		return have >= want, nil
+	case "lt":
+		return have < want, nil
+	case "lte":
+		return have <= want, nil
+	}
+	return false, fmt.Errorf("unknown operator %q", c.Op)
+}
+
+// check reports a condition that cannot do what it says.
+func (c FieldCondition) check() error {
+	switch {
+	case c.Field == "":
+		return errors.New("Field is not set")
+	case !slices.Contains(fieldOps, c.Op):
+		return fmt.Errorf("Op %q is not one of %s", c.Op, strings.Join(fieldOps, ", "))
+	case c.Op == "in" && len(c.Values) == 0:
+		return errors.New("Values is empty")
+	case c.Op != "in" && c.Op != "nonempty" && c.Value == "":
+		return fmt.Errorf("Value is needed with %s", c.Op)
+	}
+	if _, ok := toFloat(c.Value); !ok && slices.Contains([]string{"gt", "gte", "lt", "lte"}, c.Op) {
+		return fmt.Errorf("Value %q is not a number", c.Value)
+	}
+	return nil
+}
+
+func init() {
+	BuiltinFilterFunctions["Fields"] = func(f BuiltinFilter, m APMessage) (bool, string, error) {
+		for _, c := range f.Fields {
+			holds, err := c.holds(m)
+			if err != nil {
+				return false, c.Field, err
+			}
+			if !holds {
+				return true, c.Field, nil
+			}
+		}
+		return false, "", nil
+	}
+}

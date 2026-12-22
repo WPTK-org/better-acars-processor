@@ -896,6 +896,13 @@
           "type": "array",
           "description": "Filter messages that have one of these labels."
         },
+        "Fields": {
+          "items": {
+            "$ref": "#/$defs/FieldCondition"
+          },
+          "type": "array",
+          "description": "Only process messages whose fields meet every one of these conditions, such as one an annotator added."
+        },
         "ASSStatus": {
           "type": "string",
           "description": "Only process messages that have this ASS Status (ACARS only)."
@@ -1927,6 +1934,49 @@
       "required": [
         "URL"
       ]
+    },
+    "FieldCondition": {
+      "properties": {
+        "Field": {
+          "type": "string",
+          "description": "The field, such as ACARSProcessor.Label. One the message does not have meets no condition.",
+          "examples": [
+            "ACARSProcessor.Label"
+          ]
+        },
+        "Op": {
+          "type": "string",
+          "enum": [
+            "eq",
+            "in",
+            "regex",
+            "gt",
+            "gte",
+            "lt",
+            "lte",
+            "nonempty"
+          ],
+          "description": "eq (equal to Value), in (equal to one of Values), regex (Value matches), gt, gte, lt, lte (a number compared with Value) or nonempty."
+        },
+        "Value": {
+          "type": "string",
+          "description": "What the field is compared with."
+        },
+        "Values": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "The values for in."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Field",
+        "Op"
+      ],
+      "description": "FieldCondition is one thing a field of the message has to be."
     },
     "FilterStep": {
       "properties": {

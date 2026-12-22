@@ -304,6 +304,16 @@ Steps:
             # Filter messages that have one of these labels.
             ExcludeLabels:
                 - SA
+            # Only process messages whose fields meet every one of these conditions, such as one an annotator added.
+            Fields:
+                - # The field, such as ACARSProcessor.Label. One the message does not have meets no condition.
+                  Field: ACARSProcessor.Label
+                  # eq (equal to Value), in (equal to one of Values), regex (Value matches), gt, gte, lt, lte (a number compared with Value) or nonempty.
+                  Op: eq
+                  # What the field is compared with.
+                  Value: H1
+                  # The values for in.
+                  Values: []
             # Only process messages that have this ASS Status (ACARS only).
             ASSStatus: anything
             # Only process messages with a signal level of at least this. The level is in

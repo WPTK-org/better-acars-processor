@@ -61,6 +61,8 @@ an existing config behaves as before.
   `FlightNumber` and `StationID` still compare exactly.
 - New `Filter.Cooldown` block: a per-aircraft, per-flight or per-station limit.
   It is kept in memory and never drops an emergency.
+- New filter option `Fields`: conditions (`eq`, `in`, `regex`, `gt`, `gte`, `lt`,
+  `lte`, `nonempty`) on any field. A missing field meets none.
 
 
 ## 3.0.0

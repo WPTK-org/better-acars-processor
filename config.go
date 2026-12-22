@@ -274,7 +274,14 @@ func renameOldOptions(c *Config) (warnings []string) {
 func compileRegexes(c Config) (errs error) {
 	for i, step := range c.Steps {
 		builtin := step.Filter.Builtin
+		var fieldPatterns []string
+		for _, c := range builtin.Fields {
+			if c.Op == "regex" {
+				fieldPatterns = append(fieldPatterns, c.Value)
+			}
+		}
 		for option, terms := range map[string][]string{
+			"Fields":                 fieldPatterns,
 			"RequireRegexMatches":    builtin.RequireRegexMatches.Terms,
 			"RequireAllRegexMatches": builtin.RequireAllRegexMatches,
 		} {

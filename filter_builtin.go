@@ -99,6 +99,8 @@ type BuiltinFilter struct {
 	ExcludeStationIDs []string `json:",omitempty" default:"[N12347]"`
 	// Filter messages that have one of these labels.
 	ExcludeLabels []string `json:",omitempty" default:"[SA]"`
+	// Only process messages whose fields meet every one of these conditions, such as one an annotator added.
+	Fields []FieldCondition `json:",omitempty"`
 	// Only process messages that have this ASS Status (ACARS only).
 	ASSStatus string `json:",omitempty" default:"anything"`
 	// Only process messages with a signal level of at least this. The level is in
@@ -178,7 +180,12 @@ func (f BuiltinFilter) Configured() bool {
 }
 
 func (f BuiltinFilter) info() moduleInfo {
-	return moduleInfo{block: "Builtin", problems: checkFilter(f)}
+	info := moduleInfo{block: "Builtin", problems: checkFilter(f)}
+	// Warns about a name no message can have.
+	for _, c := range f.Fields {
+		info.fields = append(info.fields, fieldSetting{"Fields", []string{c.Field}})
+	}
+	return info
 }
 
 // checkFilter reports built-in filter settings that cannot do what they say: a
@@ -210,6 +217,14 @@ func checkFilter(b BuiltinFilter) (errs []error) {
 		}
 		if slices.ContainsFunc(terms, func(t string) bool { return strings.TrimSpace(t) == "" }) {
 			fail("%s: the list has an empty entry", name)
+		}
+	}
+	if b.Fields != nil && len(b.Fields) == 0 {
+		fail("Fields: the list is empty")
+	}
+	for i, c := range b.Fields {
+		if err := c.check(); err != nil {
+			fail("Fields[%d]: %w", i, err)
 		}
 	}
 	for _, some := range []struct {

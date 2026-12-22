@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -197,5 +198,14 @@ func compareGolden(t testing.TB, golden string, got any) {
 	want := strings.ReplaceAll(readFile(t, golden), "\r\n", "\n")
 	if string(b) != want {
 		t.Errorf("%s differs, got:\n%s", golden, b)
+	}
+}
+
+// compiledPattern compiles a regex as loading the config does.
+func compiledPattern(t *testing.T, pattern string) {
+	t.Helper()
+	if CompiledRegexes[pattern] == nil {
+		CompiledRegexes[pattern] = regexp.MustCompile(pattern)
+		t.Cleanup(func() { delete(CompiledRegexes, pattern) })
 	}
 }

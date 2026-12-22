@@ -77,6 +77,9 @@ func GenerateDocs() (updated bool) {
 		reflect.ValueOf(a).Elem().FieldByName("SelectedFields").Set(reflect.ValueOf(a.GetDefaultFields()))
 	}
 
+	// One entry, so that its settings are listed.
+	defaultConfig.Steps[0].Filter.Builtin.Fields = []FieldCondition{{}}
+
 	defaults.SetDefaults(&defaultConfig)
 	// go-defaults leaves pointers alone.
 	if err := setPointerDefaults(reflect.ValueOf(&defaultConfig).Elem()); err != nil {

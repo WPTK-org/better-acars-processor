@@ -165,6 +165,9 @@ step, limits which fields later steps get. A `Filter` step may hold only
   `AboveDistanceMi`, `BelowDistanceMi`, `Emergency`
 - repeats and age: `PreviousMessageSimilarity`, `DuplicateWindowSeconds`,
   `MaxAgeSeconds`
+- any field: `Fields`, a list of conditions that all have to hold. A field the
+  message does not have meets none. To ignore what ground stations send about
+  link tests: `Fields: [{Field: ACARSProcessor.From, Op: eq, Value: Aircraft}]`
 
 A message has to pass every option in the step. `Invert: true` turns each option
 of the step around: with `DictionaryPhraseLengthMinimum: 4`, only messages
