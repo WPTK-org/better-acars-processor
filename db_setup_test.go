@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -103,7 +105,7 @@ func TestDisabledDatabaseKeepsHistory(t *testing.T) {
 	newTestDB(t)
 	q := newMessageQueue(10)
 	readStdin(strings.NewReader(line(madeUpACARS, "MADE UP ACARS HISTORY")+line(madeUpVDLM2, "ANOTHER FROM VDL")), q)
-	HandleAPMessageQueue(q.messages)
+	startWorkers(context.Background(), new(sync.WaitGroup), q.messages, processMessage)
 	t.Cleanup(func() { close(q.messages) })
 	waitProcessed(t, 1, 1)
 

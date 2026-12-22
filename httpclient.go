@@ -49,8 +49,9 @@ var httpClient = &http.Client{
 	},
 }
 
-// shutdownContext is cancelled when the program is asked to stop, which stops
-// the calls in flight. main sets it before anything makes a call.
+// shutdownContext is cancelled when the program stops and work in flight has
+// had its time, which cancels the calls. main sets it before anything makes a
+// call.
 var shutdownContext = context.Background()
 
 // Matches a URL inside other text; the groups are the parts that may be shown.

@@ -86,12 +86,25 @@ func main() {
 			log.Error(Attention("profiling stopped: %v", server.ListenAndServe()))
 		}()
 	}
-	// Cancelled on the first signal from the OS, which also stops the calls in
-	// flight.
+	// Cancelled on the first signal from the OS, which stops the intake.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	shutdownContext = ctx
-	err = run(ctx, func() error { return LoadSavedMessages(ctx, interactive) })
+	// Cancelled later, for work that does not finish in time.
+	work, cancelWork := context.WithCancel(context.Background())
+	defer cancelWork()
+	shutdownContext = work
+	err = run(ctx, func() (func(), error) {
+		q, err := LoadSavedMessages(ctx, interactive)
+		if err != nil {
+			return nil, err
+		}
+		return func() {
+			stop() // a second signal ends the program at once
+			if err := q.shutdown(cancelWork, shutdownGrace); err != nil {
+				log.Error(Attention("unable to close the database: %v", err))
+			}
+		}, nil
+	})
 	if err != nil {
 		log.Fatal(Attention("unable to start: %s", err))
 	}
@@ -114,19 +127,26 @@ func checkConfig(out io.Writer) int {
 	return 0
 }
 
-// run starts the program and waits until ctx is cancelled. A stop also ends a
-// start that is still blocking.
-func run(ctx context.Context, start func() error) error {
-	failed := make(chan error, 1)
+// run starts the program, waits until ctx is cancelled and calls what start
+// returned to shut it down. A stop also ends a start that is still blocking.
+func run(ctx context.Context, start func() (shutdown func(), err error)) error {
+	type result struct {
+		shutdown func()
+		err      error
+	}
+	started := make(chan result, 1)
 	go func() {
-		if err := start(); err != nil {
-			failed <- err
-		}
+		shutdown, err := start()
+		started <- result{shutdown, err}
 	}()
 	select {
-	case err := <-failed:
-		return err
+	case r := <-started:
+		if r.err != nil {
+			return r.err
+		}
+		<-ctx.Done()
+		r.shutdown()
 	case <-ctx.Done():
-		return nil
 	}
+	return nil
 }

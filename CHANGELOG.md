@@ -63,6 +63,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- Stopping the program cut off work in progress and left the database open.
 - A message was marked processed when its receivers were down, so it was
   never delivered.
 - The database grew without limit, in memory and on disk.

@@ -224,6 +224,12 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
   for the next start.
 - A Discord webhook that answers 404 (deleted) is logged once and not called
   again until restart.
+- On `SIGINT` or `SIGTERM` the program stops receiving, gives the messages
+  being processed 10 seconds to finish, cancels the rest and closes the
+  database. A second signal ends it at once. A container stop should allow more
+  than the Docker default of 10 seconds, for example `stop_grace_period: 20s`.
+- With the database enabled, queued and unfinished messages are picked up again
+  after a restart. Without a database that is not promised: they are lost.
 
 ## Unreleased: filters
 

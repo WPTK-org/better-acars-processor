@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -17,7 +18,7 @@ func runSaved(t *testing.T, id uint) ACARSMessage {
 	queue := make(chan APMessageQeueueItem, 1)
 	queue <- item
 	close(queue)
-	work(queue, processMessage)
+	work(context.Background(), queue, processMessage)
 	var m ACARSMessage
 	if err := db.First(&m, id).Error; err != nil {
 		t.Fatal(err)

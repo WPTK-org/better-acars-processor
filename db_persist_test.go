@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -90,7 +92,7 @@ func TestDatabaseWorkersShareOneConnection(t *testing.T) {
 		queue <- APMessageQeueueItem{ACARSMessage: a, APMessage: a.Prepare()}
 		queue <- APMessageQeueueItem{VDLM2Message: v, APMessage: v.Prepare()}
 	}
-	HandleAPMessageQueue(queue)
+	startWorkers(context.Background(), new(sync.WaitGroup), queue, processMessage)
 
 	done := make(chan struct{})
 	go func() {

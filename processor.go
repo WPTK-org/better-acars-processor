@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"runtime/debug"
+	"sync"
 	"time"
 
 	"github.com/fatih/color"
@@ -25,12 +27,6 @@ func filterAction(filtered bool) string {
 	return Custom(color.New(color.FgCyan), "finished")
 }
 
-// Reads ACARS-Processor messages, filters annotates and
-// sends off to configured receivers
-func HandleAPMessageQueue(apm chan APMessageQeueueItem) {
-	startWorkers(apm, processMessage)
-}
-
 // processor handles one message. unsent means a send failed that is worth
 // trying again later.
 type processor func(APMessageQeueueItem) (unsent bool)
@@ -38,18 +34,27 @@ type processor func(APMessageQeueueItem) (unsent bool)
 // Most starts a message is processed at while a send of it keeps failing.
 const maxSendStarts = 3
 
-// startWorkers runs the workers, which call process with each queued message.
-func startWorkers(apm chan APMessageQeueueItem, process processor) {
-	// Start workers (they run forever, waiting for channel messages)
+// startWorkers runs the workers, which call process with each queued message
+// until ctx is cancelled.
+func startWorkers(ctx context.Context, running *sync.WaitGroup, apm chan APMessageQeueueItem, process processor) {
 	for range config.ACARSProcessorSettings.ACARSHub.MaxConcurrentRequests {
-		go work(apm, process)
+		running.Go(func() { work(ctx, apm, process) })
 	}
 }
 
-// work is one worker.
-func work(apm chan APMessageQeueueItem, process processor) {
-	for message := range apm {
-		if shutdownContext.Err() != nil {
+// work is one worker. A stop (ctx) lets it finish its message; shutdownContext
+// is what cancels that too.
+func work(ctx context.Context, apm chan APMessageQeueueItem, process processor) {
+	for ctx.Err() == nil && shutdownContext.Err() == nil {
+		var message APMessageQeueueItem
+		var open bool
+		select {
+		case <-ctx.Done():
+			return
+		case message, open = <-apm:
+		}
+		// Both may have been ready, and the select picks either.
+		if !open || ctx.Err() != nil || shutdownContext.Err() != nil {
 			return
 		}
 		started := time.Now()

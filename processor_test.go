@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -22,7 +23,7 @@ func TestPanicOnOneMessage(t *testing.T) {
 		}
 		queue <- APMessageQeueueItem{ACARSMessage: m}
 	}
-	startWorkers(queue, func(item APMessageQeueueItem) bool {
+	startWorkers(context.Background(), new(sync.WaitGroup), queue, func(item APMessageQeueueItem) bool {
 		if item.MessageText == "PANIC" {
 			panic("made up")
 		}
@@ -47,7 +48,7 @@ func TestShutdownLeavesMessagesUnprocessed(t *testing.T) {
 	}
 	close(queue)
 	var taken []string
-	work(queue, func(item APMessageQeueueItem) bool {
+	work(context.Background(), queue, func(item APMessageQeueueItem) bool {
 		taken = append(taken, item.MessageText)
 		stop() // the send is cancelled
 		return true
@@ -69,7 +70,7 @@ func TestRunStopsDuringStartup(t *testing.T) {
 	defer close(release)
 	done := make(chan error, 1)
 	go func() {
-		done <- run(ctx, func() error { <-release; return nil })
+		done <- run(ctx, func() (func(), error) { <-release; return nil, nil })
 	}()
 	stop()
 	select {
@@ -84,7 +85,7 @@ func TestRunStopsDuringStartup(t *testing.T) {
 
 func TestRunReportsAFailedStart(t *testing.T) {
 	failed := errors.New("made up")
-	if err := run(context.Background(), func() error { return failed }); !errors.Is(err, failed) {
+	if err := run(context.Background(), func() (func(), error) { return nil, failed }); !errors.Is(err, failed) {
 		t.Errorf("error = %v", err)
 	}
 }
@@ -102,7 +103,7 @@ func TestMarkProcessedWritesEveryValue(t *testing.T) {
 	m.MessageText, m.Partial = "", false
 	queue <- APMessageQeueueItem{ACARSMessage: m}
 	close(queue)
-	work(queue, func(APMessageQeueueItem) bool { return false })
+	work(context.Background(), queue, func(APMessageQeueueItem) bool { return false })
 	var got ACARSMessage
 	if err := db.First(&got, m.ID).Error; err != nil {
 		t.Fatal(err)

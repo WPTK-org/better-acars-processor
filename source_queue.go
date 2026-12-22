@@ -35,6 +35,13 @@ type messageQueue struct {
 	wake    chan struct{}
 	// Closed when feed returns.
 	fed chan struct{}
+	// Closed when the program is asked to stop.
+	stopping <-chan struct{}
+	// The sources, the feeder, the workers and the pruner.
+	running sync.WaitGroup
+	// closed, once the database is, under gate.
+	gate   sync.RWMutex
+	closed bool
 }
 
 func newMessageQueue(size int) *messageQueue {
@@ -49,9 +56,13 @@ func newMessageQueue(size int) *messageQueue {
 }
 
 // addWait queues a message once there is room. It is for input that can be
-// read at any pace, such as a file on standard input.
+// read at any pace, such as a file on standard input. A stop ends the wait; a
+// saved message is then picked up at the next start.
 func (q *messageQueue) addWait(item APMessageQeueueItem) {
-	q.messages <- item
+	select {
+	case q.messages <- item:
+	case <-q.stopping:
+	}
 }
 
 // add queues a newly received message without ever blocking the reader.

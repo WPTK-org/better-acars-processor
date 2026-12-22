@@ -77,11 +77,18 @@ func decodeLine(line []byte) (any, error) {
 }
 
 // save stores a new message. A disabled database is in memory, and is what the
-// similarity filter compares against.
-func save(message any) {
+// similarity filter compares against. It reports false once the database is
+// closed.
+func (q *messageQueue) save(message any) bool {
+	q.gate.RLock()
+	defer q.gate.RUnlock()
+	if q.closed {
+		return false
+	}
 	if err := db.Create(message).Error; err != nil {
 		log.Error(Attention("unable to save a message: %v", err))
 	}
+	return true
 }
 
 // ingest decodes one line and hands the message to enqueue, q.add or q.addWait.
@@ -102,7 +109,9 @@ func ingest(source string, line []byte, q *messageQueue, enqueue func(APMessageQ
 		}
 		kind, text = "acars", m.MessageText
 		item.APMessage = m.Prepare()
-		save(m)
+		if !q.save(m) {
+			return
+		}
 		item.ACARSMessage = *m
 	case *VDLM2Message:
 		acars := m.VDL2.AVLC.ACARS
@@ -112,7 +121,9 @@ func ingest(source string, line []byte, q *messageQueue, enqueue func(APMessageQ
 		}
 		kind, text = "vdlm2", acars.MessageText
 		item.APMessage = m.Prepare()
-		save(m)
+		if !q.save(m) {
+			return
+		}
 		item.VDLM2Message = *m
 	}
 	log.Info(Content("new %s message received ending in \"", kind),

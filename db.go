@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	gomysql "github.com/go-sql-driver/mysql"
 	"github.com/ncruces/go-sqlite3/gormlite"
@@ -138,7 +139,8 @@ func InitMariaDB() (err error) {
 
 // startQueue opens the database, starts the workers and begins feeding them the
 // messages left over from the last run. Nothing is queued before the workers
-// run, so a backlog of any size cannot block the start.
+// run, so a backlog of any size cannot block the start. All of it stops when
+// ctx is cancelled; shutdown then waits for it.
 func startQueue(ctx context.Context) (*messageQueue, error) {
 	if err := InitDatabase(); err != nil {
 		return nil, fmt.Errorf("unable to open the database: %w", err)
@@ -156,22 +158,62 @@ func startQueue(ctx context.Context) (*messageQueue, error) {
 		q.later(refs...)
 		log.Info(Content("Loaded %d unprocessed messages from the db", len(refs)))
 	}
-	HandleAPMessageQueue(q.messages)
-	go pruneLoop(ctx)
-	go q.feed(ctx)
+	q.stopping = ctx.Done()
+	startWorkers(ctx, &q.running, q.messages, processMessage)
+	q.running.Go(func() { pruneLoop(ctx) })
+	q.running.Go(func() { q.feed(ctx) })
 	return q, nil
 }
 
 // LoadSavedMessages starts processing and then the sources.
-func LoadSavedMessages(ctx context.Context, interactive bool) error {
+func LoadSavedMessages(ctx context.Context, interactive bool) (*messageQueue, error) {
 	q, err := startQueue(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if interactive {
+		SubscribeToStandardIn(q)
+	} else {
+		SubscribeToACARSHub(ctx, q)
+	}
+	return q, nil
+}
+
+// How long a stop waits for work in flight, and then for it to end once it has
+// been cancelled.
+const (
+	shutdownGrace = 10 * time.Second
+	cancelGrace   = 3 * time.Second
+)
+
+// shutdown ends the program's work, after the context given to startQueue was
+// cancelled. It waits for the sources, the feeder and the workers, cancels
+// what is left after grace with cancelWork, and closes the database.
+func (q *messageQueue) shutdown(cancelWork context.CancelFunc, grace time.Duration) error {
+	log.Info(Content("stopping"))
+	done := make(chan struct{})
+	go func() {
+		q.running.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(grace):
+		log.Warn(Attention("cancelling what is still running; unfinished messages stay unprocessed"))
+		cancelWork()
+		select {
+		case <-done:
+		case <-time.After(cancelGrace):
+			log.Error(Attention("some work did not stop"))
+		}
+	}
+	// Standard input cannot be interrupted, so it may still hand in a line.
+	q.gate.Lock()
+	defer q.gate.Unlock()
+	q.closed = true
+	sqlDB, err := db.DB()
 	if err != nil {
 		return err
 	}
-	if interactive {
-		go SubscribeToStandardIn(q)
-	} else {
-		go SubscribeToACARSHub(ctx, q)
-	}
-	return nil
+	return sqlDB.Close()
 }

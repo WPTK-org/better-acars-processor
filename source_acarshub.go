@@ -40,11 +40,13 @@ func SubscribeToACARSHub(ctx context.Context, q *messageQueue) {
 	launched := false
 	hub := config.ACARSProcessorSettings.ACARSHub
 	if hub.ACARS.Host != "" && hub.ACARS.Port != 0 {
-		go readTCP(ctx, "acars", HostPort(hub.ACARS.Host, hub.ACARS.Port), q)
+		address := HostPort(hub.ACARS.Host, hub.ACARS.Port)
+		q.running.Go(func() { readTCP(ctx, "acars", address, q) })
 		launched = true
 	}
 	if hub.VDLM2.Host != "" && hub.VDLM2.Port != 0 {
-		go readTCP(ctx, "vdlm2", HostPort(hub.VDLM2.Host, hub.VDLM2.Port), q)
+		address := HostPort(hub.VDLM2.Host, hub.VDLM2.Port)
+		q.running.Go(func() { readTCP(ctx, "vdlm2", address, q) })
 		launched = true
 	}
 	if !launched {
