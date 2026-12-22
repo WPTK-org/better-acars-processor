@@ -110,7 +110,7 @@ func TestWriteAtomicPrivateAndNoSymlink(t *testing.T) {
 // A file system that cannot hold permissions must not stop the database from
 // being created.
 func TestCreatePrivateFileSurvivesNoPermissions(t *testing.T) {
-	restore := core.SetRestrictFile(func(string) error { return errors.New("no permissions here") })
+	restore := core.SetRestrictFile(func(string) error { return core.ErrNoPermissions })
 	defer restore()
 	path := filepath.Join(t.TempDir(), "sub", "messages.db")
 	if err := core.CreatePrivateFile(path); err != nil {
@@ -118,6 +118,19 @@ func TestCreatePrivateFileSurvivesNoPermissions(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Errorf("no file: %v", err)
+	}
+}
+
+// Any other failure to restrict the file fails, and leaves no file behind.
+func TestCreatePrivateFileFailsOtherwise(t *testing.T) {
+	restore := core.SetRestrictFile(func(string) error { return errors.New("access list refused") })
+	defer restore()
+	path := filepath.Join(t.TempDir(), "messages.db")
+	if err := core.CreatePrivateFile(path); err == nil {
+		t.Fatal("a failed restriction was ignored")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the file was left behind: %v", err)
 	}
 }
 

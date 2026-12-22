@@ -179,7 +179,7 @@ func TestAuthFileFailsClosed(t *testing.T) {
 	})
 }
 
-func TestSetupCodeFileAndRegenerate(t *testing.T) {
+func TestSetupCodeFile(t *testing.T) {
 	e := newAuthEnv(t)
 	first := e.code()
 	if len(strings.ReplaceAll(first, "-", "")) != 16 { // 80 bits in base 32
@@ -195,13 +195,9 @@ func TestSetupCodeFileAndRegenerate(t *testing.T) {
 		}
 	}
 	wantStatus(t, wrong(), http.StatusForbidden)
-	second := e.code()
-	if second == first {
-		t.Fatal("the code is the same after 5 wrong ones")
+	if got := e.code(); got != first {
+		t.Fatal("the code changed after 5 wrong ones")
 	}
-	// The old code no longer works, even from a client with tries left.
-	w := e.do("POST", "/api/setup", asJSON(map[string]string{"code": first, "password": goodPassword}), from("198.51.100.99:1"))
-	wantStatus(t, w, http.StatusForbidden)
 
 	cookie := e.setUp(from("198.51.100.98:1"))
 	if _, err := os.Stat(filepath.Join(e.dir, "setup-code.txt")); !os.IsNotExist(err) {
@@ -217,7 +213,7 @@ func TestSetupCodeFileAndRegenerate(t *testing.T) {
 		}
 	}
 	// Setup is over.
-	w = e.do("POST", "/api/setup", asJSON(map[string]string{"code": second, "password": goodPassword}), from("198.51.100.97:1"))
+	w := e.do("POST", "/api/setup", asJSON(map[string]string{"code": first, "password": goodPassword}), from("198.51.100.97:1"))
 	wantStatus(t, w, http.StatusConflict)
 	if !strings.Contains(w.Body.String(), "already_set") {
 		t.Errorf("answer %s", w.Body.String())
@@ -642,7 +638,6 @@ func TestForwardedAddressNeedsATrustedProxy(t *testing.T) {
 		wantStatus(t, e.login("wrong password!", proxy, withHeader("X-Forwarded-For", "9.9.9."+string(rune('0'+i))+", 203.0.113.50")), http.StatusUnauthorized)
 	}
 	wantStatus(t, e.login("wrong password!", proxy, withHeader("X-Forwarded-For", "1.1.1.1, 203.0.113.50")), http.StatusTooManyRequests)
-	wantStatus(t, e.login("wrong password!", proxy, withHeader("CF-Connecting-IP", "203.0.113.51")), http.StatusUnauthorized)
 }
 
 func TestAccessSettersValidate(t *testing.T) {
@@ -715,15 +710,22 @@ func TestOldSessionsDoNotPushOutLiveOnes(t *testing.T) {
 	now := time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
 	e.a.SetClock(func() time.Time { return now })
 	e.setUp()
+	// The live session is the oldest by creation, so only the dead ones going
+	// first keeps it.
+	now = now.Add(time.Minute) // setUp's own session is older
+	live := sessionCookie(t, e.login(goodPassword))
 	var old []*http.Cookie
 	for range 19 {
 		now = now.Add(time.Minute)
 		old = append(old, sessionCookie(t, e.login(goodPassword)))
 	}
-	now = now.Add(13 * time.Hour) // the 20 so far are idle
-	live := sessionCookie(t, e.login(goodPassword))
-	now = now.Add(time.Minute)
-	sessionCookie(t, e.login(goodPassword)) // would have evicted the live one before
+	for range 5 { // 15 hours: the 19 are idle, the live one is used every 3
+		now = now.Add(3 * time.Hour)
+		if got := e.state(withCookie(live)); got != "in" {
+			t.Fatalf("the live session at %v: state %q", now, got)
+		}
+	}
+	sessionCookie(t, e.login(goodPassword)) // the 21st: 20 are held, 19 of them dead
 	if got := e.state(withCookie(live)); got != "in" {
 		t.Errorf("a live session next to expired ones: state %q", got)
 	}
@@ -755,4 +757,61 @@ func TestForwardedHeadersAreReadFromTheNearestProxy(t *testing.T) {
 	if !secure.Secure {
 		t.Errorf("the proxy's https did not make the cookie %+v", secure)
 	}
+}
+
+// Five wrong codes from one client shut that client out for hours, and leave the
+// code as it was, so the owner's copy of it still works.
+func TestWrongCodesLockOutTheClientAndKeepTheCode(t *testing.T) {
+	e := newAuthEnv(t)
+	now := time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
+	e.a.SetClock(func() time.Time { return now })
+	first := e.code()
+	attacker := from("203.0.113.1:1")
+	for range 5 {
+		wantStatus(t, e.do("POST", "/api/setup", asJSON(map[string]string{"code": "AAAA-AAAA-AAAA-AAAA", "password": goodPassword}), attacker), http.StatusForbidden)
+	}
+	w := e.do("POST", "/api/setup", asJSON(map[string]string{"code": first, "password": goodPassword}), attacker)
+	wantStatus(t, w, http.StatusTooManyRequests)
+	var body struct {
+		Error      string
+		RetryAfter int
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body.Error != "slow_down" || body.RetryAfter < 3600 {
+		t.Errorf("answer %s, want slow_down with a wait of hours", w.Body.String())
+	}
+	// Past the limiter's own wait the client is still shut out.
+	now = now.Add(time.Hour)
+	wantStatus(t, e.do("POST", "/api/setup", asJSON(map[string]string{"code": first, "password": goodPassword}), attacker), http.StatusTooManyRequests)
+	if got := e.code(); got != first {
+		t.Fatalf("the code changed from %q to %q", first, got)
+	}
+	// The owner at the machine, and a client who made no wrong guesses, still get in with it.
+	wantStatus(t, e.do("POST", "/api/setup", asJSON(map[string]string{"code": first, "password": goodPassword}), from("127.0.0.1:1")), http.StatusNoContent)
+}
+
+func TestSetupLockoutEnds(t *testing.T) {
+	e := newAuthEnv(t)
+	now := time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
+	e.a.SetClock(func() time.Time { return now })
+	attacker := from("203.0.113.1:1")
+	for range 5 {
+		wantStatus(t, e.do("POST", "/api/setup", asJSON(map[string]string{"code": "AAAA-AAAA-AAAA-AAAA", "password": goodPassword}), attacker), http.StatusForbidden)
+	}
+	now = now.Add(7 * time.Hour)
+	wantStatus(t, e.do("POST", "/api/setup", asJSON(map[string]string{"code": e.code(), "password": goodPassword}), attacker), http.StatusNoContent)
+}
+
+// A proxy that sends no X-Forwarded-For does not let a client choose its own
+// bucket with CF-Connecting-IP.
+func TestCFConnectingIPIsNotRead(t *testing.T) {
+	e := newAuthEnv(t)
+	e.setUp()
+	if err := e.a.SetTrustedProxies([]string{"127.0.0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	proxy := from("127.0.0.1:5000")
+	for i := range 5 {
+		wantStatus(t, e.login("wrong password!", proxy, withHeader("CF-Connecting-IP", fmt.Sprintf("9.9.9.%d", i))), http.StatusUnauthorized)
+	}
+	wantStatus(t, e.login("wrong password!", proxy, withHeader("CF-Connecting-IP", "9.9.9.99")), http.StatusTooManyRequests)
 }

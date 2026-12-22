@@ -44,8 +44,9 @@ const (
 	sessionAbsolute = 7 * 24 * time.Hour
 	sessionMax      = 20
 
-	setupCodeFails = 5 // wrong codes before there is a new one
-	failureDelay   = 250 * time.Millisecond
+	setupCodeFails   = 5             // wrong codes one client may give
+	setupCodeLockout = 6 * time.Hour // then it is refused on /api/setup for this long
+	failureDelay     = 250 * time.Millisecond
 
 	cookieName       = "bap_session"
 	cookieNameSecure = "__Host-bap_session"
@@ -100,8 +101,8 @@ type Auth struct {
 	blocked   error // why auth.json cannot be used, nil when it can
 	proxies   []netip.Prefix
 	sessions  map[[sha256.Size]byte]*session
-	code      string         // the setup code, empty when none is open
-	codeFails map[string]int // wrong codes by client key
+	code      string                // the setup code, empty when none is open
+	codeFails map[string]*codeTries // wrong codes by client key
 }
 
 // OpenAuth reads auth.json in dir. If it holds no password, a setup code is
@@ -191,16 +192,44 @@ func (a *Auth) newSetupCode() {
 	_, _ = rand.Read(raw) // never fails
 	text := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw)
 	a.code = text[0:4] + "-" + text[4:8] + "-" + text[8:12] + "-" + text[12:16]
-	a.codeFails = map[string]int{}
 	if err := core.WriteAtomic(a.codePath, []byte(a.code+"\n")); err != nil {
 		log.Warn(core.Attention("unable to save the setup code in %s: %v", a.codePath, err))
 	}
 	log.Warn(core.Attention("the web interface has no password. To set one, open it and give the setup code %s (it is also in %s, and a new one is made at every start)", a.code, a.codePath))
 }
 
-// checkCode compares a setup code in constant time. After setupCodeFails wrong
-// ones from one client (key) there is a new code, so one client cannot keep
-// replacing the code the owner is copying by guessing from elsewhere.
+// codeTries are one client's wrong setup codes.
+type codeTries struct {
+	fails int
+	until time.Time // when the client is let in again, once it has made setupCodeFails
+}
+
+// codeLockedFor is how long the client (key) is refused on /api/setup, zero if
+// it is not. The code is never changed because of wrong guesses: a client that
+// could make a new one could keep the owner from ever copying the right one.
+// A client that makes setupCodeFails wrong guesses waits setupCodeLockout.
+func (a *Auth) codeLockedFor(key string) time.Duration {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	c := a.codeFails[key]
+	if c == nil {
+		return 0
+	}
+	if wait := c.until.Sub(a.now()); wait > 0 {
+		return wait
+	}
+	if !c.until.IsZero() {
+		delete(a.codeFails, key) // the wait is over
+	}
+	return 0
+}
+
+// checkCode compares a setup code in constant time and counts a wrong one
+// against the client (key).
+//
+// shortcut: the counts are cleared when they hold limiterMaxClients clients, so
+// a flood from that many addresses forgets its lockouts; the limiter's global
+// window still holds it to a few tries an hour.
 func (a *Auth) checkCode(given, key string) bool {
 	given = strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(given))
 	a.mu.Lock()
@@ -212,11 +241,16 @@ func (a *Auth) checkCode(given, key string) bool {
 	if subtle.ConstantTimeCompare([]byte(given), []byte(want)) == 1 {
 		return true
 	}
-	if len(a.codeFails) >= limiterMaxClients {
-		clear(a.codeFails)
+	if a.codeFails == nil || len(a.codeFails) >= limiterMaxClients {
+		a.codeFails = map[string]*codeTries{}
 	}
-	if a.codeFails[key]++; a.codeFails[key] >= setupCodeFails {
-		a.newSetupCode()
+	c := a.codeFails[key]
+	if c == nil {
+		c = &codeTries{}
+		a.codeFails[key] = c
+	}
+	if c.fails++; c.fails >= setupCodeFails {
+		c.until = a.now().Add(setupCodeLockout)
 	}
 	return false
 }
@@ -446,9 +480,9 @@ func (a *Auth) isTrusted(addr netip.Addr) bool {
 
 // ClientAddr is the address a request is held to: the peer, or, when the peer
 // is a trusted proxy, the client it names in X-Forwarded-For (the last name in
-// that list that is not a trusted proxy) or, when there is no such list, in
-// CF-Connecting-IP. A proxy that is not Cloudflare passes the client's own
-// CF-Connecting-IP through, so it is not read beside an X-Forwarded-For.
+// that list that is not a trusted proxy). Cloudflare and cloudflared put the
+// real client last in that list, and a client's own CF-Connecting-IP passes
+// through any other proxy, so it is not read.
 // The invalid address is returned for a peer that cannot be read.
 func (a *Auth) ClientAddr(r *http.Request) netip.Addr {
 	peer, err := netip.ParseAddrPort(r.RemoteAddr)
@@ -456,12 +490,6 @@ func (a *Auth) ClientAddr(r *http.Request) netip.Addr {
 		return netip.Addr{}
 	}
 	if !a.isTrusted(peer.Addr()) {
-		return peer.Addr()
-	}
-	if len(r.Header.Values("X-Forwarded-For")) == 0 {
-		if given, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))); err == nil {
-			return given
-		}
 		return peer.Addr()
 	}
 	names := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")

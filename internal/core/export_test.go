@@ -7,3 +7,6 @@ func SetRestrictFile(f func(string) error) (restore func()) {
 	restrictFile = f
 	return func() { restrictFile = old }
 }
+
+// ErrNoPermissions is what a file system without permissions answers.
+var ErrNoPermissions = errNoPermissions
