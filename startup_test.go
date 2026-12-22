@@ -43,3 +43,13 @@ func TestStartupSummaryDatabase(t *testing.T) {
 		}
 	}
 }
+
+func TestStartupSummaryNamesEverySource(t *testing.T) {
+	useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{ACARSHub: ACARSHubConfig{
+		VDLM2:      VDLM2ConnectionConfig{ACARSJSONConnection: ACARSJSONConnection{Transport: transportUDPListen}, Port: 5555},
+		Additional: []AdditionalConnectionConfig{{Tag: "IMSL", ACARSJSONConnection: ACARSJSONConnection{Host: "router"}, Port: 15557}},
+	}}})
+	if got := startupSummary(false); !strings.Contains(got, "sources: vdlm2, IMSL,") {
+		t.Errorf("%q", got)
+	}
+}

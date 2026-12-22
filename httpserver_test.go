@@ -194,7 +194,7 @@ func TestHealthWithAcceptAndClose(t *testing.T) {
 		}
 	}()
 	sources.Store("acars", sourceState{since: time.Now().Add(-3 * time.Minute)})
-	if _, err := readSession(context.Background(), "acars", listener.Addr().String(), newMessageQueue(1)); err != nil {
+	if _, err := readSession(context.Background(), "acars", listener.Addr().String(), func([]byte) {}); err != nil {
 		t.Fatal(err)
 	}
 	if code, body := get(t, httpHandler(&messageFeed{}, func() int { return 0 }, false), "x", "/healthz"); code != 503 {

@@ -1,0 +1,57 @@
+# Third-party data and services
+
+What this program is built with or can ask, under which terms, and the credit
+due. Terms were read in December 2026 and can change: check them before relying
+on them.
+
+## Built into the program
+
+### Virtual Radar Server standing data
+
+- Used for: the `Airline` annotator, and the callsigns `ADSBdb` asks for
+- Files: `data/vrs/airlines.csv`, from `airlines/schema-01/` at commit
+  [`524a76d99488e018f88fde02ae3d1f05112d3192`](https://github.com/vradarserver/standing-data/tree/524a76d99488e018f88fde02ae3d1f05112d3192)
+- Licence: [CC0 1.0](data/vrs/LICENSE)
+- Credit: [vradarserver/standing-data](https://github.com/vradarserver/standing-data)
+  and its contributors
+
+To update it, copy the same files from a newer commit and change the commit
+above.
+
+## Services asked while running
+
+Each is used only if you configure it. The tail code, ICAO address or callsign
+of a message is sent to it. Answers are kept in memory only, for a short time.
+Whatever you publish from them is under their terms.
+
+| Service | Used by | Terms and limits | Credit |
+| --- | --- | --- | --- |
+| Your own [tar1090](https://github.com/wiedehopf/tar1090) | `Tar1090`, `ADSBProviders` | Your receiver | None |
+| [ADS-B Exchange](https://www.adsbexchange.com/) | `ADSB` | Your API subscription's terms | ADS-B Exchange |
+| [adsb.lol](https://www.adsb.lol/docs/open-data/api/) | `ADSBProviders` | Data under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). 500 requests a day without a key, 7,200 with a feeder's | adsb.lol |
+| [airplanes.live](https://airplanes.live/) | `ADSBProviders` | Its terms could not be read. Others report non-commercial use, one request a second, and since 2026 answers only to people who feed it | airplanes.live |
+| [adsb.fi](https://github.com/adsbfi/opendata) | `ADSBProviders` | Personal, non-commercial use only; one request a second; cite adsb.fi with a link | [adsb.fi](https://adsb.fi) |
+| [adsbdb](https://www.adsbdb.com/) | `ADSBdb` | See below | adsbdb |
+| [planespotters.net](https://www.planespotters.net/photo/api) | Photo links | Its photo API terms | The photographer and planespotters.net |
+
+The program sends at most one request a second to each of adsb.lol,
+airplanes.live and adsb.fi, and two to adsbdb. The count against a daily limit
+is kept in memory, so it starts again at nothing when the program restarts. A
+service that fails or does not answer in time is left alone for a minute.
+
+The `ADSBProvidersAnnotator.Credit` and `ADSBdbAnnotator.Credit` fields hold the
+credit of the answer in hand. If you publish it, include that field.
+
+### adsbdb routes
+
+adsbdb's [README](https://github.com/mrjackwills/adsbdb) says its flight route
+data is the work of David Taylor, Edinburgh, and Jim Mason, Glasgow, and may
+not be copied, published, or incorporated into other databases without David J
+Taylor's permission. Do not send `ADSBdbAnnotator.Route` fields to a public
+channel or account, or to a service that stores them, without it.
+
+## Links
+
+Messages can link to FlightAware, ACARS Drama, Google Translate, the
+ADS-B Exchange map, OpenStreetMap, Google Maps and your tar1090. A link sends
+nothing until someone opens it.

@@ -143,7 +143,7 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 			}
 		}
 		if s.annotates && !p.noAnnotate {
-			message.APMessage = s.Annotate.Annotate(message.APMessage)
+			message.APMessage = s.Annotate.Annotate(p.state, message.APMessage)
 		}
 		if s.sends && p.noSend {
 			for _, r := range s.Send.modules() {

@@ -57,7 +57,7 @@ func replay(path string, out io.Writer) int {
 		recoverProcessing(item, p.process)
 		markProcessed(item)
 	}
-	err = readLines("replay", input, func(line []byte) { ingest("replay", line, q, process) })
+	err = readLines("replay", input, func(line []byte) { ingest("replay", "", line, q, process) })
 	writeTotals(out)
 	if err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, "error: unable to read all of the input:", err)

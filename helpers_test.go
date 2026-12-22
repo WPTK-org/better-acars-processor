@@ -92,6 +92,7 @@ func newTestDB(t testing.TB) {
 type fakeRequest struct {
 	Method string
 	Path   string
+	Query  string
 	Header http.Header
 	Body   string
 }
@@ -112,7 +113,7 @@ func newFakeServer(t testing.TB) *fakeServer {
 	f := &fakeServer{requests: make(chan fakeRequest, 100)}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		req := fakeRequest{Method: r.Method, Path: r.URL.Path, Header: r.Header.Clone(), Body: string(body)}
+		req := fakeRequest{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Header: r.Header.Clone(), Body: string(body)}
 		f.mu.Lock()
 		f.seen = append(f.seen, req)
 		f.mu.Unlock()

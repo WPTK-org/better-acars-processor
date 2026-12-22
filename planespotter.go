@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"sync"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -43,42 +42,14 @@ const (
 	photoFound   = 24 * time.Hour
 	photoMissing = time.Hour
 	photoFailed  = 5 * time.Minute
-	// Far more aircraft than a day brings, so this only bounds memory.
-	photoCacheSize = 10000
 )
 
-type cachedImage struct {
-	image   *Image // nil if there is none
-	expires time.Time
-}
-
-type photoCache struct {
-	lock    sync.Mutex
-	entries map[string]cachedImage
-	now     func() time.Time
-}
+// photoCache keeps the answers; a nil image is "there is none".
+type photoCache struct{ *ttlCache[*Image] }
 
 type photoKey struct{}
 
-func newPhotoCache() *photoCache {
-	return &photoCache{entries: map[string]cachedImage{}, now: time.Now}
-}
-
-func (c *photoCache) get(key string) (*Image, bool) {
-	c.lock.Lock()
-	defer c.lock.Unlock()
-	entry, ok := c.entries[key]
-	return entry.image, ok && c.now().Before(entry.expires)
-}
-
-func (c *photoCache) put(key string, image *Image, lifetime time.Duration) {
-	c.lock.Lock()
-	defer c.lock.Unlock()
-	if len(c.entries) >= photoCacheSize {
-		clear(c.entries)
-	}
-	c.entries[key] = cachedImage{image, c.now().Add(lifetime)}
-}
+func newPhotoCache() *photoCache { return &photoCache{newTTLCache[*Image]()} }
 
 // getImage returns a planespotters.net photo of the aircraft, by ICAO address
 // first and by registration if that finds none. Either may be empty.
