@@ -268,3 +268,34 @@ func TestDiscordTitleSender(t *testing.T) {
 		}
 	}
 }
+
+// A CPDLC message with long decoded JSON, and no SelectedFields or template,
+// fits the embed limits without losing the short fields.
+func TestDiscordLongDecodedFields(t *testing.T) {
+	useConfig(t, Config{})
+	long := `{"made_up":"` + strings.Repeat("A", 5000) + `"}`
+	v := decodeVDLM2(t, `{"vdl2":{"avlc":{"src":{"addr":"ABC001","type":"Aircraft"},"x25":{"cpdlc":`+long+`},"xid":`+long+
+		`,"acars":{"reg":"N00001","msg_text":"MADE UP MESSAGE","arinc622":`+long+`}}}}`)
+	a := decodeACARS(t, `{"tail":"N00001","text":"MADE UP MESSAGE","libacars":{"arinc622":`+long+`}}`)
+	for name, m := range map[string]APMessage{"vdlm2": v.Prepare(), "acars": a.Prepare()} {
+		for _, d := range []DiscordReceiver{{Embed: true, FormatText: true}, {FormatText: true}} {
+			got := decodeDiscord(t, sentToDiscord(t, d, m))
+			text, limit := got.Content, 2000
+			if d.Embed {
+				e := got.Embeds[0]
+				text, limit = e.Description, 4096
+				if len(e.Fields) != 0 || utf16Count(e.Title)+utf16Count(e.Description) > 6000 {
+					t.Errorf("%s: %d fields, %d characters", name, len(e.Fields), utf16Count(e.Title)+utf16Count(e.Description))
+				}
+			}
+			if n := utf16Count(text); n > limit {
+				t.Errorf("%s, embed %v: %d characters, limit %d", name, d.Embed, n, limit)
+			}
+			for _, want := range []string{"MADE UP MESSAGE", "**ACARSProcessor.TailCode**: N00001"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("%s, embed %v: %q was cut off", name, d.Embed, want)
+				}
+			}
+		}
+	}
+}

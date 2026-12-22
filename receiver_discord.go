@@ -193,7 +193,16 @@ var (
 	timestampFieldPattern = regexp.MustCompile(`[Tt]imestamp$`)
 	thumbnailFieldPattern = regexp.MustCompile(`[Tt]humbnail[Ll]ink$`)
 	linkPrefixPattern     = regexp.MustCompile(`^.*[._]`)
+	jsonFieldPattern      = regexp.MustCompile(`\.(Libacars|ARINC622|XID|X25)$`)
 )
+
+// jsonRank is 1 for a field holding decoded JSON and 0 for any other.
+func jsonRank(key string) int {
+	if jsonFieldPattern.MatchString(key) {
+		return 1
+	}
+	return 0
+}
 
 // toFloat reads a number of any of the types a field can hold.
 func toFloat(v any) (f float64, ok bool) {
@@ -264,7 +273,13 @@ func (d DiscordReceiver) Send(m APMessage) error {
 		}
 		content = string(br)
 	} else {
-		for _, key := range keys {
+		// The decoded JSON fields go last, so that a long one is cut off rather
+		// than the rest of the message.
+		ordered := slices.Clone(keys)
+		slices.SortStableFunc(ordered, func(a, b string) int {
+			return jsonRank(a) - jsonRank(b)
+		})
+		for _, key := range ordered {
 			textField := textFieldPattern.MatchString(key)
 			linkField := linkFieldPattern.MatchString(key)
 			v := m[key]
