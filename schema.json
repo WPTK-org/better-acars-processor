@@ -278,7 +278,7 @@
         },
         "Frequency": {
           "type": "number",
-          "description": "Only process messages received on this frequency."
+          "description": "Only process messages received on this frequency (in MHz)."
         },
         "StationID": {
           "type": "string",

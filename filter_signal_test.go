@@ -34,17 +34,17 @@ func TestEmergencyFilter(t *testing.T) {
 	adsb := APMessage{"ADSBExchangeAnnotator.Aircraft.[0].Emergency": "general"}
 	want := BuiltinFilter{Emergency: &yes}
 	checkFilters(t, map[string]filterCase{
-		"declared":              {want, tar("general", "1200"), false},
-		"declared, ADS-B":       {want, adsb, false},
-		"squawk 7500":           {want, tar("none", "7500"), false},
-		"squawk 7600":           {want, tar("", "7600"), false},
-		"squawk 7700":           {want, tar("", "7700"), false},
-		"normal":                {want, tar("none", "1200"), true},
-		"normal wanted":         {BuiltinFilter{Emergency: &no}, tar("none", "1200"), false},
-		"emergency not wanted":  {BuiltinFilter{Emergency: &no}, tar("none", "7700"), true},
-		"no annotator":          {want, APMessage{}, false},
-		"aircraft not found":    {want, tar("", ""), false},
-		"no annotator, strict":  {BuiltinFilter{Emergency: &yes, FilterOnFailure: true}, APMessage{}, true},
+		"declared":             {want, tar("general", "1200"), false},
+		"declared, ADS-B":      {want, adsb, false},
+		"squawk 7500":          {want, tar("none", "7500"), false},
+		"squawk 7600":          {want, tar("", "7600"), false},
+		"squawk 7700":          {want, tar("", "7700"), false},
+		"normal":               {want, tar("none", "1200"), true},
+		"normal wanted":        {BuiltinFilter{Emergency: &no}, tar("none", "1200"), false},
+		"emergency not wanted": {BuiltinFilter{Emergency: &no}, tar("none", "7700"), true},
+		"no annotator":         {want, APMessage{}, false},
+		"aircraft not found":   {want, tar("", ""), false},
+		"no annotator, strict": {BuiltinFilter{Emergency: &yes, FilterOnFailure: true}, APMessage{}, true},
 	})
 }
 

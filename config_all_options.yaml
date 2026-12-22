@@ -176,7 +176,7 @@ Steps:
             # Only process messages with a signal level of at most this (same unit as
             # AboveSignaldB).
             BelowSignaldB: -5
-            # Only process messages received on this frequency.
+            # Only process messages received on this frequency (in MHz).
             Frequency: 136.95
             # Only process messages with this station ID.
             StationID: N12346

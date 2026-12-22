@@ -42,6 +42,8 @@ The tagged commit must be on `main`. Release notes are in
   level, or a level of 0, cannot be checked.
 - `Emergency` works. It reads the emergency state and squawk that tar1090 or
   ADS-B Exchange add, so it needs one of them in an earlier step.
+- `Frequency` is in MHz (`136.975`) for both ACARS and VDLM2. A value written in
+  Hz, which used to match VDLM2 only, now matches nothing.
 
 ## Unreleased: rename
 

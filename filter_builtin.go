@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -91,7 +92,7 @@ type BuiltinFilter struct {
 	AboveSignaldBm float64 `json:",omitempty" yaml:"-"`
 	// Deprecated: the old name of BelowSignaldB, removed in the release after v3.0.
 	BelowSignaldBm float64 `json:",omitempty" yaml:"-"`
-	// Only process messages received on this frequency.
+	// Only process messages received on this frequency (in MHz).
 	Frequency float64 `json:",omitempty" default:"136.950"`
 	// Only process messages with this station ID.
 	StationID string `json:",omitempty" default:"N12346"`
@@ -204,20 +205,12 @@ var (
 			return !flightNumberMatches, reason, nil
 		},
 		"Frequency": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
-			fmhz := GetAPMessageCommonFieldAsFloat64(m, "FrequencyMHz")
-			fhz := GetAPMessageCommonFieldAsFloat64(m, "FrequencyHz")
-			if fmhz == 0.0 && fhz == 0.0 {
+			mhz := frequencyMHz(m)
+			if mhz == 0.0 {
 				return false, "FrequencyMHz and FrequencyHz were empty", errNoData
 			}
-			if fmhz != 0.0 && fhz == 0.0 {
-				fmhz = fmhz * 1000000
-			} else {
-				// In case both are present, use Hz
-				fmhz = 0
-			}
-			freq := fmhz + fhz
-			frequencyMatches := f.Frequency == freq
-			return !frequencyMatches, reason, nil
+			// Half a kilohertz, far closer than any two channels.
+			return math.Abs(mhz-f.Frequency) > 0.0005, reason, nil
 		},
 		"StationID": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
 			stationIDMatches := f.StationID == GetAPMessageCommonFieldAsString(m, "StationId")
@@ -365,6 +358,23 @@ var (
 		},
 	}
 )
+
+// frequencyMHz is the message's frequency, or 0 if it has none. FrequencyHz is
+// an integer, which the float getter does not read.
+func frequencyMHz(m APMessage) float64 {
+	if mhz := GetAPMessageCommonFieldAsFloat64(m, "FrequencyMHz"); mhz != 0.0 {
+		return mhz
+	}
+	switch hz := m[ACARSProcessorPrefix+"FrequencyHz"].(type) {
+	case int:
+		return float64(hz) / 1e6
+	case int64:
+		return float64(hz) / 1e6
+	case float64:
+		return hz / 1e6
+	}
+	return 0
+}
 
 // emergencyStatus reads what the annotators added. known is false when none of
 // them reported an emergency state or a squawk.
