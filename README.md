@@ -1,21 +1,14 @@
 # better-acars-processor
 
-A daemon that processes steps you configure. Sources like ACARS or VDLM2 add
-messages, while Annotators like ADS-B Exchange and tar1090 add fields to those
-messages after calculating or making an external call. Filters stop the message
-from being processed further and Receivers are external things better-acars-processor
-sends messages to.
+A daemon that runs the steps you configure on ACARS and VDLM2 messages. Sources
+receive messages, annotators add fields to them (for example an aircraft's
+position), filters stop messages from reaching later steps, and receivers send
+them on (configured as `Send`).
 
-You can use any combination of a Filter, Receiver (labeled as Send in your
-config), or Annotator in a step. Annotators will add fields, Filters will
-prevent messages from reaching further steps and Receivers will take the
-resulting message and Send it somewhere external to better-acars-processor. See
-[Filters](#available-filters), [Annotators](#available-annotators), and
-[Receivers](#available-receivers) for more information on what's available. You
-can also use `SelectedFields` at the top level in any step to limit what
-fields are provided to subsequent steps, and you may also have a separate Filter
-step with only `SelectedFields` if you wish with remove fields between other
-steps
+A step can hold any of the three. Start with the
+[example config](config_example.yaml) or the
+[Docker Compose example](#docker-compose). Moving from
+`tyzbit/acars-processor`? Read [UPGRADING.md](UPGRADING.md) first.
 
 # Why the name change
 
@@ -69,6 +62,44 @@ Their terms do not shift responsibility for re-posting to you. Some fields
 (`ACARSDramaTailNumberLink`, `TrackingLink`, `PhotosLink`) link to third-party
 sites by tail number. This is not legal advice.
 
+# Running it
+
+Download a binary from the
+[releases page](https://github.com/WPTK-org/better-acars-processor/releases)
+(Linux, Windows and macOS) or use the image
+`ghcr.io/wptk-org/better-acars-processor`, tagged with the version (`3.0.0`) or
+`latest`. [RELEASING.md](RELEASING.md#checking-a-download) shows how to check
+that a download or image is the one the release built. On Windows the program
+runs as a service by itself: see [docs/windows.md](docs/windows.md).
+
+The image runs as user `10001` and reads `/data/config.yaml`. Mount a folder at
+`/data` that this user can write, or a named volume with the config file
+mounted into it. A database with a relative path is kept there too.
+
+The config file is the one `-c` names, or else `$ACARS_PROCESSOR_CONFIG`, or
+else `config.yaml` in the working folder, or else beside the program.
+
+| Flag | What it does |
+| --- | --- |
+| `-c FILE` | Use this config file |
+| `-check` | Report everything wrong with the config, then exit (78 if it cannot be used) |
+| `-replay FILE` | Run saved JSON lines (`-` is standard input) through the config and print totals. Nothing is sent or looked up, and annotators are skipped |
+| `-dry-run` | Receive and process as usual, but log what would be sent. The database is in memory |
+| `-takedown REF` | Delete a post from Discord, Mastodon, Telegram, Matrix or Bluesky, by the reference the log gave when it was made |
+| `-i` | Read messages from standard input only |
+| `-log FILE` | Write the log to this file instead of standard error |
+| `-healthcheck` | Ask the running program's `/healthz`; exits 1 if unhealthy. Used by the image |
+| `-s` | Regenerate `schema.json` and the other generated files, from the source folder. With `-check`, only compare them |
+| `-version` | Print the version |
+
+# Docker Compose
+
+[examples/docker-compose.yml](examples/docker-compose.yml) runs acars_router,
+tar1090 and better-acars-processor together. In `examples/`, copy
+`.env.example` to `.env`, fill it in and run `docker compose up -d`. Its config
+is [examples/config.yaml](examples/config.yaml), and the database is kept in a
+volume.
+
 # Sizing
 
 The defaults suit one station. If the log shows that the queue is full, or the
@@ -85,104 +116,132 @@ counts logged every 10 minutes show `queued` growing:
 Receivers with rate limits, such as Discord, set their own pace whatever these
 are.
 
-# Docker Compose
+# Configuration
 
-[examples/docker-compose.yml](examples/docker-compose.yml) runs acars_router,
-tar1090 and better-acars-processor together. In `examples/`, copy
-`.env.example` to `.env`, fill it in and run `docker compose up -d`. Its config
-is [examples/config.yaml](examples/config.yaml), and the database is kept in a
-volume.
+[config_example.yaml](config_example.yaml) is a place to start.
+[config_all_options.yaml](config_all_options.yaml) shows every option with a
+comment, and [schema.json](schema.json) lets your editor check the file as you
+type.
 
-# General Configuration
-
-By default, it loads config from [config.yaml](config.yaml) and there is a
-well-documented schema to help you fill it out as well as a file with all
-possible options and helpful comments at
-[config_all_options.yaml](config_all_options.yaml).
-
-You can use your own environment variables (ex: `${apikey}`) in the config and
-they will be substituted from the environment before the app starts.
+`${NAME}` in the config is replaced from the environment before the file is
+read. Secret settings, such as a receiver's `URL`, `APIKey`, `AccessToken`,
+`BotToken`, `Password` or header `Value`, can also be `file:PATH`, which reads
+the value from a file.
 
 > [!NOTE]
 >
-> It's highly recommended to quote your string values to lower the chance of
-> confusing errors in case substitution fails. Unquoted values will be typed by
-> YAML implicitly, example `VALUE=1` in a line `SomeValue: ${VALUE}` will
-> evaluate to `SomeValue: 1` which will be interpreted as an integer, not a
-> string.
+> Quote your string values. An unquoted value is typed by YAML, so with
+> `VALUE=1` the line `SomeValue: ${VALUE}` gives the number 1, not a string.
 
-## Available Fields
+## Sources
 
-See [default_fields.md](default_fields.md) for a list of all fields available
-from all Sources (eg. ACARS/VDLM2) and Annotators. These are the only modules
-that produce fields.
+Messages come from the decoders' JSON, under
+`ACARSProcessorSettings.ACARSHub.ACARS` and `VDLM2`. By default the program
+connects to [acars_router](https://github.com/sdr-enthusiasts/acars_router) on
+TCP ports 15550 and 15555. `Transport: tcp-listen` or `udp-listen` waits for a
+decoder to send instead. `ACARSHub.Additional` lists more ACARS-format
+connections, such as Inmarsat or Iridium, each with a `Tag`.
+`ACARSHub.Intake` says which messages are kept: by default partial and repeated
+blocks, frames without ACARS text and labels `_d`, `Q0` and `SQ` are dropped.
 
-## Available Filters
+## Fields
 
-- Builtin: Filter on aspects of the message such as if an emergency was
-  specified or if the message has additional message text.
+[default_fields.md](default_fields.md) lists every field that sources and
+annotators produce. `SelectedFields`, on a source, an annotator or a `Filter`
+step, limits which fields later steps get. A `Filter` step may hold only
+`SelectedFields`.
 
-### A Note on Filters
+## Filters
 
-Filters fail **CLOSED** by default which means if they fail (only when something
-goes wrong, not if the message doesn't pass the filter), **by default they do
-not filter the message**. This could overwhelm subsequent steps. Use
-`FilterOnFailure` to change this behavior.
+`Filter.Builtin` can filter on:
 
-You may also add `Invert: true` to any filter to have the logic inverted. For
-example, a filter that has `DictionaryPhraseLengthMinimum: 4` and `Invert: true`
-would only forward messages that **do not** have 4 sequential dictionary words
-in it.
+- text: `HasText`, `DictionaryPhraseLengthMinimum`, `FreetextTermPresent`,
+  `RequireAllTerms`, `RequireTerms`, `RequireAllRegexMatches`,
+  `RequireRegexMatches`
+- the message: `Labels`, `TailCode`, `FlightNumber`, `StationID`, `Frequency`,
+  `ASSStatus`, `More`, `FromTower`, `FromAircraft`, `AboveSignaldB`,
+  `BelowSignaldB`
+- the aircraft, after an ADS-B annotator: `AboveDistanceNm`, `BelowDistanceNm`,
+  `AboveDistanceMi`, `BelowDistanceMi`, `Emergency`
+- repeats and age: `PreviousMessageSimilarity`, `DuplicateWindowSeconds`,
+  `MaxAgeSeconds`
 
-## Available Annotators
+A message has to pass every option in the step. `Invert: true` turns each option
+of the step around: with `DictionaryPhraseLengthMinimum: 4`, only messages
+without 4 dictionary words in a row go on.
 
-- ADS-B Exchange: Adds geolocation information for the transmitter of the
-  message and optionally calculates distance to a configurable geolocation.
+An option may be impossible to check, because of an error or because the message
+lacks the data, such as a distance. **By default the message then passes.** Set
+`FilterOnFailure: true` to filter it instead. `Invert` does not change either
+answer.
 
-- Tar1090: Adds information from a tar1090 instance including location. It's
-  advised to use one running in the same geographical location as the
-  ACARS/VDLM2 receiver so it's more likely location information will be
-  available for any given aircraft.
+## Annotators
 
-## Available Receivers
+Each is under `Annotate`. Those that ask an outside service send it the tail
+code, ICAO address or callsign: see
+[THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md) for their terms and credit.
 
-- New Relic: Sends custom events to New Relic.
+- `Tar1090`: position and distance from your own tar1090. Set `PublicURL` to
+  also get a link to it that readers can open.
+- `ADSB`: position and distance from ADS-B Exchange (needs an API key).
+- `ADSBProviders`: tries your tar1090, adsb.lol, airplanes.live and adsb.fi, in
+  the order you list them.
+- `Airline`: the airline's name and the flight number as `DL42` and `DAL42`,
+  from a built-in list.
+- `ADSBdb`: the aircraft and the flight's route from adsbdb.com. Its route data
+  may not be published or stored.
 
-- Discord: Calls a Discord webhook to post messages in a channel.
+## Receivers
 
-- Custom Webhook: Calls a webhook however you want. See
-  [templating](#templating-for-receivers), and
-  [the recipes](docs/webhook-recipes.md) for ntfy, Pushover, Loki, InfluxDB and
-  OpenSearch.
+Each is under `Send`: `Discord`, `Mastodon`, `Bluesky`, `Telegram`, `Matrix`,
+`Apprise` (an Apprise API server you run), `MQTT` (with Home Assistant
+discovery), `Webhook`, `NewRelic`, `JSONLines` (appends to a file) and
+`Forward` (passes the decoder's own line on over TCP or UDP).
 
-#### Templating for Receivers
+For ntfy, Pushover, Loki, InfluxDB and OpenSearch, see the
+[webhook recipes](docs/webhook-recipes.md).
 
-Discord, Mastodon and Webhook receivers support templating, which means you
-provide a string with some value references and they'll replace those references
-with the information from your messages.
+Settings that several of them have:
 
-Refer to [this page](https://pkg.go.dev/text/template#section-documentation) for
-what you can do with Go templating. For example, for Mastodon you could set
-`PostGoTemplate` like this:
+- `Delay`, such as `5m`, holds each message before it is sent. Held messages are
+  lost if the program stops.
+- `Public: true` marks a receiver anyone can read. The program then does not
+  start without `AllowUnredactedPublic: true`, because messages are sent as
+  received. While the file named by
+  `ACARSProcessorSettings.PublicKillSwitchFile` exists, nothing is sent to
+  public receivers.
+- `MapURL` (`Discord` with `Embed`, and `Mastodon`) adds a static map from a
+  service you name, which is told the aircraft's position.
 
+A top-level `Digest` block sends a `daily` or `weekly` count of the saved
+messages to its own `Send` receivers. It needs `Database.Enabled`.
+
+### Templating for receivers
+
+The Discord, Mastodon, Bluesky, Telegram, Matrix, Apprise and Webhook receivers
+take [Go templates](https://pkg.go.dev/text/template). Fields have periods in
+their names, so read them with `index`:
+
+```yaml
+PostGoTemplate: |
+  Tail: {{ index . "ACARSProcessor.TailCode" }}
+  {{ index . "ACARSProcessor.MessageText" }}
 ```
-  PostGoTemplate: |
-    Tail: {{ index . "ACARSProcessor.TailCode" }}
-    Step: {{ index . ".ACARSProcessor.StepNumber" }}
-```
 
-Make sure to annotate before this step and select all of the fields you want to
-use in previous steps, otherwise the value will be `<no value>` when it's sent
-off, **and there is no checking that the values are present before calling the
-receiver**.
+`{{ .ACARSProcessor.TailCode }}` does not work. A field the message does not
+have prints `<no value>`, or use `| default "..."`. A field name that no message
+can have is warned about at the start. The extra functions are `json`, `trunc`,
+`default`, `code`, `ts`, `formatTime` and `footer`; `ACARSProcessorSettings.Timezone`
+sets the time zone for `formatTime`. In a JSON payload, write values with
+`json`: `"tail": {{ json (index . "ACARSProcessor.TailCode") }}`.
 
-> [!NOTE]
->
-> If you're familiar with Go templating ("text/template"), you'll know that
-> `{{ .value }}` notation is possible and cleaner however since the fields
-> always have periods in them, the parser will not correctly insert the values
-> when used this way since it assumes periods means accessing a struct of the
-> field, which is not how APMessages are structured (`map[string]any`)
+## Health, metrics and logs
+
+`ACARSProcessorSettings.HTTPServer.Address`, such as `127.0.0.1:8080`, serves
+`/healthz` (503 while a source has been disconnected for over 2 minutes),
+`/metrics` for Prometheus, and the recent messages at `/api/messages` and
+`/events`. There is no login, so keep it on loopback. `LogFormat: json` writes
+one JSON object per log line.
 
 # Colors
 
@@ -207,6 +266,9 @@ supporting these service providers!
 - FlightAware (photos and flight tracking)
 - Planespotters.net (photos)
 - ACARSDrama
-- ADS-B Exchange
+- ADS-B Exchange, adsb.lol, airplanes.live, adsb.fi and adsbdb
 - Discord
 - New Relic
+
+See [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md) for data built into the program
+and the terms of the services it can ask.
