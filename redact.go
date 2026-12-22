@@ -205,23 +205,47 @@ var textMasks = masks(
 	`\b(EMP|EMPLOYEE|ID|FILE|CREW)\b[ :#]*(NO|NR|NUM)?[ :#.]*(?P<hide>[0-9]{3,})`,
 )
 
-// A flight number of another flight. FL350 is an altitude.
+// An altitude, which looks like a flight number.
+var flightLevel = regexp.MustCompile(`(?i)^FL[0-9]{2,3}$`)
+
+// A flight number of another flight.
 var otherFlight = regexp.MustCompile(`(?i)\b(([A-Z]{2,3}|[A-Z][0-9]|[0-9][A-Z])[0-9]{2,4}|[A-Z]{3}-[0-9]{3,4})\b`)
 
-// hide replaces what exp finds in text, or only its group named hide.
-func hide(text string, exp *regexp.Regexp) string {
+// span is a part of the text to hide.
+type span struct{ start, end int }
+
+// find is what exp finds in text, or only its group named hide.
+func find(text string, exp *regexp.Regexp) (spans []span) {
 	group := max(exp.SubexpIndex("hide"), 0)
-	found := exp.FindAllStringSubmatchIndex(text, -1)
-	for _, at := range slices.Backward(found) {
+	for _, at := range exp.FindAllStringSubmatchIndex(text, -1) {
 		if start, end := at[2*group], at[2*group+1]; start >= 0 && start < end {
-			text = text[:start] + redacted + text[end:]
+			spans = append(spans, span{start, end})
 		}
 	}
-	return text
+	return spans
+}
+
+// hide replaces the spans of text, taking those that overlap or touch as one.
+func hide(text string, spans []span) string {
+	slices.SortFunc(spans, func(a, b span) int { return a.start - b.start })
+	var out strings.Builder
+	var done int
+	for i := 0; i < len(spans); {
+		start, end := spans[i].start, spans[i].end
+		for i++; i < len(spans) && spans[i].start <= end; i++ {
+			end = max(end, spans[i].end)
+		}
+		out.WriteString(text[done:start])
+		out.WriteString(redacted)
+		done = end
+	}
+	out.WriteString(text[done:])
+	return out.String()
 }
 
 // redactText hides what looks personal in text. A text with medical words is
-// hidden whole.
+// hidden whole. Every mask reads the text as it is, so that none can hide part
+// of what another would have recognised.
 func (r RedactStep) redactText(text string, own []*regexp.Regexp) string {
 	if strings.TrimSpace(text) == "" {
 		return ""
@@ -231,26 +255,24 @@ func (r RedactStep) redactText(text string, own []*regexp.Regexp) string {
 	if found, _ := medical.match("", text); found != "" {
 		return redacted
 	}
+	var spans []span
 	for _, pattern := range r.Patterns {
 		exp := CompiledRegexes[pattern]
 		if exp == nil {
 			// Never publish what a pattern should have hidden.
 			return redacted
 		}
-		text = hide(text, exp)
+		spans = append(spans, find(text, exp)...)
 	}
-	for _, exp := range own {
-		text = hide(text, exp)
+	for _, exp := range slices.Concat(own, textMasks) {
+		spans = append(spans, find(text, exp)...)
 	}
-	for _, exp := range textMasks {
-		text = hide(text, exp)
-	}
-	return otherFlight.ReplaceAllStringFunc(text, func(s string) string {
-		if strings.HasPrefix(strings.ToUpper(s), "FL") {
-			return s
+	for _, at := range find(text, otherFlight) {
+		if !flightLevel.MatchString(text[at.start:at.end]) {
+			spans = append(spans, at)
 		}
-		return redacted
-	})
+	}
+	return hide(text, spans)
 }
 
 // redactedAfter tells whether a message that was redacted or not before the
