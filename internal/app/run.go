@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -39,7 +40,7 @@ func RunProgram(parent context.Context, interactive bool, replayFile string) int
 		}
 	}
 	data, warnings, err := config.ReadFile(core.ConfigFilePath, false)
-	var loaded config.Loaded
+	loaded := config.Loaded{Regexes: core.PrecompiledRegex{}}
 	if err == nil {
 		var parseWarnings []string
 		loaded, parseWarnings, err = config.Parse(data, filepath.Dir(core.ConfigFilePath), config.Options{Name: core.ConfigFilePath})
@@ -84,6 +85,12 @@ func RunProgram(parent context.Context, interactive bool, replayFile string) int
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	// Cancelled later, for work that does not finish in time.
+	// After the first signal the OS default applies again, so a second one ends
+	// the program even while the start is still blocked.
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
 	work, cancelWork := context.WithCancel(context.Background())
 	defer cancelWork()
 	core.ShutdownContext = work
@@ -93,7 +100,6 @@ func RunProgram(parent context.Context, interactive bool, replayFile string) int
 			return nil, err
 		}
 		return func() {
-			stop() // a second signal ends the program at once
 			if err := q.Shutdown(cancelWork, core.ShutdownGrace); err != nil {
 				log.Error(core.Attention("unable to close the database: %v", err))
 			}
@@ -189,16 +195,17 @@ func Run(ctx context.Context, start func() (shutdown func(), err error)) error {
 	var r result
 	select {
 	case r = <-started:
-		if r.err != nil {
-			return r.err
-		}
-		<-ctx.Done()
 	case <-ctx.Done():
 		r = <-started
-		if r.err != nil {
-			return r.err
-		}
 	}
+	if r.err != nil {
+		// A start that gave up because of the stop is a clean stop.
+		if ctx.Err() != nil && errors.Is(r.err, context.Canceled) {
+			return nil
+		}
+		return r.err
+	}
+	<-ctx.Done()
 	if r.shutdown != nil {
 		r.shutdown()
 	}
