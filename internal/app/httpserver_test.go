@@ -21,6 +21,15 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
+// handlerFor is the routes of a Host with a run that has this feed and queue
+// depth.
+func handlerFor(feed *app.MessageFeed, depth int, loopbackOnly bool) http.Handler {
+	host := app.NewHost(app.HostOptions{})
+	host.LoopbackOnly = loopbackOnly
+	host.Attach(&app.Runner{Feed: feed, Depth: func() int { return depth }})
+	return host.Handler()
+}
+
 func get(t *testing.T, h http.Handler, host, path string) (int, string) {
 	t.Helper()
 	w := httptest.NewRecorder()
@@ -34,7 +43,7 @@ func get(t *testing.T, h http.Handler, host, path string) (int, string) {
 }
 
 func TestLoopbackRefusesOtherHosts(t *testing.T) {
-	local := app.HTTPHandler(&app.MessageFeed{}, func() int { return 0 }, true)
+	local := handlerFor(&app.MessageFeed{}, 0, true)
 	for host, want := range map[string]int{
 		"127.0.0.1:8080": 200, "localhost:8080": 200, "[::1]:8080": 200, "LocalHost": 200,
 		"evil.example:8080": 403, "192.0.2.1:8080": 403, "": 403,
@@ -43,7 +52,7 @@ func TestLoopbackRefusesOtherHosts(t *testing.T) {
 			t.Errorf("Host %q: %d, want %d", host, code, want)
 		}
 	}
-	open := app.HTTPHandler(&app.MessageFeed{}, func() int { return 0 }, false)
+	open := handlerFor(&app.MessageFeed{}, 0, false)
 	if code, _ := get(t, open, "box.lan", "/healthz"); code != 200 {
 		t.Errorf("not loopback: %d", code)
 	}
@@ -51,7 +60,7 @@ func TestLoopbackRefusesOtherHosts(t *testing.T) {
 
 func TestHealth(t *testing.T) {
 	testutil.ResetStats(t)
-	h := app.HTTPHandler(&app.MessageFeed{}, func() int { return 0 }, false)
+	h := handlerFor(&app.MessageFeed{}, 0, false)
 	check := func(want int, when string) {
 		t.Helper()
 		if code, body := get(t, h, "x", "/healthz"); code != want {
@@ -85,7 +94,7 @@ func TestMetrics(t *testing.T) {
 	app.DroppedMessages.Add(`label "x`)
 	app.FilteredBy.Add(app.StepModule{Step: 2, Module: "BuiltinFilter"})
 	core.SentTo.Add("WebHookReceiver")
-	_, body := get(t, app.HTTPHandler(&app.MessageFeed{}, func() int { return 7 }, false), "x", "/metrics")
+	_, body := get(t, handlerFor(&app.MessageFeed{}, 7, false), "x", "/metrics")
 	for _, want := range []string{
 		`acars_processor_source_connected{source="vdlm2"} 1`,
 		`acars_processor_received_total{source="vdlm2"} 1`,
@@ -115,7 +124,7 @@ func TestFeed(t *testing.T) {
 		m := core.ACARSMessage{AircraftTailCode: tail}
 		p.Process(core.APMessageQeueueItem{Message: &m, APMessage: m.Prepare()})
 	}
-	_, body := get(t, app.HTTPHandler(feed, func() int { return 0 }, false), "x", "/api/messages")
+	_, body := get(t, handlerFor(feed, 0, false), "x", "/api/messages")
 	var events []app.MessageEvent
 	if err := json.Unmarshal([]byte(body), &events); err != nil || len(events) != 2 {
 		t.Fatalf("%v: %s", err, body)
@@ -132,7 +141,7 @@ func TestFeed(t *testing.T) {
 	for range app.MaxEventClients - 1 {
 		feed.Subscribe()
 	}
-	if code, _ := get(t, app.HTTPHandler(feed, func() int { return 0 }, false), "x", "/events"); code != 503 {
+	if code, _ := get(t, handlerFor(feed, 0, false), "x", "/events"); code != 503 {
 		t.Errorf("client over the limit got %d", code)
 	}
 }
@@ -147,7 +156,7 @@ func TestFeedHasNoRoute(t *testing.T) {
 		"AirframesAnnotator.Destination":             "KBBB",
 		"ADSBdbAnnotator.Credit":                     "kept",
 	}, 0, "")
-	_, body := get(t, app.HTTPHandler(feed, func() int { return 0 }, false), "x", "/api/messages")
+	_, body := get(t, handlerFor(feed, 0, false), "x", "/api/messages")
 	for name, got := range map[string]string{"/api/messages": body, "/events": string(<-events)} {
 		if strings.Contains(got, "Route.") || strings.Contains(got, "KBBB") || !strings.Contains(got, "kept") {
 			t.Errorf("%s: %s", name, got)
@@ -198,7 +207,7 @@ func TestEventsAndShutdown(t *testing.T) {
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
-		app.ServeHTTP(ctx, listener, app.HTTPHandler(feed, func() int { return 0 }, true))
+		app.ServeHTTP(ctx, listener, handlerFor(feed, 0, true))
 	}()
 	client := &http.Client{Transport: &http.Transport{}}
 	defer client.CloseIdleConnections()
@@ -254,7 +263,7 @@ func TestHealthWithAcceptAndClose(t *testing.T) {
 	if _, err := app.ReadSession(context.Background(), "acars", listener.Addr().String(), func([]byte) {}); err != nil {
 		t.Fatal(err)
 	}
-	if code, body := get(t, app.HTTPHandler(&app.MessageFeed{}, func() int { return 0 }, false), "x", "/healthz"); code != 503 {
+	if code, body := get(t, handlerFor(&app.MessageFeed{}, 0, false), "x", "/healthz"); code != 503 {
 		t.Errorf("%d %s, want 503", code, body)
 	}
 }
@@ -266,29 +275,25 @@ func TestHeadEventsTakesNoSlot(t *testing.T) {
 		feed.Subscribe()
 	}
 	w := httptest.NewRecorder()
-	app.HTTPHandler(feed, func() int { return 0 }, false).ServeHTTP(w, httptest.NewRequest(http.MethodHead, "/events", nil))
+	handlerFor(feed, 0, false).ServeHTTP(w, httptest.NewRequest(http.MethodHead, "/events", nil))
 	if w.Code != 200 || w.Header().Get("Content-Type") != "text/event-stream" {
 		t.Errorf("%d %v", w.Code, w.Header())
 	}
 }
 
-// A dry run beside the running program carries on without the server.
-func TestDryRunWithAddressInUse(t *testing.T) {
+// An address that is taken stops the server from starting, which the program
+// answers with an exit, or in a dry run beside the running program, by going on
+// without it.
+func TestServeAddressInUse(t *testing.T) {
 	taken, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = taken.Close() }()
-	testutil.UseConfig(t, config.Config{ACARSProcessorSettings: core.ACARSProcessorSettings{HTTPServer: core.HTTPServerConfig{Address: taken.Addr().String()}}})
-	old := core.DryRun
-	t.Cleanup(func() { core.DryRun = old })
-	core.DryRun = false
-	if _, err := app.StartHTTP(context.Background(), app.NewMessageQueue(1)); err == nil {
-		t.Error("a taken address did not stop a normal run")
-	}
-	core.DryRun = true
-	if feed, err := app.StartHTTP(context.Background(), app.NewMessageQueue(1)); err != nil || feed != nil {
-		t.Errorf("dry run: %v, %v", feed, err)
+	host := app.NewHost(app.HostOptions{Listen: taken.Addr().String()})
+	if err := host.Serve(); err == nil {
+		host.Close()
+		t.Error("a taken address did not stop the server")
 	}
 }
 

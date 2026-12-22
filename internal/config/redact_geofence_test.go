@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -55,10 +56,36 @@ func TestTracksWithRedactionAreWarnedOf(t *testing.T) {
 		"no tracks": {false, redact, 0},
 		"no redact": {true, []config.ProcessingStep{{}}, 0},
 	} {
-		settings := core.ACARSProcessorSettings{HTTPServer: core.HTTPServerConfig{Address: "127.0.0.1:0", Tracks: c.tracks}}
+		settings := core.ACARSProcessorSettings{HTTPServer: core.HTTPServerConfig{Address: "127.0.0.1:0", Tracks: c.tracks}} //nolint:staticcheck // exercises the deprecated key, which still works
 		warnings := config.StepWarnings(config.Config{ACARSProcessorSettings: settings, Steps: c.steps})
 		if got := strings.Count(strings.Join(warnings, "\n"), "Tracks"); got != c.warns {
 			t.Errorf("%s: %q", name, warnings)
+		}
+	}
+}
+
+// The two settings that moved to the command line are warned of when set, and
+// only then.
+func TestMovedSettingsAreWarnedOf(t *testing.T) {
+	for name, c := range map[string]struct {
+		settings core.ACARSProcessorSettings
+		want     []string
+	}{
+		"neither": {core.ACARSProcessorSettings{}, nil},
+		"address": {core.ACARSProcessorSettings{HTTPServer: core.HTTPServerConfig{Address: "127.0.0.1:8080"}}, []string{"HTTPServer.Address is deprecated"}}, //nolint:staticcheck // exercises the deprecated key, which still works
+		"port":    {core.ACARSProcessorSettings{ProfilingPort: 6060}, []string{"ProfilingPort is deprecated"}},                                               //nolint:staticcheck // exercises the deprecated key, which still works
+		"both": {core.ACARSProcessorSettings{HTTPServer: core.HTTPServerConfig{Address: "127.0.0.1:8080"}, ProfilingPort: 6060}, //nolint:staticcheck // exercises the deprecated keys, which still work
+			[]string{"HTTPServer.Address is deprecated", "ProfilingPort is deprecated"}},
+	} {
+		warnings := slices.DeleteFunc(config.StepWarnings(config.Config{ACARSProcessorSettings: c.settings}), func(w string) bool { return !strings.Contains(w, "is deprecated") })
+		if len(warnings) != len(c.want) {
+			t.Errorf("%s: %q", name, warnings)
+			continue
+		}
+		for i, want := range c.want {
+			if !strings.Contains(warnings[i], want) {
+				t.Errorf("%s: %q, want %q", name, warnings[i], want)
+			}
 		}
 	}
 }

@@ -39,77 +39,113 @@ func RunProgram(parent context.Context, interactive bool, replayFile string) int
 			log.Warn(core.Attention("crashes will not be logged: %v", err))
 		}
 	}
-	data, warnings, err := config.ReadFile(core.ConfigFilePath, false)
+	if abs, err := filepath.Abs(core.ConfigFilePath); err == nil {
+		// Relative to where the program was started, whatever it does later.
+		core.ConfigFilePath = abs
+	}
+	// A replay starts no server, so no address of one can fail it.
+	listen := ListenOff
+	if replayFile == "" {
+		var err error
+		if listen, err = ResolveListen(ListenFlag, os.Getenv(ListenEnv), ""); err != nil {
+			log.Error(core.Attention("%s", err))
+			return config.ExitConfig
+		}
+	}
+	// A missing file is an empty config, for the web interface to fill in,
+	// but only where there is a web interface.
+	emptyIfMissing := replayFile == "" && listen != ListenOff
+	dir := filepath.Dir(core.ConfigFilePath)
+	data, notices, readErr := config.ReadFile(core.ConfigFilePath, emptyIfMissing)
 	loaded := config.Loaded{Regexes: core.PrecompiledRegex{}}
-	if err == nil {
-		var parseWarnings []string
-		loaded, parseWarnings, err = config.Parse(data, filepath.Dir(core.ConfigFilePath), config.Options{Name: core.ConfigFilePath})
-		warnings = append(warnings, parseWarnings...)
+	var warnings []string
+	parseErr := readErr
+	if readErr == nil {
+		loaded, warnings, parseErr = config.Parse(data, dir, config.Options{Name: core.ConfigFilePath})
 	}
-	if LogFilePath != "" {
-		// No escape codes in a file.
-		loaded.Config.ACARSProcessorSettings.ColorOutput = new(bool)
+	if replayFile != "" {
+		return replay(loaded, append(notices, warnings...), parseErr, replayFile)
 	}
-	config.Commit(loaded)
-	// A quiet LogLevel must not hide why the program will not start.
-	if err != nil {
-		log.SetLevel(max(log.GetLevel(), log.WarnLevel))
+	// What is set in the file only fills in for the flags and variables. A file
+	// that cannot be used still says where its server is to answer, so that the
+	// page which says what is wrong can be reached.
+	fileListen, fileProfilePort := loaded.Config.ACARSProcessorSettings.HTTPServer.Address, loaded.Config.ACARSProcessorSettings.ProfilingPort //nolint:staticcheck // the deprecated keys still work
+	if parseErr != nil {
+		fileListen, fileProfilePort = startOnlyKeys(data)
 	}
-	for _, warning := range warnings {
-		log.Warn(core.Attention("%s", warning))
-	}
+	listen, err := ResolveListen(ListenFlag, os.Getenv(ListenEnv), fileListen)
 	if err != nil {
 		log.Error(core.Attention("%s", err))
 		return config.ExitConfig
 	}
-	if replayFile != "" {
-		// Only the totals: the log for each message would bury them.
-		log.SetLevel(min(log.GetLevel(), log.WarnLevel))
-		return Replay(replayFile, os.Stdout)
+	profilePort, err := ResolveProfilePort(ProfilePortFlag, os.Getenv(ProfilePortEnv), fileProfilePort)
+	if err != nil {
+		log.Error(core.Attention("%s", err))
+		return config.ExitConfig
 	}
-	if core.DryRun {
-		// The configured database must not have messages marked processed.
-		core.Settings.Database.Enabled = false
-		// The "would send" lines are the point of it.
-		log.SetLevel(max(log.GetLevel(), log.InfoLevel))
-	}
-	log.Info(core.Content("%s", StartupSummary(interactive)))
-	if core.Settings.ProfilingPort != 0 {
-		server := profilingServer(core.Settings.ProfilingPort)
-		log.Info(core.Content("Enabling debug profiling on http://%s", server.Addr))
-		go func() {
-			log.Error(core.Attention("profiling stopped: %v", server.ListenAndServe()))
-		}()
+	host := NewHost(HostOptions{Listen: listen, ProfilePort: profilePort, Interactive: interactive})
+	// Before Serve, which may have started the profiler when the bind fails.
+	defer host.Close()
+	if err := host.Serve(); err != nil {
+		if !core.DryRun {
+			log.Error(core.Attention("%s", err))
+			return 1
+		}
+		// Most likely the running program has the address.
+		log.Warn(core.Attention("dry run without the HTTP server: %v", err))
 	}
 	// Cancelled on the first signal from the OS, which stops the intake.
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	// Cancelled later, for work that does not finish in time.
 	// After the first signal the OS default applies again, so a second one ends
 	// the program even while the start is still blocked.
 	go func() {
 		<-ctx.Done()
 		stop()
 	}()
-	work, cancelWork := context.WithCancel(context.Background())
-	defer cancelWork()
-	core.ShutdownContext = work
 	err = Run(ctx, func() (func(), error) {
-		q, err := LoadSavedMessages(ctx, interactive)
-		if err != nil {
+		var err error
+		if readErr != nil {
+			for _, notice := range notices {
+				log.Warn(core.Attention("%s", notice))
+			}
+			log.Error(core.Attention("%s", readErr))
+			host.Fail(readErr)
+			err = configError{readErr}
+		} else {
+			err = host.Start(ctx, data, dir, core.ConfigFilePath, notices...)
+		}
+		// With a server to say why, the program stays up for the person to fix it.
+		if err != nil && host.Addr() == "" {
 			return nil, err
 		}
-		return func() {
-			if err := q.Shutdown(cancelWork, core.ShutdownGrace); err != nil {
-				log.Error(core.Attention("unable to close the database: %v", err))
-			}
-		}, nil
+		return host.Stop, nil
 	})
 	if err != nil {
-		log.Error(core.Attention("unable to start: %s", err))
-		return 1
+		return ExitCode(err)
 	}
 	return 0
+}
+
+// replay runs the lines of file through the config, which is loaded as far as
+// err says, and returns the exit code.
+func replay(loaded config.Loaded, notices []string, err error, file string) int {
+	adjustLoaded(&loaded, false)
+	config.Commit(loaded)
+	// A quiet LogLevel must not hide why the program will not start.
+	if err != nil {
+		log.SetLevel(max(log.GetLevel(), log.WarnLevel))
+	}
+	for _, notice := range notices {
+		log.Warn(core.Attention("%s", notice))
+	}
+	if err != nil {
+		log.Error(core.Attention("%s", err))
+		return config.ExitConfig
+	}
+	// Only the totals: the log for each message would bury them.
+	log.SetLevel(min(log.GetLevel(), log.WarnLevel))
+	return Replay(file, os.Stdout)
 }
 
 // CheckConfig reads the config file, prints what is wrong with it and returns

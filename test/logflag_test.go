@@ -17,7 +17,7 @@ func TestLogFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 	logFile := filepath.Join(dir, "program.log")
-	cmd := exec.Command(program, "-c", config, "-log", logFile)
+	cmd := exec.Command(program, "-listen", "off", "-c", config, "-log", logFile)
 	cmd.Dir = dir
 	out, _ := cmd.CombinedOutput()
 	if code := cmd.ProcessState.ExitCode(); code != 78 {

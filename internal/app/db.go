@@ -15,10 +15,19 @@ import (
 // messages left over from the last run. Nothing is queued before the workers
 // run, so a backlog of any size cannot block the start. All of it stops when
 // ctx is cancelled; shutdown then waits for it.
-func StartQueue(ctx context.Context) (*MessageQueue, error) {
+func StartQueue(ctx context.Context) (queue *MessageQueue, err error) {
 	if err := core.InitDatabase(); err != nil {
 		return nil, fmt.Errorf("unable to open the database: %w", err)
 	}
+	// A start that fails from here on must not leave the handle open, or each
+	// retry would hold another file lock or pool.
+	defer func() {
+		if err != nil {
+			if sqlDB, dbErr := core.DB.DB(); dbErr == nil {
+				_ = sqlDB.Close()
+			}
+		}
+	}()
 	if err := Migrate(); err != nil {
 		return nil, fmt.Errorf("unable to migrate the database: %w", err)
 	}
@@ -36,11 +45,8 @@ func StartQueue(ctx context.Context) (*MessageQueue, error) {
 	p := NewPipeline(config.Active.Steps, q.State)
 	p.NoSend = core.DryRun
 	StartModules(q.State)
-	feed, err := StartHTTP(ctx, q)
-	if err != nil {
-		return nil, err
-	}
-	p.Feed = feed
+	q.Events = &MessageFeed{}
+	p.Feed = q.Events
 	p.Tracks = core.Settings.HTTPServer.Tracks
 	StartWorkers(ctx, &q.Running, q.Messages, p.Process)
 	q.Running.Go(func() { pruneLoop(ctx) })

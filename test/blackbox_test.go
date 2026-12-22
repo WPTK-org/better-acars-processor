@@ -126,6 +126,7 @@ Steps:
 	// Nothing outside this machine is reachable: requests go to a proxy
 	// nobody listens on. Loopback addresses never use a proxy.
 	cmd.Env = append(os.Environ(),
+		"ACARS_PROCESSOR_LISTEN=127.0.0.1:0",
 		"HTTP_PROXY=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1",
 		"http_proxy=http://127.0.0.1:1", "https_proxy=http://127.0.0.1:1",
 		"NO_PROXY=", "no_proxy=")
@@ -176,7 +177,8 @@ func TestConfigErrorsAlwaysShown(t *testing.T) {
 		if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command(program, "-c", path)
+		// With the web server on, the program would stay up to show the error.
+		cmd := exec.Command(program, "-listen", "off", "-c", path)
 		cmd.Dir = dir
 		out, err := cmd.CombinedOutput()
 		if code := cmd.ProcessState.ExitCode(); code != 78 {
@@ -242,5 +244,74 @@ func TestReplayUsageErrors(t *testing.T) {
 		if code := cmd.ProcessState.ExitCode(); code != 2 || !strings.Contains(string(out), "Usage:") {
 			t.Errorf("%q: exit %d (%v), want 2 and the usage\n%s", args, code, err, out)
 		}
+	}
+}
+
+// startServer starts the program with ACARS_PROCESSOR_LISTEN on a port the
+// system gives, and returns where its server is, from its log.
+func startServer(t *testing.T, dir, program string, args ...string) (address string, logs *output) {
+	t.Helper()
+	logs = &output{}
+	cmd := exec.Command(program, args...)
+	cmd.Dir = dir
+	cmd.Stdout, cmd.Stderr = logs, logs
+	cmd.Env = append(os.Environ(), "ACARS_PROCESSOR_LISTEN=127.0.0.1:0", "ACARS_PROCESSOR_CONFIG=")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if _, rest, found := strings.Cut(logs.String(), "serving health, metrics and recent messages on http://"); found {
+			if address, _, found := strings.Cut(rest, "\""); found {
+				return address, logs
+			}
+		}
+	}
+	t.Fatalf("the server did not start\n%s", logs)
+	return "", logs
+}
+
+// Without a config file the program starts on an empty config and serves.
+func TestStartsWithoutConfig(t *testing.T) {
+	dir := t.TempDir()
+	program := buildProgram(t, dir)
+	empty := t.TempDir()
+	address, logs := startServer(t, empty, program, "-c", filepath.Join(empty, "config.yaml"))
+	resp, err := http.Get("http://" + address + "/healthz")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, logs)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(logs.String(), "starting with an empty config") {
+		t.Errorf("%d\n%s", resp.StatusCode, logs)
+	}
+}
+
+// A config that cannot be used ends the program with 78 when it has no server
+// to say why; with one, the program stays up and answers.
+func TestBadConfigWithAndWithoutServer(t *testing.T) {
+	dir := t.TempDir()
+	program := buildProgram(t, dir)
+	path := filepath.Join(dir, "bad.yaml")
+	if err := os.WriteFile(path, []byte("Stepz: []\nSteps: 5\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(program, "-listen", "off", "-c", path)
+	cmd.Dir = dir
+	if out, _ := cmd.CombinedOutput(); cmd.ProcessState.ExitCode() != 78 {
+		t.Errorf("-listen off: exit %d\n%s", cmd.ProcessState.ExitCode(), out)
+	}
+	address, logs := startServer(t, dir, program, "-c", path)
+	resp, err := http.Get("http://" + address + "/healthz")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, logs)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), "error: ") {
+		t.Errorf("%d %s", resp.StatusCode, body)
 	}
 }
