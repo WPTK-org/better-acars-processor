@@ -195,10 +195,12 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 	// A step has redacted it, so its identifiers are gone or made up, whatever
 	// was added since.
 	var anonymised bool
-	// What names the aircraft, noted as it turns up, for a step that redacts.
+	// What names the aircraft and its owner, noted as it turns up, for a step
+	// that redacts and for public receivers that hide owner names.
 	var known []core.Identity
 	redacts := slices.ContainsFunc(p.steps, func(s config.PipelineStep) bool { return s.Redact.Enabled })
-	if redacts {
+	notes := redacts || core.Settings.HideOwnerNamesFromPublic
+	if notes {
 		known = core.Identities(message.APMessage)
 		if message.Message != nil {
 			known = append(known, message.Message.Identity())
@@ -249,7 +251,7 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 		}
 		annotates := s.Annotates && slices.ContainsFunc(annotate.Modules(), core.Annotator.Configured)
 		if s.Annotates {
-			if redacts {
+			if notes {
 				message.APMessage[core.SeenKey] = &known
 			}
 			// A hash from an earlier step is no use to a lookup service and is
@@ -273,7 +275,7 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 					message.APMessage[field] = value
 				}
 			}
-			if redacts {
+			if notes {
 				known = append(known, core.Identities(message.APMessage)...)
 			}
 			// The geofence keeps the aircraft's own name, not the made-up one
@@ -314,7 +316,11 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 				}
 			}
 		} else if s.Sends {
-			err := s.Send.Send(p.state, core.Delivery{Message: message.APMessage, Raw: message.Raw, Step: stepNum, ID: id, Skipped: &skipped, Redacted: redacted, Anonymised: anonymised, Trace: trace, SendRow: p.rows[stepNum-1].send})
+			var owners []string
+			for _, id := range known {
+				owners = append(owners, id.Owner)
+			}
+			err := s.Send.Send(p.state, core.Delivery{Owners: owners, Message: message.APMessage, Raw: message.Raw, Step: stepNum, ID: id, Skipped: &skipped, Redacted: redacted, Anonymised: anonymised, Trace: trace, SendRow: p.rows[stepNum-1].send})
 			if err != nil {
 				var pending *core.PendingError
 				unsent = unsent || errors.As(err, &pending)
