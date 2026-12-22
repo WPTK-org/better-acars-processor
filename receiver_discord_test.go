@@ -87,3 +87,24 @@ func TestDiscordLengthLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscordPayloadShape(t *testing.T) {
+	m := textMessage("x")
+	m[ACARSProcessorPrefix+"TailCode"] = "N00001"
+	body := sentToDiscord(t, DiscordReceiver{Embed: true, EmbedColorFacetFields: []string{ACARSProcessorPrefix + "TailCode"}}, m)
+	var payload struct {
+		Embeds []map[string]any `json:"embeds"`
+	}
+	if err := json.Unmarshal([]byte(body), &payload); err != nil {
+		t.Fatal(err)
+	}
+	e := payload.Embeds[0]
+	if _, ok := e["color"].(float64); !ok {
+		t.Errorf("color is %#v, want a number", e["color"])
+	}
+	for _, key := range []string{"fields", "thumbnail", "url"} {
+		if v, ok := e[key]; ok {
+			t.Errorf("%s = %v, want it left out", key, v)
+		}
+	}
+}

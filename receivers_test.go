@@ -119,8 +119,8 @@ func TestDiscordReceiverEmbed(t *testing.T) {
 	if e.Description != "Text: MADE UP MESSAGE" {
 		t.Errorf("description = %q", e.Description)
 	}
-	if e.Thumbnail.URL != "https://example.invalid/thumb.jpg" {
-		t.Errorf("thumbnail = %q", e.Thumbnail.URL)
+	if e.Thumbnail == nil || e.Thumbnail.URL != "https://example.invalid/thumb.jpg" {
+		t.Errorf("thumbnail = %+v", e.Thumbnail)
 	}
 }
 

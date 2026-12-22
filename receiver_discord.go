@@ -20,7 +20,6 @@ import (
 )
 
 const (
-	defaultEmbedColor = "1150122" // cyan, base 10
 	footer            = "-# Message generated with [better-acars-processor](<https://github.com/WPTK-org/better-acars-processor>)"
 
 	// Discord's limits. One embed with a title and description stays under
@@ -99,9 +98,9 @@ type DiscordEmbed struct {
 	Title       string           `json:"title,omitempty"`
 	Description string           `json:"description,omitempty"`
 	URL         string           `json:"url,omitempty"`
-	Color       string           `json:"color,omitempty"`
-	Thumbnail   DiscordThumbnail `json:"thumbnail,omitempty"`
-	Fields      []DiscordField   `json:"fields"`
+	Color       int               `json:"color,omitempty"`
+	Thumbnail   *DiscordThumbnail `json:"thumbnail,omitempty"`
+	Fields      []DiscordField    `json:"fields,omitempty"`
 }
 
 type DiscordField struct {
@@ -229,21 +228,23 @@ func (d DiscordReceiver) Send(m APMessage) error {
 			}
 		}
 
-		var color string
+		var color int
 		if d.EmbedColorFacetFields != nil {
-			color = fmt.Sprintf("%d", hue.GetRGBValueForString(embedColorString))
+			color = hue.GetRGBValueForString(embedColorString)
 		}
 		if embedColorValue != 0 {
-			color = fmt.Sprintf("%d", hue.PickRGBValueForInt(embedColorValue))
+			color = hue.PickRGBValueForInt(embedColorValue)
+		}
+		var image *DiscordThumbnail
+		if thumbnail != "" {
+			image = &DiscordThumbnail{URL: thumbnail}
 		}
 		embeds = append(embeds, DiscordEmbed{
 			Title:       truncate("ACARS Message"+transmitter, "", maxTitle),
 			Description: truncate(content, signature, maxDescription),
 			Color:       color,
 			URL:         url,
-			Thumbnail: DiscordThumbnail{
-				URL: thumbnail,
-			},
+			Thumbnail:   image,
 		})
 		content, signature = "", ""
 	}
