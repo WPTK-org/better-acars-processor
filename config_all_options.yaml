@@ -28,6 +28,8 @@ ACARSProcessorSettings:
     MessageQueueSize: 1000
     # A kill switch for public posts: while a file exists at this path, nothing is sent to any receiver marked Public. Create it to stop posting and delete it to go on. Messages skipped meanwhile are not sent later. A relative path starts at the config file's folder.
     PublicKillSwitchFile: ./stop-public-posts
+    # The folder where reference data that is downloaded is kept, such as the aircraft database. A relative path starts at the config file's folder, so in the container it is on the data volume. Unset means reference-data.
+    ReferenceDataDirectory: reference-data
     # How log lines are written: text, or json with one object per line and never any colour.
     LogFormat: text
     # Whether to refrain from printing timestamps in logs.

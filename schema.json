@@ -244,6 +244,11 @@
             "./stop-public-posts"
           ]
         },
+        "ReferenceDataDirectory": {
+          "type": "string",
+          "description": "The folder where reference data that is downloaded is kept, such as the aircraft database. A relative path starts at the config file's folder, so in the container it is on the data volume. Unset means reference-data.",
+          "default": "reference-data"
+        },
         "LogFormat": {
           "type": "string",
           "enum": [
