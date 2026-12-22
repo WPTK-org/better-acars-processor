@@ -15,6 +15,12 @@ The `Telegram` receiver posts through the
 [Telegram Bot API](https://core.telegram.org/bots/api) with a bot of yours,
 under [Telegram's bot terms](https://telegram.org/tos/bot-developers).
 
+## Bluesky
+
+The `Bluesky` receiver posts to [Bluesky](https://bsky.social), or another
+server of the [AT Protocol](https://atproto.com), with an account of yours and
+under that service's terms.
+
 ## Matrix
 
 The `Matrix` receiver posts through the

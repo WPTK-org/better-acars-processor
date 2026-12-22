@@ -54,6 +54,9 @@ The tagged commit must be on `main`. Release notes are in
   mentions nobody, and cuts the text at 8000 characters. It does not encrypt. An
   event ID starts with `$`, so quote the reference you give `-takedown`, such as
   `-takedown '1/Matrix/$abc'`.
+- New receiver `Bluesky` posts with an app password (`Identifier`,
+  `AppPassword`). A post is cut at 300 characters and links in it are not
+  clickable.
 
 ## Unreleased: one message path
 

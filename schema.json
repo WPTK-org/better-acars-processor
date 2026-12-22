@@ -427,6 +427,51 @@
         "URL"
       ]
     },
+    "BlueskyReceiver": {
+      "properties": {
+        "Public": {
+          "type": "boolean",
+          "description": "Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.",
+          "default": false
+        },
+        "AllowUnredactedPublic": {
+          "type": "boolean",
+          "description": "Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.",
+          "default": false
+        },
+        "Delay": {
+          "type": "string",
+          "description": "How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.",
+          "default": "0s",
+          "examples": [
+            "5m"
+          ]
+        },
+        "Service": {
+          "type": "string",
+          "description": "The server that holds the account.",
+          "default": "https://bsky.social"
+        },
+        "Identifier": {
+          "type": "string",
+          "description": "The account's handle."
+        },
+        "AppPassword": {
+          "type": "string",
+          "description": "An app password, made in the account's settings. Not the account's password."
+        },
+        "PostGoTemplate": {
+          "type": "string",
+          "description": "Go template for the post, which is cut at 300 characters. Links in it are not made clickable. Unset sends the tail code and the text."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Identifier",
+        "AppPassword"
+      ]
+    },
     "BuiltinFilter": {
       "properties": {
         "FilterOnFailure": {
@@ -1595,6 +1640,10 @@
         "Apprise": {
           "$ref": "#/$defs/AppriseReceiver",
           "description": "Send messages through an Apprise API server, which can notify many services."
+        },
+        "Bluesky": {
+          "$ref": "#/$defs/BlueskyReceiver",
+          "description": "Post messages on Bluesky."
         },
         "Discord": {
           "$ref": "#/$defs/DiscordReceiver",

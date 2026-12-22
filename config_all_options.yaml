@@ -475,6 +475,22 @@ Steps:
             TitleGoTemplate: ACARS message
             # Go template for the message. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`. Unset sends the tail code and the text.
             BodyGoTemplate: 'New message from aircraft! Message is: {{ index . "ACARSProcessor.MessageText" }}'
+        # Post messages on Bluesky.
+        Bluesky:
+            # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.
+            Public: false
+            # Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.
+            AllowUnredactedPublic: false
+            # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
+            Delay: 0s
+            # The server that holds the account.
+            Service: https://bsky.social
+            # The account's handle.
+            Identifier: yourname.bsky.social
+            # An app password, made in the account's settings. Not the account's password.
+            AppPassword: abcd-efgh-ijkl-mnop
+            # Go template for the post, which is cut at 300 characters. Links in it are not made clickable. Unset sends the tail code and the text.
+            PostGoTemplate: 'New message from aircraft! Message is: {{ index . "ACARSProcessor.MessageText" }}'
         # Send messages to a Discord channel using a webhook created from that channel.
         Discord:
             # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.
