@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // Send calls every configured receiver; one failing does not stop the others.
@@ -12,6 +13,10 @@ func (r ReceiverStep) Send(m APMessage) error {
 		r.NewRelic,
 		r.Webhook,
 		r.Mastodon,
+	}
+	// Messages get here after the filters, so this is where photos are looked up.
+	if slices.ContainsFunc(receivers, Receiver.Configured) {
+		addPhotoLinks(m)
 	}
 	var errs []error
 	for _, a := range receivers {
