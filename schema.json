@@ -88,6 +88,7 @@
               "ACARSProcessor.Mode",
               "ACARSProcessor.Partial",
               "ACARSProcessor.PhotosLink",
+              "ACARSProcessor.ReceivedAtISO8601",
               "ACARSProcessor.SignalLeveldBm",
               "ACARSProcessor.StationId",
               "ACARSProcessor.Sublabel",
@@ -175,6 +176,13 @@
         "Database": {
           "$ref": "#/$defs/ACARSProcessorDatabaseConfig",
           "description": "Database configuration"
+        },
+        "Timezone": {
+          "type": "string",
+          "description": "Time zone for ReceivedAtISO8601 and the formatTime template function, such as America/New_York. Unset means UTC.",
+          "examples": [
+            "America/New_York"
+          ]
         },
         "LogLevel": {
           "type": "string",
@@ -536,17 +544,27 @@
         },
         "FormatText": {
           "type": "boolean",
-          "description": "Surround fields with message content with backticks so they are monospaced and stand out.",
+          "description": "Surround fields with message content with backticks so they are monospaced and stand out. Only without MessageGoTemplate; in a template use `code`.",
           "default": false
         },
         "FormatTimestamps": {
           "type": "boolean",
-          "description": "Add Discord-specific formatting to show human-readable instants from timestamps",
+          "description": "Add Discord-specific formatting to show human-readable instants from timestamps. Only without MessageGoTemplate; in a template use `ts`.",
           "default": false
+        },
+        "TimestampStyle": {
+          "type": "string",
+          "enum": [
+            "R",
+            "f",
+            "F"
+          ],
+          "description": "How FormatTimestamps shows a time: R (in 5 minutes), f (date and time) or F (with the weekday)",
+          "default": "R"
         },
         "MessageGoTemplate": {
           "type": "string",
-          "description": "Go template for the message. Insert fields like this: `{{ index . \"ACARSProcessor.TailCode\" }}`",
+          "description": "Go template for the message, used instead of the list of fields. Insert fields like this: `{{ index . \"ACARSProcessor.TailCode\" }}`. Functions: json, trunc, default, code, ts, formatTime and footer. Embed and the embed color options still apply.",
           "examples": [
             "New message from aircraft! Message is {{ index . \"ACARSProcessor.MessageText\" }}"
           ]
@@ -821,6 +839,7 @@
               "ACARSProcessor.NoiseLevel",
               "ACARSProcessor.Partial",
               "ACARSProcessor.PhotosLink",
+              "ACARSProcessor.ReceivedAtISO8601",
               "ACARSProcessor.SignalLeveldBm",
               "ACARSProcessor.StationId",
               "ACARSProcessor.Sublabel",

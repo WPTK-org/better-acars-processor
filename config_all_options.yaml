@@ -16,6 +16,8 @@ ACARSProcessorSettings:
         ConnectionString: user:pass@tcp(127.0.0.1:3306)/dbname?charset=utf8mb4&parseTime=True&loc=Local
         # Path to the database file (if using SQLITE). Unset or "" means ./messages.db; ":memory:" keeps the database in memory.
         SQLiteDatabasePath: ./messages.db
+    # Time zone for ReceivedAtISO8601 and the formatTime template function, such as America/New_York. Unset means UTC.
+    Timezone: America/New_York
     # Set logging verbosity.
     LogLevel: info
     # Debugging only: a port to serve the Go profiler on, to this machine only (example: http://127.0.0.1:6060/debug/pprof/heap). 0 is off.
@@ -97,6 +99,7 @@ ACARSProcessorSettings:
                 - ACARSProcessor.Mode
                 - ACARSProcessor.Partial
                 - ACARSProcessor.PhotosLink
+                - ACARSProcessor.ReceivedAtISO8601
                 - ACARSProcessor.SignalLeveldBm
                 - ACARSProcessor.StationId
                 - ACARSProcessor.Sublabel
@@ -133,6 +136,7 @@ ACARSProcessorSettings:
                 - ACARSProcessor.NoiseLevel
                 - ACARSProcessor.Partial
                 - ACARSProcessor.PhotosLink
+                - ACARSProcessor.ReceivedAtISO8601
                 - ACARSProcessor.SignalLeveldBm
                 - ACARSProcessor.StationId
                 - ACARSProcessor.Sublabel
@@ -382,11 +386,13 @@ Steps:
                 - R: 255
                   G: 0
                   B: 0
-            # Surround fields with message content with backticks so they are monospaced and stand out.
+            # Surround fields with message content with backticks so they are monospaced and stand out. Only without MessageGoTemplate; in a template use `code`.
             FormatText: true
-            # Add Discord-specific formatting to show human-readable instants from timestamps
+            # Add Discord-specific formatting to show human-readable instants from timestamps. Only without MessageGoTemplate; in a template use `ts`.
             FormatTimestamps: true
-            # Go template for the message. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`
+            # How FormatTimestamps shows a time: R (in 5 minutes), f (date and time) or F (with the weekday)
+            TimestampStyle: R
+            # Go template for the message, used instead of the list of fields. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`. Functions: json, trunc, default, code, ts, formatTime and footer. Embed and the embed color options still apply.
             MessageGoTemplate: 'New message from aircraft! Message is: {{ index . "ACARSProcessor.MessageText" }}'
         # Create posts with messages using Mastodon.
         Mastodon:

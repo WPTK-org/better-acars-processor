@@ -146,11 +146,13 @@ type DiscordReceiver struct {
 	EmbedColorGradientField string `default:"ACARSProcessor.AircraftDistanceNm"`
 	// An array of colors that corresponds with EmbedColorGradientField values
 	EmbedColorGradientSteps []Color `default:"{{R:0,G:100,B:0}}"`
-	// Surround fields with message content with backticks so they are monospaced and stand out.
+	// Surround fields with message content with backticks so they are monospaced and stand out. Only without MessageGoTemplate; in a template use `code`.
 	FormatText bool `jsonschema:"default=false" default:"true"`
-	// Add Discord-specific formatting to show human-readable instants from timestamps
+	// Add Discord-specific formatting to show human-readable instants from timestamps. Only without MessageGoTemplate; in a template use `ts`.
 	FormatTimestamps bool `jsonschema:"default=false" default:"true"`
-	// Go template for the message. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`
+	// How FormatTimestamps shows a time: R (in 5 minutes), f (date and time) or F (with the weekday)
+	TimestampStyle string `json:",omitempty" jsonschema:"default=R,enum=R,enum=f,enum=F" default:"R"`
+	// Go template for the message, used instead of the list of fields. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`. Functions: json, trunc, default, code, ts, formatTime and footer. Embed and the embed color options still apply.
 	MessageGoTemplate string `jsonschema:"example=New message from aircraft! Message is {{ index . \"ACARSProcessor.MessageText\" }}" default:"New message from aircraft! Message is: {{ index . \"ACARSProcessor.MessageText\" }}"`
 }
 
@@ -285,7 +287,11 @@ func (d DiscordReceiver) Send(m APMessage) error {
 				if seconds, ok := toFloat(v); ok {
 					v = strconv.FormatFloat(seconds, 'f', 0, 64)
 					if d.FormatTimestamps {
-						v = fmt.Sprintf("<t:%s:R>", v)
+						style := d.TimestampStyle
+						if style == "" {
+							style = "R"
+						}
+						v = fmt.Sprintf("<t:%s:%s>", v, style)
 					}
 				}
 			}

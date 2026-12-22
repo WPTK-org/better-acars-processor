@@ -15,6 +15,7 @@
   "ACARSProcessor.Mode": "",
   "ACARSProcessor.NoiseLevel": 0,
   "ACARSProcessor.Partial": false,
+  "ACARSProcessor.ReceivedAtISO8601": "2025-10-09T08:55:03Z",
   "ACARSProcessor.SignalLeveldBm": -30,
   "ACARSProcessor.StationId": "TEST-STATION",
   "ACARSProcessor.Sublabel": "",

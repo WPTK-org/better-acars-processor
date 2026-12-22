@@ -78,6 +78,7 @@
 - ACARSProcessor.Mode
 - ACARSProcessor.Partial
 - ACARSProcessor.PhotosLink
+- ACARSProcessor.ReceivedAtISO8601
 - ACARSProcessor.SignalLeveldBm
 - ACARSProcessor.StationId
 - ACARSProcessor.Sublabel
@@ -109,6 +110,7 @@
 - ACARSProcessor.NoiseLevel
 - ACARSProcessor.Partial
 - ACARSProcessor.PhotosLink
+- ACARSProcessor.ReceivedAtISO8601
 - ACARSProcessor.SignalLeveldBm
 - ACARSProcessor.StationId
 - ACARSProcessor.Sublabel

@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	log "github.com/sirupsen/logrus"
 	"gomodules.xyz/envsubst"
@@ -136,6 +137,9 @@ func checkOptions(c Config) (errs error) {
 				errs = errors.Join(errs, fmt.Errorf("step %d: %s: %w", i+1, tpl.field, err))
 			}
 		}
+		if v := step.Send.Discord.TimestampStyle; v != "" && !slices.Contains(timestampStyles, v) {
+			errs = errors.Join(errs, fmt.Errorf("step %d: Discord: TimestampStyle %q is not one of %s", i+1, v, strings.Join(timestampStyles, ", ")))
+		}
 		if v := step.Send.Mastodon.Visibility; v != "" && !slices.Contains(mastodonVisibilities, v) {
 			errs = errors.Join(errs, fmt.Errorf("step %d: Mastodon: Visibility %q is not one of %s", i+1, v, strings.Join(mastodonVisibilities, ", ")))
 		}
@@ -144,6 +148,9 @@ func checkOptions(c Config) (errs error) {
 }
 
 var mastodonVisibilities = []string{"public", "unlisted", "private", "direct"}
+
+// Discord's ways of showing a time: relative, short and long.
+var timestampStyles = []string{"R", "f", "F"}
 
 func isWebAddress(s string) bool {
 	u, err := url.Parse(s)
@@ -158,6 +165,9 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 	}
 	if _, err := log.ParseLevel(s.LogLevel); err != nil && s.LogLevel != "" {
 		fail("LogLevel %q is not one of trace, debug, info, warn, error, fatal, panic", s.LogLevel)
+	}
+	if _, err := time.LoadLocation(s.Timezone); err != nil {
+		fail("Timezone %q is not a time zone name such as America/New_York", s.Timezone)
 	}
 	switch s.Database.Type {
 	case "", "sqlite":
@@ -318,6 +328,8 @@ type ACARSProcessorSettings struct {
 	ColorOutput *bool `json:",omitempty" default:"false"`
 	// Database configuration
 	Database ACARSProcessorDatabaseConfig `json:",omitempty"`
+	// Time zone for ReceivedAtISO8601 and the formatTime template function, such as America/New_York. Unset means UTC.
+	Timezone string `json:",omitempty" jsonschema:"example=America/New_York" default:"America/New_York"`
 	// Set logging verbosity.
 	LogLevel string `json:",omitempty" jsonschema:"default=info,enum=trace,enum=debug,enum=info,enum=warn,enum=warning,enum=error,enum=fatal,enum=panic" default:"info"`
 	// Debugging only: a port to serve the Go profiler on, to this machine only (example: http://127.0.0.1:6060/debug/pprof/heap). 0 is off.

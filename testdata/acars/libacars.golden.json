@@ -62,6 +62,7 @@
   "ACARSProcessor.Mode": "",
   "ACARSProcessor.Partial": false,
   "ACARSProcessor.PhotosLink": "https://www.flightaware.com/photos/aircraft/N00003",
+  "ACARSProcessor.ReceivedAtISO8601": "2025-10-09T08:53:22Z",
   "ACARSProcessor.SignalLeveldBm": 0,
   "ACARSProcessor.StationId": "TEST-STATION",
   "ACARSProcessor.Sublabel": "DF",

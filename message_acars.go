@@ -118,6 +118,7 @@ func (a ACARSMessage) Prepare() (result APMessage) {
 	result[ACARSProcessorPrefix+"TranslateLink"] = fmt.Sprintf(GoogleTranslateLink, url.QueryEscape(a.MessageText))
 	result[ACARSProcessorPrefix+"ACARSDramaTailNumberLink"] = fmt.Sprintf(ACARSDramaTailNumberLink, a.AircraftTailCode)
 	result[ACARSProcessorPrefix+"UnixTimestamp"] = int64(a.Timestamp)
+	result[ACARSProcessorPrefix+"ReceivedAtISO8601"] = receivedAt(int64(math.Round(a.Timestamp * 1000)))
 	result[ACARSProcessorPrefix+"FrequencyHz"] = int(math.Round(a.FrequencyMHz * 1000000))
 	var libacars struct {
 		ARINC622 json.RawMessage `json:"arinc622"`

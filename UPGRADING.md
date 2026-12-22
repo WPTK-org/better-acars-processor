@@ -136,6 +136,15 @@ The tagged commit must be on `main`. Release notes are in
   invalid. `-check` and the start now warn about it. Write
   `"text": {{ json (index . "ACARSProcessor.MessageText") }}`, without quotes.
 
+- Templates have the functions `trunc`, `default`, `code`, `ts`, `formatTime`
+  and `footer`. A Discord template can use `ts`, `code` and `footer` for what
+  `FormatTimestamps`, `FormatText` and the field list do on their own.
+- New: the `ACARSProcessor.ReceivedAtISO8601` field, the
+  `ACARSProcessorSettings.Timezone` setting (unset is UTC) and Discord
+  `TimestampStyle`. A time zone or style that does not exist stops the program.
+  Time zone data is built into the program. If you use `SelectedFields`, add
+  `ACARSProcessor.ReceivedAtISO8601` to get it.
+
 ## Unreleased: sources, messages and database
 
 ### Connecting
