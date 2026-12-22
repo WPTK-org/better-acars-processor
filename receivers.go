@@ -66,7 +66,7 @@ func sendTo(s *store, a Receiver, d Delivery) error {
 	}
 	var postID string
 	var killed bool
-	err := sendWithRetry(repeatable, func() (err error) {
+	err := sendWithRetry(repeatable, d.stop, func() (err error) {
 		// Here, so that it also stops a retry and a send that was held back.
 		if a.isPublic() && killSwitchOn() {
 			killed = true
@@ -117,7 +117,7 @@ func takedown(s *store, ref string) error {
 			return fmt.Errorf("%s has no %s receiver", where, parts[1])
 		}
 		// Deleting twice does no harm, so it is retried as Discord sends are.
-		return sendWithRetry(true, func() error { return deleter.Delete(s, parts[2]) })
+		return sendWithRetry(true, nil, func() error { return deleter.Delete(s, parts[2]) })
 	}
 	return fmt.Errorf("there is no receiver %q", parts[1])
 }

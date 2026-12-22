@@ -44,9 +44,15 @@ func (s *store) close() {
 	s.delays = map[delayKey]*delayQueue{}
 	s.lock.Unlock()
 	// First, and without the lock: a send in progress uses what is kept.
+	// All are told before any is waited for, so that none goes on sending.
 	for _, q := range delays {
-		closeKept(q)
+		q.halt()
 	}
+	var stopping sync.WaitGroup
+	for _, q := range delays {
+		stopping.Go(func() { closeKept(q) })
+	}
+	stopping.Wait()
 
 	s.lock.Lock()
 	kept := s.kept

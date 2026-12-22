@@ -419,6 +419,8 @@ type Delivery struct {
 	Raw []byte
 	// The number of the step that sends it, from 1, or digestStep.
 	Step int
+	// Closed to end the waits of a delayed send. nil for any other.
+	stop <-chan struct{}
 }
 
 // A Deleter is a receiver that can take down what it posted.

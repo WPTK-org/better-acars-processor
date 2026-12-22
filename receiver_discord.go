@@ -79,13 +79,16 @@ type discordBucket struct {
 // There is one discordBucket per webhook URL.
 type discordKey string
 
-// discordWait sleeps unless the program is stopping. Tests replace it.
-var discordWait = func(d time.Duration) error {
+// discordWait sleeps unless the program is stopping or stop is closed. Tests
+// replace it.
+var discordWait = func(d time.Duration, stop <-chan struct{}) error {
 	select {
 	case <-time.After(d):
 		return nil
 	case <-shutdownContext.Done():
-		return shutdownContext.Err()
+		return &pendingError{shutdownContext.Err()}
+	case <-stop:
+		return &pendingError{errors.New("stopped while waiting for Discord's rate limit")}
 	}
 }
 
@@ -93,7 +96,7 @@ var discordWait = func(d time.Duration) error {
 // allow. Sends to one webhook take turns.
 // shortcut: each webhook is paced on its own; a global limit is only seen as a
 // 429 per webhook.
-func postToDiscord(s *store, req *http.Request) (reply []byte, err error) {
+func postToDiscord(s *store, req *http.Request, stop <-chan struct{}) (reply []byte, err error) {
 	bucket := keep(s, discordKey(req.URL.String()), func() *discordBucket { return &discordBucket{} })
 	bucket.lock.Lock()
 	defer bucket.lock.Unlock()
@@ -104,7 +107,7 @@ func postToDiscord(s *store, req *http.Request) (reply []byte, err error) {
 	if wait := time.Until(bucket.blockedUntil); wait > discordMaxWait {
 		return nil, &RetriableError{Err: errors.New("rate limited by Discord"), RetryAfter: wait}
 	} else if wait > 0 {
-		if err := discordWait(wait); err != nil {
+		if err := discordWait(wait, stop); err != nil {
 			return nil, err
 		}
 	}
@@ -427,7 +430,7 @@ func (d DiscordReceiver) Send(s *store, delivery Delivery) (string, error) {
 	req.Header.Add("Content-Type", "application/json")
 
 	log.Debug(Aside("%s: calling receiver", d.Name()))
-	reply, err := postToDiscord(s, req)
+	reply, err := postToDiscord(s, req, delivery.stop)
 	if err != nil {
 		return "", err
 	}

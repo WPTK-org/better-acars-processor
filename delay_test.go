@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -103,5 +104,55 @@ func TestDelayedSendChecksKillSwitch(t *testing.T) {
 	}
 	if n := len(f.all()); n != 0 {
 		t.Errorf("%d requests, want none", n)
+	}
+}
+
+// A stop ends the waits of a delayed send, on a retry and on Discord's rate
+// limit, and what was not sent is counted, the one in hand too.
+func TestStopEndsDelayedSends(t *testing.T) {
+	for name, c := range map[string]struct {
+		step   ReceiverStep
+		status int
+		header string
+	}{
+		"retry":   {delayedWebhook("", "1ms"), http.StatusTooManyRequests, "Retry-After"},
+		"discord": {ReceiverStep{Discord: DiscordReceiver{PublicationDelay: PublicationDelay{Delay: "1ms"}}}, http.StatusTooManyRequests, "Retry-After"},
+		"hanging": {delayedWebhook("", "1ms"), 0, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeServer(t)
+			release := make(chan struct{})
+			defer close(release)
+			f.respond = func(w http.ResponseWriter, _ *http.Request) {
+				if c.status == 0 {
+					<-release
+					return
+				}
+				w.Header().Set(c.header, "20")
+				w.WriteHeader(c.status)
+			}
+			step := c.step
+			if step.Webhook.Delay != "" {
+				step.Webhook.URL = f.URL
+			} else {
+				step.Discord.URL = f.URL
+			}
+			logs, state := captureLogs(t), newStore()
+			for range 2 {
+				if err := step.Send(state, Delivery{Message: receivedMessage(), Step: 1}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			<-f.requests
+			time.Sleep(100 * time.Millisecond)
+			start := time.Now()
+			state.close()
+			if took := time.Since(start); c.status != 0 && took > 2*time.Second {
+				t.Errorf("the stop took %s", took)
+			}
+			if !strings.Contains(logs.String(), "dropped 2 delayed messages") {
+				t.Errorf("the log lacks the count: %s", logs.String())
+			}
+		})
 	}
 }

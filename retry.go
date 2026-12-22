@@ -26,8 +26,8 @@ func (e *pendingError) Unwrap() error { return e.err }
 
 // sendWithRetry calls send, and again while it fails in a way that is worth
 // it, within the retry budget. If it still does at the end, or the program is
-// stopping, the error is a *pendingError.
-func sendWithRetry(repeatable bool, send func() error) error {
+// stopping or stop is closed, the error is a *pendingError. stop may be nil.
+func sendWithRetry(repeatable bool, stop <-chan struct{}, send func() error) error {
 	var waited time.Duration
 	for attempt := 0; ; attempt++ {
 		err := send()
@@ -50,6 +50,8 @@ func sendWithRetry(repeatable bool, send func() error) error {
 		log.Debug(Aside("send failed, trying again in %s: %s", wait, err))
 		select {
 		case <-shutdownContext.Done():
+			return &pendingError{err}
+		case <-stop:
 			return &pendingError{err}
 		case <-time.After(wait):
 		}

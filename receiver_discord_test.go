@@ -173,7 +173,7 @@ func useDiscordClock(t *testing.T) *[]time.Duration {
 	t.Helper()
 	old := discordWait
 	waits := &[]time.Duration{}
-	discordWait = func(d time.Duration) error {
+	discordWait = func(d time.Duration, _ <-chan struct{}) error {
 		*waits = append(*waits, d)
 		return nil
 	}

@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"maps"
+	"sync/atomic"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -38,8 +41,9 @@ type delayKey struct {
 }
 
 type delayedSend struct {
-	due  time.Time
-	send func() error
+	due time.Time
+	// send ends its waits when stop is closed.
+	send func(stop <-chan struct{}) error
 }
 
 // delayQueue sends one receiver's messages in the order they came, each once
@@ -48,7 +52,11 @@ type delayedSend struct {
 type delayQueue struct {
 	name    string
 	waiting chan delayedSend
-	stop    chan struct{}
+	// Done once the queue is told to stop.
+	ctx  context.Context
+	halt context.CancelFunc
+	// Set while run holds a message that has not been sent.
+	holding atomic.Bool
 	// Closed when run returns.
 	done    chan struct{}
 	dropped int
@@ -58,9 +66,9 @@ func newDelayQueue(name string) *delayQueue {
 	q := &delayQueue{
 		name:    name,
 		waiting: make(chan delayedSend, delayQueueSize),
-		stop:    make(chan struct{}),
 		done:    make(chan struct{}),
 	}
+	q.ctx, q.halt = context.WithCancel(context.Background())
 	go q.run()
 	return q
 }
@@ -70,27 +78,28 @@ func (q *delayQueue) run() {
 	for {
 		var next delayedSend
 		select {
-		case <-q.stop:
-			q.drop(0)
+		case <-q.ctx.Done():
 			return
 		case next = <-q.waiting:
 		}
+		q.holding.Store(true)
 		select {
-		case <-q.stop:
-			q.drop(1)
-			return
+		case <-q.ctx.Done():
 		case <-time.After(time.Until(next.due)):
 		}
-		if err := next.send(); err != nil {
+		// Both may have been ready.
+		if q.ctx.Err() != nil {
+			return
+		}
+		if err := next.send(q.ctx.Done()); err != nil {
+			var pending *pendingError
+			// Cut short by the stop, so it counts as dropped.
+			if errors.As(err, &pending) && q.ctx.Err() != nil {
+				return
+			}
 			log.Warn(Attention("error sending to %s after its delay: %s", q.name, err))
 		}
-	}
-}
-
-// drop counts what a stop leaves unsent: held more than what waits.
-func (q *delayQueue) drop(held int) {
-	if n := held + len(q.waiting); n > 0 {
-		log.Warn(Attention("%s: stopping, dropped %d delayed messages", q.name, n))
+		q.holding.Store(false)
 	}
 }
 
@@ -104,15 +113,23 @@ func (q *delayQueue) add(d delayedSend) {
 	}
 }
 
-// Close stops the queue, waiting a while for a send in progress.
-func (q *delayQueue) Close() error {
-	close(q.stop)
+// Close stops the queue, waiting a while for a send in progress, and logs how
+// many messages that leaves unsent.
+func (q *delayQueue) Close() (err error) {
+	q.halt()
 	select {
 	case <-q.done:
-		return nil
 	case <-time.After(cancelGrace):
-		return fmt.Errorf("%s: a delayed send did not end", q.name)
+		err = fmt.Errorf("%s: a delayed send did not end", q.name)
 	}
+	n := len(q.waiting)
+	if q.holding.Load() {
+		n++
+	}
+	if n > 0 {
+		log.Warn(Attention("%s: stopping, dropped %d delayed messages", q.name, n))
+	}
+	return err
 }
 
 // later queues a send for the delayed receiver key. Once the store is closed
@@ -137,7 +154,10 @@ func (s *store) later(key delayKey, name string, d delayedSend) {
 func hold(s *store, a Receiver, d Delivery, wait time.Duration) {
 	d.Message = maps.Clone(d.Message)
 	s.later(delayKey{d.Step, a.info().block}, a.Name(), delayedSend{
-		due:  time.Now().Add(wait),
-		send: func() error { return sendTo(s, a, d) },
+		due: time.Now().Add(wait),
+		send: func(stop <-chan struct{}) error {
+			d.stop = stop
+			return sendTo(s, a, d)
+		},
 	})
 }
