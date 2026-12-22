@@ -76,6 +76,8 @@ an existing config behaves as before.
   regexes, with labels to skip and phrases to leave out. `RequireTerms` and the
   other old text options are unchanged.
 - New filter options `MinTextLength` and `MaxTextLength`, in characters.
+- New `DatabaseFlags` on `Tar1090` and `ADSBProviders`, and `Military` and
+  `Interesting` filter options. They know only aircraft the database lists.
 
 
 ## 3.0.0

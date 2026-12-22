@@ -364,6 +364,10 @@ Steps:
             EmergencyStatus:
                 - general
                 - minfuel
+            # Only process messages from aircraft the receiver's database marks as military (false: only others). Requires an annotator with DatabaseFlags on.
+            Military: true
+            # Only process messages from aircraft the database marks as interesting (false: only others). Requires an annotator with DatabaseFlags on.
+            Interesting: true
             # Only process messages that have at least this many valid dictionary words in a row.
             DictionaryPhraseLengthMinimum: 5
             # Only process messages that have common freetext terms in them. This also looks for messages that start with DISP since just containing DISP is not effective for fiding non-automated messages.
@@ -445,6 +449,8 @@ Steps:
             PublicURL: ""
             # Geolocation to use for distance calculations (LAT,LON).
             ReferenceGeolocation: 35.6244416,139.7753782
+            # Add Military, Interesting, PIA and LADD from tar1090's aircraft database.
+            DatabaseFlags: false
             # Only provide these fields to future steps.
             SelectedFields:
                 - ACARSProcessor.ADSBExchangeLink
@@ -484,9 +490,12 @@ Steps:
                 - Tar1090Annotator.GoogleMapsLink
                 - Tar1090Annotator.GroundSpeedKnots
                 - Tar1090Annotator.Hex
+                - Tar1090Annotator.Interesting
+                - Tar1090Annotator.LADD
                 - Tar1090Annotator.Latitude
                 - Tar1090Annotator.Longitude
                 - Tar1090Annotator.MessageCount
+                - Tar1090Annotator.Military
                 - Tar1090Annotator.NACP
                 - Tar1090Annotator.NACV
                 - Tar1090Annotator.NICBarometric
@@ -495,6 +504,7 @@ Steps:
                 - Tar1090Annotator.NavQNH
                 - Tar1090Annotator.NavigationIntegrityCategory
                 - Tar1090Annotator.OSMLink
+                - Tar1090Annotator.PIA
                 - Tar1090Annotator.RSSISignalPowerdBm
                 - Tar1090Annotator.RadiusOfContainment
                 - Tar1090Annotator.Registration
@@ -625,6 +635,8 @@ Steps:
                   APIKeyHeader: ""
             # Geolocation to use for distance calculations (LAT,LON).
             ReferenceGeolocation: 35.6244416,139.7753782
+            # Add Military, Interesting, PIA and LADD, from the service's aircraft database.
+            DatabaseFlags: false
             # Only provide these fields to future steps.
             SelectedFields:
                 - ACARSProcessor.ADSBExchangeLink
@@ -665,9 +677,12 @@ Steps:
                 - ADSBProvidersAnnotator.GoogleMapsLink
                 - ADSBProvidersAnnotator.GroundSpeedKnots
                 - ADSBProvidersAnnotator.Hex
+                - ADSBProvidersAnnotator.Interesting
+                - ADSBProvidersAnnotator.LADD
                 - ADSBProvidersAnnotator.Latitude
                 - ADSBProvidersAnnotator.Longitude
                 - ADSBProvidersAnnotator.MessageCount
+                - ADSBProvidersAnnotator.Military
                 - ADSBProvidersAnnotator.NACP
                 - ADSBProvidersAnnotator.NACV
                 - ADSBProvidersAnnotator.NICBarometric
@@ -676,6 +691,7 @@ Steps:
                 - ADSBProvidersAnnotator.NavQNH
                 - ADSBProvidersAnnotator.NavigationIntegrityCategory
                 - ADSBProvidersAnnotator.OSMLink
+                - ADSBProvidersAnnotator.PIA
                 - ADSBProvidersAnnotator.RSSISignalPowerdBm
                 - ADSBProvidersAnnotator.RadiusOfContainment
                 - ADSBProvidersAnnotator.Registration

@@ -165,7 +165,8 @@ step, limits which fields later steps get. A `Filter` step may hold only
   `FromAircraft`, `AboveSignaldB`, `BelowSignaldB`
 - the aircraft, after an ADS-B annotator: `AboveDistanceNm`, `BelowDistanceNm`,
   `AboveDistanceMi`, `BelowDistanceMi`, `Emergency`, `Squawks`,
-  `EmergencyStatus`
+  `EmergencyStatus`, `Military`, `Interesting` (the last two with
+  `DatabaseFlags: true` on `Tar1090` or `ADSBProviders`)
 - reception: `MaximumDecodeErrors`, `MaximumGarbledShare`
 - repeats and age: `PreviousMessageSimilarity`, `DuplicateWindowSeconds`,
   `MaxAgeSeconds`

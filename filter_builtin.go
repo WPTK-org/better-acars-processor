@@ -148,6 +148,10 @@ type BuiltinFilter struct {
 	Squawks []string `json:",omitempty" default:"[7500,7600,7700]"`
 	// Only process messages from aircraft reporting one of these emergency states: none, general, lifeguard, minfuel, nordo, unlawful, downed or reserved. Requires ADS-B or tar1090.
 	EmergencyStatus []string `json:",omitempty" default:"[general,minfuel]"`
+	// Only process messages from aircraft the receiver's database marks as military (false: only others). Requires an annotator with DatabaseFlags on.
+	Military *bool `json:",omitempty" default:"true"`
+	// Only process messages from aircraft the database marks as interesting (false: only others). Requires an annotator with DatabaseFlags on.
+	Interesting *bool `json:",omitempty" default:"true"`
 	// Only process messages that have at least this many valid dictionary words in a row.
 	DictionaryPhraseLengthMinimum int `json:",omitempty" default:"5"`
 	// Only process messages that have common freetext terms in them. This also looks for messages that start with DISP since just containing DISP is not effective for fiding non-automated messages.
