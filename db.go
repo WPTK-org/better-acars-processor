@@ -161,6 +161,7 @@ func startQueue(ctx context.Context) (*messageQueue, error) {
 	q.stopping = ctx.Done()
 	startWorkers(ctx, &q.running, q.messages, newPipeline(config.Steps, q.state).process)
 	q.running.Go(func() { pruneLoop(ctx) })
+	q.running.Go(func() { logStats(ctx, q) })
 	q.running.Go(func() { q.feed(ctx) })
 	return q, nil
 }

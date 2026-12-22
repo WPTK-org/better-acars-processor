@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 
@@ -69,6 +70,7 @@ func work(ctx context.Context, apm chan APMessageQeueueItem, process processor) 
 func recoverProcessing(message APMessageQeueueItem, process processor) (unsent bool) {
 	defer func() {
 		if r := recover(); r != nil {
+			panics.Add(1)
 			log.Error(Attention("panic while processing a message, skipping it: %v\n%s", r, debug.Stack()))
 		}
 	}()
@@ -125,6 +127,9 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 			}
 			if filter {
 				filtered = true
+				// The name ends in the reason, which is not for counting.
+				module, _, _ := strings.Cut(name, "(")
+				filteredBy.add(stepModule{stepNum, module})
 				stopped = Content(" in step %d by ", stepNum) + Emphasised(name)
 				break
 			}
@@ -140,6 +145,9 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 				log.Warn(Attention("error sending to receivers in step number %d: %s", stepNum, err))
 			}
 		}
+	}
+	if !filtered {
+		finished.Add(1)
 	}
 	mt := GetAPMessageCommonFieldAsString(message.APMessage, "MessageText")
 	var textPreview string

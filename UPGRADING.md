@@ -14,6 +14,11 @@ release leaves it alone. Any other `v*` tag name fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Unreleased: replay, stats and health
+
+- A summary of the counts since the start (received, skipped, dropped, filtered,
+  finished, sent, failed, queued) is logged every 10 minutes.
+
 ## Unreleased: one message path
 
 - The startup warning that a webhook template "puts a value in without json" no
