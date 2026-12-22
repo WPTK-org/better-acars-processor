@@ -156,3 +156,35 @@ func TestStopEndsDelayedSends(t *testing.T) {
 		})
 	}
 }
+
+// A delayed send that may work later is queued again, three tries in all.
+func TestDelayedSendIsTriedAgain(t *testing.T) {
+	noRetryWait(t)
+	f := newFakeServer(t)
+	f.respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) }
+	logs, state := captureLogs(t), newStore()
+	start := time.Now()
+	if err := delayedWebhook(f.URL, "100ms").Send(state, Delivery{Message: receivedMessage(), Step: 1}); err != nil {
+		t.Fatal(err)
+	}
+	// Each try makes the request and three retries of it.
+	for range maxSendStarts * (len(retryDelays) + 1) {
+		select {
+		case <-f.requests:
+		case <-time.After(5 * time.Second):
+			t.Fatal("not tried again")
+		}
+	}
+	// Every try waits out the delay again.
+	if took := time.Since(start); took < maxSendStarts*100*time.Millisecond {
+		t.Errorf("tried %d times in %s", maxSendStarts, took)
+	}
+	time.Sleep(200 * time.Millisecond)
+	state.close()
+	if n, want := len(f.all()), maxSendStarts*(len(retryDelays)+1); n != want {
+		t.Errorf("%d requests, want %d", n, want)
+	}
+	if !strings.Contains(logs.String(), "giving up") {
+		t.Errorf("giving up was not logged: %s", logs.String())
+	}
+}

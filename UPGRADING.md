@@ -41,8 +41,8 @@ The tagged commit must be on `main`. Release notes are in
 - New receiver setting `Delay`, such as `5m`, holds each message that long
   before it is sent. Held messages are in memory only: those still waiting at a
   stop are dropped and counted in the log, and at most 5000 wait per receiver.
-  A send that fails after its delay is logged, not tried again at the next
-  start. The kill switch is checked when the message is sent.
+  A delayed send that fails in a way worth trying again is queued again, three
+  tries in all, each after the delay; it is not tried again at the next start. The kill switch is checked when the message is sent.
 - New `MapURL` setting on `Discord` (with `Embed` on) and `Mastodon`: a static
   map address with `{lat}` and `{lon}`, shown with messages that have a position.
   There is no default, and the service you name receives aircraft positions.

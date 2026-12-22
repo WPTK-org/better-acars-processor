@@ -11,7 +11,10 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-// PublicationDelay holds a receiver's messages back before they are sent.
+// PublicationDelay holds a receiver's messages back before they are sent. A
+// send that fails in a way worth trying again is queued again behind the others
+// and is due after Delay once more, maxSendStarts tries in all. That is in
+// memory only: nothing of it is left for the next start.
 type PublicationDelay struct {
 	// How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
 	Delay string `json:",omitempty" jsonschema:"example=5m,default=0s" default:"0s"`
@@ -42,6 +45,9 @@ type delayKey struct {
 
 type delayedSend struct {
 	due time.Time
+	// The delay it was held for, and how often sending it has failed.
+	wait  time.Duration
+	tries int
 	// send ends its waits when stop is closed.
 	send func(stop <-chan struct{}) error
 }
@@ -98,8 +104,25 @@ func (q *delayQueue) run() {
 				return
 			}
 			log.Warn(Attention("error sending to %s after its delay: %s", q.name, err))
+			if pending != nil {
+				q.again(next)
+			}
 		}
 		q.holding.Store(false)
+	}
+}
+
+// again queues a send that failed once more, unless it has had its tries.
+func (q *delayQueue) again(d delayedSend) {
+	if d.tries++; d.tries >= maxSendStarts {
+		log.Error(Attention("%s: a delayed message could not be sent in %d tries, giving up on it", q.name, d.tries))
+		return
+	}
+	d.due = time.Now().Add(d.wait)
+	select {
+	case q.waiting <- d:
+	default:
+		log.Warn(Attention("%s: %d messages are already waiting, dropped one that was to be tried again", q.name, delayQueueSize))
 	}
 }
 
@@ -156,7 +179,8 @@ func hold(s *store, a Receiver, d Delivery, wait time.Duration) {
 	// Sent from the queue's goroutine, after the message is finished with.
 	d.skipped = nil
 	s.later(delayKey{d.Step, a.info().block}, a.Name(), delayedSend{
-		due: time.Now().Add(wait),
+		due:  time.Now().Add(wait),
+		wait: wait,
 		send: func(stop <-chan struct{}) error {
 			d.stop = stop
 			return sendTo(s, a, d)
