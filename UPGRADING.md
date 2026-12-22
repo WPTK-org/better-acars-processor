@@ -34,3 +34,7 @@ The tagged commit must be on `main`. Release notes are in
   (or use `./schema.json`).
 - If you build from source, the Go module path is
   `github.com/WPTK-org/better-acars-processor/v3`.
+- The SQLite database now runs in WAL mode. While the program runs, `-wal` and
+  `-shm` files sit beside `messages.db`; copy all three, or stop the program
+  first, when backing it up. An existing v2.0.3 database is used as it is. To go
+  back to upstream, stop this program cleanly first so the WAL file is folded in.
