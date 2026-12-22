@@ -23,7 +23,7 @@ const (
 )
 
 type ADSBdbAnnotator struct {
-	// Look up the aircraft, and the route of its flight, at adsbdb.com. The registration or ICAO address and the callsign are sent to it. Routes may not be copied or published: see THIRD_PARTY_DATA.md.
+	// Look up the aircraft, and the route of its flight, at adsbdb.com. The registration or ICAO address and the callsign are sent to it. Routes may not be copied or published: receivers marked Public are not sent the ADSBdbAnnotator.Route fields, and what else gets them is up to you, see THIRD_PARTY_DATA.md.
 	Enabled bool `json:",omitempty" jsonschema:"required" default:"true"`
 	// Base URL, if not adsbdb's own.
 	URL string `json:",omitempty"`

@@ -65,7 +65,9 @@ The first release of this fork, from upstream's v2.0.3. Read
 - `Transport: tcp-listen` and `udp-listen`, and `ACARSHub.Additional`
   connections.
 - Annotators `ADSBProviders`, `ADSBdb` and `Airline`, map links, the tar1090
-  `PublicURL` setting and lookup caches.
+  `PublicURL` setting and lookup caches. Receivers marked `Public` are not sent
+  the `ADSBdbAnnotator.Route` fields, as adsbdb does not allow its routes to be
+  published.
 - An example Docker Compose setup, webhook recipes and a sizing guide.
 - Receivers `Apprise`, `Bluesky`, `Forward`, `JSONLines`, `Matrix`, `MQTT` (with
   Home Assistant discovery) and `Telegram`.
