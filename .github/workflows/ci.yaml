@@ -125,7 +125,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-go@v7.1.0
+      # The cache is safe here: a snapshot publishes nothing, and the release
+      # workflow builds without it.
+      - uses: actions/setup-go@v7.1.0 # zizmor: ignore[cache-poisoning]
         with:
           go-version-file: go.mod
       # A snapshot builds what a release would and publishes nothing, so a
