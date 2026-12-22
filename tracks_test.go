@@ -292,3 +292,20 @@ func TestTracksPrunedWhenOff(t *testing.T) {
 		t.Error("left:", left)
 	}
 }
+
+func TestSightingKeepsFirstDecodedPosition(t *testing.T) {
+	m := APMessage{
+		ACARSProcessorPrefix + "DecodedLatitude":       30.5,
+		ACARSProcessorPrefix + "DecodedLongitude":      -81.5,
+		ACARSProcessorPrefix + "DecodedAltitudeFeet":   36000,
+		ACARSProcessorPrefix + "DecodedPositionSource": "ADS-C",
+	}
+	var s sighting
+	s.read(m)
+	delete(m, ACARSProcessorPrefix+"DecodedAltitudeFeet")
+	delete(m, ACARSProcessorPrefix+"DecodedPositionSource")
+	s.read(m)
+	if s.decoded.Source != "ADS-C" || s.decoded.AltitudeFeet == nil {
+		t.Errorf("trimmed message replaced the position: %+v", s.decoded)
+	}
+}

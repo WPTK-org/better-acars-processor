@@ -78,7 +78,9 @@ func (s *sighting) read(m APMessage) {
 		}
 		return newPosition(latitude, longitude, source)
 	}
-	if p := position("DecodedLatitude", "DecodedLongitude", GetAPMessageCommonFieldAsString(m, "DecodedPositionSource")); p != nil {
+	// Only the message gives this one, so the first reading is the whole one:
+	// SelectedFields may since have dropped the source or the altitude.
+	if p := position("DecodedLatitude", "DecodedLongitude", GetAPMessageCommonFieldAsString(m, "DecodedPositionSource")); p != nil && s.decoded == nil {
 		if feet, ok := m[ACARSProcessorPrefix+"DecodedAltitudeFeet"].(int); ok {
 			p.AltitudeFeet = &feet
 		}
