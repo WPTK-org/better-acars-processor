@@ -46,8 +46,8 @@ type SingleAircraftPosition struct {
 		FlightNumber                                  string   `json:"flight"`
 		AircraftTailCode                              string   `json:"r"`
 		AircraftModel                                 string   `json:"t"`
-		AltimeterBarometerFeet                        altitude `json:"alt_baro"`
-		AltimeterGeometricFeet                        int64    `json:"alt_geom"`
+		AltimeterBarometerFeet                        altitude `json:"alt_baro" ap:"AircraftBarometerAltitudeFeet"`
+		AltimeterGeometricFeet                        float64  `json:"alt_geom" ap:"AircraftAltitudeFeet"`
 		GroundSpeedKnots                              float64  `json:"gs"`
 		TrueGroundTrack                               float64  `json:"track"`
 		AltimeterBarometerRateOfChangeFeet            int64    `json:"baro_rate"`
@@ -62,7 +62,7 @@ type SingleAircraftPosition struct {
 		RadiusOfContainment                           float64  `json:"rc"`
 		SecondsSincePositionUpdated                   float64  `json:"seen_pos"`
 		Version                                       float64  `json:"version"`
-		NavigationIntegrityCategoryBarometricAltitude float64  `json:"nic_baro" ap:"AircraftAltitudeFeet"`
+		NavigationIntegrityCategoryBarometricAltitude float64  `json:"nic_baro"`
 		NavigationalPositionAccuracy                  float64  `json:"nac_p"`
 		NavigationalVelocityAccuracy                  float64  `json:"nac_v"`
 		SourceIntegrityLevel                          float64  `json:"sil"`

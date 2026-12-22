@@ -189,3 +189,18 @@ func TestTar1090URL(t *testing.T) {
 		}
 	}
 }
+
+// alt_geom is the altitude; nic_baro is an integrity flag.
+func TestADSBExchangeAltitude(t *testing.T) {
+	pointADSBAt(t, serveJSON(t, `{"ac":[{"r":"N00001","alt_geom":35100,"alt_baro":35000,"nic_baro":1}]}`))
+	m, err := ADSBExchangeAnnotator{APIKey: "made-up"}.Annotate(receivedMessage())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m[ACARSProcessorPrefix+"AircraftAltitudeFeet"]; got != 35100.0 {
+		t.Errorf("altitude = %#v, want 35100", got)
+	}
+	if got := m[ACARSProcessorPrefix+"AircraftBarometerAltitudeFeet"]; got != int64(35000) {
+		t.Errorf("barometer altitude = %#v, want 35000", got)
+	}
+}
