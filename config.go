@@ -138,7 +138,25 @@ func checkOptions(c Config) (errs error) {
 			}
 		}
 	}
+	errs = errors.Join(errs, checkOpenSkyIsPrivate(c))
 	return errs
+}
+
+// checkOpenSkyIsPrivate refuses a config that would post OpenSky's data where
+// anyone can read it, which its terms do not allow.
+func checkOpenSkyIsPrivate(c Config) error {
+	public := false
+	for _, step := range c.Steps {
+		for _, r := range step.Send.modules() {
+			public = public || r.Configured() && r.isPublic()
+		}
+	}
+	for i, step := range c.Steps {
+		if a := step.Annotate.OpenSky; public && a.Enabled && !a.AllowPublicRepost {
+			return fmt.Errorf("step %d: OpenSky's terms do not allow its data to be passed on, and a receiver is Public: remove it, or set AllowPublicRepost: true in OpenSky if you have their permission", i+1)
+		}
+	}
+	return nil
 }
 
 func isWebAddress(s string) bool {
@@ -545,6 +563,8 @@ type AnnotateStep struct {
 	Airline AirlineAnnotator
 	// Look up the aircraft and its flight's route at adsbdb.com.
 	ADSBdb ADSBdbAnnotator
+	// Look up the aircraft's position at the OpenSky Network.
+	OpenSky OpenSkyAnnotator
 	// Look up the aircraft in the downloaded tar1090-db database.
 	AircraftDB AircraftDBAnnotator
 	// Look up US aircraft in the downloaded FAA aircraft registry.
