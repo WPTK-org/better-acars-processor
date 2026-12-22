@@ -83,7 +83,9 @@ The tagged commit must be on `main`. Release notes are in
 - Without `-c`, a `config.yaml` beside the program is used when the working
   folder has none.
 - A relative `SQLiteDatabasePath` still names an existing file from the working
-  folder. A new database is created relative to the config file's folder.
+  folder. A new database at a relative path is now created relative to the
+  config file's folder, so Docker users with a mounted data folder should use an
+  absolute `SQLiteDatabasePath` (an existing database is still found).
 - `AboveSignaldB: 0` and `BelowSignaldB: 0` are now used. They were ignored.
 
 ## Unreleased: outside calls, receivers and lookups
