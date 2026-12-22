@@ -13,6 +13,7 @@ import (
 func TestColorOutput(t *testing.T) {
 	old := stderrIsTerminal
 	t.Cleanup(func() { stderrIsTerminal = old })
+	t.Setenv("NO_COLOR", "") // the machine running the tests may set it
 	yes, no := true, false
 	for _, c := range []struct {
 		set      *bool
