@@ -551,6 +551,8 @@ type AnnotateStep struct {
 	FAA FAAAnnotator
 	// Name the airports the message text mentions.
 	Airports AirportsAnnotator
+	// Add the weather at the destination.
+	Weather WeatherAnnotator
 }
 
 // PublicPosting marks a receiver that anyone can read.

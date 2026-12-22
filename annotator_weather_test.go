@@ -1,0 +1,64 @@
+package main
+
+import (
+	"io"
+	"net/http"
+	"testing"
+)
+
+func TestWeather(t *testing.T) {
+	f := newFakeServer(t)
+	f.respond = func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Query().Get("ids") != "KJFK":
+			w.WriteHeader(http.StatusNoContent)
+		case r.URL.Path == "/api/data/metar":
+			_, _ = io.WriteString(w, `[{"rawOb":"METAR KJFK made up","fltCat":"VFR"}]`)
+		case r.URL.Path == "/api/data/taf":
+			_, _ = io.WriteString(w, `[{"rawTAF":"TAF KJFK made up"}]`)
+		}
+	}
+	a, s := WeatherAnnotator{Enabled: true, TAF: true, URL: f.URL}, newStore()
+	to := func(code string) APMessage { return APMessage{ACARSProcessorPrefix + "DestinationAirport": code} }
+	for range 2 {
+		got, err := a.Annotate(s, to("kjfk"))
+		if err != nil || got[a.Name()+".METAR"] != "METAR KJFK made up" || got[a.Name()+".TAF"] != "TAF KJFK made up" ||
+			got[a.Name()+".FlightCategory"] != "VFR" || got[a.Name()+".Station"] != "KJFK" || got[a.Name()+".Source"] != "message" {
+			t.Errorf("%v %v", got, err)
+		}
+	}
+	// No data, kept too.
+	s2 := newStore()
+	for range 2 {
+		if got, err := a.Annotate(s2, to("ZZZZ")); err != nil || len(got) != 1 {
+			t.Errorf("no data: %v %v", got, err)
+		}
+	}
+	if n := len(f.all()); n != 4 {
+		t.Errorf("%d requests, want 2 for each station", n)
+	}
+	if ua := f.all()[0].Header.Get("User-Agent"); ua != WebhookUserAgent {
+		t.Errorf("user agent %q", ua)
+	}
+	// Nothing to ask about.
+	for _, code := range []string{"", "JFK", "K1A2", "KJFK,EGLL"} {
+		if got, _ := a.Annotate(s, to(code)); len(got) != 1 {
+			t.Errorf("%q: %v", code, got)
+		}
+	}
+}
+
+func TestWeatherStation(t *testing.T) {
+	m := APMessage{"AirportsAnnotator.ICAO": "EGLL, KBOS"}
+	if station, source := weatherStation(m); station != "EGLL" || source != "message text" {
+		t.Error(station, source)
+	}
+	m["ADSBdbAnnotator.Route.Destination.ICAOCode"] = "KMIA"
+	if station, source := weatherStation(m); station != "KMIA" || source != "ADSBdb route" {
+		t.Error(station, source)
+	}
+	m[ACARSProcessorPrefix+"DestinationAirport"] = "KATL"
+	if station, _ := weatherStation(m); station != "KATL" {
+		t.Error(station)
+	}
+}

@@ -90,6 +90,7 @@ Whatever you publish from them is under their terms.
 | [adsb.lol](https://www.adsb.lol/docs/open-data/api/) | `ADSBProviders` | Data under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). 500 requests a day without a key, 7,200 with a feeder's | adsb.lol |
 | [airplanes.live](https://airplanes.live/) | `ADSBProviders` | Its terms could not be read. Others report non-commercial use, one request a second, and since 2026 answers only to people who feed it | airplanes.live |
 | [adsb.fi](https://github.com/adsbfi/opendata) | `ADSBProviders` | Personal, non-commercial use only; one request a second; cite adsb.fi with a link | [adsb.fi](https://adsb.fi) |
+| [aviationweather.gov](https://aviationweather.gov/data/api/) | `Weather` | US National Weather Service data. At most 100 requests a minute. An airport code is sent | NOAA / NWS Aviation Weather Center |
 | [adsbdb](https://www.adsbdb.com/) | `ADSBdb` | See below | adsbdb |
 | [planespotters.net](https://www.planespotters.net/photo/api) | Photo links | Its photo API terms | The photographer and planespotters.net |
 
@@ -100,6 +101,9 @@ service that fails or does not answer in time is left alone for a minute.
 
 The `ADSBProvidersAnnotator.Credit` and `ADSBdbAnnotator.Credit` fields hold the
 credit of the answer in hand. If you publish it, include that field.
+
+The `WeatherAnnotator` fields name an airport. When `WeatherAnnotator.Source`
+is `ADSBdb route`, that airport is adsbdb's route data, below.
 
 ### adsbdb routes
 

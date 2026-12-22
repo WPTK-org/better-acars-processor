@@ -452,3 +452,11 @@
 - AirportsAnnotator.IATA
 - AirportsAnnotator.ICAO
 - AirportsAnnotator.Names
+
+### WeatherAnnotator
+
+- WeatherAnnotator.FlightCategory
+- WeatherAnnotator.METAR
+- WeatherAnnotator.Source
+- WeatherAnnotator.Station
+- WeatherAnnotator.TAF

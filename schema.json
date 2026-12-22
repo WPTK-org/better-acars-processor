@@ -757,6 +757,10 @@
         "Airports": {
           "$ref": "#/$defs/AirportsAnnotator",
           "description": "Name the airports the message text mentions."
+        },
+        "Weather": {
+          "$ref": "#/$defs/WeatherAnnotator",
+          "description": "Add the weather at the destination."
         }
       },
       "additionalProperties": false,
@@ -1563,7 +1567,12 @@
               "VDLM2Message.VDL2.SignalLevel",
               "VDLM2Message.VDL2.Station",
               "VDLM2Message.VDL2.Timestamp.Microseconds",
-              "VDLM2Message.VDL2.Timestamp.UnixTimestamp"
+              "VDLM2Message.VDL2.Timestamp.UnixTimestamp",
+              "WeatherAnnotator.FlightCategory",
+              "WeatherAnnotator.METAR",
+              "WeatherAnnotator.Source",
+              "WeatherAnnotator.Station",
+              "WeatherAnnotator.TAF"
             ]
           ]
         },
@@ -1926,7 +1935,12 @@
             "VDLM2Message.VDL2.SignalLevel",
             "VDLM2Message.VDL2.Station",
             "VDLM2Message.VDL2.Timestamp.Microseconds",
-            "VDLM2Message.VDL2.Timestamp.UnixTimestamp"
+            "VDLM2Message.VDL2.Timestamp.UnixTimestamp",
+            "WeatherAnnotator.FlightCategory",
+            "WeatherAnnotator.METAR",
+            "WeatherAnnotator.Source",
+            "WeatherAnnotator.Station",
+            "WeatherAnnotator.TAF"
           ]
         },
         "EmbedColorGradientSteps": {
@@ -2751,6 +2765,44 @@
       "type": "object",
       "required": [
         "Port"
+      ]
+    },
+    "WeatherAnnotator": {
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "description": "Add the latest METAR, from aviationweather.gov, for the message's destination: the one it names itself, else the one of the ADSBdb route, else the first airport the Airports annotator found. The airport's ICAO code is sent there. Put this annotator in the same step as those, or a later one."
+        },
+        "TAF": {
+          "type": "boolean",
+          "description": "Also add the forecast (TAF).",
+          "default": false
+        },
+        "URL": {
+          "type": "string",
+          "description": "Base URL, if not aviationweather.gov's."
+        },
+        "SelectedFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only provide these fields to future steps.",
+          "examples": [
+            [
+              "WeatherAnnotator.FlightCategory",
+              "WeatherAnnotator.METAR",
+              "WeatherAnnotator.Source",
+              "WeatherAnnotator.Station",
+              "WeatherAnnotator.TAF"
+            ]
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Enabled"
       ]
     },
     "WebHookReceiver": {

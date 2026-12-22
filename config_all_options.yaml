@@ -709,6 +709,21 @@ Steps:
                 - AirportsAnnotator.IATA
                 - AirportsAnnotator.ICAO
                 - AirportsAnnotator.Names
+        # Add the weather at the destination.
+        Weather:
+            # Add the latest METAR, from aviationweather.gov, for the message's destination: the one it names itself, else the one of the ADSBdb route, else the first airport the Airports annotator found. The airport's ICAO code is sent there. Put this annotator in the same step as those, or a later one.
+            Enabled: true
+            # Also add the forecast (TAF).
+            TAF: false
+            # Base URL, if not aviationweather.gov's.
+            URL: ""
+            # Only provide these fields to future steps.
+            SelectedFields:
+                - WeatherAnnotator.FlightCategory
+                - WeatherAnnotator.METAR
+                - WeatherAnnotator.Source
+                - WeatherAnnotator.Station
+                - WeatherAnnotator.TAF
       # Send the message to one or more receivers in this step
       Send:
         # Send messages through an Apprise API server, which can notify many services.
