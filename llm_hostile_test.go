@@ -230,3 +230,32 @@ func TestSelectedFieldsDropLLMFields(t *testing.T) {
 		t.Errorf("%v", m)
 	}
 }
+
+// A live message that already waited longer than Timeout is not asked about, so
+// a backlog drains at full speed. A replay's waits are expected.
+func TestLLMBacklogGoesOnWithoutTheModel(t *testing.T) {
+	s := llmEnv(t, LLMSettings{})
+	server := fakeModel(t, no)
+	f, a := llmFilter(server.URL), llmAnnotator(server.URL)
+	f.Timeout, a.Timeout, f.Shadow = 1, 1, true
+	p := newPipeline([]ProcessingStep{{Filter: FilterStep{LLM: f}, Annotate: AnnotateStep{LLM: a}}}, s)
+	run := func(waited time.Duration) int {
+		before := len(server.all())
+		saved := &ACARSMessage{}
+		saved.CreatedAt = time.Now().Add(-waited)
+		m := receivedMessage()
+		m[ACARSProcessorPrefix+"MessageText"] = waited.String()
+		p.process(APMessageQeueueItem{Message: saved, APMessage: m})
+		return len(server.all()) - before
+	}
+	if n := run(2 * time.Second); n != 0 {
+		t.Errorf("an old message: %d requests", n)
+	}
+	if n := run(0); n != 2 {
+		t.Errorf("a new message: %d requests", n)
+	}
+	llmStateOf(s).report = func(string) {}
+	if n := run(time.Hour); n != 2 {
+		t.Errorf("in a replay: %d requests", n)
+	}
+}

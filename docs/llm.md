@@ -81,8 +81,11 @@ A model that is slow, down, or over a limit does not hold up the pipeline. The
 message goes on without AI: the filter keeps it unless `FilterOnFailure` is set,
 and the annotator adds nothing.
 
-- `Timeout` (10 seconds) is the longest a message waits, the wait for a turn
-  included.
+- `Timeout` (10 seconds) is the longest one call waits for its answer, the wait
+  for a turn included.
+- A live message that has already waited longer than `Timeout` since it arrived,
+  in the queue or on earlier steps, is not sent to the model, so a backlog
+  clears at full speed. A replay is exempt.
 - `ACARSProcessorSettings.LLM.MaxConcurrentCalls` (1) is how many calls run at
   once.
 - After 5 failed calls in a row, a model is asked at most once a minute until it

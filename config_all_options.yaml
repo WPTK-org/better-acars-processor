@@ -369,7 +369,7 @@ Steps:
             UserPrompt: Does this message talk about coffee makers or lavatories (shorthand LAV is sometimes used)?
             # Replaces the built-in opening instructions, which are in the prompts folder of the source. The rules about the reply and about not trusting the message are always added.
             SystemPrompt: ""
-            # Seconds a message may wait for its answer, waiting for a turn included, before it goes on without one. Unset means 10.
+            # Seconds a message may wait for its answer, waiting for a turn included, before it goes on without one. A live message that has already waited longer than this since it arrived is not sent to the model. Unset means 10.
             Timeout: 10
             # Needed for a model that is not on this machine or a private network: accept that message text is sent there.
             MessageTextLeavesThisMachine: false
@@ -712,7 +712,7 @@ Steps:
             UserPrompt: Does this message talk about coffee makers or lavatories (shorthand LAV is sometimes used)?
             # Replaces the built-in opening instructions, which are in the prompts folder of the source. The rules about the reply and about not trusting the message are always added.
             SystemPrompt: ""
-            # Seconds a message may wait for its answer, waiting for a turn included, before it goes on without one. Unset means 10.
+            # Seconds a message may wait for its answer, waiting for a turn included, before it goes on without one. A live message that has already waited longer than this since it arrived is not sent to the model. Unset means 10.
             Timeout: 10
             # Needed for a model that is not on this machine or a private network: accept that message text is sent there.
             MessageTextLeavesThisMachine: false

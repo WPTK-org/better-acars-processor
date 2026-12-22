@@ -43,7 +43,7 @@ type LLMEndpoint struct {
 	UserPrompt string `json:",omitempty" jsonschema:"required" default:"Does this message talk about coffee makers or lavatories (shorthand LAV is sometimes used)?"`
 	// Replaces the built-in opening instructions, which are in the prompts folder of the source. The rules about the reply and about not trusting the message are always added.
 	SystemPrompt string `json:",omitempty" default:""`
-	// Seconds a message may wait for its answer, waiting for a turn included, before it goes on without one. Unset means 10.
+	// Seconds a message may wait for its answer, waiting for a turn included, before it goes on without one. A live message that has already waited longer than this since it arrived is not sent to the model. Unset means 10.
 	Timeout int `json:",omitempty" jsonschema:"default=10,minimum=0" default:"10"`
 	// Needed for a model that is not on this machine or a private network: accept that message text is sent there.
 	MessageTextLeavesThisMachine bool `json:",omitempty" jsonschema:"default=false" default:"false"`
@@ -55,6 +55,9 @@ type LLMEndpoint struct {
 	MaxInputChars int `json:",omitempty" jsonschema:"default=4000,minimum=0" default:"4000"`
 	// Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.
 	MaxOutputTokens int `json:",omitempty" jsonschema:"default=0,minimum=0" default:"0"`
+
+	// When the message in hand arrived, which the pipeline sets.
+	received time.Time
 }
 
 const (
@@ -417,6 +420,12 @@ func (st *llmState) call(e LLMEndpoint, body []byte, maxTokens int) (string, err
 	timeout := llmTimeout
 	if e.Timeout > 0 {
 		timeout = time.Duration(e.Timeout) * time.Second
+	}
+	// Calls are made in the message workers: without this a slow model lets the
+	// queue back up until it drops messages. A replay reads no faster than it
+	// processes, so waits are expected there.
+	if st.report == nil && !e.received.IsZero() && time.Since(e.received) > timeout {
+		return "", fmt.Errorf("%w: the message has waited more than %s since it arrived", errNotAsked, timeout)
 	}
 	// Covers the wait for a turn too.
 	ctx, cancel := context.WithTimeout(shutdownContext, timeout)
