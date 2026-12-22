@@ -56,7 +56,7 @@ Everything here is off until you turn it on. See
 [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md) before using a new source.
 
 - New annotators `Airframes`, `AircraftDB`, `FAA`, `Airports`, `Weather` and
-  `GroundStation`: see the [README](README.md#annotators). The new
+  `GroundStation`: see the [configuration](docs/configuration.md#annotators). The new
   fields appear wherever a receiver sends every field.
 - `Weather` takes the destination from the message text, not the first airport
   named there.

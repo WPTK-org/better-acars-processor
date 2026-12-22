@@ -1,0 +1,14 @@
+# The config the README's recording runs. The webhook is made up: a dry run
+# sends nothing.
+ACARSProcessorSettings:
+  LogHideTimestamps: true
+Steps:
+  - Filter:
+      Builtin:
+        HasText: true
+  - Filter:
+      Builtin:
+        DictionaryPhraseLengthMinimum: 4
+  - Send:
+      Discord:
+        URL: https://discord.com/api/webhooks/0/example
