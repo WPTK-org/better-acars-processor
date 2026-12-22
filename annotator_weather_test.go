@@ -50,7 +50,7 @@ func TestWeather(t *testing.T) {
 
 func TestWeatherStation(t *testing.T) {
 	m := APMessage{"AirportsAnnotator.ICAO": "EGLL, KBOS"}
-	if station, source := weatherStation(m); station != "EGLL" || source != "message text" {
+	if station, source := weatherStation(m); station != "KBOS" || source != "message text" {
 		t.Error(station, source)
 	}
 	m["ADSBdbAnnotator.Route.Destination.ICAOCode"] = "KMIA"
@@ -75,5 +75,27 @@ func TestWeatherKeepsRoutesFromPublicReceivers(t *testing.T) {
 	m["AirportsAnnotator.ICAO"] = "EGLL"
 	if station, source := weatherStation(m); station != "EGLL" || source != "message text" {
 		t.Error(station, source)
+	}
+}
+
+// From the text, the destination is wanted, and a route names the origin first.
+func TestWeatherStationFromText(t *testing.T) {
+	for _, tc := range []struct{ text, found, want string }{
+		{"KJFK/KBOS", "KJFK, KBOS", "KBOS"},
+		{"FPN/RP:DA:KJFK:AA:EGLL:CR:KJFKEGLL", "KJFK, EGLL", "EGLL"},
+		{":AA:EGLL:DA:KJFK", "EGLL, KJFK", "EGLL"},
+		{"DEST EGLL FROM KBOS", "EGLL, KBOS", "EGLL"},
+		{"DESTINATION: EGLL KBOS", "EGLL, KBOS", "EGLL"},
+		{"KJFK/KBOS ALTN KPVD", "KJFK, KBOS, KPVD", "KBOS"},
+		{"WXR KJFK", "KJFK", "KJFK"},
+		{"ORIG KJFK", "KJFK", ""},
+		{"FPN:DA:KJFK", "KJFK", ""},
+		// Which of three is the destination is anyone's guess.
+		{"KJFK KBOS KPVD", "KJFK, KBOS, KPVD", ""},
+	} {
+		station, _ := weatherStation(APMessage{"AirportsAnnotator.ICAO": tc.found, ACARSProcessorPrefix + "MessageText": tc.text})
+		if station != tc.want {
+			t.Errorf("%q: %q, want %q", tc.text, station, tc.want)
+		}
 	}
 }

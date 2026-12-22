@@ -58,6 +58,8 @@ Everything here is off until you turn it on. See
 - New annotators `Airframes`, `OpenSky`, `AircraftDB`, `FAA`, `Airports`,
   `Weather` and `GroundStation`: see the [README](README.md#annotators). The new
   fields appear wherever a receiver sends every field.
+- `Weather` takes the destination from the message text, not the first airport
+  named there.
 - `AircraftDB` and `FAA` download data while running, into
   `ReferenceDataDirectory` (by default `reference-data` beside the config file,
   so `/data/reference-data` in the container, which must stay writable). A file

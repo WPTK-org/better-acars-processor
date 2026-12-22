@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -16,7 +18,7 @@ const (
 )
 
 type WeatherAnnotator struct {
-	// Add the latest METAR, from aviationweather.gov, for the message's destination: the one it names itself, else the one of the ADSBdb route (only while no receiver is Public), else the first airport the Airports annotator found. The airport's ICAO code is sent there. Put this annotator in the same step as those, or a later one.
+	// Add the latest METAR, from aviationweather.gov, for the message's destination: the one it names itself, else the one of the ADSBdb route (only while no receiver is Public), else the destination among those the Airports annotator found in the text: the one marked as such, else the second of two, else the only one. The airport's ICAO code is sent there. Put this annotator in the same step as those, or a later one.
 	Enabled bool `json:",omitempty" jsonschema:"required" default:"true"`
 	// Also add the forecast (TAF).
 	TAF bool `json:",omitempty" jsonschema:"default=false" default:"false"`
@@ -64,13 +66,40 @@ func (a WeatherAnnotator) samples() []any {
 	return []any{weatherFields{}}
 }
 
+var (
+	// The airport after these is where the flight is going, or is not.
+	destinationMark = regexp.MustCompile(`(?::AA:|\bDEST(?:INATION)?\b[\s:/.=]*)([A-Z]{4})\b`)
+	elsewhereMark   = regexp.MustCompile(`(?::DA:|\b(?:ORIG(?:IN)?|DEP(?:ARTURE)?|ALTN|ALTERNATE)\b[\s:/.=]*)([A-Z]{4})\b`)
+)
+
+// textDestination picks the destination among the airports found in the text,
+// "" when it cannot be told.
+func textDestination(text string, found []string) string {
+	for _, match := range destinationMark.FindAllStringSubmatch(text, -1) {
+		if slices.Contains(found, match[1]) {
+			return match[1]
+		}
+	}
+	for _, match := range elsewhereMark.FindAllStringSubmatch(text, -1) {
+		found = slices.DeleteFunc(found, func(code string) bool { return code == match[1] })
+	}
+	// A route names the origin first. Among more than two, any may be meant.
+	if len(found) == 1 || len(found) == 2 {
+		return found[len(found)-1]
+	}
+	return ""
+}
+
 // weatherStation picks the airport to report on, and says what named it.
 func weatherStation(m APMessage) (station, source string) {
 	text := func(key string) string {
 		s, _ := m[key].(string)
 		return s
 	}
-	mentioned, _, _ := strings.Cut(text("AirportsAnnotator.ICAO"), ",")
+	var mentioned string
+	if found := text("AirportsAnnotator.ICAO"); found != "" {
+		mentioned = textDestination(text(ACARSProcessorPrefix+"MessageText"), strings.Split(found, ", "))
+	}
 	// A route that was looked up must not reach a public reader, and the
 	// airport to report on would give its destination away.
 	route := text("ADSBdbAnnotator.Route.Destination.ICAOCode")

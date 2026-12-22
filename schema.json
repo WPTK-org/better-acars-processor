@@ -2974,7 +2974,7 @@
       "properties": {
         "Enabled": {
           "type": "boolean",
-          "description": "Add the latest METAR, from aviationweather.gov, for the message's destination: the one it names itself, else the one of the ADSBdb route (only while no receiver is Public), else the first airport the Airports annotator found. The airport's ICAO code is sent there. Put this annotator in the same step as those, or a later one."
+          "description": "Add the latest METAR, from aviationweather.gov, for the message's destination: the one it names itself, else the one of the ADSBdb route (only while no receiver is Public), else the destination among those the Airports annotator found in the text: the one marked as such, else the second of two, else the only one. The airport's ICAO code is sent there. Put this annotator in the same step as those, or a later one."
         },
         "TAF": {
           "type": "boolean",
