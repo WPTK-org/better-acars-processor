@@ -186,6 +186,9 @@ The tagged commit must be on `main`. Release notes are in
   own copies and the decoded JSON, not those. Only the known time fields are shown as Discord timestamps.
 - `ADSBExchangeAnnotator.APITimestamp` is in seconds. It was in milliseconds.
 
+- A Mastodon post over 500 characters is cut instead of refused by the server.
+  Set `MaxCharacters` if your server allows more.
+
 ## Unreleased: sources, messages and database
 
 ### Connecting

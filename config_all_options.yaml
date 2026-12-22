@@ -485,6 +485,8 @@ Steps:
             AccessToken: 1f2a3c4e-9b83736f
             # Visibility for posts. MUST BE ONE OF: public,unlisted,private,direct
             Visibility: unlisted
+            # Longest post the server takes, in characters; a longer one is cut. A link counts as 23. Unset means 500.
+            MaxCharacters: 500
             # Go template for the post. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`
             PostGoTemplate: 'New message from aircraft! Message is: {{ index . "ACARSProcessor.MessageText" }}'
         # Send messages to NewRelic as a custom event type.

@@ -140,6 +140,9 @@ func checkOptions(c Config) (errs error) {
 		if v := step.Send.Discord.TimestampStyle; v != "" && !slices.Contains(timestampStyles, v) {
 			errs = errors.Join(errs, fmt.Errorf("step %d: Discord: TimestampStyle %q is not one of %s", i+1, v, strings.Join(timestampStyles, ", ")))
 		}
+		if n := step.Send.Mastodon.MaxCharacters; n < 0 {
+			errs = errors.Join(errs, fmt.Errorf("step %d: Mastodon: MaxCharacters: %d is negative", i+1, n))
+		}
 		if v := step.Send.Mastodon.Visibility; v != "" && !slices.Contains(mastodonVisibilities, v) {
 			errs = errors.Join(errs, fmt.Errorf("step %d: Mastodon: Visibility %q is not one of %s", i+1, v, strings.Join(mastodonVisibilities, ", ")))
 		}

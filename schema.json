@@ -1184,6 +1184,12 @@
           "description": "Visibility for posts. MUST BE ONE OF: public,unlisted,private,direct",
           "default": "unlisted"
         },
+        "MaxCharacters": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Longest post the server takes, in characters; a longer one is cut. A link counts as 23. Unset means 500.",
+          "default": 500
+        },
         "PostGoTemplate": {
           "type": "string",
           "description": "Go template for the post. Insert fields like this: `{{ index . \"ACARSProcessor.TailCode\" }}`",
