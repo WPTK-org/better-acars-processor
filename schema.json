@@ -258,6 +258,10 @@
           "description": "Whether to refrain from printing timestamps in logs.",
           "default": false
         },
+        "LLM": {
+          "$ref": "#/$defs/LLMSettings",
+          "description": "Daily limits of the LLM filter and annotator."
+        },
         "HTTPServer": {
           "$ref": "#/$defs/HTTPServerConfig",
           "description": "Health check, metrics and recent messages over HTTP."
@@ -1994,6 +1998,36 @@
       "required": [
         "Path"
       ]
+    },
+    "LLMSettings": {
+      "properties": {
+        "MaxConcurrentCalls": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Calls to a model at once, over all steps. Unset means 1. A message waits for its turn within its module's Timeout.",
+          "default": 1
+        },
+        "DailyRequestLimit": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Requests a day, over all steps. Unset means 1000. The count is kept in the database, so it survives a restart only with Database.Enabled.",
+          "default": 1000
+        },
+        "DailyTokenLimit": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Tokens a day, over all steps, prompt and reply together. Unset means 500000.",
+          "default": 500000
+        },
+        "LogPrompts": {
+          "type": "boolean",
+          "description": "Write each request to a model and its reply to the log. They hold message text.",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "LLMSettings are the limits shared by every LLM filter and annotator."
     },
     "MQTTReceiver": {
       "properties": {

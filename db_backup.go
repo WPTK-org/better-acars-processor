@@ -41,6 +41,10 @@ func migrate() error {
 	if err := db.AutoMigrate(models...); err != nil {
 		return err
 	}
+	// Not one of models: it holds no messages, so it has none of their indexes.
+	if err := db.AutoMigrate(&LLMUsage{}); err != nil {
+		return err
+	}
 	if err := createIndexes(); err != nil {
 		return fmt.Errorf("unable to create indexes: %w", err)
 	}

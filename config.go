@@ -188,6 +188,9 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 		{"MessageQueueSize", s.MessageQueueSize, math.MaxInt32},
 		{"Database.RetentionDays", s.Database.RetentionDays, math.MaxInt32},
 		{"ProfilingPort", s.ProfilingPort, 65535},
+		{"LLM.MaxConcurrentCalls", s.LLM.MaxConcurrentCalls, 100},
+		{"LLM.DailyRequestLimit", s.LLM.DailyRequestLimit, math.MaxInt32},
+		{"LLM.DailyTokenLimit", s.LLM.DailyTokenLimit, math.MaxInt32},
 		{"ACARSHub.MaxConcurrentRequests", s.ACARSHub.MaxConcurrentRequests, math.MaxInt32},
 		{"ACARSHub.ACARS.Port", s.ACARSHub.ACARS.Port, 65535},
 		{"ACARSHub.VDLM2.Port", s.ACARSHub.VDLM2.Port, 65535},
@@ -348,6 +351,8 @@ type ACARSProcessorSettings struct {
 	LogFormat string `json:",omitempty" jsonschema:"default=text,enum=text,enum=json" default:"text"`
 	// Whether to refrain from printing timestamps in logs.
 	LogHideTimestamps bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+	// Daily limits of the LLM filter and annotator.
+	LLM LLMSettings `json:",omitempty"`
 	// Health check, metrics and recent messages over HTTP.
 	HTTPServer HTTPServerConfig `json:",omitempty"`
 	// Refuse HTTP calls to private, loopback and link-local addresses, except those in AllowedPrivateAddresses. Off by default, so webhooks and tar1090 on your own network work.

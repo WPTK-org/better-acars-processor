@@ -118,7 +118,7 @@ const statsEvery = 10 * time.Minute
 func statsLine(queued int) string {
 	return Content("since start: %d received, %d lines skipped, %d dropped at intake, %d dropped from a full queue, %d filtered, %d finished, %d sent, %d sends failed, %d in the queue",
 		received.total(), badLines.Load(), droppedMessages.total(), queueDrops.Load(),
-		filteredBy.total(), finished.Load(), sentTo.total(), sendFailures.total(), queued)
+		filteredBy.total(), finished.Load(), sentTo.total(), sendFailures.total(), queued) + llmStats()
 }
 
 // logStats logs the summary until ctx is cancelled.

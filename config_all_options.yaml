@@ -32,6 +32,16 @@ ACARSProcessorSettings:
     LogFormat: text
     # Whether to refrain from printing timestamps in logs.
     LogHideTimestamps: false
+    # Daily limits of the LLM filter and annotator.
+    LLM:
+        # Calls to a model at once, over all steps. Unset means 1. A message waits for its turn within its module's Timeout.
+        MaxConcurrentCalls: 1
+        # Requests a day, over all steps. Unset means 1000. The count is kept in the database, so it survives a restart only with Database.Enabled.
+        DailyRequestLimit: 1000
+        # Tokens a day, over all steps, prompt and reply together. Unset means 500000.
+        DailyTokenLimit: 500000
+        # Write each request to a model and its reply to the log. They hold message text.
+        LogPrompts: false
     # Health check, metrics and recent messages over HTTP.
     HTTPServer:
         # Address to serve /healthz, /metrics, /api/messages (the last 200 messages) and /events (the same as they happen) on. Empty is off. There is no login: anyone who can reach an address that is not loopback can read message text and positions. Such an address also has no Host check, so a web page can reach it through DNS rebinding even if it is published only to localhost, as with a container port.
