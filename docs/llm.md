@@ -76,9 +76,11 @@ like a missing one: the message goes on unless `Filter.Builtin`'s
 
 A reply is used only if it is exactly the JSON object asked for. In its texts
 `@` becomes `＠`, `<` becomes `‹` and `://` becomes `: //`, so that a message
-cannot make the model mention anyone or post a link. These fields can repeat the
-message's text, names included, so treat them like the text itself on a `Public`
-receiver.
+cannot make the model mention anyone or write a link that starts with `https://`
+or another scheme. Nothing else in a link is changed: a bare address such as
+`www.example.com` stays as it is, and some receivers make it a link. These fields
+can repeat the message's text, names included, so treat them like the text itself
+on a `Public` receiver.
 
 ## When there is no answer
 
