@@ -18,7 +18,7 @@ func TestLookupsAreCached(t *testing.T) {
 	}{
 		"found":     {`{"ac":[{"r":"N00001","lat":1,"lon":2}],"aircraft":[{"r":"N00001","lat":1,"lon":2}]}`, 200, 1},
 		"not found": {`{"ac":[],"aircraft":[]}`, 200, 1},
-		"error":     {`{}`, 500, 2},
+		"error":     {`{}`, 400, 2},
 	} {
 		for annotator, lookup := range map[string]func(*testing.T, *fakeServer) func(*store){
 			"adsb": func(t *testing.T, f *fakeServer) func(*store) {

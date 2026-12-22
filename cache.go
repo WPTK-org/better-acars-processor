@@ -16,7 +16,14 @@ const cacheSize = 10000
 const (
 	positionLifetime = 30 * time.Second
 	tar1090Lifetime  = time.Second
+	// That a service does not see an aircraft. Longer, as asking costs part of
+	// a day's limit, but one that has just taken off should be found soon.
+	unseenLifetime = 5 * time.Minute
 )
+
+// errNothing is what a lookup's read returns for a reply that reads well and
+// holds nothing.
+var errNothing = errors.New("nothing found")
 
 type cached[V any] struct {
 	value   V
@@ -70,6 +77,8 @@ type lookup struct {
 	// Set when a 404 says the service does not know what was asked about. That
 	// is then remembered this long and gives an empty reply.
 	missingLifetime time.Duration
+	// How long a reply is kept that read says holds nothing.
+	nothingLifetime time.Duration
 	// gate is asked before a request is really made; an error stops it.
 	gate func() error
 }
@@ -82,7 +91,10 @@ func (l lookup) get(s *store, read func([]byte) error) ([]byte, error) {
 	cache := keep(s, replyKey{l.req.URL.Host}, newTTLCache[[]byte])
 	key := l.req.URL.String()
 	if body, ok := cache.get(key); ok {
-		return body, read(body)
+		if err := read(body); !errors.Is(err, errNothing) {
+			return body, err
+		}
+		return body, nil
 	}
 	if l.gate != nil {
 		if err := l.gate(); err != nil {
@@ -97,7 +109,9 @@ func (l lookup) get(s *store, read func([]byte) error) ([]byte, error) {
 		return []byte{}, nil
 	}
 	if err == nil {
-		err = read(body)
+		if err = read(body); errors.Is(err, errNothing) {
+			err, lifetime = nil, l.nothingLifetime
+		}
 	}
 	if err != nil {
 		return nil, err

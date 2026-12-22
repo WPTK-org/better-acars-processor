@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"reflect"
@@ -197,9 +198,14 @@ func (a Tar1090Annotator) snapshot(s *store) ([]tarEntry, error) {
 		return nil, err
 	}
 
+	pace := limiterFor(s, key)
+	if err := pace.wait(0, 0); err != nil {
+		return nil, err
+	}
 	log.Debug(Aside("%s: making call to tar1090", a.Name()))
 	body, _, err := doRequest(req, aircraftJSONLimit)
 	if err != nil {
+		pace.failed(err)
 		return nil, err
 	}
 	var feed struct {
@@ -255,6 +261,10 @@ func (a Tar1090Annotator) Annotate(s *store, m APMessage) (APMessage, error) {
 		return m, nil
 	}
 	aircraftInfo, source, err := a.SingleAircraftQuery(s, icao, tailcode)
+	if errors.Is(err, errRateLimited) {
+		log.Debug(Aside("%s: tar1090 failed a moment ago, skipping it", a.Name()))
+		return m, nil
+	}
 	if err != nil {
 		return m, fmt.Errorf("error finding aircraft position from tar1090: %w", err)
 	}

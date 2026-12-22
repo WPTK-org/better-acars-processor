@@ -162,3 +162,128 @@ func TestADSBProvidersSettings(t *testing.T) {
 		t.Error("in use with no providers")
 	}
 }
+
+// A base URL may hold a query, such as a key for a proxy.
+func TestBaseURLWithAQuery(t *testing.T) {
+	for name, tc := range map[string]struct {
+		annotator func(url string) Annotator
+		want      string
+	}{
+		"providers": {func(u string) Annotator {
+			return ADSBProvidersAnnotator{Providers: []ADSBProvider{{Name: "adsb.fi", URL: u}}}
+		}, "/base/v2/registration/N00001"},
+		"adsbdb": {func(u string) Annotator { return ADSBdbAnnotator{Enabled: true, URL: u} }, "/base/v0/aircraft/N00001"},
+	} {
+		f := answers(t, 200, `{"ac":[],"response":{}}`)
+		if _, err := tc.annotator(f.URL+"/base/?key=made-up").Annotate(newStore(), receivedMessage()); err != nil {
+			t.Fatal(err)
+		}
+		r := f.all()
+		if len(r) == 0 || r[0].Path != tc.want || r[0].Query != "key=made-up" {
+			t.Errorf("%s: requests = %+v", name, r)
+		}
+	}
+}
+
+// A service that fails or hangs is left alone for a while, so that it does not
+// hold up every message.
+func TestBrokenServicesAreBackedOff(t *testing.T) {
+	short := httpClient.Timeout
+	t.Cleanup(func() { httpClient.Timeout = short })
+	httpClient.Timeout = 200 * time.Millisecond
+	for failure, respond := range map[string]func(http.ResponseWriter, *http.Request){
+		"5xx":  func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) },
+		"hung": func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
+	} {
+		for name, annotator := range map[string]func(url string) Annotator{
+			"providers": func(u string) Annotator {
+				return ADSBProvidersAnnotator{Providers: []ADSBProvider{{Name: "adsb.fi", URL: u}}}
+			},
+			"own tar1090 in the list": func(u string) Annotator {
+				return ADSBProvidersAnnotator{Providers: []ADSBProvider{{Name: "tar1090", URL: u}}}
+			},
+			"tar1090": func(u string) Annotator { return Tar1090Annotator{URL: u} },
+		} {
+			f := newFakeServer(t)
+			f.respond = respond
+			a, s := annotator(f.URL), newStore()
+			if _, err := a.Annotate(s, receivedMessage()); err == nil {
+				t.Errorf("%s, %s: the first failure was not reported", name, failure)
+			}
+			if _, err := a.Annotate(s, receivedMessage()); err != nil {
+				t.Errorf("%s, %s: skipping it is not an error: %v", name, failure, err)
+			}
+			if got := len(f.all()); got != 1 {
+				t.Errorf("%s, %s: %d requests, want 1", name, failure, got)
+			}
+		}
+	}
+}
+
+// Unknown aircraft stay unknown for minutes, and one known by its address is not
+// asked about again by registration.
+func TestUnknownAircraftCostOneRequest(t *testing.T) {
+	f := answers(t, 200, `{"ac":[]}`)
+	a := ADSBProvidersAnnotator{Providers: []ADSBProvider{{Name: "adsb.fi", URL: f.URL}}}
+	s := newStore()
+	cache := keep(s, replyKey{strings.TrimPrefix(f.URL, "http://")}, newTTLCache[[]byte])
+	now := time.Now()
+	cache.now = func() time.Time { return now }
+	m := receivedMessage()
+	m[ACARSProcessorPrefix+"ICAO"] = "ABC123"
+	for range 2 {
+		if _, err := a.Annotate(s, m); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(4 * time.Minute)
+	}
+	if got := askedFor(f); len(got) != 1 || got[0] != "/v2/hex/ABC123" {
+		t.Errorf("asked for %q", got)
+	}
+}
+
+// A request that waited its turn is not made if the service meanwhile said to
+// stay away.
+func TestLimiterChecksTheBlockAfterWaiting(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	l := &limiter{now: func() time.Time { return now }}
+	l.sleep = func(d time.Duration) {
+		if d > 0 {
+			l.block(time.Hour)
+		}
+	}
+	if err := l.wait(time.Second, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.wait(time.Second, 0); !errors.Is(err, errRateLimited) {
+		t.Errorf("err = %v, want a skip", err)
+	}
+}
+
+func TestLimiterWarnsOncePerBlock(t *testing.T) {
+	logs := captureLogs(t)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	l := &limiter{name: "https://example.invalid", now: func() time.Time { return now }, sleep: func(time.Duration) {}}
+	warned := func(want int, when string) {
+		t.Helper()
+		if got := strings.Count(logs.String(), "level=warn"); got != want {
+			t.Errorf("%s: %d warnings, want %d:\n%s", when, got, want, logs.String())
+		}
+	}
+	for range 4 {
+		_ = l.wait(0, 1)
+	}
+	warned(1, "daily limit")
+	now = now.Add(24 * time.Hour)
+	for range 3 {
+		_ = l.wait(0, 1)
+	}
+	warned(2, "the next day's limit")
+	refused := &statusError{"GET", "example.invalid", http.StatusForbidden, 0}
+	l.failed(refused)
+	l.failed(refused)
+	warned(3, "403")
+	now = now.Add(time.Hour)
+	l.failed(refused)
+	warned(4, "403 again later")
+}

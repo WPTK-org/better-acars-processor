@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
-	"strings"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -142,30 +141,39 @@ func (a ADSBProvidersAnnotator) find(s *store, p ADSBProvider, icao, tail string
 	if base == "" {
 		base = service.url
 	}
-	var lookups [][2]string
-	if icao != "" {
-		lookups = append(lookups, [2]string{"hex", icao})
+	// The services know an aircraft by its address, so with one the registration
+	// is not asked about too: it would cost a second request to learn nothing.
+	kind, id := "hex", icao
+	if id == "" {
+		kind, id = service.registration, outboundID(tail)
 	}
-	if id := outboundID(tail); id != "" {
-		lookups = append(lookups, [2]string{service.registration, id})
+	entries, err := a.ask(s, p, service, base, kind, id)
+	if err != nil {
+		return found, err
 	}
-	for _, l := range lookups {
-		entries, err := a.ask(s, p, service, base, l[0], l[1])
-		if err != nil {
-			return found, err
-		}
-		found.aircraft, found.source, err = matchAircraft(entries, icao, tail)
-		if err != nil || found.source != nil {
-			return found, err
-		}
+	found.aircraft, found.source, err = matchAircraft(entries, icao, tail)
+	return found, err
+}
+
+// serviceURL adds a path to a service's base URL, which may hold a query.
+func serviceURL(base string, path ...string) (string, error) {
+	u, err := url.Parse(base)
+	if err != nil {
+		return "", redactError(err)
 	}
-	return found, nil
+	for i := range path {
+		path[i] = url.PathEscape(path[i])
+	}
+	return u.JoinPath(path...).String(), nil
 }
 
 // ask makes one lookup of the v2 API that ADS-B Exchange started and the free
 // services copy.
 func (a ADSBProvidersAnnotator) ask(s *store, p ADSBProvider, service adsbService, base, kind, id string) ([]tarEntry, error) {
-	address := fmt.Sprintf("%s/v2/%s/%s", strings.TrimRight(base, "/"), kind, url.PathEscape(id))
+	address, err := serviceURL(base, "v2", kind, id)
+	if err != nil {
+		return nil, err
+	}
 	req, err := newRequest("GET", address, nil)
 	if err != nil {
 		return nil, err
@@ -179,16 +187,25 @@ func (a ADSBProvidersAnnotator) ask(s *store, p ADSBProvider, service adsbServic
 		req.Header.Set(header, p.APIKey)
 		perDay = service.perDayWithKey
 	}
-	pace := keep(s, limiterKey{base}, newLimiter)
+	pace := limiterFor(s, base)
 	// readsb calls the list "ac" here and "aircraft" elsewhere.
 	var reply struct {
 		AC       []json.RawMessage `json:"ac"`
 		Aircraft []json.RawMessage `json:"aircraft"`
 	}
 	_, err = lookup{
-		req: req, lifetime: positionLifetime,
+		req: req, lifetime: positionLifetime, nothingLifetime: unseenLifetime,
 		gate: func() error { return pace.wait(adsbInterval, perDay) },
-	}.get(s, func(body []byte) error { return json.Unmarshal(body, &reply) })
+	}.get(s, func(body []byte) error {
+		if err := json.Unmarshal(body, &reply); err != nil {
+			return err
+		}
+		// A list that is there and empty, not one that is missing.
+		if (reply.AC != nil || reply.Aircraft != nil) && len(reply.AC)+len(reply.Aircraft) == 0 {
+			return errNothing
+		}
+		return nil
+	})
 	if err != nil {
 		pace.failed(err)
 		return nil, err

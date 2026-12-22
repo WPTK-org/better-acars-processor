@@ -3,10 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
-	"net/url"
 	"reflect"
-	"strings"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -112,11 +109,15 @@ func (a ADSBdbAnnotator) ask(s *store, lifetime time.Duration, kind, id string, 
 	if base == "" {
 		base = adsbdbURL
 	}
-	req, err := newRequest("GET", fmt.Sprintf("%s/v0/%s/%s", strings.TrimRight(base, "/"), kind, url.PathEscape(id)), nil)
+	address, err := serviceURL(base, "v0", kind, id)
 	if err != nil {
 		return err
 	}
-	pace := keep(s, limiterKey{base}, newLimiter)
+	req, err := newRequest("GET", address, nil)
+	if err != nil {
+		return err
+	}
+	pace := limiterFor(s, base)
 	_, err = lookup{
 		req: req, lifetime: lifetime, missingLifetime: unknownLifetime,
 		gate: func() error { return pace.wait(adsbdbInterval, 0) },

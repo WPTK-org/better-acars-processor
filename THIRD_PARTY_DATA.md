@@ -35,7 +35,9 @@ Whatever you publish from them is under their terms.
 | [planespotters.net](https://www.planespotters.net/photo/api) | Photo links | Its photo API terms | The photographer and planespotters.net |
 
 The program sends at most one request a second to each of adsb.lol,
-airplanes.live and adsb.fi, and two to adsbdb.
+airplanes.live and adsb.fi, and two to adsbdb. The count against a daily limit
+is kept in memory, so it starts again at nothing when the program restarts. A
+service that fails or does not answer in time is left alone for a minute.
 
 The `ADSBProvidersAnnotator.Credit` and `ADSBdbAnnotator.Credit` fields hold the
 credit of the answer in hand. If you publish it, include that field.

@@ -16,10 +16,15 @@ The tagged commit must be on `main`. Release notes are in
 
 ## Unreleased: inputs, ADS-B providers and routes
 
-- The `Tar1090` and `ADSB` annotators remember what they were told. ADS-B
-  Exchange is asked about the same aircraft once in 30 seconds, whether or not
-  it knew it, and tar1090's list is read at most once a second. A failed
-  request is not remembered. A position can therefore be up to that old.
+- The `Tar1090` and `ADSB` annotators you already use now cache what they were
+  told. The `ADSB` annotator asks ADS-B Exchange about the same aircraft once in
+  30 seconds, so a position can be up to 30 seconds old, and once in 5 minutes
+  about one it did not know. tar1090's list is read at most once a second. A
+  failed or unreadable reply is not remembered. After tar1090 fails to answer
+  in time or replies with a server error, it is not asked again for a minute.
+- `-check` and the start now refuse a `tcp-listen` or `udp-listen` `Host` that
+  is not empty, `localhost` or an IP address, and two listeners on one address
+  and port.
 - New, off unless set: `Annotate.ADSBProviders` looks an aircraft up in your
   tar1090 and in adsb.lol, airplanes.live and adsb.fi, in the order you list
   them. These are outside services: the tail code or ICAO address is sent to

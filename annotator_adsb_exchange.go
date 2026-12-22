@@ -117,11 +117,17 @@ func (a ADSBExchangeAnnotator) position(s *store, kind, id string) (ac SingleAir
 	var raw struct {
 		Aircraft []map[string]json.RawMessage `json:"ac"`
 	}
-	_, err = lookup{req: req, lifetime: positionLifetime}.get(s, func(body []byte) error {
+	_, err = lookup{req: req, lifetime: positionLifetime, nothingLifetime: unseenLifetime}.get(s, func(body []byte) error {
 		if err := json.Unmarshal(body, &ac); err != nil {
 			return err
 		}
-		return json.Unmarshal(body, &raw)
+		if err := json.Unmarshal(body, &raw); err != nil {
+			return err
+		}
+		if len(raw.Aircraft) == 0 {
+			return errNothing
+		}
+		return nil
 	})
 	if err != nil {
 		var status *statusError
