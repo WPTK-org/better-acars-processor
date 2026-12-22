@@ -67,6 +67,9 @@ func shouldRetry(err error, discord bool) (after time.Duration, retry bool) {
 	switch {
 	case err == nil:
 		return 0, false
+	// The same address is refused every time.
+	case errors.Is(err, errBlockedAddress):
+		return 0, false
 	case errors.As(err, &limited):
 		return limited.RetryAfter, true
 	case errors.As(err, &status):

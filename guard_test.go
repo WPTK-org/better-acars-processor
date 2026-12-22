@@ -1,0 +1,108 @@
+package main
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestPublicAddress(t *testing.T) {
+	for address, want := range map[string]bool{
+		"1.1.1.1": true, "2606:4700:4700::1111": true,
+		"127.0.0.1": false, "::1": false, "0.0.0.0": false, "::": false,
+		"10.0.0.1": false, "172.16.0.1": false, "192.168.1.10": false,
+		"100.64.0.1": false, "169.254.169.254": false, "fe80::1": false,
+		"fd00::1": false, "224.0.0.1": false, "255.255.255.255": false,
+		"::ffff:192.168.1.10": false, "64:ff9b::a00:1": false,
+	} {
+		if got := publicAddress(netip.MustParseAddr(address)); got != want {
+			t.Errorf("publicAddress(%s) = %t", address, got)
+		}
+	}
+}
+
+// Off unless set. When on, a private address is refused unless it is listed,
+// and the refusal is not retried.
+func TestBlockPrivateAddresses(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer server.Close()
+	for name, c := range map[string]struct {
+		block   bool
+		allow   []string
+		refused bool
+	}{
+		"off":            {false, nil, false},
+		"on":             {true, nil, true},
+		"address":        {true, []string{"127.0.0.1"}, false},
+		"range":          {true, []string{"127.0.0.0/8"}, false},
+		"something else": {true, []string{"tar1090", "192.168.0.0/16"}, true},
+	} {
+		useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{
+			BlockPrivateAddresses: c.block, AllowedPrivateAddresses: c.allow,
+		}})
+		// A connection left open would not be dialled again.
+		httpClient.CloseIdleConnections()
+		baseTransport().(guardTransport).loopback.(*http.Transport).CloseIdleConnections()
+		req, err := newRequest(http.MethodGet, server.URL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = doRequest(req, replyLimit)
+		if errors.Is(err, errBlockedAddress) != c.refused || !c.refused && err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, retry := shouldRetry(err, true); retry {
+			t.Errorf("%s: would be retried", name)
+		}
+	}
+}
+
+// A listed host name is allowed whatever it resolves to.
+func TestAllowedHostName(t *testing.T) {
+	allow := []string{"Tar1090.", "10.0.0.0/8"}
+	for host, want := range map[string]bool{"tar1090": true, "TAR1090.": true, "other": false} {
+		if got := allowedHost(host, allow); got != want {
+			t.Errorf("allowedHost(%s) = %t", host, got)
+		}
+	}
+}
+
+func TestAllowedPrivateAddressesAreChecked(t *testing.T) {
+	err := checkSettings(ACARSProcessorSettings{AllowedPrivateAddresses: []string{"tar1090", "10.0.0.0/33"}})
+	if err == nil || !strings.Contains(err.Error(), "10.0.0.0/33") || strings.Contains(err.Error(), "tar1090") {
+		t.Errorf("got %v", err)
+	}
+}
+
+// A Discord URL that is not a Discord webhook is warned about and still used.
+func TestDiscordURLWarning(t *testing.T) {
+	for address, ok := range map[string]bool{
+		"https://discord.com/api/webhooks/1/made-up":         true,
+		"https://discordapp.com/api/webhooks/1/made-up":      true,
+		"https://ptb.discord.com/api/webhooks/1/made-up":     true,
+		"https://canary.discordapp.com/api/v10/webhooks/1/x": true,
+		"http://discord.com/api/webhooks/1/made-up":          false,
+		"https://discord.com.example.org/api/webhooks/1/x":   false,
+		"https://example.org/api/webhooks/1/made-up":         false,
+		"https://discord.com/channels/1/2":                   false,
+		"https://discord.com:8443/api/webhooks/1/made-up":    false,
+	} {
+		c := Config{Steps: []ProcessingStep{{Send: ReceiverStep{Discord: DiscordReceiver{URL: address}}}}}
+		warned := slices.ContainsFunc(stepWarnings(c), func(w string) bool {
+			if strings.Contains(w, "made-up") {
+				t.Errorf("the warning repeats the URL: %s", w)
+			}
+			return strings.Contains(w, "Discord webhook")
+		})
+		if warned == ok {
+			t.Errorf("%s: warned %t", address, warned)
+		}
+		if err := checkOptions(c); err != nil {
+			t.Errorf("%s: %v", address, err)
+		}
+	}
+}

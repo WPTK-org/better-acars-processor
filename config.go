@@ -144,6 +144,9 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 	if _, err := time.LoadLocation(s.Timezone); err != nil {
 		fail("Timezone %q is not a time zone name such as America/New_York", s.Timezone)
 	}
+	if err := checkAllowedAddresses(s.AllowedPrivateAddresses); err != nil {
+		errs = errors.Join(errs, err)
+	}
 	switch s.Database.Type {
 	case "", "sqlite":
 	case "mariadb", "mysql":
@@ -247,6 +250,10 @@ type ACARSProcessorSettings struct {
 	MessageQueueSize int `json:",omitempty" jsonschema:"default=1000,minimum=0" default:"1000"`
 	// Whether to refrain from printing timestamps in logs.
 	LogHideTimestamps bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+	// Refuse HTTP calls to private, loopback and link-local addresses, except those in AllowedPrivateAddresses. Off by default, so webhooks and tar1090 on your own network work.
+	BlockPrivateAddresses bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+	// Host names, IP addresses or ranges (192.168.1.0/24) that may be called when BlockPrivateAddresses is on.
+	AllowedPrivateAddresses []string `json:",omitempty"`
 	// ACARSHub connection settings.
 	ACARSHub ACARSHubConfig `jsonschema:"required"`
 }

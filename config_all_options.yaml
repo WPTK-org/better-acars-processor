@@ -28,6 +28,10 @@ ACARSProcessorSettings:
     MessageQueueSize: 1000
     # Whether to refrain from printing timestamps in logs.
     LogHideTimestamps: false
+    # Refuse HTTP calls to private, loopback and link-local addresses, except those in AllowedPrivateAddresses. Off by default, so webhooks and tar1090 on your own network work.
+    BlockPrivateAddresses: false
+    # Host names, IP addresses or ranges (192.168.1.0/24) that may be called when BlockPrivateAddresses is on.
+    AllowedPrivateAddresses: []
     # ACARSHub connection settings.
     ACARSHub:
         # ACARS-specific settings when connecting to ACARSHub.

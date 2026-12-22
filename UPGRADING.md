@@ -14,6 +14,17 @@ release leaves it alone. Any other `v*` tag name fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Unreleased: outbound addresses
+
+- A Discord `URL` that is not a Discord webhook address
+  (`https://discord.com/api/webhooks/...`) is now warned about at the start. It
+  is still used.
+- New, off unless set: `ACARSProcessorSettings.BlockPrivateAddresses: true`
+  refuses HTTP calls to private, loopback and link-local addresses. List what
+  you do use on your network, such as tar1090, in `AllowedPrivateAddresses`
+  (host names, addresses or ranges). With an HTTP proxy, only the proxy's
+  address is checked.
+
 ## Unreleased: container
 
 - Release images are built for `linux/amd64`, `linux/arm64` and
