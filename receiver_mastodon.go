@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -113,7 +114,11 @@ func withoutMentions(m APMessage) APMessage {
 	return safe
 }
 
-func (mr MastodonReceiver) Send(_ *store, m APMessage) error {
+// client is a client of the server that lets our own retries handle limits.
+func (mr MastodonReceiver) client() (*mastodon.Client, error) {
+	if mr.Server == "" {
+		return nil, fmt.Errorf("Mastodon server URL not specified")
+	}
 	mstdn := mastodon.NewClient(&mastodon.Config{
 		Server:       mr.Server,
 		ClientID:     mr.ClientID,
@@ -123,12 +128,17 @@ func (mr MastodonReceiver) Send(_ *store, m APMessage) error {
 	mstdn.Client = *httpClient
 	mstdn.Transport = refuseRateLimits{}
 	mstdn.UserAgent = WebhookUserAgent
-	if mr.Server == "" {
-		return fmt.Errorf("Mastodon server URL not specified")
-	}
-	status, err := renderTemplate(mr.Name(), mr.PostGoTemplate, withoutMentions(m))
+	return mstdn, nil
+}
+
+func (mr MastodonReceiver) Send(_ *store, d Delivery) (string, error) {
+	mstdn, err := mr.client()
 	if err != nil {
-		return err
+		return "", err
+	}
+	status, err := renderTemplate(mr.Name(), mr.PostGoTemplate, withoutMentions(d.Message))
+	if err != nil {
+		return "", err
 	}
 	toot := mastodon.Toot{
 		Status:     fitStatus(status, cmp.Or(mr.MaxCharacters, mastodonCharacters)),
@@ -139,8 +149,25 @@ func (mr MastodonReceiver) Send(_ *store, m APMessage) error {
 	defer cancel()
 	post, err := mstdn.PostStatus(ctx, &toot)
 	if err != nil {
-		return fmt.Errorf("posting failed, err: %w", redactError(err))
+		return "", fmt.Errorf("posting failed, err: %w", redactError(err))
 	}
-	log.Debug(Aside("%s: status posted, ID %s", mr.Name(), post.ID))
+	return string(post.ID), nil
+}
+
+// Delete takes down a status.
+func (mr MastodonReceiver) Delete(_ *store, postID string) error {
+	// Mastodon's IDs are numbers; anything else could change the path.
+	if _, err := strconv.ParseUint(postID, 10, 64); err != nil {
+		return fmt.Errorf("%q is not a Mastodon status ID", postID)
+	}
+	mstdn, err := mr.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(shutdownContext, 2*httpTimeout)
+	defer cancel()
+	if err := mstdn.DeleteStatus(ctx, mastodon.ID(postID)); err != nil {
+		return fmt.Errorf("deleting failed, err: %w", redactError(err))
+	}
 	return nil
 }

@@ -10,7 +10,7 @@ func TestNewRelicUsesEachKey(t *testing.T) {
 	f := newFakeServer(t)
 	useNewRelicAt(t, f.URL)
 	for _, key := range []string{"made-up-first", "made-up-second", "made-up-first"} {
-		if err := (NewRelicReceiver{APIKey: key}).Send(newStore(), receivedMessage()); err != nil {
+		if err := send(NewRelicReceiver{APIKey: key}, newStore(), receivedMessage()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -24,7 +24,7 @@ func TestNewRelicUsesEachKey(t *testing.T) {
 }
 
 func TestNewRelicWithoutKey(t *testing.T) {
-	err := NewRelicReceiver{}.Send(newStore(), receivedMessage())
+	err := send(NewRelicReceiver{}, newStore(), receivedMessage())
 	if err == nil || strings.Contains(err.Error(), "%!") {
 		t.Errorf("error = %v", err)
 	}

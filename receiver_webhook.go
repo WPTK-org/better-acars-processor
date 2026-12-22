@@ -95,18 +95,18 @@ func (f WebHookReceiver) Configured() bool {
 	return f.URL != ""
 }
 
-func (w WebHookReceiver) Send(_ *store, a APMessage) error {
+func (w WebHookReceiver) Send(_ *store, d Delivery) (string, error) {
 	if w.URL == "" {
-		return fmt.Errorf("Webhook URL not specified")
+		return "", fmt.Errorf("Webhook URL not specified")
 	}
-	body, err := renderTemplate(w.Name(), w.PayloadGoTemplate, a)
+	body, err := renderTemplate(w.Name(), w.PayloadGoTemplate, d.Message)
 	if err != nil {
-		return fmt.Errorf("error executing template, err: %w", err)
+		return "", fmt.Errorf("error executing template, err: %w", err)
 	}
 
 	h, err := newRequest(w.Method, w.URL, strings.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("error preparing new webhook request: %w", err)
+		return "", fmt.Errorf("error preparing new webhook request: %w", err)
 	}
 	for _, header := range w.Headers {
 		h.Header.Add(header.Name, header.Value)
@@ -118,7 +118,7 @@ func (w WebHookReceiver) Send(_ *store, a APMessage) error {
 	log.Debug(Content("%s: calling receiver", w.Name()))
 	_, _, err = doRequest(h, replyLimit)
 	if err != nil {
-		return fmt.Errorf("error making webhook request: %w", err)
+		return "", fmt.Errorf("error making webhook request: %w", err)
 	}
-	return nil
+	return "", nil
 }

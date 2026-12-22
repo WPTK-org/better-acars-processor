@@ -17,7 +17,7 @@ func sentToDiscord(t *testing.T, d DiscordReceiver, m APMessage) string {
 	t.Helper()
 	f := newFakeServer(t)
 	d.URL = f.URL
-	if err := d.Send(newStore(), m); err != nil {
+	if err := send(d, newStore(), m); err != nil {
 		t.Fatal(err)
 	}
 	return onlyRequest(t, f).Body
@@ -201,7 +201,7 @@ func TestDiscordWaitsBeforeItIsLimited(t *testing.T) {
 	})
 	state := newStore()
 	for range 2 {
-		if err := d.Send(state, receivedMessage()); err != nil {
+		if err := send(d, state, receivedMessage()); err != nil {
 			t.Fatal(err) // 204 is success
 		}
 	}
@@ -221,7 +221,7 @@ func TestDiscordDoesNotWaitWithRequestsLeft(t *testing.T) {
 	})
 	state := newStore()
 	for range 2 {
-		if err := d.Send(state, receivedMessage()); err != nil {
+		if err := send(d, state, receivedMessage()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -236,7 +236,7 @@ func TestDiscordRateLimited(t *testing.T) {
 	f, d := discordServer(t, http.StatusTooManyRequests, map[string]string{"Retry-After": "3600"})
 	state := newStore()
 	for range 2 {
-		err := d.Send(state, receivedMessage())
+		err := send(d, state, receivedMessage())
 		var retriable *RetriableError
 		if !errors.As(err, &retriable) || retriable.RetryAfter < 59*time.Minute {
 			t.Fatalf("error = %v, want a RetriableError of an hour", err)

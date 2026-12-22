@@ -3,7 +3,13 @@ package main
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+
+	log "github.com/sirupsen/logrus"
 )
 
 // The receivers, in the order they are called. A new one is added here.
@@ -12,21 +18,85 @@ func (r *ReceiverStep) modules() []Receiver {
 }
 
 // Send calls every configured receiver; one failing does not stop the others.
-func (r ReceiverStep) Send(s *store, m APMessage) error {
+func (r ReceiverStep) Send(s *store, d Delivery) error {
 	receivers := r.modules()
 	// Messages get here after the filters, so this is where photos are looked up.
 	if slices.ContainsFunc(receivers, Receiver.Configured) {
-		addPhotoLinks(s, m)
+		addPhotoLinks(s, d.Message)
 	}
 	var errs []error
 	for _, a := range receivers {
 		if !a.Configured() {
 			continue
 		}
-		_, discord := a.(*DiscordReceiver)
-		if err := sendWithRetry(discord, func() error { return a.Send(s, m) }); err != nil {
+		if err := sendTo(s, a, d); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", a.Name(), err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// Sends the kill switch stopped.
+var killedSends atomic.Uint64
+
+// killSwitchOn tells whether the file that stops public posts is there. A path
+// that cannot be checked counts as there.
+func killSwitchOn() bool {
+	path := config.ACARSProcessorSettings.PublicKillSwitchFile
+	if path == "" {
+		return false
+	}
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(filepath.Dir(configFilePath), path)
+	}
+	return exists(path)
+}
+
+// sendTo sends to one receiver, now.
+func sendTo(s *store, a Receiver, d Delivery) error {
+	_, discord := a.(*DiscordReceiver)
+	var postID string
+	err := sendWithRetry(discord, func() (err error) {
+		// Here, so that it also stops a retry and a send that was held back.
+		if a.isPublic() && killSwitchOn() {
+			log.Warn(Attention("%s: the public kill switch is on, not sent (%d skipped so far)", a.Name(), killedSends.Add(1)))
+			return nil
+		}
+		postID, err = a.Send(s, d)
+		return err
+	})
+	if _, ok := a.(Deleter); ok && err == nil && postID != "" {
+		log.Info(Content("posted, take it down with -takedown "), Note("%d/%s/%s", d.Step, a.info().block, postID))
+	}
+	return err
+}
+
+// takedown deletes the post a reference from the log names:
+// <step>/<receiver>/<post ID>.
+func takedown(s *store, ref string) error {
+	// A post ID may hold slashes of its own.
+	parts := strings.SplitN(ref, "/", 3)
+	if len(parts) != 3 || parts[2] == "" {
+		return fmt.Errorf("%q is not a takedown reference such as 1/Discord/123", ref)
+	}
+	step, err := strconv.Atoi(parts[0])
+	if err != nil || step < 1 || step > len(config.Steps) {
+		return fmt.Errorf("the config has no step %q", parts[0])
+	}
+	send := config.Steps[step-1].Send
+	for _, a := range send.modules() {
+		if a.info().block != parts[1] {
+			continue
+		}
+		deleter, ok := a.(Deleter)
+		if !ok {
+			return fmt.Errorf("%s posts cannot be taken down", parts[1])
+		}
+		if !a.Configured() {
+			return fmt.Errorf("step %d has no %s receiver", step, parts[1])
+		}
+		// Deleting twice does no harm, so it is retried as Discord sends are.
+		return sendWithRetry(true, func() error { return deleter.Delete(s, parts[2]) })
+	}
+	return fmt.Errorf("there is no receiver %q", parts[1])
 }

@@ -101,7 +101,7 @@ func TestWhichFailuresAreRetried(t *testing.T) {
 			w.WriteHeader(c.status)
 			_, _ = w.Write([]byte("{}"))
 		}
-		err := sendSteps(t, f.URL)[c.receiver].Send(newStore(), receivedMessage())
+		err := sendSteps(t, f.URL)[c.receiver].Send(newStore(), Delivery{Message: receivedMessage()})
 		if err == nil || pending(err) != (c.requests > 1) {
 			t.Errorf("%s %d: error = %v", c.receiver, c.status, err)
 		}
@@ -122,7 +122,7 @@ func TestRetrySucceeds(t *testing.T) {
 			}
 			_, _ = w.Write([]byte("{}"))
 		}
-		if err := sendSteps(t, f.URL)[receiver].Send(newStore(), receivedMessage()); err != nil || len(f.all()) != 2 {
+		if err := sendSteps(t, f.URL)[receiver].Send(newStore(), Delivery{Message: receivedMessage()}); err != nil || len(f.all()) != 2 {
 			t.Errorf("%s: %d requests, error %v", receiver, len(f.all()), err)
 		}
 	}
@@ -132,7 +132,7 @@ func TestRetrySucceeds(t *testing.T) {
 func TestUnreachableServerIsRetried(t *testing.T) {
 	noRetryWait(t)
 	for receiver, step := range sendSteps(t, downURL(t)) {
-		if err := step.Send(newStore(), receivedMessage()); !pending(err) {
+		if err := step.Send(newStore(), Delivery{Message: receivedMessage()}); !pending(err) {
 			t.Errorf("%s: error = %v", receiver, err)
 		}
 	}

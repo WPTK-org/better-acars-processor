@@ -240,6 +240,8 @@ type ACARSProcessorSettings struct {
 	ProfilingPort int `json:",omitempty" jsonschema:"default=0,minimum=0,maximum=65535" default:"0"`
 	// How many messages to queue. If your steps take a long time, recommend no less than 1000. Works out to about 1KB memory used per message (this may become outdated).
 	MessageQueueSize int `json:",omitempty" jsonschema:"default=1000,minimum=0" default:"1000"`
+	// A kill switch for public posts: while a file exists at this path, nothing is sent to any receiver marked Public. Create it to stop posting and delete it to go on. Messages skipped meanwhile are not sent later. A relative path starts at the config file's folder.
+	PublicKillSwitchFile string `json:",omitempty" jsonschema:"example=./stop-public-posts" default:"./stop-public-posts"`
 	// Whether to refrain from printing timestamps in logs.
 	LogHideTimestamps bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// ACARSHub connection settings.
@@ -357,9 +359,26 @@ type Filterer interface {
 type Receiver interface {
 	Module
 	// Send sends a message, keeping in the store what it needs for the next.
-	Send(*store, APMessage) error
+	// postID names what was posted, for a Deleter, and may be empty.
+	Send(*store, Delivery) (postID string, err error)
 	// Provided by embedding PublicPosting.
 	unredactedPublic() bool
+	isPublic() bool
+}
+
+// Delivery is one message on its way to the receivers of a step.
+type Delivery struct {
+	Message APMessage
+	// The line the message came from, as received. A message read back from
+	// the database after a restart has none.
+	Raw []byte
+	// The number of the step that sends it, from 1.
+	Step int
+}
+
+// A Deleter is a receiver that can take down what it posted.
+type Deleter interface {
+	Delete(s *store, postID string) error
 }
 
 type ProcessingStep struct {
@@ -406,6 +425,8 @@ func (s *ProcessingStep) modules() (modules []Module) {
 	}
 	return modules
 }
+
+func (p PublicPosting) isPublic() bool { return p.Public }
 
 // unredactedPublic tells whether the receiver is public without the user having
 // accepted that messages are sent as received.

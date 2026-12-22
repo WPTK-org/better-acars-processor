@@ -83,11 +83,11 @@ func TestDeletedDiscordWebhookIsDisabled(t *testing.T) {
 	f, d := discordServer(t, http.StatusNotFound, nil)
 	logs := captureLogs(t)
 	step, state := ReceiverStep{Discord: d}, newStore()
-	if err := step.Send(state, receivedMessage()); err == nil || pending(err) {
+	if err := step.Send(state, Delivery{Message: receivedMessage()}); err == nil || pending(err) {
 		t.Errorf("first send: %v", err)
 	}
 	for range 2 {
-		if err := step.Send(state, receivedMessage()); err != nil {
+		if err := step.Send(state, Delivery{Message: receivedMessage()}); err != nil {
 			t.Errorf("later send: %v", err)
 		}
 	}

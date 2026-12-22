@@ -14,6 +14,18 @@ release leaves it alone. Any other `v*` tag name fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Unreleased: outputs
+
+- A Discord webhook is now called with `?wait=true`, so that it answers with
+  the ID of the post.
+- After a Discord or Mastodon post the log gives a takedown reference,
+  `<step>/<receiver>/<post ID>`. `-takedown <reference>` loads the config,
+  deletes that post and exits. The step is counted in the config as it is then,
+  so take a post down before you reorder the steps.
+- New setting `ACARSProcessorSettings.PublicKillSwitchFile`: while a file
+  exists at that path, nothing is sent to any receiver marked `Public`.
+  Skipped messages are logged and are not sent later.
+
 ## Unreleased: one message path
 
 - The startup warning that a webhook template "puts a value in without json" no

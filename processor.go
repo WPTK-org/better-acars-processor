@@ -133,7 +133,7 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 			message.APMessage = s.Annotate.Annotate(message.APMessage)
 		}
 		if s.sends {
-			err := s.Send.Send(p.state, message.APMessage)
+			err := s.Send.Send(p.state, Delivery{Message: message.APMessage, Raw: message.Raw, Step: stepNum})
 			if err != nil {
 				var pending *pendingError
 				unsent = unsent || errors.As(err, &pending)

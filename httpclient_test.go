@@ -27,11 +27,11 @@ func useShutdownContext(t *testing.T) context.CancelFunc {
 func TestShutdownCancelsCallsInFlight(t *testing.T) {
 	calls := map[string]func(url string) error{
 		"webhook": func(url string) error {
-			return WebHookReceiver{URL: url, Method: "POST", PayloadGoTemplate: "x"}.Send(newStore(), receivedMessage())
+			return send(WebHookReceiver{URL: url, Method: "POST", PayloadGoTemplate: "x"}, newStore(), receivedMessage())
 		},
-		"discord": func(url string) error { return DiscordReceiver{URL: url}.Send(newStore(), receivedMessage()) },
+		"discord": func(url string) error { return send(DiscordReceiver{URL: url}, newStore(), receivedMessage()) },
 		"mastodon": func(url string) error {
-			return MastodonReceiver{Server: url, PostGoTemplate: "x"}.Send(newStore(), receivedMessage())
+			return send(MastodonReceiver{Server: url, PostGoTemplate: "x"}, newStore(), receivedMessage())
 		},
 		"tar1090": func(url string) error {
 			_, err := Tar1090Annotator{URL: url}.Annotate(receivedMessage())
@@ -83,10 +83,10 @@ func TestOversizedReplyIsAnError(t *testing.T) {
 func TestErrorStatusIsAnError(t *testing.T) {
 	calls := map[string]func(t *testing.T, url string) error{
 		"webhook": func(_ *testing.T, url string) error {
-			return WebHookReceiver{URL: url, Method: "POST", PayloadGoTemplate: "x"}.Send(newStore(), receivedMessage())
+			return send(WebHookReceiver{URL: url, Method: "POST", PayloadGoTemplate: "x"}, newStore(), receivedMessage())
 		},
 		"discord": func(_ *testing.T, url string) error {
-			return DiscordReceiver{URL: url}.Send(newStore(), receivedMessage())
+			return send(DiscordReceiver{URL: url}, newStore(), receivedMessage())
 		},
 		"tar1090": func(_ *testing.T, url string) error {
 			_, err := Tar1090Annotator{URL: url}.Annotate(receivedMessage())
@@ -101,7 +101,7 @@ func TestErrorStatusIsAnError(t *testing.T) {
 		},
 		"new relic": func(t *testing.T, url string) error {
 			useNewRelicAt(t, url)
-			return NewRelicReceiver{APIKey: "made-up"}.Send(newStore(), receivedMessage())
+			return send(NewRelicReceiver{APIKey: "made-up"}, newStore(), receivedMessage())
 		},
 	}
 	for name, call := range calls {
@@ -123,7 +123,7 @@ func TestNewRelicSends(t *testing.T) {
 	f := newFakeServer(t)
 	useNewRelicAt(t, f.URL)
 	for range 2 {
-		if err := (NewRelicReceiver{APIKey: "made-up"}).Send(newStore(), receivedMessage()); err != nil {
+		if err := send(NewRelicReceiver{APIKey: "made-up"}, newStore(), receivedMessage()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -149,7 +149,7 @@ func TestNewRelicOutlastsDialing(t *testing.T) {
 		left = time.Until(deadline)
 		return old.RoundTrip(r)
 	})
-	if err := (NewRelicReceiver{APIKey: "made-up"}).Send(newStore(), receivedMessage()); err != nil {
+	if err := send(NewRelicReceiver{APIKey: "made-up"}, newStore(), receivedMessage()); err != nil {
 		t.Fatal(err)
 	}
 	if left <= dialTimeout {
@@ -166,7 +166,7 @@ func TestRedirectedPostIsAnError(t *testing.T) {
 		}
 		http.Redirect(w, r, "/elsewhere", http.StatusFound)
 	}
-	err := WebHookReceiver{URL: f.URL, Method: "POST", PayloadGoTemplate: "x"}.Send(newStore(), receivedMessage())
+	err := send(WebHookReceiver{URL: f.URL, Method: "POST", PayloadGoTemplate: "x"}, newStore(), receivedMessage())
 	if err == nil || !strings.Contains(err.Error(), "302") {
 		t.Errorf("error = %v, want one naming the 302", err)
 	}
@@ -224,7 +224,7 @@ func TestURLPathAndQueryStayOut(t *testing.T) {
 	for receiver, build := range receivers {
 		for name, target := range targets {
 			logs.Reset()
-			err := build(target).Send(newStore(), receivedMessage())
+			err := send(build(target), newStore(), receivedMessage())
 			text := logs.String()
 			if err != nil {
 				text += err.Error()

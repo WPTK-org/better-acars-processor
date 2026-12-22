@@ -32,12 +32,14 @@ var (
 
 func main() {
 	var generateSchema, interactive, showVersion, check bool
+	var takedownRef string
 	// flags declaration using flag package
 	flag.StringVar(&configFilePath, "c", configFilePath, "Config file path. Without it, config.yaml in the working folder, or else beside the program.")
 	flag.BoolVar(&generateSchema, "s", false, "Generate schema.json, config_all_options.yaml and default_fields.md, then exit. Run from the root of the source code.")
 	flag.BoolVar(&interactive, "i", false, "Interactive - read from STDIN only.")
 	flag.BoolVar(&check, "check", false, "Check the config without starting anything, then exit (78 if it cannot be used). With -s, check the generated files instead of writing them.")
 	flag.BoolVar(&showVersion, "version", false, "Print version, commit and build date, then exit.")
+	flag.StringVar(&takedownRef, "takedown", "", "Delete a post, named by the reference the log gave when it was made (<step>/<receiver>/<post ID>), then exit.")
 	flag.Parse()
 	configGiven := false
 	flag.Visit(func(f *flag.Flag) { configGiven = configGiven || f.Name == "c" })
@@ -65,6 +67,10 @@ func main() {
 
 	if check {
 		os.Exit(checkConfig(os.Stdout))
+	}
+
+	if takedownRef != "" {
+		os.Exit(runTakedown(os.Stdout, takedownRef))
 	}
 
 	warnings, err := LoadConfig()
@@ -126,6 +132,24 @@ func checkConfig(out io.Writer) int {
 		return exitConfig
 	}
 	_, _ = fmt.Fprintf(out, "%s can be used\n", configFilePath)
+	return 0
+}
+
+// runTakedown loads the config, deletes the post ref names and returns the exit
+// code.
+func runTakedown(out io.Writer, ref string) int {
+	if _, err := LoadConfig(); err != nil {
+		_, _ = fmt.Fprintln(out, "error:", err)
+		return exitConfig
+	}
+	ConfigureLogging()
+	state := newStore()
+	defer state.close()
+	if err := takedown(state, ref); err != nil {
+		_, _ = fmt.Fprintln(out, "error: not taken down:", err)
+		return 1
+	}
+	_, _ = fmt.Fprintln(out, "taken down", ref)
 	return 0
 }
 

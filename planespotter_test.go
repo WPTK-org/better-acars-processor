@@ -87,7 +87,7 @@ func TestReceiverStepAddsPhotoLinks(t *testing.T) {
 		w := WebHookReceiver{URL: f.URL, Method: "POST", PayloadGoTemplate: "x"}
 		state := newStore()
 		for range 2 { // two steps, one lookup
-			if err := (ReceiverStep{Webhook: w}).Send(state, m); err != nil {
+			if err := (ReceiverStep{Webhook: w}).Send(state, Delivery{Message: m}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -100,7 +100,7 @@ func TestReceiverStepAddsPhotoLinks(t *testing.T) {
 func TestReceiverStepWithoutReceiversLooksNothingUp(t *testing.T) {
 	asked := fakePlanespotters(t, 200, onePhoto)
 	useConfig(t, Config{})
-	if err := (ReceiverStep{}).Send(newStore(), receivedMessage()); err != nil || len(*asked) != 0 {
+	if err := (ReceiverStep{}).Send(newStore(), Delivery{Message: receivedMessage()}); err != nil || len(*asked) != 0 {
 		t.Errorf("error %v, requests %v", err, *asked)
 	}
 }

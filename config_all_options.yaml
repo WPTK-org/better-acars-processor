@@ -26,6 +26,8 @@ ACARSProcessorSettings:
     ProfilingPort: 0
     # How many messages to queue. If your steps take a long time, recommend no less than 1000. Works out to about 1KB memory used per message (this may become outdated).
     MessageQueueSize: 1000
+    # A kill switch for public posts: while a file exists at this path, nothing is sent to any receiver marked Public. Create it to stop posting and delete it to go on. Messages skipped meanwhile are not sent later. A relative path starts at the config file's folder.
+    PublicKillSwitchFile: ./stop-public-posts
     # Whether to refrain from printing timestamps in logs.
     LogHideTimestamps: false
     # ACARSHub connection settings.
