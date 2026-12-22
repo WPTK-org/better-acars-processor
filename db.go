@@ -6,10 +6,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/ncruces/go-sqlite3/gormlite"
 	log "github.com/sirupsen/logrus"
 	"gorm.io/driver/mysql"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
 
@@ -28,15 +29,52 @@ func InitSQLite() (err error) {
 	}
 	if !config.ACARSProcessorSettings.Database.Enabled {
 		log.Info(Content("Database is not enabled"))
-		sqlitePath = "file::memory:?cache=shared"
+		sqlitePath = ":memory:"
 	} else {
 		if config.ACARSProcessorSettings.Database.SQLiteDatabasePath != "" {
 			sqlitePath = config.ACARSProcessorSettings.Database.SQLiteDatabasePath
 		}
 		log.Info(Success("Database path set to %s", sqlitePath))
 	}
-	db, err = gorm.Open(sqlite.Open(sqlitePath), &gorm.Config{})
-	return err
+	db, err = gorm.Open(gormlite.Open(sqliteDSN(sqlitePath)), &gorm.Config{})
+	if err != nil {
+		return err
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return err
+	}
+	// SQLite has one writer, and an in-memory database exists only inside its
+	// connection.
+	sqlDB.SetMaxOpenConns(1)
+	return nil
+}
+
+// sqliteDSN turns a database path into the URI the driver opens. Settings in
+// the URI are applied to every new connection.
+func sqliteDSN(path string) string {
+	if path == ":memory:" {
+		return path
+	}
+	// busy_timeout goes first so the other pragmas wait for a locked file.
+	// _timefmt is the format v2.0.3 stored times in.
+	query := url.Values{
+		"_pragma":  {"busy_timeout(10000)", "journal_mode(WAL)", "synchronous(NORMAL)"},
+		"_timefmt": {"2006-01-02 15:04:05.999999999-07:00"},
+	}.Encode()
+	if strings.HasPrefix(path, "file:") {
+		separator := "?"
+		if strings.Contains(path, "?") {
+			separator = "&"
+		}
+		return path + separator + query
+	}
+	escaped := (&url.URL{Path: path}).EscapedPath()
+	// A leading "//" (a UNC path) would be read as a URI host name.
+	if strings.HasPrefix(escaped, "//") {
+		escaped = "%2F%2F" + escaped[2:]
+	}
+	return "file:" + escaped + "?" + query
 }
 
 func InitMariaDB() (err error) {
