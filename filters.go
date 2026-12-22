@@ -28,7 +28,7 @@ func (f FilterStep) run(s *store, m APMessage, seen sighting) (name string, filt
 		if !filter.Configured() {
 			continue
 		}
-		var filterResult, unchecked bool
+		var filterResult, unchecked, shadow bool
 		var reason string
 		var err error
 		switch filter := filter.(type) {
@@ -42,6 +42,7 @@ func (f FilterStep) run(s *store, m APMessage, seen sighting) (name string, filt
 			if f.Cooldown.Configured() && f.Cooldown.full(m) {
 				continue
 			}
+			shadow = filter.Shadow
 			filterResult, unchecked, reason, err = filter.evaluate(s, m)
 		case *GeofenceFilter:
 			// It goes by what SelectedFields may have removed from m.
@@ -50,7 +51,8 @@ func (f FilterStep) run(s *store, m APMessage, seen sighting) (name string, filt
 		default:
 			filterResult, reason, err = filter.Filter(s, m)
 		}
-		sure = sure && !unchecked && err == nil
+		// A filter in Shadow mode changes nothing, so neither does its failing.
+		sure = sure && !unchecked && (err == nil || shadow)
 		if err != nil {
 			errs = errors.Join(errs, err)
 		}

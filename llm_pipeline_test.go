@@ -146,26 +146,34 @@ func TestLLMFilterRunsBeforeTheCooldown(t *testing.T) {
 	}
 }
 
-// SkipRemainingFilters skips only after a verdict, not for want of one.
+// SkipRemainingFilters skips only after a verdict, not for want of one. A
+// filter in Shadow mode changes nothing, failing or not.
 func TestLLMWithoutAVerdictDoesNotSkipLaterFilters(t *testing.T) {
 	s := llmEnv(t, LLMSettings{})
 	for name, c := range map[string]struct {
 		url     string
 		waited  time.Duration
 		skipped bool
+		// Beside another filter, the model's in Shadow mode.
+		shadow bool
 	}{
-		"a verdict": {fakeModel(t, yes).URL, 0, true},
-		"no answer": {downURL(t), 0, false},
-		"not asked": {fakeModel(t, yes).URL + "/other", time.Hour, false},
+		"a verdict":         {fakeModel(t, yes).URL, 0, true, false},
+		"no answer":         {downURL(t), 0, false, false},
+		"not asked":         {fakeModel(t, yes).URL + "/other", time.Hour, false, false},
+		"shadow, no answer": {downURL(t), 0, true, true},
 	} {
 		step := FilterStep{LLM: llmFilter(c.url), SkipRemainingFilters: true}
+		if c.shadow {
+			step.LLM.Shadow, step.Builtin.HasText = true, new(true)
+		}
 		if c.waited > 0 {
 			step.LLM.received = time.Now().Add(-c.waited)
 		}
 		m := receivedMessage()
 		m[ACARSProcessorPrefix+"MessageText"] = name
-		_, filtered, sure, _ := step.run(s, m, sighting{})
-		if filtered || sure != c.skipped {
+		_, filtered, sure, err := step.run(s, m, sighting{})
+		// What went wrong in Shadow mode is still said.
+		if filtered || sure != c.skipped || c.shadow && err == nil {
 			t.Errorf("%s: filtered %v, sure %v", name, filtered, sure)
 		}
 		if errs := step.checkStep(); len(errs) != 0 {
