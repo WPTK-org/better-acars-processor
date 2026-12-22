@@ -49,6 +49,8 @@ var (
 	finished, panics atomic.Uint64
 	// Sends, by receiver.
 	sentTo, sendFailures tally[string]
+	// Sends a replay or dry run left out, by receiver.
+	wouldSend tally[string]
 )
 
 const statsEvery = 10 * time.Minute

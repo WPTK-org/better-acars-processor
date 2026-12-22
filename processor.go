@@ -81,6 +81,9 @@ func recoverProcessing(message APMessageQeueueItem, process processor) (unsent b
 type pipeline struct {
 	steps []pipelineStep
 	state *store
+	// Set for a replay or dry run: receivers are not called, and in a replay
+	// neither are annotators.
+	noSend, noAnnotate bool
 }
 
 // pipelineStep is a step and the kinds of work it has.
@@ -134,10 +137,17 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 				break
 			}
 		}
-		if s.annotates {
+		if s.annotates && !p.noAnnotate {
 			message.APMessage = s.Annotate.Annotate(message.APMessage)
 		}
-		if s.sends {
+		if s.sends && p.noSend {
+			for _, r := range s.Send.modules() {
+				if r.Configured() {
+					wouldSend.add(r.Name())
+					log.Info(Content("dry run: would send to %s in step %d", r.Name(), stepNum))
+				}
+			}
+		} else if s.sends {
 			err := s.Send.Send(p.state, message.APMessage)
 			if err != nil {
 				var pending *pendingError

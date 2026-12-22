@@ -9,7 +9,7 @@ import (
 func resetStats(t testing.TB) {
 	t.Helper()
 	reset := func() {
-		for _, m := range []interface{ Clear() }{&received.m, &filteredBy.m, &sentTo.m, &sendFailures.m, &droppedMessages.m} {
+		for _, m := range []interface{ Clear() }{&received.m, &filteredBy.m, &sentTo.m, &sendFailures.m, &wouldSend.m, &droppedMessages.m} {
 			m.Clear()
 		}
 		finished.Store(0)
