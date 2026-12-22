@@ -27,7 +27,7 @@ import (
 // it at the end of the test.
 func servedHost(t *testing.T, interactive bool) *app.Host {
 	t.Helper()
-	host := app.NewHost(app.HostOptions{Listen: "127.0.0.1:0", Interactive: interactive})
+	host := app.NewHost(app.HostOptions{Listen: "127.0.0.1:0", Interactive: interactive, ConfigDir: t.TempDir()})
 	if err := host.Serve(); err != nil {
 		t.Fatal(err)
 	}
