@@ -20,6 +20,16 @@ var errRateLimited = errors.New("over the rate limit")
 // hold up every message.
 const brokenBlock = time.Minute
 
+// quietRateLimit drops the error of a lookup left out to stay within a limit,
+// which is expected and only worth a debug line.
+func quietRateLimit(who string, err error) error {
+	if errors.Is(err, errRateLimited) {
+		log.Debug(Aside("%s: %s, skipping", who, err))
+		return nil
+	}
+	return err
+}
+
 // limiter paces the requests to one service.
 type limiter struct {
 	lock sync.Mutex

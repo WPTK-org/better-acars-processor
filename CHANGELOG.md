@@ -8,6 +8,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Annotators: `Airframes`, `AircraftDB`, `FAA`, `Airports`, `Weather` and
+  `GroundStation`.
+- `ReferenceDataDirectory`, where downloaded reference data is kept.
 - Every message is marked plain language, translated or untranslated
   (`Translation`), with the translation in `TranslatedText`, from the Airframes
   decoder run inside the program.

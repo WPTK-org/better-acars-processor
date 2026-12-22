@@ -41,17 +41,36 @@ tested with a 2.0.3 database.
 
 ## Versions
 
-This fork continues the upstream numbering at **v3.0.0**. Test builds are
-prereleases named such as `v3.0.0-beta.1` or `v3.0.0-rc.1`.
+This fork continues the upstream numbering at **v3.0.0**. After that, versions
+have two numbers: 3.1, 3.2, and 3.10 follows 3.9. Test builds are prereleases
+named such as `v3.0.0-rc.1` or `v3.1-beta.1`.
 A tag containing `-` is a prerelease: it gets a GitHub prerelease and a
 version-tagged image, and never moves the `latest` image tag. `latest` moves only
-for a tag without a `-` that is the highest such version, so a fix to an older
-release leaves it alone. Any other `v*` tag name fails the release workflow.
+for a tag without a `-` that is the highest such version. Any other `v*` tag name
+fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
 [CHANGELOG.md](CHANGELOG.md).
 
 ## Unreleased
 
+The new annotators are off until you turn them on. See
+[THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md) before using a new source.
+
+- New annotators `Airframes`, `AircraftDB`, `FAA`, `Airports`, `Weather` and
+  `GroundStation`: see the [configuration](docs/configuration.md#annotators). The new
+  fields appear wherever a receiver sends every field.
+- `Weather` takes the destination from the message text, not the first airport
+  named there.
+- `AircraftDB` and `FAA` download data while running, into
+  `ReferenceDataDirectory` (by default `reference-data` beside the config file,
+  so `/data/reference-data` in the container, which must stay writable). A file
+  with fewer than 100,000 aircraft, such as a trimmed copy named in `URL`, is
+  refused.
+- `Airframes` sends a `Public` receiver no flight, flight airline, origin or
+  destination, and nothing else either unless `AllowPublicRepost` is set.
+  `/api/messages` and `/events` carry none of those four either. It gives a
+  route only for a message with a flight number. A `Filter`'s `SelectedFields`
+  keeps the credit line with any Airframes field it keeps.
 - A CPDLC reply whose whole content is `WILCO` or `ROGER` is now dropped when
   received. To keep these, set
   `ACARSProcessorSettings.ACARSHub.Intake.KeepCPDLCAcknowledgments: true`. A

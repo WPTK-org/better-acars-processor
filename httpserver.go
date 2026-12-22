@@ -59,7 +59,8 @@ func (f *messageFeed) publish(m APMessage, step int, filter string) {
 	if f == nil {
 		return
 	}
-	event := messageEvent{Time: time.Now(), Outcome: "finished", Message: m}
+	// The server has no login: no looked-up route goes there.
+	event := messageEvent{Time: time.Now(), Outcome: "finished", Message: withoutRoute(m)}
 	if filter != "" {
 		event.Outcome, event.Step, event.Filter = "filtered", step, filter
 	}
