@@ -153,6 +153,9 @@ The tagged commit must be on `main`. Release notes are in
   tail code. An aircraft ADS-B Exchange does not know by address now costs two
   calls. If `SelectedFields` is set on a source, add `ACARSProcessor.ICAO`.
 
+- `ACARSHub.VDLM2.SelectedFields` now applies to VDLM2 messages. They used the
+  ACARS list, so check the VDLM2 one has every field your steps need.
+
 ## Unreleased: sources, messages and database
 
 ### Connecting

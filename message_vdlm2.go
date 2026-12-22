@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"slices"
 	"strings"
 	"time"
 
@@ -166,14 +165,6 @@ func (v VDLM2Message) Prepare() (result APMessage) {
 	result[ACARSProcessorPrefix+"FrequencyMHz"] = float64(v.VDL2.FrequencyHz) / 1000000
 	result[ACARSProcessorPrefix+"MessageNumber"] = v.VDL2.AVLC.ACARS.MessageNumber + v.VDL2.AVLC.ACARS.MessageNumberSequence
 
-	selectedFields := config.ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields
-	// Remove all but any selected fields
-	if len(selectedFields) > 0 {
-		for field := range result {
-			if !slices.Contains(selectedFields, field) {
-				delete(result, field)
-			}
-		}
-	}
+	selectFields(result, config.ACARSProcessorSettings.ACARSHub.VDLM2.SelectedFields)
 	return result
 }

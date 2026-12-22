@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"math"
-	"slices"
 	"strings"
 	"time"
 
@@ -124,14 +123,6 @@ func (a ACARSMessage) Prepare() (result APMessage) {
 	_ = json.Unmarshal([]byte(a.Libacars), &libacars)
 	result[ACARSProcessorPrefix+"ARINC622"] = string(libacars.ARINC622)
 
-	selectedFields := config.ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields
-	// Remove all but any selected fields
-	if len(selectedFields) > 0 {
-		for field := range result {
-			if !slices.Contains(selectedFields, field) {
-				delete(result, field)
-			}
-		}
-	}
+	selectFields(result, config.ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields)
 	return result
 }

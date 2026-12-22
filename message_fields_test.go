@@ -137,3 +137,22 @@ func TestUnixTimestampMs(t *testing.T) {
 		}
 	}
 }
+
+func TestEachSourceSelectsItsOwnFields(t *testing.T) {
+	p := ACARSProcessorPrefix
+	var c Config
+	c.ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields = []string{p + "Label"}
+	c.ACARSProcessorSettings.ACARSHub.VDLM2.SelectedFields = []string{p + "MessageText"}
+	useConfig(t, c)
+	for name, tc := range map[string]struct {
+		m    APMessage
+		want string
+	}{
+		"acars": {decodeACARS(t, `{}`).Prepare(), p + "Label"},
+		"vdlm2": {decodeVDLM2(t, `{}`).Prepare(), p + "MessageText"},
+	} {
+		if _, ok := tc.m[tc.want]; !ok || len(tc.m) != 1 {
+			t.Errorf("%s: fields = %v, want only %s", name, tc.m, tc.want)
+		}
+	}
+}

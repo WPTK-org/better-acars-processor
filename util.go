@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -88,4 +89,17 @@ func addLinks(m APMessage, tail, text string) {
 	m[ACARSProcessorPrefix+"PhotosLink"] = photos
 	m[ACARSProcessorPrefix+"ACARSDramaTailNumberLink"] = drama
 	m[ACARSProcessorPrefix+"TranslateLink"] = translate
+}
+
+// selectFields removes every field of m that is not in selected. An empty list
+// selects everything.
+func selectFields(m APMessage, selected []string) {
+	if len(selected) == 0 {
+		return
+	}
+	for field := range m {
+		if !slices.Contains(selected, field) {
+			delete(m, field)
+		}
+	}
 }

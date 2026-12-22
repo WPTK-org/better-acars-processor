@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
-	"slices"
 	"sort"
 
 	log "github.com/sirupsen/logrus"
@@ -149,14 +148,7 @@ func (a ADSBExchangeAnnotator) Annotate(m APMessage) (APMessage, error) {
 	dropAbsent(apm, reflect.TypeOf(pos.Aircraft).Elem(), a.Name()+".Aircraft.[0]", source)
 	position, positionErr := positionFields(a.Name(), a.ReferenceGeolocation, pos.Aircraft[0].Latitude, pos.Aircraft[0].Longitude)
 	apm = MergeAPMessages(apm, position)
-	// Remove all but any selected fields
-	if len(a.SelectedFields) > 0 {
-		for field := range apm {
-			if !slices.Contains(a.SelectedFields, field) {
-				delete(apm, field)
-			}
-		}
-	}
+	selectFields(apm, a.SelectedFields)
 	return apm, positionErr
 }
 
