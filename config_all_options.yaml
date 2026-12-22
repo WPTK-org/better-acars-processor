@@ -241,6 +241,8 @@ ACARSProcessorSettings:
                 - _d
                 - Q0
                 - SQ
+            # Drop ACARS messages with no text, before they are saved. Frames kept for their CPDLC, ADS-C, XID or X.25 data are not affected.
+            DropBlankText: false
             # Drop blocks the decoder received out of sequence. When kept (the default) they are marked partial.
             DropOutOfSequence: false
             # Keep blocks that are only part of a longer message, marked partial. By default only whole messages are kept.

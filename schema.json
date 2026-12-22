@@ -2125,6 +2125,11 @@
           "type": "array",
           "description": "Messages with one of these ACARS labels are dropped. Unset means _d, Q0 and SQ, which carry no content. An empty list ([]) drops no labels."
         },
+        "DropBlankText": {
+          "type": "boolean",
+          "description": "Drop ACARS messages with no text, before they are saved. Frames kept for their CPDLC, ADS-C, XID or X.25 data are not affected.",
+          "default": false
+        },
         "DropOutOfSequence": {
           "type": "boolean",
           "description": "Drop blocks the decoder received out of sequence. When kept (the default) they are marked partial.",

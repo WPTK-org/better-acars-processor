@@ -141,6 +141,7 @@ set, for a decoder to send instead. `ACARSHub.Additional` lists more ACARS-forma
 connections, such as Inmarsat or Iridium, each with a `Tag`.
 `ACARSHub.Intake` says which messages are kept: by default partial and repeated
 blocks, frames without ACARS text and labels `_d`, `Q0` and `SQ` are dropped.
+`DropBlankText: true` also drops ACARS messages with no text.
 
 ## Fields
 

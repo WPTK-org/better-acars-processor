@@ -2,6 +2,7 @@ package main
 
 import (
 	"slices"
+	"strings"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -11,6 +12,8 @@ import (
 type IntakeConfig struct {
 	// Messages with one of these ACARS labels are dropped. Unset means _d, Q0 and SQ, which carry no content. An empty list ([]) drops no labels.
 	DropLabels []string `json:",omitempty" jsonschema:"example=_d,example=Q0,example=SQ" default:"[_d,Q0,SQ]"`
+	// Drop ACARS messages with no text, before they are saved. Frames kept for their CPDLC, ADS-C, XID or X.25 data are not affected.
+	DropBlankText bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Drop blocks the decoder received out of sequence. When kept (the default) they are marked partial.
 	DropOutOfSequence bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Keep blocks that are only part of a longer message, marked partial. By default only whole messages are kept.
@@ -31,7 +34,7 @@ var defaultDropLabels = []string{"_d", "Q0", "SQ"}
 var droppedMessages tally[string]
 
 // dropReason says why a message is not kept, or returns "" to keep it.
-func (c IntakeConfig) dropReason(kind, status, label string, partial bool) string {
+func (c IntakeConfig) dropReason(kind, status, label, text string, partial bool) string {
 	switch {
 	case kind == "":
 		return "link control frame"
@@ -53,6 +56,9 @@ func (c IntakeConfig) dropReason(kind, status, label string, partial bool) strin
 		if partial && !c.KeepPartialBlocks {
 			return "part of a longer message"
 		}
+	}
+	if c.DropBlankText && kind == kindACARS && strings.TrimSpace(text) == "" {
+		return "blank text"
 	}
 	labels := c.DropLabels
 	if labels == nil {

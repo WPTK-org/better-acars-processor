@@ -70,6 +70,8 @@ an existing config behaves as before.
   step. `Invert` means what it did.
 - New filter options `Squawks` and `EmergencyStatus`, and Discord
   `HighlightEmergency` and `EmergencyRoleID`.
+- New `ACARSHub.Intake.DropBlankText`, which drops ACARS messages with no text
+  before they are saved.
 
 
 ## 3.0.0

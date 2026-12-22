@@ -14,10 +14,10 @@ func decodeAndKeep(t *testing.T, c IntakeConfig, data string) (kept, partial boo
 	}
 	switch m := message.(type) {
 	case *ACARSMessage:
-		return c.dropReason(m.Kind, m.ASSStatus, m.Label, m.Partial) == "", m.Partial
+		return c.dropReason(m.Kind, m.ASSStatus, m.Label, m.MessageText, m.Partial) == "", m.Partial
 	case *VDLM2Message:
 		acars := m.VDL2.AVLC.ACARS
-		return c.dropReason(m.Kind, acars.ReassemblyStatus, acars.Label, m.Partial) == "", m.Partial
+		return c.dropReason(m.Kind, acars.ReassemblyStatus, acars.Label, acars.MessageText, m.Partial) == "", m.Partial
 	}
 	t.Fatalf("%T", message)
 	return false, false
@@ -86,7 +86,7 @@ func TestIntakeDropsLabels(t *testing.T) {
 			t.Fatal(err)
 		}
 		m := message.(*ACARSMessage)
-		got := IntakeConfig{DropLabels: c.list}.dropReason(m.Kind, m.ASSStatus, m.Label, m.Partial)
+		got := IntakeConfig{DropLabels: c.list}.dropReason(m.Kind, m.ASSStatus, m.Label, m.MessageText, m.Partial)
 		if (got != "") != c.dropped {
 			t.Errorf("%s: reason %q", name, got)
 		}
@@ -105,5 +105,26 @@ func TestIngestDropsBeforeTheDatabase(t *testing.T) {
 	db.Model(&ACARSMessage{}).Count(&rows)
 	if len(q.messages) != 1 || rows != 1 || droppedMessages.total()-before != 1 {
 		t.Errorf("queued %d, rows %d, dropped %d", len(q.messages), rows, droppedMessages.total()-before)
+	}
+}
+
+// Blank text is dropped only when asked, and never for the frames that are
+// kept because of what else they carry.
+func TestDropBlankText(t *testing.T) {
+	on := IntakeConfig{DropBlankText: true, KeepCPDLC: true}
+	for _, c := range []struct {
+		config     IntakeConfig
+		kind, text string
+		want       bool
+	}{
+		{IntakeConfig{}, kindACARS, "", true},
+		{on, kindACARS, "", false},
+		{on, kindACARS, " \n", false},
+		{on, kindACARS, "made up", true},
+		{on, kindCPDLC, "", true},
+	} {
+		if got := c.config.dropReason(c.kind, "", "H1", c.text, false) == ""; got != c.want {
+			t.Errorf("%t %s %q: kept %t", c.config.DropBlankText, c.kind, c.text, got)
+		}
 	}
 }
