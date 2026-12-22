@@ -102,14 +102,15 @@ func addCommonFields(m APMessage, tail, text string, seconds, millis int64) {
 	AddOldNames(m)
 }
 
-// Identity is what names a message's aircraft and flight.
-type Identity struct{ Tail, Flight, ICAO string }
+// Identity is what names a message's aircraft, its flight, and who owns or
+// flies it.
+type Identity struct{ Tail, Flight, ICAO, Owner string }
 
 func (a *ACARSMessage) Identity() Identity {
-	return Identity{a.AircraftTailCode, a.FlightNumber, a.ICAO}
+	return Identity{Tail: a.AircraftTailCode, Flight: a.FlightNumber, ICAO: a.ICAO}
 }
 
 func (v *VDLM2Message) Identity() Identity {
 	acars := v.VDL2.AVLC.ACARS
-	return Identity{acars.Registration, acars.FlightNumber, v.ICAO}
+	return Identity{Tail: acars.Registration, Flight: acars.FlightNumber, ICAO: v.ICAO}
 }

@@ -140,7 +140,7 @@ func (a *Auth) serveSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key, local := a.limitKey(r)
-	if wait := a.codeLockedFor(key); wait > 0 {
+	if wait := a.codeLockedFor(key); !local && wait > 0 {
 		slowDown(w, wait)
 		return
 	}
@@ -149,7 +149,7 @@ func (a *Auth) serveSetup(w http.ResponseWriter, r *http.Request) {
 		slowDown(w, wait)
 		return
 	}
-	if !a.checkCode(body.Code, try.key) {
+	if !a.checkCode(body.Code, try.key, local) {
 		a.failed(r.Context(), start, w, http.StatusForbidden, "bad_code")
 		return
 	}

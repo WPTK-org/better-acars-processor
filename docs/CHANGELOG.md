@@ -8,6 +8,8 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `HideOwnerNamesFromPublic`: hides aircraft owner and operator names that
+  lookups return from `Public` receivers. Off by default.
 - Annotators: `Airframes`, `AircraftDB`, `FAA`, `Airports`, `Weather` and
   `GroundStation`.
 - `Airframes` gives a CPDLC reply the ground instruction it answers
