@@ -53,7 +53,7 @@ func TestStartupWithBacklog(t *testing.T) {
 			}
 			t.Cleanup(func() {
 				cancel()
-				<-q.fed
+				q.running.Wait()
 				close(q.messages)
 				if err := sqlDB.Close(); err != nil {
 					t.Error(err)

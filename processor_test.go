@@ -15,7 +15,6 @@ func TestPanicOnOneMessage(t *testing.T) {
 	useConfig(t, Config{})
 	newTestDB(t)
 	queue := make(chan APMessageQeueueItem, 2)
-	t.Cleanup(func() { close(queue) })
 	for _, text := range []string{"PANIC", "FINE"} {
 		m := ACARSMessage{MessageText: text}
 		if err := db.Create(&m).Error; err != nil {
@@ -23,7 +22,7 @@ func TestPanicOnOneMessage(t *testing.T) {
 		}
 		queue <- APMessageQeueueItem{ACARSMessage: m}
 	}
-	startWorkers(context.Background(), new(sync.WaitGroup), queue, func(item APMessageQeueueItem) bool {
+	runWorkers(t, queue, func(item APMessageQeueueItem) bool {
 		if item.MessageText == "PANIC" {
 			panic("made up")
 		}
@@ -123,4 +122,16 @@ func TestMarkProcessedWritesEveryValue(t *testing.T) {
 	if !strings.Contains(logs.String(), "unable to update") {
 		t.Errorf("nothing logged: %q", logs.String())
 	}
+}
+
+// runWorkers starts the workers and, when the test ends, waits for them to exit,
+// so that none is left reading what the next test replaces.
+func runWorkers(t *testing.T, queue chan APMessageQeueueItem, process processor) {
+	t.Helper()
+	running := new(sync.WaitGroup)
+	startWorkers(context.Background(), running, queue, process)
+	t.Cleanup(func() {
+		close(queue)
+		running.Wait()
+	})
 }

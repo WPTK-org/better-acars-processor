@@ -1,9 +1,7 @@
 package main
 
 import (
-	"context"
 	"fmt"
-	"sync"
 	"testing"
 	"time"
 
@@ -78,7 +76,6 @@ func TestDatabaseWorkersShareOneConnection(t *testing.T) {
 
 	const each = 25
 	queue := make(chan APMessageQeueueItem, 2*each)
-	t.Cleanup(func() { close(queue) })
 	for i := range each {
 		a := ACARSMessage{MessageText: fmt.Sprintf("acars %d", i)}
 		v := VDLM2Message{}
@@ -92,7 +89,7 @@ func TestDatabaseWorkersShareOneConnection(t *testing.T) {
 		queue <- APMessageQeueueItem{ACARSMessage: a, APMessage: a.Prepare()}
 		queue <- APMessageQeueueItem{VDLM2Message: v, APMessage: v.Prepare()}
 	}
-	startWorkers(context.Background(), new(sync.WaitGroup), queue, processMessage)
+	runWorkers(t, queue, processMessage)
 
 	done := make(chan struct{})
 	go func() {
