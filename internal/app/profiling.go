@@ -36,13 +36,12 @@ func profilingServer(port int) *http.Server {
 }
 
 // startProfiling serves the profiler on 127.0.0.1:port until the process ends.
-// A port that cannot be bound is reported and the program goes on without it.
-func startProfiling(port int) *http.Server {
+// A port that cannot be bound is returned as an error, for the caller to decide.
+func startProfiling(port int) (*http.Server, error) {
 	server := profilingServer(port)
 	listener, err := net.Listen("tcp", server.Addr)
 	if err != nil {
-		log.Error(core.Attention("profiling is off: %v", err))
-		return nil
+		return nil, err
 	}
 	log.Info(core.Content("Enabling debug profiling on http://%s", server.Addr))
 	go func() {
@@ -50,5 +49,5 @@ func startProfiling(port int) *http.Server {
 			log.Error(core.Attention("profiling stopped: %v", err))
 		}
 	}()
-	return server
+	return server, nil
 }

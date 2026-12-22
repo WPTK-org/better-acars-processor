@@ -138,7 +138,7 @@ func StartupSummary(interactive bool) string {
 // startOnlyKeys reads the address and the profiler port the config file asks
 // for, from a file that the loader refused, so that a mistake elsewhere in it
 // does not move the web server that has to say what the mistake is. Anything
-// it cannot read is left out.
+// it cannot read, or an address that is not one, is left out.
 func startOnlyKeys(data []byte) (address string, profilePort int) {
 	var file struct {
 		ACARSProcessorSettings struct {
@@ -149,5 +149,11 @@ func startOnlyKeys(data []byte) (address string, profilePort int) {
 	if yaml.Unmarshal(data, &file) != nil {
 		return "", 0
 	}
-	return file.ACARSProcessorSettings.HTTPServer.Address, file.ACARSProcessorSettings.ProfilingPort
+	address = file.ACARSProcessorSettings.HTTPServer.Address
+	// The check says what is wrong with it; the page that says so is served on
+	// the address the flag, the variable or the default gives.
+	if _, err := ResolveListen("", "", address); err != nil {
+		address = ""
+	}
+	return address, file.ACARSProcessorSettings.ProfilingPort
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/jftuga/geodist"
@@ -124,22 +125,22 @@ func (as AnnotateStep) AnnotateTraced(s *core.Store, m core.APMessage, rows *[]c
 	return annotateWith(as.Modules(), s, m, rows)
 }
 
-// keySets are the sets of keys that annotateWith keeps, reused so that a message
-// does not allocate one for each of its two hundred keys.
-var keySets = sync.Pool{New: func() any { return map[string]struct{}{} }}
+// keySets are the values of the fields that annotateWith keeps, reused so that a
+// message does not allocate a map for each of its two hundred keys.
+var keySets = sync.Pool{New: func() any { return map[string]any{} }}
 
 // annotateWith runs the modules that are configured, in order.
 func annotateWith(modules []core.Annotator, s *core.Store, m core.APMessage, rows *[]core.TraceRow) core.APMessage {
-	// The keys there are, taken once and grown as modules add to them.
-	var have map[string]struct{}
+	// The fields there are, taken once and updated as modules change them.
+	var have map[string]any
 	if rows != nil {
-		have = keySets.Get().(map[string]struct{})
+		have = keySets.Get().(map[string]any)
 		defer func() {
 			clear(have)
 			keySets.Put(have)
 		}()
-		for key := range m {
-			have[key] = struct{}{}
+		for key, value := range m {
+			have[key] = value
 		}
 	}
 	for _, a := range modules {
@@ -148,15 +149,19 @@ func annotateWith(modules []core.Annotator, s *core.Store, m core.APMessage, row
 		}
 		began := time.Now()
 		nm, err := a.Annotate(s, m)
+		// The error may quote what a service said, so it is cleaned once, for the
+		// log and the row.
+		var failure string
 		if err != nil {
-			log.Warn(core.Attention(fmt.Sprintf("%s: %s", a.Name(), err)))
+			failure = core.CleanRemoteText(err.Error())
+			log.Warn(core.Attention("%s: %s", a.Name(), failure))
 		}
 		m = core.MergeAPMessages(m, nm)
 		if rows != nil {
 			row := addedRow(a.Name(), began, have, m)
 			if err != nil {
 				// An outage is not the same as nothing to add.
-				row.Result, row.Detail = core.ResultFailed, core.CleanRemoteText(err.Error())
+				row.Result, row.Detail = core.ResultFailed, failure
 			}
 			*rows = append(*rows, row)
 		}
@@ -165,31 +170,26 @@ func annotateWith(modules []core.Annotator, s *core.Store, m core.APMessage, row
 }
 
 // addedRow is the trace row of an annotator that has left m. have holds the
-// keys there were before it, and gets the new ones.
-// shortcut: a field that was there already and changed is not seen, only new
-// keys (MergeAPMessages overwrites, so a module that rewrites a field reports
-// nothing); compare values if a row must show it.
-func addedRow(module string, began time.Time, have map[string]struct{}, m core.APMessage) core.TraceRow {
+// fields there were before it, and gets the new and changed ones. A field that
+// was there already and was given another value counts as added too.
+func addedRow(module string, began time.Time, have map[string]any, m core.APMessage) core.TraceRow {
 	ms := float64(time.Since(began).Microseconds()) / 1000
 	row := core.TraceRow{Kind: core.KindAnnotate, Module: module, Result: core.ResultNothing, Ms: &ms}
 	var added []string
-	// Nothing was added, which most modules most of the time do not, when the
-	// count is the same: keys are only added.
-	if len(m) != len(have) {
-		for key := range m {
-			if _, had := have[key]; !had {
-				have[key] = struct{}{}
-				added = append(added, key)
-			}
+	for key, value := range m {
+		if old, had := have[key]; !had || !sameValue(old, value) {
+			have[key] = value
+			added = append(added, key)
 		}
-		slices.Sort(added)
 	}
+	slices.Sort(added)
 	for _, key := range added {
 		value := core.AsText(m[key])
 		row.Fields = append(row.Fields, [2]string{key, core.CleanRemoteText(value)})
 		// From the whole value: a link cut short goes nowhere.
 		if strings.HasPrefix(value, "http://") || strings.HasPrefix(value, "https://") {
-			if link, ok := core.CleanRemoteLink(value); ok {
+			// One that cleaning changed, or that holds a space, is not one address.
+			if link, ok := core.CleanRemoteLink(value); ok && link == value && !strings.ContainsFunc(value, unicode.IsSpace) {
 				row.Links = append(row.Links, link)
 			}
 		}
@@ -237,3 +237,15 @@ var AnnotateSteps = func() []AnnotateStep { return nil }
 // AnyPublicReceiverConfigured tells whether a step of the loaded config sends
 // to a receiver anyone can read.
 var AnyPublicReceiverConfigured = func() bool { return false }
+
+// sameValue tells whether two field values are the same, for values that may
+// be maps or slices, which == cannot compare.
+func sameValue(a, b any) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	if ta := reflect.TypeOf(a); ta == reflect.TypeOf(b) && ta.Comparable() {
+		return a == b
+	}
+	return reflect.DeepEqual(a, b)
+}

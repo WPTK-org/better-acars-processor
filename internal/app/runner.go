@@ -30,22 +30,18 @@ type Runner struct {
 }
 
 // startRunner starts the pipeline of the config that is committed, until
-// parent is done or Stop is called. core.ShutdownContext is new for each run,
-// and a start that fails puts back the one it found. shortcut: the variable is
-// read without a lock all over the program; Host.Start and Stop are serialised
-// and a Stop waits for the run's work, so only work that ignored its stop could
-// race with the next write. Make it an accessor when a caller needs it earlier.
+// parent is done or Stop is called. core.Shutdown is new for each run, and a
+// start that fails puts back the one it found.
 func startRunner(parent context.Context, interactive bool) (*Runner, error) {
 	ctx, stop := context.WithCancel(parent)
 	// Cancelled later, for work that does not finish in time.
 	work, cancelWork := context.WithCancel(context.Background())
-	previous := core.ShutdownContext
-	core.ShutdownContext = work
+	restore := core.SetShutdown(work)
 	q, err := LoadSavedMessages(ctx, interactive)
 	if err != nil {
 		stop()
 		cancelWork()
-		core.ShutdownContext = previous
+		restore()
 		return nil, err
 	}
 	return &Runner{

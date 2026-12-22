@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"sync"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
@@ -30,6 +31,10 @@ type HostOptions struct {
 	Listen string
 	// ProfilePort is the profiler's port, 0 for off.
 	ProfilePort int
+	// ProfilePortRequired is set when the port came from -profile-port or its
+	// variable: a port that cannot be bound then ends the start. One from the
+	// file only warns, because a file must not be able to stop the program.
+	ProfilePortRequired bool
 	// Interactive is -i.
 	Interactive bool
 	// ConfigDir is the folder of auth.json, which is the config file's folder
@@ -103,7 +108,14 @@ func (h *Host) Addr() string {
 // for the server to answer.
 func (h *Host) Serve() error {
 	if h.opts.ProfilePort != 0 {
-		h.profiler = startProfiling(h.opts.ProfilePort)
+		profiler, err := startProfiling(h.opts.ProfilePort)
+		switch {
+		case err != nil && h.opts.ProfilePortRequired:
+			return fmt.Errorf("unable to start the profiler on port %d: %w", h.opts.ProfilePort, err)
+		case err != nil:
+			log.Error(core.Attention("profiling is off: %v", err))
+		}
+		h.profiler = profiler
 	}
 	if h.opts.Listen == "" || h.opts.Listen == ListenOff {
 		return nil
@@ -182,7 +194,7 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 	if err != nil {
 		log.SetLevel(max(log.GetLevel(), log.WarnLevel))
 	}
-	for _, warning := range append(notices, warnings...) {
+	for _, warning := range append(slices.Clone(notices), warnings...) {
 		log.Warn(core.Attention("%s", warning))
 	}
 	if err != nil {
