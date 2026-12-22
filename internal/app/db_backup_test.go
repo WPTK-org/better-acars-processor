@@ -66,6 +66,24 @@ func TestDatabaseBackupBeforeSchemaChange(t *testing.T) {
 	}
 }
 
+// Rewriting "Tower" rows is a change to the data, so it is backed up first.
+func TestDatabaseBackupBeforeDirectionRewrite(t *testing.T) {
+	path := testutil.CopyFixtureDB(t)
+	testutil.OpenDB(t, path)
+	if err := app.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.DB.Exec("UPDATE acars_messages SET direction = 'Tower' WHERE id = 1").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if found := backups(t, path); len(found) != 2 {
+		t.Errorf("backups = %v, want one for the schema and one for the rewrite", found)
+	}
+}
+
 // The copy is made under another name, so that a stop part way through leaves
 // no unfinished file that looks like a backup.
 func TestDatabaseBackupIsRenamedWhenDone(t *testing.T) {
