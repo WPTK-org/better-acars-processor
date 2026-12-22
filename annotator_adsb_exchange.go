@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -50,7 +49,7 @@ type SingleAircraftPosition struct {
 		FlightNumber                                  string  `json:"flight"`
 		AircraftTailCode                              string  `json:"r"`
 		AircraftModel                                 string  `json:"t"`
-		AltimeterBarometerFeet                        any     `json:"alt_baro"`
+		AltimeterBarometerFeet                        altitude `json:"alt_baro"`
 		AltimeterGeometricFeet                        int64   `json:"alt_geom"`
 		GroundSpeedKnots                              float64 `json:"gs"`
 		TrueGroundTrack                               float64 `json:"track"`
@@ -97,28 +96,34 @@ type ADSBExchangeCalculated struct {
 }
 
 // Wrapper around the SingleAircraftPositionByRegistration API
-func (a ADSBExchangeAnnotator) SingleAircraftPositionByRegistration(reg string) (ac SingleAircraftPosition, err error) {
+func (a ADSBExchangeAnnotator) SingleAircraftPositionByRegistration(reg string) (ac SingleAircraftPosition, source map[string]json.RawMessage, err error) {
 	req, err := newRequest("GET", fmt.Sprintf(adsbapiv2, fmt.Sprintf("registration/%s/", reg)), nil)
 	if err != nil {
-		return ac, err
+		return ac, nil, err
 	}
 	req.Header.Add(adsbapikeyheader, a.APIKey)
 
 	log.Debug(Aside("%s: making call to ads-b exchange", a.Name()))
 	body, _, err := doRequest(req, replyLimit)
 	if err != nil {
-		return ac, err
+		return ac, nil, err
 	}
 	err = json.Unmarshal(body, &ac)
 	if err != nil {
-		return ac, err
+		return ac, nil, err
+	}
+	var raw struct {
+		Aircraft []map[string]json.RawMessage `json:"ac"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return ac, nil, err
+	}
+	if len(raw.Aircraft) > 0 {
+		// Every entry writes the same common fields, so keep only the first.
+		ac.Aircraft, source = ac.Aircraft[:1], raw.Aircraft[0]
 	}
 
-	if (&ac != &SingleAircraftPosition{}) {
-		return ac, nil
-	} else {
-		return ac, errors.New("unable to parse returned aircraft position")
-	}
+	return ac, source, nil
 }
 
 func (a ADSBExchangeAnnotator) Annotate(m APMessage) (APMessage, error) {
@@ -139,7 +144,7 @@ func (a ADSBExchangeAnnotator) Annotate(m APMessage) (APMessage, error) {
 		return m, nil
 	}
 	tailcode = goCommentToYAMLComment(tailcode)
-	pos, err := a.SingleAircraftPositionByRegistration(tailcode)
+	pos, source, err := a.SingleAircraftPositionByRegistration(tailcode)
 	if err != nil {
 		return m, fmt.Errorf("error finding aircraft position: %w", err)
 	}
@@ -148,6 +153,7 @@ func (a ADSBExchangeAnnotator) Annotate(m APMessage) (APMessage, error) {
 		return m, nil
 	}
 	apm := FormatAsAPMessage(pos, a.Name())
+	dropAbsent(apm, reflect.TypeOf(pos.Aircraft).Elem(), a.Name()+".Aircraft.[0]", source)
 	var alat, alon float64
 	alat, alon = pos.Aircraft[0].Latitude, pos.Aircraft[0].Longitude
 	aircraft := geodist.Coord{Lat: alat, Lon: alon}

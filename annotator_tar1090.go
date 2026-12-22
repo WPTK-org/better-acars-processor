@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"reflect"
 	"sort"
@@ -59,7 +58,7 @@ type TJSONAircraft struct {
 	AircraftDescription        string   `json:"desc,omitempty"`
 	AircraftOwnerOperator      string   `json:"ownOp,omitempty"`
 	AircraftManufactureYear    string   `json:"year,omitempty"`
-	AltimeterBarometerFeet     int64    `json:"alt_baro,omitempty" ap:"AircraftBarometerAltitudeFeet"`
+	AltimeterBarometerFeet     altitude `json:"alt_baro,omitempty" ap:"AircraftBarometerAltitudeFeet"`
 	AltimeterBarometerRateFeet float64  `json:"baro_rate,omitempty" ap:"AircraftBarometerAltitudeRateFeet"`
 	Squawk                     string   `json:"squawk,omitempty"`
 	Emergency                  string   `json:"emergency,omitempty"`
@@ -119,36 +118,43 @@ func NormalizeAircraftRegistration(reg string) string {
 }
 
 // Wrapper around the SingleAircraftQueryByRegistration API
-func (a Tar1090Annotator) SingleAircraftQueryByRegistration(reg string) (aircraft TJSONAircraft, err error) {
+func (a Tar1090Annotator) SingleAircraftQueryByRegistration(reg string) (aircraft TJSONAircraft, source map[string]json.RawMessage, err error) {
 	reg = NormalizeAircraftRegistration(reg)
 	req, err := newRequest("GET", fmt.Sprintf("%s/data/aircraft.json?_=%d/", a.URL, time.Now().Unix()), nil)
 	if err != nil {
-		return aircraft, err
+		return aircraft, nil, err
 	}
 
 	log.Debug(Aside("%s: making call to tar1090", a.Name()))
 	body, _, err := doRequest(req, aircraftJSONLimit)
 	if err != nil {
-		return aircraft, err
+		return aircraft, nil, err
 	}
-	tjson := Tar1090AircraftJSON{}
-	err = json.Unmarshal(body, &tjson)
-	if err != nil {
-		return aircraft, err
+	// Entries are read one at a time: one that does not fit must not hide the
+	// others.
+	var feed struct {
+		Aircraft []json.RawMessage `json:"aircraft"`
 	}
-
-	if (&tjson != &Tar1090AircraftJSON{}) {
-		for _, aircraft := range tjson.Aircraft {
-			// Strip spaces and periods
-			if NormalizeAircraftRegistration(aircraft.Registration) == reg {
-				return aircraft, nil
-			}
+	if err := json.Unmarshal(body, &feed); err != nil {
+		return aircraft, nil, err
+	}
+	for _, entry := range feed.Aircraft {
+		var found TJSONAircraft
+		if err := json.Unmarshal(entry, &found); err != nil {
+			log.Debug(Aside("%s: skipping an aircraft: %s", a.Name(), err))
+			continue
 		}
-		log.Debug(Aside("%s: aircraft not found", a.Name()))
-		return aircraft, nil
-	} else {
-		return aircraft, errors.New("unable to parse returned aircraft position")
+		// Strip spaces and periods
+		if NormalizeAircraftRegistration(found.Registration) != reg {
+			continue
+		}
+		if err := json.Unmarshal(entry, &source); err != nil {
+			return aircraft, nil, err
+		}
+		return found, source, nil
 	}
+	log.Debug(Aside("%s: aircraft not found", a.Name()))
+	return aircraft, nil, nil
 }
 
 func (a Tar1090Annotator) Annotate(m APMessage) (APMessage, error) {
@@ -164,14 +170,12 @@ func (a Tar1090Annotator) Annotate(m APMessage) (APMessage, error) {
 	olon, _ := strconv.ParseFloat(coords[1], 64)
 	origin := geodist.Coord{Lat: olat, Lon: olon}
 
-	aircraftInfo := TJSONAircraft{}
-	var err error
 	tailcode := GetAPMessageCommonFieldAsString(m, "TailCode")
 	if tailcode == "" {
 		log.Debug(Aside("%s: did not find a tail code in message, this is not unusual", a.Name()))
 		return m, nil
 	}
-	aircraftInfo, err = a.SingleAircraftQueryByRegistration(tailcode)
+	aircraftInfo, source, err := a.SingleAircraftQueryByRegistration(tailcode)
 	if err != nil {
 		return m, fmt.Errorf("error finding aircraft position from tar1090: %w", err)
 	}
@@ -198,6 +202,7 @@ func (a Tar1090Annotator) Annotate(m APMessage) (APMessage, error) {
 	// Create AP Messages from the API response and the calculated type above
 	// then merge them.
 	acinfo := FormatAsAPMessage(aircraftInfo, a.Name())
+	dropAbsent(acinfo, reflect.TypeFor[TJSONAircraft](), a.Name(), source)
 	calc := FormatAsAPMessage(c, a.Name())
 	ac := MergeAPMessages(acinfo, calc)
 
