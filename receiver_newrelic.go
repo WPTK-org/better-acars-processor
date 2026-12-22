@@ -43,7 +43,7 @@ func (n NewRelicReceiver) Name() string {
 // Must satisfy Receiver interface
 func (n NewRelicReceiver) Send(a APMessage) (err error) {
 	if n.APIKey == "" {
-		return errors.New("New Relic API key not specified")
+		return errors.New("no New Relic API key specified")
 	}
 
 	harvesterLock.Lock()

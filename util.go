@@ -103,7 +103,7 @@ func selectFields(m APMessage, selected []string) {
 		// selects the field that replaced it.
 		old, renamed := renamedFields[field]
 		if !slices.Contains(selected, field) && !slices.Contains(selected, listItem.ReplaceAllString(field, "")) &&
-			!(renamed && slices.Contains(selected, old)) {
+			(!renamed || !slices.Contains(selected, old)) {
 			delete(m, field)
 		}
 	}
