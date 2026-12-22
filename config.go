@@ -7,9 +7,9 @@ import (
 	"strings"
 
 	"github.com/fatih/color"
-	"sigs.k8s.io/yaml"
 	log "github.com/sirupsen/logrus"
 	"gomodules.xyz/envsubst"
+	"sigs.k8s.io/yaml"
 )
 
 func ConfigureLogging() {

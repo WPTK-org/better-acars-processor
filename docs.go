@@ -5,7 +5,6 @@ import (
 	"sort"
 	"strings"
 
-	hue "codeberg.org/tyzbit/huenique"
 	"github.com/mcuadros/go-defaults"
 	log "github.com/sirupsen/logrus"
 )
@@ -33,7 +32,7 @@ var (
 	sourceDoc         = "## Sources\n\n### ACARS Messages\n\n- %s\n\n### VDLM2 Messages\n\n- %s\n\n"
 	fieldsDocPath     = "default_fields.md"
 	exampleConfigPath = "config_all_options.yaml"
-	Annotators = []Annotator{
+	Annotators        = []Annotator{
 		AnnotateStep{}.ADSB,
 		AnnotateStep{}.Tar1090,
 	}
@@ -52,7 +51,7 @@ func GenerateDocs() (updated bool) {
 		Name:  "APIKey",
 		Value: "1234abcdef",
 	}}
-	defaultConfig.Steps[0].Send.Discord.EmbedColorGradientSteps = []hue.Color{
+	defaultConfig.Steps[0].Send.Discord.EmbedColorGradientSteps = []Color{
 		{R: 0, G: 255, B: 0},
 		{R: 255, G: 255, B: 0},
 		{R: 255, G: 0, B: 0},

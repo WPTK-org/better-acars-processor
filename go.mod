@@ -3,7 +3,6 @@ module github.com/WPTK-org/better-acars-processor/v3
 go 1.27.5
 
 require (
-	codeberg.org/tyzbit/huenique v0.2.0
 	github.com/adrg/strutil v0.3.1
 	github.com/fatih/color v1.19.0
 	github.com/go-sql-driver/mysql v1.11.0

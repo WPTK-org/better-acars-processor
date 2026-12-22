@@ -20,7 +20,6 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	hue "codeberg.org/tyzbit/huenique"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -148,7 +147,7 @@ type DiscordReceiver struct {
 	// Pick a numeric field that sets the embed color on a gradient from 1 to 100. Fractions are rounded and values outside the range count as 1 or 100. No color is taken from a missing or non-numeric field
 	EmbedColorGradientField string `default:"ACARSProcessor.AircraftDistanceNm"`
 	// An array of colors that corresponds with EmbedColorGradientField values
-	EmbedColorGradientSteps []hue.Color `default:"{{R:0,G:100,B:0}}"`
+	EmbedColorGradientSteps []Color `default:"{{R:0,G:100,B:0}}"`
 	// Surround fields with message content with backticks so they are monospaced and stand out.
 	FormatText bool `jsonschema:"default=true" default:"true"`
 	// Add Discord-specific formatting to show human-readable instants from timestamps
@@ -332,10 +331,10 @@ func (d DiscordReceiver) Send(m APMessage) error {
 
 		var color int
 		if d.EmbedColorFacetFields != nil {
-			color = hue.GetRGBValueForString(embedColorString)
+			color = rgbForString(embedColorString)
 		}
 		if haveColorValue {
-			color = hue.PickRGBValueForInt(embedColorValue)
+			color = rgbForInt(embedColorValue)
 		}
 		var image *DiscordThumbnail
 		if thumbnail != "" {

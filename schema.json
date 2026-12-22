@@ -467,7 +467,8 @@
         }
       },
       "additionalProperties": false,
-      "type": "object"
+      "type": "object",
+      "description": "Color is an RGB color."
     },
     "Config": {
       "properties": {
