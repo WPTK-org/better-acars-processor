@@ -549,6 +549,8 @@ type AnnotateStep struct {
 	AircraftDB AircraftDBAnnotator
 	// Look up US aircraft in the downloaded FAA aircraft registry.
 	FAA FAAAnnotator
+	// Name the airports the message text mentions.
+	Airports AirportsAnnotator
 }
 
 // PublicPosting marks a receiver that anyone can read.

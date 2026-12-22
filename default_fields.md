@@ -446,3 +446,9 @@
 - FAAAnnotator.Registration
 - FAAAnnotator.State
 - FAAAnnotator.Year
+
+### AirportsAnnotator
+
+- AirportsAnnotator.IATA
+- AirportsAnnotator.ICAO
+- AirportsAnnotator.Names

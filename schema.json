@@ -692,6 +692,38 @@
         "Enabled"
       ]
     },
+    "AirportsAnnotator": {
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "description": "Name the airports whose four letter ICAO codes are in the message text, from a table built into the program. A code that is also an English word, such as WILL, or is spelled with A to F alone, only counts after a word such as DEST or ETA. Encoded or scrambled text can still give a wrong one."
+        },
+        "IATA": {
+          "type": "boolean",
+          "description": "Also take three letter IATA codes that follow a word such as DEST, ORIG or ETA. Guesses more, and is wrong more often.",
+          "default": false
+        },
+        "SelectedFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only provide these fields to future steps.",
+          "examples": [
+            [
+              "AirportsAnnotator.IATA",
+              "AirportsAnnotator.ICAO",
+              "AirportsAnnotator.Names"
+            ]
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Enabled"
+      ]
+    },
     "AnnotateStep": {
       "properties": {
         "Tar1090": {
@@ -721,6 +753,10 @@
         "FAA": {
           "$ref": "#/$defs/FAAAnnotator",
           "description": "Look up US aircraft in the downloaded FAA aircraft registry."
+        },
+        "Airports": {
+          "$ref": "#/$defs/AirportsAnnotator",
+          "description": "Name the airports the message text mentions."
         }
       },
       "additionalProperties": false,
@@ -1415,6 +1451,9 @@
               "AirlineAnnotator.AirlineName",
               "AirlineAnnotator.FlightNumberIATA",
               "AirlineAnnotator.FlightNumberICAO",
+              "AirportsAnnotator.IATA",
+              "AirportsAnnotator.ICAO",
+              "AirportsAnnotator.Names",
               "FAAAnnotator.Category",
               "FAAAnnotator.ICAO",
               "FAAAnnotator.Manufacturer",
@@ -1775,6 +1814,9 @@
             "AirlineAnnotator.AirlineName",
             "AirlineAnnotator.FlightNumberIATA",
             "AirlineAnnotator.FlightNumberICAO",
+            "AirportsAnnotator.IATA",
+            "AirportsAnnotator.ICAO",
+            "AirportsAnnotator.Names",
             "FAAAnnotator.Category",
             "FAAAnnotator.ICAO",
             "FAAAnnotator.Manufacturer",

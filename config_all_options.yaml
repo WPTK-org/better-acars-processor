@@ -698,6 +698,17 @@ Steps:
                 - FAAAnnotator.Registration
                 - FAAAnnotator.State
                 - FAAAnnotator.Year
+        # Name the airports the message text mentions.
+        Airports:
+            # Name the airports whose four letter ICAO codes are in the message text, from a table built into the program. A code that is also an English word, such as WILL, or is spelled with A to F alone, only counts after a word such as DEST or ETA. Encoded or scrambled text can still give a wrong one.
+            Enabled: true
+            # Also take three letter IATA codes that follow a word such as DEST, ORIG or ETA. Guesses more, and is wrong more often.
+            IATA: false
+            # Only provide these fields to future steps.
+            SelectedFields:
+                - AirportsAnnotator.IATA
+                - AirportsAnnotator.ICAO
+                - AirportsAnnotator.Names
       # Send the message to one or more receivers in this step
       Send:
         # Send messages through an Apprise API server, which can notify many services.
