@@ -27,7 +27,7 @@ const (
 var AircraftDBMinAircraft = 100_000
 
 type AircraftDBAnnotator struct {
-	// Add the aircraft's registration, type and database flags from the tar1090-db aircraft database, which is downloaded once a week into the reference data folder. It takes about 30 MB of memory (40 with owners), and about 100 MB while it loads. See THIRD_PARTY_DATA.md.
+	// Add the aircraft's registration, type and database flags from the tar1090-db aircraft database, which is downloaded once a week into the reference data folder. It takes about 30 MB of memory (40 with owners), and about 100 MB while it loads. See docs/THIRD_PARTY_DATA.md.
 	Enabled bool `json:",omitempty" jsonschema:"required" default:"true"`
 	// Also add the owner or operator, which can be a person's name.
 	IncludeOwner bool `json:",omitempty" jsonschema:"default=false" default:"false"`

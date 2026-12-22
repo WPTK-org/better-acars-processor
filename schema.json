@@ -534,7 +534,7 @@
       "properties": {
         "Enabled": {
           "type": "boolean",
-          "description": "Look up the aircraft, and the route of its flight, at adsbdb.com. The registration or ICAO address and the callsign are sent to it. Routes may not be copied or published: receivers marked Public are not sent the ADSBdbAnnotator.Route fields, and what else gets them is up to you, see THIRD_PARTY_DATA.md."
+          "description": "Look up the aircraft, and the route of its flight, at adsbdb.com. The registration or ICAO address and the callsign are sent to it. Routes may not be copied or published: receivers marked Public are not sent the ADSBdbAnnotator.Route fields, and what else gets them is up to you, see docs/THIRD_PARTY_DATA.md."
         },
         "URL": {
           "type": "string",
@@ -633,7 +633,7 @@
       "properties": {
         "Enabled": {
           "type": "boolean",
-          "description": "Add the aircraft's registration, type and database flags from the tar1090-db aircraft database, which is downloaded once a week into the reference data folder. It takes about 30 MB of memory (40 with owners), and about 100 MB while it loads. See THIRD_PARTY_DATA.md."
+          "description": "Add the aircraft's registration, type and database flags from the tar1090-db aircraft database, which is downloaded once a week into the reference data folder. It takes about 30 MB of memory (40 with owners), and about 100 MB while it loads. See docs/THIRD_PARTY_DATA.md."
         },
         "IncludeOwner": {
           "type": "boolean",
@@ -676,7 +676,7 @@
       "properties": {
         "Enabled": {
           "type": "boolean",
-          "description": "Add the aircraft's type and airline, the route of the message's flight number and, to a CPDLC reply from the aircraft, the ground instruction it answers, as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public, unless AllowPublicRepost is set, and the flight, its airline, its route and the instruction never are. See THIRD_PARTY_DATA.md."
+          "description": "Add the aircraft's type and airline, the route of the message's flight number and, to a CPDLC reply from the aircraft, the ground instruction it answers, as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public, unless AllowPublicRepost is set, and the flight, its airline, its route and the instruction never are. See docs/THIRD_PARTY_DATA.md."
         },
         "APIKey": {
           "type": "string",

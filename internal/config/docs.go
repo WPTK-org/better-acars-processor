@@ -17,7 +17,7 @@ import (
 )
 
 var (
-	schemaLine = `# yaml-language-server: $schema=../schema.json
+	schemaLine = "# yaml-language-server: $schema=" + SchemaID + `
 # This file (and schema.json) are automatically generated 
 # from the code by running ./better-acars-processor -s
 
