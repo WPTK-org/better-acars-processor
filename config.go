@@ -423,6 +423,8 @@ type AnnotateStep struct {
 	ADSB ADSBExchangeAnnotator
 	// Look up the aircraft in your tar1090 and in free ADS-B services, in the order you list them.
 	ADSBProviders ADSBProvidersAnnotator
+	// Name the airline of a flight number and give the number in both forms.
+	Airline AirlineAnnotator
 }
 
 // PublicPosting marks a receiver that anyone can read.

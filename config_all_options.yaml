@@ -589,6 +589,22 @@ Steps:
                 - ADSBProvidersAnnotator.Track
                 - ADSBProvidersAnnotator.Type
                 - ADSBProvidersAnnotator.Version
+        # Name the airline of a flight number and give the number in both forms.
+        Airline:
+            # Add the airline's name and the flight number in both forms (DL42 and DAL42), from a list built into the program.
+            Enabled: true
+            # Your choice of ICAO code for an IATA code that several airlines use, or one the list lacks, such as ZZ: ZZZ.
+            Codes: {}
+            # Only provide these fields to future steps.
+            SelectedFields:
+                - ACARSProcessor.AirlineName
+                - ACARSProcessor.FlightNumberIATA
+                - ACARSProcessor.FlightNumberICAO
+                - AirlineAnnotator.AirlineIATA
+                - AirlineAnnotator.AirlineICAO
+                - AirlineAnnotator.AirlineName
+                - AirlineAnnotator.FlightNumberIATA
+                - AirlineAnnotator.FlightNumberICAO
       # Send the message to one or more receivers in this step
       Send:
         # Send messages to a Discord channel using a webhook created from that channel.

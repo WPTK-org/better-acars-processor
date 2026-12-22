@@ -28,6 +28,8 @@ The tagged commit must be on `main`. Release notes are in
   `ACARSProcessor.ADSBExchangeLink`, `OSMLink` and `GoogleMapsLink`, and
   `Tar1090Link` once the new `PublicURL` setting is set. A receiver that sends
   every field, such as Discord without `SelectedFields`, now shows them.
+- New, off unless set: `Annotate.Airline` adds the airline's name and the flight
+  number as both `DL42` and `DAL42`, from a list built into the program.
 
 ## Unreleased: one message path
 

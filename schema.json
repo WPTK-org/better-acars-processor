@@ -514,6 +514,45 @@
       ],
       "description": "AdditionalConnectionConfig is one more source of ACARS-format JSON."
     },
+    "AirlineAnnotator": {
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "description": "Add the airline's name and the flight number in both forms (DL42 and DAL42), from a list built into the program."
+        },
+        "Codes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object",
+          "description": "Your choice of ICAO code for an IATA code that several airlines use, or one the list lacks, such as ZZ: ZZZ."
+        },
+        "SelectedFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only provide these fields to future steps.",
+          "examples": [
+            [
+              "ACARSProcessor.AirlineName",
+              "ACARSProcessor.FlightNumberIATA",
+              "ACARSProcessor.FlightNumberICAO",
+              "AirlineAnnotator.AirlineIATA",
+              "AirlineAnnotator.AirlineICAO",
+              "AirlineAnnotator.AirlineName",
+              "AirlineAnnotator.FlightNumberIATA",
+              "AirlineAnnotator.FlightNumberICAO"
+            ]
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Enabled"
+      ]
+    },
     "AnnotateStep": {
       "properties": {
         "Tar1090": {
@@ -527,6 +566,10 @@
         "ADSBProviders": {
           "$ref": "#/$defs/ADSBProvidersAnnotator",
           "description": "Look up the aircraft in your tar1090 and in free ADS-B services, in the order you list them."
+        },
+        "Airline": {
+          "$ref": "#/$defs/AirlineAnnotator",
+          "description": "Name the airline of a flight number and give the number in both forms."
         }
       },
       "additionalProperties": false,
@@ -840,11 +883,14 @@
               "ACARSProcessor.AircraftGeolocation",
               "ACARSProcessor.AircraftLatitude",
               "ACARSProcessor.AircraftLongitude",
+              "ACARSProcessor.AirlineName",
               "ACARSProcessor.BlockID",
               "ACARSProcessor.DepartureAirport",
               "ACARSProcessor.DestinationAirport",
               "ACARSProcessor.ETA",
               "ACARSProcessor.FlightNumber",
+              "ACARSProcessor.FlightNumberIATA",
+              "ACARSProcessor.FlightNumberICAO",
               "ACARSProcessor.FrequencyHz",
               "ACARSProcessor.FrequencyMHz",
               "ACARSProcessor.From",
@@ -981,6 +1027,11 @@
               "ADSBProvidersAnnotator.Track",
               "ADSBProvidersAnnotator.Type",
               "ADSBProvidersAnnotator.Version",
+              "AirlineAnnotator.AirlineIATA",
+              "AirlineAnnotator.AirlineICAO",
+              "AirlineAnnotator.AirlineName",
+              "AirlineAnnotator.FlightNumberIATA",
+              "AirlineAnnotator.FlightNumberICAO",
               "Tar1090Annotator.ADSBExchangeLink",
               "Tar1090Annotator.AircraftDescription",
               "Tar1090Annotator.AircraftDistanceKm",
@@ -1143,11 +1194,14 @@
             "ACARSProcessor.AircraftGeolocation",
             "ACARSProcessor.AircraftLatitude",
             "ACARSProcessor.AircraftLongitude",
+            "ACARSProcessor.AirlineName",
             "ACARSProcessor.BlockID",
             "ACARSProcessor.DepartureAirport",
             "ACARSProcessor.DestinationAirport",
             "ACARSProcessor.ETA",
             "ACARSProcessor.FlightNumber",
+            "ACARSProcessor.FlightNumberIATA",
+            "ACARSProcessor.FlightNumberICAO",
             "ACARSProcessor.FrequencyHz",
             "ACARSProcessor.FrequencyMHz",
             "ACARSProcessor.From",
@@ -1284,6 +1338,11 @@
             "ADSBProvidersAnnotator.Track",
             "ADSBProvidersAnnotator.Type",
             "ADSBProvidersAnnotator.Version",
+            "AirlineAnnotator.AirlineIATA",
+            "AirlineAnnotator.AirlineICAO",
+            "AirlineAnnotator.AirlineName",
+            "AirlineAnnotator.FlightNumberIATA",
+            "AirlineAnnotator.FlightNumberICAO",
             "Tar1090Annotator.ADSBExchangeLink",
             "Tar1090Annotator.AircraftDescription",
             "Tar1090Annotator.AircraftDistanceKm",

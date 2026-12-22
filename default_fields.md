@@ -377,3 +377,14 @@
 - ADSBProvidersAnnotator.Track
 - ADSBProvidersAnnotator.Type
 - ADSBProvidersAnnotator.Version
+
+### AirlineAnnotator
+
+- ACARSProcessor.AirlineName
+- ACARSProcessor.FlightNumberIATA
+- ACARSProcessor.FlightNumberICAO
+- AirlineAnnotator.AirlineIATA
+- AirlineAnnotator.AirlineICAO
+- AirlineAnnotator.AirlineName
+- AirlineAnnotator.FlightNumberIATA
+- AirlineAnnotator.FlightNumberICAO
