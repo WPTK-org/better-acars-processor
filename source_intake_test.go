@@ -78,6 +78,8 @@ func TestIntakeDropsLabels(t *testing.T) {
 		"own list":         {[]string{"H1"}, "H1", true},
 		"own list only":    {[]string{"H1"}, "Q0", false},
 		"listed _d":        {[]string{"_d"}, `_\u007f`, true},
+		"listed DEL form":  {[]string{"_\x7f"}, "_d", true},
+		"DEL form of both": {[]string{"_\x7f"}, `_\u007f`, true},
 	} {
 		message, err := decodeLine(acars(c.label))
 		if err != nil {

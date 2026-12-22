@@ -59,14 +59,20 @@ func (c IntakeConfig) dropReason(kind, status, label string, partial bool) strin
 	if labels == nil {
 		labels = defaultDropLabels
 	}
-	// Some decoders write the DEL character of _d as it is.
-	if label == "_\x7f" {
-		label = "_d"
-	}
-	if slices.Contains(labels, label) {
+	label = normalLabel(label)
+	if slices.ContainsFunc(labels, func(l string) bool { return normalLabel(l) == label }) {
 		return "label " + label
 	}
 	return ""
+}
+
+// normalLabel spells _d one way: some decoders write its DEL character as it
+// is.
+func normalLabel(label string) string {
+	if label == "_\x7f" {
+		return "_d"
+	}
+	return label
 }
 
 func countDropped(source, reason string) {
