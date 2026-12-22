@@ -40,6 +40,11 @@ set under `ACARSProcessorSettings.ACARSHub.Intake`:
 | VDLM2 XID frames | `KeepXID: true` |
 | Other VDLM2 X.25 frames | `KeepX25: true` |
 
+If your receiver misses one block of a long VDLM2 message, the decoder cannot
+join it, and acars_router does not say so. The earlier blocks are dropped as
+partial and the last one is processed alone, not marked partial. Set
+`KeepPartialBlocks: true` if you need the earlier pieces.
+
 Link control frames are always dropped. Blocks received out of sequence are
 kept and marked partial; `DropOutOfSequence: true` drops them.
 
