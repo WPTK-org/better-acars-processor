@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -410,6 +412,11 @@ func (d DiscordReceiver) Send(s *store, delivery Delivery) (string, error) {
 	if !d.Embed {
 		title = "# ACARS Message\n"
 	}
+	// One post holds only maxContent: a longer text also goes as a file.
+	var attached string
+	if full := title + content + signature; !d.Embed && utf16Len(full) > maxContent {
+		attached = full
+	}
 	message := DiscordWebhookMessage{
 		Content: truncate(title+content, signature, maxContent),
 		// This will be an empty slice if embeds are not enabled
@@ -419,8 +426,8 @@ func (d DiscordReceiver) Send(s *store, delivery Delivery) (string, error) {
 		AllowedMentions: DiscordAllowedMentions{Parse: []string{}},
 	}
 
-	var buff bytes.Buffer
-	if err := json.NewEncoder(&buff).Encode(message); err != nil {
+	body, contentType, err := discordBody(message, attached)
+	if err != nil {
 		return "", err
 	}
 	// Discord only says what the post's ID is when asked to wait for it.
@@ -428,12 +435,11 @@ func (d DiscordReceiver) Send(s *store, delivery Delivery) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	req, err := newRequest("POST", address, &buff)
+	req, err := newRequest("POST", address, body)
 	if err != nil {
 		return "", err
 	}
-	// Hardcoded for now because most webhooks will be JSON
-	req.Header.Add("Content-Type", "application/json")
+	req.Header.Add("Content-Type", contentType)
 
 	log.Debug(Aside("%s: calling receiver", d.Name()))
 	reply, err := postToDiscord(s, req, delivery.stop)
@@ -446,6 +452,34 @@ func (d DiscordReceiver) Send(s *store, delivery Delivery) (string, error) {
 	// A reply without an ID is still a post; it just cannot be taken down.
 	_ = json.Unmarshal(reply, &posted)
 	return posted.ID, nil
+}
+
+// discordBody is the body of a webhook post and its Content-Type: the message
+// as JSON, or, with text to attach, a form holding both.
+func discordBody(message DiscordWebhookMessage, attached string) (*bytes.Buffer, string, error) {
+	payload, err := json.Marshal(message)
+	if err != nil {
+		return nil, "", err
+	}
+	if attached == "" {
+		return bytes.NewBuffer(payload), "application/json", nil
+	}
+	body := &bytes.Buffer{}
+	form := multipart.NewWriter(body)
+	if err := form.WriteField("payload_json", string(payload)); err != nil {
+		return nil, "", err
+	}
+	file, err := form.CreateFormFile("files[0]", "message.txt")
+	if err != nil {
+		return nil, "", err
+	}
+	if _, err := io.WriteString(file, attached); err != nil {
+		return nil, "", err
+	}
+	if err := form.Close(); err != nil {
+		return nil, "", err
+	}
+	return body, form.FormDataContentType(), nil
 }
 
 // discordURL adds a path and parameters to a webhook URL, which may have some

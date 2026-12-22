@@ -60,6 +60,9 @@ Check these before you restart:
   between receivers, put the anchor under a top-level key starting `x-` and
   merge it with `<<:`. Run `-check` to find them.
 
+- A plain (`Embed: false`) Discord post whose text is over 2,000 characters now
+  carries the whole text as an attached file, `message.txt`.
+
 The new features are off until you turn them on. See
 [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md) before using a new source.
 

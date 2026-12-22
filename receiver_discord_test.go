@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"mime/multipart"
 	"net/http"
 	"reflect"
 	"strings"
@@ -26,6 +27,14 @@ func sentToDiscord(t *testing.T, d DiscordReceiver, m APMessage) string {
 
 func decodeDiscord(t *testing.T, body string) (m DiscordWebhookMessage) {
 	t.Helper()
+	// With a file attached, the message is the form's payload_json.
+	if first, _, isForm := strings.Cut(body, "\r\n"); isForm && strings.HasPrefix(first, "--") {
+		form, err := multipart.NewReader(strings.NewReader(body), first[2:]).ReadForm(1 << 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body = form.Value["payload_json"][0]
+	}
 	if err := json.Unmarshal([]byte(body), &m); err != nil {
 		t.Fatalf("%s: %s", err, body)
 	}

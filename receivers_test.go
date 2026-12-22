@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -91,17 +90,13 @@ func discordPayloadOf(t *testing.T, d DiscordReceiver, message APMessage) Discor
 	if r.Method != http.MethodPost {
 		t.Errorf("method = %s", r.Method)
 	}
-	if got := r.Header.Get("Content-Type"); got != "application/json" {
+	if got := r.Header.Get("Content-Type"); got != "application/json" && !strings.HasPrefix(got, "multipart/form-data;") {
 		t.Errorf("Content-Type = %q", got)
 	}
 	if got := r.Header.Get("User-Agent"); got != WebhookUserAgent {
 		t.Errorf("User-Agent = %q", got)
 	}
-	var m DiscordWebhookMessage
-	if err := json.Unmarshal([]byte(r.Body), &m); err != nil {
-		t.Fatalf("%s: %s", err, r.Body)
-	}
-	return m
+	return decodeDiscord(t, r.Body)
 }
 
 func TestDiscordReceiverPlain(t *testing.T) {

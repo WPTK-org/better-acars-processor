@@ -21,6 +21,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- A plain (`Embed: false`) Discord message over 2,000 characters lost its later
+  fields. It is still one post, cut as before, with the whole text attached as
+  `message.txt`.
 - A receiver's own `Public` or `AllowUnredactedPublic` wins over a merged one
   when the `<<` line comes after it.
 
