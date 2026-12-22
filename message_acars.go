@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"slices"
@@ -45,10 +46,27 @@ type ACARSMessage struct {
 	Label            string `json:"label" ap:"Label"`
 	BlockID          string `json:"block_id"`
 	Acknowledge      any    `json:"ack" gorm:"type:string"` // Can be bool or string
-	AircraftTailCode string `json:"tail" ap:"TailCode"`     // Can be string or float
+	AircraftTailCode string `json:"tail" ap:"TailCode"`
 	MessageText      string `json:"text" ap:"MessageText"`
 	MessageNumber    string `json:"msgno"`
 	FlightNumber     string `json:"flight" ap:"FlightNumber"`
+}
+
+// UnmarshalJSON accepts a number for the fields that some decoders send as one.
+func (a *ACARSMessage) UnmarshalJSON(b []byte) error {
+	type plain ACARSMessage
+	// These shadow the fields of the same name in the message.
+	decoded := struct {
+		*plain
+		AircraftTailCode flexString `json:"tail"`
+		MessageNumber    flexString `json:"msgno"`
+	}{plain: (*plain)(a)}
+	if err := json.Unmarshal(b, &decoded); err != nil {
+		return err
+	}
+	a.AircraftTailCode = string(decoded.AircraftTailCode)
+	a.MessageNumber = string(decoded.MessageNumber)
+	return nil
 }
 
 func (a ACARSMessage) Prepare() (result APMessage) {
