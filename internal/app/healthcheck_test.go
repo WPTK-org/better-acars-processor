@@ -93,3 +93,31 @@ func TestHealthcheck(t *testing.T) {
 	app.ListenFlag = server.Listener.Addr().String()
 	check("the flag wins", "", 0)
 }
+
+// With nothing set, as the container's HEALTHCHECK runs on a default install,
+// it asks the default address: the file may be missing or say nothing of it.
+func TestHealthcheckDefaultAddress(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer server.Close()
+	testutil.UseConfig(t, config.Config{})
+	oldPath, oldDefault, oldFlag := core.ConfigFilePath, app.DefaultListen, app.ListenFlag
+	t.Cleanup(func() { core.ConfigFilePath, app.DefaultListen, app.ListenFlag = oldPath, oldDefault, oldFlag })
+	t.Setenv(app.ListenEnv, "")
+	app.ListenFlag = ""
+	app.DefaultListen = server.Listener.Addr().String()
+	for name, content := range map[string]string{"no file": "", "steps only": "Steps: []\n"} {
+		core.ConfigFilePath = filepath.Join(t.TempDir(), "config.yaml")
+		if content != "" {
+			if err := os.WriteFile(core.ConfigFilePath, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := app.Healthcheck(io.Discard); got != 0 {
+			t.Errorf("%s: %d with the default address answering", name, got)
+		}
+	}
+	server.Close()
+	if got := app.Healthcheck(io.Discard); got != 1 {
+		t.Errorf("%d with nothing listening on the default address", got)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
+	"sigs.k8s.io/yaml"
 )
 
 // ConfigEnv names the config file when -c is not given.
@@ -22,11 +23,13 @@ const (
 	ListenEnv = "ACARS_PROCESSOR_LISTEN"
 	// ProfilePortEnv gives the profiler's port when -profile-port is not given.
 	ProfilePortEnv = "ACARS_PROCESSOR_PROFILE_PORT"
-	// DefaultListen is where the web server listens when nothing says otherwise.
-	DefaultListen = "127.0.0.1:15580"
 	// ListenOff turns the web server off.
 	ListenOff = "off"
 )
+
+// DefaultListen is where the web server listens when nothing says otherwise.
+// A variable only so that a test can point it at a server of its own.
+var DefaultListen = "127.0.0.1:15580"
 
 // The start-only settings: the flags, which win over the variables, which win
 // over the deprecated settings in the config file. They are read once, so
@@ -130,4 +133,21 @@ func StartupSummary(interactive bool) string {
 	}
 	return fmt.Sprintf("better-acars-processor %s (commit %s, built %s): config %s, %d steps, sources: %s, receivers: %s, database: %s",
 		BuildVersion, BuildCommit, BuildDate, core.ConfigFilePath, len(config.Active.Steps), list(sources), list(rs), database)
+}
+
+// startOnlyKeys reads the address and the profiler port the config file asks
+// for, from a file that the loader refused, so that a mistake elsewhere in it
+// does not move the web server that has to say what the mistake is. Anything
+// it cannot read is left out.
+func startOnlyKeys(data []byte) (address string, profilePort int) {
+	var file struct {
+		ACARSProcessorSettings struct {
+			HTTPServer    struct{ Address string }
+			ProfilingPort int
+		}
+	}
+	if yaml.Unmarshal(data, &file) != nil {
+		return "", 0
+	}
+	return file.ACARSProcessorSettings.HTTPServer.Address, file.ACARSProcessorSettings.ProfilingPort
 }

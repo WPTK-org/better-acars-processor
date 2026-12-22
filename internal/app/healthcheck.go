@@ -32,6 +32,9 @@ func HealthURL(address string) (string, error) {
 // code: 1 only when it answers that it is unhealthy, or not at all. With the
 // server off there is nothing to ask. It asks where -listen, the variable or
 // the config file's deprecated HTTPServer.Address says, as the program would.
+// A container's HEALTHCHECK is a separate process that does not get the flags
+// the program was started with, so for it only the variable (and the file) carry
+// over: a program started with -listen must also be given the variable.
 func Healthcheck(out io.Writer) int {
 	address, err := ResolveListen(ListenFlag, os.Getenv(ListenEnv), "")
 	if err == nil && ListenFlag == "" && os.Getenv(ListenEnv) == "" {
