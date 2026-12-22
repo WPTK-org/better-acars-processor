@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -129,6 +130,8 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 	stopped := Content(" after all %d steps", len(p.steps))
 	// Set by a step with SkipRemainingFilters.
 	var skipFilters bool
+	// The message has been redacted and nothing added since.
+	var redacted bool
 	// Iterate through each step and execute every filter, annotator
 	// and receiver.
 	for stepNum, s := range p.steps {
@@ -157,6 +160,13 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 		if s.annotates && !p.noAnnotate {
 			message.APMessage = s.Annotate.Annotate(p.state, message.APMessage)
 		}
+		if s.annotates && !p.noAnnotate && slices.ContainsFunc(s.Annotate.modules(), Annotator.Configured) {
+			redacted = false
+		}
+		if s.Redact.Enabled {
+			message.APMessage = s.Redact.apply(message.APMessage)
+			redacted = true
+		}
 		if s.sends && p.noSend {
 			for _, r := range s.Send.modules() {
 				if r.Configured() {
@@ -165,7 +175,7 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 				}
 			}
 		} else if s.sends {
-			err := s.Send.Send(p.state, Delivery{Message: message.APMessage, Raw: message.Raw, Step: stepNum, ID: id, skipped: &skipped})
+			err := s.Send.Send(p.state, Delivery{Message: message.APMessage, Raw: message.Raw, Step: stepNum, ID: id, skipped: &skipped, redacted: redacted})
 			if err != nil {
 				var pending *pendingError
 				unsent = unsent || errors.As(err, &pending)

@@ -800,6 +800,14 @@ Steps:
                 - WatchlistAnnotator.Tag2
                 - WatchlistAnnotator.Tag3
                 - WatchlistAnnotator.Type
+      # Take out what could name a person or an aircraft before this and later steps send
+      Redact:
+        # Redact messages that pass this step's filters, after its annotators. The message text is removed.
+        Enabled: true
+        # What happens to the tail code, flight number and ICAO address: remove (the default), or hash, which puts the same made-up value for the same aircraft.
+        Identifiers: remove
+        # Secret for hash, at least 16 characters, so that the values cannot be worked out from the list of aircraft. May be file:PATH.
+        Salt: ""
       # Send the message to one or more receivers in this step
       Send:
         # Send messages through an Apprise API server, which can notify many services.

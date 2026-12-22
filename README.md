@@ -276,6 +276,17 @@ code, ICAO address or callsign: see
 - `ADSBdb`: the aircraft and the flight's route from adsbdb.com. Its route data
   may not be published or stored.
 
+## Redaction
+
+A step with `Redact: {Enabled: true}` removes what names the aircraft from the
+messages this and later steps send. Only the label, direction, kind, time,
+frequency and label description are kept: the tail code, flight number, ICAO
+address, message text, links, decoder output and everything an annotator added
+are gone. With `Identifiers: hash` and a `Salt` of 16 characters or more (or
+`file:PATH`), an aircraft keeps one made-up value instead, so its messages can be
+told apart. Put private receivers in earlier steps. The database and `Forward`
+receivers still have the message as received.
+
 ## Receivers
 
 Each is under `Send`: `Discord`, `Mastodon`, `Bluesky`, `Telegram`, `Matrix`,

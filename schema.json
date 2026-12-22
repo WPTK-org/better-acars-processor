@@ -2559,6 +2559,10 @@
           "$ref": "#/$defs/AnnotateStep",
           "description": "Add annotations from one or more annotators in this step"
         },
+        "Redact": {
+          "$ref": "#/$defs/RedactStep",
+          "description": "Take out what could name a person or an aircraft before this and later steps send"
+        },
         "Send": {
           "$ref": "#/$defs/ReceiverStep",
           "description": "Send the message to one or more receivers in this step"
@@ -2617,6 +2621,31 @@
       },
       "additionalProperties": false,
       "type": "object"
+    },
+    "RedactStep": {
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "description": "Redact messages that pass this step's filters, after its annotators. The message text is removed.",
+          "default": false
+        },
+        "Identifiers": {
+          "type": "string",
+          "enum": [
+            "remove",
+            "hash"
+          ],
+          "description": "What happens to the tail code, flight number and ICAO address: remove (the default), or hash, which puts the same made-up value for the same aircraft.",
+          "default": "remove"
+        },
+        "Salt": {
+          "type": "string",
+          "description": "Secret for hash, at least 16 characters, so that the values cannot be worked out from the list of aircraft. May be file:PATH."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "RedactStep takes out of a message what could name a person or an aircraft.\nOnly a short list of fields is left, so everything else is gone, whatever\nadded it: the source, an annotator or a decoder. It applies to what this and\nlater steps send."
     },
     "Tar1090Annotator": {
       "properties": {

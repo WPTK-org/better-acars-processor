@@ -536,6 +536,8 @@ type Delivery struct {
 	skipped *bool
 	// Closed to end the waits of a delayed send. nil for any other.
 	stop <-chan struct{}
+	// Message was redacted and has had nothing added since.
+	redacted bool
 }
 
 // A Deleter is a receiver that can take down what it posted.
@@ -548,6 +550,8 @@ type ProcessingStep struct {
 	Filter FilterStep `json:",omitempty"`
 	// Add annotations from one or more annotators in this step
 	Annotate AnnotateStep `json:",omitempty"`
+	// Take out what could name a person or an aircraft before this and later steps send
+	Redact RedactStep `json:",omitempty"`
 	// Send the message to one or more receivers in this step
 	Send ReceiverStep `json:",omitempty"`
 }
@@ -598,6 +602,7 @@ func (s *ProcessingStep) modules() (modules []Module) {
 	for _, m := range s.Annotate.modules() {
 		modules = append(modules, m)
 	}
+	modules = append(modules, &s.Redact)
 	for _, m := range s.Send.modules() {
 		modules = append(modules, m)
 	}

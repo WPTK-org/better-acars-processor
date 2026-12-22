@@ -84,6 +84,7 @@ an existing config behaves as before.
   a copy (`plane-alert-db.csv`) beside the config file, which must then be
   writable.
 - New filter options `WatchlistHit` and `WatchlistCategories`.
+- New `Redact` step member, off unless `Enabled`.
 
 
 ## 3.0.0

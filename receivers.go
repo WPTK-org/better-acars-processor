@@ -21,7 +21,9 @@ func (r *ReceiverStep) modules() []Receiver {
 func (r ReceiverStep) Send(s *store, d Delivery) error {
 	receivers := r.modules()
 	// Messages get here after the filters, so this is where photos are looked up.
-	if slices.ContainsFunc(receivers, Receiver.Configured) {
+	// A redacted message has nothing to look one up by, and a hash in place of
+	// a tail code must not be asked about.
+	if !d.redacted && slices.ContainsFunc(receivers, Receiver.Configured) {
 		addPhotoLinks(s, d.Message)
 	}
 	var errs []error
