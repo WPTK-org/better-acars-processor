@@ -25,6 +25,8 @@ type MessageText struct {
 
 const (
 	fieldWasEmpty = "%s field was empty"
+	// The common field still says dBm; the value is a relative level.
+	signalField = "SignalLeveldBm"
 )
 
 // A filter function returns errNoData when the message does not carry what it
@@ -78,10 +80,17 @@ type BuiltinFilter struct {
 	FlightNumber string `json:",omitempty" default:"N999AP"`
 	// Only process messages that have this ASS Status (ACARS only).
 	ASSStatus string `json:",omitempty" default:"anything"`
-	// Only process messages that were received above this signal strength (in dBm).
-	AboveSignaldBm float64 `json:",omitempty" default:"-9.9"`
-	// Only process messages that were received below this signal strength (in dBm).
-	BelowSignaldBm float64 `json:",omitempty" default:"-9.9"`
+	// Only process messages with a signal level of at least this. The level is in
+	// decibels relative to the decoder's own reference (not dBm), so it is not
+	// comparable between ACARS and VDLM2. A level of 0 counts as not reported.
+	AboveSignaldB float64 `json:",omitempty" default:"-20"`
+	// Only process messages with a signal level of at most this (same unit as
+	// AboveSignaldB).
+	BelowSignaldB float64 `json:",omitempty" default:"-5"`
+	// Deprecated: the old name of AboveSignaldB, removed in the release after v3.0.
+	AboveSignaldBm float64 `json:",omitempty" yaml:"-"`
+	// Deprecated: the old name of BelowSignaldB, removed in the release after v3.0.
+	BelowSignaldBm float64 `json:",omitempty" yaml:"-"`
 	// Only process messages received on this frequency.
 	Frequency float64 `json:",omitempty" default:"136.950"`
 	// Only process messages with this station ID.
@@ -100,7 +109,9 @@ type BuiltinFilter struct {
 	AboveDistanceMi float64 `json:",omitempty" default:"15.5"`
 	// Only process messages that came from aircraft closer than this many miles away (requires ADS-B or tar1090).
 	BelowDistanceMi float64 `json:",omitempty" default:"15.5"`
-	// Only process messages that have the "Emergency" flag set.
+	// Only process messages from aircraft that are declaring an emergency or
+	// squawking 7500, 7600 or 7700 (false: only those that are not). Requires
+	// ADS-B or tar1090.
 	Emergency *bool `json:",omitempty" default:"true"`
 	// Only process messages that have at least this many valid dictionary words in a row.
 	DictionaryPhraseLengthMinimum int `json:",omitempty" default:"5"`
@@ -212,13 +223,26 @@ var (
 			stationIDMatches := f.StationID == GetAPMessageCommonFieldAsString(m, "StationId")
 			return !stationIDMatches, reason, nil
 		},
-		"AboveMinimumSignal": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
-			aboveSignalStrength := f.AboveSignaldBm >= GetAPMessageCommonFieldAsFloat64(m, "SignaldBm")
-			return !aboveSignalStrength, reason, nil
+		"AboveSignaldB": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+			level := GetAPMessageCommonFieldAsFloat64(m, signalField)
+			if level == 0.0 {
+				return false, fmt.Sprintf(fieldWasEmpty, signalField), errNoData
+			}
+			return level < f.AboveSignaldB, reason, nil
 		},
-		"BelowMaximumSignal": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
-			belowSignalStrength := f.AboveSignaldBm <= GetAPMessageCommonFieldAsFloat64(m, "SignaldBm")
-			return !belowSignalStrength, reason, nil
+		"BelowSignaldB": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+			level := GetAPMessageCommonFieldAsFloat64(m, signalField)
+			if level == 0.0 {
+				return false, fmt.Sprintf(fieldWasEmpty, signalField), errNoData
+			}
+			return level > f.BelowSignaldB, reason, nil
+		},
+		"Emergency": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+			emergency, known := emergencyStatus(m)
+			if !known {
+				return false, fmt.Sprintf(fieldWasEmpty, "Emergency and Squawk"), errNoData
+			}
+			return emergency != *f.Emergency, reason, nil
 		},
 		"ASSStatus": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
 			// Only ACARS carries this.
@@ -341,6 +365,27 @@ var (
 		},
 	}
 )
+
+// emergencyStatus reads what the annotators added. known is false when none of
+// them reported an emergency state or a squawk.
+func emergencyStatus(m APMessage) (emergency, known bool) {
+	for key, value := range m {
+		s, _ := value.(string)
+		if s == "" {
+			continue
+		}
+		switch {
+		case strings.HasSuffix(key, ".Emergency"):
+			emergency = emergency || s != "none"
+		case strings.HasSuffix(key, ".Squawk"):
+			emergency = emergency || s == "7500" || s == "7600" || s == "7700"
+		default:
+			continue
+		}
+		known = true
+	}
+	return emergency, known
+}
 
 // Compares the message to a list of "Freetext" terms that are more likely to
 // be present in human-initiated communication.

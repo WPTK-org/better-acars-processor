@@ -44,9 +44,33 @@ func LoadConfig() {
 		log.Fatalf("unable to load config from %s, err: %s", configFilePath, err)
 	}
 
+	renameOldOptions(&config)
+
 	// Since the regexes will stay the same, compile them once rather than every time a regex step is called
 	if err := compileRegexes(config); err != nil {
 		log.Fatal(Attention("bad regex in %s:\n%s", configFilePath, err))
+	}
+}
+
+// renameOldOptions moves options given by their old names to the new ones, so
+// the filters only know the new names.
+func renameOldOptions(c *Config) {
+	for i := range c.Steps {
+		b := &c.Steps[i].Filter.Builtin
+		rename := func(oldName, newName string, oldValue, newValue *float64) {
+			if *oldValue == 0 {
+				return
+			}
+			if *newValue == 0 {
+				*newValue = *oldValue
+				log.Warn(Attention("step %d: %s is now called %s; the old name stops working in a later release", i+1, oldName, newName))
+			} else {
+				log.Warn(Attention("step %d: both %s and %s are set, using %s", i+1, oldName, newName, newName))
+			}
+			*oldValue = 0
+		}
+		rename("AboveSignaldBm", "AboveSignaldB", &b.AboveSignaldBm, &b.AboveSignaldB)
+		rename("BelowSignaldBm", "BelowSignaldB", &b.BelowSignaldBm, &b.BelowSignaldB)
 	}
 }
 

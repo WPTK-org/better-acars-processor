@@ -34,6 +34,14 @@ The tagged commit must be on `main`. Release notes are in
   messages that carry it, and `More` needs the field
   `ACARSMessage.More` or `VDLM2Message.VDL2.AVLC.ACARS.More`, so a
   `SelectedFields` list that drops it leaves the option unchecked.
+- The signal options are now `AboveSignaldB` and `BelowSignaldB`: the level is
+  relative to the decoder's reference, not dBm. `AboveSignaldBm` and
+  `BelowSignaldBm` still work, with a warning, until the release after v3.0.
+  None of them used to run (and with `FilterOnFailure: true` they filtered every
+  message), so check the numbers before you rely on them. A message with no
+  level, or a level of 0, cannot be checked.
+- `Emergency` works. It reads the emergency state and squawk that tar1090 or
+  ADS-B Exchange add, so it needs one of them in an earlier step.
 
 ## Unreleased: rename
 

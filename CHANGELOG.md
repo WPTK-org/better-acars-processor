@@ -51,6 +51,8 @@ All notable changes to this project are recorded here. The format follows
   missing data into a drop.
 - `More` and `ASSStatus` filtered every message, and `HasText: false` acted like
   `true`.
+- `AboveSignaldBm`, `BelowSignaldBm` and `Emergency` never ran. The signal
+  options are renamed to `AboveSignaldB` and `BelowSignaldB`.
 - A binary built without CGO could not open its database, so it did not start.
 - The release workflow could not build: it pinned Go 1.23.6 and its matrix
   excluded every Windows build.
