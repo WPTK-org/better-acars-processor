@@ -84,7 +84,8 @@ A message must pass every option set in a `Filter.Builtin` step.
 | Any field | `Fields` |
 
 `Fields` is a list of conditions that all have to hold. A field the message does
-not have meets none. To ignore what ground stations send about link tests:
+not have meets none. `eq` and `in` compare numbers where the field holds a number
+(136.950 is 136.95) and text exactly otherwise (`0700` is not `700`). To ignore what ground stations send about link tests:
 `Fields: [{Field: ACARSProcessor.From, Op: eq, Value: Aircraft}]`
 
 `Invert: true` turns each option in the step around.
@@ -261,7 +262,9 @@ be redacted and still need `AllowUnredactedPublic`.
 
 In a step after the one that redacts, the tail code, flight number and station
 are gone, so filters that list them and a `Cooldown` are refused at start: put
-them in that step or before it. With `Identifiers: hash`, a `Cooldown` by tail or
+them in that step or before it. Once redacted, a message is not used to look up
+photos, and a hash is not sent to a lookup service, even after a later step
+annotates. With `Identifiers: hash`, a `Cooldown` by tail or
 flight still works. A public `Forward` with `AllowUnredactedPublic: true` sends
 the decoder's line as received, redaction or not. `-dry-run` logs the redacted
 text.
