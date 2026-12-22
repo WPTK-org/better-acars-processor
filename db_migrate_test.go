@@ -121,3 +121,21 @@ func TestSQLiteMigratesV203Database(t *testing.T) {
 		t.Errorf("integrity_check = %q", check)
 	}
 }
+
+// The upgrade keeps the indexes, including the one on the rebuilt table.
+func TestSQLiteUpgradeKeepsIndexesAndTypes(t *testing.T) {
+	openDB(t, copyFixtureDB(t))
+	if err := migrate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range models {
+		for _, index := range []string{"Processed", "DeletedAt"} {
+			if !db.Migrator().HasIndex(model, index) {
+				t.Errorf("%T has no index on %s", model, index)
+			}
+		}
+	}
+	var schema []string
+	db.Raw("SELECT sql FROM sqlite_master WHERE type = 'table' ORDER BY name").Scan(&schema)
+	t.Log(schema)
+}

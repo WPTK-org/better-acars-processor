@@ -138,7 +138,7 @@ func LoadSavedMessages(ctx context.Context, interactive bool) error {
 		return fmt.Errorf("unable to open the database: %w", err)
 	}
 	enabled := config.ACARSProcessorSettings.Database.Enabled
-	if err := db.AutoMigrate(ACARSMessage{}, VDLM2Message{}); err != nil {
+	if err := migrate(); err != nil {
 		return fmt.Errorf("unable to migrate the database: %w", err)
 	}
 
