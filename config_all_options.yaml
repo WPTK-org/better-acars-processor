@@ -150,9 +150,12 @@ Steps:
       Filter:
         # Built-in filters
         Builtin:
-            # Whether or not to filter the message if the filter has an error
+            # Whether or not to filter the message if an option cannot be checked, either
+            # because of an error or because the message lacks the data (such as a
+            # distance). By default the message is not filtered.
             FilterOnFailure: false
-            # Inverse logic (for example, Inverse: true, HasText: true means messages with text are FILTERED)
+            # Inverse logic (for example, Inverse: true, HasText: true means messages with text are FILTERED).
+            # It does not apply to an option that cannot be checked.
             Invert: false
             # Generic Filters
             # Only process messages with text included.

@@ -19,6 +19,14 @@ The tagged commit must be on `main`. Release notes are in
 - A bad regex now stops the program when the config loads, with the step number
   and option name. A regex used twice no longer leaves the ones after it
   unusable.
+- A filter option that cannot be checked, because of an error or because the
+  message lacks the data (no distance, no frequency), now follows
+  `FilterOnFailure`: with `true` the message is filtered, and the default lets it
+  through. `Invert` no longer flips that answer. So a step with
+  `FilterOnFailure: true` and `BelowDistanceMi` now drops aircraft with no known
+  position, and an inverted distance filter no longer drops them. No annotator
+  fills nautical miles yet, so `AboveDistanceNm` and `BelowDistanceNm` cannot be
+  checked until one does.
 
 ## Unreleased: rename
 

@@ -27,6 +27,11 @@ const (
 	fieldWasEmpty = "%s field was empty"
 )
 
+// A filter function returns errNoData when the message does not carry what it
+// needs. Like any other error it means "cannot decide": FilterOnFailure applies
+// and Invert does not.
+var errNoData = errors.New("no data")
+
 var (
 	defaultMaxLookbehind = 1000
 	hamming              = metrics.NewHamming()
@@ -54,9 +59,12 @@ var (
 
 type BuiltinFilter struct {
 	Filterer
-	// Whether or not to filter the message if the filter has an error
+	// Whether or not to filter the message if an option cannot be checked, either
+	// because of an error or because the message lacks the data (such as a
+	// distance). By default the message is not filtered.
 	FilterOnFailure bool `json:",omitempty" default:"false"`
-	// Inverse logic (for example, Inverse: true, HasText: true means messages with text are FILTERED)
+	// Inverse logic (for example, Inverse: true, HasText: true means messages with text are FILTERED).
+	// It does not apply to an option that cannot be checked.
 	Invert bool `json:",omitempty" default:"false"`
 	// Generic Filters
 	//
@@ -147,9 +155,12 @@ func (f BuiltinFilter) Filter(m APMessage) (filterThisMessage bool, reason strin
 			var filterReason string
 			filterResult, filterReason, err = BuiltinFilterFunctions[field](f, m)
 			if err != nil {
-				errs = errors.Join(errs, err)
-			}
-			if f.Invert {
+				filterResult = f.FilterOnFailure
+				// Missing data is normal, so it is not reported.
+				if !errors.Is(err, errNoData) {
+					errs = errors.Join(errs, err)
+				}
+			} else if f.Invert {
 				filterResult = !filterResult
 				inverted = "_INVERTED_"
 			}
@@ -185,7 +196,7 @@ var (
 			fmhz := GetAPMessageCommonFieldAsFloat64(m, "FrequencyMHz")
 			fhz := GetAPMessageCommonFieldAsFloat64(m, "FrequencyHz")
 			if fmhz == 0.0 && fhz == 0.0 {
-				return false, "FrequencyMHz and FrequencyHz were empty", nil
+				return false, "FrequencyMHz and FrequencyHz were empty", errNoData
 			}
 			if fmhz != 0.0 && fhz == 0.0 {
 				fmhz = fmhz * 1000000
@@ -234,7 +245,7 @@ var (
 			field := "AircraftDistanceNm"
 			distance := GetAPMessageCommonFieldAsFloat64(m, field)
 			if distance == 0.0 {
-				return false, fmt.Sprintf(fieldWasEmpty, field), nil
+				return false, fmt.Sprintf(fieldWasEmpty, field), errNoData
 			}
 			distanceAbove := distance >= f.AboveDistanceNm
 			return !distanceAbove, reason, nil
@@ -243,7 +254,7 @@ var (
 			field := "AircraftDistanceNm"
 			distance := GetAPMessageCommonFieldAsFloat64(m, field)
 			if distance == 0.0 {
-				return false, fmt.Sprintf(fieldWasEmpty, field), nil
+				return false, fmt.Sprintf(fieldWasEmpty, field), errNoData
 			}
 			distanceBelow := distance <= f.BelowDistanceNm
 			return !distanceBelow, reason, nil
@@ -252,7 +263,7 @@ var (
 			field := "AircraftDistanceMi"
 			distance := GetAPMessageCommonFieldAsFloat64(m, field)
 			if distance == 0.0 {
-				return false, fmt.Sprintf(fieldWasEmpty, field), nil
+				return false, fmt.Sprintf(fieldWasEmpty, field), errNoData
 			}
 			distanceAbove := distance >= f.AboveDistanceMi
 			return !distanceAbove, reason, nil
@@ -261,7 +272,7 @@ var (
 			field := "AircraftDistanceMi"
 			distance := GetAPMessageCommonFieldAsFloat64(m, field)
 			if distance == 0.0 {
-				return false, fmt.Sprintf(fieldWasEmpty, field), nil
+				return false, fmt.Sprintf(fieldWasEmpty, field), errNoData
 			}
 			distanceBelow := distance <= f.BelowDistanceMi
 			return !distanceBelow, reason, nil
@@ -269,7 +280,7 @@ var (
 		"PreviousMessageSimilarity": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
 			filter, reason, err = f.FilterSimilarAPMessage(m)
 			if err != nil {
-				return f.FilterOnFailure, "error checking message similarity", err
+				return false, "error checking message similarity", err
 			}
 			return filter, reason, nil
 		},

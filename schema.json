@@ -231,11 +231,11 @@
         "Filterer": true,
         "FilterOnFailure": {
           "type": "boolean",
-          "description": "Whether or not to filter the message if the filter has an error"
+          "description": "Whether or not to filter the message if an option cannot be checked, either\nbecause of an error or because the message lacks the data (such as a\ndistance). By default the message is not filtered."
         },
         "Invert": {
           "type": "boolean",
-          "description": "Inverse logic (for example, Inverse: true, HasText: true means messages with text are FILTERED)"
+          "description": "Inverse logic (for example, Inverse: true, HasText: true means messages with text are FILTERED).\nIt does not apply to an option that cannot be checked."
         },
         "HasText": {
           "type": "boolean",
