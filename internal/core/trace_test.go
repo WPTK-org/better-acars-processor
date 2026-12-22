@@ -165,3 +165,48 @@ func TestDroppedDelayedSend(t *testing.T) {
 		t.Errorf("reasons %v", reasons)
 	}
 }
+
+// A next-line character separates like a line separator; joiners belong to the
+// text; bidirectional controls, zero-width spaces and byte order marks go.
+func TestCleanRemoteSeparatorsAndJoiners(t *testing.T) {
+	for name, c := range map[string]struct{ in, want string }{
+		"next line":        {"ab\u0085cd", "ab cd"},
+		"line separator":   {"ab\u2028cd", "ab cd"},
+		"zero width join":  {"a\u200db", "a\u200db"},
+		"zero width split": {"a\u200cb", "a\u200cb"},
+		"zero width space": {"a\u200bb", "ab"},
+		"byte order mark":  {"a\ufeffb", "ab"},
+		"bidi override":    {"a\u202eb", "ab"},
+		"bidi isolate":     {"a\u2066b\u2069", "ab"},
+		"left to right":    {"a\u200eb\u200f", "ab"},
+	} {
+		if got := core.CleanRemoteText(c.in); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// A signal level of 0 dB is a level, a message without one has none, and the
+// frequency is read the same way for the head and for the filters.
+func TestHeadLevelZeroIsAValue(t *testing.T) {
+	p := core.ACARSProcessorPrefix
+	zero := core.HeadOf(core.APMessage{p + "SignalLeveldB": 0.0}, nil, time.Now())
+	if zero.Level == nil || *zero.Level != 0 {
+		t.Errorf("level %v, want 0", zero.Level)
+	}
+	if none := core.HeadOf(core.APMessage{}, nil, time.Now()); none.Level != nil || none.Freq != nil {
+		t.Errorf("level %v, frequency %v, want neither", none.Level, none.Freq)
+	}
+	for name, m := range map[string]core.APMessage{
+		"MHz":      {p + "FrequencyMHz": 131.55},
+		"Hz int":   {p + "FrequencyHz": 131550000},
+		"Hz int64": {p + "FrequencyHz": int64(131550000)},
+		"Hz float": {p + "FrequencyHz": 131550000.0},
+		"both":     {p + "FrequencyMHz": 131.55, p + "FrequencyHz": 1},
+	} {
+		head := core.HeadOf(m, nil, time.Now())
+		if got := core.FrequencyMHz(m); got < 131.549 || got > 131.551 || head.Freq == nil || *head.Freq != got {
+			t.Errorf("%s: %v, head %v", name, got, head.Freq)
+		}
+	}
+}

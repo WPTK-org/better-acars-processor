@@ -27,7 +27,7 @@ func expressionValues(m core.APMessage) expressionEnv {
 		return math.NaN()
 	}
 	emergency, _ := EmergencyStatus(m)
-	frequency := frequencyMHz(m)
+	frequency := core.FrequencyMHz(m)
 	if frequency == 0 {
 		frequency = math.NaN()
 	}

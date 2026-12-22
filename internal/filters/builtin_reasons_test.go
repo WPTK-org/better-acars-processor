@@ -185,7 +185,7 @@ func TestInvertResultRow(t *testing.T) {
 		t.Errorf("name %q", name)
 	}
 	_, reason, _ := step.Builtin.Filter(nil, core.APMessage{p + "MessageText": "MADE UP"})
-	if !strings.Contains(reason, "(result inverted)") {
+	if reason != "result inverted" {
 		t.Errorf("reason %q", reason)
 	}
 }

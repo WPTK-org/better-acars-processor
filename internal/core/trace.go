@@ -77,8 +77,10 @@ func cleanRemote(s string, limit int) string {
 	n := 0
 	for _, r := range s {
 		switch {
-		case r == '\n' || r == '\r' || r == '\t' || r == '\u2028' || r == '\u2029':
+		case r == '\n' || r == '\r' || r == '\t' || r == '\u0085' || r == '\u2028' || r == '\u2029':
 			r = ' '
+		// Joiners are part of how some scripts and emoji are written.
+		case r == '\u200c' || r == '\u200d':
 		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
 			continue
 		}
@@ -540,19 +542,12 @@ func HeadOf(m APMessage, summary *Summary, since time.Time) TraceHead {
 		Text:     GetAPMessageCommonFieldAsString(m, "MessageText"),
 		At:       since,
 	}
-	if level := GetAPMessageCommonFieldAsFloat64(m, "SignalLeveldB"); level != 0 {
+	// 0 dB is a level, and no level is unknown.
+	if level, ok := m[ACARSProcessorPrefix+"SignalLeveldB"].(float64); ok {
 		h.Level = &level
 	}
-	switch hz := m[ACARSProcessorPrefix+"FrequencyHz"].(type) {
-	case int:
-		mhz := float64(hz) / 1e6
+	if mhz := FrequencyMHz(m); mhz != 0 {
 		h.Freq = &mhz
-	}
-	if mhz := GetAPMessageCommonFieldAsFloat64(m, "FrequencyMHz"); mhz != 0 {
-		h.Freq = &mhz
-	}
-	if h.Freq != nil && *h.Freq == 0 {
-		h.Freq = nil
 	}
 	if summary != nil {
 		h.Link, h.BlockID = "ACARS", summary.Block
@@ -567,4 +562,21 @@ func HeadOf(m APMessage, summary *Summary, since time.Time) TraceHead {
 		h.At = time.Now()
 	}
 	return h
+}
+
+// FrequencyMHz is the message's frequency, or 0 if it has none. FrequencyHz is
+// an integer, which the float getter does not read.
+func FrequencyMHz(m APMessage) float64 {
+	if mhz := GetAPMessageCommonFieldAsFloat64(m, "FrequencyMHz"); mhz != 0.0 {
+		return mhz
+	}
+	switch hz := m[ACARSProcessorPrefix+"FrequencyHz"].(type) {
+	case int:
+		return float64(hz) / 1e6
+	case int64:
+		return float64(hz) / 1e6
+	case float64:
+		return hz / 1e6
+	}
+	return 0
 }
