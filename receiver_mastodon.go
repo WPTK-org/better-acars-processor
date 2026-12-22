@@ -17,6 +17,7 @@ import (
 type MastodonReceiver struct {
 	Module   `json:"-"`
 	Receiver `json:"-"`
+	PublicPosting
 	// Full URL to the Mastodon server
 	Server string `jsonschema:"required,example=https://mastodon.social,default=https://mastodon.social" default:"https://mastodon.social"`
 	// Get this from your Mastodon server

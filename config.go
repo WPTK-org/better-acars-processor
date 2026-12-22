@@ -124,6 +124,19 @@ func checkOptions(c Config) (errs error) {
 				errs = errors.Join(errs, fmt.Errorf("step %d: %s is not an http:// or https:// address", i+1, address.name))
 			}
 		}
+		for _, receiver := range []struct {
+			name   string
+			public PublicPosting
+		}{
+			{"Discord", step.Send.Discord.PublicPosting},
+			{"Webhook", step.Send.Webhook.PublicPosting},
+			{"Mastodon", step.Send.Mastodon.PublicPosting},
+			{"NewRelic", step.Send.NewRelic.PublicPosting},
+		} {
+			if receiver.public.Public && !receiver.public.AllowUnredactedPublic {
+				errs = errors.Join(errs, fmt.Errorf("step %d: %s is Public and messages are sent as received: set AllowUnredactedPublic: true there to accept that", i+1, receiver.name))
+			}
+		}
 		for _, tpl := range []struct {
 			receiver Receiver
 			field    string
@@ -454,6 +467,14 @@ type AnnotateStep struct {
 	Tar1090 Tar1090Annotator
 	// 	// Look up geolocation, including distance from a reference point to aircraft, from ADSB-Exchange
 	ADSB ADSBExchangeAnnotator
+}
+
+// PublicPosting marks a receiver that anyone can read.
+type PublicPosting struct {
+	// Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.
+	Public bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+	// Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.
+	AllowUnredactedPublic bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 }
 
 type ReceiverStep struct {

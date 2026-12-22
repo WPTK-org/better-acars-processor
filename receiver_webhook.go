@@ -13,6 +13,7 @@ import (
 type WebHookReceiver struct {
 	Module   `json:"-"`
 	Receiver `json:"-"`
+	PublicPosting
 	// URL, including port and params, to the desired webhook.
 	URL string `jsonschema:"required,example=https://webhook:8443/webhook/?enable_feature=yes" default:"https://webhook:8443/webhook/?enable_feature=yes"`
 	// Method when calling webhook (GET,POST,PUT etc).

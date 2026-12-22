@@ -28,6 +28,7 @@ var (
 type NewRelicReceiver struct {
 	Module   `json:"-"`
 	Receiver `json:"-"`
+	PublicPosting
 	// API License key to use New Relic.
 	APIKey string `jsonschema:"required" default:"api_key"`
 	// Name for the custom event type to create (example if set to "MyCustomACARSEvents": `FROM MyCustomACARSEvents SELECT count(timestamp)`). If not provided, it will be `CustomACARS`.

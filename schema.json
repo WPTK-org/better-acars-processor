@@ -553,6 +553,16 @@
     },
     "DiscordReceiver": {
       "properties": {
+        "Public": {
+          "type": "boolean",
+          "description": "Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.",
+          "default": false
+        },
+        "AllowUnredactedPublic": {
+          "type": "boolean",
+          "description": "Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.",
+          "default": false
+        },
         "URL": {
           "type": "string",
           "description": "Full URL to the Discord webhook for a channel (edit a channel in the Discord UI for the option to create a webhook)."
@@ -1150,6 +1160,16 @@
     },
     "MastodonReceiver": {
       "properties": {
+        "Public": {
+          "type": "boolean",
+          "description": "Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.",
+          "default": false
+        },
+        "AllowUnredactedPublic": {
+          "type": "boolean",
+          "description": "Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.",
+          "default": false
+        },
         "Server": {
           "type": "string",
           "description": "Full URL to the Mastodon server",
@@ -1210,6 +1230,16 @@
     },
     "NewRelicReceiver": {
       "properties": {
+        "Public": {
+          "type": "boolean",
+          "description": "Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.",
+          "default": false
+        },
+        "AllowUnredactedPublic": {
+          "type": "boolean",
+          "description": "Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.",
+          "default": false
+        },
         "APIKey": {
           "type": "string",
           "description": "API License key to use New Relic."
@@ -1469,6 +1499,16 @@
     },
     "WebHookReceiver": {
       "properties": {
+        "Public": {
+          "type": "boolean",
+          "description": "Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.",
+          "default": false
+        },
+        "AllowUnredactedPublic": {
+          "type": "boolean",
+          "description": "Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.",
+          "default": false
+        },
         "URL": {
           "type": "string",
           "description": "URL, including port and params, to the desired webhook.",

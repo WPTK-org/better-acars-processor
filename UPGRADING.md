@@ -189,6 +189,11 @@ The tagged commit must be on `main`. Release notes are in
 - A Mastodon post over 500 characters is cut instead of refused by the server.
   Set `MaxCharacters` if your server allows more.
 
+- New, off unless set: mark a receiver `Public: true` when anyone can read it.
+  The program then stops at the start unless that receiver also has
+  `AllowUnredactedPublic: true`. Set `Public` on existing public channels and
+  accounts.
+
 ## Unreleased: sources, messages and database
 
 ### Connecting

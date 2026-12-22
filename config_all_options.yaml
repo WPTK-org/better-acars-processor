@@ -445,6 +445,10 @@ Steps:
       Send:
         # Send messages to a Discord channel using a webhook created from that channel.
         Discord:
+            # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.
+            Public: false
+            # Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.
+            AllowUnredactedPublic: false
             # Full URL to the Discord webhook for a channel (edit a channel in the Discord UI for the option to create a webhook).
             URL: https://discord.com/api/webhooks/1234321/unique_id1234
             # Should an embed be sent instead of a simpler message?
@@ -475,6 +479,10 @@ Steps:
             MessageGoTemplate: 'New message from aircraft! Message is: {{ index . "ACARSProcessor.MessageText" }}'
         # Create posts with messages using Mastodon.
         Mastodon:
+            # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.
+            Public: false
+            # Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.
+            AllowUnredactedPublic: false
             # Full URL to the Mastodon server
             Server: https://mastodon.social
             # Get this from your Mastodon server
@@ -491,12 +499,20 @@ Steps:
             PostGoTemplate: 'New message from aircraft! Message is: {{ index . "ACARSProcessor.MessageText" }}'
         # Send messages to NewRelic as a custom event type.
         NewRelic:
+            # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.
+            Public: false
+            # Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.
+            AllowUnredactedPublic: false
             # API License key to use New Relic.
             APIKey: api_key
             # Name for the custom event type to create (example if set to "MyCustomACARSEvents": `FROM MyCustomACARSEvents SELECT count(timestamp)`). If not provided, it will be `CustomACARS`.
             CustomEventType: CustomACARS
         # Generic webhook receiver. Please read README for how to use custom payloads.
         Webhook:
+            # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.
+            Public: false
+            # Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.
+            AllowUnredactedPublic: false
             # URL, including port and params, to the desired webhook.
             URL: https://webhook:8443/webhook/?enable_feature=yes
             # Method when calling webhook (GET,POST,PUT etc).
