@@ -3,9 +3,9 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -311,23 +311,27 @@ func (a AirframesAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
 // The fields of a looked-up route, which no public receiver is ever sent.
 var airframesRouteFields = []string{"Flight", "FlightAirline", "Origin", "Destination"}
 
+// withoutRoute is a copy of the message without a looked-up route.
+func withoutRoute(m APMessage) APMessage {
+	without := maps.Clone(m)
+	for _, field := range airframesRouteFields {
+		delete(without, AirframesAnnotator{}.Name()+"."+field)
+	}
+	return without
+}
+
 // forPublic is the message as a receiver that anyone can read may have it:
 // without a looked-up route, and without the rest of what Airframes said unless
 // every Airframes annotator allows posting it again.
 func forPublic(m APMessage) APMessage {
-	allowed := true
 	for _, step := range config.Steps {
-		if a := step.Annotate.Airframes; a.Enabled {
-			allowed = allowed && a.AllowPublicRepost
+		if a := step.Annotate.Airframes; a.Enabled && !a.AllowPublicRepost {
+			public := maps.Clone(m)
+			maps.DeleteFunc(public, func(key string, _ any) bool {
+				return strings.HasPrefix(key, AirframesAnnotator{}.Name()+".")
+			})
+			return withoutRoute(public)
 		}
 	}
-	public := APMessage{}
-	prefix := AirframesAnnotator{}.Name() + "."
-	for key, value := range m {
-		field, airframes := strings.CutPrefix(key, prefix)
-		if !airframes || allowed && !slices.Contains(airframesRouteFields, field) {
-			public[key] = value
-		}
-	}
-	return public
+	return withoutRoute(m)
 }

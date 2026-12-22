@@ -287,7 +287,8 @@ sets the time zone for `formatTime`. In a JSON payload, write values with
 `ACARSProcessorSettings.HTTPServer.Address`, such as `127.0.0.1:8080`, serves
 `/healthz` (503 while a source has been disconnected for over 2 minutes),
 `/metrics` for Prometheus, and the recent messages at `/api/messages` and
-`/events`. There is no login, so keep it on loopback. `LogFormat: json` writes
+`/events`, without a route looked up at Airframes. There is no login, so keep
+it on loopback. `LogFormat: json` writes
 one JSON object per log line.
 
 # Colors

@@ -204,3 +204,19 @@ func TestAirframesNeedsAFlightForARoute(t *testing.T) {
 		t.Errorf("%d requests, want only the aircraft's", n)
 	}
 }
+
+// The web feed has no login, so it gets no looked-up route either.
+func TestFeedHasNoAirframesRoute(t *testing.T) {
+	m := APMessage{"AirframesAnnotator.TypeCode": "kept-type"}
+	for _, field := range airframesRouteFields {
+		m["AirframesAnnotator."+field] = "route-" + field
+	}
+	feed := &messageFeed{}
+	feed.publish(m, 0, "")
+	if got := string(feed.recent[0]); strings.Contains(got, "route-") || !strings.Contains(got, "kept-type") {
+		t.Error(got)
+	}
+	if m["AirframesAnnotator.Origin"] != "route-Origin" {
+		t.Error("the message itself was changed")
+	}
+}

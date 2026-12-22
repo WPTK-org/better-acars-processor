@@ -64,7 +64,8 @@ Everything here is off until you turn it on. See
   with fewer than 100,000 aircraft, such as a trimmed copy named in `URL`, is
   refused.
 - `Airframes` sends a `Public` receiver no flight, flight airline, origin or
-  destination, and nothing else either unless `AllowPublicRepost` is set. It
+  destination, and nothing else either unless `AllowPublicRepost` is set.
+  `/api/messages` and `/events` carry none of those four either. It
   gives a route only for a message with a flight number.
 - `OpenSky` uses its `ClientID` and `ClientSecret` only when `URL` is empty or a
   host of opensky-network.org.
