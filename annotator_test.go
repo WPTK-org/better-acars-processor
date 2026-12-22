@@ -286,3 +286,53 @@ func TestTar1090MatchesByICAOAddress(t *testing.T) {
 		}
 	}
 }
+
+// annotate runs an annotator against a service that knows the aircraft and
+// returns only what the annotator added.
+func annotate(t *testing.T, a Annotator, body string) APMessage {
+	t.Helper()
+	f := serveJSON(t, body)
+	pointADSBAt(t, f)
+	if tar1090, ok := a.(Tar1090Annotator); ok {
+		tar1090.URL = f.URL
+		a = tar1090
+	}
+	m, err := a.Annotate(receivedMessage())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key := range receivedMessage() {
+		delete(m, key)
+	}
+	return m
+}
+
+const fullAircraft = `{"r":"N00001","hex":"ABC123","lat":35.1,"lon":-80.1,"alt_baro":1000,"gs":250,"nic":8,"rc":186,"squawk":"1200","nav_modes":["autopilot","vnav"],"mlat":["lat","lon"],"tisb":["x"]}`
+
+// SelectedFields copied from the default list keeps every field.
+func TestDefaultFieldsMatchEmittedKeys(t *testing.T) {
+	useConfig(t, Config{})
+	for name, tc := range map[string]struct {
+		build func(selected []string) Annotator
+		body  string
+	}{
+		"tar1090": {func(s []string) Annotator {
+			return Tar1090Annotator{ReferenceGeolocation: "35,-80", SelectedFields: s}
+		}, `{"aircraft":[` + fullAircraft + `]}`},
+		"adsb": {func(s []string) Annotator {
+			return ADSBExchangeAnnotator{APIKey: "made-up", ReferenceGeolocation: "35,-80", SelectedFields: s}
+		}, `{"now":1750000000000,"ac":[` + fullAircraft + `]}`},
+	} {
+		all := annotate(t, tc.build(nil), tc.body)
+		kept := annotate(t, tc.build(tc.build(nil).GetDefaultFields()), tc.body)
+		for key := range withoutOldNames(all) {
+			if _, ok := kept[key]; !ok {
+				t.Errorf("%s: %s is not in the default fields", name, key)
+			}
+		}
+		only := ACARSProcessorPrefix + "AircraftLatitude"
+		if got := annotate(t, tc.build([]string{only}), tc.body); len(got) != 1 || got[only] == nil {
+			t.Errorf("%s: selecting %s gave %v", name, only, got)
+		}
+	}
+}

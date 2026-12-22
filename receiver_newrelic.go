@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -15,9 +16,8 @@ import (
 const ACARSCustomEventType = "CustomACARS"
 
 var (
-	// Allow reusing the same harvester and config across calls
-	harvester  = new(telemetry.Harvester)
-	configured = false
+	// One harvester per API key, made on first use.
+	harvesters = map[string]*telemetry.Harvester{}
 	// One send at a time, so that a failure belongs to the event being sent.
 	harvesterLock sync.Mutex
 	harvestError  error
@@ -29,6 +29,7 @@ var (
 type NewRelicReceiver struct {
 	Module   `json:"-"`
 	Receiver `json:"-"`
+	PublicPosting
 	// API License key to use New Relic.
 	APIKey string `jsonschema:"required" default:"api_key"`
 	// Name for the custom event type to create (example if set to "MyCustomACARSEvents": `FROM MyCustomACARSEvents SELECT count(timestamp)`). If not provided, it will be `CustomACARS`.
@@ -43,14 +44,15 @@ func (n NewRelicReceiver) Name() string {
 // Must satisfy Receiver interface
 func (n NewRelicReceiver) Send(a APMessage) (err error) {
 	if n.APIKey == "" {
-		return fmt.Errorf("New Relic API key not specified: %w", err)
+		return errors.New("no New Relic API key specified")
 	}
 
 	harvesterLock.Lock()
 	defer harvesterLock.Unlock()
 
 	// Create a new harvester for sending telemetry data.
-	if !configured {
+	harvester := harvesters[n.APIKey]
+	if harvester == nil {
 		options := []func(*telemetry.Config){
 			telemetry.ConfigAPIKey(n.APIKey),
 			// No background harvest: it ignored the shutdown context and could
@@ -72,7 +74,7 @@ func (n NewRelicReceiver) Send(a APMessage) (err error) {
 		if err != nil {
 			return fmt.Errorf("Error creating harvester: %w", err)
 		}
-		configured = true
+		harvesters[n.APIKey] = harvester
 	}
 
 	// Allow overriding the custom event type if set

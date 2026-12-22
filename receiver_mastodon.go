@@ -1,11 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/mattn/go-mastodon"
 	log "github.com/sirupsen/logrus"
@@ -14,6 +17,7 @@ import (
 type MastodonReceiver struct {
 	Module   `json:"-"`
 	Receiver `json:"-"`
+	PublicPosting
 	// Full URL to the Mastodon server
 	Server string `jsonschema:"required,example=https://mastodon.social,default=https://mastodon.social" default:"https://mastodon.social"`
 	// Get this from your Mastodon server
@@ -24,6 +28,8 @@ type MastodonReceiver struct {
 	AccessToken string `jsonschema:"required,default=Get this from your Mastodon server" default:"1f2a3c4e-9b83736f"`
 	// Visibility for posts. MUST BE ONE OF: public,unlisted,private,direct
 	Visibility string `jsonschema:"required,enum=public,enum=unlisted,enum=private,enum=direct,default=unlisted" default:"unlisted"`
+	// Longest post the server takes, in characters; a longer one is cut. A link counts as 23. Unset means 500.
+	MaxCharacters int `json:",omitempty" jsonschema:"default=500,minimum=0" default:"500"`
 	// Go template for the post. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`
 	PostGoTemplate string `jsonschema:"example=New message from aircraft! Message is {{ index . \"ACARSProcessor.MessageText\" }}" default:"New message from aircraft! Message is: {{ index . \"ACARSProcessor.MessageText\" }}"`
 }
@@ -42,6 +48,37 @@ func (f MastodonReceiver) GetDefaultFields() (s []string) {
 	}
 	sort.Strings(s)
 	return s
+}
+
+// Mastodon's own limit, and what it counts any link as.
+const (
+	mastodonCharacters = 500
+	mastodonLinkLength = 23
+)
+
+var linkStart = regexp.MustCompile(`^https?://\S+`)
+
+// fitStatus cuts a post to limit characters as Mastodon counts them, between
+// characters and without leaving part of a link.
+func fitStatus(status string, limit int) string {
+	// Where the cut would be, with room for the ellipsis.
+	length, cut := 0, 0
+	for i := 0; i < len(status); {
+		_, size := utf8.DecodeRuneInString(status[i:])
+		counts := 1
+		if link := linkStart.FindString(status[i:]); link != "" {
+			size, counts = len(link), mastodonLinkLength
+		}
+		length += counts
+		i += size
+		if length <= limit-1 {
+			cut = i
+		}
+	}
+	if length <= limit {
+		return status
+	}
+	return status[:cut] + "…"
 }
 
 // withoutMentions copies m with a zero-width space after every @ in its text,
@@ -75,7 +112,7 @@ func (mr MastodonReceiver) Send(m APMessage) error {
 		return err
 	}
 	toot := mastodon.Toot{
-		Status:     status,
+		Status:     fitStatus(status, cmp.Or(mr.MaxCharacters, mastodonCharacters)),
 		Visibility: mr.Visibility,
 	}
 	log.Debug(Aside("%s: calling receiver", mr.Name()))

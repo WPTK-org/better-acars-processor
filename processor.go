@@ -119,8 +119,6 @@ func processMessage(message APMessageQeueueItem) (unsent bool) {
 		}
 	}
 	mt := GetAPMessageCommonFieldAsString(message.APMessage, "MessageText")
-	ts := GetAPMessageCommonFieldAsInt64(message.APMessage, "UnixTimestamp")
-	msgts := time.Unix(ts, 0)
 	filterActionDescription := Content(",")
 	// Only include filter information in the upcoming log message
 	// if the message was filtered
@@ -144,8 +142,8 @@ func processMessage(message APMessageQeueueItem) (unsent bool) {
 		filterActionDescription,
 		Content(" took "),
 		Note("%.2f seconds", time.Since(start).Seconds()),
-		Content(" to process and was ingested "),
-		Note("%.2f seconds ago", time.Since(msgts).Seconds()))
+		Content(" to process"),
+		Content(ingestedAgo(message.APMessage, time.Now())))
 	return unsent
 }
 

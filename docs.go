@@ -95,17 +95,18 @@ func GenerateDocs() (updated bool) {
 		acarsFields = append(acarsFields, field)
 	}
 	sort.Strings(acarsFields)
+	acarsFields = withUnits(acarsFields)
 	vm := VDLM2Message{}.GetDefaultFields()
 	for field := range vm {
 		vdlm2Fields = append(vdlm2Fields, field)
 	}
 	sort.Strings(vdlm2Fields)
+	vdlm2Fields = withUnits(vdlm2Fields)
 	fieldsDoc = fieldsDoc +
 		fmt.Sprintf(sourceDoc, strings.Join(acarsFields, "\n- "), strings.Join(vdlm2Fields, "\n- ")) +
 		"## Annotators\n"
 	for _, a := range Annotators {
-		a.GetDefaultFields()
-		fieldsDoc = fieldsDoc + fmt.Sprintf("\n### %s\n\n- %s\n", a.Name(), strings.Join(a.GetDefaultFields(), "\n- "))
+		fieldsDoc = fieldsDoc + fmt.Sprintf("\n### %s\n\n- %s\n", a.Name(), strings.Join(withUnits(a.GetDefaultFields()), "\n- "))
 	}
 	// Not "updated || UpdateFile(...)": that skips writing the file when the
 	// config example already changed, so a second run was needed.
@@ -138,4 +139,47 @@ func writeGenerated(path string, contents []byte) bool {
 		log.Info(Success("Updated %s", path))
 	}
 	return changed
+}
+
+// The units of the fields that have one, by the last part of the field's name.
+var fieldUnits = map[string]string{
+	"AircraftAltitudeFeet":               "feet",
+	"AircraftBarometerAltitudeFeet":      "feet",
+	"AircraftBarometerAltitudeRateFeet":  "feet per minute",
+	"AircraftDistanceKm":                 "kilometres",
+	"AircraftDistanceMi":                 "miles",
+	"AircraftDistanceNm":                 "nautical miles",
+	"AltimeterBarometerFeet":             "feet",
+	"AltimeterBarometerRateFeet":         "feet per minute",
+	"AltimeterBarometerRateOfChangeFeet": "feet per minute",
+	"AltimeterGeometricFeet":             "feet",
+	"DirectionFromReceiverDegrees":       "degrees",
+	"DistanceFromReceiverNm":             "nautical miles",
+	"FrequencyHz":                        "Hz",
+	"FrequencyMHz":                       "MHz",
+	"GroundSpeedKnots":                   "knots",
+	"NavAltimeterSettingHPa":             "hPa",
+	"NavQNH":                             "hPa",
+	"NoiseLevel":                         "dB, relative to the decoder's reference",
+	"SecondsSinceLastMessage":            "seconds",
+	"SecondsSincePositionUpdated":        "seconds",
+	"Seen":                               "seconds",
+	"SeenPosition":                       "seconds",
+	"SignalLevel":                        "dB, relative to the decoder's reference",
+	"SignalLeveldB":                      "dB, relative to the decoder's reference",
+	"SignaldBm":                          "dB, relative to the decoder's reference",
+	"UnixTimestamp":                      "seconds",
+	"UnixTimestampMs":                    "milliseconds",
+}
+
+// withUnits writes each field's unit after it.
+func withUnits(fields []string) []string {
+	out := make([]string, len(fields))
+	for i, field := range fields {
+		out[i] = field
+		if unit, ok := fieldUnits[field[strings.LastIndex(field, ".")+1:]]; ok {
+			out[i] += " (" + unit + ")"
+		}
+	}
+	return out
 }

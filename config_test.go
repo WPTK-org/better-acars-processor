@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -81,5 +82,19 @@ func TestCheckReferenceGeolocation(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "step 1") {
 		t.Errorf("%v: step 1 is fine", err)
+	}
+}
+
+// The annotators look an aircraft up by ICAO address or tail code, so the
+// example's field lists keep both.
+func TestExampleConfigSelectsAircraftIdentifiers(t *testing.T) {
+	t.Setenv("reference_geolocation", "0,0")
+	hub := loadConfig(t, "config_example.yaml").ACARSProcessorSettings.ACARSHub
+	for kind, selected := range map[string][]string{"ACARS": hub.ACARS.SelectedFields, "VDLM2": hub.VDLM2.SelectedFields} {
+		for _, field := range []string{ACARSProcessorPrefix + "ICAO", ACARSProcessorPrefix + "TailCode"} {
+			if !slices.Contains(selected, field) {
+				t.Errorf("%s does not select %s", kind, field)
+			}
+		}
 	}
 }

@@ -2,10 +2,7 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"math"
-	"net/url"
-	"slices"
 	"strings"
 	"time"
 
@@ -17,7 +14,7 @@ func (a ACARSMessage) Name() string {
 }
 
 func (a ACARSMessage) GetDefaultFields() APMessage {
-	return ACARSMessage{}.Prepare()
+	return withoutOldNames(ACARSMessage{}.allFields())
 }
 
 // This is the format ACARSHub sends for ACARS messages
@@ -40,7 +37,7 @@ type ACARSMessage struct {
 	FrequencyMHz float64 `json:"freq" ap:"FrequencyMHz"`
 	Channel      int     `json:"channel"`
 	ErrorCode    int     `json:"error"`
-	SignaldBm    float64 `json:"level" ap:"SignalLeveldBm"`
+	SignaldBm    float64 `json:"level" ap:"SignalLeveldB"`
 	Timestamp    float64 `json:"timestamp"`
 	App          struct {
 		Name               string `json:"name"`
@@ -99,11 +96,19 @@ func (a *ACARSMessage) UnmarshalJSON(b []byte) error {
 	a.AircraftTailCode = string(decoded.AircraftTailCode)
 	a.MessageNumber = string(decoded.MessageNumber)
 	a.ICAO = string(decoded.ICAO)
+	a.MessageText = normalizeText(a.MessageText)
 	a.derive()
 	return nil
 }
 
-func (a ACARSMessage) Prepare() (result APMessage) {
+func (a ACARSMessage) Prepare() APMessage {
+	result := a.allFields()
+	selectFields(result, config.ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields)
+	return result
+}
+
+// allFields is the message with every field, selected or not.
+func (a ACARSMessage) allFields() (result APMessage) {
 	// Chop off leading periods
 	a.AircraftTailCode, _ = strings.CutPrefix(a.AircraftTailCode, ".")
 	result = FormatAsAPMessage(a, a.Name())
@@ -112,14 +117,14 @@ func (a ACARSMessage) Prepare() (result APMessage) {
 	result[ACARSProcessorPrefix+"TailCode"] = strings.TrimLeft(a.AircraftTailCode, ".")
 
 	// Extra helper or common fields
-	result[ACARSProcessorPrefix+"TrackingLink"] = FlightAwareRoot + a.AircraftTailCode
-	result[ACARSProcessorPrefix+"PhotosLink"] = FlightAwarePhotos + a.AircraftTailCode
 	// Photos are looked up after the filters, not for every message.
 	result[ACARSProcessorPrefix+"ThumbnailLink"] = ""
 	result[ACARSProcessorPrefix+"ImageLink"] = ""
-	result[ACARSProcessorPrefix+"TranslateLink"] = fmt.Sprintf(GoogleTranslateLink, url.QueryEscape(a.MessageText))
-	result[ACARSProcessorPrefix+"ACARSDramaTailNumberLink"] = fmt.Sprintf(ACARSDramaTailNumberLink, a.AircraftTailCode)
+	addLinks(result, a.AircraftTailCode, a.MessageText)
 	result[ACARSProcessorPrefix+"UnixTimestamp"] = int64(a.Timestamp)
+	millis := int64(math.Round(a.Timestamp * 1000))
+	result[ACARSProcessorPrefix+"UnixTimestampMs"] = millis
+	result[ACARSProcessorPrefix+"ReceivedAtISO8601"] = receivedAt(millis)
 	result[ACARSProcessorPrefix+"FrequencyHz"] = int(math.Round(a.FrequencyMHz * 1000000))
 	var libacars struct {
 		ARINC622 json.RawMessage `json:"arinc622"`
@@ -128,14 +133,6 @@ func (a ACARSMessage) Prepare() (result APMessage) {
 	_ = json.Unmarshal([]byte(a.Libacars), &libacars)
 	result[ACARSProcessorPrefix+"ARINC622"] = string(libacars.ARINC622)
 
-	selectedFields := config.ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields
-	// Remove all but any selected fields
-	if len(selectedFields) > 0 {
-		for field := range result {
-			if !slices.Contains(selectedFields, field) {
-				delete(result, field)
-			}
-		}
-	}
+	addOldNames(result)
 	return result
 }

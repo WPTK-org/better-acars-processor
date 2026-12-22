@@ -2,18 +2,122 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"sync"
 	"text/template"
+	"time"
 )
 
-// The functions receiver templates have on top of the built-in ones.
+// The functions receiver templates have on top of the built-in ones. They take
+// the value last, so that it can be piped in.
 var templateFuncs = template.FuncMap{
 	// json writes a value as JSON, quotes and escapes included.
 	"json": func(v any) (string, error) {
 		b, err := json.Marshal(v)
 		return string(b), err
 	},
+	// trunc cuts text to n characters, the last one an ellipsis.
+	"trunc": func(n int, v any) string {
+		r := []rune(asText(v))
+		if len(r) <= max(n, 0) {
+			return string(r)
+		}
+		return string(r[:max(n-1, 0)]) + "…"
+	},
+	// default gives fallback for a missing or empty value.
+	"default": func(fallback, v any) any {
+		if asText(v) == "" {
+			return fallback
+		}
+		return v
+	},
+	// code shows a value as Markdown code. A backtick in it becomes a look-alike,
+	// so that it cannot end the code.
+	"code": func(v any) string {
+		text := strings.ReplaceAll(asText(v), "`", "\u02cb")
+		switch {
+		case text == "":
+			return ""
+		case strings.Contains(text, "\n"):
+			return "```\n" + text + "\n```"
+		}
+		return "`" + text + "`"
+	},
+	// ts writes a Unix time as a Discord timestamp, which each reader sees in
+	// their own time zone. A style may come before the value: R (the default),
+	// f, F, t, T, d or D.
+	"ts": func(first any, rest ...any) (string, error) {
+		style, v := "R", first
+		switch len(rest) {
+		case 0:
+		case 1:
+			style, v = asText(first), rest[0]
+		default:
+			return "", fmt.Errorf("ts takes a style and a time, not %d values", len(rest)+1)
+		}
+		seconds, ok := toFloat(v)
+		if !ok {
+			return "", nil
+		}
+		return discordTimestamp(seconds, style), nil
+	},
+	// formatTime writes a Unix time in the Timezone setting, in a Go layout.
+	"formatTime": func(layout string, v any) string {
+		seconds, ok := toFloat(v)
+		if !ok {
+			return ""
+		}
+		return time.Unix(int64(seconds), 0).In(displayZone()).Format(layout)
+	},
+	// footer is the line Discord messages without a template end with.
+	"footer": func() string { return footer },
+}
+
+// asText is a value as a template prints it, "" for a missing one.
+func asText(v any) string {
+	switch value := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return value
+	case float64:
+		return strconv.FormatFloat(value, 'f', -1, 64)
+	}
+	return fmt.Sprint(v)
+}
+
+func discordTimestamp(seconds float64, style string) string {
+	return fmt.Sprintf("<t:%d:%s>", int64(math.Floor(seconds)), style)
+}
+
+// displayZone is the Timezone setting, UTC when unset. Loading the config checks
+// that it can be loaded.
+func displayZone() *time.Location {
+	name := config.ACARSProcessorSettings.Timezone
+	if zone, ok := zones.Load(name); ok {
+		return zone.(*time.Location)
+	}
+	zone, err := time.LoadLocation(name)
+	if err != nil {
+		zone = time.UTC
+	}
+	zones.Store(name, zone)
+	return zone
+}
+
+// Loaded time zones by name.
+var zones sync.Map
+
+// receivedAt is the time a message was received as ISO 8601 text, "" if the
+// message has none.
+func receivedAt(unixMilli int64) string {
+	if unixMilli == 0 {
+		return ""
+	}
+	return time.UnixMilli(unixMilli).In(displayZone()).Format(time.RFC3339)
 }
 
 type templateKey struct{ name, text string }

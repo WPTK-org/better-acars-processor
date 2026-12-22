@@ -70,9 +70,15 @@ func TestWebhookReceiverErrors(t *testing.T) {
 
 func discordPayload(t *testing.T, d DiscordReceiver) DiscordWebhookMessage {
 	t.Helper()
+	return discordPayloadOf(t, d, receivedMessage())
+}
+
+// discordPayloadOf sends message and returns what Discord was given.
+func discordPayloadOf(t *testing.T, d DiscordReceiver, message APMessage) DiscordWebhookMessage {
+	t.Helper()
 	f := newFakeServer(t)
 	d.URL = f.URL
-	if err := d.Send(receivedMessage()); err != nil {
+	if err := d.Send(message); err != nil {
 		t.Fatal(err)
 	}
 	r := onlyRequest(t, f)
