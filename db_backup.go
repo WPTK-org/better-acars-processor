@@ -21,7 +21,28 @@ func migrate() error {
 			return fmt.Errorf("unable to back up the database: %w", err)
 		}
 	}
+	if err := convertOldAcknowledge(); err != nil {
+		return fmt.Errorf("unable to convert old acknowledgements: %w", err)
+	}
 	return db.AutoMigrate(models...)
+}
+
+// convertOldAcknowledge rewrites the 0 and 1 that v2.0.3 stored for false and
+// true. A table without has_acars has that schema; in any later one 0 and 1 are
+// the block being acknowledged. It runs before the columns are added, so a
+// start that is interrupted converts again instead of never.
+func convertOldAcknowledge() error {
+	for _, table := range []string{"acars_messages", "vdlm2_messages"} {
+		if !db.Migrator().HasTable(table) || db.Migrator().HasColumn(table, "has_acars") {
+			continue
+		}
+		for old, text := range map[string]string{"0": "false", "1": "true"} {
+			if err := db.Exec("UPDATE "+table+" SET acknowledge = ? WHERE acknowledge = ?", text, old).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func backupBeforeChange() error {

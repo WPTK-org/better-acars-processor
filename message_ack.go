@@ -32,7 +32,7 @@ func (a *Ack) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// Scan reads a stored value. v2.0.3 stored false and true as 0 and 1.
+// Scan reads a stored value.
 func (a *Ack) Scan(v any) error {
 	var s string
 	switch value := v.(type) {
@@ -49,12 +49,6 @@ func (a *Ack) Scan(v any) error {
 		s = strconv.FormatFloat(value, 'f', -1, 64)
 	default:
 		return fmt.Errorf("cannot read %T as ack", v)
-	}
-	switch s {
-	case "0":
-		s = "false"
-	case "1":
-		s = "true"
 	}
 	*a = Ack(s)
 	return nil

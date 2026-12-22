@@ -35,26 +35,6 @@ func TestAcknowledgeIsText(t *testing.T) {
 	}
 }
 
-// v2.0.3 stored true and false as numbers.
-func TestAcknowledgeLoadsOldRows(t *testing.T) {
-	openDB(t, copyFixtureDB(t))
-	if err := db.AutoMigrate(ACARSMessage{}, VDLM2Message{}); err != nil {
-		t.Fatal(err)
-	}
-	for value, want := range map[any]Ack{0: "false", 1: "true", "A": "A", nil: ""} {
-		if err := db.Exec("UPDATE acars_messages SET acknowledge = ? WHERE id = 1", value).Error; err != nil {
-			t.Fatal(err)
-		}
-		var m ACARSMessage
-		if err := db.First(&m, 1).Error; err != nil {
-			t.Fatal(err)
-		}
-		if m.Acknowledge != want {
-			t.Errorf("stored %v read as %q, want %q", value, m.Acknowledge, want)
-		}
-	}
-}
-
 // Every kind of field flattens to a usable value.
 func TestFlattenEveryKind(t *testing.T) {
 	var nilAny struct {
