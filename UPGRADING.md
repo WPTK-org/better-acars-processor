@@ -50,6 +50,27 @@ release leaves it alone. Any other `v*` tag name fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Unreleased
+
+Everything here is off until you turn it on. See
+[THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md) before using a new source.
+
+- New annotators `Airframes`, `AircraftDB`, `FAA`, `Airports`, `Weather` and
+  `GroundStation`: see the [configuration](docs/configuration.md#annotators). The new
+  fields appear wherever a receiver sends every field.
+- `Weather` takes the destination from the message text, not the first airport
+  named there.
+- `AircraftDB` and `FAA` download data while running, into
+  `ReferenceDataDirectory` (by default `reference-data` beside the config file,
+  so `/data/reference-data` in the container, which must stay writable). A file
+  with fewer than 100,000 aircraft, such as a trimmed copy named in `URL`, is
+  refused.
+- `Airframes` sends a `Public` receiver no flight, flight airline, origin or
+  destination, and nothing else either unless `AllowPublicRepost` is set.
+  `/api/messages` and `/events` carry none of those four either. It gives a
+  route only for a message with a flight number. A `Filter`'s `SelectedFields`
+  keeps the credit line with any Airframes field it keeps.
+
 ## 3.0.0
 
 ### Rename

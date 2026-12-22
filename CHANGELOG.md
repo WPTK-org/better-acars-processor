@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Annotators: `Airframes`, `AircraftDB`, `FAA`, `Airports`, `Weather` and
+  `GroundStation`.
+- `ReferenceDataDirectory`, where downloaded reference data is kept.
+
 ## [3.0.0]
 
 The first release of this fork, from upstream's v2.0.3. Read

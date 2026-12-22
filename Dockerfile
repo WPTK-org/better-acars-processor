@@ -31,7 +31,8 @@ LABEL org.opencontainers.image.source="https://github.com/WPTK-org/better-acars-
 COPY --from=build /out/better-acars-processor /better-acars-processor
 COPY --from=build --chown=10001:10001 /out/data /data
 WORKDIR /data
-# Keeps the database when nothing is mounted.
+# Keeps the database, and downloaded reference data (ReferenceDataDirectory),
+# when nothing is mounted.
 VOLUME /data
 USER 10001:10001
 
