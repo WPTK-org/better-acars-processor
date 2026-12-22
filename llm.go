@@ -432,6 +432,11 @@ func (st *llmState) call(e LLMEndpoint, body []byte, maxTokens int) (string, err
 	defer cancel()
 
 	breaker := st.breaker(e.URL + "\n" + e.Model)
+	// Before the wait for a turn, which would be for nothing. allow, which
+	// claims the trial call, comes after it.
+	if breaker.open() {
+		return "", fmt.Errorf("%w: the service keeps failing", errNotAsked)
+	}
 	select {
 	case st.slots <- struct{}{}:
 		defer func() { <-st.slots }()

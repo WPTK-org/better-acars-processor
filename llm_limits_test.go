@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -163,5 +164,23 @@ func TestBreakerWaitsAsAsked(t *testing.T) {
 	b.now = func() time.Time { return time.Now().Add(11 * time.Minute) }
 	if !b.allow() {
 		t.Error("still closed after Retry-After")
+	}
+}
+
+// With the breaker open, a call does not wait for a turn first.
+func TestOpenBreakerDoesNotQueue(t *testing.T) {
+	s := llmEnv(t, LLMSettings{})
+	f := llmFilter(downURL(t))
+	f.Timeout = 1
+	state := llmStateOf(s)
+	b := state.breaker(f.URL + "\n" + f.Model)
+	for range breakerFailures {
+		b.failed(0)
+	}
+	// All turns are taken.
+	state.slots <- struct{}{}
+	_, err := state.call(f.LLMEndpoint, nil, 1)
+	if !errors.Is(err, errNotAsked) || !strings.Contains(err.Error(), "keeps failing") {
+		t.Errorf("error %v", err)
 	}
 }

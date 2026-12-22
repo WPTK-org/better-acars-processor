@@ -134,6 +134,13 @@ type llmBreaker struct {
 	now      func() time.Time
 }
 
+// open tells whether calls are stopped for now.
+func (b *llmBreaker) open() bool {
+	b.lock.Lock()
+	defer b.lock.Unlock()
+	return b.now().Before(b.until)
+}
+
 func (b *llmBreaker) allow() bool {
 	b.lock.Lock()
 	defer b.lock.Unlock()
