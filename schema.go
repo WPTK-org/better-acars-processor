@@ -65,14 +65,7 @@ func GenerateSchema() (schemaUpdated bool) {
 		log.Fatal(Attention("unable to marshal schema, %s", err))
 	}
 	out = append(out, '\n')
-	changed, err := UpdateFile(schemaFilePath, out)
-	if err != nil {
-		log.Fatal(Attention("unable to write %s, %s", schemaFilePath, err))
-	}
-	if changed {
-		schemaUpdated = true
-		log.Info(Success("Updated schema at %s", schemaFilePath))
-	}
+	schemaUpdated = writeGenerated(schemaFilePath, out)
 	return schemaUpdated
 }
 

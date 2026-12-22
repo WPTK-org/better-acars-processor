@@ -164,3 +164,27 @@ func TestCommentsComeFromTheGivenFolder(t *testing.T) {
 		t.Errorf("got:\n%s", got)
 	}
 }
+
+// -s -check reports a stale file and leaves it alone.
+func TestCheckGeneratedWritesNothing(t *testing.T) {
+	old := checkGeneratedOnly
+	t.Cleanup(func() { checkGeneratedOnly = old })
+	checkGeneratedOnly = true
+	dir := t.TempDir()
+	stale, missing := filepath.Join(dir, "stale"), filepath.Join(dir, "missing")
+	if err := os.WriteFile(stale, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !writeGenerated(stale, []byte("new")) || !writeGenerated(missing, []byte("new")) {
+		t.Error("a stale file was not reported")
+	}
+	if writeGenerated(stale, []byte("old")) {
+		t.Error("a current file was reported")
+	}
+	if readFile(t, stale) != "old" {
+		t.Error("the file was written")
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Errorf("the missing file was made: %v", err)
+	}
+}

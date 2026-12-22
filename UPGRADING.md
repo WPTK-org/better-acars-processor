@@ -31,7 +31,8 @@ The tagged commit must be on `main`. Release notes are in
 - A `${VAR}` that is not set is still replaced with nothing, but is now
   reported with its line number. Write `${VAR:-}` to say that is intended.
 - `-check` loads the config, reports every problem and exits without starting
-  anything: 0 when it can be used, 78 when it cannot.
+  anything: 0 when it can be used, 78 when it cannot. With `-s` it checks the
+  generated files without writing them.
 - A key that is not a setting is now reported with its line number. In this
   beta it is only a warning; a later release rejects it. A key in the wrong
   case (`loglevel`) is still used, with a warning, unless the right one is also

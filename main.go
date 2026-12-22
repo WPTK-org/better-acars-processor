@@ -33,7 +33,7 @@ func main() {
 	flag.StringVar(&configFilePath, "c", configFilePath, "Config file path.")
 	flag.BoolVar(&generateSchema, "s", false, "Generate schema.json, config_all_options.yaml and default_fields.md, then exit. Run from the root of the source code.")
 	flag.BoolVar(&interactive, "i", false, "Interactive - read from STDIN only.")
-	flag.BoolVar(&check, "check", false, "Check the config without starting anything, then exit (78 if it cannot be used).")
+	flag.BoolVar(&check, "check", false, "Check the config without starting anything, then exit (78 if it cannot be used). With -s, check the generated files instead of writing them.")
 	flag.BoolVar(&showVersion, "version", false, "Print version, commit and build date, then exit.")
 	flag.Parse()
 
@@ -44,11 +44,12 @@ func main() {
 
 	// Generate schema only and then exit
 	if generateSchema {
+		checkGeneratedOnly = check
 		var updated bool
 		updated = GenerateSchema() || updated
 		updated = GenerateDocs() || updated
 		if updated {
-			log.Info(Content("Files have changed, exiting with nonzero status"))
+			log.Info(Content("Files are not up to date, exiting with nonzero status"))
 			os.Exit(100)
 		}
 		os.Exit(0)

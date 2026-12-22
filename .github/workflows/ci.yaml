@@ -35,9 +35,8 @@ jobs:
         run: go test -race ./...
       - name: Generated files are up to date
         run: |
-          # The generator exits 100 when it had to change a file.
-          ./better-acars-processor -s || [ "$?" -eq 100 ]
-          git diff --exit-code -- schema.json config_all_options.yaml default_fields.md
+          # Writes nothing and exits 100 if a file is out of date.
+          ./better-acars-processor -s -check
 
   lint:
     name: lint

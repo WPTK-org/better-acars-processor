@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"os"
 	"reflect"
 	"sort"
 	"strings"
@@ -83,7 +85,6 @@ func GenerateDocs() (updated bool) {
 	configYaml = append([]byte(schemaLine), configYaml...)
 	if writeGenerated(exampleConfigPath, configYaml) {
 		updated = true
-		log.Info(Success("Updated %s", exampleConfigPath))
 	}
 
 	// Generate a Markdown document of all fields
@@ -115,11 +116,26 @@ func GenerateDocs() (updated bool) {
 	return updated
 }
 
-// writeGenerated writes a generated file and reports whether it changed.
+// checkGeneratedOnly is set by -s -check: nothing is written.
+var checkGeneratedOnly bool
+
+// writeGenerated writes a generated file and reports whether it changed, or,
+// with -check, only whether it is out of date.
 func writeGenerated(path string, contents []byte) bool {
+	if checkGeneratedOnly {
+		current, err := os.ReadFile(path)
+		if err == nil && bytes.Equal(current, contents) {
+			return false
+		}
+		log.Error(Attention("%s is out of date, run -s", path))
+		return true
+	}
 	changed, err := UpdateFile(path, contents)
 	if err != nil {
 		log.Fatal(Attention("unable to write %s, %s", path, err))
+	}
+	if changed {
+		log.Info(Success("Updated %s", path))
 	}
 	return changed
 }
