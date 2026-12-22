@@ -134,7 +134,7 @@ func checkOptions(c Config) (errs error) {
 				}
 			}
 			if r, ok := m.(Receiver); ok {
-				if r.unredactedPublic() && !(group.redacted && redactable(r)) {
+				if r.unredactedPublic() && (!group.redacted || !redactable(r)) {
 					problems = append(problems, fmt.Errorf("%s is Public and messages reach it as received: %s, or set AllowUnredactedPublic: true there to accept that", info.block, howToRedact(r, group.name)))
 				}
 				if _, err := r.delay(); err != nil {

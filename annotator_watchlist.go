@@ -17,7 +17,7 @@ import (
 
 const (
 	// Put in the Credit field of a hit.
-	watchlistCredit = "plane-alert-db (ODbL) https://github.com/sdr-enthusiasts/plane-alert-db"
+	watchlistCredit = "plane-alert-db (ODbL) https://github.com/sdr-enthusiasts/plane-alert-db" //nolint:gosec // a credit line, not a credential
 	// The list is under 3 MB today.
 	watchlistLimit = 32 << 20
 	// Used when RefreshHours is unset.
@@ -61,10 +61,10 @@ func (a WatchlistAnnotator) info() moduleInfo {
 		fields:    []fieldSetting{{"SelectedFields", a.SelectedFields}},
 	}
 	if a.Path != "" && a.URL != "" {
-		info.problems = append(info.problems, errors.New("Watchlist: set Path or URL, not both"))
+		info.problems = append(info.problems, errors.New("set either Path or URL of Watchlist, not both"))
 	}
 	if a.RefreshHours < 0 {
-		info.problems = append(info.problems, errors.New("Watchlist: RefreshHours cannot be negative"))
+		info.problems = append(info.problems, errors.New("the Watchlist RefreshHours cannot be negative"))
 	}
 	return info
 }

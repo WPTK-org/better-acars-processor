@@ -73,7 +73,7 @@ func killSwitchOn() bool {
 func sendTo(s *store, a Receiver, d Delivery) error {
 	if a.isPublic() {
 		// The config check sees to this; sending would not be undone.
-		if a.unredactedPublic() && !(d.redacted && redactable(a)) {
+		if a.unredactedPublic() && (!d.redacted || !redactable(a)) {
 			log.Error(Attention("%s is Public and the message was not redacted, not sent", a.Name()))
 			return nil
 		}
