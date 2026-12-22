@@ -35,7 +35,7 @@ jobs:
       - name: Check the tag name
         shell: bash
         run: |
-          re='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+          re='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
           if ! [[ "$GITHUB_REF_NAME" =~ $re ]]; then
             echo "::error::The tag must look like v3.0.0 or v3.0.0-beta.1"
             exit 1
@@ -109,7 +109,7 @@ jobs:
       - id: latest
         run: |
           highest="$(git tag --list 'v*' --merged origin/main \
-            | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)"
+            | { grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || true; } | sort -V | tail -n 1)"
           value=false
           if [ "$highest" = "$GITHUB_REF_NAME" ]; then
             value=true
