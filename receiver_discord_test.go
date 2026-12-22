@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"unicode/utf16"
 )
 
 // sentToDiscord sends m and returns the request body.
@@ -44,6 +45,45 @@ func TestDiscordTextCannotCloseTheFence(t *testing.T) {
 		m := decodeDiscord(t, sentToDiscord(t, DiscordReceiver{FormatText: true}, textMessage(text)))
 		if n := strings.Count(m.Content, "```"); n != 2 {
 			t.Errorf("%q: %d fences, want 2: %q", text, n, m.Content)
+		}
+	}
+}
+
+func utf16Count(s string) int { return len(utf16.Encode([]rune(s))) }
+
+func TestDiscordLengthLimits(t *testing.T) {
+	long := strings.Repeat("A\U0001F6E9", 4000)
+	m := textMessage(long)
+	m[ACARSProcessorPrefix+"From"] = long
+	for name, tc := range map[string]struct {
+		d      DiscordReceiver
+		footer bool
+	}{
+		"plain":          {DiscordReceiver{FormatText: true}, true},
+		"embed":          {DiscordReceiver{Embed: true, FormatText: true}, true},
+		"plain template": {DiscordReceiver{MessageGoTemplate: "{{ index . \"ACARSProcessor.MessageText\" }}"}, false},
+		"embed template": {DiscordReceiver{Embed: true, MessageGoTemplate: "```{{ index . \"ACARSProcessor.MessageText\" }}```"}, false},
+	} {
+		got := decodeDiscord(t, sentToDiscord(t, tc.d, m))
+		text, limit := got.Content, 2000
+		if tc.d.Embed {
+			e := got.Embeds[0]
+			text, limit = e.Description, 4096
+			if utf16Count(e.Title) > 256 || utf16Count(e.Title)+utf16Count(e.Description) > 6000 {
+				t.Errorf("%s: title is %d long", name, utf16Count(e.Title))
+			}
+		}
+		if n := utf16Count(text); n > limit {
+			t.Errorf("%s: %d long, limit %d", name, n, limit)
+		}
+		if strings.Count(text, "```")%2 != 0 {
+			t.Errorf("%s: a code block is left open", name)
+		}
+		if tc.footer && !strings.HasSuffix(text, footer) {
+			t.Errorf("%s: the footer is gone: %q", name, text[len(text)-80:])
+		}
+		if !strings.Contains(text, "…") {
+			t.Errorf("%s: no ellipsis", name)
 		}
 	}
 }

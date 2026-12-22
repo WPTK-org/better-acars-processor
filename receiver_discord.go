@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"text/template"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	hue "codeberg.org/tyzbit/huenique"
 	log "github.com/sirupsen/logrus"
@@ -20,7 +22,46 @@ import (
 const (
 	defaultEmbedColor = "1150122" // cyan, base 10
 	footer            = "-# Message generated with [better-acars-processor](<https://github.com/WPTK-org/better-acars-processor>)"
+
+	// Discord's limits. One embed with a title and description stays under
+	// the 6000 allowed for all of an embed's text.
+	maxContent     = 2000
+	maxTitle       = 256
+	maxDescription = 4096
 )
+
+// truncate shortens text so that it and suffix fit in max, counted in UTF-16
+// units, and closes a code block the cut would leave open.
+func truncate(text, suffix string, max int) string {
+	if utf16Len(text)+utf16Len(suffix) <= max {
+		return text + suffix
+	}
+	const closeFence, ellipsis = "\n```", "…"
+	if suffix != "" {
+		suffix = "\n" + suffix
+	}
+	room := max - utf16Len(closeFence+ellipsis+suffix)
+	end := 0
+	for i, r := range text {
+		if room -= utf16.RuneLen(r); room < 0 {
+			break
+		}
+		end = i + utf8.RuneLen(r)
+	}
+	// Drop backticks at the cut, so that half a fence is not left behind.
+	text = strings.TrimRight(text[:end], "`")
+	if strings.Count(text, "```")%2 != 0 {
+		text += closeFence
+	}
+	return text + ellipsis + suffix
+}
+
+func utf16Len(s string) (n int) {
+	for _, r := range s {
+		n += utf16.RuneLen(r)
+	}
+	return n
+}
 
 type DiscordReceiver struct {
 	Module
@@ -105,7 +146,7 @@ func (d DiscordReceiver) Send(m APMessage) error {
 	l, _ := regexp.Compile(".*[Ll]ink$")
 	ts, _ := regexp.Compile(".*[Tt]imestamp$")
 	var embeds []DiscordEmbed
-	var title, content string
+	var title, content, signature string
 	if d.MessageGoTemplate != "" {
 		t := template.New(d.Name())
 		tp, err := t.Parse(d.MessageGoTemplate)
@@ -152,7 +193,7 @@ func (d DiscordReceiver) Send(m APMessage) error {
 			}
 			content = fmt.Sprintf("%s**%s**: %v\n", content, key, v)
 		}
-		content = content + footer
+		signature = footer
 	}
 	if d.Embed {
 		var url, transmitter, thumbnail, embedColorString string
@@ -196,23 +237,22 @@ func (d DiscordReceiver) Send(m APMessage) error {
 			color = fmt.Sprintf("%d", hue.PickRGBValueForInt(embedColorValue))
 		}
 		embeds = append(embeds, DiscordEmbed{
-			Title:       fmt.Sprintf("ACARS Message%s", transmitter),
-			Description: content,
+			Title:       truncate("ACARS Message"+transmitter, "", maxTitle),
+			Description: truncate(content, signature, maxDescription),
 			Color:       color,
 			URL:         url,
 			Thumbnail: DiscordThumbnail{
 				URL: thumbnail,
 			},
 		})
-		content = ""
-
+		content, signature = "", ""
 	}
 	// "Plain" message
 	if !d.Embed {
 		title = "# ACARS Message\n"
 	}
 	message := DiscordWebhookMessage{
-		Content: title + content,
+		Content: truncate(title+content, signature, maxContent),
 		// This will be an empty slice if embeds are not enabled
 		Embeds: embeds,
 		// The text comes from the radio: ping nobody. Empty, not nil, so
