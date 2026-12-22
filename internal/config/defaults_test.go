@@ -16,8 +16,8 @@ func TestEmptyConfigDefaults(t *testing.T) {
 	if s.Database.Enabled || s.Database.Type != "sqlite" || s.Database.SQLiteDatabasePath != "./messages.db" {
 		t.Errorf("database = %+v", s.Database)
 	}
-	if s.ProfilingPort != 0 {
-		t.Errorf("ProfilingPort = %d", s.ProfilingPort)
+	if s.ProfilingPort != 0 { //nolint:staticcheck // exercises the deprecated key, which still works
+		t.Errorf("ProfilingPort = %d", s.ProfilingPort) //nolint:staticcheck // exercises the deprecated key, which still works
 	}
 	if h := s.ACARSHub; h.ACARS.Host != "" || h.ACARS.Port != 0 || h.VDLM2.Host != "" || h.VDLM2.Port != 0 {
 		t.Errorf("a source is on: %+v", h)

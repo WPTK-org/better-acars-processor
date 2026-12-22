@@ -5,8 +5,6 @@ ACARSProcessorSettings:
   Database:
     Enabled: true
     SQLiteDatabasePath: ./messages.db # in /data, beside this file
-  HTTPServer:
-    Address: 127.0.0.1:8080 # inside the container, for its health check
   ACARSHub:
     ACARS:
       Host: acars_router
