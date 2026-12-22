@@ -34,11 +34,11 @@ import (
 // LLMEndpoint is the model a filter or annotator asks, and how.
 type LLMEndpoint struct {
 	// Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1.
-	URL string `json:",omitempty" jsonschema:"required,example=http://127.0.0.1:11434/v1" default:"http://127.0.0.1:11434/v1"`
+	URL string `json:",omitempty" jsonschema:"required,example=http://127.0.0.1:11434/v1" default:"http://127.0.0.1:11434/v1" secret:"true"`
 	// Model to use, by the service's name for it.
 	Model string `json:",omitempty" jsonschema:"required,example=qwen3:8b" default:"qwen3:8b"`
 	// API key, if the service wants one.
-	APIKey string `json:",omitempty" default:""`
+	APIKey string `json:",omitempty" default:"" secret:"true"`
 	// Your criteria or instructions for the model. More detail is better.
 	UserPrompt string `json:",omitempty" jsonschema:"required" default:"Does this message talk about coffee makers or lavatories (shorthand LAV is sometimes used)?"`
 	// Replaces the built-in opening instructions, which are in the prompts folder of the source. The rules about the reply and about not trusting the message are always added.

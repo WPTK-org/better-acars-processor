@@ -34,11 +34,11 @@ type AirframesAnnotator struct {
 	// Add the aircraft's type and airline, the route of the message's flight number and, to a CPDLC reply from the aircraft, the ground instruction it answers, as Airframes knows them. The ICAO address or tail code is sent to it, with your key. Nothing it says is sent to a receiver marked Public, unless AllowPublicRepost is set, and the flight, its airline, its route and the instruction never are. See docs/THIRD_PARTY_DATA.md.
 	Enabled bool `json:",omitempty" jsonschema:"required" default:"true"`
 	// API key of your Airframes account.
-	APIKey string `json:",omitempty" jsonschema:"required" default:"af_your_key"`
+	APIKey string `json:",omitempty" jsonschema:"required" default:"af_your_key" secret:"true"`
 	// Also send the type and the aircraft's airline Airframes gave to receivers marked Public, never the flight, its airline, its route or a CPDLC instruction. Its terms require arrangement for some kinds of redistribution: ask them first.
 	AllowPublicRepost bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Base URL, if not Airframes' own.
-	URL string `json:",omitempty"`
+	URL string `json:",omitempty" secret:"true"`
 	// Only provide these fields to future steps. The credit line is kept with any of them.
 	SelectedFields []string
 }
