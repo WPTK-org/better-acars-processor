@@ -297,9 +297,12 @@
 - Tar1090Annotator.GoogleMapsLink
 - Tar1090Annotator.GroundSpeedKnots (knots)
 - Tar1090Annotator.Hex
+- Tar1090Annotator.Interesting
+- Tar1090Annotator.LADD
 - Tar1090Annotator.Latitude
 - Tar1090Annotator.Longitude
 - Tar1090Annotator.MessageCount
+- Tar1090Annotator.Military
 - Tar1090Annotator.NACP
 - Tar1090Annotator.NACV
 - Tar1090Annotator.NICBarometric
@@ -308,6 +311,7 @@
 - Tar1090Annotator.NavQNH (hPa)
 - Tar1090Annotator.NavigationIntegrityCategory
 - Tar1090Annotator.OSMLink
+- Tar1090Annotator.PIA
 - Tar1090Annotator.RSSISignalPowerdBm
 - Tar1090Annotator.RadiusOfContainment
 - Tar1090Annotator.Registration
@@ -363,9 +367,12 @@
 - ADSBProvidersAnnotator.GoogleMapsLink
 - ADSBProvidersAnnotator.GroundSpeedKnots (knots)
 - ADSBProvidersAnnotator.Hex
+- ADSBProvidersAnnotator.Interesting
+- ADSBProvidersAnnotator.LADD
 - ADSBProvidersAnnotator.Latitude
 - ADSBProvidersAnnotator.Longitude
 - ADSBProvidersAnnotator.MessageCount
+- ADSBProvidersAnnotator.Military
 - ADSBProvidersAnnotator.NACP
 - ADSBProvidersAnnotator.NACV
 - ADSBProvidersAnnotator.NICBarometric
@@ -374,6 +381,7 @@
 - ADSBProvidersAnnotator.NavQNH (hPa)
 - ADSBProvidersAnnotator.NavigationIntegrityCategory
 - ADSBProvidersAnnotator.OSMLink
+- ADSBProvidersAnnotator.PIA
 - ADSBProvidersAnnotator.RSSISignalPowerdBm
 - ADSBProvidersAnnotator.RadiusOfContainment
 - ADSBProvidersAnnotator.Registration
@@ -490,3 +498,21 @@
 - ACARSProcessor.GroundStationName
 - GroundStationAnnotator.Address
 - GroundStationAnnotator.Name
+
+### LabelAnnotator
+
+- ACARSProcessor.LabelDescription
+- LabelAnnotator.LabelDescription
+
+### WatchlistAnnotator
+
+- WatchlistAnnotator.CMPG
+- WatchlistAnnotator.Category
+- WatchlistAnnotator.Credit
+- WatchlistAnnotator.Hit
+- WatchlistAnnotator.Link
+- WatchlistAnnotator.Operator
+- WatchlistAnnotator.Tag1
+- WatchlistAnnotator.Tag2
+- WatchlistAnnotator.Tag3
+- WatchlistAnnotator.Type

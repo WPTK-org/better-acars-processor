@@ -173,6 +173,6 @@ func addFields(m APMessage, found any, annotator string, selected []string) APMe
 			delete(added, key)
 		}
 	}
-	selectFields(added, selected)
+	selectAnnotated(m, added, selected)
 	return MergeAPMessages(m, added)
 }

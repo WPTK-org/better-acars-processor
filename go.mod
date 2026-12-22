@@ -6,6 +6,7 @@ require (
 	github.com/adrg/strutil v0.3.1
 	github.com/at-wat/mqtt-go v0.19.6
 	github.com/dlclark/regexp2/v2 v2.13.2
+	github.com/expr-lang/expr v1.18.2
 	github.com/fatih/color v1.19.0
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/grafana/sobek v0.0.0-20261214135830-32fe722227d3
