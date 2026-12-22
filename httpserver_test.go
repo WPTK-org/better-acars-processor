@@ -51,19 +51,28 @@ func TestHealth(t *testing.T) {
 		}
 	}
 	check(200, "no sources")
-	setConnected("acars", false)
+	sourceDisconnected("acars")
 	check(200, "just started")
-	sources.Store("acars", sourceState{since: time.Now().Add(-3 * time.Minute)})
+	long := time.Now().Add(-3 * time.Minute)
+	sources.Store("acars", sourceState{since: long})
 	check(503, "down for 3 minutes")
-	setConnected("acars", false)
+	sourceDisconnected("acars")
 	check(503, "a further failure must not restart the clock")
-	setConnected("acars", true)
-	check(200, "connected, with no messages")
+	sourceConnected("acars")
+	check(503, "connected, but nothing to show for it yet")
+	sourceDelivered("acars")
+	check(200, "a line")
+	sourceDisconnected("acars")
+	check(200, "the clock restarts after a connection that counted")
+	sources.Store("acars", sourceState{since: long, connectedAt: time.Now().Add(-stableConnection)})
+	check(200, "quiet but connected for a while")
+	sourceDisconnected("acars")
+	check(200, "a quiet connection counted too")
 }
 
 func TestMetrics(t *testing.T) {
 	resetStats(t)
-	setConnected("vdlm2", true)
+	sourceConnected("vdlm2")
 	received.add("vdlm2")
 	droppedMessages.add(`label "x`)
 	filteredBy.add(stepModule{2, "BuiltinFilter"})
@@ -167,5 +176,28 @@ func TestEventsAndShutdown(t *testing.T) {
 	case <-served:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the server did not stop")
+	}
+}
+
+// A port proxy with nothing behind it accepts and closes. That must not restart
+// the disconnect clock for ever.
+func TestHealthWithAcceptAndClose(t *testing.T) {
+	resetStats(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	go func() {
+		if conn, err := listener.Accept(); err == nil {
+			_ = conn.Close()
+		}
+	}()
+	sources.Store("acars", sourceState{since: time.Now().Add(-3 * time.Minute)})
+	if _, err := readSession(context.Background(), "acars", listener.Addr().String(), newMessageQueue(1)); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := get(t, httpHandler(&messageFeed{}, func() int { return 0 }, false), "x", "/healthz"); code != 503 {
+		t.Errorf("%d %s, want 503", code, body)
 	}
 }

@@ -53,22 +53,54 @@ var (
 	wouldSend tally[string]
 )
 
-// sourceState is whether a source is connected, and since when.
+// How long a connection that delivers nothing must stay up to count: a port
+// proxy with nothing behind it accepts and closes at once.
+const stableConnection = time.Minute
+
+// sourceState is a source's connection.
 type sourceState struct {
-	connected bool
-	since     time.Time
+	// When the last connection that counted ended, or the start.
+	since time.Time
+	// When the connection in progress was made, zero without one.
+	connectedAt time.Time
+	// The connection in progress has delivered a line.
+	delivered bool
+}
+
+// up says whether there is a connection that counts.
+func (s sourceState) up() bool {
+	return s.delivered || !s.connectedAt.IsZero() && time.Since(s.connectedAt) >= stableConnection
 }
 
 // sources holds the sourceState of each configured TCP source, by name. Each
 // has one writer, its reader.
 var sources sync.Map
 
-// setConnected records a source's connection. since only moves when it changes.
-func setConnected(name string, connected bool) {
-	if old, ok := sources.Load(name); ok && old.(sourceState).connected == connected {
-		return
+func updateSource(name string, change func(*sourceState)) {
+	old, ok := sources.Load(name)
+	state := sourceState{since: time.Now()}
+	if ok {
+		state = old.(sourceState)
 	}
-	sources.Store(name, sourceState{connected, time.Now()})
+	change(&state)
+	sources.Store(name, state)
+}
+
+func sourceConnected(name string) {
+	updateSource(name, func(s *sourceState) { s.connectedAt = time.Now() })
+}
+
+func sourceDelivered(name string) {
+	updateSource(name, func(s *sourceState) { s.delivered = true })
+}
+
+func sourceDisconnected(name string) {
+	updateSource(name, func(s *sourceState) {
+		if s.up() {
+			s.since = time.Now()
+		}
+		s.connectedAt, s.delivered = time.Time{}, false
+	})
 }
 
 func sourceStates() map[string]sourceState {

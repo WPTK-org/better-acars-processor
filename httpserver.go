@@ -225,7 +225,7 @@ func serveEvents(w http.ResponseWriter, r *http.Request, feed *messageFeed) {
 func serveHealth(w http.ResponseWriter, _ *http.Request) {
 	var down []string
 	for name, state := range sourceStates() {
-		if !state.connected && time.Since(state.since) > maxDisconnected {
+		if !state.up() && time.Since(state.since) > maxDisconnected {
 			down = append(down, fmt.Sprintf("%s has been disconnected for %s", name, time.Since(state.since).Round(time.Second)))
 		}
 	}
@@ -269,7 +269,7 @@ func writeMetrics(w io.Writer, queued int) {
 	connected := map[string]uint64{}
 	for name, state := range sourceStates() {
 		connected[label("source", name)] = 0
-		if state.connected {
+		if !state.connectedAt.IsZero() {
 			connected[label("source", name)] = 1
 		}
 	}

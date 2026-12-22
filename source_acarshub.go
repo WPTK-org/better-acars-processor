@@ -33,13 +33,13 @@ func SubscribeToACARSHub(ctx context.Context, q *messageQueue) {
 	hub := config.ACARSProcessorSettings.ACARSHub
 	if hub.ACARS.Host != "" && hub.ACARS.Port != 0 {
 		address := HostPort(hub.ACARS.Host, hub.ACARS.Port)
-		setConnected("acars", false)
+		sourceDisconnected("acars")
 		q.running.Go(func() { readTCP(ctx, "acars", address, q) })
 		launched = true
 	}
 	if hub.VDLM2.Host != "" && hub.VDLM2.Port != 0 {
 		address := HostPort(hub.VDLM2.Host, hub.VDLM2.Port)
-		setConnected("vdlm2", false)
+		sourceDisconnected("vdlm2")
 		q.running.Go(func() { readTCP(ctx, "vdlm2", address, q) })
 		launched = true
 	}
@@ -95,10 +95,11 @@ func readSession(ctx context.Context, name, address string, q *messageQueue) (re
 	// Closing the connection unblocks the read.
 	defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
 	log.Info(Success("connected to %s json port successfully", name))
-	setConnected(name, true)
-	defer setConnected(name, false)
+	sourceConnected(name)
+	defer sourceDisconnected(name)
 	err = readLines(name, conn, func(line []byte) {
 		received = true
+		sourceDelivered(name)
 		ingest(name, line, q, q.add)
 	})
 	return received, err
