@@ -85,6 +85,8 @@ an existing config behaves as before.
   must then be writable.
 - New filter options `WatchlistHit` and `WatchlistCategories`.
 - New `Redact` step member, off unless `Enabled`.
+- In a step after a redacting one, tail, flight and station lists and most
+  cooldowns are refused at start.
 - A `Public` receiver now also starts without `AllowUnredactedPublic` when
   `Redact` is on in front of it. Masking text is a best effort: check what it
   leaves before posting. `Forward` and the digest still need the setting.

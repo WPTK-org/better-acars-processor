@@ -577,7 +577,7 @@ type FilterStep struct {
 	Builtin BuiltinFilter
 	// Let only so many messages of one aircraft, flight or station through in a time.
 	Cooldown CooldownFilter `json:",omitempty"`
-	// Keep a message the step's filters would drop if it passes every option here. An option that cannot be checked does not keep it.
+	// Keep a message Builtin would drop if it passes every option here. An option that cannot be checked does not keep it. Cooldown still applies to what is kept.
 	Unless *BuiltinFilter `json:",omitempty"`
 	// When the step's filters keep a message with every option checked, do not run the filters of later steps on it. Their SelectedFields still apply.
 	SkipRemainingFilters bool `json:",omitempty" default:"false"`

@@ -439,7 +439,7 @@ Steps:
             By: tail
             # How many messages go on in that time. Unset means 1.
             Messages: 1
-        # Keep a message the step's filters would drop if it passes every option here. An option that cannot be checked does not keep it.
+        # Keep a message Builtin would drop if it passes every option here. An option that cannot be checked does not keep it. Cooldown still applies to what is kept.
         Unless: null
         # When the step's filters keep a message with every option checked, do not run the filters of later steps on it. Their SelectedFields still apply.
         SkipRemainingFilters: false
@@ -784,7 +784,7 @@ Steps:
             Path: ""
             # Address to download the list from, such as https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv. The list is under its own licence: see THIRD_PARTY_DATA.md.
             URL: https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv
-            # Where a downloaded list is kept, so that it is there after a restart and when the service is not. Unset means plane-alert-db.csv beside the config file.
+            # Where a downloaded list is kept, so that it is there after a restart and when the service is not. Unset means plane-alert-db.csv beside the config file. A mark of the URL is added to the name, as in plane-alert-db-1a2b3c4d.csv.
             CacheFile: plane-alert-db.csv
             # How often to look for a new list, in hours. Unset means 168, a week.
             RefreshHours: 168

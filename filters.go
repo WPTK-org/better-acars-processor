@@ -30,9 +30,12 @@ func (f FilterStep) run(m APMessage) (name string, filtered, sure bool, errs err
 		var filterResult, unchecked bool
 		var reason string
 		var err error
-		if builtin, ok := filter.(*BuiltinFilter); ok {
-			filterResult, unchecked, reason, err = builtin.evaluate(m)
-		} else {
+		switch filter := filter.(type) {
+		case *BuiltinFilter:
+			filterResult, unchecked, reason, err = filter.evaluate(m)
+		case *CooldownFilter:
+			filterResult, unchecked, reason, err = filter.evaluate(m)
+		default:
 			filterResult, reason, err = filter.Filter(m)
 		}
 		sure = sure && !unchecked && err == nil
@@ -42,8 +45,17 @@ func (f FilterStep) run(m APMessage) (name string, filtered, sure bool, errs err
 		if reason != "" {
 			reason = fmt.Sprintf("(%s)", reason)
 		}
-		filtered = filterResult || filtered
-		if filtered {
+		if _, builtin := filter.(*BuiltinFilter); builtin && filterResult && f.Unless != nil {
+			rescued, err := f.rescues(m)
+			errs = errors.Join(errs, err)
+			if rescued {
+				log.Debug(Aside("%s would have filtered the message, but Unless keeps it", filter.Name()))
+				// Not checked by every filter. The ones after this still run.
+				filterResult, sure = false, false
+			}
+		}
+		if filterResult {
+			filtered = true
 			name = fmt.Sprintf("%s%s", filter.Name(), reason)
 			break
 		}
@@ -51,20 +63,17 @@ func (f FilterStep) run(m APMessage) (name string, filtered, sure bool, errs err
 			Note(Last20Characters(GetAPMessageCommonFieldAsString(m, "MessageText"))),
 			Aside("\" was not filtered by %s%s", filter.Name(), reason))
 	}
-	if filtered && f.Unless != nil {
-		// What Unless cannot check does not rescue a message.
-		unless := *f.Unless
-		unless.FilterOnFailure = true
-		failed, _, err := unless.Filter(m)
-		errs = errors.Join(errs, err)
-		if !failed {
-			log.Debug(Aside("%s would have filtered the message, but Unless keeps it", name))
-			// Rescued: the message was not checked by every filter.
-			name, filtered, sure = "", false, false
-		}
-	}
 	selectFields(m, f.SelectedFields)
 	return name, filtered, sure && !filtered, errs
+}
+
+// rescues reports whether Unless keeps a message the Builtin filter would drop.
+// What it cannot check does not rescue one.
+func (f FilterStep) rescues(m APMessage) (bool, error) {
+	unless := *f.Unless
+	unless.FilterOnFailure = true
+	failed, _, err := unless.Filter(m)
+	return !failed, err
 }
 
 // checkStep reports settings of a filter step that cannot do what they say.
@@ -77,8 +86,8 @@ func (f FilterStep) checkStep() (errs []error) {
 	if u == nil {
 		return errs
 	}
-	if !checks {
-		errs = append(errs, errors.New("the step has Unless but no filter"))
+	if !f.Builtin.Configured() {
+		errs = append(errs, errors.New("the step has Unless but no Builtin filter for it to keep messages from"))
 	}
 	if len(NonZeroFields(u)) == 0 {
 		errs = append(errs, errors.New("in Unless, it sets no check, so it would keep everything"))

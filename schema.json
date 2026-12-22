@@ -2125,7 +2125,7 @@
         },
         "Unless": {
           "$ref": "#/$defs/BuiltinFilter",
-          "description": "Keep a message the step's filters would drop if it passes every option here. An option that cannot be checked does not keep it."
+          "description": "Keep a message Builtin would drop if it passes every option here. An option that cannot be checked does not keep it. Cooldown still applies to what is kept."
         },
         "SkipRemainingFilters": {
           "type": "boolean",
@@ -2966,7 +2966,7 @@
         },
         "CacheFile": {
           "type": "string",
-          "description": "Where a downloaded list is kept, so that it is there after a restart and when the service is not. Unset means plane-alert-db.csv beside the config file."
+          "description": "Where a downloaded list is kept, so that it is there after a restart and when the service is not. Unset means plane-alert-db.csv beside the config file. A mark of the URL is added to the name, as in plane-alert-db-1a2b3c4d.csv."
         },
         "RefreshHours": {
           "type": "integer",

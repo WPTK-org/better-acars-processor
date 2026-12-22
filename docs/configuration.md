@@ -136,8 +136,9 @@ A step can also say more about its filters:
 
 - `InvertResult: true`, under `Builtin`, filters only what the step would
   otherwise keep. `Invert` turns each option around on its own instead.
-- `Unless`, beside `Builtin`, takes the same options. A message the step would
+- `Unless`, beside `Builtin`, takes the same options. A message `Builtin` would
   drop is kept when it passes all of them, such as `Unless: {Emergency: true}`.
+  `Cooldown` still applies to it (it never holds back an emergency).
 - `SkipRemainingFilters: true` lets a message this step keeps past the filters of
   later steps. A message kept only because something could not be checked does
   not count.
@@ -208,6 +209,13 @@ A `Public` receiver is accepted without `AllowUnredactedPublic` when `Redact` is
 on in its step or an earlier one and no step in between annotates. `Forward`
 (it sends the decoder's own line) and the `Digest` (it lists tail codes) cannot
 be redacted and still need `AllowUnredactedPublic`.
+
+In a step after the one that redacts, the tail code, flight number and station
+are gone, so filters that list them and a `Cooldown` are refused at start: put
+them in that step or before it. With `Identifiers: hash`, a `Cooldown` by tail or
+flight still works. A public `Forward` with `AllowUnredactedPublic: true` sends
+the decoder's line as received, redaction or not. `-dry-run` logs the redacted
+text.
 
 ## Receivers
 

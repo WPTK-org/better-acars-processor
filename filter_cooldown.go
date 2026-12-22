@@ -49,11 +49,18 @@ func (c CooldownFilter) info() moduleInfo {
 // Filter drops a message whose key has had its share. One without the value
 // that is counted goes on: there is nothing to count it by.
 func (c CooldownFilter) Filter(m APMessage) (bool, string, error) {
+	filtered, _, reason, err := c.evaluate(m)
+	return filtered, reason, err
+}
+
+// evaluate is Filter. unchecked means the message went on for want of the value
+// to count it by.
+func (c CooldownFilter) evaluate(m APMessage) (filtered, unchecked bool, reason string, err error) {
 	if c.memory == nil {
-		return false, "", errors.New("cooldown memory was not set up")
+		return false, true, "", errors.New("cooldown memory was not set up")
 	}
 	if emergency, _ := emergencyStatus(m); emergency {
-		return false, "", nil
+		return false, false, "", nil
 	}
 	var key string
 	switch c.By {
@@ -67,9 +74,9 @@ func (c CooldownFilter) Filter(m APMessage) (bool, string, error) {
 		}
 	}
 	if key == "" {
-		return false, "", nil
+		return false, true, "", nil
 	}
-	return !c.memory.allow(key, time.Duration(c.Seconds)*time.Second, max(c.Messages, 1)), "", nil
+	return !c.memory.allow(key, time.Duration(c.Seconds)*time.Second, max(c.Messages, 1)), false, "", nil
 }
 
 // cooldownMemory is when the messages that went on did so, by key.
