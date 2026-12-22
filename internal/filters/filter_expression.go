@@ -1,9 +1,10 @@
-package main
+package filters
 
 import (
 	"math"
 	"sync"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/expr-lang/expr"
 	"github.com/expr-lang/expr/vm"
 )
@@ -17,15 +18,15 @@ type expressionEnv struct {
 	Fields                                                           map[string]any `expr:"fields"`
 }
 
-func expressionValues(m APMessage) expressionEnv {
-	text := func(name string) string { return GetAPMessageCommonFieldAsString(m, name) }
+func expressionValues(m core.APMessage) expressionEnv {
+	text := func(name string) string { return core.GetAPMessageCommonFieldAsString(m, name) }
 	number := func(name string) float64 {
-		if f, ok := toFloat(m[ACARSProcessorPrefix+name]); ok && !unreported(name, f) {
+		if f, ok := core.ToFloat(m[core.ACARSProcessorPrefix+name]); ok && !unreported(name, f) {
 			return f
 		}
 		return math.NaN()
 	}
-	emergency, _ := emergencyStatus(m)
+	emergency, _ := EmergencyStatus(m)
 	frequency := frequencyMHz(m)
 	if frequency == 0 {
 		frequency = math.NaN()
@@ -35,7 +36,7 @@ func expressionValues(m APMessage) expressionEnv {
 		FlightNumber: text("FlightNumber"), ICAO: text("ICAO"), StationID: text("StationId"),
 		From: text("From"), Kind: text("Kind"),
 		DistanceNm: number("AircraftDistanceNm"), DistanceMi: number("AircraftDistanceMi"),
-		SignalLeveldB: number(signalField), FrequencyMHz: frequency,
+		SignalLeveldB: number(SignalField), FrequencyMHz: frequency,
 		Emergency: emergency, Fields: m,
 	}
 }
@@ -43,7 +44,7 @@ func expressionValues(m APMessage) expressionEnv {
 // Compiled expressions by their text.
 var expressions sync.Map
 
-func compileExpression(source string) (*vm.Program, error) {
+func CompileExpression(source string) (*vm.Program, error) {
 	if program, ok := expressions.Load(source); ok {
 		return program.(*vm.Program), nil
 	}
@@ -56,8 +57,8 @@ func compileExpression(source string) (*vm.Program, error) {
 }
 
 func init() {
-	BuiltinFilterFunctions["Expression"] = func(f BuiltinFilter, m APMessage) (bool, string, error) {
-		program, err := compileExpression(f.Expression)
+	BuiltinFilterFunctions["Expression"] = func(f BuiltinFilter, m core.APMessage) (bool, string, error) {
+		program, err := CompileExpression(f.Expression)
 		if err != nil {
 			return false, "", err
 		}

@@ -1,4 +1,4 @@
-package main
+package annotators
 
 import (
 	"archive/zip"
@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
 const (
@@ -25,7 +27,7 @@ const (
 
 // The fewest aircraft with an address a registry file may hold: it has some
 // 300,000. Tests lower it.
-var faaMinAircraft = 100_000
+var FAAMinAircraft = 100_000
 
 type FAAAnnotator struct {
 	// Add the make, model and year of US aircraft from the FAA's aircraft registry, which is downloaded once a day into the reference data folder. The data takes about 25 MB of memory (35 with owners), and the program grows by some 65 MB (80) when it loads it. See THIRD_PARTY_DATA.md.
@@ -40,17 +42,17 @@ type FAAAnnotator struct {
 	SelectedFields []string
 }
 
-func (a FAAAnnotator) info() moduleInfo {
-	return moduleInfo{
-		block:     "FAA",
-		required:  []string{"Enabled"},
-		addresses: []textSetting{{"URL", a.URL}},
-		fields:    []fieldSetting{{"SelectedFields", a.SelectedFields}},
+func (a FAAAnnotator) Info() core.ModuleInfo {
+	return core.ModuleInfo{
+		Block:     "FAA",
+		Required:  []string{"Enabled"},
+		Addresses: []core.TextSetting{{Name: "URL", Value: a.URL}},
+		Fields:    []core.FieldSetting{{Name: "SelectedFields", Fields: a.SelectedFields}},
 	}
 }
 
-func (a *FAAAnnotator) secrets() []secretSetting {
-	return []secretSetting{{"URL", &a.URL}}
+func (a *FAAAnnotator) Secrets() []core.SecretSetting {
+	return []core.SecretSetting{{Name: "URL", Value: &a.URL}}
 }
 
 func (a FAAAnnotator) Name() string {
@@ -62,7 +64,7 @@ func (a FAAAnnotator) Configured() bool {
 }
 
 func (a FAAAnnotator) GetDefaultFields() []string {
-	return fieldNames(a.Name(), a.samples()...)
+	return core.FieldNames(a.Name(), a.Samples()...)
 }
 
 type faaFields struct {
@@ -76,7 +78,7 @@ type faaFields struct {
 	Owner        string
 }
 
-func (a FAAAnnotator) samples() []any {
+func (a FAAAnnotator) Samples() []any {
 	return []any{faaFields{}}
 }
 
@@ -88,43 +90,43 @@ var faaCategories = map[string]string{
 }
 
 type faaData struct {
-	table refTable
+	Table RefTable
 	// Manufacturer and model by the registry's code for them.
 	models map[string][2]string
 }
 
-func (d *faaData) size() int { return d.table.addressed() }
+func (d *faaData) Size() int { return d.Table.addressed() }
 
 // One dataset for each source, whatever IncludeOwner says: two would write the
 // same copy, and one of them would go on with the old data.
 type faaKey struct{ url, file string }
 
-func (a FAAAnnotator) data(s *store) *dataset[faaData] {
+func (a FAAAnnotator) Data(s *core.Store) *dataset[faaData] {
 	address := a.URL
 	if address == "" {
 		address = faaURL
 	}
 	file := a.File
 	if file != "" && !filepath.IsAbs(file) {
-		file = filepath.Join(filepath.Dir(configFilePath), file)
+		file = filepath.Join(filepath.Dir(core.ConfigFilePath), file)
 	}
-	return keep(s, faaKey{address, file}, func() *dataset[faaData] {
+	return core.Keep(s, faaKey{address, file}, func() *dataset[faaData] {
 		// Owners are read if any step wants them; Annotate leaves them out for
 		// the others.
-		owner := a.IncludeOwner || slices.ContainsFunc(annotateSteps(), func(step AnnotateStep) bool {
+		owner := a.IncludeOwner || slices.ContainsFunc(AnnotateSteps(), func(step AnnotateStep) bool {
 			return step.FAA.Enabled && step.FAA.IncludeOwner
 		})
-		return startDataset(datasetSource{
-			name: a.Name(), url: address, file: file, cacheName: "ReleasableAircraft.zip",
-			refresh: 24 * time.Hour, maxBytes: faaMaxBytes,
-		}, func(path string) (*faaData, error) { return readFAA(path, owner) })
+		return StartDataset(DatasetSource{
+			Name: a.Name(), URL: address, File: file, CacheName: "ReleasableAircraft.zip",
+			Refresh: 24 * time.Hour, MaxBytes: faaMaxBytes,
+		}, func(path string) (*faaData, error) { return ReadFAA(path, owner) })
 	})
 }
 
-func (a FAAAnnotator) start(s *store) { a.data(s) }
+func (a FAAAnnotator) Start(s *core.Store) { a.Data(s) }
 
-// readFAA reads MASTER.txt and ACFTREF.txt of the registry's zip.
-func readFAA(path string, owner bool) (*faaData, error) {
+// ReadFAA reads MASTER.txt and ACFTREF.txt of the registry's zip.
+func ReadFAA(path string, owner bool) (*faaData, error) {
 	archive, err := zip.OpenReader(path)
 	if err != nil {
 		return nil, err
@@ -154,15 +156,15 @@ func readFAA(path string, owner bool) (*faaData, error) {
 		if owner {
 			state, name = v[5], v[6]
 		}
-		data.table.add(hexNumber(v[4]), "N"+v[0], v[1], v[2], state, v[3], name)
+		data.Table.Add(hexNumber(v[4]), "N"+v[0], v[1], v[2], state, v[3], name)
 	})
 	if err != nil {
 		return nil, err
 	}
-	if n := data.size(); n < faaMinAircraft {
-		return nil, fmt.Errorf("it holds too few aircraft: %d, expected %d or more", n, faaMinAircraft)
+	if n := data.Size(); n < FAAMinAircraft {
+		return nil, fmt.Errorf("it holds too few aircraft: %d, expected %d or more", n, FAAMinAircraft)
 	}
-	data.table.index()
+	data.Table.Index()
 	return data, nil
 }
 
@@ -180,7 +182,7 @@ func readFAAFile(archive *zip.Reader, name string, columns []string, row func([]
 	defer func() { _ = f.Close() }()
 	// Not encoding/csv: the files quote nothing, and a name may start with a
 	// quote, which would swallow the lines that follow.
-	lines := bufio.NewScanner(&boundedReader{f, faaMaxUnpacked})
+	lines := bufio.NewScanner(&BoundedReader{f, faaMaxUnpacked})
 	if !lines.Scan() {
 		return fmt.Errorf("%s: %w", name, cmp.Or(lines.Err(), io.ErrUnexpectedEOF))
 	}
@@ -216,13 +218,13 @@ func readFAAFile(archive *zip.Reader, name string, columns []string, row func([]
 	return nil
 }
 
-func (a FAAAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
-	data := a.data(s).get()
+func (a FAAAnnotator) Annotate(s *core.Store, m core.APMessage) (core.APMessage, error) {
+	data := a.Data(s).Get()
 	if data == nil {
 		return m, nil
 	}
-	row, hex := data.table.find(GetAPMessageCommonFieldAsString(m, "ICAO"),
-		outboundID(GetAPMessageCommonFieldAsString(m, "TailCode")))
+	row, hex := data.Table.Find(core.GetAPMessageCommonFieldAsString(m, "ICAO"),
+		core.OutboundID(core.GetAPMessageCommonFieldAsString(m, "TailCode")))
 	if row == nil {
 		return m, nil
 	}
@@ -230,7 +232,7 @@ func (a FAAAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
 	if !a.IncludeOwner {
 		row[3], row[5] = "", ""
 	}
-	return addFields(m, faaFields{
+	return AddFields(m, faaFields{
 		Registration: row[0], ICAO: icaoFromNumber(hex), Manufacturer: model[0], Model: model[1],
 		Year: row[2], State: row[3], Category: faaCategories[row[4]], Owner: row[5],
 	}, a.Name(), a.SelectedFields), nil

@@ -1,9 +1,15 @@
-package main
+package filters_test
 
-import "testing"
+import (
+	"testing"
 
-func similarity(lookBehind int, dontFilterIfLonger bool) BuiltinFilter {
-	f := BuiltinFilter{}
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
+)
+
+func similarity(lookBehind int, dontFilterIfLonger bool) filters.BuiltinFilter {
+	f := filters.BuiltinFilter{}
 	f.PreviousMessageSimilarity.Similarity = 0.9
 	f.PreviousMessageSimilarity.MaximumLookBehind = lookBehind
 	f.PreviousMessageSimilarity.DontFilterIfLonger = dontFilterIfLonger
@@ -13,47 +19,49 @@ func similarity(lookBehind int, dontFilterIfLonger bool) BuiltinFilter {
 func storeACARS(t *testing.T, texts ...string) {
 	t.Helper()
 	for _, text := range texts {
-		if err := db.Create(&ACARSMessage{MessageText: text, Processed: true}).Error; err != nil {
+		if err := core.DB.Create(&core.ACARSMessage{MessageText: text, Processed: true}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
 }
 
-func text(s string) APMessage { return APMessage{ACARSProcessorPrefix + "MessageText": s} }
+func text(s string) core.APMessage {
+	return core.APMessage{core.ACARSProcessorPrefix + "MessageText": s}
+}
 
 func TestSimilarityLooksAtTheNewestMessages(t *testing.T) {
-	newTestDB(t)
+	testutil.NewTestDB(t)
 	storeACARS(t, "old message number one", "old message number two", "old message number six",
 		"PLEASE SEND THE GATE")
-	vdlm2 := VDLM2Message{Processed: true}
+	vdlm2 := core.VDLM2Message{Processed: true}
 	vdlm2.VDL2.AVLC.ACARS.MessageText = "NEED A WHEELCHAIR"
-	if err := db.Create(&vdlm2).Error; err != nil {
+	if err := core.DB.Create(&vdlm2).Error; err != nil {
 		t.Fatal(err)
 	}
-	checkFilters(t, map[string]filterCase{
-		"newest ACARS":      {similarity(4, false), text("PLEASE SEND THE GATE"), true},
-		"newest VDLM2":      {similarity(4, false), text("NEED A WHEELCHAIR"), true},
-		"one row is enough": {similarity(1, false), text("PLEASE SEND THE GATE"), true},
-		"too old":           {similarity(4, false), text("old message number one"), false},
-		"line endings":      {similarity(4, false), text("PLEASE SEND THE GATE\r\n"), true},
-		"different":         {similarity(4, false), text("0000 1111 2222"), false},
-		"no text":           {similarity(4, false), text(""), false},
+	testutil.CheckFilters(t, map[string]testutil.FilterCase{
+		"newest ACARS":      {Filter: similarity(4, false), M: text("PLEASE SEND THE GATE"), Want: true},
+		"newest VDLM2":      {Filter: similarity(4, false), M: text("NEED A WHEELCHAIR"), Want: true},
+		"one row is enough": {Filter: similarity(1, false), M: text("PLEASE SEND THE GATE"), Want: true},
+		"too old":           {Filter: similarity(4, false), M: text("old message number one"), Want: false},
+		"line endings":      {Filter: similarity(4, false), M: text("PLEASE SEND THE GATE\r\n"), Want: true},
+		"different":         {Filter: similarity(4, false), M: text("0000 1111 2222"), Want: false},
+		"no text":           {Filter: similarity(4, false), M: text(""), Want: false},
 	})
 }
 
 // A shorter earlier message that DontFilterIfLonger lets past must not hide a
 // later exact match.
 func TestSimilarityKeepsLookingAfterAShorterMatch(t *testing.T) {
-	newTestDB(t)
+	testutil.NewTestDB(t)
 	storeACARS(t, "REQUEST GATE ASSIGNMENT NOW", "REQUEST GATE ASSIGNMENT NO")
-	checkFilters(t, map[string]filterCase{
-		"match behind a shorter one": {similarity(100, true), text("REQUEST GATE ASSIGNMENT NOW"), true},
-		"only longer":                {similarity(100, true), text("REQUEST GATE ASSIGNMENT NOW1"), false},
+	testutil.CheckFilters(t, map[string]testutil.FilterCase{
+		"match behind a shorter one": {Filter: similarity(100, true), M: text("REQUEST GATE ASSIGNMENT NOW"), Want: true},
+		"only longer":                {Filter: similarity(100, true), M: text("REQUEST GATE ASSIGNMENT NOW1"), Want: false},
 	})
 }
 
 func TestSimilarityDatabaseErrorFollowsFilterOnFailure(t *testing.T) {
-	openDB(t, "") // no tables, so the query fails
+	testutil.OpenDB(t, "") // no tables, so the query fails
 	for _, onFailure := range []bool{false, true} {
 		f := similarity(10, false)
 		f.FilterOnFailure, f.Invert = onFailure, true
@@ -66,7 +74,7 @@ func TestSimilarityDatabaseErrorFollowsFilterOnFailure(t *testing.T) {
 
 // A message with no text cannot be compared, so Invert leaves it alone.
 func TestSimilarityNoText(t *testing.T) {
-	newTestDB(t)
+	testutil.NewTestDB(t)
 	for _, onFailure := range []bool{false, true} {
 		for _, invert := range []bool{false, true} {
 			f := similarity(10, false)

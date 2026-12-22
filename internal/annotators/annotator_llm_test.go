@@ -1,17 +1,23 @@
-package main
+package annotators_test
 
 import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 func TestLLMAnnotatorFields(t *testing.T) {
-	s := llmEnv(t, LLMSettings{})
-	server := fakeModel(t, "<think>hmm</think>"+annotation("a summary"))
-	input := receivedMessage()
-	input[ACARSProcessorPrefix+"MessageText"] = "MADE UP KATL KSFO 28L 1830"
-	m, err := llmAnnotator(server.URL).Annotate(s, input)
+	s := testutil.LLMEnv(t, core.LLMSettings{})
+	server := testutil.FakeModel(t, "<think>hmm</think>"+testutil.Annotation("a summary"))
+	input := testutil.ReceivedMessage()
+	input[core.ACARSProcessorPrefix+"MessageText"] = "MADE UP KATL KSFO 28L 1830"
+	m, err := testutil.MakeLLMAnnotator(server.URL).Annotate(s, input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,20 +39,20 @@ func TestLLMAnnotatorFields(t *testing.T) {
 	}
 	// Nothing but the fields defined here.
 	for field := range m {
-		if strings.Contains(field, "LLM") && !strings.Contains(strings.Join(llmAnnotator("").GetDefaultFields(), " ")+" ", field+" ") {
+		if strings.Contains(field, "LLM") && !strings.Contains(strings.Join(testutil.MakeLLMAnnotator("").GetDefaultFields(), " ")+" ", field+" ") {
 			t.Errorf("unlisted field %s", field)
 		}
 	}
-	if c := sentChat(t, server.all()[0]); c.MaxCompletionTokens != 1536 || len(c.Messages) != 2 {
+	if c := testutil.SentChat(t, server.All()[0]); c.MaxCompletionTokens != 1536 || len(c.Messages) != 2 {
 		t.Errorf("request %+v", c)
 	}
 }
 
 func TestLLMAnnotatorSelectedFields(t *testing.T) {
-	s := llmEnv(t, LLMSettings{})
-	a := llmAnnotator(fakeModel(t, annotation("x")).URL)
+	s := testutil.LLMEnv(t, core.LLMSettings{})
+	a := testutil.MakeLLMAnnotator(testutil.FakeModel(t, testutil.Annotation("x")).URL)
 	a.SelectedFields = []string{"ACARSProcessor.LLMSummary"}
-	m, err := a.Annotate(s, receivedMessage())
+	m, err := a.Annotate(s, testutil.ReceivedMessage())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,27 +63,27 @@ func TestLLMAnnotatorSelectedFields(t *testing.T) {
 
 // The annotator runs last, after the lookups.
 func TestLLMAnnotatorRunsLast(t *testing.T) {
-	var step AnnotateStep
-	modules := step.modules()
-	if modules[len(modules)-1] != Annotator(&step.LLM) {
+	var step annotators.AnnotateStep
+	modules := step.Modules()
+	if modules[len(modules)-1] != core.Annotator(&step.LLM) {
 		t.Error("another annotator runs after the LLM")
 	}
 }
 
 func TestDryRunReplayShowsTheFields(t *testing.T) {
-	server := fakeModel(t, annotation("a made-up summary"))
-	useConfig(t, Config{Steps: []ProcessingStep{{Annotate: AnnotateStep{LLM: llmAnnotator(server.URL)}}}})
-	oldDB, oldPath, oldDry := db, sqlitePath, dryRun
+	server := testutil.FakeModel(t, testutil.Annotation("a made-up summary"))
+	testutil.UseConfig(t, config.Config{Steps: []config.ProcessingStep{{Annotate: annotators.AnnotateStep{LLM: testutil.MakeLLMAnnotator(server.URL)}}}})
+	oldDB, oldPath, oldDry := core.DB, core.SqlitePath, core.DryRun
 	t.Cleanup(func() {
-		if sqlDB, err := db.DB(); err == nil {
+		if sqlDB, err := core.DB.DB(); err == nil {
 			_ = sqlDB.Close()
 		}
-		db, sqlitePath, dryRun = oldDB, oldPath, oldDry
+		core.DB, core.SqlitePath, core.DryRun = oldDB, oldPath, oldDry
 	})
-	resetStats(t)
-	dryRun = true
+	testutil.ResetStats(t)
+	core.DryRun = true
 	var out strings.Builder
-	if code := replay(writeLines(t, `{"timestamp":1600000000,"label":"H1","tail":"N00001","text":"MADE UP 28L"}`), &out); code != 0 {
+	if code := app.Replay(testutil.WriteLines(t, `{"timestamp":1600000000,"label":"H1","tail":"N00001","text":"MADE UP 28L"}`), &out); code != 0 {
 		t.Fatalf("exit %d\n%s", code, out.String())
 	}
 	for _, want := range []string{`LLMSummary: "a made-up summary"`, `LLMExtracted.Runway: "28L"`, `message: "MADE UP 28L"`} {
@@ -120,7 +126,7 @@ func TestLLMExtractedValuesAreChecked(t *testing.T) {
 		{"estimated_arrival", "1200", ""},
 	} {
 		var reply map[string]any
-		if err := json.Unmarshal([]byte(annotation("kept")), &reply); err != nil {
+		if err := json.Unmarshal([]byte(testutil.Annotation("kept")), &reply); err != nil {
 			t.Fatal(err)
 		}
 		extracted := map[string]any{"origin": "", "destination": "", "runway": "", "gate": "", "estimated_arrival": ""}
@@ -130,10 +136,10 @@ func TestLLMExtractedValuesAreChecked(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := llmEnv(t, LLMSettings{})
-		m := receivedMessage()
-		m[ACARSProcessorPrefix+"MessageText"] = text
-		m, err = llmAnnotator(fakeModel(t, string(content)).URL).Annotate(s, m)
+		s := testutil.LLMEnv(t, core.LLMSettings{})
+		m := testutil.ReceivedMessage()
+		m[core.ACARSProcessorPrefix+"MessageText"] = text
+		m, err = testutil.MakeLLMAnnotator(testutil.FakeModel(t, string(content)).URL).Annotate(s, m)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -171,8 +177,8 @@ func TestLLMExtractedValuesAreWords(t *testing.T) {
 		{text: "KZZAKZZB", origin: "KZZA"},
 		{text: "KZZAKZZB", origin: "KZZB", destination: "KZZA"},
 	} {
-		a := llmAnswer{Extracted: llmExtracted{tc.origin, tc.destination, tc.runway, tc.gate, tc.arrival}}
-		a.clean(tc.text)
+		a := annotators.LLMAnswer{Extracted: annotators.LLMExtracted{Origin: tc.origin, Destination: tc.destination, Runway: tc.runway, Gate: tc.gate, EstimatedArrival: tc.arrival}}
+		a.Clean(tc.text)
 		e := a.Extracted
 		got := strings.Join(strings.Fields(strings.Join([]string{e.Origin, e.Destination, e.Runway, e.Gate, e.EstimatedArrival}, " ")), " ")
 		if got != tc.kept {

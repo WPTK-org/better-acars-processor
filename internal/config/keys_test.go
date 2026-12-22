@@ -1,13 +1,17 @@
-package main
+package config_test
 
 import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 func TestUnknownKeysAreNamedWithLineNumbers(t *testing.T) {
-	_, warnings := loadWarnings(t, `
+	_, warnings := testutil.LoadWarnings(t, `
 ACARSProcessorSettings:
   Loglevel: debug
   Recievers: true
@@ -40,7 +44,7 @@ Steps:
 
 // Name and name are different keys: the exact one wins.
 func TestExactKeyWins(t *testing.T) {
-	c, _ := loadWarnings(t, `
+	c, _ := testutil.LoadWarnings(t, `
 ACARSProcessorSettings:
   loglevel: trace
   LogLevel: warn
@@ -63,7 +67,7 @@ Steps:
 
 // Anchors and merge keys are followed.
 func TestKeysBehindAnchorsAreChecked(t *testing.T) {
-	_, warnings := loadWarnings(t, `
+	_, warnings := testutil.LoadWarnings(t, `
 ACARSProcessorSettings:
   ACARSHub:
     ACARS: &hub
@@ -85,9 +89,9 @@ Steps:
 }
 
 func TestStepsThatDoNothingAreReported(t *testing.T) {
-	_, warnings := loadWarnings(t, "Steps:\n  - {}\n")
+	_, warnings := testutil.LoadWarnings(t, "Steps:\n  - {}\n")
 	for _, want := range []string{"step 1 has nothing to do", "no receiver", "no ACARSHub host"} {
-		if !containing(warnings, want) {
+		if !testutil.Containing(warnings, want) {
 			t.Errorf("warnings %q lack %q", warnings, want)
 		}
 	}
@@ -96,12 +100,12 @@ func TestStepsThatDoNothingAreReported(t *testing.T) {
 func TestShippedConfigsHaveNoKeyWarnings(t *testing.T) {
 	t.Setenv("reference_geolocation", "0,0")
 	t.Setenv("acars_discord_webhook", "https://discord.com/api/webhooks/1/made-up")
-	for _, path := range []string{"config_example.yaml", "config_all_options.yaml"} {
-		useConfig(t, Config{})
-		old := configFilePath
-		t.Cleanup(func() { configFilePath = old })
-		configFilePath = path
-		warnings, err := LoadConfig()
+	for _, path := range []string{testutil.Repo("config_example.yaml"), testutil.Repo("config_all_options.yaml")} {
+		testutil.UseConfig(t, config.Config{})
+		old := core.ConfigFilePath
+		t.Cleanup(func() { core.ConfigFilePath = old })
+		core.ConfigFilePath = path
+		warnings, err := config.LoadConfig()
 		if err != nil {
 			t.Errorf("%s: %s", path, err)
 		}
@@ -120,11 +124,11 @@ func TestExactKeyWinsOverMergedKeys(t *testing.T) {
 		"nested merge":     "ACARSProcessorSettings:\n  <<: *n\n  LogLevel: error\n",
 		"local before one": "ACARSProcessorSettings:\n  LogLevel: error\n  <<: *d\n",
 	} {
-		c, warnings := loadWarnings(t, "x: &d {loglevel: debug}\ny: &e {LogLevel: error}\nz: &n {<<: *d}\n"+settings)
+		c, warnings := testutil.LoadWarnings(t, "x: &d {loglevel: debug}\ny: &e {LogLevel: error}\nz: &n {<<: *d}\n"+settings)
 		if got := c.ACARSProcessorSettings.LogLevel; got != "error" {
 			t.Errorf("%s: LogLevel = %q", name, got)
 		}
-		if !containing(warnings, "loglevel is ignored because LogLevel is also set") {
+		if !testutil.Containing(warnings, "loglevel is ignored because LogLevel is also set") {
 			t.Errorf("%s: warnings %q", name, warnings)
 		}
 	}
@@ -133,7 +137,7 @@ func TestExactKeyWinsOverMergedKeys(t *testing.T) {
 // Where nothing else sets it, a merged key in the wrong case is still used, and
 // ignoring it in one place does not ignore it in another.
 func TestMergedKeyIsIgnoredOnlyWhereItConflicts(t *testing.T) {
-	c, _ := loadWarnings(t, `
+	c, _ := testutil.LoadWarnings(t, `
 ACARSProcessorSettings:
   ACARSHub:
     ACARS:
@@ -150,7 +154,7 @@ ACARSProcessorSettings:
 
 // Aliases are expanded to check the keys, but not without end.
 func TestKeyCheckGivesUpOnAliasLoops(t *testing.T) {
-	_, _, err := checkKeys([]byte("Steps: &a [*a]\n"))
+	_, _, err := config.CheckKeys([]byte("Steps: &a [*a]\n"))
 	if err == nil || !strings.Contains(err.Error(), "too many values") {
 		t.Errorf("error %v", err)
 	}

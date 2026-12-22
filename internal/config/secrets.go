@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"errors"
@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
 // A secret setting with this prefix names a file that holds the value.
@@ -39,9 +41,9 @@ func readSecretFiles(c *Config, dir string) (errs error) {
 	read("Database: ConnectionString", &c.ACARSProcessorSettings.Database.ConnectionString)
 	for _, group := range c.moduleGroups() {
 		for _, m := range group.modules {
-			if module, ok := m.(interface{ secrets() []secretSetting }); ok {
-				for _, secret := range module.secrets() {
-					read(fmt.Sprintf("%s: %s: %s", group.name, m.info().block, secret.name), secret.value)
+			if module, ok := m.(interface{ Secrets() []core.SecretSetting }); ok {
+				for _, secret := range module.Secrets() {
+					read(fmt.Sprintf("%s: %s: %s", group.name, m.Info().Block, secret.Name), secret.Value)
 				}
 			}
 		}

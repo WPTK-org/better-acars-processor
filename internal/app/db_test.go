@@ -1,4 +1,4 @@
-package main
+package app_test
 
 import (
 	stdlog "log"
@@ -8,13 +8,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 	"gorm.io/gorm/logger"
 )
 
 func pragma(t *testing.T, name string) string {
 	t.Helper()
 	var v string
-	if err := db.Raw("PRAGMA " + name).Scan(&v).Error; err != nil {
+	if err := core.DB.Raw("PRAGMA " + name).Scan(&v).Error; err != nil {
 		t.Fatal(err)
 	}
 	return v
@@ -31,8 +33,8 @@ func assertPragmas(t *testing.T) {
 }
 
 func TestSQLiteOneConnectionKeepsPragmas(t *testing.T) {
-	openDB(t, filepath.Join(t.TempDir(), "messages.db"))
-	sqlDB, err := db.DB()
+	testutil.OpenDB(t, filepath.Join(t.TempDir(), "messages.db"))
+	sqlDB, err := core.DB.DB()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,16 +53,16 @@ func TestSQLiteOneConnectionKeepsPragmas(t *testing.T) {
 }
 
 func TestSQLiteInMemory(t *testing.T) {
-	newTestDB(t)
-	sqlDB, err := db.DB()
+	testutil.NewTestDB(t)
+	sqlDB, err := core.DB.DB()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := sqlDB.Stats().MaxOpenConnections; got != 1 {
 		t.Errorf("MaxOpenConnections = %d, want 1", got)
 	}
-	if sqlitePath != ":memory:" {
-		t.Errorf("in-memory data source = %q, want :memory:", sqlitePath)
+	if core.SqlitePath != ":memory:" {
+		t.Errorf("in-memory data source = %q, want :memory:", core.SqlitePath)
 	}
 }
 
@@ -89,15 +91,15 @@ func TestSQLiteOpensExactPath(t *testing.T) {
 				if err := os.MkdirAll(filepath.Dir(want), 0o755); err != nil {
 					t.Fatal(err)
 				}
-				openDB(t, path)
-				if err := db.AutoMigrate(ACARSMessage{}); err != nil {
+				testutil.OpenDB(t, path)
+				if err := core.DB.AutoMigrate(core.ACARSMessage{}); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := os.Stat(want); err != nil {
 					t.Fatalf("database is not at %q: %s", want, err)
 				}
 				var opened string
-				if err := db.Raw("SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&opened).Error; err != nil {
+				if err := core.DB.Raw("SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&opened).Error; err != nil {
 					t.Fatal(err)
 				}
 				wantInfo, _ := os.Stat(want)
@@ -114,24 +116,24 @@ func TestSQLiteOpensExactPath(t *testing.T) {
 // v2.0.3 stored times as "2006-01-02 15:04:05.999999999-07:00". New rows must
 // use the same text, or old and new rows sort wrongly against each other.
 func TestSQLiteTimeFormat(t *testing.T) {
-	openDB(t, filepath.Join(t.TempDir(), "messages.db"))
-	if err := db.AutoMigrate(ACARSMessage{}); err != nil {
+	testutil.OpenDB(t, filepath.Join(t.TempDir(), "messages.db"))
+	if err := core.DB.AutoMigrate(core.ACARSMessage{}); err != nil {
 		t.Fatal(err)
 	}
 	when := time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.FixedZone("", -5*60*60))
-	m := ACARSMessage{MessageText: "made up", ProcessingFinishedAt: when}
-	if err := db.Create(&m).Error; err != nil {
+	m := core.ACARSMessage{MessageText: "made up", ProcessingFinishedAt: when}
+	if err := core.DB.Create(&m).Error; err != nil {
 		t.Fatal(err)
 	}
 	var stored string
-	if err := db.Raw("SELECT CAST(processing_finished_at AS TEXT) FROM acars_messages").Scan(&stored).Error; err != nil {
+	if err := core.DB.Raw("SELECT CAST(processing_finished_at AS TEXT) FROM acars_messages").Scan(&stored).Error; err != nil {
 		t.Fatal(err)
 	}
 	if want := "2026-01-02 03:04:05.123456789-05:00"; stored != want {
 		t.Errorf("stored time = %q, want %q", stored, want)
 	}
-	var back ACARSMessage
-	if err := db.First(&back).Error; err != nil {
+	var back core.ACARSMessage
+	if err := core.DB.First(&back).Error; err != nil {
 		t.Fatal(err)
 	}
 	if !back.ProcessingFinishedAt.Equal(when) {
@@ -147,9 +149,9 @@ func TestGormDoesNotLog(t *testing.T) {
 	old := logger.Default
 	t.Cleanup(func() { logger.Default = old })
 	logger.Default = logger.New(stdlog.New(&out, "", 0), logger.Config{LogLevel: logger.Info, Colorful: true})
-	newTestDB(t)
-	var found []ACARSMessage
-	if err := db.Where("no_such_column = ?", "MADE UP SECRET").Find(&found).Error; err == nil {
+	testutil.NewTestDB(t)
+	var found []core.ACARSMessage
+	if err := core.DB.Where("no_such_column = ?", "MADE UP SECRET").Find(&found).Error; err == nil {
 		t.Fatal("the query worked")
 	}
 	if out.Len() != 0 {

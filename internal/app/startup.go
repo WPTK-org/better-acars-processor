@@ -1,48 +1,52 @@
-package main
+package app
 
 import (
 	"flag"
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
 )
 
-// configEnv names the config file when -c is not given.
-const configEnv = "ACARS_PROCESSOR_CONFIG"
+// ConfigEnv names the config file when -c is not given.
+const ConfigEnv = "ACARS_PROCESSOR_CONFIG"
 
-func usage() {
+func Usage() {
 	out := flag.CommandLine.Output()
 	_, _ = fmt.Fprintf(out, `better-acars-processor %s filters, annotates and passes on ACARS and VDLM2 messages.
 
 Usage: better-acars-processor [flags]
 
-`, buildVersion)
+`, BuildVersion)
 	flag.PrintDefaults()
-	_, _ = fmt.Fprintf(out, "\nThe config file is the one -c names, or else $%s, or else %s.\n", configEnv, defaultConfigPath)
+	_, _ = fmt.Fprintf(out, "\nThe config file is the one -c names, or else $%s, or else %s.\n", ConfigEnv, core.DefaultConfigPath)
 }
 
-// startupSummary says what is about to run. It holds no address, key or other
+// StartupSummary says what is about to run. It holds no address, key or other
 // setting that could be secret.
-func startupSummary(interactive bool) string {
-	s := Settings
-	var sources, receivers []string
+func StartupSummary(interactive bool) string {
+	s := core.Settings
+	var sources, rs []string
 	if interactive {
 		sources = []string{"stdin"}
 	} else {
-		for _, f := range feedsOf(s.ACARSHub) {
-			if f.used() {
-				sources = append(sources, f.name)
+		for _, f := range core.FeedsOf(s.ACARSHub) {
+			if f.Used() {
+				sources = append(sources, f.Name)
 			}
 		}
 	}
-	var sending []ReceiverStep
-	for _, step := range config.Steps {
+	var sending []receivers.ReceiverStep
+	for _, step := range config.Active.Steps {
 		sending = append(sending, step.Send)
 	}
-	for _, send := range append(sending, config.Digest.Send) {
-		for _, r := range send.modules() {
-			if block := r.info().block; r.Configured() && !slices.Contains(receivers, block) {
-				receivers = append(receivers, block)
+	for _, send := range append(sending, config.Active.Digest.Send) {
+		for _, r := range send.Modules() {
+			if block := r.Info().Block; r.Configured() && !slices.Contains(rs, block) {
+				rs = append(rs, block)
 			}
 		}
 	}
@@ -57,5 +61,5 @@ func startupSummary(interactive bool) string {
 		return strings.Join(names, ", ")
 	}
 	return fmt.Sprintf("better-acars-processor %s (commit %s, built %s): config %s, %d steps, sources: %s, receivers: %s, database: %s",
-		buildVersion, buildCommit, buildDate, configFilePath, len(config.Steps), list(sources), list(receivers), database)
+		BuildVersion, BuildCommit, BuildDate, core.ConfigFilePath, len(config.Active.Steps), list(sources), list(rs), database)
 }

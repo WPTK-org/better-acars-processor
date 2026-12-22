@@ -1,17 +1,20 @@
-package main
+package config_test
 
 import (
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 // A config written for upstream v2.0.3 must keep loading.
 func TestLoadUpstreamConfig(t *testing.T) {
 	t.Setenv("reference_geolocation", "0,0")
 	t.Setenv("acars_discord_webhook", "https://example.invalid/webhook")
-	c := loadConfig(t, filepath.Join("testdata", "upstream-v2.0.3-config.yaml"))
+	c := testutil.LoadTestConfig(t, testutil.Repo("testdata/upstream-v2.0.3-config.yaml"))
 
 	s := c.ACARSProcessorSettings
 	if !s.Database.Enabled || s.Database.Type != "sqlite" || s.Database.SQLiteDatabasePath != "./messages.db" {
@@ -35,17 +38,17 @@ func TestLoadUpstreamConfig(t *testing.T) {
 }
 
 func TestLoadShippedConfigs(t *testing.T) {
-	for _, path := range []string{"config_example.yaml", "config_all_options.yaml"} {
-		if c := loadConfig(t, path); len(c.Steps) == 0 {
+	for _, path := range []string{testutil.Repo("config_example.yaml"), testutil.Repo("config_all_options.yaml")} {
+		if c := testutil.LoadTestConfig(t, path); len(c.Steps) == 0 {
 			t.Errorf("%s: no steps", path)
 		}
 	}
 }
 
 func TestLoadConfigCompilesRegexes(t *testing.T) {
-	loadConfig(t, filepath.Join("testdata", "regex-config.yaml"))
+	testutil.LoadTestConfig(t, testutil.Repo("testdata/regex-config.yaml"))
 	for _, term := range []string{"AB+C", "D.F"} {
-		if CompiledRegexes[term] == nil {
+		if core.CompiledRegexes[term] == nil {
 			t.Errorf("%q was not compiled", term)
 		}
 	}
@@ -53,12 +56,12 @@ func TestLoadConfigCompilesRegexes(t *testing.T) {
 
 // A bad ReferenceGeolocation is reported when the config is loaded.
 func TestCheckReferenceGeolocation(t *testing.T) {
-	var c Config
-	c.Steps = make([]ProcessingStep, 3)
+	var c config.Config
+	c.Steps = make([]config.ProcessingStep, 3)
 	c.Steps[0].Annotate.Tar1090.ReferenceGeolocation = "1, 2"
 	c.Steps[1].Annotate.Tar1090.ReferenceGeolocation = "here"
 	c.Steps[2].Annotate.ADSB.ReferenceGeolocation = "91,0"
-	err := checkOptions(c)
+	err := config.CheckOptions(c)
 	if err == nil {
 		t.Fatal("no error")
 	}
@@ -76,9 +79,9 @@ func TestCheckReferenceGeolocation(t *testing.T) {
 // example's field lists keep both.
 func TestExampleConfigSelectsAircraftIdentifiers(t *testing.T) {
 	t.Setenv("reference_geolocation", "0,0")
-	hub := loadConfig(t, "config_example.yaml").ACARSProcessorSettings.ACARSHub
+	hub := testutil.LoadTestConfig(t, testutil.Repo("config_example.yaml")).ACARSProcessorSettings.ACARSHub
 	for kind, selected := range map[string][]string{"ACARS": hub.ACARS.SelectedFields, "VDLM2": hub.VDLM2.SelectedFields} {
-		for _, field := range []string{ACARSProcessorPrefix + "ICAO", ACARSProcessorPrefix + "TailCode"} {
+		for _, field := range []string{core.ACARSProcessorPrefix + "ICAO", core.ACARSProcessorPrefix + "TailCode"} {
 			if !slices.Contains(selected, field) {
 				t.Errorf("%s does not select %s", kind, field)
 			}

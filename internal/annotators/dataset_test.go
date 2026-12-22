@@ -1,4 +1,4 @@
-package main
+package annotators_test
 
 import (
 	"errors"
@@ -11,6 +11,12 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 // waitFor polls until ok, for work a dataset does in the background.
@@ -36,16 +42,16 @@ func parseGood(path string) (*string, error) {
 	return &s, nil
 }
 
-func testSource(url string) datasetSource {
-	return datasetSource{name: "test", url: url, cacheName: "test.txt", refresh: time.Hour, maxBytes: 20}
+func testSource(url string) annotators.DatasetSource {
+	return annotators.DatasetSource{Name: "test", URL: url, CacheName: "test.txt", Refresh: time.Hour, MaxBytes: 20}
 }
 
 // A good download is kept; a failed, broken or oversized one changes nothing.
 func TestDatasetKeepsTheOldCopy(t *testing.T) {
-	useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{ReferenceDataDirectory: t.TempDir()}})
+	testutil.UseConfig(t, config.Config{ACARSProcessorSettings: core.ACARSProcessorSettings{ReferenceDataDirectory: t.TempDir()}})
 	reply, status := "good one", http.StatusOK
-	f := newFakeServer(t)
-	f.respond = func(w http.ResponseWriter, r *http.Request) {
+	f := testutil.NewFakeServer(t)
+	f.Respond = func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("If-None-Match") == `"v1"` && status == http.StatusNotModified {
 			w.WriteHeader(status)
 			return
@@ -54,8 +60,8 @@ func TestDatasetKeepsTheOldCopy(t *testing.T) {
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, reply)
 	}
-	d := startDataset(testSource(f.URL), parseGood)
-	waitFor(t, "the first download", func() bool { return d.get() != nil })
+	d := annotators.StartDataset(testSource(f.URL), parseGood)
+	waitFor(t, "the first download", func() bool { return d.Get() != nil })
 	if err := d.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -70,38 +76,38 @@ func TestDatasetKeepsTheOldCopy(t *testing.T) {
 		"not modified": {"", http.StatusNotModified, true},
 	} {
 		reply, status = tc.reply, tc.status
-		err := d.download(t.Context())
+		err := d.Download(t.Context())
 		if (err == nil) != tc.ok {
 			t.Errorf("%s: %v", name, err)
 		}
-		if *d.get() != "good one" || readFile(t, d.path) != "good one" {
+		if *d.Get() != "good one" || testutil.ReadFile(t, d.Path) != "good one" {
 			t.Errorf("%s: the old copy was replaced", name)
 		}
 	}
-	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(d.path), "*.tmp")); len(left) > 0 {
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(d.Path), "*.tmp")); len(left) > 0 {
 		t.Errorf("temporary files left: %v", left)
 	}
 	// The next run has the copy before it has asked for anything.
 	status = http.StatusInternalServerError
-	before := len(f.all())
-	again := startDataset(testSource(f.URL), parseGood)
-	waitFor(t, "the saved copy", func() bool { return again.get() != nil })
+	before := len(f.All())
+	again := annotators.StartDataset(testSource(f.URL), parseGood)
+	waitFor(t, "the saved copy", func() bool { return again.Get() != nil })
 	_ = again.Close()
-	if got := len(f.all()); got != before {
+	if got := len(f.All()); got != before {
 		t.Errorf("a fresh copy was asked for again")
 	}
 }
 
 func TestDatasetReadsAUsersFile(t *testing.T) {
-	useConfig(t, Config{})
+	testutil.UseConfig(t, config.Config{})
 	file := filepath.Join(t.TempDir(), "mine.txt")
 	if err := os.WriteFile(file, []byte("good mine"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	source := testSource("")
-	source.file = file
-	d := startDataset(source, parseGood)
-	waitFor(t, "the file", func() bool { return d.get() != nil })
+	source.File = file
+	d := annotators.StartDataset(source, parseGood)
+	waitFor(t, "the file", func() bool { return d.Get() != nil })
 	_ = d.Close()
 }
 
@@ -110,33 +116,33 @@ func TestDownloadsNeedHTTPS(t *testing.T) {
 		"https://example.invalid/a": true, "http://127.0.0.1:1/a": true, "http://localhost/a": true,
 		"http://example.invalid/a": false, "file:///etc/passwd": false,
 	} {
-		if err := secureDownloadURL(address); (err == nil) != ok {
+		if err := annotators.SecureDownloadURL(address); (err == nil) != ok {
 			t.Errorf("%s: %v", address, err)
 		}
 	}
 }
 
 func TestBoundedReader(t *testing.T) {
-	if b, err := io.ReadAll(&boundedReader{strings.NewReader("12345"), 5}); err != nil || len(b) != 5 {
+	if b, err := io.ReadAll(&annotators.BoundedReader{R: strings.NewReader("12345"), Limit: 5}); err != nil || len(b) != 5 {
 		t.Errorf("at the limit: %q %v", b, err)
 	}
-	if _, err := io.ReadAll(&boundedReader{strings.NewReader("123456"), 5}); !errors.Is(err, errTooLarge) {
+	if _, err := io.ReadAll(&annotators.BoundedReader{R: strings.NewReader("123456"), Limit: 5}); !errors.Is(err, annotators.ErrTooLarge) {
 		t.Errorf("over the limit: %v", err)
 	}
 }
 
 func TestRefTable(t *testing.T) {
-	var table refTable
-	table.add(0xABC123, "N-1.2", "second")
-	table.add(0x000001, "", "no registration")
-	table.add(0xABC000, "G-TEST", "first\nline")
-	table.add(0, "D-NOHEX", "third")
-	table.index()
+	var table annotators.RefTable
+	table.Add(0xABC123, "N-1.2", "second")
+	table.Add(0x000001, "", "no registration")
+	table.Add(0xABC000, "G-TEST", "first\nline")
+	table.Add(0, "D-NOHEX", "third")
+	table.Index()
 	for _, tc := range []struct{ icao, reg, want string }{
 		{"abc123", "", "second"}, {"", "n12", "second"}, {"FFFFFF", ".GTEST", "first line"},
 		{"000001", "", "no registration"}, {"", "DNOHEX", "third"}, {"", "", ""}, {"", "N13", ""}, {"~BC123", "", ""},
 	} {
-		fields, _ := table.find(tc.icao, tc.reg)
+		fields, _ := table.Find(tc.icao, tc.reg)
 		got := ""
 		if len(fields) > 1 {
 			got = fields[1]
@@ -149,15 +155,15 @@ func TestRefTable(t *testing.T) {
 
 type countedData int
 
-func (n *countedData) size() int { return int(*n) }
+func (n *countedData) Size() int { return int(*n) }
 
 // A file with far fewer aircraft than the one in use is taken for a broken one.
 func TestDatasetRefusesALargeShrink(t *testing.T) {
-	useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{ReferenceDataDirectory: t.TempDir()}})
+	testutil.UseConfig(t, config.Config{ACARSProcessorSettings: core.ACARSProcessorSettings{ReferenceDataDirectory: t.TempDir()}})
 	reply := "100"
-	f := newFakeServer(t)
-	f.respond = func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, reply) }
-	d := startDataset(testSource(f.URL), func(path string) (*countedData, error) {
+	f := testutil.NewFakeServer(t)
+	f.Respond = func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, reply) }
+	d := annotators.StartDataset(testSource(f.URL), func(path string) (*countedData, error) {
 		b, err := os.ReadFile(path)
 		if err != nil {
 			return nil, err
@@ -165,16 +171,16 @@ func TestDatasetRefusesALargeShrink(t *testing.T) {
 		n, err := strconv.Atoi(string(b))
 		return (*countedData)(&n), err
 	})
-	waitFor(t, "the first download", func() bool { return d.get() != nil })
+	waitFor(t, "the first download", func() bool { return d.Get() != nil })
 	_ = d.Close()
 	for _, tc := range []struct {
 		reply string
 		kept  countedData
 	}{{"79", 100}, {"80", 80}, {"200", 200}} {
 		reply = tc.reply
-		err := d.download(t.Context())
-		if *d.get() != tc.kept || readFile(t, d.path) != strconv.Itoa(int(tc.kept)) || (err == nil) != (tc.reply != "79") {
-			t.Errorf("%s: %v, in use %d", tc.reply, err, *d.get())
+		err := d.Download(t.Context())
+		if *d.Get() != tc.kept || testutil.ReadFile(t, d.Path) != strconv.Itoa(int(tc.kept)) || (err == nil) != (tc.reply != "79") {
+			t.Errorf("%s: %v, in use %d", tc.reply, err, *d.Get())
 		}
 	}
 }
@@ -183,32 +189,32 @@ func TestDatasetRefusesALargeShrink(t *testing.T) {
 // that neither is left with an old one.
 func TestOwnerStepsShareADataset(t *testing.T) {
 	smallFiles(t)
-	without := Config{ACARSProcessorSettings: ACARSProcessorSettings{ReferenceDataDirectory: t.TempDir()}}
+	without := config.Config{ACARSProcessorSettings: core.ACARSProcessorSettings{ReferenceDataDirectory: t.TempDir()}}
 	file := gzipped(t, "ABC123;N00001;C680;00;MADE UP JET;1999;A MADE UP PERSON;\n")
-	f := newFakeServer(t)
-	f.respond = func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(file) }
-	plain := AircraftDBAnnotator{Enabled: true, URL: f.URL}
-	owner := AircraftDBAnnotator{Enabled: true, URL: f.URL, IncludeOwner: true}
-	without.Steps = []ProcessingStep{{Annotate: AnnotateStep{AircraftDB: plain}}, {Annotate: AnnotateStep{AircraftDB: owner}}}
-	useConfig(t, without)
-	s := newStore()
-	defer s.close()
-	startModules(s)
-	if plain.data(s) != owner.data(s) {
+	f := testutil.NewFakeServer(t)
+	f.Respond = func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(file) }
+	plain := annotators.AircraftDBAnnotator{Enabled: true, URL: f.URL}
+	owner := annotators.AircraftDBAnnotator{Enabled: true, URL: f.URL, IncludeOwner: true}
+	without.Steps = []config.ProcessingStep{{Annotate: annotators.AnnotateStep{AircraftDB: plain}}, {Annotate: annotators.AnnotateStep{AircraftDB: owner}}}
+	testutil.UseConfig(t, without)
+	s := core.NewStore()
+	defer s.Close()
+	app.StartModules(s)
+	if plain.Data(s) != owner.Data(s) {
 		t.Fatal("two datasets write the same file")
 	}
-	waitFor(t, "the database", func() bool { return plain.data(s).get() != nil })
-	for _, a := range []AircraftDBAnnotator{plain, owner} {
+	waitFor(t, "the database", func() bool { return plain.Data(s).Get() != nil })
+	for _, a := range []annotators.AircraftDBAnnotator{plain, owner} {
 		got, _ := a.Annotate(s, refMessage("ABC123", ""))
 		if _, ok := got[a.Name()+".Owner"]; ok != a.IncludeOwner {
 			t.Errorf("IncludeOwner %v: the owner is there: %v", a.IncludeOwner, ok)
 		}
 	}
 
-	faaWithout := FAAAnnotator{Enabled: true, URL: f.URL}
-	faaOwner := FAAAnnotator{Enabled: true, URL: f.URL, IncludeOwner: true}
-	config.Steps = []ProcessingStep{{Annotate: AnnotateStep{FAA: faaWithout}}, {Annotate: AnnotateStep{FAA: faaOwner}}}
-	if faaWithout.data(s) != faaOwner.data(s) {
+	faaWithout := annotators.FAAAnnotator{Enabled: true, URL: f.URL}
+	faaOwner := annotators.FAAAnnotator{Enabled: true, URL: f.URL, IncludeOwner: true}
+	config.Active.Steps = []config.ProcessingStep{{Annotate: annotators.AnnotateStep{FAA: faaWithout}}, {Annotate: annotators.AnnotateStep{FAA: faaOwner}}}
+	if faaWithout.Data(s) != faaOwner.Data(s) {
 		t.Error("two FAA datasets write the same file")
 	}
 }
@@ -216,19 +222,19 @@ func TestOwnerStepsShareADataset(t *testing.T) {
 // A copy that cannot be read may only be unreadable for now: it is replaced by
 // a good download, never just removed.
 func TestDatasetKeepsAnUnreadableCopy(t *testing.T) {
-	useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{ReferenceDataDirectory: t.TempDir()}})
-	f := answers(t, http.StatusInternalServerError, "")
+	testutil.UseConfig(t, config.Config{ACARSProcessorSettings: core.ACARSProcessorSettings{ReferenceDataDirectory: t.TempDir()}})
+	f := testutil.Answers(t, http.StatusInternalServerError, "")
 	source := testSource(f.URL)
-	d := startDataset(source, parseGood)
+	d := annotators.StartDataset(source, parseGood)
 	_ = d.Close()
-	if err := os.WriteFile(d.path, []byte("odd"), 0o600); err != nil {
+	if err := os.WriteFile(d.Path, []byte("odd"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	before := len(f.all())
-	again := startDataset(source, parseGood)
-	waitFor(t, "the download", func() bool { return len(f.all()) > before })
+	before := len(f.All())
+	again := annotators.StartDataset(source, parseGood)
+	waitFor(t, "the download", func() bool { return len(f.All()) > before })
 	_ = again.Close()
-	if got := readFile(t, d.path); got != "odd" {
+	if got := testutil.ReadFile(t, d.Path); got != "odd" {
 		t.Errorf("the copy: %q", got)
 	}
 }
@@ -237,23 +243,23 @@ func TestDatasetKeepsAnUnreadableCopy(t *testing.T) {
 // is not.
 func TestDatasetSweepsAbandonedDownloads(t *testing.T) {
 	dir := t.TempDir()
-	useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{ReferenceDataDirectory: dir}})
+	testutil.UseConfig(t, config.Config{ACARSProcessorSettings: core.ACARSProcessorSettings{ReferenceDataDirectory: dir}})
 	old, running := filepath.Join(dir, "download-1.tmp"), filepath.Join(dir, "download-2.tmp")
 	for _, path := range []string{old, running} {
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	then := time.Now().Add(-3 * downloadTimeout)
+	then := time.Now().Add(-3 * annotators.DownloadTimeout)
 	if err := os.Chtimes(old, then, then); err != nil {
 		t.Fatal(err)
 	}
-	f := answers(t, http.StatusInternalServerError, "")
-	d := startDataset(testSource(f.URL), parseGood)
-	waitFor(t, "the request", func() bool { return len(f.all()) > 0 })
+	f := testutil.Answers(t, http.StatusInternalServerError, "")
+	d := annotators.StartDataset(testSource(f.URL), parseGood)
+	waitFor(t, "the request", func() bool { return len(f.All()) > 0 })
 	_ = d.Close()
-	if exists(old) || !exists(running) {
-		t.Errorf("old there: %v, running there: %v", exists(old), exists(running))
+	if core.Exists(old) || !core.Exists(running) {
+		t.Errorf("old there: %v, running there: %v", core.Exists(old), core.Exists(running))
 	}
 }
 
@@ -263,23 +269,23 @@ type halting struct {
 	halted sync.Once
 }
 
-func (h *halting) halt() { h.halted.Do(h.group.Done) }
+func (h *halting) Halt() { h.halted.Do(h.group.Done) }
 
 func (h *halting) Close() error {
-	h.halt()
+	h.Halt()
 	h.group.Wait()
 	return nil
 }
 
 func TestStoreHaltsAllBeforeWaiting(t *testing.T) {
-	s := newStore()
+	s := core.NewStore()
 	group := &sync.WaitGroup{}
 	group.Add(3)
 	for i := range 3 {
-		keep(s, i, func() *halting { return &halting{group: group} })
+		core.Keep(s, i, func() *halting { return &halting{group: group} })
 	}
 	done := make(chan struct{})
-	go func() { defer close(done); s.close() }()
+	go func() { defer close(done); s.Close() }()
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
@@ -289,19 +295,19 @@ func TestStoreHaltsAllBeforeWaiting(t *testing.T) {
 
 // Stopping does not wait for a file that takes forever to read.
 func TestDatasetCloseIsBounded(t *testing.T) {
-	useConfig(t, Config{})
+	testutil.UseConfig(t, config.Config{})
 	source := testSource("")
-	source.file = filepath.Join(t.TempDir(), "mine.txt")
-	if err := os.WriteFile(source.file, []byte("good"), 0o600); err != nil {
+	source.File = filepath.Join(t.TempDir(), "mine.txt")
+	if err := os.WriteFile(source.File, []byte("good"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	reading, release := make(chan struct{}), make(chan struct{})
-	d := startDataset(source, func(string) (*string, error) {
+	d := annotators.StartDataset(source, func(string) (*string, error) {
 		close(reading)
 		<-release
 		return nil, errors.New("too late")
 	})
-	t.Cleanup(func() { close(release); <-d.done })
+	t.Cleanup(func() { close(release); <-d.Done })
 	<-reading
 	closed := make(chan error)
 	go func() { closed <- d.Close() }()
@@ -310,7 +316,7 @@ func TestDatasetCloseIsBounded(t *testing.T) {
 		if err == nil {
 			t.Error("no error for a load that did not end")
 		}
-	case <-time.After(cancelGrace + 5*time.Second):
+	case <-time.After(core.CancelGrace + 5*time.Second):
 		t.Error("Close waited for the load")
 	}
 }

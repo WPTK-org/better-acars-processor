@@ -1,4 +1,4 @@
-package main
+package annotators
 
 import (
 	"errors"
@@ -6,13 +6,15 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
-// fetchDataset is the watchlist's download. It downloads address to path, unless the server says the copy there
+// FetchDataset is the watchlist's download. It downloads address to path, unless the server says the copy there
 // is current. The copy is replaced only by a whole reply that valid accepts, so
 // a failure keeps the last good one.
-func fetchDataset(address, path string, limit int64, valid func([]byte) error) error {
-	req, err := newRequest(http.MethodGet, address, nil)
+func FetchDataset(address, path string, limit int64, valid func([]byte) error) error {
+	req, err := core.NewRequest(http.MethodGet, address, nil)
 	if err != nil {
 		return err
 	}
@@ -24,7 +26,7 @@ func fetchDataset(address, path string, limit int64, valid func([]byte) error) e
 			req.Header.Set("If-None-Match", string(tag))
 		}
 	}
-	body, header, status, err := doRequestStatus(req, limit)
+	body, header, status, err := core.DoRequestStatus(req, limit)
 	if status == http.StatusNotModified {
 		return nil
 	}

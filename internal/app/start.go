@@ -1,15 +1,20 @@
-package main
+package app
+
+import (
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+)
 
 // starter is a module with work that starts with the program, such as loading
 // its data.
-type starter interface{ start(*store) }
+type starter interface{ Start(*core.Store) }
 
-// startModules starts the configured annotators that have something to start.
-func startModules(s *store) {
-	for _, step := range config.Steps {
-		for _, a := range step.Annotate.modules() {
+// StartModules starts the configured annotators that have something to start.
+func StartModules(s *core.Store) {
+	for _, step := range config.Active.Steps {
+		for _, a := range step.Annotate.Modules() {
 			if module, ok := a.(starter); ok && a.Configured() {
-				module.start(s)
+				module.Start(s)
 			}
 		}
 	}

@@ -1,9 +1,15 @@
-package main
+package annotators_test
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
+)
 
 func TestFlightNumberForms(t *testing.T) {
-	a := AirlineAnnotator{Enabled: true, Codes: map[string]string{"ZZ": "zzz", "dl": "XYZ"}}
+	a := annotators.AirlineAnnotator{Enabled: true, Codes: map[string]string{"ZZ": "zzz", "dl": "XYZ"}}
 	user := map[string]string{"ZZ": "ZZZ"}
 	for flight, want := range map[string][3]string{
 		// in ICAO form, IATA form and the airline's name
@@ -19,29 +25,29 @@ func TestFlightNumberForms(t *testing.T) {
 		"N123AB": {},
 		"??0001": {},
 	} {
-		got := flightForms(newStore(), flight, "", user)
+		got := annotators.FlightForms(core.NewStore(), flight, "", user)
 		if [3]string{got.FlightNumberICAO, got.FlightNumberIATA, got.AirlineName} != want {
 			t.Errorf("%q = %+v, want %q", flight, got, want)
 		}
 	}
 	// The user's table goes before the data, in any case of letters.
-	m := receivedMessage()
-	m[ACARSProcessorPrefix+"FlightNumber"] = "DL0042"
-	got, err := a.Annotate(newStore(), m)
+	m := testutil.ReceivedMessage()
+	m[core.ACARSProcessorPrefix+"FlightNumber"] = "DL0042"
+	got, err := a.Annotate(core.NewStore(), m)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := GetAPMessageCommonFieldAsString(got, "FlightNumberICAO"); v != "XYZ42" {
+	if v := core.GetAPMessageCommonFieldAsString(got, "FlightNumberICAO"); v != "XYZ42" {
 		t.Errorf("FlightNumberICAO = %q", v)
 	}
 }
 
 // A code several airlines use says nothing without a choice.
 func TestSharedAirlineCodeIsNotGuessed(t *testing.T) {
-	data := loadAirlines()
-	for code, list := range data.byIATA {
-		if _, chosen := preferredAirline(code); len(list) > 1 && !chosen {
-			if got := flightForms(newStore(), code+"1", "", nil); got != (airlineFields{}) {
+	data := annotators.LoadAirlines()
+	for code, list := range data.ByIATA {
+		if _, chosen := annotators.PreferredAirline(code); len(list) > 1 && !chosen {
+			if got := annotators.FlightForms(core.NewStore(), code+"1", "", nil); got != (annotators.AirlineFields{}) {
 				t.Errorf("%s1 = %+v", code, got)
 			}
 			return
@@ -52,7 +58,7 @@ func TestSharedAirlineCodeIsNotGuessed(t *testing.T) {
 
 func TestAirlineCodesAreChecked(t *testing.T) {
 	for _, codes := range []map[string]string{{"DAL": "DAL"}, {"DL": "DL"}, {"DL": "D4L"}} {
-		if info := (AirlineAnnotator{Enabled: true, Codes: codes}).info(); len(info.problems) == 0 {
+		if info := (annotators.AirlineAnnotator{Enabled: true, Codes: codes}).Info(); len(info.Problems) == 0 {
 			t.Errorf("%v: no problem reported", codes)
 		}
 	}
@@ -60,7 +66,7 @@ func TestAirlineCodesAreChecked(t *testing.T) {
 
 // Decoders put a private aircraft's registration in the flight field.
 func TestRegistrationsAreNotFlights(t *testing.T) {
-	a := AirlineAnnotator{Enabled: true}
+	a := annotators.AirlineAnnotator{Enabled: true}
 	for name, tc := range map[string]struct{ tail, flight string }{
 		"a US registration":     {"", "N999AP"},
 		"digits only":           {"", "N12345"},
@@ -68,11 +74,11 @@ func TestRegistrationsAreNotFlights(t *testing.T) {
 		"the tail code":         {"9V-ABC", "9VABC"},
 		"the tail code, padded": {".B-1234", "B1234"},
 	} {
-		got, err := a.Annotate(newStore(), flightMessage(tc.tail, tc.flight))
+		got, err := a.Annotate(core.NewStore(), testutil.FlightMessage(tc.tail, tc.flight))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if v := GetAPMessageCommonFieldAsString(got, "FlightNumberICAO"); v != "" {
+		if v := core.GetAPMessageCommonFieldAsString(got, "FlightNumberICAO"); v != "" {
 			t.Errorf("%s: %s read as flight %s", name, tc.flight, v)
 		}
 	}
@@ -80,7 +86,7 @@ func TestRegistrationsAreNotFlights(t *testing.T) {
 
 func TestPreferredAirlineCodes(t *testing.T) {
 	for iata, icao := range map[string]string{"SQ": "SIA", "CA": "CCA", "CZ": "CSN", "MU": "CES", "MH": "MAS", "TR": "TGW"} {
-		got := flightForms(newStore(), iata+"0012", "", nil)
+		got := annotators.FlightForms(core.NewStore(), iata+"0012", "", nil)
 		if got.FlightNumberICAO != icao+"12" || got.AirlineName == "" {
 			t.Errorf("%s = %+v, want %s", iata, got, icao)
 		}

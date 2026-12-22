@@ -1,4 +1,4 @@
-package main
+package annotators_test
 
 import (
 	"errors"
@@ -6,12 +6,15 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 func TestFetchDataset(t *testing.T) {
-	f := newFakeServer(t)
+	f := testutil.NewFakeServer(t)
 	body, status, asked := "good 1", http.StatusOK, ""
-	f.respond = func(w http.ResponseWriter, r *http.Request) {
+	f.Respond = func(w http.ResponseWriter, r *http.Request) {
 		asked = r.Header.Get("If-None-Match")
 		if status == http.StatusOK && asked == `"`+body+`"` {
 			w.WriteHeader(http.StatusNotModified)
@@ -28,7 +31,7 @@ func TestFetchDataset(t *testing.T) {
 		}
 		return nil
 	}
-	fetch := func() error { return fetchDataset(f.URL, path, 100, valid) }
+	fetch := func() error { return annotators.FetchDataset(f.URL, path, 100, valid) }
 	saved := func() string {
 		b, _ := os.ReadFile(path)
 		return string(b)

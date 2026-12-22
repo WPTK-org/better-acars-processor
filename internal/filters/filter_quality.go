@@ -1,24 +1,26 @@
-package main
+package filters
 
 import (
 	"fmt"
 	"unicode"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
 // Filters about how well a message was received.
 func init() {
-	BuiltinFilterFunctions["MaximumDecodeErrors"] = func(f BuiltinFilter, m APMessage) (bool, string, error) {
+	BuiltinFilterFunctions["MaximumDecodeErrors"] = func(f BuiltinFilter, m core.APMessage) (bool, string, error) {
 		// dumpvdl2 only says whether there was an error.
 		if bad, ok := m["VDLM2Message.VDL2.AVLC.ACARS.Error"].(bool); ok {
 			return bad, "", nil
 		}
-		if count, ok := toFloat(m["ACARSMessage.ErrorCode"]); ok {
+		if count, ok := core.ToFloat(m["ACARSMessage.ErrorCode"]); ok {
 			return count > float64(*f.MaximumDecodeErrors), "", nil
 		}
-		return false, fmt.Sprintf(fieldWasEmpty, "decoder error"), errNoData
+		return false, fmt.Sprintf(fieldWasEmpty, "decoder error"), core.ErrNoData
 	}
-	BuiltinFilterFunctions["MaximumGarbledShare"] = func(f BuiltinFilter, m APMessage) (bool, string, error) {
-		share := garbledShare(GetAPMessageCommonFieldAsString(m, "MessageText"))
+	BuiltinFilterFunctions["MaximumGarbledShare"] = func(f BuiltinFilter, m core.APMessage) (bool, string, error) {
+		share := garbledShare(core.GetAPMessageCommonFieldAsString(m, "MessageText"))
 		return share > f.MaximumGarbledShare, "", nil
 	}
 }

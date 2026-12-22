@@ -1,8 +1,13 @@
-package main
+package filters_test
 
 import (
 	"strings"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 func TestImpossibleFilterSettings(t *testing.T) {
@@ -22,11 +27,11 @@ func TestImpossibleFilterSettings(t *testing.T) {
 		"{BelowDistanceNm: -1}":                                               "BelowDistanceNm: -1 is negative",
 		"{Frequency: -1}":                                                     "Frequency: -1 is negative",
 	} {
-		useConfig(t, Config{})
-		old, oldRegexes := configFilePath, CompiledRegexes
-		t.Cleanup(func() { configFilePath, CompiledRegexes = old, oldRegexes })
-		configFilePath, CompiledRegexes = writeConfig(t, "Steps:\n  - Filter: {Builtin: "+builtin+"}\n"), PrecompiledRegex{}
-		_, err := LoadConfig()
+		testutil.UseConfig(t, config.Config{})
+		old, oldRegexes := core.ConfigFilePath, core.CompiledRegexes
+		t.Cleanup(func() { core.ConfigFilePath, core.CompiledRegexes = old, oldRegexes })
+		core.ConfigFilePath, core.CompiledRegexes = testutil.WriteConfig(t, "Steps:\n  - Filter: {Builtin: "+builtin+"}\n"), core.PrecompiledRegex{}
+		_, err := config.LoadConfig()
 		if err == nil || !strings.Contains(err.Error(), "step 1: ") || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: error = %v, want %q", builtin, err, want)
 		}
@@ -35,8 +40,8 @@ func TestImpossibleFilterSettings(t *testing.T) {
 
 // A signal level of 0 is a threshold like any other.
 func TestZeroSignalThreshold(t *testing.T) {
-	c := loadConfig(t, writeConfig(t, "Steps:\n  - Filter: {Builtin: {AboveSignaldB: 0}}\n"))
-	level := APMessage{ACARSProcessorPrefix + signalField: -5.0}
+	c := testutil.LoadTestConfig(t, testutil.WriteConfig(t, "Steps:\n  - Filter: {Builtin: {AboveSignaldB: 0}}\n"))
+	level := core.APMessage{core.ACARSProcessorPrefix + filters.SignalField: -5.0}
 	if filtered, _, err := c.Steps[0].Filter.Builtin.Filter(nil, level); err != nil || !filtered {
 		t.Errorf("filtered %t, %v: -5 is below the threshold of 0", filtered, err)
 	}

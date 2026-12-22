@@ -1,18 +1,22 @@
-package main
+package filters
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+)
 
 // A filter that lacks the data it needs cannot decide. FilterOnFailure then
 // says what happens, and Invert leaves that answer alone.
 func TestMissingDistance(t *testing.T) {
-	p := ACARSProcessorPrefix
+	p := core.ACARSProcessorPrefix
 	options := map[string]BuiltinFilter{
 		"AboveDistanceNm": {AboveDistanceNm: 10},
 		"BelowDistanceNm": {BelowDistanceNm: 10},
 		"AboveDistanceMi": {AboveDistanceMi: 10},
 		"BelowDistanceMi": {BelowDistanceMi: 10},
 	}
-	messages := map[string]APMessage{
+	messages := map[string]core.APMessage{
 		"absent": {},
 		"zero":   {p + "AircraftDistanceNm": 0.0, p + "AircraftDistanceMi": 0.0},
 	}
@@ -34,7 +38,7 @@ func TestMissingDistance(t *testing.T) {
 }
 
 func TestDistanceAndInvert(t *testing.T) {
-	p := ACARSProcessorPrefix
+	p := core.ACARSProcessorPrefix
 	for name, test := range map[string]struct {
 		filter   BuiltinFilter
 		distance float64
@@ -48,7 +52,7 @@ func TestDistanceAndInvert(t *testing.T) {
 		"inverted below, further":    {BuiltinFilter{BelowDistanceNm: 10, Invert: true}, 11, false},
 		"FilterOnFailure, no effect": {BuiltinFilter{BelowDistanceNm: 10, FilterOnFailure: true}, 9, false},
 	} {
-		got, reason, err := test.filter.Filter(nil, APMessage{p + "AircraftDistanceNm": test.distance})
+		got, reason, err := test.filter.Filter(nil, core.APMessage{p + "AircraftDistanceNm": test.distance})
 		if err != nil || got != test.want {
 			t.Errorf("%s: filtered = %t (%s, %v), want %t", name, got, reason, err, test.want)
 		}

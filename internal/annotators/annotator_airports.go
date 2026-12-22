@@ -1,4 +1,4 @@
-package main
+package annotators
 
 import (
 	"reflect"
@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/tidwall/words"
 )
 
@@ -21,11 +22,11 @@ type AirportsAnnotator struct {
 	SelectedFields []string
 }
 
-func (a AirportsAnnotator) info() moduleInfo {
-	return moduleInfo{
-		block:    "Airports",
-		required: []string{"Enabled"},
-		fields:   []fieldSetting{{"SelectedFields", a.SelectedFields}},
+func (a AirportsAnnotator) Info() core.ModuleInfo {
+	return core.ModuleInfo{
+		Block:    "Airports",
+		Required: []string{"Enabled"},
+		Fields:   []core.FieldSetting{{Name: "SelectedFields", Fields: a.SelectedFields}},
 	}
 }
 
@@ -38,7 +39,7 @@ func (a AirportsAnnotator) Configured() bool {
 }
 
 func (a AirportsAnnotator) GetDefaultFields() []string {
-	return fieldNames(a.Name(), a.samples()...)
+	return core.FieldNames(a.Name(), a.Samples()...)
 }
 
 // airportsFields lists the airports in the order the message names them.
@@ -48,7 +49,7 @@ type airportsFields struct {
 	Names string
 }
 
-func (a AirportsAnnotator) samples() []any {
+func (a AirportsAnnotator) Samples() []any {
 	return []any{airportsFields{}}
 }
 
@@ -67,10 +68,10 @@ var (
 type wordsKey struct{}
 
 // englishCodes are the ICAO codes that are also English words.
-func englishCodes(s *store) map[string]bool {
+func englishCodes(s *core.Store) map[string]bool {
 	// Before keep, which must not be called from inside itself.
 	table := airports(s)
-	return keep(s, wordsKey{}, func() map[string]bool {
+	return core.Keep(s, wordsKey{}, func() map[string]bool {
 		found := map[string]bool{}
 		for _, word := range words.Words {
 			if len(word) != 4 {
@@ -104,7 +105,7 @@ func airportTokens(table airportTable, text string) (tokens []string) {
 }
 
 // airportsIn finds the airports a message text names.
-func airportsIn(s *store, text string, iata bool) (found []airport) {
+func airportsIn(s *core.Store, text string, iata bool) (found []airport) {
 	table, english := airports(s), englishCodes(s)
 	tokens := airportTokens(table, text)
 	for i, token := range tokens {
@@ -127,8 +128,8 @@ func airportsIn(s *store, text string, iata bool) (found []airport) {
 	return found
 }
 
-func (a AirportsAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
-	found := airportsIn(s, GetAPMessageCommonFieldAsString(m, "MessageText"), a.IATA)
+func (a AirportsAnnotator) Annotate(s *core.Store, m core.APMessage) (core.APMessage, error) {
+	found := airportsIn(s, core.GetAPMessageCommonFieldAsString(m, "MessageText"), a.IATA)
 	if len(found) == 0 {
 		return m, nil
 	}
@@ -142,7 +143,7 @@ func (a AirportsAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
 		}
 		names = append(names, airport.Name)
 	}
-	return addFields(m, airportsFields{
+	return AddFields(m, airportsFields{
 		ICAO: strings.Join(icao, ", "), IATA: strings.Join(iata, ", "), Names: strings.Join(names, "; "),
 	}, a.Name(), a.SelectedFields), nil
 }

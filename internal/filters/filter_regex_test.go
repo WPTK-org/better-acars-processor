@@ -1,46 +1,50 @@
-package main
+package filters_test
 
 import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
 )
 
-func regexSteps(any, all []string) Config {
-	s := ProcessingStep{}
+func regexSteps(any, all []string) config.Config {
+	s := config.ProcessingStep{}
 	s.Filter.Builtin.RequireRegexMatches.Terms = any
 	s.Filter.Builtin.RequireAllRegexMatches = all
-	return Config{Steps: []ProcessingStep{s}}
+	return config.Config{Steps: []config.ProcessingStep{s}}
 }
 
 // A term repeated in one list, or shared between steps, must not stop the
 // terms after it from being compiled.
 func TestCompileRegexesSharedTerms(t *testing.T) {
-	old := CompiledRegexes
-	t.Cleanup(func() { CompiledRegexes = old })
-	CompiledRegexes = PrecompiledRegex{}
+	old := core.CompiledRegexes
+	t.Cleanup(func() { core.CompiledRegexes = old })
+	core.CompiledRegexes = core.PrecompiledRegex{}
 	c := regexSteps([]string{"A", "A", "B"}, []string{"C"})
 	c.Steps = append(c.Steps, regexSteps([]string{"B", "D"}, []string{"E"}).Steps...)
 
-	if err := compileRegexes(c); err != nil {
+	if err := config.CompileRegexes(c); err != nil {
 		t.Fatal(err)
 	}
 	for _, term := range []string{"A", "B", "C", "D", "E"} {
-		if CompiledRegexes[term] == nil {
+		if core.CompiledRegexes[term] == nil {
 			t.Errorf("%q was not compiled", term)
 		}
 	}
 }
 
 func TestCompileRegexesBadTermNamesStepAndOption(t *testing.T) {
-	old := CompiledRegexes
-	t.Cleanup(func() { CompiledRegexes = old })
-	for option, c := range map[string]Config{
+	old := core.CompiledRegexes
+	t.Cleanup(func() { core.CompiledRegexes = old })
+	for option, c := range map[string]config.Config{
 		"RequireRegexMatches":    regexSteps([]string{"ok", "(bad"}, nil),
 		"RequireAllRegexMatches": regexSteps(nil, []string{"ok", "(bad"}),
 	} {
-		CompiledRegexes = PrecompiledRegex{}
-		err := compileRegexes(c)
+		core.CompiledRegexes = core.PrecompiledRegex{}
+		err := config.CompileRegexes(c)
 		if err == nil {
 			t.Errorf("%s: no error", option)
 			continue
@@ -54,19 +58,19 @@ func TestCompileRegexesBadTermNamesStepAndOption(t *testing.T) {
 }
 
 func TestRegexFilterOptions(t *testing.T) {
-	old := CompiledRegexes
-	t.Cleanup(func() { CompiledRegexes = old })
-	CompiledRegexes = PrecompiledRegex{"LAV": regexp.MustCompile("LAV"), "COF+EE": regexp.MustCompile("COF+EE")}
+	old := core.CompiledRegexes
+	t.Cleanup(func() { core.CompiledRegexes = old })
+	core.CompiledRegexes = core.PrecompiledRegex{"LAV": regexp.MustCompile("LAV"), "COF+EE": regexp.MustCompile("COF+EE")}
 	terms := []string{"LAV", "COF+EE"}
-	one := BuiltinFilter{}
+	one := filters.BuiltinFilter{}
 	one.RequireRegexMatches.Count = 1
 	one.RequireRegexMatches.Terms = terms
-	all := BuiltinFilter{RequireAllRegexMatches: terms}
-	text := func(s string) APMessage { return APMessage{ACARSProcessorPrefix + "MessageText": s} }
+	all := filters.BuiltinFilter{RequireAllRegexMatches: terms}
+	text := func(s string) core.APMessage { return core.APMessage{core.ACARSProcessorPrefix + "MessageText": s} }
 
 	for name, test := range map[string]struct {
-		filter BuiltinFilter
-		m      APMessage
+		filter filters.BuiltinFilter
+		m      core.APMessage
 		want   bool
 	}{
 		"one regex matches": {one, text("COFFFEE"), false},

@@ -1,6 +1,12 @@
-package main
+package filters_test
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
+)
 
 // A word that is not in the dictionary ends the phrase, even when the phrase
 // before it was not the longest.
@@ -11,7 +17,7 @@ func TestDictionaryPhraseResets(t *testing.T) {
 		"zzzqx one two three":                                      3,
 		"ONE TWO zzzqx":                                            2,
 	} {
-		if got, reason := LongestDictionaryWordPhraseLength(text); got != want {
+		if got, reason := core.LongestDictionaryWordPhraseLength(text); got != want {
 			t.Errorf("%q = %d (%s), want %d", text, got, reason, want)
 		}
 	}
@@ -19,10 +25,10 @@ func TestDictionaryPhraseResets(t *testing.T) {
 
 // Messages are often laid out in lines and columns.
 func TestDictionaryPhraseAcrossLines(t *testing.T) {
-	m := APMessage{ACARSProcessorPrefix + "MessageText": "WE NEED\r\nA WHEELCHAIR"}
-	checkFilters(t, map[string]filterCase{"lines": {BuiltinFilter{DictionaryPhraseLengthMinimum: 3}, m, false}})
+	m := core.APMessage{core.ACARSProcessorPrefix + "MessageText": "WE NEED\r\nA WHEELCHAIR"}
+	testutil.CheckFilters(t, map[string]testutil.FilterCase{"lines": {Filter: filters.BuiltinFilter{DictionaryPhraseLengthMinimum: 3}, M: m, Want: false}})
 	for _, s := range []string{"WE NEED\nA CHAIR", "WE NEED\rA CHAIR", "WE\tNEED\tA\tCHAIR"} {
-		if got, reason := LongestDictionaryWordPhraseLength(s); got != 4 {
+		if got, reason := core.LongestDictionaryWordPhraseLength(s); got != 4 {
 			t.Errorf("%q = %d (%s), want 4", s, got, reason)
 		}
 	}
@@ -30,6 +36,6 @@ func TestDictionaryPhraseAcrossLines(t *testing.T) {
 
 func BenchmarkDictionaryPhrase(b *testing.B) {
 	for b.Loop() {
-		LongestDictionaryWordPhraseLength("zzzqx one two three four zzzqx qqqzv five six")
+		core.LongestDictionaryWordPhraseLength("zzzqx one two three four zzzqx qqqzv five six")
 	}
 }

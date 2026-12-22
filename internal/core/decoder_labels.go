@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"fmt"
@@ -21,7 +21,7 @@ var labelDecoders = map[string]func(text string) (decoding, bool){
 
 // translated is a decoding made of a description and "Name: value" lines.
 func translated(description string, lines ...string) decoding {
-	return decoding{translation: translationDone, text: strings.Join(append([]string{description}, lines...), "\n")}
+	return decoding{Translation: TranslationDone, Text: strings.Join(append([]string{description}, lines...), "\n")}
 }
 
 // Label 18: HHMMSS,tail/flight,position in degrees and minutes, then numbers.
@@ -32,7 +32,7 @@ func decodeLabel18(text string) (decoding, bool) {
 	if m == nil {
 		return decoding{}, false
 	}
-	position := newPosition(degrees(m[5], m[6], m[7]), degrees(m[8], m[9], m[10]), "label 18")
+	position := NewPosition(degrees(m[5], m[6], m[7]), degrees(m[8], m[9], m[10]), "label 18")
 	if position == nil {
 		return decoding{}, false
 	}

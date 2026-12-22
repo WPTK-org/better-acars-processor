@@ -1,4 +1,4 @@
-package main
+package filters
 
 import (
 	"fmt"
@@ -9,20 +9,21 @@ import (
 	"sync"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/jftuga/geodist"
 )
 
 // The values of Geofence.Mode. Unset is inside.
 const (
-	zoneInside  = "inside"
+	ZoneInside  = "inside"
 	zoneOutside = "outside"
-	zoneEnter   = "enter"
+	ZoneEnter   = "enter"
 	zoneExit    = "exit"
 )
 
 // How long an aircraft's zones are remembered after its last position, for
 // enter and exit.
-const zoneMemoryFor = time.Hour
+const ZoneMemoryFor = time.Hour
 
 // GeofenceFilter passes messages by where their aircraft is. The position is the
 // one decoded from the message, unless a ground station sent it, or else the one
@@ -35,7 +36,7 @@ type GeofenceFilter struct {
 	// Whether or not to filter a message without a position under inside and outside. By default it is not filtered. enter and exit always filter it: it is no crossing.
 	FilterOnFailure bool `json:",omitempty" default:"false"`
 
-	memory *zoneMemory
+	Memory *zoneMemory `json:"-" yaml:"-" ap:"-"`
 }
 
 // GeofenceZone is a circle (Center and RadiusNm) or a polygon.
@@ -58,12 +59,12 @@ func (f GeofenceFilter) Configured() bool {
 	return len(f.Zones) > 0
 }
 
-func (f GeofenceFilter) info() moduleInfo {
-	info := moduleInfo{block: "Geofence", required: []string{"Zones"}}
+func (f GeofenceFilter) Info() core.ModuleInfo {
+	info := core.ModuleInfo{Block: "Geofence", Required: []string{"Zones"}}
 	fail := func(format string, args ...any) {
-		info.problems = append(info.problems, fmt.Errorf("Geofence: "+format, args...))
+		info.Problems = append(info.Problems, fmt.Errorf("Geofence: "+format, args...))
 	}
-	if !slices.Contains([]string{"", zoneInside, zoneOutside, zoneEnter, zoneExit}, f.Mode) {
+	if !slices.Contains([]string{"", ZoneInside, zoneOutside, ZoneEnter, zoneExit}, f.Mode) {
 		fail("Mode %q is not inside, outside, enter or exit", f.Mode)
 	}
 	names := map[string]bool{}
@@ -88,7 +89,7 @@ func (f GeofenceFilter) info() moduleInfo {
 		case !(zone.RadiusNm > 0):
 			fail("zone %q: RadiusNm must be above 0", zone.Name)
 		default:
-			if _, err := parseLatLon(zone.Center); err != nil {
+			if _, err := core.ParseLatLon(zone.Center); err != nil {
 				fail("zone %q: Center is not in the format 'LAT,LON'", zone.Name)
 			}
 		}
@@ -99,7 +100,7 @@ func (f GeofenceFilter) info() moduleInfo {
 
 func corners(texts []string) (points []geodist.Coord, err error) {
 	for _, text := range texts {
-		point, err := parseLatLon(text)
+		point, err := core.ParseLatLon(text)
 		if err != nil {
 			return nil, err
 		}
@@ -124,9 +125,9 @@ func halfRound(points []geodist.Coord) bool {
 // contains reports whether the point is in the zone, which info has checked.
 func (z GeofenceZone) contains(point geodist.Coord) bool {
 	if len(z.Polygon) == 0 {
-		center, err := parseLatLon(z.Center)
+		center, err := core.ParseLatLon(z.Center)
 		_, km := geodist.HaversineDistance(center, point)
-		return err == nil && km <= z.RadiusNm*kmPerNauticalMile
+		return err == nil && km <= z.RadiusNm*core.KmPerNauticalMile
 	}
 	points, err := corners(z.Polygon)
 	if err != nil || len(points) == 0 {
@@ -148,13 +149,13 @@ func (z GeofenceZone) contains(point geodist.Coord) bool {
 	return inside
 }
 
-func (f GeofenceFilter) Filter(_ *store, m APMessage) (filtered bool, reason string, err error) {
-	return f.filterSighting(sightingOf(m))
+func (f GeofenceFilter) Filter(_ *core.Store, m core.APMessage) (filtered bool, reason string, err error) {
+	return f.filterSighting(core.SightingOf(m))
 }
 
-func (f GeofenceFilter) filterSighting(seen sighting) (filtered bool, reason string, err error) {
-	crossing := f.Mode == zoneEnter || f.Mode == zoneExit
-	at := seen.position()
+func (f GeofenceFilter) filterSighting(seen core.Sighting) (filtered bool, reason string, err error) {
+	crossing := f.Mode == ZoneEnter || f.Mode == zoneExit
+	at := seen.Position()
 	if at == nil {
 		if crossing {
 			return true, "no position", nil
@@ -172,16 +173,16 @@ func (f GeofenceFilter) filterSighting(seen sighting) (filtered bool, reason str
 	if !crossing {
 		return (len(in) == 0) != (f.Mode == zoneOutside), strings.Join(in, ","), nil
 	}
-	aircraft := seen.aircraft()
-	if aircraft == "" || f.memory == nil {
+	aircraft := seen.Aircraft()
+	if aircraft == "" || f.Memory == nil {
 		return true, "aircraft unknown", nil
 	}
-	before, known, older := f.memory.swap(aircraft, in, seen.at)
+	before, known, older := f.Memory.swap(aircraft, in, seen.At)
 	if older {
 		return true, "older than the last position", nil
 	}
 	from, to := before, in
-	if f.Mode == zoneEnter {
+	if f.Mode == ZoneEnter {
 		from, to = in, before
 	}
 	var crossed []string
@@ -198,7 +199,7 @@ type zoneMemory struct {
 	mu    sync.Mutex
 	seen  map[string]zoneSighting
 	swept time.Time
-	now   func() time.Time
+	Now   func() time.Time
 }
 
 type zoneSighting struct {
@@ -208,8 +209,8 @@ type zoneSighting struct {
 	said int64
 }
 
-func newZoneMemory() *zoneMemory {
-	return &zoneMemory{seen: map[string]zoneSighting{}, now: func() time.Time { return filterNow() }}
+func NewZoneMemory() *zoneMemory {
+	return &zoneMemory{seen: map[string]zoneSighting{}, Now: func() time.Time { return core.FilterNow() }}
 }
 
 // swap remembers the aircraft's zones and returns those it was in before, if it
@@ -218,17 +219,17 @@ func newZoneMemory() *zoneMemory {
 func (z *zoneMemory) swap(aircraft string, zones []string, said int64) (before []string, known, older bool) {
 	z.mu.Lock()
 	defer z.mu.Unlock()
-	now := z.now()
-	if now.Sub(z.swept).Abs() >= zoneMemoryFor {
+	now := z.Now()
+	if now.Sub(z.swept).Abs() >= ZoneMemoryFor {
 		for k, s := range z.seen {
-			if now.Sub(s.at).Abs() >= zoneMemoryFor {
+			if now.Sub(s.at).Abs() >= ZoneMemoryFor {
 				delete(z.seen, k)
 			}
 		}
 		z.swept = now
 	}
 	last, ok := z.seen[aircraft]
-	ok = ok && now.Sub(last.at).Abs() < zoneMemoryFor
+	ok = ok && now.Sub(last.at).Abs() < ZoneMemoryFor
 	if ok && said != 0 && said < last.said {
 		return nil, false, true
 	}

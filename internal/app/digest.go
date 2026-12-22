@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"cmp"
@@ -12,6 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -26,38 +29,38 @@ func sleepFor(ctx context.Context, wait time.Duration) {
 	}
 }
 
-// digestLoop sends each digest when it is due, until ctx is cancelled.
+// DigestLoop sends each digest when it is due, until ctx is cancelled.
 // shortcut: nothing records what was sent, so one due while stopped is skipped;
 // keep the last run in the database if that matters.
-func digestLoop(ctx context.Context, s *store, now func() time.Time, sleep func(context.Context, time.Duration)) {
-	digest := config.Digest
+func DigestLoop(ctx context.Context, s *core.Store, now func() time.Time, sleep func(context.Context, time.Duration)) {
+	digest := config.Active.Digest
 	// A dry run sends nothing, and counts only its own database in memory.
-	if digest.Schedule == "" || dryRun {
+	if digest.Schedule == "" || core.DryRun {
 		return
 	}
-	run := digest.next(now(), displayZone())
-	log.Info(Content("the next digest is due %s", run.Format(time.RFC1123)))
+	run := digest.Next(now(), core.DisplayZone())
+	log.Info(core.Content("the next digest is due %s", run.Format(time.RFC1123)))
 	for ctx.Err() == nil {
 		// A minute at most, as a timer does not count time the machine slept.
 		if wait := run.Sub(now()); wait > 0 {
 			sleep(ctx, min(wait, time.Minute))
 			continue
 		}
-		sendDigest(s, digest.since(run), run)
-		run = digest.next(now(), displayZone())
+		sendDigest(s, digest.Since(run), run)
+		run = digest.Next(now(), core.DisplayZone())
 	}
 }
 
 // sendDigest sends what was received from from up to to.
-func sendDigest(s *store, from, to time.Time) {
+func sendDigest(s *core.Store, from, to time.Time) {
 	text, err := digestText(from, to)
 	if err != nil {
-		log.Error(Attention("unable to count messages for the digest: %v", err))
+		log.Error(core.Attention("unable to count messages for the digest: %v", err))
 		return
 	}
-	message := APMessage{ACARSProcessorPrefix + "MessageText": text}
-	if err := config.Digest.Send.Send(s, Delivery{Message: message, Step: digestStep, ID: strconv.FormatInt(to.Unix(), 10)}); err != nil {
-		log.Warn(Attention("error sending the digest: %s", err))
+	message := core.APMessage{core.ACARSProcessorPrefix + "MessageText": text}
+	if err := config.Active.Digest.Send.Send(s, core.Delivery{Message: message, Step: receivers.DigestStep, ID: strconv.FormatInt(to.Unix(), 10)}); err != nil {
+		log.Warn(core.Attention("error sending the digest: %s", err))
 	}
 }
 
@@ -68,10 +71,10 @@ func digestText(from, to time.Time) (string, error) {
 	for _, table := range []struct {
 		model any
 		tail  string
-	}{{&ACARSMessage{}, "aircraft_tail_code"}, {&VDLM2Message{}, "registration"}} {
+	}{{&core.ACARSMessage{}, "aircraft_tail_code"}, {&core.VDLM2Message{}, "registration"}} {
 		// SQLite compares times as text, which is out by the difference in
 		// UTC offset, so ask for a day more and compare them here.
-		rows, err := db.Model(table.model).Select("created_at, kind, label, "+table.tail).
+		rows, err := core.DB.Model(table.model).Select("created_at, kind, label, "+table.tail).
 			Where("created_at >= ? AND created_at < ?", from.Add(-24*time.Hour).Local(), to.Add(24*time.Hour).Local()).Rows()
 		if err != nil {
 			return "", err
@@ -99,7 +102,7 @@ func digestText(from, to time.Time) (string, error) {
 		}
 	}
 	const layout = "2006-01-02 15:04 MST"
-	text := fmt.Sprintf("%s digest, %s to %s\nMessages: %d", config.Digest.Schedule, from.Format(layout), to.Format(layout), total)
+	text := fmt.Sprintf("%s digest, %s to %s\nMessages: %d", config.Active.Digest.Schedule, from.Format(layout), to.Format(layout), total)
 	text = strings.ToUpper(text[:1]) + text[1:]
 	if total > 0 {
 		text += " (" + topCounts(kinds, len(kinds), "%s %d") + ")"

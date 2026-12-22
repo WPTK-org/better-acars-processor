@@ -1,4 +1,4 @@
-package main
+package core_test
 
 import (
 	"net/http"
@@ -7,25 +7,30 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 // Messages arrive late, in order, and as they were when they were sent.
 func TestDelayedSend(t *testing.T) {
-	f := newFakeServer(t)
-	state := newStore()
-	t.Cleanup(state.close)
-	step := delayedWebhook(f.URL, "50ms")
+	f := testutil.NewFakeServer(t)
+	state := core.NewStore()
+	t.Cleanup(state.Close)
+	step := testutil.DelayedWebhook(f.URL, "50ms")
 	start := time.Now()
 	for _, text := range []string{"first", "second"} {
-		m := APMessage{ACARSProcessorPrefix + "MessageText": text}
-		if err := step.Send(state, Delivery{Message: m, Step: 1}); err != nil {
+		m := core.APMessage{core.ACARSProcessorPrefix + "MessageText": text}
+		if err := step.Send(state, core.Delivery{Message: m, Step: 1}); err != nil {
 			t.Fatal(err)
 		}
-		m[ACARSProcessorPrefix+"MessageText"] = "changed by a later step"
+		m[core.ACARSProcessorPrefix+"MessageText"] = "changed by a later step"
 	}
 	for _, want := range []string{"first", "second"} {
 		select {
-		case r := <-f.requests:
+		case r := <-f.Requests:
 			if r.Body != want {
 				t.Errorf("body = %q, want %q", r.Body, want)
 			}
@@ -39,23 +44,23 @@ func TestDelayedSend(t *testing.T) {
 }
 
 func TestDelayedSendsDropped(t *testing.T) {
-	old := delayQueueSize
-	delayQueueSize = 1
-	t.Cleanup(func() { delayQueueSize = old })
-	f := newFakeServer(t)
-	logs, state := captureLogs(t), newStore()
-	step := delayedWebhook(f.URL, "1h")
+	old := core.DelayQueueSize
+	core.DelayQueueSize = 1
+	t.Cleanup(func() { core.DelayQueueSize = old })
+	f := testutil.NewFakeServer(t)
+	logs, state := testutil.CaptureLogs(t), core.NewStore()
+	step := testutil.DelayedWebhook(f.URL, "1h")
 	for range 4 {
-		if err := step.Send(state, Delivery{Message: receivedMessage(), Step: 1}); err != nil {
+		if err := step.Send(state, core.Delivery{Message: testutil.ReceivedMessage(), Step: 1}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	state.close()
+	state.Close()
 	// And one that comes after the stop.
-	if err := step.Send(state, Delivery{Message: receivedMessage(), Step: 1}); err != nil {
+	if err := step.Send(state, core.Delivery{Message: testutil.ReceivedMessage(), Step: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(f.all()); n != 0 {
+	if n := len(f.All()); n != 0 {
 		t.Errorf("%d requests, want none", n)
 	}
 	for _, want := range []string{"already waiting", "delayed messages", "stopping, dropped a delayed message"} {
@@ -67,7 +72,7 @@ func TestDelayedSendsDropped(t *testing.T) {
 
 func TestDelayIsChecked(t *testing.T) {
 	for delay, ok := range map[string]bool{"": true, "0s": true, "5m": true, "5": false, "-1s": false, "soon": false} {
-		err := checkOptions(Config{Steps: []ProcessingStep{{Send: delayedWebhook("http://example.invalid", delay)}}})
+		err := config.CheckOptions(config.Config{Steps: []config.ProcessingStep{{Send: testutil.DelayedWebhook("http://example.invalid", delay)}}})
 		if (err == nil) != ok {
 			t.Errorf("%q: %v", delay, err)
 		}
@@ -76,27 +81,27 @@ func TestDelayIsChecked(t *testing.T) {
 
 // The kill switch counts when the message goes out, not when it was queued.
 func TestDelayedSendChecksKillSwitch(t *testing.T) {
-	f := newFakeServer(t)
-	useConfig(t, Config{})
-	state := newStore()
-	t.Cleanup(state.close)
+	f := testutil.NewFakeServer(t)
+	testutil.UseConfig(t, config.Config{})
+	state := core.NewStore()
+	t.Cleanup(state.Close)
 	stop := filepath.Join(t.TempDir(), "stop")
-	Settings.PublicKillSwitchFile = stop
-	step := delayedWebhook(f.URL, "100ms")
+	core.Settings.PublicKillSwitchFile = stop
+	step := testutil.DelayedWebhook(f.URL, "100ms")
 	step.Webhook.Public, step.Webhook.AllowUnredactedPublic = true, true
-	before := killedSends.Load()
-	if err := step.Send(state, Delivery{Message: receivedMessage(), Step: 1}); err != nil {
+	before := receivers.KilledSends.Load()
+	if err := step.Send(state, core.Delivery{Message: testutil.ReceivedMessage(), Step: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(stop, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(5 * time.Second); killedSends.Load() == before; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(5 * time.Second); receivers.KilledSends.Load() == before; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("not skipped")
 		}
 	}
-	if n := len(f.all()); n != 0 {
+	if n := len(f.All()); n != 0 {
 		t.Errorf("%d requests, want none", n)
 	}
 }
@@ -105,18 +110,18 @@ func TestDelayedSendChecksKillSwitch(t *testing.T) {
 // limit, and what was not sent is counted, the one in hand too.
 func TestStopEndsDelayedSends(t *testing.T) {
 	for name, c := range map[string]struct {
-		step   ReceiverStep
+		step   receivers.ReceiverStep
 		status int
 		header string
 	}{
-		"retry":   {delayedWebhook("", "1ms"), http.StatusTooManyRequests, "Retry-After"},
-		"discord": {ReceiverStep{Discord: DiscordReceiver{PublicationDelay: PublicationDelay{Delay: "1ms"}}}, http.StatusTooManyRequests, "Retry-After"},
-		"hanging": {delayedWebhook("", "1ms"), 0, ""},
+		"retry":   {testutil.DelayedWebhook("", "1ms"), http.StatusTooManyRequests, "Retry-After"},
+		"discord": {receivers.ReceiverStep{Discord: receivers.DiscordReceiver{PublicationDelay: core.PublicationDelay{Delay: "1ms"}}}, http.StatusTooManyRequests, "Retry-After"},
+		"hanging": {testutil.DelayedWebhook("", "1ms"), 0, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newFakeServer(t)
+			f := testutil.NewFakeServer(t)
 			release := make(chan struct{})
-			f.respond = func(w http.ResponseWriter, _ *http.Request) {
+			f.Respond = func(w http.ResponseWriter, _ *http.Request) {
 				if c.status == 0 {
 					<-release
 					return
@@ -130,28 +135,28 @@ func TestStopEndsDelayedSends(t *testing.T) {
 			} else {
 				step.Discord.URL = f.URL
 			}
-			logs, state := captureLogs(t), newStore()
+			logs, state := testutil.CaptureLogs(t), core.NewStore()
 			for range 2 {
-				if err := step.Send(state, Delivery{Message: receivedMessage(), Step: 1}); err != nil {
+				if err := step.Send(state, core.Delivery{Message: testutil.ReceivedMessage(), Step: 1}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			<-f.requests
+			<-f.Requests
 			time.Sleep(100 * time.Millisecond)
 			// A send that hangs outlasts the stop: wait for it, or it runs
 			// into the next test.
-			var queues []*delayQueue
-			for _, q := range state.delays {
+			var queues []*core.DelayQueue
+			for _, q := range state.Delays {
 				queues = append(queues, q)
 			}
 			defer func() {
 				close(release)
 				for _, q := range queues {
-					<-q.done
+					<-q.Done
 				}
 			}()
 			start := time.Now()
-			state.close()
+			state.Close()
 			if took := time.Since(start); c.status != 0 && took > 2*time.Second {
 				t.Errorf("the stop took %s", took)
 			}
@@ -164,29 +169,29 @@ func TestStopEndsDelayedSends(t *testing.T) {
 
 // A delayed send that may work later is queued again, three tries in all.
 func TestDelayedSendIsTriedAgain(t *testing.T) {
-	noRetryWait(t)
-	f := newFakeServer(t)
-	f.respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) }
-	logs, state := captureLogs(t), newStore()
+	testutil.NoRetryWait(t)
+	f := testutil.NewFakeServer(t)
+	f.Respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) }
+	logs, state := testutil.CaptureLogs(t), core.NewStore()
 	start := time.Now()
-	if err := delayedWebhook(f.URL, "100ms").Send(state, Delivery{Message: receivedMessage(), Step: 1}); err != nil {
+	if err := testutil.DelayedWebhook(f.URL, "100ms").Send(state, core.Delivery{Message: testutil.ReceivedMessage(), Step: 1}); err != nil {
 		t.Fatal(err)
 	}
 	// Each try makes the request and three retries of it.
-	for range maxSendStarts * (len(retryDelays) + 1) {
+	for range core.MaxSendStarts * (len(core.RetryDelays) + 1) {
 		select {
-		case <-f.requests:
+		case <-f.Requests:
 		case <-time.After(5 * time.Second):
 			t.Fatal("not tried again")
 		}
 	}
 	// Every try waits out the delay again.
-	if took := time.Since(start); took < maxSendStarts*100*time.Millisecond {
-		t.Errorf("tried %d times in %s", maxSendStarts, took)
+	if took := time.Since(start); took < core.MaxSendStarts*100*time.Millisecond {
+		t.Errorf("tried %d times in %s", core.MaxSendStarts, took)
 	}
 	time.Sleep(200 * time.Millisecond)
-	state.close()
-	if n, want := len(f.all()), maxSendStarts*(len(retryDelays)+1); n != want {
+	state.Close()
+	if n, want := len(f.All()), core.MaxSendStarts*(len(core.RetryDelays)+1); n != want {
 		t.Errorf("%d requests, want %d", n, want)
 	}
 	if !strings.Contains(logs.String(), "giving up") {

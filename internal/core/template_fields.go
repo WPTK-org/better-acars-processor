@@ -1,16 +1,16 @@
-package main
+package core
 
 import (
 	"strings"
 	"text/template/parse"
 )
 
-// templateFields lists the fields a receiver template looks up in the message,
+// TemplateFields lists the fields a receiver template looks up in the message,
 // in order: the name in {{ index . "name" }}, and as written, such as
 // ".A.B", a lookup without index, which finds no field. A template that does
 // not parse, which the config check reports, has none.
-func templateFields(name, text string) (fields []string) {
-	parsed, err := parseTemplate(name, text)
+func TemplateFields(name, text string) (fields []string) {
+	parsed, err := ParseTemplate(name, text)
 	if err != nil || parsed.Tree == nil {
 		return nil
 	}

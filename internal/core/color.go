@@ -2,7 +2,7 @@
 // (https://codeberg.org/tyzbit/huenique), licensed under the GPL-3.0 like this
 // program. Only what this program uses was copied.
 
-package main
+package core
 
 import (
 	"crypto/sha256"
@@ -23,15 +23,15 @@ var colorStops = []Color{
 	{0xDC, 0x26, 0x7F},
 }
 
-// rgbForString is a 0xRRGGBB color that is always the same for the same string.
-func rgbForString(s string) int {
+// RgbForString is a 0xRRGGBB color that is always the same for the same string.
+func RgbForString(s string) int {
 	hash := sha256.Sum256([]byte(s))
 	return int(new(big.Int).SetBytes(hash[:3]).Uint64()) //nolint:gosec // three bytes fit
 }
 
-// rgbForInt is the 0xRRGGBB color of value on the gradient from 1 to 100 of
+// RgbForInt is the 0xRRGGBB color of value on the gradient from 1 to 100 of
 // steps, or of the built-in colors without any.
-func rgbForInt(value int, steps []Color) int {
+func RgbForInt(value int, steps []Color) int {
 	value = max(1, min(value, 100))
 	// Steps run from 1 to 100. The built-in colors stop just short of the last
 	// one, as they always have.

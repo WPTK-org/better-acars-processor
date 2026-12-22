@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"errors"
@@ -36,32 +36,32 @@ func InitDatabase() error {
 func InitSQLite() (err error) {
 	if !Settings.Database.Enabled {
 		log.Info(Content("Database is not enabled"))
-		sqlitePath = ":memory:"
+		SqlitePath = ":memory:"
 	} else {
 		if Settings.Database.SQLiteDatabasePath != "" {
-			sqlitePath = Settings.Database.SQLiteDatabasePath
+			SqlitePath = Settings.Database.SQLiteDatabasePath
 		}
-		configured := sqlitePath
-		sqlitePath = besideConfig(configured)
+		configured := SqlitePath
+		SqlitePath = BesideConfig(configured)
 		if workDir, err := os.Getwd(); err == nil {
-			if err := strandedDatabase(configured, sqlitePath, workDir, exists); err != nil {
+			if err := StrandedDatabase(configured, SqlitePath, workDir, Exists); err != nil {
 				return err
 			}
 		}
-		log.Info(Success("Database path set to %s", sqlitePath))
+		log.Info(Success("Database path set to %s", SqlitePath))
 	}
 	// shortcut: a "file:" URI is left to SQLite to create, so its folder must
 	// exist and its mode follows the umask; parse the URI if anyone uses one.
-	if sqlitePath != ":memory:" && !strings.HasPrefix(sqlitePath, "file:") {
-		if err := createPrivateFile(sqlitePath); err != nil {
+	if SqlitePath != ":memory:" && !strings.HasPrefix(SqlitePath, "file:") {
+		if err := CreatePrivateFile(SqlitePath); err != nil {
 			return err
 		}
 	}
-	db, err = openGorm(gormlite.Open(sqliteDSN(sqlitePath)))
+	DB, err = openGorm(gormlite.Open(SqliteDSN(SqlitePath)))
 	if err != nil {
 		return err
 	}
-	sqlDB, err := db.DB()
+	sqlDB, err := DB.DB()
 	if err != nil {
 		return err
 	}
@@ -71,9 +71,9 @@ func InitSQLite() (err error) {
 	return nil
 }
 
-// createPrivateFile creates the folders of path, and the file, readable by its
+// CreatePrivateFile creates the folders of path, and the file, readable by its
 // owner only, if it does not exist.
-func createPrivateFile(path string) error {
+func CreatePrivateFile(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
@@ -87,9 +87,9 @@ func createPrivateFile(path string) error {
 	return f.Close()
 }
 
-// sqliteDSN turns a database path into the URI the driver opens. Settings in
+// SqliteDSN turns a database path into the URI the driver opens. Settings in
 // the URI are applied to every new connection.
-func sqliteDSN(path string) string {
+func SqliteDSN(path string) string {
 	if path == ":memory:" {
 		return path
 	}
@@ -122,14 +122,14 @@ func openGorm(dialector gorm.Dialector) (*gorm.DB, error) {
 }
 
 func InitMariaDB() (err error) {
-	dsn, err := mariaDBDSN(Settings.Database.ConnectionString)
+	dsn, err := MariaDBDSN(Settings.Database.ConnectionString)
 	if err != nil {
 		return err
 	}
-	db, err = openGorm(mysql.Open(dsn))
+	DB, err = openGorm(mysql.Open(dsn))
 	return err
 }
 
 var (
-	sqlitePath = "./messages.db"
+	SqlitePath = "./messages.db"
 )

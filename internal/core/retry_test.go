@@ -1,10 +1,14 @@
-package main
+package core_test
 
 import (
 	"net/http"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 func TestRetryTiming(t *testing.T) {
@@ -20,17 +24,17 @@ func TestRetryTiming(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				start, calls, last := time.Now(), 0, time.Now()
-				err := sendWithRetry(false, nil, func() error {
+				err := core.SendWithRetry(false, nil, func() error {
 					if calls > 0 && time.Since(last) < c.retryAfter {
 						t.Errorf("retried after %s", time.Since(last))
 					}
 					calls, last = calls+1, time.Now()
-					return &statusError{code: http.StatusTooManyRequests, retryAfter: c.retryAfter}
+					return &core.StatusError{Code: http.StatusTooManyRequests, RetryAfter: c.retryAfter}
 				})
 				if waited := time.Since(start); calls != c.calls || waited < c.min || waited > c.max {
 					t.Errorf("%d calls over %s", calls, waited)
 				}
-				if !pending(err) {
+				if !testutil.Pending(err) {
 					t.Errorf("error = %v, want one to try again later", err)
 				}
 			})
@@ -40,33 +44,33 @@ func TestRetryTiming(t *testing.T) {
 
 func TestRetryStopsOnShutdown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		stop := useShutdownContext(t)
+		stop := testutil.UseShutdownContext(t)
 		go func() {
 			time.Sleep(time.Second)
 			stop()
 		}()
 		start := time.Now()
-		err := sendWithRetry(false, nil, func() error { return &statusError{code: http.StatusTooManyRequests} })
-		if time.Since(start) != time.Second || !pending(err) {
+		err := core.SendWithRetry(false, nil, func() error { return &core.StatusError{Code: http.StatusTooManyRequests} })
+		if time.Since(start) != time.Second || !testutil.Pending(err) {
 			t.Errorf("returned after %s with %v", time.Since(start), err)
 		}
 	})
 }
 
 // sendSteps builds a step for each receiver that talks to url.
-func sendSteps(t *testing.T, url string) map[string]ReceiverStep {
+func sendSteps(t *testing.T, url string) map[string]receivers.ReceiverStep {
 	t.Helper()
-	useNewRelicAt(t, url)
-	return map[string]ReceiverStep{
-		"webhook":   {Webhook: WebHookReceiver{URL: url, Method: "POST", PayloadGoTemplate: "x"}},
-		"discord":   {Discord: DiscordReceiver{URL: url}},
-		"mastodon":  {Mastodon: MastodonReceiver{Server: url, AccessToken: "made-up", PostGoTemplate: "x"}},
-		"new relic": {NewRelic: NewRelicReceiver{APIKey: "made-up"}},
+	testutil.UseNewRelicAt(t, url)
+	return map[string]receivers.ReceiverStep{
+		"webhook":   {Webhook: receivers.WebHookReceiver{URL: url, Method: "POST", PayloadGoTemplate: "x"}},
+		"discord":   {Discord: receivers.DiscordReceiver{URL: url}},
+		"mastodon":  {Mastodon: receivers.MastodonReceiver{Server: url, AccessToken: "made-up", PostGoTemplate: "x"}},
+		"new relic": {NewRelic: receivers.NewRelicReceiver{APIKey: "made-up"}},
 	}
 }
 
 func TestWhichFailuresAreRetried(t *testing.T) {
-	noRetryWait(t)
+	testutil.NoRetryWait(t)
 	for _, c := range []struct {
 		receiver string
 		status   int
@@ -78,46 +82,46 @@ func TestWhichFailuresAreRetried(t *testing.T) {
 		// The connection is closed after the request was read.
 		{"webhook", 0, 1}, {"discord", 0, 4}, {"mastodon", 0, 1}, {"new relic", 0, 1},
 	} {
-		f := newFakeServer(t)
-		f.respond = func(w http.ResponseWriter, _ *http.Request) {
+		f := testutil.NewFakeServer(t)
+		f.Respond = func(w http.ResponseWriter, _ *http.Request) {
 			if c.status == 0 {
 				panic(http.ErrAbortHandler)
 			}
 			w.WriteHeader(c.status)
 			_, _ = w.Write([]byte("{}"))
 		}
-		err := sendSteps(t, f.URL)[c.receiver].Send(newStore(), Delivery{Message: receivedMessage()})
-		if err == nil || pending(err) != (c.requests > 1) {
+		err := sendSteps(t, f.URL)[c.receiver].Send(core.NewStore(), core.Delivery{Message: testutil.ReceivedMessage()})
+		if err == nil || testutil.Pending(err) != (c.requests > 1) {
 			t.Errorf("%s %d: error = %v", c.receiver, c.status, err)
 		}
-		if got := len(f.all()); got != c.requests {
+		if got := len(f.All()); got != c.requests {
 			t.Errorf("%s %d: %d requests, want %d", c.receiver, c.status, got, c.requests)
 		}
 	}
 }
 
 func TestRetrySucceeds(t *testing.T) {
-	noRetryWait(t)
+	testutil.NoRetryWait(t)
 	for _, receiver := range []string{"webhook", "discord", "mastodon", "new relic"} {
-		f := newFakeServer(t)
-		f.respond = func(w http.ResponseWriter, _ *http.Request) {
-			if len(f.all()) == 1 {
+		f := testutil.NewFakeServer(t)
+		f.Respond = func(w http.ResponseWriter, _ *http.Request) {
+			if len(f.All()) == 1 {
 				w.WriteHeader(http.StatusTooManyRequests)
 				return
 			}
 			_, _ = w.Write([]byte("{}"))
 		}
-		if err := sendSteps(t, f.URL)[receiver].Send(newStore(), Delivery{Message: receivedMessage()}); err != nil || len(f.all()) != 2 {
-			t.Errorf("%s: %d requests, error %v", receiver, len(f.all()), err)
+		if err := sendSteps(t, f.URL)[receiver].Send(core.NewStore(), core.Delivery{Message: testutil.ReceivedMessage()}); err != nil || len(f.All()) != 2 {
+			t.Errorf("%s: %d requests, error %v", receiver, len(f.All()), err)
 		}
 	}
 }
 
 // A server that cannot be reached got nothing, so every receiver tries again.
 func TestUnreachableServerIsRetried(t *testing.T) {
-	noRetryWait(t)
-	for receiver, step := range sendSteps(t, downURL(t)) {
-		if err := step.Send(newStore(), Delivery{Message: receivedMessage()}); !pending(err) {
+	testutil.NoRetryWait(t)
+	for receiver, step := range sendSteps(t, testutil.DownURL(t)) {
+		if err := step.Send(core.NewStore(), core.Delivery{Message: testutil.ReceivedMessage()}); !testutil.Pending(err) {
 			t.Errorf("%s: error = %v", receiver, err)
 		}
 	}
@@ -128,12 +132,12 @@ func TestRetryAfterHeader(t *testing.T) {
 		"": 0, "soon": 0, "-1": 0, "1.5": 1500 * time.Millisecond,
 		time.Now().Add(-time.Hour).UTC().Format(http.TimeFormat): 0,
 	} {
-		if got := retryAfterHeader(http.Header{"Retry-After": {value}}); got != want {
+		if got := core.RetryAfterHeader(http.Header{"Retry-After": {value}}); got != want {
 			t.Errorf("%q = %s, want %s", value, got, want)
 		}
 	}
 	later := time.Now().Add(time.Minute).UTC().Format(http.TimeFormat)
-	if got := retryAfterHeader(http.Header{"Retry-After": {later}}); got < 50*time.Second || got > time.Minute {
+	if got := core.RetryAfterHeader(http.Header{"Retry-After": {later}}); got < 50*time.Second || got > time.Minute {
 		t.Errorf("a date a minute away = %s", got)
 	}
 }

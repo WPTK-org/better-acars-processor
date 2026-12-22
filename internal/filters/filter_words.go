@@ -1,4 +1,4 @@
-package main
+package filters
 
 import (
 	"errors"
@@ -10,6 +10,8 @@ import (
 	"sync"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
 // WordAlert is a set of words to look for in the text of a message.
@@ -95,9 +97,9 @@ func without(text string, phrases []string) string {
 	return text
 }
 
-// match returns what of the alert is in a message, or "".
-func (a WordAlert) match(label, text string) (string, error) {
-	if hasLabel(a.SkipLabels, label) {
+// Match returns what of the alert is in a message, or "".
+func (a WordAlert) Match(label, text string) (string, error) {
+	if core.HasLabel(a.SkipLabels, label) {
 		return "", nil
 	}
 	text = without(text, a.ExcludePhrases)
@@ -111,7 +113,7 @@ func (a WordAlert) match(label, text string) (string, error) {
 		}
 	}
 	for _, pattern := range a.Regexes {
-		exp := CompiledRegexes[pattern]
+		exp := core.CompiledRegexes[pattern]
 		if exp == nil {
 			return "", fmt.Errorf("regex %q was not compiled", pattern)
 		}
@@ -132,7 +134,7 @@ func (a WordAlert) check() error {
 			return fmt.Errorf("there is no pack %q, use one of %s", pack, strings.Join(slices.Sorted(maps.Keys(keywordPacks)), ", "))
 		}
 	}
-	if err := checkLabels(a.SkipLabels); err != nil {
+	if err := core.CheckLabels(a.SkipLabels); err != nil {
 		return fmt.Errorf("SkipLabels: %w", err)
 	}
 	blank := func(s string) bool { return strings.TrimSpace(s) == "" }
@@ -143,11 +145,11 @@ func (a WordAlert) check() error {
 }
 
 func init() {
-	BuiltinFilterFunctions["WordAlerts"] = func(f BuiltinFilter, m APMessage) (bool, string, error) {
-		label := GetAPMessageCommonFieldAsString(m, "Label")
-		text := GetAPMessageCommonFieldAsString(m, "MessageText")
+	BuiltinFilterFunctions["WordAlerts"] = func(f BuiltinFilter, m core.APMessage) (bool, string, error) {
+		label := core.GetAPMessageCommonFieldAsString(m, "Label")
+		text := core.GetAPMessageCommonFieldAsString(m, "MessageText")
 		for _, alert := range f.WordAlerts {
-			found, err := alert.match(label, text)
+			found, err := alert.Match(label, text)
 			if err != nil {
 				return false, "", err
 			}

@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"fmt"
@@ -17,16 +17,16 @@ var (
 	bio       = color.New(color.Bold, color.Italic)
 )
 
-// colorOutput is whether the log is coloured. It is not until the config says
+// ColorOutput is whether the log is coloured. It is not until the config says
 // so or applyDefaults finds a terminal.
-func colorOutput() bool {
+func ColorOutput() bool {
 	on := Settings.ColorOutput
 	return on != nil && *on && Settings.LogFormat != "json"
 }
 
 // Render n strings using c color, returning a string with color escape sequences
 func ColorSprintf(c color.Color, n ...any) string {
-	if colorOutput() {
+	if ColorOutput() {
 		c.EnableColor()
 	} else {
 		c.DisableColor()
@@ -85,8 +85,8 @@ func Custom(c *color.Color, s ...any) string {
 func ConfigureLogging() {
 	log.SetFormatter(&log.TextFormatter{
 		FullTimestamp:    true,
-		ForceColors:      colorOutput(),
-		DisableColors:    !colorOutput(),
+		ForceColors:      ColorOutput(),
+		DisableColors:    !ColorOutput(),
 		DisableTimestamp: Settings.LogHideTimestamps,
 	})
 	if Settings.LogFormat == "json" {

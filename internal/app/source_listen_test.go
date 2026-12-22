@@ -1,4 +1,4 @@
-package main
+package app_test
 
 import (
 	"context"
@@ -9,6 +9,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 // freePort finds a port nothing listens on.
@@ -31,18 +36,18 @@ func freePort(t *testing.T, network string) int {
 }
 
 // subscribe starts the sources of c and stops them, waiting, when the test ends.
-func subscribe(t *testing.T, c Config) *messageQueue {
+func subscribe(t *testing.T, c config.Config) *app.MessageQueue {
 	t.Helper()
-	useConfig(t, c)
-	newTestDB(t)
-	q := newMessageQueue(20)
+	testutil.UseConfig(t, c)
+	testutil.NewTestDB(t)
+	q := app.NewMessageQueue(20)
 	ctx, cancel := context.WithCancel(context.Background())
-	SubscribeToACARSHub(ctx, q)
+	app.SubscribeToACARSHub(ctx, q)
 	t.Cleanup(func() {
 		cancel()
 		done := make(chan struct{})
 		go func() {
-			q.running.Wait()
+			q.Running.Wait()
 			close(done)
 		}()
 		select {
@@ -56,7 +61,7 @@ func subscribe(t *testing.T, c Config) *messageQueue {
 
 // sendUDP sends the datagram until a message arrives: the listener may not be
 // up yet.
-func sendUDP(t *testing.T, address, datagram string, queue chan APMessageQeueueItem) APMessageQeueueItem {
+func sendUDP(t *testing.T, address, datagram string, queue chan core.APMessageQeueueItem) core.APMessageQeueueItem {
 	t.Helper()
 	c, err := net.Dial("udp", address)
 	if err != nil {
@@ -73,21 +78,21 @@ func sendUDP(t *testing.T, address, datagram string, queue chan APMessageQeueueI
 		}
 	}
 	t.Fatal("no message")
-	return APMessageQeueueItem{}
+	return core.APMessageQeueueItem{}
 }
 
 func TestUDPListenerReadsALargeDatagramWhole(t *testing.T) {
 	port := freePort(t, "udp")
-	var c Config
+	var c config.Config
 	// No Host: listen on every address.
-	c.ACARSProcessorSettings.ACARSHub.ACARS.Transport = transportUDPListen
+	c.ACARSProcessorSettings.ACARSHub.ACARS.Transport = core.TransportUDPListen
 	c.ACARSProcessorSettings.ACARSHub.ACARS.Port = port
 	q := subscribe(t, c)
 	// The most IPv4 can carry is 65,507 bytes.
 	long := strings.Repeat("A", 65507-len(line(madeUpACARS, "")))
 	datagram := line(madeUpACARS, long)
-	got := sendUDP(t, HostPort("127.0.0.1", port), datagram, q.messages)
-	if text := GetAPMessageCommonFieldAsString(got.APMessage, "MessageText"); text != long {
+	got := sendUDP(t, core.HostPort("127.0.0.1", port), datagram, q.Messages)
+	if text := core.GetAPMessageCommonFieldAsString(got.APMessage, "MessageText"); text != long {
 		t.Errorf("got %d characters, want %d", len(text), len(long))
 	}
 }
@@ -95,24 +100,24 @@ func TestUDPListenerReadsALargeDatagramWhole(t *testing.T) {
 // A datagram may hold several lines, and a VDLM2 message is told by its shape.
 func TestUDPListenerReadsEveryLine(t *testing.T) {
 	port := freePort(t, "udp")
-	var c Config
-	c.ACARSProcessorSettings.ACARSHub.VDLM2.Transport = transportUDPListen
+	var c config.Config
+	c.ACARSProcessorSettings.ACARSHub.VDLM2.Transport = core.TransportUDPListen
 	c.ACARSProcessorSettings.ACARSHub.VDLM2.Host = "127.0.0.1"
 	c.ACARSProcessorSettings.ACARSHub.VDLM2.Port = port
 	q := subscribe(t, c)
-	first := sendUDP(t, HostPort("127.0.0.1", port), line(madeUpVDLM2, "FIRST")+line(madeUpACARS, "SECOND"), q.messages)
-	if got := GetAPMessageCommonFieldAsString(first.APMessage, "MessageText"); got != "FIRST" {
+	first := sendUDP(t, core.HostPort("127.0.0.1", port), line(madeUpVDLM2, "FIRST")+line(madeUpACARS, "SECOND"), q.Messages)
+	if got := core.GetAPMessageCommonFieldAsString(first.APMessage, "MessageText"); got != "FIRST" {
 		t.Errorf("first = %q", got)
 	}
-	if got := nextText(t, q.messages); got != "SECOND" {
+	if got := nextText(t, q.Messages); got != "SECOND" {
 		t.Errorf("second = %q", got)
 	}
 }
 
 func TestTCPListenerTakesSeveralSenders(t *testing.T) {
 	port := freePort(t, "tcp")
-	var c Config
-	c.ACARSProcessorSettings.ACARSHub.ACARS.Transport = transportTCPListen
+	var c config.Config
+	c.ACARSProcessorSettings.ACARSHub.ACARS.Transport = core.TransportTCPListen
 	c.ACARSProcessorSettings.ACARSHub.ACARS.Host = "127.0.0.1"
 	c.ACARSProcessorSettings.ACARSHub.ACARS.Port = port
 	var senders []net.Conn
@@ -128,7 +133,7 @@ func TestTCPListenerTakesSeveralSenders(t *testing.T) {
 		var s net.Conn
 		var err error
 		for range 100 {
-			if s, err = net.Dial("tcp", HostPort("127.0.0.1", port)); err == nil {
+			if s, err = net.Dial("tcp", core.HostPort("127.0.0.1", port)); err == nil {
 				break
 			}
 			time.Sleep(100 * time.Millisecond)
@@ -141,7 +146,7 @@ func TestTCPListenerTakesSeveralSenders(t *testing.T) {
 		if _, err := io.WriteString(s, line(madeUpACARS, text)); err != nil {
 			t.Fatal(err)
 		}
-		if got := nextText(t, q.messages); got != text {
+		if got := nextText(t, q.Messages); got != text {
 			t.Errorf("got %q, want %q", got, text)
 		}
 	}
@@ -154,21 +159,21 @@ func TestTransportIsChecked(t *testing.T) {
 		want            string
 	}{
 		"unknown":               {"a", "zmq", 1, "Transport"},
-		"listen without a port": {"", transportUDPListen, 0, "Port"},
-		"listen with a host":    {"0.0.0.0", transportTCPListen, 0, "Port"},
-		"listen":                {"", transportUDPListen, 5550, ""},
-		"connect":               {"a", transportTCP, 0, ""},
+		"listen without a port": {"", core.TransportUDPListen, 0, "Port"},
+		"listen with a host":    {"0.0.0.0", core.TransportTCPListen, 0, "Port"},
+		"listen":                {"", core.TransportUDPListen, 5550, ""},
+		"connect":               {"a", core.TransportTCP, 0, ""},
 		"unset":                 {"", "", 0, ""},
 	} {
 		for _, kind := range []string{"ACARS", "VDLM2"} {
-			var s ACARSProcessorSettings
-			conn := ACARSJSONConnection{Host: tc.host, Transport: tc.transport}
+			var s core.ACARSProcessorSettings
+			conn := core.ACARSJSONConnection{Host: tc.host, Transport: tc.transport}
 			if kind == "ACARS" {
-				s.ACARSHub.ACARS = ACARSConnectionConfig{ACARSJSONConnection: conn, Port: tc.port}
+				s.ACARSHub.ACARS = core.ACARSConnectionConfig{ACARSJSONConnection: conn, Port: tc.port}
 			} else {
-				s.ACARSHub.VDLM2 = VDLM2ConnectionConfig{ACARSJSONConnection: conn, Port: tc.port}
+				s.ACARSHub.VDLM2 = core.VDLM2ConnectionConfig{ACARSJSONConnection: conn, Port: tc.port}
 			}
-			err := checkSettings(s)
+			err := config.CheckSettings(s)
 			switch {
 			case tc.want == "" && err != nil:
 				t.Errorf("%s, %s: %v", kind, name, err)
@@ -183,26 +188,26 @@ func TestTransportIsChecked(t *testing.T) {
 // into the database. The sender cannot set the tag.
 func TestAdditionalConnectionsTagTheirMessages(t *testing.T) {
 	acars, imsl, irdm := freePort(t, "udp"), freePort(t, "udp"), freePort(t, "udp")
-	listener := func() ACARSJSONConnection {
-		return ACARSJSONConnection{Host: "127.0.0.1", Transport: transportUDPListen}
+	listener := func() core.ACARSJSONConnection {
+		return core.ACARSJSONConnection{Host: "127.0.0.1", Transport: core.TransportUDPListen}
 	}
-	var c Config
+	var c config.Config
 	hub := &c.ACARSProcessorSettings.ACARSHub
-	hub.ACARS = ACARSConnectionConfig{ACARSJSONConnection: listener(), Port: acars}
-	hub.Additional = []AdditionalConnectionConfig{
+	hub.ACARS = core.ACARSConnectionConfig{ACARSJSONConnection: listener(), Port: acars}
+	hub.Additional = []core.AdditionalConnectionConfig{
 		{Tag: "IMSL", ACARSJSONConnection: listener(), Port: imsl},
 		{Tag: "IRDM", ACARSJSONConnection: listener(), Port: irdm},
 	}
 	q := subscribe(t, c)
-	field := ACARSProcessorPrefix + "SourceTag"
+	field := core.ACARSProcessorPrefix + "SourceTag"
 	spoofed := `{"label":"H1","text":"MADE UP","SourceTag":"SPOOF","source_tag":"SPOOF"}`
 	// The ACARS connection's messages have no such field.
 	for port, want := range map[int]any{acars: nil, imsl: "IMSL", irdm: "IRDM"} {
-		got := sendUDP(t, HostPort("127.0.0.1", port), spoofed, q.messages)
+		got := sendUDP(t, core.HostPort("127.0.0.1", port), spoofed, q.Messages)
 		if got.APMessage[field] != want {
 			t.Errorf("tag = %v, want %v", got.APMessage[field], want)
 		}
-		saved, err := loadSaved(got.Message.row().ref)
+		saved, err := app.LoadSaved(got.Message.Row().Ref)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -210,28 +215,28 @@ func TestAdditionalConnectionsTagTheirMessages(t *testing.T) {
 			t.Errorf("saved tag = %v, want %v", saved.APMessage[field], want)
 		}
 		// Datagrams sent again while the listener started.
-		for len(q.messages) > 0 {
-			<-q.messages
+		for len(q.Messages) > 0 {
+			<-q.Messages
 		}
 	}
 }
 
 func TestAdditionalConnectionsAreChecked(t *testing.T) {
 	for name, tc := range map[string]struct {
-		connection AdditionalConnectionConfig
+		connection core.AdditionalConnectionConfig
 		want       string
 	}{
-		"complete":   {AdditionalConnectionConfig{Tag: "IMSL", ACARSJSONConnection: ACARSJSONConnection{Host: "a"}, Port: 15557}, ""},
-		"listener":   {AdditionalConnectionConfig{Tag: "IMSL", ACARSJSONConnection: ACARSJSONConnection{Transport: transportUDPListen}, Port: 5557}, ""},
-		"no tag":     {AdditionalConnectionConfig{ACARSJSONConnection: ACARSJSONConnection{Host: "a"}, Port: 15557}, "Tag"},
-		"no port":    {AdditionalConnectionConfig{Tag: "IMSL", ACARSJSONConnection: ACARSJSONConnection{Host: "a"}}, "Port"},
-		"no host":    {AdditionalConnectionConfig{Tag: "IMSL", Port: 15557}, "Host"},
-		"port range": {AdditionalConnectionConfig{Tag: "IMSL", ACARSJSONConnection: ACARSJSONConnection{Host: "a"}, Port: 70000}, "Port"},
-		"transport":  {AdditionalConnectionConfig{Tag: "IMSL", ACARSJSONConnection: ACARSJSONConnection{Host: "a", Transport: "zmq"}, Port: 1}, "Transport"},
+		"complete":   {core.AdditionalConnectionConfig{Tag: "IMSL", ACARSJSONConnection: core.ACARSJSONConnection{Host: "a"}, Port: 15557}, ""},
+		"listener":   {core.AdditionalConnectionConfig{Tag: "IMSL", ACARSJSONConnection: core.ACARSJSONConnection{Transport: core.TransportUDPListen}, Port: 5557}, ""},
+		"no tag":     {core.AdditionalConnectionConfig{ACARSJSONConnection: core.ACARSJSONConnection{Host: "a"}, Port: 15557}, "Tag"},
+		"no port":    {core.AdditionalConnectionConfig{Tag: "IMSL", ACARSJSONConnection: core.ACARSJSONConnection{Host: "a"}}, "Port"},
+		"no host":    {core.AdditionalConnectionConfig{Tag: "IMSL", Port: 15557}, "Host"},
+		"port range": {core.AdditionalConnectionConfig{Tag: "IMSL", ACARSJSONConnection: core.ACARSJSONConnection{Host: "a"}, Port: 70000}, "Port"},
+		"transport":  {core.AdditionalConnectionConfig{Tag: "IMSL", ACARSJSONConnection: core.ACARSJSONConnection{Host: "a", Transport: "zmq"}, Port: 1}, "Transport"},
 	} {
-		var s ACARSProcessorSettings
-		s.ACARSHub.Additional = []AdditionalConnectionConfig{tc.connection}
-		err := checkSettings(s)
+		var s core.ACARSProcessorSettings
+		s.ACARSHub.Additional = []core.AdditionalConnectionConfig{tc.connection}
+		err := config.CheckSettings(s)
 		switch {
 		case tc.want == "" && err != nil:
 			t.Errorf("%s: %v", name, err)
@@ -248,7 +253,7 @@ func serve(t *testing.T, l net.Listener) chan string {
 	got, done := make(chan string, 20), make(chan struct{})
 	go func() {
 		defer close(done)
-		_, _ = serveSenders(ctx, "acars", l, func(b []byte) { got <- string(b) })
+		_, _ = app.ServeSenders(ctx, "acars", l, func(b []byte) { got <- string(b) })
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -298,9 +303,9 @@ func closedByPeer(c net.Conn) bool {
 }
 
 func TestTCPListenerCapsSenders(t *testing.T) {
-	old := maxSenders
-	t.Cleanup(func() { maxSenders = old })
-	maxSenders = 2
+	old := app.MaxSenders
+	t.Cleanup(func() { app.MaxSenders = old })
+	app.MaxSenders = 2
 	l := localListener(t)
 	got := serve(t, l)
 	address := l.Addr().String()
@@ -333,9 +338,9 @@ func TestTCPListenerCapsSenders(t *testing.T) {
 }
 
 func TestTCPListenerDropsOnlySilentSenders(t *testing.T) {
-	old := senderIdleTimeout
-	t.Cleanup(func() { senderIdleTimeout = old })
-	senderIdleTimeout = time.Second
+	old := app.SenderIdleTimeout
+	t.Cleanup(func() { app.SenderIdleTimeout = old })
+	app.SenderIdleTimeout = time.Second
 	l := localListener(t)
 	got := serve(t, l)
 	silent, err := net.Dial("tcp", l.Addr().String())
@@ -382,10 +387,10 @@ func TestListenHostIsChecked(t *testing.T) {
 		"fe80::1%eth0": true, "localhost": true,
 		"acars_router": false, "example.com": false, "127.0.0.1:5550": false, "300.0.0.1": false,
 	} {
-		for _, transport := range []string{transportTCPListen, transportUDPListen} {
-			var s ACARSProcessorSettings
-			s.ACARSHub.ACARS = ACARSConnectionConfig{ACARSJSONConnection: ACARSJSONConnection{Host: host, Transport: transport}, Port: 5550}
-			err := checkSettings(s)
+		for _, transport := range []string{core.TransportTCPListen, core.TransportUDPListen} {
+			var s core.ACARSProcessorSettings
+			s.ACARSHub.ACARS = core.ACARSConnectionConfig{ACARSJSONConnection: core.ACARSJSONConnection{Host: host, Transport: transport}, Port: 5550}
+			err := config.CheckSettings(s)
 			if ok && err != nil {
 				t.Errorf("%q: %v", host, err)
 			}
@@ -397,27 +402,27 @@ func TestListenHostIsChecked(t *testing.T) {
 }
 
 func TestDuplicateListenersAreRefused(t *testing.T) {
-	connection := func(host, transport string) ACARSJSONConnection {
-		return ACARSJSONConnection{Host: host, Transport: transport}
+	connection := func(host, transport string) core.ACARSJSONConnection {
+		return core.ACARSJSONConnection{Host: host, Transport: transport}
 	}
 	for name, tc := range map[string]struct {
-		a, b ACARSJSONConnection
+		a, b core.ACARSJSONConnection
 		port int
 		ok   bool
 	}{
-		"same":                 {connection("", transportUDPListen), connection("", transportUDPListen), 5550, false},
-		"every address":        {connection("", transportTCPListen), connection("127.0.0.1", transportTCPListen), 5550, false},
-		"wildcard":             {connection("0.0.0.0", transportTCPListen), connection("::", transportTCPListen), 5550, false},
-		"localhost":            {connection("localhost", transportUDPListen), connection("127.0.0.1", transportUDPListen), 5550, false},
-		"another port":         {connection("", transportUDPListen), connection("", transportUDPListen), 5551, true},
-		"another transport":    {connection("", transportUDPListen), connection("", transportTCPListen), 5550, true},
-		"another address":      {connection("127.0.0.1", transportTCPListen), connection("192.0.2.1", transportTCPListen), 5550, true},
-		"connecting, not both": {connection("a", transportTCP), connection("a", transportTCP), 5550, true},
+		"same":                 {connection("", core.TransportUDPListen), connection("", core.TransportUDPListen), 5550, false},
+		"every address":        {connection("", core.TransportTCPListen), connection("127.0.0.1", core.TransportTCPListen), 5550, false},
+		"wildcard":             {connection("0.0.0.0", core.TransportTCPListen), connection("::", core.TransportTCPListen), 5550, false},
+		"localhost":            {connection("localhost", core.TransportUDPListen), connection("127.0.0.1", core.TransportUDPListen), 5550, false},
+		"another port":         {connection("", core.TransportUDPListen), connection("", core.TransportUDPListen), 5551, true},
+		"another transport":    {connection("", core.TransportUDPListen), connection("", core.TransportTCPListen), 5550, true},
+		"another address":      {connection("127.0.0.1", core.TransportTCPListen), connection("192.0.2.1", core.TransportTCPListen), 5550, true},
+		"connecting, not both": {connection("a", core.TransportTCP), connection("a", core.TransportTCP), 5550, true},
 	} {
-		var s ACARSProcessorSettings
-		s.ACARSHub.ACARS = ACARSConnectionConfig{ACARSJSONConnection: tc.a, Port: 5550}
-		s.ACARSHub.Additional = []AdditionalConnectionConfig{{Tag: "IMSL", ACARSJSONConnection: tc.b, Port: tc.port}}
-		err := checkSettings(s)
+		var s core.ACARSProcessorSettings
+		s.ACARSHub.ACARS = core.ACARSConnectionConfig{ACARSJSONConnection: tc.a, Port: 5550}
+		s.ACARSHub.Additional = []core.AdditionalConnectionConfig{{Tag: "IMSL", ACARSJSONConnection: tc.b, Port: tc.port}}
+		err := config.CheckSettings(s)
 		if tc.ok && err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -429,32 +434,32 @@ func TestDuplicateListenersAreRefused(t *testing.T) {
 
 // A VDLM2 message carries no tag, which the user is told once.
 func TestVDLM2OnATaggedConnectionIsWarnedAbout(t *testing.T) {
-	useConfig(t, Config{})
-	newTestDB(t)
-	logs := captureLogs(t)
-	q := newMessageQueue(5)
+	testutil.UseConfig(t, config.Config{})
+	testutil.NewTestDB(t)
+	logs := testutil.CaptureLogs(t)
+	q := app.NewMessageQueue(5)
 	for range 2 {
-		ingest("MADEUPTAG", "MADEUPTAG", []byte(strings.TrimSpace(line(madeUpVDLM2, "TEXT"))), q, q.add)
+		app.Ingest("MADEUPTAG", "MADEUPTAG", []byte(strings.TrimSpace(line(madeUpVDLM2, "TEXT"))), q, q.Add)
 	}
 	if got := strings.Count(logs.String(), "SourceTag"); got != 1 {
 		t.Errorf("%d warnings, want 1:\n%s", got, logs.String())
 	}
-	if len(q.messages) != 2 {
-		t.Errorf("%d messages, want both kept", len(q.messages))
+	if len(q.Messages) != 2 {
+		t.Errorf("%d messages, want both kept", len(q.Messages))
 	}
 }
 
 // Health and counters are kept under a feed's name, so two feeds can't share one.
 func TestFeedTagsAreUnique(t *testing.T) {
-	connection := func(tag string) AdditionalConnectionConfig {
-		return AdditionalConnectionConfig{Tag: tag, ACARSJSONConnection: ACARSJSONConnection{Host: "a"}, Port: 15557}
+	connection := func(tag string) core.AdditionalConnectionConfig {
+		return core.AdditionalConnectionConfig{Tag: tag, ACARSJSONConnection: core.ACARSJSONConnection{Host: "a"}, Port: 15557}
 	}
 	for _, tags := range [][]string{{"IMSL", "IMSL"}, {"IMSL", "imsl"}, {"acars"}, {"VDLM2"}} {
-		var s ACARSProcessorSettings
+		var s core.ACARSProcessorSettings
 		for _, tag := range tags {
 			s.ACARSHub.Additional = append(s.ACARSHub.Additional, connection(tag))
 		}
-		if err := checkSettings(s); err == nil || !strings.Contains(err.Error(), ".Tag ") {
+		if err := config.CheckSettings(s); err == nil || !strings.Contains(err.Error(), ".Tag ") {
 			t.Errorf("tags %v: %v, want an error about Tag", tags, err)
 		}
 	}

@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"context"
@@ -6,51 +6,53 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 )
 
-// startQueue opens the database, starts the workers and begins feeding them the
+// StartQueue opens the database, starts the workers and begins feeding them the
 // messages left over from the last run. Nothing is queued before the workers
 // run, so a backlog of any size cannot block the start. All of it stops when
 // ctx is cancelled; shutdown then waits for it.
-func startQueue(ctx context.Context) (*messageQueue, error) {
-	if err := InitDatabase(); err != nil {
+func StartQueue(ctx context.Context) (*MessageQueue, error) {
+	if err := core.InitDatabase(); err != nil {
 		return nil, fmt.Errorf("unable to open the database: %w", err)
 	}
-	if err := migrate(); err != nil {
+	if err := Migrate(); err != nil {
 		return nil, fmt.Errorf("unable to migrate the database: %w", err)
 	}
-	q := newMessageQueue(Settings.MessageQueueSize)
+	q := NewMessageQueue(core.Settings.MessageQueueSize)
 	// Read before the sources start, so no new message is in the list.
-	if Settings.Database.Enabled {
-		refs, err := backlog()
+	if core.Settings.Database.Enabled {
+		refs, err := Backlog()
 		if err != nil {
 			return nil, fmt.Errorf("unable to read saved messages: %w", err)
 		}
-		q.later(refs...)
-		log.Info(Content("Loaded %d unprocessed messages from the db", len(refs)))
+		q.Later(refs...)
+		log.Info(core.Content("Loaded %d unprocessed messages from the db", len(refs)))
 	}
-	q.stopping = ctx.Done()
-	p := newPipeline(config.Steps, q.state)
-	p.noSend = dryRun
-	startModules(q.state)
-	feed, err := startHTTP(ctx, q)
+	q.Stopping = ctx.Done()
+	p := NewPipeline(config.Active.Steps, q.State)
+	p.NoSend = core.DryRun
+	StartModules(q.State)
+	feed, err := StartHTTP(ctx, q)
 	if err != nil {
 		return nil, err
 	}
-	p.feed = feed
-	p.tracks = Settings.HTTPServer.Tracks
-	startWorkers(ctx, &q.running, q.messages, p.process)
-	q.running.Go(func() { pruneLoop(ctx) })
-	q.running.Go(func() { digestLoop(ctx, q.state, time.Now, sleepFor) })
-	q.running.Go(func() { logStats(ctx, q) })
-	q.running.Go(func() { q.feed(ctx) })
+	p.Feed = feed
+	p.Tracks = core.Settings.HTTPServer.Tracks
+	StartWorkers(ctx, &q.Running, q.Messages, p.Process)
+	q.Running.Go(func() { pruneLoop(ctx) })
+	q.Running.Go(func() { DigestLoop(ctx, q.State, time.Now, sleepFor) })
+	q.Running.Go(func() { logStats(ctx, q) })
+	q.Running.Go(func() { q.Feed(ctx) })
 	return q, nil
 }
 
 // LoadSavedMessages starts processing and then the sources.
-func LoadSavedMessages(ctx context.Context, interactive bool) (*messageQueue, error) {
-	q, err := startQueue(ctx)
+func LoadSavedMessages(ctx context.Context, interactive bool) (*MessageQueue, error) {
+	q, err := StartQueue(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -62,34 +64,34 @@ func LoadSavedMessages(ctx context.Context, interactive bool) (*messageQueue, er
 	return q, nil
 }
 
-// shutdown ends the program's work, after the context given to startQueue was
+// Shutdown ends the program's work, after the context given to startQueue was
 // cancelled. It waits for the sources, the feeder and the workers, cancels
 // what is left after grace with cancelWork, and closes the database, unless a
 // save does not end.
-func (q *messageQueue) shutdown(cancelWork context.CancelFunc, grace time.Duration) error {
-	log.Info(Content("stopping"))
+func (q *MessageQueue) Shutdown(cancelWork context.CancelFunc, grace time.Duration) error {
+	log.Info(core.Content("stopping"))
 	done := make(chan struct{})
 	go func() {
 		// Saved unprocessed, so that the next start sends them. Before the
 		// wait, which may outlast the time a stop is given.
-		if held := q.hold.flush(); held > 0 && !Settings.Database.Enabled {
-			log.Warn(Attention("lost %d held messages: without an enabled database they cannot wait for the next start", held))
+		if held := q.Hold.Flush(); held > 0 && !core.Settings.Database.Enabled {
+			log.Warn(core.Attention("lost %d held messages: without an enabled database they cannot wait for the next start", held))
 		}
-		q.running.Wait()
+		q.Running.Wait()
 		close(done)
 	}()
 	select {
 	case <-done:
 	case <-time.After(grace):
-		log.Warn(Attention("cancelling what is still running; unfinished messages stay unprocessed"))
+		log.Warn(core.Attention("cancelling what is still running; unfinished messages stay unprocessed"))
 		cancelWork()
 		select {
 		case <-done:
-		case <-time.After(cancelGrace):
-			log.Error(Attention("some work did not stop"))
+		case <-time.After(core.CancelGrace):
+			log.Error(core.Attention("some work did not stop"))
 		}
 	}
-	q.state.close()
+	q.State.Close()
 	// Standard input cannot be interrupted, so it may still hand in a line.
 	// Closing the gate waits for a save in progress, which may hang.
 	closed := make(chan struct{})
@@ -101,10 +103,10 @@ func (q *messageQueue) shutdown(cancelWork context.CancelFunc, grace time.Durati
 	}()
 	select {
 	case <-closed:
-	case <-time.After(cancelGrace):
+	case <-time.After(core.CancelGrace):
 		return errors.New("a message is still being saved, leaving the database open")
 	}
-	sqlDB, err := db.DB()
+	sqlDB, err := core.DB.DB()
 	if err != nil {
 		return err
 	}

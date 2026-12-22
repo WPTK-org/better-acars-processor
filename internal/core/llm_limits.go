@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"errors"
@@ -31,18 +31,18 @@ const (
 	defaultDailyRequests = 1000
 	defaultDailyTokens   = 500_000
 	// Failures in a row before a service is left alone, and for how long.
-	breakerFailures = 5
-	breakerPause    = time.Minute
+	BreakerFailures = 5
+	BreakerPause    = time.Minute
 	// Replies kept for text that comes again.
 	replyCacheSize = 1000
 )
 
 // Since the start, for the log.
-var llmRequests, llmCacheHits, llmFailures, llmSkipped atomic.Uint64
+var LLMRequests, LLMCacheHits, LLMFailures, LLMSkipped atomic.Uint64
 
-// llmStats ends the line of counts, with nothing when no model was used.
-func llmStats() string {
-	requests, hits, failures, skipped := llmRequests.Load(), llmCacheHits.Load(), llmFailures.Load(), llmSkipped.Load()
+// LLMStats ends the line of counts, with nothing when no model was used.
+func LLMStats() string {
+	requests, hits, failures, skipped := LLMRequests.Load(), LLMCacheHits.Load(), LLMFailures.Load(), LLMSkipped.Load()
 	if requests+hits+failures+skipped == 0 {
 		return ""
 	}
@@ -56,7 +56,7 @@ type LLMUsage struct {
 	Tokens   int64
 }
 
-var errLLMCap = errors.New("the daily LLM limit is reached")
+var ErrLLMCap = errors.New("the daily LLM limit is reached")
 
 // The last day the limit was said to be reached.
 var llmCapDay atomic.Value
@@ -68,8 +68,8 @@ type reservation struct {
 	tokens int64
 }
 
-// reserveLLM counts one request of at most tokens against today's limits.
-func reserveLLM(tokens int64) (*reservation, error) {
+// ReserveLLM counts one request of at most tokens against today's limits.
+func ReserveLLM(tokens int64) (*reservation, error) {
 	limits := Settings.LLM
 	requests, allTokens := int64(limits.DailyRequestLimit), int64(limits.DailyTokenLimit)
 	if requests == 0 {
@@ -78,13 +78,13 @@ func reserveLLM(tokens int64) (*reservation, error) {
 	if allTokens == 0 {
 		allTokens = defaultDailyTokens
 	}
-	day := time.Now().In(displayZone()).Format(time.DateOnly)
-	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&LLMUsage{Day: day}).Error; err != nil {
+	day := time.Now().In(DisplayZone()).Format(time.DateOnly)
+	if err := DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&LLMUsage{Day: day}).Error; err != nil {
 		return nil, fmt.Errorf("unable to count the request, so it is not made: %w", err)
 	}
 	// One statement, so that it holds for several workers and several programs
 	// sharing a database.
-	update := db.Model(&LLMUsage{}).
+	update := DB.Model(&LLMUsage{}).
 		Where("day = ? AND requests < ? AND tokens + ? <= ?", day, requests, tokens, allTokens).
 		Updates(map[string]any{"requests": gorm.Expr("requests + 1"), "tokens": gorm.Expr("tokens + ?", tokens)})
 	if update.Error != nil {
@@ -94,13 +94,13 @@ func reserveLLM(tokens int64) (*reservation, error) {
 		if llmCapDay.Swap(day) != day {
 			log.Warn(Attention("the daily LLM limit is reached: messages go on without the model until tomorrow"))
 		}
-		return nil, errLLMCap
+		return nil, ErrLLMCap
 	}
 	return &reservation{day: day, tokens: tokens}, nil
 }
 
 func (r *reservation) adjust(requests, tokens int64) {
-	err := db.Model(&LLMUsage{}).Where("day = ?", r.day).Updates(map[string]any{
+	err := DB.Model(&LLMUsage{}).Where("day = ?", r.day).Updates(map[string]any{
 		"requests": gorm.Expr("requests + ?", requests),
 		"tokens":   gorm.Expr("tokens + ?", tokens),
 	}).Error
@@ -109,9 +109,9 @@ func (r *reservation) adjust(requests, tokens int64) {
 	}
 }
 
-// used replaces the reserved tokens with what the service reported. With no
+// Used replaces the reserved tokens with what the service reported. With no
 // report the reservation stands.
-func (r *reservation) used(tokens int64) {
+func (r *reservation) Used(tokens int64) {
 	if tokens > 0 {
 		r.adjust(0, tokens-r.tokens)
 	}
@@ -121,62 +121,62 @@ func (r *reservation) used(tokens int64) {
 // request still counts.
 func (r *reservation) refused() { r.adjust(0, -r.tokens) }
 
-// notSent takes back a call that never reached the service.
-func (r *reservation) notSent() { r.adjust(-1, -r.tokens) }
+// NotSent takes back a call that never reached the service.
+func (r *reservation) NotSent() { r.adjust(-1, -r.tokens) }
 
-// llmBreaker stops the calls to a service that keeps failing, and lets one
+// LLMBreaker stops the calls to a service that keeps failing, and lets one
 // through after a pause to see whether it is back. It also stops them for as long
 // as a service's Retry-After asks.
-type llmBreaker struct {
+type LLMBreaker struct {
 	lock     sync.Mutex
 	failures int
 	until    time.Time
 	// Until when Retry-After asked for no calls. A success does not end it.
 	asked time.Time
-	now   func() time.Time
+	Now   func() time.Time
 }
 
-// open tells whether calls are stopped for now.
-func (b *llmBreaker) open() bool {
+// Open tells whether calls are stopped for now.
+func (b *LLMBreaker) Open() bool {
 	b.lock.Lock()
 	defer b.lock.Unlock()
 	return b.stopped()
 }
 
-func (b *llmBreaker) stopped() bool {
-	now := b.now()
+func (b *LLMBreaker) stopped() bool {
+	now := b.Now()
 	return now.Before(b.until) || now.Before(b.asked)
 }
 
-func (b *llmBreaker) allow() bool {
+func (b *LLMBreaker) Allow() bool {
 	b.lock.Lock()
 	defer b.lock.Unlock()
 	if b.stopped() {
 		return false
 	}
-	if b.failures >= breakerFailures {
-		b.until = b.now().Add(breakerPause)
+	if b.failures >= BreakerFailures {
+		b.until = b.Now().Add(BreakerPause)
 	}
 	return true
 }
 
-// failed counts a failure. retryAfter is what the service asked for, or 0.
-func (b *llmBreaker) failed(retryAfter time.Duration) {
+// Failed counts a failure. retryAfter is what the service asked for, or 0.
+func (b *LLMBreaker) Failed(retryAfter time.Duration) {
 	b.lock.Lock()
 	defer b.lock.Unlock()
 	b.failures++
-	if asked := b.now().Add(retryAfter); retryAfter > 0 && asked.After(b.asked) {
+	if asked := b.Now().Add(retryAfter); retryAfter > 0 && asked.After(b.asked) {
 		b.asked = asked
 	}
-	if b.failures >= breakerFailures {
-		b.until = b.now().Add(breakerPause)
-		if b.failures == breakerFailures {
-			log.Warn(Attention("an LLM service failed %d times in a row: asking it at most once a minute until it answers", breakerFailures))
+	if b.failures >= BreakerFailures {
+		b.until = b.Now().Add(BreakerPause)
+		if b.failures == BreakerFailures {
+			log.Warn(Attention("an LLM service failed %d times in a row: asking it at most once a minute until it answers", BreakerFailures))
 		}
 	}
 }
 
-func (b *llmBreaker) succeeded() {
+func (b *LLMBreaker) Succeeded() {
 	b.lock.Lock()
 	defer b.lock.Unlock()
 	b.failures, b.until = 0, time.Time{}
@@ -193,18 +193,18 @@ type replyCache struct {
 	size int
 }
 
-func newReplyCache(size int) *replyCache {
+func NewReplyCache(size int) *replyCache {
 	return &replyCache{replies: map[string]string{}, size: size}
 }
 
-func (c *replyCache) get(key string) (string, bool) {
+func (c *replyCache) Get(key string) (string, bool) {
 	c.lock.Lock()
 	defer c.lock.Unlock()
 	reply, ok := c.replies[key]
 	return reply, ok
 }
 
-func (c *replyCache) put(key, reply string) {
+func (c *replyCache) Put(key, reply string) {
 	c.lock.Lock()
 	defer c.lock.Unlock()
 	if _, ok := c.replies[key]; !ok {

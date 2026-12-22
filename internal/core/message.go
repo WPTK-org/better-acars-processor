@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"strings"
@@ -11,49 +11,49 @@ type Message interface {
 	// Prepare makes the fields the steps work on.
 	Prepare() APMessage
 	// prepare also says where the message puts its aircraft.
-	prepare() (APMessage, sighting)
-	// acknowledgement tells whether it is a CPDLC WILCO or ROGER and no more.
-	acknowledgement() bool
-	// summary is what intake and the log need to know.
-	summary() summary
-	// row is the message as saved in the database.
-	row() row
-	// restore fills in what a row saved by an earlier release lacks.
-	restore()
-	// identity names the aircraft and flight, whatever fields are selected.
-	identity() identity
+	prepare() (APMessage, Sighting)
+	// Acknowledgement tells whether it is a CPDLC WILCO or ROGER and no more.
+	Acknowledgement() bool
+	// Summary is what intake and the log need to know.
+	Summary() Summary
+	// Row is the message as saved in the database.
+	Row() row
+	// Restore fills in what a row saved by an earlier release lacks.
+	Restore()
+	// Identity names the aircraft and flight, whatever fields are selected.
+	Identity() Identity
 }
 
-type summary struct {
-	source, kind, status, label, text string
-	partial                           bool
-	// block names the aircraft's block, so that copies of it can be told, and is
+type Summary struct {
+	Source, Kind, Status, Label, Text string
+	Partial                           bool
+	// Block names the aircraft's block, so that copies of it can be told, and is
 	// empty when the message does not say enough.
-	block string
-	// at is when the message was received, zero if it does not say.
-	at time.Time
+	Block string
+	// At is when the message was received, zero if it does not say.
+	At time.Time
 }
 
 // row is a message's saved row. The pointers are to the message's own fields.
 type row struct {
-	// ref.id is 0 for a message that was not saved.
-	ref               rowRef
-	created           *time.Time
-	started, finished *time.Time
-	processed         *bool
-	sendAttempts      *int
-	raw               *string
+	// Ref.id is 0 for a message that was not saved.
+	Ref               RowRef
+	Created           *time.Time
+	Started, Finished *time.Time
+	Processed         *bool
+	SendAttempts      *int
+	Raw               *string
 }
 
-// rowRef names a saved message.
-type rowRef struct {
-	vdlm2 bool
-	id    uint
+// RowRef names a saved message.
+type RowRef struct {
+	VDLM2 bool
+	ID    uint
 }
 
-// empty is a message of the referred kind, to read a row into.
-func (r rowRef) empty() Message {
-	if r.vdlm2 {
+// Empty is a message of the referred kind, to read a row into.
+func (r RowRef) Empty() Message {
+	if r.VDLM2 {
 		return &VDLM2Message{}
 	}
 	return &ACARSMessage{}
@@ -67,15 +67,15 @@ type APMessageQeueueItem struct {
 	Raw []byte
 	// When this run received the message. Zero for one that may wait: it was
 	// left over from an earlier run or send attempt, or a replay reads it.
-	since time.Time
+	Since time.Time `json:"-" yaml:"-" ap:"-"`
 	// From before SelectedFields.
-	seen sighting
+	Seen Sighting `json:"-" yaml:"-" ap:"-"`
 }
 
-// newItem prepares a message to go through the steps.
-func newItem(message Message) APMessageQeueueItem {
+// NewItem prepares a message to go through the steps.
+func NewItem(message Message) APMessageQeueueItem {
 	m, seen := message.prepare()
-	return APMessageQeueueItem{Message: message, APMessage: m, seen: seen}
+	return APMessageQeueueItem{Message: message, APMessage: m, Seen: seen}
 }
 
 // addCommonFields adds what both kinds have, from each kind's own values.
@@ -97,17 +97,17 @@ func addCommonFields(m APMessage, tail, text string, seconds, millis int64) {
 	m[ACARSProcessorPrefix+"UnixTimestamp"] = seconds
 	m[ACARSProcessorPrefix+"UnixTimestampMs"] = millis
 	m[ACARSProcessorPrefix+"ReceivedAtISO8601"] = receivedAt(millis)
-	addOldNames(m)
+	AddOldNames(m)
 }
 
-// identity is what names a message's aircraft and flight.
-type identity struct{ tail, flight, icao string }
+// Identity is what names a message's aircraft and flight.
+type Identity struct{ Tail, Flight, ICAO string }
 
-func (a *ACARSMessage) identity() identity {
-	return identity{a.AircraftTailCode, a.FlightNumber, a.ICAO}
+func (a *ACARSMessage) Identity() Identity {
+	return Identity{a.AircraftTailCode, a.FlightNumber, a.ICAO}
 }
 
-func (v *VDLM2Message) identity() identity {
+func (v *VDLM2Message) Identity() Identity {
 	acars := v.VDL2.AVLC.ACARS
-	return identity{acars.Registration, acars.FlightNumber, v.ICAO}
+	return Identity{acars.Registration, acars.FlightNumber, v.ICAO}
 }

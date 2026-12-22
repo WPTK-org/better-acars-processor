@@ -1,24 +1,28 @@
-package main
+package core_test
 
 import (
 	"encoding/json"
 	"strings"
 	"testing"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 	"github.com/mcuadros/go-defaults"
 )
 
 // The example templates show the fields of both message kinds.
 func TestExampleTemplatesRender(t *testing.T) {
-	useConfig(t, Config{})
-	var send ReceiverStep
+	testutil.UseConfig(t, config.Config{})
+	var send receivers.ReceiverStep
 	defaults.SetDefaults(&send)
-	a := ACARSMessage{MessageText: `made "up" text`, AircraftTailCode: ".N00001"}
-	v := VDLM2Message{}
+	a := core.ACARSMessage{MessageText: `made "up" text`, AircraftTailCode: ".N00001"}
+	v := core.VDLM2Message{}
 	v.VDL2.AVLC.ACARS.MessageText = `made "up" text`
 	v.VDL2.AVLC.ACARS.Registration = ".N00001"
-	for kind, m := range map[string]APMessage{"acars": a.Prepare(), "vdlm2": v.Prepare()} {
-		body, err := renderTemplate("webhook", send.Webhook.PayloadGoTemplate, m)
+	for kind, m := range map[string]core.APMessage{"acars": a.Prepare(), "vdlm2": v.Prepare()} {
+		body, err := core.RenderTemplate("webhook", send.Webhook.PayloadGoTemplate, m)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -27,7 +31,7 @@ func TestExampleTemplatesRender(t *testing.T) {
 			t.Errorf("%s: webhook body %q: %v", kind, body, err)
 		}
 		for name, text := range map[string]string{"discord": send.Discord.MessageGoTemplate, "mastodon": send.Mastodon.PostGoTemplate} {
-			out, err := renderTemplate(name, text, m)
+			out, err := core.RenderTemplate(name, text, m)
 			if err != nil || !strings.HasSuffix(out, `made "up" text`) {
 				t.Errorf("%s: %s: %q, %v", kind, name, out, err)
 			}
@@ -36,24 +40,24 @@ func TestExampleTemplatesRender(t *testing.T) {
 }
 
 func TestJSONTemplateFunc(t *testing.T) {
-	got, err := renderTemplate("t", `{{ json (index . "a") }} {{ json (index . "missing") }}`, APMessage{"a": "say \"hi\"\n"})
+	got, err := core.RenderTemplate("t", `{{ json (index . "a") }} {{ json (index . "missing") }}`, core.APMessage{"a": "say \"hi\"\n"})
 	if want := `"say \"hi\"\n" null`; err != nil || got != want {
 		t.Errorf("got %q, %v, want %q", got, err, want)
 	}
 }
 
 func TestBadTemplatesStopTheLoad(t *testing.T) {
-	useConfig(t, Config{})
-	old := configFilePath
-	t.Cleanup(func() { configFilePath = old })
-	configFilePath = writeConfig(t, `
+	testutil.UseConfig(t, config.Config{})
+	old := core.ConfigFilePath
+	t.Cleanup(func() { core.ConfigFilePath = old })
+	core.ConfigFilePath = testutil.WriteConfig(t, `
 Steps:
   - Send:
       Discord: {URL: "http://example.invalid/", MessageGoTemplate: "{{"}
       Webhook: {URL: "http://example.invalid/", PayloadGoTemplate: "{{ nope }}"}
       Mastodon: {PostGoTemplate: "{{ end }}"}
 `)
-	_, err := LoadConfig()
+	_, err := config.LoadConfig()
 	if err == nil {
 		t.Fatal("no error")
 	}

@@ -1,4 +1,4 @@
-package main
+package annotators_test
 
 import (
 	"net/http"
@@ -6,6 +6,10 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 // Made up, in the columns plane-alert-db has.
@@ -14,9 +18,9 @@ ABC123,G-ABCD,Made Up Air,Made Up 1,MU1,Mil,Tag One,Tag Two,,Other Air Forces,ht
 def456,,Nobody,Made Up 2,MU2,Gov,,,,Made Up Category,not a link
 `
 
-func watched(t *testing.T, a WatchlistAnnotator, s *store, icao, tail string) APMessage {
+func watched(t *testing.T, a annotators.WatchlistAnnotator, s *core.Store, icao, tail string) core.APMessage {
 	t.Helper()
-	m := APMessage{ACARSProcessorPrefix + "ICAO": icao, ACARSProcessorPrefix + "TailCode": tail}
+	m := core.APMessage{core.ACARSProcessorPrefix + "ICAO": icao, core.ACARSProcessorPrefix + "TailCode": tail}
 	added, err := a.Annotate(s, m)
 	if err != nil {
 		t.Fatal(err)
@@ -29,8 +33,8 @@ func TestWatchlistFromAFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("\ufeff"+madeWatchlist), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	a, s := WatchlistAnnotator{Path: path}, newStore()
-	defer s.close()
+	a, s := annotators.WatchlistAnnotator{Path: path}, core.NewStore()
+	defer s.Close()
 	const p = "WatchlistAnnotator."
 	for name, c := range map[string]struct {
 		icao, tail string
@@ -49,7 +53,7 @@ func TestWatchlistFromAFile(t *testing.T) {
 	got := watched(t, a, s, "ABC123", "")
 	for field, want := range map[string]string{
 		"Operator": "Made Up Air", "Category": "Other Air Forces", "CMPG": "Mil", "Tag1": "Tag One", "Tag2": "Tag Two",
-		"Link": "https://example.invalid/a", "Credit": watchlistCredit,
+		"Link": "https://example.invalid/a", "Credit": annotators.WatchlistCredit,
 	} {
 		if got[p+field] != want {
 			t.Errorf("%s = %q", field, got[p+field])
@@ -66,39 +70,39 @@ func TestWatchlistFromAFile(t *testing.T) {
 
 // Downloaded once, kept in a file, and read from there when the service is down.
 func TestWatchlistFromAURL(t *testing.T) {
-	f := newFakeServer(t)
+	f := testutil.NewFakeServer(t)
 	status := http.StatusOK
-	f.respond = func(w http.ResponseWriter, _ *http.Request) {
+	f.Respond = func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(madeWatchlist))
 	}
-	a := WatchlistAnnotator{URL: f.URL, CacheFile: filepath.Join(t.TempDir(), "cache.csv"), RefreshHours: 1}
-	for name, s := range map[string]*store{"first": newStore(), "after a restart, service down": newStore()} {
+	a := annotators.WatchlistAnnotator{URL: f.URL, CacheFile: filepath.Join(t.TempDir(), "cache.csv"), RefreshHours: 1}
+	for name, s := range map[string]*core.Store{"first": core.NewStore(), "after a restart, service down": core.NewStore()} {
 		_ = name
 		if got := watched(t, a, s, "ABC123", ""); got["WatchlistAnnotator.Hit"] != true {
 			t.Errorf("%v", got)
 		}
-		s.close()
+		s.Close()
 		status = http.StatusInternalServerError
 	}
 	// An old copy is refreshed in the background, and close waits for it.
 	old := time.Now().Add(-48 * time.Hour)
-	if err := os.Chtimes(a.file(), old, old); err != nil {
+	if err := os.Chtimes(a.File(), old, old); err != nil {
 		t.Fatal(err)
 	}
-	s := newStore()
+	s := core.NewStore()
 	if got := watched(t, a, s, "ABC123", ""); got["WatchlistAnnotator.Hit"] != true {
 		t.Errorf("stale copy: %v", got)
 	}
-	s.close()
+	s.Close()
 }
 
 // Without a list there is no answer, rather than a miss.
 func TestWatchlistThatCannotBeRead(t *testing.T) {
-	s := newStore()
-	defer s.close()
-	a := WatchlistAnnotator{Path: filepath.Join(t.TempDir(), "missing.csv")}
-	m := APMessage{ACARSProcessorPrefix + "TailCode": "N1"}
+	s := core.NewStore()
+	defer s.Close()
+	a := annotators.WatchlistAnnotator{Path: filepath.Join(t.TempDir(), "missing.csv")}
+	m := core.APMessage{core.ACARSProcessorPrefix + "TailCode": "N1"}
 	added, err := a.Annotate(s, m)
 	if err == nil || added["WatchlistAnnotator.Hit"] != nil {
 		t.Errorf("%v %v", added, err)
@@ -106,10 +110,10 @@ func TestWatchlistThatCannotBeRead(t *testing.T) {
 }
 
 func TestWatchlistSettingsAreChecked(t *testing.T) {
-	for name, a := range map[string]WatchlistAnnotator{
+	for name, a := range map[string]annotators.WatchlistAnnotator{
 		"both": {Path: "a", URL: "https://example.invalid/"}, "negative": {Path: "a", RefreshHours: -1},
 	} {
-		if len(a.info().problems) == 0 {
+		if len(a.Info().Problems) == 0 {
 			t.Errorf("%s: accepted", name)
 		}
 	}

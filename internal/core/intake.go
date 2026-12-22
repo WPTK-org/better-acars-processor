@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"slices"
@@ -32,12 +32,12 @@ type IntakeConfig struct {
 
 var defaultDropLabels = []string{"_d", "Q0", "SQ"}
 
-// dropReason says why a message is not kept, or returns "" to keep it.
-func (c IntakeConfig) dropReason(kind, status, label, text string, partial bool) string {
+// DropReason says why a message is not kept, or returns "" to keep it.
+func (c IntakeConfig) DropReason(kind, status, label, text string, partial bool) string {
 	switch {
 	case kind == "":
 		return "link control frame"
-	case (kind == kindCPDLC || kind == kindADSC) && !c.KeepCPDLC,
+	case (kind == KindCPDLC || kind == KindADSC) && !c.KeepCPDLC,
 		kind == kindXID && !c.KeepXID,
 		kind == kindX25 && !c.KeepX25:
 		return kind + " frame without ACARS text"
@@ -56,23 +56,23 @@ func (c IntakeConfig) dropReason(kind, status, label, text string, partial bool)
 			return "part of a longer message"
 		}
 	}
-	if c.DropBlankText && kind == kindACARS && strings.TrimSpace(text) == "" {
+	if c.DropBlankText && kind == KindACARS && strings.TrimSpace(text) == "" {
 		return "blank text"
 	}
 	labels := c.DropLabels
 	if labels == nil {
 		labels = defaultDropLabels
 	}
-	label = normalLabel(label)
-	if slices.ContainsFunc(labels, func(l string) bool { return normalLabel(l) == label }) {
+	label = NormalLabel(label)
+	if slices.ContainsFunc(labels, func(l string) bool { return NormalLabel(l) == label }) {
 		return "label " + label
 	}
 	return ""
 }
 
-// normalLabel spells _d one way: some decoders write its DEL character as it
+// NormalLabel spells _d one way: some decoders write its DEL character as it
 // is.
-func normalLabel(label string) string {
+func NormalLabel(label string) string {
 	if label == "_\x7f" {
 		return "_d"
 	}

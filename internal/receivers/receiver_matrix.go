@@ -1,4 +1,4 @@
-package main
+package receivers
 
 import (
 	"bytes"
@@ -15,12 +15,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 )
 
 type MatrixReceiver struct {
-	PublicPosting
-	PublicationDelay
+	core.PublicPosting
+	core.PublicationDelay
 	// Address of your homeserver.
 	Homeserver string `jsonschema:"required,example=https://matrix.org" default:"https://matrix.org"`
 	// An access token of the account that posts.
@@ -39,26 +40,26 @@ func (m MatrixReceiver) Name() string {
 	return reflect.TypeOf(m).Name()
 }
 
-func (m MatrixReceiver) info() moduleInfo {
-	info := moduleInfo{
-		block:     "Matrix",
-		required:  []string{"Homeserver", "AccessToken", "RoomID"},
-		addresses: []textSetting{{"Homeserver", m.Homeserver}},
-		templates: []templateSetting{{textSetting: textSetting{"MessageGoTemplate", m.MessageGoTemplate}}},
+func (m MatrixReceiver) Info() core.ModuleInfo {
+	info := core.ModuleInfo{
+		Block:     "Matrix",
+		Required:  []string{"Homeserver", "AccessToken", "RoomID"},
+		Addresses: []core.TextSetting{{Name: "Homeserver", Value: m.Homeserver}},
+		Templates: []core.TemplateSetting{{TextSetting: core.TextSetting{Name: "MessageGoTemplate", Value: m.MessageGoTemplate}}},
 	}
 	if m.RoomID != "" && !strings.HasPrefix(m.RoomID, "!") {
-		info.problems = []error{fmt.Errorf("%s: RoomID %q is not a room ID (a room ID starts with an exclamation mark)", info.block, m.RoomID)}
+		info.Problems = []error{fmt.Errorf("%s: RoomID %q is not a room ID (a room ID starts with an exclamation mark)", info.Block, m.RoomID)}
 	}
 	return info
 }
 
-func (m *MatrixReceiver) secrets() []secretSetting {
-	return []secretSetting{{"AccessToken", &m.AccessToken}}
+func (m *MatrixReceiver) Secrets() []core.SecretSetting {
+	return []core.SecretSetting{{Name: "AccessToken", Value: &m.AccessToken}}
 }
 
-func (m *MatrixReceiver) setDefaults() {
+func (m *MatrixReceiver) SetDefaults() {
 	if m.Configured() {
-		setIfUnset(&m.MessageGoTemplate, defaultTextTemplate)
+		core.SetIfUnset(&m.MessageGoTemplate, core.DefaultTextTemplate)
 	}
 }
 
@@ -66,8 +67,8 @@ func (m MatrixReceiver) Configured() bool {
 	return m.Homeserver != "" && m.AccessToken != "" && m.RoomID != ""
 }
 
-// put sends content to a path under the room and reads the event ID.
-func (m MatrixReceiver) put(content any, path ...string) (string, error) {
+// Put sends content to a path under the room and reads the event ID.
+func (m MatrixReceiver) Put(content any, path ...string) (string, error) {
 	body, err := json.Marshal(content)
 	if err != nil {
 		return "", err
@@ -80,23 +81,23 @@ func (m MatrixReceiver) put(content any, path ...string) (string, error) {
 	for _, p := range path {
 		elements = append(elements, url.PathEscape(p))
 	}
-	req, err := newRequest(http.MethodPut, address.JoinPath(elements...).String(), bytes.NewReader(body)) // #nosec G125 -- escaped, and an ID starts with ! or $ or is hex
+	req, err := core.NewRequest(http.MethodPut, address.JoinPath(elements...).String(), bytes.NewReader(body)) // #nosec G125 -- escaped, and an ID starts with ! or $ or is hex
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+m.AccessToken)
-	reply, _, err := doRequest(req, replyLimit)
+	reply, _, err := core.DoRequest(req, core.ReplyLimit)
 	var response struct {
 		EventID    string `json:"event_id"`
 		Code       string `json:"errcode"`
 		RetryAfter int    `json:"retry_after_ms"`
 	}
 	decodeErr := json.Unmarshal(reply, &response)
-	var status *statusError
+	var status *core.StatusError
 	switch {
-	case errors.As(err, &status) && status.code == http.StatusTooManyRequests:
-		return "", &RetriableError{Err: err, RetryAfter: max(status.retryAfter, time.Duration(response.RetryAfter)*time.Millisecond)}
+	case errors.As(err, &status) && status.Code == http.StatusTooManyRequests:
+		return "", &core.RetriableError{Err: err, RetryAfter: max(status.RetryAfter, time.Duration(response.RetryAfter)*time.Millisecond)}
 	case errors.As(err, &status) && response.Code != "":
 		return "", fmt.Errorf("%w: %s", err, response.Code)
 	case err != nil:
@@ -115,8 +116,8 @@ func transaction(v any) (string, error) {
 	return hex.EncodeToString(sum[:]), err
 }
 
-func (m MatrixReceiver) Send(_ *store, d Delivery) (string, error) {
-	text, err := renderTemplate(m.Name(), cmp.Or(m.MessageGoTemplate, defaultTextTemplate), d.Message)
+func (m MatrixReceiver) Send(_ *core.Store, d core.Delivery) (string, error) {
+	text, err := core.RenderTemplate(m.Name(), cmp.Or(m.MessageGoTemplate, core.DefaultTextTemplate), d.Message)
 	if err != nil {
 		return "", err
 	}
@@ -127,8 +128,8 @@ func (m MatrixReceiver) Send(_ *store, d Delivery) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	log.Debug(Content("%s: calling receiver", m.Name()))
-	return m.put(map[string]any{
+	log.Debug(core.Content("%s: calling receiver", m.Name()))
+	return m.Put(map[string]any{
 		"msgtype":        "m.text",
 		"body":           text,
 		"format":         "org.matrix.custom.html",
@@ -139,7 +140,7 @@ func (m MatrixReceiver) Send(_ *store, d Delivery) (string, error) {
 }
 
 // Delete redacts a message.
-func (m MatrixReceiver) Delete(_ *store, postID string) error {
+func (m MatrixReceiver) Delete(_ *core.Store, postID string) error {
 	if !strings.HasPrefix(postID, "$") {
 		return fmt.Errorf("%q is not a Matrix event ID (they start with a dollar sign, so quote it for the shell)", postID)
 	}
@@ -147,6 +148,6 @@ func (m MatrixReceiver) Delete(_ *store, postID string) error {
 	if err != nil {
 		return err
 	}
-	_, err = m.put(struct{}{}, "redact", postID, txn)
+	_, err = m.Put(struct{}{}, "redact", postID, txn)
 	return err
 }

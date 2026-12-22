@@ -1,11 +1,17 @@
-package main
+package core_test
 
-import "testing"
+import (
+	"testing"
 
-func common(t *testing.T, m APMessage, want map[string]any) {
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
+)
+
+func common(t *testing.T, m core.APMessage, want map[string]any) {
 	t.Helper()
 	for key, value := range want {
-		if got, ok := m[ACARSProcessorPrefix+key]; !ok || got != value {
+		if got, ok := m[core.ACARSProcessorPrefix+key]; !ok || got != value {
 			t.Errorf("%s = %#v, want %#v", key, got, value)
 		}
 	}
@@ -13,8 +19,8 @@ func common(t *testing.T, m APMessage, want map[string]any) {
 
 // The decoder's fields are kept, under the names fixed in issue #8 (D2, E6).
 func TestACARSKeepsDecoderFields(t *testing.T) {
-	useConfig(t, Config{})
-	m := decodeACARS(t, `{"label":"H1","block_id":"3","msgno":"M01A","assstat":"complete","more":true,
+	testutil.UseConfig(t, config.Config{})
+	m := testutil.DecodeACARS(t, `{"label":"H1","block_id":"3","msgno":"M01A","assstat":"complete","more":true,
 		"sublabel":"DF","mfi":"B6","depa":"KAAA","dsta":"KBBB","eta":"1200","gtout":"0900","wloff":"0910",
 		"wlin":"1150","gtin":"1200","icao":11259375,"app":{"ver":"9"},
 		"libacars": {"arinc622": {"msg_type": "made up"}}}`)
@@ -35,13 +41,13 @@ func TestACARSKeepsDecoderFields(t *testing.T) {
 			t.Errorf("no ACARSMessage.%s", key)
 		}
 	}
-	common(t, decodeACARS(t, `{"label":"H1","icao":"abc001"}`).Prepare(), map[string]any{"ICAO": "ABC001", "ARINC622": "", "Libacars": ""})
-	common(t, decodeACARS(t, `{"label":"H1","icao":"nonsense"}`).Prepare(), map[string]any{"ICAO": ""})
+	common(t, testutil.DecodeACARS(t, `{"label":"H1","icao":"abc001"}`).Prepare(), map[string]any{"ICAO": "ABC001", "ARINC622": "", "Libacars": ""})
+	common(t, testutil.DecodeACARS(t, `{"label":"H1","icao":"nonsense"}`).Prepare(), map[string]any{"ICAO": ""})
 }
 
 func TestVDLM2KeepsDecoderFields(t *testing.T) {
-	useConfig(t, Config{})
-	m := decodeVDLM2(t, `{"vdl2":{"noise_level":-48.5,"avlc":{"src":{"addr":"abc001","type":"Aircraft"},
+	testutil.UseConfig(t, config.Config{})
+	m := testutil.DecodeVDLM2(t, `{"vdl2":{"noise_level":-48.5,"avlc":{"src":{"addr":"abc001","type":"Aircraft"},
 		"dst":{"addr":"def002","type":"Ground station"},
 		"acars":{"blk_id":"3","msg_num":"M01","msg_num_seq":"A","sublabel":"DF","mfi":"B6",
 		"reassembly":"complete","arinc622": {"msg_type": "made up"}}}}}`)
@@ -59,7 +65,7 @@ func TestVDLM2KeepsDecoderFields(t *testing.T) {
 		}
 	}
 	// An uplink: the aircraft is the destination.
-	got = decodeVDLM2(t, `{"vdl2":{"avlc":{"src":{"addr":"def002","type":"Ground station"},
+	got = testutil.DecodeVDLM2(t, `{"vdl2":{"avlc":{"src":{"addr":"def002","type":"Ground station"},
 		"dst":{"addr":"abc001","type":"Aircraft"},"xid": {"type": "made up"}}}}`).Prepare()
 	common(t, got, map[string]any{"Kind": "XID", "From": "Tower", "ICAO": "ABC001", "XID": `{"type":"made up"}`})
 }
@@ -74,7 +80,7 @@ func TestMessageKind(t *testing.T) {
 		`{"avlc":{"frame_type":"S"}}`:                                "",
 		`{"avlc":{"acars":null}}`:                                    "",
 	} {
-		m := decodeVDLM2(t, `{"vdl2":`+data+`}`)
+		m := testutil.DecodeVDLM2(t, `{"vdl2":`+data+`}`)
 		if m.Kind != want || m.HasACARS != (want == "ACARS") {
 			t.Errorf("%s: kind %q, has ACARS %t, want %q", data, m.Kind, m.HasACARS, want)
 		}
@@ -89,7 +95,7 @@ func TestMessageDirection(t *testing.T) {
 		`{"label":"H1","flight":"XX0001","msgno":"M01A"}`:             "Aircraft",
 		`{"label":"H1","flight":"XX0001"}`:                            "Tower",
 	} {
-		if got := decodeACARS(t, data).From; got != want {
+		if got := testutil.DecodeACARS(t, data).From; got != want {
 			t.Errorf("%s: From %q, want %q", data, got, want)
 		}
 	}
@@ -99,7 +105,7 @@ func TestMessageDirection(t *testing.T) {
 		`{"acars":{"blk_id":"A","flight":"XX0001"}}`:               "Tower",
 		`{"acars":{"blk_id":"7"}}`:                                 "Aircraft",
 	} {
-		if got := decodeVDLM2(t, `{"vdl2":{"avlc":`+data+`}}`).From; got != want {
+		if got := testutil.DecodeVDLM2(t, `{"vdl2":{"avlc":`+data+`}}`).From; got != want {
 			t.Errorf("%s: From %q, want %q", data, got, want)
 		}
 	}
@@ -107,13 +113,13 @@ func TestMessageDirection(t *testing.T) {
 
 // The computed fields are stored, so a reloaded backlog row keeps them.
 func TestComputedFieldsAreStored(t *testing.T) {
-	newTestDB(t)
-	m := decodeVDLM2(t, `{"vdl2":{"avlc":{"src":{"addr":"ABC001","type":"Aircraft"},"acars":{"more":true}}}}`)
-	if err := db.Create(&m).Error; err != nil {
+	testutil.NewTestDB(t)
+	m := testutil.DecodeVDLM2(t, `{"vdl2":{"avlc":{"src":{"addr":"ABC001","type":"Aircraft"},"acars":{"more":true}}}}`)
+	if err := core.DB.Create(&m).Error; err != nil {
 		t.Fatal(err)
 	}
-	var got VDLM2Message
-	if err := db.First(&got, m.ID).Error; err != nil {
+	var got core.VDLM2Message
+	if err := core.DB.First(&got, m.ID).Error; err != nil {
 		t.Fatal(err)
 	}
 	if !got.HasACARS || got.Kind != "ACARS" || got.From != "Aircraft" || got.ICAO != "ABC001" || !got.Partial {
@@ -122,15 +128,15 @@ func TestComputedFieldsAreStored(t *testing.T) {
 }
 
 func TestUnixTimestampMs(t *testing.T) {
-	useConfig(t, Config{})
-	key := ACARSProcessorPrefix + "UnixTimestampMs"
+	testutil.UseConfig(t, config.Config{})
+	key := core.ACARSProcessorPrefix + "UnixTimestampMs"
 	for name, tc := range map[string]struct {
-		m    APMessage
+		m    core.APMessage
 		want int64
 	}{
-		"acars":       {decodeACARS(t, `{"timestamp":1750000000.2569}`).Prepare(), 1750000000257},
-		"vdlm2":       {decodeVDLM2(t, `{"vdl2":{"t":{"sec":1750000000,"usec":256900}}}`).Prepare(), 1750000000256},
-		"acars unset": {decodeACARS(t, `{}`).Prepare(), 0},
+		"acars":       {testutil.DecodeACARS(t, `{"timestamp":1750000000.2569}`).Prepare(), 1750000000257},
+		"vdlm2":       {testutil.DecodeVDLM2(t, `{"vdl2":{"t":{"sec":1750000000,"usec":256900}}}`).Prepare(), 1750000000256},
+		"acars unset": {testutil.DecodeACARS(t, `{}`).Prepare(), 0},
 	} {
 		if got := tc.m[key]; got != tc.want {
 			t.Errorf("%s: %v, want %d", name, got, tc.want)
@@ -139,17 +145,17 @@ func TestUnixTimestampMs(t *testing.T) {
 }
 
 func TestEachSourceSelectsItsOwnFields(t *testing.T) {
-	p := ACARSProcessorPrefix
-	var c Config
+	p := core.ACARSProcessorPrefix
+	var c config.Config
 	c.ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields = []string{p + "Label"}
 	c.ACARSProcessorSettings.ACARSHub.VDLM2.SelectedFields = []string{p + "MessageText"}
-	useConfig(t, c)
+	testutil.UseConfig(t, c)
 	for name, tc := range map[string]struct {
-		m    APMessage
+		m    core.APMessage
 		want string
 	}{
-		"acars": {decodeACARS(t, `{}`).Prepare(), p + "Label"},
-		"vdlm2": {decodeVDLM2(t, `{}`).Prepare(), p + "MessageText"},
+		"acars": {testutil.DecodeACARS(t, `{}`).Prepare(), p + "Label"},
+		"vdlm2": {testutil.DecodeVDLM2(t, `{}`).Prepare(), p + "MessageText"},
 	} {
 		if _, ok := tc.m[tc.want]; !ok || len(tc.m) != 1 {
 			t.Errorf("%s: fields = %v, want only %s", name, tc.m, tc.want)
@@ -160,24 +166,24 @@ func TestEachSourceSelectsItsOwnFields(t *testing.T) {
 func TestMessageTextIsNormalised(t *testing.T) {
 	const raw = `"  one\r\ntwo\rthree\u0000\u0007\u001b\u007f\u0085\tfour \n "`
 	const want = "one\ntwo\nthree\tfour"
-	if got := decodeACARS(t, `{"text":`+raw+`}`).MessageText; got != want {
+	if got := testutil.DecodeACARS(t, `{"text":`+raw+`}`).MessageText; got != want {
 		t.Errorf("acars: %q", got)
 	}
-	if got := decodeVDLM2(t, `{"vdl2":{"avlc":{"acars":{"msg_text":`+raw+`}}}}`).VDL2.AVLC.ACARS.MessageText; got != want {
+	if got := testutil.DecodeVDLM2(t, `{"vdl2":{"avlc":{"acars":{"msg_text":`+raw+`}}}}`).VDL2.AVLC.ACARS.MessageText; got != want {
 		t.Errorf("vdlm2: %q", got)
 	}
 }
 
 // Both kinds drop all the periods that pad a tail code.
 func TestTailCodePeriods(t *testing.T) {
-	useConfig(t, Config{})
-	var v VDLM2Message
+	testutil.UseConfig(t, config.Config{})
+	var v core.VDLM2Message
 	v.VDL2.AVLC.ACARS.Registration = "...N00001"
-	for kind, m := range map[string]APMessage{
-		"acars": ACARSMessage{AircraftTailCode: "...N00001"}.Prepare(),
+	for kind, m := range map[string]core.APMessage{
+		"acars": core.ACARSMessage{AircraftTailCode: "...N00001"}.Prepare(),
 		"vdlm2": v.Prepare(),
 	} {
-		if got := m[ACARSProcessorPrefix+"TailCode"]; got != "N00001" {
+		if got := m[core.ACARSProcessorPrefix+"TailCode"]; got != "N00001" {
 			t.Errorf("%s: TailCode = %q", kind, got)
 		}
 	}

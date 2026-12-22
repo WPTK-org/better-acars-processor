@@ -24,3 +24,7 @@ linters:
       - path: _test\.go
         linters:
           - gosec
+      # Only tests import it.
+      - path: internal/testutil/
+        linters:
+          - gosec

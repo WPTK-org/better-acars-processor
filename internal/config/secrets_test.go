@@ -1,14 +1,18 @@
-package main
+package config_test
 
 import (
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 func TestSecretsFromFiles(t *testing.T) {
-	useConfig(t, Config{})
+	testutil.UseConfig(t, config.Config{})
 	dir := t.TempDir()
 	for name, contents := range map[string]string{
 		"hook": "http://example.invalid/hook\n",
@@ -18,11 +22,11 @@ func TestSecretsFromFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	old := configFilePath
-	t.Cleanup(func() { configFilePath = old })
-	configFilePath = filepath.Join(dir, "config.yaml")
+	old := core.ConfigFilePath
+	t.Cleanup(func() { core.ConfigFilePath = old })
+	core.ConfigFilePath = filepath.Join(dir, "config.yaml")
 	// One path is absolute, the other relative to the config file.
-	err := os.WriteFile(configFilePath, []byte(`
+	err := os.WriteFile(core.ConfigFilePath, []byte(`
 ACARSProcessorSettings:
   Database: {SQLiteDatabasePath: "file:some.db?mode=memory"}
 Steps:
@@ -34,10 +38,10 @@ Steps:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadConfig(); err != nil {
+	if _, err := config.LoadConfig(); err != nil {
 		t.Fatal(err)
 	}
-	send := config.Steps[0].Send
+	send := config.Active.Steps[0].Send
 	if send.Discord.URL != "http://example.invalid/hook" || send.NewRelic.APIKey != "made-up-key" || send.Webhook.Headers[0].Value != "made-up-key" {
 		t.Errorf("got %q, %q, %q", send.Discord.URL, send.NewRelic.APIKey, send.Webhook.Headers[0].Value)
 	}
@@ -45,17 +49,17 @@ Steps:
 	if got := send.Webhook.PayloadGoTemplate; got != "file:key" {
 		t.Errorf("template = %q", got)
 	}
-	if got := Settings.Database.SQLiteDatabasePath; got != "file:some.db?mode=memory" {
+	if got := core.Settings.Database.SQLiteDatabasePath; got != "file:some.db?mode=memory" {
 		t.Errorf("database path = %q", got)
 	}
 }
 
 func TestUnreadableSecretNamesTheField(t *testing.T) {
-	useConfig(t, Config{})
-	old := configFilePath
-	t.Cleanup(func() { configFilePath = old })
-	configFilePath = writeConfig(t, "Steps:\n  - Send: {Discord: {URL: \"file:SECRET-not-there\"}}\n")
-	_, err := LoadConfig()
+	testutil.UseConfig(t, config.Config{})
+	old := core.ConfigFilePath
+	t.Cleanup(func() { core.ConfigFilePath = old })
+	core.ConfigFilePath = testutil.WriteConfig(t, "Steps:\n  - Send: {Discord: {URL: \"file:SECRET-not-there\"}}\n")
+	_, err := config.LoadConfig()
 	if err == nil || !strings.Contains(err.Error(), "step 1: Discord: URL") {
 		t.Fatalf("error = %v", err)
 	}

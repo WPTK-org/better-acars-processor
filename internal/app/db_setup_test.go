@@ -1,4 +1,4 @@
-package main
+package app_test
 
 import (
 	"os"
@@ -6,16 +6,22 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
-func setupDatabase(t *testing.T, c ACARSProcessorDatabaseConfig) error {
+func setupDatabase(t *testing.T, c core.ACARSProcessorDatabaseConfig) error {
 	t.Helper()
-	oldConfig, oldDB, oldPath := config, db, sqlitePath
-	t.Cleanup(func() { config, db, sqlitePath = oldConfig, oldDB, oldPath })
-	Settings.Database = c
-	err := InitDatabase()
+	oldConfig, oldDB, oldPath := config.Active, core.DB, core.SqlitePath
+	t.Cleanup(func() { config.Active, core.DB, core.SqlitePath = oldConfig, oldDB, oldPath })
+	core.Settings.Database = c
+	err := core.InitDatabase()
 	if err == nil {
-		sqlDB, dbErr := db.DB()
+		sqlDB, dbErr := core.DB.DB()
 		if dbErr != nil {
 			t.Fatal(dbErr)
 		}
@@ -26,15 +32,15 @@ func setupDatabase(t *testing.T, c ACARSProcessorDatabaseConfig) error {
 
 func TestDatabaseType(t *testing.T) {
 	for name, c := range map[string]struct {
-		config ACARSProcessorDatabaseConfig
+		config core.ACARSProcessorDatabaseConfig
 		ok     bool
 	}{
-		"empty":   {ACARSProcessorDatabaseConfig{Enabled: true, SQLiteDatabasePath: ":memory:"}, true},
-		"sqlite":  {ACARSProcessorDatabaseConfig{Enabled: true, Type: "sqlite", SQLiteDatabasePath: ":memory:"}, true},
-		"unknown": {ACARSProcessorDatabaseConfig{Enabled: true, Type: "postgres", SQLiteDatabasePath: ":memory:"}, false},
+		"empty":   {core.ACARSProcessorDatabaseConfig{Enabled: true, SQLiteDatabasePath: ":memory:"}, true},
+		"sqlite":  {core.ACARSProcessorDatabaseConfig{Enabled: true, Type: "sqlite", SQLiteDatabasePath: ":memory:"}, true},
+		"unknown": {core.ACARSProcessorDatabaseConfig{Enabled: true, Type: "postgres", SQLiteDatabasePath: ":memory:"}, false},
 		// Disabled means in memory, whatever else is set.
-		"disabled mariadb": {ACARSProcessorDatabaseConfig{Type: "mariadb", ConnectionString: "user:pw@tcp(127.0.0.1:1)/db"}, true},
-		"disabled unknown": {ACARSProcessorDatabaseConfig{Type: "postgres"}, true},
+		"disabled mariadb": {core.ACARSProcessorDatabaseConfig{Type: "mariadb", ConnectionString: "user:pw@tcp(127.0.0.1:1)/db"}, true},
+		"disabled unknown": {core.ACARSProcessorDatabaseConfig{Type: "postgres"}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
@@ -53,7 +59,7 @@ func TestDatabaseType(t *testing.T) {
 func TestSQLiteCreatesFolderAndPrivateFile(t *testing.T) {
 	t.Chdir(t.TempDir())
 	path := filepath.Join("data", "sub", "messages.db")
-	if err := setupDatabase(t, ACARSProcessorDatabaseConfig{Enabled: true, SQLiteDatabasePath: path}); err != nil {
+	if err := setupDatabase(t, core.ACARSProcessorDatabaseConfig{Enabled: true, SQLiteDatabasePath: path}); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(path)
@@ -68,7 +74,7 @@ func TestSQLiteCreatesFolderAndPrivateFile(t *testing.T) {
 
 func TestSQLiteDefaultPath(t *testing.T) {
 	t.Chdir(t.TempDir())
-	if err := setupDatabase(t, ACARSProcessorDatabaseConfig{Enabled: true}); err != nil {
+	if err := setupDatabase(t, core.ACARSProcessorDatabaseConfig{Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat("messages.db"); err != nil {
@@ -77,7 +83,7 @@ func TestSQLiteDefaultPath(t *testing.T) {
 }
 
 func TestMariaDBDSN(t *testing.T) {
-	got, err := mariaDBDSN("user_name:pa?ss#wd@tcp(127.0.0.1:3306)/dbname?charset=utf8mb4")
+	got, err := core.MariaDBDSN("user_name:pa?ss#wd@tcp(127.0.0.1:3306)/dbname?charset=utf8mb4")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,11 +93,11 @@ func TestMariaDBDSN(t *testing.T) {
 		}
 	}
 	// The error must not repeat the connection string.
-	_, err = mariaDBDSN("user:SECRET@tcp(127.0.0.1:3306")
+	_, err = core.MariaDBDSN("user:SECRET@tcp(127.0.0.1:3306")
 	if err == nil || strings.Contains(err.Error(), "SECRET") {
 		t.Errorf("error = %v", err)
 	}
-	if err := setupDatabase(t, ACARSProcessorDatabaseConfig{Enabled: true, Type: "mysql"}); err == nil {
+	if err := setupDatabase(t, core.ACARSProcessorDatabaseConfig{Enabled: true, Type: "mysql"}); err == nil {
 		t.Error("no error without a connection string")
 	}
 }
@@ -99,17 +105,17 @@ func TestMariaDBDSN(t *testing.T) {
 // With the database off, messages still go to the in-memory database, so the
 // similarity filter can compare with earlier ones.
 func TestDisabledDatabaseKeepsHistory(t *testing.T) {
-	useConfig(t, Config{})
-	newTestDB(t)
-	q := newMessageQueue(10)
-	readStdin(strings.NewReader(line(madeUpACARS, "MADE UP ACARS HISTORY")+line(madeUpVDLM2, "ANOTHER FROM VDL")), q)
-	runWorkers(t, q.messages, newPipeline(config.Steps, newStore()).process)
+	testutil.UseConfig(t, config.Config{})
+	testutil.NewTestDB(t)
+	q := app.NewMessageQueue(10)
+	app.ReadStdin(strings.NewReader(line(madeUpACARS, "MADE UP ACARS HISTORY")+line(madeUpVDLM2, "ANOTHER FROM VDL")), q)
+	runWorkers(t, q.Messages, app.NewPipeline(config.Active.Steps, core.NewStore()).Process)
 	waitProcessed(t, 1, 1)
 
-	f := BuiltinFilter{}
+	f := filters.BuiltinFilter{}
 	f.PreviousMessageSimilarity.Similarity = 0.9
 	for _, text := range []string{"MADE UP ACARS HISTORY", "ANOTHER FROM VDL"} {
-		filtered, _, err := f.Filter(nil, APMessage{ACARSProcessorPrefix + "MessageText": text})
+		filtered, _, err := f.Filter(nil, core.APMessage{core.ACARSProcessorPrefix + "MessageText": text})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"bytes"
@@ -51,7 +51,7 @@ func (i *flexICAO) UnmarshalJSON(b []byte) error {
 		if err := json.Unmarshal(b, &s); err != nil {
 			return err
 		}
-		*i = flexICAO(icaoAddress(s))
+		*i = flexICAO(ICAOAddress(s))
 		return nil
 	}
 	if n, err := strconv.ParseUint(string(b), 10, 24); err == nil {
@@ -60,8 +60,8 @@ func (i *flexICAO) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// icaoAddress returns s in upper case if it is six hex digits, and "" if not.
-func icaoAddress(s string) string {
+// ICAOAddress returns s in upper case if it is six hex digits, and "" if not.
+func ICAOAddress(s string) string {
 	s = strings.ToUpper(strings.TrimSpace(s))
 	if len(s) != 6 || strings.Trim(s, "0123456789ABCDEF") != "" {
 		return ""
@@ -71,19 +71,19 @@ func icaoAddress(s string) string {
 
 // The values of the Kind field. A frame that carries nothing has no kind.
 const (
-	kindACARS = "ACARS"
-	kindCPDLC = "CPDLC"
-	kindADSC  = "ADS-C"
+	KindACARS = "ACARS"
+	KindCPDLC = "CPDLC"
+	KindADSC  = "ADS-C"
 	kindXID   = "XID"
 	kindX25   = "X25"
 )
 
-var messageKinds = []string{kindACARS, kindCPDLC, kindADSC, kindXID, kindX25}
+var MessageKinds = []string{KindACARS, KindCPDLC, KindADSC, kindXID, kindX25}
 
 // The values of the From field.
 const (
-	fromAircraft = "Aircraft"
-	fromTower    = "Tower"
+	FromAircraft = "Aircraft"
+	FromTower    = "Tower"
 )
 
 // direction tells who sent a block: aircraft number theirs with a digit and
@@ -93,15 +93,15 @@ func direction(blockID, flight, messageNumber string) string {
 	if blockID != "" {
 		switch r := rune(blockID[0]); {
 		case unicode.IsDigit(r):
-			return fromAircraft
+			return FromAircraft
 		case unicode.IsLetter(r):
-			return fromTower
+			return FromTower
 		}
 	}
 	if flight != "" && messageNumber != "" {
-		return fromAircraft
+		return FromAircraft
 	}
-	return fromTower
+	return FromTower
 }
 
 // isPartial tells whether a block's text is less than a whole message, from the
@@ -136,9 +136,9 @@ func x25Kind(x25 jsonText) string {
 				if object, ok := v.(map[string]any); !ok || object["err"] != true {
 					switch {
 					case strings.HasPrefix(key, "cpdlc"):
-						found[kindCPDLC] = true
+						found[KindCPDLC] = true
 					case strings.HasPrefix(key, "adsc"):
-						found[kindADSC] = true
+						found[KindADSC] = true
 					}
 				}
 				walk(v)
@@ -146,7 +146,7 @@ func x25Kind(x25 jsonText) string {
 		}
 	}
 	walk(tree)
-	for _, kind := range []string{kindCPDLC, kindADSC} {
+	for _, kind := range []string{KindCPDLC, KindADSC} {
 		if found[kind] {
 			return kind
 		}

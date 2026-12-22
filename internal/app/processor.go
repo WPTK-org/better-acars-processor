@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"context"
@@ -10,36 +10,40 @@ import (
 	"sync"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
 	"github.com/fatih/color"
 	log "github.com/sirupsen/logrus"
 )
 
-// filterAction is the word for what happened to a message. It is coloured when
+// FilterAction is the word for what happened to a message. It is coloured when
 // it is logged: at start there is no config to say whether to.
-func filterAction(filtered bool) string {
+func FilterAction(filtered bool) string {
 	if filtered {
-		return Custom(color.New(color.FgYellow), "filtered")
+		return core.Custom(color.New(color.FgYellow), "filtered")
 	}
-	return Custom(color.New(color.FgCyan), "finished")
+	return core.Custom(color.New(color.FgCyan), "finished")
 }
 
-// processor handles one message. unsent means a send failed that is worth
+// Processor handles one message. unsent means a send failed that is worth
 // trying again later.
-type processor func(APMessageQeueueItem) (unsent bool)
+type Processor func(core.APMessageQeueueItem) (unsent bool)
 
-// startWorkers runs the workers, which call process with each queued message
+// StartWorkers runs the workers, which call process with each queued message
 // until ctx is cancelled.
-func startWorkers(ctx context.Context, running *sync.WaitGroup, apm chan APMessageQeueueItem, process processor) {
-	for range Settings.ACARSHub.MaxConcurrentRequests {
-		running.Go(func() { work(ctx, apm, process) })
+func StartWorkers(ctx context.Context, running *sync.WaitGroup, apm chan core.APMessageQeueueItem, process Processor) {
+	for range core.Settings.ACARSHub.MaxConcurrentRequests {
+		running.Go(func() { Work(ctx, apm, process) })
 	}
 }
 
-// work is one worker. A stop (ctx) lets it finish its message; shutdownContext
+// Work is one worker. A stop (ctx) lets it finish its message; shutdownContext
 // is what cancels that too.
-func work(ctx context.Context, apm chan APMessageQeueueItem, process processor) {
-	for ctx.Err() == nil && shutdownContext.Err() == nil {
-		var message APMessageQeueueItem
+func Work(ctx context.Context, apm chan core.APMessageQeueueItem, process Processor) {
+	for ctx.Err() == nil && core.ShutdownContext.Err() == nil {
+		var message core.APMessageQeueueItem
 		var open bool
 		select {
 		case <-ctx.Done():
@@ -47,29 +51,29 @@ func work(ctx context.Context, apm chan APMessageQeueueItem, process processor) 
 		case message, open = <-apm:
 		}
 		// Both may have been ready, and the select picks either.
-		if !open || ctx.Err() != nil || shutdownContext.Err() != nil {
+		if !open || ctx.Err() != nil || core.ShutdownContext.Err() != nil {
 			return
 		}
-		*message.Message.row().started = time.Now()
+		*message.Message.Row().Started = time.Now()
 		unsent := recoverProcessing(message, process)
 		// A stop cancels the sends, so leave the message for the next start.
-		if shutdownContext.Err() != nil {
+		if core.ShutdownContext.Err() != nil {
 			return
 		}
 		if unsent && keepForNextStart(message.Message) {
 			continue
 		}
 		// Also after a panic, so the message is not tried again at every start.
-		markProcessed(message)
+		MarkProcessed(message)
 	}
 }
 
 // recoverProcessing keeps a panic on one message from ending the program.
-func recoverProcessing(message APMessageQeueueItem, process processor) (unsent bool) {
+func recoverProcessing(message core.APMessageQeueueItem, process Processor) (unsent bool) {
 	defer func() {
 		if r := recover(); r != nil {
-			panics.Add(1)
-			log.Error(Attention("panic while processing a message, skipping it: %v\n%s", r, debug.Stack()))
+			Panics.Add(1)
+			log.Error(core.Attention("panic while processing a message, skipping it: %v\n%s", r, debug.Stack()))
 		}
 	}()
 	return process(message)
@@ -77,42 +81,42 @@ func recoverProcessing(message APMessageQeueueItem, process processor) (unsent b
 
 // pipeline is the steps of a config, ready to run.
 type pipeline struct {
-	steps []pipelineStep
-	state *store
+	steps []config.PipelineStep
+	state *core.Store
 	// Set for a replay or dry run: receivers are not called, and in a replay
 	// neither are annotators.
-	noSend, noAnnotate bool
+	NoSend, noAnnotate bool
 	// Set for a dry replay, which runs the LLM annotator all the same.
 	askModels bool
 	// nil without the HTTP server.
-	feed *messageFeed
+	Feed *MessageFeed
 	// Set when positions are kept.
-	tracks bool
+	Tracks bool
 }
 
-// newPipeline prepares steps to run with the modules' state kept in state.
-func newPipeline(steps []ProcessingStep, state *store) *pipeline {
+// NewPipeline prepares steps to run with the modules' state kept in state.
+func NewPipeline(steps []config.ProcessingStep, state *core.Store) *pipeline {
 	p := &pipeline{state: state}
 	for _, s := range steps {
-		p.steps = append(p.steps, stepKinds(s))
+		p.steps = append(p.steps, config.StepKinds(s))
 	}
 	return p
 }
 
-// process runs one message through the steps.
-func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
+// Process runs one message through the steps.
+func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 	start := time.Now()
 	var id string
 	if message.Message != nil {
-		saved := message.Message.row()
+		saved := message.Message.Row()
 		// Whole seconds: a database may keep no more.
-		id = fmt.Sprintf("%t/%d/%d", saved.ref.vdlm2, saved.ref.id, saved.created.Unix())
+		id = fmt.Sprintf("%t/%d/%d", saved.Ref.VDLM2, saved.Ref.ID, saved.Created.Unix())
 	}
 	var filtered, skipped bool
 	var stoppedStep int
 	var stoppedBy string
 	// Where the message stopped, if it did.
-	stopped := Content(" after all %d steps", len(p.steps))
+	stopped := core.Content(" after all %d steps", len(p.steps))
 	// Set by a step with SkipRemainingFilters.
 	var skipFilters bool
 	// The message has been redacted and nothing added since.
@@ -121,83 +125,83 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 	// was added since.
 	var anonymised bool
 	// What names the aircraft, noted as it turns up, for a step that redacts.
-	var known []identity
-	redacts := slices.ContainsFunc(p.steps, func(s pipelineStep) bool { return s.Redact.Enabled })
+	var known []core.Identity
+	redacts := slices.ContainsFunc(p.steps, func(s config.PipelineStep) bool { return s.Redact.Enabled })
 	if redacts {
-		known = identities(message.APMessage)
+		known = core.Identities(message.APMessage)
 		if message.Message != nil {
-			known = append(known, message.Message.identity())
+			known = append(known, message.Message.Identity())
 		}
 	}
-	seen := message.seen
-	seen.read(message.APMessage)
+	seen := message.Seen
+	seen.Read(message.APMessage)
 	// Iterate through each step and execute every filter, annotator
 	// and receiver.
 	for stepNum, s := range p.steps {
 		// Make it human-friendly
 		stepNum++
 		// s is a copy, so this is this message's alone.
-		s.Filter.LLM.received, s.Annotate.LLM.received = message.since, message.since
-		if s.filters && skipFilters {
-			selectFields(message.APMessage, s.Filter.SelectedFields)
-		} else if s.filters {
-			name, filter, sure, err := s.Filter.run(p.state, message.APMessage, seen)
+		s.Filter.LLM.Received, s.Annotate.LLM.Received = message.Since, message.Since
+		if s.Filters && skipFilters {
+			core.SelectFields(message.APMessage, s.Filter.SelectedFields)
+		} else if s.Filters {
+			name, filter, sure, err := s.Filter.Run(p.state, message.APMessage, seen)
 			skipFilters = s.Filter.SkipRemainingFilters && sure
 			if err != nil {
 				// The filters take FilterOnFailure into account, so we
 				// only warn here.
-				log.Warn(Attention("error filtering with %s in step number %d: %s", name, stepNum, err))
+				log.Warn(core.Attention("error filtering with %s in step number %d: %s", name, stepNum, err))
 			}
 			if filter {
 				filtered = true
 				// The name ends in the reason, which is not for counting.
 				module, _, _ := strings.Cut(name, "(")
-				filteredBy.add(stepModule{stepNum, module})
+				FilteredBy.Add(StepModule{stepNum, module})
 				stoppedStep, stoppedBy = stepNum, module
-				stopped = Content(" in step %d by ", stepNum) + Emphasised(name)
+				stopped = core.Content(" in step %d by ", stepNum) + core.Emphasised(name)
 				break
 			}
 		}
 		// A replay looks nothing up, but a dry one asks the model.
 		annotate := s.Annotate
 		if p.noAnnotate {
-			annotate = AnnotateStep{}
+			annotate = annotators.AnnotateStep{}
 			if p.askModels {
 				annotate.LLM = s.Annotate.LLM
 			}
 		}
-		annotates := s.annotates && slices.ContainsFunc(annotate.modules(), Annotator.Configured)
-		if s.annotates {
+		annotates := s.Annotates && slices.ContainsFunc(annotate.Modules(), core.Annotator.Configured)
+		if s.Annotates {
 			if redacts {
-				message.APMessage[seenKey] = &known
+				message.APMessage[core.SeenKey] = &known
 			}
 			// A hash from an earlier step is no use to a lookup service and is
 			// not sent to one.
-			hashes := APMessage{}
+			hashes := core.APMessage{}
 			if anonymised {
-				for _, name := range identifierFields {
-					if value, ok := message.APMessage[ACARSProcessorPrefix+name]; ok {
-						hashes[ACARSProcessorPrefix+name] = value
-						message.APMessage[ACARSProcessorPrefix+name] = ""
+				for _, name := range receivers.IdentifierFields {
+					if value, ok := message.APMessage[core.ACARSProcessorPrefix+name]; ok {
+						hashes[core.ACARSProcessorPrefix+name] = value
+						message.APMessage[core.ACARSProcessorPrefix+name] = ""
 					}
 				}
 			}
 			message.APMessage = annotate.Annotate(p.state, message.APMessage)
-			delete(message.APMessage, seenKey)
+			delete(message.APMessage, core.SeenKey)
 			for field, value := range hashes {
-				if asText(message.APMessage[field]) == "" {
+				if core.AsText(message.APMessage[field]) == "" {
 					message.APMessage[field] = value
 				}
 			}
 			if redacts {
-				known = append(known, identities(message.APMessage)...)
+				known = append(known, core.Identities(message.APMessage)...)
 			}
 			// The geofence and the tracks keep the aircraft's own name, not
 			// the made-up one a redacted message has.
-			tail, icao := seen.tail, seen.icao
-			seen.read(message.APMessage)
+			tail, icao := seen.Tail, seen.ICAO
+			seen.Read(message.APMessage)
 			if anonymised {
-				seen.tail, seen.icao = tail, icao
+				seen.Tail, seen.ICAO = tail, icao
 			}
 		}
 		if annotates {
@@ -206,101 +210,101 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 		if s.Redact.Enabled {
 			all := slices.Clone(known)
 			for _, id := range known {
-				all = append(all, otherForms(p.state, id.flight)...)
+				all = append(all, receivers.OtherForms(p.state, id.Flight)...)
 			}
-			message.APMessage = s.Redact.apply(message.APMessage, all...)
+			message.APMessage = s.Redact.Apply(message.APMessage, all...)
 			redacted, anonymised = true, true
 		}
-		if s.sends && p.noSend {
+		if s.Sends && p.NoSend {
 			// What a redacting config would post is for its user to read first.
 			if redacted {
-				log.Info(Content("dry run: redacted text in step %d: ", stepNum),
-					Note(GetAPMessageCommonFieldAsString(message.APMessage, "MessageText")))
+				log.Info(core.Content("dry run: redacted text in step %d: ", stepNum),
+					core.Note(core.GetAPMessageCommonFieldAsString(message.APMessage, "MessageText")))
 			}
-			for _, r := range s.Send.modules() {
+			for _, r := range s.Send.Modules() {
 				if r.Configured() {
-					wouldSend.add(r.Name())
-					log.Info(Content("dry run: would send to %s in step %d", r.Name(), stepNum))
+					WouldSend.Add(r.Name())
+					log.Info(core.Content("dry run: would send to %s in step %d", r.Name(), stepNum))
 				}
 			}
-		} else if s.sends {
-			err := s.Send.Send(p.state, Delivery{Message: message.APMessage, Raw: message.Raw, Step: stepNum, ID: id, skipped: &skipped, redacted: redacted, anonymised: anonymised})
+		} else if s.Sends {
+			err := s.Send.Send(p.state, core.Delivery{Message: message.APMessage, Raw: message.Raw, Step: stepNum, ID: id, Skipped: &skipped, Redacted: redacted, Anonymised: anonymised})
 			if err != nil {
-				var pending *pendingError
+				var pending *core.PendingError
 				unsent = unsent || errors.As(err, &pending)
-				log.Warn(Attention("error sending to receivers in step number %d: %s", stepNum, err))
+				log.Warn(core.Attention("error sending to receivers in step number %d: %s", stepNum, err))
 			}
 		}
 	}
 	// Running the message again would post to the receiver the kill switch
 	// skipped, so it is done with now, also when a stop cut a send short.
-	if skipped && (unsent || shutdownContext.Err() != nil) {
-		log.Warn(Attention("the public kill switch skipped a receiver for this message, so the send that failed will not be tried again"))
-		markProcessed(message)
+	if skipped && (unsent || core.ShutdownContext.Err() != nil) {
+		log.Warn(core.Attention("the public kill switch skipped a receiver for this message, so the send that failed will not be tried again"))
+		MarkProcessed(message)
 		unsent = false
 	}
 	if !filtered {
-		finished.Add(1)
+		Finished.Add(1)
 	}
-	p.feed.publish(message.APMessage, stoppedStep, stoppedBy)
-	if p.tracks {
-		recordPosition(seen)
+	p.Feed.Publish(message.APMessage, stoppedStep, stoppedBy)
+	if p.Tracks {
+		RecordPosition(seen)
 	}
-	mt := GetAPMessageCommonFieldAsString(message.APMessage, "MessageText")
+	mt := core.GetAPMessageCommonFieldAsString(message.APMessage, "MessageText")
 	var textPreview string
 	if len(mt) > 0 {
-		textPreview = Content("message ending in \"") +
-			Note(Last20Characters(mt)) +
-			Content("\"")
+		textPreview = core.Content("message ending in \"") +
+			core.Note(core.Last20Characters(mt)) +
+			core.Content("\"")
 
 	} else {
-		textPreview = Content("message with blank or empty message text")
+		textPreview = core.Content("message with blank or empty message text")
 	}
 	log.Info(textPreview,
-		Content(" was "),
-		filterAction(filtered),
+		core.Content(" was "),
+		FilterAction(filtered),
 		stopped,
-		Content(", took "),
-		Note("%.2f seconds", time.Since(start).Seconds()),
-		Content(" to process"),
-		Content(ingestedAgo(message.APMessage, time.Now())))
+		core.Content(", took "),
+		core.Note("%.2f seconds", time.Since(start).Seconds()),
+		core.Content(" to process"),
+		core.Content(core.IngestedAgo(message.APMessage, time.Now())))
 	return unsent
 }
 
 // keepForNextStart leaves a saved message unprocessed, so that the next start
 // sends it again, to every receiver. It reports false when that cannot or will
 // no longer happen.
-func keepForNextStart(message Message) bool {
-	saved := message.row()
-	if !Settings.Database.Enabled || saved.ref.id == 0 {
+func keepForNextStart(message core.Message) bool {
+	saved := message.Row()
+	if !core.Settings.Database.Enabled || saved.Ref.ID == 0 {
 		return false
 	}
-	*saved.sendAttempts++
-	if *saved.sendAttempts >= maxSendStarts {
-		log.Error(Attention("a message could not be sent at %d starts, giving up on it", *saved.sendAttempts))
+	*saved.SendAttempts++
+	if *saved.SendAttempts >= core.MaxSendStarts {
+		log.Error(core.Attention("a message could not be sent at %d starts, giving up on it", *saved.SendAttempts))
 		updateSaved(message)
 		return false
 	}
-	log.Warn(Attention("a message could not be sent, trying again at the next start"))
+	log.Warn(core.Attention("a message could not be sent, trying again at the next start"))
 	updateSaved(message)
 	return true
 }
 
-// markProcessed records that a saved message has been handled.
-func markProcessed(item APMessageQeueueItem) {
-	saved := item.Message.row()
-	if saved.ref.id == 0 {
+// MarkProcessed records that a saved message has been handled.
+func MarkProcessed(item core.APMessageQeueueItem) {
+	saved := item.Message.Row()
+	if saved.Ref.ID == 0 {
 		return
 	}
-	*saved.finished = time.Now()
-	*saved.processed = true
+	*saved.Finished = time.Now()
+	*saved.Processed = true
 	updateSaved(item.Message)
 }
 
 // updateSaved writes a saved message back, empty and false values too, which
 // Updates alone would skip.
-func updateSaved(message Message) {
-	if err := db.Select("*").Updates(message).Error; err != nil {
-		log.Error(Attention("unable to update a saved message: %v", err))
+func updateSaved(message core.Message) {
+	if err := core.DB.Select("*").Updates(message).Error; err != nil {
+		log.Error(core.Attention("unable to update a saved message: %v", err))
 	}
 }

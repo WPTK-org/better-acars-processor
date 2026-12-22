@@ -1,4 +1,4 @@
-package main
+package receivers_test
 
 import (
 	"bufio"
@@ -7,6 +7,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 // tcpLines listens on loopback and gives every line received, and the accepted
@@ -56,9 +62,9 @@ func receive[T any](t *testing.T, from chan T) (value T) {
 	return value
 }
 
-func forward(t *testing.T, f ForwardReceiver, s *store, raw string) {
+func forward(t *testing.T, f receivers.ForwardReceiver, s *core.Store, raw string) {
 	t.Helper()
-	d := Delivery{Message: receivedMessage(), Raw: []byte(raw)}
+	d := core.Delivery{Message: testutil.ReceivedMessage(), Raw: []byte(raw)}
 	if _, err := f.Send(s, d); err != nil {
 		t.Fatal(err)
 	}
@@ -68,9 +74,9 @@ func forward(t *testing.T, f ForwardReceiver, s *store, raw string) {
 // a line already marked is not.
 func TestForwardReceiver(t *testing.T) {
 	address, lines, _ := tcpLines(t)
-	state := newStore()
-	t.Cleanup(state.close)
-	f := ForwardReceiver{Address: address}
+	state := core.NewStore()
+	t.Cleanup(state.Close)
+	f := receivers.ForwardReceiver{Address: address}
 	for raw, want := range map[string]string{
 		`{"vdl2":{"app":{"name":"d","proxied":true},"freq":136975000,"sig_level":-21.50,"big":12345678901234567890}}`: `{"vdl2":{"app":{"forwarded_by":["better-acars-processor"],"name":"d","proxied":true},"big":12345678901234567890,"freq":136975000,"sig_level":-21.50}}`,
 		`{"timestamp":1760000000.500,"text":"<a & b>"}`:                                                               `{"app":{"forwarded_by":["better-acars-processor"]},"text":"<a & b>","timestamp":1760000000.500}`,
@@ -83,7 +89,7 @@ func TestForwardReceiver(t *testing.T) {
 	}
 	// Neither of these two arrives before the one that follows them.
 	forward(t, f, state, `{"app":{"forwarded_by":["better-acars-processor"]},"label":"Q0"}`)
-	forward(t, ForwardReceiver{Address: address, InstanceID: "me"}, state, `{"vdl2":{"app":{"forwarded_by":["me"]}}}`)
+	forward(t, receivers.ForwardReceiver{Address: address, InstanceID: "me"}, state, `{"vdl2":{"app":{"forwarded_by":["me"]}}}`)
 	forward(t, f, state, `{"label":"last"}`)
 	if got := receive(t, lines); !strings.Contains(got, "last") {
 		t.Errorf("a line that should have been kept back arrived: %s", got)
@@ -93,16 +99,16 @@ func TestForwardReceiver(t *testing.T) {
 // A peer that restarts gets the next message on a new connection.
 func TestForwardReconnects(t *testing.T) {
 	address, lines, conns := tcpLines(t)
-	state := newStore()
-	t.Cleanup(state.close)
-	f := ForwardReceiver{Address: address}
+	state := core.NewStore()
+	t.Cleanup(state.Close)
+	f := receivers.ForwardReceiver{Address: address}
 	forward(t, f, state, `{"label":"1"}`)
 	receive(t, lines)
 	first := receive(t, conns)
-	ours := keep(state, forwardKey{"tcp", address}, func() *forwardConn { return nil })
+	ours := core.Keep(state, receivers.ForwardKey{Protocol: "tcp", Address: address}, func() *receivers.ForwardConn { return nil })
 	_ = first.Close()
 	// Until the reader has seen the close.
-	for deadline := time.Now().Add(5 * time.Second); !ours.lost(); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(5 * time.Second); !ours.Lost(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the close was not noticed")
 		}
@@ -120,9 +126,9 @@ func TestForwardUDP(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = socket.Close() })
-	state := newStore()
-	t.Cleanup(state.close)
-	forward(t, ForwardReceiver{Address: socket.LocalAddr().String(), Protocol: "udp"}, state, `{"label":"Q0"}`)
+	state := core.NewStore()
+	t.Cleanup(state.Close)
+	forward(t, receivers.ForwardReceiver{Address: socket.LocalAddr().String(), Protocol: "udp"}, state, `{"label":"Q0"}`)
 	buffer := make([]byte, 2000)
 	if err := socket.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
@@ -147,7 +153,7 @@ func TestForwardIsChecked(t *testing.T) {
 		{":5550", "", false},
 		{"127.0.0.1:5550", "mqtt", false},
 	} {
-		err := checkOptions(Config{Steps: []ProcessingStep{{Send: ReceiverStep{Forward: ForwardReceiver{Address: c.address, Protocol: c.protocol}}}}})
+		err := config.CheckOptions(config.Config{Steps: []config.ProcessingStep{{Send: receivers.ReceiverStep{Forward: receivers.ForwardReceiver{Address: c.address, Protocol: c.protocol}}}}})
 		if (err == nil) != c.ok {
 			t.Errorf("%q %q: %v", c.address, c.protocol, err)
 		}
@@ -159,30 +165,30 @@ func TestForwardIsChecked(t *testing.T) {
 func TestForwardAfterReload(t *testing.T) {
 	const line = `{"timestamp":1760000000,"label":"H1","text":"made up","raw_line":"not from input"}`
 	address, lines, _ := tcpLines(t)
-	forwarding := []ProcessingStep{{Send: ReceiverStep{Forward: ForwardReceiver{Address: address}}}}
+	forwarding := []config.ProcessingStep{{Send: receivers.ReceiverStep{Forward: receivers.ForwardReceiver{Address: address}}}}
 	for name, c := range map[string]struct {
-		steps []ProcessingStep
+		steps []config.ProcessingStep
 		kept  bool
 	}{"forwards": {forwarding, true}, "does not": {nil, false}} {
-		useConfig(t, Config{Steps: c.steps})
+		testutil.UseConfig(t, config.Config{Steps: c.steps})
 		// An existing database, without the column.
-		openDB(t, copyFixtureDB(t))
-		if err := migrate(); err != nil {
+		testutil.OpenDB(t, testutil.CopyFixtureDB(t))
+		if err := app.Migrate(); err != nil {
 			t.Fatal(err)
 		}
-		old, err := loadSaved(rowRef{id: 4})
+		old, err := app.LoadSaved(core.RowRef{ID: 4})
 		if err != nil || old.Raw != nil {
 			t.Fatalf("%s: a row of an earlier release: %q, %v", name, old.Raw, err)
 		}
-		state := newStore()
-		t.Cleanup(state.close)
-		if err := (ReceiverStep{Forward: ForwardReceiver{Address: address}}).Send(state, Delivery{Message: old.APMessage}); err == nil {
+		state := core.NewStore()
+		t.Cleanup(state.Close)
+		if err := (receivers.ReceiverStep{Forward: receivers.ForwardReceiver{Address: address}}).Send(state, core.Delivery{Message: old.APMessage}); err == nil {
 			t.Errorf("%s: a message without its line counted as forwarded", name)
 		}
-		q := newMessageQueue(1)
-		var saved rowRef
-		ingest("test", "", []byte(line), q, func(item APMessageQeueueItem) { saved = item.Message.row().ref })
-		item, err := loadSaved(saved)
+		q := app.NewMessageQueue(1)
+		var saved core.RowRef
+		app.Ingest("test", "", []byte(line), q, func(item core.APMessageQeueueItem) { saved = item.Message.Row().Ref })
+		item, err := app.LoadSaved(saved)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -192,7 +198,7 @@ func TestForwardAfterReload(t *testing.T) {
 		if !c.kept {
 			continue
 		}
-		if err := (ReceiverStep{Forward: ForwardReceiver{Address: address}}).Send(state, Delivery{Message: item.APMessage, Raw: item.Raw}); err != nil {
+		if err := (receivers.ReceiverStep{Forward: receivers.ForwardReceiver{Address: address}}).Send(state, core.Delivery{Message: item.APMessage, Raw: item.Raw}); err != nil {
 			t.Fatal(err)
 		}
 		if got := receive(t, lines); !strings.Contains(got, "made up") {

@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"net/http"
@@ -7,13 +7,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/mcuadros/go-defaults"
 )
 
 // Profiling is off in the example config, and has its own server and mux on
 // this machine only.
 func TestProfilingServer(t *testing.T) {
-	var settings ACARSProcessorSettings
+	var settings core.ACARSProcessorSettings
 	defaults.SetDefaults(&settings)
 	if settings.ProfilingPort != 0 {
 		t.Errorf("the example turns profiling on (port %d)", settings.ProfilingPort)

@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"cmp"
@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
 // checkAfterRedaction reports filters that cannot work once an earlier step
@@ -17,8 +19,8 @@ func checkAfterRedaction(c Config) (errs error) {
 	for i, step := range c.Steps {
 		var dead []string
 		if removed || hashed {
-			for _, f := range step.Filter.builtins() {
-				lists := f.listOptions()
+			for _, f := range step.Filter.Builtins() {
+				lists := f.ListOptions()
 				delete(lists, "ExcludeLabels")
 				delete(lists, "WatchlistCategories")
 				for name, list := range lists {
@@ -56,7 +58,7 @@ func checkAfterRedaction(c Config) (errs error) {
 // step's annotators is redacted when the step sends it: an annotator adds what
 // was taken out.
 func (s *ProcessingStep) redactedAfter(redacted bool) bool {
-	if slices.ContainsFunc(s.Annotate.modules(), Annotator.Configured) {
+	if slices.ContainsFunc(s.Annotate.Modules(), core.Annotator.Configured) {
 		redacted = false
 	}
 	return redacted || s.Redact.Enabled

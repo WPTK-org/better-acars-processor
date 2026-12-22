@@ -1,4 +1,4 @@
-package main
+package annotators_test
 
 import (
 	"encoding/json"
@@ -8,12 +8,20 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 // airframesServer answers as the API does, about an invented aircraft.
-func airframesServer(t *testing.T) *fakeServer {
-	f := newFakeServer(t)
-	f.respond = func(w http.ResponseWriter, r *http.Request) {
+func airframesServer(t *testing.T) *testutil.FakeServer {
+	f := testutil.NewFakeServer(t)
+	f.Respond = func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("RateLimit-Policy", "minute;q=200;w=60, hour;q=5000;w=3600, day;q=50000;w=86400")
 		w.Header().Set("RateLimit", "minute;a=199;w=60, hour;a=4999;w=1980, day;a=49949;w=41580")
 		switch r.URL.Path {
@@ -28,23 +36,23 @@ func airframesServer(t *testing.T) *fakeServer {
 	return f
 }
 
-func airframesMessage(icao, tail, flight string) APMessage {
+func airframesMessage(icao, tail, flight string) core.APMessage {
 	m := refMessage(icao, tail)
-	m[ACARSProcessorPrefix+"FlightNumber"] = flight
+	m[core.ACARSProcessorPrefix+"FlightNumber"] = flight
 	return m
 }
 
 func TestAirframes(t *testing.T) {
 	f := airframesServer(t)
-	a := AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}
-	for _, m := range []APMessage{airframesMessage("ABC123", "", "AA0042"), airframesMessage("", "N00001", "AAL42")} {
-		got, err := a.Annotate(newStore(), m)
+	a := annotators.AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}
+	for _, m := range []core.APMessage{airframesMessage("ABC123", "", "AA0042"), airframesMessage("", "N00001", "AAL42")} {
+		got, err := a.Annotate(core.NewStore(), m)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for key, want := range map[string]any{
 			"TypeCode": "C680", "Model": "JET 1", "Airline": "Made Up Owner", "FlightAirline": "Made Up Air", "Flight": "AAL42",
-			"Origin": "KJFK", "Destination": "KMIA", "Credit": airframesCredit,
+			"Origin": "KJFK", "Destination": "KMIA", "Credit": annotators.AirframesCredit,
 		} {
 			if got[a.Name()+"."+key] != want {
 				t.Errorf("%s = %v, want %v", key, got[a.Name()+"."+key], want)
@@ -56,18 +64,18 @@ func TestAirframes(t *testing.T) {
 			}
 		}
 	}
-	if key := f.all()[0].Header.Get("X-API-Key"); key != "made-up" {
+	if key := f.All()[0].Header.Get("X-API-Key"); key != "made-up" {
 		t.Errorf("key %q", key)
 	}
 	// A flight that is not this message's has no route for it.
-	got, _ := a.Annotate(newStore(), airframesMessage("ABC123", "", "UA1"))
+	got, _ := a.Annotate(core.NewStore(), airframesMessage("ABC123", "", "UA1"))
 	if _, ok := got[a.Name()+".Origin"]; ok {
 		t.Errorf("another flight's route: %v", got)
 	}
 	// The credit stays with whatever is selected.
 	a.SelectedFields = []string{a.Name() + ".TypeCode"}
-	got, _ = a.Annotate(newStore(), airframesMessage("ABC123", "", ""))
-	if got[a.Name()+".Credit"] != airframesCredit || got[a.Name()+".Model"] != nil {
+	got, _ = a.Annotate(core.NewStore(), airframesMessage("ABC123", "", ""))
+	if got[a.Name()+".Credit"] != annotators.AirframesCredit || got[a.Name()+".Model"] != nil {
 		t.Error(got)
 	}
 }
@@ -88,7 +96,7 @@ func TestAirframesPacing(t *testing.T) {
 		h := http.Header{}
 		h.Set("RateLimit-Policy", "minute;q=200;w=60, hour;q=5000;w=3600, day;q=50000;w=86400")
 		h.Set("RateLimit", tc.left)
-		interval, stop, ok := airframesWait(h)
+		interval, stop, ok := annotators.AirframesWait(h)
 		if interval != tc.interval || stop != tc.stop || ok != tc.ok {
 			t.Errorf("%s: %v %v %v", name, interval, stop, ok)
 		}
@@ -97,18 +105,18 @@ func TestAirframesPacing(t *testing.T) {
 
 // A limit reported as used up stops the requests until its window starts again.
 func TestAirframesStopsAtTheLimit(t *testing.T) {
-	f := newFakeServer(t)
-	f.respond = func(w http.ResponseWriter, _ *http.Request) {
+	f := testutil.NewFakeServer(t)
+	f.Respond = func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("RateLimit", "minute;a=0;w=30")
 		_, _ = io.WriteString(w, `{}`)
 	}
-	a, s := AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}, newStore()
+	a, s := annotators.AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}, core.NewStore()
 	for _, icao := range []string{"000001", "000002"} {
 		if _, err := a.Annotate(s, refMessage(icao, "")); err != nil {
 			t.Error(err)
 		}
 	}
-	if n := len(f.all()); n != 1 {
+	if n := len(f.All()); n != 1 {
 		t.Errorf("%d requests, want 1", n)
 	}
 }
@@ -126,8 +134,8 @@ func TestAirframesIsNotRepostedPublicly(t *testing.T) {
 		{false, false, "TypeCode Flight FlightAirline Origin Destination Instruction"},
 		{false, true, "TypeCode Flight FlightAirline Origin Destination Instruction"},
 	} {
-		f := newFakeServer(t)
-		useConfig(t, Config{Steps: []ProcessingStep{{Annotate: AnnotateStep{Airframes: AirframesAnnotator{
+		f := testutil.NewFakeServer(t)
+		testutil.UseConfig(t, config.Config{Steps: []config.ProcessingStep{{Annotate: annotators.AnnotateStep{Airframes: annotators.AirframesAnnotator{
 			Enabled: true, APIKey: "made-up", AllowPublicRepost: tc.allow,
 		}}}}})
 		payload := `{{ index . "ACARSProcessor.TailCode" }}`
@@ -136,14 +144,14 @@ func TestAirframesIsNotRepostedPublicly(t *testing.T) {
 			payload += ` {{ index . "AirframesAnnotator.` + field + `" }}`
 			m["AirframesAnnotator."+field] = "value-of-" + field
 		}
-		send := ReceiverStep{Webhook: WebHookReceiver{
-			PublicPosting: PublicPosting{Public: tc.public, AllowUnredactedPublic: true},
+		send := receivers.ReceiverStep{Webhook: receivers.WebHookReceiver{
+			PublicPosting: core.PublicPosting{Public: tc.public, AllowUnredactedPublic: true},
 			URL:           f.URL, Method: http.MethodPost, PayloadGoTemplate: payload,
 		}}
-		if err := send.Send(newStore(), Delivery{Message: m, Step: 1}); err != nil {
+		if err := send.Send(core.NewStore(), core.Delivery{Message: m, Step: 1}); err != nil {
 			t.Fatal(err)
 		}
-		body := f.all()[0].Body
+		body := f.All()[0].Body
 		var got []string
 		for _, field := range fields {
 			if strings.Contains(body, "value-of-"+field) {
@@ -161,29 +169,29 @@ func TestAirframesIsNotRepostedPublicly(t *testing.T) {
 
 // A reply that names only a longer window says nothing against the pace.
 func TestAirframesKeepsItsPace(t *testing.T) {
-	f := newFakeServer(t)
-	f.respond = func(w http.ResponseWriter, _ *http.Request) {
+	f := testutil.NewFakeServer(t)
+	f.Respond = func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("RateLimit-Policy", "minute;q=200;w=60, hour;q=5000;w=3600")
 		w.Header().Set("RateLimit", "hour;a=4999;w=1980")
 		_, _ = io.WriteString(w, `{}`)
 	}
-	a, s := AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}, newStore()
+	a, s := annotators.AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}, core.NewStore()
 	if _, err := a.Annotate(s, refMessage("ABC123", "")); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.kept[airframesKey{f.URL}].(*airframesPace).interval; got != airframesInterval {
-		t.Errorf("interval %v, want %v", got, airframesInterval)
+	if got := s.Kept[annotators.AirframesKey{Base: f.URL}].(*annotators.AirframesPace).Interval; got != annotators.AirframesInterval {
+		t.Errorf("interval %v, want %v", got, annotators.AirframesInterval)
 	}
 }
 
 func TestAirframesKeepsTheURLsQuery(t *testing.T) {
 	f := airframesServer(t)
-	a := AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL + "?mine=1"}
-	if _, err := a.Annotate(newStore(), airframesMessage("ABC123", "", "AA42")); err != nil {
+	a := annotators.AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL + "?mine=1"}
+	if _, err := a.Annotate(core.NewStore(), airframesMessage("ABC123", "", "AA42")); err != nil {
 		t.Fatal(err)
 	}
 	for i, want := range []string{"mine=1", "mine=1&icao=ABC123&timeframe=last-6-hours&limit=10"} {
-		if got := f.all()[i].Query; got != want {
+		if got := f.All()[i].Query; got != want {
 			t.Errorf("%q, want %q", got, want)
 		}
 	}
@@ -192,30 +200,30 @@ func TestAirframesKeepsTheURLsQuery(t *testing.T) {
 // Without a flight number the newest route may be the previous leg's.
 func TestAirframesNeedsAFlightForARoute(t *testing.T) {
 	f := airframesServer(t)
-	a := AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}
-	got, err := a.Annotate(newStore(), airframesMessage("ABC123", "", ""))
+	a := annotators.AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}
+	got, err := a.Annotate(core.NewStore(), airframesMessage("ABC123", "", ""))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range airframesRouteFields {
+	for _, field := range annotators.AirframesRouteFields {
 		if value, ok := got[a.Name()+"."+field]; ok {
 			t.Errorf("%s = %v", field, value)
 		}
 	}
-	if n := len(f.all()); n != 1 {
+	if n := len(f.All()); n != 1 {
 		t.Errorf("%d requests, want only the aircraft's", n)
 	}
 }
 
 // The web feed has no login, so it gets no looked-up route either.
 func TestFeedHasNoAirframesRoute(t *testing.T) {
-	m := APMessage{"AirframesAnnotator.TypeCode": "kept-type", "AirframesAnnotator.Instruction": "route-clearance"}
-	for _, field := range airframesRouteFields {
+	m := core.APMessage{"AirframesAnnotator.TypeCode": "kept-type", "AirframesAnnotator.Instruction": "route-clearance"}
+	for _, field := range annotators.AirframesRouteFields {
 		m["AirframesAnnotator."+field] = "route-" + field
 	}
-	feed := &messageFeed{}
-	feed.publish(m, 0, "")
-	if got := string(feed.recent[0]); strings.Contains(got, "route-") || !strings.Contains(got, "kept-type") {
+	feed := &app.MessageFeed{}
+	feed.Publish(m, 0, "")
+	if got := string(feed.Recent[0]); strings.Contains(got, "route-") || !strings.Contains(got, "kept-type") {
 		t.Error(got)
 	}
 	if m["AirframesAnnotator.Origin"] != "route-Origin" {
@@ -225,19 +233,19 @@ func TestFeedHasNoAirframesRoute(t *testing.T) {
 
 // A later step that selects Airframes fields gets the credit with them.
 func TestFilterKeepsTheAirframesCredit(t *testing.T) {
-	message := func() APMessage {
-		return APMessage{"AirframesAnnotator.TypeCode": "C680", "AirframesAnnotator.Model": "JET 1",
-			"AirframesAnnotator.Credit": airframesCredit, ACARSProcessorPrefix + "TailCode": "N00001"}
+	message := func() core.APMessage {
+		return core.APMessage{"AirframesAnnotator.TypeCode": "C680", "AirframesAnnotator.Model": "JET 1",
+			"AirframesAnnotator.Credit": annotators.AirframesCredit, core.ACARSProcessorPrefix + "TailCode": "N00001"}
 	}
 	for _, tc := range []struct {
 		selected []string
 		credit   bool
 	}{
 		{[]string{"AirframesAnnotator.TypeCode"}, true},
-		{[]string{ACARSProcessorPrefix + "TailCode"}, false},
+		{[]string{core.ACARSProcessorPrefix + "TailCode"}, false},
 	} {
 		m := message()
-		if _, _, err := (FilterStep{SelectedFields: tc.selected}).Filter(nil, m); err != nil {
+		if _, _, err := (filters.FilterStep{SelectedFields: tc.selected}).Filter(nil, m); err != nil {
 			t.Fatal(err)
 		}
 		if _, ok := m["AirframesAnnotator.Credit"]; ok != tc.credit || m["AirframesAnnotator.Model"] != nil {
@@ -282,7 +290,7 @@ func cpdlcText(ground string, number, reference int, elements ...int) string {
 	for _, b := range body {
 		checked = append(checked, rune(b))
 	}
-	return fmt.Sprintf("/%s.AT1.N00001%X%04X", ground, body, crcGenibus(string(checked)))
+	return fmt.Sprintf("/%s.AT1.N00001%X%04X", ground, body, core.CRCGenibus(string(checked)))
 }
 
 // Elements by their number.
@@ -306,10 +314,10 @@ func uplinkBefore(age time.Duration, text string) airframesUplink {
 }
 
 // instructionServer has the made-up aircraft and these CPDLC messages of it.
-func instructionServer(t *testing.T, sent ...airframesUplink) *fakeServer {
+func instructionServer(t *testing.T, sent ...airframesUplink) *testutil.FakeServer {
 	f := airframesServer(t)
-	known := f.respond
-	f.respond = func(w http.ResponseWriter, r *http.Request) {
+	known := f.Respond
+	f.Respond = func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("text") == "" {
 			known(w, r)
 			return
@@ -319,18 +327,18 @@ func instructionServer(t *testing.T, sent ...airframesUplink) *fakeServer {
 	return f
 }
 
-func cpdlcReply(t *testing.T, icao, text string) APMessage {
+func cpdlcReply(t *testing.T, icao, text string) core.APMessage {
 	t.Helper()
 	b, err := json.Marshal(map[string]any{"label": "BA", "block_id": "1", "tail": "N00001", "icao": icao, "text": text, "timestamp": replyAt})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return decodeACARS(t, string(b)).Prepare()
+	return testutil.DecodeACARS(t, string(b)).Prepare()
 }
 
 // instructionQueries are the requests for CPDLC messages.
-func instructionQueries(f *fakeServer) (queries []string) {
-	for _, r := range f.all() {
+func instructionQueries(f *testutil.FakeServer) (queries []string) {
+	for _, r := range f.All() {
 		if strings.Contains(r.Query, "text=") {
 			queries = append(queries, r.Query)
 		}
@@ -339,7 +347,7 @@ func instructionQueries(f *fakeServer) (queries []string) {
 }
 
 func TestAirframesInstruction(t *testing.T) {
-	useConfig(t, Config{})
+	testutil.UseConfig(t, config.Config{})
 	const ground = "USADCXA"
 	reply := cpdlcText(ground, 9, 5, downlinkWILCO)
 	asked := cpdlcText(ground, 5, -1, uplinkSTANDBY)
@@ -368,8 +376,8 @@ func TestAirframesInstruction(t *testing.T) {
 		"nothing heard":    {[]airframesUplink{}, nil},
 	} {
 		f := instructionServer(t, tc.sent...)
-		a := AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}
-		got, err := a.Annotate(newStore(), cpdlcReply(t, "ABC123", reply))
+		a := annotators.AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}
+		got, err := a.Annotate(core.NewStore(), cpdlcReply(t, "ABC123", reply))
 		if err != nil {
 			t.Fatal(name, err)
 		}
@@ -384,13 +392,13 @@ func TestAirframesInstruction(t *testing.T) {
 
 // The address may come from the tail code, and an answer is never used again.
 func TestAirframesInstructionIsAskedEveryTime(t *testing.T) {
-	useConfig(t, Config{})
+	testutil.UseConfig(t, config.Config{})
 	f := instructionServer(t, uplinkBefore(time.Minute, cpdlcText("USADCXA", 5, -1, uplinkSTANDBY)))
-	a, s := AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}, newStore()
+	a, s := annotators.AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}, core.NewStore()
 	m := cpdlcReply(t, "", cpdlcText("USADCXA", 9, 5, downlinkUNABLE))
 	for range 2 {
 		got, err := a.Annotate(s, m)
-		if err != nil || got[a.Name()+".Instruction"] != "STANDBY" || got[a.Name()+".Credit"] != airframesCredit {
+		if err != nil || got[a.Name()+".Instruction"] != "STANDBY" || got[a.Name()+".Credit"] != annotators.AirframesCredit {
 			t.Fatal(err, got)
 		}
 	}
@@ -401,12 +409,12 @@ func TestAirframesInstructionIsAskedEveryTime(t *testing.T) {
 
 // A VDL2 reply the Airframes decoder cannot read is read from libacars.
 func TestAirframesInstructionFromLibacars(t *testing.T) {
-	useConfig(t, Config{})
+	testutil.UseConfig(t, config.Config{})
 	for facility, want := range map[string]any{"USADCXA": "STANDBY", "YQXE2YA": nil} {
 		f := instructionServer(t, uplinkBefore(time.Minute, cpdlcText("USADCXA", 5, -1, uplinkSTANDBY)))
-		a := AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}
-		m := decodeVDLM2(t, fmt.Sprintf(`{"vdl2":{"t":{"sec":%d},"avlc":{"src":{"addr":"ABC123","type":"Aircraft"},"acars":{"label":"H1","msg_text":"made up","arinc622":{"crc_ok":true,"gs_addr":%q,"cpdlc":{"atc_downlink_msg":{"header":{"msg_id":9,"msg_ref":5},"atc_downlink_msg_element_id":{"choice_label":"UNABLE"}}}}}}}}`, replyAt, facility)).Prepare()
-		got, err := a.Annotate(newStore(), m)
+		a := annotators.AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}
+		m := testutil.DecodeVDLM2(t, fmt.Sprintf(`{"vdl2":{"t":{"sec":%d},"avlc":{"src":{"addr":"ABC123","type":"Aircraft"},"acars":{"label":"H1","msg_text":"made up","arinc622":{"crc_ok":true,"gs_addr":%q,"cpdlc":{"atc_downlink_msg":{"header":{"msg_id":9,"msg_ref":5},"atc_downlink_msg_element_id":{"choice_label":"UNABLE"}}}}}}}}`, replyAt, facility)).Prepare()
+		got, err := a.Annotate(core.NewStore(), m)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -418,16 +426,16 @@ func TestAirframesInstructionFromLibacars(t *testing.T) {
 
 // Only an aircraft's reply has an instruction to look for.
 func TestAirframesInstructionOnlyForReplies(t *testing.T) {
-	useConfig(t, Config{})
+	testutil.UseConfig(t, config.Config{})
 	f := instructionServer(t)
-	a, s := AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}, newStore()
+	a, s := annotators.AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}, core.NewStore()
 	reply := cpdlcText("USADCXA", 9, 5, downlinkWILCO)
 	request := cpdlcReply(t, "ABC123", cpdlcText("USADCXA", 9, -1, downlinkUNABLE))
 	fromGround := cpdlcReply(t, "ABC123", reply)
-	fromGround[ACARSProcessorPrefix+"From"] = fromTower
+	fromGround[core.ACARSProcessorPrefix+"From"] = core.FromTower
 	otherKind := cpdlcReply(t, "ABC123", reply)
-	otherKind[ACARSProcessorPrefix+"Kind"] = kindACARS
-	for _, m := range []APMessage{request, fromGround, otherKind} {
+	otherKind[core.ACARSProcessorPrefix+"Kind"] = core.KindACARS
+	for _, m := range []core.APMessage{request, fromGround, otherKind} {
 		if _, err := a.Annotate(s, m); err != nil {
 			t.Fatal(err)
 		}

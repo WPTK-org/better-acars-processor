@@ -1,4 +1,4 @@
-package main
+package annotators
 
 import (
 	"encoding/json"
@@ -11,12 +11,14 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
 const (
 	airframesURL = "https://api.airframes.io"
 	// The pace until the service has said what it allows.
-	airframesInterval = time.Second
+	AirframesInterval = time.Second
 	// Aircraft change little; routes change at every turnaround.
 	airframesAircraftLifetime = 24 * time.Hour
 	airframesRouteLifetime    = 10 * time.Minute
@@ -25,7 +27,7 @@ const (
 	airframesInstructionAge   = 5 * time.Minute
 	airframesInstructionSlack = 5 * time.Second
 	// The line Airframes asks to be credited with.
-	airframesCredit = "Data provided by Airframes.io and its community of feeders. https://airframes.io" //nolint:gosec // a credit line, not a credential
+	AirframesCredit = "Data provided by Airframes.io and its community of feeders. https://airframes.io" //nolint:gosec // a credit line, not a credential
 )
 
 type AirframesAnnotator struct {
@@ -41,21 +43,21 @@ type AirframesAnnotator struct {
 	SelectedFields []string
 }
 
-func (a AirframesAnnotator) info() moduleInfo {
-	info := moduleInfo{
-		block:     "Airframes",
-		required:  []string{"Enabled", "APIKey"},
-		addresses: []textSetting{{"URL", a.URL}},
-		fields:    []fieldSetting{{"SelectedFields", a.SelectedFields}},
+func (a AirframesAnnotator) Info() core.ModuleInfo {
+	info := core.ModuleInfo{
+		Block:     "Airframes",
+		Required:  []string{"Enabled", "APIKey"},
+		Addresses: []core.TextSetting{{Name: "URL", Value: a.URL}},
+		Fields:    []core.FieldSetting{{Name: "SelectedFields", Fields: a.SelectedFields}},
 	}
-	if a.APIKey != "" && a.URL != "" && !strings.HasPrefix(a.URL, "file:") && secureDownloadURL(a.URL) != nil {
-		info.problems = append(info.problems, fmt.Errorf("%s: URL must be https://, as your key is sent to it", info.block))
+	if a.APIKey != "" && a.URL != "" && !strings.HasPrefix(a.URL, "file:") && SecureDownloadURL(a.URL) != nil {
+		info.Problems = append(info.Problems, fmt.Errorf("%s: URL must be https://, as your key is sent to it", info.Block))
 	}
 	return info
 }
 
-func (a *AirframesAnnotator) secrets() []secretSetting {
-	return []secretSetting{{"APIKey", &a.APIKey}, {"URL", &a.URL}}
+func (a *AirframesAnnotator) Secrets() []core.SecretSetting {
+	return []core.SecretSetting{{Name: "APIKey", Value: &a.APIKey}, {Name: "URL", Value: &a.URL}}
 }
 
 func (a AirframesAnnotator) Name() string {
@@ -67,7 +69,7 @@ func (a AirframesAnnotator) Configured() bool {
 }
 
 func (a AirframesAnnotator) GetDefaultFields() []string {
-	return fieldNames(a.Name(), a.samples()...)
+	return core.FieldNames(a.Name(), a.Samples()...)
 }
 
 type airframesFields struct {
@@ -87,17 +89,17 @@ type airframesFields struct {
 	Credit      string
 }
 
-func (a AirframesAnnotator) samples() []any {
+func (a AirframesAnnotator) Samples() []any {
 	return []any{airframesFields{}}
 }
 
-// airframesPace is what the service last said about its limits.
-type airframesPace struct {
+// AirframesPace is what the service last said about its limits.
+type AirframesPace struct {
 	lock     sync.Mutex
-	interval time.Duration
+	Interval time.Duration
 }
 
-type airframesKey struct{ base string }
+type AirframesKey struct{ Base string }
 
 // rateWindows reads a header such as "minute;a=199;w=60, hour;q=5000;w=3600".
 func rateWindows(header string) map[string]map[string]int {
@@ -116,11 +118,11 @@ func rateWindows(header string) map[string]map[string]int {
 	return windows
 }
 
-// airframesWait works out, from the headers of a reply, how long to keep between
+// AirframesWait works out, from the headers of a reply, how long to keep between
 // requests, and how long to send none because a limit is used up. RateLimit-Policy
 // gives each window's quota q and length w; RateLimit what is left, a, and the
 // seconds w until it starts again. ok is false when the reply says nothing.
-func airframesWait(h http.Header) (interval, stop time.Duration, ok bool) {
+func AirframesWait(h http.Header) (interval, stop time.Duration, ok bool) {
 	policy := rateWindows(h.Get("RateLimit-Policy"))
 	shortest := 0
 	for _, p := range policy {
@@ -150,9 +152,9 @@ func airframesWait(h http.Header) (interval, stop time.Duration, ok bool) {
 	return interval, stop, ok
 }
 
-// get asks Airframes for path and reads the reply into out, which is left as it
+// Get asks Airframes for path and reads the reply into out, which is left as it
 // is when there is nothing.
-func (a AirframesAnnotator) get(s *store, lifetime time.Duration, query string, out any, path ...string) error {
+func (a AirframesAnnotator) Get(s *core.Store, lifetime time.Duration, query string, out any, path ...string) error {
 	base := a.URL
 	if base == "" {
 		base = airframesURL
@@ -161,7 +163,7 @@ func (a AirframesAnnotator) get(s *store, lifetime time.Duration, query string, 
 	if err != nil {
 		return err
 	}
-	req, err := newRequest("GET", address, nil)
+	req, err := core.NewRequest("GET", address, nil)
 	if err != nil {
 		return err
 	}
@@ -170,40 +172,40 @@ func (a AirframesAnnotator) get(s *store, lifetime time.Duration, query string, 
 		req.URL.RawQuery = strings.TrimPrefix(req.URL.RawQuery+"&"+query, "&")
 	}
 	req.Header.Set("X-API-Key", a.APIKey)
-	pace := limiterFor(s, base)
-	said := keep(s, airframesKey{base}, func() *airframesPace { return &airframesPace{interval: airframesInterval} })
-	_, err = lookup{
-		req: req, lifetime: lifetime, missingLifetime: unknownLifetime, nothingLifetime: unknownLifetime,
-		gate: func() error {
+	pace := core.LimiterFor(s, base)
+	said := core.Keep(s, AirframesKey{base}, func() *AirframesPace { return &AirframesPace{Interval: AirframesInterval} })
+	_, err = core.Lookup{
+		Req: req, Lifetime: lifetime, MissingLifetime: unknownLifetime, NothingLifetime: unknownLifetime,
+		Gate: func() error {
 			said.lock.Lock()
-			interval := said.interval
+			interval := said.Interval
 			said.lock.Unlock()
-			return pace.wait(interval, 0)
+			return pace.Wait(interval, 0)
 		},
-		header: func(h http.Header) {
-			interval, stop, ok := airframesWait(h)
+		Header: func(h http.Header) {
+			interval, stop, ok := AirframesWait(h)
 			if !ok {
 				return
 			}
 			// None when only a longer window is named: the pace stays.
 			if interval > 0 {
 				said.lock.Lock()
-				said.interval = interval
+				said.Interval = interval
 				said.lock.Unlock()
 			}
 			if stop > 0 {
-				pace.block(stop)
+				pace.Block(stop)
 			}
 		},
-	}.get(s, func(body []byte) error {
+	}.Get(s, func(body []byte) error {
 		// Not found is an empty reply.
 		if len(body) == 0 {
-			return errNothing
+			return core.ErrNothing
 		}
 		return json.Unmarshal(body, out)
 	})
 	if err != nil {
-		pace.failed(err)
+		pace.Failed(err)
 	}
 	return err
 }
@@ -241,10 +243,10 @@ func flightNumber(s string) string {
 
 // route finds, among the aircraft's recent messages, the newest route of the
 // flight the message names.
-func (a AirframesAnnotator) route(s *store, icao string, m APMessage) (airframesFlight, error) {
+func (a AirframesAnnotator) route(s *core.Store, icao string, m core.APMessage) (airframesFlight, error) {
 	var ours []string
-	if flight := GetAPMessageCommonFieldAsString(m, "FlightNumber"); flight != "" {
-		forms := flightForms(s, flight, GetAPMessageCommonFieldAsString(m, "TailCode"), nil)
+	if flight := core.GetAPMessageCommonFieldAsString(m, "FlightNumber"); flight != "" {
+		forms := FlightForms(s, flight, core.GetAPMessageCommonFieldAsString(m, "TailCode"), nil)
 		for _, form := range []string{flight, forms.FlightNumberICAO, forms.FlightNumberIATA} {
 			if form != "" {
 				ours = append(ours, flightNumber(form))
@@ -259,7 +261,7 @@ func (a AirframesAnnotator) route(s *store, icao string, m APMessage) (airframes
 		Flight *airframesFlight `json:"flight"`
 	}
 	query := "icao=" + icao + "&timeframe=last-6-hours&limit=10"
-	if err := a.get(s, airframesRouteLifetime, query, &recent, "v1", "messages"); err != nil {
+	if err := a.Get(s, airframesRouteLifetime, query, &recent, "v1", "messages"); err != nil {
 		return airframesFlight{}, err
 	}
 	for _, message := range recent {
@@ -284,13 +286,13 @@ func (a AirframesAnnotator) route(s *store, icao string, m APMessage) (airframes
 // message that this one replies to.
 // shortcut: an instruction split over several ACARS blocks is not matched; join
 // the blocks if long clearances are wanted.
-func (a AirframesAnnotator) instruction(s *store, icao string, m APMessage) (string, error) {
-	if GetAPMessageCommonFieldAsString(m, "Kind") != kindCPDLC || GetAPMessageCommonFieldAsString(m, "From") != fromAircraft {
+func (a AirframesAnnotator) instruction(s *core.Store, icao string, m core.APMessage) (string, error) {
+	if core.GetAPMessageCommonFieldAsString(m, "Kind") != core.KindCPDLC || core.GetAPMessageCommonFieldAsString(m, "From") != core.FromAircraft {
 		return "", nil
 	}
-	reply, ok := readCPDLCMessage(GetAPMessageCommonFieldAsString(m, "Label"), fromAircraft,
-		GetAPMessageCommonFieldAsString(m, "MessageText"), GetAPMessageCommonFieldAsString(m, "ARINC622"))
-	if !ok || reply.reference == nil {
+	reply, ok := core.ReadCPDLCMessage(core.GetAPMessageCommonFieldAsString(m, "Label"), core.FromAircraft,
+		core.GetAPMessageCommonFieldAsString(m, "MessageText"), core.GetAPMessageCommonFieldAsString(m, "ARINC622"))
+	if !ok || reply.Reference == nil {
 		return "", nil
 	}
 	var sent []struct {
@@ -300,38 +302,38 @@ func (a AirframesAnnotator) instruction(s *store, icao string, m APMessage) (str
 		Timestamp time.Time `json:"timestamp"`
 	}
 	// Never from the cache: the instruction may be seconds old.
-	query := "icao=" + icao + "&timeframe=last-hour&limit=100&text=" + cpdlcApplication
-	if err := a.get(s, 0, query, &sent, "v1", "messages"); err != nil {
+	query := "icao=" + icao + "&timeframe=last-hour&limit=100&text=" + core.CPDLCApplication
+	if err := a.Get(s, 0, query, &sent, "v1", "messages"); err != nil {
 		return "", err
 	}
-	at := time.Unix(GetAPMessageCommonFieldAsInt64(m, "UnixTimestamp"), 0)
+	at := time.Unix(core.GetAPMessageCommonFieldAsInt64(m, "UnixTimestamp"), 0)
 	var latest time.Time
 	var instruction string
 	for _, message := range sent {
 		age := at.Sub(message.Timestamp)
-		if message.Direction != sentDirection[fromTower] || age > airframesInstructionAge ||
+		if message.Direction != core.SentDirection[core.FromTower] || age > airframesInstructionAge ||
 			age < -airframesInstructionSlack || message.Timestamp.Before(latest) {
 			continue
 		}
-		asked, ok := readCPDLCMessage(message.Label, fromTower, message.Text, "")
-		if !ok || !asked.intact || asked.number == nil || *asked.number != *reply.reference ||
-			asked.facility != "" && reply.facility != "" && asked.facility != reply.facility {
+		asked, ok := core.ReadCPDLCMessage(message.Label, core.FromTower, message.Text, "")
+		if !ok || !asked.Intact || asked.Number == nil || *asked.Number != *reply.Reference ||
+			asked.Facility != "" && reply.Facility != "" && asked.Facility != reply.Facility {
 			continue
 		}
-		latest, instruction = message.Timestamp, strings.Join(asked.elements, "\n")
+		latest, instruction = message.Timestamp, strings.Join(asked.Elements, "\n")
 	}
-	return trunc(translatedTextLimit, normalizeText(instruction)), nil
+	return core.Trunc(core.TranslatedTextLimit, core.NormalizeText(instruction)), nil
 }
 
-func (a AirframesAnnotator) lookUp(s *store, m APMessage) (found airframesFields, err error) {
-	icao := icaoAddress(GetAPMessageCommonFieldAsString(m, "ICAO"))
+func (a AirframesAnnotator) lookUp(s *core.Store, m core.APMessage) (found airframesFields, err error) {
+	icao := core.ICAOAddress(core.GetAPMessageCommonFieldAsString(m, "ICAO"))
 	var aircraft airframesAircraft
-	switch tail := outboundID(GetAPMessageCommonFieldAsString(m, "TailCode")); {
+	switch tail := core.OutboundID(core.GetAPMessageCommonFieldAsString(m, "TailCode")); {
 	case icao != "":
-		err = a.get(s, airframesAircraftLifetime, "", &aircraft, "v1", "airframes", "icao", icao)
+		err = a.Get(s, airframesAircraftLifetime, "", &aircraft, "v1", "airframes", "icao", icao)
 	case tail != "":
-		err = a.get(s, airframesAircraftLifetime, "", &aircraft, "v1", "airframes", "tail", tail)
-		icao = icaoAddress(aircraft.ICAO)
+		err = a.Get(s, airframesAircraftLifetime, "", &aircraft, "v1", "airframes", "tail", tail)
+		icao = core.ICAOAddress(aircraft.ICAO)
 	}
 	found = airframesFields{
 		TypeCode: aircraft.TypeCode, Manufacturer: aircraft.Manufacturer,
@@ -345,30 +347,30 @@ func (a AirframesAnnotator) lookUp(s *store, m APMessage) (found airframesFields
 	found.FlightAirline = flight.Airline.Name
 	// Neither lookup waits for the other to work.
 	found.Instruction, err = a.instruction(s, icao, m)
-	return found, errors.Join(quietRateLimit(a.Name(), routeErr), quietRateLimit(a.Name(), err))
+	return found, errors.Join(core.QuietRateLimit(a.Name(), routeErr), core.QuietRateLimit(a.Name(), err))
 }
 
-func (a AirframesAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
+func (a AirframesAnnotator) Annotate(s *core.Store, m core.APMessage) (core.APMessage, error) {
 	found, err := a.lookUp(s, m)
-	err = quietRateLimit(a.Name(), err)
+	err = core.QuietRateLimit(a.Name(), err)
 	if found == (airframesFields{}) {
 		return m, err
 	}
-	added := addFields(APMessage{}, found, a.Name(), a.SelectedFields)
+	added := AddFields(core.APMessage{}, found, a.Name(), a.SelectedFields)
 	if len(added) > 0 {
-		added[a.Name()+".Credit"] = airframesCredit
+		added[a.Name()+".Credit"] = AirframesCredit
 	}
-	return MergeAPMessages(m, added), err
+	return core.MergeAPMessages(m, added), err
 }
 
 // The fields of a looked-up route, and the CPDLC instruction, which may hold a
 // route clearance. No public receiver is ever sent them.
-var airframesRouteFields = []string{"Flight", "FlightAirline", "Origin", "Destination", "Instruction"}
+var AirframesRouteFields = []string{"Flight", "FlightAirline", "Origin", "Destination", "Instruction"}
 
-// withoutRoute is a copy of the message without those or adsbdb's route.
-func withoutRoute(m APMessage) APMessage {
+// WithoutRoute is a copy of the message without those or adsbdb's route.
+func WithoutRoute(m core.APMessage) core.APMessage {
 	without := maps.Clone(m)
-	for _, field := range airframesRouteFields {
+	for _, field := range AirframesRouteFields {
 		delete(without, AirframesAnnotator{}.Name()+"."+field)
 	}
 	weather := weatherFromRoute(m)

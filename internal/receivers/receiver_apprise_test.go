@@ -1,4 +1,4 @@
-package main
+package receivers_test
 
 import (
 	"encoding/json"
@@ -6,34 +6,38 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 func TestAppriseReceiver(t *testing.T) {
-	m := receivedMessage()
-	m[ACARSProcessorPrefix+"MessageText"] = `@everyone <b> "x"`
+	m := testutil.ReceivedMessage()
+	m[core.ACARSProcessorPrefix+"MessageText"] = `@everyone <b> "x"`
 	for name, c := range map[string]struct {
-		receiver AppriseReceiver
+		receiver receivers.AppriseReceiver
 		path     string
 		want     map[string]any
 	}{
 		"saved configuration": {
-			AppriseReceiver{ConfigKey: "made-up", Tag: "planes", TitleGoTemplate: `{{ index . "ACARSProcessor.TailCode" }}`},
+			receivers.AppriseReceiver{ConfigKey: "made-up", Tag: "planes", TitleGoTemplate: `{{ index . "ACARSProcessor.TailCode" }}`},
 			"/notify/made-up/",
 			map[string]any{"title": "N00001", "tag": "planes", "body": "N00001: @\u200beveryone <b> \"x\""},
 		},
 		"URLs": {
-			AppriseReceiver{URLs: []string{"json://example.invalid"}, Type: "warning", Format: "html", BodyGoTemplate: `{{ index . "ACARSProcessor.MessageText" }}`},
+			receivers.AppriseReceiver{URLs: []string{"json://example.invalid"}, Type: "warning", Format: "html", BodyGoTemplate: `{{ index . "ACARSProcessor.MessageText" }}`},
 			"/notify/",
 			map[string]any{"urls": []any{"json://example.invalid"}, "type": "warning", "format": "html", "body": "@\u200beveryone &lt;b&gt; &#34;x&#34;"},
 		},
 	} {
-		f := newFakeServer(t)
+		f := testutil.NewFakeServer(t)
 		a := c.receiver
 		a.URL, a.Username, a.Password = f.URL, "made-up", "made-up"
-		if err := send(a, newStore(), m); err != nil {
+		if err := testutil.Send(a, core.NewStore(), m); err != nil {
 			t.Fatal(err)
 		}
-		r := onlyRequest(t, f)
+		r := testutil.OnlyRequest(t, f)
 		var got map[string]any
 		if err := json.Unmarshal([]byte(r.Body), &got); err != nil {
 			t.Fatal(err)
@@ -50,32 +54,32 @@ func TestAppriseReceiver(t *testing.T) {
 // A server that could not notify everyone is an error, and the key in the path
 // stays out of it.
 func TestAppriseReceiverError(t *testing.T) {
-	f := newFakeServer(t)
-	f.respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusFailedDependency) }
-	err := send(AppriseReceiver{URL: f.URL, ConfigKey: "made-up-key"}, newStore(), receivedMessage())
+	f := testutil.NewFakeServer(t)
+	f.Respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusFailedDependency) }
+	err := testutil.Send(receivers.AppriseReceiver{URL: f.URL, ConfigKey: "made-up-key"}, core.NewStore(), testutil.ReceivedMessage())
 	if err == nil || strings.Contains(err.Error(), "made-up-key") {
 		t.Errorf("%v", err)
 	}
 }
 
 func TestAppriseChecks(t *testing.T) {
-	bad := AppriseReceiver{ConfigKey: "../x", URLs: []string{"a"}, Format: "rtf", Type: "loud"}
-	if n := len(bad.info().problems); n != 4 {
-		t.Errorf("%d problems, want 4: %v", n, bad.info().problems)
+	bad := receivers.AppriseReceiver{ConfigKey: "../x", URLs: []string{"a"}, Format: "rtf", Type: "loud"}
+	if n := len(bad.Info().Problems); n != 4 {
+		t.Errorf("%d problems, want 4: %v", n, bad.Info().Problems)
 	}
 }
 
 // Radio text cannot write Markdown links or HTML.
 func TestAppriseEscapesMarkdown(t *testing.T) {
-	f := newFakeServer(t)
-	m := receivedMessage()
-	m[ACARSProcessorPrefix+"MessageText"] = `[click](http://example.invalid) **x** <img src=x> a\b`
-	a := AppriseReceiver{URL: f.URL, Format: "markdown", BodyGoTemplate: `**{{ index . "ACARSProcessor.MessageText" }}**`}
-	if err := send(a, newStore(), m); err != nil {
+	f := testutil.NewFakeServer(t)
+	m := testutil.ReceivedMessage()
+	m[core.ACARSProcessorPrefix+"MessageText"] = `[click](http://example.invalid) **x** <img src=x> a\b`
+	a := receivers.AppriseReceiver{URL: f.URL, Format: "markdown", BodyGoTemplate: `**{{ index . "ACARSProcessor.MessageText" }}**`}
+	if err := testutil.Send(a, core.NewStore(), m); err != nil {
 		t.Fatal(err)
 	}
 	var got struct{ Body string }
-	if err := json.Unmarshal([]byte(onlyRequest(t, f).Body), &got); err != nil {
+	if err := json.Unmarshal([]byte(testutil.OnlyRequest(t, f).Body), &got); err != nil {
 		t.Fatal(err)
 	}
 	const want = `**\[click\]\(http://example.invalid\) \*\*x\*\* &lt;img src=x&gt; a\\b**`
@@ -86,9 +90,9 @@ func TestAppriseEscapesMarkdown(t *testing.T) {
 
 // Apprise API before 2.4 says 204 when it had nobody to notify.
 func TestAppriseNothingNotified(t *testing.T) {
-	f := newFakeServer(t)
-	f.respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }
-	if err := send(AppriseReceiver{URL: f.URL}, newStore(), receivedMessage()); err == nil {
+	f := testutil.NewFakeServer(t)
+	f.Respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }
+	if err := testutil.Send(receivers.AppriseReceiver{URL: f.URL}, core.NewStore(), testutil.ReceivedMessage()); err == nil {
 		t.Error("no error")
 	}
 }

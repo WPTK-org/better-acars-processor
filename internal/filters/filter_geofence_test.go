@@ -1,33 +1,37 @@
-package main
+package filters_test
 
 import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 func TestGeofenceInsideOutside(t *testing.T) {
-	adsb := APMessage{ACARSProcessorPrefix + "AircraftLatitude": 40.0, ACARSProcessorPrefix + "AircraftLongitude": -75.0}
-	none := message("", "N00001", "H1", "", "MADE UP")
-	strict := geofence("outside", testCircle)
+	adsb := core.APMessage{core.ACARSProcessorPrefix + "AircraftLatitude": 40.0, core.ACARSProcessorPrefix + "AircraftLongitude": -75.0}
+	none := testutil.Message("", "N00001", "H1", "", "MADE UP")
+	strict := testutil.Geofence("outside", testutil.TestCircle)
 	strict.FilterOnFailure = true
 	for name, test := range map[string]struct {
-		f        GeofenceFilter
-		m        APMessage
+		f        filters.GeofenceFilter
+		m        core.APMessage
 		filtered bool
 	}{
-		"in the circle":              {geofence("", testCircle), at("", 40.1, -75), false},
-		"out of the circle":          {geofence("inside", testCircle), at("", 40.3, -75), true},
-		"outside wants out":          {geofence("outside", testCircle), at("", 40.3, -75), false},
-		"outside has in":             {geofence("outside", testCircle), at("", 40.1, -75), true},
-		"in a polygon":               {geofence("inside", testSquare), at("", 40.9, -75.9), false},
-		"out of a polygon":           {geofence("inside", testSquare), at("", 40, -73.9), true},
-		"either zone":                {geofence("inside", testCircle, testSquare), at("", 40.9, -75), false},
-		"across the antimeridian":    {geofence("inside", testPacific), at("", 0.5, -179.5), false},
-		"far side of the world":      {geofence("inside", testPacific), at("", 0.5, 0.5), true},
-		"position from ADS-B":        {geofence("inside", testCircle), adsb, false},
-		"no position, inside":        {geofence("inside", testCircle), none, false},
-		"no position is not outside": {geofence("outside", testCircle), none, false},
+		"in the circle":              {testutil.Geofence("", testutil.TestCircle), testutil.At("", 40.1, -75), false},
+		"out of the circle":          {testutil.Geofence("inside", testutil.TestCircle), testutil.At("", 40.3, -75), true},
+		"outside wants out":          {testutil.Geofence("outside", testutil.TestCircle), testutil.At("", 40.3, -75), false},
+		"outside has in":             {testutil.Geofence("outside", testutil.TestCircle), testutil.At("", 40.1, -75), true},
+		"in a polygon":               {testutil.Geofence("inside", testutil.TestSquare), testutil.At("", 40.9, -75.9), false},
+		"out of a polygon":           {testutil.Geofence("inside", testutil.TestSquare), testutil.At("", 40, -73.9), true},
+		"either zone":                {testutil.Geofence("inside", testutil.TestCircle, testutil.TestSquare), testutil.At("", 40.9, -75), false},
+		"across the antimeridian":    {testutil.Geofence("inside", testutil.TestPacific), testutil.At("", 0.5, -179.5), false},
+		"far side of the world":      {testutil.Geofence("inside", testutil.TestPacific), testutil.At("", 0.5, 0.5), true},
+		"position from ADS-B":        {testutil.Geofence("inside", testutil.TestCircle), adsb, false},
+		"no position, inside":        {testutil.Geofence("inside", testutil.TestCircle), none, false},
+		"no position is not outside": {testutil.Geofence("outside", testutil.TestCircle), none, false},
 		"no position, strict":        {strict, none, true},
 	} {
 		filtered, _, err := test.f.Filter(nil, test.m)
@@ -39,30 +43,30 @@ func TestGeofenceInsideOutside(t *testing.T) {
 
 func TestGeofenceEnterExit(t *testing.T) {
 	now := time.Unix(100000, 0)
-	enter, exit := geofence("enter", testCircle, testSquare), geofence("exit", testCircle, testSquare)
-	enter.memory.now = func() time.Time { return now }
-	exit.memory.now = enter.memory.now
+	enter, exit := testutil.Geofence("enter", testutil.TestCircle, testutil.TestSquare), testutil.Geofence("exit", testutil.TestCircle, testutil.TestSquare)
+	enter.Memory.Now = func() time.Time { return now }
+	exit.Memory.Now = enter.Memory.Now
 	for i, step := range []struct {
 		after       time.Duration
-		m           APMessage
+		m           core.APMessage
 		enter, exit bool
 		zone        string
 	}{
 		// The first position of an aircraft is no crossing.
-		{0, at("N00001", 42, -75), false, false, ""},
-		{time.Minute, at("N00001", 40.9, -75), true, false, "box"},
-		{time.Minute, message("", "N00001", "H1", "", "MADE UP"), false, false, ""},
-		{time.Minute, at("N00002", 40, -75), false, false, ""},
-		{time.Minute, at("N00001", 40, -75), true, false, "field"},
-		{time.Minute, at("N00001", 40.9, -75), false, true, "field"},
-		{time.Minute, at("N00001", 42, -75), false, true, "box"},
-		{time.Minute, at("", 40, -75), false, false, ""},
+		{0, testutil.At("N00001", 42, -75), false, false, ""},
+		{time.Minute, testutil.At("N00001", 40.9, -75), true, false, "box"},
+		{time.Minute, testutil.Message("", "N00001", "H1", "", "MADE UP"), false, false, ""},
+		{time.Minute, testutil.At("N00002", 40, -75), false, false, ""},
+		{time.Minute, testutil.At("N00001", 40, -75), true, false, "field"},
+		{time.Minute, testutil.At("N00001", 40.9, -75), false, true, "field"},
+		{time.Minute, testutil.At("N00001", 42, -75), false, true, "box"},
+		{time.Minute, testutil.At("", 40, -75), false, false, ""},
 		// Forgotten by then.
-		{2 * zoneMemoryFor, at("N00001", 40, -75), false, false, ""},
+		{2 * filters.ZoneMemoryFor, testutil.At("N00001", 40, -75), false, false, ""},
 	} {
 		now = now.Add(step.after)
 		for _, f := range []struct {
-			GeofenceFilter
+			filters.GeofenceFilter
 			passes bool
 		}{{enter, step.enter}, {exit, step.exit}} {
 			filtered, reason, _ := f.Filter(nil, step.m)
@@ -78,7 +82,7 @@ func TestGeofenceEnterExit(t *testing.T) {
 
 // A message older than the last one seen for its aircraft moves it nowhere.
 func TestGeofenceOlderMessage(t *testing.T) {
-	f := geofence("enter", testCircle)
+	f := testutil.Geofence("enter", testutil.TestCircle)
 	for i, step := range []struct {
 		seconds  int
 		latitude float64
@@ -92,34 +96,34 @@ func TestGeofenceOlderMessage(t *testing.T) {
 		{240, 42, false},
 		{300, 40, true},
 	} {
-		if filtered, reason, _ := f.Filter(nil, fix("N00001", step.seconds, step.latitude, -75)); filtered == step.passes {
+		if filtered, reason, _ := f.Filter(nil, testutil.Fix("N00001", step.seconds, step.latitude, -75)); filtered == step.passes {
 			t.Errorf("step %d: filtered = %t (%s)", i, filtered, reason)
 		}
 	}
 }
 
 func TestCheckGeofence(t *testing.T) {
-	good := GeofenceFilter{Mode: "enter", Zones: []GeofenceZone{testCircle, testSquare}}
-	if problems := good.info().problems; len(problems) != 0 {
+	good := filters.GeofenceFilter{Mode: "enter", Zones: []filters.GeofenceZone{testutil.TestCircle, testutil.TestSquare}}
+	if problems := good.Info().Problems; len(problems) != 0 {
 		t.Error(problems)
 	}
 	for name, test := range map[string]struct {
-		f    GeofenceFilter
+		f    filters.GeofenceFilter
 		want string
 	}{
-		"mode":        {GeofenceFilter{Mode: "near", Zones: []GeofenceZone{testCircle}}, "Mode"},
-		"no name":     {GeofenceFilter{Zones: []GeofenceZone{{Center: "1,1", RadiusNm: 1}}}, "Name"},
-		"same name":   {GeofenceFilter{Zones: []GeofenceZone{testCircle, testCircle}}, "twice"},
-		"neither":     {GeofenceFilter{Zones: []GeofenceZone{{Name: "a"}}}, "Center"},
-		"both":        {GeofenceFilter{Zones: []GeofenceZone{{Name: "a", Center: "1,1", RadiusNm: 1, Polygon: testSquare.Polygon}}}, "not both"},
-		"no radius":   {GeofenceFilter{Zones: []GeofenceZone{{Name: "a", Center: "1,1"}}}, "RadiusNm"},
-		"bad centre":  {GeofenceFilter{Zones: []GeofenceZone{{Name: "a", Center: "91,1", RadiusNm: 1}}}, "LAT,LON"},
-		"two corners": {GeofenceFilter{Zones: []GeofenceZone{{Name: "a", Polygon: []string{"1,1", "2,2"}}}}, "three"},
-		"half round":  {GeofenceFilter{Zones: []GeofenceZone{{Name: "a", Polygon: []string{"1,-90", "1,90", "-1,0"}}}}, "180"},
-		"all round":   {GeofenceFilter{Zones: []GeofenceZone{{Name: "a", Polygon: []string{"1,-180", "1,180", "-1,0"}}}}, "180"},
-		"bad corner":  {GeofenceFilter{Zones: []GeofenceZone{{Name: "a", Polygon: []string{"1,1", "2,2", "x"}}}}, "LAT,LON"},
+		"mode":        {filters.GeofenceFilter{Mode: "near", Zones: []filters.GeofenceZone{testutil.TestCircle}}, "Mode"},
+		"no name":     {filters.GeofenceFilter{Zones: []filters.GeofenceZone{{Center: "1,1", RadiusNm: 1}}}, "Name"},
+		"same name":   {filters.GeofenceFilter{Zones: []filters.GeofenceZone{testutil.TestCircle, testutil.TestCircle}}, "twice"},
+		"neither":     {filters.GeofenceFilter{Zones: []filters.GeofenceZone{{Name: "a"}}}, "Center"},
+		"both":        {filters.GeofenceFilter{Zones: []filters.GeofenceZone{{Name: "a", Center: "1,1", RadiusNm: 1, Polygon: testutil.TestSquare.Polygon}}}, "not both"},
+		"no radius":   {filters.GeofenceFilter{Zones: []filters.GeofenceZone{{Name: "a", Center: "1,1"}}}, "RadiusNm"},
+		"bad centre":  {filters.GeofenceFilter{Zones: []filters.GeofenceZone{{Name: "a", Center: "91,1", RadiusNm: 1}}}, "LAT,LON"},
+		"two corners": {filters.GeofenceFilter{Zones: []filters.GeofenceZone{{Name: "a", Polygon: []string{"1,1", "2,2"}}}}, "three"},
+		"half round":  {filters.GeofenceFilter{Zones: []filters.GeofenceZone{{Name: "a", Polygon: []string{"1,-90", "1,90", "-1,0"}}}}, "180"},
+		"all round":   {filters.GeofenceFilter{Zones: []filters.GeofenceZone{{Name: "a", Polygon: []string{"1,-180", "1,180", "-1,0"}}}}, "180"},
+		"bad corner":  {filters.GeofenceFilter{Zones: []filters.GeofenceZone{{Name: "a", Polygon: []string{"1,1", "2,2", "x"}}}}, "LAT,LON"},
 	} {
-		problems := test.f.info().problems
+		problems := test.f.Info().Problems
 		if len(problems) != 1 || !strings.Contains(problems[0].Error(), test.want) {
 			t.Errorf("%s: %v, want one about %s", name, problems, test.want)
 		}

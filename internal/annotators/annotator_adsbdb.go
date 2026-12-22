@@ -1,4 +1,4 @@
-package main
+package annotators
 
 import (
 	"encoding/json"
@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -31,17 +32,17 @@ type ADSBdbAnnotator struct {
 	SelectedFields []string
 }
 
-func (a ADSBdbAnnotator) info() moduleInfo {
-	return moduleInfo{
-		block:     "ADSBdb",
-		required:  []string{"Enabled"},
-		addresses: []textSetting{{"URL", a.URL}},
-		fields:    []fieldSetting{{"SelectedFields", a.SelectedFields}},
+func (a ADSBdbAnnotator) Info() core.ModuleInfo {
+	return core.ModuleInfo{
+		Block:     "ADSBdb",
+		Required:  []string{"Enabled"},
+		Addresses: []core.TextSetting{{Name: "URL", Value: a.URL}},
+		Fields:    []core.FieldSetting{{Name: "SelectedFields", Fields: a.SelectedFields}},
 	}
 }
 
-func (a *ADSBdbAnnotator) secrets() []secretSetting {
-	return []secretSetting{{"URL", &a.URL}}
+func (a *ADSBdbAnnotator) Secrets() []core.SecretSetting {
+	return []core.SecretSetting{{Name: "URL", Value: &a.URL}}
 }
 
 func (a ADSBdbAnnotator) Name() string {
@@ -53,7 +54,7 @@ func (a ADSBdbAnnotator) Configured() bool {
 }
 
 func (a ADSBdbAnnotator) GetDefaultFields() []string {
-	return fieldNames(a.Name(), a.samples()...)
+	return core.FieldNames(a.Name(), a.Samples()...)
 }
 
 type adsbdbAircraft struct {
@@ -98,13 +99,13 @@ type adsbdbFields struct {
 	Credit   string
 }
 
-func (a ADSBdbAnnotator) samples() []any {
+func (a ADSBdbAnnotator) Samples() []any {
 	return []any{adsbdbFields{}}
 }
 
-// ask reads one answer into out. It leaves out as it is when adsbdb does not
+// Ask reads one answer into out. It leaves out as it is when adsbdb does not
 // know.
-func (a ADSBdbAnnotator) ask(s *store, lifetime time.Duration, kind, id string, out any) error {
+func (a ADSBdbAnnotator) Ask(s *core.Store, lifetime time.Duration, kind, id string, out any) error {
 	base := a.URL
 	if base == "" {
 		base = adsbdbURL
@@ -113,15 +114,15 @@ func (a ADSBdbAnnotator) ask(s *store, lifetime time.Duration, kind, id string, 
 	if err != nil {
 		return err
 	}
-	req, err := newRequest("GET", address, nil)
+	req, err := core.NewRequest("GET", address, nil)
 	if err != nil {
 		return err
 	}
-	pace := limiterFor(s, base)
-	_, err = lookup{
-		req: req, lifetime: lifetime, missingLifetime: unknownLifetime,
-		gate: func() error { return pace.wait(adsbdbInterval, 0) },
-	}.get(s, func(body []byte) error {
+	pace := core.LimiterFor(s, base)
+	_, err = core.Lookup{
+		Req: req, Lifetime: lifetime, MissingLifetime: unknownLifetime,
+		Gate: func() error { return pace.Wait(adsbdbInterval, 0) },
+	}.Get(s, func(body []byte) error {
 		// Empty is what a 404 leaves: adsbdb does not know.
 		if len(body) == 0 {
 			return nil
@@ -131,52 +132,52 @@ func (a ADSBdbAnnotator) ask(s *store, lifetime time.Duration, kind, id string, 
 		}{out})
 	})
 	if err != nil {
-		pace.failed(err)
+		pace.Failed(err)
 	}
 	return err
 }
 
 // lookUp finds what adsbdb knows. Either part may be empty.
-func (a ADSBdbAnnotator) lookUp(s *store, m APMessage) (found adsbdbFields, errs error) {
+func (a ADSBdbAnnotator) lookUp(s *core.Store, m core.APMessage) (found adsbdbFields, errs error) {
 	note := func(err error) {
-		if errors.Is(err, errRateLimited) {
-			log.Debug(Aside("%s: %s, skipping", a.Name(), err))
+		if errors.Is(err, core.ErrRateLimited) {
+			log.Debug(core.Aside("%s: %s, skipping", a.Name(), err))
 		} else {
 			errs = errors.Join(errs, err)
 		}
 	}
 	var aircraft struct{ Aircraft adsbdbAircraft }
 	for _, id := range []string{
-		icaoAddress(GetAPMessageCommonFieldAsString(m, "ICAO")),
-		outboundID(GetAPMessageCommonFieldAsString(m, "TailCode")),
+		core.ICAOAddress(core.GetAPMessageCommonFieldAsString(m, "ICAO")),
+		core.OutboundID(core.GetAPMessageCommonFieldAsString(m, "TailCode")),
 	} {
 		if id == "" || aircraft.Aircraft != (adsbdbAircraft{}) {
 			continue
 		}
-		if err := a.ask(s, aircraftLifetime, "aircraft", id, &aircraft); err != nil {
+		if err := a.Ask(s, aircraftLifetime, "aircraft", id, &aircraft); err != nil {
 			note(err)
 			break
 		}
 	}
 	found.Aircraft = aircraft.Aircraft
-	found.Aircraft.PhotoLink, found.Aircraft.ThumbnailLink = webLink(found.Aircraft.PhotoLink), webLink(found.Aircraft.ThumbnailLink)
+	found.Aircraft.PhotoLink, found.Aircraft.ThumbnailLink = core.WebLink(found.Aircraft.PhotoLink), core.WebLink(found.Aircraft.ThumbnailLink)
 
 	// adsbdb knows far more routes by the ICAO form. The Airline annotator, if
 	// it ran and passed it on, has made it with the user's codes.
-	callsign := GetAPMessageCommonFieldAsString(m, "FlightNumberICAO")
+	callsign := core.GetAPMessageCommonFieldAsString(m, "FlightNumberICAO")
 	if callsign == "" {
 		var airlines []AirlineAnnotator
-		for _, step := range annotateSteps() {
+		for _, step := range AnnotateSteps() {
 			airlines = append(airlines, step.Airline)
 		}
-		callsign = flightForms(s, GetAPMessageCommonFieldAsString(m, "FlightNumber"),
-			GetAPMessageCommonFieldAsString(m, "TailCode"), userAirlineCodes(airlines...)).FlightNumberICAO
+		callsign = FlightForms(s, core.GetAPMessageCommonFieldAsString(m, "FlightNumber"),
+			core.GetAPMessageCommonFieldAsString(m, "TailCode"), userAirlineCodes(airlines...)).FlightNumberICAO
 	}
 	if callsign != "" {
 		var route struct {
 			Route adsbdbRoute `json:"flightroute"`
 		}
-		if err := a.ask(s, routeLifetime, "callsign", callsign, &route); err != nil {
+		if err := a.Ask(s, routeLifetime, "callsign", callsign, &route); err != nil {
 			note(err)
 		}
 		found.Route = route.Route
@@ -184,19 +185,19 @@ func (a ADSBdbAnnotator) lookUp(s *store, m APMessage) (found adsbdbFields, errs
 	return found, errs
 }
 
-func (a ADSBdbAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
+func (a ADSBdbAnnotator) Annotate(s *core.Store, m core.APMessage) (core.APMessage, error) {
 	found, err := a.lookUp(s, m)
 	if found == (adsbdbFields{}) {
 		return m, err
 	}
 	found.Credit = adsbdbCredit
-	added := FormatAsAPMessage(found, a.Name())
+	added := core.FormatAsAPMessage(found, a.Name())
 	// An empty value or 0 here is one adsbdb did not send.
 	for key, value := range added {
 		if value == "" || value == float64(0) {
 			delete(added, key)
 		}
 	}
-	selectAnnotated(m, added, a.SelectedFields)
-	return MergeAPMessages(m, added), err
+	core.SelectAnnotated(m, added, a.SelectedFields)
+	return core.MergeAPMessages(m, added), err
 }

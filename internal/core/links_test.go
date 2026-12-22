@@ -1,21 +1,27 @@
-package main
+package core_test
 
 import (
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 func TestMessageLinks(t *testing.T) {
-	useConfig(t, Config{})
-	p := ACARSProcessorPrefix
-	for name, prepare := range map[string]func(tail, text string) APMessage{
-		"acars": func(tail, text string) APMessage {
-			return ACARSMessage{AircraftTailCode: tail, MessageText: text}.Prepare()
+	testutil.UseConfig(t, config.Config{})
+	p := core.ACARSProcessorPrefix
+	for name, prepare := range map[string]func(tail, text string) core.APMessage{
+		"acars": func(tail, text string) core.APMessage {
+			return core.ACARSMessage{AircraftTailCode: tail, MessageText: text}.Prepare()
 		},
-		"vdlm2": func(tail, text string) APMessage {
-			var v VDLM2Message
+		"vdlm2": func(tail, text string) core.APMessage {
+			var v core.VDLM2Message
 			v.VDL2.AVLC.ACARS.Registration, v.VDL2.AVLC.ACARS.MessageText = tail, text
 			return v.Prepare()
 		},
@@ -23,8 +29,8 @@ func TestMessageLinks(t *testing.T) {
 		// A foreign tail keeps its hyphen.
 		m := prepare(".G-ABCD", "made up")
 		for key, want := range map[string]string{
-			"TrackingLink":             FlightAwareRoot + "G-ABCD",
-			"PhotosLink":               FlightAwarePhotos + "G-ABCD",
+			"TrackingLink":             core.FlightAwareRoot + "G-ABCD",
+			"PhotosLink":               core.FlightAwarePhotos + "G-ABCD",
 			"ACARSDramaTailNumberLink": "https://live.acarsdrama.com/tags/G-ABCD",
 		} {
 			if got := m[p+key]; got != want {
@@ -32,7 +38,7 @@ func TestMessageLinks(t *testing.T) {
 			}
 		}
 		// Radio text cannot change where a link goes.
-		if got := prepare("A/B?c", "x")[p+"TrackingLink"]; got != FlightAwareRoot+"A%2FB%3Fc" {
+		if got := prepare("A/B?c", "x")[p+"TrackingLink"]; got != core.FlightAwareRoot+"A%2FB%3Fc" {
 			t.Errorf("%s: escaped link = %v", name, got)
 		}
 		m = prepare("", "")
@@ -50,24 +56,24 @@ func TestMessageLinks(t *testing.T) {
 
 // Lookups ask by ICAO address first and by registration when that finds nothing.
 func TestLookupsTryICAOFirst(t *testing.T) {
-	useConfig(t, Config{})
-	message := APMessage{ACARSProcessorPrefix + "ICAO": "ABC123", ACARSProcessorPrefix + "TailCode": "G-ABCD"}
+	testutil.UseConfig(t, config.Config{})
+	message := core.APMessage{core.ACARSProcessorPrefix + "ICAO": "ABC123", core.ACARSProcessorPrefix + "TailCode": "G-ABCD"}
 
-	f := newFakeServer(t)
-	f.respond = func(w http.ResponseWriter, r *http.Request) {
+	f := testutil.NewFakeServer(t)
+	f.Respond = func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "registration") {
 			_, _ = w.Write([]byte(`{"ac":[{"squawk":"1200"}]}`))
 			return
 		}
 		_, _ = w.Write([]byte(`{"ac":[]}`))
 	}
-	pointADSBAt(t, f)
-	m, err := ADSBExchangeAnnotator{APIKey: "made-up"}.Annotate(newStore(), message)
+	testutil.PointADSBAt(t, f)
+	m, err := annotators.ADSBExchangeAnnotator{APIKey: "made-up"}.Annotate(core.NewStore(), message)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var paths []string
-	for _, r := range f.all() {
+	for _, r := range f.All() {
 		paths = append(paths, r.Path)
 	}
 	if want := []string{"/v2/icao/ABC123/", "/v2/registration/G-ABCD/"}; !slices.Equal(paths, want) {
@@ -77,13 +83,13 @@ func TestLookupsTryICAOFirst(t *testing.T) {
 		t.Error("the registration's answer was not used")
 	}
 
-	asked := fakePlanespotters(t, 200, onePhoto)
-	addPhotoLinks(newStore(), APMessage{ACARSProcessorPrefix + "ICAO": "ABC123", ACARSProcessorPrefix + "TailCode": "G-ABCD", ACARSProcessorPrefix + "ImageLink": ""})
+	asked := testutil.FakePlanespotters(t, 200, testutil.OnePhoto)
+	receivers.AddPhotoLinks(core.NewStore(), core.APMessage{core.ACARSProcessorPrefix + "ICAO": "ABC123", core.ACARSProcessorPrefix + "TailCode": "G-ABCD", core.ACARSProcessorPrefix + "ImageLink": ""})
 	if want := []string{"/pub/photos/hex/ABC123"}; !slices.Equal(*asked, want) {
 		t.Errorf("asked %q, want %q", *asked, want)
 	}
-	asked = fakePlanespotters(t, 200, `{"photos":[]}`)
-	addPhotoLinks(newStore(), APMessage{ACARSProcessorPrefix + "ICAO": "ABC123", ACARSProcessorPrefix + "TailCode": "G-ABCD", ACARSProcessorPrefix + "ImageLink": ""})
+	asked = testutil.FakePlanespotters(t, 200, `{"photos":[]}`)
+	receivers.AddPhotoLinks(core.NewStore(), core.APMessage{core.ACARSProcessorPrefix + "ICAO": "ABC123", core.ACARSProcessorPrefix + "TailCode": "G-ABCD", core.ACARSProcessorPrefix + "ImageLink": ""})
 	if want := []string{"/pub/photos/hex/ABC123", "/pub/photos/reg/G-ABCD"}; !slices.Equal(*asked, want) {
 		t.Errorf("asked %q, want %q", *asked, want)
 	}

@@ -1,4 +1,4 @@
-package main
+package app_test
 
 import (
 	"context"
@@ -10,6 +10,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 // legs are the coordinates of each feature of a track, as [longitude latitude].
@@ -34,65 +41,65 @@ func legs(t *testing.T, track map[string]any) (got [][][]float64) {
 }
 
 func TestTracks(t *testing.T) {
-	trackDB(t)
-	uplink := fix("N00001", 100, 10, 10)
-	uplink[ACARSProcessorPrefix+"From"] = fromTower
-	for _, m := range []APMessage{
+	testutil.TrackDB(t)
+	uplink := testutil.Fix("N00001", 100, 10, 10)
+	uplink[core.ACARSProcessorPrefix+"From"] = core.FromTower
+	for _, m := range []core.APMessage{
 		// A first position far from the rest.
-		fix("N00001", 0, -30, 20),
-		fix("N00001", 120, 40.1, -75),
-		fix("N00001", 60, 40, -75), // late, but sorted by its time
+		testutil.Fix("N00001", 0, -30, 20),
+		testutil.Fix("N00001", 120, 40.1, -75),
+		testutil.Fix("N00001", 60, 40, -75), // late, but sorted by its time
 		// A degree in a minute is 3600 knots.
-		fix("N00001", 180, 41.1, -75),
-		fix("N00001", 240, 40.2, -75),
-		fix("N00001", 240, 40.2, -75),
+		testutil.Fix("N00001", 180, 41.1, -75),
+		testutil.Fix("N00001", 240, 40.2, -75),
+		testutil.Fix("N00001", 240, 40.2, -75),
 		uplink,
-		message("", "N00001", "H1", "", "no position"),
+		testutil.Message("", "N00001", "H1", "", "no position"),
 		// Another leg, two hours on.
-		fix("N00001", 7500, 45, -70),
-		fix("N00002", 0, 1, 2),
+		testutil.Fix("N00001", 7500, 45, -70),
+		testutil.Fix("N00002", 0, 1, 2),
 	} {
-		recordPosition(sightingOf(m))
+		app.RecordPosition(core.SightingOf(m))
 	}
-	code, track := getTrack(t, "/api/tracks/n00001")
+	code, track := testutil.GetTrack(t, "/api/tracks/n00001")
 	want := [][][]float64{{{-75, 40}, {-75, 40.1}, {-75, 40.2}}, {{-70, 45}}}
 	if got := legs(t, track); code != 200 || !slices.EqualFunc(got, want, func(a, b [][]float64) bool { return slices.EqualFunc(a, b, slices.Equal[[]float64]) }) {
 		t.Errorf("%d %v, want %v", code, got, want)
 	}
-	if code, _ := getTrack(t, "/api/tracks/N99999"); code != 404 {
+	if code, _ := testutil.GetTrack(t, "/api/tracks/N99999"); code != 404 {
 		t.Error("unknown aircraft:", code)
 	}
 	w := httptest.NewRecorder()
-	httpHandler(&messageFeed{}, func() int { return 0 }, false).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/tracks", nil))
-	var list []trackSummary
+	app.HTTPHandler(&app.MessageFeed{}, func() int { return 0 }, false).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/tracks", nil))
+	var list []app.TrackSummary
 	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || len(list) != 2 || list[0].Aircraft != "N00001" || list[0].Positions != 6 {
 		t.Errorf("%v %s", err, w.Body)
 	}
 }
 
 func TestTracksAreOffAndPruned(t *testing.T) {
-	trackDB(t)
-	old := fix("N00001", 0, 1, 2)
-	recordPosition(sightingOf(old))
-	fresh := at("N00002", 1, 2)
-	recordPosition(sightingOf(fresh))
-	Settings.Database.RetentionDays = 1
-	if err := pruneDatabase(context.Background()); err != nil {
+	testutil.TrackDB(t)
+	old := testutil.Fix("N00001", 0, 1, 2)
+	app.RecordPosition(core.SightingOf(old))
+	fresh := testutil.At("N00002", 1, 2)
+	app.RecordPosition(core.SightingOf(fresh))
+	core.Settings.Database.RetentionDays = 1
+	if err := app.PruneDatabase(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	var left []string
-	db.Model(&TrackPoint{}).Pluck("aircraft", &left)
+	core.DB.Model(&app.TrackPoint{}).Pluck("aircraft", &left)
 	if !slices.Equal(left, []string{"N00002"}) {
 		t.Error("left:", left)
 	}
-	Settings.HTTPServer.Tracks = false
-	if code, _ := getTrack(t, "/api/tracks"); code != 404 {
+	core.Settings.HTTPServer.Tracks = false
+	if code, _ := testutil.GetTrack(t, "/api/tracks"); code != 404 {
 		t.Error("tracks off:", code)
 	}
 }
 
 func TestCheckTracks(t *testing.T) {
-	err := checkSettings(ACARSProcessorSettings{HTTPServer: HTTPServerConfig{Tracks: true}})
+	err := config.CheckSettings(core.ACARSProcessorSettings{HTTPServer: core.HTTPServerConfig{Tracks: true}})
 	if err == nil {
 		t.Error("Tracks without an Address was accepted")
 	}
@@ -100,14 +107,14 @@ func TestCheckTracks(t *testing.T) {
 
 // An annotator's altitude goes with its position.
 func TestTrackADSBAltitude(t *testing.T) {
-	trackDB(t)
-	m := MergeAPMessages(message("", "N00001", "H1", "", ""), FormatAsAPMessage(struct {
-		A altitude `ap:"AircraftBarometerAltitudeFeet"`
+	testutil.TrackDB(t)
+	m := core.MergeAPMessages(testutil.Message("", "N00001", "H1", "", ""), core.FormatAsAPMessage(struct {
+		A annotators.Altitude `ap:"AircraftBarometerAltitudeFeet"`
 	}{35000}, "Made"))
-	m[ACARSProcessorPrefix+"AircraftLatitude"], m[ACARSProcessorPrefix+"AircraftLongitude"] = 40.0, -75.0
-	recordPosition(sightingOf(m))
-	var fix TrackPoint
-	if err := db.First(&fix).Error; err != nil || fix.Source != "ADS-B" || fix.AltitudeFeet == nil || *fix.AltitudeFeet != 35000 {
+	m[core.ACARSProcessorPrefix+"AircraftLatitude"], m[core.ACARSProcessorPrefix+"AircraftLongitude"] = 40.0, -75.0
+	app.RecordPosition(core.SightingOf(m))
+	var fix app.TrackPoint
+	if err := core.DB.First(&fix).Error; err != nil || fix.Source != "ADS-B" || fix.AltitudeFeet == nil || *fix.AltitudeFeet != 35000 {
 		t.Errorf("%v %+v", err, fix)
 	}
 }
@@ -115,33 +122,33 @@ func TestTrackADSBAltitude(t *testing.T) {
 // Tracks and the geofence go by where the message says its aircraft is, also
 // when SelectedFields leaves that out of what is sent on.
 func TestPositionWithoutSelectedFields(t *testing.T) {
-	trackDB(t)
-	if err := db.AutoMigrate(ACARSMessage{}); err != nil {
+	testutil.TrackDB(t)
+	if err := core.DB.AutoMigrate(core.ACARSMessage{}); err != nil {
 		t.Fatal(err)
 	}
 	only := []string{"ACARSProcessor.MessageText"}
-	Settings.ACARSHub.ACARS.SelectedFields = only
-	p := newPipeline([]ProcessingStep{
-		{Filter: FilterStep{SelectedFields: only}},
-		{Filter: FilterStep{Geofence: geofence(zoneInside, GeofenceZone{Name: "far", Center: "0,10", RadiusNm: 1})}},
-	}, newStore())
-	p.tracks, p.feed = true, &messageFeed{}
-	q := newMessageQueue(10)
+	core.Settings.ACARSHub.ACARS.SelectedFields = only
+	p := app.NewPipeline([]config.ProcessingStep{
+		{Filter: filters.FilterStep{SelectedFields: only}},
+		{Filter: filters.FilterStep{Geofence: testutil.Geofence(filters.ZoneInside, filters.GeofenceZone{Name: "far", Center: "0,10", RadiusNm: 1})}},
+	}, core.NewStore())
+	p.Tracks, p.Feed = true, &app.MessageFeed{}
+	q := app.NewMessageQueue(10)
 	send := func(block string) {
-		ingest("test", "", []byte(`{"tail":"N999ZZ","block_id":"`+block+`","label":"80","timestamp":1800000000,"text":"3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ/POS N 31.500W 82.250/FOB 39"}`), q, q.add)
-		p.process(<-q.messages)
+		app.Ingest("test", "", []byte(`{"tail":"N999ZZ","block_id":"`+block+`","label":"80","timestamp":1800000000,"text":"3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ/POS N 31.500W 82.250/FOB 39"}`), q, q.Add)
+		p.Process(<-q.Messages)
 	}
 	send("1")
-	if last := string(p.feed.recent[0]); !strings.Contains(last, `"outcome":"filtered"`) {
+	if last := string(p.Feed.Recent[0]); !strings.Contains(last, `"outcome":"filtered"`) {
 		t.Errorf("the geofence did not see the position: %s", last)
 	}
-	var points []TrackPoint
-	if err := db.Find(&points).Error; err != nil || len(points) != 1 || points[0].Aircraft != "N999ZZ" || points[0].Latitude != 31.5 {
+	var points []app.TrackPoint
+	if err := core.DB.Find(&points).Error; err != nil || len(points) != 1 || points[0].Aircraft != "N999ZZ" || points[0].Latitude != 31.5 {
 		t.Errorf("%v: %+v", err, points)
 	}
 	// From a ground station, the same text is no position.
 	send("A")
-	if last := string(p.feed.recent[1]); !strings.Contains(last, `"outcome":"finished"`) {
+	if last := string(p.Feed.Recent[1]); !strings.Contains(last, `"outcome":"finished"`) {
 		t.Errorf("a ground station's position was fenced: %s", last)
 	}
 }
@@ -149,30 +156,30 @@ func TestPositionWithoutSelectedFields(t *testing.T) {
 // What a ground station says is not where the aircraft is. What ADS-B says of
 // the aircraft is, whoever sent the message.
 func TestUplinkPositions(t *testing.T) {
-	trackDB(t)
-	uplink := func(tail string) APMessage {
-		m := fix(tail, 0, 40, -75)
-		m[ACARSProcessorPrefix+"From"] = fromTower
+	testutil.TrackDB(t)
+	uplink := func(tail string) core.APMessage {
+		m := testutil.Fix(tail, 0, 40, -75)
+		m[core.ACARSProcessorPrefix+"From"] = core.FromTower
 		return m
 	}
-	far := GeofenceZone{Name: "annotated", Center: "10,10", RadiusNm: 10}
-	for _, mode := range []string{zoneInside, zoneEnter} {
-		f := geofence(mode, testCircle)
+	far := filters.GeofenceZone{Name: "annotated", Center: "10,10", RadiusNm: 10}
+	for _, mode := range []string{filters.ZoneInside, filters.ZoneEnter} {
+		f := testutil.Geofence(mode, testutil.TestCircle)
 		f.FilterOnFailure = true
 		if filtered, reason, _ := f.Filter(nil, uplink("N00001")); !filtered || reason != "no position" {
 			t.Errorf("%s: %v %q", mode, filtered, reason)
 		}
 	}
 	m := uplink("N00002")
-	m[ACARSProcessorPrefix+"AircraftLatitude"], m[ACARSProcessorPrefix+"AircraftLongitude"] = 10.0, 10.0
-	m[ACARSProcessorPrefix+"UnixTimestampMs"] = time.Now().UnixMilli()
-	if filtered, reason, _ := geofence(zoneInside, far).Filter(nil, m); filtered {
+	m[core.ACARSProcessorPrefix+"AircraftLatitude"], m[core.ACARSProcessorPrefix+"AircraftLongitude"] = 10.0, 10.0
+	m[core.ACARSProcessorPrefix+"UnixTimestampMs"] = time.Now().UnixMilli()
+	if filtered, reason, _ := testutil.Geofence(filters.ZoneInside, far).Filter(nil, m); filtered {
 		t.Error("the annotator's position was not used:", reason)
 	}
-	recordPosition(sightingOf(uplink("N00001")))
-	recordPosition(sightingOf(m))
-	var points []TrackPoint
-	if err := db.Find(&points).Error; err != nil || len(points) != 1 || points[0].Source != "ADS-B" || points[0].Latitude != 10 {
+	app.RecordPosition(core.SightingOf(uplink("N00001")))
+	app.RecordPosition(core.SightingOf(m))
+	var points []app.TrackPoint
+	if err := core.DB.Find(&points).Error; err != nil || len(points) != 1 || points[0].Source != "ADS-B" || points[0].Latitude != 10 {
 		t.Errorf("%v %+v", err, points)
 	}
 }
@@ -180,21 +187,21 @@ func TestUplinkPositions(t *testing.T) {
 // An annotator says where an aircraft is now, which for an old message is not
 // where it was said from; and a message tried again is kept once.
 func TestTrackOldAndRepeated(t *testing.T) {
-	trackDB(t)
-	adsb := func(tail string, age time.Duration, latitude float64) APMessage {
-		return APMessage{ACARSProcessorPrefix + "TailCode": tail, ACARSProcessorPrefix + "UnixTimestampMs": time.Now().Add(-age).UnixMilli(),
-			ACARSProcessorPrefix + "AircraftLatitude": latitude, ACARSProcessorPrefix + "AircraftLongitude": 10.0}
+	testutil.TrackDB(t)
+	adsb := func(tail string, age time.Duration, latitude float64) core.APMessage {
+		return core.APMessage{core.ACARSProcessorPrefix + "TailCode": tail, core.ACARSProcessorPrefix + "UnixTimestampMs": time.Now().Add(-age).UnixMilli(),
+			core.ACARSProcessorPrefix + "AircraftLatitude": latitude, core.ACARSProcessorPrefix + "AircraftLongitude": 10.0}
 	}
-	recordPosition(sightingOf(adsb("N00001", time.Hour, 10)))
+	app.RecordPosition(core.SightingOf(adsb("N00001", time.Hour, 10)))
 	recent := adsb("N00002", time.Minute, 10)
-	recordPosition(sightingOf(recent))
-	recent[ACARSProcessorPrefix+"AircraftLatitude"] = 10.1
-	recordPosition(sightingOf(recent))
+	app.RecordPosition(core.SightingOf(recent))
+	recent[core.ACARSProcessorPrefix+"AircraftLatitude"] = 10.1
+	app.RecordPosition(core.SightingOf(recent))
 	// The message's own position holds however old it is.
-	recordPosition(sightingOf(fix("N00003", 0, 1, 2)))
-	recordPosition(sightingOf(fix("N00003", 0, 1, 2)))
+	app.RecordPosition(core.SightingOf(testutil.Fix("N00003", 0, 1, 2)))
+	app.RecordPosition(core.SightingOf(testutil.Fix("N00003", 0, 1, 2)))
 	var got []string
-	db.Model(&TrackPoint{}).Order("aircraft").Pluck("aircraft", &got)
+	core.DB.Model(&app.TrackPoint{}).Order("aircraft").Pluck("aircraft", &got)
 	if !slices.Equal(got, []string{"N00002", "N00003"}) {
 		t.Error("kept:", got)
 	}
@@ -202,10 +209,10 @@ func TestTrackOldAndRepeated(t *testing.T) {
 
 // A line across the antimeridian is cut there, as GeoJSON has it.
 func TestTrackAntimeridian(t *testing.T) {
-	trackDB(t)
-	recordPosition(sightingOf(fix("N00001", 0, 10, 179.9)))
-	recordPosition(sightingOf(fix("N00001", 120, 10.2, -179.9)))
-	_, track := getTrack(t, "/api/tracks/N00001")
+	testutil.TrackDB(t)
+	app.RecordPosition(core.SightingOf(testutil.Fix("N00001", 0, 10, 179.9)))
+	app.RecordPosition(core.SightingOf(testutil.Fix("N00001", 120, 10.2, -179.9)))
+	_, track := testutil.GetTrack(t, "/api/tracks/N00001")
 	want := [][][]float64{{{179.9, 10}, {180, 10.1}}, {{-180, 10.1}, {-179.9, 10.2}}}
 	got := legs(t, track)
 	near := func(a, b []float64) bool { return math.Abs(a[0]-b[0]) < 1e-6 && math.Abs(a[1]-b[1]) < 1e-6 }
@@ -217,24 +224,24 @@ func TestTrackAntimeridian(t *testing.T) {
 // Anyone who reaches the server can ask for tracks, so each request reads a
 // bounded number of rows, through an index.
 func TestTrackQueriesAreBounded(t *testing.T) {
-	trackDB(t)
-	points := make([]TrackPoint, trackListPoints+10)
+	testutil.TrackDB(t)
+	points := make([]app.TrackPoint, app.TrackListPoints+10)
 	for i := range points {
-		points[i] = TrackPoint{Aircraft: "N00002", At: int64(1000 + i)}
+		points[i] = app.TrackPoint{Aircraft: "N00002", At: int64(1000 + i)}
 	}
 	points[0].Aircraft = "N00001"
-	if err := db.CreateInBatches(points, 500).Error; err != nil {
+	if err := core.DB.CreateInBatches(points, 500).Error; err != nil {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	httpHandler(&messageFeed{}, func() int { return 0 }, false).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/tracks", nil))
-	var list []trackSummary
-	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || len(list) != 1 || list[0].Positions != trackListPoints {
+	app.HTTPHandler(&app.MessageFeed{}, func() int { return 0 }, false).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/tracks", nil))
+	var list []app.TrackSummary
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || len(list) != 1 || list[0].Positions != app.TrackListPoints {
 		t.Errorf("%v %s", err, w.Body)
 	}
 	for _, column := range []string{"aircraft", "icao"} {
 		var plan []struct{ Detail string }
-		if err := db.Raw("EXPLAIN QUERY PLAN SELECT * FROM track_points WHERE " + column + " = 'x' ORDER BY at DESC, id DESC LIMIT 10").Scan(&plan).Error; err != nil {
+		if err := core.DB.Raw("EXPLAIN QUERY PLAN SELECT * FROM track_points WHERE " + column + " = 'x' ORDER BY at DESC, id DESC LIMIT 10").Scan(&plan).Error; err != nil {
 			t.Fatal(err)
 		}
 		if len(plan) != 1 || !strings.Contains(plan[0].Detail, "USING INDEX") {
@@ -245,38 +252,38 @@ func TestTrackQueriesAreBounded(t *testing.T) {
 
 // Positions kept by an earlier run are pruned also once Tracks is off.
 func TestTracksPrunedWhenOff(t *testing.T) {
-	trackDB(t)
-	old := make([]TrackPoint, pruneBatch+1)
+	testutil.TrackDB(t)
+	old := make([]app.TrackPoint, app.PruneBatch+1)
 	for i := range old {
-		old[i] = TrackPoint{Aircraft: "N00001", At: int64(i + 1)}
+		old[i] = app.TrackPoint{Aircraft: "N00001", At: int64(i + 1)}
 	}
-	if err := db.CreateInBatches(old, 500).Error; err != nil {
+	if err := core.DB.CreateInBatches(old, 500).Error; err != nil {
 		t.Fatal(err)
 	}
-	Settings.HTTPServer.Tracks = false
-	Settings.Database.RetentionDays = 1
-	if err := pruneDatabase(context.Background()); err != nil {
+	core.Settings.HTTPServer.Tracks = false
+	core.Settings.Database.RetentionDays = 1
+	if err := app.PruneDatabase(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	var left int64
-	if db.Model(&TrackPoint{}).Count(&left); left != 0 {
+	if core.DB.Model(&app.TrackPoint{}).Count(&left); left != 0 {
 		t.Error("left:", left)
 	}
 }
 
 func TestSightingKeepsFirstDecodedPosition(t *testing.T) {
-	m := APMessage{
-		ACARSProcessorPrefix + "DecodedLatitude":       30.5,
-		ACARSProcessorPrefix + "DecodedLongitude":      -81.5,
-		ACARSProcessorPrefix + "DecodedAltitudeFeet":   36000,
-		ACARSProcessorPrefix + "DecodedPositionSource": "ADS-C",
+	m := core.APMessage{
+		core.ACARSProcessorPrefix + "DecodedLatitude":       30.5,
+		core.ACARSProcessorPrefix + "DecodedLongitude":      -81.5,
+		core.ACARSProcessorPrefix + "DecodedAltitudeFeet":   36000,
+		core.ACARSProcessorPrefix + "DecodedPositionSource": "ADS-C",
 	}
-	var s sighting
-	s.read(m)
-	delete(m, ACARSProcessorPrefix+"DecodedAltitudeFeet")
-	delete(m, ACARSProcessorPrefix+"DecodedPositionSource")
-	s.read(m)
-	if s.decoded.Source != "ADS-C" || s.decoded.AltitudeFeet == nil {
-		t.Errorf("trimmed message replaced the position: %+v", s.decoded)
+	var s core.Sighting
+	s.Read(m)
+	delete(m, core.ACARSProcessorPrefix+"DecodedAltitudeFeet")
+	delete(m, core.ACARSProcessorPrefix+"DecodedPositionSource")
+	s.Read(m)
+	if s.Decoded.Source != "ADS-C" || s.Decoded.AltitudeFeet == nil {
+		t.Errorf("trimmed message replaced the position: %+v", s.Decoded)
 	}
 }

@@ -1,4 +1,4 @@
-package main
+package receivers
 
 import (
 	"bytes"
@@ -15,12 +15,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 )
 
 type BlueskyReceiver struct {
-	PublicPosting
-	PublicationDelay
+	core.PublicPosting
+	core.PublicationDelay
 	// The server that holds the account.
 	Service string `json:",omitempty" jsonschema:"default=https://bsky.social" default:"https://bsky.social"`
 	// The account's handle.
@@ -48,23 +49,23 @@ func (b BlueskyReceiver) Name() string {
 	return reflect.TypeOf(b).Name()
 }
 
-func (b BlueskyReceiver) info() moduleInfo {
-	return moduleInfo{
-		block:     "Bluesky",
-		required:  []string{"Identifier", "AppPassword"},
-		addresses: []textSetting{{"Service", b.Service}},
-		templates: []templateSetting{{textSetting: textSetting{"PostGoTemplate", b.PostGoTemplate}}},
+func (b BlueskyReceiver) Info() core.ModuleInfo {
+	return core.ModuleInfo{
+		Block:     "Bluesky",
+		Required:  []string{"Identifier", "AppPassword"},
+		Addresses: []core.TextSetting{{Name: "Service", Value: b.Service}},
+		Templates: []core.TemplateSetting{{TextSetting: core.TextSetting{Name: "PostGoTemplate", Value: b.PostGoTemplate}}},
 	}
 }
 
-func (b *BlueskyReceiver) secrets() []secretSetting {
-	return []secretSetting{{"AppPassword", &b.AppPassword}}
+func (b *BlueskyReceiver) Secrets() []core.SecretSetting {
+	return []core.SecretSetting{{Name: "AppPassword", Value: &b.AppPassword}}
 }
 
-func (b *BlueskyReceiver) setDefaults() {
+func (b *BlueskyReceiver) SetDefaults() {
 	if b.Configured() {
-		setIfUnset(&b.Service, blueskyService)
-		setIfUnset(&b.PostGoTemplate, defaultTextTemplate)
+		core.SetIfUnset(&b.Service, blueskyService)
+		core.SetIfUnset(&b.PostGoTemplate, core.DefaultTextTemplate)
 	}
 }
 
@@ -72,18 +73,18 @@ func (b BlueskyReceiver) Configured() bool {
 	return b.Identifier != "" && b.AppPassword != ""
 }
 
-// blueskyKey is one account's session.
-type blueskyKey struct{ service, identifier, password string }
+// BlueskyKey is one account's session.
+type BlueskyKey struct{ Service, Identifier, Password string }
 
-// blueskySession is a login, kept because servers allow few of them.
-type blueskySession struct {
+// BlueskySession is a login, kept because servers allow few of them.
+type BlueskySession struct {
 	lock    sync.Mutex
 	Access  string `json:"accessJwt"`
 	Refresh string `json:"refreshJwt"`
 	DID     string `json:"did"`
 	// A login the server refused, not tried again before then.
 	refused      error
-	refusedUntil time.Time
+	RefusedUntil time.Time `json:"-" yaml:"-" ap:"-"`
 }
 
 // xrpc calls a method of the server. body and result may be nil. A refusal
@@ -106,7 +107,7 @@ func (b BlueskyReceiver) xrpc(method, token string, body, result any) (code stri
 		}
 		verb, address, body, reader = http.MethodGet, address+"?"+query.Encode(), nil, nil
 	}
-	req, err := newRequest(verb, address, reader)
+	req, err := core.NewRequest(verb, address, reader)
 	if err != nil {
 		return "", err
 	}
@@ -116,7 +117,7 @@ func (b BlueskyReceiver) xrpc(method, token string, body, result any) (code stri
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	reply, _, err := doRequest(req, replyLimit)
+	reply, _, err := core.DoRequest(req, core.ReplyLimit)
 	if err != nil {
 		var refusal struct {
 			Error string `json:"error"`
@@ -133,8 +134,8 @@ func (b BlueskyReceiver) xrpc(method, token string, body, result any) (code stri
 }
 
 // login makes a new session. The lock is held.
-func (b BlueskyReceiver) login(session *blueskySession) error {
-	if time.Now().Before(session.refusedUntil) {
+func (b BlueskyReceiver) login(session *BlueskySession) error {
+	if time.Now().Before(session.RefusedUntil) {
 		return session.refused
 	}
 	_, err := b.xrpc("com.atproto.server.createSession", "",
@@ -142,12 +143,12 @@ func (b BlueskyReceiver) login(session *blueskySession) error {
 	if err != nil {
 		err = fmt.Errorf("logging in: %w", err)
 		// Nothing was posted, so whatever may pass is worth another try.
-		if after, retry := shouldRetry(err, true); retry {
-			return &RetriableError{Err: err, RetryAfter: after}
+		if after, retry := core.ShouldRetry(err, true); retry {
+			return &core.RetriableError{Err: err, RetryAfter: after}
 		}
-		var status *statusError
-		if errors.As(err, &status) && status.code == http.StatusUnauthorized {
-			session.refused, session.refusedUntil = err, time.Now().Add(blueskyLoginCooldown)
+		var status *core.StatusError
+		if errors.As(err, &status) && status.Code == http.StatusUnauthorized {
+			session.refused, session.RefusedUntil = err, time.Now().Add(blueskyLoginCooldown)
 		}
 		return err
 	}
@@ -156,16 +157,16 @@ func (b BlueskyReceiver) login(session *blueskySession) error {
 
 // expired tells whether the server refused the token.
 func expired(code string, err error) bool {
-	var status *statusError
+	var status *core.StatusError
 	return code == "ExpiredToken" || code == "InvalidToken" ||
-		errors.As(err, &status) && status.code == http.StatusUnauthorized
+		errors.As(err, &status) && status.Code == http.StatusUnauthorized
 }
 
 // do calls a method on the account's repository, logging in or renewing the
 // session as needed.
-func (b BlueskyReceiver) do(s *store, method string, body map[string]any, result any) error {
-	key := blueskyKey{b.Service, b.Identifier, b.AppPassword}
-	session := keep(s, key, func() *blueskySession { return &blueskySession{} })
+func (b BlueskyReceiver) do(s *core.Store, method string, body map[string]any, result any) error {
+	key := BlueskyKey{b.Service, b.Identifier, b.AppPassword}
+	session := core.Keep(s, key, func() *BlueskySession { return &BlueskySession{} })
 	session.lock.Lock()
 	defer session.lock.Unlock()
 	if session.Access == "" {
@@ -189,13 +190,13 @@ func (b BlueskyReceiver) do(s *store, method string, body map[string]any, result
 	return err
 }
 
-func (b BlueskyReceiver) Send(s *store, d Delivery) (string, error) {
+func (b BlueskyReceiver) Send(s *core.Store, d core.Delivery) (string, error) {
 	// A mention is not made without a facet, but other clients may link one.
-	text, err := renderTemplate(b.Name(), cmp.Or(b.PostGoTemplate, defaultTextTemplate), withoutMentions(d.Message))
+	text, err := core.RenderTemplate(b.Name(), cmp.Or(b.PostGoTemplate, core.DefaultTextTemplate), withoutMentions(d.Message))
 	if err != nil {
 		return "", err
 	}
-	log.Debug(Content("%s: calling receiver", b.Name()))
+	log.Debug(core.Content("%s: calling receiver", b.Name()))
 	var posted struct {
 		URI string `json:"uri"`
 	}
@@ -203,7 +204,7 @@ func (b BlueskyReceiver) Send(s *store, d Delivery) (string, error) {
 		"collection": blueskyPost,
 		"record": map[string]any{
 			"$type":     blueskyPost,
-			"text":      trunc(blueskyCharacters, text),
+			"text":      core.Trunc(blueskyCharacters, text),
 			"createdAt": time.Now().UTC().Format(time.RFC3339),
 		},
 	}, &posted)
@@ -215,7 +216,7 @@ func (b BlueskyReceiver) Send(s *store, d Delivery) (string, error) {
 }
 
 // Delete takes down a post.
-func (b BlueskyReceiver) Delete(s *store, postID string) error {
+func (b BlueskyReceiver) Delete(s *core.Store, postID string) error {
 	if !blueskyRecordKey.MatchString(postID) {
 		return fmt.Errorf("%q is not a Bluesky record key", postID)
 	}

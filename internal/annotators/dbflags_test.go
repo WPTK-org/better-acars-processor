@@ -1,17 +1,22 @@
-package main
+package annotators_test
 
 import (
 	"strings"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 func TestDatabaseFlags(t *testing.T) {
-	p := ACARSProcessorPrefix
-	tar := func(u string) Annotator { return Tar1090Annotator{URL: u, DatabaseFlags: true} }
-	providers := func(u string) Annotator {
-		return ADSBProvidersAnnotator{DatabaseFlags: true, Providers: []ADSBProvider{{Name: providerTar1090, URL: u}}}
+	p := core.ACARSProcessorPrefix
+	tar := func(u string) core.Annotator { return annotators.Tar1090Annotator{URL: u, DatabaseFlags: true} }
+	providers := func(u string) core.Annotator {
+		return annotators.ADSBProvidersAnnotator{DatabaseFlags: true, Providers: []annotators.ADSBProvider{{Name: annotators.ProviderTar1090, URL: u}}}
 	}
-	for name, build := range map[string]func(string) Annotator{"tar1090": tar, "providers": providers} {
+	for name, build := range map[string]func(string) core.Annotator{"tar1090": tar, "providers": providers} {
 		for flags, c := range map[string]struct {
 			field                 string
 			military, interesting any
@@ -21,8 +26,8 @@ func TestDatabaseFlags(t *testing.T) {
 			``:             {military: false, interesting: false},
 		} {
 			// The registration shows the database knows the aircraft.
-			f := serveJSON(t, `{"aircraft":[{"r":"N00001","hex":"ABC123"`+flags+`}]}`)
-			m, err := build(f.URL).Annotate(newStore(), receivedMessage())
+			f := testutil.ServeJSON(t, `{"aircraft":[{"r":"N00001","hex":"ABC123"`+flags+`}]}`)
+			m, err := build(f.URL).Annotate(core.NewStore(), testutil.ReceivedMessage())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -32,10 +37,10 @@ func TestDatabaseFlags(t *testing.T) {
 			}
 		}
 		// Without flags or a registration there may be no database.
-		f := serveJSON(t, `{"aircraft":[{"hex":"ABC123"}]}`)
-		m := receivedMessage()
+		f := testutil.ServeJSON(t, `{"aircraft":[{"hex":"ABC123"}]}`)
+		m := testutil.ReceivedMessage()
 		m[p+"ICAO"] = "ABC123"
-		m, err := build(f.URL).Annotate(newStore(), m)
+		m, err := build(f.URL).Annotate(core.NewStore(), m)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -46,8 +51,8 @@ func TestDatabaseFlags(t *testing.T) {
 		}
 	}
 	// Off unless asked for.
-	f := serveJSON(t, `{"aircraft":[{"r":"N00001","hex":"ABC123","dbFlags":1}]}`)
-	m, _ := Tar1090Annotator{URL: f.URL}.Annotate(newStore(), receivedMessage())
+	f := testutil.ServeJSON(t, `{"aircraft":[{"r":"N00001","hex":"ABC123","dbFlags":1}]}`)
+	m, _ := annotators.Tar1090Annotator{URL: f.URL}.Annotate(core.NewStore(), testutil.ReceivedMessage())
 	if _, ok := m["Tar1090Annotator.Military"]; ok {
 		t.Error("added without DatabaseFlags")
 	}
@@ -55,12 +60,12 @@ func TestDatabaseFlags(t *testing.T) {
 
 func TestMilitaryAndInterestingFilters(t *testing.T) {
 	yes, no := true, false
-	m := APMessage{"Tar1090Annotator.Military": true, "Tar1090Annotator.Interesting": false}
-	checkFilters(t, map[string]filterCase{
-		"military":        {BuiltinFilter{Military: &yes}, m, false},
-		"not military":    {BuiltinFilter{Military: &no}, m, true},
-		"interesting":     {BuiltinFilter{Interesting: &yes}, m, true},
-		"unknown":         {BuiltinFilter{Military: &yes}, APMessage{}, false},
-		"unknown, strict": {BuiltinFilter{Military: &yes, FilterOnFailure: true}, APMessage{}, true},
+	m := core.APMessage{"Tar1090Annotator.Military": true, "Tar1090Annotator.Interesting": false}
+	testutil.CheckFilters(t, map[string]testutil.FilterCase{
+		"military":        {Filter: filters.BuiltinFilter{Military: &yes}, M: m, Want: false},
+		"not military":    {Filter: filters.BuiltinFilter{Military: &no}, M: m, Want: true},
+		"interesting":     {Filter: filters.BuiltinFilter{Interesting: &yes}, M: m, Want: true},
+		"unknown":         {Filter: filters.BuiltinFilter{Military: &yes}, M: core.APMessage{}, Want: false},
+		"unknown, strict": {Filter: filters.BuiltinFilter{Military: &yes, FilterOnFailure: true}, M: core.APMessage{}, Want: true},
 	})
 }

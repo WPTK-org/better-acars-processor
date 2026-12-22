@@ -1,4 +1,4 @@
-package main
+package receivers_test
 
 import (
 	"bufio"
@@ -6,17 +6,24 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 func TestDryRunShowsTheRedactedText(t *testing.T) {
-	useConfig(t, Config{})
-	logs := captureLogs(t)
-	s := newStore()
-	defer s.close()
-	p := newPipeline([]ProcessingStep{{Redact: RedactStep{Enabled: true}, Send: delayedWebhook("http://example.invalid", "")}}, s)
-	p.noSend = true
-	p.process(APMessageQeueueItem{APMessage: (&ACARSMessage{MessageText: "GATE CHANGE FOR N123AB PLEASE ADVISE"}).Prepare()})
-	if !strings.Contains(logs.String(), "GATE CHANGE FOR "+redacted+" PLEASE ADVISE") {
+	testutil.UseConfig(t, config.Config{})
+	logs := testutil.CaptureLogs(t)
+	s := core.NewStore()
+	defer s.Close()
+	p := app.NewPipeline([]config.ProcessingStep{{Redact: receivers.RedactStep{Enabled: true}, Send: testutil.DelayedWebhook("http://example.invalid", "")}}, s)
+	p.NoSend = true
+	p.Process(core.APMessageQeueueItem{APMessage: (&core.ACARSMessage{MessageText: "GATE CHANGE FOR N123AB PLEASE ADVISE"}).Prepare()})
+	if !strings.Contains(logs.String(), "GATE CHANGE FOR "+receivers.Redacted+" PLEASE ADVISE") {
 		t.Errorf("not logged: %s", logs)
 	}
 }
@@ -24,7 +31,7 @@ func TestDryRunShowsTheRedactedText(t *testing.T) {
 // With AllowUnredactedPublic set, a redaction step before a public Forward must
 // not stop it sending.
 func TestAcknowledgedForwardAfterRedactionStillSends(t *testing.T) {
-	useConfig(t, Config{})
+	testutil.UseConfig(t, config.Config{})
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -40,12 +47,12 @@ func TestAcknowledgedForwardAfterRedactionStillSends(t *testing.T) {
 		got <- line
 		_ = conn.Close()
 	}()
-	s := newStore()
-	defer s.close()
-	steps := []ProcessingStep{{Redact: RedactStep{Enabled: true}, Send: ReceiverStep{Forward: ForwardReceiver{
-		Address: listener.Addr().String(), PublicPosting: PublicPosting{Public: true, AllowUnredactedPublic: true},
+	s := core.NewStore()
+	defer s.Close()
+	steps := []config.ProcessingStep{{Redact: receivers.RedactStep{Enabled: true}, Send: receivers.ReceiverStep{Forward: receivers.ForwardReceiver{
+		Address: listener.Addr().String(), PublicPosting: core.PublicPosting{Public: true, AllowUnredactedPublic: true},
 	}}}}
-	newPipeline(steps, s).process(APMessageQeueueItem{APMessage: APMessage{}, Raw: []byte(`{"text":"made up"}`)})
+	app.NewPipeline(steps, s).Process(core.APMessageQeueueItem{APMessage: core.APMessage{}, Raw: []byte(`{"text":"made up"}`)})
 	select {
 	case line := <-got:
 		if !strings.Contains(line, "made up") {
@@ -59,17 +66,17 @@ func TestAcknowledgedForwardAfterRedactionStillSends(t *testing.T) {
 // A hash stands for an aircraft in what is sent. It is of no use to a lookup
 // service and is not sent to one.
 func TestHashedIdentifiersAreNotLookedUp(t *testing.T) {
-	service := newFakeServer(t)
-	useConfig(t, Config{})
-	s := newStore()
-	defer s.close()
-	message := APMessage{ACARSProcessorPrefix + "TailCode": "N123AB", ACARSProcessorPrefix + "ICAO": "ABC123"}
-	steps := []ProcessingStep{
-		{Redact: RedactStep{Enabled: true, Identifiers: "hash", Salt: "made-up-salt-16-characters"}},
-		{Annotate: AnnotateStep{ADSBProviders: ADSBProvidersAnnotator{Providers: []ADSBProvider{{Name: "adsb.lol", URL: service.URL}}}}},
+	service := testutil.NewFakeServer(t)
+	testutil.UseConfig(t, config.Config{})
+	s := core.NewStore()
+	defer s.Close()
+	message := core.APMessage{core.ACARSProcessorPrefix + "TailCode": "N123AB", core.ACARSProcessorPrefix + "ICAO": "ABC123"}
+	steps := []config.ProcessingStep{
+		{Redact: receivers.RedactStep{Enabled: true, Identifiers: "hash", Salt: "made-up-salt-16-characters"}},
+		{Annotate: annotators.AnnotateStep{ADSBProviders: annotators.ADSBProvidersAnnotator{Providers: []annotators.ADSBProvider{{Name: "adsb.lol", URL: service.URL}}}}},
 	}
-	newPipeline(steps, s).process(APMessageQeueueItem{APMessage: message})
-	for _, request := range service.all() {
+	app.NewPipeline(steps, s).Process(core.APMessageQeueueItem{APMessage: message})
+	for _, request := range service.All() {
 		t.Errorf("asked %v", request)
 	}
 }
@@ -77,22 +84,22 @@ func TestHashedIdentifiersAreNotLookedUp(t *testing.T) {
 // An annotate step after a redacting one does not bring the aircraft back, so
 // no later step may look the hash up.
 func TestHashedIdentifiersStayUnsentAfterAnnotating(t *testing.T) {
-	service := newFakeServer(t)
-	out := newFakeServer(t)
-	useConfig(t, Config{})
-	s := newStore()
-	defer s.close()
-	message := APMessage{ACARSProcessorPrefix + "TailCode": "N123AB", ACARSProcessorPrefix + "ICAO": "ABC123", ACARSProcessorPrefix + "Label": "H1"}
-	label := AnnotateStep{Label: LabelAnnotator{Enabled: true}}
-	steps := []ProcessingStep{
-		{Redact: RedactStep{Enabled: true, Identifiers: "hash", Salt: "made-up-salt-16-characters"}},
-		{Annotate: label, Send: delayedWebhook(out.URL, "")},
-		{Annotate: AnnotateStep{ADSBProviders: ADSBProvidersAnnotator{Providers: []ADSBProvider{{Name: "adsb.lol", URL: service.URL}}}}},
+	service := testutil.NewFakeServer(t)
+	out := testutil.NewFakeServer(t)
+	testutil.UseConfig(t, config.Config{})
+	s := core.NewStore()
+	defer s.Close()
+	message := core.APMessage{core.ACARSProcessorPrefix + "TailCode": "N123AB", core.ACARSProcessorPrefix + "ICAO": "ABC123", core.ACARSProcessorPrefix + "Label": "H1"}
+	label := annotators.AnnotateStep{Label: annotators.LabelAnnotator{Enabled: true}}
+	steps := []config.ProcessingStep{
+		{Redact: receivers.RedactStep{Enabled: true, Identifiers: "hash", Salt: "made-up-salt-16-characters"}},
+		{Annotate: label, Send: testutil.DelayedWebhook(out.URL, "")},
+		{Annotate: annotators.AnnotateStep{ADSBProviders: annotators.ADSBProvidersAnnotator{Providers: []annotators.ADSBProvider{{Name: "adsb.lol", URL: service.URL}}}}},
 	}
-	photos := fakePlanespotters(t, 200, onePhoto)
-	newPipeline(steps, s).process(APMessageQeueueItem{APMessage: message})
-	onlyRequest(t, out)
-	for _, request := range service.all() {
+	photos := testutil.FakePlanespotters(t, 200, testutil.OnePhoto)
+	app.NewPipeline(steps, s).Process(core.APMessageQeueueItem{APMessage: message})
+	testutil.OnlyRequest(t, out)
+	for _, request := range service.All() {
 		t.Errorf("asked %v", request)
 	}
 	if len(*photos) != 0 {

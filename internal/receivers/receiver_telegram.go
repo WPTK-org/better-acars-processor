@@ -1,4 +1,4 @@
-package main
+package receivers
 
 import (
 	"bytes"
@@ -14,12 +14,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 )
 
 type TelegramReceiver struct {
-	PublicPosting
-	PublicationDelay
+	core.PublicPosting
+	core.PublicationDelay
 	// The token @BotFather gave your bot.
 	BotToken string `jsonschema:"required" default:"123456:made-up-token"`
 	// The chat to post in: its number, or @channelname. The bot must be a member.
@@ -34,11 +35,11 @@ type TelegramReceiver struct {
 	MessageGoTemplate string `json:",omitempty" default:"<b>{{ index . \"ACARSProcessor.TailCode\" }}</b> {{ index . \"ACARSProcessor.MessageText\" }}"`
 }
 
-// telegramAPI is where the Bot API is. Tests replace it.
-var telegramAPI = "https://api.telegram.org"
+// TelegramAPI is where the Bot API is. Tests replace it.
+var TelegramAPI = "https://api.telegram.org"
 
 // Longest message Telegram takes, counted without the markup.
-const telegramCharacters = 4096
+const TelegramCharacters = 4096
 
 var (
 	// A token is part of the address, so nothing in it may change the path.
@@ -51,14 +52,14 @@ func (t TelegramReceiver) Name() string {
 	return reflect.TypeOf(t).Name()
 }
 
-func (t TelegramReceiver) info() moduleInfo {
-	info := moduleInfo{
-		block:     "Telegram",
-		required:  []string{"BotToken", "ChatID"},
-		templates: []templateSetting{{textSetting: textSetting{"MessageGoTemplate", t.MessageGoTemplate}}},
+func (t TelegramReceiver) Info() core.ModuleInfo {
+	info := core.ModuleInfo{
+		Block:     "Telegram",
+		Required:  []string{"BotToken", "ChatID"},
+		Templates: []core.TemplateSetting{{TextSetting: core.TextSetting{Name: "MessageGoTemplate", Value: t.MessageGoTemplate}}},
 	}
 	problem := func(format string, args ...any) {
-		info.problems = append(info.problems, fmt.Errorf(info.block+": "+format, args...))
+		info.Problems = append(info.Problems, fmt.Errorf(info.Block+": "+format, args...))
 	}
 	// The value is not repeated.
 	if t.BotToken != "" && !telegramToken.MatchString(t.BotToken) {
@@ -70,14 +71,14 @@ func (t TelegramReceiver) info() moduleInfo {
 	return info
 }
 
-func (t *TelegramReceiver) secrets() []secretSetting {
-	return []secretSetting{{"BotToken", &t.BotToken}}
+func (t *TelegramReceiver) Secrets() []core.SecretSetting {
+	return []core.SecretSetting{{Name: "BotToken", Value: &t.BotToken}}
 }
 
-func (t *TelegramReceiver) setDefaults() {
+func (t *TelegramReceiver) SetDefaults() {
 	if t.Configured() {
-		setIfUnset(&t.MessageGoTemplate, defaultTextTemplate)
-		setIfUnset(&t.ParseMode, "HTML")
+		core.SetIfUnset(&t.MessageGoTemplate, core.DefaultTextTemplate)
+		core.SetIfUnset(&t.ParseMode, "HTML")
 	}
 }
 
@@ -85,18 +86,18 @@ func (t TelegramReceiver) Configured() bool {
 	return t.BotToken != "" && t.ChatID != ""
 }
 
-// call calls a method of the Bot API and reads its result.
-func (t TelegramReceiver) call(method string, parameters, result any) error {
+// Call calls a method of the Bot API and reads its result.
+func (t TelegramReceiver) Call(method string, parameters, result any) error {
 	body, err := json.Marshal(parameters)
 	if err != nil {
 		return err
 	}
-	req, err := newRequest("POST", telegramAPI+"/bot"+t.BotToken+"/"+method, bytes.NewReader(body))
+	req, err := core.NewRequest("POST", TelegramAPI+"/bot"+t.BotToken+"/"+method, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	reply, _, err := doRequest(req, replyLimit)
+	reply, _, err := core.DoRequest(req, core.ReplyLimit)
 	var response struct {
 		Result      json.RawMessage `json:"result"`
 		Description string          `json:"description"`
@@ -105,10 +106,10 @@ func (t TelegramReceiver) call(method string, parameters, result any) error {
 		} `json:"parameters"`
 	}
 	decodeErr := json.Unmarshal(reply, &response)
-	var status *statusError
+	var status *core.StatusError
 	switch {
-	case errors.As(err, &status) && status.code == http.StatusTooManyRequests:
-		return &RetriableError{Err: err, RetryAfter: max(status.retryAfter, time.Duration(response.Parameters.RetryAfter)*time.Second)}
+	case errors.As(err, &status) && status.Code == http.StatusTooManyRequests:
+		return &core.RetriableError{Err: err, RetryAfter: max(status.RetryAfter, time.Duration(response.Parameters.RetryAfter)*time.Second)}
 	case errors.As(err, &status) && response.Description != "":
 		// Telegram says what is wrong, such as a chat it cannot find.
 		return fmt.Errorf("%w: %s", err, response.Description)
@@ -131,15 +132,15 @@ type telegramMessage struct {
 	} `json:"link_preview_options"`
 }
 
-// text renders the message and says which parse mode it is in.
-func (t TelegramReceiver) text(m APMessage) (text, parseMode string, err error) {
+// Text renders the message and says which parse mode it is in.
+func (t TelegramReceiver) Text(m core.APMessage) (text, parseMode string, err error) {
 	// The text comes from the radio: it mentions nobody and writes no markup.
 	m = withoutMentions(m)
 	asHTML := t.ParseMode != "none"
 	if asHTML {
-		m = mapText(m, html.EscapeString)
+		m = core.MapText(m, html.EscapeString)
 	}
-	text, err = renderTemplate(t.Name(), t.MessageGoTemplate, m)
+	text, err = core.RenderTemplate(t.Name(), t.MessageGoTemplate, m)
 	if err != nil {
 		return "", "", err
 	}
@@ -152,13 +153,13 @@ func (t TelegramReceiver) text(m APMessage) (text, parseMode string, err error) 
 	}
 	// Cutting markup could leave a tag open, which Telegram refuses, so a
 	// message that is too long goes without it.
-	if utf16Len(plain) > telegramCharacters {
-		return truncate(plain, "", telegramCharacters), "", nil
+	if Utf16Len(plain) > TelegramCharacters {
+		return truncate(plain, "", TelegramCharacters), "", nil
 	}
 	return text, parseMode, nil
 }
 
-func (t TelegramReceiver) Send(_ *store, d Delivery) (string, error) {
+func (t TelegramReceiver) Send(_ *core.Store, d core.Delivery) (string, error) {
 	message := telegramMessage{
 		ChatID:              t.ChatID,
 		MessageThreadID:     t.MessageThreadID,
@@ -166,25 +167,25 @@ func (t TelegramReceiver) Send(_ *store, d Delivery) (string, error) {
 	}
 	message.LinkPreviewOptions.IsDisabled = true
 	var err error
-	if message.Text, message.ParseMode, err = t.text(d.Message); err != nil {
+	if message.Text, message.ParseMode, err = t.Text(d.Message); err != nil {
 		return "", err
 	}
-	log.Debug(Content("%s: calling receiver", t.Name()))
+	log.Debug(core.Content("%s: calling receiver", t.Name()))
 	var posted struct {
 		ID int64 `json:"message_id"`
 	}
-	if err := t.call("sendMessage", message, &posted); err != nil {
+	if err := t.Call("sendMessage", message, &posted); err != nil {
 		return "", err
 	}
 	return strconv.FormatInt(posted.ID, 10), nil
 }
 
 // Delete takes down a message. Telegram allows that for 48 hours.
-func (t TelegramReceiver) Delete(_ *store, postID string) error {
+func (t TelegramReceiver) Delete(_ *core.Store, postID string) error {
 	id, err := strconv.ParseInt(strings.TrimSpace(postID), 10, 64)
 	if err != nil || id <= 0 {
 		return fmt.Errorf("%q is not a Telegram message ID", postID)
 	}
 	var deleted bool
-	return t.call("deleteMessage", map[string]any{"chat_id": t.ChatID, "message_id": id}, &deleted)
+	return t.Call("deleteMessage", map[string]any{"chat_id": t.ChatID, "message_id": id}, &deleted)
 }

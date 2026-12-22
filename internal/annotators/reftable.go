@@ -1,4 +1,4 @@
-package main
+package annotators
 
 // refTable holds hundreds of thousands of aircraft records in little memory: one
 // block of text, and two sorted lists of numbers that point into it.
@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
-type refTable struct {
+type RefTable struct {
 	// Records, each REGISTRATION SEP FIELD SEP FIELD ... NEWLINE.
 	data []byte
 	// Where each record starts, sorted by ICAO address.
@@ -26,8 +28,8 @@ const refSeparator = "\x1f"
 
 var refClean = strings.NewReplacer(refSeparator, " ", "\n", " ", "\r", " ")
 
-// add appends a record. hex is 0 for an aircraft without an address.
-func (t *refTable) add(hex uint32, registration string, fields ...string) {
+// Add appends a record. hex is 0 for an aircraft without an address.
+func (t *RefTable) Add(hex uint32, registration string, fields ...string) {
 	t.byHex = append(t.byHex, refEntry{hex, uint32(len(t.data))}) //nolint:gosec // a table is far under 4 GiB, as its source is bounded
 	t.data = append(t.data, refClean.Replace(registration)...)
 	for _, field := range fields {
@@ -37,12 +39,12 @@ func (t *refTable) add(hex uint32, registration string, fields ...string) {
 	t.data = append(t.data, '\n')
 }
 
-func (t *refTable) record(e refEntry) []byte {
+func (t *RefTable) record(e refEntry) []byte {
 	rest := t.data[e.offset:]
 	return rest[:bytes.IndexByte(rest, '\n')]
 }
 
-func (t *refTable) registration(i uint32) []byte {
+func (t *RefTable) registration(i uint32) []byte {
 	r := t.record(t.byHex[i])
 	if end := bytes.Index(r, []byte(refSeparator)); end >= 0 {
 		return r[:end]
@@ -80,7 +82,7 @@ func nextLetter(b []byte) (byte, []byte) {
 }
 
 // addressed counts the aircraft with an ICAO address.
-func (t *refTable) addressed() (n int) {
+func (t *RefTable) addressed() (n int) {
 	for _, e := range t.byHex {
 		if e.hex != 0 {
 			n++
@@ -89,10 +91,10 @@ func (t *refTable) addressed() (n int) {
 	return n
 }
 
-func (t *refTable) size() int { return t.addressed() }
+func (t *RefTable) Size() int { return t.addressed() }
 
-// index sorts the table, after the last add.
-func (t *refTable) index() {
+// Index sorts the table, after the last add.
+func (t *RefTable) Index() {
 	slices.SortStableFunc(t.byHex, func(a, b refEntry) int { return cmp.Compare(a.hex, b.hex) })
 	t.byReg = t.byReg[:0]
 	for i := range uint32(len(t.byHex)) { //nolint:gosec // as above
@@ -103,14 +105,14 @@ func (t *refTable) index() {
 	slices.SortStableFunc(t.byReg, func(a, b uint32) int { return compareRegistration(t.registration(a), t.registration(b)) })
 }
 
-func (t *refTable) fields(i uint32) []string {
+func (t *RefTable) fields(i uint32) []string {
 	return strings.Split(string(t.record(t.byHex[i])), refSeparator)
 }
 
-// find returns the fields, the registration first, of the aircraft with the
+// Find returns the fields, the registration first, of the aircraft with the
 // ICAO address, or else with the registration, and its address. Either may be
 // empty.
-func (t *refTable) find(icao, registration string) (fields []string, hex uint32) {
+func (t *RefTable) Find(icao, registration string) (fields []string, hex uint32) {
 	if n := hexNumber(icao); n != 0 {
 		i, ok := slices.BinarySearchFunc(t.byHex, n, func(e refEntry, n uint32) int { return cmp.Compare(e.hex, n) })
 		if ok {
@@ -139,7 +141,7 @@ func icaoFromNumber(n uint32) string {
 // hexNumber is an ICAO address as a number, 0 if it is not one.
 func hexNumber(icao string) uint32 {
 	var n uint32
-	if icao = icaoAddress(icao); icao == "" {
+	if icao = core.ICAOAddress(icao); icao == "" {
 		return 0
 	}
 	for _, c := range []byte(icao) {

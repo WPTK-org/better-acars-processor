@@ -1,12 +1,14 @@
-package main
+package config_test
 
 import (
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 // An empty config gets the runtime defaults and turns nothing on.
 func TestEmptyConfigDefaults(t *testing.T) {
-	c := loadConfig(t, writeConfig(t, ""))
+	c := testutil.LoadTestConfig(t, testutil.WriteConfig(t, ""))
 	s := c.ACARSProcessorSettings
 	if s.LogLevel != "info" || s.MessageQueueSize != 1000 || s.ACARSHub.MaxConcurrentRequests != 1 {
 		t.Errorf("settings = %+v", s)
@@ -26,7 +28,7 @@ func TestEmptyConfigDefaults(t *testing.T) {
 }
 
 func TestDefaultsFillWhatIsInUse(t *testing.T) {
-	c := loadConfig(t, writeConfig(t, `
+	c := testutil.LoadTestConfig(t, testutil.WriteConfig(t, `
 ACARSProcessorSettings:
   MessageQueueSize: 5
   ACARSHub:

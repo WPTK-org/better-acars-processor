@@ -1,4 +1,4 @@
-package main
+package annotators
 
 import (
 	"encoding/json"
@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
 const (
@@ -28,17 +30,17 @@ type WeatherAnnotator struct {
 	SelectedFields []string
 }
 
-func (a WeatherAnnotator) info() moduleInfo {
-	return moduleInfo{
-		block:     "Weather",
-		required:  []string{"Enabled"},
-		addresses: []textSetting{{"URL", a.URL}},
-		fields:    []fieldSetting{{"SelectedFields", a.SelectedFields}},
+func (a WeatherAnnotator) Info() core.ModuleInfo {
+	return core.ModuleInfo{
+		Block:     "Weather",
+		Required:  []string{"Enabled"},
+		Addresses: []core.TextSetting{{Name: "URL", Value: a.URL}},
+		Fields:    []core.FieldSetting{{Name: "SelectedFields", Fields: a.SelectedFields}},
 	}
 }
 
-func (a *WeatherAnnotator) secrets() []secretSetting {
-	return []secretSetting{{"URL", &a.URL}}
+func (a *WeatherAnnotator) Secrets() []core.SecretSetting {
+	return []core.SecretSetting{{Name: "URL", Value: &a.URL}}
 }
 
 func (a WeatherAnnotator) Name() string {
@@ -50,7 +52,7 @@ func (a WeatherAnnotator) Configured() bool {
 }
 
 func (a WeatherAnnotator) GetDefaultFields() []string {
-	return fieldNames(a.Name(), a.samples()...)
+	return core.FieldNames(a.Name(), a.Samples()...)
 }
 
 type weatherFields struct {
@@ -62,7 +64,7 @@ type weatherFields struct {
 	TAF            string
 }
 
-func (a WeatherAnnotator) samples() []any {
+func (a WeatherAnnotator) Samples() []any {
 	return []any{weatherFields{}}
 }
 
@@ -179,33 +181,33 @@ const weatherFromADSBdb = "ADSBdb route"
 // weatherFromRoute tells whether the weather fields of m may name the
 // destination of a looked-up route. A SelectedFields can have removed what
 // says so, and then they may whenever a route could have been used.
-func weatherFromRoute(m APMessage) bool {
+func weatherFromRoute(m core.APMessage) bool {
 	if source, ok := m[WeatherAnnotator{}.Name()+".Source"]; ok {
 		return source == weatherFromADSBdb
 	}
-	return !anyPublicReceiverConfigured() && slices.ContainsFunc(annotateSteps(), func(step AnnotateStep) bool {
+	return !AnyPublicReceiverConfigured() && slices.ContainsFunc(AnnotateSteps(), func(step AnnotateStep) bool {
 		return step.ADSBdb.Configured()
 	})
 }
 
-// weatherStation picks the airport to report on, and says what named it.
-func weatherStation(s *store, m APMessage) (station, source string) {
+// WeatherStation picks the airport to report on, and says what named it.
+func WeatherStation(s *core.Store, m core.APMessage) (station, source string) {
 	text := func(key string) string {
 		s, _ := m[key].(string)
 		return s
 	}
 	var mentioned string
 	if found := text("AirportsAnnotator.ICAO"); found != "" {
-		mentioned = textDestination(airports(s), text(ACARSProcessorPrefix+"MessageText"), strings.Split(found, ", "))
+		mentioned = textDestination(airports(s), text(core.ACARSProcessorPrefix+"MessageText"), strings.Split(found, ", "))
 	}
 	// A route that was looked up must not reach a public reader, and the
 	// airport to report on would give its destination away.
 	route := text("ADSBdbAnnotator.Route.Destination.ICAOCode")
-	if anyPublicReceiverConfigured() {
+	if AnyPublicReceiverConfigured() {
 		route = ""
 	}
 	for _, from := range [][2]string{
-		{text(ACARSProcessorPrefix + "DestinationAirport"), "message"},
+		{text(core.ACARSProcessorPrefix + "DestinationAirport"), "message"},
 		{route, weatherFromADSBdb},
 		{mentioned, "message text"},
 	} {
@@ -223,8 +225,8 @@ type weatherReport struct {
 	Forecast string `json:"rawTAF"`
 }
 
-// ask gets the newest report of one kind, metar or taf, for a station.
-func (a WeatherAnnotator) ask(s *store, kind, station string) (report weatherReport, err error) {
+// Ask gets the newest report of one kind, metar or taf, for a station.
+func (a WeatherAnnotator) Ask(s *core.Store, kind, station string) (report weatherReport, err error) {
 	base := a.URL
 	if base == "" {
 		base = weatherURL
@@ -233,7 +235,7 @@ func (a WeatherAnnotator) ask(s *store, kind, station string) (report weatherRep
 	if err != nil {
 		return report, err
 	}
-	req, err := newRequest("GET", address, nil)
+	req, err := core.NewRequest("GET", address, nil)
 	if err != nil {
 		return report, err
 	}
@@ -241,47 +243,47 @@ func (a WeatherAnnotator) ask(s *store, kind, station string) (report weatherRep
 	query.Set("ids", station)
 	query.Set("format", "json")
 	req.URL.RawQuery = query.Encode()
-	pace := limiterFor(s, base)
-	_, err = lookup{
-		req: req, lifetime: weatherLifetime, nothingLifetime: weatherLifetime,
-		gate: func() error { return pace.wait(weatherInterval, 0) },
-	}.get(s, func(body []byte) error {
+	pace := core.LimiterFor(s, base)
+	_, err = core.Lookup{
+		Req: req, Lifetime: weatherLifetime, NothingLifetime: weatherLifetime,
+		Gate: func() error { return pace.Wait(weatherInterval, 0) },
+	}.Get(s, func(body []byte) error {
 		// A 204, with no body, means there is no report.
 		if len(body) == 0 {
-			return errNothing
+			return core.ErrNothing
 		}
 		var reports []weatherReport
 		if err := json.Unmarshal(body, &reports); err != nil {
 			return err
 		}
 		if len(reports) == 0 {
-			return errNothing
+			return core.ErrNothing
 		}
 		report = reports[0]
 		return nil
 	})
 	if err != nil {
-		pace.failed(err)
+		pace.Failed(err)
 	}
 	return report, err
 }
 
-func (a WeatherAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
-	station, source := weatherStation(s, m)
+func (a WeatherAnnotator) Annotate(s *core.Store, m core.APMessage) (core.APMessage, error) {
+	station, source := WeatherStation(s, m)
 	if station == "" {
 		return m, nil
 	}
 	found := weatherFields{Station: station, Source: source}
-	metar, err := a.ask(s, "metar", station)
+	metar, err := a.Ask(s, "metar", station)
 	found.METAR, found.FlightCategory = metar.Raw, metar.Category
 	if a.TAF && err == nil {
 		var taf weatherReport
-		taf, err = a.ask(s, "taf", station)
+		taf, err = a.Ask(s, "taf", station)
 		found.TAF = taf.Forecast
 	}
-	err = quietRateLimit(a.Name(), err)
+	err = core.QuietRateLimit(a.Name(), err)
 	if found.METAR == "" && found.TAF == "" {
 		return m, err
 	}
-	return addFields(m, found, a.Name(), a.SelectedFields), err
+	return AddFields(m, found, a.Name(), a.SelectedFields), err
 }

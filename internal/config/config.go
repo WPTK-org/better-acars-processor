@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"encoding/json"
@@ -15,35 +15,39 @@ import (
 	"strings"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
 	log "github.com/sirupsen/logrus"
 	"gomodules.xyz/envsubst"
 	"sigs.k8s.io/yaml"
 )
 
-// config is the loaded config.
-var config = Config{}
+// Active is the loaded config.
+var Active = Config{}
 
 // The parts of the program that modules are in do not see the whole config, so
 // what they need of its other steps is asked for here.
 func init() {
-	Settings = &config.ACARSProcessorSettings
-	annotateSteps = func() (steps []AnnotateStep) {
-		for _, step := range config.Steps {
+	core.Settings = &Active.ACARSProcessorSettings
+	annotators.AnnotateSteps = func() (steps []annotators.AnnotateStep) {
+		for _, step := range Active.Steps {
 			steps = append(steps, step.Annotate)
 		}
 		return steps
 	}
-	filterSteps = func() (steps []FilterStep) {
-		for _, step := range config.Steps {
+	filters.FilterSteps = func() (steps []filters.FilterStep) {
+		for _, step := range Active.Steps {
 			steps = append(steps, step.Filter)
 		}
 		return steps
 	}
-	anyPublicReceiverConfigured = func() bool { return anyPublicReceiver(config) }
+	annotators.AnyPublicReceiverConfigured = func() bool { return anyPublicReceiver(Active) }
 }
 
-// exitConfig is the exit code for a config the program cannot use.
-const exitConfig = 78
+// ExitConfig is the exit code for a config the program cannot use.
+const ExitConfig = 78
 
 // LoadConfig reads configFilePath into config. The warnings are things to fix
 // that do not stop the program; err lists everything that does.
@@ -51,92 +55,92 @@ func LoadConfig() (warnings []string, err error) {
 	// Said first, so that it is there when the old file cannot be read, such as
 	// by the container's user.
 	if workDir, err := os.Getwd(); err == nil {
-		if notice := oldConfigNotice(configFilePath, workDir); notice != "" {
+		if notice := core.OldConfigNotice(core.ConfigFilePath, workDir); notice != "" {
 			warnings = append(warnings, notice)
 		}
 	}
 
-	cb, err := os.ReadFile(configFilePath)
+	cb, err := os.ReadFile(core.ConfigFilePath)
 	if errors.Is(err, fs.ErrNotExist) {
-		return warnings, fmt.Errorf("config file %q not found: copy config_example.yaml or pass -c: %w", configFilePath, err)
+		return warnings, fmt.Errorf("config file %q not found: copy config_example.yaml or pass -c: %w", core.ConfigFilePath, err)
 	}
 	if err != nil {
 		return warnings, err
 	}
 
 	// Replace environment variables, if present
-	warnings = append(warnings, unsetVariables(string(cb))...)
+	warnings = append(warnings, core.UnsetVariables(string(cb))...)
 	envEvalYaml, err := envsubst.EvalEnv(string(cb))
 	if err != nil {
 		return warnings, fmt.Errorf("unable to replace environment variables: %w", err)
 	}
 
-	decode, keyWarnings, keyErr := checkKeys([]byte(envEvalYaml))
+	decode, keyWarnings, keyErr := CheckKeys([]byte(envEvalYaml))
 	warnings = append(warnings, keyWarnings...)
 
 	// Marshal the YAML config into the config struct. A value of the wrong type
 	// is left unset and the rest is still read, so the checks below can run.
 	var wrongType *json.UnmarshalTypeError
-	decodeErr := yaml.Unmarshal(decode, &config)
+	decodeErr := yaml.Unmarshal(decode, &Active)
 	if decodeErr != nil {
-		decodeErr = fmt.Errorf("unable to read %s: %w", configFilePath, decodeErr)
+		decodeErr = fmt.Errorf("unable to read %s: %w", core.ConfigFilePath, decodeErr)
 		if !errors.As(decodeErr, &wrongType) {
 			return warnings, errors.Join(keyErr, decodeErr)
 		}
 	}
 
-	warnings = append(warnings, renameOldOptions(&config)...)
-	unreadable := readSecretFiles(&config, filepath.Dir(configFilePath))
+	warnings = append(warnings, renameOldOptions(&Active)...)
+	unreadable := readSecretFiles(&Active, filepath.Dir(core.ConfigFilePath))
 	// Every problem is reported, not only the first.
-	invalid := errors.Join(keyErr, unreadable, checkOptions(config))
+	invalid := errors.Join(keyErr, unreadable, CheckOptions(Active))
 	if invalid != nil {
-		invalid = fmt.Errorf("bad option in %s:\n%w", configFilePath, invalid)
+		invalid = fmt.Errorf("bad option in %s:\n%w", core.ConfigFilePath, invalid)
 	}
-	applyDefaults(&config)
-	warnings = append(warnings, stepWarnings(config)...)
+	ApplyDefaults(&Active)
+	warnings = append(warnings, StepWarnings(Active)...)
 
-	for i := range config.Steps {
-		config.Steps[i].Filter.initMemory()
+	for i := range Active.Steps {
+		Active.Steps[i].Filter.InitMemory()
 	}
 
 	// Since the regexes will stay the same, compile them once rather than every time a regex step is called
-	if err := compileRegexes(config); err != nil {
-		invalid = errors.Join(invalid, fmt.Errorf("bad regex or expression in %s:\n%w", configFilePath, err))
+	if err := CompileRegexes(Active); err != nil {
+		invalid = errors.Join(invalid, fmt.Errorf("bad regex or expression in %s:\n%w", core.ConfigFilePath, err))
 	}
 	return warnings, errors.Join(decodeErr, invalid)
 }
 
-// checkOptions reports options with values that make no sense.
-func checkOptions(c Config) (errs error) {
+// CheckOptions reports options with values that make no sense.
+func CheckOptions(c Config) (errs error) {
 	s := c.ACARSProcessorSettings
-	errs = errors.Join(checkSettings(s), checkDigest(c))
+	errs = errors.Join(CheckSettings(s), checkDigest(c))
 	for i, step := range c.Steps {
-		for _, err := range step.Filter.checkStep() {
+		for _, err := range step.Filter.CheckStep() {
 			errs = errors.Join(errs, fmt.Errorf("step %d: %w", i+1, err))
 		}
 	}
 	errs = errors.Join(errs, checkAfterRedaction(c))
 	for _, group := range c.moduleGroups() {
 		for _, m := range group.modules {
-			info := m.info()
-			problems := info.problems
-			for _, address := range info.addresses {
+			info := m.Info()
+			problems := info.Problems
+			for _, address := range info.Addresses {
 				// The value is not repeated: it can hold a token.
-				if address.value != "" && !isWebAddress(address.value) {
-					problems = append(problems, fmt.Errorf("%s: %s is not an http:// or https:// address", info.block, address.name))
+				if address.Value != "" && !core.IsWebAddress(address.Value) {
+					problems = append(problems, fmt.Errorf("%s: %s is not an http:// or https:// address", info.Block, address.Name))
 				}
 			}
-			for _, tpl := range info.templates {
-				if _, err := parseTemplate(m.Name(), tpl.value); err != nil {
-					problems = append(problems, fmt.Errorf("%s: %s: %w", info.block, tpl.name, err))
+			for _, tpl := range info.Templates {
+				if _, err := core.ParseTemplate(m.Name(), tpl.Value); err != nil {
+					problems = append(problems, fmt.Errorf("%s: %s: %w", info.Block, tpl.Name, err))
 				}
 			}
-			if r, ok := m.(Receiver); ok {
-				if r.unredactedPublic() && (!group.redacted || !redactable(r)) {
-					problems = append(problems, fmt.Errorf("%s is Public and messages reach it as received: %s, or set AllowUnredactedPublic: true there to accept that", info.block, howToRedact(r, group.name)))
+			if r, ok := m.(core.Receiver); ok {
+				if r.UnredactedPublic() && (!group.redacted || !receivers.Redactable(r)) {
+					problems = append(problems, fmt.Errorf("%s is Public and messages reach it as received: %s, or set AllowUnredactedPublic: true there to accept that", info.Block, receivers.HowToRedact(r, group.name)))
 				}
-				if _, err := r.delay(); err != nil {
-					problems = append(problems, fmt.Errorf("%s: Delay: %w", info.block, err))
+				if _, err := r.DelayFor(); err != nil {
+					problems = append(problems, fmt.Errorf("%s: Delay: %w", info.Block, err))
 				}
 			}
 			for _, err := range problems {
@@ -150,13 +154,13 @@ func checkOptions(c Config) (errs error) {
 // anyPublicReceiver tells whether a step sends to a receiver anyone can read.
 func anyPublicReceiver(c Config) bool {
 	return slices.ContainsFunc(c.Steps, func(step ProcessingStep) bool {
-		return slices.ContainsFunc(step.Send.modules(), func(r Receiver) bool { return r.Configured() && r.isPublic() })
+		return slices.ContainsFunc(step.Send.Modules(), func(r core.Receiver) bool { return r.Configured() && r.IsPublic() })
 	})
 }
 
-// checkSettings reports settings with values the program cannot use. Unset
+// CheckSettings reports settings with values the program cannot use. Unset
 // ones are fine.
-func checkSettings(s ACARSProcessorSettings) (errs error) {
+func CheckSettings(s core.ACARSProcessorSettings) (errs error) {
 	fail := func(format string, args ...any) {
 		errs = errors.Join(errs, fmt.Errorf(format, args...))
 	}
@@ -169,14 +173,14 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 	if _, err := time.LoadLocation(s.Timezone); err != nil {
 		fail("Timezone %q is not a time zone name such as America/New_York", s.Timezone)
 	}
-	if err := checkAllowedAddresses(s.AllowedPrivateAddresses); err != nil {
+	if err := core.CheckAllowedAddresses(s.AllowedPrivateAddresses); err != nil {
 		errs = errors.Join(errs, err)
 	}
 	switch s.Database.Type {
 	case "", "sqlite":
 	case "mariadb", "mysql":
 		if s.Database.Enabled {
-			if _, err := mariaDBDSN(s.Database.ConnectionString); err != nil {
+			if _, err := core.MariaDBDSN(s.Database.ConnectionString); err != nil {
 				fail("Database: %w", err)
 			}
 		}
@@ -224,36 +228,36 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 		if a.Port < 1 || a.Port > 65535 {
 			fail("%s.Port: %d is not from 1 to 65535", setting, a.Port)
 		}
-		if a.Host == "" && !a.listens() {
+		if a.Host == "" && !a.Listens() {
 			fail("%s.Host is needed to connect", setting)
 		}
 	}
-	var listeners []feed
-	for _, f := range feedsOf(s.ACARSHub) {
-		if f.listens() {
-			ip, ok := listenIP(f.Host)
+	var listeners []core.Feed
+	for _, f := range core.FeedsOf(s.ACARSHub) {
+		if f.Listens() {
+			ip, ok := core.ListenIP(f.Host)
 			if !ok {
-				fail("ACARSHub.%s.Host %q cannot be listened on: with Transport %s, leave it unset or use an IP address or localhost", f.setting, f.Host, f.Transport)
-			} else if f.used() {
+				fail("ACARSHub.%s.Host %q cannot be listened on: with Transport %s, leave it unset or use an IP address or localhost", f.Setting, f.Host, f.Transport)
+			} else if f.Used() {
 				// Every address includes each single one.
 				for _, other := range listeners {
-					taken, _ := listenIP(other.Host)
-					if f.Transport == other.Transport && f.port == other.port && (ip == taken || ip.IsUnspecified() || taken.IsUnspecified()) {
-						fail("ACARSHub.%s listens on the same address and port as ACARSHub.%s", f.setting, other.setting)
+					taken, _ := core.ListenIP(other.Host)
+					if f.Transport == other.Transport && f.Port == other.Port && (ip == taken || ip.IsUnspecified() || taken.IsUnspecified()) {
+						fail("ACARSHub.%s listens on the same address and port as ACARSHub.%s", f.Setting, other.Setting)
 					}
 				}
 				listeners = append(listeners, f)
 			}
 		}
 		switch f.Transport {
-		case "", transportTCP:
-		case transportTCPListen, transportUDPListen:
+		case "", core.TransportTCP:
+		case core.TransportTCPListen, core.TransportUDPListen:
 			// An additional connection needs its port whatever the transport.
-			if f.port == 0 && f.tag == "" {
-				fail("ACARSHub.%s.Port is needed with Transport %s", f.setting, f.Transport)
+			if f.Port == 0 && f.Tag == "" {
+				fail("ACARSHub.%s.Port is needed with Transport %s", f.Setting, f.Transport)
 			}
 		default:
-			fail("ACARSHub.%s.Transport %q is not one of tcp, tcp-listen, udp-listen", f.setting, f.Transport)
+			fail("ACARSHub.%s.Transport %q is not one of tcp, tcp-listen, udp-listen", f.Setting, f.Transport)
 		}
 	}
 	return errs
@@ -263,7 +267,7 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 // the filters only know the new names. checkKeys reports the old names.
 func renameOldOptions(c *Config) (warnings []string) {
 	for i := range c.Steps {
-		for _, b := range c.Steps[i].Filter.builtins() {
+		for _, b := range c.Steps[i].Filter.Builtins() {
 			rename := func(oldName, newName string, oldValue, newValue **float64) {
 				if *oldValue == nil {
 					return
@@ -275,16 +279,16 @@ func renameOldOptions(c *Config) (warnings []string) {
 				}
 				*oldValue = nil
 			}
-			rename("AboveSignaldBm", "AboveSignaldB", &b.AboveSignaldBm, &b.AboveSignaldB)
-			rename("BelowSignaldBm", "BelowSignaldB", &b.BelowSignaldBm, &b.BelowSignaldB)
+			rename("AboveSignaldBm", "AboveSignaldB", &b.AboveSignaldBm, &b.AboveSignaldB) //nolint:staticcheck // reads the old name to replace it
+			rename("BelowSignaldBm", "BelowSignaldB", &b.BelowSignaldBm, &b.BelowSignaldB) //nolint:staticcheck // reads the old name to replace it
 		}
 	}
 	return warnings
 }
 
-// compileRegexes compiles every regex and expression the filter steps use and
+// CompileRegexes compiles every regex and expression the filter steps use and
 // reports each one that does not compile.
-func compileRegexes(c Config) (errs error) {
+func CompileRegexes(c Config) (errs error) {
 	for i, step := range c.Steps {
 		for _, pattern := range step.Redact.Patterns {
 			exp, err := regexp.Compile(pattern)
@@ -292,11 +296,11 @@ func compileRegexes(c Config) (errs error) {
 				errs = errors.Join(errs, fmt.Errorf("step %d: Redact.Patterns: %q: %w", i+1, pattern, err))
 				continue
 			}
-			CompiledRegexes[pattern] = exp
+			core.CompiledRegexes[pattern] = exp
 		}
 	}
 	for i := range c.Steps {
-		for _, builtin := range c.Steps[i].Filter.builtins() {
+		for _, builtin := range c.Steps[i].Filter.Builtins() {
 			var fieldPatterns []string
 			for _, c := range builtin.Fields {
 				if c.Op == "regex" {
@@ -304,7 +308,7 @@ func compileRegexes(c Config) (errs error) {
 				}
 			}
 			if builtin.Expression != "" {
-				if _, err := compileExpression(builtin.Expression); err != nil {
+				if _, err := filters.CompileExpression(builtin.Expression); err != nil {
 					errs = errors.Join(errs, fmt.Errorf("step %d: Expression: %w", i+1, err))
 				}
 			}
@@ -319,7 +323,7 @@ func compileRegexes(c Config) (errs error) {
 				"RequireAllRegexMatches": builtin.RequireAllRegexMatches,
 			} {
 				for _, term := range terms {
-					if CompiledRegexes[term] != nil {
+					if core.CompiledRegexes[term] != nil {
 						continue
 					}
 					exp, err := regexp.Compile(term)
@@ -327,7 +331,7 @@ func compileRegexes(c Config) (errs error) {
 						errs = errors.Join(errs, fmt.Errorf("step %d: %s: %q: %w", i+1, option, term, err))
 						continue
 					}
-					CompiledRegexes[term] = exp
+					core.CompiledRegexes[term] = exp
 				}
 			}
 		}
@@ -338,23 +342,23 @@ func compileRegexes(c Config) (errs error) {
 // Main configuration for acars-processor. Have fun!
 type Config struct {
 	// These control acars-processor itself.
-	ACARSProcessorSettings ACARSProcessorSettings `jsonschema:"required"`
+	ACARSProcessorSettings core.ACARSProcessorSettings `jsonschema:"required"`
 	// Actions to take on messages in the order they should be taken.
 	Steps []ProcessingStep
 	// A daily or weekly summary of what was received, sent to the receivers under its Send, which are set up as those of a step are.
 	Digest DigestConfig `json:",omitempty"`
 }
 
-// forwards tells whether a step passes on decoder lines, which are then saved
+// Forwards tells whether a step passes on decoder lines, which are then saved
 // with the messages.
-func (c *Config) forwards() bool {
+func (c *Config) Forwards() bool {
 	return slices.ContainsFunc(c.Steps, func(s ProcessingStep) bool { return s.Send.Forward.Configured() })
 }
 
 // moduleGroup is the modules of one step, or of the digest.
 type moduleGroup struct {
 	name    string
-	modules []Module
+	modules []core.Module
 	// The messages its receivers get have been redacted.
 	redacted bool
 }
@@ -365,10 +369,10 @@ func (c *Config) moduleGroups() (groups []moduleGroup) {
 	for i := range c.Steps {
 		step := &c.Steps[i]
 		redacted = step.redactedAfter(redacted)
-		groups = append(groups, moduleGroup{fmt.Sprintf("step %d", i+1), step.modules(), redacted})
+		groups = append(groups, moduleGroup{fmt.Sprintf("step %d", i+1), step.Modules(), redacted})
 	}
 	digest := moduleGroup{name: "digest"}
-	for _, m := range c.Digest.Send.modules() {
+	for _, m := range c.Digest.Send.Modules() {
 		digest.modules = append(digest.modules, m)
 	}
 	return append(groups, digest)
@@ -376,25 +380,25 @@ func (c *Config) moduleGroups() (groups []moduleGroup) {
 
 type ProcessingStep struct {
 	// Apply one or more filters in this step
-	Filter FilterStep `json:",omitempty"`
+	Filter filters.FilterStep `json:",omitempty"`
 	// Add annotations from one or more annotators in this step
-	Annotate AnnotateStep `json:",omitempty"`
+	Annotate annotators.AnnotateStep `json:",omitempty"`
 	// Take out what could name a person or an aircraft before this and later steps send
-	Redact RedactStep `json:",omitempty"`
+	Redact receivers.RedactStep `json:",omitempty"`
 	// Send the message to one or more receivers in this step
-	Send ReceiverStep `json:",omitempty"`
+	Send receivers.ReceiverStep `json:",omitempty"`
 }
 
-// modules is every module of the step.
-func (s *ProcessingStep) modules() (modules []Module) {
-	for _, m := range s.Filter.modules() {
+// Modules is every module of the step.
+func (s *ProcessingStep) Modules() (modules []core.Module) {
+	for _, m := range s.Filter.Modules() {
 		modules = append(modules, m)
 	}
-	for _, m := range s.Annotate.modules() {
+	for _, m := range s.Annotate.Modules() {
 		modules = append(modules, m)
 	}
 	modules = append(modules, &s.Redact)
-	for _, m := range s.Send.modules() {
+	for _, m := range s.Send.Modules() {
 		modules = append(modules, m)
 	}
 	return modules

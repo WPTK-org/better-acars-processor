@@ -1,4 +1,4 @@
-package main
+package core_test
 
 import (
 	"errors"
@@ -8,6 +8,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 func TestPublicAddress(t *testing.T) {
@@ -20,7 +25,7 @@ func TestPublicAddress(t *testing.T) {
 		"::ffff:192.168.1.10": false, "64:ff9b::a00:1": false,
 		"fec0::1": false, "2001::1": false, "::192.168.1.10": false,
 	} {
-		if got := publicAddress(netip.MustParseAddr(address)); got != want {
+		if got := core.PublicAddress(netip.MustParseAddr(address)); got != want {
 			t.Errorf("publicAddress(%s) = %t", address, got)
 		}
 	}
@@ -42,21 +47,21 @@ func TestBlockPrivateAddresses(t *testing.T) {
 		"range":          {true, []string{"127.0.0.0/8"}, false},
 		"something else": {true, []string{"tar1090", "192.168.0.0/16"}, true},
 	} {
-		useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{
+		testutil.UseConfig(t, config.Config{ACARSProcessorSettings: core.ACARSProcessorSettings{
 			BlockPrivateAddresses: c.block, AllowedPrivateAddresses: c.allow,
 		}})
 		// A connection left open would not be dialled again.
-		httpClient.CloseIdleConnections()
-		baseTransport().(guardTransport).loopback.(*http.Transport).CloseIdleConnections()
-		req, err := newRequest(http.MethodGet, server.URL, nil)
+		core.HTTPClient.CloseIdleConnections()
+		core.BaseTransport().(testutil.GuardTransport).Loopback.(*http.Transport).CloseIdleConnections()
+		req, err := core.NewRequest(http.MethodGet, server.URL, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _, err = doRequest(req, replyLimit)
-		if errors.Is(err, errBlockedAddress) != c.refused || !c.refused && err != nil {
+		_, _, err = core.DoRequest(req, core.ReplyLimit)
+		if errors.Is(err, core.ErrBlockedAddress) != c.refused || !c.refused && err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
-		if _, retry := shouldRetry(err, true); retry {
+		if _, retry := core.ShouldRetry(err, true); retry {
 			t.Errorf("%s: would be retried", name)
 		}
 	}
@@ -66,7 +71,7 @@ func TestBlockPrivateAddresses(t *testing.T) {
 func TestAllowedHostName(t *testing.T) {
 	allow := []string{"Tar1090.", "10.0.0.0/8"}
 	for host, want := range map[string]bool{"tar1090": true, "TAR1090.": true, "other": false} {
-		if got := allowedHost(host, allow); got != want {
+		if got := core.AllowedHost(host, allow); got != want {
 			t.Errorf("allowedHost(%s) = %t", host, got)
 		}
 	}
@@ -80,7 +85,7 @@ func TestAllowedPrivateAddressesAreChecked(t *testing.T) {
 		"10.0.0.0/33": false, "tar1090:80": false, "192.168.1.5:8080": false, "[::1]:80": false,
 		"[::1]": false, "http://tar1090": false,
 	} {
-		err := checkSettings(ACARSProcessorSettings{AllowedPrivateAddresses: []string{entry}})
+		err := config.CheckSettings(core.ACARSProcessorSettings{AllowedPrivateAddresses: []string{entry}})
 		if (err == nil) != ok || err != nil && !strings.Contains(err.Error(), entry) {
 			t.Errorf("%s: %v", entry, err)
 		}
@@ -100,8 +105,8 @@ func TestDiscordURLWarning(t *testing.T) {
 		"https://discord.com/channels/1/2":                   false,
 		"https://discord.com:8443/api/webhooks/1/made-up":    false,
 	} {
-		c := Config{Steps: []ProcessingStep{{Send: ReceiverStep{Discord: DiscordReceiver{URL: address}}}}}
-		warned := slices.ContainsFunc(stepWarnings(c), func(w string) bool {
+		c := config.Config{Steps: []config.ProcessingStep{{Send: receivers.ReceiverStep{Discord: receivers.DiscordReceiver{URL: address}}}}}
+		warned := slices.ContainsFunc(config.StepWarnings(c), func(w string) bool {
 			if strings.Contains(w, "made-up") {
 				t.Errorf("the warning repeats the URL: %s", w)
 			}
@@ -110,7 +115,7 @@ func TestDiscordURLWarning(t *testing.T) {
 		if warned == ok {
 			t.Errorf("%s: warned %t", address, warned)
 		}
-		if err := checkOptions(c); err != nil {
+		if err := config.CheckOptions(c); err != nil {
 			t.Errorf("%s: %v", address, err)
 		}
 	}

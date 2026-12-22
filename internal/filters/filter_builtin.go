@@ -1,4 +1,4 @@
-package main
+package filters
 
 import (
 	"errors"
@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/adrg/strutil/metrics"
 	log "github.com/sirupsen/logrus"
 )
@@ -25,11 +26,11 @@ type MessageText struct {
 
 const (
 	fieldWasEmpty = "%s field was empty"
-	signalField   = "SignalLeveldB"
+	SignalField   = "SignalLeveldB"
 )
 
 // Used when MaximumLookBehind is not set.
-const defaultMaxLookbehind = 1000
+const DefaultMaxLookbehind = 1000
 
 var (
 	hamming       = metrics.NewHamming()
@@ -204,18 +205,18 @@ func (f BuiltinFilter) Configured() bool {
 	return !reflect.ValueOf(f).IsZero()
 }
 
-func (f BuiltinFilter) info() moduleInfo {
-	info := moduleInfo{block: "Builtin", problems: checkFilter(f)}
+func (f BuiltinFilter) Info() core.ModuleInfo {
+	info := core.ModuleInfo{Block: "Builtin", Problems: CheckFilter(f)}
 	// Warns about a name no message can have.
 	for _, c := range f.Fields {
-		info.fields = append(info.fields, fieldSetting{"Fields", []string{c.Field}})
+		info.Fields = append(info.Fields, core.FieldSetting{Name: "Fields", Fields: []string{c.Field}})
 	}
 	return info
 }
 
-// checkFilter reports built-in filter settings that cannot do what they say: a
+// CheckFilter reports built-in filter settings that cannot do what they say: a
 // check that can never run, or that filters every message or none.
-func checkFilter(b BuiltinFilter) (errs []error) {
+func CheckFilter(b BuiltinFilter) (errs []error) {
 	fail := func(format string, args ...any) {
 		errs = append(errs, fmt.Errorf(format, args...))
 	}
@@ -240,11 +241,11 @@ func checkFilter(b BuiltinFilter) (errs []error) {
 		}
 	}
 	for name, labels := range map[string][]string{"Labels": b.Labels, "ExcludeLabels": b.ExcludeLabels} {
-		if err := checkLabels(labels); err != nil {
+		if err := core.CheckLabels(labels); err != nil {
 			fail("%s: %w", name, err)
 		}
 	}
-	for name, terms := range b.listOptions() {
+	for name, terms := range b.ListOptions() {
 		if terms != nil && len(terms) == 0 {
 			fail("%s: the list is empty", name)
 		}
@@ -298,8 +299,8 @@ func checkFilter(b BuiltinFilter) (errs []error) {
 		}
 	}
 	for _, kind := range b.Kinds {
-		if !slices.ContainsFunc(messageKinds, func(k string) bool { return strings.EqualFold(k, kind) }) {
-			fail("Kinds: %q is not one of %s", kind, strings.Join(messageKinds, ", "))
+		if !slices.ContainsFunc(core.MessageKinds, func(k string) bool { return strings.EqualFold(k, kind) }) {
+			fail("Kinds: %q is not one of %s", kind, strings.Join(core.MessageKinds, ", "))
 		}
 	}
 	if similar := b.PreviousMessageSimilarity; !reflect.ValueOf(similar).IsZero() {
@@ -344,13 +345,13 @@ func checkFilter(b BuiltinFilter) (errs []error) {
 var filterSettings = map[string]bool{"FilterOnFailure": true, "Invert": true, "InvertResult": true}
 
 // Filter returns true if a message is to be dropped.
-func (f BuiltinFilter) Filter(_ *store, m APMessage) (filterThisMessage bool, reason string, errs error) {
+func (f BuiltinFilter) Filter(_ *core.Store, m core.APMessage) (filterThisMessage bool, reason string, errs error) {
 	filterThisMessage, _, reason, errs = f.evaluate(m)
 	return filterThisMessage, reason, errs
 }
 
 // evaluate is Filter. unchecked means some option could not be checked.
-func (f BuiltinFilter) evaluate(m APMessage) (filterThisMessage, unchecked bool, reason string, errs error) {
+func (f BuiltinFilter) evaluate(m core.APMessage) (filterThisMessage, unchecked bool, reason string, errs error) {
 	// Whether an option that could be checked filters the message.
 	var failed bool
 	configuredFields := NonZeroFields(f)
@@ -374,7 +375,7 @@ func (f BuiltinFilter) evaluate(m APMessage) (filterThisMessage, unchecked bool,
 				filterResult = f.FilterOnFailure
 				unchecked = true
 				// Missing data is normal, so it is not reported.
-				if !errors.Is(err, errNoData) {
+				if !errors.Is(err, core.ErrNoData) {
 					errs = errors.Join(errs, err)
 				}
 			} else {
@@ -400,198 +401,198 @@ func (f BuiltinFilter) evaluate(m APMessage) (filterThisMessage, unchecked bool,
 }
 
 var (
-	BuiltinFilterFunctions = map[string]func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error){
-		"HasText": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
-			mt := GetAPMessageCommonFieldAsString(m, "MessageText")
+	BuiltinFilterFunctions = map[string]func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error){
+		"HasText": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
+			mt := core.GetAPMessageCommonFieldAsString(m, "MessageText")
 			hasText := strings.TrimSpace(mt) != ""
 			return hasText != *f.HasText, reason, nil
 		},
-		"TailCode": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
-			tc := GetAPMessageCommonFieldAsString(m, "TailCode")
+		"TailCode": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
+			tc := core.GetAPMessageCommonFieldAsString(m, "TailCode")
 			tailCodeMatches := f.TailCode == tc
 			return !tailCodeMatches, reason, nil
 		},
-		"Kinds": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
-			kind := GetAPMessageCommonFieldAsString(m, "Kind")
+		"Kinds": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
+			kind := core.GetAPMessageCommonFieldAsString(m, "Kind")
 			if kind == "" {
-				return false, fmt.Sprintf(fieldWasEmpty, "Kind"), errNoData
+				return false, fmt.Sprintf(fieldWasEmpty, "Kind"), core.ErrNoData
 			}
 			return !slices.ContainsFunc(f.Kinds, func(k string) bool { return strings.EqualFold(k, kind) }), reason, nil
 		},
-		"FlightNumber": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
-			fn := GetAPMessageCommonFieldAsString(m, "FlightNumber")
+		"FlightNumber": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
+			fn := core.GetAPMessageCommonFieldAsString(m, "FlightNumber")
 			flightNumberMatches := f.FlightNumber == fn
 			return !flightNumberMatches, reason, nil
 		},
-		"Frequency": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+		"Frequency": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			mhz := frequencyMHz(m)
 			if mhz == 0.0 {
-				return false, "FrequencyMHz and FrequencyHz were empty", errNoData
+				return false, "FrequencyMHz and FrequencyHz were empty", core.ErrNoData
 			}
 			// Half a kilohertz, far closer than any two channels.
 			return math.Abs(mhz-f.Frequency) > 0.0005, reason, nil
 		},
-		"StationID": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
-			stationIDMatches := f.StationID == GetAPMessageCommonFieldAsString(m, "StationId")
+		"StationID": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
+			stationIDMatches := f.StationID == core.GetAPMessageCommonFieldAsString(m, "StationId")
 			return !stationIDMatches, reason, nil
 		},
-		"AboveSignaldB": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
-			level := GetAPMessageCommonFieldAsFloat64(m, signalField)
+		"AboveSignaldB": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
+			level := core.GetAPMessageCommonFieldAsFloat64(m, SignalField)
 			if level == 0.0 {
-				return false, fmt.Sprintf(fieldWasEmpty, signalField), errNoData
+				return false, fmt.Sprintf(fieldWasEmpty, SignalField), core.ErrNoData
 			}
 			return level < *f.AboveSignaldB, reason, nil
 		},
-		"BelowSignaldB": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
-			level := GetAPMessageCommonFieldAsFloat64(m, signalField)
+		"BelowSignaldB": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
+			level := core.GetAPMessageCommonFieldAsFloat64(m, SignalField)
 			if level == 0.0 {
-				return false, fmt.Sprintf(fieldWasEmpty, signalField), errNoData
+				return false, fmt.Sprintf(fieldWasEmpty, SignalField), core.ErrNoData
 			}
 			return level > *f.BelowSignaldB, reason, nil
 		},
-		"Emergency": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
-			emergency, known := emergencyStatus(m)
+		"Emergency": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
+			emergency, known := EmergencyStatus(m)
 			if !known {
-				return false, fmt.Sprintf(fieldWasEmpty, "Emergency and Squawk"), errNoData
+				return false, fmt.Sprintf(fieldWasEmpty, "Emergency and Squawk"), core.ErrNoData
 			}
 			return emergency != *f.Emergency, reason, nil
 		},
-		"ASSStatus": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+		"ASSStatus": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			// Only ACARS carries this.
 			ass, _ := m["ACARSMessage.ASSStatus"].(string)
 			if ass == "" {
-				return false, fmt.Sprintf(fieldWasEmpty, "ASSStatus"), errNoData
+				return false, fmt.Sprintf(fieldWasEmpty, "ASSStatus"), core.ErrNoData
 			}
 			assMatches := f.ASSStatus == ass
 			return !assMatches, reason, nil
 		},
-		"FromTower": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+		"FromTower": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			return filterDirection(m, "Tower", *f.FromTower)
 		},
-		"FromAircraft": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+		"FromAircraft": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			return filterDirection(m, "Aircraft", *f.FromAircraft)
 		},
-		"More": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+		"More": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			for _, key := range []string{"ACARSMessage.More", "VDLM2Message.VDL2.AVLC.ACARS.More"} {
 				if more, ok := m[key].(bool); ok {
 					return more != *f.More, reason, nil
 				}
 			}
-			return false, fmt.Sprintf(fieldWasEmpty, "More"), errNoData
+			return false, fmt.Sprintf(fieldWasEmpty, "More"), core.ErrNoData
 		},
-		"AboveDistanceNm": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+		"AboveDistanceNm": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			field := "AircraftDistanceNm"
-			distance := GetAPMessageCommonFieldAsFloat64(m, field)
+			distance := core.GetAPMessageCommonFieldAsFloat64(m, field)
 			if distance == 0.0 {
-				return false, fmt.Sprintf(fieldWasEmpty, field), errNoData
+				return false, fmt.Sprintf(fieldWasEmpty, field), core.ErrNoData
 			}
 			distanceAbove := distance >= f.AboveDistanceNm
 			return !distanceAbove, reason, nil
 		},
-		"BelowDistanceNm": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+		"BelowDistanceNm": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			field := "AircraftDistanceNm"
-			distance := GetAPMessageCommonFieldAsFloat64(m, field)
+			distance := core.GetAPMessageCommonFieldAsFloat64(m, field)
 			if distance == 0.0 {
-				return false, fmt.Sprintf(fieldWasEmpty, field), errNoData
+				return false, fmt.Sprintf(fieldWasEmpty, field), core.ErrNoData
 			}
 			distanceBelow := distance <= f.BelowDistanceNm
 			return !distanceBelow, reason, nil
 		},
-		"AboveDistanceMi": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+		"AboveDistanceMi": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			field := "AircraftDistanceMi"
-			distance := GetAPMessageCommonFieldAsFloat64(m, field)
+			distance := core.GetAPMessageCommonFieldAsFloat64(m, field)
 			if distance == 0.0 {
-				return false, fmt.Sprintf(fieldWasEmpty, field), errNoData
+				return false, fmt.Sprintf(fieldWasEmpty, field), core.ErrNoData
 			}
 			distanceAbove := distance >= f.AboveDistanceMi
 			return !distanceAbove, reason, nil
 		},
-		"BelowDistanceMi": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+		"BelowDistanceMi": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			field := "AircraftDistanceMi"
-			distance := GetAPMessageCommonFieldAsFloat64(m, field)
+			distance := core.GetAPMessageCommonFieldAsFloat64(m, field)
 			if distance == 0.0 {
-				return false, fmt.Sprintf(fieldWasEmpty, field), errNoData
+				return false, fmt.Sprintf(fieldWasEmpty, field), core.ErrNoData
 			}
 			distanceBelow := distance <= f.BelowDistanceMi
 			return !distanceBelow, reason, nil
 		},
-		"PreviousMessageSimilarity": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+		"PreviousMessageSimilarity": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			filter, reason, err = f.FilterSimilarAPMessage(m)
 			if err != nil {
 				return false, "error checking message similarity", err
 			}
 			return filter, reason, nil
 		},
-		"DictionaryPhraseLengthMinimum": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+		"DictionaryPhraseLengthMinimum": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			field := "MessageText"
-			mt := GetAPMessageCommonFieldAsString(m, field)
-			length, dictionaryReason := LongestDictionaryWordPhraseLength(mt)
+			mt := core.GetAPMessageCommonFieldAsString(m, field)
+			length, dictionaryReason := core.LongestDictionaryWordPhraseLength(mt)
 			lengthSufficient := length >= int64(f.DictionaryPhraseLengthMinimum)
 			reason = dictionaryReason
 			return !lengthSufficient, reason, nil
 		},
-		"FreetextTermPresent": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+		"FreetextTermPresent": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			field := "MessageText"
-			mt := GetAPMessageCommonFieldAsString(m, field)
+			mt := core.GetAPMessageCommonFieldAsString(m, field)
 			freetextTermPresent := *f.FreetextTermPresent == FreetextTermPresent(mt)
 			return !freetextTermPresent, reason, nil
 		},
-		"RequireAllTerms": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+		"RequireAllTerms": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			field := "MessageText"
-			mt := GetAPMessageCommonFieldAsString(m, field)
+			mt := core.GetAPMessageCommonFieldAsString(m, field)
 			requiredTermsPresent := RequireAllTerms(f.RequireAllTerms, mt)
 			return !requiredTermsPresent, reason, nil
 		},
-		"RequireTerms": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+		"RequireTerms": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			field := "MessageText"
-			mt := GetAPMessageCommonFieldAsString(m, field)
+			mt := core.GetAPMessageCommonFieldAsString(m, field)
 			requiredTermsPresent := RequireNTerms(f.RequireTerms.Terms, mt, f.RequireTerms.Count)
 			return !requiredTermsPresent, reason, nil
 		},
-		"LLMProcessedNumberAbove": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+		"LLMProcessedNumberAbove": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			number, ok := llmNumber(m)
 			if !ok {
-				return false, fmt.Sprintf(fieldWasEmpty, "LLMProcessedNumber"), errNoData
+				return false, fmt.Sprintf(fieldWasEmpty, "LLMProcessedNumber"), core.ErrNoData
 			}
 			return number <= int64(f.LLMProcessedNumberAbove), reason, nil
 		},
-		"LLMProcessedNumberBelow": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+		"LLMProcessedNumberBelow": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			number, ok := llmNumber(m)
 			if !ok {
-				return false, fmt.Sprintf(fieldWasEmpty, "LLMProcessedNumber"), errNoData
+				return false, fmt.Sprintf(fieldWasEmpty, "LLMProcessedNumber"), core.ErrNoData
 			}
 			return number >= int64(f.LLMProcessedNumberBelow), reason, nil
 		},
-		"Labels": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
-			return !hasLabel(f.Labels, GetAPMessageCommonFieldAsString(m, "Label")), reason, nil
+		"Labels": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
+			return !core.HasLabel(f.Labels, core.GetAPMessageCommonFieldAsString(m, "Label")), reason, nil
 		},
-		"RequireRegexMatches": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+		"RequireRegexMatches": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			field := "MessageText"
-			mt := GetAPMessageCommonFieldAsString(m, field)
+			mt := core.GetAPMessageCommonFieldAsString(m, field)
 			requiredTermsPresent, err := RequireNRegexMatches(f.RequireRegexMatches.Terms, mt, f.RequireRegexMatches.Count)
 			return !requiredTermsPresent, reason, err
 		},
-		"DuplicateWindowSeconds": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+		"DuplicateWindowSeconds": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			key, ok := duplicateKey(m)
 			if !ok {
-				return false, "message had no text or number", errNoData
+				return false, "message had no text or number", core.ErrNoData
 			}
 			if f.duplicates == nil {
 				return false, "", errors.New("duplicate memory was not set up")
 			}
 			window := time.Duration(f.DuplicateWindowSeconds) * time.Second
-			return f.duplicates.seenBefore(key, window), "", nil
+			return f.duplicates.SeenBefore(key, window), "", nil
 		},
-		"MaxAgeSeconds": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
-			sent := GetAPMessageCommonFieldAsInt64(m, "UnixTimestamp")
+		"MaxAgeSeconds": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
+			sent := core.GetAPMessageCommonFieldAsInt64(m, "UnixTimestamp")
 			if sent == 0 {
-				return false, fmt.Sprintf(fieldWasEmpty, "UnixTimestamp"), errNoData
+				return false, fmt.Sprintf(fieldWasEmpty, "UnixTimestamp"), core.ErrNoData
 			}
-			return filterNow().Sub(time.Unix(sent, 0)) > time.Duration(f.MaxAgeSeconds)*time.Second, "", nil
+			return core.FilterNow().Sub(time.Unix(sent, 0)) > time.Duration(f.MaxAgeSeconds)*time.Second, "", nil
 		},
-		"RequireAllRegexMatches": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
+		"RequireAllRegexMatches": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			field := "MessageText"
-			mt := GetAPMessageCommonFieldAsString(m, field)
+			mt := core.GetAPMessageCommonFieldAsString(m, field)
 			requiredTermsPresent, err := RequireAllRegexMatches(f.RequireAllRegexMatches, mt)
 			return !requiredTermsPresent, reason, err
 		},
@@ -599,21 +600,21 @@ var (
 )
 
 // filterDirection filters unless "sent from sender" is what is wanted.
-func filterDirection(m APMessage, sender string, wanted bool) (filter bool, reason string, err error) {
-	from := GetAPMessageCommonFieldAsString(m, "From")
+func filterDirection(m core.APMessage, sender string, wanted bool) (filter bool, reason string, err error) {
+	from := core.GetAPMessageCommonFieldAsString(m, "From")
 	if from == "" {
-		return false, fmt.Sprintf(fieldWasEmpty, "From"), errNoData
+		return false, fmt.Sprintf(fieldWasEmpty, "From"), core.ErrNoData
 	}
 	return (from == sender) != wanted, "", nil
 }
 
 // frequencyMHz is the message's frequency, or 0 if it has none. FrequencyHz is
 // an integer, which the float getter does not read.
-func frequencyMHz(m APMessage) float64 {
-	if mhz := GetAPMessageCommonFieldAsFloat64(m, "FrequencyMHz"); mhz != 0.0 {
+func frequencyMHz(m core.APMessage) float64 {
+	if mhz := core.GetAPMessageCommonFieldAsFloat64(m, "FrequencyMHz"); mhz != 0.0 {
 		return mhz
 	}
-	switch hz := m[ACARSProcessorPrefix+"FrequencyHz"].(type) {
+	switch hz := m[core.ACARSProcessorPrefix+"FrequencyHz"].(type) {
 	case int:
 		return float64(hz) / 1e6
 	case int64:
@@ -624,9 +625,9 @@ func frequencyMHz(m APMessage) float64 {
 	return 0
 }
 
-// emergencyStatus reads what the annotators added. known is false when none of
+// EmergencyStatus reads what the annotators added. known is false when none of
 // them reported an emergency state or a squawk.
-func emergencyStatus(m APMessage) (emergency, known bool) {
+func EmergencyStatus(m core.APMessage) (emergency, known bool) {
 	for key, value := range m {
 		s, _ := value.(string)
 		if s == "" {
@@ -687,17 +688,17 @@ func RequireNRegexMatches(sl []string, m string, count int) (present bool, err e
 	termsFound := 0
 	regexesMatched := []string{}
 	for _, compiledRegex := range sl {
-		crex := CompiledRegexes[compiledRegex]
+		crex := core.CompiledRegexes[compiledRegex]
 		if crex == nil {
 			return false, fmt.Errorf("regex %q was not compiled", compiledRegex)
 		}
 		if crex.MatchString(m) {
 			termsFound += 1
-			regexesMatched = append(regexesMatched, Note(crex.String()))
+			regexesMatched = append(regexesMatched, core.Note(crex.String()))
 		}
 		if termsFound >= count {
 			present = true
-			log.Debug(Aside("regexes that matched: %s", strings.Join(regexesMatched, ",")))
+			log.Debug(core.Aside("regexes that matched: %s", strings.Join(regexesMatched, ",")))
 			break
 		}
 	}
@@ -708,7 +709,7 @@ func RequireNRegexMatches(sl []string, m string, count int) (present bool, err e
 func RequireAllRegexMatches(sl []string, m string) (present bool, err error) {
 	present = true
 	for _, compiledRegex := range sl {
-		crex := CompiledRegexes[compiledRegex]
+		crex := core.CompiledRegexes[compiledRegex]
 		if crex == nil {
 			return false, fmt.Errorf("regex %q was not compiled", compiledRegex)
 		}
@@ -723,23 +724,23 @@ func RequireAllRegexMatches(sl []string, m string) (present bool, err error) {
 // Compares current message to the newest MaximumLookBehind processed messages
 // (half ACARS, half VDLM2) using Hamming distance. If similarity is at least
 // Similarity, filter out the message.
-func (d BuiltinFilter) FilterSimilarAPMessage(m APMessage) (filter bool, reason string, err error) {
+func (d BuiltinFilter) FilterSimilarAPMessage(m core.APMessage) (filter bool, reason string, err error) {
 	// Don't filter if 0 similarity or unset
 	if d.PreviousMessageSimilarity.Similarity == 0.0 {
 		return false, "similarity was 0.0", nil
 	}
-	mt := normalizeText(GetAPMessageCommonFieldAsString(m, "MessageText"))
+	mt := core.NormalizeText(core.GetAPMessageCommonFieldAsString(m, "MessageText"))
 	if mt == "" {
-		return false, "message had no text", errNoData
+		return false, "message had no text", core.ErrNoData
 	}
 	lookBehind := d.PreviousMessageSimilarity.MaximumLookBehind
 	if lookBehind <= 0 {
-		lookBehind = defaultMaxLookbehind
+		lookBehind = DefaultMaxLookbehind
 	}
 	// Nice way to grab just the "MessageText" field in the next queries
 	var am, vm []MessageText
-	for model, rows := range map[any]*[]MessageText{&ACARSMessage{}: &am, &VDLM2Message{}: &vm} {
-		if err := db.Model(model).
+	for model, rows := range map[any]*[]MessageText{&core.ACARSMessage{}: &am, &core.VDLM2Message{}: &vm} {
+		if err := core.DB.Model(model).
 			Where("processed = ?", true).
 			Order("id DESC").
 			Limit((lookBehind + 1) / 2).
@@ -748,14 +749,14 @@ func (d BuiltinFilter) FilterSimilarAPMessage(m APMessage) (filter bool, reason 
 		}
 	}
 	for _, mcmp := range append(am, vm...) {
-		previous := normalizeText(mcmp.MessageText)
+		previous := core.NormalizeText(mcmp.MessageText)
 		similarity := hamming.Compare(mt, previous)
 		if similarity < d.PreviousMessageSimilarity.Similarity {
 			continue
 		}
 		pctSimilar := int(similarity * 100)
 		if len(mt) > len(previous) && d.PreviousMessageSimilarity.DontFilterIfLonger {
-			log.Debug(Aside("%s: message is greater than %d%% similarity(%.2f%%) but not filtering due to DontFilterIfLonger",
+			log.Debug(core.Aside("%s: message is greater than %d%% similarity(%.2f%%) but not filtering due to DontFilterIfLonger",
 				d.Name(), pctSimilar, d.PreviousMessageSimilarity.Similarity*100))
 			continue
 		}
@@ -778,8 +779,7 @@ func NonZeroFields(v interface{}) []string {
 	typ := val.Type()
 	var fields []string
 	for i := 0; i < val.NumField(); i++ {
-		// ap:"-" marks what is not a setting.
-		if typ.Field(i).IsExported() && typ.Field(i).Tag.Get("ap") != "-" && !val.Field(i).IsZero() {
+		if typ.Field(i).IsExported() && !val.Field(i).IsZero() {
 			fields = append(fields, typ.Field(i).Name)
 		}
 	}
@@ -787,7 +787,7 @@ func NonZeroFields(v interface{}) []string {
 }
 
 // llmNumber is the number an LLM annotator gave the message. 0 is no number.
-func llmNumber(m APMessage) (int64, bool) {
-	n, ok := m[ACARSProcessorPrefix+"LLMProcessedNumber"].(int64)
+func llmNumber(m core.APMessage) (int64, bool) {
+	n, ok := m[core.ACARSProcessorPrefix+"LLMProcessedNumber"].(int64)
 	return n, ok && n != 0
 }

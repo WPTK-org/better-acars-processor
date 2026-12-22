@@ -1,15 +1,20 @@
-package main
+package receivers_test
 
 import (
 	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 func TestDiscordFieldList(t *testing.T) {
-	p := ACARSProcessorPrefix
-	content := discordPayloadOf(t, DiscordReceiver{FormatTimestamps: true}, APMessage{
+	p := core.ACARSProcessorPrefix
+	content := testutil.DiscordPayloadOf(t, receivers.DiscordReceiver{FormatTimestamps: true}, core.APMessage{
 		p + "Empty": "", p + "Nothing": nil, p + "Zero": 0,
 		p + "Label":                           "a ``` b",
 		"ACARSMessage.Timestamp":              1766300002.9,
@@ -40,18 +45,18 @@ func TestDiscordFieldList(t *testing.T) {
 // A list too long for a plain message loses the source's own copies, not the
 // common fields.
 func TestDiscordLongFieldListKeepsCommonFields(t *testing.T) {
-	m := APMessage{ACARSProcessorPrefix + "TrackingLink": "https://example.invalid/track"}
+	m := core.APMessage{core.ACARSProcessorPrefix + "TrackingLink": "https://example.invalid/track"}
 	for i := range 100 {
 		m["ACARSMessage.Field"+strconv.Itoa(100+i)] = strings.Repeat("x", 40)
 	}
-	got := discordPayloadOf(t, DiscordReceiver{}, m).Content
-	if utf8.RuneCountInString(got) > maxContent || !strings.Contains(got, "[Tracking](https://example.invalid/track)") {
+	got := testutil.DiscordPayloadOf(t, receivers.DiscordReceiver{}, m).Content
+	if utf8.RuneCountInString(got) > receivers.MaxContent || !strings.Contains(got, "[Tracking](https://example.invalid/track)") {
 		t.Errorf("content = %q", got)
 	}
 }
 
 func TestADSBExchangeTimeIsInSeconds(t *testing.T) {
-	got := annotate(t, ADSBExchangeAnnotator{APIKey: "made-up"}, `{"now":1750000000123,"ac":[{}]}`)
+	got := testutil.Annotate(t, annotators.ADSBExchangeAnnotator{APIKey: "made-up"}, `{"now":1750000000123,"ac":[{}]}`)
 	if got["ADSBExchangeAnnotator.APITimestamp"] != int64(1750000000) {
 		t.Errorf("APITimestamp = %v", got["ADSBExchangeAnnotator.APITimestamp"])
 	}
@@ -60,18 +65,18 @@ func TestADSBExchangeTimeIsInSeconds(t *testing.T) {
 // An old field name still colors the embed for one release, though the list of
 // fields shows the value once.
 func TestDiscordColorByOldFieldName(t *testing.T) {
-	p := ACARSProcessorPrefix
-	m := APMessage{p + "SignalLeveldB": 42.0, "Tar1090Annotator.GroundSpeedKnots": 250.0}
-	addOldNames(m)
+	p := core.ACARSProcessorPrefix
+	m := core.APMessage{p + "SignalLeveldB": 42.0, "Tar1090Annotator.GroundSpeedKnots": 250.0}
+	core.AddOldNames(m)
 	for name, tc := range map[string]struct {
-		receiver DiscordReceiver
+		receiver receivers.DiscordReceiver
 		want     int
 	}{
-		"gradient": {DiscordReceiver{EmbedColorGradientField: p + "SignalLeveldBm"}, rgbForInt(42, nil)},
-		"facet":    {DiscordReceiver{EmbedColorFacetFields: []string{"Tar1090Annotator.GsFIXME"}}, rgbForString("250")},
+		"gradient": {receivers.DiscordReceiver{EmbedColorGradientField: p + "SignalLeveldBm"}, core.RgbForInt(42, nil)},
+		"facet":    {receivers.DiscordReceiver{EmbedColorFacetFields: []string{"Tar1090Annotator.GsFIXME"}}, core.RgbForString("250")},
 	} {
 		tc.receiver.Embed = true
-		got := discordPayloadOf(t, tc.receiver, m).Embeds[0]
+		got := testutil.DiscordPayloadOf(t, tc.receiver, m).Embeds[0]
 		if got.Color != tc.want {
 			t.Errorf("%s: color = %d, want %d", name, got.Color, tc.want)
 		}

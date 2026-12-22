@@ -1,4 +1,4 @@
-package main
+package core_test
 
 import (
 	"errors"
@@ -7,12 +7,16 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 func llmLimits(t testing.TB, requests, tokens int) {
 	t.Helper()
-	useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{
-		LLM: LLMSettings{DailyRequestLimit: requests, DailyTokenLimit: tokens},
+	testutil.UseConfig(t, config.Config{ACARSProcessorSettings: core.ACARSProcessorSettings{
+		LLM: core.LLMSettings{DailyRequestLimit: requests, DailyTokenLimit: tokens},
 	}})
 }
 
@@ -21,85 +25,85 @@ func llmLimits(t testing.TB, requests, tokens int) {
 func TestDailyCap(t *testing.T) {
 	llmLimits(t, 3, 1000)
 	path := filepath.Join(t.TempDir(), "usage.db")
-	usageDB(t, path)
+	testutil.UsageDB(t, path)
 
-	first, err := reserveLLM(600)
+	first, err := core.ReserveLLM(600)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// A second call at once would go past the tokens.
-	if _, err := reserveLLM(600); !errors.Is(err, errLLMCap) {
+	if _, err := core.ReserveLLM(600); !errors.Is(err, core.ErrLLMCap) {
 		t.Fatalf("second reservation: %v", err)
 	}
-	first.used(100)
-	if _, err := reserveLLM(600); err != nil {
+	first.Used(100)
+	if _, err := core.ReserveLLM(600); err != nil {
 		t.Fatalf("after the first settled: %v", err)
 	}
 	// A call that never left is not counted.
-	unsent, err := reserveLLM(100)
+	unsent, err := core.ReserveLLM(100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	unsent.notSent()
+	unsent.NotSent()
 
 	// The same file again, as after a restart.
-	sqlDB, err := db.DB()
+	sqlDB, err := core.DB.DB()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := sqlDB.Close(); err != nil {
 		t.Fatal(err)
 	}
-	usageDB(t, path)
-	var usage LLMUsage
-	if err := db.First(&usage).Error; err != nil {
+	testutil.UsageDB(t, path)
+	var usage core.LLMUsage
+	if err := core.DB.First(&usage).Error; err != nil {
 		t.Fatal(err)
 	}
 	if usage.Requests != 2 || usage.Tokens != 700 {
 		t.Errorf("usage %+v, want 2 requests and 700 tokens", usage)
 	}
-	if _, err := reserveLLM(1); err != nil {
+	if _, err := core.ReserveLLM(1); err != nil {
 		t.Errorf("third request: %v", err)
 	}
-	if _, err := reserveLLM(1); !errors.Is(err, errLLMCap) {
+	if _, err := core.ReserveLLM(1); !errors.Is(err, core.ErrLLMCap) {
 		t.Errorf("fourth request: %v", err)
 	}
 }
 
 func TestBreaker(t *testing.T) {
 	now := time.Unix(0, 0)
-	b := &llmBreaker{now: func() time.Time { return now }}
-	for range breakerFailures {
-		if !b.allow() {
+	b := &core.LLMBreaker{Now: func() time.Time { return now }}
+	for range core.BreakerFailures {
+		if !b.Allow() {
 			t.Fatal("open too early")
 		}
-		b.failed(0)
+		b.Failed(0)
 	}
-	if b.allow() {
+	if b.Allow() {
 		t.Fatal("still closed after repeated failures")
 	}
-	now = now.Add(breakerPause)
-	if !b.allow() {
+	now = now.Add(core.BreakerPause)
+	if !b.Allow() {
 		t.Fatal("no trial call after the pause")
 	}
-	if b.allow() {
+	if b.Allow() {
 		t.Fatal("more than one trial call")
 	}
-	b.succeeded()
-	if !b.allow() {
+	b.Succeeded()
+	if !b.Allow() {
 		t.Fatal("not closed by a success")
 	}
 }
 
 func TestReplyCacheIsBounded(t *testing.T) {
-	c := newReplyCache(2)
-	c.put("a", "1")
-	c.put("b", "2")
-	c.put("c", "3")
-	if _, ok := c.get("a"); ok {
+	c := core.NewReplyCache(2)
+	c.Put("a", "1")
+	c.Put("b", "2")
+	c.Put("c", "3")
+	if _, ok := c.Get("a"); ok {
 		t.Error("the oldest reply was kept")
 	}
-	if v, ok := c.get("c"); !ok || v != "3" {
+	if v, ok := c.Get("c"); !ok || v != "3" {
 		t.Errorf("c = %q, %v", v, ok)
 	}
 }
@@ -107,25 +111,25 @@ func TestReplyCacheIsBounded(t *testing.T) {
 // A refused call used no tokens, a call that timed out may have.
 func TestLLMTokensOfAFailedCall(t *testing.T) {
 	for name, tc := range map[string]struct {
-		server func(t *testing.T) *fakeServer
+		server func(t *testing.T) *testutil.FakeServer
 		held   bool
 	}{
-		"refused": {func(t *testing.T) *fakeServer {
-			f := newFakeServer(t)
-			f.respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }
+		"refused": {func(t *testing.T) *testutil.FakeServer {
+			f := testutil.NewFakeServer(t)
+			f.Respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }
 			return f
 		}, false},
 		"timed out": {stalled, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := llmEnv(t, LLMSettings{})
-			f := llmFilter(tc.server(t).URL)
+			s := testutil.LLMEnv(t, core.LLMSettings{})
+			f := testutil.LLMFilter(tc.server(t).URL)
 			f.Timeout = 1
-			if _, _, err := f.Filter(s, receivedMessage()); err == nil {
+			if _, _, err := f.Filter(s, testutil.ReceivedMessage()); err == nil {
 				t.Fatal("no error")
 			}
-			var usage LLMUsage
-			if err := db.First(&usage).Error; err != nil {
+			var usage core.LLMUsage
+			if err := core.DB.First(&usage).Error; err != nil {
 				t.Fatal(err)
 			}
 			if usage.Requests != 1 || (usage.Tokens > 0) != tc.held {
@@ -136,42 +140,42 @@ func TestLLMTokensOfAFailedCall(t *testing.T) {
 }
 
 func TestBreakerWaitsAsAsked(t *testing.T) {
-	s := llmEnv(t, LLMSettings{})
-	server := newFakeServer(t)
-	server.respond = func(w http.ResponseWriter, _ *http.Request) {
+	s := testutil.LLMEnv(t, core.LLMSettings{})
+	server := testutil.NewFakeServer(t)
+	server.Respond = func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Retry-After", "600")
 		w.WriteHeader(http.StatusTooManyRequests)
 	}
-	f := llmFilter(server.URL)
+	f := testutil.LLMFilter(server.URL)
 	for _, text := range []string{"ONE", "TWO", "THREE"} {
-		m := receivedMessage()
-		m[ACARSProcessorPrefix+"MessageText"] = text
+		m := testutil.ReceivedMessage()
+		m[core.ACARSProcessorPrefix+"MessageText"] = text
 		_, _, _ = f.Filter(s, m)
 	}
-	if n := len(server.all()); n != 1 {
+	if n := len(server.All()); n != 1 {
 		t.Errorf("%d requests", n)
 	}
-	b := llmStateOf(s).breaker(f.URL + "\n" + f.Model)
-	b.now = func() time.Time { return time.Now().Add(11 * time.Minute) }
-	if !b.allow() {
+	b := core.LLMStateOf(s).Breaker(f.URL + "\n" + f.Model)
+	b.Now = func() time.Time { return time.Now().Add(11 * time.Minute) }
+	if !b.Allow() {
 		t.Error("still closed after Retry-After")
 	}
 }
 
 // With the breaker open, a call does not wait for a turn first.
 func TestOpenBreakerDoesNotQueue(t *testing.T) {
-	s := llmEnv(t, LLMSettings{})
-	f := llmFilter(downURL(t))
+	s := testutil.LLMEnv(t, core.LLMSettings{})
+	f := testutil.LLMFilter(testutil.DownURL(t))
 	f.Timeout = 1
-	state := llmStateOf(s)
-	b := state.breaker(f.URL + "\n" + f.Model)
-	for range breakerFailures {
-		b.failed(0)
+	state := core.LLMStateOf(s)
+	b := state.Breaker(f.URL + "\n" + f.Model)
+	for range core.BreakerFailures {
+		b.Failed(0)
 	}
 	// All turns are taken.
-	state.slots <- struct{}{}
-	_, err := state.call(f.LLMEndpoint, nil, 1)
-	if !errors.Is(err, errNotAsked) || !strings.Contains(err.Error(), "keeps failing") {
+	state.Slots <- struct{}{}
+	_, err := state.Call(f.LLMEndpoint, nil, 1)
+	if !errors.Is(err, core.ErrNotAsked) || !strings.Contains(err.Error(), "keeps failing") {
 		t.Errorf("error %v", err)
 	}
 }
@@ -179,14 +183,14 @@ func TestOpenBreakerDoesNotQueue(t *testing.T) {
 // A call already in flight that succeeds does not end what Retry-After asked.
 func TestBreakerKeepsRetryAfterOverASuccess(t *testing.T) {
 	now := time.Unix(0, 0)
-	b := &llmBreaker{now: func() time.Time { return now }}
-	b.failed(10 * time.Minute)
-	b.succeeded()
-	if b.open() != true || b.allow() {
+	b := &core.LLMBreaker{Now: func() time.Time { return now }}
+	b.Failed(10 * time.Minute)
+	b.Succeeded()
+	if b.Open() != true || b.Allow() {
 		t.Fatal("a success cancelled Retry-After")
 	}
 	now = now.Add(10 * time.Minute)
-	if !b.allow() {
+	if !b.Allow() {
 		t.Error("still closed afterwards")
 	}
 }

@@ -1,10 +1,12 @@
-package main
+package filters
 
 import (
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
 // FieldCondition is one thing a field of the message has to be.
@@ -22,13 +24,13 @@ type FieldCondition struct {
 var fieldOps = []string{"eq", "in", "regex", "gt", "gte", "lt", "lte", "nonempty"}
 
 // holds reports whether the message meets the condition.
-func (c FieldCondition) holds(m APMessage) (bool, error) {
+func (c FieldCondition) holds(m core.APMessage) (bool, error) {
 	v, ok := m[c.Field]
-	text := asText(v)
+	text := core.AsText(v)
 	if !ok || v == nil {
 		return false, nil
 	}
-	have, isNumber := toFloat(v)
+	have, isNumber := core.ToFloat(v)
 	if isNumber && unreported(c.Field, have) {
 		return false, nil
 	}
@@ -36,7 +38,7 @@ func (c FieldCondition) holds(m APMessage) (bool, error) {
 	// the addresses 00E100 and 00E200 are not the same.
 	_, isText := v.(string)
 	equals := func(value string) bool {
-		if want, ok := toFloat(value); ok && isNumber && !isText {
+		if want, ok := core.ToFloat(value); ok && isNumber && !isText {
 			return have == want
 		}
 		return text == value
@@ -47,7 +49,7 @@ func (c FieldCondition) holds(m APMessage) (bool, error) {
 	case "in":
 		return slices.ContainsFunc(c.Values, equals), nil
 	case "regex":
-		exp := CompiledRegexes[c.Value]
+		exp := core.CompiledRegexes[c.Value]
 		if exp == nil {
 			return false, fmt.Errorf("regex %q was not compiled", c.Value)
 		}
@@ -55,7 +57,7 @@ func (c FieldCondition) holds(m APMessage) (bool, error) {
 	case "nonempty":
 		return strings.TrimSpace(text) != "", nil
 	}
-	want, wantNumber := toFloat(c.Value)
+	want, wantNumber := core.ToFloat(c.Value)
 	if !isNumber || !wantNumber {
 		return false, nil
 	}
@@ -76,7 +78,7 @@ func (c FieldCondition) holds(m APMessage) (bool, error) {
 // message has when the decoder gave none.
 func unreported(field string, value float64) bool {
 	name := field[strings.LastIndexByte(field, '.')+1:]
-	return value == 0 && slices.Contains([]string{signalField, "SignalLeveldBm", "SignaldBm", "SignalLevel"}, name)
+	return value == 0 && slices.Contains([]string{SignalField, "SignalLeveldBm", "SignaldBm", "SignalLevel"}, name)
 }
 
 // check reports a condition that cannot do what it says.
@@ -89,16 +91,16 @@ func (c FieldCondition) check() error {
 	case c.Op == "in" && len(c.Values) == 0:
 		return errors.New("the Values list is empty")
 	case c.Op != "in" && c.Op != "nonempty" && c.Value == "":
-		return fmt.Errorf("Value is needed with %s", c.Op)
+		return fmt.Errorf("Value is needed with %s", c.Op) //nolint:staticcheck // the text is what users see
 	}
-	if _, ok := toFloat(c.Value); !ok && slices.Contains([]string{"gt", "gte", "lt", "lte"}, c.Op) {
-		return fmt.Errorf("Value %q is not a number", c.Value)
+	if _, ok := core.ToFloat(c.Value); !ok && slices.Contains([]string{"gt", "gte", "lt", "lte"}, c.Op) {
+		return fmt.Errorf("Value %q is not a number", c.Value) //nolint:staticcheck // the text is what users see
 	}
 	return nil
 }
 
 func init() {
-	BuiltinFilterFunctions["Fields"] = func(f BuiltinFilter, m APMessage) (bool, string, error) {
+	BuiltinFilterFunctions["Fields"] = func(f BuiltinFilter, m core.APMessage) (bool, string, error) {
 		for _, c := range f.Fields {
 			holds, err := c.holds(m)
 			if err != nil {

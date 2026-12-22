@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"fmt"
@@ -15,12 +15,12 @@ type MapLinks struct {
 	GoogleMapsLink   string `ap:"GoogleMapsLink"`
 }
 
-// mapLinks makes the link fields an annotator has something for. publicURL is
+// MakeMapLinks makes the link fields an annotator has something for. publicURL is
 // the address of a tar1090 that readers of a message can open; the address the
 // program uses is never linked, as it may name hosts on a private network.
-func mapLinks(annotator, publicURL, hex string, lat, lon float64) APMessage {
+func MakeMapLinks(annotator, publicURL, hex string, lat, lon float64) APMessage {
 	var links MapLinks
-	if hex = strings.ToLower(icaoAddress(hex)); hex != "" {
+	if hex = strings.ToLower(ICAOAddress(hex)); hex != "" {
 		links.ADSBExchangeLink = "https://globe.adsbexchange.com/?icao=" + hex
 		if u, err := url.Parse(publicURL); err == nil && publicURL != "" {
 			if !strings.HasSuffix(u.Path, "/") {
@@ -47,18 +47,18 @@ func mapLinks(annotator, publicURL, hex string, lat, lon float64) APMessage {
 	return fields
 }
 
-// webLink is a link an outside service sent, or "" for one that is not a web
+// WebLink is a link an outside service sent, or "" for one that is not a web
 // address or holds a character that would break JSON or the link. Receiver
 // templates may put a link into JSON without json.
-func webLink(s string) string {
+func WebLink(s string) string {
 	breaks := func(r rune) bool { return r == '"' || r == '\\' || unicode.IsSpace(r) || unicode.IsControl(r) }
-	if !isWebAddress(s) || strings.ContainsFunc(s, breaks) {
+	if !IsWebAddress(s) || strings.ContainsFunc(s, breaks) {
 		return ""
 	}
 	return s
 }
 
-func isWebAddress(s string) bool {
+func IsWebAddress(s string) bool {
 	u, err := url.Parse(s)
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }

@@ -1,4 +1,4 @@
-package main
+package app_test
 
 import (
 	"context"
@@ -8,34 +8,39 @@ import (
 	"testing"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 	"gorm.io/gorm"
 )
 
 // startSending starts the program's queue on a database file, with a webhook
 // step that does not answer until release is closed, and waits for the first
 // send of two messages.
-func startSending(t *testing.T) (q *messageQueue, stop, cancelWork context.CancelFunc, path string, f *fakeServer, release chan struct{}) {
+func startSending(t *testing.T) (q *app.MessageQueue, stop, cancelWork context.CancelFunc, path string, f *testutil.FakeServer, release chan struct{}) {
 	t.Helper()
-	cancelWork = useShutdownContext(t)
-	f = newFakeServer(t)
+	cancelWork = testutil.UseShutdownContext(t)
+	f = testutil.NewFakeServer(t)
 	release = make(chan struct{})
-	f.respond = func(http.ResponseWriter, *http.Request) { <-release }
+	f.Respond = func(http.ResponseWriter, *http.Request) { <-release }
 	path = filepath.Join(t.TempDir(), "messages.db")
-	useConfig(t, Config{Steps: []ProcessingStep{{Send: ReceiverStep{
-		Webhook: WebHookReceiver{URL: f.URL, PayloadGoTemplate: "x"},
+	testutil.UseConfig(t, config.Config{Steps: []config.ProcessingStep{{Send: receivers.ReceiverStep{
+		Webhook: receivers.WebHookReceiver{URL: f.URL, PayloadGoTemplate: "x"},
 	}}}})
-	openDB(t, path) // restores the globals startQueue replaces
-	Settings.Database = ACARSProcessorDatabaseConfig{Enabled: true, SQLiteDatabasePath: path}
+	testutil.OpenDB(t, path) // restores the globals startQueue replaces
+	core.Settings.Database = core.ACARSProcessorDatabaseConfig{Enabled: true, SQLiteDatabasePath: path}
 	ctx, stop := context.WithCancel(context.Background())
-	q, err := startQueue(ctx)
+	q, err := app.StartQueue(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
-		ingest("test", "", []byte(strings.TrimSpace(line(madeUpACARS, "MADE UP"))), q, q.add)
+		app.Ingest("test", "", []byte(strings.TrimSpace(line(madeUpACARS, "MADE UP"))), q, q.Add)
 	}
 	select {
-	case <-f.requests:
+	case <-f.Requests:
 	case <-time.After(5 * time.Second):
 		t.Fatal("nothing was sent")
 	}
@@ -44,8 +49,8 @@ func startSending(t *testing.T) (q *messageQueue, stop, cancelWork context.Cance
 
 func processedRows(t *testing.T, path string) (processed []bool) {
 	t.Helper()
-	openDB(t, path)
-	if err := db.Model(&ACARSMessage{}).Order("id").Pluck("processed", &processed).Error; err != nil {
+	testutil.OpenDB(t, path)
+	if err := core.DB.Model(&core.ACARSMessage{}).Order("id").Pluck("processed", &processed).Error; err != nil {
 		t.Fatal(err)
 	}
 	return processed
@@ -60,19 +65,19 @@ func TestShutdownFinishesWorkInFlight(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 		close(release)
 	}()
-	if err := q.shutdown(cancelWork, 10*time.Second); err != nil {
+	if err := q.Shutdown(cancelWork, 10*time.Second); err != nil {
 		t.Fatal(err)
 	}
 	var one int
-	if err := db.Raw("SELECT 1").Scan(&one).Error; err == nil {
+	if err := core.DB.Raw("SELECT 1").Scan(&one).Error; err == nil {
 		t.Error("the database is still open")
 	}
-	logs := captureLogs(t)
-	ingest("stdin", "", []byte(strings.TrimSpace(line(madeUpACARS, "TOO LATE"))), q, q.addWait)
+	logs := testutil.CaptureLogs(t)
+	app.Ingest("stdin", "", []byte(strings.TrimSpace(line(madeUpACARS, "TOO LATE"))), q, q.AddWait)
 	if strings.Contains(logs.String(), "unable to save") {
 		t.Error("wrote after closing")
 	}
-	if n := len(f.all()); n != 1 {
+	if n := len(f.All()); n != 1 {
 		t.Errorf("%d sends, want 1", n)
 	}
 	if got := processedRows(t, path); len(got) != 2 || !got[0] || got[1] {
@@ -86,7 +91,7 @@ func TestShutdownCancelsSlowWork(t *testing.T) {
 	defer close(release)
 	stop()
 	start := time.Now()
-	if err := q.shutdown(cancelWork, 100*time.Millisecond); err != nil {
+	if err := q.Shutdown(cancelWork, 100*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
 	if took := time.Since(start); took > 4*time.Second {
@@ -100,24 +105,24 @@ func TestShutdownCancelsSlowWork(t *testing.T) {
 // A save that hangs, as on a frozen database server, does not hold up a stop
 // for ever, and the database is not closed under it.
 func TestShutdownDoesNotWaitForAHungSave(t *testing.T) {
-	newTestDB(t)
+	testutil.NewTestDB(t)
 	entered, release := make(chan struct{}), make(chan struct{})
-	err := db.Callback().Create().Before("gorm:create").Register("test:hang", func(*gorm.DB) {
+	err := core.DB.Callback().Create().Before("gorm:create").Register("test:hang", func(*gorm.DB) {
 		close(entered)
 		<-release
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	q := newMessageQueue(1)
+	q := app.NewMessageQueue(1)
 	saved := make(chan struct{})
 	go func() {
 		defer close(saved)
-		q.save(&ACARSMessage{MessageText: "made up"})
+		q.Save(&core.ACARSMessage{MessageText: "made up"})
 	}()
 	<-entered
 	stopped := make(chan error, 1)
-	go func() { stopped <- q.shutdown(func() {}, time.Second) }()
+	go func() { stopped <- q.Shutdown(func() {}, time.Second) }()
 	select {
 	case err = <-stopped:
 		if err == nil {
@@ -127,10 +132,10 @@ func TestShutdownDoesNotWaitForAHungSave(t *testing.T) {
 		<-saved
 		// The save held the only connection until now.
 		var one int
-		if err := db.Raw("SELECT 1").Scan(&one).Error; err != nil {
+		if err := core.DB.Raw("SELECT 1").Scan(&one).Error; err != nil {
 			t.Errorf("the database was closed: %v", err)
 		}
-	case <-time.After(cancelGrace + 5*time.Second):
+	case <-time.After(core.CancelGrace + 5*time.Second):
 		t.Error("still waiting")
 		close(release)
 		<-saved
@@ -141,13 +146,13 @@ func TestShutdownDoesNotWaitForAHungSave(t *testing.T) {
 // A source waiting for room in the queue does not hold up a stop.
 func TestStopEndsWaitForRoom(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
-	q := newMessageQueue(1)
-	q.stopping = ctx.Done()
-	q.addWait(APMessageQeueueItem{})
+	q := app.NewMessageQueue(1)
+	q.Stopping = ctx.Done()
+	q.AddWait(core.APMessageQeueueItem{})
 	stop()
 	done := make(chan struct{})
 	go func() {
-		q.addWait(APMessageQeueueItem{})
+		q.AddWait(core.APMessageQeueueItem{})
 		close(done)
 	}()
 	select {
@@ -161,7 +166,7 @@ func TestStopEndsWaitForRoom(t *testing.T) {
 func TestRunShutsDown(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
 	shut := false
-	err := run(ctx, func() (func(), error) {
+	err := app.Run(ctx, func() (func(), error) {
 		time.AfterFunc(50*time.Millisecond, stop)
 		return func() { shut = true }, nil
 	})

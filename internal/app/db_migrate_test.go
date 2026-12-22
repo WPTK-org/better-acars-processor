@@ -1,22 +1,27 @@
-package main
+package app_test
 
 import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 func allRows(t *testing.T, table string) []map[string]any {
 	t.Helper()
 	var rows []map[string]any
-	if err := db.Table(table).Order("id").Find(&rows).Error; err != nil {
+	if err := core.DB.Table(table).Order("id").Find(&rows).Error; err != nil {
 		t.Fatal(err)
 	}
 	return rows
 }
 
 func TestSQLiteMigratesV203Database(t *testing.T) {
-	openDB(t, copyFixtureDB(t))
+	testutil.OpenDB(t, testutil.CopyFixtureDB(t))
 	tables := map[string]struct{ rows, unprocessed int64 }{
 		"acars_messages": {5, 2},
 		"vdlm2_messages": {3, 1},
@@ -26,7 +31,7 @@ func TestSQLiteMigratesV203Database(t *testing.T) {
 		before[table] = allRows(t, table)
 	}
 
-	if err := migrate(); err != nil {
+	if err := app.Migrate(); err != nil {
 		t.Fatal(err)
 	}
 	renamed := map[string]string{"address": "dst_address", "type": "dst_type", "status": "src_status"}
@@ -52,7 +57,7 @@ func TestSQLiteMigratesV203Database(t *testing.T) {
 			}
 		}
 		var unprocessed int64
-		if err := db.Table(table).Where("processed = ?", false).Count(&unprocessed).Error; err != nil {
+		if err := core.DB.Table(table).Where("processed = ?", false).Count(&unprocessed).Error; err != nil {
 			t.Fatal(err)
 		}
 		if unprocessed != want.unprocessed {
@@ -60,12 +65,12 @@ func TestSQLiteMigratesV203Database(t *testing.T) {
 		}
 	}
 
-	var acars []ACARSMessage
-	if err := db.Order("id").Find(&acars).Error; err != nil {
+	var acars []core.ACARSMessage
+	if err := core.DB.Order("id").Find(&acars).Error; err != nil {
 		t.Fatal(err)
 	}
-	var vdlm2 []VDLM2Message
-	if err := db.Order("id").Find(&vdlm2).Error; err != nil {
+	var vdlm2 []core.VDLM2Message
+	if err := core.DB.Order("id").Find(&vdlm2).Error; err != nil {
 		t.Fatal(err)
 	}
 	if got := acars[3].MessageText; got != "MADE UP BACKLOG SIX" {
@@ -81,11 +86,11 @@ func TestSQLiteMigratesV203Database(t *testing.T) {
 	}
 
 	// New rows use the same time text as the old ones.
-	if err := db.Create(&ACARSMessage{MessageText: "made up new row"}).Error; err != nil {
+	if err := core.DB.Create(&core.ACARSMessage{MessageText: "made up new row"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	var stored []string
-	if err := db.Raw("SELECT CAST(updated_at AS TEXT) FROM acars_messages ORDER BY updated_at").Scan(&stored).Error; err != nil {
+	if err := core.DB.Raw("SELECT CAST(updated_at AS TEXT) FROM acars_messages ORDER BY updated_at").Scan(&stored).Error; err != nil {
 		t.Fatal(err)
 	}
 	for _, s := range stored {
@@ -96,73 +101,73 @@ func TestSQLiteMigratesV203Database(t *testing.T) {
 
 	// Migrating again, as every start does, changes nothing.
 	schema := func() (s []string) {
-		db.Raw("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name").Scan(&s)
+		core.DB.Raw("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name").Scan(&s)
 		return s
 	}
 	first := schema()
-	if err := migrate(); err != nil {
+	if err := app.Migrate(); err != nil {
 		t.Fatal(err)
 	}
 	if second := schema(); !reflect.DeepEqual(first, second) {
 		t.Errorf("schema changed on the second migration:\n%q\n%q", first, second)
 	}
 	var check string
-	if db.Raw("PRAGMA integrity_check").Scan(&check); check != "ok" {
+	if core.DB.Raw("PRAGMA integrity_check").Scan(&check); check != "ok" {
 		t.Errorf("integrity_check = %q", check)
 	}
 }
 
 // The upgrade keeps the indexes, including the one on the rebuilt table.
 func TestSQLiteUpgradeKeepsIndexesAndTypes(t *testing.T) {
-	openDB(t, copyFixtureDB(t))
-	if err := migrate(); err != nil {
+	testutil.OpenDB(t, testutil.CopyFixtureDB(t))
+	if err := app.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	for _, model := range models {
+	for _, model := range app.Models {
 		for _, index := range []string{"Processed", "DeletedAt"} {
-			if !db.Migrator().HasIndex(model, index) {
+			if !core.DB.Migrator().HasIndex(model, index) {
 				t.Errorf("%T has no index on %s", model, index)
 			}
 		}
 	}
 	var schema []string
-	db.Raw("SELECT sql FROM sqlite_master WHERE type = 'table' ORDER BY name").Scan(&schema)
+	core.DB.Raw("SELECT sql FROM sqlite_master WHERE type = 'table' ORDER BY name").Scan(&schema)
 	t.Log(schema)
 }
 
 // v2.0.3 stored false and true as 0 and 1. The upgrade converts them once;
 // after that 0 and 1 are the block being acknowledged (B38).
 func TestUpgradeConvertsAcknowledgeNumbersOnce(t *testing.T) {
-	openDB(t, copyFixtureDB(t))
+	testutil.OpenDB(t, testutil.CopyFixtureDB(t))
 	tables := []string{"acars_messages", "vdlm2_messages"}
 	for _, table := range tables {
 		for id, ack := range map[int]any{1: "0", 2: "1", 3: nil} {
-			if err := db.Exec("UPDATE "+table+" SET acknowledge = ? WHERE id = ?", ack, id).Error; err != nil {
+			if err := core.DB.Exec("UPDATE "+table+" SET acknowledge = ? WHERE id = ?", ack, id).Error; err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
-	read := func(table string, id uint) Ack {
+	read := func(table string, id uint) core.Ack {
 		t.Helper()
 		if table == "acars_messages" {
-			var m ACARSMessage
-			if err := db.First(&m, id).Error; err != nil {
+			var m core.ACARSMessage
+			if err := core.DB.First(&m, id).Error; err != nil {
 				t.Fatal(err)
 			}
 			return m.Acknowledge
 		}
-		var m VDLM2Message
-		if err := db.First(&m, id).Error; err != nil {
+		var m core.VDLM2Message
+		if err := core.DB.First(&m, id).Error; err != nil {
 			t.Fatal(err)
 		}
 		return m.VDL2.AVLC.ACARS.Acknowledge
 	}
 
-	if err := migrate(); err != nil {
+	if err := app.Migrate(); err != nil {
 		t.Fatal(err)
 	}
 	for _, table := range tables {
-		for id, want := range map[uint]Ack{1: "false", 2: "true", 3: ""} {
+		for id, want := range map[uint]core.Ack{1: "false", 2: "true", 3: ""} {
 			if got := read(table, id); got != want {
 				t.Errorf("%s row %d: ack %q, want %q", table, id, got, want)
 			}
@@ -170,24 +175,24 @@ func TestUpgradeConvertsAcknowledgeNumbersOnce(t *testing.T) {
 	}
 
 	added := map[string][]uint{}
-	for _, ack := range []Ack{"0", "1"} {
-		a, v := ACARSMessage{Acknowledge: ack}, VDLM2Message{}
+	for _, ack := range []core.Ack{"0", "1"} {
+		a, v := core.ACARSMessage{Acknowledge: ack}, core.VDLM2Message{}
 		v.VDL2.AVLC.ACARS.Acknowledge = ack
-		if err := db.Create(&a).Error; err != nil {
+		if err := core.DB.Create(&a).Error; err != nil {
 			t.Fatal(err)
 		}
-		if err := db.Create(&v).Error; err != nil {
+		if err := core.DB.Create(&v).Error; err != nil {
 			t.Fatal(err)
 		}
 		added["acars_messages"] = append(added["acars_messages"], a.ID)
 		added["vdlm2_messages"] = append(added["vdlm2_messages"], v.ID)
 	}
 	// The next start migrates again.
-	if err := migrate(); err != nil {
+	if err := app.Migrate(); err != nil {
 		t.Fatal(err)
 	}
 	for table, ids := range added {
-		for i, want := range []Ack{"0", "1"} {
+		for i, want := range []core.Ack{"0", "1"} {
 			if got := read(table, ids[i]); got != want {
 				t.Errorf("%s new row: ack %q, want %q", table, got, want)
 			}
@@ -198,12 +203,12 @@ func TestUpgradeConvertsAcknowledgeNumbersOnce(t *testing.T) {
 // Messages v2.0.3 never processed are replayed with the fields it did not
 // store worked out, and are then marked processed.
 func TestReplayV203Backlog(t *testing.T) {
-	useConfig(t, Config{})
-	openDB(t, copyFixtureDB(t))
-	if err := migrate(); err != nil {
+	testutil.UseConfig(t, config.Config{})
+	testutil.OpenDB(t, testutil.CopyFixtureDB(t))
+	if err := app.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	refs, err := backlog()
+	refs, err := app.Backlog()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,23 +216,23 @@ func TestReplayV203Backlog(t *testing.T) {
 		t.Fatalf("backlog of %d, want 3", len(refs))
 	}
 	for _, ref := range refs {
-		item, err := loadSaved(ref)
+		item, err := app.LoadSaved(ref)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var hasACARS bool
-		if ref.vdlm2 {
-			hasACARS = item.Message.(*VDLM2Message).HasACARS
+		if ref.VDLM2 {
+			hasACARS = item.Message.(*core.VDLM2Message).HasACARS
 		} else {
-			hasACARS = item.Message.(*ACARSMessage).HasACARS
+			hasACARS = item.Message.(*core.ACARSMessage).HasACARS
 		}
-		kind := GetAPMessageCommonFieldAsString(item.APMessage, "Kind")
-		from := GetAPMessageCommonFieldAsString(item.APMessage, "From")
+		kind := core.GetAPMessageCommonFieldAsString(item.APMessage, "Kind")
+		from := core.GetAPMessageCommonFieldAsString(item.APMessage, "From")
 		// All three have a digit block ID: they came from aircraft.
-		if !hasACARS || kind != kindACARS || from != fromAircraft {
+		if !hasACARS || kind != core.KindACARS || from != core.FromAircraft {
 			t.Errorf("%+v: HasACARS %t, Kind %q, From %q", ref, hasACARS, kind, from)
 		}
-		if ref.vdlm2 {
+		if ref.VDLM2 {
 			// v2.0.3 kept one address of the two: the destination's.
 			source := item.APMessage["VDLM2Message.VDL2.AVLC.Source.Address"]
 			destination := item.APMessage["VDLM2Message.VDL2.AVLC.Destination.Address"]
@@ -235,13 +240,13 @@ func TestReplayV203Backlog(t *testing.T) {
 				t.Errorf("source %q, destination %q", source, destination)
 			}
 		}
-		markProcessed(item)
+		app.MarkProcessed(item)
 	}
-	if refs, err = backlog(); err != nil || len(refs) != 0 {
+	if refs, err = app.Backlog(); err != nil || len(refs) != 0 {
 		t.Errorf("still unprocessed: %v, %v", refs, err)
 	}
 	var address string
-	if err := db.Raw("SELECT dst_address FROM vdlm2_messages WHERE id = 3").Scan(&address).Error; err != nil || address != "DEF002" {
+	if err := core.DB.Raw("SELECT dst_address FROM vdlm2_messages WHERE id = 3").Scan(&address).Error; err != nil || address != "DEF002" {
 		t.Errorf("stored address %q, %v", address, err)
 	}
 }

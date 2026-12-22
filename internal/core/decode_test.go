@@ -1,92 +1,96 @@
-package main
+package core_test
 
 import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 func TestTranslateAirframes(t *testing.T) {
-	useConfig(t, Config{})
-	m := decodeACARS(t, `{"label":"80","text":"3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ\r\n/POS N40123W075456/ALT +35000/FOB 123/UTC 1200"}`).Prepare()
-	common(t, m, map[string]any{"Translation": translationDone, "DepartureAirport": "KAAA", "DestinationAirport": "KBBB"})
-	text := GetAPMessageCommonFieldAsString(m, "TranslatedText")
+	testutil.UseConfig(t, config.Config{})
+	m := testutil.DecodeACARS(t, `{"label":"80","text":"3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ\r\n/POS N40123W075456/ALT +35000/FOB 123/UTC 1200"}`).Prepare()
+	common(t, m, map[string]any{"Translation": core.TranslationDone, "DepartureAirport": "KAAA", "DestinationAirport": "KBBB"})
+	text := core.GetAPMessageCommonFieldAsString(m, "TranslatedText")
 	for _, want := range []string{"Position Report", "Altitude: 35000 feet", "Fuel On Board: 123"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("TranslatedText lacks %q:\n%s", want, text)
 		}
 	}
-	vdlm2 := decodeVDLM2(t, `{"vdl2":{"avlc":{"acars":{"label":"QQ","msg_text":"KAAAKBBB1200"}}}}`).Prepare()
-	common(t, vdlm2, map[string]any{"Translation": translationDone, "DepartureAirport": "KAAA", "DestinationAirport": "KBBB"})
+	vdlm2 := testutil.DecodeVDLM2(t, `{"vdl2":{"avlc":{"acars":{"label":"QQ","msg_text":"KAAAKBBB1200"}}}}`).Prepare()
+	common(t, vdlm2, map[string]any{"Translation": core.TranslationDone, "DepartureAirport": "KAAA", "DestinationAirport": "KBBB"})
 }
 
 // What the receiver's decoder said stays.
 func TestTranslationKeepsFeedAirports(t *testing.T) {
-	useConfig(t, Config{})
-	m := decodeACARS(t, `{"label":"QQ","depa":"KCCC","text":"KAAAKBBB1200"}`).Prepare()
+	testutil.UseConfig(t, config.Config{})
+	m := testutil.DecodeACARS(t, `{"label":"QQ","depa":"KCCC","text":"KAAAKBBB1200"}`).Prepare()
 	common(t, m, map[string]any{"DepartureAirport": "KCCC", "DestinationAirport": "KBBB"})
 }
 
 func TestUntranslated(t *testing.T) {
-	useConfig(t, Config{})
+	testutil.UseConfig(t, config.Config{})
 	for _, data := range []string{`{}`, `{"label":"H1","text":"#DFB A1B2C3 004,00012,QX9"}`} {
-		common(t, decodeACARS(t, data).Prepare(), map[string]any{"Translation": translationNone, "TranslatedText": ""})
+		common(t, testutil.DecodeACARS(t, data).Prepare(), map[string]any{"Translation": core.TranslationNone, "TranslatedText": ""})
 	}
 }
 
 // The decoders see the line endings; MessageText does not have them.
 func TestOriginalTextKept(t *testing.T) {
-	useConfig(t, Config{})
-	m := decodeACARS(t, `{"text":"one\r\ntwo"}`)
+	testutil.UseConfig(t, config.Config{})
+	m := testutil.DecodeACARS(t, `{"text":"one\r\ntwo"}`)
 	if m.MessageText != "one\ntwo" || m.OriginalText != "one\r\ntwo" {
 		t.Errorf("%q %q", m.MessageText, m.OriginalText)
 	}
-	if plain := decodeACARS(t, `{"text":"one"}`); plain.OriginalText != "" {
+	if plain := testutil.DecodeACARS(t, `{"text":"one"}`); plain.OriginalText != "" {
 		t.Errorf("OriginalText %q for text that did not change", plain.OriginalText)
 	}
 }
 
 func TestPlainLanguage(t *testing.T) {
-	useConfig(t, Config{})
+	testutil.UseConfig(t, config.Config{})
 	for text, want := range map[string]string{
-		"SMOOTH RIDE UP HERE":  translationPlain,
-		"Y,N,Y,KAAA,000000,Q1": translationNone,
+		"SMOOTH RIDE UP HERE":  core.TranslationPlain,
+		"Y,N,Y,KAAA,000000,Q1": core.TranslationNone,
 	} {
-		m := decodeACARS(t, `{"label":"81","text":"`+text+`"}`).Prepare()
+		m := testutil.DecodeACARS(t, `{"label":"81","text":"`+text+`"}`).Prepare()
 		common(t, m, map[string]any{"Translation": want})
 	}
-	m := decodeACARS(t, `{"label":"H1","text":"OIL PRESSURE VALIDATED FOR ENGINE"}`).Prepare()
-	common(t, m, map[string]any{"Translation": translationNone})
+	m := testutil.DecodeACARS(t, `{"label":"H1","text":"OIL PRESSURE VALIDATED FOR ENGINE"}`).Prepare()
+	common(t, m, map[string]any{"Translation": core.TranslationNone})
 }
 
 func TestDecodedPosition(t *testing.T) {
-	useConfig(t, Config{})
-	m := decodeACARS(t, `{"label":"80","text":"3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ\r\n/POS N40123W075456/ALT +35000/FOB 123/UTC 1200"}`).Prepare()
+	testutil.UseConfig(t, config.Config{})
+	m := testutil.DecodeACARS(t, `{"label":"80","text":"3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ\r\n/POS N40123W075456/ALT +35000/FOB 123/UTC 1200"}`).Prepare()
 	common(t, m, map[string]any{"DecodedPositionSource": "label 80", "DecodedAltitudeFeet": 35000})
-	lat, lon := GetAPMessageCommonFieldAsFloat64(m, "DecodedLatitude"), GetAPMessageCommonFieldAsFloat64(m, "DecodedLongitude")
+	lat, lon := core.GetAPMessageCommonFieldAsFloat64(m, "DecodedLatitude"), core.GetAPMessageCommonFieldAsFloat64(m, "DecodedLongitude")
 	if lat < 40 || lat > 41 || lon > -75 || lon < -76 {
 		t.Errorf("position %v %v", lat, lon)
 	}
 	// No position, no fields: 0 is a place.
-	m = decodeACARS(t, `{"label":"QQ","text":"KAAAKBBB1200"}`).Prepare()
-	for _, name := range positionFieldNames {
-		if v, ok := m[ACARSProcessorPrefix+name]; ok {
+	m = testutil.DecodeACARS(t, `{"label":"QQ","text":"KAAAKBBB1200"}`).Prepare()
+	for _, name := range core.PositionFieldNames {
+		if v, ok := m[core.ACARSProcessorPrefix+name]; ok {
 			t.Errorf("%s = %v", name, v)
 		}
 	}
 }
 
 func TestDecodedTimes(t *testing.T) {
-	useConfig(t, Config{})
-	m := decodeACARS(t, `{"label":"QQ","text":"KAAAKBBB1200"}`).Prepare()
+	testutil.UseConfig(t, config.Config{})
+	m := testutil.DecodeACARS(t, `{"label":"QQ","text":"KAAAKBBB1200"}`).Prepare()
 	common(t, m, map[string]any{"WheelsOffTime": "1200", "GateOutTime": ""})
-	m = decodeACARS(t, `{"label":"QQ","wloff":"1159","text":"KAAAKBBB1200"}`).Prepare()
+	m = testutil.DecodeACARS(t, `{"label":"QQ","wloff":"1159","text":"KAAAKBBB1200"}`).Prepare()
 	common(t, m, map[string]any{"WheelsOffTime": "1159"})
 }
 
 func TestNewPosition(t *testing.T) {
 	for _, c := range [][2]float64{{0, 0}, {91, 0}, {0, 181}} {
-		if p := newPosition(c[0], c[1], "x"); p != nil {
+		if p := core.NewPosition(c[0], c[1], "x"); p != nil {
 			t.Errorf("%v was taken", c)
 		}
 	}
@@ -95,10 +99,10 @@ func TestNewPosition(t *testing.T) {
 // Label 80 also gives a position in decimal degrees, which the Airframes
 // decoder reads as degrees and minutes.
 func TestDecimalPosition(t *testing.T) {
-	useConfig(t, Config{})
-	m := decodeACARS(t, `{"label":"80","text":"3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ/POS N 31.500W 82.250/ALT 36000/MCH ----/FOB 39/ETA 0601"}`).Prepare()
+	testutil.UseConfig(t, config.Config{})
+	m := testutil.DecodeACARS(t, `{"label":"80","text":"3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ/POS N 31.500W 82.250/ALT 36000/MCH ----/FOB 39/ETA 0601"}`).Prepare()
 	common(t, m, map[string]any{"DecodedLatitude": 31.5, "DecodedLongitude": -82.25})
-	if text := GetAPMessageCommonFieldAsString(m, "TranslatedText"); !strings.Contains(text, "Aircraft Position: 31.500 N, 82.250 W") {
+	if text := core.GetAPMessageCommonFieldAsString(m, "TranslatedText"); !strings.Contains(text, "Aircraft Position: 31.500 N, 82.250 W") {
 		t.Error(text)
 	}
 }
@@ -130,7 +134,7 @@ func adscReport(good bool) string {
 	for _, b := range data {
 		runes = append(runes, rune(b))
 	}
-	crc := crcGenibus(string(runes))
+	crc := core.CRCGenibus(string(runes))
 	if !good {
 		crc ^= 1
 	}
@@ -140,19 +144,19 @@ func adscReport(good bool) string {
 // An ADS-C report only the Airframes decoder reads counts as ADS-C, and gives
 // no position when its checksum does not match.
 func TestAirframesADSC(t *testing.T) {
-	useConfig(t, Config{})
-	message := func(good bool) APMessage {
-		return decodeACARS(t, `{"label":"B6","block_id":"1","text":"`+adscReport(good)+`"}`).Prepare()
+	testutil.UseConfig(t, config.Config{})
+	message := func(good bool) core.APMessage {
+		return testutil.DecodeACARS(t, `{"label":"B6","block_id":"1","text":"`+adscReport(good)+`"}`).Prepare()
 	}
 	m := message(true)
-	common(t, m, map[string]any{"Kind": kindADSC, "DecodedPositionSource": kindADSC, "DecodedAltitudeFeet": 35000})
-	if lat, lon := GetAPMessageCommonFieldAsFloat64(m, "DecodedLatitude"), GetAPMessageCommonFieldAsFloat64(m, "DecodedLongitude"); lat != 45 || lon != -90 {
+	common(t, m, map[string]any{"Kind": core.KindADSC, "DecodedPositionSource": core.KindADSC, "DecodedAltitudeFeet": 35000})
+	if lat, lon := core.GetAPMessageCommonFieldAsFloat64(m, "DecodedLatitude"), core.GetAPMessageCommonFieldAsFloat64(m, "DecodedLongitude"); lat != 45 || lon != -90 {
 		t.Errorf("position %v %v", lat, lon)
 	}
 	m = message(false)
-	common(t, m, map[string]any{"Kind": kindACARS, "Translation": translationDone})
-	for _, name := range positionFieldNames {
-		if v, ok := m[ACARSProcessorPrefix+name]; ok {
+	common(t, m, map[string]any{"Kind": core.KindACARS, "Translation": core.TranslationDone})
+	for _, name := range core.PositionFieldNames {
+		if v, ok := m[core.ACARSProcessorPrefix+name]; ok {
 			t.Errorf("bad checksum: %s = %v", name, v)
 		}
 	}
@@ -160,9 +164,9 @@ func TestAirframesADSC(t *testing.T) {
 
 // The decimal position may also end its line or the text.
 func TestDecimalPositionEndings(t *testing.T) {
-	useConfig(t, Config{})
+	testutil.UseConfig(t, config.Config{})
 	for _, end := range []string{"", `\r\nFOB 39`} {
-		m := decodeACARS(t, `{"label":"80","text":"3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ/POS N 31.500W 82.250`+end+`"}`).Prepare()
+		m := testutil.DecodeACARS(t, `{"label":"80","text":"3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ/POS N 31.500W 82.250`+end+`"}`).Prepare()
 		common(t, m, map[string]any{"DecodedLatitude": 31.5, "DecodedLongitude": -82.25})
 	}
 }

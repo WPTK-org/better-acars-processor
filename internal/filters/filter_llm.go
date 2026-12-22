@@ -1,4 +1,4 @@
-package main
+package filters
 
 import (
 	_ "embed" // the prompts
@@ -6,18 +6,14 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
-)
 
-var (
-	//go:embed prompts/filter.md
-	llmFilterPrompt string
-	//go:embed prompts/filter_reply.md
-	llmFilterRules string
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/prompts"
 )
 
 // LLMFilter keeps the messages a model says match the user's criteria.
 type LLMFilter struct {
-	LLMEndpoint
+	core.LLMEndpoint
 	// Whether to filter a message the model gave no usable answer for: an error, too slow or over a daily limit. By default the message goes on.
 	FilterOnFailure bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Keep the messages that do not match instead. It does not apply without an answer.
@@ -33,63 +29,63 @@ type llmVerdict struct {
 	Reason      string `json:"reason"`
 }
 
-var llmVerdictSchema = llmSchema{"interesting": "boolean", "score": "integer", "category": "string", "reason": "string"}
+var llmVerdictSchema = core.LLMSchema{"interesting": "boolean", "score": "integer", "category": "string", "reason": "string"}
 
 func (f LLMFilter) Name() string { return reflect.TypeOf(f).Name() }
 
-func (f LLMFilter) Configured() bool { return f.configured() }
+func (f LLMFilter) Configured() bool { return f.Set() }
 
-func (f LLMFilter) info() moduleInfo { return f.LLMEndpoint.info("LLM") }
+func (f LLMFilter) Info() core.ModuleInfo { return f.EndpointInfo("LLM") }
 
-func (f *LLMFilter) secrets() []secretSetting {
-	return []secretSetting{{"URL", &f.URL}, {"APIKey", &f.APIKey}}
+func (f *LLMFilter) Secrets() []core.SecretSetting {
+	return []core.SecretSetting{{Name: "URL", Value: &f.URL}, {Name: "APIKey", Value: &f.APIKey}}
 }
 
 // Filter asks the model about the message's text.
-func (f LLMFilter) Filter(s *store, m APMessage) (filtered bool, reason string, err error) {
+func (f LLMFilter) Filter(s *core.Store, m core.APMessage) (filtered bool, reason string, err error) {
 	filtered, _, reason, err = f.evaluate(s, m)
 	return filtered, reason, err
 }
 
 // evaluate is Filter. unchecked means the message went on without a verdict.
 // Shadow mode is no check, so it never says so.
-func (f LLMFilter) evaluate(s *store, m APMessage) (filtered, unchecked bool, reason string, err error) {
-	state := llmStateOf(s)
-	if state.off {
+func (f LLMFilter) evaluate(s *core.Store, m core.APMessage) (filtered, unchecked bool, reason string, err error) {
+	state := core.LLMStateOf(s)
+	if state.Off {
 		return false, !f.Shadow, "", nil
 	}
-	text := GetAPMessageCommonFieldAsString(m, "MessageText")
+	text := core.GetAPMessageCommonFieldAsString(m, "MessageText")
 	if strings.TrimSpace(text) == "" {
 		return !f.Shadow, false, "message blank", nil
 	}
 	var v llmVerdict
-	err = state.ask(llmRequest{
-		endpoint:  f.LLMEndpoint,
-		system:    llmSystem(f.LLMEndpoint, llmFilterPrompt, llmFilterRules),
-		label:     GetAPMessageCommonFieldAsString(m, "Label"),
-		text:      text,
-		name:      "verdict",
-		schema:    llmVerdictSchema,
-		maxTokens: 512,
+	err = state.Ask(core.LLMRequest{
+		Endpoint:  f.LLMEndpoint,
+		System:    core.LLMSystem(f.LLMEndpoint, prompts.Filter, prompts.FilterReply),
+		Label:     core.GetAPMessageCommonFieldAsString(m, "Label"),
+		Text:      text,
+		Name:      "verdict",
+		Schema:    llmVerdictSchema,
+		MaxTokens: 512,
 	}, &v)
 	if err != nil {
 		filtered = f.FilterOnFailure && !f.Shadow
-		state.say(f.Shadow, text, "LLM filter: no verdict, %s: %v", keptOrDropped(filtered), err)
+		state.Say(f.Shadow, text, "LLM filter: no verdict, %s: %v", keptOrDropped(filtered), err)
 		reason = "no verdict"
 		unchecked = !filtered && !f.Shadow
-		if errors.Is(err, errNotAsked) {
+		if errors.Is(err, core.ErrNotAsked) {
 			return filtered, unchecked, reason, nil
 		}
 		return filtered, unchecked, reason, fmt.Errorf("%s: %w", f.Name(), err)
 	}
 	filtered = v.Interesting == f.Invert
-	score, category, why := min(100, max(0, v.Score)), cleanReply(v.Category, 40, false), cleanReply(v.Reason, 200, false)
+	score, category, why := min(100, max(0, v.Score)), core.CleanReply(v.Category, 40, false), core.CleanReply(v.Reason, 200, false)
 	verdict := keptOrDropped(filtered)
 	if f.Shadow {
 		verdict = "would " + verdict + " (shadow)"
 		filtered = false
 	}
-	state.say(f.Shadow, text, "LLM filter: %s (score %d, category %q, reason %q)", verdict, score, category, why)
+	state.Say(f.Shadow, text, "LLM filter: %s (score %d, category %q, reason %q)", verdict, score, category, why)
 	reason = fmt.Sprintf("score %d, %s: %s", score, category, why)
 	if f.Invert {
 		reason += " _INVERTED_"

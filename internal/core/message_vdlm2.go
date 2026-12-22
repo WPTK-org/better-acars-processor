@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"cmp"
@@ -14,8 +14,8 @@ func (v VDLM2Message) Name() string {
 }
 
 func (v VDLM2Message) GetDefaultFields() APMessage {
-	m := withoutOldNames(VDLM2Message{}.allFields())
-	addPosition(m, examplePosition)
+	m := WithoutOldNames(VDLM2Message{}.AllFields())
+	AddPosition(m, examplePosition)
 	return m
 }
 
@@ -130,7 +130,7 @@ func (v *VDLM2Message) derive() {
 	avlc := &v.VDL2.AVLC
 	switch {
 	case v.HasACARS:
-		v.Kind = kindACARS
+		v.Kind = KindACARS
 	case avlc.X25 != "":
 		v.Kind = x25Kind(avlc.X25)
 	case avlc.XID != "":
@@ -138,17 +138,17 @@ func (v *VDLM2Message) derive() {
 	}
 	switch avlc.Source.Type {
 	case "Aircraft":
-		v.From = fromAircraft
+		v.From = FromAircraft
 	case "Ground station":
-		v.From = fromTower
+		v.From = FromTower
 	default:
 		v.From = direction(avlc.ACARS.BlockID, avlc.ACARS.FlightNumber, avlc.ACARS.MessageNumber)
 	}
 	switch {
 	case avlc.Source.Type == "Aircraft":
-		v.ICAO = icaoAddress(avlc.Source.Address)
+		v.ICAO = ICAOAddress(avlc.Source.Address)
 	case avlc.Destination.Type == "Aircraft":
-		v.ICAO = icaoAddress(avlc.Destination.Address)
+		v.ICAO = ICAOAddress(avlc.Destination.Address)
 	}
 	v.Partial = isPartial(avlc.ACARS.ReassemblyStatus, avlc.ACARS.More)
 }
@@ -158,15 +158,15 @@ func (v VDLM2Message) Prepare() APMessage {
 	return m
 }
 
-func (v VDLM2Message) prepare() (APMessage, sighting) {
-	result := v.allFields()
-	seen := sightingOf(result)
-	selectFields(result, Settings.ACARSHub.VDLM2.SelectedFields)
+func (v VDLM2Message) prepare() (APMessage, Sighting) {
+	result := v.AllFields()
+	seen := SightingOf(result)
+	SelectFields(result, Settings.ACARSHub.VDLM2.SelectedFields)
 	return result, seen
 }
 
-// allFields is the message with every field, selected or not.
-func (v VDLM2Message) allFields() (result APMessage) {
+// AllFields is the message with every field, selected or not.
+func (v VDLM2Message) AllFields() (result APMessage) {
 	// Chop off leading periods
 	v.VDL2.AVLC.ACARS.Registration, _ = strings.CutPrefix(v.VDL2.AVLC.ACARS.Registration, ".")
 	result = FormatAsAPMessage(v, v.Name())
@@ -177,29 +177,29 @@ func (v VDLM2Message) allFields() (result APMessage) {
 	result[ACARSProcessorPrefix+"FrequencyMHz"] = float64(v.VDL2.FrequencyHz) / 1000000
 	result[ACARSProcessorPrefix+"MessageNumber"] = v.VDL2.AVLC.ACARS.MessageNumber + v.VDL2.AVLC.ACARS.MessageNumberSequence
 	acars := v.VDL2.AVLC.ACARS
-	addDecoding(result, translate(acars.Label, cmp.Or(v.OriginalText, acars.MessageText), v.From, string(acars.ARINC622)))
+	AddDecoding(result, Translate(acars.Label, cmp.Or(v.OriginalText, acars.MessageText), v.From, string(acars.ARINC622)))
 	return result
 }
 
-func (v *VDLM2Message) acknowledgement() bool {
+func (v *VDLM2Message) Acknowledgement() bool {
 	acars := v.VDL2.AVLC.ACARS
 	return isCPDLCAcknowledgement(acars.Label, v.From, cmp.Or(v.OriginalText, acars.MessageText), string(acars.ARINC622))
 }
 
-func (v *VDLM2Message) summary() summary {
+func (v *VDLM2Message) Summary() Summary {
 	acars := v.VDL2.AVLC.ACARS
 	var at time.Time
 	if t := v.VDL2.Timestamp; t.UnixTimestamp > 0 {
 		at = time.Unix(t.UnixTimestamp, t.Microseconds*1000)
 	}
-	return summary{"vdlm2", v.Kind, acars.ReassemblyStatus, acars.Label, acars.MessageText, v.Partial, blockName(acars.Registration, acars.Label, acars.MessageNumber+acars.MessageNumberSequence), at}
+	return Summary{"vdlm2", v.Kind, acars.ReassemblyStatus, acars.Label, acars.MessageText, v.Partial, blockName(acars.Registration, acars.Label, acars.MessageNumber+acars.MessageNumberSequence), at}
 }
 
-func (v *VDLM2Message) row() row {
-	return row{rowRef{vdlm2: true, id: v.ID}, &v.CreatedAt, &v.ProcessingStartedAt, &v.ProcessingFinishedAt, &v.Processed, &v.SendAttempts, &v.RawLine}
+func (v *VDLM2Message) Row() row {
+	return row{RowRef{VDLM2: true, ID: v.ID}, &v.CreatedAt, &v.ProcessingStartedAt, &v.ProcessingFinishedAt, &v.Processed, &v.SendAttempts, &v.RawLine}
 }
 
-func (v *VDLM2Message) restore() {
+func (v *VDLM2Message) Restore() {
 	if v.Kind == "" {
 		// Rows from v2.0.3 do not say whether there was ACARS data.
 		acars := v.VDL2.AVLC.ACARS

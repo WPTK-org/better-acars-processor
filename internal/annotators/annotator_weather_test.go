@@ -1,14 +1,20 @@
-package main
+package annotators_test
 
 import (
 	"io"
 	"net/http"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 func TestWeather(t *testing.T) {
-	f := newFakeServer(t)
-	f.respond = func(w http.ResponseWriter, r *http.Request) {
+	f := testutil.NewFakeServer(t)
+	f.Respond = func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Query().Get("ids") != "KJFK":
 			w.WriteHeader(http.StatusNoContent)
@@ -18,8 +24,10 @@ func TestWeather(t *testing.T) {
 			_, _ = io.WriteString(w, `[{"rawTAF":"TAF KJFK made up"}]`)
 		}
 	}
-	a, s := WeatherAnnotator{Enabled: true, TAF: true, URL: f.URL}, newStore()
-	to := func(code string) APMessage { return APMessage{ACARSProcessorPrefix + "DestinationAirport": code} }
+	a, s := annotators.WeatherAnnotator{Enabled: true, TAF: true, URL: f.URL}, core.NewStore()
+	to := func(code string) core.APMessage {
+		return core.APMessage{core.ACARSProcessorPrefix + "DestinationAirport": code}
+	}
 	for range 2 {
 		got, err := a.Annotate(s, to("kjfk"))
 		if err != nil || got[a.Name()+".METAR"] != "METAR KJFK made up" || got[a.Name()+".TAF"] != "TAF KJFK made up" ||
@@ -28,16 +36,16 @@ func TestWeather(t *testing.T) {
 		}
 	}
 	// No data, kept too.
-	s2 := newStore()
+	s2 := core.NewStore()
 	for range 2 {
 		if got, err := a.Annotate(s2, to("ZZZZ")); err != nil || len(got) != 1 {
 			t.Errorf("no data: %v %v", got, err)
 		}
 	}
-	if n := len(f.all()); n != 4 {
+	if n := len(f.All()); n != 4 {
 		t.Errorf("%d requests, want 2 for each station", n)
 	}
-	if ua := f.all()[0].Header.Get("User-Agent"); ua != WebhookUserAgent {
+	if ua := f.All()[0].Header.Get("User-Agent"); ua != core.WebhookUserAgent {
 		t.Errorf("user agent %q", ua)
 	}
 	// Nothing to ask about.
@@ -49,33 +57,33 @@ func TestWeather(t *testing.T) {
 }
 
 func TestWeatherStation(t *testing.T) {
-	s := newStore()
-	m := APMessage{"AirportsAnnotator.ICAO": "EGLL, KBOS"}
-	if station, source := weatherStation(s, m); station != "KBOS" || source != "message text" {
+	s := core.NewStore()
+	m := core.APMessage{"AirportsAnnotator.ICAO": "EGLL, KBOS"}
+	if station, source := annotators.WeatherStation(s, m); station != "KBOS" || source != "message text" {
 		t.Error(station, source)
 	}
 	m["ADSBdbAnnotator.Route.Destination.ICAOCode"] = "KMIA"
-	if station, source := weatherStation(s, m); station != "KMIA" || source != "ADSBdb route" {
+	if station, source := annotators.WeatherStation(s, m); station != "KMIA" || source != "ADSBdb route" {
 		t.Error(station, source)
 	}
-	m[ACARSProcessorPrefix+"DestinationAirport"] = "KATL"
-	if station, _ := weatherStation(s, m); station != "KATL" {
+	m[core.ACARSProcessorPrefix+"DestinationAirport"] = "KATL"
+	if station, _ := annotators.WeatherStation(s, m); station != "KATL" {
 		t.Error(station)
 	}
 }
 
 // The destination of a looked-up route would tell a public reader the route.
 func TestWeatherKeepsRoutesFromPublicReceivers(t *testing.T) {
-	s := newStore()
-	useConfig(t, Config{Steps: []ProcessingStep{
-		{Send: ReceiverStep{Webhook: WebHookReceiver{URL: "http://example.invalid", PublicPosting: PublicPosting{Public: true}}}},
+	s := core.NewStore()
+	testutil.UseConfig(t, config.Config{Steps: []config.ProcessingStep{
+		{Send: receivers.ReceiverStep{Webhook: receivers.WebHookReceiver{URL: "http://example.invalid", PublicPosting: core.PublicPosting{Public: true}}}},
 	}})
-	m := APMessage{"ADSBdbAnnotator.Route.Destination.ICAOCode": "KMIA"}
-	if station, _ := weatherStation(s, m); station != "" {
+	m := core.APMessage{"ADSBdbAnnotator.Route.Destination.ICAOCode": "KMIA"}
+	if station, _ := annotators.WeatherStation(s, m); station != "" {
 		t.Error("the route's destination was used:", station)
 	}
 	m["AirportsAnnotator.ICAO"] = "EGLL"
-	if station, source := weatherStation(s, m); station != "EGLL" || source != "message text" {
+	if station, source := annotators.WeatherStation(s, m); station != "EGLL" || source != "message text" {
 		t.Error(station, source)
 	}
 }
@@ -95,7 +103,7 @@ func TestWeatherStationFromText(t *testing.T) {
 		// Which of three is the destination is anyone's guess.
 		{"KJFK KBOS KPVD", "KJFK, KBOS, KPVD", ""},
 	} {
-		station, _ := weatherStation(newStore(), APMessage{"AirportsAnnotator.ICAO": tc.found, ACARSProcessorPrefix + "MessageText": tc.text})
+		station, _ := annotators.WeatherStation(core.NewStore(), core.APMessage{"AirportsAnnotator.ICAO": tc.found, core.ACARSProcessorPrefix + "MessageText": tc.text})
 		if station != tc.want {
 			t.Errorf("%q: %q, want %q", tc.text, station, tc.want)
 		}
@@ -141,12 +149,12 @@ func TestWeatherDestinationFromCombinedLabels(t *testing.T) {
 		{"ORIG DEST ETA\nKJFK KBOS 1234", false, ""},
 		{"FROM KJFK", false, ""},
 	} {
-		s := newStore()
-		m, err := AirportsAnnotator{Enabled: true, IATA: tc.iata}.Annotate(s, APMessage{ACARSProcessorPrefix + "MessageText": tc.text})
+		s := core.NewStore()
+		m, err := annotators.AirportsAnnotator{Enabled: true, IATA: tc.iata}.Annotate(s, core.APMessage{core.ACARSProcessorPrefix + "MessageText": tc.text})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if station, _ := weatherStation(s, m); station != tc.want {
+		if station, _ := annotators.WeatherStation(s, m); station != tc.want {
 			t.Errorf("%q (IATA %t): %q, want %q", tc.text, tc.iata, station, tc.want)
 		}
 	}

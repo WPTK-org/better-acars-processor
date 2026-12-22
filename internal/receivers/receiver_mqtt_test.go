@@ -1,4 +1,4 @@
-package main
+package receivers_test
 
 import (
 	"context"
@@ -11,113 +11,117 @@ import (
 	"testing"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 	"golang.org/x/net/websocket"
 )
 
 func TestMQTTReceiver(t *testing.T) {
-	useConfig(t, Config{})
-	b := newFakeBroker(t)
-	m := MQTTReceiver{Broker: b.address, Username: "made-up", Password: "made-up", TopicPrefix: "test", QoS: 1}
-	state := newStore()
+	testutil.UseConfig(t, config.Config{})
+	b := testutil.NewFakeBroker(t)
+	m := receivers.MQTTReceiver{Broker: b.Address, Username: "made-up", Password: "made-up", TopicPrefix: "test", QoS: 1}
+	state := core.NewStore()
 	for range 2 {
-		if err := send(m, state, receivedMessage()); err != nil {
+		if err := testutil.Send(m, state, testutil.ReceivedMessage()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	connect := <-b.connects
-	if connect != (brokerConnect{"made-up", "made-up", "test/status", "offline", true}) {
+	connect := <-b.Connects
+	if connect != (testutil.BrokerConnect{Username: "made-up", Password: "made-up", WillTopic: "test/status", WillMessage: "offline", WillRetain: true}) {
 		t.Errorf("connect = %+v", connect)
 	}
-	if online := b.next(t, "test/status"); string(online.Payload) != "online" || !online.Retain {
+	if online := b.Next(t, "test/status"); string(online.Payload) != "online" || !online.Retain {
 		t.Errorf("status = %q", online.Payload)
 	}
 	for range 2 {
-		message := b.next(t, "test/message")
-		var got APMessage
-		if err := json.Unmarshal(message.Payload, &got); err != nil || got[ACARSProcessorPrefix+"TailCode"] != "N00001" {
+		message := b.Next(t, "test/message")
+		var got core.APMessage
+		if err := json.Unmarshal(message.Payload, &got); err != nil || got[core.ACARSProcessorPrefix+"TailCode"] != "N00001" {
 			t.Errorf("%v: %s", err, message.Payload)
 		}
 		if message.Retain || message.QoS != 1 {
 			t.Errorf("retain %t, QoS %d", message.Retain, message.QoS)
 		}
 	}
-	state.close()
-	if offline := b.next(t, "test/status"); string(offline.Payload) != "offline" {
+	state.Close()
+	if offline := b.Next(t, "test/status"); string(offline.Payload) != "offline" {
 		t.Errorf("status at the end = %q", offline.Payload)
 	}
-	if n := len(b.connects); n != 0 {
+	if n := len(b.Connects); n != 0 {
 		t.Errorf("%d further connections, want one for both messages", n)
 	}
 }
 
 // The entity is announced on connecting, and again when Home Assistant starts.
 func TestMQTTHomeAssistant(t *testing.T) {
-	useConfig(t, Config{})
-	b := newFakeBroker(t)
-	state := newStore()
-	t.Cleanup(state.close)
-	if err := send(MQTTReceiver{Broker: b.address, TopicPrefix: "a/b", HomeAssistant: true}, state, receivedMessage()); err != nil {
+	testutil.UseConfig(t, config.Config{})
+	b := testutil.NewFakeBroker(t)
+	state := core.NewStore()
+	t.Cleanup(state.Close)
+	if err := testutil.Send(receivers.MQTTReceiver{Broker: b.Address, TopicPrefix: "a/b", HomeAssistant: true}, state, testutil.ReceivedMessage()); err != nil {
 		t.Fatal(err)
 	}
-	if topic := <-b.subscribed; topic != "homeassistant/status" {
+	if topic := <-b.Subscribed; topic != "homeassistant/status" {
 		t.Errorf("subscribed to %s", topic)
 	}
 	discovery := func() {
 		t.Helper()
-		p := b.next(t, "homeassistant/event/a_b/config")
+		p := b.Next(t, "homeassistant/event/a_b/config")
 		var got map[string]any
 		if err := json.Unmarshal(p.Payload, &got); err != nil || got["state_topic"] != "a/b/message" || got["unique_id"] != "a_b_message" {
 			t.Errorf("%v: %s", err, p.Payload)
 		}
-		b.next(t, "a/b/status")
+		b.Next(t, "a/b/status")
 	}
 	discovery()
-	b.next(t, "a/b/message")
-	b.say("homeassistant/status", "online")
+	b.Next(t, "a/b/message")
+	b.Say("homeassistant/status", "online")
 	discovery()
 }
 
 // A lost connection is made again without a message to send, and announced.
 func TestMQTTReconnect(t *testing.T) {
-	useConfig(t, Config{})
-	b := newFakeBroker(t)
-	state := newStore()
-	t.Cleanup(state.close)
-	m := MQTTReceiver{Broker: b.address, TopicPrefix: "test", HomeAssistant: true}
-	if err := send(m, state, receivedMessage()); err != nil {
+	testutil.UseConfig(t, config.Config{})
+	b := testutil.NewFakeBroker(t)
+	state := core.NewStore()
+	t.Cleanup(state.Close)
+	m := receivers.MQTTReceiver{Broker: b.Address, TopicPrefix: "test", HomeAssistant: true}
+	if err := testutil.Send(m, state, testutil.ReceivedMessage()); err != nil {
 		t.Fatal(err)
 	}
-	b.next(t, "homeassistant/event/test/config")
-	b.next(t, "test/status")
-	b.next(t, "test/message")
-	<-b.subscribed
-	_ = b.latest().Close()
-	b.next(t, "homeassistant/event/test/config")
-	b.next(t, "test/status")
+	b.Next(t, "homeassistant/event/test/config")
+	b.Next(t, "test/status")
+	b.Next(t, "test/message")
+	<-b.Subscribed
+	_ = b.Latest().Close()
+	b.Next(t, "homeassistant/event/test/config")
+	b.Next(t, "test/status")
 	select {
-	case <-b.subscribed:
+	case <-b.Subscribed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("not subscribed again")
 	}
-	if err := send(m, state, receivedMessage()); err != nil {
+	if err := testutil.Send(m, state, testutil.ReceivedMessage()); err != nil {
 		t.Fatal(err)
 	}
-	b.next(t, "test/message")
+	b.Next(t, "test/message")
 }
 
 // Without a broker the send fails after its tries, and says why without the
 // password.
 func TestMQTTBrokerDown(t *testing.T) {
-	useConfig(t, Config{})
-	address := strings.TrimPrefix(downURL(t), "http://")
-	old := shutdownContext
-	t.Cleanup(func() { shutdownContext = old })
+	testutil.UseConfig(t, config.Config{})
+	address := strings.TrimPrefix(testutil.DownURL(t), "http://")
+	old := core.ShutdownContext
+	t.Cleanup(func() { core.ShutdownContext = old })
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
-	shutdownContext = ctx
-	state := newStore()
-	t.Cleanup(state.close)
-	err := send(MQTTReceiver{Broker: "mqtt://" + address, Username: "made-up", Password: "made-up-password"}, state, receivedMessage())
+	core.ShutdownContext = ctx
+	state := core.NewStore()
+	t.Cleanup(state.Close)
+	err := testutil.Send(receivers.MQTTReceiver{Broker: "mqtt://" + address, Username: "made-up", Password: "made-up-password"}, state, testutil.ReceivedMessage())
 	if err == nil || strings.Contains(err.Error(), "made-up-password") {
 		t.Errorf("%v", err)
 	}
@@ -127,11 +131,11 @@ func TestMQTTChecks(t *testing.T) {
 	for broker, problems := range map[string]int{
 		"mqtt://broker:1883": 0, "wss://broker/mqtt": 0, "broker:1883": 1, "mqtt://broker": 1, "http://broker:1": 1,
 	} {
-		if got := (MQTTReceiver{Broker: broker}).info().problems; len(got) != problems {
+		if got := (receivers.MQTTReceiver{Broker: broker}).Info().Problems; len(got) != problems {
 			t.Errorf("%s: %v", broker, got)
 		}
 	}
-	if got := (MQTTReceiver{TopicPrefix: "a/#", QoS: 3, Password: "made-up"}).info().problems; len(got) != 3 {
+	if got := (receivers.MQTTReceiver{TopicPrefix: "a/#", QoS: 3, Password: "made-up"}).Info().Problems; len(got) != 3 {
 		t.Error(got)
 	}
 }
@@ -139,7 +143,7 @@ func TestMQTTChecks(t *testing.T) {
 // A broker address with a user name or password in it is refused.
 func TestMQTTBrokerUserInfo(t *testing.T) {
 	for _, broker := range []string{"mqtt://made-up:made-up-password@broker:1883", "wss://made-up@broker/mqtt"} {
-		got := (MQTTReceiver{Broker: broker}).info().problems
+		got := (receivers.MQTTReceiver{Broker: broker}).Info().Problems
 		if len(got) != 1 || !strings.Contains(got[0].Error(), "Username and Password") || strings.Contains(got[0].Error(), "made-up-password") {
 			t.Errorf("%s: %v", broker, got)
 		}
@@ -163,11 +167,11 @@ func (c *recordingConn) Close() error                       { c.closed = true; r
 // may have left half a packet, ends the connection.
 func TestMQTTWriteDeadline(t *testing.T) {
 	c := &recordingConn{}
-	if _, err := (deadlineConn{c}).Write([]byte("x")); err != nil || !c.deadline.IsZero() || c.closed {
+	if _, err := (receivers.DeadlineConn{Conn: c}).Write([]byte("x")); err != nil || !c.deadline.IsZero() || c.closed {
 		t.Errorf("%v, deadline %s, closed %t", err, c.deadline, c.closed)
 	}
 	c.fail = os.ErrDeadlineExceeded
-	if _, err := (deadlineConn{c}).Write([]byte("x")); err == nil || !c.closed {
+	if _, err := (receivers.DeadlineConn{Conn: c}).Write([]byte("x")); err == nil || !c.closed {
 		t.Errorf("%v, closed %t", err, c.closed)
 	}
 }
@@ -175,7 +179,7 @@ func TestMQTTWriteDeadline(t *testing.T) {
 // A websocket broker that takes the connection and then says nothing does not
 // hold up a stop.
 func TestMQTTSilentWebsocket(t *testing.T) {
-	useConfig(t, Config{})
+	testutil.UseConfig(t, config.Config{})
 	var listen net.ListenConfig
 	listener, err := listen.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
@@ -201,8 +205,8 @@ func TestMQTTSilentWebsocket(t *testing.T) {
 		}
 	})
 	for _, scheme := range []string{"ws://", "wss://"} {
-		client := newMQTTClient(mqttKey{broker: scheme + listener.Addr().String() + "/mqtt", prefix: "test"})
-		if err := client.start(); err != nil {
+		client := receivers.NewMQTTClient(receivers.MQTTKey{Broker: scheme + listener.Addr().String() + "/mqtt", Prefix: "test"})
+		if err := client.Start(); err != nil {
 			t.Fatal(err)
 		}
 		// Into the handshake.
@@ -222,12 +226,12 @@ func TestMQTTSilentWebsocket(t *testing.T) {
 
 // A websocket broker is spoken to as any other.
 func TestMQTTWebsocket(t *testing.T) {
-	useConfig(t, Config{})
-	b := newFakeBroker(t)
+	testutil.UseConfig(t, config.Config{})
+	b := testutil.NewFakeBroker(t)
 	bridge := httptest.NewServer(websocket.Server{Handler: func(ws *websocket.Conn) {
 		ws.PayloadType = websocket.BinaryFrame
 		var dialer net.Dialer
-		conn, err := dialer.DialContext(context.Background(), "tcp", strings.TrimPrefix(b.address, "mqtt://"))
+		conn, err := dialer.DialContext(context.Background(), "tcp", strings.TrimPrefix(b.Address, "mqtt://"))
 		if err != nil {
 			return
 		}
@@ -236,35 +240,35 @@ func TestMQTTWebsocket(t *testing.T) {
 		_ = conn.Close()
 	}})
 	t.Cleanup(bridge.Close)
-	state := newStore()
-	if err := send(MQTTReceiver{Broker: "ws" + strings.TrimPrefix(bridge.URL, "http") + "/mqtt", TopicPrefix: "test"}, state, receivedMessage()); err != nil {
+	state := core.NewStore()
+	if err := testutil.Send(receivers.MQTTReceiver{Broker: "ws" + strings.TrimPrefix(bridge.URL, "http") + "/mqtt", TopicPrefix: "test"}, state, testutil.ReceivedMessage()); err != nil {
 		t.Fatal(err)
 	}
-	b.next(t, "test/status")
-	b.next(t, "test/message")
-	state.close()
-	b.next(t, "test/status")
+	b.Next(t, "test/status")
+	b.Next(t, "test/message")
+	state.Close()
+	b.Next(t, "test/status")
 }
 
 // A broker that drops each connection at once, as two clients with one ID make
 // it do, is not connected to again every second.
 func TestMQTTBacksOffFromShortConnections(t *testing.T) {
-	useConfig(t, Config{})
-	old := mqttRetryFirst
-	t.Cleanup(func() { mqttRetryFirst = old })
-	mqttRetryFirst = 20 * time.Millisecond
-	b := newFakeBroker(t)
-	client := newMQTTClient(mqttKey{broker: b.address, prefix: "test"})
-	if err := client.start(); err != nil {
+	testutil.UseConfig(t, config.Config{})
+	old := receivers.MQTTRetryFirst
+	t.Cleanup(func() { receivers.MQTTRetryFirst = old })
+	receivers.MQTTRetryFirst = 20 * time.Millisecond
+	b := testutil.NewFakeBroker(t)
+	client := receivers.NewMQTTClient(receivers.MQTTKey{Broker: b.Address, Prefix: "test"})
+	if err := client.Start(); err != nil {
 		t.Fatal(err)
 	}
 	connects := 0
 	for end := time.After(time.Second); end != nil; {
 		select {
-		case <-b.connects:
+		case <-b.Connects:
 			connects++
-			<-b.published
-			_ = b.latest().Close()
+			<-b.Published
+			_ = b.Latest().Close()
 		case <-end:
 			end = nil
 		}

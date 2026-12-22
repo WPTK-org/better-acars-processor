@@ -1,9 +1,13 @@
-package main
+package annotators
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+)
 
 func TestEmbeddedAirports(t *testing.T) {
-	table := airports(newStore())
+	table := airports(core.NewStore())
 	if len(table.byICAO) < 10000 || len(table.byIATA) < 7000 {
 		t.Fatalf("%d ICAO and %d IATA codes", len(table.byICAO), len(table.byIATA))
 	}

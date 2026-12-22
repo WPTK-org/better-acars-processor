@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"net"
@@ -115,7 +115,7 @@ func (vc VDLM2ConnectionConfig) GetDefaultFields() (s []string) {
 	return s
 }
 
-var dialer = net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+var Dialer = net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 
 // HTTPServerConfig is the server for health, metrics and recent messages.
 type HTTPServerConfig struct {

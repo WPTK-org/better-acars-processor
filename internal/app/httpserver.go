@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"context"
@@ -15,58 +15,60 @@ import (
 	"sync"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 )
 
 const (
-	recentMessages = 200
+	RecentMessages = 200
 	// Most /events clients at once, and the events one may fall behind.
-	maxEventClients = 10
-	eventBacklog    = 16
+	MaxEventClients = 10
+	EventBacklog    = 16
 	httpWriteWait   = 10 * time.Second
 	// How long a source may be disconnected before /healthz fails.
 	maxDisconnected = 2 * time.Minute
 )
 
-// messageEvent is a processed message and what became of it.
-type messageEvent struct {
+// MessageEvent is a processed message and what became of it.
+type MessageEvent struct {
 	Time    time.Time `json:"time"`
 	Outcome string    `json:"outcome"`
 	// The step and filter that stopped it.
-	Step    int       `json:"step,omitempty"`
-	Filter  string    `json:"filter,omitempty"`
-	Message APMessage `json:"message"`
+	Step    int            `json:"step,omitempty"`
+	Filter  string         `json:"filter,omitempty"`
+	Message core.APMessage `json:"message"`
 }
 
-// messageFeed keeps the newest events and hands new ones to /events clients.
-type messageFeed struct {
+// MessageFeed keeps the newest events and hands new ones to /events clients.
+type MessageFeed struct {
 	mu      sync.Mutex
-	recent  []json.RawMessage
+	Recent  []json.RawMessage
 	clients map[chan []byte]struct{}
 }
 
-// publish never waits: a client that is behind misses the event. A nil feed
+// Publish never waits: a client that is behind misses the event. A nil feed
 // does nothing.
-func (f *messageFeed) publish(m APMessage, step int, filter string) {
+func (f *MessageFeed) Publish(m core.APMessage, step int, filter string) {
 	if f == nil {
 		return
 	}
 	// The server has no login: no looked-up route or CPDLC instruction goes there.
-	event := messageEvent{Time: time.Now(), Outcome: "finished", Message: withoutRoute(m)}
+	event := MessageEvent{Time: time.Now(), Outcome: "finished", Message: annotators.WithoutRoute(m)}
 	if filter != "" {
 		event.Outcome, event.Step, event.Filter = "filtered", step, filter
 	}
 	data, err := json.Marshal(event)
 	if err != nil {
-		log.Debug(Aside("message left out of the feed: %v", err))
+		log.Debug(core.Aside("message left out of the feed: %v", err))
 		return
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.recent) == recentMessages {
-		f.recent = slices.Delete(f.recent, 0, 1)
+	if len(f.Recent) == RecentMessages {
+		f.Recent = slices.Delete(f.Recent, 0, 1)
 	}
-	f.recent = append(f.recent, data)
+	f.Recent = append(f.Recent, data)
 	for client := range f.clients {
 		select {
 		case client <- data:
@@ -75,38 +77,38 @@ func (f *messageFeed) publish(m APMessage, step int, filter string) {
 	}
 }
 
-// subscribe returns a channel of new events, unless there are enough clients.
-func (f *messageFeed) subscribe() (chan []byte, bool) {
+// Subscribe returns a channel of new events, unless there are enough clients.
+func (f *MessageFeed) Subscribe() (chan []byte, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.clients) >= maxEventClients {
+	if len(f.clients) >= MaxEventClients {
 		return nil, false
 	}
 	if f.clients == nil {
 		f.clients = map[chan []byte]struct{}{}
 	}
-	client := make(chan []byte, eventBacklog)
+	client := make(chan []byte, EventBacklog)
 	f.clients[client] = struct{}{}
 	return client, true
 }
 
-func (f *messageFeed) unsubscribe(client chan []byte) {
+func (f *MessageFeed) unsubscribe(client chan []byte) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	delete(f.clients, client)
 }
 
-// startHTTP listens on the configured address and serves until ctx is
+// StartHTTP listens on the configured address and serves until ctx is
 // cancelled. It returns the feed for the pipeline, nil when the server is off.
-func startHTTP(ctx context.Context, q *messageQueue) (*messageFeed, error) {
-	address := Settings.HTTPServer.Address
+func StartHTTP(ctx context.Context, q *MessageQueue) (*MessageFeed, error) {
+	address := core.Settings.HTTPServer.Address
 	if address == "" {
 		return nil, nil
 	}
 	listener, err := net.Listen("tcp", address)
-	if err != nil && dryRun {
+	if err != nil && core.DryRun {
 		// Most likely the running program has the address.
-		log.Warn(Attention("dry run without the HTTP server: %v", err))
+		log.Warn(core.Attention("dry run without the HTTP server: %v", err))
 		return nil, nil
 	}
 	if err != nil {
@@ -115,16 +117,16 @@ func startHTTP(ctx context.Context, q *messageQueue) (*messageFeed, error) {
 	at, ok := listener.Addr().(*net.TCPAddr)
 	loopback := ok && at.IP.IsLoopback()
 	if !loopback {
-		log.Warn(Attention("the HTTP server on %s is not limited to this machine: message text and positions are readable without a login", listener.Addr()))
+		log.Warn(core.Attention("the HTTP server on %s is not limited to this machine: message text and positions are readable without a login", listener.Addr()))
 	}
-	log.Info(Content("serving health, metrics and recent messages on http://%s", listener.Addr()))
-	feed := &messageFeed{}
-	q.running.Go(func() { serveHTTP(ctx, listener, httpHandler(feed, q.depth, loopback)) })
+	log.Info(core.Content("serving health, metrics and recent messages on http://%s", listener.Addr()))
+	feed := &MessageFeed{}
+	q.Running.Go(func() { ServeHTTP(ctx, listener, HTTPHandler(feed, q.depth, loopback)) })
 	return feed, nil
 }
 
-// serveHTTP serves until ctx is cancelled and the requests have ended.
-func serveHTTP(ctx context.Context, listener net.Listener, handler http.Handler) {
+// ServeHTTP serves until ctx is cancelled and the requests have ended.
+func ServeHTTP(ctx context.Context, listener net.Listener, handler http.Handler) {
 	server := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: httpWriteWait,
@@ -144,15 +146,15 @@ func serveHTTP(ctx context.Context, listener net.Listener, handler http.Handler)
 		}
 	}()
 	if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
-		log.Error(Attention("HTTP server stopped: %v", err))
+		log.Error(core.Attention("HTTP server stopped: %v", err))
 	}
 	<-stopped
 }
 
-// httpHandler sends no CORS headers, so other web pages cannot read the
+// HTTPHandler sends no CORS headers, so other web pages cannot read the
 // replies. With loopbackOnly it also refuses a Host that is not this machine,
 // which is what a page using DNS rebinding sends.
-func httpHandler(feed *messageFeed, depth func() int, loopbackOnly bool) http.Handler {
+func HTTPHandler(feed *MessageFeed, depth func() int, loopbackOnly bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", serveHealth)
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
@@ -161,7 +163,7 @@ func httpHandler(feed *messageFeed, depth func() int, loopbackOnly bool) http.Ha
 	})
 	mux.HandleFunc("GET /api/messages", func(w http.ResponseWriter, _ *http.Request) {
 		feed.mu.Lock()
-		recent := slices.Clone(feed.recent)
+		recent := slices.Clone(feed.Recent)
 		feed.mu.Unlock()
 		if recent == nil {
 			recent = []json.RawMessage{}
@@ -169,7 +171,7 @@ func httpHandler(feed *messageFeed, depth func() int, loopbackOnly bool) http.Ha
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(recent) // the client went away
 	})
-	if Settings.HTTPServer.Tracks {
+	if core.Settings.HTTPServer.Tracks {
 		mux.HandleFunc("GET /api/tracks", serveTracks)
 		mux.HandleFunc("GET /api/tracks/{aircraft}", serveTrack)
 	}
@@ -193,13 +195,13 @@ func loopbackHost(host string) bool {
 }
 
 // serveEvents streams the feed as server-sent events.
-func serveEvents(w http.ResponseWriter, r *http.Request, feed *messageFeed) {
+func serveEvents(w http.ResponseWriter, r *http.Request, feed *MessageFeed) {
 	// The route for GET also gets HEAD, which must not hold a client's place.
 	if r.Method == http.MethodHead {
 		w.Header().Set("Content-Type", "text/event-stream")
 		return
 	}
-	events, ok := feed.subscribe()
+	events, ok := feed.Subscribe()
 	if !ok {
 		http.Error(w, "too many clients", http.StatusServiceUnavailable)
 		return
@@ -234,8 +236,8 @@ func serveEvents(w http.ResponseWriter, r *http.Request, feed *messageFeed) {
 func serveHealth(w http.ResponseWriter, _ *http.Request) {
 	var down []string
 	for name, state := range sourceStates() {
-		if !state.up() && time.Since(state.since) > maxDisconnected {
-			down = append(down, fmt.Sprintf("%s has been disconnected for %s", name, time.Since(state.since).Round(time.Second)))
+		if !state.up() && time.Since(state.Since) > maxDisconnected {
+			down = append(down, fmt.Sprintf("%s has been disconnected for %s", name, time.Since(state.Since).Round(time.Second)))
 		}
 	}
 	if len(down) > 0 {
@@ -278,23 +280,23 @@ func writeMetrics(w io.Writer, queued int) {
 	connected := map[string]uint64{}
 	for name, state := range sourceStates() {
 		connected[label("source", name)] = 0
-		if !state.connectedAt.IsZero() {
+		if !state.ConnectedAt.IsZero() {
 			connected[label("source", name)] = 1
 		}
 	}
 	filtered := map[string]uint64{}
-	for key, n := range filteredBy.snapshot() {
-		filtered[label("step", strconv.Itoa(key.step))+","+label("module", key.module)] = n
+	for key, n := range FilteredBy.Snapshot() {
+		filtered[label("step", strconv.Itoa(key.Step))+","+label("module", key.Module)] = n
 	}
 	metric("source_connected", "gauge", connected)
-	metric("received_total", "counter", labelled("source", received.snapshot()))
-	metric("skipped_lines_total", "counter", single(badLines.Load()))
-	metric("dropped_total", "counter", labelled("reason", droppedMessages.snapshot()))
-	metric("queue_dropped_total", "counter", single(queueDrops.Load()))
+	metric("received_total", "counter", labelled("source", Received.Snapshot()))
+	metric("skipped_lines_total", "counter", single(BadLines.Load()))
+	metric("dropped_total", "counter", labelled("reason", DroppedMessages.Snapshot()))
+	metric("queue_dropped_total", "counter", single(QueueDrops.Load()))
 	metric("queue_depth", "gauge", single(uint64(max(queued, 0))))
 	metric("filtered_total", "counter", filtered)
-	metric("finished_total", "counter", single(finished.Load()))
-	metric("sent_total", "counter", labelled("module", sentTo.snapshot()))
-	metric("send_failures_total", "counter", labelled("module", sendFailures.snapshot()))
-	metric("panics_total", "counter", single(panics.Load()))
+	metric("finished_total", "counter", single(Finished.Load()))
+	metric("sent_total", "counter", labelled("module", core.SentTo.Snapshot()))
+	metric("send_failures_total", "counter", labelled("module", core.SendFailures.Snapshot()))
+	metric("panics_total", "counter", single(Panics.Load()))
 }

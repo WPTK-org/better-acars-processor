@@ -1,4 +1,4 @@
-package main
+package app_test
 
 import (
 	"io"
@@ -8,6 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 func TestHealthURL(t *testing.T) {
@@ -20,7 +25,7 @@ func TestHealthURL(t *testing.T) {
 		"[::1]:8080":     "http://[::1]:8080/healthz",
 		"10.0.0.5:80":    "http://10.0.0.5:80/healthz",
 	} {
-		got, err := healthURL(address)
+		got, err := app.HealthURL(address)
 		if err != nil || got != want {
 			t.Errorf("healthURL(%q) = %q, %v, want %q", address, got, err, want)
 		}
@@ -47,19 +52,19 @@ func TestHealthcheck(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	useConfig(t, Config{})
-	old := configFilePath
-	t.Cleanup(func() { configFilePath = old })
+	testutil.UseConfig(t, config.Config{})
+	old := core.ConfigFilePath
+	t.Cleanup(func() { core.ConfigFilePath = old })
 	check := func(name, content string, want int) {
 		t.Helper()
-		config = Config{}
-		configFilePath = filepath.Join(t.TempDir(), "config.yaml")
+		config.Active = config.Config{}
+		core.ConfigFilePath = filepath.Join(t.TempDir(), "config.yaml")
 		if content != "" {
-			if err := os.WriteFile(configFilePath, []byte(content), 0o600); err != nil {
+			if err := os.WriteFile(core.ConfigFilePath, []byte(content), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if got := healthcheck(io.Discard); got != want {
+		if got := app.Healthcheck(io.Discard); got != want {
 			t.Errorf("%s: %d, want %d", name, got, want)
 		}
 	}

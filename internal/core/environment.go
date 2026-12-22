@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"fmt"
@@ -13,9 +13,9 @@ import (
 // other forms, such as ${NAME:-default}, say what an unset NAME means.
 var variablePattern = regexp.MustCompile(`\$?\$\{[A-Za-z_][A-Za-z0-9_]*\}`)
 
-// unsetVariables warns about each ${NAME} in the config whose NAME is not in
+// UnsetVariables warns about each ${NAME} in the config whose NAME is not in
 // the environment. Comments are skipped.
-func unsetVariables(config string) (warnings []string) {
+func UnsetVariables(config string) (warnings []string) {
 	for i, line := range strings.Split(config, "\n") {
 		for _, variable := range variablePattern.FindAllString(withoutComment(line), -1) {
 			if strings.HasPrefix(variable, "$$") {

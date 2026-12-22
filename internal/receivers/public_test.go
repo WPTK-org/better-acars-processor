@@ -1,4 +1,4 @@
-package main
+package receivers_test
 
 import (
 	"os"
@@ -6,6 +6,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 // A public receiver needs an explicit yes while nothing can redact for it.
@@ -28,15 +34,15 @@ func TestPublicReceiverNeedsAllowUnredactedPublic(t *testing.T) {
 			"Public: true, AllowUnredactedPublic: true": true,
 			"Public: false": true,
 		} {
-			useConfig(t, Config{})
-			old := configFilePath
-			t.Cleanup(func() { configFilePath = old })
-			configFilePath = filepath.Join(t.TempDir(), "config.yaml")
+			testutil.UseConfig(t, config.Config{})
+			old := core.ConfigFilePath
+			t.Cleanup(func() { core.ConfigFilePath = old })
+			core.ConfigFilePath = filepath.Join(t.TempDir(), "config.yaml")
 			yaml := "Steps:\n  - Send:\n      " + receiver + ": {" + block + ", " + extra + "}\n"
-			if err := os.WriteFile(configFilePath, []byte(yaml), 0o600); err != nil {
+			if err := os.WriteFile(core.ConfigFilePath, []byte(yaml), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			warnings, err := LoadConfig()
+			warnings, err := config.LoadConfig()
 			if (err == nil) != ok {
 				t.Errorf("%s with %s: %v", receiver, extra, err)
 			}
@@ -53,7 +59,7 @@ func TestPublicReceiverNeedsAllowUnredactedPublic(t *testing.T) {
 // adsbdb does not allow its routes to be published: a public receiver gets
 // none, however it is sent, and a private one in the same step still does.
 func TestPublicReceiversGetNoADSBdbRoute(t *testing.T) {
-	m, err := (ADSBdbAnnotator{Enabled: true, URL: adsbdbServer(t).URL}).Annotate(newStore(), flightMessage("N00001", "DL0042"))
+	m, err := (annotators.ADSBdbAnnotator{Enabled: true, URL: testutil.ADSBdbServer(t).URL}).Annotate(core.NewStore(), testutil.FlightMessage("N00001", "DL0042"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,23 +75,23 @@ func TestPublicReceiversGetNoADSBdbRoute(t *testing.T) {
 		"private receivers get": {},
 	} {
 		t.Run(name, func(t *testing.T) {
-			useConfig(t, Config{})
+			testutil.UseConfig(t, config.Config{})
 			path := filepath.Join(t.TempDir(), "messages.jsonl")
-			f, state := newFakeServer(t), newStore()
+			f, state := testutil.NewFakeServer(t), core.NewStore()
 			// Before the directory goes, as it closes the file.
-			t.Cleanup(state.close)
-			step := ReceiverStep{
-				JSONLines: JSONLinesReceiver{Path: path,
-					PublicPosting: PublicPosting{Public: c.publicJSON, AllowUnredactedPublic: true}, PublicationDelay: PublicationDelay{Delay: c.delay}},
-				Webhook: WebHookReceiver{URL: f.URL, Method: "POST", PayloadGoTemplate: template,
-					PublicPosting: PublicPosting{Public: c.publicWebhook, AllowUnredactedPublic: true}, PublicationDelay: PublicationDelay{Delay: c.delay}},
+			t.Cleanup(state.Close)
+			step := receivers.ReceiverStep{
+				JSONLines: receivers.JSONLinesReceiver{Path: path,
+					PublicPosting: core.PublicPosting{Public: c.publicJSON, AllowUnredactedPublic: true}, PublicationDelay: core.PublicationDelay{Delay: c.delay}},
+				Webhook: receivers.WebHookReceiver{URL: f.URL, Method: "POST", PayloadGoTemplate: template,
+					PublicPosting: core.PublicPosting{Public: c.publicWebhook, AllowUnredactedPublic: true}, PublicationDelay: core.PublicationDelay{Delay: c.delay}},
 			}
-			if err := step.Send(state, Delivery{Message: m, Step: 1}); err != nil {
+			if err := step.Send(state, core.Delivery{Message: m, Step: 1}); err != nil {
 				t.Fatal(err)
 			}
 			var body string
 			select {
-			case r := <-f.requests:
+			case r := <-f.Requests:
 				body = r.Body
 			case <-time.After(5 * time.Second):
 				t.Fatal("the webhook got nothing")

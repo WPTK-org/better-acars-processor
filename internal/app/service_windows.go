@@ -1,10 +1,11 @@
-package main
+package app
 
 import (
 	"context"
 	"os"
 	"path/filepath"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/sys/windows/svc"
 )
@@ -18,11 +19,11 @@ const serviceLogName = serviceName + ".log"
 
 // How long the service manager is told a stop can take. Shutdown gives work in
 // flight shutdownGrace and then closes the database.
-const serviceStopWait = 3 * shutdownGrace
+const serviceStopWait = 3 * core.ShutdownGrace
 
-// runAsService runs serve under the Windows service manager, if that is what
+// RunAsService runs serve under the Windows service manager, if that is what
 // started the program. A stop from the manager cancels serve's context.
-func runAsService(serve func(context.Context) int) (code int, isService bool) {
+func RunAsService(serve func(context.Context) int) (code int, isService bool) {
 	if in, err := svc.IsWindowsService(); err != nil || !in {
 		return 0, false
 	}
@@ -30,15 +31,15 @@ func runAsService(serve func(context.Context) int) (code int, isService bool) {
 	// folder, and log to a file.
 	if program, err := os.Executable(); err == nil {
 		if err := os.Chdir(filepath.Dir(program)); err != nil {
-			log.Error(Attention("unable to use the program's folder: %v", err))
+			log.Error(core.Attention("unable to use the program's folder: %v", err))
 		}
 	}
-	if logFilePath == "" {
-		logFilePath = filepath.Join(filepath.Dir(configFilePath), serviceLogName)
+	if LogFilePath == "" {
+		LogFilePath = filepath.Join(filepath.Dir(core.ConfigFilePath), serviceLogName)
 	}
 	h := &serviceHandler{serve: serve}
 	if err := svc.Run(serviceName, h); err != nil {
-		log.Error(Attention("unable to run as a service: %v", err))
+		log.Error(core.Attention("unable to run as a service: %v", err))
 		return 1, true
 	}
 	return h.code, true

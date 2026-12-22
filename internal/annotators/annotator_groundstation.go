@@ -1,4 +1,4 @@
-package main
+package annotators
 
 import (
 	"encoding/csv"
@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -24,16 +25,16 @@ type GroundStationAnnotator struct {
 	SelectedFields []string
 }
 
-func (a GroundStationAnnotator) info() moduleInfo {
-	info := moduleInfo{
-		block:    "GroundStation",
-		required: []string{"File"},
-		fields:   []fieldSetting{{"SelectedFields", a.SelectedFields}},
+func (a GroundStationAnnotator) Info() core.ModuleInfo {
+	info := core.ModuleInfo{
+		Block:    "GroundStation",
+		Required: []string{"File"},
+		Fields:   []core.FieldSetting{{Name: "SelectedFields", Fields: a.SelectedFields}},
 	}
 	// A file that is not there yet is only warned about at the start.
-	if a.File != "" && exists(a.path()) {
+	if a.File != "" && core.Exists(a.path()) {
 		if _, err := readGroundStations(a.path()); err != nil {
-			info.problems = append(info.problems, fmt.Errorf("GroundStation: %w", err))
+			info.Problems = append(info.Problems, fmt.Errorf("GroundStation: %w", err))
 		}
 	}
 	return info
@@ -48,7 +49,7 @@ func (a GroundStationAnnotator) Configured() bool {
 }
 
 func (a GroundStationAnnotator) GetDefaultFields() []string {
-	return fieldNames(a.Name(), a.samples()...)
+	return core.FieldNames(a.Name(), a.Samples()...)
 }
 
 type groundStationFields struct {
@@ -56,7 +57,7 @@ type groundStationFields struct {
 	Name    string `ap:"GroundStationName"`
 }
 
-func (a GroundStationAnnotator) samples() []any {
+func (a GroundStationAnnotator) Samples() []any {
 	return []any{groundStationFields{}}
 }
 
@@ -64,7 +65,7 @@ func (a GroundStationAnnotator) path() string {
 	if filepath.IsAbs(a.File) {
 		return a.File
 	}
-	return filepath.Join(filepath.Dir(configFilePath), a.File)
+	return filepath.Join(filepath.Dir(core.ConfigFilePath), a.File)
 }
 
 // readGroundStations reads ADDRESS,NAME lines. Lines starting with # and a
@@ -79,7 +80,7 @@ func readGroundStations(path string) (map[string]string, error) {
 		return nil, fmt.Errorf("cannot read File: %w", err)
 	}
 	defer func() { _ = f.Close() }()
-	r := csv.NewReader(&boundedReader{f, groundStationFileLimit})
+	r := csv.NewReader(&BoundedReader{f, groundStationFileLimit})
 	r.Comment, r.FieldsPerRecord, r.TrimLeadingSpace = '#', -1, true
 	stations := map[string]string{}
 	for first := true; ; first = false {
@@ -93,7 +94,7 @@ func readGroundStations(path string) (map[string]string, error) {
 		var address, name string
 		if len(row) > 1 {
 			// A file saved by a spreadsheet may start with a byte order mark.
-			address, name = icaoAddress(strings.TrimPrefix(row[0], "\ufeff")), strings.TrimSpace(row[1])
+			address, name = core.ICAOAddress(strings.TrimPrefix(row[0], "\ufeff")), strings.TrimSpace(row[1])
 		}
 		if address == "" || name == "" {
 			if first {
@@ -109,27 +110,27 @@ func readGroundStations(path string) (map[string]string, error) {
 
 type groundStationKey struct{ path string }
 
-func (a GroundStationAnnotator) stations(s *store) map[string]string {
-	return keep(s, groundStationKey{a.path()}, func() map[string]string {
+func (a GroundStationAnnotator) Stations(s *core.Store) map[string]string {
+	return core.Keep(s, groundStationKey{a.path()}, func() map[string]string {
 		stations, err := readGroundStations(a.path())
 		if err != nil {
-			log.Warn(Attention("%s: %s", a.Name(), err))
+			log.Warn(core.Attention("%s: %s", a.Name(), err))
 		}
 		return stations
 	})
 }
 
-func (a GroundStationAnnotator) start(s *store) { a.stations(s) }
+func (a GroundStationAnnotator) Start(s *core.Store) { a.Stations(s) }
 
-func (a GroundStationAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
+func (a GroundStationAnnotator) Annotate(s *core.Store, m core.APMessage) (core.APMessage, error) {
 	const destination = "VDLM2Message.VDL2.AVLC.Destination."
 	if kind, _ := m[destination+"Type"].(string); kind != "Ground station" {
 		return m, nil
 	}
 	address, _ := m[destination+"Address"].(string)
-	name := a.stations(s)[icaoAddress(address)]
+	name := a.Stations(s)[core.ICAOAddress(address)]
 	if name == "" {
 		return m, nil
 	}
-	return addFields(m, groundStationFields{icaoAddress(address), name}, a.Name(), a.SelectedFields), nil
+	return AddFields(m, groundStationFields{core.ICAOAddress(address), name}, a.Name(), a.SelectedFields), nil
 }

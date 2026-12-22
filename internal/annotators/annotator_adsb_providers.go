@@ -1,4 +1,4 @@
-package main
+package annotators
 
 import (
 	"encoding/json"
@@ -9,10 +9,11 @@ import (
 	"slices"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 )
 
-const providerTar1090 = "tar1090"
+const ProviderTar1090 = "tar1090"
 
 // adsbService is what is known about one of the free ADS-B services.
 type adsbService struct {
@@ -28,7 +29,7 @@ type adsbService struct {
 // second.
 func adsbServiceNamed(name string) (adsbService, bool) {
 	switch name {
-	case providerTar1090:
+	case ProviderTar1090:
 		return adsbService{}, true
 	case "adsb.lol":
 		return adsbService{"https://api.adsb.lol", "reg", 500, 7200, "Data: adsb.lol (ODbL) https://adsb.lol"}, true
@@ -67,34 +68,34 @@ type ADSBProvidersAnnotator struct {
 	SelectedFields []string
 }
 
-func (a ADSBProvidersAnnotator) info() moduleInfo {
-	info := moduleInfo{
-		block:    "ADSBProviders",
-		required: []string{"Providers"},
-		fields:   []fieldSetting{{"SelectedFields", a.SelectedFields}},
+func (a ADSBProvidersAnnotator) Info() core.ModuleInfo {
+	info := core.ModuleInfo{
+		Block:    "ADSBProviders",
+		Required: []string{"Providers"},
+		Fields:   []core.FieldSetting{{Name: "SelectedFields", Fields: a.SelectedFields}},
 	}
 	for i, p := range a.Providers {
 		setting := fmt.Sprintf("Providers[%d]", i)
-		info.addresses = append(info.addresses, textSetting{setting + ".URL", p.URL}, textSetting{setting + ".PublicURL", p.PublicURL})
+		info.Addresses = append(info.Addresses, core.TextSetting{Name: setting + ".URL", Value: p.URL}, core.TextSetting{Name: setting + ".PublicURL", Value: p.PublicURL})
 		if _, ok := adsbServiceNamed(p.Name); !ok {
-			info.problems = append(info.problems, fmt.Errorf("%s: %s.Name %q is not one of tar1090, adsb.lol, airplanes.live, adsb.fi", info.block, setting, p.Name))
+			info.Problems = append(info.Problems, fmt.Errorf("%s: %s.Name %q is not one of tar1090, adsb.lol, airplanes.live, adsb.fi", info.Block, setting, p.Name))
 		}
-		if p.Name == providerTar1090 && p.URL == "" {
-			info.problems = append(info.problems, fmt.Errorf("%s: %s.URL is needed for tar1090", info.block, setting))
+		if p.Name == ProviderTar1090 && p.URL == "" {
+			info.Problems = append(info.Problems, fmt.Errorf("%s: %s.URL is needed for tar1090", info.Block, setting))
 		}
 	}
-	if err := checkReference(info.block, a.ReferenceGeolocation); err != nil {
-		info.problems = append(info.problems, err)
+	if err := checkReference(info.Block, a.ReferenceGeolocation); err != nil {
+		info.Problems = append(info.Problems, err)
 	}
 	return info
 }
 
-func (a *ADSBProvidersAnnotator) secrets() (secrets []secretSetting) {
+func (a *ADSBProvidersAnnotator) Secrets() (secrets []core.SecretSetting) {
 	for i := range a.Providers {
 		p := &a.Providers[i]
 		secrets = append(secrets,
-			secretSetting{fmt.Sprintf("Providers[%d].URL", i), &p.URL},
-			secretSetting{fmt.Sprintf("Providers[%d].APIKey", i), &p.APIKey})
+			core.SecretSetting{Name: fmt.Sprintf("Providers[%d].URL", i), Value: &p.URL},
+			core.SecretSetting{Name: fmt.Sprintf("Providers[%d].APIKey", i), Value: &p.APIKey})
 	}
 	return secrets
 }
@@ -108,7 +109,7 @@ func (a ADSBProvidersAnnotator) Configured() bool {
 }
 
 func (a ADSBProvidersAnnotator) GetDefaultFields() []string {
-	return fieldNames(a.Name(), a.samples()...)
+	return core.FieldNames(a.Name(), a.Samples()...)
 }
 
 // providerCredit says where the data came from.
@@ -116,8 +117,8 @@ type providerCredit struct {
 	Source, Credit string
 }
 
-func (a ADSBProvidersAnnotator) samples() []any {
-	return []any{TJSONAircraft{NavModes: make([]string, 1)}, AircraftPosition{}, MapLinks{}, providerCredit{}, databaseFlags{}}
+func (a ADSBProvidersAnnotator) Samples() []any {
+	return []any{TJSONAircraft{NavModes: make([]string, 1)}, AircraftPosition{}, core.MapLinks{}, providerCredit{}, databaseFlags{}}
 }
 
 // foundAircraft is an answer: source is nil if there is none.
@@ -131,10 +132,10 @@ func (f foundAircraft) hasPosition() bool {
 	return f.aircraft.Latitude != 0 || f.aircraft.Longitude != 0
 }
 
-// find asks one provider about the aircraft.
-func (a ADSBProvidersAnnotator) find(s *store, p ADSBProvider, icao, tail string) (found foundAircraft, err error) {
+// Find asks one provider about the aircraft.
+func (a ADSBProvidersAnnotator) Find(s *core.Store, p ADSBProvider, icao, tail string) (found foundAircraft, err error) {
 	found.provider = p
-	if p.Name == providerTar1090 {
+	if p.Name == ProviderTar1090 {
 		found.aircraft, found.source, err = Tar1090Annotator{URL: p.URL}.SingleAircraftQuery(s, icao, tail)
 		return found, err
 	}
@@ -147,9 +148,9 @@ func (a ADSBProvidersAnnotator) find(s *store, p ADSBProvider, icao, tail string
 	// is not asked about too: it would cost a second request to learn nothing.
 	kind, id := "hex", icao
 	if id == "" {
-		kind, id = service.registration, outboundID(tail)
+		kind, id = service.registration, core.OutboundID(tail)
 	}
-	entries, err := a.ask(s, p, service, base, kind, id)
+	entries, err := a.Ask(s, p, service, base, kind, id)
 	if err != nil {
 		return found, err
 	}
@@ -161,7 +162,7 @@ func (a ADSBProvidersAnnotator) find(s *store, p ADSBProvider, icao, tail string
 func serviceURL(base string, path ...string) (string, error) {
 	u, err := url.Parse(base)
 	if err != nil {
-		return "", redactError(err)
+		return "", core.RedactError(err)
 	}
 	for i := range path {
 		path[i] = url.PathEscape(path[i])
@@ -169,14 +170,14 @@ func serviceURL(base string, path ...string) (string, error) {
 	return u.JoinPath(path...).String(), nil //nolint:gosec // each part is escaped above, and the host is from the config
 }
 
-// ask makes one lookup of the v2 API that ADS-B Exchange started and the free
+// Ask makes one lookup of the v2 API that ADS-B Exchange started and the free
 // services copy.
-func (a ADSBProvidersAnnotator) ask(s *store, p ADSBProvider, service adsbService, base, kind, id string) ([]tarEntry, error) {
+func (a ADSBProvidersAnnotator) Ask(s *core.Store, p ADSBProvider, service adsbService, base, kind, id string) ([]tarEntry, error) {
 	address, err := serviceURL(base, "v2", kind, id)
 	if err != nil {
 		return nil, err
 	}
-	req, err := newRequest("GET", address, nil)
+	req, err := core.NewRequest("GET", address, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -189,46 +190,46 @@ func (a ADSBProvidersAnnotator) ask(s *store, p ADSBProvider, service adsbServic
 		req.Header.Set(header, p.APIKey)
 		perDay = service.perDayWithKey
 	}
-	pace := limiterFor(s, base)
+	pace := core.LimiterFor(s, base)
 	// readsb calls the list "ac" here and "aircraft" elsewhere.
 	var reply struct {
 		AC       []json.RawMessage `json:"ac"`
 		Aircraft []json.RawMessage `json:"aircraft"`
 	}
-	_, err = lookup{
-		req: req, lifetime: positionLifetime, nothingLifetime: unseenLifetime,
-		gate: func() error { return pace.wait(adsbInterval, perDay) },
-	}.get(s, func(body []byte) error {
+	_, err = core.Lookup{
+		Req: req, Lifetime: core.PositionLifetime, NothingLifetime: core.UnseenLifetime,
+		Gate: func() error { return pace.Wait(adsbInterval, perDay) },
+	}.Get(s, func(body []byte) error {
 		if err := json.Unmarshal(body, &reply); err != nil {
 			return err
 		}
 		// A list that is there and empty, not one that is missing.
 		if (reply.AC != nil || reply.Aircraft != nil) && len(reply.AC)+len(reply.Aircraft) == 0 {
-			return errNothing
+			return core.ErrNothing
 		}
 		return nil
 	})
 	if err != nil {
-		pace.failed(err)
+		pace.Failed(err)
 		return nil, err
 	}
 	return readEntries(a.Name(), slices.Concat(reply.AC, reply.Aircraft)), nil
 }
 
-func (a ADSBProvidersAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
-	tail := GetAPMessageCommonFieldAsString(m, "TailCode")
-	icao := icaoAddress(GetAPMessageCommonFieldAsString(m, "ICAO"))
-	if icao == "" && outboundID(tail) == "" {
-		log.Debug(Aside("%s: did not find a tail code or ICAO address in message, this is not unusual", a.Name()))
+func (a ADSBProvidersAnnotator) Annotate(s *core.Store, m core.APMessage) (core.APMessage, error) {
+	tail := core.GetAPMessageCommonFieldAsString(m, "TailCode")
+	icao := core.ICAOAddress(core.GetAPMessageCommonFieldAsString(m, "ICAO"))
+	if icao == "" && core.OutboundID(tail) == "" {
+		log.Debug(core.Aside("%s: did not find a tail code or ICAO address in message, this is not unusual", a.Name()))
 		return m, nil
 	}
 	var best foundAircraft
 	var errs error
 	for _, p := range a.Providers {
-		found, err := a.find(s, p, icao, tail)
+		found, err := a.Find(s, p, icao, tail)
 		switch {
-		case errors.Is(err, errRateLimited):
-			log.Debug(Aside("%s: %s: %s, skipping it", a.Name(), p.Name, err))
+		case errors.Is(err, core.ErrRateLimited):
+			log.Debug(core.Aside("%s: %s: %s, skipping it", a.Name(), p.Name, err))
 		case err != nil:
 			errs = errors.Join(errs, fmt.Errorf("%s: %w", p.Name, err))
 		case found.source != nil && (best.source == nil || found.hasPosition()):
@@ -242,23 +243,23 @@ func (a ADSBProvidersAnnotator) Annotate(s *store, m APMessage) (APMessage, erro
 		return m, errs
 	}
 
-	added := FormatAsAPMessage(best.aircraft, a.Name())
+	added := core.FormatAsAPMessage(best.aircraft, a.Name())
 	dropAbsent(added, reflect.TypeFor[TJSONAircraft](), a.Name(), best.source)
 	position, err := positionFields(a.Name(), a.ReferenceGeolocation, best.aircraft.Latitude, best.aircraft.Longitude)
-	MergeAPMessages(added, position)
+	core.MergeAPMessages(added, position)
 	// Only your own tar1090 is known to show what it found.
 	public := ""
-	if best.provider.Name == providerTar1090 {
+	if best.provider.Name == ProviderTar1090 {
 		public = best.provider.PublicURL
 	}
-	MergeAPMessages(added, mapLinks(a.Name(), public, best.aircraft.Hex, best.aircraft.Latitude, best.aircraft.Longitude))
+	core.MergeAPMessages(added, core.MakeMapLinks(a.Name(), public, best.aircraft.Hex, best.aircraft.Latitude, best.aircraft.Longitude))
 	added[a.Name()+".Source"] = best.provider.Name
 	if service, _ := adsbServiceNamed(best.provider.Name); service.credit != "" {
 		added[a.Name()+".Credit"] = service.credit
 	}
 	if a.DatabaseFlags {
-		MergeAPMessages(added, databaseFlagFields(a.Name(), best.source))
+		core.MergeAPMessages(added, databaseFlagFields(a.Name(), best.source))
 	}
-	selectAnnotated(m, added, a.SelectedFields)
-	return MergeAPMessages(m, added), errors.Join(errs, err)
+	core.SelectAnnotated(m, added, a.SelectedFields)
+	return core.MergeAPMessages(m, added), errors.Join(errs, err)
 }

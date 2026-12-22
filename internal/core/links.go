@@ -1,4 +1,4 @@
-package main
+package core
 
 const (
 	FlightAwareRoot          = "https://flightaware.com/live/flight/"

@@ -1,4 +1,4 @@
-package main
+package annotators
 
 import (
 	"bytes"
@@ -16,12 +16,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 )
 
 const (
 	// Put in the Credit field of a hit.
-	watchlistCredit = "plane-alert-db (ODbL) https://github.com/sdr-enthusiasts/plane-alert-db" //nolint:gosec // a credit line, not a credential
+	WatchlistCredit = "plane-alert-db (ODbL) https://github.com/sdr-enthusiasts/plane-alert-db" //nolint:gosec // a credit line, not a credential
 	// The list is under 3 MB today.
 	watchlistLimit = 32 << 20
 	// Used when RefreshHours is unset.
@@ -57,27 +58,31 @@ func (a WatchlistAnnotator) Name() string { return reflect.TypeOf(a).Name() }
 
 func (a WatchlistAnnotator) Configured() bool { return a.Path != "" || a.URL != "" }
 
-func (a WatchlistAnnotator) info() moduleInfo {
-	info := moduleInfo{
-		block:     "Watchlist",
-		required:  nil,
-		addresses: []textSetting{{"URL", a.URL}},
-		fields:    []fieldSetting{{"SelectedFields", a.SelectedFields}},
+func (a WatchlistAnnotator) Info() core.ModuleInfo {
+	info := core.ModuleInfo{
+		Block:     "Watchlist",
+		Required:  nil,
+		Addresses: []core.TextSetting{{Name: "URL", Value: a.URL}},
+		Fields:    []core.FieldSetting{{Name: "SelectedFields", Fields: a.SelectedFields}},
 	}
 	if a.Path != "" && a.URL != "" {
-		info.problems = append(info.problems, errors.New("set either Path or URL of Watchlist, not both"))
+		info.Problems = append(info.Problems, errors.New("set either Path or URL of Watchlist, not both"))
 	}
 	if a.RefreshHours < 0 {
-		info.problems = append(info.problems, errors.New("the Watchlist RefreshHours cannot be negative"))
+		info.Problems = append(info.Problems, errors.New("the Watchlist RefreshHours cannot be negative"))
 	}
 	return info
 }
 
-func (a *WatchlistAnnotator) secrets() []secretSetting { return []secretSetting{{"URL", &a.URL}} }
+func (a *WatchlistAnnotator) Secrets() []core.SecretSetting {
+	return []core.SecretSetting{{Name: "URL", Value: &a.URL}}
+}
 
-func (a WatchlistAnnotator) samples() []any { return []any{watchlistFields{}} }
+func (a WatchlistAnnotator) Samples() []any { return []any{watchlistFields{}} }
 
-func (a WatchlistAnnotator) GetDefaultFields() []string { return fieldNames(a.Name(), a.samples()...) }
+func (a WatchlistAnnotator) GetDefaultFields() []string {
+	return core.FieldNames(a.Name(), a.Samples()...)
+}
 
 // watchlist is a parsed list, by ICAO address and by registration.
 type watchlist struct {
@@ -120,12 +125,12 @@ func parseWatchlist(data []byte) (*watchlist, error) {
 		}
 		entry := &watchlistFields{
 			Hit: true, Operator: get("operator"), Type: get("type"), CMPG: get("cmpg"), Category: get("category"),
-			Tag1: get("tag1"), Tag2: get("tag2"), Tag3: get("tag3"), Link: webLink(get("link")), Credit: watchlistCredit,
+			Tag1: get("tag1"), Tag2: get("tag2"), Tag3: get("tag3"), Link: core.WebLink(get("link")), Credit: WatchlistCredit,
 		}
-		if icao := icaoAddress(get("icao")); icao != "" {
+		if icao := core.ICAOAddress(get("icao")); icao != "" {
 			list.byICAO[icao] = entry
 		}
-		if reg := NormalizeAircraftRegistration(get("registration")); reg != "" {
+		if reg := core.NormalizeAircraftRegistration(get("registration")); reg != "" {
 			list.byRegistration[reg] = entry
 		}
 	}
@@ -158,16 +163,16 @@ func (w *watchlistState) Close() error {
 	return nil
 }
 
-// file is where the list is read from. A downloaded list's name carries a mark
+// File is where the list is read from. A downloaded list's name carries a mark
 // of its address, so that a list from one is never taken for another's.
-func (a WatchlistAnnotator) file() string {
+func (a WatchlistAnnotator) File() string {
 	if a.Path != "" {
-		return besideConfig(a.Path)
+		return core.BesideConfig(a.Path)
 	}
 	name := cmp.Or(a.CacheFile, watchlistCacheFile)
 	ext := filepath.Ext(name)
 	mark := sha256.Sum256([]byte(a.URL))
-	return besideConfig(strings.TrimSuffix(name, ext) + "-" + hex.EncodeToString(mark[:4]) + ext)
+	return core.BesideConfig(strings.TrimSuffix(name, ext) + "-" + hex.EncodeToString(mark[:4]) + ext)
 }
 
 func (a WatchlistAnnotator) refresh() time.Duration {
@@ -177,8 +182,8 @@ func (a WatchlistAnnotator) refresh() time.Duration {
 	return watchlistRefresh
 }
 
-func (a WatchlistAnnotator) read() (*watchlist, error) {
-	data, err := os.ReadFile(a.file())
+func (a WatchlistAnnotator) Read() (*watchlist, error) {
+	data, err := os.ReadFile(a.File())
 	if err != nil {
 		return nil, err
 	}
@@ -189,12 +194,12 @@ func (a WatchlistAnnotator) read() (*watchlist, error) {
 // leaves the copy there was, which is still read.
 func (a WatchlistAnnotator) update() (list *watchlist, err error) {
 	if a.URL != "" {
-		err = fetchDataset(a.URL, a.file(), watchlistLimit, func(b []byte) error {
+		err = FetchDataset(a.URL, a.File(), watchlistLimit, func(b []byte) error {
 			_, err := parseWatchlist(b)
 			return err
 		})
 	}
-	list, readErr := a.read()
+	list, readErr := a.Read()
 	return list, errors.Join(err, readErr)
 }
 
@@ -207,9 +212,9 @@ func (w *watchlistState) current() (*watchlist, error) {
 	var err error
 	// A copy on disk is used at once, whatever its age.
 	if w.list == nil && w.due.IsZero() {
-		if list, readErr := w.source.read(); readErr == nil {
+		if list, readErr := w.source.Read(); readErr == nil {
 			w.list = list
-			if info, statErr := os.Stat(w.source.file()); statErr == nil && w.source.URL != "" {
+			if info, statErr := os.Stat(w.source.File()); statErr == nil && w.source.URL != "" {
 				w.due = info.ModTime().Add(w.source.refresh())
 			} else {
 				w.due = now.Add(w.source.refresh())
@@ -226,7 +231,7 @@ func (w *watchlistState) current() (*watchlist, error) {
 		w.refreshing.Go(func() {
 			list, err := w.source.update()
 			if err != nil {
-				log.Warn(Attention("Watchlist: keeping the list there was: %v", err))
+				log.Warn(core.Attention("Watchlist: keeping the list there was: %v", err))
 			}
 			w.mu.Lock()
 			defer w.mu.Unlock()
@@ -252,21 +257,21 @@ func (w *watchlistState) schedule(list *watchlist, err error) {
 	w.due = time.Now().Add(wait)
 }
 
-func (a WatchlistAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
-	icao := icaoAddress(GetAPMessageCommonFieldAsString(m, "ICAO"))
-	reg := NormalizeAircraftRegistration(GetAPMessageCommonFieldAsString(m, "TailCode"))
+func (a WatchlistAnnotator) Annotate(s *core.Store, m core.APMessage) (core.APMessage, error) {
+	icao := core.ICAOAddress(core.GetAPMessageCommonFieldAsString(m, "ICAO"))
+	reg := core.NormalizeAircraftRegistration(core.GetAPMessageCommonFieldAsString(m, "TailCode"))
 	if icao == "" && reg == "" {
-		return APMessage{}, nil
+		return core.APMessage{}, nil
 	}
-	state := keep(s, watchlistKey{a.Path, a.URL, a.CacheFile, a.RefreshHours}, func() *watchlistState {
+	state := core.Keep(s, watchlistKey{a.Path, a.URL, a.CacheFile, a.RefreshHours}, func() *watchlistState {
 		return &watchlistState{source: a}
 	})
 	list, err := state.current()
 	if list == nil {
-		return APMessage{}, fmt.Errorf("no watchlist: %w", err)
+		return core.APMessage{}, fmt.Errorf("no watchlist: %w", err)
 	}
 	if err != nil {
-		log.Warn(Attention("Watchlist: using the list there was: %v", err))
+		log.Warn(core.Attention("Watchlist: using the list there was: %v", err))
 	}
 	entry := list.byICAO[icao]
 	if entry == nil {
@@ -275,12 +280,12 @@ func (a WatchlistAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
 	if entry == nil {
 		entry = &watchlistFields{}
 	}
-	added := FormatAsAPMessage(*entry, a.Name())
+	added := core.FormatAsAPMessage(*entry, a.Name())
 	for key, value := range added {
 		if value == "" {
 			delete(added, key)
 		}
 	}
-	selectAnnotated(m, added, a.SelectedFields)
+	core.SelectAnnotated(m, added, a.SelectedFields)
 	return added, nil
 }

@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"fmt"
@@ -14,20 +14,20 @@ import (
 // The values of the Translation field. Every message has one.
 const (
 	// The text reads as it is.
-	translationPlain = "plain language"
+	TranslationPlain = "plain language"
 	// A decoder put at least one field of it into words.
-	translationDone = "translated"
+	TranslationDone = "translated"
 	// Neither.
-	translationNone = "untranslated"
+	TranslationNone = "untranslated"
 )
 
 // Characters of a translation, so that one does not crowd out the rest of a
 // post.
-const translatedTextLimit = 1000
+const TranslatedTextLimit = 1000
 
 // decoding is what a message's content says.
 type decoding struct {
-	translation, text      string
+	Translation, Text      string
 	departure, destination string
 	// Times of the flight, as HHMM UTC, by field name.
 	times    map[string]string
@@ -36,11 +36,11 @@ type decoding struct {
 	kind string
 }
 
-// translate works out what a message says. text is as received, with its line
+// Translate works out what a message says. text is as received, with its line
 // endings, which the decoders need. from is who sent it and arinc622 what the
 // receiving decoder's libacars made of it, if anything.
-func translate(label, text, from, arinc622 string) decoding {
-	var result *airframesResult
+func Translate(label, text, from, arinc622 string) decoding {
+	var result *AirframesResult
 	var d decoding
 	decoded := false
 	if strings.TrimSpace(text) != "" {
@@ -51,15 +51,15 @@ func translate(label, text, from, arinc622 string) decoding {
 			d, decoded = airframesDecoding(label, text, r)
 		}
 	}
-	if ats, ok := readATS(from, result, arinc622); ok {
-		d.translation, d.kind = translationDone, ats.kind
+	if ats, ok := ReadATS(from, result, arinc622); ok {
+		d.Translation, d.kind = TranslationDone, ats.Kind
 		// The decoder's own words for an ADS-C report say more, and both
 		// readings of a CPDLC message.
-		if ats.kind == kindCPDLC || !decoded {
-			d.text = strings.Join(ats.lines, "\n")
+		if ats.Kind == KindCPDLC || !decoded {
+			d.Text = strings.Join(ats.Lines, "\n")
 		}
 		if d.position == nil {
-			d.position = ats.position
+			d.position = ats.Position
 		}
 		return d
 	}
@@ -72,12 +72,12 @@ func translate(label, text, from, arinc622 string) decoding {
 		}
 	}
 	if strings.TrimSpace(text) == "" {
-		return decoding{translation: translationNone}
+		return decoding{Translation: TranslationNone}
 	}
 	if isPlainLanguage(label, text) {
-		return decoding{translation: translationPlain}
+		return decoding{Translation: TranslationPlain}
 	}
-	return decoding{translation: translationNone}
+	return decoding{Translation: TranslationNone}
 }
 
 // Dictionary words in a row that make a text read as plain language.
@@ -105,7 +105,7 @@ func isPlainLanguage(label, text string) bool {
 
 // airframesDecoding reports false unless the decoder says it decoded the
 // message and returns at least one field.
-func airframesDecoding(label, text string, result airframesResult) (decoding, bool) {
+func airframesDecoding(label, text string, result AirframesResult) (decoding, bool) {
 	if !result.Decoded || result.Decoder.Level == "none" {
 		return decoding{}, false
 	}
@@ -121,8 +121,8 @@ func airframesDecoding(label, text string, result airframesResult) (decoding, bo
 		return decoding{}, false
 	}
 	d := decoding{
-		translation: translationDone,
-		text:        strings.Join(append([]string{result.Formatted.Description}, lines...), "\n"),
+		Translation: TranslationDone,
+		Text:        strings.Join(append([]string{result.Formatted.Description}, lines...), "\n"),
 		departure:   airportCode(result.Raw["departure_icao"], result.Raw["departure_iata"]),
 		destination: airportCode(result.Raw["arrival_icao"], result.Raw["arrival_iata"]),
 		times:       map[string]string{},
@@ -139,7 +139,7 @@ func airframesDecoding(label, text string, result airframesResult) (decoding, bo
 	}
 	if adsc, ok := result.Raw["adsc"].(map[string]any); ok {
 		if adsc["crc_ok"] == true {
-			d.kind = kindADSC
+			d.kind = KindADSC
 		} else {
 			// The report is damaged, so where it says is not to be trusted.
 			d.position = nil
@@ -167,13 +167,13 @@ func fixDecimalPosition(d *decoding, text string) {
 	if m[3] == "W" {
 		longitude = -longitude
 	}
-	if p := newPosition(latitude, longitude, d.position.Source); p != nil {
+	if p := NewPosition(latitude, longitude, d.position.Source); p != nil {
 		p.AltitudeFeet, d.position = d.position.AltitudeFeet, p
-		d.text = positionLine.ReplaceAllLiteralString(d.text, fmt.Sprintf("Aircraft Position: %s %s, %s %s", m[2], m[1], m[4], m[3]))
+		d.Text = positionLine.ReplaceAllLiteralString(d.Text, fmt.Sprintf("Aircraft Position: %s %s, %s %s", m[2], m[1], m[4], m[3]))
 	}
 }
 
-func airframesPosition(label string, result airframesResult) *Position {
+func airframesPosition(label string, result AirframesResult) *Position {
 	at, _ := result.Raw["position"].(map[string]any)
 	latitude, latitudeOK := at["latitude"].(float64)
 	longitude, longitudeOK := at["longitude"].(float64)
@@ -182,9 +182,9 @@ func airframesPosition(label string, result airframesResult) *Position {
 	}
 	source := "label " + label
 	if result.Decoder.Name == "adsc" {
-		source = kindADSC
+		source = KindADSC
 	}
-	p := newPosition(latitude, longitude, source)
+	p := NewPosition(latitude, longitude, source)
 	if feet, ok := result.Raw["altitude"].(float64); ok && p != nil {
 		p.AltitudeFeet = new(int(math.Round(feet)))
 	}
@@ -203,11 +203,11 @@ func airportCode(codes ...any) string {
 	return ""
 }
 
-// addDecoding adds what the message's content says to its fields. The airports
+// AddDecoding adds what the message's content says to its fields. The airports
 // only fill what the decoder that received the message left empty.
-func addDecoding(m APMessage, d decoding) {
-	m[ACARSProcessorPrefix+"Translation"] = d.translation
-	m[ACARSProcessorPrefix+"TranslatedText"] = trunc(translatedTextLimit, normalizeText(d.text))
+func AddDecoding(m APMessage, d decoding) {
+	m[ACARSProcessorPrefix+"Translation"] = d.Translation
+	m[ACARSProcessorPrefix+"TranslatedText"] = Trunc(TranslatedTextLimit, NormalizeText(d.Text))
 	for name, code := range map[string]string{"DepartureAirport": d.departure, "DestinationAirport": d.destination} {
 		if code != "" && GetAPMessageCommonFieldAsString(m, name) == "" {
 			m[ACARSProcessorPrefix+name] = code
@@ -218,7 +218,7 @@ func addDecoding(m APMessage, d decoding) {
 			m[ACARSProcessorPrefix+name] = value
 		}
 	}
-	addPosition(m, d.position)
+	AddPosition(m, d.position)
 	if d.kind != "" {
 		m[ACARSProcessorPrefix+"Kind"] = d.kind
 	}

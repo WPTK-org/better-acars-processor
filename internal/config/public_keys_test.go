@@ -1,19 +1,23 @@
-package main
+package config_test
 
 import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 // loadError loads contents and returns what stops the program, "" for nothing.
 func loadError(t *testing.T, contents string) string {
 	t.Helper()
-	useConfig(t, Config{})
-	oldPath, oldRegexes := configFilePath, CompiledRegexes
-	t.Cleanup(func() { configFilePath, CompiledRegexes = oldPath, oldRegexes })
-	configFilePath, CompiledRegexes = writeConfig(t, contents), PrecompiledRegex{}
-	if _, err := LoadConfig(); err != nil {
+	testutil.UseConfig(t, config.Config{})
+	oldPath, oldRegexes := core.ConfigFilePath, core.CompiledRegexes
+	t.Cleanup(func() { core.ConfigFilePath, core.CompiledRegexes = oldPath, oldRegexes })
+	core.ConfigFilePath, core.CompiledRegexes = testutil.WriteConfig(t, contents), core.PrecompiledRegex{}
+	if _, err := config.LoadConfig(); err != nil {
 		return err.Error()
 	}
 	return ""
@@ -77,7 +81,7 @@ func TestPublicMergedFromAnAnchor(t *testing.T) {
 		"own before merge":   {"        Public: false\n        <<: *p\n" + body, false},
 		"anchor in receiver": {body + "    Filter: {Builtin: {HasText: true}}\n", false},
 	} {
-		c, _ := loadWarnings(t, anchor+tc.settings)
+		c, _ := testutil.LoadWarnings(t, anchor+tc.settings)
 		if got := c.Steps[0].Send.Webhook.Public; got != tc.public {
 			t.Errorf("%s: Public = %t", name, got)
 		}
@@ -112,7 +116,7 @@ func TestPublicIsNeverQuietlyLost(t *testing.T) {
 		"merge list":           "x-a: &a {" + publicHook + "}\nx-b: &b {" + plainHook + "}\nSteps:\n  - Send:\n      <<: [*a, *b]\n",
 		"nested merge":         "x-a: &a {" + publicHook + "}\nx-b: &b {<<: *a}\nSteps:\n  - Send:\n      <<: *b\n",
 	} {
-		if got := loadError(t, contents); got == "" && !config.Steps[0].Send.Webhook.Public {
+		if got := loadError(t, contents); got == "" && !config.Active.Steps[0].Send.Webhook.Public {
 			t.Errorf("%s: loaded and not Public", name)
 		}
 	}
@@ -138,12 +142,12 @@ func TestKeyProblemsStopTheProgram(t *testing.T) {
 }
 
 func TestAllowWithoutPublicIsReported(t *testing.T) {
-	_, warnings := loadWarnings(t, "Steps:\n  - Send:\n      Webhook: {"+hook+", AllowUnredactedPublic: true}\n")
-	if !containing(warnings, "AllowUnredactedPublic does nothing without Public: true") {
+	_, warnings := testutil.LoadWarnings(t, "Steps:\n  - Send:\n      Webhook: {"+hook+", AllowUnredactedPublic: true}\n")
+	if !testutil.Containing(warnings, "AllowUnredactedPublic does nothing without Public: true") {
 		t.Errorf("warnings %q", warnings)
 	}
-	_, warnings = loadWarnings(t, "Steps:\n  - Send: {"+publicHook+"}\n")
-	if containing(warnings, "does nothing without") {
+	_, warnings = testutil.LoadWarnings(t, "Steps:\n  - Send: {"+publicHook+"}\n")
+	if testutil.Containing(warnings, "does nothing without") {
 		t.Errorf("warnings %q", warnings)
 	}
 }
@@ -151,7 +155,7 @@ func TestAllowWithoutPublicIsReported(t *testing.T) {
 // Resolving a merge changes nothing else about how values are read.
 func TestMergedValuesReadAsWritten(t *testing.T) {
 	read := func(contents string) string {
-		c, _ := loadWarnings(t, contents)
+		c, _ := testutil.LoadWarnings(t, contents)
 		out, err := json.Marshal(c.ACARSProcessorSettings)
 		if err != nil {
 			t.Fatal(err)

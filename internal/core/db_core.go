@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"errors"
@@ -6,8 +6,8 @@ import (
 	gomysql "github.com/go-sql-driver/mysql"
 )
 
-// keptDays is retentionDays for the database settings c.
-func keptDays(c ACARSProcessorDatabaseConfig) int {
+// KeptDays is retentionDays for the database settings c.
+func KeptDays(c ACARSProcessorDatabaseConfig) int {
 	if c.RetentionDays > 0 {
 		return c.RetentionDays
 	}
@@ -18,8 +18,8 @@ func keptDays(c ACARSProcessorDatabaseConfig) int {
 	return 0
 }
 
-// mariaDBDSN checks the connection string and asks for times as time.Time.
-func mariaDBDSN(dsn string) (string, error) {
+// MariaDBDSN checks the connection string and asks for times as time.Time.
+func MariaDBDSN(dsn string) (string, error) {
 	if dsn == "" {
 		return "", errors.New("mariadb specified but connection string is not set")
 	}

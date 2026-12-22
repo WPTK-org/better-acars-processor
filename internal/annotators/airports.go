@@ -1,19 +1,15 @@
-package main
+package annotators
 
 import (
 	"bytes"
-	_ "embed"
 	"encoding/csv"
 	"strconv"
 
+	"github.com/WPTK-org/better-acars-processor/v3/data"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 )
-
-// The open airports of OurAirports (public domain), trimmed by
-// data/ourairports/trim.go. See THIRD_PARTY_DATA.md for the commit.
-//
-//go:embed data/ourairports/airports.csv
-var airportsCSV []byte
 
 type airport struct {
 	ICAO, IATA          string
@@ -31,9 +27,9 @@ type airportKey struct{}
 // broken in a build.
 func loadAirports() airportTable {
 	table := airportTable{map[string]airport{}, map[string]airport{}}
-	rows, err := csv.NewReader(bytes.NewReader(airportsCSV)).ReadAll()
+	rows, err := csv.NewReader(bytes.NewReader(data.AirportsCSV)).ReadAll()
 	if err != nil {
-		log.Error(Attention("unable to read the table of airports: %s", err))
+		log.Error(core.Attention("unable to read the table of airports: %s", err))
 	}
 	for _, row := range rows {
 		// ICAO, IATA, size, name, municipality, country, latitude, longitude.
@@ -55,4 +51,4 @@ func loadAirports() airportTable {
 	return table
 }
 
-func airports(s *store) airportTable { return keep(s, airportKey{}, loadAirports) }
+func airports(s *core.Store) airportTable { return core.Keep(s, airportKey{}, loadAirports) }

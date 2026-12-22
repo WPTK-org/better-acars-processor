@@ -1,4 +1,4 @@
-package main
+package receivers
 
 import (
 	"cmp"
@@ -18,14 +18,15 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/at-wat/mqtt-go"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/net/websocket"
 )
 
 type MQTTReceiver struct {
-	PublicPosting
-	PublicationDelay
+	core.PublicPosting
+	core.PublicationDelay
 	// The broker, which must speak MQTT 3.1.1. Use mqtt:// or, for TLS, mqtts://, with the port.
 	Broker string `jsonschema:"required,example=mqtt://broker:1883" default:"mqtt://broker:1883"`
 	// User name, if the broker asks for one.
@@ -57,7 +58,7 @@ const (
 )
 
 // The first wait before connecting again. Tests lower it.
-var mqttRetryFirst = time.Second
+var MQTTRetryFirst = time.Second
 
 var (
 	mqttSchemes    = []string{"mqtt", "tcp", "mqtts", "tls", "ssl", "ws", "wss"}
@@ -68,10 +69,10 @@ func (m MQTTReceiver) Name() string {
 	return reflect.TypeOf(m).Name()
 }
 
-func (m MQTTReceiver) info() moduleInfo {
-	info := moduleInfo{block: "MQTT", required: []string{"Broker"}}
+func (m MQTTReceiver) Info() core.ModuleInfo {
+	info := core.ModuleInfo{Block: "MQTT", Required: []string{"Broker"}}
 	problem := func(format string, args ...any) {
-		info.problems = append(info.problems, fmt.Errorf(info.block+": "+format, args...))
+		info.Problems = append(info.Problems, fmt.Errorf(info.Block+": "+format, args...))
 	}
 	if m.Broker != "" {
 		// The value is not repeated: it can hold a password.
@@ -94,17 +95,17 @@ func (m MQTTReceiver) info() moduleInfo {
 	return info
 }
 
-func (m *MQTTReceiver) secrets() []secretSetting {
-	return []secretSetting{{"Broker", &m.Broker}, {"Password", &m.Password}}
+func (m *MQTTReceiver) Secrets() []core.SecretSetting {
+	return []core.SecretSetting{{Name: "Broker", Value: &m.Broker}, {Name: "Password", Value: &m.Password}}
 }
 
 func (m MQTTReceiver) Configured() bool {
 	return m.Broker != ""
 }
 
-// mqttKey is one connection: the settings it is made from.
-type mqttKey struct {
-	broker, username, password, clientID, prefix string
+// MQTTKey is one connection: the settings it is made from.
+type MQTTKey struct {
+	Broker, username, password, clientID, Prefix string
 	qos                                          byte
 	homeAssistant                                bool
 }
@@ -112,7 +113,7 @@ type mqttKey struct {
 // mqttClient is a connection to a broker, made at the first send and made again
 // whenever it is lost.
 type mqttClient struct {
-	key    mqttKey
+	key    MQTTKey
 	lock   sync.Mutex
 	closed bool
 	// Set once connecting has started: cancel stops it and done says it has.
@@ -129,15 +130,15 @@ type mqttClient struct {
 	failure atomic.Pointer[error]
 }
 
-func newMQTTClient(key mqttKey) *mqttClient {
+func NewMQTTClient(key MQTTKey) *mqttClient {
 	if key.clientID == "" {
 		key.clientID = fmt.Sprintf("%s-%08x", mqttDefaultPrefix, rand.Uint32()) // #nosec G404 -- a client ID, not a secret
 	}
 	return &mqttClient{key: key, up: make(chan struct{})}
 }
 
-// start starts connecting, if that has not been done.
-func (c *mqttClient) start() error {
+// Start starts connecting, if that has not been done.
+func (c *mqttClient) Start() error {
 	c.lock.Lock()
 	defer c.lock.Unlock()
 	if c.closed {
@@ -147,22 +148,22 @@ func (c *mqttClient) start() error {
 		// Not shutdownContext: the goodbye is sent after that is cancelled.
 		ctx, cancel := context.WithCancel(context.Background())
 		c.cancel, c.done = cancel, make(chan struct{})
-		go c.run(ctx)
+		go c.Run(ctx)
 	}
 	return nil
 }
 
-// run keeps a connection to the broker until ctx is cancelled. The last one is
+// Run keeps a connection to the broker until ctx is cancelled. The last one is
 // left open for Close.
-func (c *mqttClient) run(ctx context.Context) {
+func (c *mqttClient) Run(ctx context.Context) {
 	defer close(c.done)
-	wait := mqttRetryFirst
+	wait := MQTTRetryFirst
 	for ctx.Err() == nil {
 		conn, network, err := c.connect(ctx)
 		if err != nil {
-			err = redactError(err)
+			err = core.RedactError(err)
 			c.failure.Store(&err)
-			log.Debug(Aside("MQTT: unable to connect: %s", err))
+			log.Debug(core.Aside("MQTT: unable to connect: %s", err))
 		} else {
 			connected := time.Now()
 			c.failure.Store(nil)
@@ -177,11 +178,11 @@ func (c *mqttClient) run(ctx context.Context) {
 			c.lock.Lock()
 			c.up = make(chan struct{})
 			c.lock.Unlock()
-			log.Debug(Aside("MQTT: connection lost"))
+			log.Debug(core.Aside("MQTT: connection lost"))
 			// Not at once: a broker that drops each connection, as it does
 			// when two clients share an ID, would be connected to every second.
 			if time.Since(connected) >= mqttSettled {
-				wait = mqttRetryFirst
+				wait = MQTTRetryFirst
 			}
 		}
 		select {
@@ -192,20 +193,20 @@ func (c *mqttClient) run(ctx context.Context) {
 	}
 }
 
-// deadlineConn gives up on a write that the broker does not take, which would
+// DeadlineConn gives up on a write that the broker does not take, which would
 // otherwise hold up every send after it. The deadline is cleared again, as a
 // websocket writes pongs of its own. A write that fails may have sent half a
 // packet, after which the broker reads nothing, so it closes the connection.
-type deadlineConn struct{ net.Conn }
+type DeadlineConn struct{ net.Conn }
 
 // Close bounds what closing writes, such as a websocket's close frame.
-func (d deadlineConn) Close() error {
-	_ = d.SetWriteDeadline(time.Now().Add(dialTimeout))
+func (d DeadlineConn) Close() error {
+	_ = d.SetWriteDeadline(time.Now().Add(core.DialTimeout))
 	return d.Conn.Close()
 }
 
-func (d deadlineConn) Write(b []byte) (int, error) {
-	if err := d.SetWriteDeadline(time.Now().Add(dialTimeout)); err != nil {
+func (d DeadlineConn) Write(b []byte) (int, error) {
+	if err := d.SetWriteDeadline(time.Now().Add(core.DialTimeout)); err != nil {
 		return 0, err
 	}
 	n, err := d.Conn.Write(b)
@@ -273,14 +274,14 @@ func dialMQTT(ctx context.Context, broker string) (*mqtt.BaseClient, net.Conn, e
 
 // connect makes one connection and announces it.
 func (c *mqttClient) connect(ctx context.Context) (*mqtt.BaseClient, net.Conn, error) {
-	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	ctx, cancel := context.WithTimeout(ctx, core.DialTimeout)
 	defer cancel()
-	conn, network, err := dialMQTT(ctx, c.key.broker)
+	conn, network, err := dialMQTT(ctx, c.key.Broker)
 	if err != nil {
 		return nil, nil, err
 	}
 	if n, ok := conn.Transport.(net.Conn); ok {
-		conn.Transport = deadlineConn{n}
+		conn.Transport = DeadlineConn{n}
 	}
 	if c.key.homeAssistant {
 		conn.Handle(mqtt.HandlerFunc(func(m *mqtt.Message) { c.received(conn, m) }))
@@ -304,7 +305,7 @@ func (c *mqttClient) connect(ctx context.Context) (*mqtt.BaseClient, net.Conn, e
 	defer done()
 	if c.key.homeAssistant {
 		if _, err := conn.Subscribe(announce, mqtt.Subscription{Topic: homeAssistantStatus}); err != nil {
-			log.Warn(Attention("MQTT: unable to subscribe to %s: %s", homeAssistantStatus, err))
+			log.Warn(core.Attention("MQTT: unable to subscribe to %s: %s", homeAssistantStatus, err))
 		}
 	}
 	c.announce(announce, conn)
@@ -323,7 +324,7 @@ func watchMQTT(ctx context.Context, conn *mqtt.BaseClient) {
 		case <-conn.Done():
 			return
 		case <-ticker.C:
-			ping, cancel := context.WithTimeout(ctx, dialTimeout)
+			ping, cancel := context.WithTimeout(ctx, core.DialTimeout)
 			err := conn.Ping(ping)
 			cancel()
 			if err != nil && ctx.Err() == nil {
@@ -337,7 +338,7 @@ func watchMQTT(ctx context.Context, conn *mqtt.BaseClient) {
 
 // status is the retained message that says whether we are there.
 func (c *mqttClient) status(state string) *mqtt.Message {
-	return &mqtt.Message{Topic: c.key.prefix + "/status", Payload: []byte(state), QoS: mqtt.QoS(c.key.qos), Retain: true}
+	return &mqtt.Message{Topic: c.key.Prefix + "/status", Payload: []byte(state), QoS: mqtt.QoS(c.key.qos), Retain: true}
 }
 
 // received announces again when Home Assistant says it has started.
@@ -366,7 +367,7 @@ func (c *mqttClient) announce(ctx context.Context, conn *mqtt.BaseClient) {
 	}
 	for _, message := range append(messages, c.status("online")) {
 		if err := conn.Publish(ctx, message); err != nil {
-			log.Warn(Attention("MQTT: unable to publish to %s: %s", message.Topic, err))
+			log.Warn(core.Attention("MQTT: unable to publish to %s: %s", message.Topic, err))
 		}
 	}
 }
@@ -374,23 +375,23 @@ func (c *mqttClient) announce(ctx context.Context, conn *mqtt.BaseClient) {
 // discovery describes an event entity to Home Assistant. The template adds the
 // event type, so that the published message stays as it is.
 func (c *mqttClient) discovery() *mqtt.Message {
-	id := notInDiscovery.ReplaceAllString(c.key.prefix, "_")
+	id := notInDiscovery.ReplaceAllString(c.key.Prefix, "_")
 	// Only texts, which always marshal.
 	payload, _ := json.Marshal(map[string]any{
 		"name":               "Message",
 		"unique_id":          id + "_message",
-		"state_topic":        c.key.prefix + "/message",
+		"state_topic":        c.key.Prefix + "/message",
 		"event_types":        []string{"message"},
 		"value_template":     "{{ dict(value_json, event_type='message') | to_json }}",
-		"availability_topic": c.key.prefix + "/status",
-		"device":             map[string]any{"identifiers": []string{id}, "name": c.key.prefix},
+		"availability_topic": c.key.Prefix + "/status",
+		"device":             map[string]any{"identifiers": []string{id}, "name": c.key.Prefix},
 	})
 	return &mqtt.Message{Topic: homeAssistantPrefix + "/event/" + id + "/config", Payload: payload, QoS: mqtt.QoS(c.key.qos)}
 }
 
 // connection waits for a connection that has been announced.
 func (c *mqttClient) connection(ctx context.Context) (*mqtt.BaseClient, error) {
-	if err := c.start(); err != nil {
+	if err := c.Start(); err != nil {
 		return nil, err
 	}
 	c.lock.Lock()
@@ -409,15 +410,15 @@ func (c *mqttClient) connection(ctx context.Context) (*mqtt.BaseClient, error) {
 	return c.conn, nil
 }
 
-func (c *mqttClient) publish(payload []byte) error {
-	ctx, cancel := context.WithTimeout(shutdownContext, dialTimeout)
+func (c *mqttClient) Publish(payload []byte) error {
+	ctx, cancel := context.WithTimeout(core.ShutdownContext, core.DialTimeout)
 	defer cancel()
 	conn, err := c.connection(ctx)
 	if err != nil {
 		// Nothing was sent.
-		return &RetriableError{Err: fmt.Errorf("not connected to the MQTT broker: %w", err)}
+		return &core.RetriableError{Err: fmt.Errorf("not connected to the MQTT broker: %w", err)}
 	}
-	return conn.Publish(ctx, &mqtt.Message{Topic: c.key.prefix + "/message", Payload: payload, QoS: mqtt.QoS(c.key.qos)})
+	return conn.Publish(ctx, &mqtt.Message{Topic: c.key.Prefix + "/message", Payload: payload, QoS: mqtt.QoS(c.key.qos)})
 }
 
 // Close says goodbye and disconnects.
@@ -460,13 +461,13 @@ func (c *mqttClient) Close() error {
 	return err
 }
 
-func (m MQTTReceiver) Send(s *store, d Delivery) (string, error) {
+func (m MQTTReceiver) Send(s *core.Store, d core.Delivery) (string, error) {
 	payload, err := json.Marshal(d.Message)
 	if err != nil {
 		return "", err
 	}
-	key := mqttKey{m.Broker, m.Username, m.Password, m.ClientID, cmp.Or(m.TopicPrefix, mqttDefaultPrefix), byte(m.QoS), m.HomeAssistant} // #nosec G115 -- loading the config checks that QoS is 0, 1 or 2
-	client := keep(s, key, func() *mqttClient { return newMQTTClient(key) })
-	log.Debug(Content("%s: calling receiver", m.Name()))
-	return "", client.publish(payload)
+	key := MQTTKey{m.Broker, m.Username, m.Password, m.ClientID, cmp.Or(m.TopicPrefix, mqttDefaultPrefix), byte(m.QoS), m.HomeAssistant} // #nosec G115 -- loading the config checks that QoS is 0, 1 or 2
+	client := core.Keep(s, key, func() *mqttClient { return NewMQTTClient(key) })
+	log.Debug(core.Content("%s: calling receiver", m.Name()))
+	return "", client.Publish(payload)
 }

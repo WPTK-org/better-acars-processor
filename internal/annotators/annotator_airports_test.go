@@ -1,13 +1,15 @@
-package main
+package annotators
 
 import (
 	"strings"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
 // Invented texts in the shapes messages take.
 func TestAirportsInText(t *testing.T) {
-	s := newStore()
+	s := core.NewStore()
 	for _, tc := range []struct {
 		text string
 		iata bool
@@ -44,7 +46,7 @@ func TestAirportsInText(t *testing.T) {
 
 func TestAirportsAnnotator(t *testing.T) {
 	a := AirportsAnnotator{Enabled: true}
-	got, err := a.Annotate(newStore(), APMessage{ACARSProcessorPrefix + "MessageText": "KJFK/EGLL"})
+	got, err := a.Annotate(core.NewStore(), core.APMessage{core.ACARSProcessorPrefix + "MessageText": "KJFK/EGLL"})
 	if err != nil || got[a.Name()+".ICAO"] != "KJFK, EGLL" || got[a.Name()+".IATA"] != "JFK, LHR" ||
 		!strings.Contains(got[a.Name()+".Names"].(string), "Heathrow") {
 		t.Errorf("%v %v", got, err)

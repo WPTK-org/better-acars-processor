@@ -1,4 +1,4 @@
-package main
+package annotators
 
 import (
 	"bufio"
@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
 const (
@@ -22,7 +24,7 @@ const (
 
 // The fewest aircraft the database may hold: it has some 600,000. Tests lower
 // it.
-var aircraftDBMinAircraft = 100_000
+var AircraftDBMinAircraft = 100_000
 
 type AircraftDBAnnotator struct {
 	// Add the aircraft's registration, type and database flags from the tar1090-db aircraft database, which is downloaded once a week into the reference data folder. It takes about 30 MB of memory (40 with owners), and about 100 MB while it loads. See THIRD_PARTY_DATA.md.
@@ -35,17 +37,17 @@ type AircraftDBAnnotator struct {
 	SelectedFields []string
 }
 
-func (a AircraftDBAnnotator) info() moduleInfo {
-	return moduleInfo{
-		block:     "AircraftDB",
-		required:  []string{"Enabled"},
-		addresses: []textSetting{{"URL", a.URL}},
-		fields:    []fieldSetting{{"SelectedFields", a.SelectedFields}},
+func (a AircraftDBAnnotator) Info() core.ModuleInfo {
+	return core.ModuleInfo{
+		Block:     "AircraftDB",
+		Required:  []string{"Enabled"},
+		Addresses: []core.TextSetting{{Name: "URL", Value: a.URL}},
+		Fields:    []core.FieldSetting{{Name: "SelectedFields", Fields: a.SelectedFields}},
 	}
 }
 
-func (a *AircraftDBAnnotator) secrets() []secretSetting {
-	return []secretSetting{{"URL", &a.URL}}
+func (a *AircraftDBAnnotator) Secrets() []core.SecretSetting {
+	return []core.SecretSetting{{Name: "URL", Value: &a.URL}}
 }
 
 func (a AircraftDBAnnotator) Name() string {
@@ -57,10 +59,10 @@ func (a AircraftDBAnnotator) Configured() bool {
 }
 
 func (a AircraftDBAnnotator) GetDefaultFields() []string {
-	return fieldNames(a.Name(), a.samples()...)
+	return core.FieldNames(a.Name(), a.Samples()...)
 }
 
-type aircraftDBFields struct {
+type AircraftDBFields struct {
 	Registration string
 	ICAO         string
 	TypeCode     string
@@ -73,37 +75,37 @@ type aircraftDBFields struct {
 	LADD         bool
 }
 
-func (a AircraftDBAnnotator) samples() []any {
-	return []any{aircraftDBFields{}}
+func (a AircraftDBAnnotator) Samples() []any {
+	return []any{AircraftDBFields{}}
 }
 
 // One dataset for each address, whatever IncludeOwner says: two would write the
 // same copy, and one of them would go on with the old data.
 type aircraftDBKey struct{ url string }
 
-func (a AircraftDBAnnotator) data(s *store) *dataset[refTable] {
+func (a AircraftDBAnnotator) Data(s *core.Store) *dataset[RefTable] {
 	address := a.URL
 	if address == "" {
 		address = aircraftDBURL
 	}
-	return keep(s, aircraftDBKey{address}, func() *dataset[refTable] {
+	return core.Keep(s, aircraftDBKey{address}, func() *dataset[RefTable] {
 		// Owners are read if any step wants them; Annotate leaves them out for
 		// the others.
-		owner := a.IncludeOwner || slices.ContainsFunc(annotateSteps(), func(step AnnotateStep) bool {
+		owner := a.IncludeOwner || slices.ContainsFunc(AnnotateSteps(), func(step AnnotateStep) bool {
 			return step.AircraftDB.Enabled && step.AircraftDB.IncludeOwner
 		})
-		return startDataset(datasetSource{
-			name: a.Name(), url: address, cacheName: "aircraft.csv.gz",
-			refresh: 7 * 24 * time.Hour, maxBytes: aircraftDBMaxBytes,
-		}, func(path string) (*refTable, error) { return readAircraftDB(path, owner) })
+		return StartDataset(DatasetSource{
+			Name: a.Name(), URL: address, CacheName: "aircraft.csv.gz",
+			Refresh: 7 * 24 * time.Hour, MaxBytes: aircraftDBMaxBytes,
+		}, func(path string) (*RefTable, error) { return ReadAircraftDB(path, owner) })
 	})
 }
 
-func (a AircraftDBAnnotator) start(s *store) { a.data(s) }
+func (a AircraftDBAnnotator) Start(s *core.Store) { a.Data(s) }
 
-// readAircraftDB reads tar1090-db's aircraft.csv.gz: lines of
+// ReadAircraftDB reads tar1090-db's aircraft.csv.gz: lines of
 // ICAO;REGISTRATION;TYPE;FLAGS;DESCRIPTION;YEAR;OWNER;
-func readAircraftDB(path string, owner bool) (*refTable, error) {
+func ReadAircraftDB(path string, owner bool) (*RefTable, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -113,8 +115,8 @@ func readAircraftDB(path string, owner bool) (*refTable, error) {
 	if err != nil {
 		return nil, err
 	}
-	table := &refTable{}
-	lines := bufio.NewScanner(&boundedReader{unpacked, aircraftDBMaxUnpacked})
+	table := &RefTable{}
+	lines := bufio.NewScanner(&BoundedReader{unpacked, aircraftDBMaxUnpacked})
 	for lines.Scan() {
 		row := strings.Split(lines.Text(), ";")
 		if len(row) < 7 {
@@ -129,29 +131,29 @@ func readAircraftDB(path string, owner bool) (*refTable, error) {
 		if owner {
 			name = row[6]
 		}
-		table.add(hex, row[1], row[2], row[3], row[4], row[5], name)
+		table.Add(hex, row[1], row[2], row[3], row[4], row[5], name)
 	}
 	if err := lines.Err(); err != nil {
 		return nil, err
 	}
-	if n := table.size(); n < aircraftDBMinAircraft {
-		return nil, fmt.Errorf("it holds too few aircraft: %d, expected %d or more", n, aircraftDBMinAircraft)
+	if n := table.Size(); n < AircraftDBMinAircraft {
+		return nil, fmt.Errorf("it holds too few aircraft: %d, expected %d or more", n, AircraftDBMinAircraft)
 	}
-	table.index()
+	table.Index()
 	return table, nil
 }
 
-func (a AircraftDBAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
-	table := a.data(s).get()
+func (a AircraftDBAnnotator) Annotate(s *core.Store, m core.APMessage) (core.APMessage, error) {
+	table := a.Data(s).Get()
 	if table == nil {
 		return m, nil
 	}
-	row, hex := table.find(GetAPMessageCommonFieldAsString(m, "ICAO"),
-		outboundID(GetAPMessageCommonFieldAsString(m, "TailCode")))
+	row, hex := table.Find(core.GetAPMessageCommonFieldAsString(m, "ICAO"),
+		core.OutboundID(core.GetAPMessageCommonFieldAsString(m, "TailCode")))
 	if row == nil {
 		return m, nil
 	}
-	found := aircraftDBFields{
+	found := AircraftDBFields{
 		Registration: row[0], ICAO: icaoFromNumber(hex), TypeCode: row[1],
 		Description: row[3], Year: row[4], Owner: row[5],
 	}
@@ -162,17 +164,17 @@ func (a AircraftDBAnnotator) Annotate(s *store, m APMessage) (APMessage, error) 
 	for i, flag := range []*bool{&found.Military, &found.Interesting, &found.PIA, &found.LADD} {
 		*flag = i < len(row[2]) && row[2][i] == '1'
 	}
-	return addFields(m, found, a.Name(), a.SelectedFields), nil
+	return AddFields(m, found, a.Name(), a.SelectedFields), nil
 }
 
-// addFields adds what an annotator found, without the values that are empty.
-func addFields(m APMessage, found any, annotator string, selected []string) APMessage {
-	added := FormatAsAPMessage(found, annotator)
+// AddFields adds what an annotator found, without the values that are empty.
+func AddFields(m core.APMessage, found any, annotator string, selected []string) core.APMessage {
+	added := core.FormatAsAPMessage(found, annotator)
 	for key, value := range added {
 		if value == "" {
 			delete(added, key)
 		}
 	}
-	selectAnnotated(m, added, selected)
-	return MergeAPMessages(m, added)
+	core.SelectAnnotated(m, added, selected)
+	return core.MergeAPMessages(m, added)
 }

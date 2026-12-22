@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"fmt"
@@ -6,14 +6,17 @@ import (
 	"net"
 	"net/http"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
 // Shorter than the time the Dockerfile's HEALTHCHECK allows.
 const healthTimeout = 5 * time.Second
 
-// healthURL is where the program that listens on address answers for its
+// HealthURL is where the program that listens on address answers for its
 // health, from the same machine.
-func healthURL(address string) (string, error) {
+func HealthURL(address string) (string, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return "", err
@@ -24,20 +27,20 @@ func healthURL(address string) (string, error) {
 	return "http://" + net.JoinHostPort(host, port) + "/healthz", nil
 }
 
-// healthcheck asks the running program for its /healthz and returns the exit
+// Healthcheck asks the running program for its /healthz and returns the exit
 // code: 1 only when it answers that it is unhealthy, or not at all. Without an
 // HTTP server, or a config to find it in, there is nothing to ask.
-func healthcheck(out io.Writer) int {
-	if _, err := LoadConfig(); err != nil {
+func Healthcheck(out io.Writer) int {
+	if _, err := config.LoadConfig(); err != nil {
 		_, _ = fmt.Fprintln(out, "not checked: the config cannot be read:", err)
 		return 0
 	}
-	address := Settings.HTTPServer.Address
+	address := core.Settings.HTTPServer.Address
 	if address == "" {
 		_, _ = fmt.Fprintln(out, "not checked: HTTPServer.Address is not set")
 		return 0
 	}
-	url, err := healthURL(address)
+	url, err := HealthURL(address)
 	if err != nil {
 		_, _ = fmt.Fprintln(out, "unhealthy: HTTPServer.Address:", err)
 		return 1

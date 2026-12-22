@@ -1,4 +1,4 @@
-package main
+package receivers_test
 
 import (
 	"encoding/json"
@@ -8,14 +8,19 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 // One login serves every post; an expired session is renewed, or made again.
 func TestBlueskyReceiver(t *testing.T) {
-	f := newFakeServer(t)
+	f := testutil.NewFakeServer(t)
 	var expire, refreshFails bool
 	logins := 0
-	f.respond = func(w http.ResponseWriter, r *http.Request) {
+	f.Respond = func(w http.ResponseWriter, r *http.Request) {
 		method := strings.TrimPrefix(r.URL.Path, "/xrpc/com.atproto.")
 		switch {
 		case method == "server.createSession":
@@ -31,16 +36,16 @@ func TestBlueskyReceiver(t *testing.T) {
 			_, _ = io.WriteString(w, `{"uri":"at://did:plc:made-up/app.bsky.feed.post/3kabc"}`)
 		}
 	}
-	r := BlueskyReceiver{Service: f.URL + "/", Identifier: "made-up.example", AppPassword: "made-up"}
-	state := newStore()
-	m := receivedMessage()
-	m[ACARSProcessorPrefix+"MessageText"] = "@someone " + strings.Repeat("é", 400)
-	id, err := r.Send(state, Delivery{Message: m})
+	r := receivers.BlueskyReceiver{Service: f.URL + "/", Identifier: "made-up.example", AppPassword: "made-up"}
+	state := core.NewStore()
+	m := testutil.ReceivedMessage()
+	m[core.ACARSProcessorPrefix+"MessageText"] = "@someone " + strings.Repeat("é", 400)
+	id, err := r.Send(state, core.Delivery{Message: m})
 	if err != nil || id != "3kabc" {
 		t.Fatalf("%q, %v", id, err)
 	}
 	expire = true
-	if err := send(r, state, receivedMessage()); err != nil {
+	if err := testutil.Send(r, state, testutil.ReceivedMessage()); err != nil {
 		t.Fatal(err)
 	}
 	expire, refreshFails = true, true
@@ -48,7 +53,7 @@ func TestBlueskyReceiver(t *testing.T) {
 		t.Fatal(err)
 	}
 	var calls []string
-	for _, request := range f.all() {
+	for _, request := range f.All() {
 		calls = append(calls, strings.TrimPrefix(request.Path, "/xrpc/com.atproto.")+" "+request.Header.Get("Authorization"))
 	}
 	want := []string{
@@ -70,7 +75,7 @@ func TestBlueskyReceiver(t *testing.T) {
 		Repo, Collection string
 		Record           struct{ Text, CreatedAt string }
 	}
-	if err := json.Unmarshal([]byte(f.all()[1].Body), &post); err != nil {
+	if err := json.Unmarshal([]byte(f.All()[1].Body), &post); err != nil {
 		t.Fatal(err)
 	}
 	if post.Repo != "did:plc:made-up" || post.Collection != "app.bsky.feed.post" || post.Record.CreatedAt == "" ||
@@ -83,12 +88,12 @@ func TestBlueskyReceiver(t *testing.T) {
 }
 
 func TestBlueskyLoginRefused(t *testing.T) {
-	f := newFakeServer(t)
-	f.respond = func(w http.ResponseWriter, _ *http.Request) {
+	f := testutil.NewFakeServer(t)
+	f.Respond = func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = io.WriteString(w, `{"error":"AuthenticationRequired"}`)
 	}
-	err := send(BlueskyReceiver{Service: f.URL, Identifier: "a", AppPassword: "made-up-secret"}, newStore(), receivedMessage())
+	err := testutil.Send(receivers.BlueskyReceiver{Service: f.URL, Identifier: "a", AppPassword: "made-up-secret"}, core.NewStore(), testutil.ReceivedMessage())
 	if err == nil || !strings.Contains(err.Error(), "AuthenticationRequired") || strings.Contains(err.Error(), "made-up-secret") {
 		t.Errorf("%v", err)
 	}
@@ -96,21 +101,21 @@ func TestBlueskyLoginRefused(t *testing.T) {
 
 // A login that may work a moment later is tried again: nothing was posted.
 func TestBlueskyLoginIsRetried(t *testing.T) {
-	noRetryWait(t)
-	useConfig(t, Config{})
-	f := newFakeServer(t)
-	f.respond = func(w http.ResponseWriter, _ *http.Request) {
-		if len(f.all()) == 1 {
+	testutil.NoRetryWait(t)
+	testutil.UseConfig(t, config.Config{})
+	f := testutil.NewFakeServer(t)
+	f.Respond = func(w http.ResponseWriter, _ *http.Request) {
+		if len(f.All()) == 1 {
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
 		_, _ = io.WriteString(w, `{"accessJwt":"a","refreshJwt":"r","did":"did:plc:made-up","uri":"at://did:plc:made-up/app.bsky.feed.post/3kabc"}`)
 	}
-	r := BlueskyReceiver{Service: f.URL, Identifier: "a", AppPassword: "made-up"}
-	if err := sendTo(newStore(), &r, Delivery{Message: receivedMessage(), Step: 1}); err != nil {
+	r := receivers.BlueskyReceiver{Service: f.URL, Identifier: "a", AppPassword: "made-up"}
+	if err := receivers.SendTo(core.NewStore(), &r, core.Delivery{Message: testutil.ReceivedMessage(), Step: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(f.all()); n != 3 {
+	if n := len(f.All()); n != 3 {
 		t.Errorf("%d requests, want two logins and a post", n)
 	}
 }
@@ -118,26 +123,26 @@ func TestBlueskyLoginIsRetried(t *testing.T) {
 // A refused password is not tried again with every message: servers allow few
 // logins.
 func TestBlueskyRefusedLoginIsRemembered(t *testing.T) {
-	f := newFakeServer(t)
-	f.respond = func(w http.ResponseWriter, _ *http.Request) {
+	f := testutil.NewFakeServer(t)
+	f.Respond = func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = io.WriteString(w, `{"error":"AuthenticationRequired"}`)
 	}
-	r := BlueskyReceiver{Service: f.URL, Identifier: "a", AppPassword: "made-up"}
-	state := newStore()
+	r := receivers.BlueskyReceiver{Service: f.URL, Identifier: "a", AppPassword: "made-up"}
+	state := core.NewStore()
 	for range 3 {
-		if err := send(r, state, receivedMessage()); err == nil || !strings.Contains(err.Error(), "AuthenticationRequired") {
+		if err := testutil.Send(r, state, testutil.ReceivedMessage()); err == nil || !strings.Contains(err.Error(), "AuthenticationRequired") {
 			t.Fatalf("%v", err)
 		}
 	}
-	if n := len(f.all()); n != 1 {
+	if n := len(f.All()); n != 1 {
 		t.Errorf("%d logins, want 1", n)
 	}
 	// Once the cooldown is over.
-	session := keep(state, blueskyKey{f.URL, "a", "made-up"}, func() *blueskySession { return nil })
-	session.refusedUntil = time.Now()
-	_ = send(r, state, receivedMessage())
-	if n := len(f.all()); n != 2 {
+	session := core.Keep(state, receivers.BlueskyKey{Service: f.URL, Identifier: "a", Password: "made-up"}, func() *receivers.BlueskySession { return nil })
+	session.RefusedUntil = time.Now()
+	_ = testutil.Send(r, state, testutil.ReceivedMessage())
+	if n := len(f.All()); n != 2 {
 		t.Errorf("%d logins, want 2", n)
 	}
 }
@@ -145,8 +150,8 @@ func TestBlueskyRefusedLoginIsRemembered(t *testing.T) {
 // The server says a delete worked whether or not there was a post, so it is
 // looked for first.
 func TestBlueskyDeleteMissingPost(t *testing.T) {
-	f := newFakeServer(t)
-	f.respond = func(w http.ResponseWriter, r *http.Request) {
+	f := testutil.NewFakeServer(t)
+	f.Respond = func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, ".getRecord") {
 			q := r.URL.Query()
 			if r.Method != http.MethodGet || q.Get("repo") != "did:plc:made-up" || q.Get("collection") != "app.bsky.feed.post" || q.Get("rkey") != "3gone" {
@@ -158,11 +163,11 @@ func TestBlueskyDeleteMissingPost(t *testing.T) {
 		}
 		_, _ = io.WriteString(w, `{"accessJwt":"a","refreshJwt":"r","did":"did:plc:made-up"}`)
 	}
-	err := BlueskyReceiver{Service: f.URL, Identifier: "a", AppPassword: "made-up"}.Delete(newStore(), "3gone")
+	err := receivers.BlueskyReceiver{Service: f.URL, Identifier: "a", AppPassword: "made-up"}.Delete(core.NewStore(), "3gone")
 	if err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Errorf("%v", err)
 	}
-	if n := len(f.all()); n != 2 {
+	if n := len(f.All()); n != 2 {
 		t.Errorf("%d requests, want a login and a look", n)
 	}
 }

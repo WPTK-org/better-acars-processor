@@ -1,4 +1,4 @@
-package main
+package app_test
 
 import (
 	"os"
@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 	"gorm.io/gorm"
 )
 
@@ -21,10 +24,10 @@ func backups(t *testing.T, database string) []string {
 
 // A database is backed up before its schema changes, and only then (R32).
 func TestDatabaseBackupBeforeSchemaChange(t *testing.T) {
-	path := copyFixtureDB(t)
-	openDB(t, path)
+	path := testutil.CopyFixtureDB(t)
+	testutil.OpenDB(t, path)
 	before := map[string]int{"acars_messages": 5, "vdlm2_messages": 3}
-	if err := migrate(); err != nil {
+	if err := app.Migrate(); err != nil {
 		t.Fatal(err)
 	}
 	for table, want := range before {
@@ -44,7 +47,7 @@ func TestDatabaseBackupBeforeSchemaChange(t *testing.T) {
 		t.Errorf("backup mode = %v, want 0600", info.Mode().Perm())
 	}
 	// A second start changes nothing.
-	if err := migrate(); err != nil {
+	if err := app.Migrate(); err != nil {
 		t.Fatal(err)
 	}
 	if again := backups(t, path); len(again) != 1 {
@@ -52,13 +55,13 @@ func TestDatabaseBackupBeforeSchemaChange(t *testing.T) {
 	}
 
 	// The backup holds the old database.
-	openDB(t, found[0])
+	testutil.OpenDB(t, found[0])
 	for table, want := range before {
 		if got := len(allRows(t, table)); got != want {
 			t.Errorf("backup %s has %d rows, want %d", table, got, want)
 		}
 	}
-	if db.Migrator().HasColumn(ACARSMessage{}, "has_acars") {
+	if core.DB.Migrator().HasColumn(core.ACARSMessage{}, "has_acars") {
 		t.Error("the backup has a new column")
 	}
 }
@@ -66,10 +69,10 @@ func TestDatabaseBackupBeforeSchemaChange(t *testing.T) {
 // The copy is made under another name, so that a stop part way through leaves
 // no unfinished file that looks like a backup.
 func TestDatabaseBackupIsRenamedWhenDone(t *testing.T) {
-	path := copyFixtureDB(t)
-	openDB(t, path)
+	path := testutil.CopyFixtureDB(t)
+	testutil.OpenDB(t, path)
 	var target string
-	err := db.Callback().Raw().After("gorm:raw").Register("test:target", func(tx *gorm.DB) {
+	err := core.DB.Callback().Raw().After("gorm:raw").Register("test:target", func(tx *gorm.DB) {
 		if strings.HasPrefix(tx.Statement.SQL.String(), "VACUUM INTO") {
 			target, _ = tx.Statement.Vars[0].(string)
 		}
@@ -77,7 +80,7 @@ func TestDatabaseBackupIsRenamedWhenDone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := migrate(); err != nil {
+	if err := app.Migrate(); err != nil {
 		t.Fatal(err)
 	}
 	// SQLite names the database in full, which on Windows need not be spelled as
@@ -101,9 +104,9 @@ func TestDatabaseBackupIsRenamedWhenDone(t *testing.T) {
 
 func TestNewDatabaseIsNotBackedUp(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "messages.db")
-	openDB(t, path)
+	testutil.OpenDB(t, path)
 	for range 2 {
-		if err := migrate(); err != nil {
+		if err := app.Migrate(); err != nil {
 			t.Fatal(err)
 		}
 	}

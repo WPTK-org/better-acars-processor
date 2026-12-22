@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"io"
@@ -7,41 +7,41 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-// store is what the modules remember from one message to the next: caches,
+// Store is what the modules remember from one message to the next: caches,
 // rate limits and clients. A run makes one at the start and closes it at
 // shutdown.
-type store struct {
+type Store struct {
 	lock sync.Mutex
-	kept map[any]any
+	Kept map[any]any
 	// The delayed receivers' queues.
-	delays map[delayKey]*delayQueue
+	Delays map[DelayKey]*DelayQueue
 	closed bool
 }
 
-func newStore() *store {
-	return &store{kept: map[any]any{}, delays: map[delayKey]*delayQueue{}}
+func NewStore() *Store {
+	return &Store{Kept: map[any]any{}, Delays: map[DelayKey]*DelayQueue{}}
 }
 
-// keep returns what s holds under key, made on first use. Each module has its
+// Keep returns what s holds under key, made on first use. Each module has its
 // own type of key, so that modules cannot reach each other's state.
-func keep[T any](s *store, key any, make func() T) T {
+func Keep[T any](s *Store, key any, make func() T) T {
 	s.lock.Lock()
 	defer s.lock.Unlock()
-	value, ok := s.kept[key]
+	value, ok := s.Kept[key]
 	if !ok {
 		value = make()
-		s.kept[key] = value
+		s.Kept[key] = value
 	}
 	return value.(T)
 }
 
-// close stops the delayed sends, closes what was kept and can be, forgets
+// Close stops the delayed sends, closes what was kept and can be, forgets
 // everything and drops the connections kept open for reuse.
-func (s *store) close() {
+func (s *Store) Close() {
 	s.lock.Lock()
 	s.closed = true
-	delays := s.delays
-	s.delays = map[delayKey]*delayQueue{}
+	delays := s.Delays
+	s.Delays = map[DelayKey]*DelayQueue{}
 	s.lock.Unlock()
 	// First, and without the lock: a send in progress uses what is kept.
 	// All are told before any is waited for, so that none goes on sending.
@@ -55,13 +55,13 @@ func (s *store) close() {
 	stopping.Wait()
 
 	s.lock.Lock()
-	kept := s.kept
-	s.kept = map[any]any{}
+	kept := s.Kept
+	s.Kept = map[any]any{}
 	s.lock.Unlock()
 	// Again, all are told before any is waited for, so that the waits overlap.
 	for _, value := range kept {
-		if h, ok := value.(interface{ halt() }); ok {
-			h.halt()
+		if h, ok := value.(interface{ Halt() }); ok {
+			h.Halt()
 		}
 	}
 	var closing sync.WaitGroup
@@ -71,7 +71,7 @@ func (s *store) close() {
 		}
 	}
 	closing.Wait()
-	httpClient.CloseIdleConnections()
+	HTTPClient.CloseIdleConnections()
 }
 
 func closeKept(c io.Closer) {

@@ -1,35 +1,44 @@
-package main
+package app_test
 
 import (
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 // Saved traffic is old: the age and duplicate filters go by the time each
 // message was recorded, not the clock. Nothing is sent or looked up, and the
 // configured database is not touched.
 func TestReplay(t *testing.T) {
-	server := newFakeServer(t)
+	server := testutil.NewFakeServer(t)
 	database := filepath.Join(t.TempDir(), "messages.db")
-	useConfig(t, Config{
-		ACARSProcessorSettings: ACARSProcessorSettings{Database: ACARSProcessorDatabaseConfig{Enabled: true, SQLiteDatabasePath: database}},
-		Steps: []ProcessingStep{
-			{Filter: FilterStep{Builtin: BuiltinFilter{MaxAgeSeconds: 300, DuplicateWindowSeconds: 60, duplicates: newDuplicateMemory()}}},
-			{Annotate: AnnotateStep{Tar1090: Tar1090Annotator{URL: server.URL}}},
-			{Send: ReceiverStep{Webhook: WebHookReceiver{URL: server.URL, PayloadGoTemplate: "x"}}},
+	testutil.UseConfig(t, config.Config{
+		ACARSProcessorSettings: core.ACARSProcessorSettings{Database: core.ACARSProcessorDatabaseConfig{Enabled: true, SQLiteDatabasePath: database}},
+		Steps: []config.ProcessingStep{
+			{Filter: filters.FilterStep{Builtin: filters.BuiltinFilter{MaxAgeSeconds: 300, DuplicateWindowSeconds: 60}}},
+			{Annotate: annotators.AnnotateStep{Tar1090: annotators.Tar1090Annotator{URL: server.URL}}},
+			{Send: receivers.ReceiverStep{Webhook: receivers.WebHookReceiver{URL: server.URL, PayloadGoTemplate: "x"}}},
 		},
 	})
-	oldDB, oldPath := db, sqlitePath
+	config.Active.Steps[0].Filter.InitMemory()
+	oldDB, oldPath := core.DB, core.SqlitePath
 	t.Cleanup(func() {
-		sqlDB, err := db.DB()
+		sqlDB, err := core.DB.DB()
 		if err == nil {
 			_ = sqlDB.Close()
 		}
-		db, sqlitePath = oldDB, oldPath
+		core.DB, core.SqlitePath = oldDB, oldPath
 	})
-	resetStats(t)
+	testutil.ResetStats(t)
 	input := filepath.Join(t.TempDir(), "saved.jsonl")
 	lines := []string{
 		`{"timestamp":1600000000,"label":"H1","tail":"N00001","text":"SECRET ONE"}`,
@@ -45,7 +54,7 @@ func TestReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out strings.Builder
-	if code := replay(input, &out); code != 0 {
+	if code := app.Replay(input, &out); code != 0 {
 		t.Fatalf("exit %d\n%s", code, out.String())
 	}
 	for _, want := range []string{
@@ -60,7 +69,7 @@ func TestReplay(t *testing.T) {
 	if strings.Contains(out.String(), "SECRET") {
 		t.Errorf("totals hold message text:\n%s", out.String())
 	}
-	if got := server.all(); len(got) != 0 {
+	if got := server.All(); len(got) != 0 {
 		t.Errorf("made %d requests", len(got))
 	}
 	if _, err := os.Stat(database); !os.IsNotExist(err) {
@@ -70,16 +79,16 @@ func TestReplay(t *testing.T) {
 
 // A dry run filters and annotates as usual but sends nothing.
 func TestDryRunSendsNothing(t *testing.T) {
-	server := newFakeServer(t)
-	useConfig(t, Config{Steps: []ProcessingStep{
-		{Send: ReceiverStep{Webhook: WebHookReceiver{URL: server.URL, PayloadGoTemplate: "x"}}},
+	server := testutil.NewFakeServer(t)
+	testutil.UseConfig(t, config.Config{Steps: []config.ProcessingStep{
+		{Send: receivers.ReceiverStep{Webhook: receivers.WebHookReceiver{URL: server.URL, PayloadGoTemplate: "x"}}},
 	}})
-	resetStats(t)
-	p := newPipeline(config.Steps, newStore())
-	p.noSend = true
-	m := ACARSMessage{MessageText: "MADE UP"}
-	p.process(APMessageQeueueItem{Message: &m, APMessage: m.Prepare()})
-	if got := server.all(); len(got) != 0 || wouldSend.snapshot()["WebHookReceiver"] != 1 {
-		t.Errorf("made %d requests, would send %v", len(got), wouldSend.snapshot())
+	testutil.ResetStats(t)
+	p := app.NewPipeline(config.Active.Steps, core.NewStore())
+	p.NoSend = true
+	m := core.ACARSMessage{MessageText: "MADE UP"}
+	p.Process(core.APMessageQeueueItem{Message: &m, APMessage: m.Prepare()})
+	if got := server.All(); len(got) != 0 || app.WouldSend.Snapshot()["WebHookReceiver"] != 1 {
+		t.Errorf("made %d requests, would send %v", len(got), app.WouldSend.Snapshot())
 	}
 }

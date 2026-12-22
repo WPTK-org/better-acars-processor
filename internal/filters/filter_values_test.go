@@ -1,12 +1,14 @@
-package main
+package filters
 
 import (
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
 func TestSignalLevelZeroIsNotReported(t *testing.T) {
-	p := ACARSProcessorPrefix
-	m := APMessage{p + "SignalLeveldB": 0.0}
+	p := core.ACARSProcessorPrefix
+	m := core.APMessage{p + "SignalLeveldB": 0.0}
 	for name, f := range map[string]BuiltinFilter{
 		"expression": {Expression: "SignalLeveldB < -10 or SignalLeveldB >= -10"},
 		"field":      {Fields: []FieldCondition{{Field: p + "SignalLeveldB", Op: "gt", Value: "-20"}}},
@@ -19,7 +21,7 @@ func TestSignalLevelZeroIsNotReported(t *testing.T) {
 }
 
 func TestFieldsCompareNumbersAsNumbers(t *testing.T) {
-	m := APMessage{"x.Frequency": 136.95, "x.Text": "A1"}
+	m := core.APMessage{"x.Frequency": 136.95, "x.Text": "A1"}
 	for name, c := range map[string]struct {
 		condition FieldCondition
 		drop      bool

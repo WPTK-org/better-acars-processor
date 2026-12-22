@@ -1,10 +1,13 @@
-package main
+package config
 
 import (
 	"errors"
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
 )
 
 // DigestConfig is a summary of what was received, sent on a schedule.
@@ -17,7 +20,7 @@ type DigestConfig struct {
 	Weekday string `json:",omitempty" jsonschema:"enum=Monday,enum=Tuesday,enum=Wednesday,enum=Thursday,enum=Friday,enum=Saturday,enum=Sunday,default=Monday" default:"Monday"`
 	// The receivers the digest goes to, under Send, set up as those of a step are. Its text is in ACARSProcessor.MessageText.
 	// Left out of config_all_options.yaml, where the steps show every receiver.
-	Send ReceiverStep `json:",omitempty" yaml:"-"`
+	Send receivers.ReceiverStep `json:",omitempty" yaml:"-"`
 }
 
 // checkDigest reports what cannot work about the digest. Its receivers are
@@ -27,7 +30,7 @@ func checkDigest(c Config) (errs error) {
 	fail := func(format string, args ...any) {
 		errs = errors.Join(errs, fmt.Errorf("digest: "+format, args...))
 	}
-	configured := slices.ContainsFunc(d.Send.modules(), Receiver.Configured)
+	configured := slices.ContainsFunc(d.Send.Modules(), core.Receiver.Configured)
 	if d.Schedule == "" {
 		if configured {
 			fail("Schedule is not set, use daily or weekly")
@@ -59,7 +62,7 @@ func checkDigest(c Config) (errs error) {
 	if d.Schedule == "weekly" {
 		need = 8
 	}
-	if days := keptDays(database); days > 0 && days < need {
+	if days := core.KeptDays(database); days > 0 && days < need {
 		fail("a %s digest needs %d days of messages, and only %d are kept: raise Database.RetentionDays", d.Schedule, need, days)
 	}
 	return errs
@@ -84,8 +87,8 @@ func (d DigestConfig) runAt(date time.Time, zone *time.Location) time.Time {
 	return run
 }
 
-// next is the first time after after that a digest is due.
-func (d DigestConfig) next(after time.Time, zone *time.Location) time.Time {
+// Next is the first time after after that a digest is due.
+func (d DigestConfig) Next(after time.Time, zone *time.Location) time.Time {
 	weekday, ok := weekdays[d.Weekday]
 	if !ok {
 		weekday = time.Monday
@@ -99,9 +102,9 @@ func (d DigestConfig) next(after time.Time, zone *time.Location) time.Time {
 	}
 }
 
-// since is where the digest due at run starts counting: where the one before it
+// Since is where the digest due at run starts counting: where the one before it
 // stopped.
-func (d DigestConfig) since(run time.Time) time.Time {
+func (d DigestConfig) Since(run time.Time) time.Time {
 	if d.Schedule == "weekly" {
 		return d.runAt(dateAfter(run, -7), run.Location())
 	}

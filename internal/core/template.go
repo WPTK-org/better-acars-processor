@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"encoding/json"
@@ -13,7 +13,7 @@ import (
 
 // The text a receiver sends without a template of its own. It writes something
 // also for a message with no tail code or text.
-const defaultTextTemplate = `{{ with index . "ACARSProcessor.TailCode" }}{{ . }}: {{ end }}{{ index . "ACARSProcessor.MessageText" | default "(no text)" }}`
+const DefaultTextTemplate = `{{ with index . "ACARSProcessor.TailCode" }}{{ . }}: {{ end }}{{ index . "ACARSProcessor.MessageText" | default "(no text)" }}`
 
 // The functions receiver templates have on top of the built-in ones. They take
 // the value last, so that it can be piped in.
@@ -23,10 +23,10 @@ var templateFuncs = template.FuncMap{
 		b, err := json.Marshal(v)
 		return string(b), err
 	},
-	"trunc": trunc,
+	"trunc": Trunc,
 	// default gives fallback for a missing or empty value.
 	"default": func(fallback, v any) any {
-		if asText(v) == "" {
+		if AsText(v) == "" {
 			return fallback
 		}
 		return v
@@ -34,7 +34,7 @@ var templateFuncs = template.FuncMap{
 	// code shows a value as Markdown code. A backtick in it becomes a look-alike,
 	// so that it cannot end the code.
 	"code": func(v any) string {
-		text := strings.ReplaceAll(asText(v), "`", "\u02cb")
+		text := strings.ReplaceAll(AsText(v), "`", "\u02cb")
 		switch {
 		case text == "":
 			return ""
@@ -51,39 +51,39 @@ var templateFuncs = template.FuncMap{
 		switch len(rest) {
 		case 0:
 		case 1:
-			style, v = asText(first), rest[0]
+			style, v = AsText(first), rest[0]
 		default:
 			return "", fmt.Errorf("ts takes a style and a time, not %d values", len(rest)+1)
 		}
-		seconds, ok := toFloat(v)
+		seconds, ok := ToFloat(v)
 		if !ok {
 			return "", nil
 		}
-		return discordTimestamp(seconds, style), nil
+		return DiscordTimestamp(seconds, style), nil
 	},
 	// formatTime writes a Unix time in the Timezone setting, in a Go layout.
 	"formatTime": func(layout string, v any) string {
-		seconds, ok := toFloat(v)
+		seconds, ok := ToFloat(v)
 		if !ok {
 			return ""
 		}
-		return time.Unix(int64(seconds), 0).In(displayZone()).Format(layout)
+		return time.Unix(int64(seconds), 0).In(DisplayZone()).Format(layout)
 	},
 	// footer is the line Discord messages without a template end with.
-	"footer": func() string { return footer },
+	"footer": func() string { return Footer },
 }
 
-// trunc cuts text to n characters, the last one an ellipsis.
-func trunc(n int, v any) string {
-	r := []rune(asText(v))
+// Trunc cuts text to n characters, the last one an ellipsis.
+func Trunc(n int, v any) string {
+	r := []rune(AsText(v))
 	if len(r) <= max(n, 0) {
 		return string(r)
 	}
 	return string(r[:max(n-1, 0)]) + "…"
 }
 
-// mapText copies m with change made to each of its texts.
-func mapText(m APMessage, change func(string) string) APMessage {
+// MapText copies m with change made to each of its texts.
+func MapText(m APMessage, change func(string) string) APMessage {
 	out := APMessage{}
 	for key, value := range m {
 		if text, ok := value.(string); ok {
@@ -94,8 +94,8 @@ func mapText(m APMessage, change func(string) string) APMessage {
 	return out
 }
 
-// asText is a value as a template prints it, "" for a missing one.
-func asText(v any) string {
+// AsText is a value as a template prints it, "" for a missing one.
+func AsText(v any) string {
 	switch value := v.(type) {
 	case nil:
 		return ""
@@ -107,13 +107,13 @@ func asText(v any) string {
 	return fmt.Sprint(v)
 }
 
-func discordTimestamp(seconds float64, style string) string {
+func DiscordTimestamp(seconds float64, style string) string {
 	return fmt.Sprintf("<t:%d:%s>", int64(math.Floor(seconds)), style)
 }
 
-// displayZone is the Timezone setting, UTC when unset. Loading the config checks
+// DisplayZone is the Timezone setting, UTC when unset. Loading the config checks
 // that it can be loaded.
-func displayZone() *time.Location {
+func DisplayZone() *time.Location {
 	name := Settings.Timezone
 	if zone, ok := zones.Load(name); ok {
 		return zone.(*time.Location)
@@ -135,7 +135,7 @@ func receivedAt(unixMilli int64) string {
 	if unixMilli == 0 {
 		return ""
 	}
-	return time.UnixMilli(unixMilli).In(displayZone()).Format(time.RFC3339)
+	return time.UnixMilli(unixMilli).In(DisplayZone()).Format(time.RFC3339)
 }
 
 type templateKey struct{ name, text string }
@@ -144,7 +144,7 @@ type templateKey struct{ name, text string }
 // them all.
 var parsedTemplates sync.Map
 
-func parseTemplate(name, text string) (*template.Template, error) {
+func ParseTemplate(name, text string) (*template.Template, error) {
 	key := templateKey{name, text}
 	if parsed, ok := parsedTemplates.Load(key); ok {
 		return parsed.(*template.Template), nil
@@ -157,9 +157,9 @@ func parseTemplate(name, text string) (*template.Template, error) {
 	return parsed, nil
 }
 
-// renderTemplate fills a receiver's template with a message.
-func renderTemplate(name, text string, data any) (string, error) {
-	parsed, err := parseTemplate(name, text)
+// RenderTemplate fills a receiver's template with a message.
+func RenderTemplate(name, text string, data any) (string, error) {
+	parsed, err := ParseTemplate(name, text)
 	if err != nil {
 		return "", err
 	}

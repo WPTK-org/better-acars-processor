@@ -1,23 +1,30 @@
-package main
+package filters_test
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
+)
 
 func TestExpression(t *testing.T) {
-	p := ACARSProcessorPrefix
-	m := APMessage{p + "MessageText": "made up text", p + "Label": "H1", p + "TailCode": "N1", "Tar1090Annotator.Squawk": "7700"}
-	one := func(e string) BuiltinFilter { return BuiltinFilter{Expression: e} }
-	checkFilters(t, map[string]filterCase{
-		"true":                  {one(`Label == "H1" and Text contains "made"`), m, false},
-		"false":                 {one(`Label == "SA" or TailCode == "N2"`), m, true},
-		"emergency":             {one(`Emergency`), m, false},
-		"fields":                {one(`fields["Tar1090Annotator.Squawk"] == "7700"`), m, false},
-		"missing distance":      {one(`DistanceNm < 50`), m, true},
-		"missing distance, not": {one(`DistanceNm > 50`), m, true},
-		"distance":              {one(`DistanceNm < 50`), APMessage{p + "AircraftDistanceNm": 10.0}, false},
-		"inverted":              {BuiltinFilter{Expression: `Label == "H1"`, Invert: true}, m, true},
+	p := core.ACARSProcessorPrefix
+	m := core.APMessage{p + "MessageText": "made up text", p + "Label": "H1", p + "TailCode": "N1", "Tar1090Annotator.Squawk": "7700"}
+	one := func(e string) filters.BuiltinFilter { return filters.BuiltinFilter{Expression: e} }
+	testutil.CheckFilters(t, map[string]testutil.FilterCase{
+		"true":                  {Filter: one(`Label == "H1" and Text contains "made"`), M: m, Want: false},
+		"false":                 {Filter: one(`Label == "SA" or TailCode == "N2"`), M: m, Want: true},
+		"emergency":             {Filter: one(`Emergency`), M: m, Want: false},
+		"fields":                {Filter: one(`fields["Tar1090Annotator.Squawk"] == "7700"`), M: m, Want: false},
+		"missing distance":      {Filter: one(`DistanceNm < 50`), M: m, Want: true},
+		"missing distance, not": {Filter: one(`DistanceNm > 50`), M: m, Want: true},
+		"distance":              {Filter: one(`DistanceNm < 50`), M: core.APMessage{p + "AircraftDistanceNm": 10.0}, Want: false},
+		"inverted":              {Filter: filters.BuiltinFilter{Expression: `Label == "H1"`, Invert: true}, M: m, Want: true},
 	})
 	// A run that fails follows FilterOnFailure.
-	bad := BuiltinFilter{Expression: `int(Text) > 1`, FilterOnFailure: true}
+	bad := filters.BuiltinFilter{Expression: `int(Text) > 1`, FilterOnFailure: true}
 	if dropped, _, err := bad.Filter(nil, m); !dropped || err == nil {
 		t.Errorf("dropped %t, %v", dropped, err)
 	}
@@ -25,8 +32,8 @@ func TestExpression(t *testing.T) {
 
 func TestExpressionsAreChecked(t *testing.T) {
 	for _, bad := range []string{`Label ==`, `Nothing == 1`, `Label`} {
-		c := Config{Steps: []ProcessingStep{{Filter: FilterStep{Builtin: BuiltinFilter{Expression: bad}}}}}
-		if compileRegexes(c) == nil {
+		c := config.Config{Steps: []config.ProcessingStep{{Filter: filters.FilterStep{Builtin: filters.BuiltinFilter{Expression: bad}}}}}
+		if config.CompileRegexes(c) == nil {
 			t.Errorf("%q: accepted", bad)
 		}
 	}

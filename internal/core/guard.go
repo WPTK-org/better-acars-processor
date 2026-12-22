@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"context"
@@ -13,8 +13,8 @@ import (
 	"syscall"
 )
 
-// errBlockedAddress is a call that BlockPrivateAddresses stopped.
-var errBlockedAddress = errors.New("private address refused by BlockPrivateAddresses; list it in AllowedPrivateAddresses to allow it")
+// ErrBlockedAddress is a call that BlockPrivateAddresses stopped.
+var ErrBlockedAddress = errors.New("private address refused by BlockPrivateAddresses; list it in AllowedPrivateAddresses to allow it")
 
 // Ranges that are not on the public internet, beyond what netip knows: this
 // network, carrier NAT (also Tailscale), protocol assignments, benchmarking,
@@ -34,14 +34,14 @@ var specialRanges = []netip.Prefix{
 	netip.MustParsePrefix("::/96"),
 }
 
-func publicAddress(ip netip.Addr) bool {
+func PublicAddress(ip netip.Addr) bool {
 	ip = ip.Unmap()
 	return ip.IsGlobalUnicast() && !ip.IsPrivate() &&
 		!slices.ContainsFunc(specialRanges, func(p netip.Prefix) bool { return p.Contains(ip) })
 }
 
-// allowedHost is whether the name or address in a URL is listed.
-func allowedHost(host string, allowed []string) bool {
+// AllowedHost is whether the name or address in a URL is listed.
+func AllowedHost(host string, allowed []string) bool {
 	host = strings.TrimSuffix(host, ".")
 	return slices.ContainsFunc(allowed, func(a string) bool {
 		return strings.EqualFold(strings.TrimSuffix(a, "."), host)
@@ -68,14 +68,14 @@ func guardedDial(dialer net.Dialer) func(context.Context, string, string) (net.C
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		settings := Settings
 		host, _, err := net.SplitHostPort(address)
-		if !settings.BlockPrivateAddresses || err == nil && allowedHost(host, settings.AllowedPrivateAddresses) {
+		if !settings.BlockPrivateAddresses || err == nil && AllowedHost(host, settings.AllowedPrivateAddresses) {
 			return dialer.DialContext(ctx, network, address)
 		}
 		checked := dialer
 		checked.Control = func(_, resolved string, _ syscall.RawConn) error {
 			to, err := netip.ParseAddrPort(resolved)
-			if err != nil || !publicAddress(to.Addr()) && !allowedIP(to.Addr(), settings.AllowedPrivateAddresses) {
-				return errBlockedAddress
+			if err != nil || !PublicAddress(to.Addr()) && !allowedIP(to.Addr(), settings.AllowedPrivateAddresses) {
+				return ErrBlockedAddress
 			}
 			return nil
 		}
@@ -83,9 +83,9 @@ func guardedDial(dialer net.Dialer) func(context.Context, string, string) (net.C
 	}
 }
 
-// checkAllowedAddresses reports entries that could never match: a range that is
+// CheckAllowedAddresses reports entries that could never match: a range that is
 // not one, or one with a port or brackets.
-func checkAllowedAddresses(allowed []string) (errs error) {
+func CheckAllowedAddresses(allowed []string) (errs error) {
 	for _, a := range allowed {
 		_, notRange := netip.ParsePrefix(a)
 		_, _, noPort := net.SplitHostPort(a)
@@ -103,8 +103,8 @@ var discordHosts = []string{
 
 var discordWebhookPath = regexp.MustCompile(`^/api(/v[0-9]+)?/webhooks/`)
 
-// isDiscordWebhook is whether the address is one Discord gives out.
-func isDiscordWebhook(address string) bool {
+// IsDiscordWebhook is whether the address is one Discord gives out.
+func IsDiscordWebhook(address string) bool {
 	u, err := url.Parse(address)
 	return err == nil && u.Scheme == "https" && (u.Port() == "" || u.Port() == "443") &&
 		slices.Contains(discordHosts, strings.ToLower(u.Hostname())) && discordWebhookPath.MatchString(u.Path)

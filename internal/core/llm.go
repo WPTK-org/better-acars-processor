@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"bytes"
@@ -57,26 +57,28 @@ type LLMEndpoint struct {
 	MaxOutputTokens int `json:",omitempty" jsonschema:"default=0,minimum=0" default:"0"`
 
 	// The since of the message in hand, which the pipeline sets.
-	received time.Time
+	Received time.Time `json:"-" yaml:"-" ap:"-"`
 }
 
 const (
 	llmTimeout       = 10 * time.Second
-	llmMaxInputChars = 4000
+	LLMMaxInputChars = 4000
 	// Largest reply read from a model.
-	llmReplyLimit = 256 << 10
+	LLMReplyLimit = 256 << 10
 )
 
-func (e LLMEndpoint) configured() bool { return e.URL != "" && e.Model != "" && e.UserPrompt != "" }
+// Set tells whether the endpoint and its prompt are set.
+func (e LLMEndpoint) Set() bool { return e.URL != "" && e.Model != "" && e.UserPrompt != "" }
 
-func (e LLMEndpoint) info(block string) moduleInfo {
-	info := moduleInfo{
-		block:     block,
-		required:  []string{"URL", "Model", "UserPrompt"},
-		addresses: []textSetting{{"URL", e.URL}},
+// EndpointInfo describes the endpoint settings of the module block.
+func (e LLMEndpoint) EndpointInfo(block string) ModuleInfo {
+	info := ModuleInfo{
+		Block:     block,
+		Required:  []string{"URL", "Model", "UserPrompt"},
+		Addresses: []TextSetting{{"URL", e.URL}},
 	}
 	problem := func(format string, args ...any) {
-		info.problems = append(info.problems, fmt.Errorf(block+": "+format, args...))
+		info.Problems = append(info.Problems, fmt.Errorf(block+": "+format, args...))
 	}
 	for _, number := range []struct {
 		name  string
@@ -86,7 +88,7 @@ func (e LLMEndpoint) info(block string) moduleInfo {
 			problem("%s: %d is negative", number.name, number.value)
 		}
 	}
-	if e.configured() && !e.MessageTextLeavesThisMachine && leavesMachine(e.URL, e.Model) {
+	if e.Set() && !e.MessageTextLeavesThisMachine && leavesMachine(e.URL, e.Model) {
 		problem("this model is not on this machine or network: set MessageTextLeavesThisMachine: true to accept that message text is sent to it")
 	}
 	return info
@@ -122,12 +124,12 @@ func localAddress(ip netip.Addr) bool {
 	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()
 }
 
-var errLeavesMachine = errors.New("the address is not on this machine or a private network; set MessageTextLeavesThisMachine: true to send message text there")
+var ErrLeavesMachine = errors.New("the address is not on this machine or a private network; set MessageTextLeavesThisMachine: true to send message text there")
 
 // newLLMClient makes the client that calls models. Without leaves it connects
 // only to local addresses, whatever a name leads to, and through no proxy.
 func newLLMClient(leaves bool) *http.Client {
-	dialer := net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}
+	dialer := net.Dialer{Timeout: DialTimeout, KeepAlive: 30 * time.Second}
 	transport := &http.Transport{
 		DialContext:     guardedDial(dialer),
 		Proxy:           http.ProxyFromEnvironment,
@@ -144,11 +146,11 @@ func newLLMClient(leaves bool) *http.Client {
 			checked.Control = func(_, resolved string, _ syscall.RawConn) error {
 				to, err := netip.ParseAddrPort(resolved)
 				if err != nil || !localAddress(to.Addr()) {
-					return errLeavesMachine
+					return ErrLeavesMachine
 				}
 				s := Settings
-				if s.BlockPrivateAddresses && !allowedHost(host, s.AllowedPrivateAddresses) && !allowedIP(to.Addr(), s.AllowedPrivateAddresses) {
-					return errBlockedAddress
+				if s.BlockPrivateAddresses && !AllowedHost(host, s.AllowedPrivateAddresses) && !allowedIP(to.Addr(), s.AllowedPrivateAddresses) {
+					return ErrBlockedAddress
 				}
 				return nil
 			}
@@ -162,27 +164,27 @@ func newLLMClient(leaves bool) *http.Client {
 // llmState is what the LLM modules keep for a run.
 type llmState struct {
 	// Set for a replay, which asks no model without -dry-run.
-	off bool
+	Off bool
 	// Set for a replay, to show what the models said.
-	report func(line string)
+	Report func(line string)
 	// A place for each call in progress.
-	slots   chan struct{}
+	Slots   chan struct{}
 	clients map[bool]*http.Client
 	cache   *replyCache
 	lock    sync.Mutex
 	// By address and model.
-	breakers map[string]*llmBreaker
+	breakers map[string]*LLMBreaker
 }
 
 type llmKey struct{}
 
-func llmStateOf(s *store) *llmState {
-	return keep(s, llmKey{}, func() *llmState {
+func LLMStateOf(s *Store) *llmState {
+	return Keep(s, llmKey{}, func() *llmState {
 		return &llmState{
-			slots:    make(chan struct{}, max(Settings.LLM.MaxConcurrentCalls, 1)),
+			Slots:    make(chan struct{}, max(Settings.LLM.MaxConcurrentCalls, 1)),
 			clients:  map[bool]*http.Client{false: newLLMClient(false), true: newLLMClient(true)},
-			cache:    newReplyCache(replyCacheSize),
-			breakers: map[string]*llmBreaker{},
+			cache:    NewReplyCache(replyCacheSize),
+			breakers: map[string]*LLMBreaker{},
 		}
 	})
 }
@@ -194,43 +196,43 @@ func (st *llmState) Close() error {
 	return nil
 }
 
-func (st *llmState) breaker(key string) *llmBreaker {
+func (st *llmState) Breaker(key string) *LLMBreaker {
 	st.lock.Lock()
 	defer st.lock.Unlock()
 	b, ok := st.breakers[key]
 	if !ok {
-		b = &llmBreaker{now: time.Now}
+		b = &LLMBreaker{Now: time.Now}
 		st.breakers[key] = b
 	}
 	return b
 }
 
-// say shows what a model said: to a replay's output, else in the log, where
+// Say shows what a model said: to a replay's output, else in the log, where
 // only a dry run or shadow mode shows it at the usual level.
-func (st *llmState) say(shown bool, message, format string, args ...any) {
+func (st *llmState) Say(shown bool, message, format string, args ...any) {
 	line := fmt.Sprintf(format, args...)
 	switch {
-	case st.report != nil:
-		st.report(fmt.Sprintf("%s\n  message: %q", line, message))
-	case shown || dryRun:
+	case st.Report != nil:
+		st.Report(fmt.Sprintf("%s\n  message: %q", line, message))
+	case shown || DryRun:
 		log.Info(Content("%s", line), Aside(" for the message ending in %q", Last20Characters(message)))
 	default:
 		log.Debug(Aside("%s for the message ending in %q", line, Last20Characters(message)))
 	}
 }
 
-// llmSchema is the reply a module asks for: an object whose keys are all
+// LLMSchema is the reply a module asks for: an object whose keys are all
 // required, each a type name or a nested object.
-type llmSchema map[string]any
+type LLMSchema map[string]any
 
 // json is the schema in JSON Schema, using only what strict mode takes
 // everywhere.
-func (s llmSchema) json() map[string]any {
+func (s LLMSchema) json() map[string]any {
 	properties := map[string]any{}
 	keys := []string{}
 	for key, kind := range s {
 		keys = append(keys, key)
-		if nested, ok := kind.(llmSchema); ok {
+		if nested, ok := kind.(LLMSchema); ok {
 			properties[key] = nested.json()
 		} else {
 			properties[key] = map[string]any{"type": kind}
@@ -242,7 +244,7 @@ func (s llmSchema) json() map[string]any {
 
 // check refuses a reply with other keys than the schema's, or a null. The
 // types are checked when it is decoded.
-func (s llmSchema) check(reply []byte) error {
+func (s LLMSchema) check(reply []byte) error {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(reply, &object); err != nil {
 		return errors.New("it is not one JSON object")
@@ -255,7 +257,7 @@ func (s llmSchema) check(reply []byte) error {
 		if !ok || string(value) == "null" {
 			return fmt.Errorf("it lacks %q", key)
 		}
-		if nested, ok := kind.(llmSchema); ok {
+		if nested, ok := kind.(LLMSchema); ok {
 			if err := nested.check(value); err != nil {
 				return err
 			}
@@ -292,7 +294,7 @@ func stripThinking(reply string) string {
 
 // decodeReply reads a model's reply into out, if it is exactly what was asked
 // for.
-func decodeReply(reply string, schema llmSchema, out any) error {
+func decodeReply(reply string, schema LLMSchema, out any) error {
 	answer := []byte(stripThinking(reply))
 	err := schema.check(answer)
 	if err == nil && json.Unmarshal(answer, out) != nil {
@@ -311,9 +313,9 @@ func isBidiControl(r rune) bool { return r >= 0x202A && r <= 0x202E || r >= 0x20
 // it to.
 var defuse = strings.NewReplacer("@", "\uff20", "<", "\u2039", "://", ": //")
 
-// cleanReply makes text from a model safe to pass on, cut to most characters.
+// CleanReply makes text from a model safe to pass on, cut to most characters.
 // Without lines it is put on one line.
-func cleanReply(s string, most int, lines bool) string {
+func CleanReply(s string, most int, lines bool) string {
 	s = strings.Map(func(r rune) rune {
 		switch {
 		case r == '\n' || r == '\t':
@@ -326,7 +328,7 @@ func cleanReply(s string, most int, lines bool) string {
 		}
 		return r
 	}, strings.ToValidUTF8(s, ""))
-	return trunc(most, strings.TrimSpace(defuse.Replace(s)))
+	return Trunc(most, strings.TrimSpace(defuse.Replace(s)))
 }
 
 // clipText cuts text to most characters.
@@ -337,48 +339,48 @@ func clipText(s string, most int) string {
 	return string([]rune(s)[:most])
 }
 
-// llmRequest is one question to a model.
-type llmRequest struct {
-	endpoint LLMEndpoint
+// LLMRequest is one question to a model.
+type LLMRequest struct {
+	Endpoint LLMEndpoint
 	// The one system message.
-	system string
+	System string
 	// The radio message, and its label.
-	label, text string
+	Label, Text string
 	// The schema's name.
-	name      string
-	schema    llmSchema
-	maxTokens int
+	Name      string
+	Schema    LLMSchema
+	MaxTokens int
 }
 
-// errNotAsked is why a model was not asked, which the limits have already said.
-var errNotAsked = errors.New("not asked")
+// ErrNotAsked is why a model was not asked, which the limits have already said.
+var ErrNotAsked = errors.New("not asked")
 
-func (q llmRequest) body() ([]byte, error) {
+func (q LLMRequest) body() ([]byte, error) {
 	data, err := json.Marshal(map[string]string{
-		"label":        clipText(q.label, 8),
-		"message_text": clipText(q.text, cmp.Or(q.endpoint.MaxInputChars, llmMaxInputChars)),
+		"label":        clipText(q.Label, 8),
+		"message_text": clipText(q.Text, cmp.Or(q.Endpoint.MaxInputChars, LLMMaxInputChars)),
 	})
 	if err != nil {
 		return nil, err
 	}
 	body := map[string]any{
-		"model": q.endpoint.Model,
+		"model": q.Endpoint.Model,
 		"messages": []any{
-			map[string]string{"role": "system", "content": q.system},
+			map[string]string{"role": "system", "content": q.System},
 			map[string]string{"role": "user", "content": "The radio message, as data:\n" + string(data)},
 		},
-		"max_completion_tokens": cmp.Or(q.endpoint.MaxOutputTokens, q.maxTokens),
+		"max_completion_tokens": cmp.Or(q.Endpoint.MaxOutputTokens, q.MaxTokens),
 		"response_format": map[string]any{
 			"type":        "json_schema",
-			"json_schema": map[string]any{"name": q.name, "strict": true, "schema": q.schema.json()},
+			"json_schema": map[string]any{"name": q.Name, "strict": true, "schema": q.Schema.json()},
 		},
 	}
-	if effort := cmp.Or(q.endpoint.ReasoningEffort, "none"); effort != "omit" {
+	if effort := cmp.Or(q.Endpoint.ReasoningEffort, "none"); effort != "omit" {
 		body["reasoning_effort"] = effort
 	}
 	temperature := 0.0
-	if q.endpoint.Temperature != nil {
-		temperature = *q.endpoint.Temperature
+	if q.Endpoint.Temperature != nil {
+		temperature = *q.Endpoint.Temperature
 	}
 	if temperature >= 0 {
 		body["temperature"] = temperature
@@ -386,99 +388,99 @@ func (q llmRequest) body() ([]byte, error) {
 	return json.Marshal(body)
 }
 
-// ask puts a question to the model and decodes the answer into out. The answer
+// Ask puts a question to the model and decodes the answer into out. The answer
 // is from the cache when the same was asked before.
-func (st *llmState) ask(q llmRequest, out any) error {
+func (st *llmState) Ask(q LLMRequest, out any) error {
 	body, err := q.body()
 	if err != nil {
 		return err
 	}
 	// The body holds the model, the prompts, the settings and the message.
-	sum := sha256.Sum256(append([]byte(q.endpoint.URL+"\n"), body...))
+	sum := sha256.Sum256(append([]byte(q.Endpoint.URL+"\n"), body...))
 	key := hex.EncodeToString(sum[:])
-	if reply, ok := st.cache.get(key); ok {
-		llmCacheHits.Add(1)
-		return decodeReply(reply, q.schema, out)
+	if reply, ok := st.cache.Get(key); ok {
+		LLMCacheHits.Add(1)
+		return decodeReply(reply, q.Schema, out)
 	}
-	reply, err := st.call(q.endpoint, body, cmp.Or(q.endpoint.MaxOutputTokens, q.maxTokens))
+	reply, err := st.Call(q.Endpoint, body, cmp.Or(q.Endpoint.MaxOutputTokens, q.MaxTokens))
 	if err == nil {
-		err = decodeReply(reply, q.schema, out)
+		err = decodeReply(reply, q.Schema, out)
 	}
 	switch {
 	case err == nil:
-		st.cache.put(key, reply)
-	case errors.Is(err, errNotAsked):
-		llmSkipped.Add(1)
+		st.cache.Put(key, reply)
+	case errors.Is(err, ErrNotAsked):
+		LLMSkipped.Add(1)
 	default:
-		llmFailures.Add(1)
+		LLMFailures.Add(1)
 	}
 	return err
 }
 
-// call sends body and returns the text of the reply, within the limits.
-func (st *llmState) call(e LLMEndpoint, body []byte, maxTokens int) (string, error) {
+// Call sends body and returns the text of the reply, within the limits.
+func (st *llmState) Call(e LLMEndpoint, body []byte, maxTokens int) (string, error) {
 	timeout := llmTimeout
 	if e.Timeout > 0 {
 		timeout = time.Duration(e.Timeout) * time.Second
 	}
 	// Calls are made in the message workers: without this a slow model lets the
 	// queue back up until it drops messages.
-	if !e.received.IsZero() && time.Since(e.received) > timeout {
-		return "", fmt.Errorf("%w: the message has waited more than %s since it arrived", errNotAsked, timeout)
+	if !e.Received.IsZero() && time.Since(e.Received) > timeout {
+		return "", fmt.Errorf("%w: the message has waited more than %s since it arrived", ErrNotAsked, timeout)
 	}
 	// Covers the wait for a turn too.
-	ctx, cancel := context.WithTimeout(shutdownContext, timeout)
+	ctx, cancel := context.WithTimeout(ShutdownContext, timeout)
 	defer cancel()
 
-	breaker := st.breaker(e.URL + "\n" + e.Model)
+	breaker := st.Breaker(e.URL + "\n" + e.Model)
 	// Before the wait for a turn, which would be for nothing. allow, which
 	// claims the trial call, comes after it.
-	if breaker.open() {
-		return "", fmt.Errorf("%w: the service keeps failing", errNotAsked)
+	if breaker.Open() {
+		return "", fmt.Errorf("%w: the service keeps failing", ErrNotAsked)
 	}
 	select {
-	case st.slots <- struct{}{}:
-		defer func() { <-st.slots }()
+	case st.Slots <- struct{}{}:
+		defer func() { <-st.Slots }()
 	case <-ctx.Done():
-		return "", fmt.Errorf("%w: no turn within %s, as many calls as LLM.MaxConcurrentCalls allows were in progress", errNotAsked, timeout)
+		return "", fmt.Errorf("%w: no turn within %s, as many calls as LLM.MaxConcurrentCalls allows were in progress", ErrNotAsked, timeout)
 	}
-	if !breaker.allow() {
-		return "", fmt.Errorf("%w: the service keeps failing", errNotAsked)
+	if !breaker.Allow() {
+		return "", fmt.Errorf("%w: the service keeps failing", ErrNotAsked)
 	}
 	// A token is at least one byte, so this is the most the call can use.
-	reserved, err := reserveLLM(int64(len(body) + maxTokens))
-	if errors.Is(err, errLLMCap) {
-		return "", fmt.Errorf("%w: %w", errNotAsked, err)
+	reserved, err := ReserveLLM(int64(len(body) + maxTokens))
+	if errors.Is(err, ErrLLMCap) {
+		return "", fmt.Errorf("%w: %w", ErrNotAsked, err)
 	}
 	if err != nil {
 		return "", err
 	}
-	llmRequests.Add(1)
+	LLMRequests.Add(1)
 	if Settings.LLM.LogPrompts {
 		log.Info(Aside("LLM request: %s", body))
 	}
 	reply, tokens, err := st.post(ctx, e, body)
 	var dial *net.OpError
-	var status *statusError
+	var status *StatusError
 	var retryAfter time.Duration
 	switch {
 	case errors.As(err, &dial) && dial.Op == "dial":
-		reserved.notSent()
+		reserved.NotSent()
 	case errors.As(err, &status):
-		retryAfter = status.retryAfter
+		retryAfter = status.RetryAfter
 		reserved.refused()
 	default:
 		// After a timeout the service may still have used them.
-		reserved.used(tokens)
+		reserved.Used(tokens)
 	}
 	switch {
 	case err == nil:
-		breaker.succeeded()
+		breaker.Succeeded()
 	// A message can bring these on by itself, so hostile ones must not stop
 	// the calls for the others.
 	case contentCaused(err):
-	case shutdownContext.Err() == nil:
-		breaker.failed(retryAfter)
+	case ShutdownContext.Err() == nil:
+		breaker.Failed(retryAfter)
 	}
 	return reply, err
 }
@@ -488,9 +490,9 @@ var errCutOff = errors.New("the reply was cut off: raise MaxOutputTokens or swit
 // contentCaused tells whether a failed call may be down to what was asked: a
 // cut-off reply or a refused request.
 func contentCaused(err error) bool {
-	var status *statusError
+	var status *StatusError
 	if errors.As(err, &status) {
-		switch status.code {
+		switch status.Code {
 		case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
 			return true
 		}
@@ -503,7 +505,7 @@ func contentCaused(err error) bool {
 func (st *llmState) post(ctx context.Context, e LLMEndpoint, body []byte) (string, int64, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(e.URL, "/")+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
-		return "", 0, redactError(err)
+		return "", 0, RedactError(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", WebhookUserAgent)
@@ -512,11 +514,11 @@ func (st *llmState) post(ctx context.Context, e LLMEndpoint, body []byte) (strin
 	}
 	resp, err := st.clients[e.MessageTextLeavesThisMachine].Do(req)
 	if err != nil {
-		return "", 0, redactError(err)
+		return "", 0, RedactError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		err = &statusError{req.Method, req.URL.Host, resp.StatusCode, retryAfterHeader(resp.Header)}
+		err = &StatusError{req.Method, req.URL.Host, resp.StatusCode, RetryAfterHeader(resp.Header)}
 		switch resp.StatusCode {
 		case http.StatusBadRequest:
 			err = fmt.Errorf("%w: check that the model takes structured replies, and ReasoningEffort and Temperature", err)
@@ -525,12 +527,12 @@ func (st *llmState) post(ctx context.Context, e LLMEndpoint, body []byte) (strin
 		}
 		return "", 0, err
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, llmReplyLimit+1))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, LLMReplyLimit+1))
 	if err != nil {
-		return "", 0, redactError(err)
+		return "", 0, RedactError(err)
 	}
-	if len(raw) > llmReplyLimit {
-		return "", 0, fmt.Errorf("the reply is larger than %d bytes", llmReplyLimit)
+	if len(raw) > LLMReplyLimit {
+		return "", 0, fmt.Errorf("the reply is larger than %d bytes", LLMReplyLimit)
 	}
 	if Settings.LLM.LogPrompts {
 		log.Info(Aside("LLM reply: %s", raw))
@@ -555,9 +557,9 @@ func (st *llmState) post(ctx context.Context, e LLMEndpoint, body []byte) (strin
 	return reply.Choices[0].Message.Content, reply.Usage.TotalTokens, nil
 }
 
-// llmSystem is the one system message: the opening instructions, the user's,
+// LLMSystem is the one system message: the opening instructions, the user's,
 // and the rules that always apply.
-func llmSystem(e LLMEndpoint, opening, rules string) string {
+func LLMSystem(e LLMEndpoint, opening, rules string) string {
 	return strings.TrimSpace(cmp.Or(e.SystemPrompt, opening)) +
 		"\n\nThe operator's instructions:\n" + strings.TrimSpace(e.UserPrompt) +
 		"\n\n" + strings.TrimSpace(rules)

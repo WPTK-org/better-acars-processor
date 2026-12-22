@@ -1,10 +1,12 @@
-package main
+package receivers
 
 import (
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
 // Largest map image fetched to be uploaded.
@@ -12,7 +14,7 @@ const mapImageLimit = 8 << 20
 
 // Longest fetching a map and uploading it may take, shorter than the post's own
 // limit. Tests lower it.
-var mapTimeout = 10 * time.Second
+var MapTimeout = 10 * time.Second
 
 // StaticMap adds a map of where the aircraft is to a post.
 type StaticMap struct {
@@ -28,15 +30,15 @@ func (s StaticMap) mapProblems(block string) []error {
 	return nil
 }
 
-// mapFor is the address of the map for m and the position in words, both ""
+// MapFor is the address of the map for m and the position in words, both ""
 // without a MapURL or a position.
-func (s StaticMap) mapFor(m APMessage) (address, position string) {
-	lat, latOK := toFloat(m[ACARSProcessorPrefix+"AircraftLatitude"])
-	lon, lonOK := toFloat(m[ACARSProcessorPrefix+"AircraftLongitude"])
+func (s StaticMap) MapFor(m core.APMessage) (address, position string) {
+	lat, latOK := core.ToFloat(m[core.ACARSProcessorPrefix+"AircraftLatitude"])
+	lon, lonOK := core.ToFloat(m[core.ACARSProcessorPrefix+"AircraftLongitude"])
 	// Without an annotator's position, the message may have said one.
 	if !latOK || !lonOK {
-		lat, latOK = toFloat(m[ACARSProcessorPrefix+"DecodedLatitude"])
-		lon, lonOK = toFloat(m[ACARSProcessorPrefix+"DecodedLongitude"])
+		lat, latOK = core.ToFloat(m[core.ACARSProcessorPrefix+"DecodedLatitude"])
+		lon, lonOK = core.ToFloat(m[core.ACARSProcessorPrefix+"DecodedLongitude"])
 	}
 	if s.MapURL == "" || !latOK || !lonOK {
 		return "", ""

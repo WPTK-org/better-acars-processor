@@ -1,25 +1,30 @@
-package main
+package app_test
 
 import (
 	"fmt"
 	"testing"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 	"gorm.io/gorm"
 )
 
 func TestDatabaseKeepsACARSMessage(t *testing.T) {
-	newTestDB(t)
-	want := decodeACARS(t, `{"timestamp":1760000000.5,"station_id":"TEST-STATION","channel":1,"freq":131.55,
+	testutil.NewTestDB(t)
+	want := testutil.DecodeACARS(t, `{"timestamp":1760000000.5,"station_id":"TEST-STATION","channel":1,"freq":131.55,
 		"level":-12.5,"error":1,"mode":"2","label":"H1","block_id":"3","tail":"N00001","flight":"XX0001",
 		"msgno":"M01A","text":"MADE UP MESSAGE","assstat":"made up",
 		"app":{"name":"decoder","ver":"1","proxied":true,"proxied_by":"router"}}`)
 	m := want
-	if err := db.Create(&m).Error; err != nil {
+	if err := core.DB.Create(&m).Error; err != nil {
 		t.Fatal(err)
 	}
-	var got ACARSMessage
-	if err := db.First(&got, m.ID).Error; err != nil {
+	var got core.ACARSMessage
+	if err := core.DB.First(&got, m.ID).Error; err != nil {
 		t.Fatal(err)
 	}
 	got.Model, got.ProcessingStartedAt, got.ProcessingFinishedAt = gorm.Model{}, time.Time{}, time.Time{}
@@ -29,8 +34,8 @@ func TestDatabaseKeepsACARSMessage(t *testing.T) {
 }
 
 func TestDatabaseKeepsVDLM2Message(t *testing.T) {
-	newTestDB(t)
-	want := decodeVDLM2(t, `{"vdl2":{"app":{"name":"decoder","ver":"1"},"avlc":{"cr":"Command",
+	testutil.NewTestDB(t)
+	want := testutil.DecodeVDLM2(t, `{"vdl2":{"app":{"name":"decoder","ver":"1"},"avlc":{"cr":"Command",
 		"src":{"addr":"ABC001","type":"Aircraft"},"dst":{"addr":"DEF002","type":"Ground station"},
 		"frame_type":"I","rseq":1,"sseq":2,"poll":true,
 		"acars":{"crc_ok":true,"more":true,"reg":"N00001","mode":"2","label":"H1","blk_id":"3",
@@ -38,11 +43,11 @@ func TestDatabaseKeepsVDLM2Message(t *testing.T) {
 		"burst_len_octets":40,"freq":136975000,"idx":1,"freq_skew":1.25,"noise_level":-48.5,
 		"sig_level":-21.5,"station":"TEST-STATION","t":{"sec":1760000000,"usec":250000}}}`)
 	m := want
-	if err := db.Create(&m).Error; err != nil {
+	if err := core.DB.Create(&m).Error; err != nil {
 		t.Fatal(err)
 	}
-	var got VDLM2Message
-	if err := db.First(&got, m.ID).Error; err != nil {
+	var got core.VDLM2Message
+	if err := core.DB.First(&got, m.ID).Error; err != nil {
 		t.Fatal(err)
 	}
 	got.Model, got.ProcessingStartedAt, got.ProcessingFinishedAt = gorm.Model{}, time.Time{}, time.Time{}
@@ -52,9 +57,9 @@ func TestDatabaseKeepsVDLM2Message(t *testing.T) {
 }
 
 func TestDatabaseIndexesProcessed(t *testing.T) {
-	newTestDB(t)
-	for _, model := range []any{ACARSMessage{}, VDLM2Message{}} {
-		if !db.Migrator().HasIndex(model, "Processed") {
+	testutil.NewTestDB(t)
+	for _, model := range []any{core.ACARSMessage{}, core.VDLM2Message{}} {
+		if !core.DB.Migrator().HasIndex(model, "Processed") {
 			t.Errorf("%T has no index on Processed", model)
 		}
 	}
@@ -63,41 +68,41 @@ func TestDatabaseIndexesProcessed(t *testing.T) {
 // Several workers share the one connection. All queued messages must get
 // marked processed without anything waiting on itself.
 func TestDatabaseWorkersShareOneConnection(t *testing.T) {
-	c := config
+	c := config.Active
 	c.ACARSProcessorSettings.ACARSHub.MaxConcurrentRequests = 4
 	// Each message queries the database twice for similar messages.
 	// shortcut: MaximumLookBehind stays unset because setting it writes a
 	// global from every worker (B8); set it once that is fixed.
-	filter := BuiltinFilter{}
+	filter := filters.BuiltinFilter{}
 	filter.PreviousMessageSimilarity.Similarity = 1
-	c.Steps = []ProcessingStep{{Filter: FilterStep{Builtin: filter}}}
-	useConfig(t, c)
-	newTestDB(t)
+	c.Steps = []config.ProcessingStep{{Filter: filters.FilterStep{Builtin: filter}}}
+	testutil.UseConfig(t, c)
+	testutil.NewTestDB(t)
 
 	const each = 25
-	queue := make(chan APMessageQeueueItem, 2*each)
+	queue := make(chan core.APMessageQeueueItem, 2*each)
 	for i := range each {
-		a := ACARSMessage{MessageText: fmt.Sprintf("acars %d", i)}
-		v := VDLM2Message{}
+		a := core.ACARSMessage{MessageText: fmt.Sprintf("acars %d", i)}
+		v := core.VDLM2Message{}
 		v.VDL2.AVLC.ACARS.MessageText = fmt.Sprintf("vdlm2 %d", i)
-		if err := db.Create(&a).Error; err != nil {
+		if err := core.DB.Create(&a).Error; err != nil {
 			t.Fatal(err)
 		}
-		if err := db.Create(&v).Error; err != nil {
+		if err := core.DB.Create(&v).Error; err != nil {
 			t.Fatal(err)
 		}
-		queue <- APMessageQeueueItem{Message: &a, APMessage: a.Prepare()}
-		queue <- APMessageQeueueItem{Message: &v, APMessage: v.Prepare()}
+		queue <- core.APMessageQeueueItem{Message: &a, APMessage: a.Prepare()}
+		queue <- core.APMessageQeueueItem{Message: &v, APMessage: v.Prepare()}
 	}
-	runWorkers(t, queue, newPipeline(config.Steps, newStore()).process)
+	runWorkers(t, queue, app.NewPipeline(config.Active.Steps, core.NewStore()).Process)
 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 			var a, v int64
-			db.Model(&ACARSMessage{}).Where("processed = ?", true).Count(&a)
-			db.Model(&VDLM2Message{}).Where("processed = ?", true).Count(&v)
+			core.DB.Model(&core.ACARSMessage{}).Where("processed = ?", true).Count(&a)
+			core.DB.Model(&core.VDLM2Message{}).Where("processed = ?", true).Count(&v)
 			if a == each && v == each {
 				return
 			}
@@ -112,19 +117,19 @@ func TestDatabaseWorkersShareOneConnection(t *testing.T) {
 }
 
 func TestSimilarityFilterUsesProcessedMessages(t *testing.T) {
-	newTestDB(t)
+	testutil.NewTestDB(t)
 
-	processedACARS := ACARSMessage{Processed: true, MessageText: "PROCESSED ACARS TEXT"}
-	processedVDLM2 := VDLM2Message{Processed: true}
+	processedACARS := core.ACARSMessage{Processed: true, MessageText: "PROCESSED ACARS TEXT"}
+	processedVDLM2 := core.VDLM2Message{Processed: true}
 	processedVDLM2.VDL2.AVLC.ACARS.MessageText = "ANOTHER ONE FROM VDL"
-	unprocessed := ACARSMessage{MessageText: "0123456789 9876543210"}
+	unprocessed := core.ACARSMessage{MessageText: "0123456789 9876543210"}
 	for _, row := range []any{&processedACARS, &processedVDLM2, &unprocessed} {
-		if err := db.Create(row).Error; err != nil {
+		if err := core.DB.Create(row).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	f := BuiltinFilter{}
+	f := filters.BuiltinFilter{}
 	f.PreviousMessageSimilarity.Similarity = 0.9
 
 	for text, want := range map[string]bool{
@@ -133,7 +138,7 @@ func TestSimilarityFilterUsesProcessedMessages(t *testing.T) {
 		"0123456789 9876543210":   false,
 		"nothing like the others": false,
 	} {
-		got, reason, err := f.Filter(nil, APMessage{ACARSProcessorPrefix + "MessageText": text})
+		got, reason, err := f.Filter(nil, core.APMessage{core.ACARSProcessorPrefix + "MessageText": text})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,28 +1,35 @@
-package main
+package receivers_test
 
 import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 // Nothing that identifies the aircraft is left anywhere in the message.
 func TestRedactKeepsOnlyWhatIsSafe(t *testing.T) {
-	for name, r := range map[string]RedactStep{
+	for name, r := range map[string]receivers.RedactStep{
 		"defaults":     {Enabled: true},
 		"text removed": {Enabled: true, Text: "remove"},
 		"hashed":       {Enabled: true, Identifiers: "hash", Salt: "made-up-salt-16-characters"},
 	} {
-		original := sensitiveMessage()
-		got := r.apply(original)
-		assertNoSecrets(t, name, fmt.Sprint(map[string]any(got)))
+		original := testutil.SensitiveMessage()
+		got := r.Apply(original)
+		testutil.AssertNoSecrets(t, name, fmt.Sprint(map[string]any(got)))
 		for key := range got {
-			if !strings.HasPrefix(key, ACARSProcessorPrefix) {
+			if !strings.HasPrefix(key, core.ACARSProcessorPrefix) {
 				t.Errorf("%s: kept %s", name, key)
 			}
 		}
-		if got[ACARSProcessorPrefix+"Label"] != "5Z" {
-			t.Errorf("%s: label %v", name, got[ACARSProcessorPrefix+"Label"])
+		if got[core.ACARSProcessorPrefix+"Label"] != "5Z" {
+			t.Errorf("%s: label %v", name, got[core.ACARSProcessorPrefix+"Label"])
 		}
 		// The message it was made from is untouched.
 		if original["ACARSMessage.AircraftTailCode"] != "N123AB" {
@@ -32,80 +39,80 @@ func TestRedactKeepsOnlyWhatIsSafe(t *testing.T) {
 }
 
 func TestRedactTextAndHashes(t *testing.T) {
-	p := ACARSProcessorPrefix
+	p := core.ACARSProcessorPrefix
 	text := p + "MessageText"
-	if got := (RedactStep{Enabled: true, Text: "remove"}).apply(sensitiveMessage()); got[text] != "" {
+	if got := (receivers.RedactStep{Enabled: true, Text: "remove"}).Apply(testutil.SensitiveMessage()); got[text] != "" {
 		t.Errorf("text = %v", got[text])
 	}
-	got := (RedactStep{Enabled: true}).apply(sensitiveMessage())
-	if s := got[text].(string); !strings.Contains(s, redacted) || !strings.Contains(s, "CALL") {
+	got := (receivers.RedactStep{Enabled: true}).Apply(testutil.SensitiveMessage())
+	if s := got[text].(string); !strings.Contains(s, receivers.Redacted) || !strings.Contains(s, "CALL") {
 		t.Errorf("text = %q", s)
 	}
 	if got[p+"TailCode"] != "" || got[p+"FlightNumber"] != "" {
 		t.Errorf("identifiers: %v %v", got[p+"TailCode"], got[p+"FlightNumber"])
 	}
-	hashed := RedactStep{Enabled: true, Identifiers: "hash", Salt: "made-up-salt-16-characters"}
-	a, b := hashed.apply(sensitiveMessage()), hashed.apply(sensitiveMessage())
+	hashed := receivers.RedactStep{Enabled: true, Identifiers: "hash", Salt: "made-up-salt-16-characters"}
+	a, b := hashed.Apply(testutil.SensitiveMessage()), hashed.Apply(testutil.SensitiveMessage())
 	if a[p+"TailCode"] == "" || a[p+"TailCode"] != b[p+"TailCode"] {
 		t.Errorf("hash: %v %v", a[p+"TailCode"], b[p+"TailCode"])
 	}
 	hashed.Salt = "another-salt-16-characters"
-	if c := hashed.apply(sensitiveMessage()); c[p+"TailCode"] == a[p+"TailCode"] {
+	if c := hashed.Apply(testutil.SensitiveMessage()); c[p+"TailCode"] == a[p+"TailCode"] {
 		t.Error("the salt does not matter")
 	}
 	// Medical details take the whole text with them, as do your own patterns.
-	compiledPattern(t, `ACME-\d+`)
+	testutil.CompiledPattern(t, `ACME-\d+`)
 	for in, want := range map[string]string{
-		"PAX IN SEAT 12A HAD A SEIZURE": redacted,
-		"REF ACME-7 OK":                 "REF " + redacted + " OK",
-		"NAME SMITH/JOHN":               "NAME " + redacted,
-		"PNR AB12CD":                    "PNR " + redacted,
-		"SEAT 12A":                      "SEAT " + redacted,
-		"PSN N35123W080456":             "PSN " + redacted,
-		"SEE HTTPS://X.INVALID/A":       "SEE " + redacted,
-		"REG G-ABCD AND N5001":          "REG " + redacted + " AND " + redacted,
+		"PAX IN SEAT 12A HAD A SEIZURE": receivers.Redacted,
+		"REF ACME-7 OK":                 "REF " + receivers.Redacted + " OK",
+		"NAME SMITH/JOHN":               "NAME " + receivers.Redacted,
+		"PNR AB12CD":                    "PNR " + receivers.Redacted,
+		"SEAT 12A":                      "SEAT " + receivers.Redacted,
+		"PSN N35123W080456":             "PSN " + receivers.Redacted,
+		"SEE HTTPS://X.INVALID/A":       "SEE " + receivers.Redacted,
+		"REG G-ABCD AND N5001":          "REG " + receivers.Redacted + " AND " + receivers.Redacted,
 		"CLIMB FL350 THANKS":            "CLIMB FL350 THANKS",
-		"POS N3047.6 W08232.9/ALT":      "POS " + redacted + "/ALT",
-		"POS N2936.7W08303.4/FL":        "POS " + redacted + "/FL",
-		"LAT 35.21 LON -80.94":          "LAT " + redacted + " LON " + redacted,
-		"LOG XYZ-2600-019":              "LOG " + redacted + "-019",
+		"POS N3047.6 W08232.9/ALT":      "POS " + receivers.Redacted + "/ALT",
+		"POS N2936.7W08303.4/FL":        "POS " + receivers.Redacted + "/FL",
+		"LAT 35.21 LON -80.94":          "LAT " + receivers.Redacted + " LON " + receivers.Redacted,
+		"LOG XYZ-2600-019":              "LOG " + receivers.Redacted + "-019",
 	} {
-		r := RedactStep{Enabled: true, Patterns: []string{`ACME-\d+`}}
-		if got := r.redactText(in, nil); got != want {
+		r := receivers.RedactStep{Enabled: true, Patterns: []string{`ACME-\d+`}}
+		if got := r.RedactText(in, nil); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
 		}
 	}
 }
 
 // publicConfig is a config with a public Discord receiver in the last of steps.
-func publicConfig(steps ...ProcessingStep) Config {
-	steps[len(steps)-1].Send.Discord = DiscordReceiver{URL: "https://discord.com/api/webhooks/1/x", PublicPosting: PublicPosting{Public: true}}
-	return Config{Steps: steps}
+func publicConfig(steps ...config.ProcessingStep) config.Config {
+	steps[len(steps)-1].Send.Discord = receivers.DiscordReceiver{URL: "https://discord.com/api/webhooks/1/x", PublicPosting: core.PublicPosting{Public: true}}
+	return config.Config{Steps: steps}
 }
 
 func TestPublicReceiverNeedsRedaction(t *testing.T) {
-	on := RedactStep{Enabled: true}
-	annotate := AnnotateStep{Label: LabelAnnotator{Enabled: true}}
-	digest := publicConfig(ProcessingStep{Redact: on})
-	digest.Digest = DigestConfig{Schedule: "daily", Send: ReceiverStep{Discord: DiscordReceiver{URL: "https://discord.com/api/webhooks/1/y", PublicPosting: PublicPosting{Public: true}}}}
+	on := receivers.RedactStep{Enabled: true}
+	annotate := annotators.AnnotateStep{Label: annotators.LabelAnnotator{Enabled: true}}
+	digest := publicConfig(config.ProcessingStep{Redact: on})
+	digest.Digest = config.DigestConfig{Schedule: "daily", Send: receivers.ReceiverStep{Discord: receivers.DiscordReceiver{URL: "https://discord.com/api/webhooks/1/y", PublicPosting: core.PublicPosting{Public: true}}}}
 	digest.ACARSProcessorSettings.Database.Enabled = true
-	forward := Config{Steps: []ProcessingStep{{Redact: on, Send: ReceiverStep{Forward: ForwardReceiver{Address: "127.0.0.1:1", PublicPosting: PublicPosting{Public: true}}}}}}
+	forward := config.Config{Steps: []config.ProcessingStep{{Redact: on, Send: receivers.ReceiverStep{Forward: receivers.ForwardReceiver{Address: "127.0.0.1:1", PublicPosting: core.PublicPosting{Public: true}}}}}}
 	for name, c := range map[string]struct {
-		config Config
+		config config.Config
 		ok     bool
 	}{
-		"no redaction":                    {publicConfig(ProcessingStep{}), false},
-		"switched off":                    {publicConfig(ProcessingStep{Redact: RedactStep{Text: "remove"}}), false},
-		"same step":                       {publicConfig(ProcessingStep{Redact: on}), true},
-		"an earlier step":                 {publicConfig(ProcessingStep{Redact: on}, ProcessingStep{}), true},
-		"annotated before, same step":     {publicConfig(ProcessingStep{Annotate: annotate, Redact: on}), true},
-		"annotated after":                 {publicConfig(ProcessingStep{Redact: on}, ProcessingStep{Annotate: annotate}), false},
-		"annotated after, redacted again": {publicConfig(ProcessingStep{Redact: on}, ProcessingStep{Annotate: annotate, Redact: on}), true},
-		"only after the receiver":         {Config{Steps: []ProcessingStep{publicConfig(ProcessingStep{}).Steps[0], {Redact: on}}}, false},
+		"no redaction":                    {publicConfig(config.ProcessingStep{}), false},
+		"switched off":                    {publicConfig(config.ProcessingStep{Redact: receivers.RedactStep{Text: "remove"}}), false},
+		"same step":                       {publicConfig(config.ProcessingStep{Redact: on}), true},
+		"an earlier step":                 {publicConfig(config.ProcessingStep{Redact: on}, config.ProcessingStep{}), true},
+		"annotated before, same step":     {publicConfig(config.ProcessingStep{Annotate: annotate, Redact: on}), true},
+		"annotated after":                 {publicConfig(config.ProcessingStep{Redact: on}, config.ProcessingStep{Annotate: annotate}), false},
+		"annotated after, redacted again": {publicConfig(config.ProcessingStep{Redact: on}, config.ProcessingStep{Annotate: annotate, Redact: on}), true},
+		"only after the receiver":         {config.Config{Steps: []config.ProcessingStep{publicConfig(config.ProcessingStep{}).Steps[0], {Redact: on}}}, false},
 		"digest":                          {digest, false},
 		"forwarding the raw line":         {forward, false},
 	} {
-		err := checkOptions(c.config)
+		err := config.CheckOptions(c.config)
 		if c.ok != (err == nil || !strings.Contains(err.Error(), "Public")) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -113,50 +120,50 @@ func TestPublicReceiverNeedsRedaction(t *testing.T) {
 }
 
 func TestRedactSettingsAreChecked(t *testing.T) {
-	for name, r := range map[string]RedactStep{
+	for name, r := range map[string]receivers.RedactStep{
 		"identifiers":           {Enabled: true, Identifiers: "keep"},
 		"text":                  {Enabled: true, Text: "keep"},
 		"hash without salt":     {Enabled: true, Identifiers: "hash"},
 		"short salt":            {Enabled: true, Identifiers: "hash", Salt: "short"},
 		"settings, not enabled": {Text: "remove"},
 	} {
-		if len(r.info().problems) == 0 {
+		if len(r.Info().Problems) == 0 {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	c := Config{Steps: []ProcessingStep{{Redact: RedactStep{Enabled: true, Patterns: []string{"("}}}}}
-	if compileRegexes(c) == nil {
+	c := config.Config{Steps: []config.ProcessingStep{{Redact: receivers.RedactStep{Enabled: true, Patterns: []string{"("}}}}}
+	if config.CompileRegexes(c) == nil {
 		t.Error("a bad pattern was accepted")
 	}
 }
 
 // What each receiver is really sent, through the whole pipeline.
 func TestRedactedPublicReceiverIsSentNothingElse(t *testing.T) {
-	network := newFakeServer(t)
-	useConfig(t, Config{})
-	steps := []ProcessingStep{
-		{Redact: RedactStep{Enabled: true}},
-		{Send: ReceiverStep{Webhook: WebHookReceiver{
-			PublicPosting: PublicPosting{Public: true}, URL: network.URL, Method: "POST",
+	network := testutil.NewFakeServer(t)
+	testutil.UseConfig(t, config.Config{})
+	steps := []config.ProcessingStep{
+		{Redact: receivers.RedactStep{Enabled: true}},
+		{Send: receivers.ReceiverStep{Webhook: receivers.WebHookReceiver{
+			PublicPosting: core.PublicPosting{Public: true}, URL: network.URL, Method: "POST",
 			PayloadGoTemplate: `{{ range $k, $v := . }}{{ $k }}={{ $v }};{{ end }}`,
 		}}},
 	}
-	s := newStore()
-	defer s.close()
-	newPipeline(steps, s).process(APMessageQeueueItem{APMessage: sensitiveMessage(), Raw: []byte(`{"tail":"N123AB"}`)})
-	assertNoSecrets(t, "the webhook", onlyRequest(t, network).Body)
+	s := core.NewStore()
+	defer s.Close()
+	app.NewPipeline(steps, s).Process(core.APMessageQeueueItem{APMessage: testutil.SensitiveMessage(), Raw: []byte(`{"tail":"N123AB"}`)})
+	testutil.AssertNoSecrets(t, "the webhook", testutil.OnlyRequest(t, network).Body)
 }
 
 // Whatever the config check allowed, a message that was not redacted is not
 // sent to a public receiver.
 func TestUnredactedIsNeverSentToAPublicReceiver(t *testing.T) {
-	network := newFakeServer(t)
-	useConfig(t, Config{})
-	webhook := &WebHookReceiver{PublicPosting: PublicPosting{Public: true}, URL: network.URL, Method: "POST", PayloadGoTemplate: "x"}
-	if err := sendTo(newStore(), webhook, Delivery{Message: sensitiveMessage(), Step: 1}); err != nil {
+	network := testutil.NewFakeServer(t)
+	testutil.UseConfig(t, config.Config{})
+	webhook := &receivers.WebHookReceiver{PublicPosting: core.PublicPosting{Public: true}, URL: network.URL, Method: "POST", PayloadGoTemplate: "x"}
+	if err := receivers.SendTo(core.NewStore(), webhook, core.Delivery{Message: testutil.SensitiveMessage(), Step: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if got := network.all(); len(got) != 0 {
+	if got := network.All(); len(got) != 0 {
 		t.Errorf("sent %v", got)
 	}
 }
@@ -164,20 +171,20 @@ func TestUnredactedIsNeverSentToAPublicReceiver(t *testing.T) {
 // Selecting fields must not stop the message's own identifiers from being
 // hidden in its text, and a registration an annotator found is hidden too.
 func TestRedactKnowsIdentifiersThatWereNotSelected(t *testing.T) {
-	network := newFakeServer(t)
-	useConfig(t, Config{})
-	Settings.ACARSHub.ACARS.SelectedFields = []string{ACARSProcessorPrefix + "MessageText"}
-	message := &ACARSMessage{AircraftTailCode: "CFMUP", FlightNumber: "XY0042", MessageText: "SHIP CFMUP FLT 42 AT GATE, was xy99 near cfabc"}
+	network := testutil.NewFakeServer(t)
+	testutil.UseConfig(t, config.Config{})
+	core.Settings.ACARSHub.ACARS.SelectedFields = []string{core.ACARSProcessorPrefix + "MessageText"}
+	message := &core.ACARSMessage{AircraftTailCode: "CFMUP", FlightNumber: "XY0042", MessageText: "SHIP CFMUP FLT 42 AT GATE, was xy99 near cfabc"}
 	prepared := message.Prepare()
-	steps := []ProcessingStep{{Redact: RedactStep{Enabled: true}, Send: ReceiverStep{Webhook: WebHookReceiver{
-		PublicPosting: PublicPosting{Public: true}, URL: network.URL, Method: "POST",
+	steps := []config.ProcessingStep{{Redact: receivers.RedactStep{Enabled: true}, Send: receivers.ReceiverStep{Webhook: receivers.WebHookReceiver{
+		PublicPosting: core.PublicPosting{Public: true}, URL: network.URL, Method: "POST",
 		PayloadGoTemplate: `{{ index . "ACARSProcessor.MessageText" }}`,
 	}}}}
-	s := newStore()
-	defer s.close()
+	s := core.NewStore()
+	defer s.Close()
 	prepared["Made.Registration"] = "C-FABC"
-	newPipeline(steps, s).process(APMessageQeueueItem{Message: message, APMessage: prepared})
-	sent := onlyRequest(t, network).Body
+	app.NewPipeline(steps, s).Process(core.APMessageQeueueItem{Message: message, APMessage: prepared})
+	sent := testutil.OnlyRequest(t, network).Body
 	for _, secret := range []string{"CFMUP", "42", "xy99", "cfabc"} {
 		if strings.Contains(sent, secret) {
 			t.Errorf("%q was sent: %s", secret, sent)

@@ -1,4 +1,4 @@
-package main
+package receivers
 
 import (
 	"bytes"
@@ -14,12 +14,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 )
 
 type AppriseReceiver struct {
-	PublicPosting
-	PublicationDelay
+	core.PublicPosting
+	core.PublicationDelay
 	// Address of your Apprise API server (https://github.com/caronc/apprise-api). It asks for no password unless you set one up, so keep it on an internal network.
 	URL string `jsonschema:"required,example=http://apprise:8000" default:"http://apprise:8000"`
 	// Name of a configuration saved on the server. Set this or URLs, not both.
@@ -60,18 +61,18 @@ func (a AppriseReceiver) Name() string {
 	return reflect.TypeOf(a).Name()
 }
 
-func (a AppriseReceiver) info() moduleInfo {
-	info := moduleInfo{
-		block:     "Apprise",
-		required:  []string{"URL"},
-		addresses: []textSetting{{"URL", a.URL}},
-		templates: []templateSetting{
-			{textSetting: textSetting{"TitleGoTemplate", a.TitleGoTemplate}},
-			{textSetting: textSetting{"BodyGoTemplate", a.BodyGoTemplate}},
+func (a AppriseReceiver) Info() core.ModuleInfo {
+	info := core.ModuleInfo{
+		Block:     "Apprise",
+		Required:  []string{"URL"},
+		Addresses: []core.TextSetting{{Name: "URL", Value: a.URL}},
+		Templates: []core.TemplateSetting{
+			{TextSetting: core.TextSetting{Name: "TitleGoTemplate", Value: a.TitleGoTemplate}},
+			{TextSetting: core.TextSetting{Name: "BodyGoTemplate", Value: a.BodyGoTemplate}},
 		},
 	}
 	problem := func(format string, args ...any) {
-		info.problems = append(info.problems, fmt.Errorf(info.block+": "+format, args...))
+		info.Problems = append(info.Problems, fmt.Errorf(info.Block+": "+format, args...))
 	}
 	// The key is not repeated: whoever knows it can notify through it.
 	if a.ConfigKey != "" && !appriseKey.MatchString(a.ConfigKey) {
@@ -89,17 +90,17 @@ func (a AppriseReceiver) info() moduleInfo {
 	return info
 }
 
-func (a *AppriseReceiver) secrets() []secretSetting {
-	secrets := []secretSetting{{"URL", &a.URL}, {"ConfigKey", &a.ConfigKey}, {"Password", &a.Password}}
+func (a *AppriseReceiver) Secrets() []core.SecretSetting {
+	secrets := []core.SecretSetting{{Name: "URL", Value: &a.URL}, {Name: "ConfigKey", Value: &a.ConfigKey}, {Name: "Password", Value: &a.Password}}
 	for i := range a.URLs {
-		secrets = append(secrets, secretSetting{fmt.Sprintf("URLs[%d]", i), &a.URLs[i]})
+		secrets = append(secrets, core.SecretSetting{Name: fmt.Sprintf("URLs[%d]", i), Value: &a.URLs[i]})
 	}
 	return secrets
 }
 
-func (a *AppriseReceiver) setDefaults() {
+func (a *AppriseReceiver) SetDefaults() {
 	if a.URL != "" {
-		setIfUnset(&a.BodyGoTemplate, defaultTextTemplate)
+		core.SetIfUnset(&a.BodyGoTemplate, core.DefaultTextTemplate)
 	}
 }
 
@@ -107,25 +108,25 @@ func (a AppriseReceiver) Configured() bool {
 	return a.URL != ""
 }
 
-func (a AppriseReceiver) Send(_ *store, d Delivery) (string, error) {
+func (a AppriseReceiver) Send(_ *core.Store, d core.Delivery) (string, error) {
 	// The services behind Apprise may act on a mention.
 	message := withoutMentions(d.Message)
 	switch a.Format {
 	case "html":
-		message = mapText(message, html.EscapeString)
+		message = core.MapText(message, html.EscapeString)
 	case "markdown":
 		// Markdown passes HTML through, so both are escaped. Markdown first:
 		// the entities hold characters it would escape.
-		message = mapText(message, func(text string) string { return html.EscapeString(markdownEscapes.Replace(text)) })
+		message = core.MapText(message, func(text string) string { return html.EscapeString(markdownEscapes.Replace(text)) })
 	}
 	var title string
 	if a.TitleGoTemplate != "" {
 		var err error
-		if title, err = renderTemplate(a.Name(), a.TitleGoTemplate, message); err != nil {
+		if title, err = core.RenderTemplate(a.Name(), a.TitleGoTemplate, message); err != nil {
 			return "", err
 		}
 	}
-	text, err := renderTemplate(a.Name(), cmp.Or(a.BodyGoTemplate, defaultTextTemplate), message)
+	text, err := core.RenderTemplate(a.Name(), cmp.Or(a.BodyGoTemplate, core.DefaultTextTemplate), message)
 	if err != nil {
 		return "", err
 	}
@@ -137,7 +138,7 @@ func (a AppriseReceiver) Send(_ *store, d Delivery) (string, error) {
 		Tag    string   `json:"tag,omitempty"`
 		Type   string   `json:"type,omitempty"`
 		Format string   `json:"format,omitempty"`
-	}{a.URLs, trunc(appriseMaxTitle, title), trunc(appriseMaxBody, text), a.Tag, a.Type, a.Format}); err != nil {
+	}{a.URLs, core.Trunc(appriseMaxTitle, title), core.Trunc(appriseMaxBody, text), a.Tag, a.Type, a.Format}); err != nil {
 		return "", err
 	}
 	address, err := url.Parse(a.URL)
@@ -146,7 +147,7 @@ func (a AppriseReceiver) Send(_ *store, d Delivery) (string, error) {
 	}
 	// The server's paths end in a slash.
 	address = address.JoinPath("notify", a.ConfigKey, "/") // #nosec G125 -- loading the config checks ConfigKey against appriseKey
-	req, err := newRequest("POST", address.String(), &body)
+	req, err := core.NewRequest("POST", address.String(), &body)
 	if err != nil {
 		return "", err
 	}
@@ -154,8 +155,8 @@ func (a AppriseReceiver) Send(_ *store, d Delivery) (string, error) {
 	if a.Username != "" || a.Password != "" {
 		req.SetBasicAuth(a.Username, a.Password)
 	}
-	log.Debug(Content("%s: calling receiver", a.Name()))
-	_, _, status, err := doRequestStatus(req, replyLimit)
+	log.Debug(core.Content("%s: calling receiver", a.Name()))
+	_, _, status, err := core.DoRequestStatus(req, core.ReplyLimit)
 	// What Apprise API before 2.4 says when nothing was notified.
 	if err == nil && status == http.StatusNoContent {
 		err = errors.New("the Apprise server notified nothing (status 204): check ConfigKey, Tag and URLs")

@@ -1,4 +1,4 @@
-package main
+package filters_test
 
 import (
 	"os"
@@ -7,35 +7,42 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
-func dedupe(window int) BuiltinFilter {
-	return BuiltinFilter{DuplicateWindowSeconds: window, duplicates: newDuplicateMemory()}
+func dedupe(window int) filters.BuiltinFilter {
+	step := filters.FilterStep{Builtin: filters.BuiltinFilter{DuplicateWindowSeconds: window}}
+	step.InitMemory()
+	return step.Builtin
 }
 
 func TestDuplicateKey(t *testing.T) {
 	const text = "FUEL ON BOARD\nREQUEST GATE"
-	first := message("ABC123", "N00001", "H1", "M01A", text)
+	first := testutil.Message("ABC123", "N00001", "H1", "M01A", text)
 	for name, test := range map[string]struct {
-		first, second APMessage
+		first, second core.APMessage
 		duplicate     bool
 	}{
 		"exact repeat":       {first, first, true},
-		"other line endings": {first, message("ABC123", "N00001", "H1", "M01A", "FUEL ON BOARD\r\nREQUEST GATE\r\n"), true},
-		"other aircraft":     {first, message("ABC124", "N00001", "H1", "M01A", text), false},
-		"other label":        {first, message("ABC123", "N00001", "80", "M01A", text), false},
-		"other number":       {first, message("ABC123", "N00001", "H1", "M02A", text), false},
-		"other text":         {first, message("ABC123", "N00001", "H1", "M01A", "FUEL ON BOARD"), false},
-		"ICAO before tail":   {first, message("ABC123", "N00002", "H1", "M01A", text), true},
-		"tail without ICAO":  {message("", "N00001", "H1", "M01A", text), message("", "N00001", "H1", "M01A", text), true},
-		"other tail":         {message("", "N00001", "H1", "M01A", text), message("", "N00002", "H1", "M01A", text), false},
-		"no aircraft":        {message("", "", "SA", "", "MADE UP"), message("", "", "SA", "", "MADE UP"), true},
-		"number but no text": {message("", "N00001", "Q0", "S01A", ""), message("", "N00001", "Q0", "S01A", ""), true},
-		"no text, no number": {message("ABC123", "", "", "", ""), message("ABC123", "", "", "", ""), false},
+		"other line endings": {first, testutil.Message("ABC123", "N00001", "H1", "M01A", "FUEL ON BOARD\r\nREQUEST GATE\r\n"), true},
+		"other aircraft":     {first, testutil.Message("ABC124", "N00001", "H1", "M01A", text), false},
+		"other label":        {first, testutil.Message("ABC123", "N00001", "80", "M01A", text), false},
+		"other number":       {first, testutil.Message("ABC123", "N00001", "H1", "M02A", text), false},
+		"other text":         {first, testutil.Message("ABC123", "N00001", "H1", "M01A", "FUEL ON BOARD"), false},
+		"ICAO before tail":   {first, testutil.Message("ABC123", "N00002", "H1", "M01A", text), true},
+		"tail without ICAO":  {testutil.Message("", "N00001", "H1", "M01A", text), testutil.Message("", "N00001", "H1", "M01A", text), true},
+		"other tail":         {testutil.Message("", "N00001", "H1", "M01A", text), testutil.Message("", "N00002", "H1", "M01A", text), false},
+		"no aircraft":        {testutil.Message("", "", "SA", "", "MADE UP"), testutil.Message("", "", "SA", "", "MADE UP"), true},
+		"number but no text": {testutil.Message("", "N00001", "Q0", "S01A", ""), testutil.Message("", "N00001", "Q0", "S01A", ""), true},
+		"no text, no number": {testutil.Message("ABC123", "", "", "", ""), testutil.Message("ABC123", "", "", "", ""), false},
 	} {
 		f := dedupe(60)
 		for i, want := range []bool{false, test.duplicate} {
-			m := []APMessage{test.first, test.second}[i]
+			m := []core.APMessage{test.first, test.second}[i]
 			got, reason, err := f.Filter(nil, m)
 			if err != nil || got != want {
 				t.Errorf("%s, message %d: filtered = %t (%s, %v), want %t", name, i+1, got, reason, err, want)
@@ -47,18 +54,18 @@ func TestDuplicateKey(t *testing.T) {
 // A block marked partial must not hide the whole message.
 func TestDuplicatePartial(t *testing.T) {
 	f := dedupe(60)
-	whole := message("ABC123", "", "H1", "M01A", "MADE UP")
-	partial := MergeAPMessages(APMessage{ACARSProcessorPrefix + "Partial": true}, whole)
-	checkFilters(t, map[string]filterCase{"partial first": {f, partial, false}})
-	checkFilters(t, map[string]filterCase{"then the whole message": {f, whole, false}})
-	checkFilters(t, map[string]filterCase{"partial again": {f, partial, true}})
+	whole := testutil.Message("ABC123", "", "H1", "M01A", "MADE UP")
+	partial := core.MergeAPMessages(core.APMessage{core.ACARSProcessorPrefix + "Partial": true}, whole)
+	testutil.CheckFilters(t, map[string]testutil.FilterCase{"partial first": {Filter: f, M: partial, Want: false}})
+	testutil.CheckFilters(t, map[string]testutil.FilterCase{"then the whole message": {Filter: f, M: whole, Want: false}})
+	testutil.CheckFilters(t, map[string]testutil.FilterCase{"partial again": {Filter: f, M: partial, Want: true}})
 }
 
 func TestDuplicateWindow(t *testing.T) {
 	f := dedupe(60)
 	now := time.Unix(1000, 0)
-	f.duplicates.now = func() time.Time { return now }
-	m := message("ABC123", "", "H1", "", "MADE UP")
+	f.Duplicates().Now = func() time.Time { return now }
+	m := testutil.Message("ABC123", "", "H1", "", "MADE UP")
 	for _, step := range []struct {
 		after int
 		want  bool
@@ -69,9 +76,9 @@ func TestDuplicateWindow(t *testing.T) {
 		}
 	}
 	now = now.Add(time.Hour)
-	f.duplicates.seenBefore("another", time.Minute)
-	if len(f.duplicates.seen) != 1 {
-		t.Errorf("%d keys kept, want the expired ones removed", len(f.duplicates.seen))
+	f.Duplicates().SeenBefore("another", time.Minute)
+	if len(f.Duplicates().Seen) != 1 {
+		t.Errorf("%d keys kept, want the expired ones removed", len(f.Duplicates().Seen))
 	}
 }
 
@@ -82,7 +89,7 @@ func TestDuplicateConcurrent(t *testing.T) {
 	passed := 0
 	for range 50 {
 		wg.Go(func() {
-			filtered, _, err := f.Filter(nil, message("ABC123", "", "H1", "", "MADE UP"))
+			filtered, _, err := f.Filter(nil, testutil.Message("ABC123", "", "H1", "", "MADE UP"))
 			mu.Lock()
 			defer mu.Unlock()
 			if err == nil && !filtered {
@@ -105,8 +112,8 @@ func TestDuplicateMemoryIsPerStep(t *testing.T) {
 	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c := loadConfig(t, path)
-	m := message("ABC123", "", "H1", "", "MADE UP")
+	c := testutil.LoadTestConfig(t, path)
+	m := testutil.Message("ABC123", "", "H1", "", "MADE UP")
 	for i, step := range c.Steps {
 		if _, filtered, err := step.Filter.Filter(nil, m); filtered || err != nil {
 			t.Errorf("step %d: filtered = %t, %v", i+1, filtered, err)
@@ -115,34 +122,34 @@ func TestDuplicateMemoryIsPerStep(t *testing.T) {
 }
 
 func TestMaxAge(t *testing.T) {
-	at := func(age time.Duration) APMessage {
-		return APMessage{ACARSProcessorPrefix + "UnixTimestamp": time.Now().Add(-age).Unix()}
+	at := func(age time.Duration) core.APMessage {
+		return core.APMessage{core.ACARSProcessorPrefix + "UnixTimestamp": time.Now().Add(-age).Unix()}
 	}
-	f := BuiltinFilter{MaxAgeSeconds: 60}
-	strict := BuiltinFilter{MaxAgeSeconds: 60, FilterOnFailure: true}
-	checkFilters(t, map[string]filterCase{
-		"recent":               {f, at(10 * time.Second), false},
-		"old":                  {f, at(2 * time.Minute), true},
-		"no timestamp":         {f, APMessage{}, false},
-		"no timestamp, strict": {strict, APMessage{}, true},
+	f := filters.BuiltinFilter{MaxAgeSeconds: 60}
+	strict := filters.BuiltinFilter{MaxAgeSeconds: 60, FilterOnFailure: true}
+	testutil.CheckFilters(t, map[string]testutil.FilterCase{
+		"recent":               {Filter: f, M: at(10 * time.Second), Want: false},
+		"old":                  {Filter: f, M: at(2 * time.Minute), Want: true},
+		"no timestamp":         {Filter: f, M: core.APMessage{}, Want: false},
+		"no timestamp, strict": {Filter: strict, M: core.APMessage{}, Want: true},
 	})
 }
 
 func TestNegativeWindowsAreRejected(t *testing.T) {
 	for _, option := range []string{"DuplicateWindowSeconds", "MaxAgeSeconds"} {
-		c := Config{Steps: []ProcessingStep{{}, {}}}
+		c := config.Config{Steps: []config.ProcessingStep{{}, {}}}
 		b := &c.Steps[1].Filter.Builtin
 		if option == "MaxAgeSeconds" {
 			b.MaxAgeSeconds = -1
 		} else {
 			b.DuplicateWindowSeconds = -1
 		}
-		err := checkOptions(c)
+		err := config.CheckOptions(c)
 		if err == nil || !strings.Contains(err.Error(), "step 2: "+option) {
 			t.Errorf("%s: error = %v", option, err)
 		}
 	}
-	if err := checkOptions(Config{Steps: []ProcessingStep{{}}}); err != nil {
+	if err := config.CheckOptions(config.Config{Steps: []config.ProcessingStep{{}}}); err != nil {
 		t.Error(err)
 	}
 }

@@ -1,42 +1,49 @@
-package main
+package app_test
 
 import (
 	"strings"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 func TestStatsCountWhatHappensToMessages(t *testing.T) {
-	server := newFakeServer(t)
-	useConfig(t, Config{Steps: []ProcessingStep{
-		{Filter: FilterStep{Builtin: BuiltinFilter{TailCode: "N00001"}}},
-		{Send: ReceiverStep{Webhook: WebHookReceiver{URL: server.URL, PayloadGoTemplate: "x"}}},
+	server := testutil.NewFakeServer(t)
+	testutil.UseConfig(t, config.Config{Steps: []config.ProcessingStep{
+		{Filter: filters.FilterStep{Builtin: filters.BuiltinFilter{TailCode: "N00001"}}},
+		{Send: receivers.ReceiverStep{Webhook: receivers.WebHookReceiver{URL: server.URL, PayloadGoTemplate: "x"}}},
 	}})
-	newTestDB(t)
-	resetStats(t)
-	q := newMessageQueue(10)
-	defer q.state.close()
-	p := newPipeline(config.Steps, q.state)
+	testutil.NewTestDB(t)
+	testutil.ResetStats(t)
+	q := app.NewMessageQueue(10)
+	defer q.State.Close()
+	p := app.NewPipeline(config.Active.Steps, q.State)
 	for _, line := range []string{
 		`{"timestamp":1760000000,"label":"H1","tail":"N00001","text":"MADE UP ONE"}`,
 		`{"timestamp":1760000001,"label":"H1","tail":"N00002","text":"MADE UP TWO"}`,
 		`{"timestamp":1760000002,"label":"Q0","tail":"N00001"}`,
 		`not json`,
 	} {
-		ingest("acars", "", []byte(line), q, func(item APMessageQeueueItem) { p.process(item) })
+		app.Ingest("acars", "", []byte(line), q, func(item core.APMessageQeueueItem) { p.Process(item) })
 	}
-	if got := received.snapshot()["acars"]; got != 3 {
+	if got := app.Received.Snapshot()["acars"]; got != 3 {
 		t.Errorf("received %d, want 3", got)
 	}
-	if got := filteredBy.snapshot()[stepModule{1, "BuiltinFilter"}]; got != 1 {
+	if got := app.FilteredBy.Snapshot()[app.StepModule{Step: 1, Module: "BuiltinFilter"}]; got != 1 {
 		t.Errorf("filtered %d, want 1", got)
 	}
-	if got := droppedMessages.snapshot()["label Q0"]; got != 1 {
-		t.Errorf("dropped %v", droppedMessages.snapshot())
+	if got := app.DroppedMessages.Snapshot()["label Q0"]; got != 1 {
+		t.Errorf("dropped %v", app.DroppedMessages.Snapshot())
 	}
-	if finished.Load() != 1 || badLines.Load() != 1 || sentTo.snapshot()["WebHookReceiver"] != 1 {
-		t.Errorf("finished %d, skipped %d, sent %v", finished.Load(), badLines.Load(), sentTo.snapshot())
+	if app.Finished.Load() != 1 || app.BadLines.Load() != 1 || core.SentTo.Snapshot()["WebHookReceiver"] != 1 {
+		t.Errorf("finished %d, skipped %d, sent %v", app.Finished.Load(), app.BadLines.Load(), core.SentTo.Snapshot())
 	}
-	if want := "3 received, 1 lines skipped, 1 dropped at intake"; !strings.Contains(statsLine(0), want) {
-		t.Errorf("summary %q lacks %q", statsLine(0), want)
+	if want := "3 received, 1 lines skipped, 1 dropped at intake"; !strings.Contains(app.StatsLine(0), want) {
+		t.Errorf("summary %q lacks %q", app.StatsLine(0), want)
 	}
 }

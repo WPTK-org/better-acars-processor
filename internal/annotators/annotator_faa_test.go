@@ -1,4 +1,4 @@
-package main
+package annotators_test
 
 import (
 	"archive/zip"
@@ -8,6 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 // faaZip makes a registry zip in the FAA's layout, with invented aircraft.
@@ -48,9 +53,9 @@ func faaZipWith(t *testing.T, masterHeader, aircraft, models string) []byte {
 // smallFiles lets a test use files of a few invented aircraft.
 func smallFiles(t *testing.T) {
 	t.Helper()
-	faa, aircraftDB := faaMinAircraft, aircraftDBMinAircraft
-	faaMinAircraft, aircraftDBMinAircraft = 1, 1
-	t.Cleanup(func() { faaMinAircraft, aircraftDBMinAircraft = faa, aircraftDB })
+	faa, aircraftDB := annotators.FAAMinAircraft, annotators.AircraftDBMinAircraft
+	annotators.FAAMinAircraft, annotators.AircraftDBMinAircraft = 1, 1
+	t.Cleanup(func() { annotators.FAAMinAircraft, annotators.AircraftDBMinAircraft = faa, aircraftDB })
 }
 
 // A file that is cut short, or holds no usable aircraft, is refused.
@@ -66,12 +71,12 @@ func TestFAARefusesAPartialFile(t *testing.T) {
 		"too few":    {faaZipOf(t, faaTestHeader, row), 2, "too few aircraft"},
 		"no models":  {faaZipWith(t, faaTestHeader, row, ""), 1, "no models"},
 	} {
-		faaMinAircraft = tc.min
+		annotators.FAAMinAircraft = tc.min
 		path := filepath.Join(t.TempDir(), "registry.zip")
 		if err := os.WriteFile(path, tc.file, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := readFAA(path, false); err == nil || !strings.Contains(err.Error(), tc.message) {
+		if _, err := annotators.ReadFAA(path, false); err == nil || !strings.Contains(err.Error(), tc.message) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -81,23 +86,23 @@ const faaTestHeader = "N-NUMBER,SERIAL NUMBER,MFR MDL CODE,NAME,STREET,CITY,STAT
 
 func TestFAA(t *testing.T) {
 	smallFiles(t)
-	useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{ReferenceDataDirectory: t.TempDir()}})
+	testutil.UseConfig(t, config.Config{ACARSProcessorSettings: core.ACARSProcessorSettings{ReferenceDataDirectory: t.TempDir()}})
 	file := faaZip(t, faaTestHeader)
-	f := newFakeServer(t)
-	f.respond = func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(file) }
+	f := testutil.NewFakeServer(t)
+	f.Respond = func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(file) }
 	local := filepath.Join(t.TempDir(), "registry.zip")
 	if err := os.WriteFile(local, file, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for name, a := range map[string]FAAAnnotator{
+	for name, a := range map[string]annotators.FAAAnnotator{
 		"downloaded": {Enabled: true, URL: f.URL},
 		"owner":      {Enabled: true, URL: f.URL, IncludeOwner: true},
 		"own file":   {Enabled: true, File: local},
 	} {
-		s := newStore()
-		a.start(s)
-		waitFor(t, name, func() bool { return a.data(s).get() != nil })
-		for _, m := range []APMessage{refMessage("ABC123", ""), refMessage("", "N1AB")} {
+		s := core.NewStore()
+		a.Start(s)
+		waitFor(t, name, func() bool { return a.Data(s).Get() != nil })
+		for _, m := range []core.APMessage{refMessage("ABC123", ""), refMessage("", "N1AB")} {
 			got, err := a.Annotate(s, m)
 			if err != nil {
 				t.Fatal(err)
@@ -121,7 +126,7 @@ func TestFAA(t *testing.T) {
 				}
 			}
 		}
-		s.close()
+		s.Close()
 	}
 }
 
@@ -131,7 +136,7 @@ func TestFAAMissingColumn(t *testing.T) {
 	if err := os.WriteFile(path, faaZip(t, "N-NUMBER,SOMETHING ELSE"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readFAA(path, false); err == nil || !strings.Contains(err.Error(), "no column") {
+	if _, err := annotators.ReadFAA(path, false); err == nil || !strings.Contains(err.Error(), "no column") {
 		t.Errorf("%v", err)
 	}
 }
@@ -148,12 +153,12 @@ func TestFAAQuotes(t *testing.T) {
 	if err := os.WriteFile(path, faaZipOf(t, faaTestHeader, rows), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	data, err := readFAA(path, true)
+	data, err := annotators.ReadFAA(path, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for icao, year := range map[string]string{"ABC123": "1999", "ABC124": "2000", "ABC125": "", "ABC126": "2002"} {
-		row, _ := data.table.find(icao, "")
+		row, _ := data.Table.Find(icao, "")
 		got := ""
 		if row != nil {
 			got = row[2]
@@ -176,11 +181,11 @@ func TestFAAWithoutARegistration(t *testing.T) {
 	if err := os.WriteFile(path, faaZipOf(t, faaTestHeader, rows), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	data, err := readFAA(path, false)
+	data, err := annotators.ReadFAA(path, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row, _ := data.table.find("ABC124", ""); row != nil {
+	if row, _ := data.Table.Find("ABC124", ""); row != nil {
 		t.Errorf("kept: %q", row)
 	}
 }

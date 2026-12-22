@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"cmp"
@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/jftuga/geodist"
 	log "github.com/sirupsen/logrus"
 )
@@ -22,7 +23,7 @@ const (
 	// The most positions one request reads, as anyone who reaches the server
 	// can make one.
 	trackExportPoints = 10000
-	trackListPoints   = 50000
+	TrackListPoints   = 50000
 	// How old a message may be for an annotator's position to go with it.
 	adsbMaxAge = 5 * time.Minute
 )
@@ -40,36 +41,36 @@ type TrackPoint struct {
 	Source              string `gorm:"size:32"`
 }
 
-// recordPosition keeps the position, if the message says where its aircraft is.
-func recordPosition(seen sighting) {
-	p, aircraft := seen.position(), seen.aircraft()
+// RecordPosition keeps the position, if the message says where its aircraft is.
+func RecordPosition(seen core.Sighting) {
+	p, aircraft := seen.Position(), seen.Aircraft()
 	if p == nil || aircraft == "" {
 		return
 	}
-	at := seen.at
+	at := seen.At
 	if at == 0 {
 		at = time.Now().UnixMilli()
 	}
 	// An annotator says where the aircraft is now, which is not where an old
 	// message, from a backlog or tried again, was said from.
-	if p.Source == sourceADSB && time.Since(time.UnixMilli(at)) > adsbMaxAge {
+	if p.Source == core.SourceADSB && time.Since(time.UnixMilli(at)) > adsbMaxAge {
 		return
 	}
 	// A message processed again is kept once.
 	var kept int64
-	if err := db.Model(&TrackPoint{}).Where("aircraft = ? AND at = ? AND source = ?", aircraft, at, p.Source).Count(&kept).Error; err != nil {
-		log.Warn(Attention("unable to read positions: %v", err))
+	if err := core.DB.Model(&TrackPoint{}).Where("aircraft = ? AND at = ? AND source = ?", aircraft, at, p.Source).Count(&kept).Error; err != nil {
+		log.Warn(core.Attention("unable to read positions: %v", err))
 		return
 	}
 	if kept > 0 {
 		return
 	}
 	fix := TrackPoint{
-		Aircraft: aircraft, ICAO: strings.ToUpper(seen.icao),
+		Aircraft: aircraft, ICAO: strings.ToUpper(seen.ICAO),
 		At: at, Latitude: p.Latitude, Longitude: p.Longitude, AltitudeFeet: p.AltitudeFeet, Source: p.Source,
 	}
-	if err := db.Create(&fix).Error; err != nil {
-		log.Warn(Attention("unable to keep a position: %v", err))
+	if err := core.DB.Create(&fix).Error; err != nil {
+		log.Warn(core.Attention("unable to keep a position: %v", err))
 	}
 }
 
@@ -77,7 +78,7 @@ func recordPosition(seen sighting) {
 func reachable(a, b TrackPoint) bool {
 	_, km := geodist.HaversineDistance(geodist.Coord{Lat: a.Latitude, Lon: a.Longitude}, geodist.Coord{Lat: b.Latitude, Lon: b.Longitude})
 	hours := time.Duration((b.At - a.At) * int64(time.Millisecond)).Hours()
-	return km/kmPerNauticalMile <= maxTrackKnots*hours+trackSlackNm
+	return km/core.KmPerNauticalMile <= maxTrackKnots*hours+trackSlackNm
 }
 
 // trackLegs splits fixes, oldest first, where the aircraft was not heard for
@@ -136,8 +137,8 @@ func cutAtAntimeridian(leg []TrackPoint) (parts [][]TrackPoint) {
 	return append(parts, part)
 }
 
-// trackSummary is one aircraft in the list of tracks.
-type trackSummary struct {
+// TrackSummary is one aircraft in the list of tracks.
+type TrackSummary struct {
 	Aircraft  string `json:"aircraft"`
 	Positions int    `json:"positions"`
 	// Milliseconds since 1970.
@@ -174,9 +175,9 @@ func legFeature(aircraft string, leg []TrackPoint) trackFeature {
 // serveTracks lists the aircraft among the newest trackListPoints positions,
 // and counts those.
 func serveTracks(w http.ResponseWriter, _ *http.Request) {
-	list := []trackSummary{}
-	newest := db.Model(&TrackPoint{}).Select("aircraft, at").Order("at DESC").Limit(trackListPoints)
-	err := db.Table("(?) AS newest", newest).
+	list := []TrackSummary{}
+	newest := core.DB.Model(&TrackPoint{}).Select("aircraft, at").Order("at DESC").Limit(TrackListPoints)
+	err := core.DB.Table("(?) AS newest", newest).
 		Select("aircraft, COUNT(*) AS positions, MIN(at) AS first, MAX(at) AS last").
 		Group("aircraft").Order("aircraft").Scan(&list).Error
 	writeTrackJSON(w, "application/json", list, err)
@@ -193,7 +194,7 @@ func serveTrack(w http.ResponseWriter, r *http.Request) {
 	// One query for each column, so that an index serves each.
 	for _, column := range []string{"aircraft", "icao"} {
 		var found []TrackPoint
-		if err = db.Where(column+" = ?", name).Order("at DESC, id DESC").Limit(trackExportPoints).Find(&found).Error; err != nil {
+		if err = core.DB.Where(column+" = ?", name).Order("at DESC, id DESC").Limit(trackExportPoints).Find(&found).Error; err != nil {
 			break
 		}
 		fixes = append(fixes, found...)
@@ -217,7 +218,7 @@ func serveTrack(w http.ResponseWriter, r *http.Request) {
 
 func writeTrackJSON(w http.ResponseWriter, kind string, body any, err error) {
 	if err != nil {
-		log.Warn(Attention("unable to read positions: %v", err))
+		log.Warn(core.Attention("unable to read positions: %v", err))
 		http.Error(w, "unable to read positions", http.StatusInternalServerError)
 		return
 	}

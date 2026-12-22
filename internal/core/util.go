@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"fmt"
@@ -53,9 +53,9 @@ func Last20Characters(s string) string {
 	return string(r[len(r)-20:])
 }
 
-// ingestedAgo ends the log line about a message with its age, or with nothing
+// IngestedAgo ends the log line about a message with its age, or with nothing
 // for a message that carries no time.
-func ingestedAgo(m APMessage, now time.Time) string {
+func IngestedAgo(m APMessage, now time.Time) string {
 	millis := GetAPMessageCommonFieldAsInt64(m, "UnixTimestampMs")
 	if millis == 0 {
 		millis = GetAPMessageCommonFieldAsInt64(m, "UnixTimestamp") * 1000
@@ -74,7 +74,7 @@ const translateLimit = 1000
 // nothing to point at is empty.
 func addLinks(m APMessage, tail, text string) {
 	var tracking, photos, drama, translate string
-	if tail = outboundID(tail); tail != "" {
+	if tail = OutboundID(tail); tail != "" {
 		escaped := url.PathEscape(tail)
 		tracking = FlightAwareRoot + escaped
 		photos = FlightAwarePhotos + escaped
@@ -95,9 +95,9 @@ func addLinks(m APMessage, tail, text string) {
 // The field that credits Airframes, by the name of its annotator.
 const airframesCreditKey = "AirframesAnnotator.Credit"
 
-// selectFields removes every field of m that is not in selected. An empty list
+// SelectFields removes every field of m that is not in selected. An empty list
 // selects everything.
-func selectFields(m APMessage, selected []string) {
+func SelectFields(m APMessage, selected []string) {
 	if len(selected) == 0 {
 		return
 	}
@@ -117,8 +117,8 @@ func selectFields(m APMessage, selected []string) {
 	for field := range m {
 		// Selecting a list selects each of its items, and selecting an old name
 		// selects the field that replaced it.
-		old, renamed := renamedFields[field]
-		if !slices.Contains(selected, field) && !slices.Contains(selected, listItem.ReplaceAllString(field, "")) &&
+		old, renamed := RenamedFields[field]
+		if !slices.Contains(selected, field) && !slices.Contains(selected, ListItem.ReplaceAllString(field, "")) &&
 			(!renamed || !slices.Contains(selected, old)) {
 			delete(m, field)
 		}
@@ -126,23 +126,23 @@ func selectFields(m APMessage, selected []string) {
 }
 
 // Matches the end of the key of an item in a list.
-var listItem = regexp.MustCompile(`\.\[\d+\]$`)
+var ListItem = regexp.MustCompile(`\.\[\d+\]$`)
 
-// fieldNames lists the keys an annotator makes from samples of what it reads,
+// FieldNames lists the keys an annotator makes from samples of what it reads,
 // each list by its own name.
-func fieldNames(annotator string, samples ...any) (names []string) {
+func FieldNames(annotator string, samples ...any) (names []string) {
 	for _, sample := range samples {
 		for key := range FormatAsAPMessage(sample, annotator) {
-			names = append(names, listItem.ReplaceAllString(key, ""))
+			names = append(names, ListItem.ReplaceAllString(key, ""))
 		}
 	}
 	slices.Sort(names)
 	return slices.Compact(names)
 }
 
-// renamedFields maps a field to the name it had before. Messages carry both, for
+// RenamedFields maps a field to the name it had before. Messages carry both, for
 // one release, so that templates and SelectedFields naming the old one work.
-var renamedFields = map[string]string{
+var RenamedFields = map[string]string{
 	ACARSProcessorPrefix + "SignalLeveldB":                      ACARSProcessorPrefix + "SignalLeveldBm",
 	"Tar1090Annotator.Callsign":                                 "Tar1090Annotator.AircraftTailCode",
 	"Tar1090Annotator.GroundSpeedKnots":                         "Tar1090Annotator.GsFIXME",
@@ -151,18 +151,18 @@ var renamedFields = map[string]string{
 	"ADSBExchangeAnnotator.Aircraft.[0].NavAltimeterSettingHPa": "ADSBExchangeAnnotator.Aircraft.[0].NavAltimeterSettinghPa",
 }
 
-// addOldNames adds each renamed field of m under its old name too.
-func addOldNames(m APMessage) {
-	for name, old := range renamedFields {
+// AddOldNames adds each renamed field of m under its old name too.
+func AddOldNames(m APMessage) {
+	for name, old := range RenamedFields {
 		if value, ok := m[name]; ok {
 			m[old] = value
 		}
 	}
 }
 
-// withoutOldNames removes the old names, which are not offered for new use.
-func withoutOldNames(m APMessage) APMessage {
-	for _, old := range renamedFields {
+// WithoutOldNames removes the old names, which are not offered for new use.
+func WithoutOldNames(m APMessage) APMessage {
+	for _, old := range RenamedFields {
 		delete(m, old)
 	}
 	return m

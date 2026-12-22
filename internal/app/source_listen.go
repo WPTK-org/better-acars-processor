@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"bytes"
@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -23,17 +24,17 @@ const (
 var (
 	// The most senders one TCP listener serves at once. A station has a few;
 	// the limit bounds what a stranger who reaches the port can use.
-	maxSenders = 32
+	MaxSenders = 32
 	// How long a TCP sender may send nothing before it is dropped. A decoder can
 	// be quiet all night, and one that has gone is found by TCP keep-alive.
-	senderIdleTimeout = 24 * time.Hour
+	SenderIdleTimeout = 24 * time.Hour
 )
 
 // idleConn fails a read that waits longer than senderIdleTimeout.
 type idleConn struct{ net.Conn }
 
 func (c idleConn) Read(b []byte) (int, error) {
-	if err := c.SetReadDeadline(time.Now().Add(senderIdleTimeout)); err != nil {
+	if err := c.SetReadDeadline(time.Now().Add(SenderIdleTimeout)); err != nil {
 		return 0, err
 	}
 	return c.Conn.Read(b)
@@ -53,12 +54,12 @@ func acceptSession(ctx context.Context, name, address string, handle func([]byte
 	if err != nil {
 		return false, err
 	}
-	return serveSenders(ctx, name, listener, handle)
+	return ServeSenders(ctx, name, listener, handle)
 }
 
-// serveSenders serves whoever connects to listener until it is closed or ctx is
+// ServeSenders serves whoever connects to listener until it is closed or ctx is
 // cancelled, and then closes it and every connection.
-func serveSenders(ctx context.Context, name string, listener net.Listener, handle func([]byte)) (bool, error) {
+func ServeSenders(ctx context.Context, name string, listener net.Listener, handle func([]byte)) (bool, error) {
 	var received atomic.Bool
 	var connections sync.WaitGroup
 	defer connections.Wait()
@@ -68,8 +69,8 @@ func serveSenders(ctx context.Context, name string, listener net.Listener, handl
 	defer cancel()
 	defer func() { _ = listener.Close() }()
 	defer context.AfterFunc(ctx, func() { _ = listener.Close() })()
-	log.Info(Success("listening for %s json on tcp %s", name, listener.Addr()))
-	places := make(chan struct{}, maxSenders)
+	log.Info(core.Success("listening for %s json on tcp %s", name, listener.Addr()))
+	places := make(chan struct{}, MaxSenders)
 	refusing := false
 	wait := retryMin
 	for {
@@ -79,7 +80,7 @@ func serveSenders(ctx context.Context, name string, listener net.Listener, handl
 				return received.Load(), err
 			}
 			// Such as too many open files: the senders connected are still fine.
-			log.Error(Attention("%s: unable to accept a sender, trying again in %s: %v", name, wait, err))
+			log.Error(core.Attention("%s: unable to accept a sender, trying again in %s: %v", name, wait, err))
 			select {
 			case <-ctx.Done():
 				return received.Load(), err
@@ -95,23 +96,23 @@ func serveSenders(ctx context.Context, name string, listener net.Listener, handl
 		default:
 			// Said once, not for every attempt.
 			if !refusing {
-				log.Warn(Attention("%s: %d senders are connected, refusing %s and any more", name, maxSenders, conn.RemoteAddr()))
+				log.Warn(core.Attention("%s: %d senders are connected, refusing %s and any more", name, MaxSenders, conn.RemoteAddr()))
 			}
 			refusing = true
 			_ = conn.Close()
 			continue
 		}
-		log.Info(Success("%s sender %s connected", name, conn.RemoteAddr()))
+		log.Info(core.Success("%s sender %s connected", name, conn.RemoteAddr()))
 		connections.Go(func() {
 			defer func() { <-places }()
 			defer func() { _ = conn.Close() }()
 			defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
-			err := readLines(name, idleConn{conn}, func(line []byte) {
+			err := ReadLines(name, idleConn{conn}, func(line []byte) {
 				received.Store(true)
 				handle(line)
 			})
 			if err != nil && ctx.Err() == nil {
-				log.Error(Attention("%s connection from %s: %v", name, conn.RemoteAddr(), err))
+				log.Error(core.Attention("%s connection from %s: %v", name, conn.RemoteAddr(), err))
 			}
 		})
 	}
@@ -135,10 +136,10 @@ func datagramSession(ctx context.Context, name, address string, handle func([]by
 	defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
 	if udp, ok := conn.(*net.UDPConn); ok {
 		if err := udp.SetReadBuffer(udpReceiveBuffer); err != nil {
-			log.Warn(Attention("%s: unable to enlarge the receive buffer: %v", name, err))
+			log.Warn(core.Attention("%s: unable to enlarge the receive buffer: %v", name, err))
 		}
 	}
-	log.Info(Success("listening for %s json on udp %s", name, conn.LocalAddr()))
+	log.Info(core.Success("listening for %s json on udp %s", name, conn.LocalAddr()))
 	datagram := make([]byte, maxDatagram)
 	for {
 		n, _, err := conn.ReadFrom(datagram)
@@ -147,6 +148,6 @@ func datagramSession(ctx context.Context, name, address string, handle func([]by
 		}
 		received = true
 		// Reading from memory cannot fail.
-		_ = readLines(name, bytes.NewReader(datagram[:n]), handle)
+		_ = ReadLines(name, bytes.NewReader(datagram[:n]), handle)
 	}
 }

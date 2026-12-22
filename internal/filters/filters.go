@@ -1,30 +1,31 @@
-package main
+package filters
 
 import (
 	"errors"
 	"fmt"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 	// English only
 )
 
 // The filters, in the order they run. A new one is added here.
-func (f *FilterStep) modules() []Filterer {
-	return []Filterer{&f.Builtin, &f.Geofence, &f.LLM, &f.Cooldown}
+func (f *FilterStep) Modules() []core.Filterer {
+	return []core.Filterer{&f.Builtin, &f.Geofence, &f.LLM, &f.Cooldown}
 }
 
 // Filter runs the step's filters and field selection on m.
-func (f FilterStep) Filter(s *store, m APMessage) (name string, filtered bool, errs error) {
-	name, filtered, _, errs = f.run(s, m, sightingOf(m))
+func (f FilterStep) Filter(s *core.Store, m core.APMessage) (name string, filtered bool, errs error) {
+	name, filtered, _, errs = f.Run(s, m, core.SightingOf(m))
 	return name, filtered, errs
 }
 
-// run is Filter, for a message of which seen says where it puts its aircraft.
+// Run is Filter, for a message of which seen says where it puts its aircraft.
 // sure means the message was kept with every check made, not for want of the
 // data.
-func (f FilterStep) run(s *store, m APMessage, seen sighting) (name string, filtered, sure bool, errs error) {
+func (f FilterStep) Run(s *core.Store, m core.APMessage, seen core.Sighting) (name string, filtered, sure bool, errs error) {
 	sure = true
-	for _, filter := range f.modules() {
+	for _, filter := range f.Modules() {
 		if !filter.Configured() {
 			continue
 		}
@@ -47,7 +48,7 @@ func (f FilterStep) run(s *store, m APMessage, seen sighting) (name string, filt
 		case *GeofenceFilter:
 			// It goes by what SelectedFields may have removed from m.
 			filterResult, reason, err = filter.filterSighting(seen)
-			unchecked = !filterResult && seen.position() == nil
+			unchecked = !filterResult && seen.Position() == nil
 		default:
 			filterResult, reason, err = filter.Filter(s, m)
 		}
@@ -63,7 +64,7 @@ func (f FilterStep) run(s *store, m APMessage, seen sighting) (name string, filt
 			rescued, err := f.rescues(m)
 			errs = errors.Join(errs, err)
 			if rescued {
-				log.Debug(Aside("%s would have filtered the message, but Unless keeps it", filter.Name()))
+				log.Debug(core.Aside("%s would have filtered the message, but Unless keeps it", filter.Name()))
 				// Not checked by every filter. The ones after this still run.
 				filterResult, sure = false, false
 			}
@@ -73,25 +74,25 @@ func (f FilterStep) run(s *store, m APMessage, seen sighting) (name string, filt
 			name = fmt.Sprintf("%s%s", filter.Name(), reason)
 			break
 		}
-		log.Debug(Aside("message ending in \""),
-			Note(Last20Characters(GetAPMessageCommonFieldAsString(m, "MessageText"))),
-			Aside("\" was not filtered by %s%s", filter.Name(), reason))
+		log.Debug(core.Aside("message ending in \""),
+			core.Note(core.Last20Characters(core.GetAPMessageCommonFieldAsString(m, "MessageText"))),
+			core.Aside("\" was not filtered by %s%s", filter.Name(), reason))
 	}
-	selectFields(m, f.SelectedFields)
+	core.SelectFields(m, f.SelectedFields)
 	return name, filtered, sure && !filtered, errs
 }
 
 // rescues reports whether Unless keeps a message the Builtin filter would drop.
 // What it cannot check does not rescue one.
-func (f FilterStep) rescues(m APMessage) (bool, error) {
+func (f FilterStep) rescues(m core.APMessage) (bool, error) {
 	unless := *f.Unless
 	unless.FilterOnFailure = true
 	failed, _, err := unless.Filter(nil, m)
 	return !failed, err
 }
 
-// checkStep reports settings of a filter step that cannot do what they say.
-func (f FilterStep) checkStep() (errs []error) {
+// CheckStep reports settings of a filter step that cannot do what they say.
+func (f FilterStep) CheckStep() (errs []error) {
 	checks := f.Builtin.Configured() || f.Geofence.Configured() || f.Cooldown.Configured() ||
 		f.LLM.Configured() && !f.LLM.Shadow
 	if f.SkipRemainingFilters && !checks {
@@ -113,14 +114,14 @@ func (f FilterStep) checkStep() (errs []error) {
 	if u.DuplicateWindowSeconds != 0 {
 		errs = append(errs, errors.New("in Unless, DuplicateWindowSeconds cannot be used there"))
 	}
-	for _, err := range checkFilter(*u) {
+	for _, err := range CheckFilter(*u) {
 		errs = append(errs, fmt.Errorf("in Unless: %w", err))
 	}
 	return errs
 }
 
-// builtins is the step's built-in filters: Builtin, and Unless if set.
-func (f *FilterStep) builtins() []*BuiltinFilter {
+// Builtins is the step's built-in filters: Builtin, and Unless if set.
+func (f *FilterStep) Builtins() []*BuiltinFilter {
 	if f.Unless == nil {
 		return []*BuiltinFilter{&f.Builtin}
 	}
@@ -144,19 +145,19 @@ type FilterStep struct {
 	SelectedFields []string
 }
 
-// initMemory gives the filters of a loaded step the memory they keep.
-func (f *FilterStep) initMemory() {
+// InitMemory gives the filters of a loaded step the memory they keep.
+func (f *FilterStep) InitMemory() {
 	// Each step with a duplicate window remembers its own messages.
 	if b := &f.Builtin; b.DuplicateWindowSeconds > 0 {
-		b.duplicates = newDuplicateMemory()
+		b.duplicates = NewDuplicateMemory()
 	}
 	if g := &f.Geofence; g.Configured() {
-		g.memory = newZoneMemory()
+		g.Memory = NewZoneMemory()
 	}
 	if cooldown := &f.Cooldown; cooldown.Configured() {
-		cooldown.memory = newCooldownMemory()
+		cooldown.Memory = NewCooldownMemory()
 	}
 }
 
-// filterSteps is the Filter of every step of the loaded config.
-var filterSteps = func() []FilterStep { return nil }
+// FilterSteps is the Filter of every step of the loaded config.
+var FilterSteps = func() []FilterStep { return nil }

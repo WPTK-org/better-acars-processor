@@ -1,39 +1,40 @@
-package main
+package app
 
 import (
 	"context"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 )
 
 // Connects to ACARS and starts listening to messages
-func SubscribeToACARSHub(ctx context.Context, q *messageQueue) {
+func SubscribeToACARSHub(ctx context.Context, q *MessageQueue) {
 	launched := false
-	for _, f := range feedsOf(Settings.ACARSHub) {
-		if !f.used() {
+	for _, f := range core.FeedsOf(core.Settings.ACARSHub) {
+		if !f.Used() {
 			continue
 		}
-		read := readTCP
+		read := ReadTCP
 		switch f.Transport {
-		case transportTCPListen:
+		case core.TransportTCPListen:
 			read = listenTCP
-		case transportUDPListen:
+		case core.TransportUDPListen:
 			read = listenUDP
 		}
-		address := HostPort(f.Host, f.port)
+		address := core.HostPort(f.Host, f.Port)
 		// A listener has no connection to report as down.
-		if !f.listens() {
-			sourceDisconnected(f.name)
+		if !f.Listens() {
+			SourceDisconnected(f.Name)
 		}
-		handle := func(line []byte) { ingest(f.name, f.tag, line, q, q.add) }
-		q.running.Go(func() { read(ctx, f.name, address, handle) })
+		handle := func(line []byte) { Ingest(f.Name, f.Tag, line, q, q.Add) }
+		q.Running.Go(func() { read(ctx, f.Name, address, handle) })
 		launched = true
 	}
 	if !launched {
-		log.Warn(Attention("no acarshub subscribers set, please check configuration (%s)", configFilePath))
+		log.Warn(core.Attention("no acarshub subscribers set, please check configuration (%s)", core.ConfigFilePath))
 	} else {
-		log.Debug(Aside("launched acarshub subscribers"))
+		log.Debug(core.Aside("launched acarshub subscribers"))
 	}
 }
 
@@ -44,11 +45,11 @@ const (
 	retryMax = 30 * time.Second
 )
 
-// readTCP reads JSON lines from address until ctx is cancelled, reconnecting
+// ReadTCP reads JSON lines from address until ctx is cancelled, reconnecting
 // whenever the connection fails or ends.
-func readTCP(ctx context.Context, name, address string, handle func([]byte)) {
+func ReadTCP(ctx context.Context, name, address string, handle func([]byte)) {
 	retry(ctx, name, "disconnected, reconnecting", func() (bool, error) {
-		return readSession(ctx, name, address, handle)
+		return ReadSession(ctx, name, address, handle)
 	})
 }
 
@@ -65,9 +66,9 @@ func retry(ctx context.Context, name, ended string, session func() (bool, error)
 			wait = retryMin
 		}
 		if err != nil {
-			log.Error(Attention("%s connection: %v", name, err))
+			log.Error(core.Attention("%s connection: %v", name, err))
 		}
-		log.Warn(Attention("%s %s in %s", name, ended, wait))
+		log.Warn(core.Attention("%s %s in %s", name, ended, wait))
 		select {
 		case <-ctx.Done():
 			return
@@ -77,22 +78,22 @@ func retry(ctx context.Context, name, ended string, session func() (bool, error)
 	}
 }
 
-// readSession reads one connection until it ends.
-func readSession(ctx context.Context, name, address string, handle func([]byte)) (received bool, err error) {
-	log.Debug(Aside("connecting to "), Note(address), Aside(" for %s json", name))
-	conn, err := dialer.DialContext(ctx, "tcp", address)
+// ReadSession reads one connection until it ends.
+func ReadSession(ctx context.Context, name, address string, handle func([]byte)) (received bool, err error) {
+	log.Debug(core.Aside("connecting to "), core.Note(address), core.Aside(" for %s json", name))
+	conn, err := core.Dialer.DialContext(ctx, "tcp", address)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = conn.Close() }()
 	// Closing the connection unblocks the read.
 	defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
-	log.Info(Success("connected to %s json port successfully", name))
-	sourceConnected(name)
-	defer sourceDisconnected(name)
-	err = readLines(name, conn, func(line []byte) {
+	log.Info(core.Success("connected to %s json port successfully", name))
+	SourceConnected(name)
+	defer SourceDisconnected(name)
+	err = ReadLines(name, conn, func(line []byte) {
 		received = true
-		sourceDelivered(name)
+		SourceDelivered(name)
 		handle(line)
 	})
 	return received, err

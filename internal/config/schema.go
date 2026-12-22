@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"encoding/json"
@@ -6,40 +6,50 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"path/filepath"
 	"reflect"
 	"strings"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/invopop/jsonschema"
 
 	log "github.com/sirupsen/logrus"
 	"gopkg.in/yaml.v3"
 )
 
-var schemaFilePath = "schema.json"
+var SchemaFilePath = "schema.json"
+
+// The module's path, which with the folder under it names the package of each
+// type a comment belongs to.
+const modulePath = "github.com/WPTK-org/better-acars-processor/v3"
 
 // Where editors fetch the schema from. Also the schema's $id.
-const schemaID = "https://raw.githubusercontent.com/WPTK-org/better-acars-processor/refs/heads/main/schema.json"
+const SchemaID = "https://raw.githubusercontent.com/WPTK-org/better-acars-processor/refs/heads/main/schema.json"
 
 func GenerateSchema() (schemaUpdated bool) {
-	log.Info(Content("Generating %s", schemaFilePath))
+	log.Info(core.Content("Generating %s", SchemaFilePath))
 	// Add comments to the schema from the code
 	r := jsonschema.Reflector{}
-	err := r.AddGoComments("main", "./", jsonschema.WithFullComment())
+	err := r.AddGoComments(modulePath, "./", jsonschema.WithFullComment())
 	if err != nil {
-		log.Fatal(Attention("unable to add comments to schema, %s", err))
+		log.Fatal(core.Attention("unable to add comments to schema, %s", err))
+	}
+	// On Windows the folders are written with backslashes.
+	for key, comment := range r.CommentMap {
+		r.CommentMap[filepath.ToSlash(key)] = comment
 	}
 
 	// Generate the schema and save it as a file
 	r.RequiredFromJSONSchemaTags = true
 	schema := r.Reflect(&Config{})
-	schema.ID = jsonschema.ID(schemaID)
+	schema.ID = jsonschema.ID(SchemaID)
 	out, err := json.MarshalIndent(schema, "", "  ")
 	if err != nil {
-		log.Fatal(Attention("unable to marshal schema, %s", err))
+		log.Fatal(core.Attention("unable to marshal schema, %s", err))
 	}
 	out = append(out, '\n')
-	schemaUpdated = writeGenerated(schemaFilePath, out)
+	schemaUpdated = WriteGenerated(SchemaFilePath, out)
 	return schemaUpdated
 }
 
@@ -233,20 +243,31 @@ func goCommentToYAMLComment(c string) string {
 }
 
 // extractStructFieldComments collects the doc comments on struct fields in the
-// Go files of dir, test files aside.
+// Go files of dir and the folders under it, test files and hidden folders
+// aside.
 func extractStructFieldComments(dir string) (commentMap, error) {
 	comments := make(commentMap)
 
-	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	var paths []string
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case entry.IsDir():
+			if path != dir && strings.HasPrefix(entry.Name(), ".") {
+				return filepath.SkipDir
+			}
+		case strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go"):
+			paths = append(paths, path)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
 
 	fset := token.NewFileSet()
 	for _, path := range paths {
-		if strings.HasSuffix(path, "_test.go") {
-			continue
-		}
 		file, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
 		if err != nil {
 			return nil, err

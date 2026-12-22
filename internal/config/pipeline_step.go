@@ -1,18 +1,18 @@
-package main
+package config
 
 import "reflect"
 
-// pipelineStep is a step and the kinds of work it has.
-type pipelineStep struct {
+// PipelineStep is a step and the kinds of work it has.
+type PipelineStep struct {
 	ProcessingStep
-	filters, annotates, sends bool
+	Filters, Annotates, Sends bool
 }
 
-func stepKinds(s ProcessingStep) pipelineStep {
-	return pipelineStep{
+func StepKinds(s ProcessingStep) PipelineStep {
+	return PipelineStep{
 		ProcessingStep: s,
-		filters:        !reflect.ValueOf(s.Filter).IsZero(),
-		annotates:      !reflect.ValueOf(s.Annotate).IsZero(),
-		sends:          !reflect.ValueOf(s.Send).IsZero(),
+		Filters:        !reflect.ValueOf(s.Filter).IsZero(),
+		Annotates:      !reflect.ValueOf(s.Annotate).IsZero(),
+		Sends:          !reflect.ValueOf(s.Send).IsZero(),
 	}
 }

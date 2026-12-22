@@ -1,10 +1,15 @@
-package main
+package config_test
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
+)
 
 // A block without its required fields is not used, and is reported once.
 func TestPartialBlocksAreOff(t *testing.T) {
-	c, warnings := loadWarnings(t, `
+	c, warnings := testutil.LoadWarnings(t, `
 Steps:
   - Annotate:
       Tar1090: {ReferenceGeolocation: "1,1"}
@@ -16,7 +21,7 @@ Steps:
       NewRelic: {CustomEventType: a}
 `)
 	step := c.Steps[0]
-	for _, m := range []Module{
+	for _, m := range []core.Module{
 		step.Annotate.Tar1090, step.Annotate.ADSB, step.Send.Discord,
 		step.Send.Webhook, step.Send.Mastodon, step.Send.NewRelic,
 	} {
@@ -33,7 +38,7 @@ Steps:
 		"step 1: NewRelic is not used: APIKey is not set",
 		"no receiver",
 	} {
-		if !containing(warnings, want) {
+		if !testutil.Containing(warnings, want) {
 			t.Errorf("warnings %q lack %q", warnings, want)
 		}
 	}

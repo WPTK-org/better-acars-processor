@@ -1,9 +1,10 @@
-package main
+package app
 
 import (
 	"context"
 	"testing"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"golang.org/x/sys/windows/svc"
 )
 
@@ -42,9 +43,9 @@ func TestServiceStop(t *testing.T) {
 
 // A program that ends by itself, such as on a bad config, reports its code.
 func TestServiceExitCode(t *testing.T) {
-	h := &serviceHandler{serve: func(context.Context) int { return exitConfig }}
+	h := &serviceHandler{serve: func(context.Context) int { return config.ExitConfig }}
 	specific, code := h.Execute(nil, nil, make(chan svc.Status, 10))
-	if !specific || code != exitConfig || h.code != exitConfig {
+	if !specific || code != config.ExitConfig || h.code != config.ExitConfig {
 		t.Errorf("returned %t %d, code %d", specific, code, h.code)
 	}
 }

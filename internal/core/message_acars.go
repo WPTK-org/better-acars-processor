@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"cmp"
@@ -15,8 +15,8 @@ func (a ACARSMessage) Name() string {
 }
 
 func (a ACARSMessage) GetDefaultFields() APMessage {
-	m := withoutOldNames(ACARSMessage{}.allFields())
-	addPosition(m, examplePosition)
+	m := WithoutOldNames(ACARSMessage{}.AllFields())
+	AddPosition(m, examplePosition)
 	return m
 }
 
@@ -85,7 +85,7 @@ type ACARSMessage struct {
 // derive fills in the fields worked out from the rest of the message.
 func (a *ACARSMessage) derive() {
 	a.HasACARS = true
-	a.Kind = kindACARS
+	a.Kind = KindACARS
 	a.From = direction(a.BlockID, a.FlightNumber, a.MessageNumber)
 	// acarsdec's "end" says nothing about this; only the status does.
 	a.Partial = isPartial(a.ASSStatus, false)
@@ -117,20 +117,20 @@ func (a ACARSMessage) Prepare() APMessage {
 	return m
 }
 
-func (a ACARSMessage) prepare() (APMessage, sighting) {
-	result := a.allFields()
-	seen := sightingOf(result)
+func (a ACARSMessage) prepare() (APMessage, Sighting) {
+	result := a.AllFields()
+	seen := SightingOf(result)
 	// Only messages from additional connections have a tag.
 	if a.SourceTag == "" {
 		delete(result, a.Name()+".SourceTag")
 		delete(result, ACARSProcessorPrefix+"SourceTag")
 	}
-	selectFields(result, Settings.ACARSHub.ACARS.SelectedFields)
+	SelectFields(result, Settings.ACARSHub.ACARS.SelectedFields)
 	return result, seen
 }
 
-// allFields is the message with every field, selected or not.
-func (a ACARSMessage) allFields() (result APMessage) {
+// AllFields is the message with every field, selected or not.
+func (a ACARSMessage) AllFields() (result APMessage) {
 	// Chop off leading periods
 	a.AircraftTailCode, _ = strings.CutPrefix(a.AircraftTailCode, ".")
 	result = FormatAsAPMessage(a, a.Name())
@@ -139,7 +139,7 @@ func (a ACARSMessage) allFields() (result APMessage) {
 	addCommonFields(result, a.AircraftTailCode, a.MessageText, int64(a.Timestamp), millis)
 	result[ACARSProcessorPrefix+"FrequencyHz"] = int(math.Round(a.FrequencyMHz * 1000000))
 	result[ACARSProcessorPrefix+"ARINC622"] = a.arinc622()
-	addDecoding(result, translate(a.Label, cmp.Or(a.OriginalText, a.MessageText), a.From, a.arinc622()))
+	AddDecoding(result, Translate(a.Label, cmp.Or(a.OriginalText, a.MessageText), a.From, a.arinc622()))
 	return result
 }
 
@@ -153,23 +153,23 @@ func (a ACARSMessage) arinc622() string {
 	return string(libacars.ARINC622)
 }
 
-func (a *ACARSMessage) acknowledgement() bool {
+func (a *ACARSMessage) Acknowledgement() bool {
 	return isCPDLCAcknowledgement(a.Label, a.From, cmp.Or(a.OriginalText, a.MessageText), a.arinc622())
 }
 
-func (a *ACARSMessage) summary() summary {
+func (a *ACARSMessage) Summary() Summary {
 	var at time.Time
 	if a.Timestamp > 0 {
 		at = time.UnixMilli(int64(math.Round(a.Timestamp * 1000)))
 	}
-	return summary{"acars", a.Kind, a.ASSStatus, a.Label, a.MessageText, a.Partial, blockName(a.AircraftTailCode, a.Label, a.MessageNumber), at}
+	return Summary{"acars", a.Kind, a.ASSStatus, a.Label, a.MessageText, a.Partial, blockName(a.AircraftTailCode, a.Label, a.MessageNumber), at}
 }
 
-func (a *ACARSMessage) row() row {
-	return row{rowRef{id: a.ID}, &a.CreatedAt, &a.ProcessingStartedAt, &a.ProcessingFinishedAt, &a.Processed, &a.SendAttempts, &a.RawLine}
+func (a *ACARSMessage) Row() row {
+	return row{RowRef{ID: a.ID}, &a.CreatedAt, &a.ProcessingStartedAt, &a.ProcessingFinishedAt, &a.Processed, &a.SendAttempts, &a.RawLine}
 }
 
-func (a *ACARSMessage) restore() {
+func (a *ACARSMessage) Restore() {
 	if a.Kind == "" {
 		a.derive()
 	}

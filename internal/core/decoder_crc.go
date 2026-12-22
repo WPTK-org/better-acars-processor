@@ -1,4 +1,4 @@
-package main
+package core
 
 import "unicode/utf16"
 
@@ -24,9 +24,9 @@ var crcReversedTable, crcTable = func() (reversed, straight [256]uint16) {
 	return reversed, straight
 }()
 
-// crcSDLCReversed is CRC-16/IBM-SDLC with its four nibbles reversed. As in the
+// CRCSDLCReversed is CRC-16/IBM-SDLC with its four nibbles reversed. As in the
 // JavaScript, it reads the low byte of each UTF-16 unit.
-func crcSDLCReversed(data string) int {
+func CRCSDLCReversed(data string) int {
 	c := uint16(0xffff)
 	for _, unit := range utf16.Encode([]rune(data)) {
 		c = c>>8 ^ crcReversedTable[byte(c&0xff)^byte(unit&0xff)]
@@ -35,8 +35,8 @@ func crcSDLCReversed(data string) int {
 	return int((c&15)<<12 | (c>>4&15)<<8 | (c>>8&15)<<4 | c>>12)
 }
 
-// crcGenibus is CRC-16/GENIBUS.
-func crcGenibus(data string) int {
+// CRCGenibus is CRC-16/GENIBUS.
+func CRCGenibus(data string) int {
 	c := uint16(0xffff)
 	for _, unit := range utf16.Encode([]rune(data)) {
 		c = c<<8 ^ crcTable[byte(c>>8)^byte(unit&0xff)]

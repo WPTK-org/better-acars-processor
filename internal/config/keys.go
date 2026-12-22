@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"bytes"
@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
 	"gopkg.in/yaml.v3"
 )
 
@@ -94,13 +96,13 @@ func (c *keyCheck) misplacedErrors() (errs error) {
 	return errs
 }
 
-// checkKeys warns about every key in config that is not exactly the name of a
+// CheckKeys warns about every key in config that is not exactly the name of a
 // setting. The decoder matches names whatever their case, so a key that differs
 // from another only in case is renamed here: the exact one is used. Merges are
 // resolved here too, so that the decoder reads the tree that was checked. The
 // config to decode is returned. The error is for what the program must not start
 // with.
-func checkKeys(config []byte) (decode []byte, warnings []string, err error) {
+func CheckKeys(config []byte) (decode []byte, warnings []string, err error) {
 	document, extra, err := parseDocument(config)
 	if err != nil {
 		return config, nil, fmt.Errorf("the keys cannot be checked: %w", err)
@@ -366,39 +368,39 @@ func (c *keyCheck) walkMapping(n *yaml.Node, t reflect.Type, path string) {
 	}
 }
 
-// stepWarnings reports a config that loads but cannot do anything useful.
-func stepWarnings(c Config) (warnings []string) {
+// StepWarnings reports a config that loads but cannot do anything useful.
+func StepWarnings(c Config) (warnings []string) {
 	sends := false
 	for i, step := range c.Steps {
-		if kinds := stepKinds(step); !kinds.filters && !kinds.annotates && !kinds.sends && !step.Redact.Enabled {
+		if kinds := StepKinds(step); !kinds.Filters && !kinds.Annotates && !kinds.Sends && !step.Redact.Enabled {
 			warnings = append(warnings, fmt.Sprintf("step %d has nothing to do", i+1))
 		}
-		if u := step.Send.Discord.URL; u != "" && !strings.HasPrefix(u, "file:") && !isDiscordWebhook(u) {
+		if u := step.Send.Discord.URL; u != "" && !strings.HasPrefix(u, "file:") && !core.IsDiscordWebhook(u) {
 			warnings = append(warnings, fmt.Sprintf("step %d: Discord: URL is not a Discord webhook address (https://discord.com/api/webhooks/...)", i+1))
 		}
-		sends = sends || slices.ContainsFunc(step.Send.modules(), Receiver.Configured)
+		sends = sends || slices.ContainsFunc(step.Send.Modules(), core.Receiver.Configured)
 	}
 	for _, group := range c.moduleGroups() {
 		for _, m := range group.modules {
-			info := m.info()
-			if p, ok := m.(interface{ pointlessAllow() bool }); ok && p.pointlessAllow() {
-				warnings = append(warnings, fmt.Sprintf("%s: %s: AllowUnredactedPublic does nothing without Public: true", group.name, info.block))
+			info := m.Info()
+			if p, ok := m.(interface{ PointlessAllow() bool }); ok && p.PointlessAllow() {
+				warnings = append(warnings, fmt.Sprintf("%s: %s: AllowUnredactedPublic does nothing without Public: true", group.name, info.Block))
 			}
 			if value := reflect.ValueOf(m).Elem(); !value.IsZero() {
-				for _, name := range info.required {
+				for _, name := range info.Required {
 					if value.FieldByName(name).IsZero() {
-						warnings = append(warnings, fmt.Sprintf("%s: %s is not used: %s is not set", group.name, info.block, name))
+						warnings = append(warnings, fmt.Sprintf("%s: %s is not used: %s is not set", group.name, info.Block, name))
 					}
 				}
 			}
-			for _, tpl := range info.templates {
-				if tpl.json && m.Configured() && unescapedJSON(m.Name(), tpl.value) {
-					warnings = append(warnings, fmt.Sprintf("%s: %s: %s puts a value in without json: a quote or line break in a message makes it invalid, write {{ json (index . \"ACARSProcessor.MessageText\") }} with no quotes around it", group.name, info.block, tpl.name))
+			for _, tpl := range info.Templates {
+				if tpl.JSON && m.Configured() && receivers.UnescapedJSON(m.Name(), tpl.Value) {
+					warnings = append(warnings, fmt.Sprintf("%s: %s: %s puts a value in without json: a quote or line break in a message makes it invalid, write {{ json (index . \"ACARSProcessor.MessageText\") }} with no quotes around it", group.name, info.Block, tpl.Name))
 				}
 			}
 		}
 	}
-	sends = sends || slices.ContainsFunc(c.Digest.Send.modules(), Receiver.Configured)
+	sends = sends || slices.ContainsFunc(c.Digest.Send.Modules(), core.Receiver.Configured)
 	warnings = append(warnings, unknownFieldWarnings(c)...)
 	if c.ACARSProcessorSettings.ACARSHub.Intake.KeepPartialBlocks {
 		warnings = append(warnings, "ACARSHub.Intake.KeepPartialBlocks is on: partial messages can affect filter results")
@@ -406,7 +408,7 @@ func stepWarnings(c Config) (warnings []string) {
 	if !sends {
 		warnings = append(warnings, "no receiver is configured, so messages go nowhere")
 	}
-	if !slices.ContainsFunc(feedsOf(c.ACARSProcessorSettings.ACARSHub), feed.used) {
+	if !slices.ContainsFunc(core.FeedsOf(c.ACARSProcessorSettings.ACARSHub), core.Feed.Used) {
 		warnings = append(warnings, "no ACARSHub host or listener is set, so only -i receives messages")
 	}
 	return warnings

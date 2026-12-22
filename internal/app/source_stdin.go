@@ -1,24 +1,25 @@
-package main
+package app
 
 import (
 	"io"
 	"os"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 )
 
 // Reads messages from standard input
-func SubscribeToStandardIn(q *messageQueue) {
-	go readStdin(os.Stdin, q)
-	log.Debug(Aside("launched stdin subscriber"))
+func SubscribeToStandardIn(q *MessageQueue) {
+	go ReadStdin(os.Stdin, q)
+	log.Debug(core.Aside("launched stdin subscriber"))
 }
 
-// readStdin reads JSON lines until the input ends. The program keeps running
+// ReadStdin reads JSON lines until the input ends. The program keeps running
 // so queued messages are still processed.
-func readStdin(r io.Reader, q *messageQueue) {
-	err := readLines("stdin", r, func(line []byte) { ingest("stdin", "", line, q, q.addWait) })
+func ReadStdin(r io.Reader, q *MessageQueue) {
+	err := ReadLines("stdin", r, func(line []byte) { Ingest("stdin", "", line, q, q.AddWait) })
 	if err != nil {
-		log.Error(Attention("error reading from stdin: %v", err))
+		log.Error(core.Attention("error reading from stdin: %v", err))
 	}
-	log.Info(Content("end of standard input"))
+	log.Info(core.Content("end of standard input"))
 }

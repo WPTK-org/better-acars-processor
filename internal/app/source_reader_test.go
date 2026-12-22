@@ -1,4 +1,4 @@
-package main
+package app_test
 
 import (
 	"context"
@@ -8,6 +8,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 const (
@@ -18,14 +23,14 @@ const (
 func line(format, text string) string { return strings.Replace(format, "%s", text, 1) + "\n" }
 
 // runReader starts a TCP reader and stops it, waiting, when the test ends.
-func runReader(t *testing.T, address string) chan APMessageQeueueItem {
+func runReader(t *testing.T, address string) chan core.APMessageQeueueItem {
 	t.Helper()
-	q := newMessageQueue(10)
+	q := app.NewMessageQueue(10)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		readTCP(ctx, "test", address, func(l []byte) { ingest("test", "", l, q, q.add) })
+		app.ReadTCP(ctx, "test", address, func(l []byte) { app.Ingest("test", "", l, q, q.Add) })
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -35,14 +40,14 @@ func runReader(t *testing.T, address string) chan APMessageQeueueItem {
 			t.Error("the reader did not stop on cancel")
 		}
 	})
-	return q.messages
+	return q.Messages
 }
 
-func nextText(t *testing.T, queue chan APMessageQeueueItem) string {
+func nextText(t *testing.T, queue chan core.APMessageQeueueItem) string {
 	t.Helper()
 	select {
 	case m := <-queue:
-		return GetAPMessageCommonFieldAsString(m.APMessage, "MessageText")
+		return core.GetAPMessageCommonFieldAsString(m.APMessage, "MessageText")
 	case <-time.After(20 * time.Second):
 		t.Fatal("no message")
 		return ""
@@ -62,8 +67,8 @@ func listen(t *testing.T, address string) net.Listener {
 // A bad or overlong line is skipped on the same connection, and the reader
 // reconnects when the connection ends.
 func TestTCPReaderSkipsBadLinesAndReconnects(t *testing.T) {
-	useConfig(t, Config{})
-	newTestDB(t)
+	testutil.UseConfig(t, config.Config{})
+	testutil.NewTestDB(t)
 	l := listen(t, "127.0.0.1:0")
 	closed := make(chan error, 1)
 	go func() {
@@ -72,7 +77,7 @@ func TestTCPReaderSkipsBadLinesAndReconnects(t *testing.T) {
 			return
 		}
 		_, _ = io.WriteString(c, "not json\n\n{}\n"+
-			line(madeUpACARS, strings.Repeat("A", maxLineBytes))+
+			line(madeUpACARS, strings.Repeat("A", app.MaxLineBytes))+
 			line(madeUpACARS, "FIRST"))
 		// The reader must close its side once this side is closed.
 		_ = c.(*net.TCPConn).CloseWrite()
@@ -85,14 +90,14 @@ func TestTCPReaderSkipsBadLinesAndReconnects(t *testing.T) {
 		}
 		_, _ = io.WriteString(c2, line(madeUpVDLM2, "SECOND"))
 	}()
-	before := badLines.Load()
+	before := app.BadLines.Load()
 	queue := runReader(t, l.Addr().String())
 	for _, want := range []string{"FIRST", "SECOND"} {
 		if got := nextText(t, queue); got != want {
 			t.Errorf("got %.20q, want %q", got, want)
 		}
 	}
-	if got := badLines.Load() - before; got != 3 {
+	if got := app.BadLines.Load() - before; got != 3 {
 		t.Errorf("bad lines = %d, want 3", got)
 	}
 	if err := <-closed; !errors.Is(err, io.EOF) {
@@ -102,8 +107,8 @@ func TestTCPReaderSkipsBadLinesAndReconnects(t *testing.T) {
 
 // Nothing listening at start must not end the reader (B1).
 func TestTCPReaderRetriesFailedDial(t *testing.T) {
-	useConfig(t, Config{})
-	newTestDB(t)
+	testutil.UseConfig(t, config.Config{})
+	testutil.NewTestDB(t)
 	l := listen(t, "127.0.0.1:0")
 	address := l.Addr().String()
 	if err := l.Close(); err != nil {
@@ -126,7 +131,7 @@ func TestTCPReaderRetriesFailedDial(t *testing.T) {
 // Cancelling must not wait for a dial that hangs, and every socket is dialled
 // with a timeout and keepalive (B45).
 func TestDialerHasTimeoutAndKeepalive(t *testing.T) {
-	if dialer.Timeout != 10*time.Second || dialer.KeepAlive <= 0 {
-		t.Errorf("dialer = %+v", dialer)
+	if core.Dialer.Timeout != 10*time.Second || core.Dialer.KeepAlive <= 0 {
+		t.Errorf("dialer = %+v", core.Dialer)
 	}
 }

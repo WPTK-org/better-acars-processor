@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"context"
@@ -6,81 +6,82 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 )
 
-// stepModule names a module of a step, counted from 1.
-type stepModule struct {
-	step   int
-	module string
+// StepModule names a module of a step, counted from 1.
+type StepModule struct {
+	Step   int
+	Module string
 }
 
 // What has happened to messages since the start. Intake drops are in
 // droppedMessages, queue drops in queueDrops and unreadable lines in badLines.
 var (
 	// Lines read into a message, by source.
-	received tally[string]
+	Received core.Tally[string]
 	// Messages a filter stopped, and those that passed every step.
-	filteredBy       tally[stepModule]
-	finished, panics atomic.Uint64
+	FilteredBy       core.Tally[StepModule]
+	Finished, Panics atomic.Uint64
 	// Sends a replay or dry run left out, by receiver.
-	wouldSend tally[string]
+	WouldSend core.Tally[string]
 )
 
 // How long a connection that delivers nothing must stay up to count: a port
 // proxy with nothing behind it accepts and closes at once.
-const stableConnection = time.Minute
+const StableConnection = time.Minute
 
-// sourceState is a source's connection.
-type sourceState struct {
+// SourceState is a source's connection.
+type SourceState struct {
 	// When the last connection that counted ended, or the start.
-	since time.Time
+	Since time.Time
 	// When the connection in progress was made, zero without one.
-	connectedAt time.Time
+	ConnectedAt time.Time
 	// The connection in progress has delivered a line.
 	delivered bool
 }
 
 // up says whether there is a connection that counts.
-func (s sourceState) up() bool {
-	return s.delivered || !s.connectedAt.IsZero() && time.Since(s.connectedAt) >= stableConnection
+func (s SourceState) up() bool {
+	return s.delivered || !s.ConnectedAt.IsZero() && time.Since(s.ConnectedAt) >= StableConnection
 }
 
-// sources holds the sourceState of each configured TCP source, by name. Each
+// Sources holds the sourceState of each configured TCP source, by name. Each
 // has one writer, its reader.
-var sources sync.Map
+var Sources sync.Map
 
-func updateSource(name string, change func(*sourceState)) {
-	old, ok := sources.Load(name)
-	state := sourceState{since: time.Now()}
+func updateSource(name string, change func(*SourceState)) {
+	old, ok := Sources.Load(name)
+	state := SourceState{Since: time.Now()}
 	if ok {
-		state = old.(sourceState)
+		state = old.(SourceState)
 	}
 	change(&state)
-	sources.Store(name, state)
+	Sources.Store(name, state)
 }
 
-func sourceConnected(name string) {
-	updateSource(name, func(s *sourceState) { s.connectedAt = time.Now() })
+func SourceConnected(name string) {
+	updateSource(name, func(s *SourceState) { s.ConnectedAt = time.Now() })
 }
 
-func sourceDelivered(name string) {
-	updateSource(name, func(s *sourceState) { s.delivered = true })
+func SourceDelivered(name string) {
+	updateSource(name, func(s *SourceState) { s.delivered = true })
 }
 
-func sourceDisconnected(name string) {
-	updateSource(name, func(s *sourceState) {
+func SourceDisconnected(name string) {
+	updateSource(name, func(s *SourceState) {
 		if s.up() {
-			s.since = time.Now()
+			s.Since = time.Now()
 		}
-		s.connectedAt, s.delivered = time.Time{}, false
+		s.ConnectedAt, s.delivered = time.Time{}, false
 	})
 }
 
-func sourceStates() map[string]sourceState {
-	all := map[string]sourceState{}
-	sources.Range(func(name, state any) bool {
-		all[name.(string)] = state.(sourceState)
+func sourceStates() map[string]SourceState {
+	all := map[string]SourceState{}
+	Sources.Range(func(name, state any) bool {
+		all[name.(string)] = state.(SourceState)
 		return true
 	})
 	return all
@@ -88,15 +89,15 @@ func sourceStates() map[string]sourceState {
 
 const statsEvery = 10 * time.Minute
 
-// statsLine is the summary that is logged every statsEvery.
-func statsLine(queued int) string {
-	return Content("since start: %d received, %d lines skipped, %d dropped at intake, %d dropped from a full queue, %d filtered, %d finished, %d sent, %d sends failed, %d in the queue",
-		received.total(), badLines.Load(), droppedMessages.total(), queueDrops.Load(),
-		filteredBy.total(), finished.Load(), sentTo.total(), sendFailures.total(), queued) + llmStats()
+// StatsLine is the summary that is logged every statsEvery.
+func StatsLine(queued int) string {
+	return core.Content("since start: %d received, %d lines skipped, %d dropped at intake, %d dropped from a full queue, %d filtered, %d finished, %d sent, %d sends failed, %d in the queue",
+		Received.Total(), BadLines.Load(), DroppedMessages.Total(), QueueDrops.Load(),
+		FilteredBy.Total(), Finished.Load(), core.SentTo.Total(), core.SendFailures.Total(), queued) + core.LLMStats()
 }
 
 // logStats logs the summary until ctx is cancelled.
-func logStats(ctx context.Context, q *messageQueue) {
+func logStats(ctx context.Context, q *MessageQueue) {
 	tick := time.NewTicker(statsEvery)
 	defer tick.Stop()
 	for {
@@ -104,7 +105,7 @@ func logStats(ctx context.Context, q *messageQueue) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			log.Info(statsLine(q.depth()))
+			log.Info(StatsLine(q.depth()))
 		}
 	}
 }

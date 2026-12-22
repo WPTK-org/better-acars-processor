@@ -1,4 +1,4 @@
-package main
+package receivers
 
 import (
 	"crypto/hmac"
@@ -10,6 +10,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
 )
 
 // RedactStep takes out of a message what could name a person or an aircraft.
@@ -30,7 +34,7 @@ type RedactStep struct {
 }
 
 const (
-	redacted = "[redacted]"
+	Redacted = "[redacted]"
 	// Shortest Salt taken.
 	saltLength = 16
 )
@@ -39,10 +43,10 @@ func (r RedactStep) Name() string { return reflect.TypeOf(r).Name() }
 
 func (r RedactStep) Configured() bool { return r.Enabled }
 
-func (r RedactStep) info() moduleInfo {
-	info := moduleInfo{block: "Redact", required: []string{"Enabled"}}
+func (r RedactStep) Info() core.ModuleInfo {
+	info := core.ModuleInfo{Block: "Redact", Required: []string{"Enabled"}}
 	fail := func(format string, args ...any) {
-		info.problems = append(info.problems, fmt.Errorf("Redact: "+format, args...))
+		info.Problems = append(info.Problems, fmt.Errorf("Redact: "+format, args...))
 	}
 	// Someone who set these expects redaction.
 	if !r.Enabled && !reflect.ValueOf(r).IsZero() {
@@ -60,58 +64,60 @@ func (r RedactStep) info() moduleInfo {
 	return info
 }
 
-func (r *RedactStep) secrets() []secretSetting { return []secretSetting{{"Salt", &r.Salt}} }
+func (r *RedactStep) Secrets() []core.SecretSetting {
+	return []core.SecretSetting{{Name: "Salt", Value: &r.Salt}}
+}
 
 // The only fields a redacted message keeps as they are: none of them can hold
 // anything from the text or name the aircraft. A value of another type than the
 // program makes is dropped.
-func safeFields(m APMessage) APMessage {
-	out := APMessage{}
+func safeFields(m core.APMessage) core.APMessage {
+	out := core.APMessage{}
 	for _, name := range []string{"UnixTimestamp", "UnixTimestampMs", "FrequencyMHz", "FrequencyHz"} {
-		switch v := m[ACARSProcessorPrefix+name].(type) {
+		switch v := m[core.ACARSProcessorPrefix+name].(type) {
 		case int, int64, float64:
-			out[ACARSProcessorPrefix+name] = v
+			out[core.ACARSProcessorPrefix+name] = v
 		}
 	}
 	// Short values the program sets, or a label.
 	for name, most := range map[string]int{"Label": 2, "From": 8, "Kind": 5, "ReceivedAtISO8601": 35, "LabelDescription": 80} {
-		if v, ok := m[ACARSProcessorPrefix+name].(string); ok && len(v) <= most {
-			out[ACARSProcessorPrefix+name] = v
+		if v, ok := m[core.ACARSProcessorPrefix+name].(string); ok && len(v) <= most {
+			out[core.ACARSProcessorPrefix+name] = v
 		}
 	}
 	return out
 }
 
 // The fields that name the aircraft, which hash puts a made-up value in.
-var identifierFields = []string{"TailCode", "FlightNumber", "ICAO"}
+var IdentifierFields = []string{"TailCode", "FlightNumber", "ICAO"}
 
 // Fields a redacted message has even when empty, so that templates naming them
 // print nothing.
 var emptiedFields = []string{"TailCode", "FlightNumber", "ICAO", "MessageText", "TrackingLink", "PhotosLink",
 	"ACARSDramaTailNumberLink", "TranslateLink", "ThumbnailLink", "ImageLink"}
 
-// apply returns the redacted copy of m. known is what else names the aircraft,
+// Apply returns the redacted copy of m. known is what else names the aircraft,
 // for when m no longer has the fields.
-func (r RedactStep) apply(m APMessage, known ...identity) APMessage {
+func (r RedactStep) Apply(m core.APMessage, known ...core.Identity) core.APMessage {
 	out := safeFields(m)
 	for _, name := range emptiedFields {
-		out[ACARSProcessorPrefix+name] = ""
+		out[core.ACARSProcessorPrefix+name] = ""
 	}
-	tail := GetAPMessageCommonFieldAsString(m, "TailCode")
-	flight := GetAPMessageCommonFieldAsString(m, "FlightNumber")
-	icao := GetAPMessageCommonFieldAsString(m, "ICAO")
+	tail := core.GetAPMessageCommonFieldAsString(m, "TailCode")
+	flight := core.GetAPMessageCommonFieldAsString(m, "FlightNumber")
+	icao := core.GetAPMessageCommonFieldAsString(m, "ICAO")
 	if r.Identifiers == "hash" {
 		for name, value := range map[string]string{
-			"TailCode": NormalizeAircraftRegistration(tail), "FlightNumber": upperTrimmed(flight), "ICAO": icaoAddress(icao),
+			"TailCode": core.NormalizeAircraftRegistration(tail), "FlightNumber": core.UpperTrimmed(flight), "ICAO": core.ICAOAddress(icao),
 		} {
 			if value != "" {
-				out[ACARSProcessorPrefix+name] = r.hash(name, value)
+				out[core.ACARSProcessorPrefix+name] = r.hash(name, value)
 			}
 		}
 	}
 	if r.Text != "remove" {
-		out[ACARSProcessorPrefix+"MessageText"] = r.redactText(
-			GetAPMessageCommonFieldAsString(m, "MessageText"), ownFinders(append(identities(m), known...)))
+		out[core.ACARSProcessorPrefix+"MessageText"] = r.RedactText(
+			core.GetAPMessageCommonFieldAsString(m, "MessageText"), ownFinders(append(core.Identities(m), known...)))
 	}
 	return out
 }
@@ -169,13 +175,13 @@ func numberRun(number string) finder {
 // identifierFinders finds the message's own tail code, flight number and
 // address however they are written in the text.
 func identifierFinders(tail, flight, icao string) (finders []finder) {
-	if t := NormalizeAircraftRegistration(tail); len(t) >= 3 {
+	if t := core.NormalizeAircraftRegistration(tail); len(t) >= 3 {
 		finders = append(finders, matching(spaced(t)))
 	}
-	if i := icaoAddress(icao); i != "" {
+	if i := core.ICAOAddress(icao); i != "" {
 		finders = append(finders, matching(i))
 	}
-	f := upperTrimmed(flight)
+	f := core.UpperTrimmed(flight)
 	if len(f) >= 3 {
 		finders = append(finders, matching(regexp.QuoteMeta(f)))
 	}
@@ -189,32 +195,32 @@ func identifierFinders(tail, flight, icao string) (finders []finder) {
 	return finders
 }
 
-// otherForms is the flight number with each other code its airline has, so that
+// OtherForms is the flight number with each other code its airline has, so that
 // UA23 is also found as UAL23.
-func otherForms(s *store, flight string) (forms []identity) {
-	parts := flightParts.FindStringSubmatch(upperTrimmed(flight))
+func OtherForms(s *core.Store, flight string) (forms []core.Identity) {
+	parts := flightParts.FindStringSubmatch(core.UpperTrimmed(flight))
 	if parts == nil {
 		return nil
 	}
-	data := keep(s, airlineKey{}, loadAirlines)
+	data := core.Keep(s, annotators.AirlineKey{}, annotators.LoadAirlines)
 	if len(parts[1]) == 3 {
-		if iata := data.byICAO[parts[1]].iata; iata != "" {
-			forms = append(forms, identity{flight: iata + parts[2]})
+		if iata := data.ByICAO[parts[1]].IATA; iata != "" {
+			forms = append(forms, core.Identity{Flight: iata + parts[2]})
 		}
 		return forms
 	}
-	for _, a := range data.byIATA[parts[1]] {
-		forms = append(forms, identity{flight: a.icao + parts[2]})
+	for _, a := range data.ByIATA[parts[1]] {
+		forms = append(forms, core.Identity{Flight: a.ICAO + parts[2]})
 	}
-	if icao, ok := preferredAirline(parts[1]); ok {
-		forms = append(forms, identity{flight: icao + parts[2]})
+	if icao, ok := annotators.PreferredAirline(parts[1]); ok {
+		forms = append(forms, core.Identity{Flight: icao + parts[2]})
 	}
 	return forms
 }
 
-func ownFinders(known []identity) (finders []finder) {
+func ownFinders(known []core.Identity) (finders []finder) {
 	for _, id := range known {
-		finders = append(finders, identifierFinders(id.tail, id.flight, id.icao)...)
+		finders = append(finders, identifierFinders(id.Tail, id.Flight, id.ICAO)...)
 	}
 	return finders
 }
@@ -304,10 +310,10 @@ func find(text string, exp *regexp.Regexp) (spans []span) {
 
 var suffixedCallsign = regexp.MustCompile(`(?i)^([A-Z]{3})[0-9]{1,3}[A-Z]{1,2}$`)
 
-var builtinAirlines = sync.OnceValue(loadAirlines)
+var builtinAirlines = sync.OnceValue(annotators.LoadAirlines)
 
 func knownAirline(icao string) bool {
-	_, known := builtinAirlines().byICAO[strings.ToUpper(icao)]
+	_, known := builtinAirlines().ByICAO[strings.ToUpper(icao)]
 	return known
 }
 
@@ -322,31 +328,31 @@ func hide(text string, spans []span) string {
 			end = max(end, spans[i].end)
 		}
 		out.WriteString(text[done:start])
-		out.WriteString(redacted)
+		out.WriteString(Redacted)
 		done = end
 	}
 	out.WriteString(text[done:])
 	return out.String()
 }
 
-// redactText hides what looks personal in text. A text with medical words is
+// RedactText hides what looks personal in text. A text with medical words is
 // hidden whole. Every mask reads the text as it is, so that none can hide part
 // of what another would have recognised.
-func (r RedactStep) redactText(text string, own []finder) string {
+func (r RedactStep) RedactText(text string, own []finder) string {
 	if strings.TrimSpace(text) == "" {
 		return ""
 	}
-	medical := WordAlert{Packs: []string{"medical"}}
+	medical := filters.WordAlert{Packs: []string{"medical"}}
 	// Without regexes nothing can fail.
-	if found, _ := medical.match("", text); found != "" {
-		return redacted
+	if found, _ := medical.Match("", text); found != "" {
+		return Redacted
 	}
 	var spans []span
 	for _, pattern := range r.Patterns {
-		exp := CompiledRegexes[pattern]
+		exp := core.CompiledRegexes[pattern]
 		if exp == nil {
 			// Never publish what a pattern should have hidden.
-			return redacted
+			return Redacted
 		}
 		spans = append(spans, find(text, exp)...)
 	}
@@ -378,16 +384,16 @@ func identifying(text string, own []finder) (spans []span) {
 	return spans
 }
 
-// redactable tells whether redacting the message redacts what r is sent.
+// Redactable tells whether redacting the message redacts what r is sent.
 // Forward passes on the line as the decoder wrote it.
-func redactable(r Receiver) bool {
+func Redactable(r core.Receiver) bool {
 	_, raw := r.(*ForwardReceiver)
 	return !raw
 }
 
-func howToRedact(r Receiver, where string) string {
+func HowToRedact(r core.Receiver, where string) string {
 	switch {
-	case !redactable(r):
+	case !Redactable(r):
 		return "it is sent the decoder's own line, which cannot be redacted"
 	case where == "digest":
 		return "a digest lists tail codes and cannot be redacted"

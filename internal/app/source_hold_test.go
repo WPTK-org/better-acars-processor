@@ -1,4 +1,4 @@
-package main
+package app_test
 
 import (
 	"bytes"
@@ -6,54 +6,58 @@ import (
 	"testing"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 	log "github.com/sirupsen/logrus"
 )
 
 func TestWaitForLongest(t *testing.T) {
-	useConfig(t, Config{})
-	newTestDB(t)
-	Settings.ACARSHub.Intake.WaitForLongestSeconds = 1
-	q := newMessageQueue(10)
-	send := func(line string) { ingest("test", "", []byte(line), q, q.add) }
+	testutil.UseConfig(t, config.Config{})
+	testutil.NewTestDB(t)
+	core.Settings.ACARSHub.Intake.WaitForLongestSeconds = 1
+	q := app.NewMessageQueue(10)
+	send := func(line string) { app.Ingest("test", "", []byte(line), q, q.Add) }
 
 	send(`{"tail":"N999ZZ","label":"81","msgno":"M01A","text":"MADE UP"}`)
 	send(`{"tail":"N999ZZ","label":"81","msgno":"M01A","text":"MADE UP MESSAGE"}`)
 	send(`{"tail":"N999ZZ","label":"81","msgno":"M01A","text":"MADE"}`)
-	if len(q.messages) != 0 {
-		t.Fatalf("%d queued before the wait ended", len(q.messages))
+	if len(q.Messages) != 0 {
+		t.Fatalf("%d queued before the wait ended", len(q.Messages))
 	}
-	if got := nextText(t, q.messages); got != "MADE UP MESSAGE" || len(q.messages) != 0 {
-		t.Errorf("%q and %d more", got, len(q.messages))
+	if got := nextText(t, q.Messages); got != "MADE UP MESSAGE" || len(q.Messages) != 0 {
+		t.Errorf("%q and %d more", got, len(q.Messages))
 	}
 
 	// Another block, a status, or no message number: nothing to wait for.
 	send(`{"tail":"N999ZZ","label":"81","msgno":"M01A","assstat":"complete","text":"WHOLE"}`)
 	send(`{"tail":"N999ZZ","label":"81","text":"NO NUMBER"}`)
-	if len(q.messages) != 2 {
-		t.Fatalf("%d queued, want 2", len(q.messages))
+	if len(q.Messages) != 2 {
+		t.Fatalf("%d queued, want 2", len(q.Messages))
 	}
-	<-q.messages
-	<-q.messages
+	<-q.Messages
+	<-q.Messages
 
 	// Stopping does not lose what is held.
 	send(`{"tail":"N999ZZ","label":"81","msgno":"M02A","text":"HELD"}`)
 	send(`{"tail":"N999ZZ","label":"81","msgno":"M02B","text":"ALSO HELD"}`)
-	q.hold.flush()
+	q.Hold.Flush()
 	var rows int64
-	if err := db.Model(&ACARSMessage{}).Where("message_text = ? OR message_text = ?", "HELD", "ALSO HELD").Count(&rows).Error; err != nil {
+	if err := core.DB.Model(&core.ACARSMessage{}).Where("message_text = ? OR message_text = ?", "HELD", "ALSO HELD").Count(&rows).Error; err != nil {
 		t.Fatal(err)
 	}
-	if rows != 2 || len(q.messages) != 2 {
-		t.Errorf("%d rows, %d queued", rows, len(q.messages))
+	if rows != 2 || len(q.Messages) != 2 {
+		t.Errorf("%d rows, %d queued", rows, len(q.Messages))
 	}
 }
 
 // After a flush nothing is held: there is nobody left to let it go.
 func TestHoldAfterFlush(t *testing.T) {
-	var h longestHold
-	h.flush()
+	var h app.LongestHold
+	h.Flush()
 	delivered := false
-	h.add("made up", 1, time.Hour, func() { delivered = true })
+	h.Add("made up", 1, time.Hour, func() { delivered = true })
 	if !delivered {
 		t.Error("held after the flush")
 	}
@@ -62,15 +66,15 @@ func TestHoldAfterFlush(t *testing.T) {
 // A block being delivered as its wait ends is in no list, so flush has to wait
 // for it.
 func TestFlushWaitsForRelease(t *testing.T) {
-	var h longestHold
+	var h app.LongestHold
 	started, finish, flushed := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	h.add("made up", 1, time.Millisecond, func() {
+	h.Add("made up", 1, time.Millisecond, func() {
 		close(started)
 		<-finish
 	})
 	<-started
 	go func() {
-		h.flush()
+		h.Flush()
 		close(flushed)
 	}()
 	select {
@@ -85,15 +89,15 @@ func TestFlushWaitsForRelease(t *testing.T) {
 // What is held is saved at once when the program stops, not after what is still
 // running has ended, which may take longer than the program is given.
 func TestShutdownFlushesFirst(t *testing.T) {
-	useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{Database: ACARSProcessorDatabaseConfig{Enabled: true}}})
-	newTestDB(t)
-	q := newMessageQueue(10)
+	testutil.UseConfig(t, config.Config{ACARSProcessorSettings: core.ACARSProcessorSettings{Database: core.ACARSProcessorDatabaseConfig{Enabled: true}}})
+	testutil.NewTestDB(t)
+	q := app.NewMessageQueue(10)
 	finish := make(chan struct{})
-	q.running.Go(func() { <-finish })
+	q.Running.Go(func() { <-finish })
 	saved := make(chan struct{})
-	q.hold.add("made up", 1, time.Hour, func() { close(saved) })
+	q.Hold.Add("made up", 1, time.Hour, func() { close(saved) })
 	stopped := make(chan error)
-	go func() { stopped <- q.shutdown(func() {}, time.Minute) }()
+	go func() { stopped <- q.Shutdown(func() {}, time.Minute) }()
 	select {
 	case <-saved:
 	case <-time.After(5 * time.Second):
@@ -108,15 +112,15 @@ func TestShutdownFlushesFirst(t *testing.T) {
 // Without an enabled database a held message cannot wait for the next start,
 // and the log says it is lost.
 func TestShutdownLogsLostHeldMessages(t *testing.T) {
-	useConfig(t, Config{})
-	newTestDB(t)
+	testutil.UseConfig(t, config.Config{})
+	testutil.NewTestDB(t)
 	var logged bytes.Buffer
 	out := log.StandardLogger().Out
 	log.SetOutput(&logged)
 	t.Cleanup(func() { log.SetOutput(out) })
-	q := newMessageQueue(10)
-	q.hold.add("made up", 1, time.Hour, func() {})
-	if err := q.shutdown(func() {}, time.Minute); err != nil {
+	q := app.NewMessageQueue(10)
+	q.Hold.Add("made up", 1, time.Hour, func() {})
+	if err := q.Shutdown(func() {}, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(logged.String(), "1 held") {

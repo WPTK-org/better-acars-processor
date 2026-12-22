@@ -1,4 +1,4 @@
-package main
+package receivers
 
 import (
 	"bytes"
@@ -7,11 +7,13 @@ import (
 	"os"
 	"reflect"
 	"sync"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
 type JSONLinesReceiver struct {
-	PublicPosting
-	PublicationDelay
+	core.PublicPosting
+	core.PublicationDelay
 	// File each message is appended to, as one JSON object per line. It is made if it does not exist. A relative path to a new file starts at the config file's folder. The file is not rotated, and it is held open: restart after moving or deleting it.
 	Path string `jsonschema:"required" default:"./messages.jsonl"`
 }
@@ -20,48 +22,48 @@ func (j JSONLinesReceiver) Name() string {
 	return reflect.TypeOf(j).Name()
 }
 
-func (j JSONLinesReceiver) info() moduleInfo {
-	return moduleInfo{block: "JSONLines", required: []string{"Path"}}
+func (j JSONLinesReceiver) Info() core.ModuleInfo {
+	return core.ModuleInfo{Block: "JSONLines", Required: []string{"Path"}}
 }
 
 func (j JSONLinesReceiver) Configured() bool {
 	return j.Path != ""
 }
 
-// jsonLinesKey is the file at a path.
-type jsonLinesKey string
+// JSONLinesKey is the file at a path.
+type JSONLinesKey string
 
-// jsonLinesFile is one open file, shared by every send to its path.
+// JSONLinesFile is one open file, shared by every send to its path.
 // shortcut: it grows for ever; rotate it here if that comes to matter.
-type jsonLinesFile struct {
+type JSONLinesFile struct {
 	lock sync.Mutex
-	file *os.File
+	File *os.File
 }
 
-func (f *jsonLinesFile) Close() error {
+func (f *JSONLinesFile) Close() error {
 	f.lock.Lock()
 	defer f.lock.Unlock()
-	if f.file == nil {
+	if f.File == nil {
 		return nil
 	}
-	err := f.file.Close()
-	f.file = nil
+	err := f.File.Close()
+	f.File = nil
 	return err
 }
 
 // write appends line, opening the file if it is not open.
-func (f *jsonLinesFile) write(path string, line []byte) (err error) {
+func (f *JSONLinesFile) write(path string, line []byte) (err error) {
 	f.lock.Lock()
 	defer f.lock.Unlock()
-	if f.file == nil {
-		if f.file, err = openLines(path); err != nil {
+	if f.File == nil {
+		if f.File, err = openLines(path); err != nil {
 			return err
 		}
 	}
-	if _, err = f.file.Write(line); err != nil {
+	if _, err = f.File.Write(line); err != nil {
 		// Opened again for the next one.
-		_ = f.file.Close()
-		f.file = nil
+		_ = f.File.Close()
+		f.File = nil
 	}
 	return err
 }
@@ -97,14 +99,14 @@ func cutOff(path string) bool {
 	return err == nil && last[0] != '\n'
 }
 
-func (j JSONLinesReceiver) Send(s *store, d Delivery) (string, error) {
+func (j JSONLinesReceiver) Send(s *core.Store, d core.Delivery) (string, error) {
 	var line bytes.Buffer
 	encoder := json.NewEncoder(&line) // ends the line itself
 	encoder.SetEscapeHTML(false)
 	if err := encoder.Encode(d.Message); err != nil {
 		return "", err
 	}
-	path := besideConfig(j.Path)
-	file := keep(s, jsonLinesKey(path), func() *jsonLinesFile { return &jsonLinesFile{} })
+	path := core.BesideConfig(j.Path)
+	file := core.Keep(s, JSONLinesKey(path), func() *JSONLinesFile { return &JSONLinesFile{} })
 	return "", file.write(path, line.Bytes())
 }

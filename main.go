@@ -10,11 +10,13 @@ import (
 	// Named time zones must work in small containers and on Windows.
 	_ "time/tzdata"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 )
 
 var (
-
 	// Set at build time with -ldflags "-X main.version=... -X main.commit=... -X main.date=...".
 	// A plain "go build" leaves these at their defaults.
 	version = "dev"
@@ -23,23 +25,23 @@ var (
 )
 
 func main() {
-	buildVersion, buildCommit, buildDate = version, commit, date
+	app.BuildVersion, app.BuildCommit, app.BuildDate = version, commit, date
 	var generateSchema, interactive, showVersion, check, askHealth bool
 	var takedownRef string
 	var replayFile string
-	fromEnvironment := os.Getenv(configEnv)
+	fromEnvironment := os.Getenv(app.ConfigEnv)
 	if fromEnvironment != "" {
-		configFilePath = fromEnvironment
+		core.ConfigFilePath = fromEnvironment
 	}
-	flag.Usage = usage
+	flag.Usage = app.Usage
 	// flags declaration using flag package
-	flag.StringVar(&configFilePath, "c", configFilePath, "Config file path. Without it, config.yaml in the working folder, or else beside the program.")
-	flag.StringVar(&logFilePath, "log", "", "Write the log to this file instead of standard error. A Windows service without it writes better-acars-processor.log beside the config file.")
+	flag.StringVar(&core.ConfigFilePath, "c", core.ConfigFilePath, "Config file path. Without it, config.yaml in the working folder, or else beside the program.")
+	flag.StringVar(&app.LogFilePath, "log", "", "Write the log to this file instead of standard error. A Windows service without it writes better-acars-processor.log beside the config file.")
 	flag.BoolVar(&generateSchema, "s", false, "Generate schema.json, config_all_options.yaml and default_fields.md, then exit. Run from the root of the source code.")
 	flag.BoolVar(&interactive, "i", false, "Interactive - read from STDIN only.")
 	flag.BoolVar(&check, "check", false, "Check the config without starting anything, then exit (78 if it cannot be used). With -s, check the generated files instead of writing them.")
 	flag.StringVar(&replayFile, "replay", "", "Run saved JSON lines from this file (- for STDIN) through the config without sending or looking up anything, print totals and exit. With -dry-run, an LLM is asked and its answers printed.")
-	flag.BoolVar(&dryRun, "dry-run", false, "Receive and process as usual, but log what would be sent instead of sending it. Uses a database in memory.")
+	flag.BoolVar(&core.DryRun, "dry-run", false, "Receive and process as usual, but log what would be sent instead of sending it. Uses a database in memory.")
 	flag.BoolVar(&askHealth, "healthcheck", false, "Ask the running program's /healthz, then exit: 1 if it is unhealthy. 0 when HTTPServer.Address is not set. For the container's HEALTHCHECK.")
 	flag.BoolVar(&showVersion, "version", false, "Print version, commit and build date, then exit.")
 	flag.StringVar(&takedownRef, "takedown", "", "Delete a post, named by the reference the log gave when it was made (<step or digest>/<receiver>/<post ID>), then exit.")
@@ -59,13 +61,13 @@ func main() {
 		os.Exit(2)
 	}
 	// An empty reference would start a live run, and a takedown does delete.
-	if takingDown && (takedownRef == "" || replaying || dryRun) {
+	if takingDown && (takedownRef == "" || replaying || core.DryRun) {
 		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "-takedown needs a reference, and does not go with -replay or -dry-run")
 		flag.Usage()
 		os.Exit(2)
 	}
 	if program, err := os.Executable(); err == nil && !configGiven {
-		configFilePath = findConfig(filepath.Dir(program))
+		core.ConfigFilePath = core.FindConfig(filepath.Dir(program))
 	}
 
 	if showVersion {
@@ -75,31 +77,31 @@ func main() {
 
 	// Generate schema only and then exit
 	if generateSchema {
-		checkGeneratedOnly = check
+		config.CheckGeneratedOnly = check
 		var updated bool
-		updated = GenerateSchema() || updated
-		updated = GenerateDocs() || updated
+		updated = config.GenerateSchema() || updated
+		updated = config.GenerateDocs() || updated
 		if updated {
-			log.Info(Content("Files are not up to date, exiting with nonzero status"))
+			log.Info(core.Content("Files are not up to date, exiting with nonzero status"))
 			os.Exit(100)
 		}
 		os.Exit(0)
 	}
 
 	if askHealth {
-		os.Exit(healthcheck(os.Stdout))
+		os.Exit(app.Healthcheck(os.Stdout))
 	}
 
 	if check {
-		os.Exit(checkConfig(os.Stdout))
+		os.Exit(app.CheckConfig(os.Stdout))
 	}
 
 	if takedownRef != "" {
-		os.Exit(runTakedown(os.Stdout, takedownRef))
+		os.Exit(app.RunTakedown(os.Stdout, takedownRef))
 	}
 
-	serveWith := func(ctx context.Context) int { return runProgram(ctx, interactive, replayFile) }
-	if code, isService := runAsService(serveWith); isService {
+	serveWith := func(ctx context.Context) int { return app.RunProgram(ctx, interactive, replayFile) }
+	if code, isService := app.RunAsService(serveWith); isService {
 		os.Exit(code)
 	}
 	os.Exit(serveWith(context.Background()))

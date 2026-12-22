@@ -1,4 +1,4 @@
-package main
+package receivers
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"sync"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/newrelic/newrelic-telemetry-sdk-go/telemetry"
 	log "github.com/sirupsen/logrus"
 )
@@ -15,7 +16,7 @@ import (
 const ACARSCustomEventType = "CustomACARS"
 
 // Extra harvester options, set by tests.
-var newRelicOptions []func(*telemetry.Config)
+var NewRelicOptions []func(*telemetry.Config)
 
 type newRelicKey struct{}
 
@@ -34,8 +35,8 @@ func newHarvesters() *harvesters {
 }
 
 type NewRelicReceiver struct {
-	PublicPosting
-	PublicationDelay
+	core.PublicPosting
+	core.PublicationDelay
 	// API License key to use New Relic.
 	APIKey string `jsonschema:"required" default:"api_key"`
 	// Name for the custom event type to create (example if set to "MyCustomACARSEvents": `FROM MyCustomACARSEvents SELECT count(timestamp)`). If not provided, it will be `CustomACARS`.
@@ -48,12 +49,12 @@ func (n NewRelicReceiver) Name() string {
 }
 
 // Must satisfy Receiver interface
-func (n NewRelicReceiver) Send(s *store, d Delivery) (postID string, err error) {
+func (n NewRelicReceiver) Send(s *core.Store, d core.Delivery) (postID string, err error) {
 	if n.APIKey == "" {
 		return "", errors.New("no New Relic API key specified")
 	}
 
-	pool := keep(s, newRelicKey{}, newHarvesters)
+	pool := core.Keep(s, newRelicKey{}, newHarvesters)
 	pool.lock.Lock()
 	defer pool.lock.Unlock()
 
@@ -66,20 +67,20 @@ func (n NewRelicReceiver) Send(s *store, d Delivery) (postID string, err error) 
 			// take the event before HarvestNow did.
 			telemetry.ConfigHarvestPeriod(0),
 			func(c *telemetry.Config) {
-				client := *httpClient
+				client := *core.HTTPClient
 				client.Transport = newRelicTransport{pool}
 				c.Client = &client
 				// For a failure that never reaches the transport.
 				c.ErrorLogger = func(fields map[string]interface{}) {
 					if pool.err == nil {
-						pool.err = fmt.Errorf("sending to New Relic: %s", urlInText.ReplaceAllString(fmt.Sprint(fields), "$1$2"))
+						pool.err = fmt.Errorf("sending to New Relic: %s", core.URLInText.ReplaceAllString(fmt.Sprint(fields), "$1$2"))
 					}
 				}
 			},
 		}
-		harvester, err = telemetry.NewHarvester(append(options, newRelicOptions...)...)
+		harvester, err = telemetry.NewHarvester(append(options, NewRelicOptions...)...)
 		if err != nil {
-			return "", fmt.Errorf("Error creating harvester: %w", err)
+			return "", fmt.Errorf("Error creating harvester: %w", err) //nolint:staticcheck // the text is what users see
 		}
 		pool.byKey[n.APIKey] = harvester
 	}
@@ -102,9 +103,9 @@ func (n NewRelicReceiver) Send(s *store, d Delivery) (postID string, err error) 
 	}
 
 	// Flush events to New Relic. HarvestNow sends any recorded events immediately.
-	log.Debug(Content("%s: calling receiver", n.Name()))
+	log.Debug(core.Content("%s: calling receiver", n.Name()))
 	// Longer than dialTimeout. The SDK's own HarvestTimeout is 15 seconds too.
-	ctx, cancel := context.WithTimeout(shutdownContext, httpTimeout)
+	ctx, cancel := context.WithTimeout(core.ShutdownContext, core.HTTPTimeout)
 	defer cancel()
 	pool.err, pool.stop = nil, cancel
 	harvester.HarvestNow(ctx)
@@ -120,10 +121,10 @@ func (n NewRelicReceiver) Send(s *store, d Delivery) (postID string, err error) 
 type newRelicTransport struct{ pool *harvesters }
 
 func (t newRelicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := baseTransport().RoundTrip(req)
+	resp, err := core.BaseTransport().RoundTrip(req)
 	failed := err
 	if err == nil && resp.StatusCode > 299 {
-		failed = &statusError{req.Method, req.URL.Host, resp.StatusCode, retryAfterHeader(resp.Header)}
+		failed = &core.StatusError{Method: req.Method, Host: req.URL.Host, Code: resp.StatusCode, RetryAfter: core.RetryAfterHeader(resp.Header)}
 	}
 	if failed != nil {
 		if t.pool.err == nil {
@@ -134,12 +135,12 @@ func (t newRelicTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	return resp, err
 }
 
-func (n NewRelicReceiver) info() moduleInfo {
-	return moduleInfo{block: "NewRelic", required: []string{"APIKey"}}
+func (n NewRelicReceiver) Info() core.ModuleInfo {
+	return core.ModuleInfo{Block: "NewRelic", Required: []string{"APIKey"}}
 }
 
-func (n *NewRelicReceiver) secrets() []secretSetting {
-	return []secretSetting{{"APIKey", &n.APIKey}}
+func (n *NewRelicReceiver) Secrets() []core.SecretSetting {
+	return []core.SecretSetting{{Name: "APIKey", Value: &n.APIKey}}
 }
 
 func (f NewRelicReceiver) Configured() bool {

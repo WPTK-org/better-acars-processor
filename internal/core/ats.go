@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"encoding/json"
@@ -14,33 +14,33 @@ import (
 // atsMessage is what a CPDLC or ADS-C message says.
 type atsMessage struct {
 	// kindCPDLC or kindADSC.
-	kind  string
-	lines []string
+	Kind  string
+	Lines []string
 	// A CPDLC reply of which WILCO or ROGER is the whole content.
-	acknowledgement bool
-	position        *Position
+	Acknowledgement bool
+	Position        *Position
 
 	// The rest is of a CPDLC message with a good checksum that reads one way, as
 	// going the way it was sent: its number, the number it answers, the ground
 	// station and the words of its elements. intact also says all of it was
 	// read.
-	number, reference *int
-	facility          string
-	elements          []string
-	intact            bool
+	Number, Reference *int
+	Facility          string
+	Elements          []string
+	Intact            bool
 }
 
 // The element that is only a version number.
 const versionLabel = "[versionnumber]"
 
 // The way a message goes, by who sent its block.
-var sentDirection = map[string]string{fromAircraft: "downlink", fromTower: "uplink"}
+var SentDirection = map[string]string{FromAircraft: "downlink", FromTower: "uplink"}
 
 var cpdlcFrom = map[string]string{"downlink": "from the aircraft", "uplink": "from air traffic control"}
 
-// readATS reads a CPDLC or ADS-C message from the Airframes answer, which may
+// ReadATS reads a CPDLC or ADS-C message from the Airframes answer, which may
 // be nil, or the arinc622 JSON, which may be empty. from is who sent the block.
-func readATS(from string, airframes *airframesResult, arinc622 string) (atsMessage, bool) {
+func ReadATS(from string, airframes *AirframesResult, arinc622 string) (atsMessage, bool) {
 	if airframes != nil && airframes.Decoded {
 		if cpdlc, ok := airframes.Raw["cpdlc"].(map[string]any); ok {
 			if m, ok := readCPDLC(from, cpdlc); ok {
@@ -90,7 +90,7 @@ func readCPDLC(from string, raw map[string]any) (atsMessage, bool) {
 	// Some bytes read both as a message from the aircraft and as one to it.
 	// Who sent the block settles that.
 	if c.Ambiguous && other != nil {
-		sent := sentDirection[from]
+		sent := SentDirection[from]
 		if sent == other.Direction {
 			reading, other = *other, &c.cpdlcReading
 		}
@@ -107,27 +107,27 @@ func readCPDLC(from string, raw map[string]any) (atsMessage, bool) {
 	if c.Kind != "message" && c.Kind != "" {
 		name += " " + strings.ReplaceAll(c.Kind, "_", " ")
 	}
-	m := atsMessage{kind: kindCPDLC}
+	m := atsMessage{Kind: KindCPDLC}
 	add := func(r cpdlcReading) {
-		m.lines = append(m.lines, strings.TrimSpace(name+" "+cpdlcFrom[r.Direction]))
+		m.Lines = append(m.Lines, strings.TrimSpace(name+" "+cpdlcFrom[r.Direction]))
 		if r.MRN != nil {
-			m.lines = append(m.lines, fmt.Sprintf("In reply to message %d", *r.MRN))
+			m.Lines = append(m.Lines, fmt.Sprintf("In reply to message %d", *r.MRN))
 		}
-		m.lines = append(m.lines, r.texts()...)
+		m.Lines = append(m.Lines, r.texts()...)
 	}
 	add(reading)
 	if other != nil {
-		m.lines = append(m.lines, "or:")
+		m.Lines = append(m.Lines, "or:")
 		add(*other)
 	}
 	if !c.CRCOK {
-		m.lines = append(m.lines, "(damaged: the checksum does not match)")
+		m.Lines = append(m.Lines, "(damaged: the checksum does not match)")
 	}
-	if c.CRCOK && other == nil && sentDirection[from] == reading.Direction {
-		m.number, m.reference, m.facility, m.elements = reading.MIN, reading.MRN, c.Facility, reading.texts()
-		m.intact = c.Complete
+	if c.CRCOK && other == nil && SentDirection[from] == reading.Direction {
+		m.Number, m.Reference, m.Facility, m.Elements = reading.MIN, reading.MRN, c.Facility, reading.texts()
+		m.Intact = c.Complete
 	}
-	m.acknowledgement = m.intact && isAcknowledgement(m.elements)
+	m.Acknowledgement = m.Intact && isAcknowledgement(m.Elements)
 	return m, true
 }
 
@@ -199,18 +199,18 @@ func readLibacars(from, arinc622 string) (atsMessage, bool) {
 		if len(texts) == 0 {
 			return atsMessage{}, false
 		}
-		m = atsMessage{kind: kindCPDLC, lines: []string{"CPDLC " + cpdlcFrom[direction]}}
-		if l.CRCOK && sentDirection[from] == direction {
-			m.number, m.reference, m.facility, m.elements = message.Header.MIN, message.Header.MRN, l.Facility, texts
-			m.intact = true
+		m = atsMessage{Kind: KindCPDLC, Lines: []string{"CPDLC " + cpdlcFrom[direction]}}
+		if l.CRCOK && SentDirection[from] == direction {
+			m.Number, m.Reference, m.Facility, m.Elements = message.Header.MIN, message.Header.MRN, l.Facility, texts
+			m.Intact = true
 		}
-		m.acknowledgement = m.intact && isAcknowledgement(texts)
+		m.Acknowledgement = m.Intact && isAcknowledgement(texts)
 		if ref := message.Header.MRN; ref != nil {
-			m.lines = append(m.lines, fmt.Sprintf("In reply to message %d", *ref))
+			m.Lines = append(m.Lines, fmt.Sprintf("In reply to message %d", *ref))
 		}
-		m.lines = append(m.lines, texts...)
+		m.Lines = append(m.Lines, texts...)
 	case len(l.ADSC.Tags) > 0:
-		m = atsMessage{kind: kindADSC, lines: []string{"ADS-C report from the aircraft"}}
+		m = atsMessage{Kind: KindADSC, Lines: []string{"ADS-C report from the aircraft"}}
 		for _, tag := range l.ADSC.Tags {
 			for name, value := range tag {
 				// Projections and predicted routes say where it will be.
@@ -225,7 +225,7 @@ func readLibacars(from, arinc622 string) (atsMessage, bool) {
 				if json.Unmarshal(value, &report) != nil || report.Latitude == nil || report.Longitude == nil {
 					continue
 				}
-				p := newPosition(*report.Latitude, *report.Longitude, kindADSC)
+				p := NewPosition(*report.Latitude, *report.Longitude, KindADSC)
 				if p == nil {
 					continue
 				}
@@ -233,9 +233,9 @@ func readLibacars(from, arinc622 string) (atsMessage, bool) {
 				if p.AltitudeFeet = report.Altitude; p.AltitudeFeet != nil {
 					line += fmt.Sprintf(", %d feet", *p.AltitudeFeet)
 				}
-				m.lines = append(m.lines, line)
+				m.Lines = append(m.Lines, line)
 				if l.CRCOK {
-					m.position = p
+					m.Position = p
 				}
 			}
 		}
@@ -243,7 +243,7 @@ func readLibacars(from, arinc622 string) (atsMessage, bool) {
 		return atsMessage{}, false
 	}
 	if !l.CRCOK {
-		m.lines = append(m.lines, "(damaged: the checksum does not match)")
+		m.Lines = append(m.Lines, "(damaged: the checksum does not match)")
 	}
 	return m, true
 }
@@ -286,24 +286,24 @@ func onlyValue(data any) (string, bool) {
 
 // The CPDLC application in a message's text, the only text worth decoding to
 // know whether it is an acknowledgement.
-const cpdlcApplication = ".AT1"
+const CPDLCApplication = ".AT1"
 
 // isCPDLCAcknowledgement tells whether a message is a CPDLC reply with nothing
 // but WILCO or ROGER in it.
 func isCPDLCAcknowledgement(label, from, text, arinc622 string) bool {
-	m, ok := readCPDLCMessage(label, from, text, arinc622)
-	return ok && m.acknowledgement
+	m, ok := ReadCPDLCMessage(label, from, text, arinc622)
+	return ok && m.Acknowledgement
 }
 
-// readCPDLCMessage is readATS of a message's text, decoded only if it may be
+// ReadCPDLCMessage is readATS of a message's text, decoded only if it may be
 // CPDLC.
-func readCPDLCMessage(label, from, text, arinc622 string) (atsMessage, bool) {
-	var result *airframesResult
-	if strings.Contains(text, cpdlcApplication) {
+func ReadCPDLCMessage(label, from, text, arinc622 string) (atsMessage, bool) {
+	var result *AirframesResult
+	if strings.Contains(text, CPDLCApplication) {
 		// A message the decoder cannot read is left to libacars, and not dropped.
 		if r, err := decodeAirframes(label, text); err == nil {
 			result = &r
 		}
 	}
-	return readATS(from, result, arinc622)
+	return ReadATS(from, result, arinc622)
 }

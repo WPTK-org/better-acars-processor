@@ -1,4 +1,4 @@
-package main
+package receivers
 
 import (
 	"bytes"
@@ -15,13 +15,14 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/mattn/go-mastodon"
 	log "github.com/sirupsen/logrus"
 )
 
 type MastodonReceiver struct {
-	PublicPosting
-	PublicationDelay
+	core.PublicPosting
+	core.PublicationDelay
 	StaticMap
 	// Full URL to the Mastodon server
 	Server string `jsonschema:"required,example=https://mastodon.social,default=https://mastodon.social" default:"https://mastodon.social"`
@@ -43,31 +44,31 @@ func (mr MastodonReceiver) Name() string {
 	return reflect.TypeOf(mr).Name()
 }
 
-func (mr MastodonReceiver) info() moduleInfo {
-	info := moduleInfo{
-		block:     "Mastodon",
-		required:  []string{"Server", "AccessToken"},
-		addresses: []textSetting{{"Server", mr.Server}, {"MapURL", mr.MapURL}},
-		templates: []templateSetting{{textSetting: textSetting{"PostGoTemplate", mr.PostGoTemplate}}},
+func (mr MastodonReceiver) Info() core.ModuleInfo {
+	info := core.ModuleInfo{
+		Block:     "Mastodon",
+		Required:  []string{"Server", "AccessToken"},
+		Addresses: []core.TextSetting{{Name: "Server", Value: mr.Server}, {Name: "MapURL", Value: mr.MapURL}},
+		Templates: []core.TemplateSetting{{TextSetting: core.TextSetting{Name: "PostGoTemplate", Value: mr.PostGoTemplate}}},
 	}
-	info.problems = mr.mapProblems(info.block)
+	info.Problems = mr.mapProblems(info.Block)
 	if n := mr.MaxCharacters; n < 0 {
-		info.problems = append(info.problems, fmt.Errorf("%s: MaxCharacters: %d is negative", info.block, n))
+		info.Problems = append(info.Problems, fmt.Errorf("%s: MaxCharacters: %d is negative", info.Block, n))
 	}
 	if v := mr.Visibility; v != "" && !slices.Contains(mastodonVisibilities, v) {
-		info.problems = append(info.problems, fmt.Errorf("%s: Visibility %q is not one of %s", info.block, v, strings.Join(mastodonVisibilities, ", ")))
+		info.Problems = append(info.Problems, fmt.Errorf("%s: Visibility %q is not one of %s", info.Block, v, strings.Join(mastodonVisibilities, ", ")))
 	}
 	return info
 }
 
-func (mr *MastodonReceiver) secrets() []secretSetting {
-	return []secretSetting{{"ClientID", &mr.ClientID}, {"ClientSecret", &mr.ClientSecret}, {"AccessToken", &mr.AccessToken}, {"MapURL", &mr.MapURL}}
+func (mr *MastodonReceiver) Secrets() []core.SecretSetting {
+	return []core.SecretSetting{{Name: "ClientID", Value: &mr.ClientID}, {Name: "ClientSecret", Value: &mr.ClientSecret}, {Name: "AccessToken", Value: &mr.AccessToken}, {Name: "MapURL", Value: &mr.MapURL}}
 }
 
 // Without a Visibility the account's own default applies, which may be public.
-func (mr *MastodonReceiver) setDefaults() {
+func (mr *MastodonReceiver) SetDefaults() {
 	if mr.Server != "" {
-		setIfUnset(&mr.Visibility, "unlisted")
+		core.SetIfUnset(&mr.Visibility, "unlisted")
 	}
 }
 
@@ -215,8 +216,8 @@ func fitStatus(status string, limit int) string {
 
 // withoutMentions copies m with a zero-width space after every @ in its text,
 // so that what came over the radio cannot mention an account.
-func withoutMentions(m APMessage) APMessage {
-	return mapText(m, func(text string) string { return strings.ReplaceAll(text, "@", "@\u200b") })
+func withoutMentions(m core.APMessage) core.APMessage {
+	return core.MapText(m, func(text string) string { return strings.ReplaceAll(text, "@", "@\u200b") })
 }
 
 // client is a client of the server that lets our own retries handle limits.
@@ -230,18 +231,18 @@ func (mr MastodonReceiver) client() (*mastodon.Client, error) {
 		ClientSecret: mr.ClientSecret,
 		AccessToken:  mr.AccessToken,
 	})
-	mstdn.Client = *httpClient
-	mstdn.Transport = refuseRateLimits{}
-	mstdn.UserAgent = WebhookUserAgent
+	mstdn.Client = *core.HTTPClient
+	mstdn.Transport = core.RefuseRateLimits{}
+	mstdn.UserAgent = core.WebhookUserAgent
 	return mstdn, nil
 }
 
-func (mr MastodonReceiver) Send(_ *store, d Delivery) (string, error) {
+func (mr MastodonReceiver) Send(_ *core.Store, d core.Delivery) (string, error) {
 	mstdn, err := mr.client()
 	if err != nil {
 		return "", err
 	}
-	status, err := renderTemplate(mr.Name(), mr.PostGoTemplate, withoutMentions(d.Message))
+	status, err := core.RenderTemplate(mr.Name(), mr.PostGoTemplate, withoutMentions(d.Message))
 	if err != nil {
 		return "", err
 	}
@@ -249,34 +250,34 @@ func (mr MastodonReceiver) Send(_ *store, d Delivery) (string, error) {
 		Status:     fitStatus(status, cmp.Or(mr.MaxCharacters, mastodonCharacters)),
 		Visibility: mr.Visibility,
 	}
-	log.Debug(Aside("%s: calling receiver", mr.Name()))
-	if address, position := mr.mapFor(d.Message); address != "" {
+	log.Debug(core.Aside("%s: calling receiver", mr.Name()))
+	if address, position := mr.MapFor(d.Message); address != "" {
 		// Its own limit, so that a slow map server cannot cost the post.
-		mapContext, done := context.WithTimeout(shutdownContext, mapTimeout)
+		mapContext, done := context.WithTimeout(core.ShutdownContext, MapTimeout)
 		id, err := uploadMap(mapContext, mstdn, address, position)
 		done()
 		if err != nil {
-			log.Warn(Attention("%s: posting without a map: %v", mr.Name(), err))
+			log.Warn(core.Attention("%s: posting without a map: %v", mr.Name(), err))
 		} else {
 			toot.MediaIDs = []mastodon.ID{id}
 		}
 	}
-	ctx, cancel := context.WithTimeout(shutdownContext, 2*httpTimeout)
+	ctx, cancel := context.WithTimeout(core.ShutdownContext, 2*core.HTTPTimeout)
 	defer cancel()
 	post, err := mstdn.PostStatus(ctx, &toot)
 	if err != nil {
-		return "", fmt.Errorf("posting failed, err: %w", redactError(err))
+		return "", fmt.Errorf("posting failed, err: %w", core.RedactError(err))
 	}
 	return string(post.ID), nil
 }
 
 // uploadMap fetches the map at address and uploads it, to go with a post.
 func uploadMap(ctx context.Context, mstdn *mastodon.Client, address, position string) (mastodon.ID, error) {
-	req, err := newRequest(http.MethodGet, address, nil)
+	req, err := core.NewRequest(http.MethodGet, address, nil)
 	if err != nil {
 		return "", err
 	}
-	image, _, err := doRequest(req.WithContext(ctx), mapImageLimit)
+	image, _, err := core.DoRequest(req.WithContext(ctx), mapImageLimit)
 	if err != nil {
 		return "", fmt.Errorf("fetching it: %w", err)
 	}
@@ -285,13 +286,13 @@ func uploadMap(ctx context.Context, mstdn *mastodon.Client, address, position st
 		Description: "Map of the aircraft's position, " + position,
 	})
 	if err != nil {
-		return "", fmt.Errorf("uploading it: %w", redactError(err))
+		return "", fmt.Errorf("uploading it: %w", core.RedactError(err))
 	}
 	return media.ID, nil
 }
 
 // Delete takes down a status.
-func (mr MastodonReceiver) Delete(_ *store, postID string) error {
+func (mr MastodonReceiver) Delete(_ *core.Store, postID string) error {
 	// Mastodon's IDs are numbers, other servers use letters too; anything else
 	// could change the path.
 	if !mastodonID.MatchString(postID) {
@@ -301,10 +302,10 @@ func (mr MastodonReceiver) Delete(_ *store, postID string) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(shutdownContext, 2*httpTimeout)
+	ctx, cancel := context.WithTimeout(core.ShutdownContext, 2*core.HTTPTimeout)
 	defer cancel()
 	if err := mstdn.DeleteStatus(ctx, mastodon.ID(postID)); err != nil {
-		return fmt.Errorf("deleting failed, err: %w", redactError(err))
+		return fmt.Errorf("deleting failed, err: %w", core.RedactError(err))
 	}
 	return nil
 }

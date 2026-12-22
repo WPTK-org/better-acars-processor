@@ -1,13 +1,13 @@
-package main
+package receivers
 
 import "strconv"
 
-// digestStep is the Delivery.Step of the digest; the steps count from 1.
-const digestStep = 0
+// DigestStep is the Delivery.Step of the digest; the steps count from 1.
+const DigestStep = 0
 
-// stepName names a Delivery.Step in a takedown reference.
-func stepName(step int) string {
-	if step == digestStep {
+// StepName names a Delivery.Step in a takedown reference.
+func StepName(step int) string {
+	if step == DigestStep {
 		return "digest"
 	}
 	return strconv.Itoa(step)

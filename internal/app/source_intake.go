@@ -1,13 +1,14 @@
-package main
+package app
 
 import (
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 )
 
 // Messages intake did not keep, by reason.
-var droppedMessages tally[string]
+var DroppedMessages core.Tally[string]
 
 func countDropped(source, reason string) {
-	droppedMessages.add(reason)
-	log.Debug(Aside("dropped a message from %s: %s (%d dropped so far)", source, reason, droppedMessages.total()))
+	DroppedMessages.Add(reason)
+	log.Debug(core.Aside("dropped a message from %s: %s (%d dropped so far)", source, reason, DroppedMessages.Total()))
 }

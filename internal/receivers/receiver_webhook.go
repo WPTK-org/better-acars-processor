@@ -1,4 +1,4 @@
-package main
+package receivers
 
 import (
 	"encoding/json"
@@ -7,12 +7,14 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 )
 
 type WebHookReceiver struct {
-	PublicPosting
-	PublicationDelay
+	core.PublicPosting
+	core.PublicationDelay
 	// URL, including port and params, to the desired webhook.
 	URL string `jsonschema:"required,example=https://webhook:8443/webhook/?enable_feature=yes" default:"https://webhook:8443/webhook/?enable_feature=yes"`
 	// Method when calling webhook (GET,POST,PUT etc).
@@ -30,20 +32,20 @@ type WebHookReceiverHeaders struct {
 	Value string `jsonschema:"required"` // NOTE: defaults are set in the function in schema.go
 }
 
-// unescapedJSON tells whether a template writes JSON that a quote or line break
+// UnescapedJSON tells whether a template writes JSON that a quote or line break
 // from the radio would break, which is what leaving out json does.
-func unescapedJSON(name, text string) bool {
-	fields := sampleMessage()
+func UnescapedJSON(name, text string) bool {
+	fields := annotators.SampleMessage()
 	// Every text field that can come from outside gets value. The links and the
 	// ISO time cannot hold a quote or line break: they are made here, or
 	// webLink has checked them. Numbers are 1, which needs no escaping.
 	render := func(value string) (string, bool) {
-		m := APMessage{}
+		m := core.APMessage{}
 		for field, sample := range fields {
 			switch sample.(type) {
 			case string:
 				m[field] = value
-				if strings.HasSuffix(field, "Link") || field == ACARSProcessorPrefix+"ReceivedAtISO8601" {
+				if strings.HasSuffix(field, "Link") || field == core.ACARSProcessorPrefix+"ReceivedAtISO8601" {
 					m[field] = "x"
 				}
 			case bool:
@@ -54,7 +56,7 @@ func unescapedJSON(name, text string) bool {
 				m[field] = int64(1)
 			}
 		}
-		out, err := renderTemplate(name, text, m)
+		out, err := core.RenderTemplate(name, text, m)
 		return out, err == nil
 	}
 	plain, ok := render("x")
@@ -70,26 +72,26 @@ func (w WebHookReceiver) Name() string {
 	return reflect.TypeOf(w).Name()
 }
 
-func (w WebHookReceiver) info() moduleInfo {
-	return moduleInfo{
-		block:     "Webhook",
-		required:  []string{"URL"},
-		addresses: []textSetting{{"URL", w.URL}},
-		templates: []templateSetting{{textSetting{"PayloadGoTemplate", w.PayloadGoTemplate}, true}},
+func (w WebHookReceiver) Info() core.ModuleInfo {
+	return core.ModuleInfo{
+		Block:     "Webhook",
+		Required:  []string{"URL"},
+		Addresses: []core.TextSetting{{Name: "URL", Value: w.URL}},
+		Templates: []core.TemplateSetting{{TextSetting: core.TextSetting{Name: "PayloadGoTemplate", Value: w.PayloadGoTemplate}, JSON: true}},
 	}
 }
 
-func (w *WebHookReceiver) secrets() []secretSetting {
-	secrets := []secretSetting{{"URL", &w.URL}}
+func (w *WebHookReceiver) Secrets() []core.SecretSetting {
+	secrets := []core.SecretSetting{{Name: "URL", Value: &w.URL}}
 	for i := range w.Headers {
-		secrets = append(secrets, secretSetting{fmt.Sprintf("Headers[%d].Value", i), &w.Headers[i].Value})
+		secrets = append(secrets, core.SecretSetting{Name: fmt.Sprintf("Headers[%d].Value", i), Value: &w.Headers[i].Value})
 	}
 	return secrets
 }
 
-func (w *WebHookReceiver) setDefaults() {
+func (w *WebHookReceiver) SetDefaults() {
 	if w.URL != "" {
-		setIfUnset(&w.Method, "POST")
+		core.SetIfUnset(&w.Method, "POST")
 	}
 }
 
@@ -97,16 +99,16 @@ func (f WebHookReceiver) Configured() bool {
 	return f.URL != ""
 }
 
-func (w WebHookReceiver) Send(_ *store, d Delivery) (string, error) {
+func (w WebHookReceiver) Send(_ *core.Store, d core.Delivery) (string, error) {
 	if w.URL == "" {
 		return "", errors.New("no webhook URL specified")
 	}
-	body, err := renderTemplate(w.Name(), w.PayloadGoTemplate, d.Message)
+	body, err := core.RenderTemplate(w.Name(), w.PayloadGoTemplate, d.Message)
 	if err != nil {
 		return "", fmt.Errorf("error executing template, err: %w", err)
 	}
 
-	h, err := newRequest(w.Method, w.URL, strings.NewReader(body))
+	h, err := core.NewRequest(w.Method, w.URL, strings.NewReader(body))
 	if err != nil {
 		return "", fmt.Errorf("error preparing new webhook request: %w", err)
 	}
@@ -117,8 +119,8 @@ func (w WebHookReceiver) Send(_ *store, d Delivery) (string, error) {
 		h.Header.Set("Content-Type", "application/json")
 	}
 
-	log.Debug(Content("%s: calling receiver", w.Name()))
-	_, _, err = doRequest(h, replyLimit)
+	log.Debug(core.Content("%s: calling receiver", w.Name()))
+	_, _, err = core.DoRequest(h, core.ReplyLimit)
 	if err != nil {
 		return "", fmt.Errorf("error making webhook request: %w", err)
 	}

@@ -1,4 +1,4 @@
-package main
+package app_test
 
 import (
 	"context"
@@ -10,6 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 	"gorm.io/gorm"
 )
 
@@ -17,11 +22,11 @@ import (
 // for days.
 func migratedDB(t *testing.T, days int) string {
 	t.Helper()
-	useConfig(t, Config{})
+	testutil.UseConfig(t, config.Config{})
 	path := filepath.Join(t.TempDir(), "messages.db")
-	openDB(t, path)
-	Settings.Database.RetentionDays = days
-	if err := migrate(); err != nil {
+	testutil.OpenDB(t, path)
+	core.Settings.Database.RetentionDays = days
+	if err := app.Migrate(); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -30,29 +35,29 @@ func migratedDB(t *testing.T, days int) string {
 // addRows stores n ACARS rows of the given age in days.
 func addRows(t *testing.T, n, age int, processed bool, text string) {
 	t.Helper()
-	rows := make([]ACARSMessage, n)
+	rows := make([]core.ACARSMessage, n)
 	for i := range rows {
-		rows[i] = ACARSMessage{MessageText: text, Processed: processed}
+		rows[i] = core.ACARSMessage{MessageText: text, Processed: processed}
 		rows[i].CreatedAt = time.Now().AddDate(0, 0, -age)
 	}
-	if err := db.CreateInBatches(rows, 200).Error; err != nil {
+	if err := core.DB.CreateInBatches(rows, 200).Error; err != nil {
 		t.Fatal(err)
 	}
 }
 
 func texts(t *testing.T) (got []string) {
 	t.Helper()
-	if err := db.Unscoped().Model(&ACARSMessage{}).Order("id").Pluck("message_text", &got).Error; err != nil {
+	if err := core.DB.Unscoped().Model(&core.ACARSMessage{}).Order("id").Pluck("message_text", &got).Error; err != nil {
 		t.Fatal(err)
 	}
 	return got
 }
 
-func similarityStep(lookBehind int) ProcessingStep {
-	b := BuiltinFilter{}
+func similarityStep(lookBehind int) config.ProcessingStep {
+	b := filters.BuiltinFilter{}
 	b.PreviousMessageSimilarity.Similarity = 0.9
 	b.PreviousMessageSimilarity.MaximumLookBehind = lookBehind
-	return ProcessingStep{Filter: FilterStep{Builtin: b}}
+	return config.ProcessingStep{Filter: filters.FilterStep{Builtin: b}}
 }
 
 func TestPruneDeletesOldProcessedRows(t *testing.T) {
@@ -60,7 +65,7 @@ func TestPruneDeletesOldProcessedRows(t *testing.T) {
 	addRows(t, 1, 3, true, "old")
 	addRows(t, 1, 3, false, "old unprocessed")
 	addRows(t, 1, 1, true, "new")
-	if err := pruneDatabase(context.Background()); err != nil {
+	if err := app.PruneDatabase(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := texts(t), []string{"old unprocessed", "new"}; !slices.Equal(got, want) {
@@ -71,11 +76,11 @@ func TestPruneDeletesOldProcessedRows(t *testing.T) {
 // The similarity filter still has the rows it looks back at, however old.
 func TestPruneKeepsSimilarityHistory(t *testing.T) {
 	migratedDB(t, 1)
-	config.Steps = []ProcessingStep{similarityStep(2), similarityStep(3)}
+	config.Active.Steps = []config.ProcessingStep{similarityStep(2), similarityStep(3)}
 	for i := range 5 {
 		addRows(t, 1, 10, true, strconv.Itoa(i))
 	}
-	if err := pruneDatabase(context.Background()); err != nil {
+	if err := app.PruneDatabase(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := texts(t), []string{"2", "3", "4"}; !slices.Equal(got, want) {
@@ -87,7 +92,7 @@ func TestPruneDeletesInBatches(t *testing.T) {
 	migratedDB(t, 1)
 	addRows(t, 1201, 3, true, strings.Repeat("made up ", 50))
 	var batches []int64
-	err := db.Callback().Delete().After("gorm:delete").Register("test:count", func(tx *gorm.DB) {
+	err := core.DB.Callback().Delete().After("gorm:delete").Register("test:count", func(tx *gorm.DB) {
 		batches = append(batches, tx.RowsAffected)
 	})
 	if err != nil {
@@ -97,7 +102,7 @@ func TestPruneDeletesInBatches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := pruneDatabase(context.Background()); err != nil {
+	if err := app.PruneDatabase(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if want := []int64{500, 500, 201}; !slices.Equal(batches, want) {
@@ -117,12 +122,12 @@ func TestPruneDeletesInBatches(t *testing.T) {
 func TestPruneGivesSpaceBackInSteps(t *testing.T) {
 	migratedDB(t, 1)
 	addRows(t, 200, 3, true, strings.Repeat("made up ", 500))
-	old := vacuumPages
-	t.Cleanup(func() { vacuumPages = old })
-	vacuumPages = 10
+	old := app.VacuumPages
+	t.Cleanup(func() { app.VacuumPages = old })
+	app.VacuumPages = 10
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	err := db.Callback().Raw().After("gorm:raw").Register("test:stop", func(tx *gorm.DB) {
+	err := core.DB.Callback().Raw().After("gorm:raw").Register("test:stop", func(tx *gorm.DB) {
 		if strings.Contains(tx.Statement.SQL.String(), "incremental_vacuum") {
 			stop()
 		}
@@ -130,17 +135,17 @@ func TestPruneGivesSpaceBackInSteps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := pruneDatabase(ctx); err != nil {
+	if err := app.PruneDatabase(ctx); err != nil {
 		t.Fatal(err)
 	}
 	left, err := strconv.Atoi(pragma(t, "freelist_count"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if left <= vacuumPages {
+	if left <= app.VacuumPages {
 		t.Fatalf("%d free pages left, want the stop to end it after one step", left)
 	}
-	if err := pruneDatabase(context.Background()); err != nil {
+	if err := app.PruneDatabase(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if got := pragma(t, "freelist_count"); got != "0" {
@@ -150,27 +155,27 @@ func TestPruneGivesSpaceBackInSteps(t *testing.T) {
 
 func TestRetention(t *testing.T) {
 	for name, c := range map[string]struct {
-		database ACARSProcessorDatabaseConfig
+		database core.ACARSProcessorDatabaseConfig
 		days     int
 	}{
-		"off":                 {ACARSProcessorDatabaseConfig{}, 1},
-		"off, set":            {ACARSProcessorDatabaseConfig{RetentionDays: 7}, 7},
-		"in memory":           {ACARSProcessorDatabaseConfig{Enabled: true, SQLiteDatabasePath: ":memory:"}, 1},
-		"on disk":             {ACARSProcessorDatabaseConfig{Enabled: true}, 0},
-		"on disk, set":        {ACARSProcessorDatabaseConfig{Enabled: true, RetentionDays: 30}, 30},
-		"mariadb":             {ACARSProcessorDatabaseConfig{Enabled: true, Type: "mariadb"}, 0},
-		"mariadb, set":        {ACARSProcessorDatabaseConfig{Enabled: true, Type: "mariadb", RetentionDays: 2}, 2},
-		"off, mariadb, unset": {ACARSProcessorDatabaseConfig{Type: "mariadb"}, 1},
+		"off":                 {core.ACARSProcessorDatabaseConfig{}, 1},
+		"off, set":            {core.ACARSProcessorDatabaseConfig{RetentionDays: 7}, 7},
+		"in memory":           {core.ACARSProcessorDatabaseConfig{Enabled: true, SQLiteDatabasePath: ":memory:"}, 1},
+		"on disk":             {core.ACARSProcessorDatabaseConfig{Enabled: true}, 0},
+		"on disk, set":        {core.ACARSProcessorDatabaseConfig{Enabled: true, RetentionDays: 30}, 30},
+		"mariadb":             {core.ACARSProcessorDatabaseConfig{Enabled: true, Type: "mariadb"}, 0},
+		"mariadb, set":        {core.ACARSProcessorDatabaseConfig{Enabled: true, Type: "mariadb", RetentionDays: 2}, 2},
+		"off, mariadb, unset": {core.ACARSProcessorDatabaseConfig{Type: "mariadb"}, 1},
 	} {
-		useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{Database: c.database}})
-		if got := retentionDays(); got != c.days {
+		testutil.UseConfig(t, config.Config{ACARSProcessorSettings: core.ACARSProcessorSettings{Database: c.database}})
+		if got := app.RetentionDays(); got != c.days {
 			t.Errorf("%s: %d days, want %d", name, got, c.days)
 		}
 	}
 }
 
 func TestNegativeRetentionIsAConfigError(t *testing.T) {
-	err := checkSettings(ACARSProcessorSettings{Database: ACARSProcessorDatabaseConfig{RetentionDays: -1}})
+	err := config.CheckSettings(core.ACARSProcessorSettings{Database: core.ACARSProcessorDatabaseConfig{RetentionDays: -1}})
 	if err == nil || !strings.Contains(err.Error(), "Database.RetentionDays") {
 		t.Errorf("error = %v", err)
 	}
@@ -183,7 +188,7 @@ func TestHotQueriesUseIndexes(t *testing.T) {
 		"SELECT id FROM vdlm2_messages WHERE processed = 1 AND created_at < '2026' ORDER BY created_at LIMIT 500":     "idx_vdlm2_messages_age",
 	} {
 		var plan []struct{ Detail string }
-		if err := db.Raw("EXPLAIN QUERY PLAN " + query).Scan(&plan).Error; err != nil {
+		if err := core.DB.Raw("EXPLAIN QUERY PLAN " + query).Scan(&plan).Error; err != nil {
 			t.Fatal(err)
 		}
 		if len(plan) != 1 || !strings.Contains(plan[0].Detail, index) {
@@ -196,7 +201,7 @@ func TestHotQueriesUseIndexes(t *testing.T) {
 func noIncrementalVacuum(t *testing.T) {
 	t.Helper()
 	for _, statement := range []string{"PRAGMA auto_vacuum = 0", "VACUUM"} {
-		if err := db.Exec(statement).Error; err != nil {
+		if err := core.DB.Exec(statement).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -211,7 +216,7 @@ func TestUpgradeTurnsOnIncrementalVacuum(t *testing.T) {
 		t.Fatalf("new database: auto_vacuum %s", got)
 	}
 	noIncrementalVacuum(t)
-	if err := migrate(); err != nil {
+	if err := app.Migrate(); err != nil {
 		t.Fatal(err)
 	}
 	if got := pragma(t, "auto_vacuum"); got != "2" {
@@ -227,11 +232,11 @@ func TestUpgradeTurnsOnIncrementalVacuum(t *testing.T) {
 func TestFailedVacuumIsTriedAgain(t *testing.T) {
 	path := migratedDB(t, 0)
 	noIncrementalVacuum(t)
-	if err := db.Exec("PRAGMA busy_timeout = 1").Error; err != nil {
+	if err := core.DB.Exec("PRAGMA busy_timeout = 1").Error; err != nil {
 		t.Fatal(err)
 	}
 	// Another program writing to the database.
-	other, err := sql.Open("sqlite3", sqliteDSN(path))
+	other, err := sql.Open("sqlite3", core.SqliteDSN(path))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,8 +248,8 @@ func TestFailedVacuumIsTriedAgain(t *testing.T) {
 	if _, err := tx.Exec("DELETE FROM acars_messages"); err != nil {
 		t.Fatal(err)
 	}
-	logs := captureLogs(t)
-	if err := migrate(); err != nil {
+	logs := testutil.CaptureLogs(t)
+	if err := app.Migrate(); err != nil {
 		t.Fatalf("the program would not start: %v", err)
 	}
 	if !strings.Contains(logs.String(), "auto_vacuum") {
@@ -256,7 +261,7 @@ func TestFailedVacuumIsTriedAgain(t *testing.T) {
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	if err := migrate(); err != nil {
+	if err := app.Migrate(); err != nil {
 		t.Fatal(err)
 	}
 	if got := pragma(t, "auto_vacuum"); got != "2" {
@@ -266,20 +271,20 @@ func TestFailedVacuumIsTriedAgain(t *testing.T) {
 
 // A run stopped part way through the upgrade finishes it the next time.
 func TestInterruptedUpgradeRunsAgain(t *testing.T) {
-	openDB(t, copyFixtureDB(t))
+	testutil.OpenDB(t, testutil.CopyFixtureDB(t))
 	for _, statement := range []string{
 		"ALTER TABLE vdlm2_messages RENAME COLUMN address TO dst_address",
 		"ALTER TABLE vdlm2_messages ADD COLUMN src_address text",
 	} {
-		if err := db.Exec(statement).Error; err != nil {
+		if err := core.DB.Exec(statement).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := migrate(); err != nil {
+	if err := app.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	var m VDLM2Message
-	if err := db.First(&m, 3).Error; err != nil {
+	var m core.VDLM2Message
+	if err := core.DB.First(&m, 3).Error; err != nil {
 		t.Fatal(err)
 	}
 	if d, s := m.VDL2.AVLC.Destination, m.VDL2.AVLC.Source; d.Address != "DEF002" || d.Type != "Ground station" || s.Status != "Airborne" {

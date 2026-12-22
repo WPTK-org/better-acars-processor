@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"errors"
@@ -12,11 +12,11 @@ import (
 	"github.com/jftuga/geodist"
 )
 
-// footer is the line Discord messages without a template end with.
-const footer = "-# Message generated with [better-acars-processor](<https://github.com/WPTK-org/better-acars-processor>)"
+// Footer is the line Discord messages without a template end with.
+const Footer = "-# Message generated with [better-acars-processor](<https://github.com/WPTK-org/better-acars-processor>)"
 
-// toFloat reads a number of any of the types a field can hold.
-func toFloat(v any) (f float64, ok bool) {
+// ToFloat reads a number of any of the types a field can hold.
+func ToFloat(v any) (f float64, ok bool) {
 	switch n := v.(type) {
 	case int:
 		f = float64(n)
@@ -37,7 +37,7 @@ func toFloat(v any) (f float64, ok bool) {
 	return f, !math.IsNaN(f)
 }
 
-func upperTrimmed(s string) string {
+func UpperTrimmed(s string) string {
 	return strings.ToUpper(strings.TrimSpace(s))
 }
 
@@ -58,8 +58,8 @@ func NormalizeAircraftRegistration(reg string) string {
 	return strings.ToLower(reg)
 }
 
-// parseLatLon reads "LAT,LON".
-func parseLatLon(s string) (c geodist.Coord, err error) {
+// ParseLatLon reads "LAT,LON".
+func ParseLatLon(s string) (c geodist.Coord, err error) {
 	lat, lon, ok := strings.Cut(s, ",")
 	if ok {
 		c.Lat, err = strconv.ParseFloat(strings.TrimSpace(lat), 64)
@@ -74,11 +74,11 @@ func parseLatLon(s string) (c geodist.Coord, err error) {
 	return c, nil
 }
 
-// outboundID prepares a tail code or aircraft address from a message to be sent
+// OutboundID prepares a tail code or aircraft address from a message to be sent
 // to an outside service. It returns "" for one that must not be sent: empty, or
 // starting with ~, which marks an address that is not a real ICAO one. Escape
 // the result when it goes into a URL.
-func outboundID(id string) string {
+func OutboundID(id string) string {
 	// Leading dots are padding in ACARS, and ".." would change a URL's path.
 	id = strings.TrimLeft(strings.TrimSpace(id), ".")
 	if strings.HasPrefix(id, "~") {
@@ -87,10 +87,10 @@ func outboundID(id string) string {
 	return id
 }
 
-const kmPerNauticalMile = 1.852
+const KmPerNauticalMile = 1.852
 
-// headerSeconds reads a header holding a number of seconds, 0 if there is none.
-func headerSeconds(h http.Header, name string) time.Duration {
+// HeaderSeconds reads a header holding a number of seconds, 0 if there is none.
+func HeaderSeconds(h http.Header, name string) time.Duration {
 	seconds, err := strconv.ParseFloat(h.Get(name), 64)
 	if err != nil || seconds <= 0 {
 		return 0
@@ -98,13 +98,13 @@ func headerSeconds(h http.Header, name string) time.Duration {
 	return time.Duration(seconds * float64(time.Second))
 }
 
-const defaultQueueSize = 1000
+const DefaultQueueSize = 1000
 
 // Most starts a message is processed at while a send of it keeps failing.
-const maxSendStarts = 3
+const MaxSendStarts = 3
 
-// flagged filters by a yes or no an annotator added under name.
-func flagged(m APMessage, name string, wanted bool) (bool, string, error) {
+// Flagged filters by a yes or no an annotator added under name.
+func Flagged(m APMessage, name string, wanted bool) (bool, string, error) {
 	var value, known bool
 	for key, v := range m {
 		if b, ok := v.(bool); ok && hasFieldName(key, name) {
@@ -112,12 +112,12 @@ func flagged(m APMessage, name string, wanted bool) (bool, string, error) {
 		}
 	}
 	if !known {
-		return false, name + " field was empty", errNoData
+		return false, name + " field was empty", ErrNoData
 	}
 	return value != wanted, "", nil
 }
 
-func setIfUnset[T comparable](value *T, fallback T) {
+func SetIfUnset[T comparable](value *T, fallback T) {
 	var unset T
 	if *value == unset {
 		*value = fallback
@@ -127,4 +127,4 @@ func setIfUnset[T comparable](value *T, fallback T) {
 // A filter function returns errNoData when the message does not carry what it
 // needs. Like any other error it means "cannot decide": FilterOnFailure applies
 // and Invert does not.
-var errNoData = errors.New("no data")
+var ErrNoData = errors.New("no data")

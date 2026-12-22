@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"context"
@@ -15,27 +15,27 @@ import (
 
 const (
 	// Longest a single outside call may take.
-	httpTimeout = 15 * time.Second
+	HTTPTimeout = 15 * time.Second
 	// Longest a connection may take to come up. Shorter than every request's
 	// limit.
-	dialTimeout = 10 * time.Second
+	DialTimeout = 10 * time.Second
 	// Largest reply read from a receiver or a lookup service.
-	replyLimit = 1 << 20
+	ReplyLimit = 1 << 20
 	// A busy tar1090 sends every aircraft it can see.
-	aircraftJSONLimit = 32 << 20
+	AircraftJSONLimit = 32 << 20
 )
 
 // A connection that does not come up fails as a dial error, which is retried,
 // before httpTimeout turns it into one that says nothing about what was sent.
 func init() {
 	if t, ok := http.DefaultTransport.(*http.Transport); ok {
-		t.DialContext = guardedDial(net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second})
+		t.DialContext = guardedDial(net.Dialer{Timeout: DialTimeout, KeepAlive: 30 * time.Second})
 	}
 }
 
-// httpClient makes every outside HTTP call.
-var httpClient = &http.Client{
-	Timeout: httpTimeout,
+// HTTPClient makes every outside HTTP call.
+var HTTPClient = &http.Client{
+	Timeout: HTTPTimeout,
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		// A 301, 302 or 303 turns a POST into a GET and drops the body, so
 		// return the redirect itself, which then counts as a failed call.
@@ -53,13 +53,13 @@ var httpClient = &http.Client{
 	},
 }
 
-// shutdownContext is cancelled when the program stops and work in flight has
+// ShutdownContext is cancelled when the program stops and work in flight has
 // had its time, which cancels the calls. main sets it before anything makes a
 // call.
-var shutdownContext = context.Background()
+var ShutdownContext = context.Background()
 
 // Matches a URL inside other text; the groups are the parts that may be shown.
-var urlInText = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)(?:[^/?#\s"']*@)?([^/?#\s"']*)[^\s"']*`)
+var URLInText = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)(?:[^/?#\s"']*@)?([^/?#\s"']*)[^\s"']*`)
 
 // safeURL reduces a URL to its scheme and host.
 func safeURL(raw string) string {
@@ -70,9 +70,9 @@ func safeURL(raw string) string {
 	return u.Scheme + "://" + u.Host
 }
 
-// redactError removes URL paths and queries from an error of the HTTP client or
+// RedactError removes URL paths and queries from an error of the HTTP client or
 // of a library using it. Discord and Telegram keep their secret there.
-func redactError(err error) error {
+func RedactError(err error) error {
 	var urlError *url.Error
 	if !errors.As(err, &urlError) {
 		return err
@@ -85,68 +85,68 @@ func redactError(err error) error {
 	switch text := cause.Error(); {
 	case strings.Contains(text, "Location header"):
 		cause = errors.New("the server sent an invalid redirect")
-	case urlInText.MatchString(text):
-		cause = errors.New(urlInText.ReplaceAllString(text, "$1$2"))
+	case URLInText.MatchString(text):
+		cause = errors.New(URLInText.ReplaceAllString(text, "$1$2"))
 	}
 	return fmt.Errorf("%s %s: %w", urlError.Op, safeURL(urlError.URL), cause)
 }
 
-// newRequest builds a request that stops when the program is asked to stop.
-func newRequest(method, url string, body io.Reader) (*http.Request, error) {
-	req, err := http.NewRequestWithContext(shutdownContext, method, url, body)
-	return req, redactError(err)
+// NewRequest builds a request that stops when the program is asked to stop.
+func NewRequest(method, url string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ShutdownContext, method, url, body)
+	return req, RedactError(err)
 }
 
-// statusError is a reply outside 2xx. It leaves out the URL's path and query,
+// StatusError is a reply outside 2xx. It leaves out the URL's path and query,
 // and the reply body, which may repeat them.
-type statusError struct {
-	method, host string
-	code         int
+type StatusError struct {
+	Method, Host string
+	Code         int
 	// What the Retry-After header asked for.
-	retryAfter time.Duration
+	RetryAfter time.Duration
 }
 
-func (e *statusError) Error() string {
-	return fmt.Sprintf("%s %s: status %d %s", e.method, e.host, e.code, http.StatusText(e.code))
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("%s %s: status %d %s", e.Method, e.Host, e.Code, http.StatusText(e.Code))
 }
 
-// replyError is a 2xx reply that could not be read: the server did take the
+// ReplyError is a 2xx reply that could not be read: the server did take the
 // request.
-type replyError struct{ err error }
+type ReplyError struct{ err error }
 
-func (e *replyError) Error() string { return "reading the reply: " + e.err.Error() }
-func (e *replyError) Unwrap() error { return e.err }
+func (e *ReplyError) Error() string { return "reading the reply: " + e.err.Error() }
+func (e *ReplyError) Unwrap() error { return e.err }
 
-// doRequest sends req and reads at most limit bytes of the reply. A status
+// DoRequest sends req and reads at most limit bytes of the reply. A status
 // outside 2xx is a *statusError, returned with what could be read of the reply,
 // for a service that says there what is wrong. The reply's headers are returned
 // whenever there was a reply.
-func doRequest(req *http.Request, limit int64) ([]byte, http.Header, error) {
-	body, header, _, err := doRequestStatus(req, limit)
+func DoRequest(req *http.Request, limit int64) ([]byte, http.Header, error) {
+	body, header, _, err := DoRequestStatus(req, limit)
 	return body, header, err
 }
 
-// doRequestStatus is doRequest for a service whose kinds of success differ. It
+// DoRequestStatus is doRequest for a service whose kinds of success differ. It
 // also returns the reply's status, 0 without a reply.
-func doRequestStatus(req *http.Request, limit int64) ([]byte, http.Header, int, error) {
+func DoRequestStatus(req *http.Request, limit int64) ([]byte, http.Header, int, error) {
 	if req.Header.Get("User-Agent") == "" {
 		req.Header.Set("User-Agent", WebhookUserAgent)
 	}
-	resp, err := httpClient.Do(req)
+	resp, err := HTTPClient.Do(req) //nolint:gosec // the addresses are from the config, and the client guards them
 	if err != nil {
-		return nil, nil, 0, redactError(err)
+		return nil, nil, 0, RedactError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
-		return body, resp.Header, resp.StatusCode, &statusError{req.Method, req.URL.Host, resp.StatusCode, retryAfterHeader(resp.Header)}
+		return body, resp.Header, resp.StatusCode, &StatusError{req.Method, req.URL.Host, resp.StatusCode, RetryAfterHeader(resp.Header)}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, resp.Header, resp.StatusCode, &replyError{redactError(err)}
+		return nil, resp.Header, resp.StatusCode, &ReplyError{RedactError(err)}
 	}
 	if int64(len(body)) > limit {
-		return nil, resp.Header, resp.StatusCode, &replyError{fmt.Errorf("it is larger than %d bytes", limit)}
+		return nil, resp.Header, resp.StatusCode, &ReplyError{fmt.Errorf("it is larger than %d bytes", limit)}
 	}
 	return body, resp.Header, resp.StatusCode, nil
 }

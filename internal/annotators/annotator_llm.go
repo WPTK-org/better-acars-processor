@@ -1,4 +1,4 @@
-package main
+package annotators
 
 import (
 	_ "embed" // the prompts
@@ -9,24 +9,20 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-)
 
-var (
-	//go:embed prompts/annotate.md
-	llmAnnotatePrompt string
-	//go:embed prompts/annotate_reply.md
-	llmAnnotateRules string
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/prompts"
 )
 
 // LLMAnnotator adds what a model says about a message. Its fields are the ones
 // below and no others.
 type LLMAnnotator struct {
-	LLMEndpoint
+	core.LLMEndpoint
 	// Only provide these fields to future steps.
 	SelectedFields []string
 }
 
-type llmAnswer struct {
+type LLMAnswer struct {
 	ModelFeedbackText   string       `json:"model_feedback" ap:"LLMModelFeedbackText"`
 	ProcessedNumber     int64        `json:"processed_number" ap:"LLMProcessedNumber"`
 	ProcessedText       string       `json:"processed_text" ap:"LLMProcessedText"`
@@ -34,10 +30,10 @@ type llmAnswer struct {
 	Summary             string       `json:"summary" ap:"LLMSummary"`
 	Explanation         string       `json:"explanation" ap:"LLMExplanation"`
 	Translation         string       `json:"translation" ap:"LLMTranslation"`
-	Extracted           llmExtracted `json:"extracted" ap:"LLMExtracted"`
+	Extracted           LLMExtracted `json:"extracted" ap:"LLMExtracted"`
 }
 
-type llmExtracted struct {
+type LLMExtracted struct {
 	Origin           string `json:"origin"`
 	Destination      string `json:"destination"`
 	Runway           string `json:"runway"`
@@ -45,10 +41,10 @@ type llmExtracted struct {
 	EstimatedArrival string `json:"estimated_arrival"`
 }
 
-var llmAnswerSchema = llmSchema{
+var llmAnswerSchema = core.LLMSchema{
 	"model_feedback": "string", "processed_number": "integer", "processed_text": "string",
 	"question_answer": "boolean", "summary": "string", "explanation": "string", "translation": "string",
-	"extracted": llmSchema{
+	"extracted": core.LLMSchema{
 		"origin": "string", "destination": "string", "runway": "string",
 		"gate": "string", "estimated_arrival": "string",
 	},
@@ -112,14 +108,14 @@ func statedAirports(origin, destination string, message []string) (string, strin
 	return stated(origin, llmAirport, message, airportWord), stated(destination, llmAirport, message, airportWord)
 }
 
-// clean makes every text safe to pass on, keeps the number in range and drops
+// Clean makes every text safe to pass on, keeps the number in range and drops
 // an extracted value that does not look right or is not in the message.
-func (a *llmAnswer) clean(message string) {
-	a.ModelFeedbackText = cleanReply(a.ModelFeedbackText, 500, true)
-	a.ProcessedText = cleanReply(a.ProcessedText, llmMaxInputChars, true)
-	a.Summary = cleanReply(a.Summary, 200, false)
-	a.Explanation = cleanReply(a.Explanation, 1000, true)
-	a.Translation = cleanReply(a.Translation, llmMaxInputChars, true)
+func (a *LLMAnswer) Clean(message string) {
+	a.ModelFeedbackText = core.CleanReply(a.ModelFeedbackText, 500, true)
+	a.ProcessedText = core.CleanReply(a.ProcessedText, core.LLMMaxInputChars, true)
+	a.Summary = core.CleanReply(a.Summary, 200, false)
+	a.Explanation = core.CleanReply(a.Explanation, 1000, true)
+	a.Translation = core.CleanReply(a.Translation, core.LLMMaxInputChars, true)
 	e := &a.Extracted
 	said := wordsOf(message)
 	e.Origin, e.Destination = statedAirports(e.Origin, e.Destination, said)
@@ -134,65 +130,65 @@ func (a *llmAnswer) clean(message string) {
 
 func (a LLMAnnotator) Name() string { return reflect.TypeOf(a).Name() }
 
-func (a LLMAnnotator) Configured() bool { return a.configured() }
+func (a LLMAnnotator) Configured() bool { return a.Set() }
 
-func (a LLMAnnotator) info() moduleInfo {
-	info := a.LLMEndpoint.info("LLM")
-	info.fields = []fieldSetting{{"SelectedFields", a.SelectedFields}}
+func (a LLMAnnotator) Info() core.ModuleInfo {
+	info := a.EndpointInfo("LLM")
+	info.Fields = []core.FieldSetting{{Name: "SelectedFields", Fields: a.SelectedFields}}
 	return info
 }
 
-func (a *LLMAnnotator) secrets() []secretSetting {
-	return []secretSetting{{"URL", &a.URL}, {"APIKey", &a.APIKey}}
+func (a *LLMAnnotator) Secrets() []core.SecretSetting {
+	return []core.SecretSetting{{Name: "URL", Value: &a.URL}, {Name: "APIKey", Value: &a.APIKey}}
 }
 
-func (a LLMAnnotator) GetDefaultFields() []string { return fieldNames(a.Name(), a.samples()...) }
+func (a LLMAnnotator) GetDefaultFields() []string { return core.FieldNames(a.Name(), a.Samples()...) }
 
-func (a LLMAnnotator) samples() []any { return []any{llmAnswer{}} }
+func (a LLMAnnotator) Samples() []any { return []any{LLMAnswer{}} }
 
 // Annotate asks the model about the message's text. Without an answer the
 // message goes on as it is.
-func (a LLMAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
-	state := llmStateOf(s)
-	text := GetAPMessageCommonFieldAsString(m, "MessageText")
-	if state.off || strings.TrimSpace(text) == "" {
+func (a LLMAnnotator) Annotate(s *core.Store, m core.APMessage) (core.APMessage, error) {
+	state := core.LLMStateOf(s)
+	text := core.GetAPMessageCommonFieldAsString(m, "MessageText")
+	if state.Off || strings.TrimSpace(text) == "" {
 		return m, nil
 	}
-	var answer llmAnswer
-	err := state.ask(llmRequest{
-		endpoint:  a.LLMEndpoint,
-		system:    llmSystem(a.LLMEndpoint, llmAnnotatePrompt, llmAnnotateRules),
-		label:     GetAPMessageCommonFieldAsString(m, "Label"),
-		text:      text,
-		name:      "annotation",
-		schema:    llmAnswerSchema,
-		maxTokens: 1536,
+	var answer LLMAnswer
+	err := state.Ask(core.LLMRequest{
+		Endpoint:  a.LLMEndpoint,
+		System:    core.LLMSystem(a.LLMEndpoint, prompts.Annotate, prompts.AnnotateReply),
+		Label:     core.GetAPMessageCommonFieldAsString(m, "Label"),
+		Text:      text,
+		Name:      "annotation",
+		Schema:    llmAnswerSchema,
+		MaxTokens: 1536,
 	}, &answer)
 	if err != nil {
-		state.say(false, text, "LLM annotator: no answer: %v", err)
-		if errors.Is(err, errNotAsked) {
+		state.Say(false, text, "LLM annotator: no answer: %v", err)
+		if errors.Is(err, core.ErrNotAsked) {
 			return m, nil
 		}
 		return m, err
 	}
-	answer.clean(text)
-	if answer == (llmAnswer{}) {
+	answer.Clean(text)
+	if answer == (LLMAnswer{}) {
 		return m, nil
 	}
-	added := FormatAsAPMessage(answer, a.Name())
+	added := core.FormatAsAPMessage(answer, a.Name())
 	// An extracted value the message did not state is left out.
 	for key, value := range added {
 		if strings.Contains(key, "Extracted.") && value == "" {
 			delete(added, key)
 		}
 	}
-	selectFields(added, a.SelectedFields)
+	core.SelectFields(added, a.SelectedFields)
 	var shown []string
 	for _, key := range slices.Sorted(maps.Keys(added)) {
-		if name, ok := strings.CutPrefix(key, ACARSProcessorPrefix); ok {
+		if name, ok := strings.CutPrefix(key, core.ACARSProcessorPrefix); ok {
 			shown = append(shown, fmt.Sprintf("  %s: %#v", name, added[key]))
 		}
 	}
-	state.say(false, text, "LLM annotator:\n%s", strings.Join(shown, "\n"))
-	return MergeAPMessages(m, added), nil
+	state.Say(false, text, "LLM annotator:\n%s", strings.Join(shown, "\n"))
+	return core.MergeAPMessages(m, added), nil
 }

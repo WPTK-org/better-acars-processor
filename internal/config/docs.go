@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"bytes"
@@ -8,6 +8,10 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
 	"github.com/mcuadros/go-defaults"
 	log "github.com/sirupsen/logrus"
 )
@@ -18,7 +22,7 @@ var (
 # from the code by running ./better-acars-processor -s
 
 `
-	fieldsDoc = `# Default Fields
+	FieldsDoc = `# Default Fields
 
 > [!NOTE] 
 > This file is generated like [schema.json](schema.json) and
@@ -33,12 +37,12 @@ var (
 
 `
 	sourceDoc         = "## Sources\n\n### ACARS Messages\n\n- %s\n\n### VDLM2 Messages\n\n- %s\n\n"
-	fieldsDocPath     = "default_fields.md"
-	exampleConfigPath = "config_all_options.yaml"
+	FieldsDocPath     = "default_fields.md"
+	ExampleConfigPath = "config_all_options.yaml"
 )
 
 func GenerateDocs() (updated bool) {
-	log.Info(Content("Generating %s", exampleConfigPath))
+	log.Info(core.Content("Generating %s", ExampleConfigPath))
 	// Generate an example config
 	var defaultConfig Config
 	// Since this is an array, we need to add an item so the defaults will
@@ -46,25 +50,25 @@ func GenerateDocs() (updated bool) {
 	defaultConfig.Steps = []ProcessingStep{{}}
 
 	// We need to do this to set an example value since Options is a slice.
-	defaultConfig.Steps[0].Send.Webhook.Headers = []WebHookReceiverHeaders{{
+	defaultConfig.Steps[0].Send.Webhook.Headers = []receivers.WebHookReceiverHeaders{{
 		Name:  "APIKey",
 		Value: "1234abcdef",
 	}}
-	defaultConfig.Steps[0].Send.Discord.EmbedColorGradientSteps = []Color{
+	defaultConfig.Steps[0].Send.Discord.EmbedColorGradientSteps = []core.Color{
 		{R: 0, G: 255, B: 0},
 		{R: 255, G: 255, B: 0},
 		{R: 255, G: 0, B: 0},
 	}
 
 	// One zone of each shape.
-	defaultConfig.Steps[0].Filter.Geofence.Zones = []GeofenceZone{
+	defaultConfig.Steps[0].Filter.Geofence.Zones = []filters.GeofenceZone{
 		{Name: "home", Center: "35.6244416,139.7753782", RadiusNm: 25},
 		{Name: "bay", Polygon: []string{"35.7,139.7", "35.7,140.1", "35.4,140.1", "35.4,139.7"}},
 	}
 
 	// The order to try them in, with your own receiver first.
-	defaultConfig.Steps[0].Annotate.ADSBProviders.Providers = []ADSBProvider{
-		{Name: providerTar1090, URL: "http://tar1090/"},
+	defaultConfig.Steps[0].Annotate.ADSBProviders.Providers = []annotators.ADSBProvider{
+		{Name: annotators.ProviderTar1090, URL: "http://tar1090/"},
 		{Name: "adsb.lol"},
 		{Name: "airplanes.live"},
 		{Name: "adsb.fi"},
@@ -76,84 +80,84 @@ func GenerateDocs() (updated bool) {
 	ac.VDLM2.SelectedFields = ac.VDLM2.GetDefaultFields()
 
 	// One entry, so that its settings are listed.
-	ac.Additional = []AdditionalConnectionConfig{{}}
+	ac.Additional = []core.AdditionalConnectionConfig{{}}
 
 	// You can also select them on Annotators, each of which has SelectedFields.
-	for _, a := range defaultConfig.Steps[0].Annotate.modules() {
+	for _, a := range defaultConfig.Steps[0].Annotate.Modules() {
 		reflect.ValueOf(a).Elem().FieldByName("SelectedFields").Set(reflect.ValueOf(a.GetDefaultFields()))
 	}
 
 	// One entry, so that its settings are listed.
-	defaultConfig.Steps[0].Filter.Builtin.Fields = []FieldCondition{{}}
+	defaultConfig.Steps[0].Filter.Builtin.Fields = []filters.FieldCondition{{}}
 
-	defaultConfig.Steps[0].Filter.Builtin.WordAlerts = []WordAlert{{Packs: []string{"medical"}}}
+	defaultConfig.Steps[0].Filter.Builtin.WordAlerts = []filters.WordAlert{{Packs: []string{"medical"}}}
 
 	defaults.SetDefaults(&defaultConfig)
 	// go-defaults leaves pointers alone.
 	if err := setPointerDefaults(reflect.ValueOf(&defaultConfig).Elem()); err != nil {
-		log.Fatal(Attention("unable to set example values, %s", err))
+		log.Fatal(core.Attention("unable to set example values, %s", err))
 	}
 	configYaml, err := MarshalWithYAMLComments(defaultConfig, ".")
 	if err != nil {
-		log.Fatal(Attention("unable to marshal %s, %s", exampleConfigPath, err))
+		log.Fatal(core.Attention("unable to marshal %s, %s", ExampleConfigPath, err))
 	}
 
 	// Add the schema line so editors can use it
 	configYaml = append([]byte(schemaLine), configYaml...)
-	if writeGenerated(exampleConfigPath, configYaml) {
+	if WriteGenerated(ExampleConfigPath, configYaml) {
 		updated = true
 	}
 
 	// Generate a Markdown document of all fields
-	log.Info(Content("Generating %s", fieldsDocPath))
+	log.Info(core.Content("Generating %s", FieldsDocPath))
 	var acarsFields, vdlm2Fields []string
-	am := ACARSMessage{}.GetDefaultFields()
+	am := core.ACARSMessage{}.GetDefaultFields()
 	for field := range am {
 		acarsFields = append(acarsFields, field)
 	}
 	sort.Strings(acarsFields)
 	acarsFields = withUnits(acarsFields)
-	vm := VDLM2Message{}.GetDefaultFields()
+	vm := core.VDLM2Message{}.GetDefaultFields()
 	for field := range vm {
 		vdlm2Fields = append(vdlm2Fields, field)
 	}
 	sort.Strings(vdlm2Fields)
 	vdlm2Fields = withUnits(vdlm2Fields)
-	fieldsDoc = fieldsDoc +
+	FieldsDoc = FieldsDoc +
 		fmt.Sprintf(sourceDoc, strings.Join(acarsFields, "\n- "), strings.Join(vdlm2Fields, "\n- ")) +
 		"## Annotators\n"
-	for _, a := range (&AnnotateStep{}).modules() {
-		fieldsDoc = fieldsDoc + fmt.Sprintf("\n### %s\n\n- %s\n", a.Name(), strings.Join(withUnits(a.GetDefaultFields()), "\n- "))
+	for _, a := range (&annotators.AnnotateStep{}).Modules() {
+		FieldsDoc = FieldsDoc + fmt.Sprintf("\n### %s\n\n- %s\n", a.Name(), strings.Join(withUnits(a.GetDefaultFields()), "\n- "))
 	}
 	// Not "updated || UpdateFile(...)": that skips writing the file when the
 	// config example already changed, so a second run was needed.
-	if writeGenerated(fieldsDocPath, []byte(fieldsDoc)) {
+	if WriteGenerated(FieldsDocPath, []byte(FieldsDoc)) {
 		updated = true
 	}
 
 	return updated
 }
 
-// checkGeneratedOnly is set by -s -check: nothing is written.
-var checkGeneratedOnly bool
+// CheckGeneratedOnly is set by -s -check: nothing is written.
+var CheckGeneratedOnly bool
 
-// writeGenerated writes a generated file and reports whether it changed, or,
+// WriteGenerated writes a generated file and reports whether it changed, or,
 // with -check, only whether it is out of date.
-func writeGenerated(path string, contents []byte) bool {
-	if checkGeneratedOnly {
+func WriteGenerated(path string, contents []byte) bool {
+	if CheckGeneratedOnly {
 		current, err := os.ReadFile(path)
 		if err == nil && bytes.Equal(current, contents) {
 			return false
 		}
-		log.Error(Attention("%s is out of date, run -s", path))
+		log.Error(core.Attention("%s is out of date, run -s", path))
 		return true
 	}
-	changed, err := UpdateFile(path, contents)
+	changed, err := core.UpdateFile(path, contents)
 	if err != nil {
-		log.Fatal(Attention("unable to write %s, %s", path, err))
+		log.Fatal(core.Attention("unable to write %s, %s", path, err))
 	}
 	if changed {
-		log.Info(Success("Updated %s", path))
+		log.Info(core.Success("Updated %s", path))
 	}
 	return changed
 }

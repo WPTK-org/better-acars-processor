@@ -1,4 +1,4 @@
-package main
+package annotators
 
 import (
 	"encoding/json"
@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -26,22 +27,22 @@ type Tar1090Annotator struct {
 	SelectedFields []string
 }
 
-func (a Tar1090Annotator) info() moduleInfo {
-	info := moduleInfo{
-		block:     "Tar1090",
-		required:  []string{"URL"},
-		addresses: []textSetting{{"URL", a.URL}, {"PublicURL", a.PublicURL}},
-		fields:    []fieldSetting{{"SelectedFields", a.SelectedFields}},
+func (a Tar1090Annotator) Info() core.ModuleInfo {
+	info := core.ModuleInfo{
+		Block:     "Tar1090",
+		Required:  []string{"URL"},
+		Addresses: []core.TextSetting{{Name: "URL", Value: a.URL}, {Name: "PublicURL", Value: a.PublicURL}},
+		Fields:    []core.FieldSetting{{Name: "SelectedFields", Fields: a.SelectedFields}},
 	}
-	if err := checkReference(info.block, a.ReferenceGeolocation); err != nil {
-		info.problems = []error{err}
+	if err := checkReference(info.Block, a.ReferenceGeolocation); err != nil {
+		info.Problems = []error{err}
 	}
 	return info
 }
 
 // A pointer, so that the value read from a file replaces the setting.
-func (a *Tar1090Annotator) secrets() []secretSetting {
-	return []secretSetting{{"URL", &a.URL}}
+func (a *Tar1090Annotator) Secrets() []core.SecretSetting {
+	return []core.SecretSetting{{Name: "URL", Value: &a.URL}}
 }
 
 func (a Tar1090Annotator) Name() string {
@@ -49,13 +50,13 @@ func (a Tar1090Annotator) Name() string {
 }
 
 func (a Tar1090Annotator) GetDefaultFields() []string {
-	return fieldNames(a.Name(), a.samples()...)
+	return core.FieldNames(a.Name(), a.Samples()...)
 }
 
-// samples are empty values of what the annotator reads.
-func (a Tar1090Annotator) samples() []any {
+// Samples are empty values of what the annotator reads.
+func (a Tar1090Annotator) Samples() []any {
 	// One of everything, so that the lists are named too.
-	return []any{TJSONAircraft{NavModes: make([]string, 1)}, AircraftPosition{}, MapLinks{}, databaseFlags{}}
+	return []any{TJSONAircraft{NavModes: make([]string, 1)}, AircraftPosition{}, core.MapLinks{}, databaseFlags{}}
 }
 
 func (a Tar1090Annotator) Configured() bool {
@@ -77,7 +78,7 @@ type TJSONAircraft struct {
 	AircraftDescription        string   `json:"desc,omitempty"`
 	AircraftOwnerOperator      string   `json:"ownOp,omitempty"`
 	AircraftManufactureYear    string   `json:"year,omitempty"`
-	AltimeterBarometerFeet     altitude `json:"alt_baro,omitempty" ap:"AircraftBarometerAltitudeFeet"`
+	AltimeterBarometerFeet     Altitude `json:"alt_baro,omitempty" ap:"AircraftBarometerAltitudeFeet"`
 	AltimeterBarometerRateFeet float64  `json:"baro_rate,omitempty" ap:"AircraftBarometerAltitudeRateFeet"`
 	Squawk                     string   `json:"squawk,omitempty"`
 	Emergency                  string   `json:"emergency,omitempty"`
@@ -131,10 +132,10 @@ func readEntries(annotator string, list []json.RawMessage) []tarEntry {
 	for _, raw := range list {
 		var found TJSONAircraft
 		if err := json.Unmarshal(raw, &found); err != nil {
-			log.Debug(Aside("%s: skipping an aircraft: %s", annotator, err))
+			log.Debug(core.Aside("%s: skipping an aircraft: %s", annotator, err))
 			continue
 		}
-		entries = append(entries, tarEntry{found.Hex, NormalizeAircraftRegistration(found.Registration), raw})
+		entries = append(entries, tarEntry{found.Hex, core.NormalizeAircraftRegistration(found.Registration), raw})
 	}
 	return entries
 }
@@ -142,7 +143,7 @@ func readEntries(annotator string, list []json.RawMessage) []tarEntry {
 // matchAircraft finds an aircraft in a list by ICAO address or, failing that,
 // by registration. Either may be empty. source is nil if it is not there.
 func matchAircraft(entries []tarEntry, icao, reg string) (aircraft TJSONAircraft, source map[string]json.RawMessage, err error) {
-	reg = NormalizeAircraftRegistration(reg)
+	reg = core.NormalizeAircraftRegistration(reg)
 	var match json.RawMessage
 	for _, entry := range entries {
 		if icao != "" && strings.EqualFold(entry.hex, icao) {
@@ -168,34 +169,34 @@ func matchAircraft(entries []tarEntry, icao, reg string) (aircraft TJSONAircraft
 	return aircraft, source, nil
 }
 
-// snapshot is tar1090's list of aircraft, read at most once a second.
-func (a Tar1090Annotator) snapshot(s *store) ([]tarEntry, error) {
+// Snapshot is tar1090's list of aircraft, read at most once a second.
+func (a Tar1090Annotator) Snapshot(s *core.Store) ([]tarEntry, error) {
 	address, err := url.Parse(a.URL)
 	if err != nil {
-		return nil, redactError(err)
+		return nil, core.RedactError(err)
 	}
 	address = address.JoinPath("data", "aircraft.json")
-	cache := keep(s, snapshotKey{}, newTTLCache[[]tarEntry])
+	cache := core.Keep(s, snapshotKey{}, core.NewTTLCache[[]tarEntry])
 	key := address.String()
-	if entries, ok := cache.get(key); ok {
+	if entries, ok := cache.Get(key); ok {
 		return entries, nil
 	}
 	query := address.Query()
 	query.Set("_", strconv.FormatInt(time.Now().Unix(), 10)) // defeats caches
 	address.RawQuery = query.Encode()
-	req, err := newRequest("GET", address.String(), nil)
+	req, err := core.NewRequest("GET", address.String(), nil)
 	if err != nil {
 		return nil, err
 	}
 
-	pace := limiterFor(s, key)
-	if err := pace.wait(0, 0); err != nil {
+	pace := core.LimiterFor(s, key)
+	if err := pace.Wait(0, 0); err != nil {
 		return nil, err
 	}
-	log.Debug(Aside("%s: making call to tar1090", a.Name()))
-	body, _, err := doRequest(req, aircraftJSONLimit)
+	log.Debug(core.Aside("%s: making call to tar1090", a.Name()))
+	body, _, err := core.DoRequest(req, core.AircraftJSONLimit)
 	if err != nil {
-		pace.failed(err)
+		pace.Failed(err)
 		return nil, err
 	}
 	var feed struct {
@@ -205,23 +206,23 @@ func (a Tar1090Annotator) snapshot(s *store) ([]tarEntry, error) {
 		return nil, err
 	}
 	entries := readEntries(a.Name(), feed.Aircraft)
-	cache.put(key, entries, tar1090Lifetime)
+	cache.Put(key, entries, core.Tar1090Lifetime)
 	return entries, nil
 }
 
 // SingleAircraftQuery finds an aircraft in tar1090's list, as matchAircraft
 // does. Neither value is sent to tar1090.
-func (a Tar1090Annotator) SingleAircraftQuery(s *store, icao, reg string) (aircraft TJSONAircraft, source map[string]json.RawMessage, err error) {
-	if icao == "" && NormalizeAircraftRegistration(reg) == "" {
+func (a Tar1090Annotator) SingleAircraftQuery(s *core.Store, icao, reg string) (aircraft TJSONAircraft, source map[string]json.RawMessage, err error) {
+	if icao == "" && core.NormalizeAircraftRegistration(reg) == "" {
 		return aircraft, nil, nil
 	}
-	entries, err := a.snapshot(s)
+	entries, err := a.Snapshot(s)
 	if err != nil {
 		return aircraft, nil, err
 	}
 	aircraft, source, err = matchAircraft(entries, icao, reg)
 	if source == nil && err == nil {
-		log.Debug(Aside("%s: aircraft not found", a.Name()))
+		log.Debug(core.Aside("%s: aircraft not found", a.Name()))
 	}
 	return aircraft, source, err
 }
@@ -243,16 +244,16 @@ func useLastPosition(aircraft *TJSONAircraft, source map[string]json.RawMessage)
 	source["lat"], source["lon"], source["seen_pos"] = last["lat"], last["lon"], last["seen_pos"]
 }
 
-func (a Tar1090Annotator) Annotate(s *store, m APMessage) (APMessage, error) {
-	tailcode := GetAPMessageCommonFieldAsString(m, "TailCode")
-	icao := GetAPMessageCommonFieldAsString(m, "ICAO")
+func (a Tar1090Annotator) Annotate(s *core.Store, m core.APMessage) (core.APMessage, error) {
+	tailcode := core.GetAPMessageCommonFieldAsString(m, "TailCode")
+	icao := core.GetAPMessageCommonFieldAsString(m, "ICAO")
 	if tailcode == "" && icao == "" {
-		log.Debug(Aside("%s: did not find a tail code or ICAO address in message, this is not unusual", a.Name()))
+		log.Debug(core.Aside("%s: did not find a tail code or ICAO address in message, this is not unusual", a.Name()))
 		return m, nil
 	}
 	aircraftInfo, source, err := a.SingleAircraftQuery(s, icao, tailcode)
-	if errors.Is(err, errRateLimited) {
-		log.Debug(Aside("%s: tar1090 failed a moment ago, skipping it", a.Name()))
+	if errors.Is(err, core.ErrRateLimited) {
+		log.Debug(core.Aside("%s: tar1090 failed a moment ago, skipping it", a.Name()))
 		return m, nil
 	}
 	if err != nil {
@@ -265,17 +266,17 @@ func (a Tar1090Annotator) Annotate(s *store, m APMessage) (APMessage, error) {
 
 	// Create AP Messages from the API response and the position calculated
 	// from it, then merge them.
-	acinfo := FormatAsAPMessage(aircraftInfo, a.Name())
+	acinfo := core.FormatAsAPMessage(aircraftInfo, a.Name())
 	dropAbsent(acinfo, reflect.TypeFor[TJSONAircraft](), a.Name(), source)
 	position, err := positionFields(a.Name(), a.ReferenceGeolocation, aircraftInfo.Latitude, aircraftInfo.Longitude)
 
 	// Select among what was added here, then merge with the main AP Message
-	added := MergeAPMessages(acinfo, position)
-	MergeAPMessages(added, mapLinks(a.Name(), a.PublicURL, aircraftInfo.Hex, aircraftInfo.Latitude, aircraftInfo.Longitude))
-	addOldNames(added)
+	added := core.MergeAPMessages(acinfo, position)
+	core.MergeAPMessages(added, core.MakeMapLinks(a.Name(), a.PublicURL, aircraftInfo.Hex, aircraftInfo.Latitude, aircraftInfo.Longitude))
+	core.AddOldNames(added)
 	if a.DatabaseFlags {
-		MergeAPMessages(added, databaseFlagFields(a.Name(), source))
+		core.MergeAPMessages(added, databaseFlagFields(a.Name(), source))
 	}
-	selectAnnotated(m, added, a.SelectedFields)
-	return MergeAPMessages(m, added), err
+	core.SelectAnnotated(m, added, a.SelectedFields)
+	return core.MergeAPMessages(m, added), err
 }

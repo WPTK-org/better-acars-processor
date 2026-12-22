@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"fmt"
@@ -13,13 +13,13 @@ import (
 // but line breaks and tabs, without space around it. Messages are cleaned with
 // it when received; the filters use it again for what was stored before that.
 func normalized(s string) (text, original string) {
-	if text = normalizeText(s); text != s {
+	if text = NormalizeText(s); text != s {
 		original = s
 	}
 	return text, original
 }
 
-func normalizeText(s string) string {
+func NormalizeText(s string) string {
 	s = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s)
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) && r != '\n' && r != '\t' {

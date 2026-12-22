@@ -1,8 +1,12 @@
-package main
+package config_test
 
 import (
 	"strings"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 func TestBadValues(t *testing.T) {
@@ -19,11 +23,11 @@ func TestBadValues(t *testing.T) {
 		"Steps: [{Send: {Mastodon: {Visibility: everyone}}}]":                                      "Visibility",
 		"Steps: [{Filter: {Builtin: {RequireAllRegexMatches: ['(']}}, Send: {Webhook: {URL: x}}}]": "bad regex",
 	} {
-		useConfig(t, Config{})
-		old, oldRegexes := configFilePath, CompiledRegexes
-		t.Cleanup(func() { configFilePath, CompiledRegexes = old, oldRegexes })
-		configFilePath, CompiledRegexes = writeConfig(t, contents), PrecompiledRegex{}
-		_, err := LoadConfig()
+		testutil.UseConfig(t, config.Config{})
+		old, oldRegexes := core.ConfigFilePath, core.CompiledRegexes
+		t.Cleanup(func() { core.ConfigFilePath, core.CompiledRegexes = old, oldRegexes })
+		core.ConfigFilePath, core.CompiledRegexes = testutil.WriteConfig(t, contents), core.PrecompiledRegex{}
+		_, err := config.LoadConfig()
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: error = %v, want %q", contents, err, want)
 			continue
@@ -36,16 +40,16 @@ func TestBadValues(t *testing.T) {
 
 // Every problem is reported at once.
 func TestAllProblemsAreReported(t *testing.T) {
-	useConfig(t, Config{})
-	old, oldRegexes := configFilePath, CompiledRegexes
-	t.Cleanup(func() { configFilePath, CompiledRegexes = old, oldRegexes })
-	configFilePath, CompiledRegexes = writeConfig(t, `
+	testutil.UseConfig(t, config.Config{})
+	old, oldRegexes := core.ConfigFilePath, core.CompiledRegexes
+	t.Cleanup(func() { core.ConfigFilePath, core.CompiledRegexes = old, oldRegexes })
+	core.ConfigFilePath, core.CompiledRegexes = testutil.WriteConfig(t, `
 ACARSProcessorSettings: {LogLevel: loud}
 Steps:
   - Filter: {Builtin: {RequireAllRegexMatches: ["("]}}
   - Annotate: {ADSB: {APIKey: a, ReferenceGeolocation: here}}
-`), PrecompiledRegex{}
-	_, err := LoadConfig()
+`), core.PrecompiledRegex{}
+	_, err := config.LoadConfig()
 	if err == nil {
 		t.Fatal("no error")
 	}
@@ -58,11 +62,11 @@ Steps:
 
 // A value of the wrong type does not hide the other problems.
 func TestWrongTypeIsReportedWithTheRest(t *testing.T) {
-	useConfig(t, Config{})
-	old := configFilePath
-	t.Cleanup(func() { configFilePath = old })
-	configFilePath = writeConfig(t, "ACARSProcessorSettings: {MessageQueueSize: many, LogLevel: loud}\n")
-	_, err := LoadConfig()
+	testutil.UseConfig(t, config.Config{})
+	old := core.ConfigFilePath
+	t.Cleanup(func() { core.ConfigFilePath = old })
+	core.ConfigFilePath = testutil.WriteConfig(t, "ACARSProcessorSettings: {MessageQueueSize: many, LogLevel: loud}\n")
+	_, err := config.LoadConfig()
 	if err == nil {
 		t.Fatal("no error")
 	}

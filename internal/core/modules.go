@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"regexp"
@@ -13,36 +13,36 @@ type Module interface {
 	// Returns whether or not the module is configured for a given step.
 	Configured() bool
 	// What loading the config checks about the module.
-	info() moduleInfo
+	Info() ModuleInfo
 }
 
-// moduleInfo describes a module's block in a step.
-type moduleInfo struct {
+// ModuleInfo describes a module's block in a step.
+type ModuleInfo struct {
 	// The block's name in its step, such as Discord.
-	block string
+	Block string
 	// The settings without which the module is off.
-	required []string
+	Required []string
 	// Settings that must be http:// or https:// addresses, if set.
-	addresses []textSetting
+	Addresses []TextSetting
 	// Settings that are templates of message fields.
-	templates []templateSetting
+	Templates []TemplateSetting
 	// Settings that name message fields.
-	fields []fieldSetting
+	Fields []FieldSetting
 	// Whatever else cannot work.
-	problems []error
+	Problems []error
 }
 
-type textSetting struct{ name, value string }
+type TextSetting struct{ Name, Value string }
 
-type templateSetting struct {
-	textSetting
+type TemplateSetting struct {
+	TextSetting
 	// The template writes JSON.
-	json bool
+	JSON bool
 }
 
-type fieldSetting struct {
-	name   string
-	fields []string
+type FieldSetting struct {
+	Name   string
+	Fields []string
 }
 
 // An Annotator provides annotations to received messages. Annotations here just
@@ -50,11 +50,11 @@ type fieldSetting struct {
 type Annotator interface {
 	Module
 	// Annotate keeps in the store what it needs for the next message.
-	Annotate(*store, APMessage) (APMessage, error)
+	Annotate(*Store, APMessage) (APMessage, error)
 	// Every field the annotator can add.
 	GetDefaultFields() []string
 	// Empty values of what the annotator reads.
-	samples() []any
+	Samples() []any
 }
 
 // Filterers evaluate fields provided by previous steps they are compatible
@@ -64,7 +64,7 @@ type Filterer interface {
 	Module
 	// The main entrypoint into a Filterer, returns true if the message
 	// should be filtered. It keeps in the store what it needs for the next.
-	Filter(*store, APMessage) (filter bool, reason string, err error)
+	Filter(*Store, APMessage) (filter bool, reason string, err error)
 }
 
 // Receivers are destinations where annotated and filtered messages are sent.
@@ -73,12 +73,12 @@ type Receiver interface {
 	Module
 	// Send sends a message, keeping in the store what it needs for the next.
 	// postID names what was posted, for a Deleter, and may be empty.
-	Send(*store, Delivery) (postID string, err error)
+	Send(*Store, Delivery) (postID string, err error)
 	// Provided by embedding PublicPosting.
-	unredactedPublic() bool
-	isPublic() bool
+	UnredactedPublic() bool
+	IsPublic() bool
 	// Provided by embedding PublicationDelay.
-	delay() (time.Duration, error)
+	DelayFor() (time.Duration, error)
 }
 
 // Delivery is one message on its way to the receivers of a step.
@@ -95,18 +95,18 @@ type Delivery struct {
 	ID string
 	// Set when the kill switch keeps the message from a public receiver. nil
 	// when nothing asks.
-	skipped *bool
+	Skipped *bool `json:"-" yaml:"-" ap:"-"`
 	// Closed to end the waits of a delayed send. nil for any other.
-	stop <-chan struct{}
+	Stop <-chan struct{} `json:"-" yaml:"-" ap:"-"`
 	// Message was redacted and has had nothing added since.
-	redacted bool
+	Redacted bool `json:"-" yaml:"-" ap:"-"`
 	// A step redacted it, so there is nothing to look the aircraft up by.
-	anonymised bool
+	Anonymised bool `json:"-" yaml:"-" ap:"-"`
 }
 
 // A Deleter is a receiver that can take down what it posted.
 type Deleter interface {
-	Delete(s *store, postID string) error
+	Delete(s *Store, postID string) error
 }
 
 // PublicPosting marks a receiver that anyone can read.
@@ -117,23 +117,30 @@ type PublicPosting struct {
 	AllowUnredactedPublic bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 }
 
-func (p PublicPosting) isPublic() bool { return p.Public }
+func (p PublicPosting) IsPublic() bool { return p.Public }
 
-// pointlessAllow tells whether unredacted posting is accepted for a receiver
+// PointlessAllow tells whether unredacted posting is accepted for a receiver
 // that is not marked Public.
-func (p PublicPosting) pointlessAllow() bool { return p.AllowUnredactedPublic && !p.Public }
+func (p PublicPosting) PointlessAllow() bool { return p.AllowUnredactedPublic && !p.Public }
 
-// unredactedPublic tells whether the receiver is public without the user having
+// UnredactedPublic tells whether the receiver is public without the user having
 // accepted that messages are sent as received.
-func (p PublicPosting) unredactedPublic() bool {
+func (p PublicPosting) UnredactedPublic() bool {
 	return p.Public && !p.AllowUnredactedPublic
 }
 
 type PrecompiledRegex map[string]*regexp.Regexp
 
-// secretSetting is a module setting that may name a file. A module with any
+// SecretSetting is a module setting that may name a file. A module with any
 // lists them in a secrets method.
-type secretSetting struct {
-	name  string
-	value *string
+type SecretSetting struct {
+	Name  string
+	Value *string
+}
+
+// Skip notes that the kill switch kept the message from a receiver.
+func (d Delivery) Skip() {
+	if d.Skipped != nil {
+		*d.Skipped = true
+	}
 }

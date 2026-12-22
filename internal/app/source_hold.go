@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"sync"
@@ -16,8 +16,8 @@ type heldBlock struct {
 	timer   *time.Timer
 }
 
-// longestHold is the blocks waiting, by which block each is.
-type longestHold struct {
+// LongestHold is the blocks waiting, by which block each is.
+type LongestHold struct {
 	mu     sync.Mutex
 	blocks map[string]*heldBlock
 	// Set by flush: from then on nothing is held.
@@ -26,9 +26,9 @@ type longestHold struct {
 	releasing sync.WaitGroup
 }
 
-// add holds a block, or swaps it in for a shorter copy of it already held. The
+// Add holds a block, or swaps it in for a shorter copy of it already held. The
 // wait starts at the first copy.
-func (h *longestHold) add(block string, length int, wait time.Duration, deliver func()) {
+func (h *LongestHold) Add(block string, length int, wait time.Duration, deliver func()) {
 	h.mu.Lock()
 	if h.flushed {
 		h.mu.Unlock()
@@ -51,7 +51,7 @@ func (h *longestHold) add(block string, length int, wait time.Duration, deliver 
 	h.blocks[block] = held
 }
 
-func (h *longestHold) release(block string, held *heldBlock) {
+func (h *LongestHold) release(block string, held *heldBlock) {
 	h.mu.Lock()
 	// flush, or a later block of the same name, may have got here first.
 	mine := h.blocks[block] == held
@@ -66,9 +66,9 @@ func (h *longestHold) release(block string, held *heldBlock) {
 	}
 }
 
-// flush lets everything held go on at once, ends holding, and returns how many
+// Flush lets everything held go on at once, ends holding, and returns how many
 // blocks were held once they and those already on their way are delivered.
-func (h *longestHold) flush() int {
+func (h *LongestHold) Flush() int {
 	h.mu.Lock()
 	blocks := h.blocks
 	h.blocks, h.flushed = nil, true
