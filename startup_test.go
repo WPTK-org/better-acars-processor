@@ -26,3 +26,20 @@ func TestStartupSummary(t *testing.T) {
 		t.Errorf("a secret in %q", got)
 	}
 }
+
+// Only SQLite can be in memory: MariaDB ignores a leftover SQLite path.
+func TestStartupSummaryDatabase(t *testing.T) {
+	for _, c := range []struct {
+		database ACARSProcessorDatabaseConfig
+		want     string
+	}{
+		{ACARSProcessorDatabaseConfig{Enabled: true, Type: "mariadb", SQLiteDatabasePath: ":memory:"}, "database: mariadb"},
+		{ACARSProcessorDatabaseConfig{Enabled: true, Type: "sqlite", SQLiteDatabasePath: ":memory:"}, "database: memory"},
+		{ACARSProcessorDatabaseConfig{Type: "mariadb"}, "database: memory"},
+	} {
+		useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{Database: c.database}})
+		if got := startupSummary(false); !strings.HasSuffix(got, c.want) {
+			t.Errorf("%+v: %q, want %q", c.database, got, c.want)
+		}
+	}
+}

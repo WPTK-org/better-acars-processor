@@ -44,7 +44,7 @@ func startupSummary(interactive bool) string {
 		}
 	}
 	database := "memory"
-	if s.Database.Enabled && s.Database.SQLiteDatabasePath != ":memory:" {
+	if s.Database.Enabled && (s.Database.Type != "sqlite" || s.Database.SQLiteDatabasePath != ":memory:") {
 		database = s.Database.Type
 	}
 	list := func(names []string) string {
