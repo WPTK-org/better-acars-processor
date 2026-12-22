@@ -32,18 +32,25 @@ func startWorkers(apm chan APMessageQeueueItem, process func(APMessageQeueueItem
 		workerCount = 1 // fallback safety
 	}
 
-	// Worker function
-	worker := func() {
-		for message := range apm {
-			recoverProcessing(message, process)
-			// Also after a panic, so the message is not tried again at every
-			// start.
-			markProcessed(message)
-		}
-	}
 	// Start workers (they run forever, waiting for channel messages)
 	for i := 0; i < workerCount; i++ {
-		go worker()
+		go work(apm, process)
+	}
+}
+
+// work is one worker.
+func work(apm chan APMessageQeueueItem, process func(APMessageQeueueItem)) {
+	for message := range apm {
+		if shutdownContext.Err() != nil {
+			return
+		}
+		recoverProcessing(message, process)
+		// A stop cancels the sends, so leave the message for the next start.
+		if shutdownContext.Err() != nil {
+			return
+		}
+		// Also after a panic, so the message is not tried again at every start.
+		markProcessed(message)
 	}
 }
 

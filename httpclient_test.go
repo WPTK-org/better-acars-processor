@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"os"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -78,27 +76,6 @@ func TestOversizedReplyIsAnError(t *testing.T) {
 	}
 	if _, _, err := doRequest(req, 10); err == nil {
 		t.Error("no error")
-	}
-}
-
-func TestShutdownSignal(t *testing.T) {
-	signals := make(chan os.Signal, 1)
-	exited := make(chan int, 1)
-	ctx := watchShutdown(signals, time.Millisecond, func(code int) { exited <- code })
-	if ctx.Err() != nil {
-		t.Fatal("cancelled before any signal")
-	}
-	signals <- syscall.SIGTERM
-	select {
-	case <-ctx.Done():
-	case <-time.After(5 * time.Second):
-		t.Fatal("the signal did not cancel the context")
-	}
-	// The program must still exit even if nothing else is listening yet.
-	select {
-	case <-exited:
-	case <-time.After(5 * time.Second):
-		t.Fatal("no exit")
 	}
 }
 

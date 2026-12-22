@@ -7,11 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
-	"os/signal"
 	"regexp"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -41,27 +38,8 @@ var httpClient = &http.Client{
 }
 
 // shutdownContext is cancelled when the program is asked to stop, which stops
-// the calls in flight.
-var shutdownContext = func() context.Context {
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
-	return watchShutdown(signals, time.Second, os.Exit)
-}()
-
-// watchShutdown cancels the context on the first signal. Listening for a signal
-// stops it from ending the program, and main only listens once startup is done,
-// so exit after a grace period if the program is still running.
-// shortcut: a fixed grace period, remove the exit when main owns shutdown.
-func watchShutdown(signals <-chan os.Signal, grace time.Duration, exit func(int)) context.Context {
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		<-signals
-		cancel()
-		time.Sleep(grace)
-		exit(130)
-	}()
-	return ctx
-}
+// the calls in flight. main sets it before anything makes a call.
+var shutdownContext = context.Background()
 
 // Matches a URL inside other text; the groups are the parts that may be shown.
 var urlInText = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)(?:[^/?#\s"']*@)?([^/?#\s"']*)[^\s"']*`)
