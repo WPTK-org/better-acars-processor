@@ -130,7 +130,8 @@ func sleepFor(ctx context.Context, wait time.Duration) {
 // keep the last run in the database if that matters.
 func digestLoop(ctx context.Context, s *store, now func() time.Time, sleep func(context.Context, time.Duration)) {
 	digest := config.Digest
-	if digest.Schedule == "" {
+	// A dry run sends nothing, and counts only its own database in memory.
+	if digest.Schedule == "" || dryRun {
 		return
 	}
 	run := digest.next(now(), displayZone())

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 
@@ -69,6 +70,7 @@ func work(ctx context.Context, apm chan APMessageQeueueItem, process processor) 
 func recoverProcessing(message APMessageQeueueItem, process processor) (unsent bool) {
 	defer func() {
 		if r := recover(); r != nil {
+			panics.Add(1)
 			log.Error(Attention("panic while processing a message, skipping it: %v\n%s", r, debug.Stack()))
 		}
 	}()
@@ -79,6 +81,11 @@ func recoverProcessing(message APMessageQeueueItem, process processor) (unsent b
 type pipeline struct {
 	steps []pipelineStep
 	state *store
+	// Set for a replay or dry run: receivers are not called, and in a replay
+	// neither are annotators.
+	noSend, noAnnotate bool
+	// nil without the HTTP server.
+	feed *messageFeed
 }
 
 // pipelineStep is a step and the kinds of work it has.
@@ -109,6 +116,8 @@ func stepKinds(s ProcessingStep) pipelineStep {
 func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 	start := time.Now()
 	var filtered bool
+	var stoppedStep int
+	var stoppedBy string
 	// Where the message stopped, if it did.
 	stopped := Content(" after all %d steps", len(p.steps))
 	// Iterate through each step and execute every filter, annotator
@@ -125,14 +134,25 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 			}
 			if filter {
 				filtered = true
+				// The name ends in the reason, which is not for counting.
+				module, _, _ := strings.Cut(name, "(")
+				filteredBy.add(stepModule{stepNum, module})
+				stoppedStep, stoppedBy = stepNum, module
 				stopped = Content(" in step %d by ", stepNum) + Emphasised(name)
 				break
 			}
 		}
-		if s.annotates {
+		if s.annotates && !p.noAnnotate {
 			message.APMessage = s.Annotate.Annotate(message.APMessage)
 		}
-		if s.sends {
+		if s.sends && p.noSend {
+			for _, r := range s.Send.modules() {
+				if r.Configured() {
+					wouldSend.add(r.Name())
+					log.Info(Content("dry run: would send to %s in step %d", r.Name(), stepNum))
+				}
+			}
+		} else if s.sends {
 			err := s.Send.Send(p.state, Delivery{Message: message.APMessage, Raw: message.Raw, Step: stepNum})
 			if err != nil {
 				var pending *pendingError
@@ -141,6 +161,10 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 			}
 		}
 	}
+	if !filtered {
+		finished.Add(1)
+	}
+	p.feed.publish(message.APMessage, stoppedStep, stoppedBy)
 	mt := GetAPMessageCommonFieldAsString(message.APMessage, "MessageText")
 	var textPreview string
 	if len(mt) > 0 {

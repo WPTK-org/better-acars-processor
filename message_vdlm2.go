@@ -166,7 +166,11 @@ func (v VDLM2Message) allFields() (result APMessage) {
 
 func (v *VDLM2Message) summary() summary {
 	acars := v.VDL2.AVLC.ACARS
-	return summary{"vdlm2", v.Kind, acars.ReassemblyStatus, acars.Label, acars.MessageText, v.Partial}
+	var at time.Time
+	if t := v.VDL2.Timestamp; t.UnixTimestamp > 0 {
+		at = time.Unix(t.UnixTimestamp, t.Microseconds*1000)
+	}
+	return summary{"vdlm2", v.Kind, acars.ReassemblyStatus, acars.Label, acars.MessageText, v.Partial, at}
 }
 
 func (v *VDLM2Message) row() row {

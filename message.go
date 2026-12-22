@@ -21,6 +21,8 @@ type Message interface {
 type summary struct {
 	source, kind, status, label, text string
 	partial                           bool
+	// at is when the message was received, zero if it does not say.
+	at time.Time
 }
 
 // row is a message's saved row. The pointers are to the message's own fields.

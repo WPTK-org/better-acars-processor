@@ -33,6 +33,17 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Receivers `Apprise`, `Bluesky`, `Forward`, `JSONLines`, `Matrix`, `MQTT` (with
+  Home Assistant discovery) and `Telegram`.
+- `Delay` on receivers, `MapURL` on Discord and Mastodon, and a daily or weekly
+  `Digest`.
+- `-takedown` for public posts and `PublicKillSwitchFile`.
+- `-replay FILE` runs saved messages through the config and prints totals;
+  `-dry-run` receives as usual and sends nothing.
+- `HTTPServer.Address` serves `/healthz`, `/metrics`, `/api/messages` and
+  `/events`. A summary of the counts is logged every 10 minutes.
+- `LogFormat: json`, `NO_COLOR`, `ACARS_PROCESSOR_CONFIG` and a startup summary
+  line.
 - Failed sends are retried, honouring `Retry-After`.
 - Tightened which redirects are followed.
 - `ACARSHub.Intake` settings for which messages are kept.

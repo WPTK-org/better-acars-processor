@@ -6,6 +6,7 @@ package main_test
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -178,6 +179,61 @@ func TestConfigErrorsAlwaysShown(t *testing.T) {
 			if !strings.Contains(string(out), want) {
 				t.Errorf("%s: output lacks %q:\n%s", level, want, out)
 			}
+		}
+	}
+}
+
+// ACARS_PROCESSOR_CONFIG names the config file, and -c wins over it.
+func TestConfigPathFromEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	program := buildProgram(t, dir)
+	named := filepath.Join(dir, "named.yaml")
+	if err := os.WriteFile(named, []byte("Steps: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		env  string
+		args []string
+		exit int
+	}{
+		{named, []string{"-check"}, 0},
+		{filepath.Join(dir, "missing.yaml"), []string{"-check"}, 78},
+		{filepath.Join(dir, "missing.yaml"), []string{"-check", "-c", named}, 0},
+	} {
+		cmd := exec.Command(program, c.args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "ACARS_PROCESSOR_CONFIG="+c.env)
+		out, err := cmd.CombinedOutput()
+		if code := cmd.ProcessState.ExitCode(); code != c.exit {
+			t.Errorf("%s %q: exit %d (%v), want %d\n%s", c.env, c.args, code, err, c.exit, out)
+		}
+	}
+}
+
+// A mistyped replay must not turn into a live run that sends.
+func TestReplayUsageErrors(t *testing.T) {
+	dir := t.TempDir()
+	program := buildProgram(t, dir)
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte("Steps: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"-replay", ""},
+		{"-replay="},
+		{"saved.jsonl", "-dry-run"},
+		{"-dry-run", "saved.jsonl"},
+		{"-takedown", ""},
+		{"-takedown", "1/Discord/1", "-dry-run"},
+	} {
+		// A live run would not end by itself.
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		cmd := exec.CommandContext(ctx, program, append([]string{"-c", path}, args...)...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		cancel()
+		if code := cmd.ProcessState.ExitCode(); code != 2 || !strings.Contains(string(out), "Usage:") {
+			t.Errorf("%q: exit %d (%v), want 2 and the usage\n%s", args, code, err, out)
 		}
 	}
 }

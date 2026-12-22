@@ -114,6 +114,15 @@ func TestDigestIsSent(t *testing.T) {
 	}
 }
 
+func TestDryRunSendsNoDigest(t *testing.T) {
+	useConfig(t, Config{Digest: DigestConfig{Schedule: "daily"}})
+	dryRun = true
+	t.Cleanup(func() { dryRun = false })
+	digestLoop(t.Context(), newStore(), time.Now, func(context.Context, time.Duration) {
+		t.Fatal("a dry run waited to send a digest")
+	})
+}
+
 // The digest's post is taken down by its own reference.
 func TestDigestTakedown(t *testing.T) {
 	f := newFakeServer(t)

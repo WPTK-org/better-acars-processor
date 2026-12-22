@@ -1,9 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
+
+	log "github.com/sirupsen/logrus"
 )
 
 // Colour is on only when asked for, or when unset and logging to a terminal.
@@ -50,5 +53,42 @@ func TestColorSprintfTakesAnyValue(t *testing.T) {
 	}
 	if got := Note(7, "x"); got != "7 x" {
 		t.Errorf("got %q", got)
+	}
+}
+
+// NO_COLOR turns off the colour a terminal would get, and nothing else.
+func TestNoColor(t *testing.T) {
+	old := stderrIsTerminal
+	t.Cleanup(func() { stderrIsTerminal = old })
+	stderrIsTerminal = func() bool { return true }
+	t.Setenv("NO_COLOR", "1")
+	useConfig(t, Config{})
+	if colorOutput() {
+		t.Error("coloured despite NO_COLOR")
+	}
+	yes := true
+	useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{ColorOutput: &yes}})
+	if !colorOutput() {
+		t.Error("NO_COLOR overrode ColorOutput: true")
+	}
+}
+
+// JSON logs are one object per line with no colour codes, asked for or not.
+func TestJSONLogFormat(t *testing.T) {
+	restoreLogLevel(t)
+	formatter, out := log.StandardLogger().Formatter, log.StandardLogger().Out
+	t.Cleanup(func() { log.SetFormatter(formatter); log.SetOutput(out) })
+	yes := true
+	useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{ColorOutput: &yes, LogFormat: "json"}})
+	var b strings.Builder
+	log.SetOutput(&b)
+	ConfigureLogging()
+	log.Info(Success("made up %s", Note("value")))
+	var entry map[string]any
+	if err := json.Unmarshal([]byte(b.String()), &entry); err != nil || entry["msg"] != "made up value" {
+		t.Errorf("logged %q (%v)", b.String(), err)
+	}
+	if checkSettings(ACARSProcessorSettings{LogFormat: "xml"}) == nil {
+		t.Error("LogFormat xml was accepted")
 	}
 }

@@ -18,10 +18,12 @@ var stderrIsTerminal = func() bool {
 func applyDefaults(c *Config) {
 	s := &c.ACARSProcessorSettings
 	if s.ColorOutput == nil {
-		terminal := stderrIsTerminal()
+		// https://no-color.org
+		terminal := stderrIsTerminal() && os.Getenv("NO_COLOR") == ""
 		s.ColorOutput = &terminal
 	}
 	setIfUnset(&s.LogLevel, "info")
+	setIfUnset(&s.LogFormat, "text")
 	setIfUnset(&s.MessageQueueSize, defaultQueueSize)
 	setIfUnset(&s.ACARSHub.MaxConcurrentRequests, 1)
 	setIfUnset(&s.Database.Type, "sqlite")

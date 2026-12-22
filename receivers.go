@@ -65,15 +65,24 @@ func sendTo(s *store, a Receiver, d Delivery) error {
 		repeatable = true
 	}
 	var postID string
+	var killed bool
 	err := sendWithRetry(repeatable, func() (err error) {
 		// Here, so that it also stops a retry and a send that was held back.
 		if a.isPublic() && killSwitchOn() {
+			killed = true
 			log.Warn(Attention("%s: the public kill switch is on, not sent (%d skipped so far)", a.Name(), killedSends.Add(1)))
 			return nil
 		}
 		postID, err = a.Send(s, d)
 		return err
 	})
+	// Counted here, so that a send that was held back counts too.
+	switch {
+	case err != nil:
+		sendFailures.add(a.Name())
+	case !killed:
+		sentTo.add(a.Name())
+	}
 	if _, ok := a.(Deleter); ok && err == nil && postID != "" {
 		log.Info(Content("posted, take it down with -takedown "), Note("%s/%s/%s", stepName(d.Step), a.info().block, postID))
 	}

@@ -126,7 +126,11 @@ func (a ACARSMessage) allFields() (result APMessage) {
 }
 
 func (a *ACARSMessage) summary() summary {
-	return summary{"acars", a.Kind, a.ASSStatus, a.Label, a.MessageText, a.Partial}
+	var at time.Time
+	if a.Timestamp > 0 {
+		at = time.UnixMilli(int64(math.Round(a.Timestamp * 1000)))
+	}
+	return summary{"acars", a.Kind, a.ASSStatus, a.Label, a.MessageText, a.Partial, at}
 }
 
 func (a *ACARSMessage) row() row {
