@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"unicode"
 )
 
 // MapLinks are links to maps showing an aircraft an annotator found.
@@ -44,4 +45,15 @@ func mapLinks(annotator, publicURL, hex string, lat, lon float64) APMessage {
 		}
 	}
 	return fields
+}
+
+// webLink is a link an outside service sent, or "" for one that is not a web
+// address or holds a character that would break JSON or the link. Receiver
+// templates may put a link into JSON without json.
+func webLink(s string) string {
+	breaks := func(r rune) bool { return r == '"' || r == '\\' || unicode.IsSpace(r) || unicode.IsControl(r) }
+	if !isWebAddress(s) || strings.ContainsFunc(s, breaks) {
+		return ""
+	}
+	return s
 }

@@ -24,7 +24,7 @@ ACARSProcessorSettings:
     LogLevel: info
     # Debugging only: a port to serve the Go profiler on, to this machine only (example: http://127.0.0.1:6060/debug/pprof/heap). 0 is off.
     ProfilingPort: 0
-    # How many messages to queue. If your steps take a long time, recommend no less than 1000. Works out to about 1KB memory used per message (this may become outdated).
+    # How many messages to queue. Unset means 1000, and if your steps take a long time, use no less. Works out to about 1KB memory used per message (this may become outdated).
     MessageQueueSize: 1000
     # A kill switch for public posts: while a file exists at this path, nothing is sent to any receiver marked Public. Create it to stop posting and delete it to go on. Messages skipped meanwhile are not sent later. A relative path starts at the config file's folder.
     PublicKillSwitchFile: ./stop-public-posts
@@ -232,7 +232,7 @@ ACARSProcessorSettings:
               Transport: tcp
               # JSON port, as for ACARS. acars_router serves IMSL on 15557 and IRDM on 15558.
               Port: 15557
-        # Maximum number of requests from ACARSHub to process at once.
+        # Maximum number of requests from ACARSHub to process at once. Unset means 1.
         MaxConcurrentRequests: 1
         # Which messages are kept when they are received.
         Intake:

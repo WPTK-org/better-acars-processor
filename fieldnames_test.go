@@ -55,12 +55,16 @@ func TestWarnsOfUnknownFieldNamesInTemplates(t *testing.T) {
 	useConfig(t, Config{})
 	for template, unknown := range map[string][]string{
 		`{{ index . "ACARSProcessor.MessageText" }} {{ json (index $ "Tar1090Annotator.NavModes.[0]") }}`: nil,
-		`{{ index . "ACARSProcessor.Typo1" }}`:                                                  {"ACARSProcessor.Typo1"},
-		`{{ json (index $ "Typo2") | print }}`:                                                  {"Typo2"},
-		`{{ if index . "Typo3" }}{{ else }}{{ index . "Typo4" }}{{ end }}`:                      {"Typo3", "Typo4"},
-		`{{ with index . "Typo5" }}{{ index $ "Typo6" }}{{ end }}`:                              {"Typo5", "Typo6"},
-		`{{ .ACARSProcessor.TailCode }}`:                                                        {".ACARSProcessor.TailCode"},
-		`{{ with index . "ACARSProcessor.TailCode" }}{{ .Anything }}{{ index . "x" }}{{ end }}`: nil,
+		`{{ index . "ACARSProcessor.Typo1" }}`:                                                         {"ACARSProcessor.Typo1"},
+		`{{ json (index $ "Typo2") | print }}`:                                                         {"Typo2"},
+		`{{ if index . "Typo3" }}{{ else }}{{ index . "Typo4" }}{{ end }}`:                             {"Typo3", "Typo4"},
+		`{{ with index . "Typo5" }}{{ index $ "Typo6" }}{{ end }}`:                                     {"Typo5", "Typo6"},
+		`{{ .ACARSProcessor.TailCode }}`:                                                               {".ACARSProcessor.TailCode"},
+		`{{ with index . "ACARSProcessor.TailCode" }}{{ .Anything }}{{ index . "x" }}{{ end }}`:        nil,
+		`{{ block "b" . }}{{ index . "Typo7" }}{{ end }}`:                                              {"Typo7"},
+		`{{ define "d" }}{{ .Typo8 }}{{ template "d" . }}{{ end }}{{ template "d" $ }}`:                {".Typo8"},
+		`{{ define "d" }}{{ .Anything }}{{ end }}{{ template "d" index . "ACARSProcessor.TailCode" }}`: nil,
+		`{{ define "d" }}{{ index . "Typo9" }}{{ end }}{{ template "d" index . "Typo10" }}`:            {"Typo10"},
 	} {
 		for receiver, send := range map[string]ReceiverStep{
 			"Discord: MessageGoTemplate": {Discord: DiscordReceiver{URL: "http://example.invalid", MessageGoTemplate: template}},

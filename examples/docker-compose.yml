@@ -1,0 +1,44 @@
+# acars_router, tar1090 and better-acars-processor together.
+# Copy .env.example to .env, fill it in, then: docker compose up -d
+#
+# Your decoders (acarsdec, dumpvdl2 and so on) send to this machine: ACARS to
+# UDP port 5550, VDLM2 to UDP port 5555. tar1090 reads aircraft positions from
+# the ADS-B receiver you name in BEASTHOST.
+services:
+  acars_router:
+    image: ghcr.io/sdr-enthusiasts/acars_router:latest
+    restart: unless-stopped
+    ports:
+      - "5550:5550/udp"
+      - "5555:5555/udp"
+
+  tar1090:
+    image: ghcr.io/sdr-enthusiasts/docker-tar1090:latest
+    restart: unless-stopped
+    environment:
+      BEASTHOST: ${BEASTHOST:?set BEASTHOST in .env}
+      LAT: ${LAT:?set LAT in .env}
+      LONG: ${LONG:?set LONG in .env}
+      TZ: ${TZ:-UTC}
+    ports:
+      - "8078:80"
+
+  better-acars-processor:
+    image: ghcr.io/wptk-org/better-acars-processor:${BAP_VERSION:-latest}
+    restart: unless-stopped
+    depends_on:
+      - acars_router
+      - tar1090
+    # Time to finish the messages in hand before the container is killed.
+    stop_grace_period: 20s
+    environment:
+      DISCORD_WEBHOOK: ${DISCORD_WEBHOOK:-}
+      REFERENCE_GEOLOCATION: ${LAT:?set LAT in .env},${LONG:?set LONG in .env}
+    volumes:
+      # A new named volume belongs to user 10001, which the container runs as,
+      # so the database can be written without a chown.
+      - data:/data
+      - ./config.yaml:/data/config.yaml:ro
+
+volumes:
+  data:

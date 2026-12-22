@@ -19,7 +19,7 @@ const (
 	aircraftLifetime = 24 * time.Hour
 	routeLifetime    = 6 * time.Hour
 	unknownLifetime  = time.Hour
-	adsbdbCredit     = "Data: adsbdb https://www.adsbdb.com"
+	adsbdbCredit     = "Data: adsbdb https://www.adsbdb.com" //nolint:gosec // a credit line, not a credential
 )
 
 type ADSBdbAnnotator struct {
@@ -159,6 +159,7 @@ func (a ADSBdbAnnotator) lookUp(s *store, m APMessage) (found adsbdbFields, errs
 		}
 	}
 	found.Aircraft = aircraft.Aircraft
+	found.Aircraft.PhotoLink, found.Aircraft.ThumbnailLink = webLink(found.Aircraft.PhotoLink), webLink(found.Aircraft.ThumbnailLink)
 
 	// adsbdb knows far more routes by the ICAO form. The Airline annotator, if
 	// it ran and passed it on, has made it with the user's codes.

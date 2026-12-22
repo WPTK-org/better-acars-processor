@@ -107,7 +107,9 @@ func requestImage(kind, id string) (*Image, error) {
 	if err := json.Unmarshal(body, &images); err != nil || len(images.Images) == 0 {
 		return nil, err
 	}
-	return &images.Images[0], nil
+	image := images.Images[0]
+	image.Link, image.ThumbnailLarge.Src = webLink(image.Link), webLink(image.ThumbnailLarge.Src)
+	return &image, nil
 }
 
 // addPhotoLinks fills the photo links of a message that is about to be sent, so
