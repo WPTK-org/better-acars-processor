@@ -11,7 +11,7 @@ import (
 type FieldCondition struct {
 	// The field, such as ACARSProcessor.Label. One the message does not have meets no condition.
 	Field string `jsonschema:"required,example=ACARSProcessor.Label" default:"ACARSProcessor.Label"`
-	// eq (equal to Value), in (equal to one of Values), regex (Value matches), gt, gte, lt, lte (a number compared with Value) or nonempty.
+	// eq (equal to Value), in (equal to one of Values), regex (Value matches), gt, gte, lt, lte (a number compared with Value) or nonempty. eq and in compare numbers where the field holds a number, and text exactly otherwise.
 	Op string `jsonschema:"required,enum=eq,enum=in,enum=regex,enum=gt,enum=gte,enum=lt,enum=lte,enum=nonempty" default:"eq"`
 	// What the field is compared with.
 	Value string `json:",omitempty" default:"H1"`
@@ -32,9 +32,11 @@ func (c FieldCondition) holds(m APMessage) (bool, error) {
 	if isNumber && unreported(c.Field, have) {
 		return false, nil
 	}
-	// Numbers are compared as numbers: 136.950 is 136.95.
+	// A number is compared as a number: 136.950 is 136.95. Text stays text, as
+	// the addresses 00E100 and 00E200 are not the same.
+	_, isText := v.(string)
 	equals := func(value string) bool {
-		if want, ok := toFloat(value); ok && isNumber {
+		if want, ok := toFloat(value); ok && isNumber && !isText {
 			return have == want
 		}
 		return text == value

@@ -53,3 +53,19 @@ func TestFieldConditionNumberFromYAML(t *testing.T) {
 		t.Fatal(f, err)
 	}
 }
+
+// Text that looks like a number is still text: these addresses and codes differ.
+func TestFieldConditionsCompareTextAsText(t *testing.T) {
+	m := APMessage{"Made.Hex": "00E100", "Made.Code": "0700", "Made.Number": 136.95}
+	one := func(field, op, value string, values ...string) BuiltinFilter {
+		return BuiltinFilter{Fields: []FieldCondition{{field, op, value, values}}}
+	}
+	checkFilters(t, map[string]filterCase{
+		"hex":          {one("Made.Hex", "eq", "00E200"), m, true},
+		"hex same":     {one("Made.Hex", "eq", "00E100"), m, false},
+		"leading zero": {one("Made.Code", "eq", "700"), m, true},
+		"in":           {one("Made.Code", "in", "", "700", "7e2"), m, true},
+		"number":       {one("Made.Number", "eq", "136.950"), m, false},
+		"ordered":      {one("Made.Code", "gt", "699"), m, false},
+	})
+}
