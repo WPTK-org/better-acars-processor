@@ -25,7 +25,10 @@ func (r ReceiverStep) Send(s *store, m APMessage) error {
 		}
 		_, discord := a.(*DiscordReceiver)
 		if err := sendWithRetry(discord, func() error { return a.Send(s, m) }); err != nil {
+			sendFailures.add(a.Name())
 			errs = append(errs, fmt.Errorf("%s: %w", a.Name(), err))
+		} else {
+			sentTo.add(a.Name())
 		}
 	}
 	return errors.Join(errs...)

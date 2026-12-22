@@ -219,10 +219,23 @@
           "description": "How many messages to queue. If your steps take a long time, recommend no less than 1000. Works out to about 1KB memory used per message (this may become outdated).",
           "default": 1000
         },
+        "LogFormat": {
+          "type": "string",
+          "enum": [
+            "text",
+            "json"
+          ],
+          "description": "How log lines are written: text, or json with one object per line and never any colour.",
+          "default": "text"
+        },
         "LogHideTimestamps": {
           "type": "boolean",
           "description": "Whether to refrain from printing timestamps in logs.",
           "default": false
+        },
+        "HTTPServer": {
+          "$ref": "#/$defs/HTTPServerConfig",
+          "description": "Health check, metrics and recent messages over HTTP."
         },
         "ACARSHub": {
           "$ref": "#/$defs/ACARSHubConfig",
@@ -1114,6 +1127,20 @@
       },
       "additionalProperties": false,
       "type": "object"
+    },
+    "HTTPServerConfig": {
+      "properties": {
+        "Address": {
+          "type": "string",
+          "description": "Address to serve /healthz, /metrics, /api/messages (the last 200 messages) and /events (the same as they happen) on. Empty is off. There is no login: anyone who can reach an address that is not loopback can read message text and positions. Such an address also has no Host check, so a web page can reach it through DNS rebinding even if it is published only to localhost, as with a container port.",
+          "examples": [
+            "127.0.0.1:8080"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "HTTPServerConfig is the server for health, metrics and recent messages."
     },
     "IntakeConfig": {
       "properties": {

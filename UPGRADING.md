@@ -14,6 +14,38 @@ release leaves it alone. Any other `v*` tag name fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Unreleased: replay, stats and health
+
+- A summary of the counts since the start (received, skipped, dropped, filtered,
+  finished, sent, failed, queued) is logged every 10 minutes.
+- New: `-replay FILE` (`-` is standard input) runs saved JSON lines through the
+  config, one at a time, and prints totals. Nothing is sent or looked up,
+  annotators are skipped and the configured database is not opened.
+  `MaxAgeSeconds` and `DuplicateWindowSeconds` go by the time each message was
+  recorded, so they can stay on.
+- An argument that is not a flag, and `-replay` without a file, now stop the
+  program with the usage and code 2. Extra arguments used to be ignored.
+- New: `-dry-run` receives, filters and annotates as usual, but logs what would
+  be sent instead of sending it, without photo lookups. Its database is in
+  memory, so a saved backlog is left alone. If the HTTP server's address is
+  taken, a dry run warns and carries on without it.
+- New: `LogFormat: json` writes one JSON object per log line, without colour.
+- With `ColorOutput` unset, a non-empty `NO_COLOR` environment variable turns
+  colour off.
+- New: the `ACARS_PROCESSOR_CONFIG` environment variable names the config file
+  when `-c` is not given.
+- The first log line after loading the config now also names it, with the
+  number of steps, the sources, the receiver types and the database.
+- New, off unless set: `ACARSProcessorSettings.HTTPServer.Address`, such as
+  `127.0.0.1:8080`, serves `/healthz` (503 while a source has been disconnected
+  for over 2 minutes), `/metrics` for Prometheus, `/api/messages` (the last 200
+  messages and what became of them) and `/events` (the same as they happen).
+  There is no login. Anyone who can reach an address that is not loopback can
+  read message text and positions. Such an address has no Host check, so a web
+  page can reach it through DNS rebinding even if it is published only to
+  localhost. A loopback address only answers requests
+  that name it as `localhost`, `127.0.0.1` or `::1`.
+
 ## Unreleased: one message path
 
 - The startup warning that a webhook template "puts a value in without json" no
@@ -368,8 +400,8 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
   `ACARSProcessor.MessageNumber` or `ACARSProcessor.MessageText` makes the match
   looser, and without both of the last two nothing is checked. A negative value
   here or in `MaxAgeSeconds` stops the program at load.
-  `MaxAgeSeconds` filters messages older than that; do not use it when replaying
-  saved traffic.
+  `MaxAgeSeconds` filters messages older than that; do not use it when feeding
+  saved traffic through `-i` (`-replay` handles it).
 
 ## Unreleased: rename
 

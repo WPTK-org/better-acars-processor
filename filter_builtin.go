@@ -442,7 +442,7 @@ var (
 			if sent == 0 {
 				return false, fmt.Sprintf(fieldWasEmpty, "UnixTimestamp"), errNoData
 			}
-			return time.Since(time.Unix(sent, 0)) > time.Duration(f.MaxAgeSeconds)*time.Second, "", nil
+			return filterNow().Sub(time.Unix(sent, 0)) > time.Duration(f.MaxAgeSeconds)*time.Second, "", nil
 		},
 		"RequireAllRegexMatches": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
 			field := "MessageText"

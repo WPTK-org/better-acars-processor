@@ -17,7 +17,7 @@ type duplicateMemory struct {
 }
 
 func newDuplicateMemory() *duplicateMemory {
-	return &duplicateMemory{seen: map[string]time.Time{}, now: time.Now}
+	return &duplicateMemory{seen: map[string]time.Time{}, now: func() time.Time { return filterNow() }}
 }
 
 // seenBefore reports whether key was first seen less than window ago, and
@@ -35,7 +35,7 @@ func (d *duplicateMemory) seenBefore(key string, window time.Duration) bool {
 		}
 		d.swept = now
 	}
-	if first, ok := d.seen[key]; ok && now.Sub(first) < window {
+	if first, ok := d.seen[key]; ok && now.Sub(first).Abs() < window {
 		return true
 	}
 	d.seen[key] = now
