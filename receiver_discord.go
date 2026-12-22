@@ -20,7 +20,7 @@ import (
 
 const (
 	defaultEmbedColor = "1150122" // cyan, base 10
-	footer            = "-# Message generated with [acars-processor](<https://github.com/tyzbit/acars-processor>)"
+	footer            = "-# Message generated with [better-acars-processor](<https://github.com/WPTK-org/better-acars-processor>)"
 )
 
 type DiscordReceiver struct {

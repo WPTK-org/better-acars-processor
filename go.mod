@@ -1,4 +1,4 @@
-module github.com/tyzbit/acars-processor
+module github.com/WPTK-org/better-acars-processor/v3
 
 go 1.27.4
 

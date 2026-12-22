@@ -1,6 +1,6 @@
 FROM golang:1.27-alpine as build
 
-LABEL org.opencontainers.image.source="https://github.com/tyzbit/acars-processor"
+LABEL org.opencontainers.image.source="https://github.com/WPTK-org/better-acars-processor"
 
 WORKDIR /
 COPY . ./

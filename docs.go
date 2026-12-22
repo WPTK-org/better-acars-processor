@@ -13,7 +13,7 @@ import (
 var (
 	schemaLine = `# yaml-language-server: $schema=./schema.json
 # This file (and schema.json) are automatically generated 
-# from the code by running ./acars-processor -s
+# from the code by running ./better-acars-processor -s
 
 `
 	fieldsDoc = `# Default Fields
