@@ -139,6 +139,8 @@ The tagged commit must be on `main`. Release notes are in
 - Templates have the functions `trunc`, `default`, `code`, `ts`, `formatTime`
   and `footer`. A Discord template can use `ts`, `code` and `footer` for what
   `FormatTimestamps`, `FormatText` and the field list do on their own.
+  `ts` takes the value last, with an optional style before it:
+  `{{ index . "ACARSProcessor.UnixTimestamp" | ts "F" }}`.
 - New: the `ACARSProcessor.ReceivedAtISO8601` field, the
   `ACARSProcessorSettings.Timezone` setting (unset is UTC) and Discord
   `TimestampStyle`. A time zone or style that does not exist stops the program.

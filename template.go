@@ -47,17 +47,22 @@ var templateFuncs = template.FuncMap{
 		return "`" + text + "`"
 	},
 	// ts writes a Unix time as a Discord timestamp, which each reader sees in
-	// their own time zone. The style is R (the default), f, F, t, T, d or D.
-	"ts": func(v any, style ...string) string {
+	// their own time zone. A style may come before the value: R (the default),
+	// f, F, t, T, d or D.
+	"ts": func(first any, rest ...any) (string, error) {
+		style, v := "R", first
+		switch len(rest) {
+		case 0:
+		case 1:
+			style, v = asText(first), rest[0]
+		default:
+			return "", fmt.Errorf("ts takes a style and a time, not %d values", len(rest)+1)
+		}
 		seconds, ok := toFloat(v)
 		if !ok {
-			return ""
+			return "", nil
 		}
-		format := "R"
-		if len(style) > 0 {
-			format = style[0]
-		}
-		return discordTimestamp(seconds, format)
+		return discordTimestamp(seconds, style), nil
 	},
 	// formatTime writes a Unix time in the Timezone setting, in a Go layout.
 	"formatTime": func(layout string, v any) string {
