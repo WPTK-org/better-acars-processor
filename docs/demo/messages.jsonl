@@ -1,0 +1,4 @@
+{"timestamp":NOW,"station_id":"MY-STATION","freq":131.55,"level":-20,"mode":"2","label":"5Z","block_id":"1","ack":false,"tail":"N00001","flight":"XX0101","msgno":"M01A","text":"PLEASE HAVE A WHEELCHAIR WAITING AT THE GATE"}
+{"timestamp":NOW,"station_id":"MY-STATION","freq":131.55,"level":-20,"mode":"2","label":"SA","block_id":"2","ack":false,"tail":"N00002","flight":"XX0202","msgno":"M02A","text":"0EV123456V"}
+{"timestamp":NOW,"station_id":"MY-STATION","freq":131.55,"level":-20,"mode":"2","label":"5Z","block_id":"3","ack":false,"tail":"N00003","flight":"XX0303","msgno":"M03A","text":"CAN YOU SEND THE LATEST WEATHER FOR OUR ARRIVAL"}
+{"timestamp":NOW,"station_id":"MY-STATION","freq":131.55,"level":-20,"mode":"2","label":"44","block_id":"4","ack":false,"tail":"N00004","flight":"XX0404","msgno":"M04A","text":"POS 4455 7722 1234 350"}
