@@ -22,10 +22,11 @@ func TestPanicOnOneMessage(t *testing.T) {
 		}
 		queue <- APMessageQeueueItem{ACARSMessage: m}
 	}
-	startWorkers(queue, func(item APMessageQeueueItem) {
+	startWorkers(queue, func(item APMessageQeueueItem) bool {
 		if item.MessageText == "PANIC" {
 			panic("made up")
 		}
+		return false
 	})
 	waitProcessed(t, 2, 0)
 }
@@ -46,9 +47,10 @@ func TestShutdownLeavesMessagesUnprocessed(t *testing.T) {
 	}
 	close(queue)
 	var taken []string
-	work(queue, func(item APMessageQeueueItem) {
+	work(queue, func(item APMessageQeueueItem) bool {
 		taken = append(taken, item.MessageText)
 		stop() // the send is cancelled
+		return true
 	})
 	if len(taken) != 1 {
 		t.Errorf("took %q, want only the first message", taken)
@@ -100,7 +102,7 @@ func TestMarkProcessedWritesEveryValue(t *testing.T) {
 	m.MessageText, m.Partial = "", false
 	queue <- APMessageQeueueItem{ACARSMessage: m}
 	close(queue)
-	work(queue, func(APMessageQeueueItem) {})
+	work(queue, func(APMessageQeueueItem) bool { return false })
 	var got ACARSMessage
 	if err := db.First(&got, m.ID).Error; err != nil {
 		t.Fatal(err)
@@ -117,7 +119,7 @@ func TestMarkProcessedWritesEveryValue(t *testing.T) {
 		t.Fatal(err)
 	}
 	markProcessed(APMessageQeueueItem{ACARSMessage: m})
-	if !strings.Contains(logs.String(), "unable to mark") {
+	if !strings.Contains(logs.String(), "unable to update") {
 		t.Errorf("nothing logged: %q", logs.String())
 	}
 }

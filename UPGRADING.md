@@ -216,6 +216,14 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
   server that could not be reached. Discord also retries server errors (5xx)
   and lost connections, so it may now and then post twice. Other errors are not
   retried, and neither are lookups.
+- With the database enabled, a message counts as processed once every send
+  worked or failed for good. If a send still fails in a way worth retrying, the
+  message stays unprocessed and is sent again at the next start; after 3 starts
+  it is given up and logged. Delivery is therefore at least once: receivers
+  that already got the message get it again. Without a database nothing is kept
+  for the next start.
+- A Discord webhook that answers 404 (deleted) is logged once and not called
+  again until restart.
 
 ## Unreleased: filters
 

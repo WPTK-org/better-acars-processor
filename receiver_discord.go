@@ -71,6 +71,8 @@ const discordMaxWait = time.Minute
 type discordBucket struct {
 	lock         sync.Mutex
 	blockedUntil time.Time
+	// Discord answered 404: the webhook was deleted.
+	gone bool
 }
 
 // One *discordBucket per webhook URL.
@@ -95,6 +97,9 @@ func postToDiscord(req *http.Request) error {
 	bucket := value.(*discordBucket)
 	bucket.lock.Lock()
 	defer bucket.lock.Unlock()
+	if bucket.gone {
+		return nil
+	}
 
 	if wait := time.Until(bucket.blockedUntil); wait > discordMaxWait {
 		return &RetriableError{Err: errors.New("rate limited by Discord"), RetryAfter: wait}
@@ -108,9 +113,14 @@ func postToDiscord(req *http.Request) error {
 	if header == nil {
 		return err
 	}
-	resetAfter := headerSeconds(header, "X-RateLimit-Reset-After")
 	var status *statusError
-	if errors.As(err, &status) && status.code == http.StatusTooManyRequests {
+	if errors.As(err, &status) && status.code == http.StatusNotFound {
+		bucket.gone = true
+		log.Error(Attention("a Discord webhook no longer exists, not sending to it again until restarted"))
+		return err
+	}
+	resetAfter := headerSeconds(header, "X-RateLimit-Reset-After")
+	if status != nil && status.code == http.StatusTooManyRequests {
 		retryAfter := headerSeconds(header, "Retry-After")
 		if retryAfter == 0 {
 			retryAfter = resetAfter

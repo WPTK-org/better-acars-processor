@@ -63,6 +63,8 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- A message was marked processed when its receivers were down, so it was
+  never delivered.
 - The database grew without limit, in memory and on disk.
 - A failure to write the processed mark to the database was not logged, empty
   and false values were not written back, and the time processing started was

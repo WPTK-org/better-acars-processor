@@ -26,6 +26,8 @@ type ACARSMessage struct {
 	ProcessingStartedAt  time.Time
 	ProcessingFinishedAt time.Time
 	Processed            bool `gorm:"index"`
+	// Starts at which a send of it failed and was worth trying again.
+	SendAttempts int `json:"-" ap:"-"`
 
 	// Worked out when the message is decoded, and stored so that a saved
 	// message still has them.
