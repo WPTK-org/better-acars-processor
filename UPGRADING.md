@@ -60,18 +60,14 @@ Check these before you restart:
   does not start: it used to warn and treat the feed as private. To share them
   between receivers, put the anchor under a top-level key starting `x-` and
   merge it with `<<:`. Run `-check` to find them.
-
 - A plain (`Embed: false`) Discord post whose text is over 2,000 characters now
   carries the whole text as an attached file, `message.txt`.
-
 - Mastodon posts are cut by a stricter count of links: an address without a
   common ending such as `.com`, or not after a space, counts as written.
-
 - Discord's `EmbedColorGradientSteps` now does something. A config that lists
   colors there, such as the green, yellow and red of
   `config_all_options.yaml`, gets those colors from now on. Remove the list to
   keep the built-in gradient.
-
 - `/api/messages` and `/events` no longer carry the `ADSBdbAnnotator.Route`
   fields.
 
