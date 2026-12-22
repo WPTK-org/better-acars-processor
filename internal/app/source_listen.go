@@ -1,0 +1,153 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	log "github.com/sirupsen/logrus"
+)
+
+const (
+	// The most a UDP datagram can be, so that none is cut short.
+	maxDatagram = 65535
+	// Asked of the system to hold datagrams that arrive faster than they are
+	// read. It may give less.
+	udpReceiveBuffer = 4 << 20
+)
+
+var (
+	// The most senders one TCP listener serves at once. A station has a few;
+	// the limit bounds what a stranger who reaches the port can use.
+	MaxSenders = 32
+	// How long a TCP sender may send nothing before it is dropped. A decoder can
+	// be quiet all night, and one that has gone is found by TCP keep-alive.
+	SenderIdleTimeout = 24 * time.Hour
+)
+
+// idleConn fails a read that waits longer than senderIdleTimeout.
+type idleConn struct{ net.Conn }
+
+func (c idleConn) Read(b []byte) (int, error) {
+	if err := c.SetReadDeadline(time.Now().Add(SenderIdleTimeout)); err != nil {
+		return 0, err
+	}
+	return c.Conn.Read(b)
+}
+
+// listenTCP reads JSON lines from whoever connects to address until ctx is
+// cancelled.
+func listenTCP(ctx context.Context, name, address string, handle func([]byte)) {
+	retry(ctx, name, "stopped listening, trying again", func() (bool, error) {
+		return acceptSession(ctx, name, address, handle)
+	})
+}
+
+// acceptSession listens once, until that fails or ctx is cancelled.
+func acceptSession(ctx context.Context, name, address string, handle func([]byte)) (bool, error) {
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", address)
+	if err != nil {
+		return false, err
+	}
+	return ServeSenders(ctx, name, listener, handle)
+}
+
+// ServeSenders serves whoever connects to listener until it is closed or ctx is
+// cancelled, and then closes it and every connection.
+func ServeSenders(ctx context.Context, name string, listener net.Listener, handle func([]byte)) (bool, error) {
+	var received atomic.Bool
+	var connections sync.WaitGroup
+	defer connections.Wait()
+	// Cancelled before the wait, so that a closed listener closes what it
+	// accepted.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer func() { _ = listener.Close() }()
+	defer context.AfterFunc(ctx, func() { _ = listener.Close() })()
+	log.Info(core.Success("listening for %s json on tcp %s", name, listener.Addr()))
+	places := make(chan struct{}, MaxSenders)
+	refusing := false
+	wait := retryMin
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				return received.Load(), err
+			}
+			// Such as too many open files: the senders connected are still fine.
+			log.Error(core.Attention("%s: unable to accept a sender, trying again in %s: %v", name, wait, err))
+			select {
+			case <-ctx.Done():
+				return received.Load(), err
+			case <-time.After(wait):
+			}
+			wait = min(2*wait, retryMax)
+			continue
+		}
+		wait = retryMin
+		select {
+		case places <- struct{}{}:
+			refusing = false
+		default:
+			// Said once, not for every attempt.
+			if !refusing {
+				log.Warn(core.Attention("%s: %d senders are connected, refusing %s and any more", name, MaxSenders, conn.RemoteAddr()))
+			}
+			refusing = true
+			_ = conn.Close()
+			continue
+		}
+		log.Info(core.Success("%s sender %s connected", name, conn.RemoteAddr()))
+		connections.Go(func() {
+			defer func() { <-places }()
+			defer func() { _ = conn.Close() }()
+			defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
+			err := ReadLines(name, idleConn{conn}, func(line []byte) {
+				received.Store(true)
+				handle(line)
+			})
+			if err != nil && ctx.Err() == nil {
+				log.Error(core.Attention("%s connection from %s: %v", name, conn.RemoteAddr(), err))
+			}
+		})
+	}
+}
+
+// listenUDP reads datagrams of JSON lines sent to address until ctx is
+// cancelled.
+func listenUDP(ctx context.Context, name, address string, handle func([]byte)) {
+	retry(ctx, name, "stopped listening, trying again", func() (bool, error) {
+		return datagramSession(ctx, name, address, handle)
+	})
+}
+
+// datagramSession listens once, until that fails or ctx is cancelled.
+func datagramSession(ctx context.Context, name, address string, handle func([]byte)) (received bool, err error) {
+	conn, err := (&net.ListenConfig{}).ListenPacket(ctx, "udp", address)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = conn.Close() }()
+	defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
+	if udp, ok := conn.(*net.UDPConn); ok {
+		if err := udp.SetReadBuffer(udpReceiveBuffer); err != nil {
+			log.Warn(core.Attention("%s: unable to enlarge the receive buffer: %v", name, err))
+		}
+	}
+	log.Info(core.Success("listening for %s json on udp %s", name, conn.LocalAddr()))
+	datagram := make([]byte, maxDatagram)
+	for {
+		n, _, err := conn.ReadFrom(datagram)
+		if err != nil {
+			return received, err
+		}
+		received = true
+		// Reading from memory cannot fail.
+		_ = ReadLines(name, bytes.NewReader(datagram[:n]), handle)
+	}
+}

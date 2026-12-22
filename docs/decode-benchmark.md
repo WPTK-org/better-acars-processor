@@ -8,13 +8,13 @@ Build it in the repository's folder, with Go installed. For a 64-bit Raspberry
 Pi OS:
 
 ```sh
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -o decode-bench .
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -c -o decode-bench ./internal/core
 ```
 
 For a 32-bit one:
 
 ```sh
-CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go test -c -o decode-bench .
+CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go test -c -o decode-bench ./internal/core
 ```
 
 In PowerShell, set the variables first, such as `$env:GOOS = 'linux'`. Then copy

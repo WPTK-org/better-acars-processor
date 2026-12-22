@@ -1,0 +1,155 @@
+package filters_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
+)
+
+func dedupe(window int) filters.BuiltinFilter {
+	step := filters.FilterStep{Builtin: filters.BuiltinFilter{DuplicateWindowSeconds: window}}
+	step.InitMemory()
+	return step.Builtin
+}
+
+func TestDuplicateKey(t *testing.T) {
+	const text = "FUEL ON BOARD\nREQUEST GATE"
+	first := testutil.Message("ABC123", "N00001", "H1", "M01A", text)
+	for name, test := range map[string]struct {
+		first, second core.APMessage
+		duplicate     bool
+	}{
+		"exact repeat":       {first, first, true},
+		"other line endings": {first, testutil.Message("ABC123", "N00001", "H1", "M01A", "FUEL ON BOARD\r\nREQUEST GATE\r\n"), true},
+		"other aircraft":     {first, testutil.Message("ABC124", "N00001", "H1", "M01A", text), false},
+		"other label":        {first, testutil.Message("ABC123", "N00001", "80", "M01A", text), false},
+		"other number":       {first, testutil.Message("ABC123", "N00001", "H1", "M02A", text), false},
+		"other text":         {first, testutil.Message("ABC123", "N00001", "H1", "M01A", "FUEL ON BOARD"), false},
+		"ICAO before tail":   {first, testutil.Message("ABC123", "N00002", "H1", "M01A", text), true},
+		"tail without ICAO":  {testutil.Message("", "N00001", "H1", "M01A", text), testutil.Message("", "N00001", "H1", "M01A", text), true},
+		"other tail":         {testutil.Message("", "N00001", "H1", "M01A", text), testutil.Message("", "N00002", "H1", "M01A", text), false},
+		"no aircraft":        {testutil.Message("", "", "SA", "", "MADE UP"), testutil.Message("", "", "SA", "", "MADE UP"), true},
+		"number but no text": {testutil.Message("", "N00001", "Q0", "S01A", ""), testutil.Message("", "N00001", "Q0", "S01A", ""), true},
+		"no text, no number": {testutil.Message("ABC123", "", "", "", ""), testutil.Message("ABC123", "", "", "", ""), false},
+	} {
+		f := dedupe(60)
+		for i, want := range []bool{false, test.duplicate} {
+			m := []core.APMessage{test.first, test.second}[i]
+			got, reason, err := f.Filter(nil, m)
+			if err != nil || got != want {
+				t.Errorf("%s, message %d: filtered = %t (%s, %v), want %t", name, i+1, got, reason, err, want)
+			}
+		}
+	}
+}
+
+// A block marked partial must not hide the whole message.
+func TestDuplicatePartial(t *testing.T) {
+	f := dedupe(60)
+	whole := testutil.Message("ABC123", "", "H1", "M01A", "MADE UP")
+	partial := core.MergeAPMessages(core.APMessage{core.ACARSProcessorPrefix + "Partial": true}, whole)
+	testutil.CheckFilters(t, map[string]testutil.FilterCase{"partial first": {Filter: f, M: partial, Want: false}})
+	testutil.CheckFilters(t, map[string]testutil.FilterCase{"then the whole message": {Filter: f, M: whole, Want: false}})
+	testutil.CheckFilters(t, map[string]testutil.FilterCase{"partial again": {Filter: f, M: partial, Want: true}})
+}
+
+func TestDuplicateWindow(t *testing.T) {
+	f := dedupe(60)
+	now := time.Unix(1000, 0)
+	f.Duplicates().Now = func() time.Time { return now }
+	m := testutil.Message("ABC123", "", "H1", "", "MADE UP")
+	for _, step := range []struct {
+		after int
+		want  bool
+	}{{0, false}, {30, true}, {29, true}, {1, false}, {59, true}, {120, false}} {
+		now = now.Add(time.Duration(step.after) * time.Second)
+		if got, reason, err := f.Filter(nil, m); err != nil || got != step.want {
+			t.Errorf("at %d: filtered = %t (%s, %v), want %t", now.Unix(), got, reason, err, step.want)
+		}
+	}
+	now = now.Add(time.Hour)
+	f.Duplicates().SeenBefore("another", time.Minute)
+	if len(f.Duplicates().Seen) != 1 {
+		t.Errorf("%d keys kept, want the expired ones removed", len(f.Duplicates().Seen))
+	}
+}
+
+func TestDuplicateConcurrent(t *testing.T) {
+	f := dedupe(60)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	passed := 0
+	for range 50 {
+		wg.Go(func() {
+			filtered, _, err := f.Filter(nil, testutil.Message("ABC123", "", "H1", "", "MADE UP"))
+			mu.Lock()
+			defer mu.Unlock()
+			if err == nil && !filtered {
+				passed++
+			}
+		})
+	}
+	wg.Wait()
+	if passed != 1 {
+		t.Errorf("%d copies passed, want 1", passed)
+	}
+}
+
+// Two steps must not share a memory, or the second would drop everything.
+func TestDuplicateMemoryIsPerStep(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	yaml := "ACARSProcessorSettings: {}\nSteps:\n" +
+		"  - Filter: { Builtin: { DuplicateWindowSeconds: 60 } }\n" +
+		"  - Filter: { Builtin: { DuplicateWindowSeconds: 60 } }\n"
+	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := testutil.LoadTestConfig(t, path)
+	m := testutil.Message("ABC123", "", "H1", "", "MADE UP")
+	for i, step := range c.Steps {
+		if _, filtered, err := step.Filter.Filter(nil, m); filtered || err != nil {
+			t.Errorf("step %d: filtered = %t, %v", i+1, filtered, err)
+		}
+	}
+}
+
+func TestMaxAge(t *testing.T) {
+	at := func(age time.Duration) core.APMessage {
+		return core.APMessage{core.ACARSProcessorPrefix + "UnixTimestamp": time.Now().Add(-age).Unix()}
+	}
+	f := filters.BuiltinFilter{MaxAgeSeconds: 60}
+	strict := filters.BuiltinFilter{MaxAgeSeconds: 60, FilterOnFailure: true}
+	testutil.CheckFilters(t, map[string]testutil.FilterCase{
+		"recent":               {Filter: f, M: at(10 * time.Second), Want: false},
+		"old":                  {Filter: f, M: at(2 * time.Minute), Want: true},
+		"no timestamp":         {Filter: f, M: core.APMessage{}, Want: false},
+		"no timestamp, strict": {Filter: strict, M: core.APMessage{}, Want: true},
+	})
+}
+
+func TestNegativeWindowsAreRejected(t *testing.T) {
+	for _, option := range []string{"DuplicateWindowSeconds", "MaxAgeSeconds"} {
+		c := config.Config{Steps: []config.ProcessingStep{{}, {}}}
+		b := &c.Steps[1].Filter.Builtin
+		if option == "MaxAgeSeconds" {
+			b.MaxAgeSeconds = -1
+		} else {
+			b.DuplicateWindowSeconds = -1
+		}
+		err := config.CheckOptions(c)
+		if err == nil || !strings.Contains(err.Error(), "step 2: "+option) {
+			t.Errorf("%s: error = %v", option, err)
+		}
+	}
+	if err := config.CheckOptions(config.Config{Steps: []config.ProcessingStep{{}}}); err != nil {
+		t.Error(err)
+	}
+}

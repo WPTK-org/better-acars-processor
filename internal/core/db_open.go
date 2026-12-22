@@ -1,0 +1,135 @@
+package core
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/ncruces/go-sqlite3/gormlite"
+	log "github.com/sirupsen/logrus"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+// InitDatabase opens the configured database. A disabled database is SQLite in
+// memory, whatever its type says.
+func InitDatabase() error {
+	c := Settings.Database
+	if !c.Enabled {
+		return InitSQLite()
+	}
+	switch c.Type {
+	case "", "sqlite":
+		return InitSQLite()
+	case "mariadb", "mysql":
+		return InitMariaDB()
+	}
+	return fmt.Errorf("unknown database type %q, use sqlite or mariadb", c.Type)
+}
+
+// InitSQLite opens the SQLite database, creating it and its folder if needed.
+func InitSQLite() (err error) {
+	if !Settings.Database.Enabled {
+		log.Info(Content("Database is not enabled"))
+		SqlitePath = ":memory:"
+	} else {
+		if Settings.Database.SQLiteDatabasePath != "" {
+			SqlitePath = Settings.Database.SQLiteDatabasePath
+		}
+		configured := SqlitePath
+		SqlitePath = BesideConfig(configured)
+		if workDir, err := os.Getwd(); err == nil {
+			if err := StrandedDatabase(configured, SqlitePath, workDir, Exists); err != nil {
+				return err
+			}
+		}
+		log.Info(Success("Database path set to %s", SqlitePath))
+	}
+	// shortcut: a "file:" URI is left to SQLite to create, so its folder must
+	// exist and its mode follows the umask; parse the URI if anyone uses one.
+	if SqlitePath != ":memory:" && !strings.HasPrefix(SqlitePath, "file:") {
+		if err := CreatePrivateFile(SqlitePath); err != nil {
+			return err
+		}
+	}
+	DB, err = openGorm(gormlite.Open(SqliteDSN(SqlitePath)))
+	if err != nil {
+		return err
+	}
+	sqlDB, err := DB.DB()
+	if err != nil {
+		return err
+	}
+	// SQLite has one writer, and an in-memory database exists only inside its
+	// connection.
+	sqlDB.SetMaxOpenConns(1)
+	return nil
+}
+
+// CreatePrivateFile creates the folders of path, and the file, readable by its
+// owner only, if it does not exist.
+func CreatePrivateFile(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// SqliteDSN turns a database path into the URI the driver opens. Settings in
+// the URI are applied to every new connection.
+func SqliteDSN(path string) string {
+	if path == ":memory:" {
+		return path
+	}
+	// busy_timeout goes first so the other pragmas wait for a locked file.
+	// _timefmt is the format v2.0.3 stored times in.
+	query := url.Values{
+		"_pragma":  {"busy_timeout(10000)", "journal_mode(WAL)", "synchronous(NORMAL)"},
+		"_timefmt": {"2006-01-02 15:04:05.999999999-07:00"},
+	}.Encode()
+	if strings.HasPrefix(path, "file:") {
+		separator := "?"
+		if strings.Contains(path, "?") {
+			separator = "&"
+		}
+		return path + separator + query
+	}
+	escaped := (&url.URL{Path: path}).EscapedPath()
+	// A leading "//" (a UNC path) would be read as a URI host name.
+	if strings.HasPrefix(escaped, "//") {
+		escaped = "%2F%2F" + escaped[2:]
+	}
+	return "file:" + escaped + "?" + query
+}
+
+// openGorm opens a database with gorm's logger off. It writes to standard
+// output, in colour, with the values of a query, which can be message text.
+// Errors are logged by whoever made the query.
+func openGorm(dialector gorm.Dialector) (*gorm.DB, error) {
+	return gorm.Open(dialector, &gorm.Config{Logger: logger.Discard})
+}
+
+func InitMariaDB() (err error) {
+	dsn, err := MariaDBDSN(Settings.Database.ConnectionString)
+	if err != nil {
+		return err
+	}
+	DB, err = openGorm(mysql.Open(dsn))
+	return err
+}
+
+var (
+	SqlitePath = "./messages.db"
+)

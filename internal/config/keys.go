@@ -1,0 +1,415 @@
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
+	"gopkg.in/yaml.v3"
+)
+
+var (
+	// Keys that still work under their old name.
+	renamedKeys = map[string]string{
+		"AboveSignaldBm": "AboveSignaldB",
+		"BelowSignaldBm": "BelowSignaldB",
+	}
+	// Keys an older release had.
+	removedKeys = map[string]string{
+		"Ollama": "v2.0.0",
+		"OpenAI": "v2.0.0",
+	}
+)
+
+// The settings that mark a receiver anyone can read. A key with one of these
+// names that does nothing would leave a public feed treated as private.
+var publicKeys = []string{"Public", "AllowUnredactedPublic"}
+
+// publicKey is the setting key names, whatever its case and the space around
+// it, or "".
+func publicKey(key string) string {
+	for _, setting := range publicKeys {
+		if strings.EqualFold(strings.TrimSpace(key), setting) {
+			return setting
+		}
+	}
+	return ""
+}
+
+// misplacedKey is a public setting where no receiver has read it yet.
+type misplacedKey struct {
+	line               int
+	path, key, setting string
+}
+
+// keyCheck compares the keys of a config with the settings there are.
+type keyCheck struct {
+	warnings []string
+	// What stops the program.
+	errs []error
+	// Set when the tree differs from what was written, and is decoded instead.
+	changed bool
+	// The public settings no receiver has used, and the order they were found.
+	misplaced map[*yaml.Node]misplacedKey
+	order     []*yaml.Node
+}
+
+// findPublicKeys notes every public setting under n. Top-level x- keys are left
+// alone: they hold anchors, which are checked wherever they are merged.
+func (c *keyCheck) findPublicKeys(n *yaml.Node, path string, depth int) {
+	for i, child := range n.Content {
+		switch {
+		case n.Kind == yaml.SequenceNode:
+			c.findPublicKeys(child, fmt.Sprintf("%s[%d]", path, i), depth+1)
+		case n.Kind == yaml.MappingNode && i%2 == 0:
+			key, value := child, n.Content[i+1]
+			if depth == 0 && strings.HasPrefix(key.Value, "x-") {
+				continue
+			}
+			full := strings.TrimPrefix(path+"."+key.Value, ".")
+			if setting := publicKey(key.Value); setting != "" {
+				c.misplaced[key] = misplacedKey{key.Line, full, key.Value, setting}
+				c.order = append(c.order, key)
+			}
+			c.findPublicKeys(value, full, depth+1)
+		}
+	}
+}
+
+func (c *keyCheck) misplacedErrors() (errs error) {
+	for _, key := range c.order {
+		found, ok := c.misplaced[key]
+		switch {
+		case !ok:
+		case found.key != strings.TrimSpace(found.key):
+			errs = errors.Join(errs, fmt.Errorf("line %d: %q does nothing: remove the space around %s", found.line, found.path, found.setting))
+		default:
+			errs = errors.Join(errs, fmt.Errorf("line %d: %s does nothing here: %s belongs under each receiver, such as Steps[].Send.Discord.%[3]s", found.line, found.path, found.setting))
+		}
+	}
+	return errs
+}
+
+// CheckKeys warns about every key in config that is not exactly the name of a
+// setting. The decoder matches names whatever their case, so a key that differs
+// from another only in case is renamed here: the exact one is used. Merges are
+// resolved here too, so that the decoder reads the tree that was checked. The
+// config to decode is returned. The error is for what the program must not start
+// with.
+func CheckKeys(config []byte) (decode []byte, warnings []string, err error) {
+	document, extra, err := parseDocument(config)
+	if err != nil {
+		return config, nil, fmt.Errorf("the keys cannot be checked: %w", err)
+	}
+	if len(document.Content) == 0 {
+		return config, nil, nil
+	}
+	budget := 100_000
+	root := expandAliases(document.Content[0], &budget)
+	if root == nil {
+		return config, nil, errors.New("the keys cannot be checked: the config expands to too many values, use fewer anchors")
+	}
+	c := keyCheck{misplaced: map[*yaml.Node]misplacedKey{}, errs: []error{extra}}
+	c.resolve(root)
+	c.findPublicKeys(root, "", 0)
+	c.walk(root, reflect.TypeFor[Config](), "")
+	// An anchor used twice repeats what is wrong in it.
+	said := map[string]bool{}
+	var errs error
+	for _, problem := range append(c.errs, c.misplacedErrors()) {
+		if problem != nil && !said[problem.Error()] {
+			said[problem.Error()] = true
+			errs = errors.Join(errs, problem)
+		}
+	}
+	if !c.changed {
+		return config, c.warnings, errs
+	}
+	keepPlainScalars(root)
+	out, err := yaml.Marshal(root)
+	if err != nil {
+		return config, c.warnings, errors.Join(errs, err)
+	}
+	return out, c.warnings, errs
+}
+
+// parseDocument parses the first document of config, the only one the decoder
+// reads. extra is the error for a later one with anything in it.
+func parseDocument(config []byte) (document yaml.Node, extra, err error) {
+	decoder := yaml.NewDecoder(bytes.NewReader(config))
+	if err := decoder.Decode(&document); err != nil {
+		if errors.Is(err, io.EOF) {
+			err = nil
+		}
+		return document, nil, err
+	}
+	for {
+		var next yaml.Node
+		if err := decoder.Decode(&next); errors.Is(err, io.EOF) {
+			return document, extra, nil
+		} else if err != nil {
+			return document, extra, err
+		}
+		// A --- with nothing after it parses as a null with no text.
+		n := next.Content[0]
+		empty := n.Kind == yaml.ScalarNode && n.Value == "" && n.ShortTag() == "!!null"
+		if !empty && extra == nil {
+			extra = fmt.Errorf("line %d: a second YAML document is not read: remove the --- before it", n.Line)
+		}
+	}
+}
+
+// keyTags are the tags of keys that the decoder reads as they are written. It
+// decodes a !!binary one, which would hide its name from the checks.
+var keyTags = []string{"!!str", "!!int", "!!float", "!!bool", "!!null", "!!timestamp", "!!merge"}
+
+// isMerge tells whether the decoder merges at key: a quoted "<<" is a name like
+// any other.
+func isMerge(key *yaml.Node) bool {
+	return key.Kind == yaml.ScalarNode && key.Value == "<<" && key.ShortTag() == "!!merge"
+}
+
+// resolve puts what each mapping under n merges in place of its <<: its own keys
+// win over merged ones, and of a list of them the earlier wins, wherever the <<
+// is written. A key set twice in one mapping is an error.
+func (c *keyCheck) resolve(n *yaml.Node) {
+	for _, child := range n.Content {
+		c.resolve(child)
+	}
+	if n.Kind != yaml.MappingNode {
+		return
+	}
+	var pairs []*yaml.Node
+	var merge *yaml.Node
+	own, mergeLine := map[string]int{}, 0
+	twice := func(key *yaml.Node, first int) {
+		c.errs = append(c.errs, fmt.Errorf("line %d: %q is set twice in one mapping, first on line %d", key.Line, key.Value, first))
+		c.changed = true
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		key, value := n.Content[i], n.Content[i+1]
+		if key.Kind == yaml.ScalarNode && !slices.Contains(keyTags, key.ShortTag()) {
+			c.errs = append(c.errs, fmt.Errorf("line %d: a key tagged %s cannot be checked: write it as plain text", key.Line, key.ShortTag()))
+		}
+		switch {
+		case isMerge(key) && merge != nil:
+			twice(key, mergeLine)
+		case isMerge(key):
+			merge, mergeLine = value, key.Line
+		case own[key.Value] != 0:
+			twice(key, own[key.Value])
+		default:
+			own[key.Value] = key.Line
+			pairs = append(pairs, key, value)
+		}
+	}
+	if merge != nil {
+		c.changed = true
+		sources := []*yaml.Node{merge}
+		if merge.Kind == yaml.SequenceNode {
+			sources = merge.Content
+		}
+		for _, from := range sources {
+			if from.Kind != yaml.MappingNode {
+				c.errs = append(c.errs, fmt.Errorf("line %d: << needs a mapping or a list of them", mergeLine))
+				continue
+			}
+			// Resolved already.
+			for i := 0; i+1 < len(from.Content); i += 2 {
+				if key := from.Content[i]; own[key.Value] == 0 {
+					own[key.Value] = key.Line
+					pairs = append(pairs, key, from.Content[i+1])
+				}
+			}
+		}
+	}
+	n.Content = pairs
+}
+
+// keepPlainScalars makes the encoder write every value so that the decoder
+// reads what was written. It would quote values such as yes, which are a boolean
+// only while unquoted, write an empty null in a flow mapping as a string, and change
+// the line ends of some | and > blocks.
+func keepPlainScalars(n *yaml.Node) {
+	switch {
+	case n.Kind != yaml.ScalarNode:
+	case n.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0:
+		n.Style = n.Style&^(yaml.LiteralStyle|yaml.FoldedStyle) | yaml.DoubleQuotedStyle
+	case n.Style == 0:
+		if n.ShortTag() == "!!null" && n.Value == "" {
+			n.Value = "null"
+		}
+		n.Tag = ""
+	}
+	for _, child := range n.Content {
+		keepPlainScalars(child)
+	}
+}
+
+// settings lists the keys a struct type takes, with their types.
+func settings(t reflect.Type) map[string]reflect.Type {
+	found := map[string]reflect.Type{}
+	for i := range t.NumField() {
+		field := t.Field(i)
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		switch {
+		case name == "-" || !field.IsExported():
+		case field.Anonymous && name == "" && field.Type.Kind() == reflect.Struct:
+			for key, keyType := range settings(field.Type) {
+				found[key] = keyType
+			}
+		case name == "":
+			found[field.Name] = field.Type
+		default:
+			found[name] = field.Type
+		}
+	}
+	return found
+}
+
+func (c *keyCheck) walk(n *yaml.Node, t reflect.Type, path string) {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch {
+	case t.Kind() == reflect.Slice && n.Kind == yaml.SequenceNode:
+		for i, item := range n.Content {
+			c.walk(item, t.Elem(), fmt.Sprintf("%s[%d]", path, i))
+		}
+	case t.Kind() == reflect.Struct && n.Kind == yaml.MappingNode:
+		c.walkMapping(n, t, path)
+	}
+}
+
+// expandAliases copies n, putting a copy of what it names in place of every
+// alias, so that a key can be renamed in one place and not in another. It gives
+// up, returning nil, on a tree that grows past budget nodes.
+func expandAliases(n *yaml.Node, budget *int) *yaml.Node {
+	for n.Kind == yaml.AliasNode {
+		n = n.Alias
+	}
+	// An anchor that holds itself also runs out of budget.
+	if *budget--; *budget < 0 {
+		return nil
+	}
+	copied := *n
+	copied.Anchor = ""
+	// The decoder has no use for them, and they need not survive being moved.
+	copied.HeadComment, copied.LineComment, copied.FootComment = "", "", ""
+	copied.Content = make([]*yaml.Node, len(n.Content))
+	for i, child := range n.Content {
+		if copied.Content[i] = expandAliases(child, budget); copied.Content[i] == nil {
+			return nil
+		}
+	}
+	return &copied
+}
+
+func (c *keyCheck) walkMapping(n *yaml.Node, t reflect.Type, path string) {
+	known := settings(t)
+	// Every key as written, and the settings given so far.
+	written, used := map[string]bool{}, map[string]bool{}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		written[n.Content[i].Value] = true
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		key, value := n.Content[i], n.Content[i+1]
+		name := key.Value
+		full := name
+		if path != "" {
+			full = path + "." + name
+		}
+		warn := func(format string, args ...any) {
+			c.warnings = append(c.warnings, fmt.Sprintf("line %d: %s ", key.Line, full)+fmt.Sprintf(format, args...))
+		}
+		if _, ok := known[name]; !ok {
+			canonical := ""
+			for setting := range known {
+				if strings.EqualFold(setting, name) {
+					canonical = setting
+				}
+			}
+			switch {
+			case canonical == "":
+				if release, removed := removedKeys[name]; removed {
+					warn("was removed in %s and is ignored: use LLM, whose settings differ (see docs/llm.md)", release)
+				} else {
+					warn("is not a setting and is ignored")
+				}
+				continue
+			case written[canonical] || used[canonical]:
+				warn("is ignored because %s is also set", canonical)
+				key.Value = "ignored " + name
+				c.changed = true
+				continue
+			default:
+				warn("should be written %s: it is used for now, a later release rejects it", canonical)
+				name = canonical
+			}
+		}
+		used[name] = true
+		if publicKey(name) != "" {
+			delete(c.misplaced, key)
+			// The decoder would read nothing as false.
+			if value.Kind == yaml.ScalarNode && value.ShortTag() == "!!null" {
+				c.errs = append(c.errs, fmt.Errorf("line %d: %s has no value: write true or false", key.Line, full))
+			}
+		}
+		if newName, ok := renamedKeys[name]; ok {
+			warn("is now called %s: the old name stops working in a later release", newName)
+		}
+		c.walk(value, known[name], strings.TrimSuffix(full, key.Value)+name)
+	}
+}
+
+// StepWarnings reports a config that loads but cannot do anything useful.
+func StepWarnings(c Config) (warnings []string) {
+	sends := false
+	for i, step := range c.Steps {
+		if kinds := StepKinds(step); !kinds.Filters && !kinds.Annotates && !kinds.Sends && !step.Redact.Enabled {
+			warnings = append(warnings, fmt.Sprintf("step %d has nothing to do", i+1))
+		}
+		if u := step.Send.Discord.URL; u != "" && !strings.HasPrefix(u, "file:") && !core.IsDiscordWebhook(u) {
+			warnings = append(warnings, fmt.Sprintf("step %d: Discord: URL is not a Discord webhook address (https://discord.com/api/webhooks/...)", i+1))
+		}
+		sends = sends || slices.ContainsFunc(step.Send.Modules(), core.Receiver.Configured)
+	}
+	for _, group := range c.moduleGroups() {
+		for _, m := range group.modules {
+			info := m.Info()
+			if p, ok := m.(interface{ PointlessAllow() bool }); ok && p.PointlessAllow() {
+				warnings = append(warnings, fmt.Sprintf("%s: %s: AllowUnredactedPublic does nothing without Public: true", group.name, info.Block))
+			}
+			if value := reflect.ValueOf(m).Elem(); !value.IsZero() {
+				for _, name := range info.Required {
+					if value.FieldByName(name).IsZero() {
+						warnings = append(warnings, fmt.Sprintf("%s: %s is not used: %s is not set", group.name, info.Block, name))
+					}
+				}
+			}
+			for _, tpl := range info.Templates {
+				if tpl.JSON && m.Configured() && receivers.UnescapedJSON(m.Name(), tpl.Value) {
+					warnings = append(warnings, fmt.Sprintf("%s: %s: %s puts a value in without json: a quote or line break in a message makes it invalid, write {{ json (index . \"ACARSProcessor.MessageText\") }} with no quotes around it", group.name, info.Block, tpl.Name))
+				}
+			}
+		}
+	}
+	sends = sends || slices.ContainsFunc(c.Digest.Send.Modules(), core.Receiver.Configured)
+	warnings = append(warnings, unknownFieldWarnings(c)...)
+	if c.ACARSProcessorSettings.ACARSHub.Intake.KeepPartialBlocks {
+		warnings = append(warnings, "ACARSHub.Intake.KeepPartialBlocks is on: partial messages can affect filter results")
+	}
+	if !sends {
+		warnings = append(warnings, "no receiver is configured, so messages go nowhere")
+	}
+	if !slices.ContainsFunc(core.FeedsOf(c.ACARSProcessorSettings.ACARSHub), core.Feed.Used) {
+		warnings = append(warnings, "no ACARSHub host or listener is set, so only -i receives messages")
+	}
+	return warnings
+}

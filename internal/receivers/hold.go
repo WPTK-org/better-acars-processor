@@ -1,0 +1,24 @@
+package receivers
+
+import (
+	"maps"
+	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+)
+
+// hold queues d for a, which is to be sent after wait. The message is copied,
+// as the steps that follow may change it.
+func hold(s *core.Store, a core.Receiver, d core.Delivery, wait time.Duration) {
+	d.Message = maps.Clone(d.Message)
+	// Sent from the queue's goroutine, after the message is finished with.
+	d.Skipped = nil
+	s.Later(core.DelayKey{Step: d.Step, Block: a.Info().Block}, a.Name(), core.DelayedSend{
+		Due:  time.Now().Add(wait),
+		Wait: wait,
+		Send: func(stop <-chan struct{}) error {
+			d.Stop = stop
+			return SendTo(s, a, d)
+		},
+	})
+}

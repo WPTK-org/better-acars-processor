@@ -1,0 +1,80 @@
+package app_test
+
+import (
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
+)
+
+func TestHealthURL(t *testing.T) {
+	for address, want := range map[string]string{
+		"127.0.0.1:8080": "http://127.0.0.1:8080/healthz",
+		"localhost:8080": "http://localhost:8080/healthz",
+		":8080":          "http://127.0.0.1:8080/healthz",
+		"0.0.0.0:8080":   "http://127.0.0.1:8080/healthz",
+		"[::]:8080":      "http://127.0.0.1:8080/healthz",
+		"[::1]:8080":     "http://[::1]:8080/healthz",
+		"10.0.0.5:80":    "http://10.0.0.5:80/healthz",
+	} {
+		got, err := app.HealthURL(address)
+		if err != nil || got != want {
+			t.Errorf("healthURL(%q) = %q, %v, want %q", address, got, err, want)
+		}
+	}
+}
+
+// Only a running program that says it is unhealthy, or does not answer on the
+// configured address, fails the check.
+func TestHealthcheck(t *testing.T) {
+	status := http.StatusOK
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" {
+			status = http.StatusNotFound
+		}
+		w.WriteHeader(status)
+	}))
+	defer server.Close()
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nobody := closed.Addr().String()
+	if err := closed.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	testutil.UseConfig(t, config.Config{})
+	old := core.ConfigFilePath
+	t.Cleanup(func() { core.ConfigFilePath = old })
+	check := func(name, content string, want int) {
+		t.Helper()
+		config.Active = config.Config{}
+		core.ConfigFilePath = filepath.Join(t.TempDir(), "config.yaml")
+		if content != "" {
+			if err := os.WriteFile(core.ConfigFilePath, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := app.Healthcheck(io.Discard); got != want {
+			t.Errorf("%s: %d, want %d", name, got, want)
+		}
+	}
+	on := func(address string) string {
+		return "ACARSProcessorSettings: {HTTPServer: {Address: '" + address + "'}}\n"
+	}
+	check("healthy", on(server.Listener.Addr().String()), 0)
+	status = http.StatusServiceUnavailable
+	check("a source is down", on(server.Listener.Addr().String()), 1)
+	check("no answer", on(nobody), 1)
+	check("no server configured", "Steps: []\n", 0)
+	check("no config to read", "", 0)
+}

@@ -1,0 +1,234 @@
+package app
+
+import (
+	"fmt"
+	"os"
+	"slices"
+	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	log "github.com/sirupsen/logrus"
+	"gorm.io/gorm"
+)
+
+// The tables the program keeps messages in.
+var Models = []any{&core.ACARSMessage{}, &core.VDLM2Message{}}
+
+// The indexes for the two queries that run all the time: the newest processed
+// rows, and the old rows to prune.
+var queryIndexes = []struct{ suffix, columns string }{
+	{"recent", "processed, deleted_at, id"},
+	{"age", "processed, created_at"},
+}
+
+// SQLite's number for auto_vacuum = INCREMENTAL.
+const incrementalVacuum = 2
+
+// Migrate creates or updates the tables, backing up an existing SQLite database
+// first if that will change its tables or indexes. Every step looks at what is there,
+// so a start that was interrupted can run it again.
+func Migrate() error {
+	if core.Settings.Database.Enabled && core.DB.Name() == "sqlite" {
+		if err := backupBeforeChange(); err != nil {
+			return fmt.Errorf("unable to back up the database: %w", err)
+		}
+	}
+	if err := renameOldColumns(); err != nil {
+		return fmt.Errorf("unable to rename columns: %w", err)
+	}
+	if err := convertOldAcknowledge(); err != nil {
+		return fmt.Errorf("unable to convert old acknowledgements: %w", err)
+	}
+	if err := core.DB.AutoMigrate(Models...); err != nil {
+		return err
+	}
+	// Not one of models: it holds no messages, so it has none of their indexes.
+	if err := core.DB.AutoMigrate(&core.LLMUsage{}); err != nil {
+		return err
+	}
+	// Only when asked for, so that other databases stay as they were.
+	if core.Settings.HTTPServer.Tracks {
+		if err := core.DB.AutoMigrate(&TrackPoint{}); err != nil {
+			return err
+		}
+	}
+	if err := createIndexes(); err != nil {
+		return fmt.Errorf("unable to create indexes: %w", err)
+	}
+	if core.DB.Name() == "sqlite" {
+		// It only lets pruning give space back, so the program runs without
+		// it. A full disk would otherwise stop every start.
+		if err := enableIncrementalVacuum(); err != nil {
+			log.Warn(core.Attention("unable to turn on auto_vacuum, trying again at the next start: %v", err))
+		}
+	}
+	return nil
+}
+
+func tableName(model any) (string, error) {
+	statement := &gorm.Statement{DB: core.DB}
+	err := statement.Parse(model)
+	if err != nil {
+		return "", err
+	}
+	return statement.Schema.Table, nil
+}
+
+func createIndexes() error {
+	for _, model := range Models {
+		table, err := tableName(model)
+		if err != nil {
+			return err
+		}
+		for _, index := range queryIndexes {
+			name := "idx_" + table + "_" + index.suffix
+			if core.DB.Migrator().HasIndex(model, name) {
+				continue
+			}
+			if err := core.DB.Exec("CREATE INDEX " + name + " ON " + table + " (" + index.columns + ")").Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func autoVacuum() (mode int, err error) {
+	err = core.DB.Raw("PRAGMA auto_vacuum").Scan(&mode).Error
+	return mode, err
+}
+
+// enableIncrementalVacuum lets pruning give space back. An existing database
+// only takes the setting when it is rewritten by VACUUM, once.
+func enableIncrementalVacuum() error {
+	mode, err := autoVacuum()
+	if err != nil || mode == incrementalVacuum {
+		return err
+	}
+	if err := core.DB.Exec("PRAGMA auto_vacuum = INCREMENTAL").Error; err != nil {
+		return err
+	}
+	return core.DB.Exec("VACUUM").Error
+}
+
+// Columns of the VDLM2 table that had no prefix. Source and destination shared
+// them, and they hold the destination's address and type and the source's
+// status.
+var renamedColumns = [][2]string{{"address", "dst_address"}, {"type", "dst_type"}, {"status", "src_status"}}
+
+// renameOldColumns renames each old column that is still there, so that a start
+// that is interrupted carries on where it stopped.
+func renameOldColumns() error {
+	const table = "vdlm2_messages"
+	if !core.DB.Migrator().HasTable(table) {
+		return nil
+	}
+	columns, err := tableColumns(table)
+	if err != nil {
+		return err
+	}
+	for _, c := range renamedColumns {
+		if !slices.Contains(columns, c[0]) || slices.Contains(columns, c[1]) {
+			continue
+		}
+		if err := core.DB.Exec("ALTER TABLE " + table + " RENAME COLUMN `" + c[0] + "` TO `" + c[1] + "`").Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// tableColumns lists the columns of a table.
+func tableColumns(table string) (names []string, err error) {
+	// gorm's SQLite HasColumn searches the table's SQL text.
+	if core.DB.Name() == "sqlite" {
+		err = core.DB.Raw("SELECT name FROM pragma_table_info(?)", table).Scan(&names).Error
+		return names, err
+	}
+	columns, err := core.DB.Migrator().ColumnTypes(table)
+	for _, c := range columns {
+		names = append(names, c.Name())
+	}
+	return names, err
+}
+
+// convertOldAcknowledge rewrites the 0 and 1 that v2.0.3 stored for false and
+// true. A table without has_acars has that schema; in any later one 0 and 1 are
+// the block being acknowledged. It runs before the columns are added, so a
+// start that is interrupted converts again instead of never.
+func convertOldAcknowledge() error {
+	for _, table := range []string{"acars_messages", "vdlm2_messages"} {
+		if !core.DB.Migrator().HasTable(table) || core.DB.Migrator().HasColumn(table, "has_acars") {
+			continue
+		}
+		for old, text := range map[string]string{"0": "false", "1": "true"} {
+			if err := core.DB.Exec("UPDATE "+table+" SET acknowledge = ? WHERE acknowledge = ?", text, old).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func backupBeforeChange() error {
+	var file string
+	if err := core.DB.Raw("SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&file).Error; err != nil {
+		return err
+	}
+	var tables int64
+	if err := core.DB.Raw("SELECT count(*) FROM sqlite_master WHERE type = 'table'").Scan(&tables).Error; err != nil {
+		return err
+	}
+	// In memory, or a new database.
+	if file == "" || tables == 0 {
+		return nil
+	}
+	needed, err := changeNeeded()
+	if err != nil || !needed {
+		return err
+	}
+	backup := fmt.Sprintf("%s.%s.bak", file, time.Now().Format("20060102-150405.000"))
+	// A kill must not leave part of a copy under the backup's name. VACUUM INTO
+	// accepts an empty file, so make it private first.
+	partial := backup + ".partial"
+	if err := core.CreatePrivateFile(partial); err != nil {
+		return err
+	}
+	err = core.DB.Exec("VACUUM INTO ?", partial).Error
+	if err == nil {
+		err = os.Rename(partial, backup)
+	}
+	if err != nil {
+		_ = os.Remove(partial)
+		return err
+	}
+	log.Info(core.Success("Backed up the database to %s before changing it", backup))
+	return nil
+}
+
+// changeNeeded tells whether migrate will change the tables or indexes of an
+// existing database. Turning on auto_vacuum does not count: VACUUM is atomic.
+func changeNeeded() (bool, error) {
+	for _, model := range Models {
+		statement := &gorm.Statement{DB: core.DB}
+		if err := statement.Parse(model); err != nil {
+			return false, err
+		}
+		table := statement.Schema.Table
+		existing, err := tableColumns(table)
+		if err != nil {
+			return false, err
+		}
+		for _, column := range statement.Schema.DBNames {
+			if !slices.Contains(existing, column) {
+				return true, nil
+			}
+		}
+		for _, index := range queryIndexes {
+			if !core.DB.Migrator().HasIndex(model, "idx_"+table+"_"+index.suffix) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}

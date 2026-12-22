@@ -1,0 +1,159 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"runtime/debug"
+	"strings"
+	"syscall"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	log "github.com/sirupsen/logrus"
+)
+
+// What the build set, passed in by main.
+var BuildVersion, BuildCommit, BuildDate = "dev", "unknown", "unknown"
+
+// LogFilePath is the -log flag.
+var LogFilePath string
+
+// RunProgram runs the program until a signal or the end of parent, and returns the
+// exit code.
+func RunProgram(parent context.Context, interactive bool, replayFile string) int {
+	if LogFilePath != "" {
+		file, err := openLogFile(LogFilePath)
+		if err != nil {
+			log.Error(core.Attention("unable to open the log file: %v", err))
+			return 1
+		}
+		defer func() { _ = file.Close() }()
+		log.SetOutput(file)
+		// A crash is written there too, as a service has nowhere else.
+		if err := debug.SetCrashOutput(file, debug.CrashOptions{}); err != nil {
+			log.Warn(core.Attention("crashes will not be logged: %v", err))
+		}
+	}
+	warnings, err := config.LoadConfig()
+	if LogFilePath != "" {
+		// No escape codes in a file.
+		core.Settings.ColorOutput = new(bool)
+	}
+	core.ConfigureLogging()
+	// A quiet LogLevel must not hide why the program will not start.
+	if err != nil {
+		log.SetLevel(max(log.GetLevel(), log.WarnLevel))
+	}
+	for _, warning := range warnings {
+		log.Warn(core.Attention("%s", warning))
+	}
+	if err != nil {
+		log.Error(core.Attention("%s", err))
+		return config.ExitConfig
+	}
+	if replayFile != "" {
+		// Only the totals: the log for each message would bury them.
+		log.SetLevel(min(log.GetLevel(), log.WarnLevel))
+		return Replay(replayFile, os.Stdout)
+	}
+	if core.DryRun {
+		// The configured database must not have messages marked processed.
+		core.Settings.Database.Enabled = false
+		// The "would send" lines are the point of it.
+		log.SetLevel(max(log.GetLevel(), log.InfoLevel))
+	}
+	log.Info(core.Content("%s", StartupSummary(interactive)))
+	if core.Settings.ProfilingPort != 0 {
+		server := profilingServer(core.Settings.ProfilingPort)
+		log.Info(core.Content("Enabling debug profiling on http://%s", server.Addr))
+		go func() {
+			log.Error(core.Attention("profiling stopped: %v", server.ListenAndServe()))
+		}()
+	}
+	// Cancelled on the first signal from the OS, which stops the intake.
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	// Cancelled later, for work that does not finish in time.
+	work, cancelWork := context.WithCancel(context.Background())
+	defer cancelWork()
+	core.ShutdownContext = work
+	err = Run(ctx, func() (func(), error) {
+		q, err := LoadSavedMessages(ctx, interactive)
+		if err != nil {
+			return nil, err
+		}
+		return func() {
+			stop() // a second signal ends the program at once
+			if err := q.Shutdown(cancelWork, core.ShutdownGrace); err != nil {
+				log.Error(core.Attention("unable to close the database: %v", err))
+			}
+		}, nil
+	})
+	if err != nil {
+		log.Error(core.Attention("unable to start: %s", err))
+		return 1
+	}
+	return 0
+}
+
+// CheckConfig loads the config, prints what is wrong with it and returns the
+// exit code.
+func CheckConfig(out io.Writer) int {
+	warnings, err := config.LoadConfig()
+	for _, warning := range warnings {
+		_, _ = fmt.Fprintln(out, "warning:", warning)
+	}
+	if err != nil {
+		for _, line := range strings.Split(err.Error(), "\n") {
+			_, _ = fmt.Fprintln(out, "error:", line)
+		}
+		return config.ExitConfig
+	}
+	_, _ = fmt.Fprintf(out, "%s can be used\n", core.ConfigFilePath)
+	return 0
+}
+
+// RunTakedown loads the config, deletes the post ref names and returns the exit
+// code.
+func RunTakedown(out io.Writer, ref string) int {
+	if _, err := config.LoadConfig(); err != nil {
+		_, _ = fmt.Fprintln(out, "error:", err)
+		return config.ExitConfig
+	}
+	core.ConfigureLogging()
+	state := core.NewStore()
+	defer state.Close()
+	if err := Takedown(state, ref); err != nil {
+		_, _ = fmt.Fprintln(out, "error: not taken down:", err)
+		return 1
+	}
+	_, _ = fmt.Fprintln(out, "taken down", ref)
+	return 0
+}
+
+// Run starts the program, waits until ctx is cancelled and calls what start
+// returned to shut it down. A stop also ends a start that is still blocking.
+func Run(ctx context.Context, start func() (shutdown func(), err error)) error {
+	type result struct {
+		shutdown func()
+		err      error
+	}
+	started := make(chan result, 1)
+	go func() {
+		shutdown, err := start()
+		started <- result{shutdown, err}
+	}()
+	select {
+	case r := <-started:
+		if r.err != nil {
+			return r.err
+		}
+		<-ctx.Done()
+		r.shutdown()
+	case <-ctx.Done():
+	}
+	return nil
+}

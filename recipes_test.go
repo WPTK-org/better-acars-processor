@@ -8,6 +8,10 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 // The recipes in docs/webhook-recipes.md, by their headings.
@@ -15,7 +19,7 @@ func webhookRecipes(t *testing.T) map[string]string {
 	t.Helper()
 	recipes := map[string]string{}
 	block := regexp.MustCompile("(?s)```yaml\n(.*?)```")
-	text := strings.ReplaceAll(readFile(t, "docs/webhook-recipes.md"), "\r\n", "\n")
+	text := strings.ReplaceAll(testutil.ReadFile(t, "docs/webhook-recipes.md"), "\r\n", "\n")
 	for _, section := range strings.Split(text, "\n## ")[1:] {
 		name, _, _ := strings.Cut(section, "\n")
 		if m := block.FindStringSubmatch(section); m != nil {
@@ -42,8 +46,8 @@ func TestWebhookRecipes(t *testing.T) {
 		}
 		return v
 	}
-	checks := map[string]func(t *testing.T, r fakeRequest, empty bool){
-		"ntfy": func(t *testing.T, r fakeRequest, empty bool) {
+	checks := map[string]func(t *testing.T, r testutil.FakeRequest, empty bool){
+		"ntfy": func(t *testing.T, r testutil.FakeRequest, empty bool) {
 			want := "N00001: " + text
 			if empty {
 				want = "unknown aircraft: (no text)"
@@ -52,7 +56,7 @@ func TestWebhookRecipes(t *testing.T) {
 				t.Errorf("%s %q %q", r.Path, r.Header.Get("Title"), r.Body)
 			}
 		},
-		"Pushover": func(t *testing.T, r fakeRequest, empty bool) {
+		"Pushover": func(t *testing.T, r testutil.FakeRequest, empty bool) {
 			body := isJSON(t, r.Body)
 			want := text
 			if empty {
@@ -62,7 +66,7 @@ func TestWebhookRecipes(t *testing.T) {
 				t.Errorf("%v", body)
 			}
 		},
-		"Loki": func(t *testing.T, r fakeRequest, empty bool) {
+		"Loki": func(t *testing.T, r testutil.FakeRequest, empty bool) {
 			var body struct {
 				Streams []struct {
 					Values [][]string
@@ -76,7 +80,7 @@ func TestWebhookRecipes(t *testing.T) {
 				t.Errorf("%q", value)
 			}
 		},
-		"InfluxDB": func(t *testing.T, r fakeRequest, empty bool) {
+		"InfluxDB": func(t *testing.T, r testutil.FakeRequest, empty bool) {
 			want := `acars tail="N00001",label="H1",text="made \"up\" <text> \\ & more\nsecond line" 1750000000250`
 			if empty {
 				want = `acars tail="",label="",text=""`
@@ -88,7 +92,7 @@ func TestWebhookRecipes(t *testing.T) {
 				t.Errorf("query %q", r.Query)
 			}
 		},
-		"OpenSearch": func(t *testing.T, r fakeRequest, empty bool) {
+		"OpenSearch": func(t *testing.T, r testutil.FakeRequest, empty bool) {
 			body := isJSON(t, r.Body)
 			if !empty && (body["text"] != text || body["tail"] != "N00001" || body["@timestamp"] == nil) {
 				t.Errorf("%v", body)
@@ -104,7 +108,7 @@ func TestWebhookRecipes(t *testing.T) {
 		"reference_geolocation": "35.0,-40.0",
 		"acars_discord_webhook": "https://discord.com/api/webhooks/1/made-up",
 	})
-	selected := config.ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields
+	selected := core.Settings.ACARSHub.ACARS.SelectedFields
 	if len(selected) == 0 {
 		t.Fatal("config_example.yaml selects no fields")
 	}
@@ -119,8 +123,8 @@ func TestWebhookRecipes(t *testing.T) {
 				t.Fatal(err)
 			}
 			loadExample(t, path, env)
-			webhook := config.Steps[0].Send.Webhook
-			f := newFakeServer(t)
+			webhook := config.Active.Steps[0].Send.Webhook
+			f := testutil.NewFakeServer(t)
 			address, err := url.Parse(webhook.URL)
 			if err != nil {
 				t.Fatal(err)
@@ -132,12 +136,12 @@ func TestWebhookRecipes(t *testing.T) {
 			address.Scheme, address.Host = fake.Scheme, fake.Host
 			webhook.URL = address.String()
 			for i, message := range []string{full, `{}`} {
-				m := decodeACARS(t, message).Prepare()
-				selectFields(m, selected)
-				if _, err := webhook.Send(newStore(), Delivery{Message: m}); err != nil {
+				m := testutil.DecodeACARS(t, message).Prepare()
+				core.SelectFields(m, selected)
+				if _, err := webhook.Send(core.NewStore(), core.Delivery{Message: m}); err != nil {
 					t.Fatal(err)
 				}
-				requests := f.all()
+				requests := f.All()
 				r := requests[len(requests)-1]
 				if strings.Contains(r.Body, "<no value>") {
 					t.Errorf("%s", r.Body)

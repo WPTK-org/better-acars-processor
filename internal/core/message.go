@@ -1,0 +1,113 @@
+package core
+
+import (
+	"strings"
+	"time"
+)
+
+// Message is a decoded message of either kind: *ACARSMessage or *VDLM2Message.
+// What differs between the kinds is behind it.
+type Message interface {
+	// Prepare makes the fields the steps work on.
+	Prepare() APMessage
+	// prepare also says where the message puts its aircraft.
+	prepare() (APMessage, Sighting)
+	// Acknowledgement tells whether it is a CPDLC WILCO or ROGER and no more.
+	Acknowledgement() bool
+	// Summary is what intake and the log need to know.
+	Summary() Summary
+	// Row is the message as saved in the database.
+	Row() row
+	// Restore fills in what a row saved by an earlier release lacks.
+	Restore()
+	// Identity names the aircraft and flight, whatever fields are selected.
+	Identity() Identity
+}
+
+type Summary struct {
+	Source, Kind, Status, Label, Text string
+	Partial                           bool
+	// Block names the aircraft's block, so that copies of it can be told, and is
+	// empty when the message does not say enough.
+	Block string
+	// At is when the message was received, zero if it does not say.
+	At time.Time
+}
+
+// row is a message's saved row. The pointers are to the message's own fields.
+type row struct {
+	// Ref.id is 0 for a message that was not saved.
+	Ref               RowRef
+	Created           *time.Time
+	Started, Finished *time.Time
+	Processed         *bool
+	SendAttempts      *int
+	Raw               *string
+}
+
+// RowRef names a saved message.
+type RowRef struct {
+	VDLM2 bool
+	ID    uint
+}
+
+// Empty is a message of the referred kind, to read a row into.
+func (r RowRef) Empty() Message {
+	if r.VDLM2 {
+		return &VDLM2Message{}
+	}
+	return &ACARSMessage{}
+}
+
+// APMessageQeueueItem is a message on its way through the steps.
+type APMessageQeueueItem struct {
+	Message Message
+	APMessage
+	// The line the message came from, as received.
+	Raw []byte
+	// When this run received the message. Zero for one that may wait: it was
+	// left over from an earlier run or send attempt, or a replay reads it.
+	Since time.Time `json:"-" yaml:"-" ap:"-"`
+	// From before SelectedFields.
+	Seen Sighting `json:"-" yaml:"-" ap:"-"`
+}
+
+// NewItem prepares a message to go through the steps.
+func NewItem(message Message) APMessageQeueueItem {
+	m, seen := message.prepare()
+	return APMessageQeueueItem{Message: message, APMessage: m, Seen: seen}
+}
+
+// addCommonFields adds what both kinds have, from each kind's own values.
+// blockName is summary.block: aircraft, label and message number.
+func blockName(tail, label, number string) string {
+	if tail == "" || number == "" {
+		return ""
+	}
+	return tail + "/" + label + "/" + number
+}
+
+func addCommonFields(m APMessage, tail, text string, seconds, millis int64) {
+	// Sometimes tail numbers lead with periods, chop them off
+	m[ACARSProcessorPrefix+"TailCode"] = strings.TrimLeft(tail, ".")
+	// Photos are looked up after the filters, not for every message.
+	m[ACARSProcessorPrefix+"ThumbnailLink"] = ""
+	m[ACARSProcessorPrefix+"ImageLink"] = ""
+	addLinks(m, tail, text)
+	m[ACARSProcessorPrefix+"UnixTimestamp"] = seconds
+	m[ACARSProcessorPrefix+"UnixTimestampMs"] = millis
+	m[ACARSProcessorPrefix+"ReceivedAtISO8601"] = receivedAt(millis)
+	AddOldNames(m)
+}
+
+// Identity is what names a message's aircraft and flight.
+type Identity struct{ Tail, Flight, ICAO string }
+
+func (a *ACARSMessage) Identity() Identity {
+	return Identity{a.AircraftTailCode, a.FlightNumber, a.ICAO}
+}
+
+func (v *VDLM2Message) Identity() Identity {
+	acars := v.VDL2.AVLC.ACARS
+	return Identity{acars.Registration, acars.FlightNumber, v.ICAO}
+}
