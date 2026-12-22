@@ -150,12 +150,6 @@ func (v *VDLM2Message) derive() {
 func (v VDLM2Message) Prepare() (result APMessage) {
 	// Chop off leading periods
 	v.VDL2.AVLC.ACARS.Registration, _ = strings.CutPrefix(v.VDL2.AVLC.ACARS.Registration, ".")
-	var thumbnail, link string
-	img := getImageByRegistration(v.VDL2.AVLC.ACARS.Registration)
-	if img != nil {
-		thumbnail = img.ThumbnailLarge.Src
-		link = img.Link
-	}
 	result = FormatAsAPMessage(v, v.Name())
 
 	// Sometimes tail numbers lead with periods, chop them off
@@ -164,8 +158,9 @@ func (v VDLM2Message) Prepare() (result APMessage) {
 	// Extra helper or common fields
 	result[ACARSProcessorPrefix+"TrackingLink"] = FlightAwareRoot + v.VDL2.AVLC.ACARS.Registration
 	result[ACARSProcessorPrefix+"PhotosLink"] = FlightAwarePhotos + v.VDL2.AVLC.ACARS.Registration
-	result[ACARSProcessorPrefix+"ThumbnailLink"] = thumbnail
-	result[ACARSProcessorPrefix+"ImageLink"] = link
+	// Photos are looked up after the filters, not for every message.
+	result[ACARSProcessorPrefix+"ThumbnailLink"] = ""
+	result[ACARSProcessorPrefix+"ImageLink"] = ""
 	result[ACARSProcessorPrefix+"TranslateLink"] = fmt.Sprintf(GoogleTranslateLink, url.QueryEscape(v.VDL2.AVLC.ACARS.MessageText))
 	result[ACARSProcessorPrefix+"ACARSDramaTailNumberLink"] = fmt.Sprintf(ACARSDramaTailNumberLink, v.VDL2.AVLC.ACARS.Registration)
 	result[ACARSProcessorPrefix+"UnixTimestamp"] = int64(v.VDL2.Timestamp.UnixTimestamp)

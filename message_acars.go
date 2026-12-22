@@ -103,12 +103,6 @@ func (a *ACARSMessage) UnmarshalJSON(b []byte) error {
 func (a ACARSMessage) Prepare() (result APMessage) {
 	// Chop off leading periods
 	a.AircraftTailCode, _ = strings.CutPrefix(a.AircraftTailCode, ".")
-	var thumbnail, link string
-	img := getImageByRegistration(a.AircraftTailCode)
-	if img != nil {
-		thumbnail = img.ThumbnailLarge.Src
-		link = img.Link
-	}
 	result = FormatAsAPMessage(a, a.Name())
 
 	// Sometimes tail numbers lead with periods, chop them off
@@ -117,8 +111,9 @@ func (a ACARSMessage) Prepare() (result APMessage) {
 	// Extra helper or common fields
 	result[ACARSProcessorPrefix+"TrackingLink"] = FlightAwareRoot + a.AircraftTailCode
 	result[ACARSProcessorPrefix+"PhotosLink"] = FlightAwarePhotos + a.AircraftTailCode
-	result[ACARSProcessorPrefix+"ThumbnailLink"] = thumbnail
-	result[ACARSProcessorPrefix+"ImageLink"] = link
+	// Photos are looked up after the filters, not for every message.
+	result[ACARSProcessorPrefix+"ThumbnailLink"] = ""
+	result[ACARSProcessorPrefix+"ImageLink"] = ""
 	result[ACARSProcessorPrefix+"TranslateLink"] = fmt.Sprintf(GoogleTranslateLink, url.QueryEscape(a.MessageText))
 	result[ACARSProcessorPrefix+"ACARSDramaTailNumberLink"] = fmt.Sprintf(ACARSDramaTailNumberLink, a.AircraftTailCode)
 	result[ACARSProcessorPrefix+"UnixTimestamp"] = int64(a.Timestamp)
