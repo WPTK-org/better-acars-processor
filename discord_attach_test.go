@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -22,7 +23,7 @@ func discordUpload(t *testing.T, r fakeRequest) (DiscordWebhookMessage, string) 
 	parts := multipart.NewReader(strings.NewReader(r.Body), params["boundary"])
 	for {
 		part, err := parts.NextPart()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return payload, file
 		}
 		if err != nil {
