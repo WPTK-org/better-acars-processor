@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -20,6 +21,14 @@ const (
 	// A busy tar1090 sends every aircraft it can see.
 	aircraftJSONLimit = 32 << 20
 )
+
+// A connection that does not come up fails as a dial error, which is retried,
+// before httpTimeout turns it into one that says nothing about what was sent.
+func init() {
+	if t, ok := http.DefaultTransport.(*http.Transport); ok {
+		t.DialContext = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	}
+}
 
 // httpClient makes every outside HTTP call.
 var httpClient = &http.Client{
@@ -88,6 +97,8 @@ func newRequest(method, url string, body io.Reader) (*http.Request, error) {
 type statusError struct {
 	method, host string
 	code         int
+	// What the Retry-After header asked for.
+	retryAfter time.Duration
 }
 
 func (e *statusError) Error() string {
@@ -107,7 +118,7 @@ func doRequest(req *http.Request, limit int64) ([]byte, http.Header, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, resp.Header, &statusError{req.Method, req.URL.Host, resp.StatusCode}
+		return nil, resp.Header, &statusError{req.Method, req.URL.Host, resp.StatusCode, retryAfterHeader(resp.Header)}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {

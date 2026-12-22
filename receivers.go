@@ -23,7 +23,8 @@ func (r ReceiverStep) Send(m APMessage) error {
 		if !a.Configured() {
 			continue
 		}
-		if err := a.Send(m); err != nil {
+		_, discord := a.(DiscordReceiver)
+		if err := sendWithRetry(discord, func() error { return a.Send(m) }); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", a.Name(), err))
 		}
 	}
