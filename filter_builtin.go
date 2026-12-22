@@ -778,7 +778,8 @@ func NonZeroFields(v interface{}) []string {
 	typ := val.Type()
 	var fields []string
 	for i := 0; i < val.NumField(); i++ {
-		if typ.Field(i).IsExported() && !val.Field(i).IsZero() {
+		// ap:"-" marks what is not a setting.
+		if typ.Field(i).IsExported() && typ.Field(i).Tag.Get("ap") != "-" && !val.Field(i).IsZero() {
 			fields = append(fields, typ.Field(i).Name)
 		}
 	}

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"io"
 	"net"
@@ -14,14 +13,6 @@ import (
 
 	"golang.org/x/net/websocket"
 )
-
-// field takes a length-prefixed field off the front of body.
-func field(body *[]byte) string {
-	n := int(binary.BigEndian.Uint16(*body))
-	f := string((*body)[2 : 2+n])
-	*body = (*body)[2+n:]
-	return f
-}
 
 func TestMQTTReceiver(t *testing.T) {
 	useConfig(t, Config{})

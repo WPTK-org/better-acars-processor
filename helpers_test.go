@@ -913,3 +913,11 @@ type brokerConnect struct {
 	username, password, willTopic, willMessage string
 	willRetain                                 bool
 }
+
+// field takes a length-prefixed field off the front of body.
+func field(body *[]byte) string {
+	n := int(binary.BigEndian.Uint16(*body))
+	f := string((*body)[2 : 2+n])
+	*body = (*body)[2+n:]
+	return f
+}
