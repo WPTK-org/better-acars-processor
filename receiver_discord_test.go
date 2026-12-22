@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"math"
 	"net/http"
 	"reflect"
@@ -297,5 +298,24 @@ func TestDiscordLongDecodedFields(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A post Discord took, with a reply that breaks off, is not posted again.
+func TestDiscordUnreadableReplyIsAPost(t *testing.T) {
+	noRetryWait(t)
+	useConfig(t, Config{})
+	f := newFakeServer(t)
+	f.respond = func(w http.ResponseWriter, _ *http.Request) {
+		// Fewer bytes than announced, then the connection closes.
+		w.Header().Set("Content-Length", "100")
+		_, _ = io.WriteString(w, `{"id":`)
+	}
+	d := DiscordReceiver{URL: f.URL}
+	if err := sendTo(newStore(), &d, Delivery{Message: receivedMessage(), Step: 1}); err != nil {
+		t.Error(err)
+	}
+	if n := len(f.all()); n != 1 {
+		t.Errorf("%d posts, want 1", n)
 	}
 }

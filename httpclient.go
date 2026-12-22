@@ -110,6 +110,13 @@ func (e *statusError) Error() string {
 	return fmt.Sprintf("%s %s: status %d %s", e.method, e.host, e.code, http.StatusText(e.code))
 }
 
+// replyError is a 2xx reply that could not be read: the server did take the
+// request.
+type replyError struct{ err error }
+
+func (e *replyError) Error() string { return "reading the reply: " + e.err.Error() }
+func (e *replyError) Unwrap() error { return e.err }
+
 // doRequest sends req and reads at most limit bytes of the reply. A status
 // outside 2xx is a *statusError, returned with what could be read of the reply,
 // for a service that says there what is wrong. The reply's headers are returned
@@ -129,10 +136,10 @@ func doRequest(req *http.Request, limit int64) ([]byte, http.Header, error) {
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, resp.Header, fmt.Errorf("reading the reply: %w", redactError(err))
+		return nil, resp.Header, &replyError{redactError(err)}
 	}
 	if int64(len(body)) > limit {
-		return nil, resp.Header, fmt.Errorf("reply is larger than %d bytes", limit)
+		return nil, resp.Header, &replyError{fmt.Errorf("it is larger than %d bytes", limit)}
 	}
 	return body, resp.Header, nil
 }

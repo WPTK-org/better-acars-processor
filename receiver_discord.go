@@ -134,6 +134,12 @@ func postToDiscord(s *store, req *http.Request, stop <-chan struct{}) (reply []b
 	if header.Get("X-RateLimit-Remaining") == "0" {
 		bucket.blockedUntil = time.Now().Add(resetAfter)
 	}
+	// Posted already, so sending it again would post it twice.
+	var unread *replyError
+	if errors.As(err, &unread) {
+		log.Warn(Attention("Discord took a post, but its ID could not be read: %v", err))
+		return nil, nil
+	}
 	return reply, err
 }
 
