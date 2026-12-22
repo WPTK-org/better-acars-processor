@@ -120,6 +120,19 @@ func parseLatLon(s string) (c geodist.Coord, err error) {
 	return c, nil
 }
 
+// outboundID prepares a tail code or aircraft address from a message to be sent
+// to an outside service. It returns "" for one that must not be sent: empty, or
+// starting with ~, which marks an address that is not a real ICAO one. Escape
+// the result when it goes into a URL.
+func outboundID(id string) string {
+	// Leading dots are padding in ACARS, and ".." would change a URL's path.
+	id = strings.TrimLeft(strings.TrimSpace(id), ".")
+	if strings.HasPrefix(id, "~") {
+		return ""
+	}
+	return id
+}
+
 func (as AnnotateStep) Annotate(m APMessage) APMessage {
 	annotators := []Annotator{
 		as.ADSB,

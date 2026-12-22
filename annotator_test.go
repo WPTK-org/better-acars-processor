@@ -3,6 +3,7 @@ package main
 import (
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -202,5 +203,47 @@ func TestADSBExchangeAltitude(t *testing.T) {
 	}
 	if got := m[ACARSProcessorPrefix+"AircraftBarometerAltitudeFeet"]; got != int64(35000) {
 		t.Errorf("barometer altitude = %#v, want 35000", got)
+	}
+}
+
+func TestOutboundID(t *testing.T) {
+	for in, want := range map[string]string{
+		"N00001":    "N00001",
+		" .N00001 ": "N00001",
+		"G-ABCD":    "G-ABCD",
+		"":          "",
+		"..":        "",
+		"~abc123":   "",
+		" .~abc123": "",
+	} {
+		if got := outboundID(in); got != want {
+			t.Errorf("outboundID(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The tail code comes from the radio: it stays one path segment, and an
+// address that is not a real ICAO one is not sent at all.
+func TestADSBExchangeTailInURL(t *testing.T) {
+	for tail, want := range map[string][]string{
+		"A/B?c=1": {"/v2/registration/A%2FB%3Fc=1/"},
+		"..":      nil,
+		"~abc123": nil,
+	} {
+		f := serveJSON(t, `{}`)
+		var asked []string
+		respond := f.respond
+		f.respond = func(w http.ResponseWriter, r *http.Request) {
+			asked = append(asked, r.URL.EscapedPath())
+			respond(w, r)
+		}
+		pointADSBAt(t, f)
+		m := APMessage{ACARSProcessorPrefix + "TailCode": tail}
+		if _, err := (ADSBExchangeAnnotator{APIKey: "made-up"}).Annotate(m); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(asked, want) {
+			t.Errorf("%q: asked for %q, want %q", tail, asked, want)
+		}
 	}
 }

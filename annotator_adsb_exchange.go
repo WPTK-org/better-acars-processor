@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"reflect"
 	"slices"
 	"sort"
@@ -86,7 +87,7 @@ type SingleAircraftPosition struct {
 
 // Wrapper around the SingleAircraftPositionByRegistration API
 func (a ADSBExchangeAnnotator) SingleAircraftPositionByRegistration(reg string) (ac SingleAircraftPosition, source map[string]json.RawMessage, err error) {
-	req, err := newRequest("GET", fmt.Sprintf(adsbapiv2, fmt.Sprintf("registration/%s/", reg)), nil)
+	req, err := newRequest("GET", fmt.Sprintf(adsbapiv2, fmt.Sprintf("registration/%s/", url.PathEscape(reg))), nil)
 	if err != nil {
 		return ac, nil, err
 	}
@@ -116,12 +117,11 @@ func (a ADSBExchangeAnnotator) SingleAircraftPositionByRegistration(reg string) 
 }
 
 func (a ADSBExchangeAnnotator) Annotate(m APMessage) (APMessage, error) {
-	tailcode := GetAPMessageCommonFieldAsString(m, "TailCode")
+	tailcode := outboundID(GetAPMessageCommonFieldAsString(m, "TailCode"))
 	if tailcode == "" {
 		log.Debug(Note("%s: did not find a tail code in message, this is normal.", a.Name()))
 		return m, nil
 	}
-	tailcode = goCommentToYAMLComment(tailcode)
 	pos, source, err := a.SingleAircraftPositionByRegistration(tailcode)
 	if err != nil {
 		return m, fmt.Errorf("error finding aircraft position: %w", err)
