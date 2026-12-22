@@ -435,3 +435,14 @@
 - AircraftDBAnnotator.Registration
 - AircraftDBAnnotator.TypeCode
 - AircraftDBAnnotator.Year
+
+### FAAAnnotator
+
+- FAAAnnotator.Category
+- FAAAnnotator.ICAO
+- FAAAnnotator.Manufacturer
+- FAAAnnotator.Model
+- FAAAnnotator.Owner
+- FAAAnnotator.Registration
+- FAAAnnotator.State
+- FAAAnnotator.Year

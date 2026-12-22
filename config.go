@@ -547,6 +547,8 @@ type AnnotateStep struct {
 	ADSBdb ADSBdbAnnotator
 	// Look up the aircraft in the downloaded tar1090-db database.
 	AircraftDB AircraftDBAnnotator
+	// Look up US aircraft in the downloaded FAA aircraft registry.
+	FAA FAAAnnotator
 }
 
 // PublicPosting marks a receiver that anyone can read.

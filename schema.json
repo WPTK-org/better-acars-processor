@@ -717,6 +717,10 @@
         "AircraftDB": {
           "$ref": "#/$defs/AircraftDBAnnotator",
           "description": "Look up the aircraft in the downloaded tar1090-db database."
+        },
+        "FAA": {
+          "$ref": "#/$defs/FAAAnnotator",
+          "description": "Look up US aircraft in the downloaded FAA aircraft registry."
         }
       },
       "additionalProperties": false,
@@ -1411,6 +1415,14 @@
               "AirlineAnnotator.AirlineName",
               "AirlineAnnotator.FlightNumberIATA",
               "AirlineAnnotator.FlightNumberICAO",
+              "FAAAnnotator.Category",
+              "FAAAnnotator.ICAO",
+              "FAAAnnotator.Manufacturer",
+              "FAAAnnotator.Model",
+              "FAAAnnotator.Owner",
+              "FAAAnnotator.Registration",
+              "FAAAnnotator.State",
+              "FAAAnnotator.Year",
               "Tar1090Annotator.ADSBExchangeLink",
               "Tar1090Annotator.AircraftDescription",
               "Tar1090Annotator.AircraftDistanceKm",
@@ -1763,6 +1775,14 @@
             "AirlineAnnotator.AirlineName",
             "AirlineAnnotator.FlightNumberIATA",
             "AirlineAnnotator.FlightNumberICAO",
+            "FAAAnnotator.Category",
+            "FAAAnnotator.ICAO",
+            "FAAAnnotator.Manufacturer",
+            "FAAAnnotator.Model",
+            "FAAAnnotator.Owner",
+            "FAAAnnotator.Registration",
+            "FAAAnnotator.State",
+            "FAAAnnotator.Year",
             "Tar1090Annotator.ADSBExchangeLink",
             "Tar1090Annotator.AircraftDescription",
             "Tar1090Annotator.AircraftDistanceKm",
@@ -1906,6 +1926,51 @@
       "type": "object",
       "required": [
         "URL"
+      ]
+    },
+    "FAAAnnotator": {
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "description": "Add the make, model, year and state of US aircraft from the FAA's aircraft registry, which is downloaded once a day into the reference data folder. It takes about 25 MB of memory (35 with owners). See THIRD_PARTY_DATA.md."
+        },
+        "IncludeOwner": {
+          "type": "boolean",
+          "description": "Also add the registered owner's name, which can be a private person's. Addresses are never read.",
+          "default": false
+        },
+        "File": {
+          "type": "string",
+          "description": "A ReleasableAircraft.zip that you keep up to date yourself, read instead of downloading. The FAA's server refuses some programs; a browser can fetch the file. A relative path starts at the config file's folder."
+        },
+        "URL": {
+          "type": "string",
+          "description": "Another address of the file, over https."
+        },
+        "SelectedFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only provide these fields to future steps.",
+          "examples": [
+            [
+              "FAAAnnotator.Category",
+              "FAAAnnotator.ICAO",
+              "FAAAnnotator.Manufacturer",
+              "FAAAnnotator.Model",
+              "FAAAnnotator.Owner",
+              "FAAAnnotator.Registration",
+              "FAAAnnotator.State",
+              "FAAAnnotator.Year"
+            ]
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Enabled"
       ]
     },
     "FilterStep": {

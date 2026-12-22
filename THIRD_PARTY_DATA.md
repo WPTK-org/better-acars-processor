@@ -57,6 +57,26 @@ turn its annotator on, into `ReferenceDataDirectory` on your own machine.
   read, on a file of 600,000 aircraft (December 2026). A refresh reads the new
   one while the old is in use
 
+### FAA releasable aircraft database
+
+- Used for: the `FAA` annotator
+- File: <https://registry.faa.gov/database/ReleasableAircraft.zip>, from the
+  FAA's
+  [download page](https://www.faa.gov/licenses_certificates/aircraft_certification/aircraft_registry/releasable_aircraft_download)
+- Terms: the download page states **no licence and no terms of use** (read
+  December 2026). Works of the US government are generally not under copyright
+  there, but the file holds names and addresses of private people. The page says
+  owners can ask to have them withheld from public display. So it is not shipped
+- What is read: registration, ICAO address, make and model, year, state and kind
+  of aircraft. The owner's name only with `IncludeOwner`. Addresses are never
+  read
+- Credit: Federal Aviation Administration
+- The FAA's server refused (HTTP 403) a command line download in December 2026.
+  If it refuses the program too, download the file in a browser and name it in
+  `File`
+- Memory: about 25 MB (35 MB with `IncludeOwner`) on made-up files of the size
+  of the real one. A refresh reads the new one while the old is in use
+
 ## Services asked while running
 
 Each is used only if you configure it. The tail code, ICAO address or callsign

@@ -1,0 +1,216 @@
+package main
+
+import (
+	"archive/zip"
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+)
+
+const (
+	// The FAA's releasable aircraft database, refreshed daily. Downloaded, never
+	// shipped: see THIRD_PARTY_DATA.md.
+	faaURL = "https://registry.faa.gov/database/ReleasableAircraft.zip"
+	// The zip is about 70 MB, and its largest file some 200 MB.
+	faaMaxBytes    = 256 << 20
+	faaMaxUnpacked = 768 << 20
+)
+
+type FAAAnnotator struct {
+	// Add the make, model, year and state of US aircraft from the FAA's aircraft registry, which is downloaded once a day into the reference data folder. It takes about 25 MB of memory (35 with owners). See THIRD_PARTY_DATA.md.
+	Enabled bool `json:",omitempty" jsonschema:"required" default:"true"`
+	// Also add the registered owner's name, which can be a private person's. Addresses are never read.
+	IncludeOwner bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+	// A ReleasableAircraft.zip that you keep up to date yourself, read instead of downloading. The FAA's server refuses some programs; a browser can fetch the file. A relative path starts at the config file's folder.
+	File string `json:",omitempty"`
+	// Another address of the file, over https.
+	URL string `json:",omitempty"`
+	// Only provide these fields to future steps.
+	SelectedFields []string
+}
+
+func (a FAAAnnotator) info() moduleInfo {
+	return moduleInfo{
+		block:     "FAA",
+		required:  []string{"Enabled"},
+		addresses: []textSetting{{"URL", a.URL}},
+		fields:    []fieldSetting{{"SelectedFields", a.SelectedFields}},
+	}
+}
+
+func (a *FAAAnnotator) secrets() []secretSetting {
+	return []secretSetting{{"URL", &a.URL}}
+}
+
+func (a FAAAnnotator) Name() string {
+	return reflect.TypeOf(a).Name()
+}
+
+func (a FAAAnnotator) Configured() bool {
+	return a.Enabled
+}
+
+func (a FAAAnnotator) GetDefaultFields() []string {
+	return fieldNames(a.Name(), a.samples()...)
+}
+
+type faaFields struct {
+	Registration string
+	ICAO         string
+	Category     string
+	Manufacturer string
+	Model        string
+	Year         string
+	State        string
+	Owner        string
+}
+
+func (a FAAAnnotator) samples() []any {
+	return []any{faaFields{}}
+}
+
+// The registry's codes for TYPE AIRCRAFT.
+var faaCategories = map[string]string{
+	"1": "Glider", "2": "Balloon", "3": "Blimp or dirigible", "4": "Fixed wing single engine",
+	"5": "Fixed wing multi engine", "6": "Rotorcraft", "7": "Weight-shift-control",
+	"8": "Powered parachute", "9": "Gyroplane", "H": "Hybrid lift", "O": "Other",
+}
+
+type faaData struct {
+	table refTable
+	// Manufacturer and model by the registry's code for them.
+	models map[string][2]string
+}
+
+type faaKey struct {
+	url, file string
+	owner     bool
+}
+
+func (a FAAAnnotator) data(s *store) *dataset[faaData] {
+	address := a.URL
+	if address == "" {
+		address = faaURL
+	}
+	file := a.File
+	if file != "" && !filepath.IsAbs(file) {
+		file = filepath.Join(filepath.Dir(configFilePath), file)
+	}
+	return keep(s, faaKey{address, file, a.IncludeOwner}, func() *dataset[faaData] {
+		return startDataset(datasetSource{
+			name: a.Name(), url: address, file: file, cacheName: "ReleasableAircraft.zip",
+			refresh: 24 * time.Hour, maxBytes: faaMaxBytes,
+		}, func(path string) (*faaData, error) { return readFAA(path, a.IncludeOwner) })
+	})
+}
+
+func (a FAAAnnotator) start(s *store) { a.data(s) }
+
+// readFAA reads MASTER.txt and ACFTREF.txt of the registry's zip.
+func readFAA(path string, owner bool) (*faaData, error) {
+	archive, err := zip.OpenReader(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = archive.Close() }()
+	data := &faaData{models: map[string][2]string{}}
+	err = readFAAFile(&archive.Reader, "ACFTREF.txt", []string{"CODE", "MFR", "MODEL"}, func(v []string) {
+		data.models[strings.Clone(v[0])] = [2]string{strings.Clone(v[1]), strings.Clone(v[2])}
+	})
+	if err != nil {
+		return nil, err
+	}
+	// The owner's address is in this file too, and is never read.
+	columns := []string{"N-NUMBER", "MFR MDL CODE", "YEAR MFR", "STATE", "TYPE AIRCRAFT", "MODE S CODE HEX"}
+	if owner {
+		columns = append(columns, "NAME")
+	}
+	err = readFAAFile(&archive.Reader, "MASTER.txt", columns, func(v []string) {
+		name := ""
+		if owner {
+			name = v[6]
+		}
+		data.table.add(hexNumber(v[5]), "N"+v[0], v[1], v[2], v[3], v[4], name)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(data.table.byHex) == 0 {
+		return nil, errors.New("it holds no aircraft")
+	}
+	data.table.index()
+	return data, nil
+}
+
+// readFAAFile calls row with the named columns of each line of one of the files.
+// The values are only good until the next call.
+func readFAAFile(archive *zip.Reader, name string, columns []string, row func([]string)) error {
+	i := slices.IndexFunc(archive.File, func(f *zip.File) bool { return strings.EqualFold(f.Name, name) })
+	if i < 0 {
+		return fmt.Errorf("there is no %s in it", name)
+	}
+	f, err := archive.File[i].Open()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	r := csv.NewReader(&boundedReader{f, faaMaxUnpacked})
+	r.FieldsPerRecord, r.LazyQuotes, r.ReuseRecord = -1, true, true
+	header, err := r.Read()
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	at := map[string]int{}
+	for i, column := range header {
+		// The files start with a byte order mark.
+		at[strings.TrimSpace(strings.TrimPrefix(column, "\ufeff"))] = i
+	}
+	wanted := make([]int, len(columns))
+	for i, column := range columns {
+		n, ok := at[column]
+		if !ok {
+			return fmt.Errorf("%s has no column %q", name, column)
+		}
+		wanted[i] = n
+	}
+	values := make([]string, len(columns))
+	for {
+		record, err := r.Read()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		for i, n := range wanted {
+			values[i] = ""
+			if n < len(record) {
+				values[i] = strings.TrimSpace(record[n])
+			}
+		}
+		row(values)
+	}
+}
+
+func (a FAAAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
+	data := a.data(s).get()
+	if data == nil {
+		return m, nil
+	}
+	row, hex := data.table.find(GetAPMessageCommonFieldAsString(m, "ICAO"),
+		outboundID(GetAPMessageCommonFieldAsString(m, "TailCode")))
+	if row == nil {
+		return m, nil
+	}
+	model := data.models[row[1]]
+	return addFields(m, faaFields{
+		Registration: row[0], ICAO: icaoFromNumber(hex), Manufacturer: model[0], Model: model[1],
+		Year: row[2], State: row[3], Category: faaCategories[row[4]], Owner: row[5],
+	}, a.Name(), a.SelectedFields), nil
+}
