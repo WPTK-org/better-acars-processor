@@ -73,3 +73,29 @@ func TestHashedIdentifiersAreNotLookedUp(t *testing.T) {
 		t.Errorf("asked %v", request)
 	}
 }
+
+// An annotate step after a redacting one does not bring the aircraft back, so
+// no later step may look the hash up.
+func TestHashedIdentifiersStayUnsentAfterAnnotating(t *testing.T) {
+	service := newFakeServer(t)
+	out := newFakeServer(t)
+	useConfig(t, Config{})
+	s := newStore()
+	defer s.close()
+	message := APMessage{ACARSProcessorPrefix + "TailCode": "N123AB", ACARSProcessorPrefix + "ICAO": "ABC123", ACARSProcessorPrefix + "Label": "H1"}
+	label := AnnotateStep{Label: LabelAnnotator{Enabled: true}}
+	steps := []ProcessingStep{
+		{Redact: RedactStep{Enabled: true, Identifiers: "hash", Salt: "made-up-salt-16-characters"}},
+		{Annotate: label, Send: delayedWebhook(out.URL, "")},
+		{Annotate: AnnotateStep{ADSBProviders: ADSBProvidersAnnotator{Providers: []ADSBProvider{{Name: "adsb.lol", URL: service.URL}}}}},
+	}
+	photos := fakePlanespotters(t, 200, onePhoto)
+	newPipeline(steps, s).process(APMessageQeueueItem{APMessage: message})
+	onlyRequest(t, out)
+	for _, request := range service.all() {
+		t.Errorf("asked %v", request)
+	}
+	if len(*photos) != 0 {
+		t.Errorf("asked for photos of %v", *photos)
+	}
+}

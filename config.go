@@ -563,6 +563,8 @@ type Delivery struct {
 	stop <-chan struct{}
 	// Message was redacted and has had nothing added since.
 	redacted bool
+	// A step redacted it, so there is nothing to look the aircraft up by.
+	anonymised bool
 }
 
 // A Deleter is a receiver that can take down what it posted.

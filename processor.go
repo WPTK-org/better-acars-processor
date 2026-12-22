@@ -132,6 +132,9 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 	var skipFilters bool
 	// The message has been redacted and nothing added since.
 	var redacted bool
+	// A step has redacted it, so its identifiers are gone or made up, whatever
+	// was added since.
+	var anonymised bool
 	// What names the aircraft, noted as it turns up, for a step that redacts.
 	var seen []identity
 	redacts := slices.ContainsFunc(p.steps, func(s pipelineStep) bool { return s.Redact.Enabled })
@@ -173,7 +176,7 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 			// A hash from an earlier step is no use to a lookup service and is
 			// not sent to one.
 			hashes := APMessage{}
-			if redacted {
+			if anonymised {
 				for _, name := range identifierFields {
 					if value, ok := message.APMessage[ACARSProcessorPrefix+name]; ok {
 						hashes[ACARSProcessorPrefix+name] = value
@@ -201,7 +204,7 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 				known = append(known, otherForms(p.state, id.flight)...)
 			}
 			message.APMessage = s.Redact.apply(message.APMessage, known...)
-			redacted = true
+			redacted, anonymised = true, true
 		}
 		if s.sends && p.noSend {
 			// What a redacting config would post is for its user to read first.
@@ -216,7 +219,7 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 				}
 			}
 		} else if s.sends {
-			err := s.Send.Send(p.state, Delivery{Message: message.APMessage, Raw: message.Raw, Step: stepNum, ID: id, skipped: &skipped, redacted: redacted})
+			err := s.Send.Send(p.state, Delivery{Message: message.APMessage, Raw: message.Raw, Step: stepNum, ID: id, skipped: &skipped, redacted: redacted, anonymised: anonymised})
 			if err != nil {
 				var pending *pendingError
 				unsent = unsent || errors.As(err, &pending)
