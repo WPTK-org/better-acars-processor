@@ -11,9 +11,6 @@ import (
 func goldenFields(m APMessage) APMessage {
 	for key, value := range m {
 		switch {
-		// shortcut: From is guessed from the flight number (B36).
-		case key == ACARSProcessorPrefix+"From":
-			delete(m, key)
 		// shortcut: links built from an empty tail code are B39.
 		case strings.HasSuffix(key, "Link") && m[ACARSProcessorPrefix+"TailCode"] == "" && value != "":
 			delete(m, key)

@@ -121,6 +121,9 @@ func LoadSavedMessages(ctx context.Context, interactive bool) error {
 	if config.ACARSProcessorSettings.Database.Enabled {
 		db.Where("processed = ?", false).Find(&am)
 		for _, a := range am {
+			if a.Kind == "" {
+				a.derive()
+			}
 			APMessageQueue <- APMessageQeueueItem{
 				// Prepare() fills calculated fields
 				ACARSMessage: a,
@@ -139,6 +142,12 @@ func LoadSavedMessages(ctx context.Context, interactive bool) error {
 	if config.ACARSProcessorSettings.Database.Enabled {
 		db.Where("processed = ?", false).Find(&vm)
 		for _, v := range vm {
+			if v.Kind == "" {
+				// Rows from v2.0.3 do not say whether there was ACARS data.
+				acars := v.VDL2.AVLC.ACARS
+				v.HasACARS = acars.Label != "" || acars.MessageText != "" || acars.Registration != ""
+				v.derive()
+			}
 			APMessageQueue <- APMessageQeueueItem{
 				VDLM2Message: v,
 				APMessage:    v.Prepare(),

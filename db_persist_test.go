@@ -13,7 +13,7 @@ func TestDatabaseKeepsACARSMessage(t *testing.T) {
 	want := decodeACARS(t, `{"timestamp":1760000000.5,"station_id":"TEST-STATION","channel":1,"freq":131.55,
 		"level":-12.5,"error":1,"mode":"2","label":"H1","block_id":"3","tail":"N00001","flight":"XX0001",
 		"msgno":"M01A","text":"MADE UP MESSAGE","assstat":"made up",
-		"app":{"name":"decoder","version":"1","proxied":true,"proxied_by":"router"}}`)
+		"app":{"name":"decoder","ver":"1","proxied":true,"proxied_by":"router"}}`)
 	m := want
 	if err := db.Create(&m).Error; err != nil {
 		t.Fatal(err)
