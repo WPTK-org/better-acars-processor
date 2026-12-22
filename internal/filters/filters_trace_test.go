@@ -123,7 +123,7 @@ func TestUnlessDetailWording(t *testing.T) {
 	} {
 		step := filters.FilterStep{Builtin: filters.BuiltinFilter{MinTextLength: 30}, Unless: &unless}
 		var rows []core.TraceRow
-		step.RunTraced(nil, core.APMessage{p + "MessageText": "MADE UP", p + "TailCode": "N00001"}, core.Sighting{}, &rows)
+		_, _, _, _ = step.RunTraced(nil, core.APMessage{p + "MessageText": "MADE UP", p + "TailCode": "N00001"}, core.Sighting{}, &rows)
 		if len(rows) != 1 || !rows[0].Rescued || rows[0].Detail != want {
 			t.Errorf("want %q: rows %+v", want, rows)
 		}
