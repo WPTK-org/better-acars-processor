@@ -43,8 +43,9 @@ func Last20Characters(s string) string {
 	// Remove newlines and trim leading spaces
 	s = strings.ReplaceAll(s, "\n", " ")
 	s = strings.TrimSpace(s)
-	if len(s) <= 20 {
+	r := []rune(s)
+	if len(r) <= 20 {
 		return s
 	}
-	return s[len(s)-20:]
+	return string(r[len(r)-20:])
 }
