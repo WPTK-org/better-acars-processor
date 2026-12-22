@@ -201,6 +201,7 @@ func TestReceiversRefuseBadTemplate(t *testing.T) {
 }
 
 func TestReceiverStepCallsEveryReceiver(t *testing.T) {
+	noRetryWait(t)
 	failing := newFakeServer(t)
 	failing.respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }
 	working := newFakeServer(t)
