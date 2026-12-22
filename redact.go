@@ -128,14 +128,17 @@ func (r RedactStep) hash(kind, value string) string {
 // letters.
 var flightParts = regexp.MustCompile(`^([A-Z]{3}|[A-Z][A-Z0-9]|[0-9][A-Z])0*([0-9]{1,4}[A-Z]{0,2})$`)
 
-// spaced matches the characters of s with any spaces, hyphens or periods
-// between them.
+// What may break a flight number or tail code in two: a hyphen, a period, a
+// space, a tab or the end of a line.
+const gap = `(?:\r\n|[-.\s])?`
+
+// spaced matches the characters of s with any such gaps between them.
 func spaced(s string) string {
 	var parts []string
 	for _, c := range s {
 		parts = append(parts, regexp.QuoteMeta(string(c)))
 	}
-	return strings.Join(parts, `[-. ]?`)
+	return strings.Join(parts, gap)
 }
 
 // finder finds one thing to hide.
@@ -179,7 +182,7 @@ func identifierFinders(tail, flight, icao string) (finders []finder) {
 		finders = append(finders, matching(regexp.QuoteMeta(f)))
 	}
 	if parts := flightParts.FindStringSubmatch(f); parts != nil {
-		finders = append(finders, matching(`(?P<hide>`+regexp.QuoteMeta(parts[1])+`[-. ]?0*`+parts[2]+`)(?:[^0-9]|$)`))
+		finders = append(finders, matching(`(?P<hide>`+regexp.QuoteMeta(parts[1])+gap+`0*`+parts[2]+`)(?:[^0-9]|$)`))
 		// A short number on its own is too likely to be something else.
 		if len(parts[2]) >= 3 {
 			finders = append(finders, numberRun(parts[2]))

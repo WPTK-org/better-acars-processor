@@ -151,3 +151,18 @@ func TestTitleAfterTitleIsHidden(t *testing.T) {
 		assertHidden(t, text, sentText(t, &ACARSMessage{MessageText: text}, RedactStep{Enabled: true}), "SMITH")
 	}
 }
+
+// A flight number broken over two lines is still the flight's.
+func TestOwnIdentifiersAcrossLinesAreHidden(t *testing.T) {
+	useConfig(t, Config{})
+	for _, c := range []struct{ tail, flight, text, secret string }{
+		{"", "UA23", "RETURNING AS UA\n23", "23"},
+		{"", "UA23", "RETURNING AS UA\t23", "23"},
+		{"", "UA23", "RETURNING AS UA\r\n023 NOW", "023"},
+		{"N12AB", "", "THIS IS N12\r\nAB HERE", "N12"},
+		{"N12AB", "", "THIS IS N\t12AB HERE", "12AB"},
+	} {
+		sent := sentText(t, &ACARSMessage{AircraftTailCode: c.tail, FlightNumber: c.flight, MessageText: c.text}, RedactStep{Enabled: true})
+		assertHidden(t, c.text, sent, c.secret)
+	}
+}
