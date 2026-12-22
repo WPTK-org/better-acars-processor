@@ -180,7 +180,8 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
 
 - An existing SQLite database is copied to
   `<database>.<date>-<time>.bak` beside it before new columns are added. Delete
-  the copy when you are satisfied.
+  the copy when you are satisfied. A file ending in `.bak.partial` is a copy
+  that was cut off; delete it.
 - MariaDB users: dump the database before upgrading. No automatic backup is
   made for MariaDB.
 - The VDLM2 columns `address`, `type` and `status` are renamed to

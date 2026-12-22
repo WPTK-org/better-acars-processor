@@ -177,12 +177,18 @@ func backupBeforeChange() error {
 		return err
 	}
 	backup := fmt.Sprintf("%s.%s.bak", file, time.Now().Format("20060102-150405.000"))
-	// VACUUM INTO accepts an empty file, so make it private first.
-	if err := createPrivateFile(backup); err != nil {
+	// A kill must not leave part of a copy under the backup's name. VACUUM INTO
+	// accepts an empty file, so make it private first.
+	partial := backup + ".partial"
+	if err := createPrivateFile(partial); err != nil {
 		return err
 	}
-	if err := db.Exec("VACUUM INTO ?", backup).Error; err != nil {
-		_ = os.Remove(backup)
+	err = db.Exec("VACUUM INTO ?", partial).Error
+	if err == nil {
+		err = os.Rename(partial, backup)
+	}
+	if err != nil {
+		_ = os.Remove(partial)
 		return err
 	}
 	log.Info(Success("Backed up the database to %s before changing it", backup))
