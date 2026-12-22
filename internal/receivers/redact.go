@@ -80,7 +80,7 @@ func safeFields(m core.APMessage) core.APMessage {
 		}
 	}
 	// Short values the program sets, or a label.
-	for name, most := range map[string]int{"Label": 2, "From": 8, "Kind": 5, "ReceivedAtISO8601": 35, "LabelDescription": 80} {
+	for name, most := range map[string]int{"Label": 2, "From": len(core.FromGroundStation), "Kind": 5, "ReceivedAtISO8601": 35, "LabelDescription": 80} {
 		if v, ok := m[core.ACARSProcessorPrefix+name].(string); ok && len(v) <= most {
 			out[core.ACARSProcessorPrefix+name] = v
 		}
