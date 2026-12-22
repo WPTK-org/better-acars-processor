@@ -24,6 +24,50 @@ pretentiousness about AI. Enjoy better-acars-processor without a scolding!
 
 This is a fork of [tyzbit/acars-processor](https://github.com/tyzbit/acars-processor).
 
+# Notice of modification
+
+As of 2026-12-21 this repository is a modified version of
+[tyzbit/acars-processor](https://github.com/tyzbit/acars-processor), which is
+licensed under the GNU General Public License version 3. This fork is licensed
+under the same license, see [LICENSE](LICENSE). The changes are recorded in the
+git history and in [CHANGELOG.md](CHANGELOG.md).
+
+# Differences from upstream
+
+- Renamed: the program is `better-acars-processor`, the container image is
+  `ghcr.io/wptk-org/better-acars-processor` and the Go module is
+  `github.com/WPTK-org/better-acars-processor/v3`. See
+  [UPGRADING.md](UPGRADING.md).
+- `better-acars-processor -version` prints the version, commit and build date.
+- Releases are built only from `v*` tags. Binaries for Linux (amd64, arm64),
+  Windows (amd64) and macOS (arm64) are attached to a GitHub release with
+  SHA-256 checksums, and the container image is tagged with the version. Nothing
+  is published from the main branch, and beta releases never move `latest`.
+- Every change runs build, `go vet`, tests, lint, a check that the generated
+  files are current, a dependency licence check and a workflow lint.
+- `schema.json` is readable (indented) and has an `$id`. Generating it with
+  `-s` finishes in one run and makes no network calls.
+- ACARS and VDLM2 sources connect to IPv6 addresses correctly.
+- The SQLite and MySQL database drivers are newer, and an unused dependency was
+  removed.
+
+# Privacy and legal notice
+
+ACARS and VDL Mode 2 messages are radio transmissions that can contain personal
+information, such as names, medical or passenger details. Receiving them and
+re-posting them to Discord, Mastodon, a webhook or anywhere else are different
+acts, and either may be restricted where you live. Examples include
+[47 U.S.C. 605](https://www.law.cornell.edu/uscode/text/47/605),
+[18 U.S.C. 2511(2)(g)](https://www.law.cornell.edu/uscode/text/18/2511),
+[section 48 of the UK Wireless Telegraphy Act 2006](https://www.legislation.gov.uk/ukpga/2006/36/section/48),
+[section 5 of the German TDDDG](https://externer-datenschutzbeauftragter-dresden.de/gesetze/en/tdddg/p-5)
+and the GDPR. You are responsible for what you receive and publish. Check the
+terms of the feeder networks you send data to; for example see the
+[Airframes documentation](https://docs.airframes.io/docs/technology/acars/security).
+Their terms do not shift responsibility for re-posting to you. Some fields
+(`ACARSDramaTailNumberLink`, `TrackingLink`, `PhotosLink`) link to third-party
+sites by tail number. This is not legal advice.
+
 # General Configuration
 
 By default, it loads config from [config.yaml](config.yaml) and there is a
