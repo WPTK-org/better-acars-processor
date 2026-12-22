@@ -51,6 +51,10 @@ func recordPosition(m APMessage) {
 	}
 	if fix.Source == "" {
 		fix.Source = "ADS-B"
+		// Barometric, which is what messages report too.
+		if feet, ok := toFloat(m[ACARSProcessorPrefix+"AircraftBarometerAltitudeFeet"]); ok {
+			fix.AltitudeFeet = new(int(feet))
+		}
 	} else if feet, ok := m[ACARSProcessorPrefix+"DecodedAltitudeFeet"].(int); ok {
 		fix.AltitudeFeet = &feet
 	}

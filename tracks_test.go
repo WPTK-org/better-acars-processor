@@ -124,3 +124,17 @@ func TestCheckTracks(t *testing.T) {
 		t.Error("Tracks without an Address was accepted")
 	}
 }
+
+// An annotator's altitude goes with its position.
+func TestTrackADSBAltitude(t *testing.T) {
+	trackDB(t)
+	m := MergeAPMessages(message("", "N00001", "H1", "", ""), FormatAsAPMessage(struct {
+		A altitude `ap:"AircraftBarometerAltitudeFeet"`
+	}{35000}, "Made"))
+	m[ACARSProcessorPrefix+"AircraftLatitude"], m[ACARSProcessorPrefix+"AircraftLongitude"] = 40.0, -75.0
+	recordPosition(m)
+	var fix TrackPoint
+	if err := db.First(&fix).Error; err != nil || fix.Source != "ADS-B" || fix.AltitudeFeet == nil || *fix.AltitudeFeet != 35000 {
+		t.Errorf("%v %+v", err, fix)
+	}
+}
