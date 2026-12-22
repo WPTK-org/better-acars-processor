@@ -59,9 +59,8 @@ func TestWebhookReceiver(t *testing.T) {
 
 func TestWebhookReceiverErrors(t *testing.T) {
 	for name, w := range map[string]WebHookReceiver{
-		"no URL":       {Method: "POST"},
-		"bad template": {URL: downURL(t), Method: "POST", PayloadGoTemplate: "{{"},
-		"server down":  {URL: downURL(t), Method: "POST", PayloadGoTemplate: "x"},
+		"no URL":      {Method: "POST"},
+		"server down": {URL: downURL(t), Method: "POST", PayloadGoTemplate: "x"},
 	} {
 		if err := w.Send(receivedMessage()); err == nil {
 			t.Errorf("%s: no error", name)
@@ -127,9 +126,8 @@ func TestDiscordReceiverEmbed(t *testing.T) {
 
 func TestDiscordReceiverErrors(t *testing.T) {
 	for name, d := range map[string]DiscordReceiver{
-		"no URL":       {},
-		"bad template": {URL: downURL(t), MessageGoTemplate: "{{"},
-		"server down":  {URL: downURL(t)},
+		"no URL":      {},
+		"server down": {URL: downURL(t)},
 	} {
 		if err := d.Send(receivedMessage()); err == nil {
 			t.Errorf("%s: no error", name)
@@ -172,11 +170,32 @@ func TestMastodonReceiverErrors(t *testing.T) {
 	f.respond = func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "made up", http.StatusForbidden) }
 	for name, mr := range map[string]MastodonReceiver{
 		"no server":    {},
-		"bad template": {Server: f.URL, PostGoTemplate: "{{"},
 		"refused post": {Server: f.URL, PostGoTemplate: "x"},
 	} {
 		if err := mr.Send(receivedMessage()); err == nil {
 			t.Errorf("%s: no error", name)
 		}
+	}
+}
+
+// The server would accept the message, so only the template can stop it.
+func TestReceiversRefuseBadTemplate(t *testing.T) {
+	for name, receiver := range map[string]func(url string) Receiver{
+		"webhook": func(url string) Receiver {
+			return WebHookReceiver{URL: url, Method: "POST", PayloadGoTemplate: "{{"}
+		},
+		"discord":  func(url string) Receiver { return DiscordReceiver{URL: url, MessageGoTemplate: "{{"} },
+		"mastodon": func(url string) Receiver { return MastodonReceiver{Server: url, PostGoTemplate: "{{"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeServer(t)
+			err := receiver(f.URL).Send(receivedMessage())
+			if err == nil || !strings.Contains(err.Error(), "unclosed action") {
+				t.Errorf("error = %v, want the template parse error", err)
+			}
+			if n := len(f.all()); n != 0 {
+				t.Errorf("%d requests, want none", n)
+			}
+		})
 	}
 }
