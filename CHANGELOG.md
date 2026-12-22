@@ -19,6 +19,7 @@ All notable changes to this project are recorded here. The format follows
 - The `Geofence` filter: named circles and polygons, inside, outside, enter and
   exit.
 - `Intake.WaitForLongestSeconds` for feeds that send no block status.
+- `HTTPServer.Tracks`: each aircraft's positions, kept and served as GeoJSON.
 
 ### Changed
 

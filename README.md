@@ -283,6 +283,15 @@ sets the time zone for `formatTime`. In a JSON payload, write values with
 `/events`. There is no login, so keep it on loopback. `LogFormat: json` writes
 one JSON object per log line.
 
+`HTTPServer.Tracks: true` also keeps every position, from a message or an ADS-B
+annotator, in the database. `/api/tracks` lists the aircraft, and
+`/api/tracks/N00001` (tail code or ICAO address) gives one as GeoJSON, which
+most map programs open. A gap of over an hour starts a new line, and a position
+the aircraft could not have reached at 700 knots is left out. Positions are
+deleted when messages are. Without a database they are kept for a day, or until
+the program stops. Many are reported by the aircraft itself and are not checked
+beyond that.
+
 # Colors
 
 Colors for log messages should follow the general guide below to help with

@@ -180,6 +180,7 @@ func startQueue(ctx context.Context) (*messageQueue, error) {
 		return nil, err
 	}
 	p.feed = feed
+	p.tracks = config.ACARSProcessorSettings.HTTPServer.Tracks
 	startWorkers(ctx, &q.running, q.messages, p.process)
 	q.running.Go(func() { pruneLoop(ctx) })
 	q.running.Go(func() { digestLoop(ctx, q.state, time.Now, sleepFor) })

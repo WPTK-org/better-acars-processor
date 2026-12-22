@@ -87,6 +87,8 @@ type pipeline struct {
 	noSend, noAnnotate bool
 	// nil without the HTTP server.
 	feed *messageFeed
+	// Set when positions are kept.
+	tracks bool
 }
 
 // pipelineStep is a step and the kinds of work it has.
@@ -179,6 +181,9 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 		finished.Add(1)
 	}
 	p.feed.publish(message.APMessage, stoppedStep, stoppedBy)
+	if p.tracks {
+		recordPosition(message.APMessage)
+	}
 	mt := GetAPMessageCommonFieldAsString(message.APMessage, "MessageText")
 	var textPreview string
 	if len(mt) > 0 {

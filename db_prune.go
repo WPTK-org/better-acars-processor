@@ -112,6 +112,11 @@ func pruneDatabase(ctx context.Context) error {
 			deleted += result.RowsAffected
 		}
 	}
+	if config.ACARSProcessorSettings.HTTPServer.Tracks {
+		if err := db.Where("at < ?", cutoff.UnixMilli()).Delete(&TrackPoint{}).Error; err != nil {
+			return err
+		}
+	}
 	if deleted > 0 {
 		log.Info(Content("Deleted %d messages older than %d days", deleted, days))
 	}
