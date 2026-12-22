@@ -29,7 +29,7 @@ var crcReversedTable, crcTable = func() (reversed, straight [256]uint16) {
 func crcSDLCReversed(data string) int {
 	c := uint16(0xffff)
 	for _, unit := range utf16.Encode([]rune(data)) {
-		c = c>>8 ^ crcReversedTable[byte(c)^byte(unit)]
+		c = c>>8 ^ crcReversedTable[byte(c&0xff)^byte(unit&0xff)]
 	}
 	c = ^c
 	return int((c&15)<<12 | (c>>4&15)<<8 | (c>>8&15)<<4 | c>>12)
@@ -39,7 +39,7 @@ func crcSDLCReversed(data string) int {
 func crcGenibus(data string) int {
 	c := uint16(0xffff)
 	for _, unit := range utf16.Encode([]rune(data)) {
-		c = c<<8 ^ crcTable[byte(c>>8)^byte(unit)]
+		c = c<<8 ^ crcTable[byte(c>>8)^byte(unit&0xff)]
 	}
 	return int(^c)
 }
