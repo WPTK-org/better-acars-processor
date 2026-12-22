@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	// Named time zones must work in small containers and on Windows.
@@ -21,6 +22,7 @@ var (
 	config          = Config{}
 	db              = new(gorm.DB)
 	configFilePath  = defaultConfigPath
+	logFilePath     string
 	CompiledRegexes = PrecompiledRegex{}
 
 	// Set at build time with -ldflags "-X main.version=... -X main.commit=... -X main.date=...".
@@ -34,6 +36,7 @@ func main() {
 	var generateSchema, interactive, showVersion, check bool
 	// flags declaration using flag package
 	flag.StringVar(&configFilePath, "c", configFilePath, "Config file path. Without it, config.yaml in the working folder, or else beside the program.")
+	flag.StringVar(&logFilePath, "log", "", "Write the log to this file instead of standard error. A Windows service without it writes better-acars-processor.log beside the config file.")
 	flag.BoolVar(&generateSchema, "s", false, "Generate schema.json, config_all_options.yaml and default_fields.md, then exit. Run from the root of the source code.")
 	flag.BoolVar(&interactive, "i", false, "Interactive - read from STDIN only.")
 	flag.BoolVar(&check, "check", false, "Check the config without starting anything, then exit (78 if it cannot be used). With -s, check the generated files instead of writing them.")
@@ -67,7 +70,34 @@ func main() {
 		os.Exit(checkConfig(os.Stdout))
 	}
 
+	serveWith := func(ctx context.Context) int { return serve(ctx, interactive) }
+	if code, isService := runAsService(serveWith); isService {
+		os.Exit(code)
+	}
+	os.Exit(serveWith(context.Background()))
+}
+
+// serve runs the program until a signal or the end of parent, and returns the
+// exit code.
+func serve(parent context.Context, interactive bool) int {
+	if logFilePath != "" {
+		file, err := openLogFile(logFilePath)
+		if err != nil {
+			log.Error(Attention("unable to open the log file: %v", err))
+			return 1
+		}
+		defer func() { _ = file.Close() }()
+		log.SetOutput(file)
+		// A crash is written there too, as a service has nowhere else.
+		if err := debug.SetCrashOutput(file, debug.CrashOptions{}); err != nil {
+			log.Warn(Attention("crashes will not be logged: %v", err))
+		}
+	}
 	warnings, err := LoadConfig()
+	if logFilePath != "" {
+		// No escape codes in a file.
+		config.ACARSProcessorSettings.ColorOutput = new(bool)
+	}
 	ConfigureLogging()
 	// A quiet LogLevel must not hide why the program will not start.
 	if err != nil {
@@ -78,7 +108,7 @@ func main() {
 	}
 	if err != nil {
 		log.Error(Attention("%s", err))
-		os.Exit(exitConfig)
+		return exitConfig
 	}
 	log.Info(Content("better-acars-processor %s (commit %s, built %s)", version, commit, date))
 	if config.ACARSProcessorSettings.ProfilingPort != 0 {
@@ -89,7 +119,7 @@ func main() {
 		}()
 	}
 	// Cancelled on the first signal from the OS, which stops the intake.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	// Cancelled later, for work that does not finish in time.
 	work, cancelWork := context.WithCancel(context.Background())
@@ -108,8 +138,10 @@ func main() {
 		}, nil
 	})
 	if err != nil {
-		log.Fatal(Attention("unable to start: %s", err))
+		log.Error(Attention("unable to start: %s", err))
+		return 1
 	}
+	return 0
 }
 
 // checkConfig loads the config, prints what is wrong with it and returns the
