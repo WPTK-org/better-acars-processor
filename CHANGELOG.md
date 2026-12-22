@@ -31,6 +31,9 @@ All notable changes to this project are recorded here. The format follows
   and a container image. `latest` moves only for the highest stable version,
   never for a prerelease or an older release. Malformed tags, and tags on commits that are not on main, are rejected.
 - Dependabot for Go modules, Docker and GitHub Actions.
+- GitHub Actions lockfile (`.github/workflows/actions.lock`) pinning every
+  action, direct and transitive, to a commit. Pull requests check that it covers
+  every workflow, and the nightly workflow verifies it against GitHub.
 - `SECURITY.md`, `UPGRADING.md`, issue forms and a pull request template.
 - README notice of modification, privacy and legal notice, and a
   "Differences from upstream" section.
