@@ -4,7 +4,9 @@ A language model can do two jobs in a step. Both are off until you configure
 them.
 
 - `Filter.LLM` keeps the messages that match what you describe. It runs after
-  `Filter.Builtin`, so cheap filters spare the model most of the traffic.
+  `Filter.Builtin` and `Filter.Geofence`, so cheap filters spare the model most
+  of the traffic. `Filter.Cooldown` runs after it and counts only what it keeps.
+  A message the cooldown would drop anyway is not sent to the model.
 - `Annotate.LLM` explains, translates, extracts or scores a message. It runs
   after the other annotators.
 
@@ -183,6 +185,17 @@ logged with a hint.
 
 All but Ollama on your own machine also need `APIKey` and
 `MessageTextLeavesThisMachine: true`.
+
+## Redaction and public receivers
+
+[Redaction](configuration.md#redaction) removes every field a model wrote, under
+both names, so a redacted post carries no summary or extracted value. A model
+asked in a step after a redacting one is sent only the masked text, and what it
+adds is not sent to a `Public` receiver unless that step or a later one redacts
+again, or the receiver sets `AllowUnredactedPublic: true`.
+
+With `SkipRemainingFilters`, a message kept without a verdict does not skip the
+later filters.
 
 ## Prompts and privacy
 
