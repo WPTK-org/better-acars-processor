@@ -442,6 +442,8 @@ func (p PublicPosting) unredactedPublic() bool {
 }
 
 type ReceiverStep struct {
+	// Send messages through an Apprise API server, which can notify many services.
+	Apprise AppriseReceiver
 	// Send messages to a Discord channel using a webhook created from that channel.
 	Discord DiscordReceiver
 	// Pass each message on, as the decoder wrote it, over TCP or UDP.

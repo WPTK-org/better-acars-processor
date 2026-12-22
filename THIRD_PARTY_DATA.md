@@ -3,6 +3,12 @@
 Services this program can use, with their credit. Each is used only when you
 configure it, under its own terms.
 
+## Apprise
+
+The `Apprise` receiver sends to an [Apprise API](https://github.com/caronc/apprise-api)
+server that you run, which passes messages on to the services
+[Apprise](https://github.com/caronc/apprise) supports.
+
 ## Airframes
 
 [Airframes](https://airframes.io) collects ACARS and VDL messages that

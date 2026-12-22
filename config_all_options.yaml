@@ -447,6 +447,34 @@ Steps:
                 - ADSBExchangeAnnotator.TotalAircraftResults
       # Send the message to one or more receivers in this step
       Send:
+        # Send messages through an Apprise API server, which can notify many services.
+        Apprise:
+            # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.
+            Public: false
+            # Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.
+            AllowUnredactedPublic: false
+            # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
+            Delay: 0s
+            # Address of your Apprise API server (https://github.com/caronc/apprise-api). It asks for no password unless you set one up, so keep it on an internal network.
+            URL: http://apprise:8000
+            # Name of a configuration saved on the server. Set this or URLs, not both.
+            ConfigKey: acars
+            # Apprise URLs to notify, when the server holds no configuration for them. See https://appriseit.com
+            URLs: []
+            # Only notify the entries of the saved configuration that have these tags.
+            Tag: ""
+            # Format of the body. With html, the text of the message is escaped.
+            Format: text
+            # Kind of notification.
+            Type: info
+            # User name, if the server or a proxy in front of it asks for one.
+            Username: ""
+            # Password that goes with Username.
+            Password: ""
+            # Go template for the title. Unset sends none.
+            TitleGoTemplate: ACARS message
+            # Go template for the message. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`. Unset sends the tail code and the text.
+            BodyGoTemplate: 'New message from aircraft! Message is: {{ index . "ACARSProcessor.MessageText" }}'
         # Send messages to a Discord channel using a webhook created from that channel.
         Discord:
             # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.

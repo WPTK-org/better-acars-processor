@@ -338,6 +338,95 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "AppriseReceiver": {
+      "properties": {
+        "Public": {
+          "type": "boolean",
+          "description": "Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.",
+          "default": false
+        },
+        "AllowUnredactedPublic": {
+          "type": "boolean",
+          "description": "Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.",
+          "default": false
+        },
+        "Delay": {
+          "type": "string",
+          "description": "How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.",
+          "default": "0s",
+          "examples": [
+            "5m"
+          ]
+        },
+        "URL": {
+          "type": "string",
+          "description": "Address of your Apprise API server (https://github.com/caronc/apprise-api). It asks for no password unless you set one up, so keep it on an internal network.",
+          "examples": [
+            "http://apprise:8000"
+          ]
+        },
+        "ConfigKey": {
+          "type": "string",
+          "description": "Name of a configuration saved on the server. Set this or URLs, not both.",
+          "examples": [
+            "acars"
+          ]
+        },
+        "URLs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Apprise URLs to notify, when the server holds no configuration for them. See https://appriseit.com"
+        },
+        "Tag": {
+          "type": "string",
+          "description": "Only notify the entries of the saved configuration that have these tags."
+        },
+        "Format": {
+          "type": "string",
+          "enum": [
+            "text",
+            "markdown",
+            "html"
+          ],
+          "description": "Format of the body. With html, the text of the message is escaped.",
+          "default": "text"
+        },
+        "Type": {
+          "type": "string",
+          "enum": [
+            "info",
+            "success",
+            "warning",
+            "failure"
+          ],
+          "description": "Kind of notification.",
+          "default": "info"
+        },
+        "Username": {
+          "type": "string",
+          "description": "User name, if the server or a proxy in front of it asks for one."
+        },
+        "Password": {
+          "type": "string",
+          "description": "Password that goes with Username."
+        },
+        "TitleGoTemplate": {
+          "type": "string",
+          "description": "Go template for the title. Unset sends none."
+        },
+        "BodyGoTemplate": {
+          "type": "string",
+          "description": "Go template for the message. Insert fields like this: `{{ index . \"ACARSProcessor.TailCode\" }}`. Unset sends the tail code and the text."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "URL"
+      ]
+    },
     "BuiltinFilter": {
       "properties": {
         "FilterOnFailure": {
@@ -1392,6 +1481,10 @@
     },
     "ReceiverStep": {
       "properties": {
+        "Apprise": {
+          "$ref": "#/$defs/AppriseReceiver",
+          "description": "Send messages through an Apprise API server, which can notify many services."
+        },
         "Discord": {
           "$ref": "#/$defs/DiscordReceiver",
           "description": "Send messages to a Discord channel using a webhook created from that channel."

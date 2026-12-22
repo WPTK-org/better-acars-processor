@@ -106,14 +106,7 @@ func fitStatus(status string, limit int) string {
 // withoutMentions copies m with a zero-width space after every @ in its text,
 // so that what came over the radio cannot mention an account.
 func withoutMentions(m APMessage) APMessage {
-	safe := APMessage{}
-	for key, value := range m {
-		if text, ok := value.(string); ok {
-			value = strings.ReplaceAll(text, "@", "@\u200b")
-		}
-		safe[key] = value
-	}
-	return safe
+	return mapText(m, func(text string) string { return strings.ReplaceAll(text, "@", "@\u200b") })
 }
 
 // client is a client of the server that lets our own retries handle limits.

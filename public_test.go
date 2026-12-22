@@ -11,6 +11,7 @@ import (
 func TestPublicReceiverNeedsAllowUnredactedPublic(t *testing.T) {
 	for receiver, block := range map[string]string{
 		"Discord":   `URL: http://example.invalid`,
+		"Apprise":   `URL: http://example.invalid`,
 		"Webhook":   `URL: http://example.invalid`,
 		"Mastodon":  `Server: http://example.invalid, AccessToken: made-up`,
 		"NewRelic":  `APIKey: made-up`,
