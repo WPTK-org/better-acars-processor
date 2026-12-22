@@ -204,7 +204,10 @@ code, ICAO address or callsign: see
 `ACARSProcessorSettings.ReferenceDataDirectory`, by default `reference-data`
 beside the config file, so on the data volume in the container. It needs about
 100 MB of disk. A download that fails changes nothing, and until the first one
-works those annotators add nothing. See [the settings below](#reference-data-and-lookups).
+works those annotators add nothing. A file that looks cut short is refused the
+same way: one with fewer than 100,000 aircraft, or with under four fifths of
+those in use. If the source really has shrunk that much, delete the saved copy
+and restart. See [the settings below](#reference-data-and-lookups).
 
 ### Reference data and lookups
 

@@ -19,11 +19,17 @@ func faaZip(t *testing.T, masterHeader string) []byte {
 // faaZipOf is faaZip with the given lines of aircraft.
 func faaZipOf(t *testing.T, masterHeader, aircraft string) []byte {
 	t.Helper()
+	return faaZipWith(t, masterHeader, aircraft, "XYZ0001,MADE UP WORKS   ,JET 1   ,4,\r\n")
+}
+
+// faaZipWith is faaZipOf with the given lines of models.
+func faaZipWith(t *testing.T, masterHeader, aircraft, models string) []byte {
+	t.Helper()
 	var b bytes.Buffer
 	w := zip.NewWriter(&b)
 	for name, text := range map[string]string{
 		"MASTER.txt":  "\ufeff" + masterHeader + "\r\n" + aircraft,
-		"ACFTREF.txt": "\ufeffCODE,MFR,MODEL,TYPE-ACFT,\r\nXYZ0001,MADE UP WORKS   ,JET 1   ,4,\r\n",
+		"ACFTREF.txt": "\ufeffCODE,MFR,MODEL,TYPE-ACFT,\r\n" + models,
 	} {
 		f, err := w.Create(name)
 		if err == nil {
@@ -39,9 +45,42 @@ func faaZipOf(t *testing.T, masterHeader, aircraft string) []byte {
 	return b.Bytes()
 }
 
+// smallFiles lets a test use files of a few invented aircraft.
+func smallFiles(t *testing.T) {
+	t.Helper()
+	faa, aircraftDB := faaMinAircraft, aircraftDBMinAircraft
+	faaMinAircraft, aircraftDBMinAircraft = 1, 1
+	t.Cleanup(func() { faaMinAircraft, aircraftDBMinAircraft = faa, aircraftDB })
+}
+
+// A file that is cut short, or holds no usable aircraft, is refused.
+func TestFAARefusesAPartialFile(t *testing.T) {
+	smallFiles(t)
+	row := "1AB,123,XYZ0001,A MADE UP PERSON,1 SECRET STREET,NOWHERE,ZZ,1999,4,ABC123,\r\n"
+	for name, tc := range map[string]struct {
+		file    []byte
+		min     int
+		message string
+	}{
+		"no address": {faaZipOf(t, faaTestHeader, strings.Replace(row, "ABC123", "", 1)), 1, "too few aircraft"},
+		"too few":    {faaZipOf(t, faaTestHeader, row), 2, "too few aircraft"},
+		"no models":  {faaZipWith(t, faaTestHeader, row, ""), 1, "no models"},
+	} {
+		faaMinAircraft = tc.min
+		path := filepath.Join(t.TempDir(), "registry.zip")
+		if err := os.WriteFile(path, tc.file, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readFAA(path, false); err == nil || !strings.Contains(err.Error(), tc.message) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 const faaTestHeader = "N-NUMBER,SERIAL NUMBER,MFR MDL CODE,NAME,STREET,CITY,STATE,YEAR MFR,TYPE AIRCRAFT,MODE S CODE HEX,"
 
 func TestFAA(t *testing.T) {
+	smallFiles(t)
 	useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{ReferenceDataDirectory: t.TempDir()}})
 	file := faaZip(t, faaTestHeader)
 	f := newFakeServer(t)
@@ -97,6 +136,7 @@ func TestFAAMissingColumn(t *testing.T) {
 
 // A quote is a character like any other: it must not swallow the rows after it.
 func TestFAAQuotes(t *testing.T) {
+	smallFiles(t)
 	path := filepath.Join(t.TempDir(), "registry.zip")
 	rows := "1AB,123,XYZ0001,\"A MADE UP,1 SECRET STREET,NOWHERE,ZZ,1999,4,ABC123,\r\n" +
 		"2AB,124,XYZ0001,ANOTHER,\"2 SECRET STREET,NOWHERE,ZZ,2000,4,ABC124,\r\n" +

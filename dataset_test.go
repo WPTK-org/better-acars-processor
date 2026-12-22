@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -141,6 +142,38 @@ func TestRefTable(t *testing.T) {
 		}
 		if got != tc.want {
 			t.Errorf("find(%q, %q) = %q, want %q", tc.icao, tc.reg, got, tc.want)
+		}
+	}
+}
+
+type countedData int
+
+func (n *countedData) size() int { return int(*n) }
+
+// A file with far fewer aircraft than the one in use is taken for a broken one.
+func TestDatasetRefusesALargeShrink(t *testing.T) {
+	useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{ReferenceDataDirectory: t.TempDir()}})
+	reply := "100"
+	f := newFakeServer(t)
+	f.respond = func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, reply) }
+	d := startDataset(testSource(f.URL), func(path string) (*countedData, error) {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		n, err := strconv.Atoi(string(b))
+		return (*countedData)(&n), err
+	})
+	waitFor(t, "the first download", func() bool { return d.get() != nil })
+	_ = d.Close()
+	for _, tc := range []struct {
+		reply string
+		kept  countedData
+	}{{"79", 100}, {"80", 80}, {"200", 200}} {
+		reply = tc.reply
+		err := d.download(t.Context())
+		if *d.get() != tc.kept || readFile(t, d.path) != strconv.Itoa(int(tc.kept)) || (err == nil) != (tc.reply != "79") {
+			t.Errorf("%s: %v, in use %d", tc.reply, err, *d.get())
 		}
 	}
 }

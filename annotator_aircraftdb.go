@@ -3,7 +3,7 @@ package main
 import (
 	"bufio"
 	"compress/gzip"
-	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -18,6 +18,10 @@ const (
 	aircraftDBMaxBytes    = 64 << 20
 	aircraftDBMaxUnpacked = 256 << 20
 )
+
+// The fewest aircraft the database may hold: it has some 600,000. Tests lower
+// it.
+var aircraftDBMinAircraft = 100_000
 
 type AircraftDBAnnotator struct {
 	// Add the aircraft's registration, type and database flags from the tar1090-db aircraft database, which is downloaded once a week into the reference data folder. It takes about 30 MB of memory (40 with owners), and about 100 MB while it loads. See THIRD_PARTY_DATA.md.
@@ -125,8 +129,8 @@ func readAircraftDB(path string, owner bool) (*refTable, error) {
 	if err := lines.Err(); err != nil {
 		return nil, err
 	}
-	if len(table.byHex) == 0 {
-		return nil, errors.New("it holds no aircraft")
+	if n := table.size(); n < aircraftDBMinAircraft {
+		return nil, fmt.Errorf("it holds too few aircraft: %d, expected %d or more", n, aircraftDBMinAircraft)
 	}
 	table.index()
 	return table, nil

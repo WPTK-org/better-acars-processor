@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -24,6 +27,7 @@ func refMessage(icao, tail string) APMessage {
 }
 
 func TestAircraftDB(t *testing.T) {
+	smallFiles(t)
 	useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{ReferenceDataDirectory: t.TempDir()}})
 	file := gzipped(t, "000001;;;10;;;Only a remark;\nABC123;N00001;C680;1001;MADE UP JET;1999;A MADE UP PERSON;\n")
 	f := newFakeServer(t)
@@ -54,6 +58,18 @@ func TestAircraftDB(t *testing.T) {
 			t.Errorf("an unknown aircraft got %v", got)
 		}
 		s.close()
+	}
+}
+
+func TestAircraftDBRefusesAPartialFile(t *testing.T) {
+	smallFiles(t)
+	aircraftDBMinAircraft = 2
+	path := filepath.Join(t.TempDir(), "aircraft.csv.gz")
+	if err := os.WriteFile(path, gzipped(t, "ABC123;N00001;C680;00;MADE UP JET;1999;;\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readAircraftDB(path, false); err == nil || !strings.Contains(err.Error(), "too few aircraft") {
+		t.Errorf("%v", err)
 	}
 }
 

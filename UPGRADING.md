@@ -60,7 +60,9 @@ Everything here is off until you turn it on. See
   fields appear wherever a receiver sends every field.
 - `AircraftDB` and `FAA` download data while running, into
   `ReferenceDataDirectory` (by default `reference-data` beside the config file,
-  so `/data/reference-data` in the container, which must stay writable).
+  so `/data/reference-data` in the container, which must stay writable). A file
+  with fewer than 100,000 aircraft, such as a trimmed copy named in `URL`, is
+  refused.
 - `Airframes` sends a `Public` receiver no flight, origin or destination, and
   nothing else either unless `AllowPublicRepost` is set.
 - The program does not start with `OpenSky` on and a `Public` receiver, unless

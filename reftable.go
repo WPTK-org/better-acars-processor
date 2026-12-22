@@ -79,6 +79,18 @@ func nextLetter(b []byte) (byte, []byte) {
 	return 0, nil
 }
 
+// addressed counts the aircraft with an ICAO address.
+func (t *refTable) addressed() (n int) {
+	for _, e := range t.byHex {
+		if e.hex != 0 {
+			n++
+		}
+	}
+	return n
+}
+
+func (t *refTable) size() int { return t.addressed() }
+
 // index sorts the table, after the last add.
 func (t *refTable) index() {
 	slices.SortStableFunc(t.byHex, func(a, b refEntry) int { return cmp.Compare(a.hex, b.hex) })

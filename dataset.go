@@ -65,7 +65,25 @@ type dataset[T any] struct {
 	cancel  context.CancelFunc
 	done    chan struct{}
 	// When file was last read, for a source that is one.
-	read time.Time
+	loaded time.Time
+}
+
+// sized is data whose number of entries tells whether a new file is whole.
+type sized interface{ size() int }
+
+// read parses a new file, and refuses one with far fewer entries than what is
+// in use.
+func (d *dataset[T]) read(path string) (*T, error) {
+	data, err := d.parse(path)
+	if err != nil {
+		return nil, err
+	}
+	if had, ok := any(d.get()).(sized); ok && d.get() != nil {
+		if now := any(data).(sized).size(); now < had.size()*4/5 {
+			return nil, fmt.Errorf("it holds %d entries, far fewer than the %d in use", now, had.size())
+		}
+	}
+	return data, nil
 }
 
 // startDataset loads the copy on disk, if there is one, and keeps it fresh until
@@ -140,15 +158,15 @@ func (d *dataset[T]) update(ctx context.Context) (time.Duration, error) {
 		if err != nil {
 			return look, fmt.Errorf("cannot read the file: %w", errors.Unwrap(err))
 		}
-		if info.ModTime().Equal(d.read) {
+		if info.ModTime().Equal(d.loaded) {
 			return look, nil
 		}
-		data, err := d.parse(d.file)
+		data, err := d.read(d.file)
 		if err != nil {
 			return look, err
 		}
 		d.current.Store(data)
-		d.read = info.ModTime()
+		d.loaded = info.ModTime()
 		return look, nil
 	}
 	if info, err := os.Stat(d.path); err == nil && d.get() != nil {
@@ -217,7 +235,7 @@ func (d *dataset[T]) download(ctx context.Context) error {
 	case n > d.maxBytes:
 		return fmt.Errorf("the download is larger than %d bytes", d.maxBytes)
 	}
-	data, err := d.parse(tmp.Name())
+	data, err := d.read(tmp.Name())
 	if err != nil {
 		return fmt.Errorf("the download cannot be used: %w", err)
 	}

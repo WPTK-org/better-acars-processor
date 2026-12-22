@@ -23,6 +23,10 @@ const (
 	faaMaxUnpacked = 768 << 20
 )
 
+// The fewest aircraft with an address a registry file may hold: it has some
+// 300,000. Tests lower it.
+var faaMinAircraft = 100_000
+
 type FAAAnnotator struct {
 	// Add the make, model, year and state of US aircraft from the FAA's aircraft registry, which is downloaded once a day into the reference data folder. It takes about 25 MB of memory (35 with owners). See THIRD_PARTY_DATA.md.
 	Enabled bool `json:",omitempty" jsonschema:"required" default:"true"`
@@ -89,6 +93,8 @@ type faaData struct {
 	models map[string][2]string
 }
 
+func (d *faaData) size() int { return d.table.addressed() }
+
 type faaKey struct {
 	url, file string
 	owner     bool
@@ -127,6 +133,9 @@ func readFAA(path string, owner bool) (*faaData, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(data.models) == 0 {
+		return nil, errors.New("it holds no models")
+	}
 	// The owner's address is in this file too, and is never read.
 	columns := []string{"N-NUMBER", "MFR MDL CODE", "YEAR MFR", "STATE", "TYPE AIRCRAFT", "MODE S CODE HEX"}
 	if owner {
@@ -142,8 +151,8 @@ func readFAA(path string, owner bool) (*faaData, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(data.table.byHex) == 0 {
-		return nil, errors.New("it holds no aircraft")
+	if n := data.size(); n < faaMinAircraft {
+		return nil, fmt.Errorf("it holds too few aircraft: %d, expected %d or more", n, faaMinAircraft)
 	}
 	data.table.index()
 	return data, nil
