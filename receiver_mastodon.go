@@ -145,15 +145,19 @@ func (mr MastodonReceiver) Send(_ *store, d Delivery) (string, error) {
 		Visibility: mr.Visibility,
 	}
 	log.Debug(Aside("%s: calling receiver", mr.Name()))
-	ctx, cancel := context.WithTimeout(shutdownContext, 2*httpTimeout)
-	defer cancel()
 	if address, position := mr.mapFor(d.Message); address != "" {
-		if id, err := uploadMap(ctx, mstdn, address, position); err != nil {
+		// Its own limit, so that a slow map server cannot cost the post.
+		mapContext, done := context.WithTimeout(shutdownContext, mapTimeout)
+		id, err := uploadMap(mapContext, mstdn, address, position)
+		done()
+		if err != nil {
 			log.Warn(Attention("%s: posting without a map: %v", mr.Name(), err))
 		} else {
 			toot.MediaIDs = []mastodon.ID{id}
 		}
 	}
+	ctx, cancel := context.WithTimeout(shutdownContext, 2*httpTimeout)
+	defer cancel()
 	post, err := mstdn.PostStatus(ctx, &toot)
 	if err != nil {
 		return "", fmt.Errorf("posting failed, err: %w", redactError(err))

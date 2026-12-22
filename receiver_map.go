@@ -4,10 +4,15 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Largest map image fetched to be uploaded.
 const mapImageLimit = 8 << 20
+
+// Longest fetching a map and uploading it may take, shorter than the post's own
+// limit. Tests lower it.
+var mapTimeout = 10 * time.Second
 
 // StaticMap adds a map of where the aircraft is to a post.
 type StaticMap struct {

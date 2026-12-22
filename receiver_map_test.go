@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func positionMessage() APMessage {
@@ -85,5 +86,30 @@ func TestMapURLNeedsBothPlaces(t *testing.T) {
 	d := DiscordReceiver{StaticMap: StaticMap{MapURL: "https://example.invalid/{lat}"}}
 	if got := d.info().problems; len(got) != 1 {
 		t.Error(got)
+	}
+}
+
+// A map server that does not answer costs the post its map, not the post.
+func TestMastodonSlowMap(t *testing.T) {
+	old := mapTimeout
+	t.Cleanup(func() { mapTimeout = old })
+	mapTimeout = 100 * time.Millisecond
+	f := newFakeServer(t)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	f.respond = func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/map" {
+			<-release
+		}
+		_, _ = io.WriteString(w, `{"id":"1"}`)
+	}
+	mr := MastodonReceiver{Server: f.URL, PostGoTemplate: "made up",
+		StaticMap: StaticMap{MapURL: f.URL + "/map?lat={lat}&lon={lon}"}}
+	start := time.Now()
+	if err := send(mr, newStore(), positionMessage()); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("posted after %s", took)
 	}
 }
