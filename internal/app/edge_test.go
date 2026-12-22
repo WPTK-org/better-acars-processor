@@ -240,36 +240,45 @@ var routeRules = []route{
 // the source of this package: the mux cannot be asked for its routes.
 func registeredRoutes(t *testing.T) []string {
 	t.Helper()
-	files, err := parser.ParseDir(token.NewFileSet(), ".", func(info os.FileInfo) bool {
-		// The profiler is a server of its own, on loopback, with its own Host check.
-		return !strings.HasSuffix(info.Name(), "_test.go") && info.Name() != "profiling.go"
-	}, 0)
+	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var patterns []string
-	for _, pkg := range files {
-		for name, file := range pkg.Files {
-			ast.Inspect(file, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok || sel.Sel.Name != "HandleFunc" && sel.Sel.Name != "Handle" {
-					return true
-				}
-				recv, _ := sel.X.(*ast.Ident)
-				lit, _ := call.Args[0].(*ast.BasicLit)
-				if recv == nil || recv.Name != "mux" || lit == nil || lit.Kind != token.STRING {
-					t.Errorf("%s: a route is registered in a way this test cannot read: use mux.HandleFunc with a string", name)
-					return true
-				}
-				pattern, _ := strconv.Unquote(lit.Value)
-				patterns = append(patterns, pattern)
-				return true
-			})
+	fset := token.NewFileSet()
+	var files []*ast.File
+	for _, entry := range entries {
+		name := entry.Name()
+		// The profiler is a server of its own, on loopback, with its own Host check.
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || name == "profiling.go" {
+			continue
 		}
+		file, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, file)
+	}
+	var patterns []string
+	for _, file := range files {
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "HandleFunc" && sel.Sel.Name != "Handle" {
+				return true
+			}
+			recv, _ := sel.X.(*ast.Ident)
+			lit, _ := call.Args[0].(*ast.BasicLit)
+			if recv == nil || recv.Name != "mux" || lit == nil || lit.Kind != token.STRING {
+				t.Errorf("%s: a route is registered in a way this test cannot read: use mux.HandleFunc with a string", fset.Position(call.Pos()))
+				return true
+			}
+			pattern, _ := strconv.Unquote(lit.Value)
+			patterns = append(patterns, pattern)
+			return true
+		})
 	}
 	slices.Sort(patterns)
 	return patterns

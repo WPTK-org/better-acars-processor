@@ -323,7 +323,7 @@ func TestServerEdge(t *testing.T) {
 	program := buildProgram(t, dir)
 	empty := t.TempDir()
 	address, logs := startServer(t, empty, program, "-c", filepath.Join(empty, "config.yaml"))
-	ask := func(path, host string) (*http.Response, string) {
+	ask := func(path, host string) (int, http.Header, string) {
 		req, _ := http.NewRequest("GET", "http://"+address+path, nil)
 		if host != "" {
 			req.Host = host
@@ -334,19 +334,19 @@ func TestServerEdge(t *testing.T) {
 		}
 		body, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
-		return resp, string(body)
+		return resp.StatusCode, resp.Header, string(body)
 	}
-	if resp, body := ask("/api/messages", ""); resp.StatusCode != http.StatusUnauthorized || strings.Contains(body, "[") {
-		t.Errorf("/api/messages without a login: %d %s", resp.StatusCode, body)
+	if status, _, body := ask("/api/messages", ""); status != http.StatusUnauthorized || strings.Contains(body, "[") {
+		t.Errorf("/api/messages without a login: %d %s", status, body)
 	}
-	if resp, body := ask("/healthz", ""); resp.StatusCode != http.StatusOK || body != "ok\n" {
-		t.Errorf("/healthz: %d %q", resp.StatusCode, body)
+	if status, _, body := ask("/healthz", ""); status != http.StatusOK || body != "ok\n" {
+		t.Errorf("/healthz: %d %q", status, body)
 	}
-	if resp, _ := ask("/healthz", "evil.example"); resp.StatusCode != http.StatusMisdirectedRequest {
-		t.Errorf("a foreign Host: %d", resp.StatusCode)
+	if status, _, _ := ask("/healthz", "evil.example"); status != http.StatusMisdirectedRequest {
+		t.Errorf("a foreign Host: %d", status)
 	}
-	resp, _ := ask("/api/session", "")
-	if !strings.Contains(resp.Header.Get("Content-Security-Policy"), "require-trusted-types-for 'script'") || resp.Header.Get("X-Content-Type-Options") != "nosniff" {
-		t.Errorf("headers %v", resp.Header)
+	_, header, _ := ask("/api/session", "")
+	if !strings.Contains(header.Get("Content-Security-Policy"), "require-trusted-types-for 'script'") || header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("headers %v", header)
 	}
 }

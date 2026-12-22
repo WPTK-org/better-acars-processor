@@ -143,3 +143,23 @@ func TestLimiterLocalIsNotHeldByTheGlobalWindow(t *testing.T) {
 		t.Errorf("%d failures in the global window, want %d", n, globalFreeTries)
 	}
 }
+
+// A local try that turns out right must not give back a remote failure that
+// happens to carry the same time: a coarse clock (Windows) makes that common.
+func TestLimiterRefundOfLocalTryKeepsRemoteFailures(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	l := newLimiter(func() time.Time { return now })
+	for i := 0; i < globalFreeTries; i++ {
+		if _, _, ok := l.reserve(fmt.Sprintf("client-%d", i), false); !ok {
+			t.Fatalf("try %d was refused", i+1)
+		}
+	}
+	tk, _, ok := l.reserve("local", true)
+	if !ok {
+		t.Fatal("a local try was refused")
+	}
+	l.refund(tk)
+	if n := len(l.globalFails); n != globalFreeTries {
+		t.Errorf("%d failures in the global window after a local refund, want %d", n, globalFreeTries)
+	}
+}
