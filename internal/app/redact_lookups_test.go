@@ -34,6 +34,15 @@ func TestRedactHidesWhatLookupsReturn(t *testing.T) {
 		return annotators.AnnotateStep{Airframes: annotators.AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL,
 			SelectedFields: []string{"AirframesAnnotator.TypeCode"}}}
 	}
+	airframesReplies := func(t *testing.T, messages string) annotators.AnnotateStep {
+		f := testutil.NewFakeServer(t)
+		f.Respond = func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/messages" {
+				_, _ = io.WriteString(w, messages)
+			}
+		}
+		return annotators.AnnotateStep{Airframes: annotators.AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}}
+	}
 	adsb := func(t *testing.T, body string) string {
 		f := testutil.NewFakeServer(t)
 		f.Respond = func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, body) }
@@ -79,6 +88,47 @@ func TestRedactHidesWhatLookupsReturn(t *testing.T) {
 				}}}
 			},
 			"SHIP DQYYY AS BAW 7QK OK", []string{"DQYYY", "7QK"},
+		},
+		"Airframes flight that does not match": {
+			core.ACARSMessage{ICAO: "A1B2C3", FlightNumber: "AA0042"},
+			func(t *testing.T) annotators.AnnotateStep {
+				return airframesReplies(t, `[{"flight":{"flight":"SWA6TR"}},{"flight":{"flight":"AA42","origin":1}}]`)
+			},
+			"WAS SWA 6TR OK", []string{"6TR"},
+		},
+		"Airframes flights partly decoded": {
+			core.ACARSMessage{ICAO: "A1B2C3", FlightNumber: "AA0042"},
+			func(t *testing.T) annotators.AnnotateStep {
+				return airframesReplies(t, `[{"flight":{"flight":"SWA6TR","flightIata":7}}]`)
+			},
+			"WAS SWA 6TR OK", []string{"6TR"},
+		},
+		"ADS-B Exchange partly decoded": {
+			core.ACARSMessage{ICAO: "A1B2C3"},
+			func(t *testing.T) annotators.AnnotateStep {
+				old := annotators.Adsbapiv2
+				annotators.Adsbapiv2 = adsb(t, `{"ac":[{"hex":"a1b2c3","r":"DQYYY","flight":"BAW7QK ","t":5}]}`) + "/v2/%s"
+				t.Cleanup(func() { annotators.Adsbapiv2 = old })
+				return annotators.AnnotateStep{ADSB: annotators.ADSBExchangeAnnotator{APIKey: "made-up"}}
+			},
+			"SHIP DQYYY AS BAW 7QK OK", []string{"DQYYY", "7QK"},
+		},
+		"tar1090 entry partly decoded": {
+			core.ACARSMessage{ICAO: "A1B2C3"},
+			func(t *testing.T) annotators.AnnotateStep {
+				return annotators.AnnotateStep{Tar1090: annotators.Tar1090Annotator{URL: adsb(t,
+					`{"aircraft":[{"hex":"a1b2c3","r":"DQYYY","flight":"BAW7QK","t":5},{"hex":"d4e5f6","r":"DQXXX","t":5}]}`)}}
+			},
+			"SHIP DQYYY AS BAW 7QK OK", []string{"DQYYY", "7QK"},
+		},
+		"provider entry partly decoded": {
+			core.ACARSMessage{AircraftTailCode: "DQZZZ"},
+			func(t *testing.T) annotators.AnnotateStep {
+				return annotators.AnnotateStep{ADSBProviders: annotators.ADSBProvidersAnnotator{Providers: []annotators.ADSBProvider{
+					{Name: annotators.ProviderTar1090, URL: adsb(t, `{"aircraft":[{"hex":"a1b2c3","r":"DQZZZ","t":5}]}`)},
+				}}}
+			},
+			"CODE A1B2C3 OK", []string{"A1B2C3"},
 		},
 		"watchlist row": {
 			core.ACARSMessage{ICAO: "A1B2C3"},

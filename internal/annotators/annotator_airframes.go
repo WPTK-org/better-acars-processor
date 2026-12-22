@@ -262,13 +262,20 @@ func (a AirframesAnnotator) route(s *core.Store, icao string, m core.APMessage) 
 		Flight *airframesFlight `json:"flight"`
 	}
 	query := "icao=" + icao + "&timeframe=last-6-hours&limit=10"
-	if err := a.Get(s, airframesRouteLifetime, query, &recent, "v1", "messages"); err != nil {
+	err := a.Get(s, airframesRouteLifetime, query, &recent, "v1", "messages")
+	// Every flight of this aircraft is hidden, whichever has the route, also of
+	// a reply that is only partly read.
+	for _, message := range recent {
+		if f := message.Flight; f != nil {
+			core.NoteIdentities(m, core.Identity{Flight: f.Flight}, core.Identity{Flight: f.ICAO}, core.Identity{Flight: f.IATA})
+		}
+	}
+	if err != nil {
 		return airframesFlight{}, err
 	}
-	var found *airframesFlight
 	for _, message := range recent {
 		f := message.Flight
-		if f == nil {
+		if f == nil || f.Origin == "" && f.Destination == "" {
 			continue
 		}
 		matches := false
@@ -277,19 +284,11 @@ func (a AirframesAnnotator) route(s *core.Store, icao string, m core.APMessage) 
 				matches = matches || theirs != "" && flightNumber(theirs) == form
 			}
 		}
-		if !matches {
-			continue
-		}
-		// Every form of this flight is hidden, with a route or without.
-		core.NoteIdentities(m, core.Identity{Flight: f.Flight}, core.Identity{Flight: f.ICAO}, core.Identity{Flight: f.IATA})
-		if found == nil && (f.Origin != "" || f.Destination != "") {
-			found = f
+		if matches {
+			return *f, nil
 		}
 	}
-	if found == nil {
-		return airframesFlight{}, nil
-	}
-	return *found, nil
+	return airframesFlight{}, nil
 }
 
 // instruction finds, among the aircraft's recent CPDLC messages, the ground's

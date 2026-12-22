@@ -230,18 +230,26 @@ func looseFinders(airline, number string) (finders []finder) {
 	return finders
 }
 
+// Longer than any registration or callsign. A longer value, which a service
+// could send, is none and is not made into a pattern.
+const longestIdentifier = 20
+
 // identifierFinders finds the message's own tail code, flight number and
 // address however they are written in the text. The loose ones find the flight
 // number split in other ways, on its own or without its letters; they lean to
 // hiding too much.
 func identifierFinders(tail, flight, icao string) (finders, loose []finder) {
-	if t := core.NormalizeAircraftRegistration(tail); len(t) >= 3 {
+	if t := core.NormalizeAircraftRegistration(tail); len(t) >= 3 && len(t) <= longestIdentifier {
 		finders = append(finders, matching(spaced(t)))
 	}
 	if i := core.ICAOAddress(icao); i != "" {
 		finders = append(finders, matching(i))
 	}
 	f := core.UpperTrimmed(flight)
+	// Zeros alone are no flight number, and would hide every run of them.
+	if len(f) > longestIdentifier || strings.Trim(f, "0 ") == "" {
+		f = ""
+	}
 	if len(f) >= 3 {
 		finders = append(finders, matching(regexp.QuoteMeta(f)))
 	}
@@ -253,9 +261,17 @@ func identifierFinders(tail, flight, icao string) (finders, loose []finder) {
 		if len(parts[2]) >= 3 {
 			finders = append(finders, numberRun(parts[2]))
 		}
-		loose = looseFinders(parts[1], parts[2])
+		// The number starts with 0 only if it is all zeros.
+		if parts[2][0] != '0' {
+			loose = looseFinders(parts[1], parts[2])
+		}
 	} else if bare := bareNumber.FindStringSubmatch(f); bare != nil {
-		loose = looseFinders("", bare[1])
+		if bare[1][0] != '0' {
+			loose = looseFinders("", bare[1])
+		}
+	} else if len(f) >= 3 {
+		// A callsign of another shape, with gaps in it.
+		finders = append(finders, matching(spaced(f)))
 	}
 	return finders, loose
 }
