@@ -27,12 +27,15 @@ var httpClient = &http.Client{
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		// A 301, 302 or 303 turns a POST into a GET and drops the body, so
 		// return the redirect itself, which then counts as a failed call.
-		if req.Method != via[0].Method {
+		// A redirect to another host is returned the same way.
+		if req.Method != via[0].Method || req.URL.Host != via[0].URL.Host {
 			return http.ErrUseLastResponse
 		}
 		if len(via) >= 10 {
 			return errors.New("stopped after 10 redirects")
 		}
+		// The path or query of the last URL may hold a secret.
+		req.Header.Del("Referer")
 		return nil
 	},
 }

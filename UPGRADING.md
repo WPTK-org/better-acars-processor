@@ -21,6 +21,8 @@ The tagged commit must be on `main`. Release notes are in
   Failures that were silent before will show up in the log.
 - A webhook or lookup address that answers a POST with a 301, 302 or 303
   redirect is a failure. Put the final address in the config.
+- A redirect to a different host (or port) is not followed and is a failure.
+  Followed redirects carry no `Referer`.
 - Errors and debug logs show only the host of a URL, and reply bodies are no
   longer logged.
 - One failing receiver no longer stops the others.

@@ -228,3 +228,39 @@ func captureLogs(t *testing.T) *strings.Builder {
 	t.Cleanup(func() { log.SetOutput(out); log.SetLevel(level) })
 	return b
 }
+
+// A redirect may not send a request, and its headers, to another host, and no
+// followed redirect tells where it came from.
+func TestRedirects(t *testing.T) {
+	other := newFakeServer(t)
+	f := newFakeServer(t)
+	f.respond = func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/away":
+			http.Redirect(w, r, other.URL+"/landed", http.StatusTemporaryRedirect)
+		case "/here":
+			http.Redirect(w, r, "/landed", http.StatusTemporaryRedirect)
+		}
+	}
+	get := func(path string) error {
+		req, err := newRequest("GET", f.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = doRequest(req, replyLimit)
+		return err
+	}
+	if err := get("/away"); err == nil || !strings.Contains(err.Error(), "307") {
+		t.Errorf("to another host: error = %v, want one naming the 307", err)
+	}
+	if n := len(other.all()); n != 0 {
+		t.Errorf("the other host got %d requests", n)
+	}
+	if err := get("/here"); err != nil {
+		t.Fatal(err)
+	}
+	seen := f.all()
+	if last := seen[len(seen)-1]; last.Path != "/landed" || last.Header.Get("Referer") != "" {
+		t.Errorf("followed to %s with Referer %q", last.Path, last.Header.Get("Referer"))
+	}
+}
