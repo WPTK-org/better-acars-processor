@@ -15,6 +15,7 @@ require (
 	github.com/newrelic/newrelic-telemetry-sdk-go v0.8.1
 	github.com/sirupsen/logrus v1.10.2
 	github.com/tidwall/words v0.0.0-20181116223016-6463671b7759
+	go.uber.org/goleak v1.3.0
 	gomodules.xyz/envsubst v0.2.0
 	gopkg.in/yaml.v3 v3.0.1
 	gorm.io/driver/mysql v1.6.0

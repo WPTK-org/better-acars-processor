@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	log "github.com/sirupsen/logrus"
+	"go.uber.org/goleak"
 )
 
 // Run `go test -update` to rewrite the golden files, then read the diff.
@@ -40,7 +41,8 @@ func TestMain(m *testing.M) {
 	if !testing.Verbose() {
 		log.SetOutput(io.Discard)
 	}
-	os.Exit(m.Run())
+	// Fails the run if a test leaves a goroutine behind.
+	goleak.VerifyTestMain(m)
 }
 
 // useConfig replaces the global config for one test.
