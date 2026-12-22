@@ -18,7 +18,7 @@ const (
 )
 
 type WeatherAnnotator struct {
-	// Add the latest METAR, from aviationweather.gov, for the message's destination: the one it names itself, else the one of the ADSBdb route (only while no receiver is Public), else the destination among those the Airports annotator found in the text: the one marked as such, else the second of two, else the only one. The airport's ICAO code is sent there. Put this annotator in the same step as those, or a later one.
+	// Add the latest METAR, from aviationweather.gov, for the message's destination: the one it names itself, else the one of the ADSBdb route (only while no receiver is Public), else the destination among those the Airports annotator found in the text: the one at its place after labels such as ORIG/DEST, else the one marked as such, else the second of two, else the only one, and none when that cannot be told. The airport's ICAO code is sent there. Put this annotator in the same step as those, or a later one.
 	Enabled bool `json:",omitempty" jsonschema:"required" default:"true"`
 	// Also add the forecast (TAF).
 	TAF bool `json:",omitempty" jsonschema:"default=false" default:"false"`
@@ -67,21 +67,68 @@ func (a WeatherAnnotator) samples() []any {
 }
 
 var (
-	// The airport after these is where the flight is going, or is not.
-	destinationMark = regexp.MustCompile(`(?::AA:|\bDEST(?:INATION)?\b[\s:/.=]*)([A-Z]{4})\b`)
-	elsewhereMark   = regexp.MustCompile(`(?::DA:|\b(?:ORIG(?:IN)?|DEP(?:ARTURE)?|ALTN|ALTERNATE)\b[\s:/.=]*)([A-Z]{4})\b`)
+	// The airport after these is where the flight is going, or is not. Three
+	// letters are an IATA code.
+	destinationMark = regexp.MustCompile(`(?::AA:|\bDEST(?:INATION)?\b[\s:/.=-]*)([A-Z]{3,4})\b`)
+	elsewhereMark   = regexp.MustCompile(`(?::DA:|\b(?:ORIG(?:IN)?|DEP(?:ARTURE)?|FROM|ALTN|ALTERNATE)\b[\s:/.=-]*)([A-Z]{3,4})\b`)
+	// Two or more labels in a row, such as ORIG/DEST or the heading of two
+	// columns. The airports follow in the same order.
+	routeLabels = regexp.MustCompile(`\b(?:(?:ORIG(?:IN)?|DEP(?:ARTURE)?|FROM|DEST(?:INATION)?|ARR(?:IVAL)?|ALTN|ALTERNATE)\b[\s/\\,&.:=>-]*){2,}`)
 )
+
+// What separates labels and the airports under them.
+func routeDelimiter(r rune) bool { return airportDelimiter(r) || strings.ContainsRune(`-\&>`, r) }
+
+// namedAirport is the ICAO code of the airport a word after a label names, ""
+// if it names none.
+func namedAirport(table airportTable, word string) string {
+	if a, ok := table.byICAO[word]; ok {
+		return a.ICAO
+	}
+	if a := table.byIATA[word]; a.major && !slices.Contains(notIATA, word) && !slices.Contains(airportContext, word) {
+		return a.ICAO
+	}
+	return ""
+}
 
 // textDestination picks the destination among the airports found in the text,
 // "" when it cannot be told.
-func textDestination(text string, found []string) string {
+func textDestination(table airportTable, text string, found []string) string {
+	// Labels in a row: the airport at the destination's place, or none.
+	for _, at := range routeLabels.FindAllStringIndex(text, -1) {
+		labels := strings.FieldsFunc(text[at[0]:at[1]], routeDelimiter)
+		place := slices.IndexFunc(labels, func(label string) bool {
+			return strings.HasPrefix(label, "DEST") || strings.HasPrefix(label, "ARR")
+		})
+		if place < 0 {
+			continue
+		}
+		codes := strings.FieldsFunc(text[at[1]:], routeDelimiter)
+		if len(codes) <= place {
+			return ""
+		}
+		var code string
+		for _, word := range codes[:place+1] {
+			// Anything else in between, and the places cannot be counted.
+			if code = namedAirport(table, word); !slices.Contains(found, code) {
+				return ""
+			}
+		}
+		return code
+	}
 	for _, match := range destinationMark.FindAllStringSubmatch(text, -1) {
-		if slices.Contains(found, match[1]) {
-			return match[1]
+		if code := namedAirport(table, match[1]); code != "" {
+			// One the Airports annotator did not take leaves the others
+			// as places the flight is not going.
+			if !slices.Contains(found, code) {
+				return ""
+			}
+			return code
 		}
 	}
 	for _, match := range elsewhereMark.FindAllStringSubmatch(text, -1) {
-		found = slices.DeleteFunc(found, func(code string) bool { return code == match[1] })
+		elsewhere := namedAirport(table, match[1])
+		found = slices.DeleteFunc(found, func(code string) bool { return code == elsewhere })
 	}
 	// A route names the origin first. Among more than two, any may be meant.
 	if len(found) == 1 || len(found) == 2 {
@@ -91,14 +138,14 @@ func textDestination(text string, found []string) string {
 }
 
 // weatherStation picks the airport to report on, and says what named it.
-func weatherStation(m APMessage) (station, source string) {
+func weatherStation(s *store, m APMessage) (station, source string) {
 	text := func(key string) string {
 		s, _ := m[key].(string)
 		return s
 	}
 	var mentioned string
 	if found := text("AirportsAnnotator.ICAO"); found != "" {
-		mentioned = textDestination(text(ACARSProcessorPrefix+"MessageText"), strings.Split(found, ", "))
+		mentioned = textDestination(airports(s), text(ACARSProcessorPrefix+"MessageText"), strings.Split(found, ", "))
 	}
 	// A route that was looked up must not reach a public reader, and the
 	// airport to report on would give its destination away.
@@ -169,7 +216,7 @@ func (a WeatherAnnotator) ask(s *store, kind, station string) (report weatherRep
 }
 
 func (a WeatherAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
-	station, source := weatherStation(m)
+	station, source := weatherStation(s, m)
 	if station == "" {
 		return m, nil
 	}

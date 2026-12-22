@@ -49,31 +49,33 @@ func TestWeather(t *testing.T) {
 }
 
 func TestWeatherStation(t *testing.T) {
+	s := newStore()
 	m := APMessage{"AirportsAnnotator.ICAO": "EGLL, KBOS"}
-	if station, source := weatherStation(m); station != "KBOS" || source != "message text" {
+	if station, source := weatherStation(s, m); station != "KBOS" || source != "message text" {
 		t.Error(station, source)
 	}
 	m["ADSBdbAnnotator.Route.Destination.ICAOCode"] = "KMIA"
-	if station, source := weatherStation(m); station != "KMIA" || source != "ADSBdb route" {
+	if station, source := weatherStation(s, m); station != "KMIA" || source != "ADSBdb route" {
 		t.Error(station, source)
 	}
 	m[ACARSProcessorPrefix+"DestinationAirport"] = "KATL"
-	if station, _ := weatherStation(m); station != "KATL" {
+	if station, _ := weatherStation(s, m); station != "KATL" {
 		t.Error(station)
 	}
 }
 
 // The destination of a looked-up route would tell a public reader the route.
 func TestWeatherKeepsRoutesFromPublicReceivers(t *testing.T) {
+	s := newStore()
 	useConfig(t, Config{Steps: []ProcessingStep{
 		{Send: ReceiverStep{Webhook: WebHookReceiver{URL: "http://example.invalid", PublicPosting: PublicPosting{Public: true}}}},
 	}})
 	m := APMessage{"ADSBdbAnnotator.Route.Destination.ICAOCode": "KMIA"}
-	if station, _ := weatherStation(m); station != "" {
+	if station, _ := weatherStation(s, m); station != "" {
 		t.Error("the route's destination was used:", station)
 	}
 	m["AirportsAnnotator.ICAO"] = "EGLL"
-	if station, source := weatherStation(m); station != "EGLL" || source != "message text" {
+	if station, source := weatherStation(s, m); station != "EGLL" || source != "message text" {
 		t.Error(station, source)
 	}
 }
@@ -93,9 +95,46 @@ func TestWeatherStationFromText(t *testing.T) {
 		// Which of three is the destination is anyone's guess.
 		{"KJFK KBOS KPVD", "KJFK, KBOS, KPVD", ""},
 	} {
-		station, _ := weatherStation(APMessage{"AirportsAnnotator.ICAO": tc.found, ACARSProcessorPrefix + "MessageText": tc.text})
+		station, _ := weatherStation(newStore(), APMessage{"AirportsAnnotator.ICAO": tc.found, ACARSProcessorPrefix + "MessageText": tc.text})
 		if station != tc.want {
 			t.Errorf("%q: %q, want %q", tc.text, station, tc.want)
+		}
+	}
+}
+
+// Labels for both ends, and IATA codes, must not turn the origin into the
+// destination. Run through the Airports annotator, as a message is.
+func TestWeatherDestinationFromCombinedLabels(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		iata bool
+		want string
+	}{
+		{"ORIG/DEST KJFK/KBOS", false, "KBOS"},
+		{"DEP/DEST KJFK/KBOS", false, "KBOS"},
+		{"DEP-ARR: KJFK-KBOS", false, "KBOS"},
+		{"DEST/ORIG KBOS/KJFK", false, "KBOS"},
+		{"ORIG DEST\nKJFK KBOS", false, "KBOS"},
+		{"ORIG DEST ALTN\r\nKJFK KBOS KPVD", false, "KBOS"},
+		{"ORIG/DEST JFK/KBOS", true, "KBOS"},
+		{"DEST BOS FROM KJFK", true, "KBOS"},
+		{"FROM KJFK TO KBOS", false, "KBOS"},
+		{"DEST ETA KBOS", false, "KBOS"},
+		// Not to be told: no weather rather than the origin's.
+		{"DEST BOS FROM KJFK", false, ""},
+		{"DEST BOS KJFK", false, ""},
+		{"ORIG/DEST JFK/BOS", true, ""},
+		{"ORIG/DEST KJFK", false, ""},
+		{"ORIG DEST ETA\nKJFK KBOS 1234", false, ""},
+		{"FROM KJFK", false, ""},
+	} {
+		s := newStore()
+		m, err := AirportsAnnotator{Enabled: true, IATA: tc.iata}.Annotate(s, APMessage{ACARSProcessorPrefix + "MessageText": tc.text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if station, _ := weatherStation(s, m); station != tc.want {
+			t.Errorf("%q (IATA %t): %q, want %q", tc.text, tc.iata, station, tc.want)
 		}
 	}
 }
