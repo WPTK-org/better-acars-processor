@@ -2,7 +2,8 @@ package main
 
 import (
 	"archive/zip"
-	"encoding/csv"
+	"bufio"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -160,12 +161,13 @@ func readFAAFile(archive *zip.Reader, name string, columns []string, row func([]
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	r := csv.NewReader(&boundedReader{f, faaMaxUnpacked})
-	r.FieldsPerRecord, r.LazyQuotes, r.ReuseRecord = -1, true, true
-	header, err := r.Read()
-	if err != nil {
-		return fmt.Errorf("%s: %w", name, err)
+	// Not encoding/csv: the files quote nothing, and a name may start with a
+	// quote, which would swallow the lines that follow.
+	lines := bufio.NewScanner(&boundedReader{f, faaMaxUnpacked})
+	if !lines.Scan() {
+		return fmt.Errorf("%s: %w", name, cmp.Or(lines.Err(), io.ErrUnexpectedEOF))
 	}
+	header := strings.Split(lines.Text(), ",")
 	at := map[string]int{}
 	for i, column := range header {
 		// The files start with a byte order mark.
@@ -180,22 +182,21 @@ func readFAAFile(archive *zip.Reader, name string, columns []string, row func([]
 		wanted[i] = n
 	}
 	values := make([]string, len(columns))
-	for {
-		record, err := r.Read()
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
+	for lines.Scan() {
+		record := strings.Split(lines.Text(), ",")
+		// A comma within a value moves those after it to other columns.
+		if len(record) != len(header) {
+			continue
 		}
 		for i, n := range wanted {
-			values[i] = ""
-			if n < len(record) {
-				values[i] = strings.TrimSpace(record[n])
-			}
+			values[i] = strings.TrimSpace(record[n])
 		}
 		row(values)
 	}
+	if err := lines.Err(); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	return nil
 }
 
 func (a FAAAnnotator) Annotate(s *store, m APMessage) (APMessage, error) {
