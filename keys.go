@@ -234,10 +234,7 @@ func (c *keyCheck) walkKeys(n *yaml.Node, m mapping, path string, depth int) {
 func stepWarnings(c Config) (warnings []string) {
 	sends := false
 	for i, step := range c.Steps {
-		filters := !reflect.DeepEqual(step.Filter, EmptyFilter)
-		annotates := !reflect.DeepEqual(step.Annotate, EmptyAnnotator)
-		stepSends := !reflect.DeepEqual(step.Send, EmptyReceiver)
-		if !filters && !annotates && !stepSends {
+		if kinds := stepKinds(step); !kinds.filters && !kinds.annotates && !kinds.sends {
 			warnings = append(warnings, fmt.Sprintf("step %d has nothing to do", i+1))
 		}
 		for _, block := range []struct {

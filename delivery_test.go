@@ -18,7 +18,7 @@ func runSaved(t *testing.T, id uint) ACARSMessage {
 	queue := make(chan APMessageQeueueItem, 1)
 	queue <- item
 	close(queue)
-	work(context.Background(), queue, processMessage)
+	work(context.Background(), queue, newPipeline(config.Steps).process)
 	var m ACARSMessage
 	if err := db.First(&m, id).Error; err != nil {
 		t.Fatal(err)

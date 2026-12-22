@@ -25,6 +25,10 @@ The tagged commit must be on `main`. Release notes are in
   `{{ index . "ACARSProcessor.TailCod" }}` or `{{ .ACARSProcessor.TailCode }}`,
   is now reported at the start, as such names in `SelectedFields` are. It is a
   warning: the config still loads.
+- The log line for a message no filter stopped says "finished after all N
+  steps, took ..." instead of naming a step after the last one, and a filtered
+  one says "filtered in step N by ..., took ...". Update anything that matches
+  these lines.
 
 ## Unreleased: configuration
 

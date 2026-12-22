@@ -153,3 +153,21 @@ func TestIngestedAgo(t *testing.T) {
 		}
 	}
 }
+
+// A message that no filter stopped is not said to have finished in a step after
+// the last one.
+func TestFinishedMessageLog(t *testing.T) {
+	step := ProcessingStep{Filter: FilterStep{Builtin: BuiltinFilter{Labels: []string{"H1"}}}}
+	useConfig(t, Config{Steps: []ProcessingStep{step, step}})
+	logs := captureLogs(t)
+	for label, want := range map[string]string{
+		"H1": "finished after all 2 steps",
+		"Q0": "filtered in step 1 by BuiltinFilter",
+	} {
+		logs.Reset()
+		newPipeline(config.Steps).process(APMessageQeueueItem{APMessage: APMessage{ACARSProcessorPrefix + "Label": label}})
+		if got := strings.ReplaceAll(logs.String(), `\"`, `"`); !strings.Contains(got, want) {
+			t.Errorf("label %s: log lacks %q: %s", label, want, got)
+		}
+	}
+}

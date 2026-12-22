@@ -159,7 +159,7 @@ func startQueue(ctx context.Context) (*messageQueue, error) {
 		log.Info(Content("Loaded %d unprocessed messages from the db", len(refs)))
 	}
 	q.stopping = ctx.Done()
-	startWorkers(ctx, &q.running, q.messages, processMessage)
+	startWorkers(ctx, &q.running, q.messages, newPipeline(config.Steps).process)
 	q.running.Go(func() { pruneLoop(ctx) })
 	q.running.Go(func() { q.feed(ctx) })
 	return q, nil

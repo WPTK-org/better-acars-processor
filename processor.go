@@ -12,12 +12,6 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-var (
-	EmptyFilter    = FilterStep{}
-	EmptyAnnotator = AnnotateStep{}
-	EmptyReceiver  = ReceiverStep{}
-)
-
 // filterAction is the word for what happened to a message. It is coloured when
 // it is logged: at start there is no config to say whether to.
 func filterAction(filtered bool) string {
@@ -81,34 +75,62 @@ func recoverProcessing(message APMessageQeueueItem, process processor) (unsent b
 	return process(message)
 }
 
-// processMessage runs one message through the steps.
-func processMessage(message APMessageQeueueItem) (unsent bool) {
+// pipeline is the steps of a config, ready to run.
+type pipeline struct {
+	steps []pipelineStep
+}
+
+// pipelineStep is a step and the kinds of work it has.
+type pipelineStep struct {
+	ProcessingStep
+	filters, annotates, sends bool
+}
+
+func newPipeline(steps []ProcessingStep) *pipeline {
+	p := &pipeline{}
+	for _, s := range steps {
+		p.steps = append(p.steps, stepKinds(s))
+	}
+	return p
+}
+
+func stepKinds(s ProcessingStep) pipelineStep {
+	return pipelineStep{
+		ProcessingStep: s,
+		filters:        !reflect.ValueOf(s.Filter).IsZero(),
+		annotates:      !reflect.ValueOf(s.Annotate).IsZero(),
+		sends:          !reflect.ValueOf(s.Send).IsZero(),
+	}
+}
+
+// process runs one message through the steps.
+func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 	start := time.Now()
-	var filter bool
+	var filtered bool
+	// Where the message stopped, if it did.
+	stopped := Content(" after all %d steps", len(p.steps))
 	// Iterate through each step and execute every filter, annotator
 	// and receiver.
-	var name string
-	var err error
-	exitStep := len(config.Steps) + 1
-	for stepNum, s := range config.Steps {
+	for stepNum, s := range p.steps {
 		// Make it human-friendly
 		stepNum++
-		if !reflect.DeepEqual(s.Filter, EmptyFilter) {
-			name, filter, err = s.Filter.Filter(message.APMessage)
+		if s.filters {
+			name, filter, err := s.Filter.Filter(message.APMessage)
 			if err != nil {
 				// The filters take FilterOnFailure into account, so we
 				// only warn here.
 				log.Warn(Attention("error filtering with %s in step number %d: %s", name, stepNum, err))
 			}
 			if filter {
-				exitStep = stepNum
+				filtered = true
+				stopped = Content(" in step %d by ", stepNum) + Emphasised(name)
 				break
 			}
 		}
-		if !reflect.DeepEqual(s.Annotate, EmptyAnnotator) {
+		if s.annotates {
 			message.APMessage = s.Annotate.Annotate(message.APMessage)
 		}
-		if !reflect.DeepEqual(s.Send, EmptyReceiver) {
+		if s.sends {
 			err := s.Send.Send(message.APMessage)
 			if err != nil {
 				var pending *pendingError
@@ -118,13 +140,6 @@ func processMessage(message APMessageQeueueItem) (unsent bool) {
 		}
 	}
 	mt := GetAPMessageCommonFieldAsString(message.APMessage, "MessageText")
-	filterActionDescription := Content(",")
-	// Only include filter information in the upcoming log message
-	// if the message was filtered
-	if name != "" {
-		filterActionDescription = Content(" by ") +
-			Emphasised(name)
-	}
 	var textPreview string
 	if len(mt) > 0 {
 		textPreview = Content("message ending in \"") +
@@ -136,10 +151,9 @@ func processMessage(message APMessageQeueueItem) (unsent bool) {
 	}
 	log.Info(textPreview,
 		Content(" was "),
-		filterAction(filter),
-		Content(" in step %d", exitStep),
-		filterActionDescription,
-		Content(" took "),
+		filterAction(filtered),
+		stopped,
+		Content(", took "),
 		Note("%.2f seconds", time.Since(start).Seconds()),
 		Content(" to process"),
 		Content(ingestedAgo(message.APMessage, time.Now())))

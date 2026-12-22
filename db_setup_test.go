@@ -103,7 +103,7 @@ func TestDisabledDatabaseKeepsHistory(t *testing.T) {
 	newTestDB(t)
 	q := newMessageQueue(10)
 	readStdin(strings.NewReader(line(madeUpACARS, "MADE UP ACARS HISTORY")+line(madeUpVDLM2, "ANOTHER FROM VDL")), q)
-	runWorkers(t, q.messages, processMessage)
+	runWorkers(t, q.messages, newPipeline(config.Steps).process)
 	waitProcessed(t, 1, 1)
 
 	f := BuiltinFilter{}
