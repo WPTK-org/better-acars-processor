@@ -9,7 +9,7 @@
         "Host": {
           "type": "string",
           "description": "IP or DNS to your ACARSHub instance serving JSON data from a particular port.",
-          "default": "acarshub"
+          "default": "acars_router"
         },
         "Port": {
           "type": "integer",
@@ -35,36 +35,68 @@
               "ACARSMessage.App.Version",
               "ACARSMessage.BlockID",
               "ACARSMessage.Channel",
+              "ACARSMessage.Departure",
+              "ACARSMessage.Destination",
+              "ACARSMessage.ETA",
               "ACARSMessage.ErrorCode",
               "ACARSMessage.FlightNumber",
               "ACARSMessage.FrequencyMHz",
+              "ACARSMessage.From",
+              "ACARSMessage.GateIn",
+              "ACARSMessage.GateOut",
+              "ACARSMessage.HasACARS",
+              "ACARSMessage.ICAO",
+              "ACARSMessage.Kind",
               "ACARSMessage.Label",
+              "ACARSMessage.Libacars",
+              "ACARSMessage.MFI",
               "ACARSMessage.MessageNumber",
               "ACARSMessage.MessageText",
               "ACARSMessage.Mode",
               "ACARSMessage.Model.DeletedAt.Valid",
               "ACARSMessage.Model.ID",
+              "ACARSMessage.More",
+              "ACARSMessage.Partial",
               "ACARSMessage.Processed",
               "ACARSMessage.SignaldBm",
               "ACARSMessage.StationID",
+              "ACARSMessage.Sublabel",
               "ACARSMessage.Timestamp",
+              "ACARSMessage.WheelsOff",
+              "ACARSMessage.WheelsOn",
               "ACARSProcessor.ACARSDramaTailNumberLink",
+              "ACARSProcessor.ARINC622",
+              "ACARSProcessor.BlockID",
+              "ACARSProcessor.DepartureAirport",
+              "ACARSProcessor.DestinationAirport",
+              "ACARSProcessor.ETA",
               "ACARSProcessor.FlightNumber",
               "ACARSProcessor.FrequencyHz",
               "ACARSProcessor.FrequencyMHz",
               "ACARSProcessor.From",
+              "ACARSProcessor.GateInTime",
+              "ACARSProcessor.GateOutTime",
+              "ACARSProcessor.ICAO",
               "ACARSProcessor.ImageLink",
+              "ACARSProcessor.Kind",
               "ACARSProcessor.Label",
+              "ACARSProcessor.Libacars",
+              "ACARSProcessor.MFI",
+              "ACARSProcessor.MessageNumber",
               "ACARSProcessor.MessageText",
               "ACARSProcessor.Mode",
+              "ACARSProcessor.Partial",
               "ACARSProcessor.PhotosLink",
               "ACARSProcessor.SignalLeveldBm",
               "ACARSProcessor.StationId",
+              "ACARSProcessor.Sublabel",
               "ACARSProcessor.TailCode",
               "ACARSProcessor.ThumbnailLink",
               "ACARSProcessor.TrackingLink",
               "ACARSProcessor.TranslateLink",
-              "ACARSProcessor.UnixTimestamp"
+              "ACARSProcessor.UnixTimestamp",
+              "ACARSProcessor.WheelsOffTime",
+              "ACARSProcessor.WheelsOnTime"
             ]
           ]
         }
@@ -89,6 +121,10 @@
         "MaxConcurrentRequests": {
           "type": "integer",
           "description": "Maximum number of requests from ACARSHub to process at once."
+        },
+        "Intake": {
+          "$ref": "#/$defs/IntakeConfig",
+          "description": "Which messages are kept when they are received."
         }
       },
       "additionalProperties": false,
@@ -118,7 +154,7 @@
         },
         "SQLiteDatabasePath": {
           "type": "string",
-          "description": "Path to the database file (if using SQLITE). If set to an empty string (\"\"), database will be in-memory only.",
+          "description": "Path to the database file (if using SQLITE). Unset or \"\" means ./messages.db; \":memory:\" keeps the database in memory.",
           "default": "./messages.db"
         }
       },
@@ -233,15 +269,15 @@
         "Filterer": true,
         "FilterOnFailure": {
           "type": "boolean",
-          "description": "Whether or not to filter the message if the filter has an error"
+          "description": "Whether or not to filter the message if an option cannot be checked, either\nbecause of an error or because the message lacks the data (such as a\ndistance). By default the message is not filtered."
         },
         "Invert": {
           "type": "boolean",
-          "description": "Inverse logic (for example, Inverse: true, HasText: true means messages with text are FILTERED)"
+          "description": "Inverse logic (for example, Inverse: true, HasText: true means messages with text are FILTERED).\nIt does not apply to an option that cannot be checked."
         },
         "HasText": {
           "type": "boolean",
-          "description": "Generic Filters\n\nOnly process messages with text included."
+          "description": "Generic Filters\n\nOnly process messages with text included (false: only messages without text)."
         },
         "TailCode": {
           "type": "string",
@@ -260,19 +296,27 @@
         },
         "ASSStatus": {
           "type": "string",
-          "description": "Only process messages that have ASS Status."
+          "description": "Only process messages that have this ASS Status (ACARS only)."
+        },
+        "AboveSignaldB": {
+          "type": "number",
+          "description": "Only process messages with a signal level of at least this. The level is in\ndecibels relative to the decoder's own reference (not dBm), so it is not\ncomparable between ACARS and VDLM2. A level of 0 counts as not reported."
+        },
+        "BelowSignaldB": {
+          "type": "number",
+          "description": "Only process messages with a signal level of at most this (same unit as\nAboveSignaldB)."
         },
         "AboveSignaldBm": {
           "type": "number",
-          "description": "Only process messages that were received above this signal strength (in dBm)."
+          "description": "Deprecated: the old name of AboveSignaldB, removed in the release after v3.0."
         },
         "BelowSignaldBm": {
           "type": "number",
-          "description": "Only process messages that were received below this signal strength (in dBm)."
+          "description": "Deprecated: the old name of BelowSignaldB, removed in the release after v3.0."
         },
         "Frequency": {
           "type": "number",
-          "description": "Only process messages received on this frequency."
+          "description": "Only process messages received on this frequency (in MHz)."
         },
         "StationID": {
           "type": "string",
@@ -280,15 +324,15 @@
         },
         "FromTower": {
           "type": "boolean",
-          "description": "Only process messages that were from a ground-based transmitter - determined by the presence (From aircraft) or lack of (From ground) a flight number."
+          "description": "Only process messages that were from a ground station (false: only those from an aircraft). Uses the ACARSProcessor.From field."
         },
         "FromAircraft": {
           "type": "boolean",
-          "description": "Only process messages that were from an aircraft - determined by the presence (From aircraft) or lack of (From ground) a flight number."
+          "description": "Only process messages that were from an aircraft (false: only those from a ground station). Uses the ACARSProcessor.From field."
         },
         "More": {
           "type": "boolean",
-          "description": "Only process messages that have the \"More\" flag set."
+          "description": "Only process messages that have the \"More\" flag set (false: only those without it)."
         },
         "AboveDistanceNm": {
           "type": "number",
@@ -308,7 +352,7 @@
         },
         "Emergency": {
           "type": "boolean",
-          "description": "Only process messages that have the \"Emergency\" flag set."
+          "description": "Only process messages from aircraft that are declaring an emergency or\nsquawking 7500, 7600 or 7700 (false: only those that are not). Requires\nADS-B or tar1090."
         },
         "DictionaryPhraseLengthMinimum": {
           "type": "integer",
@@ -332,7 +376,7 @@
           },
           "additionalProperties": false,
           "type": "object",
-          "description": "Only process ACARS messages that are at least this percent (ex: 0.8 for 80 percent) different than any other message received."
+          "description": "Filter a message whose text is at least this similar (ex: 0.8 for 80 percent) to one of the newest MaximumLookBehind processed messages."
         },
         "RequireAllTerms": {
           "items": {
@@ -397,6 +441,14 @@
           "additionalProperties": false,
           "type": "object",
           "description": "Require at least a certain number of these regexes to match or else filter the message. If the regex does not compile, the app will not run."
+        },
+        "DuplicateWindowSeconds": {
+          "type": "integer",
+          "description": "Filter a message already seen in this step within this many seconds (0: off).\nSame means the same aircraft (ICAO address, or tail code), label, message\nnumber and text, ignoring line endings. Kept in memory, so it needs no\ndatabase and starts empty."
+        },
+        "MaxAgeSeconds": {
+          "type": "integer",
+          "description": "Filter a message whose timestamp is more than this many seconds old (0: off)."
         }
       },
       "additionalProperties": false,
@@ -509,6 +561,55 @@
       },
       "additionalProperties": false,
       "type": "object"
+    },
+    "IntakeConfig": {
+      "properties": {
+        "DropLabels": {
+          "items": {
+            "type": "string",
+            "examples": [
+              "_d",
+              "Q0",
+              "SQ"
+            ]
+          },
+          "type": "array",
+          "description": "Messages with one of these ACARS labels are dropped. Unset means _d, Q0 and SQ, which carry no content. An empty list ([]) drops no labels."
+        },
+        "DropOutOfSequence": {
+          "type": "boolean",
+          "description": "Drop blocks the decoder received out of sequence. When kept (the default) they are marked partial.",
+          "default": false
+        },
+        "KeepPartialBlocks": {
+          "type": "boolean",
+          "description": "Keep blocks that are only part of a longer message, marked partial. By default only whole messages are kept.",
+          "default": false
+        },
+        "KeepDuplicateBlocks": {
+          "type": "boolean",
+          "description": "Keep blocks the decoder reports as repeats of a block already received.",
+          "default": false
+        },
+        "KeepCPDLC": {
+          "type": "boolean",
+          "description": "Keep VDLM2 frames without ACARS text that carry decoded CPDLC or ADS-C.",
+          "default": false
+        },
+        "KeepXID": {
+          "type": "boolean",
+          "description": "Keep VDLM2 XID frames (link setup and handoff).",
+          "default": false
+        },
+        "KeepX25": {
+          "type": "boolean",
+          "description": "Keep other VDLM2 X.25 frames without ACARS text.",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "IntakeConfig decides which received messages are kept. It is applied before\na message is saved or processed."
     },
     "MastodonReceiver": {
       "properties": {
@@ -675,7 +776,7 @@
         "Host": {
           "type": "string",
           "description": "IP or DNS to your ACARSHub instance serving JSON data from a particular port.",
-          "default": "acarshub"
+          "default": "acars_router"
         },
         "Port": {
           "type": "integer",
@@ -691,37 +792,57 @@
           "examples": [
             [
               "ACARSProcessor.ACARSDramaTailNumberLink",
+              "ACARSProcessor.ARINC622",
+              "ACARSProcessor.BlockID",
               "ACARSProcessor.FlightNumber",
               "ACARSProcessor.FrequencyHz",
               "ACARSProcessor.FrequencyMHz",
               "ACARSProcessor.From",
+              "ACARSProcessor.ICAO",
               "ACARSProcessor.ImageLink",
+              "ACARSProcessor.Kind",
               "ACARSProcessor.Label",
+              "ACARSProcessor.MFI",
+              "ACARSProcessor.MessageNumber",
               "ACARSProcessor.MessageText",
               "ACARSProcessor.Mode",
+              "ACARSProcessor.NoiseLevel",
+              "ACARSProcessor.Partial",
               "ACARSProcessor.PhotosLink",
               "ACARSProcessor.SignalLeveldBm",
               "ACARSProcessor.StationId",
+              "ACARSProcessor.Sublabel",
               "ACARSProcessor.TailCode",
               "ACARSProcessor.ThumbnailLink",
               "ACARSProcessor.TrackingLink",
               "ACARSProcessor.TranslateLink",
               "ACARSProcessor.UnixTimestamp",
+              "ACARSProcessor.X25",
+              "ACARSProcessor.XID",
+              "VDLM2Message.From",
+              "VDLM2Message.HasACARS",
+              "VDLM2Message.ICAO",
+              "VDLM2Message.Kind",
               "VDLM2Message.Model.DeletedAt.Valid",
               "VDLM2Message.Model.ID",
+              "VDLM2Message.Partial",
               "VDLM2Message.Processed",
+              "VDLM2Message.VDL2.AVLC.ACARS.ARINC622",
               "VDLM2Message.VDL2.AVLC.ACARS.Acknowledge",
               "VDLM2Message.VDL2.AVLC.ACARS.BlockID",
               "VDLM2Message.VDL2.AVLC.ACARS.CRCOK",
               "VDLM2Message.VDL2.AVLC.ACARS.Error",
               "VDLM2Message.VDL2.AVLC.ACARS.FlightNumber",
               "VDLM2Message.VDL2.AVLC.ACARS.Label",
+              "VDLM2Message.VDL2.AVLC.ACARS.MFI",
               "VDLM2Message.VDL2.AVLC.ACARS.MessageNumber",
               "VDLM2Message.VDL2.AVLC.ACARS.MessageNumberSequence",
               "VDLM2Message.VDL2.AVLC.ACARS.MessageText",
               "VDLM2Message.VDL2.AVLC.ACARS.Mode",
               "VDLM2Message.VDL2.AVLC.ACARS.More",
+              "VDLM2Message.VDL2.AVLC.ACARS.ReassemblyStatus",
               "VDLM2Message.VDL2.AVLC.ACARS.Registration",
+              "VDLM2Message.VDL2.AVLC.ACARS.Sublabel",
               "VDLM2Message.VDL2.AVLC.CR",
               "VDLM2Message.VDL2.AVLC.Destination.Address",
               "VDLM2Message.VDL2.AVLC.Destination.Type",
@@ -732,6 +853,8 @@
               "VDLM2Message.VDL2.AVLC.Source.Address",
               "VDLM2Message.VDL2.AVLC.Source.Status",
               "VDLM2Message.VDL2.AVLC.Source.Type",
+              "VDLM2Message.VDL2.AVLC.X25",
+              "VDLM2Message.VDL2.AVLC.XID",
               "VDLM2Message.VDL2.App.ACARSRouterUUID",
               "VDLM2Message.VDL2.App.ACARSRouterVersion",
               "VDLM2Message.VDL2.App.Name",

@@ -1,0 +1,1 @@
+{"timestamp":1760000002,"station_id":"TEST-STATION","freq":131.55,"label":"H1","block_id":"5","ack":false,"tail":"N00003","flight":"XX0003","msgno":"M03A","text":"MADE UP MESSAGE","sublabel":"DF","mfi":"B6","assstat":"complete","depa":"KAAA","dsta":"KBBB","eta":"1200","icao":11259375,"libacars":{"arinc622":{"msg_type":"made up","crc_ok":true}}}

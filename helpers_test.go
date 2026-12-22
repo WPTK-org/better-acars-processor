@@ -31,15 +31,6 @@ func (g guardTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if ip := net.ParseIP(host); host == "localhost" || (ip != nil && ip.IsLoopback()) {
 		return g.loopback.RoundTrip(r)
 	}
-	// Message Prepare() looks up photos; answer that there are none.
-	if host == "api.planespotters.net" {
-		return &http.Response{
-			StatusCode: http.StatusOK,
-			Header:     http.Header{},
-			Body:       io.NopCloser(strings.NewReader(`{"photos":[]}`)),
-			Request:    r,
-		}, nil
-	}
 	return nil, fmt.Errorf("tests must not reach the internet, tried %s", host)
 }
 

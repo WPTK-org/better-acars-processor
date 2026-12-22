@@ -9,7 +9,8 @@ ACARSProcessorSettings:
   ACARSHub:
     MaxConcurrentRequests: 1
     ACARS:
-      Host: &acarshubhost acarshub
+      # acars_router serves the decoders' JSON on these ports.
+      Host: &acarshubhost acars_router
       Port: 15550
       SelectedFields: &selectedfields
         - ACARSProcessor.ACARSDramaTailNumberLink

@@ -1,13 +1,16 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
+	gomysql "github.com/go-sql-driver/mysql"
 	"github.com/ncruces/go-sqlite3/gormlite"
 	log "github.com/sirupsen/logrus"
 	"gorm.io/driver/mysql"
@@ -18,15 +21,24 @@ var (
 	sqlitePath = "./messages.db"
 )
 
-func InitSQLite() (err error) {
-	// Create the folder path if it doesn't exist
-	_, err = os.Stat(sqlitePath)
-	if errors.Is(err, fs.ErrNotExist) {
-		dirPath := filepath.Dir(sqlitePath)
-		if err := os.MkdirAll(dirPath, 0660); err != nil {
-			return err
-		}
+// InitDatabase opens the configured database. A disabled database is SQLite in
+// memory, whatever its type says.
+func InitDatabase() error {
+	c := config.ACARSProcessorSettings.Database
+	if !c.Enabled {
+		return InitSQLite()
 	}
+	switch c.Type {
+	case "", "sqlite":
+		return InitSQLite()
+	case "mariadb", "mysql":
+		return InitMariaDB()
+	}
+	return fmt.Errorf("unknown database type %q, use sqlite or mariadb", c.Type)
+}
+
+// InitSQLite opens the SQLite database, creating it and its folder if needed.
+func InitSQLite() (err error) {
 	if !config.ACARSProcessorSettings.Database.Enabled {
 		log.Info(Content("Database is not enabled"))
 		sqlitePath = ":memory:"
@@ -35,6 +47,13 @@ func InitSQLite() (err error) {
 			sqlitePath = config.ACARSProcessorSettings.Database.SQLiteDatabasePath
 		}
 		log.Info(Success("Database path set to %s", sqlitePath))
+	}
+	// shortcut: a "file:" URI is left to SQLite to create, so its folder must
+	// exist and its mode follows the umask; parse the URI if anyone uses one.
+	if sqlitePath != ":memory:" && !strings.HasPrefix(sqlitePath, "file:") {
+		if err := createPrivateFile(sqlitePath); err != nil {
+			return err
+		}
 	}
 	db, err = gorm.Open(gormlite.Open(sqliteDSN(sqlitePath)), &gorm.Config{})
 	if err != nil {
@@ -48,6 +67,22 @@ func InitSQLite() (err error) {
 	// connection.
 	sqlDB.SetMaxOpenConns(1)
 	return nil
+}
+
+// createPrivateFile creates the folders of path, and the file, readable by its
+// owner only, if it does not exist.
+func createPrivateFile(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 // sqliteDSN turns a database path into the URI the driver opens. Settings in
@@ -77,80 +112,64 @@ func sqliteDSN(path string) string {
 	return "file:" + escaped + "?" + query
 }
 
-func InitMariaDB() (err error) {
-	dsn := config.ACARSProcessorSettings.Database.ConnectionString
+// mariaDBDSN checks the connection string and asks for times as time.Time.
+func mariaDBDSN(dsn string) (string, error) {
 	if dsn == "" {
-		return errors.New("mariadb specified but connection string is not set")
+		return "", errors.New("mariadb specified but connection string is not set")
 	}
-	u, err := url.Parse(dsn)
+	c, err := gomysql.ParseDSN(dsn)
 	if err != nil {
-		log.Fatal(Attention("unable to parse mariadb connection string: %s", err))
+		// The error may quote the connection string, which holds the password.
+		return "", errors.New("unable to parse the mariadb connection string, expected user:password@tcp(host:port)/database")
 	}
-	q := u.Query()
-	q.Set("parseTime", "True")
-	u.RawQuery = q.Encode()
-	db, err = gorm.Open(mysql.Open(u.String()), &gorm.Config{})
+	c.ParseTime = true
+	return c.FormatDSN(), nil
+}
+
+func InitMariaDB() (err error) {
+	dsn, err := mariaDBDSN(config.ACARSProcessorSettings.Database.ConnectionString)
+	if err != nil {
+		return err
+	}
+	db, err = gorm.Open(mysql.Open(dsn), &gorm.Config{})
 	return err
 }
 
-func LoadSavedMessages(interactive bool) error {
-	switch config.ACARSProcessorSettings.Database.Type {
-	case "mariadb":
-		if err := InitMariaDB(); err != nil {
-			log.Fatal(Attention("unable to initialize mariadb, err: %s", err))
-		}
-		// SQLite is used as a DB library even if we're not saving messages.
-	default:
-		if err := InitSQLite(); err != nil {
-			log.Fatal(Attention("unable to initialize sqlite, err: %s", err))
-		}
+// startQueue opens the database, starts the workers and begins feeding them the
+// messages left over from the last run. Nothing is queued before the workers
+// run, so a backlog of any size cannot block the start.
+func startQueue(ctx context.Context) (*messageQueue, error) {
+	if err := InitDatabase(); err != nil {
+		return nil, fmt.Errorf("unable to open the database: %w", err)
 	}
-	if config.ACARSProcessorSettings.Database.Enabled && config.ACARSProcessorSettings.Database.Type != "" {
-		log.Info(Content("%s database initialized", config.ACARSProcessorSettings.Database.Type))
+	if err := migrate(); err != nil {
+		return nil, fmt.Errorf("unable to migrate the database: %w", err)
 	}
-
-	APMessageQueue := make(chan APMessageQeueueItem, config.ACARSProcessorSettings.MessageQueueSize)
-
-	// ACARS
-	am := []ACARSMessage{}
-	if err := db.AutoMigrate(ACARSMessage{}); err != nil {
-		log.Fatal(Attention("Unable to automigrate ACARSMessage type: %s", err))
-	}
-
+	q := newMessageQueue(config.ACARSProcessorSettings.MessageQueueSize)
+	// Read before the sources start, so no new message is in the list.
 	if config.ACARSProcessorSettings.Database.Enabled {
-		db.Where("processed = ?", false).Find(&am)
-		for _, a := range am {
-			APMessageQueue <- APMessageQeueueItem{
-				// Prepare() fills calculated fields
-				ACARSMessage: a,
-				APMessage:    a.Prepare(),
-			}
+		refs, err := backlog()
+		if err != nil {
+			return nil, fmt.Errorf("unable to read saved messages: %w", err)
 		}
-		log.Info(Content("Loaded %d ACARS messages from the db", len(am)))
+		q.later(refs...)
+		log.Info(Content("Loaded %d unprocessed messages from the db", len(refs)))
 	}
+	HandleAPMessageQueue(q.messages)
+	go q.feed(ctx)
+	return q, nil
+}
 
-	// VDLM2
-	vm := []VDLM2Message{}
-	if err := db.AutoMigrate(VDLM2Message{}); err != nil {
-		log.Fatal(Attention("Unable to automigrate VDLM2Message type: %s", err))
+// LoadSavedMessages starts processing and then the sources.
+func LoadSavedMessages(ctx context.Context, interactive bool) error {
+	q, err := startQueue(ctx)
+	if err != nil {
+		return err
 	}
-
-	if config.ACARSProcessorSettings.Database.Enabled {
-		db.Where("processed = ?", false).Find(&vm)
-		for _, v := range vm {
-			APMessageQueue <- APMessageQeueueItem{
-				VDLM2Message: v,
-				APMessage:    v.Prepare(),
-			}
-		}
-		log.Info(Content("Loaded %d VDLM2 messages from the db", len(vm)))
-	}
-
 	if interactive {
-		go SubscribeToStandardIn(APMessageQueue)
+		go SubscribeToStandardIn(q)
 	} else {
-		go SubscribeToACARSHub(APMessageQueue)
+		go SubscribeToACARSHub(ctx, q)
 	}
-
 	return nil
 }
