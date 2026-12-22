@@ -286,11 +286,11 @@
         },
         "FromTower": {
           "type": "boolean",
-          "description": "Only process messages that were from a ground-based transmitter - determined by the presence (From aircraft) or lack of (From ground) a flight number."
+          "description": "Only process messages that were from a ground station (false: only those from an aircraft). Uses the ACARSProcessor.From field."
         },
         "FromAircraft": {
           "type": "boolean",
-          "description": "Only process messages that were from an aircraft - determined by the presence (From aircraft) or lack of (From ground) a flight number."
+          "description": "Only process messages that were from an aircraft (false: only those from a ground station). Uses the ACARSProcessor.From field."
         },
         "More": {
           "type": "boolean",

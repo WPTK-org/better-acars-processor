@@ -58,6 +58,7 @@ All notable changes to this project are recorded here. The format follows
   dictionary. Looking words up is also much faster.
 - `PreviousMessageSimilarity` compared with the oldest stored messages, stopped
   at a shorter match under `DontFilterIfLonger`, and ignored database errors.
+- `FromAircraft` behaved like `FromTower`.
 - A binary built without CGO could not open its database, so it did not start.
 - The release workflow could not build: it pinned Go 1.23.6 and its matrix
   excluded every Windows build.

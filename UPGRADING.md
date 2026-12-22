@@ -50,6 +50,10 @@ The tagged commit must be on `main`. Release notes are in
 - `PreviousMessageSimilarity` compares with the newest messages. It compared
   with the oldest ones, so on an existing database expect more messages to be
   filtered.
+- `FromTower` and `FromAircraft` use the direction in `ACARSProcessor.From`
+  instead of the flight number. `FromAircraft` used to act like `FromTower`, so
+  `FromAircraft: true` now gives the opposite result. `false` asks for the other
+  direction.
 
 ## Unreleased: rename
 

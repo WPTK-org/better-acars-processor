@@ -98,9 +98,9 @@ type BuiltinFilter struct {
 	Frequency float64 `json:",omitempty" default:"136.950"`
 	// Only process messages with this station ID.
 	StationID string `json:",omitempty" default:"N12346"`
-	// Only process messages that were from a ground-based transmitter - determined by the presence (From aircraft) or lack of (From ground) a flight number.
+	// Only process messages that were from a ground station (false: only those from an aircraft). Uses the ACARSProcessor.From field.
 	FromTower *bool `json:",omitempty" default:"true"`
-	// Only process messages that were from an aircraft - determined by the presence (From aircraft) or lack of (From ground) a flight number.
+	// Only process messages that were from an aircraft (false: only those from a ground station). Uses the ACARSProcessor.From field.
 	FromAircraft *bool `json:",omitempty" default:"true"`
 	// Only process messages that have the "More" flag set (false: only those without it).
 	More *bool `json:",omitempty" default:"true"`
@@ -249,16 +249,10 @@ var (
 			return !assMatches, reason, nil
 		},
 		"FromTower": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
-			fnum := GetAPMessageCommonFieldAsString(m, "FlightNumber")
-			flightNumberEmpty := strings.TrimSpace(fnum) == ""
-			FromTower := *f.FromTower == flightNumberEmpty
-			return !FromTower, reason, nil
+			return filterDirection(m, "Tower", *f.FromTower)
 		},
 		"FromAircraft": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
-			fnum := GetAPMessageCommonFieldAsString(m, "FlightNumber")
-			flightNumberNotEmpty := strings.TrimSpace(fnum) == ""
-			FromAircraft := *f.FromAircraft == flightNumberNotEmpty
-			return !FromAircraft, reason, nil
+			return filterDirection(m, "Aircraft", *f.FromAircraft)
 		},
 		"More": func(f BuiltinFilter, m APMessage) (filter bool, reason string, err error) {
 			for _, key := range []string{"ACARSMessage.More", "VDLM2Message.VDL2.AVLC.ACARS.More"} {
@@ -360,6 +354,15 @@ var (
 		},
 	}
 )
+
+// filterDirection filters unless "sent from sender" is what is wanted.
+func filterDirection(m APMessage, sender string, wanted bool) (filter bool, reason string, err error) {
+	from := GetAPMessageCommonFieldAsString(m, "From")
+	if from == "" {
+		return false, fmt.Sprintf(fieldWasEmpty, "From"), errNoData
+	}
+	return (from == sender) != wanted, "", nil
+}
 
 // frequencyMHz is the message's frequency, or 0 if it has none. FrequencyHz is
 // an integer, which the float getter does not read.
