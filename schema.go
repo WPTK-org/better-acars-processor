@@ -6,9 +6,8 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"path/filepath"
+	"io/fs"
 	"reflect"
-	"runtime"
 	"strings"
 
 	"github.com/invopop/jsonschema"
@@ -114,8 +113,8 @@ type commentMap map[string]map[string]string
 
 // MarshalWithYAMLComments marshals a Go value into YAML and injects
 // Go doc comments (on struct fields) as YAML comments.
-func MarshalWithYAMLComments(v interface{}) ([]byte, error) {
-	comments, err := extractStructFieldComments()
+func MarshalWithYAMLComments(v interface{}, sourceDir string) ([]byte, error) {
+	comments, err := extractStructFieldComments(sourceDir)
 	if err != nil {
 		return nil, err
 	}
@@ -271,19 +270,15 @@ func goCommentToYAMLComment(c string) string {
 	return strings.Join(out, "\n")
 }
 
-// extractStructFieldComments collects Go doc comments on struct fields
-// in the caller's package directory.
-func extractStructFieldComments() (commentMap, error) {
+// extractStructFieldComments collects the doc comments on struct fields in the
+// Go files of dir, test files aside.
+func extractStructFieldComments(dir string) (commentMap, error) {
 	comments := make(commentMap)
 
-	_, callerFile, _, ok := runtime.Caller(2)
-	if !ok {
-		return nil, fmt.Errorf("unable to locate caller source file")
-	}
-	dir := filepath.Dir(callerFile)
-
 	fset := token.NewFileSet()
-	pkgs, err := parser.ParseDir(fset, dir, nil, parser.ParseComments)
+	pkgs, err := parser.ParseDir(fset, dir, func(f fs.FileInfo) bool {
+		return !strings.HasSuffix(f.Name(), "_test.go")
+	}, parser.ParseComments)
 	if err != nil {
 		return nil, err
 	}

@@ -31,7 +31,7 @@ func main() {
 	var generateSchema, interactive, showVersion, check bool
 	// flags declaration using flag package
 	flag.StringVar(&configFilePath, "c", configFilePath, "Config file path.")
-	flag.BoolVar(&generateSchema, "s", false, "Generate schema.json, then exit.")
+	flag.BoolVar(&generateSchema, "s", false, "Generate schema.json, config_all_options.yaml and default_fields.md, then exit. Run from the root of the source code.")
 	flag.BoolVar(&interactive, "i", false, "Interactive - read from STDIN only.")
 	flag.BoolVar(&check, "check", false, "Check the config without starting anything, then exit (78 if it cannot be used).")
 	flag.BoolVar(&showVersion, "version", false, "Print version, commit and build date, then exit.")

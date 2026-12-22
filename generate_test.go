@@ -143,3 +143,24 @@ func TestGeneratorLeavesLogLevelAlone(t *testing.T) {
 		t.Error("schema lacks the tar1090 URL example")
 	}
 }
+
+// The source folder is given, not taken from whoever called, and test files in
+// it are not read.
+func TestCommentsComeFromTheGivenFolder(t *testing.T) {
+	dir := t.TempDir()
+	for name, source := range map[string]string{
+		"a.go":      "package main\n\ntype ProcessingStep struct {\n\t// From the folder.\n\tFilter int\n}\n",
+		"a_test.go": "package main\n\ntype FilterStep struct {\n\t// From a test.\n\tBuiltin int\n}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := MarshalWithYAMLComments(ProcessingStep{}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "# From the folder.") || strings.Contains(string(got), "From a test") {
+		t.Errorf("got:\n%s", got)
+	}
+}

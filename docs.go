@@ -74,7 +74,7 @@ func GenerateDocs() (updated bool) {
 	if err := setPointerDefaults(reflect.ValueOf(&defaultConfig).Elem()); err != nil {
 		log.Fatal(Attention("unable to set example values, %s", err))
 	}
-	configYaml, err := MarshalWithYAMLComments(defaultConfig)
+	configYaml, err := MarshalWithYAMLComments(defaultConfig, ".")
 	if err != nil {
 		log.Fatal(Attention("unable to marshal %s, %s", exampleConfigPath, err))
 	}
