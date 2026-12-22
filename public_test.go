@@ -15,6 +15,7 @@ func TestPublicReceiverNeedsAllowUnredactedPublic(t *testing.T) {
 		"Mastodon":  `Server: http://example.invalid, AccessToken: made-up`,
 		"NewRelic":  `APIKey: made-up`,
 		"JSONLines": `Path: made-up.jsonl`,
+		"Forward":   `Address: "example.invalid:5550"`,
 	} {
 		for extra, ok := range map[string]bool{
 			"Public: true": false,

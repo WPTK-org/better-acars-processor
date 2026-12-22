@@ -1130,6 +1130,54 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "ForwardReceiver": {
+      "properties": {
+        "Public": {
+          "type": "boolean",
+          "description": "Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.",
+          "default": false
+        },
+        "AllowUnredactedPublic": {
+          "type": "boolean",
+          "description": "Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.",
+          "default": false
+        },
+        "Delay": {
+          "type": "string",
+          "description": "How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.",
+          "default": "0s",
+          "examples": [
+            "5m"
+          ]
+        },
+        "Address": {
+          "type": "string",
+          "description": "Where to send each message as the decoder wrote it, as host:port. The whole line is sent: SelectedFields and annotations do not apply to it. A message read back from the database after a restart has no line and is not forwarded. Feeding a community service such as Airframes (https://airframes.io) needs your own station ident, set in your decoder.",
+          "examples": [
+            "feed.example.com:5550"
+          ]
+        },
+        "Protocol": {
+          "type": "string",
+          "enum": [
+            "tcp",
+            "udp"
+          ],
+          "description": "tcp or udp",
+          "default": "tcp"
+        },
+        "InstanceID": {
+          "type": "string",
+          "description": "Added to each forwarded message, under app.forwarded_by (vdl2.app for VDLM2). A message that already lists it is not forwarded, which stops loops. Give two instances that feed each other the same one.",
+          "default": "better-acars-processor"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Address"
+      ]
+    },
     "IntakeConfig": {
       "properties": {
         "DropLabels": {
@@ -1347,6 +1395,10 @@
         "Discord": {
           "$ref": "#/$defs/DiscordReceiver",
           "description": "Send messages to a Discord channel using a webhook created from that channel."
+        },
+        "Forward": {
+          "$ref": "#/$defs/ForwardReceiver",
+          "description": "Pass each message on, as the decoder wrote it, over TCP or UDP."
         },
         "JSONLines": {
           "$ref": "#/$defs/JSONLinesReceiver",

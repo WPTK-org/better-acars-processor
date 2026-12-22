@@ -27,6 +27,12 @@ The tagged commit must be on `main`. Release notes are in
   Skipped messages are logged and are not sent later.
 - New receiver `JSONLines` appends each message to the file at `Path`, one
   JSON object per line. It does not rotate the file.
+- New receiver `Forward` sends each message as the decoder wrote it to
+  `Address`, over TCP or UDP (`Protocol`). It adds `InstanceID` to
+  `app.forwarded_by` (`vdl2.app.forwarded_by` for VDLM2) and does not forward a
+  message that already lists it. The whole line is sent, whatever
+  `SelectedFields` says, and a message read back from the database after a
+  restart is not forwarded.
 - New receiver setting `Delay`, such as `5m`, holds each message that long
   before it is sent. Held messages are in memory only: those still waiting at a
   stop are dropped and counted in the log, and at most 5000 wait per receiver.

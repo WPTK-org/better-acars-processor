@@ -444,6 +444,8 @@ func (p PublicPosting) unredactedPublic() bool {
 type ReceiverStep struct {
 	// Send messages to a Discord channel using a webhook created from that channel.
 	Discord DiscordReceiver
+	// Pass each message on, as the decoder wrote it, over TCP or UDP.
+	Forward ForwardReceiver
 	// Append messages to a JSON Lines file.
 	JSONLines JSONLinesReceiver
 	// Create posts with messages using Mastodon.
