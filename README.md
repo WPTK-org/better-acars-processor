@@ -195,6 +195,16 @@ the message does not have compares false both ways, so `not (DistanceNm < 50)`
 is true for an unknown distance. An expression that does not compile stops the
 program at the start; one that fails on a message follows `FilterOnFailure`.
 
+A step can also say more about its filters:
+
+- `InvertResult: true`, under `Builtin`, filters only what the step would
+  otherwise keep. `Invert` turns each option around on its own instead.
+- `Unless`, beside `Builtin`, takes the same options. A message the step would
+  drop is kept when it passes all of them, such as `Unless: {Emergency: true}`.
+- `SkipRemainingFilters: true` lets a message this step keeps past the filters of
+  later steps. A message kept only because something could not be checked does
+  not count.
+
 ## Annotators
 
 Each is under `Annotate`. Those that ask an outside service send it the tail

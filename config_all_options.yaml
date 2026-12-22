@@ -266,6 +266,8 @@ Steps:
             # Inverse logic (for example, Inverse: true, HasText: true means messages with text are FILTERED).
             # It does not apply to an option that cannot be checked.
             Invert: false
+            # Turn the result of all the options together around: filter the message only if it would otherwise have passed. Unlike Invert, which turns each option around on its own. If an option cannot be checked and none of the others filters, FilterOnFailure decides.
+            InvertResult: false
             # Generic Filters
             # Only process messages with text included (false: only messages without text).
             HasText: false
@@ -395,6 +397,10 @@ Steps:
             By: tail
             # How many messages go on in that time. Unset means 1.
             Messages: 1
+        # Keep a message the step's filters would drop if it passes every option here. An option that cannot be checked does not keep it.
+        Unless: null
+        # When the step's filters keep a message with every option checked, do not run the filters of later steps on it. Their SelectedFields still apply.
+        SkipRemainingFilters: false
         # Remove all but these fields for this filter step. You can have a filter step that only selects fields.
         SelectedFields: []
       # Add annotations from one or more annotators in this step

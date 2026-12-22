@@ -71,6 +71,8 @@ type BuiltinFilter struct {
 	// Inverse logic (for example, Inverse: true, HasText: true means messages with text are FILTERED).
 	// It does not apply to an option that cannot be checked.
 	Invert bool `json:",omitempty" default:"false"`
+	// Turn the result of all the options together around: filter the message only if it would otherwise have passed. Unlike Invert, which turns each option around on its own. If an option cannot be checked and none of the others filters, FilterOnFailure decides.
+	InvertResult bool `json:",omitempty" default:"false"`
 	// Generic Filters
 	//
 	// Only process messages with text included (false: only messages without text).
@@ -201,7 +203,7 @@ func checkFilter(b BuiltinFilter) (errs []error) {
 		errs = append(errs, fmt.Errorf(format, args...))
 	}
 	if !reflect.DeepEqual(b, BuiltinFilter{}) && !slices.ContainsFunc(NonZeroFields(b), func(name string) bool {
-		return name != "FilterOnFailure" && name != "Invert"
+		return !filterSettings[name]
 	}) {
 		fail("the filter sets no check, only how checks behave")
 	}
@@ -283,33 +285,49 @@ func checkFilter(b BuiltinFilter) (errs []error) {
 	return errs
 }
 
-// Return true if a message passes a filter, false otherwise
+// The fields of a filter that say how checks behave; the others are checks.
+var filterSettings = map[string]bool{"FilterOnFailure": true, "Invert": true, "InvertResult": true}
+
+// Filter returns true if a message is to be dropped.
 func (f BuiltinFilter) Filter(m APMessage) (filterThisMessage bool, reason string, errs error) {
+	filterThisMessage, _, reason, errs = f.evaluate(m)
+	return filterThisMessage, reason, errs
+}
+
+// evaluate is Filter. unchecked means some option could not be checked.
+func (f BuiltinFilter) evaluate(m APMessage) (filterThisMessage, unchecked bool, reason string, errs error) {
+	// Whether an option that could be checked filters the message.
+	var failed bool
 	configuredFields := NonZeroFields(f)
 	var reasons []string
 	var inverted string
 	var filterResult bool
 	for _, field := range configuredFields {
 		// These are not functions but settings, so we skip them
-		if field == "FilterOnFailure" || field == "Invert" {
+		if filterSettings[field] {
 			continue
 		}
 		if _, ok := BuiltinFilterFunctions[field]; !ok {
 			errs = errors.Join(errs, fmt.Errorf("%s: tried to call %s but it is not a built-in filter function", f.Name(), field))
 			filterThisMessage = filterThisMessage || f.FilterOnFailure
+			unchecked = true
 		} else {
 			var err error
 			var filterReason string
 			filterResult, filterReason, err = BuiltinFilterFunctions[field](f, m)
 			if err != nil {
 				filterResult = f.FilterOnFailure
+				unchecked = true
 				// Missing data is normal, so it is not reported.
 				if !errors.Is(err, errNoData) {
 					errs = errors.Join(errs, err)
 				}
-			} else if f.Invert {
-				filterResult = !filterResult
-				inverted = "_INVERTED_"
+			} else {
+				if f.Invert {
+					filterResult = !filterResult
+					inverted = "_INVERTED_"
+				}
+				failed = failed || filterResult
 			}
 			filterThisMessage = filterThisMessage || filterResult
 			if filterReason == "" {
@@ -319,7 +337,11 @@ func (f BuiltinFilter) Filter(m APMessage) (filterThisMessage bool, reason strin
 			}
 		}
 	}
-	return filterThisMessage, strings.Join(reasons, ",") + inverted, errs
+	if f.InvertResult {
+		inverted += "_RESULT_INVERTED_"
+		filterThisMessage = !failed && (!unchecked || f.FilterOnFailure)
+	}
+	return filterThisMessage, unchecked, strings.Join(reasons, ",") + inverted, errs
 }
 
 var (

@@ -127,13 +127,18 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 	var stoppedBy string
 	// Where the message stopped, if it did.
 	stopped := Content(" after all %d steps", len(p.steps))
+	// Set by a step with SkipRemainingFilters.
+	var skipFilters bool
 	// Iterate through each step and execute every filter, annotator
 	// and receiver.
 	for stepNum, s := range p.steps {
 		// Make it human-friendly
 		stepNum++
-		if s.filters {
-			name, filter, err := s.Filter.Filter(message.APMessage)
+		if s.filters && skipFilters {
+			selectFields(message.APMessage, s.Filter.SelectedFields)
+		} else if s.filters {
+			name, filter, sure, err := s.Filter.run(message.APMessage)
+			skipFilters = s.Filter.SkipRemainingFilters && sure
 			if err != nil {
 				// The filters take FilterOnFailure into account, so we
 				// only warn here.

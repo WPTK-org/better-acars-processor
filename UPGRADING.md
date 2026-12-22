@@ -66,6 +66,8 @@ an existing config behaves as before.
 - New filter option `Expression` (the `expr` language), checked when the config
   loads.
 - New filter options `MaximumDecodeErrors` and `MaximumGarbledShare`.
+- New `InvertResult` option, and `Unless` and `SkipRemainingFilters` in a filter
+  step. `Invert` means what it did.
 
 
 ## 3.0.0

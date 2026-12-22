@@ -113,6 +113,11 @@ func LoadConfig() (warnings []string, err error) {
 func checkOptions(c Config) (errs error) {
 	s := c.ACARSProcessorSettings
 	errs = errors.Join(checkSettings(s), checkDigest(c))
+	for i, step := range c.Steps {
+		for _, err := range step.Filter.checkStep() {
+			errs = errors.Join(errs, fmt.Errorf("step %d: %w", i+1, err))
+		}
+	}
 	for _, group := range c.moduleGroups() {
 		for _, m := range group.modules {
 			info := m.info()
@@ -251,20 +256,21 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 // the filters only know the new names. checkKeys reports the old names.
 func renameOldOptions(c *Config) (warnings []string) {
 	for i := range c.Steps {
-		b := &c.Steps[i].Filter.Builtin
-		rename := func(oldName, newName string, oldValue, newValue **float64) {
-			if *oldValue == nil {
-				return
+		for _, b := range c.Steps[i].Filter.builtins() {
+			rename := func(oldName, newName string, oldValue, newValue **float64) {
+				if *oldValue == nil {
+					return
+				}
+				if *newValue == nil {
+					*newValue = *oldValue
+				} else {
+					warnings = append(warnings, fmt.Sprintf("step %d: both %s and %s are set, using %s", i+1, oldName, newName, newName))
+				}
+				*oldValue = nil
 			}
-			if *newValue == nil {
-				*newValue = *oldValue
-			} else {
-				warnings = append(warnings, fmt.Sprintf("step %d: both %s and %s are set, using %s", i+1, oldName, newName, newName))
-			}
-			*oldValue = nil
+			rename("AboveSignaldBm", "AboveSignaldB", &b.AboveSignaldBm, &b.AboveSignaldB)
+			rename("BelowSignaldBm", "BelowSignaldB", &b.BelowSignaldBm, &b.BelowSignaldB)
 		}
-		rename("AboveSignaldBm", "AboveSignaldB", &b.AboveSignaldBm, &b.AboveSignaldB)
-		rename("BelowSignaldBm", "BelowSignaldB", &b.BelowSignaldBm, &b.BelowSignaldB)
 	}
 	return warnings
 }
@@ -272,34 +278,35 @@ func renameOldOptions(c *Config) (warnings []string) {
 // compileRegexes compiles every regex and expression the filter steps use and
 // reports each one that does not compile.
 func compileRegexes(c Config) (errs error) {
-	for i, step := range c.Steps {
-		builtin := step.Filter.Builtin
-		var fieldPatterns []string
-		for _, c := range builtin.Fields {
-			if c.Op == "regex" {
-				fieldPatterns = append(fieldPatterns, c.Value)
-			}
-		}
-		if builtin.Expression != "" {
-			if _, err := compileExpression(builtin.Expression); err != nil {
-				errs = errors.Join(errs, fmt.Errorf("step %d: Expression: %w", i+1, err))
-			}
-		}
-		for option, terms := range map[string][]string{
-			"Fields":                 fieldPatterns,
-			"RequireRegexMatches":    builtin.RequireRegexMatches.Terms,
-			"RequireAllRegexMatches": builtin.RequireAllRegexMatches,
-		} {
-			for _, term := range terms {
-				if CompiledRegexes[term] != nil {
-					continue
+	for i := range c.Steps {
+		for _, builtin := range c.Steps[i].Filter.builtins() {
+			var fieldPatterns []string
+			for _, c := range builtin.Fields {
+				if c.Op == "regex" {
+					fieldPatterns = append(fieldPatterns, c.Value)
 				}
-				exp, err := regexp.Compile(term)
-				if err != nil {
-					errs = errors.Join(errs, fmt.Errorf("step %d: %s: %q: %w", i+1, option, term, err))
-					continue
+			}
+			if builtin.Expression != "" {
+				if _, err := compileExpression(builtin.Expression); err != nil {
+					errs = errors.Join(errs, fmt.Errorf("step %d: Expression: %w", i+1, err))
 				}
-				CompiledRegexes[term] = exp
+			}
+			for option, terms := range map[string][]string{
+				"Fields":                 fieldPatterns,
+				"RequireRegexMatches":    builtin.RequireRegexMatches.Terms,
+				"RequireAllRegexMatches": builtin.RequireAllRegexMatches,
+			} {
+				for _, term := range terms {
+					if CompiledRegexes[term] != nil {
+						continue
+					}
+					exp, err := regexp.Compile(term)
+					if err != nil {
+						errs = errors.Join(errs, fmt.Errorf("step %d: %s: %q: %w", i+1, option, term, err))
+						continue
+					}
+					CompiledRegexes[term] = exp
+				}
 			}
 		}
 	}
@@ -545,6 +552,10 @@ type FilterStep struct {
 	Builtin BuiltinFilter
 	// Let only so many messages of one aircraft, flight or station through in a time.
 	Cooldown CooldownFilter `json:",omitempty"`
+	// Keep a message the step's filters would drop if it passes every option here. An option that cannot be checked does not keep it.
+	Unless *BuiltinFilter `json:",omitempty"`
+	// When the step's filters keep a message with every option checked, do not run the filters of later steps on it. Their SelectedFields still apply.
+	SkipRemainingFilters bool `json:",omitempty" default:"false"`
 	// Remove all but these fields for this filter step. You can have a filter step that only selects fields.
 	SelectedFields []string
 }
