@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"syscall"
@@ -37,12 +38,18 @@ func RunProgram(parent context.Context, interactive bool, replayFile string) int
 			log.Warn(core.Attention("crashes will not be logged: %v", err))
 		}
 	}
-	warnings, err := config.LoadConfig()
+	data, warnings, err := config.ReadFile(core.ConfigFilePath, false)
+	var loaded config.Loaded
+	if err == nil {
+		var parseWarnings []string
+		loaded, parseWarnings, err = config.Parse(data, filepath.Dir(core.ConfigFilePath), config.Options{Name: core.ConfigFilePath})
+		warnings = append(warnings, parseWarnings...)
+	}
 	if LogFilePath != "" {
 		// No escape codes in a file.
-		core.Settings.ColorOutput = new(bool)
+		loaded.Config.ACARSProcessorSettings.ColorOutput = new(bool)
 	}
-	core.ConfigureLogging()
+	config.Commit(loaded)
 	// A quiet LogLevel must not hide why the program will not start.
 	if err != nil {
 		log.SetLevel(max(log.GetLevel(), log.WarnLevel))
@@ -99,21 +106,52 @@ func RunProgram(parent context.Context, interactive bool, replayFile string) int
 	return 0
 }
 
-// CheckConfig loads the config, prints what is wrong with it and returns the
-// exit code.
+// CheckConfig reads the config file, prints what is wrong with it and returns
+// the exit code.
 func CheckConfig(out io.Writer) int {
-	warnings, err := config.LoadConfig()
-	for _, warning := range warnings {
-		_, _ = fmt.Fprintln(out, "warning:", warning)
+	data, warnings, err := config.ReadFile(core.ConfigFilePath, false)
+	if err != nil {
+		lines, exit := checkLines(warnings, err, core.ConfigFilePath)
+		printLines(out, lines)
+		return exit
 	}
+	lines, exit := CheckBytes(data, filepath.Dir(core.ConfigFilePath), core.ConfigFilePath)
+	// The notice about an old config path comes before the rest.
+	printLines(out, append(prefixed("warning: ", warnings), lines...))
+	return exit
+}
+
+// CheckBytes checks a config as the program would load it, without changing
+// anything of the program, and returns what -check prints, line by line, and
+// the exit code (config.ExitConfig when it cannot be used). name is what the
+// lines call the config, usually its path.
+func CheckBytes(data []byte, dir, name string) (lines []string, exit int) {
+	_, warnings, err := config.Parse(data, dir, config.Options{Name: name})
+	return checkLines(warnings, err, name)
+}
+
+func checkLines(warnings []string, err error, name string) (lines []string, exit int) {
+	lines = prefixed("warning: ", warnings)
 	if err != nil {
 		for _, line := range strings.Split(err.Error(), "\n") {
-			_, _ = fmt.Fprintln(out, "error:", line)
+			lines = append(lines, "error: "+line)
 		}
-		return config.ExitConfig
+		return lines, config.ExitConfig
 	}
-	_, _ = fmt.Fprintf(out, "%s can be used\n", core.ConfigFilePath)
-	return 0
+	return append(lines, name+" can be used"), 0
+}
+
+func prefixed(prefix string, texts []string) (lines []string) {
+	for _, text := range texts {
+		lines = append(lines, prefix+text)
+	}
+	return lines
+}
+
+func printLines(out io.Writer, lines []string) {
+	for _, line := range lines {
+		_, _ = fmt.Fprintln(out, line)
+	}
 }
 
 // RunTakedown loads the config, deletes the post ref names and returns the exit
@@ -135,7 +173,9 @@ func RunTakedown(out io.Writer, ref string) int {
 }
 
 // Run starts the program, waits until ctx is cancelled and calls what start
-// returned to shut it down. A stop also ends a start that is still blocking.
+// returned to shut it down. A stop that comes while start is still blocking
+// waits for it to return and then shuts down what it started, so nothing is
+// left running behind a Run that has returned.
 func Run(ctx context.Context, start func() (shutdown func(), err error)) error {
 	type result struct {
 		shutdown func()
@@ -146,14 +186,21 @@ func Run(ctx context.Context, start func() (shutdown func(), err error)) error {
 		shutdown, err := start()
 		started <- result{shutdown, err}
 	}()
+	var r result
 	select {
-	case r := <-started:
+	case r = <-started:
 		if r.err != nil {
 			return r.err
 		}
 		<-ctx.Done()
-		r.shutdown()
 	case <-ctx.Done():
+		r = <-started
+		if r.err != nil {
+			return r.err
+		}
+	}
+	if r.shutdown != nil {
+		r.shutdown()
 	}
 	return nil
 }

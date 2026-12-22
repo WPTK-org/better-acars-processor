@@ -67,3 +67,13 @@ Steps:
 		}
 	}
 }
+
+func TestZoneName(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	for _, c := range []struct{ set, want string }{{"", "UTC"}, {"America/New_York", "America/New_York"}, {"Europe/Paris", "Europe/Paris"}} {
+		core.Settings.Timezone = c.set
+		if got := core.ZoneName(); got != c.want {
+			t.Errorf("Timezone %q: ZoneName = %q, want %q", c.set, got, c.want)
+		}
+	}
+}

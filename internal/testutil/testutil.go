@@ -846,20 +846,7 @@ func Pending(err error) bool {
 // ResetStats starts the counters over for one test.
 func ResetStats(t testing.TB) {
 	t.Helper()
-	reset := func() {
-		for _, m := range []interface{ Clear() }{&app.Received.M, &app.FilteredBy.M, &core.SentTo.M, &core.SendFailures.M, &app.WouldSend.M, &app.DroppedMessages.M} {
-			m.Clear()
-		}
-		app.Sources.Clear()
-		app.Finished.Store(0)
-		app.Panics.Store(0)
-		app.BadLines.Store(0)
-		app.QueueDrops.Store(0)
-		core.LLMRequests.Store(0)
-		core.LLMCacheHits.Store(0)
-		core.LLMFailures.Store(0)
-		core.LLMSkipped.Store(0)
-	}
+	reset := app.ResetRunCounters
 	reset()
 	t.Cleanup(reset)
 }

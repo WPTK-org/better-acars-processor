@@ -49,30 +49,89 @@ func init() {
 // ExitConfig is the exit code for a config the program cannot use.
 const ExitConfig = 78
 
-// LoadConfig reads configFilePath into config. The warnings are things to fix
-// that do not stop the program; err lists everything that does.
-func LoadConfig() (warnings []string, err error) {
+// Options change what Parse does.
+type Options struct {
+	// Sandbox reads no secret file. Parse never logs or starts anything, so
+	// that is all it leaves out.
+	Sandbox bool
+	// Name is the config as the messages call it, usually its path.
+	Name string
+}
+
+// Loaded is a config Parse has read and checked, with what goes with it.
+// Nothing of it is shared with another Loaded or with the globals until Commit
+// installs it.
+type Loaded struct {
+	Config  Config
+	Regexes core.PrecompiledRegex
+}
+
+// ReadFile reads the config at path. A path that is not there is an error
+// naming it, unless emptyIfMissing says to go on with no config, which the
+// notice among the warnings says.
+func ReadFile(path string, emptyIfMissing bool) (data []byte, warnings []string, err error) {
 	// Said first, so that it is there when the old file cannot be read, such as
 	// by the container's user.
 	if workDir, err := os.Getwd(); err == nil {
-		if notice := core.OldConfigNotice(core.ConfigFilePath, workDir); notice != "" {
+		if notice := core.OldConfigNotice(path, workDir); notice != "" {
 			warnings = append(warnings, notice)
 		}
 	}
-
-	cb, err := os.ReadFile(core.ConfigFilePath)
+	data, err = os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return warnings, fmt.Errorf("config file %q not found: copy examples/config_example.yaml or pass -c: %w", core.ConfigFilePath, err)
+		if emptyIfMissing {
+			return nil, append(warnings, fmt.Sprintf("config file %q not found: starting with an empty config", path)), nil
+		}
+		return nil, warnings, fmt.Errorf("config file %q not found: copy examples/config_example.yaml or pass -c: %w", path, err)
 	}
+	return data, warnings, err
+}
+
+// LoadConfig reads the file at core.ConfigFilePath and makes it the config.
+// The warnings are things to fix that do not stop the program; err lists
+// everything that does. The config is made the active one either way, so that
+// the log can follow its settings while the program says why it will not start.
+func LoadConfig() (warnings []string, err error) {
+	data, warnings, err := ReadFile(core.ConfigFilePath, false)
 	if err != nil {
 		return warnings, err
 	}
+	loaded, parseWarnings, err := Parse(data, filepath.Dir(core.ConfigFilePath), Options{Name: core.ConfigFilePath})
+	install(loaded)
+	return append(warnings, parseWarnings...), err
+}
+
+// install makes loaded the config, without the log settings.
+func install(loaded Loaded) {
+	Active = loaded.Config
+	core.CompiledRegexes = loaded.Regexes
+	core.SetDialRules(Active.ACARSProcessorSettings)
+}
+
+// Commit makes loaded the config of the program: Active, the compiled
+// expressions, the dial rules and the log settings. Nothing else may be using
+// the old config.
+func Commit(loaded Loaded) {
+	install(loaded)
+	core.ConfigureLogging()
+}
+
+// Parse reads, checks and completes the config in data, without touching a
+// global. Secrets given as files are read from dir, unless opts.Sandbox. The
+// Loaded is as far as the reading got when err is set.
+func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []string, err error) {
+	name := opts.Name
+	if name == "" {
+		name = "the config"
+	}
+	loaded.Regexes = core.PrecompiledRegex{}
+	cfg := &loaded.Config
 
 	// Replace environment variables, if present
-	warnings = append(warnings, core.UnsetVariables(string(cb))...)
-	envEvalYaml, err := envsubst.EvalEnv(string(cb))
+	warnings = append(warnings, core.UnsetVariables(string(data))...)
+	envEvalYaml, err := envsubst.EvalEnv(string(data))
 	if err != nil {
-		return warnings, fmt.Errorf("unable to replace environment variables: %w", err)
+		return loaded, warnings, fmt.Errorf("unable to replace environment variables: %w", err)
 	}
 
 	decode, keyWarnings, keyErr := CheckKeys([]byte(envEvalYaml))
@@ -81,35 +140,37 @@ func LoadConfig() (warnings []string, err error) {
 	// Marshal the YAML config into the config struct. A value of the wrong type
 	// is left unset and the rest is still read, so the checks below can run.
 	var wrongType *json.UnmarshalTypeError
-	decodeErr := yaml.Unmarshal(decode, &Active)
+	decodeErr := yaml.Unmarshal(decode, cfg)
 	if decodeErr != nil {
-		decodeErr = fmt.Errorf("unable to read %s: %w", core.ConfigFilePath, decodeErr)
+		decodeErr = fmt.Errorf("unable to read %s: %w", name, decodeErr)
 		if !errors.As(decodeErr, &wrongType) {
-			return warnings, errors.Join(keyErr, decodeErr)
+			return loaded, warnings, errors.Join(keyErr, decodeErr)
 		}
 	}
 
-	renamed, renameErr := renameOldOptions(&Active)
+	renamed, renameErr := renameOldOptions(cfg)
 	warnings = append(warnings, renamed...)
-	unreadable := readSecretFiles(&Active, filepath.Dir(core.ConfigFilePath))
-	// Every problem is reported, not only the first.
-	invalid := errors.Join(keyErr, renameErr, unreadable, CheckOptions(Active))
-	if invalid != nil {
-		invalid = fmt.Errorf("bad option in %s:\n%w", core.ConfigFilePath, invalid)
+	var unreadable error
+	if !opts.Sandbox {
+		unreadable = readSecretFiles(cfg, dir)
 	}
-	ApplyDefaults(&Active)
-	core.SetDialRules(Active.ACARSProcessorSettings)
-	warnings = append(warnings, StepWarnings(Active)...)
+	// Every problem is reported, not only the first.
+	invalid := errors.Join(keyErr, renameErr, unreadable, CheckOptions(*cfg))
+	if invalid != nil {
+		invalid = fmt.Errorf("bad option in %s:\n%w", name, invalid)
+	}
+	ApplyDefaults(cfg)
+	warnings = append(warnings, StepWarnings(*cfg)...)
 
-	for i := range Active.Steps {
-		Active.Steps[i].Filter.InitMemory()
+	for i := range cfg.Steps {
+		cfg.Steps[i].Filter.InitMemory()
 	}
 
 	// Since the regexes will stay the same, compile them once rather than every time a regex step is called
-	if err := CompileRegexes(Active); err != nil {
-		invalid = errors.Join(invalid, fmt.Errorf("bad regex or expression in %s:\n%w", core.ConfigFilePath, err))
+	if err := compileRegexes(*cfg, loaded.Regexes); err != nil {
+		invalid = errors.Join(invalid, fmt.Errorf("bad regex or expression in %s:\n%w", name, err))
 	}
-	return warnings, errors.Join(decodeErr, invalid)
+	return loaded, warnings, errors.Join(decodeErr, invalid)
 }
 
 // CheckOptions reports options with values that make no sense.
@@ -308,9 +369,12 @@ func moveOption[T comparable](oldValue, newValue **T) (bothSet, differ bool) {
 	return bothSet, differ
 }
 
-// CompileRegexes compiles every regex and expression the filter steps use and
-// reports each one that does not compile.
-func CompileRegexes(c Config) (errs error) {
+// CompileRegexes compiles every regex and expression the filter steps use into
+// core.CompiledRegexes and reports each one that does not compile.
+func CompileRegexes(c Config) error { return compileRegexes(c, core.CompiledRegexes) }
+
+// compileRegexes does so into regexes.
+func compileRegexes(c Config, regexes core.PrecompiledRegex) (errs error) {
 	for i, step := range c.Steps {
 		for _, pattern := range step.Redact.Patterns {
 			exp, err := regexp.Compile(pattern)
@@ -318,7 +382,7 @@ func CompileRegexes(c Config) (errs error) {
 				errs = errors.Join(errs, fmt.Errorf("step %d: Redact.Patterns: %q: %w", i+1, pattern, err))
 				continue
 			}
-			core.CompiledRegexes[pattern] = exp
+			regexes[pattern] = exp
 		}
 	}
 	for i := range c.Steps {
@@ -345,7 +409,7 @@ func CompileRegexes(c Config) (errs error) {
 				"RequireAllRegexMatches": builtin.RequireAllRegexMatches,
 			} {
 				for _, term := range terms {
-					if core.CompiledRegexes[term] != nil {
+					if regexes[term] != nil {
 						continue
 					}
 					exp, err := regexp.Compile(term)
@@ -353,7 +417,7 @@ func CompileRegexes(c Config) (errs error) {
 						errs = errors.Join(errs, fmt.Errorf("step %d: %s: %q: %w", i+1, option, term, err))
 						continue
 					}
-					core.CompiledRegexes[term] = exp
+					regexes[term] = exp
 				}
 			}
 		}

@@ -126,6 +126,12 @@ func DisplayZone() *time.Location {
 	return zone
 }
 
+// ZoneName is the IANA name of DisplayZone, UTC when the Timezone setting is
+// unset.
+func ZoneName() string {
+	return DisplayZone().String()
+}
+
 // Loaded time zones by name.
 var zones sync.Map
 
