@@ -270,6 +270,7 @@ func stepWarnings(c Config) (warnings []string) {
 			warnings = append(warnings, fmt.Sprintf("step %d: Webhook: PayloadGoTemplate puts a value in without json: a quote or line break in a message makes it invalid, write {{ json (index . \"ACARSProcessor.MessageText\") }} with no quotes around it", i+1))
 		}
 	}
+	warnings = append(warnings, unknownFieldWarnings(c)...)
 	if !sends {
 		warnings = append(warnings, "no receiver is configured, so messages go nowhere")
 	}

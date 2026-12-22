@@ -16,7 +16,7 @@ func (v VDLM2Message) Name() string {
 }
 
 func (v VDLM2Message) GetDefaultFields() APMessage {
-	return withoutOldNames(VDLM2Message{}.Prepare())
+	return withoutOldNames(VDLM2Message{}.allFields())
 }
 
 // This is the format VDLM2Hub sends
@@ -145,7 +145,14 @@ func (v *VDLM2Message) derive() {
 	v.Partial = isPartial(avlc.ACARS.ReassemblyStatus, avlc.ACARS.More)
 }
 
-func (v VDLM2Message) Prepare() (result APMessage) {
+func (v VDLM2Message) Prepare() APMessage {
+	result := v.allFields()
+	selectFields(result, config.ACARSProcessorSettings.ACARSHub.VDLM2.SelectedFields)
+	return result
+}
+
+// allFields is the message with every field, selected or not.
+func (v VDLM2Message) allFields() (result APMessage) {
 	// Chop off leading periods
 	v.VDL2.AVLC.ACARS.Registration, _ = strings.CutPrefix(v.VDL2.AVLC.ACARS.Registration, ".")
 	result = FormatAsAPMessage(v, v.Name())
@@ -167,6 +174,5 @@ func (v VDLM2Message) Prepare() (result APMessage) {
 	result[ACARSProcessorPrefix+"MessageNumber"] = v.VDL2.AVLC.ACARS.MessageNumber + v.VDL2.AVLC.ACARS.MessageNumberSequence
 
 	addOldNames(result)
-	selectFields(result, config.ACARSProcessorSettings.ACARSHub.VDLM2.SelectedFields)
 	return result
 }

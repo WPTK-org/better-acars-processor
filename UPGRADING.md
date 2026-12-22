@@ -178,6 +178,9 @@ The tagged commit must be on `main`. Release notes are in
   | `Tar1090Annotator.RCFIXME` | `Tar1090Annotator.RadiusOfContainment` |
   | `ADSBExchangeAnnotator.Aircraft.[0].NavAltimeterSettinghPa` | `...NavAltimeterSettingHPa` |
 
+- `-check` and the start warn about a field name in `SelectedFields` or the
+  Discord color fields that no message has.
+
 ## Unreleased: sources, messages and database
 
 ### Connecting

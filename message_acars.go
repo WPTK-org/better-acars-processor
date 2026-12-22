@@ -14,7 +14,7 @@ func (a ACARSMessage) Name() string {
 }
 
 func (a ACARSMessage) GetDefaultFields() APMessage {
-	return withoutOldNames(ACARSMessage{}.Prepare())
+	return withoutOldNames(ACARSMessage{}.allFields())
 }
 
 // This is the format ACARSHub sends for ACARS messages
@@ -99,7 +99,14 @@ func (a *ACARSMessage) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-func (a ACARSMessage) Prepare() (result APMessage) {
+func (a ACARSMessage) Prepare() APMessage {
+	result := a.allFields()
+	selectFields(result, config.ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields)
+	return result
+}
+
+// allFields is the message with every field, selected or not.
+func (a ACARSMessage) allFields() (result APMessage) {
 	// Chop off leading periods
 	a.AircraftTailCode, _ = strings.CutPrefix(a.AircraftTailCode, ".")
 	result = FormatAsAPMessage(a, a.Name())
@@ -125,6 +132,5 @@ func (a ACARSMessage) Prepare() (result APMessage) {
 	result[ACARSProcessorPrefix+"ARINC622"] = string(libacars.ARINC622)
 
 	addOldNames(result)
-	selectFields(result, config.ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields)
 	return result
 }

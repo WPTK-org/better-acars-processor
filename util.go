@@ -150,3 +150,46 @@ func withoutOldNames(m APMessage) APMessage {
 	}
 	return m
 }
+
+// knownFields lists every field a message can have, under its current name.
+func knownFields() []string {
+	names := slices.Concat(
+		ACARSConnectionConfig{}.GetDefaultFields(),
+		VDLM2ConnectionConfig{}.GetDefaultFields(),
+		Tar1090Annotator{}.GetDefaultFields(),
+		ADSBExchangeAnnotator{}.GetDefaultFields(),
+	)
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// unknownFieldWarnings reports the field names in c that no message can have,
+// which are otherwise silently without effect.
+func unknownFieldWarnings(c Config) (warnings []string) {
+	known := map[string]bool{}
+	for _, name := range knownFields() {
+		known[name] = true
+	}
+	for name, old := range renamedFields {
+		known[old] = known[name]
+	}
+	check := func(where string, names ...string) {
+		for _, name := range names {
+			if name != "" && !known[name] && !known[listItem.ReplaceAllString(name, "")] {
+				warnings = append(warnings, fmt.Sprintf("%s: there is no field %q", where, name))
+			}
+		}
+	}
+	hub := c.ACARSProcessorSettings.ACARSHub
+	check("ACARSHub.ACARS.SelectedFields", hub.ACARS.SelectedFields...)
+	check("ACARSHub.VDLM2.SelectedFields", hub.VDLM2.SelectedFields...)
+	for i, step := range c.Steps {
+		at := fmt.Sprintf("step %d: ", i+1)
+		check(at+"Filter.SelectedFields", step.Filter.SelectedFields...)
+		check(at+"Tar1090.SelectedFields", step.Annotate.Tar1090.SelectedFields...)
+		check(at+"ADSB.SelectedFields", step.Annotate.ADSB.SelectedFields...)
+		check(at+"Discord.EmbedColorFacetFields", step.Send.Discord.EmbedColorFacetFields...)
+		check(at+"Discord.EmbedColorGradientField", step.Send.Discord.EmbedColorGradientField)
+	}
+	return warnings
+}

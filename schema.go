@@ -39,6 +39,19 @@ func (a ADSBExchangeAnnotator) JSONSchemaExtend(j *jsonschema.Schema) {
 	addFieldExamples(j, a.GetDefaultFields())
 }
 
+func (DiscordReceiver) JSONSchemaExtend(j *jsonschema.Schema) {
+	fields := knownFields()
+	facets, ok := j.Properties.Get("EmbedColorFacetFields")
+	gradient, found := j.Properties.Get("EmbedColorGradientField")
+	if !ok || !found {
+		log.Fatal(Attention("the Discord schema lacks a color field"))
+	}
+	facets.Examples = append(facets.Examples, fields)
+	for _, field := range fields {
+		gradient.Examples = append(gradient.Examples, field)
+	}
+}
+
 func addFieldExamples(j *jsonschema.Schema, fields []string) {
 	s, ok := j.Properties.Get("SelectedFields")
 	if !ok {
