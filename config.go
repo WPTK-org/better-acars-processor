@@ -165,6 +165,17 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 			fail("%s: %d is not from 0 to %d", number.name, number.value, number.max)
 		}
 	}
+	for _, f := range s.ACARSHub.feeds() {
+		switch f.Transport {
+		case "", transportTCP:
+		case transportTCPListen, transportUDPListen:
+			if f.port == 0 {
+				fail("ACARSHub.%s.Port is needed with Transport %s", f.setting, f.Transport)
+			}
+		default:
+			fail("ACARSHub.%s.Transport %q is not one of tcp, tcp-listen, udp-listen", f.setting, f.Transport)
+		}
+	}
 	return errs
 }
 
@@ -271,8 +282,10 @@ type ACARSHubConfig struct {
 }
 
 type ACARSJSONConnection struct {
-	// IP or DNS to your ACARSHub instance serving JSON data from a particular port.
-	Host string `jsonschema:"required,default=acars_router" default:"acars_router"`
+	// With Transport tcp, the IP or DNS name serving JSON on Port. With a listen transport, the local address to listen on, where unset means every address.
+	Host string `json:",omitempty" jsonschema:"default=acars_router" default:"acars_router"`
+	// How messages arrive. tcp connects to Host and Port. tcp-listen and udp-listen wait on Port for a decoder or router to send to this program; anyone who can reach the port can send messages.
+	Transport string `json:",omitempty" jsonschema:"default=tcp,enum=tcp,enum=tcp-listen,enum=udp-listen" default:"tcp"`
 }
 
 type ACARSConnectionConfig struct {

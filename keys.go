@@ -258,9 +258,8 @@ func stepWarnings(c Config) (warnings []string) {
 	if !sends {
 		warnings = append(warnings, "no receiver is configured, so messages go nowhere")
 	}
-	hub := c.ACARSProcessorSettings.ACARSHub
-	if !slices.ContainsFunc([]string{hub.ACARS.Host, hub.VDLM2.Host}, func(h string) bool { return h != "" }) {
-		warnings = append(warnings, "no ACARSHub host is set, so only -i receives messages")
+	if !slices.ContainsFunc(c.ACARSProcessorSettings.ACARSHub.feeds(), feed.used) {
+		warnings = append(warnings, "no ACARSHub host or listener is set, so only -i receives messages")
 	}
 	return warnings
 }

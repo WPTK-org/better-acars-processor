@@ -32,8 +32,10 @@ ACARSProcessorSettings:
     ACARSHub:
         # ACARS-specific settings when connecting to ACARSHub.
         ACARS:
-            # IP or DNS to your ACARSHub instance serving JSON data from a particular port.
+            # With Transport tcp, the IP or DNS name serving JSON on Port. With a listen transport, the local address to listen on, where unset means every address.
             Host: acars_router
+            # How messages arrive. tcp connects to Host and Port. tcp-listen and udp-listen wait on Port for a decoder or router to send to this program; anyone who can reach the port can send messages.
+            Transport: tcp
             # ACARS JSON port.
             Port: 15550
             # Only provide these fields to configured steps.
@@ -115,8 +117,10 @@ ACARSProcessorSettings:
                 - ACARSProcessor.WheelsOnTime
         # VDLM2-specific settings when connecting to ACARSHub.
         VDLM2:
-            # IP or DNS to your ACARSHub instance serving JSON data from a particular port.
+            # With Transport tcp, the IP or DNS name serving JSON on Port. With a listen transport, the local address to listen on, where unset means every address.
             Host: acars_router
+            # How messages arrive. tcp connects to Host and Port. tcp-listen and udp-listen wait on Port for a decoder or router to send to this program; anyone who can reach the port can send messages.
+            Transport: tcp
             # VDLM2 JSON port.
             Port: 15555
             # Only provide these fields to configured steps.

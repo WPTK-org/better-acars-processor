@@ -219,6 +219,13 @@ The tagged commit must be on `main`. Release notes are in
 
 ### Connecting
 
+- New, off unless set: `Transport: tcp-listen` or `udp-listen` on
+  `ACARSHub.ACARS` or `ACARSHub.VDLM2` waits on `Port` for a decoder or router
+  to send JSON to this program, one message to a line. `Host` is then the
+  address to listen on, and unset means every address. Nothing checks who sends,
+  so do not open the port to a network you do not trust. In Docker, publish the
+  port (`5550:5550/udp` for UDP). Unset `Transport` is `tcp`, which connects as
+  before. ZMQ is not supported.
 - The default host is `acars_router`, ports 15550 (ACARS) and 15555 (VDLM2).
   ACARS Hub no longer serves JSON on these ports. A config that names
   `acarshub` as the host needs to point at your router.

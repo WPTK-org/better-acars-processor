@@ -27,18 +27,55 @@ func (vc VDLM2ConnectionConfig) GetDefaultFields() (s []string) {
 	return s
 }
 
+// The values of Transport. Unset is tcp.
+const (
+	transportTCP       = "tcp"
+	transportTCPListen = "tcp-listen"
+	transportUDPListen = "udp-listen"
+)
+
+// listens tells whether the connection waits for a sender.
+func (c ACARSJSONConnection) listens() bool {
+	return c.Transport == transportTCPListen || c.Transport == transportUDPListen
+}
+
+// feed is one configured connection.
+type feed struct {
+	// The name in logs and the setting's name under ACARSHub.
+	name, setting string
+	ACARSJSONConnection
+	port int
+}
+
+// used tells whether the connection is set up. A listener needs no host.
+func (f feed) used() bool {
+	return f.port != 0 && (f.listens() || f.Host != "")
+}
+
+func (h ACARSHubConfig) feeds() []feed {
+	return []feed{
+		{"acars", "ACARS", h.ACARS.ACARSJSONConnection, h.ACARS.Port},
+		{"vdlm2", "VDLM2", h.VDLM2.ACARSJSONConnection, h.VDLM2.Port},
+	}
+}
+
 // Connects to ACARS and starts listening to messages
 func SubscribeToACARSHub(ctx context.Context, q *messageQueue) {
 	launched := false
-	hub := config.ACARSProcessorSettings.ACARSHub
-	if hub.ACARS.Host != "" && hub.ACARS.Port != 0 {
-		address := HostPort(hub.ACARS.Host, hub.ACARS.Port)
-		q.running.Go(func() { readTCP(ctx, "acars", address, q) })
-		launched = true
-	}
-	if hub.VDLM2.Host != "" && hub.VDLM2.Port != 0 {
-		address := HostPort(hub.VDLM2.Host, hub.VDLM2.Port)
-		q.running.Go(func() { readTCP(ctx, "vdlm2", address, q) })
+	for _, f := range config.ACARSProcessorSettings.ACARSHub.feeds() {
+		if !f.used() {
+			continue
+		}
+		read := readTCP
+		switch f.Transport {
+		case transportTCPListen:
+			read = listenTCP
+		case transportUDPListen:
+			read = listenUDP
+		}
+		address := HostPort(f.Host, f.port)
+		handle := func(line []byte) { ingest(f.name, line, q, q.add) }
+		q.running.Go(func() { read(ctx, f.name, address, handle) })
 		launched = true
 	}
 	if !launched {
@@ -57,10 +94,18 @@ const (
 
 // readTCP reads JSON lines from address until ctx is cancelled, reconnecting
 // whenever the connection fails or ends.
-func readTCP(ctx context.Context, name, address string, q *messageQueue) {
+func readTCP(ctx context.Context, name, address string, handle func([]byte)) {
+	retry(ctx, name, "disconnected, reconnecting", func() (bool, error) {
+		return readSession(ctx, name, address, handle)
+	})
+}
+
+// retry runs session, again each time it ends, until ctx is cancelled. A
+// session reports whether it delivered anything.
+func retry(ctx context.Context, name, ended string, session func() (bool, error)) {
 	wait := retryMin
 	for ctx.Err() == nil {
-		received, err := readSession(ctx, name, address, q)
+		received, err := session()
 		if ctx.Err() != nil {
 			return
 		}
@@ -70,7 +115,7 @@ func readTCP(ctx context.Context, name, address string, q *messageQueue) {
 		if err != nil {
 			log.Error(Attention("%s connection: %v", name, err))
 		}
-		log.Warn(Attention("%s disconnected, reconnecting in %s", name, wait))
+		log.Warn(Attention("%s %s in %s", name, ended, wait))
 		select {
 		case <-ctx.Done():
 			return
@@ -83,7 +128,7 @@ func readTCP(ctx context.Context, name, address string, q *messageQueue) {
 var dialer = net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 
 // readSession reads one connection until it ends.
-func readSession(ctx context.Context, name, address string, q *messageQueue) (received bool, err error) {
+func readSession(ctx context.Context, name, address string, handle func([]byte)) (received bool, err error) {
 	log.Debug(Aside("connecting to "), Note(address), Aside(" for %s json", name))
 	conn, err := dialer.DialContext(ctx, "tcp", address)
 	if err != nil {
@@ -95,7 +140,7 @@ func readSession(ctx context.Context, name, address string, q *messageQueue) (re
 	log.Info(Success("connected to %s json port successfully", name))
 	err = readLines(name, conn, func(line []byte) {
 		received = true
-		ingest(name, line, q, q.add)
+		handle(line)
 	})
 	return received, err
 }

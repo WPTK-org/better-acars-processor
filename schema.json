@@ -7,8 +7,18 @@
       "properties": {
         "Host": {
           "type": "string",
-          "description": "IP or DNS to your ACARSHub instance serving JSON data from a particular port.",
+          "description": "With Transport tcp, the IP or DNS name serving JSON on Port. With a listen transport, the local address to listen on, where unset means every address.",
           "default": "acars_router"
+        },
+        "Transport": {
+          "type": "string",
+          "enum": [
+            "tcp",
+            "tcp-listen",
+            "udp-listen"
+          ],
+          "description": "How messages arrive. tcp connects to Host and Port. tcp-listen and udp-listen wait on Port for a decoder or router to send to this program; anyone who can reach the port can send messages.",
+          "default": "tcp"
         },
         "Port": {
           "type": "integer",
@@ -107,7 +117,6 @@
       "additionalProperties": false,
       "type": "object",
       "required": [
-        "Host",
         "Port"
       ]
     },
@@ -1391,8 +1400,18 @@
       "properties": {
         "Host": {
           "type": "string",
-          "description": "IP or DNS to your ACARSHub instance serving JSON data from a particular port.",
+          "description": "With Transport tcp, the IP or DNS name serving JSON on Port. With a listen transport, the local address to listen on, where unset means every address.",
           "default": "acars_router"
+        },
+        "Transport": {
+          "type": "string",
+          "enum": [
+            "tcp",
+            "tcp-listen",
+            "udp-listen"
+          ],
+          "description": "How messages arrive. tcp connects to Host and Port. tcp-listen and udp-listen wait on Port for a decoder or router to send to this program; anyone who can reach the port can send messages.",
+          "default": "tcp"
         },
         "Port": {
           "type": "integer",
@@ -1499,7 +1518,6 @@
       "additionalProperties": false,
       "type": "object",
       "required": [
-        "Host",
         "Port"
       ]
     },
