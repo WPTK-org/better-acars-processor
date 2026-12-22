@@ -16,6 +16,8 @@ The tagged commit must be on `main`. Release notes are in
 
 ## Unreleased: container
 
+- Release images are built for `linux/amd64`, `linux/arm64` and
+  `linux/arm/v7`.
 - The container runs as user `10001`, not root, and works in `/data`. It reads
   `/data/config.yaml`, and a new database with a relative path is created in
   `/data`.

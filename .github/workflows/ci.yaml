@@ -106,10 +106,13 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      # Build only, so a broken Dockerfile is found before a release tag.
+      - uses: docker/setup-buildx-action@v4.4.1
+      # Build only, so a broken Dockerfile is found before a release tag. The
+      # same platforms as a release, cross-compiled without emulation.
       - uses: docker/build-push-action@v7.4.0
         with:
           context: .
+          platforms: linux/amd64,linux/arm64,linux/arm/v7
           push: false
 
   # The one required check. It fails if any job above failed or was skipped.

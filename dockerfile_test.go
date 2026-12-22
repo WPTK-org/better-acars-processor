@@ -71,3 +71,18 @@ func TestDockerfileFinalStage(t *testing.T) {
 		}
 	}
 }
+
+// Other platforms are cross-compiled on the machine that builds, so no step
+// needs emulation.
+func TestDockerfileCrossCompiles(t *testing.T) {
+	build := dockerStages(t)[0]
+	if !strings.HasPrefix(build[0], "FROM --platform=$BUILDPLATFORM ") {
+		t.Errorf("the build stage does not run on the building machine: %s", build[0])
+	}
+	all := strings.Join(build, "\n")
+	for _, want := range []string{"ARG TARGETOS", "ARG TARGETARCH", "ARG TARGETVARIANT", "GOOS=", "GOARCH=", "GOARM="} {
+		if !strings.Contains(all, want) {
+			t.Errorf("the build stage lacks %q", want)
+		}
+	}
+}
