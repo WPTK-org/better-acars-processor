@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/url"
 	"reflect"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -28,14 +27,10 @@ func (a Tar1090Annotator) Name() string {
 	return reflect.TypeOf(a).Name()
 }
 
-func (a Tar1090Annotator) GetDefaultFields() (s []string) {
-	taj := FormatAsAPMessage(Tar1090AircraftJSON{}, "Tar1090")
-	c := FormatAsAPMessage(AircraftPosition{}, "Tar1090")
-	for f := range MergeAPMessages(taj, c) {
-		s = append(s, f)
-	}
-	sort.Strings(s)
-	return s
+func (a Tar1090Annotator) GetDefaultFields() []string {
+	// One of everything, so that the lists are named too.
+	sample := TJSONAircraft{NavModes: make([]string, 1)}
+	return fieldNames(a.Name(), sample, AircraftPosition{})
 }
 
 func (a Tar1090Annotator) Configured() bool {
@@ -213,6 +208,8 @@ func (a Tar1090Annotator) Annotate(m APMessage) (APMessage, error) {
 	dropAbsent(acinfo, reflect.TypeFor[TJSONAircraft](), a.Name(), source)
 	position, err := positionFields(a.Name(), a.ReferenceGeolocation, aircraftInfo.Latitude, aircraftInfo.Longitude)
 
-	// Merge with the main AP Message and return
-	return MergeAPMessages(m, MergeAPMessages(acinfo, position)), err
+	// Select among what was added here, then merge with the main AP Message
+	added := MergeAPMessages(acinfo, position)
+	selectFields(added, a.SelectedFields)
+	return MergeAPMessages(m, added), err
 }

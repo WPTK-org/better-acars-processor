@@ -156,6 +156,13 @@ The tagged commit must be on `main`. Release notes are in
 - `ACARSHub.VDLM2.SelectedFields` now applies to VDLM2 messages. They used the
   ACARS list, so check the VDLM2 one has every field your steps need.
 
+- tar1090 `SelectedFields` is now applied to the fields tar1090 adds. It did
+  nothing before, so check the list, or remove it to keep every field.
+- The default field lists of both annotators now name the fields they really add
+  (`Tar1090Annotator.Squawk`, `ADSBExchangeAnnotator.Aircraft.[0].Squawk`). The
+  old lists had `Tar1090.` names that nothing emits. Selecting a list such as
+  `Tar1090Annotator.NavModes` keeps all of its items.
+
 ## Unreleased: sources, messages and database
 
 ### Connecting

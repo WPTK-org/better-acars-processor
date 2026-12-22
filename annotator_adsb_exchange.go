@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
-	"sort"
+	"slices"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -30,14 +30,13 @@ func (a ADSBExchangeAnnotator) Name() string {
 	return reflect.TypeOf(a).Name()
 }
 
-func (a ADSBExchangeAnnotator) GetDefaultFields() (s []string) {
-	sap := FormatAsAPMessage(SingleAircraftPosition{}, a.Name())
-	c := FormatAsAPMessage(AircraftPosition{}, a.Name())
-	for f := range MergeAPMessages(sap, c) {
-		s = append(s, f)
-	}
-	sort.Strings(s)
-	return s
+func (a ADSBExchangeAnnotator) GetDefaultFields() []string {
+	// One aircraft with one of everything, so that its fields are listed.
+	var sample SingleAircraftPosition
+	sample.Aircraft = slices.Grow(sample.Aircraft, 1)[:1]
+	sample.Aircraft[0].MLAT, sample.Aircraft[0].TISB = make([]any, 1), make([]any, 1)
+	sample.Aircraft[0].MLAT[0], sample.Aircraft[0].TISB[0] = "", ""
+	return fieldNames(a.Name(), sample, AircraftPosition{})
 }
 
 // https://www.adsbexchange.com/api/aircraft/v2/docs along with some guesswork

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -98,8 +99,24 @@ func selectFields(m APMessage, selected []string) {
 		return
 	}
 	for field := range m {
-		if !slices.Contains(selected, field) {
+		// Selecting a list selects each of its items.
+		if !slices.Contains(selected, field) && !slices.Contains(selected, listItem.ReplaceAllString(field, "")) {
 			delete(m, field)
 		}
 	}
+}
+
+// Matches the end of the key of an item in a list.
+var listItem = regexp.MustCompile(`\.\[\d+\]$`)
+
+// fieldNames lists the keys an annotator makes from samples of what it reads,
+// each list by its own name.
+func fieldNames(annotator string, samples ...any) (names []string) {
+	for _, sample := range samples {
+		for key := range FormatAsAPMessage(sample, annotator) {
+			names = append(names, listItem.ReplaceAllString(key, ""))
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
 }
