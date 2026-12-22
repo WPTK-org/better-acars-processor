@@ -218,6 +218,11 @@ func (q *messageQueue) shutdown(cancelWork context.CancelFunc, grace time.Durati
 	log.Info(Content("stopping"))
 	done := make(chan struct{})
 	go func() {
+		// Saved unprocessed, so that the next start sends them. Before the
+		// wait, which may outlast the time a stop is given.
+		if held := q.hold.flush(); held > 0 && !config.ACARSProcessorSettings.Database.Enabled {
+			log.Warn(Attention("lost %d held messages: without an enabled database they cannot wait for the next start", held))
+		}
 		q.running.Wait()
 		close(done)
 	}()
@@ -232,8 +237,6 @@ func (q *messageQueue) shutdown(cancelWork context.CancelFunc, grace time.Durati
 			log.Error(Attention("some work did not stop"))
 		}
 	}
-	// Saved unprocessed, so that the next start sends them.
-	q.hold.flush()
 	q.state.close()
 	// Standard input cannot be interrupted, so it may still hand in a line.
 	// Closing the gate waits for a save in progress, which may hang.

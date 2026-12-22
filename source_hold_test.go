@@ -1,6 +1,13 @@
 package main
 
-import "testing"
+import (
+	"bytes"
+	"strings"
+	"testing"
+	"time"
+
+	log "github.com/sirupsen/logrus"
+)
 
 func TestWaitForLongest(t *testing.T) {
 	useConfig(t, Config{})
@@ -38,5 +45,81 @@ func TestWaitForLongest(t *testing.T) {
 	}
 	if rows != 2 || len(q.messages) != 2 {
 		t.Errorf("%d rows, %d queued", rows, len(q.messages))
+	}
+}
+
+// After a flush nothing is held: there is nobody left to let it go.
+func TestHoldAfterFlush(t *testing.T) {
+	var h longestHold
+	h.flush()
+	delivered := false
+	h.add("made up", 1, time.Hour, func() { delivered = true })
+	if !delivered {
+		t.Error("held after the flush")
+	}
+}
+
+// A block being delivered as its wait ends is in no list, so flush has to wait
+// for it.
+func TestFlushWaitsForRelease(t *testing.T) {
+	var h longestHold
+	started, finish, flushed := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	h.add("made up", 1, time.Millisecond, func() {
+		close(started)
+		<-finish
+	})
+	<-started
+	go func() {
+		h.flush()
+		close(flushed)
+	}()
+	select {
+	case <-flushed:
+		t.Error("flush did not wait for the delivery")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(finish)
+	<-flushed
+}
+
+// What is held is saved at once when the program stops, not after what is still
+// running has ended, which may take longer than the program is given.
+func TestShutdownFlushesFirst(t *testing.T) {
+	useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{Database: ACARSProcessorDatabaseConfig{Enabled: true}}})
+	newTestDB(t)
+	q := newMessageQueue(10)
+	finish := make(chan struct{})
+	q.running.Go(func() { <-finish })
+	saved := make(chan struct{})
+	q.hold.add("made up", 1, time.Hour, func() { close(saved) })
+	stopped := make(chan error)
+	go func() { stopped <- q.shutdown(func() {}, time.Minute) }()
+	select {
+	case <-saved:
+	case <-time.After(5 * time.Second):
+		t.Error("not flushed while work was still running")
+	}
+	close(finish)
+	if err := <-stopped; err != nil {
+		t.Error(err)
+	}
+}
+
+// Without an enabled database a held message cannot wait for the next start,
+// and the log says it is lost.
+func TestShutdownLogsLostHeldMessages(t *testing.T) {
+	useConfig(t, Config{})
+	newTestDB(t)
+	var logged bytes.Buffer
+	out := log.StandardLogger().Out
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(out) })
+	q := newMessageQueue(10)
+	q.hold.add("made up", 1, time.Hour, func() {})
+	if err := q.shutdown(func() {}, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logged.String(), "1 held") {
+		t.Errorf("log: %s", logged.String())
 	}
 }

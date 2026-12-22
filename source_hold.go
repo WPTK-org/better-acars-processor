@@ -20,12 +20,21 @@ type heldBlock struct {
 type longestHold struct {
 	mu     sync.Mutex
 	blocks map[string]*heldBlock
+	// Set by flush: from then on nothing is held.
+	flushed bool
+	// Blocks whose wait ended that are still being delivered.
+	releasing sync.WaitGroup
 }
 
 // add holds a block, or swaps it in for a shorter copy of it already held. The
 // wait starts at the first copy.
 func (h *longestHold) add(block string, length int, wait time.Duration, deliver func()) {
 	h.mu.Lock()
+	if h.flushed {
+		h.mu.Unlock()
+		deliver()
+		return
+	}
 	defer h.mu.Unlock()
 	if held := h.blocks[block]; held != nil {
 		if length > held.length {
@@ -48,21 +57,26 @@ func (h *longestHold) release(block string, held *heldBlock) {
 	mine := h.blocks[block] == held
 	if mine {
 		delete(h.blocks, block)
+		h.releasing.Add(1)
 	}
 	h.mu.Unlock()
 	if mine {
+		defer h.releasing.Done()
 		held.deliver()
 	}
 }
 
-// flush lets everything held go on at once.
-func (h *longestHold) flush() {
+// flush lets everything held go on at once, ends holding, and returns how many
+// blocks were held once they and those already on their way are delivered.
+func (h *longestHold) flush() int {
 	h.mu.Lock()
 	blocks := h.blocks
-	h.blocks = nil
+	h.blocks, h.flushed = nil, true
 	h.mu.Unlock()
 	for _, held := range blocks {
 		held.timer.Stop()
 		held.deliver()
 	}
+	h.releasing.Wait()
+	return len(blocks)
 }
