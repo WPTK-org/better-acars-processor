@@ -122,7 +122,6 @@ func TestStopEndsDelayedSends(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeServer(t)
 			release := make(chan struct{})
-			defer close(release)
 			f.respond = func(w http.ResponseWriter, _ *http.Request) {
 				if c.status == 0 {
 					<-release
@@ -145,6 +144,18 @@ func TestStopEndsDelayedSends(t *testing.T) {
 			}
 			<-f.requests
 			time.Sleep(100 * time.Millisecond)
+			// A send that hangs outlasts the stop: wait for it, or it runs
+			// into the next test.
+			var queues []*delayQueue
+			for _, q := range state.delays {
+				queues = append(queues, q)
+			}
+			defer func() {
+				close(release)
+				for _, q := range queues {
+					<-q.done
+				}
+			}()
 			start := time.Now()
 			state.close()
 			if took := time.Since(start); c.status != 0 && took > 2*time.Second {
