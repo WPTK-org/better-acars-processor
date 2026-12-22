@@ -163,6 +163,9 @@ The tagged commit must be on `main`. Release notes are in
   old lists had `Tar1090.` names that nothing emits. Selecting a list such as
   `Tar1090Annotator.NavModes` keeps all of its items.
 
+- Message text is cleaned when it is received: line endings become `\n`, other
+  control characters are removed and space at both ends is trimmed.
+
 ## Unreleased: sources, messages and database
 
 ### Connecting

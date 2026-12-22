@@ -156,3 +156,14 @@ func TestEachSourceSelectsItsOwnFields(t *testing.T) {
 		}
 	}
 }
+
+func TestMessageTextIsNormalised(t *testing.T) {
+	const raw = `"  one\r\ntwo\rthree\u0000\u0007\u001b\u007f\u0085\tfour \n "`
+	const want = "one\ntwo\nthree\tfour"
+	if got := decodeACARS(t, `{"text":`+raw+`}`).MessageText; got != want {
+		t.Errorf("acars: %q", got)
+	}
+	if got := decodeVDLM2(t, `{"vdl2":{"avlc":{"acars":{"msg_text":`+raw+`}}}}`).VDL2.AVLC.ACARS.MessageText; got != want {
+		t.Errorf("vdlm2: %q", got)
+	}
+}

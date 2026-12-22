@@ -112,6 +112,7 @@ func (v *VDLM2Message) UnmarshalJSON(b []byte) error {
 	}
 	acars := present.VDL2.AVLC.ACARS
 	v.HasACARS = len(acars) > 0 && string(acars) != "null"
+	v.VDL2.AVLC.ACARS.MessageText = normalizeText(v.VDL2.AVLC.ACARS.MessageText)
 	v.derive()
 	return nil
 }

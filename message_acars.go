@@ -94,6 +94,7 @@ func (a *ACARSMessage) UnmarshalJSON(b []byte) error {
 	a.AircraftTailCode = string(decoded.AircraftTailCode)
 	a.MessageNumber = string(decoded.MessageNumber)
 	a.ICAO = string(decoded.ICAO)
+	a.MessageText = normalizeText(a.MessageText)
 	a.derive()
 	return nil
 }
