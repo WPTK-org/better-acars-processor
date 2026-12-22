@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"strings"
 	"time"
@@ -13,7 +14,9 @@ func (v VDLM2Message) Name() string {
 }
 
 func (v VDLM2Message) GetDefaultFields() APMessage {
-	return withoutOldNames(VDLM2Message{}.allFields())
+	m := withoutOldNames(VDLM2Message{}.allFields())
+	addPosition(m, examplePosition)
+	return m
 }
 
 // This is the format VDLM2Hub sends
@@ -27,6 +30,9 @@ type VDLM2Message struct {
 	// The line as received, kept only when a Forward receiver is configured.
 	// Never read from the input.
 	RawLine string `json:"-" ap:"-"`
+	// The message text as received, when normalizing changed it: the decoders
+	// need its line endings.
+	OriginalText string `json:"-" ap:"-"`
 	// Worked out when the message is decoded, and stored so that a saved
 	// message still has them.
 	HasACARS bool   `json:"-"`
@@ -114,7 +120,7 @@ func (v *VDLM2Message) UnmarshalJSON(b []byte) error {
 	}
 	acars := present.VDL2.AVLC.ACARS
 	v.HasACARS = len(acars) > 0 && string(acars) != "null"
-	v.VDL2.AVLC.ACARS.MessageText = normalizeText(v.VDL2.AVLC.ACARS.MessageText)
+	v.VDL2.AVLC.ACARS.MessageText, v.OriginalText = normalized(v.VDL2.AVLC.ACARS.MessageText)
 	v.derive()
 	return nil
 }
@@ -148,9 +154,15 @@ func (v *VDLM2Message) derive() {
 }
 
 func (v VDLM2Message) Prepare() APMessage {
+	m, _ := v.prepare()
+	return m
+}
+
+func (v VDLM2Message) prepare() (APMessage, sighting) {
 	result := v.allFields()
+	seen := sightingOf(result)
 	selectFields(result, config.ACARSProcessorSettings.ACARSHub.VDLM2.SelectedFields)
-	return result
+	return result, seen
 }
 
 // allFields is the message with every field, selected or not.
@@ -164,7 +176,14 @@ func (v VDLM2Message) allFields() (result APMessage) {
 	addCommonFields(result, v.VDL2.AVLC.ACARS.Registration, v.VDL2.AVLC.ACARS.MessageText, at.UnixTimestamp, millis)
 	result[ACARSProcessorPrefix+"FrequencyMHz"] = float64(v.VDL2.FrequencyHz) / 1000000
 	result[ACARSProcessorPrefix+"MessageNumber"] = v.VDL2.AVLC.ACARS.MessageNumber + v.VDL2.AVLC.ACARS.MessageNumberSequence
+	acars := v.VDL2.AVLC.ACARS
+	addDecoding(result, translate(acars.Label, cmp.Or(v.OriginalText, acars.MessageText), v.From, string(acars.ARINC622)))
 	return result
+}
+
+func (v *VDLM2Message) acknowledgement() bool {
+	acars := v.VDL2.AVLC.ACARS
+	return isCPDLCAcknowledgement(acars.Label, v.From, cmp.Or(v.OriginalText, acars.MessageText), string(acars.ARINC622))
 }
 
 func (v *VDLM2Message) summary() summary {
@@ -173,7 +192,7 @@ func (v *VDLM2Message) summary() summary {
 	if t := v.VDL2.Timestamp; t.UnixTimestamp > 0 {
 		at = time.Unix(t.UnixTimestamp, t.Microseconds*1000)
 	}
-	return summary{"vdlm2", v.Kind, acars.ReassemblyStatus, acars.Label, acars.MessageText, v.Partial, at}
+	return summary{"vdlm2", v.Kind, acars.ReassemblyStatus, acars.Label, acars.MessageText, v.Partial, blockName(acars.Registration, acars.Label, acars.MessageNumber+acars.MessageNumberSequence), at}
 }
 
 func (v *VDLM2Message) row() row {

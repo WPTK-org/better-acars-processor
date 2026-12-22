@@ -11,3 +11,4 @@ heap*
 profile*
 dist/
 !examples/config.yaml
+decoder/node_modules/

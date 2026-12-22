@@ -71,6 +71,8 @@
   "ACARSProcessor.ThumbnailLink": "",
   "ACARSProcessor.TrackingLink": "https://flightaware.com/live/flight/N00002",
   "ACARSProcessor.TranslateLink": "",
+  "ACARSProcessor.TranslatedText": "",
+  "ACARSProcessor.Translation": "untranslated",
   "ACARSProcessor.UnixTimestamp": 1760000001,
   "ACARSProcessor.UnixTimestampMs": 1760000001000,
   "ACARSProcessor.WheelsOffTime": "",

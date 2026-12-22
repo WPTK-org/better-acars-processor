@@ -26,6 +26,8 @@
   "ACARSProcessor.ThumbnailLink": "",
   "ACARSProcessor.TrackingLink": "",
   "ACARSProcessor.TranslateLink": "",
+  "ACARSProcessor.TranslatedText": "",
+  "ACARSProcessor.Translation": "untranslated",
   "ACARSProcessor.UnixTimestamp": 1760000102,
   "ACARSProcessor.UnixTimestampMs": 1760000102000,
   "ACARSProcessor.X25": "",

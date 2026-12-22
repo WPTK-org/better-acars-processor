@@ -26,6 +26,8 @@
   "ACARSProcessor.ThumbnailLink": "",
   "ACARSProcessor.TrackingLink": "https://flightaware.com/live/flight/N00004",
   "ACARSProcessor.TranslateLink": "https://translate.google.com/?sl=auto\u0026tl=en\u0026text=MADE+UP+MESSAGE%2C+PLEASE+IGNORE\u0026op=translate",
+  "ACARSProcessor.TranslatedText": "",
+  "ACARSProcessor.Translation": "plain language",
   "ACARSProcessor.UnixTimestamp": 1760000100,
   "ACARSProcessor.UnixTimestampMs": 1760000100250,
   "ACARSProcessor.X25": "",
