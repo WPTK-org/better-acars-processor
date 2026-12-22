@@ -311,11 +311,11 @@ func (a AirframesAnnotator) instruction(s *core.Store, icao string, m core.APMes
 	var instruction string
 	for _, message := range sent {
 		age := at.Sub(message.Timestamp)
-		if message.Direction != core.SentDirection[core.FromTower] || age > airframesInstructionAge ||
+		if message.Direction != core.SentDirection[core.FromGroundStation] || age > airframesInstructionAge ||
 			age < -airframesInstructionSlack || message.Timestamp.Before(latest) {
 			continue
 		}
-		asked, ok := core.ReadCPDLCMessage(message.Label, core.FromTower, message.Text, "")
+		asked, ok := core.ReadCPDLCMessage(message.Label, core.FromGroundStation, message.Text, "")
 		if !ok || !asked.Intact || asked.Number == nil || *asked.Number != *reply.Reference ||
 			asked.Facility != "" && reply.Facility != "" && asked.Facility != reply.Facility {
 			continue

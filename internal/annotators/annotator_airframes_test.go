@@ -432,7 +432,7 @@ func TestAirframesInstructionOnlyForReplies(t *testing.T) {
 	reply := cpdlcText("USADCXA", 9, 5, downlinkWILCO)
 	request := cpdlcReply(t, "ABC123", cpdlcText("USADCXA", 9, -1, downlinkUNABLE))
 	fromGround := cpdlcReply(t, "ABC123", reply)
-	fromGround[core.ACARSProcessorPrefix+"From"] = core.FromTower
+	fromGround[core.ACARSProcessorPrefix+"From"] = core.FromGroundStation
 	otherKind := cpdlcReply(t, "ABC123", reply)
 	otherKind[core.ACARSProcessorPrefix+"Kind"] = core.KindACARS
 	for _, m := range []core.APMessage{request, fromGround, otherKind} {

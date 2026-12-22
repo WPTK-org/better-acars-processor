@@ -34,7 +34,7 @@ type atsMessage struct {
 const versionLabel = "[versionnumber]"
 
 // The way a message goes, by who sent its block.
-var SentDirection = map[string]string{FromAircraft: "downlink", FromTower: "uplink"}
+var SentDirection = map[string]string{FromAircraft: "downlink", FromGroundStation: "uplink"}
 
 var cpdlcFrom = map[string]string{"downlink": "from the aircraft", "uplink": "from air traffic control"}
 

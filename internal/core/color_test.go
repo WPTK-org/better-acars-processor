@@ -4,7 +4,7 @@ import "testing"
 
 // The colors a value picks, as huenique v0.2.0 picked them.
 func TestColors(t *testing.T) {
-	for s, want := range map[string]int{"": 0xe3b0c4, "N00001": 0xe48aba, "Tower": 0xaeb110} {
+	for s, want := range map[string]int{"": 0xe3b0c4, "N00001": 0xe48aba, "Ground station": 0x5ac4a3} {
 		if got := RgbForString(s); got != want {
 			t.Errorf("%q: %#06x, want %#06x", s, got, want)
 		}

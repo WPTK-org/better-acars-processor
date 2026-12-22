@@ -108,7 +108,7 @@ func (s Sighting) Aircraft() string {
 // station sent it, as that is not where it was said from; or else what ADS-B
 // says. nil when neither does.
 func (s Sighting) Position() *Position {
-	if s.Decoded != nil && s.from != FromTower {
+	if s.Decoded != nil && s.from != FromGroundStation {
 		return s.Decoded
 	}
 	return s.adsb
