@@ -20,6 +20,19 @@ approves and publishes.
 A tag with `-` is a prerelease and never moves the `latest` image tag. `latest`
 moves only for the highest tag without one.
 
+## Checking a download
+
+Releases carry GitHub build attestations, which say which workflow run built a
+file from which commit. With the [GitHub CLI](https://cli.github.com):
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS
+gh attestation verify better-acars-processor-linux-amd64 \
+  -R WPTK-org/better-acars-processor
+gh attestation verify oci://ghcr.io/wptk-org/better-acars-processor:3.0.0 \
+  -R WPTK-org/better-acars-processor
+```
+
 ## Draft, attach, publish
 
 1. Move the `[Unreleased]` notes in `CHANGELOG.md` under the new version, by
@@ -68,6 +81,8 @@ Do this once before v3.0.0, and after any change to the release workflow.
    mkdir rc && cd rc
    gh release download v3.0.0-rc.1 -R WPTK-org/better-acars-processor
    sha256sum --check SHA256SUMS
+   gh attestation verify better-acars-processor-linux-amd64 \
+     -R WPTK-org/better-acars-processor
    chmod +x better-acars-processor-linux-amd64
    ./better-acars-processor-linux-amd64 -version
    ```
