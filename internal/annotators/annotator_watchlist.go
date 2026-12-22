@@ -52,6 +52,8 @@ type watchlistFields struct {
 	Hit                            bool
 	Operator, Type, CMPG, Category string
 	Tag1, Tag2, Tag3, Link, Credit string
+	// The row's own, which are not added to a message but are hidden in it.
+	registration, icao string
 }
 
 func (a WatchlistAnnotator) Name() string { return reflect.TypeOf(a).Name() }
@@ -127,6 +129,7 @@ func parseWatchlist(data []byte) (*watchlist, error) {
 			Hit: true, Operator: get("operator"), Type: get("type"), CMPG: get("cmpg"), Category: get("category"),
 			Tag1: get("tag1"), Tag2: get("tag2"), Tag3: get("tag3"), Link: core.WebLink(get("link")), Credit: WatchlistCredit,
 		}
+		entry.registration, entry.icao = get("registration"), get("icao")
 		if icao := core.ICAOAddress(get("icao")); icao != "" {
 			list.byICAO[icao] = entry
 		}
@@ -280,6 +283,7 @@ func (a WatchlistAnnotator) Annotate(s *core.Store, m core.APMessage) (core.APMe
 	if entry == nil {
 		entry = &watchlistFields{}
 	}
+	core.NoteIdentities(m, core.Identity{Tail: entry.registration, ICAO: entry.icao})
 	added := core.FormatAsAPMessage(*entry, a.Name())
 	for key, value := range added {
 		if value == "" {

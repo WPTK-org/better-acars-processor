@@ -123,6 +123,9 @@ type snapshotKey struct{}
 type tarEntry struct {
 	hex, registration string
 	raw               json.RawMessage
+	// Set for one that does not fit: what could be read of its names. It is
+	// never matched, only hidden.
+	unfit *core.Identity
 }
 
 // readEntries reads a list of aircraft, one at a time: one that does not fit
@@ -131,21 +134,30 @@ func readEntries(annotator string, list []json.RawMessage) []tarEntry {
 	entries := make([]tarEntry, 0, len(list))
 	for _, raw := range list {
 		var found TJSONAircraft
-		if err := json.Unmarshal(raw, &found); err != nil {
+		err := json.Unmarshal(raw, &found)
+		entry := tarEntry{hex: found.Hex, registration: core.NormalizeAircraftRegistration(found.Registration), raw: raw}
+		if err != nil {
 			log.Debug(core.Aside("%s: skipping an aircraft: %s", annotator, err))
-			continue
+			entry.unfit = &core.Identity{Tail: found.Registration, Flight: found.Callsign, ICAO: found.Hex}
 		}
-		entries = append(entries, tarEntry{found.Hex, core.NormalizeAircraftRegistration(found.Registration), raw})
+		entries = append(entries, entry)
 	}
 	return entries
 }
 
 // matchAircraft finds an aircraft in a list by ICAO address or, failing that,
-// by registration. Either may be empty. source is nil if it is not there.
-func matchAircraft(entries []tarEntry, icao, reg string) (aircraft TJSONAircraft, source map[string]json.RawMessage, err error) {
+// by registration. Either may be empty. source is nil if it is not there. An
+// entry of this aircraft that does not fit is noted in m.
+func matchAircraft(m core.APMessage, entries []tarEntry, icao, reg string) (aircraft TJSONAircraft, source map[string]json.RawMessage, err error) {
 	reg = core.NormalizeAircraftRegistration(reg)
 	var match json.RawMessage
 	for _, entry := range entries {
+		if entry.unfit != nil {
+			if icao != "" && strings.EqualFold(entry.hex, icao) || reg != "" && entry.registration == reg {
+				core.NoteIdentities(m, *entry.unfit)
+			}
+			continue
+		}
 		if icao != "" && strings.EqualFold(entry.hex, icao) {
 			match = entry.raw
 			break
@@ -212,7 +224,7 @@ func (a Tar1090Annotator) Snapshot(s *core.Store) ([]tarEntry, error) {
 
 // SingleAircraftQuery finds an aircraft in tar1090's list, as matchAircraft
 // does. Neither value is sent to tar1090.
-func (a Tar1090Annotator) SingleAircraftQuery(s *core.Store, icao, reg string) (aircraft TJSONAircraft, source map[string]json.RawMessage, err error) {
+func (a Tar1090Annotator) SingleAircraftQuery(s *core.Store, m core.APMessage, icao, reg string) (aircraft TJSONAircraft, source map[string]json.RawMessage, err error) {
 	if icao == "" && core.NormalizeAircraftRegistration(reg) == "" {
 		return aircraft, nil, nil
 	}
@@ -220,7 +232,7 @@ func (a Tar1090Annotator) SingleAircraftQuery(s *core.Store, icao, reg string) (
 	if err != nil {
 		return aircraft, nil, err
 	}
-	aircraft, source, err = matchAircraft(entries, icao, reg)
+	aircraft, source, err = matchAircraft(m, entries, icao, reg)
 	if source == nil && err == nil {
 		log.Debug(core.Aside("%s: aircraft not found", a.Name()))
 	}
@@ -251,7 +263,7 @@ func (a Tar1090Annotator) Annotate(s *core.Store, m core.APMessage) (core.APMess
 		log.Debug(core.Aside("%s: did not find a tail code or ICAO address in message, this is not unusual", a.Name()))
 		return m, nil
 	}
-	aircraftInfo, source, err := a.SingleAircraftQuery(s, icao, tailcode)
+	aircraftInfo, source, err := a.SingleAircraftQuery(s, m, icao, tailcode)
 	if errors.Is(err, core.ErrRateLimited) {
 		log.Debug(core.Aside("%s: tar1090 failed a moment ago, skipping it", a.Name()))
 		return m, nil

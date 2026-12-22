@@ -163,6 +163,10 @@ func (a ADSBExchangeAnnotator) Annotate(s *core.Store, m core.APMessage) (core.A
 		pos, source, err = a.Position(s, "registration", tailcode)
 	}
 	if err != nil {
+		// A reply that does not wholly fit is partly read.
+		for _, ac := range pos.Aircraft {
+			core.NoteIdentities(m, core.Identity{Tail: ac.AircraftTailCode, Flight: ac.FlightNumber, ICAO: ac.HexCode})
+		}
 		return m, fmt.Errorf("error finding aircraft position: %w", err)
 	}
 	if len(pos.Aircraft) == 0 {

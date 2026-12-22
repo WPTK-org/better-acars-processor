@@ -36,6 +36,8 @@ All notable changes to this project are recorded here. The format follows
   [Redaction](configuration.md#redaction).
 - Redaction hides the message's own flight number however its airline and number
   are split, and also where the number stands alone or without its letters.
+- Redaction also hides the identifiers that lookups return for the message,
+  whether or not they are selected.
 - `HTTPServer.Tracks` keeps nothing while any step redacts, and the program says
   so at startup.
 - A `Geofence` whose only ADS-B annotator comes after a redacting step is

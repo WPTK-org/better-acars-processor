@@ -9,13 +9,19 @@ import (
 // they found about the aircraft. It is there only while they run.
 const SeenKey = "\x00identities"
 
+// NoteIdentities notes what an annotator saw that names the aircraft or flight,
+// for redaction to hide, whether or not it adds it to m.
+func NoteIdentities(m APMessage, ids ...Identity) {
+	if seen, ok := m[SeenKey].(*[]Identity); ok {
+		*seen = append(*seen, ids...)
+	}
+}
+
 // SelectAnnotated selects among the fields an annotator added to m, after
 // noting what they say names the aircraft: redaction has to know that even if
 // it is not selected.
 func SelectAnnotated(m, added APMessage, selected []string) {
-	if seen, ok := m[SeenKey].(*[]Identity); ok {
-		*seen = append(*seen, Identities(added)...)
-	}
+	NoteIdentities(m, Identities(added)...)
 	SelectFields(added, selected)
 }
 
@@ -33,9 +39,9 @@ func Identities(m APMessage) (found []Identity) {
 		switch {
 		case named("TailCode", "AircraftTailCode", "Registration"):
 			found = append(found, Identity{Tail: s})
-		case named("FlightNumber", "FlightNumberICAO", "FlightNumberIATA", "Callsign", "CallsignICAO", "CallsignIATA"):
+		case named("Flight", "FlightNumber", "FlightNumberICAO", "FlightNumberIATA", "Callsign", "CallsignICAO", "CallsignIATA"):
 			found = append(found, Identity{Flight: s})
-		case named("ICAO", "AircraftHexCode", "HexCode", "ModeS"):
+		case named("ICAO", "AircraftHexCode", "Hex", "HexCode", "ModeS"):
 			found = append(found, Identity{ICAO: s})
 		}
 	}
