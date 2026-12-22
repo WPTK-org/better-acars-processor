@@ -25,8 +25,8 @@ var (
 // keyCheck compares the keys of a config with the settings there are.
 type keyCheck struct {
 	warnings []string
-	// Set when a key was renamed in the tree so that decoding skips it.
-	changed bool
+	// How many keys were renamed in the tree so that decoding skips them.
+	renamed int
 }
 
 // checkKeys warns about every key in config that is not exactly the name of a
@@ -39,13 +39,18 @@ func checkKeys(config []byte) (decode []byte, warnings []string) {
 	if yaml.Unmarshal(config, &document) != nil || len(document.Content) == 0 {
 		return config, nil
 	}
+	budget := 100_000
+	root := expandAliases(document.Content[0], &budget)
+	if root == nil {
+		return config, []string{"the keys were not checked: the config expands to too many values"}
+	}
 	c := keyCheck{}
-	c.walk(document.Content[0], reflect.TypeFor[Config](), "", 0)
-	if !c.changed {
+	c.walk(root, reflect.TypeFor[Config](), "", 0)
+	if c.renamed == 0 {
 		return config, c.warnings
 	}
-	keepPlainScalars(&document)
-	out, err := yaml.Marshal(&document)
+	keepPlainScalars(root)
+	out, err := yaml.Marshal(root)
 	if err != nil {
 		return config, c.warnings
 	}
@@ -85,13 +90,6 @@ func settings(t reflect.Type) map[string]reflect.Type {
 }
 
 func (c *keyCheck) walk(n *yaml.Node, t reflect.Type, path string, depth int) {
-	// An anchor can hold itself.
-	if depth > 30 {
-		return
-	}
-	for n.Kind == yaml.AliasNode {
-		n = n.Alias
-	}
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
@@ -105,27 +103,81 @@ func (c *keyCheck) walk(n *yaml.Node, t reflect.Type, path string, depth int) {
 	}
 }
 
+// mapping is what is known of one mapping and everything merged into it.
+type mapping struct {
+	known map[string]reflect.Type
+	// Every key as written.
+	written map[string]bool
+	// The settings given so far, and the keys that were kept.
+	used, kept map[string]bool
+}
+
 func (c *keyCheck) walkMapping(n *yaml.Node, t reflect.Type, path string, depth int) {
-	known := settings(t)
-	exact := map[string]bool{}
-	for i := 0; i+1 < len(n.Content); i += 2 {
-		exact[n.Content[i].Value] = true
+	m := mapping{known: settings(t), written: map[string]bool{}, used: map[string]bool{}, kept: map[string]bool{}}
+	writtenKeys(n, m.written, depth)
+	c.walkKeys(n, m, path, depth)
+}
+
+// writtenKeys collects the keys of n and of what is merged into it.
+func writtenKeys(n *yaml.Node, keys map[string]bool, depth int) {
+	if depth > 30 {
+		return
 	}
-	used := map[string]bool{}
+	if n.Kind == yaml.SequenceNode {
+		for _, item := range n.Content {
+			writtenKeys(item, keys, depth+1)
+		}
+		return
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == "<<" {
+			writtenKeys(n.Content[i+1], keys, depth+1)
+		} else {
+			keys[n.Content[i].Value] = true
+		}
+	}
+}
+
+// expandAliases copies n, putting a copy of what it names in place of every
+// alias, so that a key can be renamed in one place and not in another. It gives
+// up, returning nil, on a tree that grows past budget nodes.
+func expandAliases(n *yaml.Node, budget *int) *yaml.Node {
+	for n.Kind == yaml.AliasNode {
+		n = n.Alias
+	}
+	// An anchor that holds itself also runs out of budget.
+	if *budget--; *budget < 0 {
+		return nil
+	}
+	copied := *n
+	copied.Anchor = ""
+	copied.Content = make([]*yaml.Node, len(n.Content))
+	for i, child := range n.Content {
+		if copied.Content[i] = expandAliases(child, budget); copied.Content[i] == nil {
+			return nil
+		}
+	}
+	return &copied
+}
+
+// walkKeys checks the keys of n and then of what is merged into it, so that
+// n's own keys come first.
+func (c *keyCheck) walkKeys(n *yaml.Node, m mapping, path string, depth int) {
+	if depth > 30 || n.Kind != yaml.MappingNode {
+		return
+	}
+	var merges []int
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		key, value := n.Content[i], n.Content[i+1]
-		// <<: *anchor, or a list of them.
 		if key.Value == "<<" {
-			merged := []*yaml.Node{value}
-			if value.Kind == yaml.SequenceNode {
-				merged = value.Content
-			}
-			for _, m := range merged {
-				c.walk(m, t, path, depth+1)
-			}
+			merges = append(merges, i+1)
 			continue
 		}
 		name := key.Value
+		// A key already kept overrides this merged one.
+		if m.kept[name] {
+			continue
+		}
 		full := name
 		if path != "" {
 			full = path + "." + name
@@ -133,9 +185,9 @@ func (c *keyCheck) walkMapping(n *yaml.Node, t reflect.Type, path string, depth 
 		warn := func(format string, args ...any) {
 			c.warnings = append(c.warnings, fmt.Sprintf("line %d: %s ", key.Line, full)+fmt.Sprintf(format, args...))
 		}
-		if _, ok := known[name]; !ok {
+		if _, ok := m.known[name]; !ok {
 			canonical := ""
-			for setting := range known {
+			for setting := range m.known {
 				if strings.EqualFold(setting, name) {
 					canonical = setting
 				}
@@ -147,22 +199,34 @@ func (c *keyCheck) walkMapping(n *yaml.Node, t reflect.Type, path string, depth 
 				} else {
 					warn("is not a setting and is ignored")
 				}
+				m.kept[name] = true
 				continue
-			case exact[canonical] || used[canonical]:
+			case m.written[canonical] || m.used[canonical]:
 				warn("is ignored because %s is also set", canonical)
 				key.Value = "ignored " + name
-				c.changed = true
+				c.renamed++
 				continue
 			default:
 				warn("should be written %s: it is used for now, a later release rejects it", canonical)
 				name = canonical
 			}
 		}
-		used[name] = true
+		m.used[name] = true
+		m.kept[key.Value] = true
 		if newName, ok := renamedKeys[name]; ok {
 			warn("is now called %s: the old name stops working in a later release", newName)
 		}
-		c.walk(value, known[name], strings.TrimSuffix(full, key.Value)+name, depth+1)
+		c.walk(value, m.known[name], strings.TrimSuffix(full, key.Value)+name, depth+1)
+	}
+	// <<: *anchor, or a list of them.
+	for _, i := range merges {
+		merged := []*yaml.Node{n.Content[i]}
+		if n.Content[i].Kind == yaml.SequenceNode {
+			merged = n.Content[i].Content
+		}
+		for _, from := range merged {
+			c.walkKeys(from, m, path, depth+1)
+		}
 	}
 }
 

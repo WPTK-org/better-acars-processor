@@ -122,3 +122,48 @@ func TestShippedConfigsHaveNoKeyWarnings(t *testing.T) {
 		}
 	}
 }
+
+// The exact key wins over another spelling, wherever a merge puts either.
+func TestExactKeyWinsOverMergedKeys(t *testing.T) {
+	for name, settings := range map[string]string{
+		"merged is wrong":  "ACARSProcessorSettings:\n  <<: *d\n  LogLevel: error\n",
+		"local is wrong":   "ACARSProcessorSettings:\n  <<: *e\n  loglevel: debug\n",
+		"both merged":      "ACARSProcessorSettings:\n  <<: [*d, *e]\n",
+		"nested merge":     "ACARSProcessorSettings:\n  <<: *n\n  LogLevel: error\n",
+		"local before one": "ACARSProcessorSettings:\n  LogLevel: error\n  <<: *d\n",
+	} {
+		c, warnings := loadWarnings(t, "x: &d {loglevel: debug}\ny: &e {LogLevel: error}\nz: &n {<<: *d}\n"+settings)
+		if got := c.ACARSProcessorSettings.LogLevel; got != "error" {
+			t.Errorf("%s: LogLevel = %q", name, got)
+		}
+		if !containing(warnings, "loglevel is ignored because LogLevel is also set") {
+			t.Errorf("%s: warnings %q", name, warnings)
+		}
+	}
+}
+
+// Where nothing else sets it, a merged key in the wrong case is still used, and
+// ignoring it in one place does not ignore it in another.
+func TestMergedKeyIsIgnoredOnlyWhereItConflicts(t *testing.T) {
+	c, _ := loadWarnings(t, `
+ACARSProcessorSettings:
+  ACARSHub:
+    ACARS:
+      <<: &d {host: merged}
+      Host: local
+    VDLM2:
+      <<: *d
+`)
+	hub := c.ACARSProcessorSettings.ACARSHub
+	if hub.ACARS.Host != "local" || hub.VDLM2.Host != "merged" {
+		t.Errorf("ACARS %q, VDLM2 %q", hub.ACARS.Host, hub.VDLM2.Host)
+	}
+}
+
+// Aliases are expanded to check the keys, but not without end.
+func TestKeyCheckGivesUpOnAliasLoops(t *testing.T) {
+	_, warnings := checkKeys([]byte("Steps: &a [*a]\n"))
+	if !containing(warnings, "the keys were not checked") {
+		t.Errorf("warnings %q", warnings)
+	}
+}
