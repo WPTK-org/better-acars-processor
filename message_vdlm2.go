@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"strings"
 	"time"
@@ -27,6 +28,9 @@ type VDLM2Message struct {
 	// The line as received, kept only when a Forward receiver is configured.
 	// Never read from the input.
 	RawLine string `json:"-" ap:"-"`
+	// The message text as received, when normalizing changed it: the decoders
+	// need its line endings.
+	OriginalText string `json:"-" ap:"-"`
 	// Worked out when the message is decoded, and stored so that a saved
 	// message still has them.
 	HasACARS bool   `json:"-"`
@@ -114,7 +118,7 @@ func (v *VDLM2Message) UnmarshalJSON(b []byte) error {
 	}
 	acars := present.VDL2.AVLC.ACARS
 	v.HasACARS = len(acars) > 0 && string(acars) != "null"
-	v.VDL2.AVLC.ACARS.MessageText = normalizeText(v.VDL2.AVLC.ACARS.MessageText)
+	v.VDL2.AVLC.ACARS.MessageText, v.OriginalText = normalized(v.VDL2.AVLC.ACARS.MessageText)
 	v.derive()
 	return nil
 }
@@ -164,6 +168,8 @@ func (v VDLM2Message) allFields() (result APMessage) {
 	addCommonFields(result, v.VDL2.AVLC.ACARS.Registration, v.VDL2.AVLC.ACARS.MessageText, at.UnixTimestamp, millis)
 	result[ACARSProcessorPrefix+"FrequencyMHz"] = float64(v.VDL2.FrequencyHz) / 1000000
 	result[ACARSProcessorPrefix+"MessageNumber"] = v.VDL2.AVLC.ACARS.MessageNumber + v.VDL2.AVLC.ACARS.MessageNumberSequence
+	acars := v.VDL2.AVLC.ACARS
+	addDecoding(result, translate(acars.Label, cmp.Or(v.OriginalText, acars.MessageText)))
 	return result
 }
 

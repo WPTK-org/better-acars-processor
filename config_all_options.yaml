@@ -125,6 +125,8 @@ ACARSProcessorSettings:
                 - ACARSProcessor.ThumbnailLink
                 - ACARSProcessor.TrackingLink
                 - ACARSProcessor.TranslateLink
+                - ACARSProcessor.TranslatedText
+                - ACARSProcessor.Translation
                 - ACARSProcessor.UnixTimestamp
                 - ACARSProcessor.UnixTimestampMs
                 - ACARSProcessor.WheelsOffTime
@@ -165,6 +167,8 @@ ACARSProcessorSettings:
                 - ACARSProcessor.ThumbnailLink
                 - ACARSProcessor.TrackingLink
                 - ACARSProcessor.TranslateLink
+                - ACARSProcessor.TranslatedText
+                - ACARSProcessor.Translation
                 - ACARSProcessor.UnixTimestamp
                 - ACARSProcessor.UnixTimestampMs
                 - ACARSProcessor.X25

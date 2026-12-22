@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"math"
 	"strings"
@@ -28,6 +29,9 @@ type ACARSMessage struct {
 	// The line as received, kept only when a Forward receiver is configured.
 	// Never read from the input.
 	RawLine string `json:"-" ap:"-"`
+	// MessageText as received, when normalizing changed it: the decoders need
+	// its line endings.
+	OriginalText string `json:"-" ap:"-"`
 
 	// Worked out when the message is decoded, and stored so that a saved
 	// message still has them.
@@ -101,7 +105,7 @@ func (a *ACARSMessage) UnmarshalJSON(b []byte) error {
 	a.AircraftTailCode = string(decoded.AircraftTailCode)
 	a.MessageNumber = string(decoded.MessageNumber)
 	a.ICAO = string(decoded.ICAO)
-	a.MessageText = normalizeText(a.MessageText)
+	a.MessageText, a.OriginalText = normalized(a.MessageText)
 	a.derive()
 	return nil
 }
@@ -125,6 +129,7 @@ func (a ACARSMessage) allFields() (result APMessage) {
 
 	millis := int64(math.Round(a.Timestamp * 1000))
 	addCommonFields(result, a.AircraftTailCode, a.MessageText, int64(a.Timestamp), millis)
+	addDecoding(result, translate(a.Label, cmp.Or(a.OriginalText, a.MessageText)))
 	result[ACARSProcessorPrefix+"FrequencyHz"] = int(math.Round(a.FrequencyMHz * 1000000))
 	var libacars struct {
 		ARINC622 json.RawMessage `json:"arinc622"`

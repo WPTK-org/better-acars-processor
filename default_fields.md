@@ -88,6 +88,8 @@
 - ACARSProcessor.ThumbnailLink
 - ACARSProcessor.TrackingLink
 - ACARSProcessor.TranslateLink
+- ACARSProcessor.TranslatedText
+- ACARSProcessor.Translation
 - ACARSProcessor.UnixTimestamp (seconds)
 - ACARSProcessor.UnixTimestampMs (milliseconds)
 - ACARSProcessor.WheelsOffTime
@@ -121,6 +123,8 @@
 - ACARSProcessor.ThumbnailLink
 - ACARSProcessor.TrackingLink
 - ACARSProcessor.TranslateLink
+- ACARSProcessor.TranslatedText
+- ACARSProcessor.Translation
 - ACARSProcessor.UnixTimestamp (seconds)
 - ACARSProcessor.UnixTimestampMs (milliseconds)
 - ACARSProcessor.X25

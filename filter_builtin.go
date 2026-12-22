@@ -623,6 +623,13 @@ func (d BuiltinFilter) FilterSimilarAPMessage(m APMessage) (filter bool, reason 
 // normalizeText gives text one kind of line ending and no control characters
 // but line breaks and tabs, without space around it. Messages are cleaned with
 // it when received; the filters use it again for what was stored before that.
+func normalized(s string) (text, original string) {
+	if text = normalizeText(s); text != s {
+		original = s
+	}
+	return text, original
+}
+
 func normalizeText(s string) string {
 	s = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s)
 	s = strings.Map(func(r rune) rune {
