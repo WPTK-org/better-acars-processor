@@ -115,11 +115,37 @@ jobs:
           platforms: linux/amd64,linux/arm64,linux/arm/v7
           push: false
 
+  binaries:
+    name: release binaries build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+      # A snapshot builds what a release would and publishes nothing, so a
+      # broken .goreleaser.yaml is found before a release tag.
+      - uses: goreleaser/goreleaser-action@v7.3.0
+        with:
+          version: v2.20.6
+          args: check
+      - uses: goreleaser/goreleaser-action@v7.3.0
+        with:
+          version: v2.20.6
+          args: release --snapshot --clean
+      - name: Check the checksums
+        run: cd dist && sha256sum --check --strict SHA256SUMS
+
   # The one required check. It fails if any job above failed or was skipped.
   ci:
     name: ci
     if: always()
-    needs: [test, lint, licenses, workflows, image]
+    needs: [test, lint, licenses, workflows, image, binaries]
     runs-on: ubuntu-24.04
     permissions: {}
     steps:
