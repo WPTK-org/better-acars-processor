@@ -141,10 +141,15 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=raw,value=latest,enable=${{ steps.latest.outputs.value }}
+      # The commit's time, not the build's, so a rebuild dates things the same.
       - id: date
-        run: echo "value=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "value=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          echo "epoch=$(git log -1 --format=%ct)" >> "$GITHUB_OUTPUT"
       - id: push
         uses: docker/build-push-action@v7.4.0
+        env:
+          SOURCE_DATE_EPOCH: ${{ steps.date.outputs.epoch }}
         with:
           context: .
           platforms: linux/amd64,linux/arm64,linux/arm/v7

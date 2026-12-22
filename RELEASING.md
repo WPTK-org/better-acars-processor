@@ -33,6 +33,26 @@ gh attestation verify oci://ghcr.io/wptk-org/better-acars-processor:3.0.0 \
   -R WPTK-org/better-acars-processor
 ```
 
+## Rebuilding a release
+
+The binaries are reproducible: the same commit, Go version (from `go.mod`) and
+GoReleaser version (from `release.yaml`) give the same bytes. The build time in
+`-version` is the commit's time.
+
+```bash
+git checkout v3.0.0
+goreleaser release --clean --skip=publish
+diff <(sort dist/SHA256SUMS) <(sort /path/to/downloaded/SHA256SUMS)
+```
+
+The images are not promised to be identical byte for byte.
+
+## Make releases immutable
+
+Once, by hand: **Settings** > **General** > **Releases** > **Enable release
+immutability**. A published release then cannot have its files or tag changed.
+It does not cover releases published before it was turned on.
+
 ## Draft, attach, publish
 
 1. Move the `[Unreleased]` notes in `CHANGELOG.md` under the new version, by

@@ -12,7 +12,7 @@ COPY . ./
 
 # TARGETVARIANT is v7 for linux/arm/v7; GOARM is only read for arm.
 RUN if [ "$TARGETARCH" = arm ]; then export GOARM="${TARGETVARIANT#v}"; fi \
-    && CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -o /out/better-acars-processor \
+    && CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -o /out/better-acars-processor \
         -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" . \
     && mkdir /out/data
 

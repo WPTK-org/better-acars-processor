@@ -20,11 +20,16 @@ builds:
     binary: >-
       better-acars-processor-{{ .Os }}-{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}
     no_unique_dist_dir: true
+    # The same commit and Go version give the same bytes wherever it is built,
+    # so no build path or build time goes in.
+    flags:
+      - -trimpath
+    mod_timestamp: "{{ .CommitTimestamp }}"
     ldflags:
       - -s -w
       - -X main.version={{ if .IsSnapshot }}{{ .Version }}{{ else }}{{ .Tag }}{{ end }}
       - -X main.commit={{ .FullCommit }}
-      - -X main.date={{ .Date }}
+      - -X main.date={{ .CommitDate }}
 
 archives:
   - formats: [binary]
@@ -36,6 +41,7 @@ checksum:
 
 changelog:
   use: git
+  abbrev: 7
   sort: asc
   filters:
     exclude:
