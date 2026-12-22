@@ -61,5 +61,6 @@ func (f BuiltinFilter) listOptions() map[string][]string {
 		"StationIDs":            f.StationIDs,
 		"ExcludeStationIDs":     f.ExcludeStationIDs,
 		"ExcludeLabels":         f.ExcludeLabels,
+		"WatchlistCategories":   f.WatchlistCategories,
 	}
 }

@@ -232,6 +232,23 @@ A step can also say more about its filters:
   later steps. A message kept only because something could not be checked does
   not count.
 
+The watchlist options read what the `Watchlist` annotator of an earlier step
+added:
+
+```yaml
+Steps:
+  - Annotate:
+      Watchlist:
+        URL: https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv
+  - Filter:
+      Builtin:
+        WatchlistCategories: [Mil, Flying Doctors]
+        FilterOnFailure: true # also filter while there is no list
+    Send:
+      Discord:
+        URL: https://discord.com/api/webhooks/...
+```
+
 ## Annotators
 
 Each is under `Annotate`. Those that ask an outside service send it the tail

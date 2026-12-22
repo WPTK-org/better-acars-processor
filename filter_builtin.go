@@ -152,6 +152,10 @@ type BuiltinFilter struct {
 	Military *bool `json:",omitempty" default:"true"`
 	// Only process messages from aircraft the database marks as interesting (false: only others). Requires an annotator with DatabaseFlags on.
 	Interesting *bool `json:",omitempty" default:"true"`
+	// Only process messages from aircraft that are in the watchlist (false: only those that are not). Requires the Watchlist annotator in an earlier step.
+	WatchlistHit *bool `json:",omitempty" default:"true"`
+	// Only process messages from listed aircraft with one of these as their Category, CMPG (Civ, Mil, Gov or Pol) or tag. Requires the Watchlist annotator in an earlier step.
+	WatchlistCategories []string `json:",omitempty" default:"[Mil,Flying Doctors]"`
 	// Only process messages that have at least this many valid dictionary words in a row.
 	DictionaryPhraseLengthMinimum int `json:",omitempty" default:"5"`
 	// Only process messages that have common freetext terms in them. This also looks for messages that start with DISP since just containing DISP is not effective for fiding non-automated messages.

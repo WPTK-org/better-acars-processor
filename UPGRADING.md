@@ -83,6 +83,7 @@ an existing config behaves as before.
 - New `Annotate.Watchlist` annotator. With `URL` it downloads a list and keeps
   a copy (`plane-alert-db.csv`) beside the config file, which must then be
   writable.
+- New filter options `WatchlistHit` and `WatchlistCategories`.
 
 
 ## 3.0.0
