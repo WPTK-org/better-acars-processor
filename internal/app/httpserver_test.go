@@ -307,7 +307,7 @@ func TestMetricsStepSeries(t *testing.T) {
 		m := testutil.DecodeACARS(t, `{"timestamp":1760000000,"label":"H1","tail":"`+tail+`","text":"MADE UP"}`)
 		p.Process(core.NewItem(&m))
 	}
-	_, body := get(t, handlerFor(&app.MessageFeed{}, 0, false), "x", "/metrics")
+	_, body := get(t, handlerFor(t, &app.MessageFeed{}, 0), "x", "/metrics")
 	for _, want := range []string{
 		`acars_processor_step_reached_total{step="s1"} 2`,
 		`acars_processor_step_filtered_total{step="s1"} 1`,
