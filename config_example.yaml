@@ -19,14 +19,17 @@ ACARSProcessorSettings:
         - ACARSProcessor.From
         - ACARSProcessor.ICAO
         - ACARSProcessor.ImageLink
+        - ACARSProcessor.Label
         - ACARSProcessor.MessageText
         - ACARSProcessor.PhotosLink
+        - ACARSProcessor.ReceivedAtISO8601
         - ACARSProcessor.SignalLeveldB
         - ACARSProcessor.TailCode
         - ACARSProcessor.ThumbnailLink
         - ACARSProcessor.TrackingLink
         - ACARSProcessor.TranslateLink
         - ACARSProcessor.UnixTimestamp
+        - ACARSProcessor.UnixTimestampMs
 
     VDLM2:
       Host: *acarshubhost

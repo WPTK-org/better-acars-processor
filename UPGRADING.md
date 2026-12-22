@@ -15,7 +15,9 @@ Do these in order. The sections under 3.0.0 give the details.
    `ACARSProcessor.LLM...` fields are gone (upstream removed them in v2.0.0).
    The config still loads, with a warning, and **those steps now do nothing, so
    every message they stopped reaches your receivers.** Add other filters before
-   you go live.
+   you go live. One exception: a `Builtin` filter holding only
+   `LLMProcessedNumberAbove` or `Below` with `FilterOnFailure` or `Invert` stops
+   the program at the start ("the filter sets no check"), so remove it.
 3. **Install it under its new name**: the binary `better-acars-processor` or the
    image `ghcr.io/wptk-org/better-acars-processor`. In Docker, mount a folder at
    `/data`, owned by user 10001, holding `config.yaml` and the database (see
@@ -135,7 +137,9 @@ The tagged commit must be on `main`. Release notes are in
   so do not open the port to a network you do not trust. In Docker, publish the
   port (`5550:5550/udp` for UDP). Unset `Transport` is `tcp`, which connects as
   before. ZMQ is not supported.
-- The default host is `acars_router`, ports 15550 (ACARS) and 15555 (VDLM2).
+- No host is set for you: the program connects only where `Host` is set, and
+  `Port` then defaults to 15550 (ACARS) or 15555 (VDLM2), which acars_router
+  serves. The example config names `acars_router`.
   ACARS Hub v4 removed its relay ports (TCP 15550 to 15558), so a config that
   names `acarshub` as the host needs to point at your router. ACARS Hub itself
   now reads the router's ZMQ ports, which this program does not.
@@ -599,7 +603,8 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
 ### Replay, stats and health
 
 - A summary of the counts since the start (received, skipped, dropped, filtered,
-  finished, sent, failed, queued) is logged every 10 minutes.
+  finished, sent, failed, and how many are in the queue) is logged every 10
+  minutes.
 - New: `-replay FILE` (`-` is standard input) runs saved JSON lines through the
   config, one at a time, and prints totals. Nothing is sent or looked up,
   annotators are skipped and the configured database is not opened.

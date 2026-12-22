@@ -100,7 +100,7 @@ volume.
 # Sizing
 
 The defaults suit one station. If the log shows that the queue is full, or the
-counts logged every 10 minutes show `queued` growing:
+counts logged every 10 minutes show a growing number `in the queue`:
 
 - Put the cheap filters (`HasText`, `Labels`, `DuplicateWindowSeconds`) before
   any annotator step, so that fewer messages cause a lookup.
@@ -133,10 +133,11 @@ the value from a file.
 ## Sources
 
 Messages come from the decoders' JSON, under
-`ACARSProcessorSettings.ACARSHub.ACARS` and `VDLM2`. By default the program
-connects to [acars_router](https://github.com/sdr-enthusiasts/acars_router) on
-TCP ports 15550 and 15555. `Transport: tcp-listen` or `udp-listen` waits for a
-decoder to send instead. `ACARSHub.Additional` lists more ACARS-format
+`ACARSProcessorSettings.ACARSHub.ACARS` and `VDLM2`. Set `Host`, for example to
+your [acars_router](https://github.com/sdr-enthusiasts/acars_router): without it
+the program does not connect. `Port` then defaults to 15550 for ACARS and 15555
+for VDLM2. `Transport: tcp-listen` or `udp-listen` waits on `Port`, which must be
+set, for a decoder to send instead. `ACARSHub.Additional` lists more ACARS-format
 connections, such as Inmarsat or Iridium, each with a `Tag`.
 `ACARSHub.Intake` says which messages are kept: by default partial and repeated
 blocks, frames without ACARS text and labels `_d`, `Q0` and `SQ` are dropped.

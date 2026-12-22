@@ -98,6 +98,16 @@ func TestWebhookRecipes(t *testing.T) {
 			}
 		},
 	}
+	// A source passes on only its SelectedFields, so the recipes must get what
+	// they need from the example config's list.
+	loadExample(t, "config_example.yaml", map[string]string{
+		"reference_geolocation": "35.0,-40.0",
+		"acars_discord_webhook": "https://discord.com/api/webhooks/1/made-up",
+	})
+	selected := config.ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields
+	if len(selected) == 0 {
+		t.Fatal("config_example.yaml selects no fields")
+	}
 	recipes := webhookRecipes(t)
 	if len(recipes) != len(checks) {
 		t.Fatalf("%d recipes, %d checks", len(recipes), len(checks))
@@ -123,6 +133,7 @@ func TestWebhookRecipes(t *testing.T) {
 			webhook.URL = address.String()
 			for i, message := range []string{full, `{}`} {
 				m := decodeACARS(t, message).Prepare()
+				selectFields(m, selected)
 				if _, err := webhook.Send(newStore(), Delivery{Message: m}); err != nil {
 					t.Fatal(err)
 				}

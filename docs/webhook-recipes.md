@@ -10,6 +10,10 @@ A test loads every block on this page and sends a made-up message with it to a
 fake server. It does not talk to the real services, so check each service's own
 documentation for its limits.
 
+If a source has `SelectedFields`, it must list every field the recipe reads, or
+the field is empty and Loki, for one, refuses the message. The list in
+[config_example.yaml](../config_example.yaml) has them all.
+
 `json` writes a value with its quotes and escaping, so use it, without quotes of
 your own, for anything that goes into JSON.
 

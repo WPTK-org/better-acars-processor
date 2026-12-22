@@ -29,7 +29,8 @@ The first release of this fork, from upstream's v2.0.3. Read
   connection, and a database file runs in WAL mode with a busy timeout and
   `synchronous=NORMAL`.
 - Release binaries and the container image are built with CGO off.
-- The default sources are `acars_router` ports 15550 and 15555.
+- A source `Host` without a `Port` uses 15550 (ACARS) or 15555 (VDLM2),
+  acars_router's ports, and the example config connects there.
 - Partial and duplicate blocks, frames without ACARS text and labels `_d`, `Q0`
   and `SQ` are dropped when received.
 - `From` comes from the frame or block ID, and `Acknowledge` is text.
