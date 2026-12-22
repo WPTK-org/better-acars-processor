@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
@@ -28,21 +29,28 @@ func HealthURL(address string) (string, error) {
 }
 
 // Healthcheck asks the running program for its /healthz and returns the exit
-// code: 1 only when it answers that it is unhealthy, or not at all. Without an
-// HTTP server, or a config to find it in, there is nothing to ask.
+// code: 1 only when it answers that it is unhealthy, or not at all. With the
+// server off there is nothing to ask. It asks where -listen, the variable or
+// the config file's deprecated HTTPServer.Address says, as the program would.
 func Healthcheck(out io.Writer) int {
-	if _, err := config.LoadConfig(); err != nil {
-		_, _ = fmt.Fprintln(out, "not checked: the config cannot be read:", err)
-		return 0
+	address, err := ResolveListen(ListenFlag, os.Getenv(ListenEnv), "")
+	if err == nil && ListenFlag == "" && os.Getenv(ListenEnv) == "" {
+		// Only the file may say otherwise. Without a usable file it is the default.
+		if _, loadErr := config.LoadConfig(); loadErr == nil {
+			address, err = ResolveListen("", "", core.Settings.HTTPServer.Address)
+		}
 	}
-	address := core.Settings.HTTPServer.Address
-	if address == "" {
-		_, _ = fmt.Fprintln(out, "not checked: HTTPServer.Address is not set")
+	if err != nil {
+		_, _ = fmt.Fprintln(out, "unhealthy:", err)
+		return 1
+	}
+	if address == ListenOff {
+		_, _ = fmt.Fprintln(out, "not checked: the web server is off")
 		return 0
 	}
 	url, err := HealthURL(address)
 	if err != nil {
-		_, _ = fmt.Fprintln(out, "unhealthy: HTTPServer.Address:", err)
+		_, _ = fmt.Fprintln(out, "unhealthy: the listen address:", err)
 		return 1
 	}
 	// The program itself is asked: no proxy, and no outbound address guard.

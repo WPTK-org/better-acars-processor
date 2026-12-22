@@ -36,11 +36,8 @@ func StartQueue(ctx context.Context) (*MessageQueue, error) {
 	p := NewPipeline(config.Active.Steps, q.State)
 	p.NoSend = core.DryRun
 	StartModules(q.State)
-	feed, err := StartHTTP(ctx, q)
-	if err != nil {
-		return nil, err
-	}
-	p.Feed = feed
+	q.Events = &MessageFeed{}
+	p.Feed = q.Events
 	p.Tracks = core.Settings.HTTPServer.Tracks
 	StartWorkers(ctx, &q.Running, q.Messages, p.Process)
 	q.Running.Go(func() { pruneLoop(ctx) })

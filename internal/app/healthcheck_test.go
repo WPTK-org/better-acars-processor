@@ -75,6 +75,21 @@ func TestHealthcheck(t *testing.T) {
 	status = http.StatusServiceUnavailable
 	check("a source is down", on(server.Listener.Addr().String()), 1)
 	check("no answer", on(nobody), 1)
-	check("no server configured", "Steps: []\n", 0)
-	check("no config to read", "", 0)
+	// Nothing says otherwise, so it asks the default address, where nobody is.
+	if app.DefaultListen == nobody {
+		t.Fatal("the default address is taken")
+	}
+	t.Setenv(app.ListenEnv, "off")
+	check("the server is off", "Steps: []\n", 0)
+	check("the server is off, no config to read", "", 0)
+	// The variable wins over the file, and so does the flag.
+	t.Setenv(app.ListenEnv, server.Listener.Addr().String())
+	check("the variable wins", on(nobody), 1)
+	status = http.StatusOK
+	check("the variable wins, and is healthy", on(nobody), 0)
+	t.Setenv(app.ListenEnv, nobody)
+	oldFlag := app.ListenFlag
+	t.Cleanup(func() { app.ListenFlag = oldFlag })
+	app.ListenFlag = server.Listener.Addr().String()
+	check("the flag wins", "", 0)
 }

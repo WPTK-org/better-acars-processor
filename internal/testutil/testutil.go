@@ -861,7 +861,9 @@ func Fix(tail string, seconds int, latitude, longitude float64) core.APMessage {
 func GetTrack(t *testing.T, path string) (int, map[string]any) {
 	t.Helper()
 	w := httptest.NewRecorder()
-	app.HTTPHandler(&app.MessageFeed{}, func() int { return 0 }, false).ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+	host := app.NewHost(app.HostOptions{})
+	host.Attach(&app.Runner{Feed: &app.MessageFeed{}, Tracks: core.Settings.HTTPServer.Tracks})
+	host.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 	var body map[string]any
 	if w.Code == http.StatusOK {
 		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {

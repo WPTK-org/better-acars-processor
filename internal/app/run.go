@@ -38,72 +38,99 @@ func RunProgram(parent context.Context, interactive bool, replayFile string) int
 			log.Warn(core.Attention("crashes will not be logged: %v", err))
 		}
 	}
-	data, warnings, err := config.ReadFile(core.ConfigFilePath, false)
+	if abs, err := filepath.Abs(core.ConfigFilePath); err == nil {
+		// Relative to where the program was started, whatever it does later.
+		core.ConfigFilePath = abs
+	}
+	listen, err := ResolveListen(ListenFlag, os.Getenv(ListenEnv), "")
+	if err != nil {
+		log.Error(core.Attention("%s", err))
+		return config.ExitConfig
+	}
+	// A missing file is an empty config, for the web interface to fill in,
+	// but only where there is a web interface.
+	emptyIfMissing := replayFile == "" && listen != ListenOff
+	dir := filepath.Dir(core.ConfigFilePath)
+	data, notices, readErr := config.ReadFile(core.ConfigFilePath, emptyIfMissing)
 	var loaded config.Loaded
-	if err == nil {
-		var parseWarnings []string
-		loaded, parseWarnings, err = config.Parse(data, filepath.Dir(core.ConfigFilePath), config.Options{Name: core.ConfigFilePath})
-		warnings = append(warnings, parseWarnings...)
+	var warnings []string
+	parseErr := readErr
+	if readErr == nil {
+		loaded, warnings, parseErr = config.Parse(data, dir, config.Options{Name: core.ConfigFilePath})
 	}
-	if LogFilePath != "" {
-		// No escape codes in a file.
-		loaded.Config.ACARSProcessorSettings.ColorOutput = new(bool)
+	if replayFile != "" {
+		return replay(loaded, append(notices, warnings...), parseErr, replayFile)
 	}
+	// What is set in the file only fills in for the flags and variables.
+	settings := loaded.Config.ACARSProcessorSettings
+	if listen, err = ResolveListen(ListenFlag, os.Getenv(ListenEnv), settings.HTTPServer.Address); err != nil {
+		log.Error(core.Attention("%s", err))
+		return config.ExitConfig
+	}
+	profilePort, err := ResolveProfilePort(ProfilePortFlag, os.Getenv(ProfilePortEnv), settings.ProfilingPort)
+	if err != nil {
+		log.Error(core.Attention("%s", err))
+		return config.ExitConfig
+	}
+	host := NewHost(HostOptions{Listen: listen, ProfilePort: profilePort, Interactive: interactive})
+	if err := host.Serve(); err != nil {
+		if !core.DryRun {
+			log.Error(core.Attention("%s", err))
+			return 1
+		}
+		// Most likely the running program has the address.
+		log.Warn(core.Attention("dry run without the HTTP server: %v", err))
+	}
+	defer host.Close()
+	// Cancelled on the first signal from the OS, which stops the intake.
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	err = Run(ctx, func() (func(), error) {
+		var err error
+		if readErr != nil {
+			for _, notice := range notices {
+				log.Warn(core.Attention("%s", notice))
+			}
+			log.Error(core.Attention("%s", readErr))
+			host.Fail(readErr)
+			err = configError{readErr}
+		} else {
+			err = host.Start(ctx, data, dir, core.ConfigFilePath, notices...)
+		}
+		// With a server to say why, the program stays up for the person to fix it.
+		if err != nil && host.Addr() == "" {
+			return nil, err
+		}
+		return func() {
+			stop() // a second signal ends the program at once
+			host.Stop()
+		}, nil
+	})
+	if err != nil {
+		return ExitCode(err)
+	}
+	return 0
+}
+
+// replay runs the lines of file through the config, which is loaded as far as
+// err says, and returns the exit code.
+func replay(loaded config.Loaded, notices []string, err error, file string) int {
+	adjustLoaded(&loaded, false)
 	config.Commit(loaded)
 	// A quiet LogLevel must not hide why the program will not start.
 	if err != nil {
 		log.SetLevel(max(log.GetLevel(), log.WarnLevel))
 	}
-	for _, warning := range warnings {
-		log.Warn(core.Attention("%s", warning))
+	for _, notice := range notices {
+		log.Warn(core.Attention("%s", notice))
 	}
 	if err != nil {
 		log.Error(core.Attention("%s", err))
 		return config.ExitConfig
 	}
-	if replayFile != "" {
-		// Only the totals: the log for each message would bury them.
-		log.SetLevel(min(log.GetLevel(), log.WarnLevel))
-		return Replay(replayFile, os.Stdout)
-	}
-	if core.DryRun {
-		// The configured database must not have messages marked processed.
-		core.Settings.Database.Enabled = false
-		// The "would send" lines are the point of it.
-		log.SetLevel(max(log.GetLevel(), log.InfoLevel))
-	}
-	log.Info(core.Content("%s", StartupSummary(interactive)))
-	if core.Settings.ProfilingPort != 0 {
-		server := profilingServer(core.Settings.ProfilingPort)
-		log.Info(core.Content("Enabling debug profiling on http://%s", server.Addr))
-		go func() {
-			log.Error(core.Attention("profiling stopped: %v", server.ListenAndServe()))
-		}()
-	}
-	// Cancelled on the first signal from the OS, which stops the intake.
-	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	// Cancelled later, for work that does not finish in time.
-	work, cancelWork := context.WithCancel(context.Background())
-	defer cancelWork()
-	core.ShutdownContext = work
-	err = Run(ctx, func() (func(), error) {
-		q, err := LoadSavedMessages(ctx, interactive)
-		if err != nil {
-			return nil, err
-		}
-		return func() {
-			stop() // a second signal ends the program at once
-			if err := q.Shutdown(cancelWork, core.ShutdownGrace); err != nil {
-				log.Error(core.Attention("unable to close the database: %v", err))
-			}
-		}, nil
-	})
-	if err != nil {
-		log.Error(core.Attention("unable to start: %s", err))
-		return 1
-	}
-	return 0
+	// Only the totals: the log for each message would bury them.
+	log.SetLevel(min(log.GetLevel(), log.WarnLevel))
+	return Replay(file, os.Stdout)
 }
 
 // CheckConfig reads the config file, prints what is wrong with it and returns

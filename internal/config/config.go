@@ -256,9 +256,6 @@ func CheckSettings(s core.ACARSProcessorSettings) (errs error) {
 			fail("HTTPServer.Address %q is not HOST:PORT such as 127.0.0.1:8080", address)
 		}
 	}
-	if s.HTTPServer.Tracks && s.HTTPServer.Address == "" {
-		fail("HTTPServer.Tracks needs HTTPServer.Address")
-	}
 	for _, number := range []struct {
 		name       string
 		value, max int

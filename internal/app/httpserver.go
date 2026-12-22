@@ -98,33 +98,6 @@ func (f *MessageFeed) unsubscribe(client chan []byte) {
 	delete(f.clients, client)
 }
 
-// StartHTTP listens on the configured address and serves until ctx is
-// cancelled. It returns the feed for the pipeline, nil when the server is off.
-func StartHTTP(ctx context.Context, q *MessageQueue) (*MessageFeed, error) {
-	address := core.Settings.HTTPServer.Address
-	if address == "" {
-		return nil, nil
-	}
-	listener, err := net.Listen("tcp", address)
-	if err != nil && core.DryRun {
-		// Most likely the running program has the address.
-		log.Warn(core.Attention("dry run without the HTTP server: %v", err))
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("unable to start the HTTP server: %w", err)
-	}
-	at, ok := listener.Addr().(*net.TCPAddr)
-	loopback := ok && at.IP.IsLoopback()
-	if !loopback {
-		log.Warn(core.Attention("the HTTP server on %s is not limited to this machine: message text and positions are readable without a login", listener.Addr()))
-	}
-	log.Info(core.Content("serving health, metrics and recent messages on http://%s", listener.Addr()))
-	feed := &MessageFeed{}
-	q.Running.Go(func() { ServeHTTP(ctx, listener, HTTPHandler(feed, q.depth, loopback)) })
-	return feed, nil
-}
-
 // ServeHTTP serves until ctx is cancelled and the requests have ended.
 func ServeHTTP(ctx context.Context, listener net.Listener, handler http.Handler) {
 	server := &http.Server{
@@ -151,40 +124,6 @@ func ServeHTTP(ctx context.Context, listener net.Listener, handler http.Handler)
 	<-stopped
 }
 
-// HTTPHandler sends no CORS headers, so other web pages cannot read the
-// replies. With loopbackOnly it also refuses a Host that is not this machine,
-// which is what a page using DNS rebinding sends.
-func HTTPHandler(feed *MessageFeed, depth func() int, loopbackOnly bool) http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", serveHealth)
-	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-		writeMetrics(w, depth())
-	})
-	mux.HandleFunc("GET /api/messages", func(w http.ResponseWriter, _ *http.Request) {
-		feed.mu.Lock()
-		recent := slices.Clone(feed.Recent)
-		feed.mu.Unlock()
-		if recent == nil {
-			recent = []json.RawMessage{}
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(recent) // the client went away
-	})
-	if core.Settings.HTTPServer.Tracks {
-		mux.HandleFunc("GET /api/tracks", serveTracks)
-		mux.HandleFunc("GET /api/tracks/{aircraft}", serveTrack)
-	}
-	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) { serveEvents(w, r, feed) })
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if loopbackOnly && !loopbackHost(r.Host) {
-			http.Error(w, "this server only answers to a loopback name", http.StatusForbidden)
-			return
-		}
-		mux.ServeHTTP(w, r)
-	})
-}
-
 func loopbackHost(host string) bool {
 	if name, _, err := net.SplitHostPort(host); err == nil {
 		host = name
@@ -194,8 +133,10 @@ func loopbackHost(host string) bool {
 	return strings.EqualFold(host, "localhost") || ip != nil && ip.IsLoopback()
 }
 
-// serveEvents streams the feed as server-sent events.
-func serveEvents(w http.ResponseWriter, r *http.Request, feed *MessageFeed) {
+// serveEvents streams the feed as server-sent events, until the client goes or
+// the run that made the feed ends.
+func serveEvents(w http.ResponseWriter, r *http.Request, run *Runner) {
+	feed := run.Feed
 	// The route for GET also gets HEAD, which must not hold a client's place.
 	if r.Method == http.MethodHead {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -224,6 +165,8 @@ func serveEvents(w http.ResponseWriter, r *http.Request, feed *MessageFeed) {
 	for ok {
 		select {
 		case <-r.Context().Done():
+			return
+		case <-run.ended:
 			return
 		case event := <-events:
 			ok = send([]byte("data: "), event, []byte("\n\n"))

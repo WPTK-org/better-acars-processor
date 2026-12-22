@@ -71,7 +71,9 @@ func TestTracks(t *testing.T) {
 		t.Error("unknown aircraft:", code)
 	}
 	w := httptest.NewRecorder()
-	app.HTTPHandler(&app.MessageFeed{}, func() int { return 0 }, false).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/tracks", nil))
+	host := app.NewHost(app.HostOptions{})
+	host.Attach(&app.Runner{Feed: &app.MessageFeed{}, Tracks: true})
+	host.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/tracks", nil))
 	var list []app.TrackSummary
 	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || len(list) != 2 || list[0].Aircraft != "N00001" || list[0].Positions != 6 {
 		t.Errorf("%v %s", err, w.Body)
@@ -99,10 +101,11 @@ func TestTracksAreOffAndPruned(t *testing.T) {
 	}
 }
 
+// Tracks do not need an address: the web server is on without one.
 func TestCheckTracks(t *testing.T) {
 	err := config.CheckSettings(core.ACARSProcessorSettings{HTTPServer: core.HTTPServerConfig{Tracks: true}})
-	if err == nil {
-		t.Error("Tracks without an Address was accepted")
+	if err != nil {
+		t.Error("Tracks without an Address was refused:", err)
 	}
 }
 
@@ -235,7 +238,9 @@ func TestTrackQueriesAreBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	app.HTTPHandler(&app.MessageFeed{}, func() int { return 0 }, false).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/tracks", nil))
+	host := app.NewHost(app.HostOptions{})
+	host.Attach(&app.Runner{Feed: &app.MessageFeed{}, Tracks: true})
+	host.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/tracks", nil))
 	var list []app.TrackSummary
 	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || len(list) != 1 || list[0].Positions != app.TrackListPoints {
 		t.Errorf("%v %s", err, w.Body)
