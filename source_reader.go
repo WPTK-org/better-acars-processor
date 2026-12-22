@@ -112,6 +112,9 @@ func ingest(source, tag string, line []byte, q *messageQueue, enqueue func(APMes
 		return
 	}
 	item := APMessageQeueueItem{Message: message, APMessage: message.Prepare(), Raw: line}
+	if config.forwards() {
+		*message.row().raw = string(line)
+	}
 	if !q.save(message) {
 		return
 	}

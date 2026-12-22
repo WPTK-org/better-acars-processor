@@ -26,6 +26,8 @@ ACARSProcessorSettings:
     ProfilingPort: 0
     # How many messages to queue. If your steps take a long time, recommend no less than 1000. Works out to about 1KB memory used per message (this may become outdated).
     MessageQueueSize: 1000
+    # A kill switch for public posts: while a file exists at this path, nothing is sent to any receiver marked Public. Create it to stop posting and delete it to go on. Messages skipped meanwhile are not sent later. A relative path starts at the config file's folder.
+    PublicKillSwitchFile: ./stop-public-posts
     # How log lines are written: text, or json with one object per line and never any colour.
     LogFormat: text
     # Whether to refrain from printing timestamps in logs.
@@ -656,12 +658,60 @@ Steps:
                 - ADSBdbAnnotator.Route.Origin.Name
       # Send the message to one or more receivers in this step
       Send:
+        # Send messages through an Apprise API server, which can notify many services.
+        Apprise:
+            # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.
+            Public: false
+            # Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.
+            AllowUnredactedPublic: false
+            # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
+            Delay: 0s
+            # Address of your Apprise API server (https://github.com/caronc/apprise-api). It asks for no password unless you set one up, so keep it on an internal network.
+            URL: http://apprise:8000
+            # Name of a configuration saved on the server. Set this or URLs, not both.
+            ConfigKey: acars
+            # Apprise URLs to notify, when the server holds no configuration for them. See https://appriseit.com
+            URLs: []
+            # Only notify the entries of the saved configuration that have these tags.
+            Tag: ""
+            # Format of the body. With html or markdown, the text of the message is escaped.
+            Format: text
+            # Kind of notification.
+            Type: info
+            # User name, if the server or a proxy in front of it asks for one.
+            Username: ""
+            # Password that goes with Username.
+            Password: ""
+            # Go template for the title. Unset sends none.
+            TitleGoTemplate: ACARS message
+            # Go template for the message. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`. Unset sends the tail code and the text.
+            BodyGoTemplate: 'New message from aircraft! Message is: {{ index . "ACARSProcessor.MessageText" }}'
+        # Post messages on Bluesky.
+        Bluesky:
+            # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.
+            Public: false
+            # Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.
+            AllowUnredactedPublic: false
+            # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
+            Delay: 0s
+            # The server that holds the account.
+            Service: https://bsky.social
+            # The account's handle.
+            Identifier: yourname.bsky.social
+            # An app password, made in the account's settings. Not the account's password.
+            AppPassword: abcd-efgh-ijkl-mnop
+            # Go template for the post, which is cut at 300 characters. Links in it are not made clickable. Unset sends the tail code and the text.
+            PostGoTemplate: 'New message from aircraft! Message is: {{ index . "ACARSProcessor.MessageText" }}'
         # Send messages to a Discord channel using a webhook created from that channel.
         Discord:
             # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.
             Public: false
             # Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.
             AllowUnredactedPublic: false
+            # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
+            Delay: 0s
+            # Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator has given the message a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.
+            MapURL: https://maps.example.com/map.png?lat={lat}&lon={lon}
             # Full URL to the Discord webhook for a channel (edit a channel in the Discord UI for the option to create a webhook).
             URL: https://discord.com/api/webhooks/1234321/unique_id1234
             # Should an embed be sent instead of a simpler message?
@@ -690,12 +740,78 @@ Steps:
             TimestampStyle: R
             # Go template for the message, used instead of the list of fields. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`. Functions: json, trunc, default, code, ts, formatTime and footer. Embed and the embed color options still apply.
             MessageGoTemplate: 'New message from aircraft! Message is: {{ index . "ACARSProcessor.MessageText" }}'
+        # Pass each message on, as the decoder wrote it, over TCP or UDP.
+        Forward:
+            # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.
+            Public: false
+            # Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.
+            AllowUnredactedPublic: false
+            # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
+            Delay: 0s
+            # Where to send each message as the decoder wrote it, as host:port. The whole line is sent: SelectedFields and annotations do not apply to it. The line is saved with each message in the database, for one that is sent later; a message saved without it is not forwarded and counts as a failed send. Feeding a community service such as Airframes (https://airframes.io) needs your own station ident, set in your decoder.
+            Address: feed.example.com:5550
+            # tcp or udp
+            Protocol: tcp
+            # Added to each forwarded message, under app.forwarded_by (vdl2.app for VDLM2). A message that already lists it is not forwarded, which stops loops. Give two instances that feed each other the same one.
+            InstanceID: better-acars-processor
+        # Append messages to a JSON Lines file.
+        JSONLines:
+            # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.
+            Public: false
+            # Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.
+            AllowUnredactedPublic: false
+            # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
+            Delay: 0s
+            # File each message is appended to, as one JSON object per line. It is made if it does not exist. A relative path to a new file starts at the config file's folder. The file is not rotated, and it is held open: restart after moving or deleting it.
+            Path: ./messages.jsonl
+        # Post messages in a Matrix room.
+        Matrix:
+            # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.
+            Public: false
+            # Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.
+            AllowUnredactedPublic: false
+            # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
+            Delay: 0s
+            # Address of your homeserver.
+            Homeserver: https://matrix.org
+            # An access token of the account that posts.
+            AccessToken: syt_made-up
+            # The room to post in, by its ID (it starts with !), not by an alias. The account must have joined it. Encrypted rooms get the message unencrypted.
+            RoomID: '!abcdefgh:matrix.org'
+            # Go template for the message. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`. Unset sends the tail code and the text.
+            MessageGoTemplate: 'New message from aircraft! Message is: {{ index . "ACARSProcessor.MessageText" }}'
+        # Publish messages to an MQTT broker, and announce them to Home Assistant.
+        MQTT:
+            # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.
+            Public: false
+            # Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.
+            AllowUnredactedPublic: false
+            # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
+            Delay: 0s
+            # The broker, which must speak MQTT 3.1.1. Use mqtt:// or, for TLS, mqtts://, with the port.
+            Broker: mqtt://broker:1883
+            # User name, if the broker asks for one.
+            Username: ""
+            # Password that goes with Username. MQTT 3.1.1 has no password without one.
+            Password: ""
+            # The client ID to connect with. Unset makes a new one at each start.
+            ClientID: ""
+            # Messages are published as JSON to <TopicPrefix>/message, and <TopicPrefix>/status holds online or offline.
+            TopicPrefix: better-acars-processor
+            # MQTT quality of service: 0, 1 or 2.
+            QoS: 0
+            # Announce an event entity to Home Assistant through MQTT discovery, under the homeassistant prefix. It appears once the first message is sent.
+            HomeAssistant: false
         # Create posts with messages using Mastodon.
         Mastodon:
             # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.
             Public: false
             # Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.
             AllowUnredactedPublic: false
+            # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
+            Delay: 0s
+            # Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator has given the message a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.
+            MapURL: https://maps.example.com/map.png?lat={lat}&lon={lon}
             # Full URL to the Mastodon server
             Server: https://mastodon.social
             # Get this from your Mastodon server
@@ -716,16 +832,40 @@ Steps:
             Public: false
             # Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.
             AllowUnredactedPublic: false
+            # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
+            Delay: 0s
             # API License key to use New Relic.
             APIKey: api_key
             # Name for the custom event type to create (example if set to "MyCustomACARSEvents": `FROM MyCustomACARSEvents SELECT count(timestamp)`). If not provided, it will be `CustomACARS`.
             CustomEventType: CustomACARS
+        # Post messages in a Telegram chat through a bot.
+        Telegram:
+            # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.
+            Public: false
+            # Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.
+            AllowUnredactedPublic: false
+            # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
+            Delay: 0s
+            # The token @BotFather gave your bot.
+            BotToken: 123456:made-up-token
+            # The chat to post in: its number, or @channelname. The bot must be a member.
+            ChatID: '@yourchannel'
+            # The topic to post in, in a group with topics.
+            MessageThreadID: 0
+            # HTML lets the template use Telegram's tags; the text of messages is escaped. none sends plain text.
+            ParseMode: HTML
+            # Post without a sound.
+            DisableNotification: false
+            # Go template for the message. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`. Unset sends the tail code and the text.
+            MessageGoTemplate: <b>{{ index . "ACARSProcessor.TailCode" }}</b> {{ index . "ACARSProcessor.MessageText" }}
         # Generic webhook receiver. Please read README for how to use custom payloads.
         Webhook:
             # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.
             Public: false
             # Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.
             AllowUnredactedPublic: false
+            # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
+            Delay: 0s
             # URL, including port and params, to the desired webhook.
             URL: https://webhook:8443/webhook/?enable_feature=yes
             # Method when calling webhook (GET,POST,PUT etc).
@@ -741,3 +881,11 @@ Steps:
                 {
                  "tail_code": {{ json (index . "ACARSProcessor.TailCode") }}
                 }
+# A daily or weekly summary of what was received, sent to the receivers under its Send, which are set up as those of a step are.
+Digest:
+    # How often a digest is sent: daily or weekly. Unset sends none. It counts the messages in the database, so Database must be Enabled, and RetentionDays unset or at least 2 for a daily one and 8 for a weekly one, a day more than it counts, as a week over an autumn clock change is 169 hours. A digest that was due while the program was not running is not sent.
+    Schedule: ""
+    # Time of day to send it, as HH:MM in the Timezone setting. Unset means 00:00.
+    Time: "08:00"
+    # Day a weekly digest is sent. Unset means Monday.
+    Weekday: Monday

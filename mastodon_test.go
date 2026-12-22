@@ -21,7 +21,7 @@ func TestMastodonStatusIsCut(t *testing.T) {
 	} {
 		f := newFakeServer(t)
 		mr := MastodonReceiver{Server: f.URL, MaxCharacters: tc.limit, PostGoTemplate: `{{ index . "ACARSProcessor.MessageText" }}`}
-		if err := mr.Send(newStore(), APMessage{ACARSProcessorPrefix + "MessageText": tc.text}); err != nil {
+		if err := send(mr, newStore(), APMessage{ACARSProcessorPrefix + "MessageText": tc.text}); err != nil {
 			t.Fatal(err)
 		}
 		form, err := url.ParseQuery(onlyRequest(t, f).Body)
@@ -30,6 +30,21 @@ func TestMastodonStatusIsCut(t *testing.T) {
 		}
 		if got := form.Get("status"); got != tc.want {
 			t.Errorf("%s: %d characters: %q", name, utf8.RuneCountInString(got), got)
+		}
+	}
+}
+
+// GoToSocial and Pleroma name statuses with letters; nothing else gets into the
+// path.
+func TestMastodonDeleteIDs(t *testing.T) {
+	f := newFakeServer(t)
+	mr := MastodonReceiver{Server: f.URL, AccessToken: "made-up"}
+	for id, ok := range map[string]bool{
+		"113": true, "01HZX4K9QJ7C2M8N5P3R6T0VWY": true, "AbC9zkQ": true,
+		"": false, "../1": false, "1/2": false, "a?b": false,
+	} {
+		if err := mr.Delete(nil, id); (err == nil) != ok {
+			t.Errorf("%q: %v", id, err)
 		}
 	}
 }

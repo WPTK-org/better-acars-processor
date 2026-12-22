@@ -36,6 +36,7 @@ var (
 
 func main() {
 	var generateSchema, interactive, showVersion, check, askHealth bool
+	var takedownRef string
 	var replayFile string
 	fromEnvironment := os.Getenv(configEnv)
 	if fromEnvironment != "" {
@@ -52,17 +53,25 @@ func main() {
 	flag.BoolVar(&dryRun, "dry-run", false, "Receive and process as usual, but log what would be sent instead of sending it. Uses a database in memory.")
 	flag.BoolVar(&askHealth, "healthcheck", false, "Ask the running program's /healthz, then exit: 1 if it is unhealthy. 0 when HTTPServer.Address is not set. For the container's HEALTHCHECK.")
 	flag.BoolVar(&showVersion, "version", false, "Print version, commit and build date, then exit.")
+	flag.StringVar(&takedownRef, "takedown", "", "Delete a post, named by the reference the log gave when it was made (<step or digest>/<receiver>/<post ID>), then exit.")
 	flag.Parse()
 	configGiven := fromEnvironment != ""
-	replaying := false
+	replaying, takingDown := false, false
 	flag.Visit(func(f *flag.Flag) {
 		configGiven = configGiven || f.Name == "c"
 		replaying = replaying || f.Name == "replay"
+		takingDown = takingDown || f.Name == "takedown"
 	})
 	// Either would otherwise start a live run that sends. flag stops at the
 	// first argument that is not a flag, so later flags are lost too.
 	if flag.NArg() > 0 || replaying && replayFile == "" {
 		_, _ = fmt.Fprintf(flag.CommandLine.Output(), "-replay needs a file or -, and there are no other arguments than flags: %q\n\n", flag.Args())
+		flag.Usage()
+		os.Exit(2)
+	}
+	// An empty reference would start a live run, and a takedown does delete.
+	if takingDown && (takedownRef == "" || replaying || dryRun) {
+		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "-takedown needs a reference, and does not go with -replay or -dry-run")
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -94,6 +103,10 @@ func main() {
 
 	if check {
 		os.Exit(checkConfig(os.Stdout))
+	}
+
+	if takedownRef != "" {
+		os.Exit(runTakedown(os.Stdout, takedownRef))
 	}
 
 	serveWith := func(ctx context.Context) int { return runProgram(ctx, interactive, replayFile) }
@@ -195,6 +208,24 @@ func checkConfig(out io.Writer) int {
 		return exitConfig
 	}
 	_, _ = fmt.Fprintf(out, "%s can be used\n", configFilePath)
+	return 0
+}
+
+// runTakedown loads the config, deletes the post ref names and returns the exit
+// code.
+func runTakedown(out io.Writer, ref string) int {
+	if _, err := LoadConfig(); err != nil {
+		_, _ = fmt.Fprintln(out, "error:", err)
+		return exitConfig
+	}
+	ConfigureLogging()
+	state := newStore()
+	defer state.close()
+	if err := takedown(state, ref); err != nil {
+		_, _ = fmt.Fprintln(out, "error: not taken down:", err)
+		return 1
+	}
+	_, _ = fmt.Fprintln(out, "taken down", ref)
 	return 0
 }
 

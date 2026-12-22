@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,7 +19,9 @@ func runSaved(t *testing.T, id uint) ACARSMessage {
 	queue := make(chan APMessageQeueueItem, 1)
 	queue <- item
 	close(queue)
-	work(context.Background(), queue, newPipeline(config.Steps, newStore()).process)
+	state := newStore()
+	defer state.close()
+	work(context.Background(), queue, newPipeline(config.Steps, state).process)
 	var m ACARSMessage
 	if err := db.First(&m, id).Error; err != nil {
 		t.Fatal(err)
@@ -83,11 +86,11 @@ func TestDeletedDiscordWebhookIsDisabled(t *testing.T) {
 	f, d := discordServer(t, http.StatusNotFound, nil)
 	logs := captureLogs(t)
 	step, state := ReceiverStep{Discord: d}, newStore()
-	if err := step.Send(state, receivedMessage()); err == nil || pending(err) {
+	if err := step.Send(state, Delivery{Message: receivedMessage()}); err == nil || pending(err) {
 		t.Errorf("first send: %v", err)
 	}
 	for range 2 {
-		if err := step.Send(state, receivedMessage()); err != nil {
+		if err := step.Send(state, Delivery{Message: receivedMessage()}); err != nil {
 			t.Errorf("later send: %v", err)
 		}
 	}
@@ -96,5 +99,29 @@ func TestDeletedDiscordWebhookIsDisabled(t *testing.T) {
 	}
 	if n := strings.Count(logs.String(), "no longer exists"); n != 1 {
 		t.Errorf("said %d times", n)
+	}
+}
+
+// A message whose public post the kill switch skipped is not sent again at the
+// next start, whatever else failed, or the post would go out after all.
+func TestKillSwitchSkipIsNotRunAgain(t *testing.T) {
+	for name, delay := range map[string]string{"now": "", "delayed": "1h"} {
+		f := newFakeServer(t)
+		id := deliveryDB(t, true, downURL(t))
+		stop := filepath.Join(t.TempDir(), "stop")
+		if err := os.WriteFile(stop, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		config.ACARSProcessorSettings.PublicKillSwitchFile = stop
+		config.Steps = append(config.Steps, ProcessingStep{Send: ReceiverStep{Discord: DiscordReceiver{
+			URL: f.URL, PublicPosting: PublicPosting{Public: true}, PublicationDelay: PublicationDelay{Delay: delay},
+		}}})
+		logs := captureLogs(t)
+		if m := runSaved(t, id); !m.Processed {
+			t.Errorf("%s: left for the next start", name)
+		}
+		if !strings.Contains(logs.String(), "will not be tried again") {
+			t.Errorf("%s: no warning: %s", name, logs.String())
+		}
 	}
 }

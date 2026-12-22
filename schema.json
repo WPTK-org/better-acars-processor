@@ -237,6 +237,13 @@
           "description": "How many messages to queue. If your steps take a long time, recommend no less than 1000. Works out to about 1KB memory used per message (this may become outdated).",
           "default": 1000
         },
+        "PublicKillSwitchFile": {
+          "type": "string",
+          "description": "A kill switch for public posts: while a file exists at this path, nothing is sent to any receiver marked Public. Create it to stop posting and delete it to go on. Messages skipped meanwhile are not sent later. A relative path starts at the config file's folder.",
+          "examples": [
+            "./stop-public-posts"
+          ]
+        },
         "LogFormat": {
           "type": "string",
           "enum": [
@@ -663,6 +670,140 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "AppriseReceiver": {
+      "properties": {
+        "Public": {
+          "type": "boolean",
+          "description": "Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.",
+          "default": false
+        },
+        "AllowUnredactedPublic": {
+          "type": "boolean",
+          "description": "Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.",
+          "default": false
+        },
+        "Delay": {
+          "type": "string",
+          "description": "How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.",
+          "default": "0s",
+          "examples": [
+            "5m"
+          ]
+        },
+        "URL": {
+          "type": "string",
+          "description": "Address of your Apprise API server (https://github.com/caronc/apprise-api). It asks for no password unless you set one up, so keep it on an internal network.",
+          "examples": [
+            "http://apprise:8000"
+          ]
+        },
+        "ConfigKey": {
+          "type": "string",
+          "description": "Name of a configuration saved on the server. Set this or URLs, not both.",
+          "examples": [
+            "acars"
+          ]
+        },
+        "URLs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Apprise URLs to notify, when the server holds no configuration for them. See https://appriseit.com"
+        },
+        "Tag": {
+          "type": "string",
+          "description": "Only notify the entries of the saved configuration that have these tags."
+        },
+        "Format": {
+          "type": "string",
+          "enum": [
+            "text",
+            "markdown",
+            "html"
+          ],
+          "description": "Format of the body. With html or markdown, the text of the message is escaped.",
+          "default": "text"
+        },
+        "Type": {
+          "type": "string",
+          "enum": [
+            "info",
+            "success",
+            "warning",
+            "failure"
+          ],
+          "description": "Kind of notification.",
+          "default": "info"
+        },
+        "Username": {
+          "type": "string",
+          "description": "User name, if the server or a proxy in front of it asks for one."
+        },
+        "Password": {
+          "type": "string",
+          "description": "Password that goes with Username."
+        },
+        "TitleGoTemplate": {
+          "type": "string",
+          "description": "Go template for the title. Unset sends none."
+        },
+        "BodyGoTemplate": {
+          "type": "string",
+          "description": "Go template for the message. Insert fields like this: `{{ index . \"ACARSProcessor.TailCode\" }}`. Unset sends the tail code and the text."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "URL"
+      ]
+    },
+    "BlueskyReceiver": {
+      "properties": {
+        "Public": {
+          "type": "boolean",
+          "description": "Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.",
+          "default": false
+        },
+        "AllowUnredactedPublic": {
+          "type": "boolean",
+          "description": "Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.",
+          "default": false
+        },
+        "Delay": {
+          "type": "string",
+          "description": "How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.",
+          "default": "0s",
+          "examples": [
+            "5m"
+          ]
+        },
+        "Service": {
+          "type": "string",
+          "description": "The server that holds the account.",
+          "default": "https://bsky.social"
+        },
+        "Identifier": {
+          "type": "string",
+          "description": "The account's handle."
+        },
+        "AppPassword": {
+          "type": "string",
+          "description": "An app password, made in the account's settings. Not the account's password."
+        },
+        "PostGoTemplate": {
+          "type": "string",
+          "description": "Go template for the post, which is cut at 300 characters. Links in it are not made clickable. Unset sends the tail code and the text."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Identifier",
+        "AppPassword"
+      ]
+    },
     "BuiltinFilter": {
       "properties": {
         "FilterOnFailure": {
@@ -880,6 +1021,10 @@
           },
           "type": "array",
           "description": "Actions to take on messages in the order they should be taken."
+        },
+        "Digest": {
+          "$ref": "#/$defs/DigestConfig",
+          "description": "A daily or weekly summary of what was received, sent to the receivers under its Send, which are set up as those of a step are."
         }
       },
       "additionalProperties": false,
@@ -888,6 +1033,47 @@
         "ACARSProcessorSettings"
       ],
       "description": "Main configuration for acars-processor. Have fun!"
+    },
+    "DigestConfig": {
+      "properties": {
+        "Schedule": {
+          "type": "string",
+          "enum": [
+            "daily",
+            "weekly"
+          ],
+          "description": "How often a digest is sent: daily or weekly. Unset sends none. It counts the messages in the database, so Database must be Enabled, and RetentionDays unset or at least 2 for a daily one and 8 for a weekly one, a day more than it counts, as a week over an autumn clock change is 169 hours. A digest that was due while the program was not running is not sent."
+        },
+        "Time": {
+          "type": "string",
+          "description": "Time of day to send it, as HH:MM in the Timezone setting. Unset means 00:00.",
+          "default": "00:00",
+          "examples": [
+            "08:00"
+          ]
+        },
+        "Weekday": {
+          "type": "string",
+          "enum": [
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday",
+            "Sunday"
+          ],
+          "description": "Day a weekly digest is sent. Unset means Monday.",
+          "default": "Monday"
+        },
+        "Send": {
+          "$ref": "#/$defs/ReceiverStep",
+          "description": "The receivers the digest goes to, under Send, set up as those of a step are. Its text is in ACARSProcessor.MessageText.\nLeft out of config_all_options.yaml, where the steps show every receiver."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "DigestConfig is a summary of what was received, sent on a schedule."
     },
     "DiscordReceiver": {
       "properties": {
@@ -900,6 +1086,18 @@
           "type": "boolean",
           "description": "Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.",
           "default": false
+        },
+        "Delay": {
+          "type": "string",
+          "description": "How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.",
+          "default": "0s",
+          "examples": [
+            "5m"
+          ]
+        },
+        "MapURL": {
+          "type": "string",
+          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator has given the message a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded."
         },
         "URL": {
           "type": "string",
@@ -1655,6 +1853,54 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "ForwardReceiver": {
+      "properties": {
+        "Public": {
+          "type": "boolean",
+          "description": "Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.",
+          "default": false
+        },
+        "AllowUnredactedPublic": {
+          "type": "boolean",
+          "description": "Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.",
+          "default": false
+        },
+        "Delay": {
+          "type": "string",
+          "description": "How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.",
+          "default": "0s",
+          "examples": [
+            "5m"
+          ]
+        },
+        "Address": {
+          "type": "string",
+          "description": "Where to send each message as the decoder wrote it, as host:port. The whole line is sent: SelectedFields and annotations do not apply to it. The line is saved with each message in the database, for one that is sent later; a message saved without it is not forwarded and counts as a failed send. Feeding a community service such as Airframes (https://airframes.io) needs your own station ident, set in your decoder.",
+          "examples": [
+            "feed.example.com:5550"
+          ]
+        },
+        "Protocol": {
+          "type": "string",
+          "enum": [
+            "tcp",
+            "udp"
+          ],
+          "description": "tcp or udp",
+          "default": "tcp"
+        },
+        "InstanceID": {
+          "type": "string",
+          "description": "Added to each forwarded message, under app.forwarded_by (vdl2.app for VDLM2). A message that already lists it is not forwarded, which stops loops. Give two instances that feed each other the same one.",
+          "default": "better-acars-processor"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Address"
+      ]
+    },
     "HTTPServerConfig": {
       "properties": {
         "Address": {
@@ -1718,6 +1964,100 @@
       "type": "object",
       "description": "IntakeConfig decides which received messages are kept. It is applied before\na message is saved or processed."
     },
+    "JSONLinesReceiver": {
+      "properties": {
+        "Public": {
+          "type": "boolean",
+          "description": "Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.",
+          "default": false
+        },
+        "AllowUnredactedPublic": {
+          "type": "boolean",
+          "description": "Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.",
+          "default": false
+        },
+        "Delay": {
+          "type": "string",
+          "description": "How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.",
+          "default": "0s",
+          "examples": [
+            "5m"
+          ]
+        },
+        "Path": {
+          "type": "string",
+          "description": "File each message is appended to, as one JSON object per line. It is made if it does not exist. A relative path to a new file starts at the config file's folder. The file is not rotated, and it is held open: restart after moving or deleting it."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Path"
+      ]
+    },
+    "MQTTReceiver": {
+      "properties": {
+        "Public": {
+          "type": "boolean",
+          "description": "Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.",
+          "default": false
+        },
+        "AllowUnredactedPublic": {
+          "type": "boolean",
+          "description": "Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.",
+          "default": false
+        },
+        "Delay": {
+          "type": "string",
+          "description": "How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.",
+          "default": "0s",
+          "examples": [
+            "5m"
+          ]
+        },
+        "Broker": {
+          "type": "string",
+          "description": "The broker, which must speak MQTT 3.1.1. Use mqtt:// or, for TLS, mqtts://, with the port.",
+          "examples": [
+            "mqtt://broker:1883"
+          ]
+        },
+        "Username": {
+          "type": "string",
+          "description": "User name, if the broker asks for one."
+        },
+        "Password": {
+          "type": "string",
+          "description": "Password that goes with Username. MQTT 3.1.1 has no password without one."
+        },
+        "ClientID": {
+          "type": "string",
+          "description": "The client ID to connect with. Unset makes a new one at each start."
+        },
+        "TopicPrefix": {
+          "type": "string",
+          "description": "Messages are published as JSON to \u003cTopicPrefix\u003e/message, and \u003cTopicPrefix\u003e/status holds online or offline.",
+          "default": "better-acars-processor"
+        },
+        "QoS": {
+          "type": "integer",
+          "maximum": 2,
+          "minimum": 0,
+          "description": "MQTT quality of service: 0, 1 or 2.",
+          "default": 0
+        },
+        "HomeAssistant": {
+          "type": "boolean",
+          "description": "Announce an event entity to Home Assistant through MQTT discovery, under the homeassistant prefix. It appears once the first message is sent.",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Broker"
+      ]
+    },
     "MastodonReceiver": {
       "properties": {
         "Public": {
@@ -1729,6 +2069,18 @@
           "type": "boolean",
           "description": "Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.",
           "default": false
+        },
+        "Delay": {
+          "type": "string",
+          "description": "How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.",
+          "default": "0s",
+          "examples": [
+            "5m"
+          ]
+        },
+        "MapURL": {
+          "type": "string",
+          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator has given the message a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded."
         },
         "Server": {
           "type": "string",
@@ -1788,6 +2140,54 @@
         "Visibility"
       ]
     },
+    "MatrixReceiver": {
+      "properties": {
+        "Public": {
+          "type": "boolean",
+          "description": "Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.",
+          "default": false
+        },
+        "AllowUnredactedPublic": {
+          "type": "boolean",
+          "description": "Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.",
+          "default": false
+        },
+        "Delay": {
+          "type": "string",
+          "description": "How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.",
+          "default": "0s",
+          "examples": [
+            "5m"
+          ]
+        },
+        "Homeserver": {
+          "type": "string",
+          "description": "Address of your homeserver.",
+          "examples": [
+            "https://matrix.org"
+          ]
+        },
+        "AccessToken": {
+          "type": "string",
+          "description": "An access token of the account that posts."
+        },
+        "RoomID": {
+          "type": "string",
+          "description": "The room to post in, by its ID (it starts with !), not by an alias. The account must have joined it. Encrypted rooms get the message unencrypted."
+        },
+        "MessageGoTemplate": {
+          "type": "string",
+          "description": "Go template for the message. Insert fields like this: `{{ index . \"ACARSProcessor.TailCode\" }}`. Unset sends the tail code and the text."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Homeserver",
+        "AccessToken",
+        "RoomID"
+      ]
+    },
     "NewRelicReceiver": {
       "properties": {
         "Public": {
@@ -1799,6 +2199,14 @@
           "type": "boolean",
           "description": "Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.",
           "default": false
+        },
+        "Delay": {
+          "type": "string",
+          "description": "How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.",
+          "default": "0s",
+          "examples": [
+            "5m"
+          ]
         },
         "APIKey": {
           "type": "string",
@@ -1836,9 +2244,33 @@
     },
     "ReceiverStep": {
       "properties": {
+        "Apprise": {
+          "$ref": "#/$defs/AppriseReceiver",
+          "description": "Send messages through an Apprise API server, which can notify many services."
+        },
+        "Bluesky": {
+          "$ref": "#/$defs/BlueskyReceiver",
+          "description": "Post messages on Bluesky."
+        },
         "Discord": {
           "$ref": "#/$defs/DiscordReceiver",
           "description": "Send messages to a Discord channel using a webhook created from that channel."
+        },
+        "Forward": {
+          "$ref": "#/$defs/ForwardReceiver",
+          "description": "Pass each message on, as the decoder wrote it, over TCP or UDP."
+        },
+        "JSONLines": {
+          "$ref": "#/$defs/JSONLinesReceiver",
+          "description": "Append messages to a JSON Lines file."
+        },
+        "Matrix": {
+          "$ref": "#/$defs/MatrixReceiver",
+          "description": "Post messages in a Matrix room."
+        },
+        "MQTT": {
+          "$ref": "#/$defs/MQTTReceiver",
+          "description": "Publish messages to an MQTT broker, and announce them to Home Assistant."
         },
         "Mastodon": {
           "$ref": "#/$defs/MastodonReceiver",
@@ -1847,6 +2279,10 @@
         "NewRelic": {
           "$ref": "#/$defs/NewRelicReceiver",
           "description": "Send messages to NewRelic as a custom event type."
+        },
+        "Telegram": {
+          "$ref": "#/$defs/TelegramReceiver",
+          "description": "Post messages in a Telegram chat through a bot."
         },
         "Webhook": {
           "$ref": "#/$defs/WebHookReceiver",
@@ -1951,6 +2387,66 @@
       "type": "object",
       "required": [
         "URL"
+      ]
+    },
+    "TelegramReceiver": {
+      "properties": {
+        "Public": {
+          "type": "boolean",
+          "description": "Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.",
+          "default": false
+        },
+        "AllowUnredactedPublic": {
+          "type": "boolean",
+          "description": "Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.",
+          "default": false
+        },
+        "Delay": {
+          "type": "string",
+          "description": "How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.",
+          "default": "0s",
+          "examples": [
+            "5m"
+          ]
+        },
+        "BotToken": {
+          "type": "string",
+          "description": "The token @BotFather gave your bot."
+        },
+        "ChatID": {
+          "type": "string",
+          "description": "The chat to post in: its number, or @channelname. The bot must be a member."
+        },
+        "MessageThreadID": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The topic to post in, in a group with topics.",
+          "default": 0
+        },
+        "ParseMode": {
+          "type": "string",
+          "enum": [
+            "HTML",
+            "none"
+          ],
+          "description": "HTML lets the template use Telegram's tags; the text of messages is escaped. none sends plain text.",
+          "default": "HTML"
+        },
+        "DisableNotification": {
+          "type": "boolean",
+          "description": "Post without a sound.",
+          "default": false
+        },
+        "MessageGoTemplate": {
+          "type": "string",
+          "description": "Go template for the message. Insert fields like this: `{{ index . \"ACARSProcessor.TailCode\" }}`. Unset sends the tail code and the text."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "BotToken",
+        "ChatID"
       ]
     },
     "VDLM2ConnectionConfig": {
@@ -2089,6 +2585,14 @@
           "type": "boolean",
           "description": "Accept that a Public receiver is sent messages as they were received, which can name people and carry what was never meant to be published.",
           "default": false
+        },
+        "Delay": {
+          "type": "string",
+          "description": "How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.",
+          "default": "0s",
+          "examples": [
+            "5m"
+          ]
         },
         "URL": {
           "type": "string",

@@ -182,6 +182,7 @@ func startQueue(ctx context.Context) (*messageQueue, error) {
 	p.feed = feed
 	startWorkers(ctx, &q.running, q.messages, p.process)
 	q.running.Go(func() { pruneLoop(ctx) })
+	q.running.Go(func() { digestLoop(ctx, q.state, time.Now, sleepFor) })
 	q.running.Go(func() { logStats(ctx, q) })
 	q.running.Go(func() { q.feed(ctx) })
 	return q, nil

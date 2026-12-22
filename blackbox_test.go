@@ -223,6 +223,8 @@ func TestReplayUsageErrors(t *testing.T) {
 		{"-replay="},
 		{"saved.jsonl", "-dry-run"},
 		{"-dry-run", "saved.jsonl"},
+		{"-takedown", ""},
+		{"-takedown", "1/Discord/1", "-dry-run"},
 	} {
 		// A live run would not end by itself.
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

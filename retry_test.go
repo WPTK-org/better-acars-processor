@@ -35,7 +35,7 @@ func TestRetryTiming(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				start, calls, last := time.Now(), 0, time.Now()
-				err := sendWithRetry(false, func() error {
+				err := sendWithRetry(false, nil, func() error {
 					if calls > 0 && time.Since(last) < c.retryAfter {
 						t.Errorf("retried after %s", time.Since(last))
 					}
@@ -61,7 +61,7 @@ func TestRetryStopsOnShutdown(t *testing.T) {
 			stop()
 		}()
 		start := time.Now()
-		err := sendWithRetry(false, func() error { return &statusError{code: http.StatusTooManyRequests} })
+		err := sendWithRetry(false, nil, func() error { return &statusError{code: http.StatusTooManyRequests} })
 		if time.Since(start) != time.Second || !pending(err) {
 			t.Errorf("returned after %s with %v", time.Since(start), err)
 		}
@@ -101,7 +101,7 @@ func TestWhichFailuresAreRetried(t *testing.T) {
 			w.WriteHeader(c.status)
 			_, _ = w.Write([]byte("{}"))
 		}
-		err := sendSteps(t, f.URL)[c.receiver].Send(newStore(), receivedMessage())
+		err := sendSteps(t, f.URL)[c.receiver].Send(newStore(), Delivery{Message: receivedMessage()})
 		if err == nil || pending(err) != (c.requests > 1) {
 			t.Errorf("%s %d: error = %v", c.receiver, c.status, err)
 		}
@@ -122,7 +122,7 @@ func TestRetrySucceeds(t *testing.T) {
 			}
 			_, _ = w.Write([]byte("{}"))
 		}
-		if err := sendSteps(t, f.URL)[receiver].Send(newStore(), receivedMessage()); err != nil || len(f.all()) != 2 {
+		if err := sendSteps(t, f.URL)[receiver].Send(newStore(), Delivery{Message: receivedMessage()}); err != nil || len(f.all()) != 2 {
 			t.Errorf("%s: %d requests, error %v", receiver, len(f.all()), err)
 		}
 	}
@@ -132,7 +132,7 @@ func TestRetrySucceeds(t *testing.T) {
 func TestUnreachableServerIsRetried(t *testing.T) {
 	noRetryWait(t)
 	for receiver, step := range sendSteps(t, downURL(t)) {
-		if err := step.Send(newStore(), receivedMessage()); !pending(err) {
+		if err := step.Send(newStore(), Delivery{Message: receivedMessage()}); !pending(err) {
 			t.Errorf("%s: error = %v", receiver, err)
 		}
 	}

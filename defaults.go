@@ -34,8 +34,12 @@ func applyDefaults(c *Config) {
 	if hub := &s.ACARSHub; hub.VDLM2.Host != "" {
 		setIfUnset(&hub.VDLM2.Port, 15555)
 	}
-	for i := range c.Steps {
-		for _, m := range c.Steps[i].modules() {
+	if d := &c.Digest; d.Schedule != "" {
+		setIfUnset(&d.Time, "00:00")
+		setIfUnset(&d.Weekday, "Monday")
+	}
+	for _, group := range c.moduleGroups() {
+		for _, m := range group.modules {
 			if module, ok := m.(interface{ setDefaults() }); ok {
 				module.setDefaults()
 			}

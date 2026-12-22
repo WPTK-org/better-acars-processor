@@ -35,6 +35,7 @@ func newHarvesters() *harvesters {
 
 type NewRelicReceiver struct {
 	PublicPosting
+	PublicationDelay
 	// API License key to use New Relic.
 	APIKey string `jsonschema:"required" default:"api_key"`
 	// Name for the custom event type to create (example if set to "MyCustomACARSEvents": `FROM MyCustomACARSEvents SELECT count(timestamp)`). If not provided, it will be `CustomACARS`.
@@ -47,9 +48,9 @@ func (n NewRelicReceiver) Name() string {
 }
 
 // Must satisfy Receiver interface
-func (n NewRelicReceiver) Send(s *store, a APMessage) (err error) {
+func (n NewRelicReceiver) Send(s *store, d Delivery) (postID string, err error) {
 	if n.APIKey == "" {
-		return errors.New("no New Relic API key specified")
+		return "", errors.New("no New Relic API key specified")
 	}
 
 	pool := keep(s, newRelicKey{}, newHarvesters)
@@ -78,7 +79,7 @@ func (n NewRelicReceiver) Send(s *store, a APMessage) (err error) {
 		}
 		harvester, err = telemetry.NewHarvester(append(options, newRelicOptions...)...)
 		if err != nil {
-			return fmt.Errorf("Error creating harvester: %w", err)
+			return "", fmt.Errorf("Error creating harvester: %w", err)
 		}
 		pool.byKey[n.APIKey] = harvester
 	}
@@ -91,13 +92,13 @@ func (n NewRelicReceiver) Send(s *store, a APMessage) (err error) {
 
 	event := telemetry.Event{
 		EventType:  eventType,
-		Attributes: a,
+		Attributes: d.Message,
 	}
 
 	// Record the custom event.
 	err = harvester.RecordEvent(event)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	// Flush events to New Relic. HarvestNow sends any recorded events immediately.
@@ -109,9 +110,9 @@ func (n NewRelicReceiver) Send(s *store, a APMessage) (err error) {
 	harvester.HarvestNow(ctx)
 
 	if pool.err != nil {
-		return pool.err
+		return "", pool.err
 	}
-	return ctx.Err()
+	return "", ctx.Err()
 }
 
 // newRelicTransport keeps why a harvest failed, and stops the harvest there, so

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"reflect"
 	"regexp"
 	"slices"
@@ -78,13 +79,16 @@ type discordBucket struct {
 // There is one discordBucket per webhook URL.
 type discordKey string
 
-// discordWait sleeps unless the program is stopping. Tests replace it.
-var discordWait = func(d time.Duration) error {
+// discordWait sleeps unless the program is stopping or stop is closed. Tests
+// replace it.
+var discordWait = func(d time.Duration, stop <-chan struct{}) error {
 	select {
 	case <-time.After(d):
 		return nil
 	case <-shutdownContext.Done():
-		return shutdownContext.Err()
+		return &pendingError{shutdownContext.Err()}
+	case <-stop:
+		return &pendingError{errors.New("stopped while waiting for Discord's rate limit")}
 	}
 }
 
@@ -92,31 +96,31 @@ var discordWait = func(d time.Duration) error {
 // allow. Sends to one webhook take turns.
 // shortcut: each webhook is paced on its own; a global limit is only seen as a
 // 429 per webhook.
-func postToDiscord(s *store, req *http.Request) error {
+func postToDiscord(s *store, req *http.Request, stop <-chan struct{}) (reply []byte, err error) {
 	bucket := keep(s, discordKey(req.URL.String()), func() *discordBucket { return &discordBucket{} })
 	bucket.lock.Lock()
 	defer bucket.lock.Unlock()
 	if bucket.gone {
-		return nil
+		return nil, nil
 	}
 
 	if wait := time.Until(bucket.blockedUntil); wait > discordMaxWait {
-		return &RetriableError{Err: errors.New("rate limited by Discord"), RetryAfter: wait}
+		return nil, &RetriableError{Err: errors.New("rate limited by Discord"), RetryAfter: wait}
 	} else if wait > 0 {
-		if err := discordWait(wait); err != nil {
-			return err
+		if err := discordWait(wait, stop); err != nil {
+			return nil, err
 		}
 	}
 
-	_, header, err := doRequest(req, replyLimit)
+	reply, header, err := doRequest(req, replyLimit)
 	if header == nil {
-		return err
+		return nil, err
 	}
 	var status *statusError
 	if errors.As(err, &status) && status.code == http.StatusNotFound {
 		bucket.gone = true
 		log.Error(Attention("a Discord webhook no longer exists, not sending to it again until restarted"))
-		return err
+		return nil, err
 	}
 	resetAfter := headerSeconds(header, "X-RateLimit-Reset-After")
 	if status != nil && status.code == http.StatusTooManyRequests {
@@ -125,12 +129,18 @@ func postToDiscord(s *store, req *http.Request) error {
 			retryAfter = resetAfter
 		}
 		bucket.blockedUntil = time.Now().Add(retryAfter)
-		return &RetriableError{Err: err, RetryAfter: retryAfter}
+		return nil, &RetriableError{Err: err, RetryAfter: retryAfter}
 	}
 	if header.Get("X-RateLimit-Remaining") == "0" {
 		bucket.blockedUntil = time.Now().Add(resetAfter)
 	}
-	return err
+	// Posted already, so sending it again would post it twice.
+	var unread *replyError
+	if errors.As(err, &unread) {
+		log.Warn(Attention("Discord took a post, but its ID could not be read: %v", err))
+		return nil, nil
+	}
+	return reply, err
 }
 
 // headerSeconds reads a header holding a number of seconds, 0 if there is none.
@@ -144,6 +154,8 @@ func headerSeconds(h http.Header, name string) time.Duration {
 
 type DiscordReceiver struct {
 	PublicPosting
+	PublicationDelay
+	StaticMap
 	// Full URL to the Discord webhook for a channel (edit a channel in the Discord UI for the option to create a webhook).
 	URL string `jsonschema:"required" default:"https://discord.com/api/webhooks/1234321/unique_id1234"`
 	// Should an embed be sent instead of a simpler message?
@@ -182,6 +194,7 @@ type DiscordEmbed struct {
 	Color       int               `json:"color,omitempty"`
 	Thumbnail   *DiscordThumbnail `json:"thumbnail,omitempty"`
 	Fields      []DiscordField    `json:"fields,omitempty"`
+	Image       *DiscordThumbnail `json:"image,omitempty"`
 }
 
 type DiscordField struct {
@@ -254,21 +267,22 @@ func (d DiscordReceiver) info() moduleInfo {
 	info := moduleInfo{
 		block:     "Discord",
 		required:  []string{"URL"},
-		addresses: []textSetting{{"URL", d.URL}},
+		addresses: []textSetting{{"URL", d.URL}, {"MapURL", d.MapURL}},
 		templates: []templateSetting{{textSetting: textSetting{"MessageGoTemplate", d.MessageGoTemplate}}},
 		fields: []fieldSetting{
 			{"EmbedColorFacetFields", d.EmbedColorFacetFields},
 			{"EmbedColorGradientField", []string{d.EmbedColorGradientField}},
 		},
 	}
+	info.problems = d.mapProblems(info.block)
 	if v := d.TimestampStyle; v != "" && !slices.Contains(timestampStyles, v) {
-		info.problems = []error{fmt.Errorf("%s: TimestampStyle %q is not one of %s", info.block, v, strings.Join(timestampStyles, ", "))}
+		info.problems = append(info.problems, fmt.Errorf("%s: TimestampStyle %q is not one of %s", info.block, v, strings.Join(timestampStyles, ", ")))
 	}
 	return info
 }
 
 func (d *DiscordReceiver) secrets() []secretSetting {
-	return []secretSetting{{"URL", &d.URL}}
+	return []secretSetting{{"URL", &d.URL}, {"MapURL", &d.MapURL}}
 }
 
 // Discord's ways of showing a time: relative, short and long.
@@ -278,10 +292,11 @@ func (f DiscordReceiver) Configured() bool {
 	return f.URL != ""
 }
 
-func (d DiscordReceiver) Send(s *store, m APMessage) error {
+func (d DiscordReceiver) Send(s *store, delivery Delivery) (string, error) {
 	if d.URL == "" {
-		return fmt.Errorf("Discord webhook URL not specified")
+		return "", errors.New("no Discord webhook URL specified")
 	}
+	m := delivery.Message
 
 	keys := make([]string, 0, len(m))
 	for k := range m {
@@ -294,7 +309,7 @@ func (d DiscordReceiver) Send(s *store, m APMessage) error {
 	if d.MessageGoTemplate != "" {
 		var err error
 		if content, err = renderTemplate(d.Name(), d.MessageGoTemplate, m); err != nil {
-			return err
+			return "", err
 		}
 	} else {
 		ordered := slices.Clone(keys)
@@ -377,7 +392,12 @@ func (d DiscordReceiver) Send(s *store, m APMessage) error {
 		if from := GetAPMessageCommonFieldAsString(m, "From"); from != "" {
 			transmitter = " from " + from
 		}
+		var mapImage *DiscordThumbnail
+		if address, _ := d.mapFor(m); address != "" {
+			mapImage = &DiscordThumbnail{URL: address}
+		}
 		embeds = append(embeds, DiscordEmbed{
+			Image:       mapImage,
 			Title:       truncate("ACARS Message"+transmitter, "", maxTitle),
 			Description: truncate(content, signature, maxDescription),
 			Color:       color,
@@ -401,15 +421,64 @@ func (d DiscordReceiver) Send(s *store, m APMessage) error {
 
 	var buff bytes.Buffer
 	if err := json.NewEncoder(&buff).Encode(message); err != nil {
-		return err
+		return "", err
 	}
-	req, err := newRequest("POST", d.URL, &buff)
+	// Discord only says what the post's ID is when asked to wait for it.
+	address, err := discordURL(d.URL, "", url.Values{"wait": {"true"}})
 	if err != nil {
-		return err
+		return "", err
+	}
+	req, err := newRequest("POST", address, &buff)
+	if err != nil {
+		return "", err
 	}
 	// Hardcoded for now because most webhooks will be JSON
 	req.Header.Add("Content-Type", "application/json")
 
 	log.Debug(Aside("%s: calling receiver", d.Name()))
-	return postToDiscord(s, req)
+	reply, err := postToDiscord(s, req, delivery.stop)
+	if err != nil {
+		return "", err
+	}
+	var posted struct {
+		ID string `json:"id"`
+	}
+	// A reply without an ID is still a post; it just cannot be taken down.
+	_ = json.Unmarshal(reply, &posted)
+	return posted.ID, nil
+}
+
+// discordURL adds a path and parameters to a webhook URL, which may have some
+// of its own, such as thread_id.
+func discordURL(webhook, path string, add url.Values) (string, error) {
+	u, err := url.Parse(webhook)
+	if err != nil {
+		// The reason may quote part of the URL.
+		return "", errors.New("invalid URL")
+	}
+	u = u.JoinPath(path) // #nosec G125 -- "" or messages/ and a number
+	query := u.Query()
+	for name, values := range add {
+		query[name] = values
+	}
+	u.RawQuery = query.Encode()
+	return u.String(), nil
+}
+
+// Delete takes down a message the webhook posted.
+func (d DiscordReceiver) Delete(_ *store, postID string) error {
+	// Discord's IDs are numbers; anything else could change the path.
+	if _, err := strconv.ParseUint(postID, 10, 64); err != nil {
+		return fmt.Errorf("%q is not a Discord message ID", postID)
+	}
+	address, err := discordURL(d.URL, "messages/"+postID, nil)
+	if err != nil {
+		return err
+	}
+	req, err := newRequest(http.MethodDelete, address, nil)
+	if err != nil {
+		return err
+	}
+	_, _, err = doRequest(req, replyLimit)
+	return err
 }

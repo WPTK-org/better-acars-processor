@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -108,9 +109,9 @@ func LoadConfig() (warnings []string, err error) {
 // checkOptions reports options with values that make no sense.
 func checkOptions(c Config) (errs error) {
 	s := c.ACARSProcessorSettings
-	errs = checkSettings(s)
-	for i, step := range c.Steps {
-		for _, m := range step.modules() {
+	errs = errors.Join(checkSettings(s), checkDigest(c))
+	for _, group := range c.moduleGroups() {
+		for _, m := range group.modules {
 			info := m.info()
 			problems := info.problems
 			for _, address := range info.addresses {
@@ -124,11 +125,16 @@ func checkOptions(c Config) (errs error) {
 					problems = append(problems, fmt.Errorf("%s: %s: %w", info.block, tpl.name, err))
 				}
 			}
-			if r, ok := m.(Receiver); ok && r.unredactedPublic() {
-				problems = append(problems, fmt.Errorf("%s is Public and messages are sent as received: set AllowUnredactedPublic: true there to accept that", info.block))
+			if r, ok := m.(Receiver); ok {
+				if r.unredactedPublic() {
+					problems = append(problems, fmt.Errorf("%s is Public and messages are sent as received: set AllowUnredactedPublic: true there to accept that", info.block))
+				}
+				if _, err := r.delay(); err != nil {
+					problems = append(problems, fmt.Errorf("%s: Delay: %w", info.block, err))
+				}
 			}
 			for _, err := range problems {
-				errs = errors.Join(errs, fmt.Errorf("step %d: %w", i+1, err))
+				errs = errors.Join(errs, fmt.Errorf("%s: %w", group.name, err))
 			}
 		}
 	}
@@ -295,6 +301,32 @@ type Config struct {
 	ACARSProcessorSettings ACARSProcessorSettings `jsonschema:"required"`
 	// Actions to take on messages in the order they should be taken.
 	Steps []ProcessingStep
+	// A daily or weekly summary of what was received, sent to the receivers under its Send, which are set up as those of a step are.
+	Digest DigestConfig `json:",omitempty"`
+}
+
+// forwards tells whether a step passes on decoder lines, which are then saved
+// with the messages.
+func (c *Config) forwards() bool {
+	return slices.ContainsFunc(c.Steps, func(s ProcessingStep) bool { return s.Send.Forward.Configured() })
+}
+
+// moduleGroup is the modules of one step, or of the digest.
+type moduleGroup struct {
+	name    string
+	modules []Module
+}
+
+// moduleGroups is every module the config can set, by where it is.
+func (c *Config) moduleGroups() (groups []moduleGroup) {
+	for i := range c.Steps {
+		groups = append(groups, moduleGroup{fmt.Sprintf("step %d", i+1), c.Steps[i].modules()})
+	}
+	digest := moduleGroup{name: "digest"}
+	for _, m := range c.Digest.Send.modules() {
+		digest.modules = append(digest.modules, m)
+	}
+	return append(groups, digest)
 }
 
 type ACARSProcessorSettings struct {
@@ -310,6 +342,8 @@ type ACARSProcessorSettings struct {
 	ProfilingPort int `json:",omitempty" jsonschema:"default=0,minimum=0,maximum=65535" default:"0"`
 	// How many messages to queue. If your steps take a long time, recommend no less than 1000. Works out to about 1KB memory used per message (this may become outdated).
 	MessageQueueSize int `json:",omitempty" jsonschema:"default=1000,minimum=0" default:"1000"`
+	// A kill switch for public posts: while a file exists at this path, nothing is sent to any receiver marked Public. Create it to stop posting and delete it to go on. Messages skipped meanwhile are not sent later. A relative path starts at the config file's folder.
+	PublicKillSwitchFile string `json:",omitempty" jsonschema:"example=./stop-public-posts" default:"./stop-public-posts"`
 	// How log lines are written: text, or json with one object per line and never any colour.
 	LogFormat string `json:",omitempty" jsonschema:"default=text,enum=text,enum=json" default:"text"`
 	// Whether to refrain from printing timestamps in logs.
@@ -449,9 +483,37 @@ type Filterer interface {
 type Receiver interface {
 	Module
 	// Send sends a message, keeping in the store what it needs for the next.
-	Send(*store, APMessage) error
+	// postID names what was posted, for a Deleter, and may be empty.
+	Send(*store, Delivery) (postID string, err error)
 	// Provided by embedding PublicPosting.
 	unredactedPublic() bool
+	isPublic() bool
+	// Provided by embedding PublicationDelay.
+	delay() (time.Duration, error)
+}
+
+// Delivery is one message on its way to the receivers of a step.
+type Delivery struct {
+	Message APMessage
+	// The line the message came from, as received. A message read back from
+	// the database has it only if it was saved with a Forward receiver
+	// configured.
+	Raw []byte
+	// The number of the step that sends it, from 1, or digestStep.
+	Step int
+	// Tells this message from every other one, the same after it is read back
+	// from the database. "" for a message that does not come from a source.
+	ID string
+	// Set when the kill switch keeps the message from a public receiver. nil
+	// when nothing asks.
+	skipped *bool
+	// Closed to end the waits of a delayed send. nil for any other.
+	stop <-chan struct{}
+}
+
+// A Deleter is a receiver that can take down what it posted.
+type Deleter interface {
+	Delete(s *store, postID string) error
 }
 
 type ProcessingStep struct {
@@ -505,6 +567,8 @@ func (s *ProcessingStep) modules() (modules []Module) {
 	return modules
 }
 
+func (p PublicPosting) isPublic() bool { return p.Public }
+
 // unredactedPublic tells whether the receiver is public without the user having
 // accepted that messages are sent as received.
 func (p PublicPosting) unredactedPublic() bool {
@@ -512,12 +576,26 @@ func (p PublicPosting) unredactedPublic() bool {
 }
 
 type ReceiverStep struct {
+	// Send messages through an Apprise API server, which can notify many services.
+	Apprise AppriseReceiver
+	// Post messages on Bluesky.
+	Bluesky BlueskyReceiver
 	// Send messages to a Discord channel using a webhook created from that channel.
 	Discord DiscordReceiver
+	// Pass each message on, as the decoder wrote it, over TCP or UDP.
+	Forward ForwardReceiver
+	// Append messages to a JSON Lines file.
+	JSONLines JSONLinesReceiver
+	// Post messages in a Matrix room.
+	Matrix MatrixReceiver
+	// Publish messages to an MQTT broker, and announce them to Home Assistant.
+	MQTT MQTTReceiver
 	// Create posts with messages using Mastodon.
 	Mastodon MastodonReceiver
 	// Send messages to NewRelic as a custom event type.
 	NewRelic NewRelicReceiver
+	// Post messages in a Telegram chat through a bot.
+	Telegram TelegramReceiver
 	// Generic webhook receiver. Please read README for how to use custom payloads.
 	Webhook WebHookReceiver
 }

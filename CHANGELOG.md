@@ -36,6 +36,11 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Receivers `Apprise`, `Bluesky`, `Forward`, `JSONLines`, `Matrix`, `MQTT` (with
+  Home Assistant discovery) and `Telegram`.
+- `Delay` on receivers, `MapURL` on Discord and Mastodon, and a daily or weekly
+  `Digest`.
+- `-takedown` for public posts and `PublicKillSwitchFile`.
 - Images for `linux/arm64` and `linux/arm/v7`, and binaries for armv7, Intel
   Macs and ARM Windows. Releases carry build attestations.
 - A native Windows service mode and a `-log` option.

@@ -14,6 +14,64 @@ release leaves it alone. Any other `v*` tag name fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Unreleased: outputs
+
+- A Discord webhook is now called with `?wait=true`, so that it answers with
+  the ID of the post.
+- After a Discord or Mastodon post the log gives a takedown reference,
+  `<step>/<receiver>/<post ID>`. `-takedown <reference>` loads the config,
+  deletes that post and exits. The step is counted in the config as it is then,
+  so take a post down before you reorder the steps.
+- New setting `ACARSProcessorSettings.PublicKillSwitchFile`: while a file
+  exists at that path, nothing is sent to any receiver marked `Public`.
+  Skipped messages are logged and are not sent later. So that they are not, a
+  send of such a message that failed at another receiver is not tried again at
+  the next start either.
+- New receiver `JSONLines` appends each message to the file at `Path`, one
+  JSON object per line. It does not rotate the file.
+- New receiver `Forward` sends each message as the decoder wrote it to
+  `Address`, over TCP or UDP (`Protocol`). It adds `InstanceID` to
+  `app.forwarded_by` (`vdl2.app.forwarded_by` for VDLM2) and does not forward a
+  message that already lists it. The whole line is sent, whatever
+  `SelectedFields` says.
+- With a `Forward` receiver configured, each saved message also keeps the line
+  it came from, in a new `raw_line` column that the first start adds. A message
+  saved without it, such as one still waiting from before the upgrade, is not
+  forwarded and is counted as a failed send.
+- New receiver setting `Delay`, such as `5m`, holds each message that long
+  before it is sent. Held messages are in memory only: those still waiting at a
+  stop are dropped and counted in the log, and at most 5000 wait per receiver.
+  A delayed send that fails in a way worth trying again is queued again, three
+  tries in all, each after the delay; it is not tried again at the next start. The kill switch is checked when the message is sent.
+- New `MapURL` setting on `Discord` (with `Embed` on) and `Mastodon`: a static
+  map address with `{lat}` and `{lon}`, shown with messages that have a position.
+  There is no default, and the service you name receives aircraft positions.
+- New top-level `Digest` block: a `daily` or `weekly` count of the saved
+  messages, sent to its own `Send` receivers. It needs `Database.Enabled`, and
+  `RetentionDays` unset, or 2 or more for a daily one and 8 or more for a
+  weekly one. One due while the program was
+  stopped is skipped, and `-dry-run` sends none. Its posts are taken down with `digest/<receiver>/<post ID>`.
+- New receiver `Apprise` posts to an [Apprise API](https://github.com/caronc/apprise-api)
+  server you run, with a saved `ConfigKey` or a list of `URLs`. `@` in the text
+  is broken up, the text of a message is escaped when `Format` is `html` or
+  `markdown`, and the body is cut at 8000 characters.
+- New receiver `MQTT` publishes each message as JSON to `<TopicPrefix>/message`
+  and keeps `online` or `offline` in the retained `<TopicPrefix>/status`, with a
+  Last Will. The broker must speak MQTT 3.1.1, and a `Password` needs a
+  `Username`. `HomeAssistant: true` also announces an event entity through MQTT
+  discovery, at the first message and again when Home Assistant starts.
+- New receiver `Telegram` posts through a bot (`BotToken`, `ChatID`). The text
+  of messages is escaped and its `@` broken up, link previews are off, and a
+  message over 4096 characters is sent cut and without markup. `-takedown` can
+  delete a post for 48 hours.
+- New receiver `Matrix` posts to a room (`Homeserver`, `AccessToken`, `RoomID`),
+  mentions nobody, and cuts the text at 8000 characters. It does not encrypt. An
+  event ID starts with `$`, so quote the reference you give `-takedown`, such as
+  `-takedown '1/Matrix/$abc'`.
+- New receiver `Bluesky` posts with an app password (`Identifier`,
+  `AppPassword`). A post is cut at 300 characters and links in it are not
+  clickable.
+
 ## Unreleased: outbound addresses
 
 - A Discord `URL` that is not a Discord webhook address

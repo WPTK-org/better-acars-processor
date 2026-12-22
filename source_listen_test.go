@@ -267,7 +267,7 @@ func localListener(t *testing.T) net.Listener {
 }
 
 // send connects if c is nil, writes text and waits for it to arrive.
-func send(t *testing.T, c net.Conn, address, text string, got chan string) net.Conn {
+func sendLines(t *testing.T, c net.Conn, address, text string, got chan string) net.Conn {
 	t.Helper()
 	if c == nil {
 		var err error
@@ -304,8 +304,8 @@ func TestTCPListenerCapsSenders(t *testing.T) {
 	l := localListener(t)
 	got := serve(t, l)
 	address := l.Addr().String()
-	first := send(t, nil, address, "one", got)
-	send(t, nil, address, "two", got)
+	first := sendLines(t, nil, address, "one", got)
+	sendLines(t, nil, address, "two", got)
 	extra, err := net.Dial("tcp", address)
 	if err != nil {
 		t.Fatal(err)
@@ -343,10 +343,10 @@ func TestTCPListenerDropsOnlySilentSenders(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = silent.Close() }()
-	busy := send(t, nil, l.Addr().String(), "first", got)
+	busy := sendLines(t, nil, l.Addr().String(), "first", got)
 	for range 8 {
 		time.Sleep(200 * time.Millisecond)
-		send(t, busy, "", "again", got)
+		sendLines(t, busy, "", "again", got)
 	}
 	if !closedByPeer(silent) {
 		t.Error("a silent sender was kept")
@@ -370,9 +370,9 @@ func (l *flakyListener) Accept() (net.Conn, error) {
 func TestTCPListenerSurvivesAcceptErrors(t *testing.T) {
 	l := localListener(t)
 	got := serve(t, &flakyListener{Listener: l})
-	first := send(t, nil, l.Addr().String(), "one", got)
-	send(t, nil, l.Addr().String(), "two", got)
-	send(t, first, "", "three", got)
+	first := sendLines(t, nil, l.Addr().String(), "one", got)
+	sendLines(t, nil, l.Addr().String(), "two", got)
+	sendLines(t, first, "", "three", got)
 }
 
 // -check must refuse a listen address that cannot be this machine's.

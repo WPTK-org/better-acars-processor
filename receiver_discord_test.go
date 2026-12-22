@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"math"
 	"net/http"
 	"reflect"
@@ -17,7 +18,7 @@ func sentToDiscord(t *testing.T, d DiscordReceiver, m APMessage) string {
 	t.Helper()
 	f := newFakeServer(t)
 	d.URL = f.URL
-	if err := d.Send(newStore(), m); err != nil {
+	if err := send(d, newStore(), m); err != nil {
 		t.Fatal(err)
 	}
 	return onlyRequest(t, f).Body
@@ -173,7 +174,7 @@ func useDiscordClock(t *testing.T) *[]time.Duration {
 	t.Helper()
 	old := discordWait
 	waits := &[]time.Duration{}
-	discordWait = func(d time.Duration) error {
+	discordWait = func(d time.Duration, _ <-chan struct{}) error {
 		*waits = append(*waits, d)
 		return nil
 	}
@@ -201,7 +202,7 @@ func TestDiscordWaitsBeforeItIsLimited(t *testing.T) {
 	})
 	state := newStore()
 	for range 2 {
-		if err := d.Send(state, receivedMessage()); err != nil {
+		if err := send(d, state, receivedMessage()); err != nil {
 			t.Fatal(err) // 204 is success
 		}
 	}
@@ -221,7 +222,7 @@ func TestDiscordDoesNotWaitWithRequestsLeft(t *testing.T) {
 	})
 	state := newStore()
 	for range 2 {
-		if err := d.Send(state, receivedMessage()); err != nil {
+		if err := send(d, state, receivedMessage()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -236,7 +237,7 @@ func TestDiscordRateLimited(t *testing.T) {
 	f, d := discordServer(t, http.StatusTooManyRequests, map[string]string{"Retry-After": "3600"})
 	state := newStore()
 	for range 2 {
-		err := d.Send(state, receivedMessage())
+		err := send(d, state, receivedMessage())
 		var retriable *RetriableError
 		if !errors.As(err, &retriable) || retriable.RetryAfter < 59*time.Minute {
 			t.Fatalf("error = %v, want a RetriableError of an hour", err)
@@ -297,5 +298,24 @@ func TestDiscordLongDecodedFields(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A post Discord took, with a reply that breaks off, is not posted again.
+func TestDiscordUnreadableReplyIsAPost(t *testing.T) {
+	noRetryWait(t)
+	useConfig(t, Config{})
+	f := newFakeServer(t)
+	f.respond = func(w http.ResponseWriter, _ *http.Request) {
+		// Fewer bytes than announced, then the connection closes.
+		w.Header().Set("Content-Length", "100")
+		_, _ = io.WriteString(w, `{"id":`)
+	}
+	d := DiscordReceiver{URL: f.URL}
+	if err := sendTo(newStore(), &d, Delivery{Message: receivedMessage(), Step: 1}); err != nil {
+		t.Error(err)
+	}
+	if n := len(f.all()); n != 1 {
+		t.Errorf("%d posts, want 1", n)
 	}
 }

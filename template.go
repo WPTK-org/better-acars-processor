@@ -11,6 +11,10 @@ import (
 	"time"
 )
 
+// The text a receiver sends without a template of its own. It writes something
+// also for a message with no tail code or text.
+const defaultTextTemplate = `{{ with index . "ACARSProcessor.TailCode" }}{{ . }}: {{ end }}{{ index . "ACARSProcessor.MessageText" | default "(no text)" }}`
+
 // The functions receiver templates have on top of the built-in ones. They take
 // the value last, so that it can be piped in.
 var templateFuncs = template.FuncMap{
@@ -19,14 +23,7 @@ var templateFuncs = template.FuncMap{
 		b, err := json.Marshal(v)
 		return string(b), err
 	},
-	// trunc cuts text to n characters, the last one an ellipsis.
-	"trunc": func(n int, v any) string {
-		r := []rune(asText(v))
-		if len(r) <= max(n, 0) {
-			return string(r)
-		}
-		return string(r[:max(n-1, 0)]) + "…"
-	},
+	"trunc": trunc,
 	// default gives fallback for a missing or empty value.
 	"default": func(fallback, v any) any {
 		if asText(v) == "" {
@@ -74,6 +71,27 @@ var templateFuncs = template.FuncMap{
 	},
 	// footer is the line Discord messages without a template end with.
 	"footer": func() string { return footer },
+}
+
+// trunc cuts text to n characters, the last one an ellipsis.
+func trunc(n int, v any) string {
+	r := []rune(asText(v))
+	if len(r) <= max(n, 0) {
+		return string(r)
+	}
+	return string(r[:max(n-1, 0)]) + "…"
+}
+
+// mapText copies m with change made to each of its texts.
+func mapText(m APMessage, change func(string) string) APMessage {
+	out := APMessage{}
+	for key, value := range m {
+		if text, ok := value.(string); ok {
+			value = change(text)
+		}
+		out[key] = value
+	}
+	return out
 }
 
 // asText is a value as a template prints it, "" for a missing one.
