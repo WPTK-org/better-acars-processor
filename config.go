@@ -419,6 +419,9 @@ type Delivery struct {
 	Raw []byte
 	// The number of the step that sends it, from 1, or digestStep.
 	Step int
+	// Set when the kill switch keeps the message from a public receiver. nil
+	// when nothing asks.
+	skipped *bool
 	// Closed to end the waits of a delayed send. nil for any other.
 	stop <-chan struct{}
 }

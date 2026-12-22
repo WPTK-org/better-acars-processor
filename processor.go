@@ -115,7 +115,7 @@ func stepKinds(s ProcessingStep) pipelineStep {
 // process runs one message through the steps.
 func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 	start := time.Now()
-	var filtered bool
+	var filtered, skipped bool
 	var stoppedStep int
 	var stoppedBy string
 	// Where the message stopped, if it did.
@@ -153,13 +153,20 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 				}
 			}
 		} else if s.sends {
-			err := s.Send.Send(p.state, Delivery{Message: message.APMessage, Raw: message.Raw, Step: stepNum})
+			err := s.Send.Send(p.state, Delivery{Message: message.APMessage, Raw: message.Raw, Step: stepNum, skipped: &skipped})
 			if err != nil {
 				var pending *pendingError
 				unsent = unsent || errors.As(err, &pending)
 				log.Warn(Attention("error sending to receivers in step number %d: %s", stepNum, err))
 			}
 		}
+	}
+	// Running the message again would post to the receiver the kill switch
+	// skipped, so it is done with now, also when a stop cut a send short.
+	if skipped && (unsent || shutdownContext.Err() != nil) {
+		log.Warn(Attention("the public kill switch skipped a receiver for this message, so the send that failed will not be tried again"))
+		markProcessed(message)
+		unsent = false
 	}
 	if !filtered {
 		finished.Add(1)

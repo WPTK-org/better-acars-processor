@@ -153,6 +153,8 @@ func (s *store) later(key delayKey, name string, d delayedSend) {
 // as the steps that follow may change it.
 func hold(s *store, a Receiver, d Delivery, wait time.Duration) {
 	d.Message = maps.Clone(d.Message)
+	// Sent from the queue's goroutine, after the message is finished with.
+	d.skipped = nil
 	s.later(delayKey{d.Step, a.info().block}, a.Name(), delayedSend{
 		due: time.Now().Add(wait),
 		send: func(stop <-chan struct{}) error {

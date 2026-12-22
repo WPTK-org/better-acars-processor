@@ -31,12 +31,24 @@ func (r ReceiverStep) Send(s *store, d Delivery) error {
 		}
 		// Loading the config checks Delay.
 		if wait, _ := a.delay(); wait > 0 {
+			// The switch is checked again when the send is due. On already, the
+			// message must not come round again at the next start either.
+			if a.isPublic() && killSwitchOn() {
+				d.skip()
+			}
 			hold(s, a, d, wait)
 		} else if err := sendTo(s, a, d); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", a.Name(), err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// skip notes that the kill switch kept the message from a receiver.
+func (d Delivery) skip() {
+	if d.skipped != nil {
+		*d.skipped = true
+	}
 }
 
 // Sends the kill switch stopped.
@@ -70,6 +82,7 @@ func sendTo(s *store, a Receiver, d Delivery) error {
 		// Here, so that it also stops a retry and a send that was held back.
 		if a.isPublic() && killSwitchOn() {
 			killed = true
+			d.skip()
 			log.Warn(Attention("%s: the public kill switch is on, not sent (%d skipped so far)", a.Name(), killedSends.Add(1)))
 			return nil
 		}

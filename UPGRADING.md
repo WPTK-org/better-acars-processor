@@ -24,7 +24,9 @@ The tagged commit must be on `main`. Release notes are in
   so take a post down before you reorder the steps.
 - New setting `ACARSProcessorSettings.PublicKillSwitchFile`: while a file
   exists at that path, nothing is sent to any receiver marked `Public`.
-  Skipped messages are logged and are not sent later.
+  Skipped messages are logged and are not sent later. So that they are not, a
+  send of such a message that failed at another receiver is not tried again at
+  the next start either.
 - New receiver `JSONLines` appends each message to the file at `Path`, one
   JSON object per line. It does not rotate the file.
 - New receiver `Forward` sends each message as the decoder wrote it to
