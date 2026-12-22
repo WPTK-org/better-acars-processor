@@ -64,3 +64,22 @@ func TestAppriseChecks(t *testing.T) {
 		t.Errorf("%d problems, want 4: %v", n, bad.info().problems)
 	}
 }
+
+// Radio text cannot write Markdown links or HTML.
+func TestAppriseEscapesMarkdown(t *testing.T) {
+	f := newFakeServer(t)
+	m := receivedMessage()
+	m[ACARSProcessorPrefix+"MessageText"] = `[click](http://example.invalid) **x** <img src=x> a\b`
+	a := AppriseReceiver{URL: f.URL, Format: "markdown", BodyGoTemplate: `**{{ index . "ACARSProcessor.MessageText" }}**`}
+	if err := send(a, newStore(), m); err != nil {
+		t.Fatal(err)
+	}
+	var got struct{ Body string }
+	if err := json.Unmarshal([]byte(onlyRequest(t, f).Body), &got); err != nil {
+		t.Fatal(err)
+	}
+	const want = `**\[click\]\(http://example.invalid\) \*\*x\*\* &lt;img src=x&gt; a\\b**`
+	if got.Body != want {
+		t.Errorf("body = %s, want %s", got.Body, want)
+	}
+}

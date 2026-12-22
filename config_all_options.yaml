@@ -469,7 +469,7 @@ Steps:
             URLs: []
             # Only notify the entries of the saved configuration that have these tags.
             Tag: ""
-            # Format of the body. With html, the text of the message is escaped.
+            # Format of the body. With html or markdown, the text of the message is escaped.
             Format: text
             # Kind of notification.
             Type: info

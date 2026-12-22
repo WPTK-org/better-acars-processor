@@ -26,7 +26,7 @@ type AppriseReceiver struct {
 	URLs []string `json:",omitempty"`
 	// Only notify the entries of the saved configuration that have these tags.
 	Tag string `json:",omitempty"`
-	// Format of the body. With html, the text of the message is escaped.
+	// Format of the body. With html or markdown, the text of the message is escaped.
 	Format string `json:",omitempty" jsonschema:"default=text,enum=text,enum=markdown,enum=html" default:"text"`
 	// Kind of notification.
 	Type string `json:",omitempty" jsonschema:"default=info,enum=info,enum=success,enum=warning,enum=failure" default:"info"`
@@ -43,6 +43,9 @@ type AppriseReceiver struct {
 var (
 	appriseFormats = []string{"text", "markdown", "html"}
 	appriseTypes   = []string{"info", "success", "warning", "failure"}
+	// Characters that start a link, emphasis, code, a heading or a table.
+	markdownEscapes = strings.NewReplacer(`\`, `\\`, "`", "\\`", "*", `\*`, "_", `\_`,
+		"[", `\[`, "]", `\]`, "(", `\(`, ")", `\)`, "#", `\#`, "|", `\|`)
 	// What the server takes as a configuration's name.
 	appriseKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 )
@@ -105,8 +108,13 @@ func (a AppriseReceiver) Configured() bool {
 func (a AppriseReceiver) Send(_ *store, d Delivery) (string, error) {
 	// The services behind Apprise may act on a mention.
 	message := withoutMentions(d.Message)
-	if a.Format == "html" {
+	switch a.Format {
+	case "html":
 		message = mapText(message, html.EscapeString)
+	case "markdown":
+		// Markdown passes HTML through, so both are escaped. Markdown first:
+		// the entities hold characters it would escape.
+		message = mapText(message, func(text string) string { return html.EscapeString(markdownEscapes.Replace(text)) })
 	}
 	var title string
 	if a.TitleGoTemplate != "" {

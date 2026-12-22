@@ -52,7 +52,8 @@ The tagged commit must be on `main`. Release notes are in
   stopped is skipped, and `-dry-run` sends none. Its posts are taken down with `digest/<receiver>/<post ID>`.
 - New receiver `Apprise` posts to an [Apprise API](https://github.com/caronc/apprise-api)
   server you run, with a saved `ConfigKey` or a list of `URLs`. `@` in the text
-  is broken up, and the body is cut at 8000 characters.
+  is broken up, the text of a message is escaped when `Format` is `html` or
+  `markdown`, and the body is cut at 8000 characters.
 - New receiver `MQTT` publishes each message as JSON to `<TopicPrefix>/message`
   and keeps `online` or `offline` in the retained `<TopicPrefix>/status`, with a
   Last Will. The broker must speak MQTT 3.1.1, and a `Password` needs a

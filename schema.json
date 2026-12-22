@@ -403,7 +403,7 @@
             "markdown",
             "html"
           ],
-          "description": "Format of the body. With html, the text of the message is escaped.",
+          "description": "Format of the body. With html or markdown, the text of the message is escaped.",
           "default": "text"
         },
         "Type": {
