@@ -128,6 +128,14 @@ The tagged commit must be on `main`. Release notes are in
   `nic_baro`, and `AircraftBarometerAltitudeFeet` is new.
 - Photo lookups are cached.
 
+## Unreleased: receivers, fields and links
+
+- The webhook sends `Content-Type: application/json` unless `Headers` sets one.
+- A webhook template written as `"text": "{{ index . "ACARSProcessor.MessageText" }}"`
+  still renders as before, but a quote or line break in a message makes its JSON
+  invalid. `-check` and the start now warn about it. Write
+  `"text": {{ json (index . "ACARSProcessor.MessageText") }}`, without quotes.
+
 ## Unreleased: sources, messages and database
 
 ### Connecting

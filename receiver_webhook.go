@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"sort"
@@ -27,6 +28,25 @@ type WebHookReceiverHeaders struct {
 	Name string `jsonschema:"required"` // NOTE: defaults are set in the function in schema.go
 	// Header value.
 	Value string `jsonschema:"required"` // NOTE: defaults are set in the function in schema.go
+}
+
+// unescapedJSON tells whether a template writes JSON that a quote or line break
+// from the radio would break, which is what leaving out json does.
+func unescapedJSON(name, text string) bool {
+	render := func(value string) (string, bool) {
+		m := APMessage{}
+		for _, field := range []string{"MessageText", "TailCode", "FlightNumber"} {
+			m[ACARSProcessorPrefix+field] = value
+		}
+		out, err := renderTemplate(name, text, m)
+		return out, err == nil
+	}
+	plain, ok := render("x")
+	if !ok || !json.Valid([]byte(plain)) {
+		return false // not a JSON template
+	}
+	hostile, ok := render("\"\n\\")
+	return ok && !json.Valid([]byte(hostile))
 }
 
 // Must satisfy Receiver interface
@@ -61,6 +81,9 @@ func (w WebHookReceiver) Send(a APMessage) error {
 	}
 	for _, header := range w.Headers {
 		h.Header.Add(header.Name, header.Value)
+	}
+	if h.Header.Get("Content-Type") == "" {
+		h.Header.Set("Content-Type", "application/json")
 	}
 
 	log.Debug(Content("%s: calling receiver", w.Name()))
