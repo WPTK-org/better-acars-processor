@@ -114,7 +114,7 @@ func TestNoInvertMarkers(t *testing.T) {
 	}
 	step := filters.FilterStep{Builtin: filters.BuiltinFilter{Invert: true, MinTextLength: 3}}
 	var rows []core.TraceRow
-	step.RunTraced(nil, core.APMessage{p + "MessageText": "MADE UP"}, core.Sighting{}, &rows)
+	_, _, _, _ = step.RunTraced(nil, core.APMessage{p + "MessageText": "MADE UP"}, core.Sighting{}, &rows)
 	if len(rows) != 1 || !rows[0].Inverted || rows[0].Result != core.ResultFiltered {
 		t.Errorf("rows %+v", rows)
 	}
