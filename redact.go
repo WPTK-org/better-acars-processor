@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // RedactStep takes out of a message what could name a person or an aircraft.
@@ -264,7 +265,8 @@ var textMasks = masks(
 	`\b(B-[A-Z]{3}|B-[0-9]{4,5}[A-Z]?|HK-[0-9]{4}|RA-[0-9]{5}|UK-[0-9]{5}|YV[0-9]{4}|C[FG][A-Z]{3})\b`,
 	// A name after what usually precedes one, and SURNAME/FIRSTNAME.
 	// Initials may come before the surname, and the name may be on the next line.
-	`\b(CAPT|CAPTAIN|CPT|CA|FO|F/O|FA|PURSER|MR|MRS|MS|DR|NAME|PAX|PASSENGER)\b[\s.:/,-]+(?P<hide>([A-Z]\b\.?\s*){0,3}[A-Z][A-Z'-]+([ ,/]+([A-Z]\b\.?[ \t]*){0,2}[A-Z][A-Z'-]+)?)`,
+	// PAX at the end of a line is mostly a count, so its name has to be on it.
+	`\b((CAPT|CAPTAIN|CPT|CA|FO|F/O|FA|PURSER|MR|MRS|MS|DR|NAME)\b[\s.:/-]+|(PAX|PASSENGER)\b[ \t.:/-]+)(?P<hide>([A-Z]\b\.?\s*){0,3}[A-Z][A-Z'-]+([ ,/]+([A-Z]\b\.?[ \t]*){0,2}[A-Z][A-Z'-]+)?)`,
 	`\b[A-Z][A-Z'-]+/[A-Z][A-Z'-]+\b`,
 	// A flight number without its airline.
 	`\b(FLT|FLIGHT|FN)\b[ :#.]*(?P<hide>[0-9]{1,4})\b`,
@@ -293,6 +295,15 @@ func find(text string, exp *regexp.Regexp) (spans []span) {
 		}
 	}
 	return spans
+}
+
+var suffixedCallsign = regexp.MustCompile(`(?i)^([A-Z]{3})[0-9]{1,3}[A-Z]{1,2}$`)
+
+var builtinAirlines = sync.OnceValue(loadAirlines)
+
+func knownAirline(icao string) bool {
+	_, known := builtinAirlines().byICAO[strings.ToUpper(icao)]
+	return known
 }
 
 // hide replaces the spans of text, taking those that overlap or touch as one.
@@ -348,7 +359,13 @@ func identifying(text string, own []finder) (spans []span) {
 		spans = append(spans, find(text, exp)...)
 	}
 	for _, at := range find(text, otherFlight) {
-		if !flightLevel.MatchString(text[at.start:at.end]) {
+		s := text[at.start:at.end]
+		// A number with letters after it is taken for a callsign only with an
+		// airline's code, as random data often has the form.
+		if parts := suffixedCallsign.FindStringSubmatch(s); parts != nil && !knownAirline(parts[1]) {
+			continue
+		}
+		if !flightLevel.MatchString(s) {
 			spans = append(spans, at)
 		}
 	}

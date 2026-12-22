@@ -114,3 +114,15 @@ func TestWhatWasGluedToAMaskIsHiddenToo(t *testing.T) {
 	text := "PNU 0805070122DL1379 AND N123AB0805070DL1380"
 	assertHidden(t, text, sentText(t, &ACARSMessage{MessageText: text}, RedactStep{Enabled: true}), "1379", "1380", "N123AB")
 }
+
+// Ordinary words and random data are left alone.
+func TestMasksLeaveOrdinaryTextAlone(t *testing.T) {
+	useConfig(t, Config{})
+	for _, text := range []string{
+		"TELL THE FA, REPORTS POWER", "TO FIND 6 PAX\nWAITING", "CODE QQQ3V HERE",
+	} {
+		if sent := sentText(t, &ACARSMessage{MessageText: text}, RedactStep{Enabled: true}); sent != text {
+			t.Errorf("%q: %q", text, sent)
+		}
+	}
+}
