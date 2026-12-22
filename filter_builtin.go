@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/adrg/strutil/metrics"
 	log "github.com/sirupsen/logrus"
@@ -516,35 +517,35 @@ func (d BuiltinFilter) FilterSimilarAPMessage(m APMessage) (filter bool, reason 
 	return filter, reason, err
 }
 
+// The dictionary as a set of lower-case words, built on first use.
+var dictionary = sync.OnceValue(func() map[string]struct{} {
+	set := make(map[string]struct{}, len(words.Words))
+	for _, word := range words.Words {
+		set[strings.ToLower(word)] = struct{}{}
+	}
+	return set
+})
+
 // Reads the string and finds the longest unbroken chain of dictionary words.
 func LongestDictionaryWordPhraseLength(messageText string) (wc int64, reason string) {
-	var consecutiveWordSlice, maxConsecutiveWordSlice []string
 	// Split on space and comma as those are both used in real messages.
 	wordSlice := strings.FieldsFunc(messageText, SplitOnCommonWordSeparators)
+	var start, bestStart, bestEnd int
 	for idx, word := range wordSlice {
-		var found bool
-		for _, dictWord := range words.Words {
-			found = false
-			if strings.EqualFold(word, dictWord) {
-				consecutiveWordSlice = append(consecutiveWordSlice, word)
-				found = true
-				// We don't need to search for further matches
-				break
-			}
+		if _, found := dictionary()[strings.ToLower(word)]; !found {
+			start = idx + 1
+			continue
 		}
-		if !found || idx == len(wordSlice)-1 {
-			if len(consecutiveWordSlice) > len(maxConsecutiveWordSlice) {
-				maxConsecutiveWordSlice = consecutiveWordSlice
-				consecutiveWordSlice = []string{}
-			}
+		if idx+1-start > bestEnd-bestStart {
+			bestStart, bestEnd = start, idx+1
 		}
 	}
 
-	wc = int64(len(maxConsecutiveWordSlice))
+	wc = int64(bestEnd - bestStart)
 	reason = fmt.Sprintf("message had %d consecutive dictionary words in it", wc)
 	if wc > 0 {
 		// This follows the string above so the period is intentional.
-		reason = reason + fmt.Sprintf(". longest dictionary word phrase found: %s", strings.Join(maxConsecutiveWordSlice, " "))
+		reason = reason + fmt.Sprintf(". longest dictionary word phrase found: %s", strings.Join(wordSlice[bestStart:bestEnd], " "))
 	}
 	return wc, reason
 }

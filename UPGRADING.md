@@ -44,6 +44,9 @@ The tagged commit must be on `main`. Release notes are in
   ADS-B Exchange add, so it needs one of them in an earlier step.
 - `Frequency` is in MHz (`136.975`) for both ACARS and VDLM2. A value written in
   Hz, which used to match VDLM2 only, now matches nothing.
+- `DictionaryPhraseLengthMinimum` counts only words that follow one another. A
+  shorter run used to carry on past other words, so some messages now have a
+  lower count and are filtered.
 
 ## Unreleased: rename
 

@@ -54,6 +54,8 @@ All notable changes to this project are recorded here. The format follows
 - `AboveSignaldBm`, `BelowSignaldBm` and `Emergency` never ran. The signal
   options are renamed to `AboveSignaldB` and `BelowSignaldB`.
 - `Frequency` did not match ACARS messages given in MHz.
+- The dictionary phrase count carried on across words that are not in the
+  dictionary. Looking words up is also much faster.
 - A binary built without CGO could not open its database, so it did not start.
 - The release workflow could not build: it pinned Go 1.23.6 and its matrix
   excluded every Windows build.
