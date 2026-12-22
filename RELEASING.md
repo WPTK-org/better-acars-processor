@@ -80,6 +80,22 @@ It does not cover releases published before it was turned on.
    release needs now: a published release takes no more files.
 5. Check the files (below), then publish the draft.
 
+## After 3.0.0 is published
+
+Until then the install steps build from source, because there is no `latest`
+image to pull. Once the release is published and the package is public, change
+this by pull request:
+
+- `examples/docker-compose.yml`: replace `build: ..` and its comment with
+  `image: ghcr.io/wptk-org/better-acars-processor:${BAP_VERSION:-latest}`.
+- `examples/.env.example`: add `BAP_VERSION=latest`, the image tag.
+- `README.md`: drop the comment about building on `docker compose up -d`.
+- `docs/install.md`: use the published image in "The Compose example" (with
+  `BAP_VERSION` in the table) and "The image on its own", and drop the "no
+  release to download yet" sentence.
+- `docs/windows.md` and `UPGRADING.md`: drop the "not released yet" notes.
+- Delete this section.
+
 ## A bad release
 
 Never move, delete or reuse a tag, and never replace the files of a published
