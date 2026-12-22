@@ -1,7 +1,7 @@
 package main
 
 import (
-	"fmt"
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -150,7 +150,16 @@ func TestAllowWithoutPublicIsReported(t *testing.T) {
 
 // Resolving a merge changes nothing else about how values are read.
 func TestMergedValuesReadAsWritten(t *testing.T) {
-	settings := `
+	read := func(contents string) string {
+		c, _ := loadWarnings(t, contents)
+		out, err := json.Marshal(c.ACARSProcessorSettings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	for name, settings := range map[string]string{
+		"block": `
   ColorOutput: yes
   LogLevel: warn # a comment
   MessageQueueSize: 0x10
@@ -163,14 +172,47 @@ func TestMergedValuesReadAsWritten(t *testing.T) {
     VDLM2:
       Host: |
         block
-`
-	plain, _ := loadWarnings(t, "ACARSProcessorSettings:"+settings)
-	merged, _ := loadWarnings(t, "x-s: &s"+settings+"ACARSProcessorSettings:\n  <<: *s\n")
-	if a, b := fmt.Sprintf("%+v", plain.ACARSProcessorSettings), fmt.Sprintf("%+v", merged.ACARSProcessorSettings); a != b {
-		a = strings.ReplaceAll(a, fmt.Sprintf("%p", plain.ACARSProcessorSettings.ColorOutput), "P")
-		b = strings.ReplaceAll(b, fmt.Sprintf("%p", merged.ACARSProcessorSettings.ColorOutput), "P")
-		if a != b {
-			t.Errorf("written:\n%s\nmerged:\n%s", a, b)
+`,
+		"literal after a blank line": "\n  ReferenceDataDirectory: |\n\n    text\n",
+		"folded after a blank line":  "\n  ReferenceDataDirectory: >\n\n    text\n",
+		"folded, more indented":      "\n  ReferenceDataDirectory: >\n    one\n      two\n    three\n",
+		"kept line ends":             "\n  ReferenceDataDirectory: |+\n    text\n\n\n  LogLevel: info\n",
+		"flow":                       " {LogLevel: warn, ColorOutput: , Timezone: , AllowedPrivateAddresses: [a, ~], ACARSHub: {Intake: {DropLabels: }}}\n",
+		"flow, block":                "\n  ACARSHub: {Intake: {DropLabels: , KeepXID: }}\n",
+	} {
+		written := read("ACARSProcessorSettings:" + settings)
+		merged := read("x-s: &s" + settings + "ACARSProcessorSettings:\n  <<: *s\n")
+		if written != merged {
+			t.Errorf("%s: written:\n%s\nmerged:\n%s", name, written, merged)
+		}
+	}
+}
+
+// The decoder reads a binary key as the text it encodes, and only the first
+// document of a file.
+func TestHiddenKeysStopTheProgram(t *testing.T) {
+	step := "Steps:\n  - Send:\n      " + plainHook + "\n"
+	for name, tc := range map[string]struct{ contents, want string }{
+		"binary key":      {"Steps:\n  - Send:\n      Webhook: {" + hook + ", Public: true, AllowUnredactedPublic: true, !!binary UHVibGlj: false}\n", "tagged !!binary"},
+		"binary merged":   {"x-a: &a {!!binary UHVibGlj: false}\nSteps:\n  - Send:\n      Webhook: {<<: *a, " + hook + "}\n", "tagged !!binary"},
+		"own tag":         {"!mine Steps: []\n", "tagged !mine"},
+		"second document": {step + "---\nPublic: true\n", "second YAML document"},
+		"third document":  {step + "---\n---\nPublic: true\n", "second YAML document"},
+		"first is empty":  {"---\n---\n" + step, "second YAML document"},
+	} {
+		if got := loadError(t, tc.contents); !strings.Contains(got, tc.want) {
+			t.Errorf("%s: error %q lacks %q", name, got, tc.want)
+		}
+	}
+	for name, contents := range map[string]string{
+		"leading ---":       "---\n" + step,
+		"trailing ---":      step + "---\n",
+		"trailing comment":  step + "---\n# nothing\n",
+		"end of document":   step + "...\n",
+		"other scalar keys": "x-a: {1: a, true: b, 2.5: c, !!str f: g}\n" + step,
+	} {
+		if got := loadError(t, contents); got != "" {
+			t.Errorf("%s: %s", name, got)
 		}
 	}
 }

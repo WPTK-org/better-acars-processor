@@ -34,7 +34,8 @@ All notable changes to this project are recorded here. The format follows
   private. A config with too many aliases to check stops it too, as does
   `Public` with no value. `AllowUnredactedPublic` without `Public` is warned
   about.
-- A key set twice in one mapping, including a second `<<`, stops the program.
+- A key set twice in one mapping, including a second `<<`, stops the program,
+  as does a second YAML document or a `!!binary` key.
 - With `ACARSHub.Intake.KeepPartialBlocks` on, the program warns at startup that
   partial messages can affect filter results.
 

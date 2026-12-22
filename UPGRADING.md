@@ -68,6 +68,8 @@ Check these before you restart:
   win over merged ones, and in a list the earlier anchor wins. Before, a `<<:`
   written after a key replaced it. A merge replaces a whole block such as
   `Webhook:`, it does not combine the two.
+- A second YAML document, anything after a `---` line that follows settings, now
+  stops the program. It was never read. A `!!binary` key stops it too.
 - A plain (`Embed: false`) Discord post whose text is over 2,000 characters now
   carries the whole text as an attached file, `message.txt`. The file has every
   field, including ones that used to be cut off, such as the raw decoder fields

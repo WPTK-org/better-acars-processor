@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"slices"
 	"strings"
@@ -99,8 +101,8 @@ func (c *keyCheck) misplacedErrors() (errs error) {
 // config to decode is returned. The error is for what the program must not start
 // with.
 func checkKeys(config []byte) (decode []byte, warnings []string, err error) {
-	var document yaml.Node
-	if err := yaml.Unmarshal(config, &document); err != nil {
+	document, extra, err := parseDocument(config)
+	if err != nil {
 		return config, nil, fmt.Errorf("the keys cannot be checked: %w", err)
 	}
 	if len(document.Content) == 0 {
@@ -111,7 +113,7 @@ func checkKeys(config []byte) (decode []byte, warnings []string, err error) {
 	if root == nil {
 		return config, nil, errors.New("the keys cannot be checked: the config expands to too many values, use fewer anchors")
 	}
-	c := keyCheck{misplaced: map[*yaml.Node]misplacedKey{}}
+	c := keyCheck{misplaced: map[*yaml.Node]misplacedKey{}, errs: []error{extra}}
 	c.resolve(root)
 	c.findPublicKeys(root, "", 0)
 	c.walk(root, reflect.TypeFor[Config](), "")
@@ -134,6 +136,36 @@ func checkKeys(config []byte) (decode []byte, warnings []string, err error) {
 	}
 	return out, c.warnings, errs
 }
+
+// parseDocument parses the first document of config, the only one the decoder
+// reads. extra is the error for a later one with anything in it.
+func parseDocument(config []byte) (document yaml.Node, extra, err error) {
+	decoder := yaml.NewDecoder(bytes.NewReader(config))
+	if err := decoder.Decode(&document); err != nil {
+		if errors.Is(err, io.EOF) {
+			err = nil
+		}
+		return document, nil, err
+	}
+	for {
+		var next yaml.Node
+		if err := decoder.Decode(&next); errors.Is(err, io.EOF) {
+			return document, extra, nil
+		} else if err != nil {
+			return document, extra, err
+		}
+		// A --- with nothing after it parses as a null with no text.
+		n := next.Content[0]
+		empty := n.Kind == yaml.ScalarNode && n.Value == "" && n.ShortTag() == "!!null"
+		if !empty && extra == nil {
+			extra = fmt.Errorf("line %d: a second YAML document is not read: remove the --- before it", n.Line)
+		}
+	}
+}
+
+// keyTags are the tags of keys that the decoder reads as they are written. It
+// decodes a !!binary one, which would hide its name from the checks.
+var keyTags = []string{"!!str", "!!int", "!!float", "!!bool", "!!null", "!!timestamp", "!!merge"}
 
 // isMerge tells whether the decoder merges at key: a quoted "<<" is a name like
 // any other.
@@ -160,6 +192,9 @@ func (c *keyCheck) resolve(n *yaml.Node) {
 	}
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		key, value := n.Content[i], n.Content[i+1]
+		if key.Kind == yaml.ScalarNode && !slices.Contains(keyTags, key.ShortTag()) {
+			c.errs = append(c.errs, fmt.Errorf("line %d: a key tagged %s cannot be checked: write it as plain text", key.Line, key.ShortTag()))
+		}
 		switch {
 		case isMerge(key) && merge != nil:
 			twice(key, mergeLine)
@@ -195,10 +230,19 @@ func (c *keyCheck) resolve(n *yaml.Node) {
 	n.Content = pairs
 }
 
-// keepPlainScalars stops the encoder from quoting values such as yes, which the
-// decoder reads as a boolean only while they are unquoted.
+// keepPlainScalars makes the encoder write every value so that the decoder
+// reads what was written. It would quote values such as yes, which are a boolean
+// only while unquoted, write an empty null in a flow mapping as a string, and change
+// the line ends of some | and > blocks.
 func keepPlainScalars(n *yaml.Node) {
-	if n.Kind == yaml.ScalarNode && n.Style == 0 {
+	switch {
+	case n.Kind != yaml.ScalarNode:
+	case n.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0:
+		n.Style = n.Style&^(yaml.LiteralStyle|yaml.FoldedStyle) | yaml.DoubleQuotedStyle
+	case n.Style == 0:
+		if n.ShortTag() == "!!null" && n.Value == "" {
+			n.Value = "null"
+		}
 		n.Tag = ""
 	}
 	for _, child := range n.Content {
