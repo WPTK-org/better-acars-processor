@@ -36,8 +36,8 @@ type MastodonReceiver struct {
 	Visibility string `jsonschema:"required,enum=public,enum=unlisted,enum=private,enum=direct,default=unlisted" default:"unlisted"`
 	// Longest post the server takes, in characters; a longer one is cut. A web address counts as 23. Unset means 500.
 	MaxCharacters int `json:",omitempty" jsonschema:"default=500,minimum=0" default:"500"`
-	// Go template for the post. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`
-	PostGoTemplate string `jsonschema:"example=New message from aircraft! Message is {{ index . \"ACARSProcessor.MessageText\" }}" default:"New message from aircraft! Message is: {{ index . \"ACARSProcessor.MessageText\" }}"`
+	// Go template for the post. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`. Unset sends the tail code and the text.
+	PostGoTemplate string `json:",omitempty" jsonschema:"example=New message from aircraft! Message is {{ index . \"ACARSProcessor.MessageText\" }}" default:"New message from aircraft! Message is: {{ index . \"ACARSProcessor.MessageText\" }}"`
 }
 
 func (mr MastodonReceiver) Name() string {
@@ -242,7 +242,7 @@ func (mr MastodonReceiver) Send(_ *core.Store, d core.Delivery) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	status, err := core.RenderTemplate(mr.Name(), mr.PostGoTemplate, withoutMentions(d.Message))
+	status, err := core.RenderTemplate(mr.Name(), cmp.Or(mr.PostGoTemplate, core.DefaultTextTemplate), withoutMentions(d.Message))
 	if err != nil {
 		return "", err
 	}

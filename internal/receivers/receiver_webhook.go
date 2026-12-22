@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"reflect"
 	"strings"
 
@@ -21,9 +22,12 @@ type WebHookReceiver struct {
 	Method string `jsonschema:"required,default=POST" default:"POST"`
 	// Additional headers to send along with the request.
 	Headers []WebHookReceiverHeaders
-	// Go template for the post. Insert fields with index, and pass them through json, which adds the quotes and escaping: `{{ json (index . "ACARSProcessor.MessageText") }}`
-	PayloadGoTemplate string `jsonschema:"required,example={\"tail_code\": {{ json (index . \"ACARSProcessor.TailCode\") }}}" default:"{\n \"tail_code\": {{ json (index . \"ACARSProcessor.TailCode\") }}\n}"`
+	// Go template for the post. Insert fields with index, and pass them through json, which adds the quotes and escaping: `{{ json (index . "ACARSProcessor.MessageText") }}`. Unset sends the tail code and the text as JSON, except with GET or HEAD, which then send no body.
+	PayloadGoTemplate string `json:",omitempty" jsonschema:"example={\"tail_code\": {{ json (index . \"ACARSProcessor.TailCode\") }}}" default:"{\n \"tail_code\": {{ json (index . \"ACARSProcessor.TailCode\") }}\n}"`
 }
+
+// What a webhook without a template of its own is sent.
+const defaultPayloadTemplate = `{"tail_code": {{ json (index . "ACARSProcessor.TailCode") }}, "text": {{ json (index . "ACARSProcessor.MessageText") }}}`
 
 type WebHookReceiverHeaders struct {
 	// Header name.
@@ -103,7 +107,11 @@ func (w WebHookReceiver) Send(_ *core.Store, d core.Delivery) (string, error) {
 	if w.URL == "" {
 		return "", errors.New("no webhook URL specified")
 	}
-	body, err := core.RenderTemplate(w.Name(), w.PayloadGoTemplate, d.Message)
+	payload := w.PayloadGoTemplate
+	if method := strings.ToUpper(w.Method); payload == "" && method != http.MethodGet && method != http.MethodHead {
+		payload = defaultPayloadTemplate
+	}
+	body, err := core.RenderTemplate(w.Name(), payload, d.Message)
 	if err != nil {
 		return "", fmt.Errorf("error executing template, err: %w", err)
 	}

@@ -3163,7 +3163,7 @@
         },
         "PostGoTemplate": {
           "type": "string",
-          "description": "Go template for the post. Insert fields like this: `{{ index . \"ACARSProcessor.TailCode\" }}`",
+          "description": "Go template for the post. Insert fields like this: `{{ index . \"ACARSProcessor.TailCode\" }}`. Unset sends the tail code and the text.",
           "examples": [
             "New message from aircraft! Message is {{ index . \"ACARSProcessor.MessageText\" }}"
           ]
@@ -3798,7 +3798,7 @@
         },
         "PayloadGoTemplate": {
           "type": "string",
-          "description": "Go template for the post. Insert fields with index, and pass them through json, which adds the quotes and escaping: `{{ json (index . \"ACARSProcessor.MessageText\") }}`",
+          "description": "Go template for the post. Insert fields with index, and pass them through json, which adds the quotes and escaping: `{{ json (index . \"ACARSProcessor.MessageText\") }}`. Unset sends the tail code and the text as JSON, except with GET or HEAD, which then send no body.",
           "examples": [
             "{\"tail_code\": {{ json (index . \"ACARSProcessor.TailCode\") }}}"
           ]
@@ -3808,8 +3808,7 @@
       "type": "object",
       "required": [
         "URL",
-        "Method",
-        "PayloadGoTemplate"
+        "Method"
       ]
     },
     "WebHookReceiverHeaders": {
