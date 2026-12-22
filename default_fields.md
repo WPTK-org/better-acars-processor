@@ -294,3 +294,62 @@
 - Tar1090Annotator.Track
 - Tar1090Annotator.Type
 - Tar1090Annotator.Version
+
+### ADSBProvidersAnnotator
+
+- ACARSProcessor.AircraftAltitudeFeet (feet)
+- ACARSProcessor.AircraftBarometerAltitudeFeet (feet)
+- ACARSProcessor.AircraftBarometerAltitudeRateFeet (feet per minute)
+- ACARSProcessor.AircraftDistanceKm (kilometres)
+- ACARSProcessor.AircraftDistanceMi (miles)
+- ACARSProcessor.AircraftDistanceNm (nautical miles)
+- ACARSProcessor.AircraftGeolocation
+- ACARSProcessor.AircraftLatitude
+- ACARSProcessor.AircraftLongitude
+- ADSBProvidersAnnotator.AircraftDescription
+- ADSBProvidersAnnotator.AircraftDistanceKm (kilometres)
+- ADSBProvidersAnnotator.AircraftDistanceMi (miles)
+- ADSBProvidersAnnotator.AircraftDistanceNm (nautical miles)
+- ADSBProvidersAnnotator.AircraftGeolocation
+- ADSBProvidersAnnotator.AircraftGeolocationLatitude
+- ADSBProvidersAnnotator.AircraftGeolocationLongitude
+- ADSBProvidersAnnotator.AircraftManufactureYear
+- ADSBProvidersAnnotator.AircraftOwnerOperator
+- ADSBProvidersAnnotator.AircraftType
+- ADSBProvidersAnnotator.Alert
+- ADSBProvidersAnnotator.AltimeterBarometerFeet (feet)
+- ADSBProvidersAnnotator.AltimeterBarometerRateFeet (feet per minute)
+- ADSBProvidersAnnotator.AltimeterGeometricFeet (feet)
+- ADSBProvidersAnnotator.Callsign
+- ADSBProvidersAnnotator.Category
+- ADSBProvidersAnnotator.Credit
+- ADSBProvidersAnnotator.DirectionFromReceiverDegrees (degrees)
+- ADSBProvidersAnnotator.DistanceFromReceiverNm (nautical miles)
+- ADSBProvidersAnnotator.Emergency
+- ADSBProvidersAnnotator.GVA
+- ADSBProvidersAnnotator.GroundSpeedKnots (knots)
+- ADSBProvidersAnnotator.Hex
+- ADSBProvidersAnnotator.Latitude
+- ADSBProvidersAnnotator.Longitude
+- ADSBProvidersAnnotator.MessageCount
+- ADSBProvidersAnnotator.NACP
+- ADSBProvidersAnnotator.NACV
+- ADSBProvidersAnnotator.NICBarometric
+- ADSBProvidersAnnotator.NavAltitudeMCP
+- ADSBProvidersAnnotator.NavModes
+- ADSBProvidersAnnotator.NavQNH (hPa)
+- ADSBProvidersAnnotator.NavigationIntegrityCategory
+- ADSBProvidersAnnotator.RSSISignalPowerdBm
+- ADSBProvidersAnnotator.RadiusOfContainment
+- ADSBProvidersAnnotator.Registration
+- ADSBProvidersAnnotator.SDA
+- ADSBProvidersAnnotator.SIL
+- ADSBProvidersAnnotator.SILType
+- ADSBProvidersAnnotator.SPI
+- ADSBProvidersAnnotator.Seen (seconds)
+- ADSBProvidersAnnotator.SeenPosition (seconds)
+- ADSBProvidersAnnotator.Source
+- ADSBProvidersAnnotator.Squawk
+- ADSBProvidersAnnotator.Track
+- ADSBProvidersAnnotator.Type
+- ADSBProvidersAnnotator.Version

@@ -335,6 +335,125 @@
         "APIKey"
       ]
     },
+    "ADSBProvider": {
+      "properties": {
+        "Name": {
+          "type": "string",
+          "enum": [
+            "tar1090",
+            "adsb.lol",
+            "airplanes.live",
+            "adsb.fi"
+          ],
+          "description": "Which service this is: tar1090 (your own), adsb.lol, airplanes.live or adsb.fi."
+        },
+        "URL": {
+          "type": "string",
+          "description": "Base URL. Required for tar1090; the others have their public address."
+        },
+        "APIKey": {
+          "type": "string",
+          "description": "Key to send, if you have one. An adsb.lol feeder key raises its daily limit from 500 to 7,200."
+        },
+        "APIKeyHeader": {
+          "type": "string",
+          "description": "Header the key is sent in. Unset means x-api-key."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Name"
+      ],
+      "description": "ADSBProvider is one place to look an aircraft up."
+    },
+    "ADSBProvidersAnnotator": {
+      "properties": {
+        "Providers": {
+          "items": {
+            "$ref": "#/$defs/ADSBProvider"
+          },
+          "type": "array",
+          "description": "Where to look up an aircraft, in order, until one has its position. tar1090 is your own receiver; adsb.lol, airplanes.live and adsb.fi are free services with their own terms (see THIRD_PARTY_DATA.md). airplanes.live may only answer people who feed it."
+        },
+        "ReferenceGeolocation": {
+          "type": "string",
+          "description": "Geolocation to use for distance calculations (LAT,LON)."
+        },
+        "SelectedFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only provide these fields to future steps.",
+          "examples": [
+            [
+              "ACARSProcessor.AircraftAltitudeFeet",
+              "ACARSProcessor.AircraftBarometerAltitudeFeet",
+              "ACARSProcessor.AircraftBarometerAltitudeRateFeet",
+              "ACARSProcessor.AircraftDistanceKm",
+              "ACARSProcessor.AircraftDistanceMi",
+              "ACARSProcessor.AircraftDistanceNm",
+              "ACARSProcessor.AircraftGeolocation",
+              "ACARSProcessor.AircraftLatitude",
+              "ACARSProcessor.AircraftLongitude",
+              "ADSBProvidersAnnotator.AircraftDescription",
+              "ADSBProvidersAnnotator.AircraftDistanceKm",
+              "ADSBProvidersAnnotator.AircraftDistanceMi",
+              "ADSBProvidersAnnotator.AircraftDistanceNm",
+              "ADSBProvidersAnnotator.AircraftGeolocation",
+              "ADSBProvidersAnnotator.AircraftGeolocationLatitude",
+              "ADSBProvidersAnnotator.AircraftGeolocationLongitude",
+              "ADSBProvidersAnnotator.AircraftManufactureYear",
+              "ADSBProvidersAnnotator.AircraftOwnerOperator",
+              "ADSBProvidersAnnotator.AircraftType",
+              "ADSBProvidersAnnotator.Alert",
+              "ADSBProvidersAnnotator.AltimeterBarometerFeet",
+              "ADSBProvidersAnnotator.AltimeterBarometerRateFeet",
+              "ADSBProvidersAnnotator.AltimeterGeometricFeet",
+              "ADSBProvidersAnnotator.Callsign",
+              "ADSBProvidersAnnotator.Category",
+              "ADSBProvidersAnnotator.Credit",
+              "ADSBProvidersAnnotator.DirectionFromReceiverDegrees",
+              "ADSBProvidersAnnotator.DistanceFromReceiverNm",
+              "ADSBProvidersAnnotator.Emergency",
+              "ADSBProvidersAnnotator.GVA",
+              "ADSBProvidersAnnotator.GroundSpeedKnots",
+              "ADSBProvidersAnnotator.Hex",
+              "ADSBProvidersAnnotator.Latitude",
+              "ADSBProvidersAnnotator.Longitude",
+              "ADSBProvidersAnnotator.MessageCount",
+              "ADSBProvidersAnnotator.NACP",
+              "ADSBProvidersAnnotator.NACV",
+              "ADSBProvidersAnnotator.NICBarometric",
+              "ADSBProvidersAnnotator.NavAltitudeMCP",
+              "ADSBProvidersAnnotator.NavModes",
+              "ADSBProvidersAnnotator.NavQNH",
+              "ADSBProvidersAnnotator.NavigationIntegrityCategory",
+              "ADSBProvidersAnnotator.RSSISignalPowerdBm",
+              "ADSBProvidersAnnotator.RadiusOfContainment",
+              "ADSBProvidersAnnotator.Registration",
+              "ADSBProvidersAnnotator.SDA",
+              "ADSBProvidersAnnotator.SIL",
+              "ADSBProvidersAnnotator.SILType",
+              "ADSBProvidersAnnotator.SPI",
+              "ADSBProvidersAnnotator.Seen",
+              "ADSBProvidersAnnotator.SeenPosition",
+              "ADSBProvidersAnnotator.Source",
+              "ADSBProvidersAnnotator.Squawk",
+              "ADSBProvidersAnnotator.Track",
+              "ADSBProvidersAnnotator.Type",
+              "ADSBProvidersAnnotator.Version"
+            ]
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Providers"
+      ]
+    },
     "AdditionalConnectionConfig": {
       "properties": {
         "Tag": {
@@ -384,6 +503,10 @@
         "ADSB": {
           "$ref": "#/$defs/ADSBExchangeAnnotator",
           "description": "// Look up geolocation, including distance from a reference point to aircraft, from ADSB-Exchange"
+        },
+        "ADSBProviders": {
+          "$ref": "#/$defs/ADSBProvidersAnnotator",
+          "description": "Look up the aircraft in your tar1090 and in free ADS-B services, in the order you list them."
         }
       },
       "additionalProperties": false,
@@ -779,6 +902,53 @@
               "ADSBExchangeAnnotator.Message",
               "ADSBExchangeAnnotator.ServerProcessingTime",
               "ADSBExchangeAnnotator.TotalAircraftResults",
+              "ADSBProvidersAnnotator.AircraftDescription",
+              "ADSBProvidersAnnotator.AircraftDistanceKm",
+              "ADSBProvidersAnnotator.AircraftDistanceMi",
+              "ADSBProvidersAnnotator.AircraftDistanceNm",
+              "ADSBProvidersAnnotator.AircraftGeolocation",
+              "ADSBProvidersAnnotator.AircraftGeolocationLatitude",
+              "ADSBProvidersAnnotator.AircraftGeolocationLongitude",
+              "ADSBProvidersAnnotator.AircraftManufactureYear",
+              "ADSBProvidersAnnotator.AircraftOwnerOperator",
+              "ADSBProvidersAnnotator.AircraftType",
+              "ADSBProvidersAnnotator.Alert",
+              "ADSBProvidersAnnotator.AltimeterBarometerFeet",
+              "ADSBProvidersAnnotator.AltimeterBarometerRateFeet",
+              "ADSBProvidersAnnotator.AltimeterGeometricFeet",
+              "ADSBProvidersAnnotator.Callsign",
+              "ADSBProvidersAnnotator.Category",
+              "ADSBProvidersAnnotator.Credit",
+              "ADSBProvidersAnnotator.DirectionFromReceiverDegrees",
+              "ADSBProvidersAnnotator.DistanceFromReceiverNm",
+              "ADSBProvidersAnnotator.Emergency",
+              "ADSBProvidersAnnotator.GVA",
+              "ADSBProvidersAnnotator.GroundSpeedKnots",
+              "ADSBProvidersAnnotator.Hex",
+              "ADSBProvidersAnnotator.Latitude",
+              "ADSBProvidersAnnotator.Longitude",
+              "ADSBProvidersAnnotator.MessageCount",
+              "ADSBProvidersAnnotator.NACP",
+              "ADSBProvidersAnnotator.NACV",
+              "ADSBProvidersAnnotator.NICBarometric",
+              "ADSBProvidersAnnotator.NavAltitudeMCP",
+              "ADSBProvidersAnnotator.NavModes",
+              "ADSBProvidersAnnotator.NavQNH",
+              "ADSBProvidersAnnotator.NavigationIntegrityCategory",
+              "ADSBProvidersAnnotator.RSSISignalPowerdBm",
+              "ADSBProvidersAnnotator.RadiusOfContainment",
+              "ADSBProvidersAnnotator.Registration",
+              "ADSBProvidersAnnotator.SDA",
+              "ADSBProvidersAnnotator.SIL",
+              "ADSBProvidersAnnotator.SILType",
+              "ADSBProvidersAnnotator.SPI",
+              "ADSBProvidersAnnotator.Seen",
+              "ADSBProvidersAnnotator.SeenPosition",
+              "ADSBProvidersAnnotator.Source",
+              "ADSBProvidersAnnotator.Squawk",
+              "ADSBProvidersAnnotator.Track",
+              "ADSBProvidersAnnotator.Type",
+              "ADSBProvidersAnnotator.Version",
               "Tar1090Annotator.AircraftDescription",
               "Tar1090Annotator.AircraftDistanceKm",
               "Tar1090Annotator.AircraftDistanceMi",
@@ -1019,6 +1189,53 @@
             "ADSBExchangeAnnotator.Message",
             "ADSBExchangeAnnotator.ServerProcessingTime",
             "ADSBExchangeAnnotator.TotalAircraftResults",
+            "ADSBProvidersAnnotator.AircraftDescription",
+            "ADSBProvidersAnnotator.AircraftDistanceKm",
+            "ADSBProvidersAnnotator.AircraftDistanceMi",
+            "ADSBProvidersAnnotator.AircraftDistanceNm",
+            "ADSBProvidersAnnotator.AircraftGeolocation",
+            "ADSBProvidersAnnotator.AircraftGeolocationLatitude",
+            "ADSBProvidersAnnotator.AircraftGeolocationLongitude",
+            "ADSBProvidersAnnotator.AircraftManufactureYear",
+            "ADSBProvidersAnnotator.AircraftOwnerOperator",
+            "ADSBProvidersAnnotator.AircraftType",
+            "ADSBProvidersAnnotator.Alert",
+            "ADSBProvidersAnnotator.AltimeterBarometerFeet",
+            "ADSBProvidersAnnotator.AltimeterBarometerRateFeet",
+            "ADSBProvidersAnnotator.AltimeterGeometricFeet",
+            "ADSBProvidersAnnotator.Callsign",
+            "ADSBProvidersAnnotator.Category",
+            "ADSBProvidersAnnotator.Credit",
+            "ADSBProvidersAnnotator.DirectionFromReceiverDegrees",
+            "ADSBProvidersAnnotator.DistanceFromReceiverNm",
+            "ADSBProvidersAnnotator.Emergency",
+            "ADSBProvidersAnnotator.GVA",
+            "ADSBProvidersAnnotator.GroundSpeedKnots",
+            "ADSBProvidersAnnotator.Hex",
+            "ADSBProvidersAnnotator.Latitude",
+            "ADSBProvidersAnnotator.Longitude",
+            "ADSBProvidersAnnotator.MessageCount",
+            "ADSBProvidersAnnotator.NACP",
+            "ADSBProvidersAnnotator.NACV",
+            "ADSBProvidersAnnotator.NICBarometric",
+            "ADSBProvidersAnnotator.NavAltitudeMCP",
+            "ADSBProvidersAnnotator.NavModes",
+            "ADSBProvidersAnnotator.NavQNH",
+            "ADSBProvidersAnnotator.NavigationIntegrityCategory",
+            "ADSBProvidersAnnotator.RSSISignalPowerdBm",
+            "ADSBProvidersAnnotator.RadiusOfContainment",
+            "ADSBProvidersAnnotator.Registration",
+            "ADSBProvidersAnnotator.SDA",
+            "ADSBProvidersAnnotator.SIL",
+            "ADSBProvidersAnnotator.SILType",
+            "ADSBProvidersAnnotator.SPI",
+            "ADSBProvidersAnnotator.Seen",
+            "ADSBProvidersAnnotator.SeenPosition",
+            "ADSBProvidersAnnotator.Source",
+            "ADSBProvidersAnnotator.Squawk",
+            "ADSBProvidersAnnotator.Track",
+            "ADSBProvidersAnnotator.Type",
+            "ADSBProvidersAnnotator.Version",
             "Tar1090Annotator.AircraftDescription",
             "Tar1090Annotator.AircraftDistanceKm",
             "Tar1090Annotator.AircraftDistanceMi",

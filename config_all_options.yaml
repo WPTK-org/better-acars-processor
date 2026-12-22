@@ -459,6 +459,102 @@ Steps:
                 - ADSBExchangeAnnotator.Message
                 - ADSBExchangeAnnotator.ServerProcessingTime
                 - ADSBExchangeAnnotator.TotalAircraftResults
+        # Look up the aircraft in your tar1090 and in free ADS-B services, in the order you list them.
+        ADSBProviders:
+            # Where to look up an aircraft, in order, until one has its position. tar1090 is your own receiver; adsb.lol, airplanes.live and adsb.fi are free services with their own terms (see THIRD_PARTY_DATA.md). airplanes.live may only answer people who feed it.
+            Providers:
+                - # Which service this is: tar1090 (your own), adsb.lol, airplanes.live or adsb.fi.
+                  Name: tar1090
+                  # Base URL. Required for tar1090; the others have their public address.
+                  URL: http://tar1090/
+                  # Key to send, if you have one. An adsb.lol feeder key raises its daily limit from 500 to 7,200.
+                  APIKey: ""
+                  # Header the key is sent in. Unset means x-api-key.
+                  APIKeyHeader: ""
+                - # Which service this is: tar1090 (your own), adsb.lol, airplanes.live or adsb.fi.
+                  Name: adsb.lol
+                  # Base URL. Required for tar1090; the others have their public address.
+                  URL: ""
+                  # Key to send, if you have one. An adsb.lol feeder key raises its daily limit from 500 to 7,200.
+                  APIKey: ""
+                  # Header the key is sent in. Unset means x-api-key.
+                  APIKeyHeader: ""
+                - # Which service this is: tar1090 (your own), adsb.lol, airplanes.live or adsb.fi.
+                  Name: airplanes.live
+                  # Base URL. Required for tar1090; the others have their public address.
+                  URL: ""
+                  # Key to send, if you have one. An adsb.lol feeder key raises its daily limit from 500 to 7,200.
+                  APIKey: ""
+                  # Header the key is sent in. Unset means x-api-key.
+                  APIKeyHeader: ""
+                - # Which service this is: tar1090 (your own), adsb.lol, airplanes.live or adsb.fi.
+                  Name: adsb.fi
+                  # Base URL. Required for tar1090; the others have their public address.
+                  URL: ""
+                  # Key to send, if you have one. An adsb.lol feeder key raises its daily limit from 500 to 7,200.
+                  APIKey: ""
+                  # Header the key is sent in. Unset means x-api-key.
+                  APIKeyHeader: ""
+            # Geolocation to use for distance calculations (LAT,LON).
+            ReferenceGeolocation: 35.6244416,139.7753782
+            # Only provide these fields to future steps.
+            SelectedFields:
+                - ACARSProcessor.AircraftAltitudeFeet
+                - ACARSProcessor.AircraftBarometerAltitudeFeet
+                - ACARSProcessor.AircraftBarometerAltitudeRateFeet
+                - ACARSProcessor.AircraftDistanceKm
+                - ACARSProcessor.AircraftDistanceMi
+                - ACARSProcessor.AircraftDistanceNm
+                - ACARSProcessor.AircraftGeolocation
+                - ACARSProcessor.AircraftLatitude
+                - ACARSProcessor.AircraftLongitude
+                - ADSBProvidersAnnotator.AircraftDescription
+                - ADSBProvidersAnnotator.AircraftDistanceKm
+                - ADSBProvidersAnnotator.AircraftDistanceMi
+                - ADSBProvidersAnnotator.AircraftDistanceNm
+                - ADSBProvidersAnnotator.AircraftGeolocation
+                - ADSBProvidersAnnotator.AircraftGeolocationLatitude
+                - ADSBProvidersAnnotator.AircraftGeolocationLongitude
+                - ADSBProvidersAnnotator.AircraftManufactureYear
+                - ADSBProvidersAnnotator.AircraftOwnerOperator
+                - ADSBProvidersAnnotator.AircraftType
+                - ADSBProvidersAnnotator.Alert
+                - ADSBProvidersAnnotator.AltimeterBarometerFeet
+                - ADSBProvidersAnnotator.AltimeterBarometerRateFeet
+                - ADSBProvidersAnnotator.AltimeterGeometricFeet
+                - ADSBProvidersAnnotator.Callsign
+                - ADSBProvidersAnnotator.Category
+                - ADSBProvidersAnnotator.Credit
+                - ADSBProvidersAnnotator.DirectionFromReceiverDegrees
+                - ADSBProvidersAnnotator.DistanceFromReceiverNm
+                - ADSBProvidersAnnotator.Emergency
+                - ADSBProvidersAnnotator.GVA
+                - ADSBProvidersAnnotator.GroundSpeedKnots
+                - ADSBProvidersAnnotator.Hex
+                - ADSBProvidersAnnotator.Latitude
+                - ADSBProvidersAnnotator.Longitude
+                - ADSBProvidersAnnotator.MessageCount
+                - ADSBProvidersAnnotator.NACP
+                - ADSBProvidersAnnotator.NACV
+                - ADSBProvidersAnnotator.NICBarometric
+                - ADSBProvidersAnnotator.NavAltitudeMCP
+                - ADSBProvidersAnnotator.NavModes
+                - ADSBProvidersAnnotator.NavQNH
+                - ADSBProvidersAnnotator.NavigationIntegrityCategory
+                - ADSBProvidersAnnotator.RSSISignalPowerdBm
+                - ADSBProvidersAnnotator.RadiusOfContainment
+                - ADSBProvidersAnnotator.Registration
+                - ADSBProvidersAnnotator.SDA
+                - ADSBProvidersAnnotator.SIL
+                - ADSBProvidersAnnotator.SILType
+                - ADSBProvidersAnnotator.SPI
+                - ADSBProvidersAnnotator.Seen
+                - ADSBProvidersAnnotator.SeenPosition
+                - ADSBProvidersAnnotator.Source
+                - ADSBProvidersAnnotator.Squawk
+                - ADSBProvidersAnnotator.Track
+                - ADSBProvidersAnnotator.Type
+                - ADSBProvidersAnnotator.Version
       # Send the message to one or more receivers in this step
       Send:
         # Send messages to a Discord channel using a webhook created from that channel.

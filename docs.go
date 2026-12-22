@@ -56,6 +56,14 @@ func GenerateDocs() (updated bool) {
 		{R: 255, G: 0, B: 0},
 	}
 
+	// The order to try them in, with your own receiver first.
+	defaultConfig.Steps[0].Annotate.ADSBProviders.Providers = []ADSBProvider{
+		{Name: providerTar1090, URL: "http://tar1090/"},
+		{Name: "adsb.lol"},
+		{Name: "airplanes.live"},
+		{Name: "adsb.fi"},
+	}
+
 	// You can select fields on ACARS JSON feeders
 	ac := &defaultConfig.ACARSProcessorSettings.ACARSHub
 	ac.ACARS.SelectedFields = ac.ACARS.GetDefaultFields()

@@ -20,6 +20,10 @@ The tagged commit must be on `main`. Release notes are in
   Exchange is asked about the same aircraft once in 30 seconds, whether or not
   it knew it, and tar1090's list is read at most once a second. A failed
   request is not remembered. A position can therefore be up to that old.
+- New, off unless set: `Annotate.ADSBProviders` looks an aircraft up in your
+  tar1090 and in adsb.lol, airplanes.live and adsb.fi, in the order you list
+  them. These are outside services: the tail code or ICAO address is sent to
+  them. Read their terms in [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md).
 
 ## Unreleased: one message path
 

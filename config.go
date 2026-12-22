@@ -421,6 +421,8 @@ type AnnotateStep struct {
 	Tar1090 Tar1090Annotator
 	// 	// Look up geolocation, including distance from a reference point to aircraft, from ADSB-Exchange
 	ADSB ADSBExchangeAnnotator
+	// Look up the aircraft in your tar1090 and in free ADS-B services, in the order you list them.
+	ADSBProviders ADSBProvidersAnnotator
 }
 
 // PublicPosting marks a receiver that anyone can read.

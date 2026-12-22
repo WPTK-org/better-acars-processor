@@ -147,7 +147,7 @@ func outboundID(id string) string {
 
 // The annotators, in the order they run. A new one is added here.
 func (as *AnnotateStep) modules() []Annotator {
-	return []Annotator{&as.ADSB, &as.Tar1090}
+	return []Annotator{&as.ADSB, &as.Tar1090, &as.ADSBProviders}
 }
 
 func (as AnnotateStep) Annotate(s *store, m APMessage) APMessage {
