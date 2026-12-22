@@ -41,7 +41,7 @@ GoReleaser version (from `release.yaml`) give the same bytes. The build time in
 
 ```bash
 git checkout v3.0.0
-goreleaser release --clean --skip=publish
+GORELEASER_CURRENT_TAG=v3.0.0 goreleaser release --clean --skip=publish
 diff <(sort dist/SHA256SUMS) <(sort /path/to/downloaded/SHA256SUMS)
 ```
 
