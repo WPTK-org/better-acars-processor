@@ -260,3 +260,29 @@ func TestTar1090PunctuationTailMatchesNothing(t *testing.T) {
 		t.Errorf("matched an aircraft without a registration, squawk %v", got)
 	}
 }
+
+// tar1090 is matched by ICAO address first, which needs no registration, then
+// by registration.
+func TestTar1090MatchesByICAOAddress(t *testing.T) {
+	f := serveJSON(t, `{"aircraft":[{"r":"N00001","hex":"def002","squawk":"1111"},{"hex":"abc001","squawk":"2222"}]}`)
+	for name, tc := range map[string]struct {
+		tail, icao string
+		want       any
+	}{
+		"address over registration": {"N00001", "ABC001", "2222"},
+		"address alone":             {"", "ABC001", "2222"},
+		"unknown address":           {"N00001", "AAAAAA", "1111"},
+		"neither":                   {"", "AAAAAA", nil},
+	} {
+		m, err := Tar1090Annotator{URL: f.URL}.Annotate(APMessage{
+			ACARSProcessorPrefix + "TailCode": tc.tail,
+			ACARSProcessorPrefix + "ICAO":     tc.icao,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := m["Tar1090Annotator.Squawk"]; got != tc.want {
+			t.Errorf("%s: squawk %v, want %v", name, got, tc.want)
+		}
+	}
+}

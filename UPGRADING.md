@@ -38,6 +38,9 @@ The tagged commit must be on `main`. Release notes are in
   `XID`, `X25`) are listed last, so they are what a long message loses.
 - Discord `EmbedColorGradientField`: any numeric field works, values are
   clamped to 1 to 100, and 0 counts as a value.
+- tar1090 finds an aircraft by `ACARSProcessor.ICAO` first, then by tail code.
+  If `ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields` is set, add
+  `ACARSProcessor.ICAO` to it.
 - Annotators: `AircraftDistanceNm` is new, so `AboveDistanceNm` and
   `BelowDistanceNm` now filter. If `SelectedFields` is set on an annotator or a
   filter step, add `ACARSProcessor.AircraftDistanceNm` to it.
