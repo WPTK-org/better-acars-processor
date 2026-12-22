@@ -1,0 +1,93 @@
+package filters_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
+)
+
+// Each module that ran has a row with its result and time.
+func TestFilterRowsPerModule(t *testing.T) {
+	step := filters.FilterStep{
+		Builtin:  filters.BuiltinFilter{MinTextLength: 3},
+		Cooldown: filters.CooldownFilter{Seconds: 60},
+	}
+	step.InitMemory()
+	m := core.APMessage{p + "MessageText": "MADE UP", p + "TailCode": "N00001"}
+	var rows []core.TraceRow
+	if _, filtered, _, _ := step.RunTraced(nil, m, core.Sighting{}, &rows); filtered {
+		t.Fatal("the first message was filtered")
+	}
+	if len(rows) != 2 || rows[0].Module != "BuiltinFilter" || rows[1].Module != "CooldownFilter" {
+		t.Fatalf("rows %+v", rows)
+	}
+	for _, row := range rows {
+		if row.Kind != core.KindFilter || row.Result != core.ResultPassed || row.Ms == nil {
+			t.Errorf("row %+v", row)
+		}
+	}
+	// The second is dropped by the cooldown, which says what it counted.
+	rows = nil
+	name, filtered, _, _ := step.RunTraced(nil, m, core.Sighting{}, &rows)
+	if !filtered || len(rows) != 2 || rows[1].Result != core.ResultFiltered || !strings.EqualFold(rows[1].Detail, "N00001") {
+		t.Fatalf("filtered %v, rows %+v", filtered, rows)
+	}
+	if strings.Contains(name, "MinTextLength") {
+		t.Errorf("the name is %q", name)
+	}
+}
+
+// What Unless keeps is marked rescued, with the option that would have dropped it.
+func TestFilterRowRescued(t *testing.T) {
+	step := filters.FilterStep{
+		Builtin: filters.BuiltinFilter{MinTextLength: 30},
+		Unless:  &filters.BuiltinFilter{TailCode: "N00001"},
+	}
+	var rows []core.TraceRow
+	_, filtered, sure, _ := step.RunTraced(nil, core.APMessage{p + "MessageText": "MADE UP", p + "TailCode": "N00001"}, core.Sighting{}, &rows)
+	if filtered || sure || len(rows) != 1 {
+		t.Fatalf("filtered %v, sure %v, rows %+v", filtered, sure, rows)
+	}
+	if r := rows[0]; !r.Rescued || r.Result != core.ResultPassed || r.Option != "MinTextLength" || r.Detail != "1 conditions" {
+		t.Errorf("row %+v", r)
+	}
+}
+
+// A check that could not be made is marked, and the message goes on.
+func TestFilterRowUnchecked(t *testing.T) {
+	step := filters.FilterStep{Builtin: filters.BuiltinFilter{AboveSignaldB: new(-30.0)}}
+	var rows []core.TraceRow
+	_, filtered, sure, _ := step.RunTraced(nil, core.APMessage{}, core.Sighting{}, &rows)
+	if filtered || sure || len(rows) != 1 || !rows[0].Unchecked {
+		t.Errorf("filtered %v, sure %v, rows %+v", filtered, sure, rows)
+	}
+}
+
+// A model's verdict is cleaned and cut, and says it was turned around.
+func TestLLMFilterRow(t *testing.T) {
+	s := testutil.LLMEnv(t, core.LLMSettings{})
+	reply := `{"interesting": true, "score": 80, "category": "crew", "reason": "` + strings.Repeat("x", 300) + `\u0007bell"}`
+	step := filters.FilterStep{LLM: testutil.LLMFilter(testutil.FakeModel(t, reply).URL)}
+	step.LLM.Invert = true
+	var rows []core.TraceRow
+	_, filtered, _, err := step.RunTraced(s, testutil.ReceivedMessage(), core.Sighting{}, &rows)
+	if err != nil || !filtered || len(rows) != 1 {
+		t.Fatalf("filtered %v, error %v, rows %+v", filtered, err, rows)
+	}
+	if r := rows[0]; !r.Inverted || len([]rune(r.Detail)) > core.RemoteTextLimit || strings.Contains(r.Detail, "_INVERTED_") || strings.ContainsRune(r.Detail, 7) {
+		t.Errorf("row %+v", r)
+	}
+}
+
+// The reason a message was too like an earlier one has no option name in it.
+func TestSimilarityDetailIsPlain(t *testing.T) {
+	testutil.NewTestDB(t)
+	storeACARS(t, "PLEASE SEND THE GATE")
+	_, reason, err := similarity(10, false).FilterSimilarAPMessage(text("PLEASE SEND THE GATE"))
+	if err != nil || !strings.Contains(reason, "similar to a previous message") || strings.Contains(reason, "BuiltinFilter") {
+		t.Errorf("reason %q, error %v", reason, err)
+	}
+}

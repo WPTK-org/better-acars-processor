@@ -346,36 +346,64 @@ func CheckFilter(b BuiltinFilter) (errs []error) {
 // The fields of a filter that say how checks behave; the others are checks.
 var filterSettings = map[string]bool{"FilterOnFailure": true, "Invert": true, "InvertResult": true}
 
-// Filter returns true if a message is to be dropped.
-func (f BuiltinFilter) Filter(_ *core.Store, m core.APMessage) (filterThisMessage bool, reason string, errs error) {
-	filterThisMessage, _, reason, errs = f.evaluate(m)
-	return filterThisMessage, reason, errs
+// BuiltinResult is what the options of a BuiltinFilter made of a message.
+type BuiltinResult struct {
+	// The message is to be dropped.
+	Filtered bool
+	// Some option could not be checked.
+	Unchecked bool
+	// The first option that filtered the message, with a plain phrase about the
+	// value (or ""). Both are "" when InvertedResult is set: what filtered the
+	// message is that no option did.
+	Option, Detail string
+	// Every option's answer was turned around (Invert), or the whole result was
+	// (InvertResult).
+	Inverted, InvertedResult bool
 }
 
-// evaluate is Filter. unchecked means some option could not be checked.
-func (f BuiltinFilter) evaluate(m core.APMessage) (filterThisMessage, unchecked bool, reason string, errs error) {
+// Reason is the result in words for a log line: the option, what is plain
+// about it, and what was turned around.
+func (r BuiltinResult) Reason() string {
+	reason := r.Option
+	if r.Detail != "" {
+		reason += ": " + r.Detail
+	}
+	if r.Inverted {
+		reason += " (inverted)"
+	}
+	if r.InvertedResult {
+		reason += " (result inverted)"
+	}
+	return strings.TrimSpace(reason)
+}
+
+// Filter returns true if a message is to be dropped.
+func (f BuiltinFilter) Filter(_ *core.Store, m core.APMessage) (filterThisMessage bool, reason string, errs error) {
+	result, errs := f.evaluate(m)
+	return result.Filtered, result.Reason(), errs
+}
+
+// evaluate is Filter, with the result as a struct.
+func (f BuiltinFilter) evaluate(m core.APMessage) (result BuiltinResult, errs error) {
 	// Whether an option that could be checked filters the message.
 	var failed bool
-	configuredFields := NonZeroFields(f)
-	var reasons []string
-	var inverted string
-	var filterResult bool
-	for _, field := range configuredFields {
+	for _, field := range NonZeroFields(f) {
 		// These are not functions but settings, so we skip them
 		if filterSettings[field] {
 			continue
 		}
+		var filterResult bool
+		var detail string
 		if _, ok := BuiltinFilterFunctions[field]; !ok {
 			errs = errors.Join(errs, fmt.Errorf("%s: tried to call %s but it is not a built-in filter function", f.Name(), field))
-			filterThisMessage = filterThisMessage || f.FilterOnFailure
-			unchecked = true
+			filterResult = f.FilterOnFailure
+			result.Unchecked = true
 		} else {
 			var err error
-			var filterReason string
-			filterResult, filterReason, err = BuiltinFilterFunctions[field](f, m)
+			filterResult, detail, err = BuiltinFilterFunctions[field](f, m)
 			if err != nil {
-				filterResult = f.FilterOnFailure
-				unchecked = true
+				filterResult, detail = f.FilterOnFailure, ""
+				result.Unchecked = true
 				// Missing data is normal, so it is not reported.
 				if !errors.Is(err, core.ErrNoData) {
 					errs = errors.Join(errs, err)
@@ -383,23 +411,24 @@ func (f BuiltinFilter) evaluate(m core.APMessage) (filterThisMessage, unchecked 
 			} else {
 				if f.Invert {
 					filterResult = !filterResult
-					inverted = "_INVERTED_"
+					result.Inverted = true
 				}
 				failed = failed || filterResult
 			}
-			filterThisMessage = filterThisMessage || filterResult
-			if filterReason == "" {
-				reasons = append(reasons, field)
-			} else {
-				reasons = append(reasons, fmt.Sprintf("%s:%s", field, filterReason))
+		}
+		if filterResult {
+			result.Filtered = true
+			if result.Option == "" {
+				result.Option, result.Detail = field, core.CleanRemoteText(detail)
 			}
 		}
 	}
 	if f.InvertResult {
-		inverted += "_RESULT_INVERTED_"
-		filterThisMessage = !failed && (!unchecked || f.FilterOnFailure)
+		result.InvertedResult = true
+		result.Filtered = !failed && (!result.Unchecked || f.FilterOnFailure)
+		result.Option, result.Detail = "", ""
 	}
-	return filterThisMessage, unchecked, strings.Join(reasons, ",") + inverted, errs
+	return result, errs
 }
 
 var (
@@ -763,7 +792,7 @@ func (d BuiltinFilter) FilterSimilarAPMessage(m core.APMessage) (filter bool, re
 			continue
 		}
 		// Message is too similar, filter it out
-		return true, fmt.Sprintf("%s: message is %d%% similar to a previous message", d.Name(), pctSimilar), nil
+		return true, fmt.Sprintf("message is %d%% similar to a previous message", pctSimilar), nil
 	}
 	return false, "", nil
 }
