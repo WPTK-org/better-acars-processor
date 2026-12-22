@@ -166,6 +166,18 @@ The tagged commit must be on `main`. Release notes are in
 - Message text is cleaned when it is received: line endings become `\n`, other
   control characters are removed and space at both ends is trimmed.
 
+- Renamed fields. Messages carry both names until the release after v3.0, and a
+  `SelectedFields` list with an old name still selects the field, so move
+  templates and lists to the new names:
+
+  | Old | New |
+  | --- | --- |
+  | `ACARSProcessor.SignalLeveldBm` | `ACARSProcessor.SignalLeveldB` |
+  | `Tar1090Annotator.GsFIXME` | `Tar1090Annotator.GroundSpeedKnots` |
+  | `Tar1090Annotator.NICFIXME` | `Tar1090Annotator.NavigationIntegrityCategory` |
+  | `Tar1090Annotator.RCFIXME` | `Tar1090Annotator.RadiusOfContainment` |
+  | `ADSBExchangeAnnotator.Aircraft.[0].NavAltimeterSettinghPa` | `...NavAltimeterSettingHPa` |
+
 ## Unreleased: sources, messages and database
 
 ### Connecting

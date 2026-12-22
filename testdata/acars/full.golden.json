@@ -63,6 +63,7 @@
   "ACARSProcessor.Partial": false,
   "ACARSProcessor.PhotosLink": "https://www.flightaware.com/photos/aircraft/N00001",
   "ACARSProcessor.ReceivedAtISO8601": "2025-10-09T08:53:20Z",
+  "ACARSProcessor.SignalLeveldB": -12.5,
   "ACARSProcessor.SignalLeveldBm": -12.5,
   "ACARSProcessor.StationId": "TEST-STATION",
   "ACARSProcessor.Sublabel": "",

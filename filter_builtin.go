@@ -28,8 +28,7 @@ type MessageText struct {
 
 const (
 	fieldWasEmpty = "%s field was empty"
-	// The common field still says dBm; the value is a relative level.
-	signalField = "SignalLeveldBm"
+	signalField   = "SignalLeveldB"
 )
 
 // A filter function returns errNoData when the message does not carry what it

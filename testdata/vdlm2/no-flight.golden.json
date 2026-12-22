@@ -18,6 +18,7 @@
   "ACARSProcessor.Partial": false,
   "ACARSProcessor.PhotosLink": "https://www.flightaware.com/photos/aircraft/N00005",
   "ACARSProcessor.ReceivedAtISO8601": "2025-10-09T08:55:01Z",
+  "ACARSProcessor.SignalLeveldB": -35,
   "ACARSProcessor.SignalLeveldBm": -35,
   "ACARSProcessor.StationId": "TEST-STATION",
   "ACARSProcessor.Sublabel": "",

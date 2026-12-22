@@ -55,7 +55,7 @@ type SingleAircraftPosition struct {
 		Squawk                                        string   `json:"squawk"`
 		Emergency                                     string   `json:"emergency"`
 		EmitterCategory                               string   `json:"category"`
-		NavAltimeterSettinghPa                        float64  `json:"nav_qnh"`
+		NavAltimeterSettingHPa                        float64  `json:"nav_qnh"`
 		NacAltitudeMCP                                float64  `json:"nav_altitude_mcp"`
 		Latitude                                      float64  `json:"lat"`
 		Longitude                                     float64  `json:"lon"`
@@ -147,6 +147,7 @@ func (a ADSBExchangeAnnotator) Annotate(m APMessage) (APMessage, error) {
 	dropAbsent(apm, reflect.TypeOf(pos.Aircraft).Elem(), a.Name()+".Aircraft.[0]", source)
 	position, positionErr := positionFields(a.Name(), a.ReferenceGeolocation, pos.Aircraft[0].Latitude, pos.Aircraft[0].Longitude)
 	apm = MergeAPMessages(apm, position)
+	addOldNames(apm)
 	selectFields(apm, a.SelectedFields)
 	return apm, positionErr
 }

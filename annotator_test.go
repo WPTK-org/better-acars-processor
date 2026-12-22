@@ -325,7 +325,7 @@ func TestDefaultFieldsMatchEmittedKeys(t *testing.T) {
 	} {
 		all := annotate(t, tc.build(nil), tc.body)
 		kept := annotate(t, tc.build(tc.build(nil).GetDefaultFields()), tc.body)
-		for key := range all {
+		for key := range withoutOldNames(all) {
 			if _, ok := kept[key]; !ok {
 				t.Errorf("%s: %s is not in the default fields", name, key)
 			}

@@ -100,7 +100,7 @@ ACARSProcessorSettings:
                 - ACARSProcessor.Partial
                 - ACARSProcessor.PhotosLink
                 - ACARSProcessor.ReceivedAtISO8601
-                - ACARSProcessor.SignalLeveldBm
+                - ACARSProcessor.SignalLeveldB
                 - ACARSProcessor.StationId
                 - ACARSProcessor.Sublabel
                 - ACARSProcessor.TailCode
@@ -138,7 +138,7 @@ ACARSProcessorSettings:
                 - ACARSProcessor.Partial
                 - ACARSProcessor.PhotosLink
                 - ACARSProcessor.ReceivedAtISO8601
-                - ACARSProcessor.SignalLeveldBm
+                - ACARSProcessor.SignalLeveldB
                 - ACARSProcessor.StationId
                 - ACARSProcessor.Sublabel
                 - ACARSProcessor.TailCode
@@ -354,7 +354,7 @@ Steps:
                 - Tar1090Annotator.DistanceFromReceiverNm
                 - Tar1090Annotator.Emergency
                 - Tar1090Annotator.GVA
-                - Tar1090Annotator.GsFIXME
+                - Tar1090Annotator.GroundSpeedKnots
                 - Tar1090Annotator.Hex
                 - Tar1090Annotator.Latitude
                 - Tar1090Annotator.Longitude
@@ -362,12 +362,12 @@ Steps:
                 - Tar1090Annotator.NACP
                 - Tar1090Annotator.NACV
                 - Tar1090Annotator.NICBarometric
-                - Tar1090Annotator.NICFIXME
                 - Tar1090Annotator.NavAltitudeMCP
                 - Tar1090Annotator.NavModes
                 - Tar1090Annotator.NavQNH
-                - Tar1090Annotator.RCFIXME
+                - Tar1090Annotator.NavigationIntegrityCategory
                 - Tar1090Annotator.RSSISignalPowerdBm
+                - Tar1090Annotator.RadiusOfContainment
                 - Tar1090Annotator.Registration
                 - Tar1090Annotator.SDA
                 - Tar1090Annotator.SIL
@@ -413,7 +413,7 @@ Steps:
                 - ADSBExchangeAnnotator.Aircraft.[0].Longitude
                 - ADSBExchangeAnnotator.Aircraft.[0].MLAT
                 - ADSBExchangeAnnotator.Aircraft.[0].NacAltitudeMCP
-                - ADSBExchangeAnnotator.Aircraft.[0].NavAltimeterSettinghPa
+                - ADSBExchangeAnnotator.Aircraft.[0].NavAltimeterSettingHPa
                 - ADSBExchangeAnnotator.Aircraft.[0].NavigationIntegrityCategory
                 - ADSBExchangeAnnotator.Aircraft.[0].NavigationIntegrityCategoryBarometricAltitude
                 - ADSBExchangeAnnotator.Aircraft.[0].NavigationalPositionAccuracy

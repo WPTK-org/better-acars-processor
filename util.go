@@ -99,8 +99,11 @@ func selectFields(m APMessage, selected []string) {
 		return
 	}
 	for field := range m {
-		// Selecting a list selects each of its items.
-		if !slices.Contains(selected, field) && !slices.Contains(selected, listItem.ReplaceAllString(field, "")) {
+		// Selecting a list selects each of its items, and selecting an old name
+		// selects the field that replaced it.
+		old, renamed := renamedFields[field]
+		if !slices.Contains(selected, field) && !slices.Contains(selected, listItem.ReplaceAllString(field, "")) &&
+			!(renamed && slices.Contains(selected, old)) {
 			delete(m, field)
 		}
 	}
@@ -119,4 +122,31 @@ func fieldNames(annotator string, samples ...any) (names []string) {
 	}
 	slices.Sort(names)
 	return slices.Compact(names)
+}
+
+// renamedFields maps a field to the name it had before. Messages carry both, for
+// one release, so that templates and SelectedFields naming the old one work.
+var renamedFields = map[string]string{
+	ACARSProcessorPrefix + "SignalLeveldB":                      ACARSProcessorPrefix + "SignalLeveldBm",
+	"Tar1090Annotator.GroundSpeedKnots":                         "Tar1090Annotator.GsFIXME",
+	"Tar1090Annotator.NavigationIntegrityCategory":              "Tar1090Annotator.NICFIXME",
+	"Tar1090Annotator.RadiusOfContainment":                      "Tar1090Annotator.RCFIXME",
+	"ADSBExchangeAnnotator.Aircraft.[0].NavAltimeterSettingHPa": "ADSBExchangeAnnotator.Aircraft.[0].NavAltimeterSettinghPa",
+}
+
+// addOldNames adds each renamed field of m under its old name too.
+func addOldNames(m APMessage) {
+	for name, old := range renamedFields {
+		if value, ok := m[name]; ok {
+			m[old] = value
+		}
+	}
+}
+
+// withoutOldNames removes the old names, which are not offered for new use.
+func withoutOldNames(m APMessage) APMessage {
+	for _, old := range renamedFields {
+		delete(m, old)
+	}
+	return m
 }

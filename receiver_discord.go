@@ -251,6 +251,12 @@ func (d DiscordReceiver) Send(m APMessage) error {
 		keys = append(keys, k)
 	}
 
+	// A renamed field is in the message twice; list it once.
+	for name, old := range renamedFields {
+		if _, both := m[name]; both {
+			keys = slices.DeleteFunc(keys, func(k string) bool { return k == old })
+		}
+	}
 	sort.Strings(keys)
 	buff := bytes.Buffer{}
 	var embeds []DiscordEmbed

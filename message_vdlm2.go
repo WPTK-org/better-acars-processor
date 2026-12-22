@@ -16,7 +16,7 @@ func (v VDLM2Message) Name() string {
 }
 
 func (v VDLM2Message) GetDefaultFields() APMessage {
-	return VDLM2Message{}.Prepare()
+	return withoutOldNames(VDLM2Message{}.Prepare())
 }
 
 // This is the format VDLM2Hub sends
@@ -85,7 +85,7 @@ type VDLM2Message struct {
 		HDRBitsFixed         int     `json:"hdr_bits_fixed"`
 		NoiseLevel           float64 `json:"noise_level" ap:"NoiseLevel"`
 		OctetsCorrectedByFEC int     `json:"octets_corrected_by_fec"`
-		SignalLevel          float64 `json:"sig_level" ap:"SignalLeveldBm"`
+		SignalLevel          float64 `json:"sig_level" ap:"SignalLeveldB"`
 		Station              string  `json:"station" ap:"StationId"`
 		Timestamp            struct {
 			UnixTimestamp int64 `json:"sec" ap:"UnixTimestamp"`
@@ -166,6 +166,7 @@ func (v VDLM2Message) Prepare() (result APMessage) {
 	result[ACARSProcessorPrefix+"FrequencyMHz"] = float64(v.VDL2.FrequencyHz) / 1000000
 	result[ACARSProcessorPrefix+"MessageNumber"] = v.VDL2.AVLC.ACARS.MessageNumber + v.VDL2.AVLC.ACARS.MessageNumberSequence
 
+	addOldNames(result)
 	selectFields(result, config.ACARSProcessorSettings.ACARSHub.VDLM2.SelectedFields)
 	return result
 }

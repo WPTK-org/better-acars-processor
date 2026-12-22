@@ -18,7 +18,7 @@ type APMessageQeueueItem struct {
 }
 
 func (ac ACARSConnectionConfig) GetDefaultFields() (s []string) {
-	a := ACARSMessage{}.Prepare()
+	a := ACARSMessage{}.GetDefaultFields()
 	for f := range a {
 		s = append(s, f)
 	}
@@ -27,7 +27,7 @@ func (ac ACARSConnectionConfig) GetDefaultFields() (s []string) {
 }
 
 func (vc VDLM2ConnectionConfig) GetDefaultFields() (s []string) {
-	v := VDLM2Message{}.Prepare()
+	v := VDLM2Message{}.GetDefaultFields()
 	for f := range v {
 		s = append(s, f)
 	}

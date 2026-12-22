@@ -18,6 +18,7 @@
   "ACARSProcessor.Partial": false,
   "ACARSProcessor.PhotosLink": "",
   "ACARSProcessor.ReceivedAtISO8601": "2025-10-09T08:55:03Z",
+  "ACARSProcessor.SignalLeveldB": -30,
   "ACARSProcessor.SignalLeveldBm": -30,
   "ACARSProcessor.StationId": "TEST-STATION",
   "ACARSProcessor.Sublabel": "",

@@ -14,7 +14,7 @@ func (a ACARSMessage) Name() string {
 }
 
 func (a ACARSMessage) GetDefaultFields() APMessage {
-	return ACARSMessage{}.Prepare()
+	return withoutOldNames(ACARSMessage{}.Prepare())
 }
 
 // This is the format ACARSHub sends for ACARS messages
@@ -35,7 +35,7 @@ type ACARSMessage struct {
 	FrequencyMHz float64 `json:"freq" ap:"FrequencyMHz"`
 	Channel      int     `json:"channel"`
 	ErrorCode    int     `json:"error"`
-	SignaldBm    float64 `json:"level" ap:"SignalLeveldBm"`
+	SignaldBm    float64 `json:"level" ap:"SignalLeveldB"`
 	Timestamp    float64 `json:"timestamp"`
 	App          struct {
 		Name               string `json:"name"`
@@ -124,6 +124,7 @@ func (a ACARSMessage) Prepare() (result APMessage) {
 	_ = json.Unmarshal([]byte(a.Libacars), &libacars)
 	result[ACARSProcessorPrefix+"ARINC622"] = string(libacars.ARINC622)
 
+	addOldNames(result)
 	selectFields(result, config.ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields)
 	return result
 }

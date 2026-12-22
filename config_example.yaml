@@ -20,7 +20,7 @@ ACARSProcessorSettings:
         - ACARSProcessor.ImageLink
         - ACARSProcessor.MessageText
         - ACARSProcessor.PhotosLink
-        - ACARSProcessor.SignalLeveldBm
+        - ACARSProcessor.SignalLeveldB
         - ACARSProcessor.TailCode
         - ACARSProcessor.ThumbnailLink
         - ACARSProcessor.TrackingLink

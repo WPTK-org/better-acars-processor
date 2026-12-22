@@ -43,7 +43,6 @@ type Tar1090AircraftJSON struct {
 	Aircraft []TJSONAircraft `json:"aircraft,omitempty"`
 }
 
-// The FIXME values are because I don't know what they are
 type TJSONAircraft struct {
 	Hex                        string   `json:"hex,omitempty"`
 	Type                       string   `json:"type,omitempty"`
@@ -62,13 +61,13 @@ type TJSONAircraft struct {
 	NavModes                   []string `json:"nav_modes,omitempty"`
 
 	AltimeterGeometricFeet       float64 `json:"alt_geom,omitempty" ap:"AircraftAltitudeFeet"`
-	GsFIXME                      float64 `json:"gs,omitempty"`
+	GroundSpeedKnots             float64 `json:"gs,omitempty"`
 	Track                        float64 `json:"track,omitempty"`
 	Category                     string  `json:"category,omitempty"`
 	Latitude                     float64 `json:"lat,omitempty"`
 	Longitude                    float64 `json:"lon,omitempty"`
-	NICFIXME                     int64   `json:"nic,omitempty"`
-	RCFIXME                      int64   `json:"rc,omitempty"`
+	NavigationIntegrityCategory  int64   `json:"nic,omitempty"`
+	RadiusOfContainment          int64   `json:"rc,omitempty"`
 	SeenPosition                 float64 `json:"seen_pos,omitempty"`
 	DistanceFromReceiverNm       float64 `json:"r_dst,omitempty"`
 	DirectionFromReceiverDegrees float64 `json:"r_dir,omitempty"`
@@ -210,6 +209,7 @@ func (a Tar1090Annotator) Annotate(m APMessage) (APMessage, error) {
 
 	// Select among what was added here, then merge with the main AP Message
 	added := MergeAPMessages(acinfo, position)
+	addOldNames(added)
 	selectFields(added, a.SelectedFields)
 	return MergeAPMessages(m, added), err
 }
