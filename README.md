@@ -236,7 +236,7 @@ hex digits in `VDL2.AVLC.Destination.Address`:
 to a receiver marked `Public`: not the Airframes flight, flight airline, origin
 or destination,
 and the weather is not taken from a route while any receiver is `Public`. The
-`ADSBdb` route fields are not covered by this.
+`ADSBdb` route fields are not sent to one either.
 
 ## Receivers
 

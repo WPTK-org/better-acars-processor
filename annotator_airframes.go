@@ -319,19 +319,3 @@ func withoutRoute(m APMessage) APMessage {
 	}
 	return without
 }
-
-// forPublic is the message as a receiver that anyone can read may have it:
-// without a looked-up route, and without the rest of what Airframes said unless
-// every Airframes annotator allows posting it again.
-func forPublic(m APMessage) APMessage {
-	for _, step := range config.Steps {
-		if a := step.Annotate.Airframes; a.Enabled && !a.AllowPublicRepost {
-			public := maps.Clone(m)
-			maps.DeleteFunc(public, func(key string, _ any) bool {
-				return strings.HasPrefix(key, AirframesAnnotator{}.Name()+".")
-			})
-			return withoutRoute(public)
-		}
-	}
-	return withoutRoute(m)
-}

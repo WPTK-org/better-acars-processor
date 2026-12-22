@@ -141,8 +141,19 @@ start with `OpenSky` on and a receiver marked `Public`, unless
 adsbdb's [README](https://github.com/mrjackwills/adsbdb) says its flight route
 data is the work of David Taylor, Edinburgh, and Jim Mason, Glasgow, and may
 not be copied, published, or incorporated into other databases without David J
-Taylor's permission. Do not send `ADSBdbAnnotator.Route` fields to a public
-channel or account, or to a service that stores them, without it.
+Taylor's permission.
+
+The program removes the `ADSBdbAnnotator.Route` fields from what it sends to a
+receiver marked `Public: true`, and no setting changes that. The rest is up to
+you, unless you have that permission:
+
+- Mark every receiver that anyone can read `Public: true`. One that is not marked
+  is sent the routes.
+- Do not send the routes to a database or a service that stores messages. Keep
+  them from a receiver with the annotator's `SelectedFields`, which applies to
+  every receiver after it, or with a template that does not name them.
+- The web page and `/events` of `HTTPServer` show the routes, so do not open
+  them to others.
 
 ## Services messages are sent to
 

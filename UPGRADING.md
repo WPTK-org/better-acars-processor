@@ -67,9 +67,9 @@ Everything here is off until you turn it on. See
   refused.
 - `Airframes` sends a `Public` receiver no flight, flight airline, origin or
   destination, and nothing else either unless `AllowPublicRepost` is set.
-  `/api/messages` and `/events` carry none of those four either. A `Filter`'s
-  `SelectedFields` keeps the credit line with any Airframes field it keeps. It
-  gives a route only for a message with a flight number.
+  `/api/messages` and `/events` carry none of those four either. It gives a
+  route only for a message with a flight number. A `Filter`'s `SelectedFields`
+  keeps the credit line with any Airframes field it keeps.
 - `OpenSky` uses its `ClientID` and `ClientSecret` only when `URL` is empty or a
   host of opensky-network.org.
 - The program does not start with `OpenSky` on and a `Public` receiver, unless
@@ -552,9 +552,11 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
 - New, off unless set: `Annotate.Airline` adds the airline's name and the flight
   number as both `DL42` and `DAL42`, from a list built into the program.
 - New, off unless set: `Annotate.ADSBdb` looks up the aircraft and the flight's
-  route at adsbdb.com. Its route data may not be copied or published, so do not
-  send the `ADSBdbAnnotator.Route` fields to a public receiver or into a
-  database.
+  route at adsbdb.com. Its route data may not be copied or published. Receivers
+  marked `Public: true` are not sent the `ADSBdbAnnotator.Route` fields, and no
+  setting changes that; a template naming one finds no value there. Keeping
+  them from receivers not marked `Public`, and from databases and services that
+  store messages, is up to you: see [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md).
 
 ### Outputs
 
@@ -574,8 +576,9 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
 - New receiver `Forward` sends each message as the decoder wrote it to
   `Address`, over TCP or UDP (`Protocol`). It adds `InstanceID` to
   `app.forwarded_by` (`vdl2.app.forwarded_by` for VDLM2) and does not forward a
-  message that already lists it. The whole line is sent, whatever
-  `SelectedFields` says.
+  message that already lists it. acars_router removes that mark, so do not
+  forward to a router this program also reads from. The whole line is sent,
+  whatever `SelectedFields` says.
 - With a `Forward` receiver configured, each saved message also keeps the line
   it came from, in a new `raw_line` column that the first start adds. A message
   saved without it, such as one still waiting from before the upgrade, is not
