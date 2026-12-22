@@ -8,10 +8,14 @@ ARG TARGETARCH
 ARG TARGETVARIANT
 
 WORKDIR /src
+# The modules change less often than the sources, so they get their own layer.
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . ./
 
 # TARGETVARIANT is v7 for linux/arm/v7; GOARM is only read for arm.
-RUN if [ "$TARGETARCH" = arm ]; then export GOARM="${TARGETVARIANT#v}"; fi \
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    if [ "$TARGETARCH" = arm ]; then export GOARM="${TARGETVARIANT#v}"; fi \
     && CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -o /out/better-acars-processor \
         -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" . \
     && mkdir /out/data

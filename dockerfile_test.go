@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -83,6 +84,27 @@ func TestDockerfileCrossCompiles(t *testing.T) {
 	for _, want := range []string{"ARG TARGETOS", "ARG TARGETARCH", "ARG TARGETVARIANT", "GOOS=", "GOARCH=", "GOARM="} {
 		if !strings.Contains(all, want) {
 			t.Errorf("the build stage lacks %q", want)
+		}
+	}
+}
+
+// Editing a source file must not download the modules again, and nothing
+// private or bulky in a checkout goes to the builder.
+func TestDockerfileBuildContext(t *testing.T) {
+	all := strings.Join(dockerStages(t)[0], "\n")
+	download := strings.Index(all, "go mod download")
+	sources := strings.Index(all, "COPY . ")
+	if download < 0 || sources < download {
+		t.Error("the modules are not downloaded before the sources are copied")
+	}
+	ignored, err := os.ReadFile(".dockerignore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Fields(string(ignored))
+	for _, want := range []string{".git", ".env", "config.yaml", "**/*.db*", "dist"} {
+		if !slices.Contains(lines, want) {
+			t.Errorf(".dockerignore lacks %q", want)
 		}
 	}
 }
