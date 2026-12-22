@@ -227,8 +227,21 @@ The tagged commit must be on `main`. Release notes are in
   port (`5550:5550/udp` for UDP). Unset `Transport` is `tcp`, which connects as
   before. ZMQ is not supported.
 - The default host is `acars_router`, ports 15550 (ACARS) and 15555 (VDLM2).
-  ACARS Hub no longer serves JSON on these ports. A config that names
-  `acarshub` as the host needs to point at your router.
+  ACARS Hub v4 removed its relay ports (TCP 15550 to 15558), so a config that
+  names `acarshub` as the host needs to point at your router. ACARS Hub itself
+  now reads the router's ZMQ ports, which this program does not.
+- acars_router's ports, by kind of message:
+
+  | Kind | It serves TCP (this program connects) | It can send to a listener here |
+  | --- | --- | --- |
+  | ACARS | 15550 | `AR_SEND_UDP_ACARS`, `AR_SEND_TCP_ACARS` |
+  | VDLM2 | 15555 | `AR_SEND_UDP_VDLM2`, `AR_SEND_TCP_VDLM2` |
+  | Inmarsat L-band (IMSL) | 15557 | `AR_SEND_UDP_IMSL`, `AR_SEND_TCP_IMSL` |
+  | Iridium (IRDM) | 15558 | `AR_SEND_UDP_IRDM`, `AR_SEND_TCP_IRDM` |
+
+  Each `AR_SEND_` variable takes `host:port`: this program's host and the `Port`
+  of a `udp-listen` or `tcp-listen` connection. The router does not serve the
+  ports inside its container to other hosts unless they are published.
 - A line that is not a message, or is longer than 1 MiB, is skipped and
   logged; the connection stays open.
 - With `-i`, a bad line no longer ends the program, and at the end of the input

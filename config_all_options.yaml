@@ -36,7 +36,7 @@ ACARSProcessorSettings:
             Host: acars_router
             # How messages arrive. tcp connects to Host and Port. tcp-listen and udp-listen wait on Port for a decoder or router to send to this program; anyone who can reach the port can send messages.
             Transport: tcp
-            # ACARS JSON port.
+            # ACARS JSON port. With tcp, acars_router serves ACARS on 15550 (and Inmarsat L-band on 15557, Iridium on 15558). With a listen transport, the port to send to, such as 5550. ACARS Hub v4 serves no JSON port: use acars_router.
             Port: 15550
             # Only provide these fields to configured steps.
             SelectedFields:
@@ -121,7 +121,7 @@ ACARSProcessorSettings:
             Host: acars_router
             # How messages arrive. tcp connects to Host and Port. tcp-listen and udp-listen wait on Port for a decoder or router to send to this program; anyone who can reach the port can send messages.
             Transport: tcp
-            # VDLM2 JSON port.
+            # VDLM2 JSON port. With tcp, acars_router serves VDLM2 on 15555. With a listen transport, the port to send to, such as 5555. ACARS Hub v4 serves no JSON port: use acars_router.
             Port: 15555
             # Only provide these fields to configured steps.
             SelectedFields:

@@ -290,7 +290,7 @@ type ACARSJSONConnection struct {
 
 type ACARSConnectionConfig struct {
 	ACARSJSONConnection
-	// ACARS JSON port.
+	// ACARS JSON port. With tcp, acars_router serves ACARS on 15550 (and Inmarsat L-band on 15557, Iridium on 15558). With a listen transport, the port to send to, such as 5550. ACARS Hub v4 serves no JSON port: use acars_router.
 	Port int `jsonschema:"required,default=15550,minimum=0,maximum=65535" default:"15550"`
 	// Only provide these fields to configured steps.
 	SelectedFields []string
@@ -298,7 +298,7 @@ type ACARSConnectionConfig struct {
 
 type VDLM2ConnectionConfig struct {
 	ACARSJSONConnection
-	// VDLM2 JSON port.
+	// VDLM2 JSON port. With tcp, acars_router serves VDLM2 on 15555. With a listen transport, the port to send to, such as 5555. ACARS Hub v4 serves no JSON port: use acars_router.
 	Port int `jsonschema:"required,default=15555,minimum=0,maximum=65535" default:"15555"`
 	// Only provide these fields to configured steps.
 	SelectedFields []string
