@@ -28,11 +28,22 @@ func (c FieldCondition) holds(m APMessage) (bool, error) {
 	if !ok || v == nil {
 		return false, nil
 	}
+	have, isNumber := toFloat(v)
+	if isNumber && unreported(c.Field, have) {
+		return false, nil
+	}
+	// Numbers are compared as numbers: 136.950 is 136.95.
+	equals := func(value string) bool {
+		if want, ok := toFloat(value); ok && isNumber {
+			return have == want
+		}
+		return text == value
+	}
 	switch c.Op {
 	case "eq":
-		return text == c.Value, nil
+		return equals(c.Value), nil
 	case "in":
-		return slices.Contains(c.Values, text), nil
+		return slices.ContainsFunc(c.Values, equals), nil
 	case "regex":
 		exp := CompiledRegexes[c.Value]
 		if exp == nil {
@@ -42,7 +53,6 @@ func (c FieldCondition) holds(m APMessage) (bool, error) {
 	case "nonempty":
 		return strings.TrimSpace(text) != "", nil
 	}
-	have, isNumber := toFloat(v)
 	want, wantNumber := toFloat(c.Value)
 	if !isNumber || !wantNumber {
 		return false, nil
@@ -58,6 +68,13 @@ func (c FieldCondition) holds(m APMessage) (bool, error) {
 		return have <= want, nil
 	}
 	return false, fmt.Errorf("unknown operator %q", c.Op)
+}
+
+// unreported tells whether a field holds a signal level of 0, which is what a
+// message has when the decoder gave none.
+func unreported(field string, value float64) bool {
+	name := field[strings.LastIndexByte(field, '.')+1:]
+	return value == 0 && slices.Contains([]string{signalField, "SignaldBm", "SignalLevel"}, name)
 }
 
 // check reports a condition that cannot do what it says.

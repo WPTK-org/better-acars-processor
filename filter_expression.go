@@ -20,7 +20,7 @@ type expressionEnv struct {
 func expressionValues(m APMessage) expressionEnv {
 	text := func(name string) string { return GetAPMessageCommonFieldAsString(m, name) }
 	number := func(name string) float64 {
-		if f, ok := toFloat(m[ACARSProcessorPrefix+name]); ok {
+		if f, ok := toFloat(m[ACARSProcessorPrefix+name]); ok && !unreported(name, f) {
 			return f
 		}
 		return math.NaN()
