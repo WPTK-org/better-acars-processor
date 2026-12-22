@@ -3,16 +3,20 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
+	"net/http"
 	"reflect"
 	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"text/template"
+	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -61,6 +65,74 @@ func utf16Len(s string) (n int) {
 		n += utf16.RuneLen(r)
 	}
 	return n
+}
+
+// Longest a send waits for Discord's rate limit before giving up.
+const discordMaxWait = time.Minute
+
+// discordBucket is the rate limit of one webhook.
+type discordBucket struct {
+	lock         sync.Mutex
+	blockedUntil time.Time
+}
+
+// One *discordBucket per webhook URL.
+var discordBuckets sync.Map
+
+// discordWait sleeps unless the program is stopping. Tests replace it.
+var discordWait = func(d time.Duration) error {
+	select {
+	case <-time.After(d):
+		return nil
+	case <-shutdownContext.Done():
+		return shutdownContext.Err()
+	}
+}
+
+// postToDiscord sends req no faster than the webhook's rate limit headers
+// allow. Sends to one webhook take turns.
+// shortcut: each webhook is paced on its own; a global limit is only seen as a
+// 429 per webhook.
+func postToDiscord(req *http.Request) error {
+	value, _ := discordBuckets.LoadOrStore(req.URL.String(), &discordBucket{})
+	bucket := value.(*discordBucket)
+	bucket.lock.Lock()
+	defer bucket.lock.Unlock()
+
+	if wait := time.Until(bucket.blockedUntil); wait > discordMaxWait {
+		return &RetriableError{Err: errors.New("Discord rate limit"), RetryAfter: wait}
+	} else if wait > 0 {
+		if err := discordWait(wait); err != nil {
+			return err
+		}
+	}
+
+	_, resp, err := doRequest(req, replyLimit)
+	if resp == nil {
+		return err
+	}
+	resetAfter := headerSeconds(resp.Header, "X-RateLimit-Reset-After")
+	if resp.StatusCode == http.StatusTooManyRequests {
+		retryAfter := headerSeconds(resp.Header, "Retry-After")
+		if retryAfter == 0 {
+			retryAfter = resetAfter
+		}
+		bucket.blockedUntil = time.Now().Add(retryAfter)
+		return &RetriableError{Err: err, RetryAfter: retryAfter}
+	}
+	if resp.Header.Get("X-RateLimit-Remaining") == "0" {
+		bucket.blockedUntil = time.Now().Add(resetAfter)
+	}
+	return err
+}
+
+// headerSeconds reads a header holding a number of seconds, 0 if there is none.
+func headerSeconds(h http.Header, name string) time.Duration {
+	seconds, err := strconv.ParseFloat(h.Get(name), 64)
+	if err != nil || seconds <= 0 {
+		return 0
+	}
+	return time.Duration(seconds * float64(time.Second))
 }
 
 type DiscordReceiver struct {
@@ -295,6 +367,5 @@ func (d DiscordReceiver) Send(m APMessage) error {
 	req.Header.Add("Content-Type", "application/json")
 
 	log.Debug(Aside("%s: calling receiver", d.Name()))
-	_, _, err = doRequest(req, replyLimit)
-	return err
+	return postToDiscord(req)
 }

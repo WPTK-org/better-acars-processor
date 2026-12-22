@@ -107,6 +107,7 @@ func newRequest(method, url string, body io.Reader) (*http.Request, error) {
 type statusError struct {
 	method, host string
 	code         int
+	header       http.Header
 }
 
 func (e *statusError) Error() string {
@@ -125,7 +126,7 @@ func doRequest(req *http.Request, limit int64) ([]byte, *http.Response, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, resp, &statusError{req.Method, req.URL.Host, resp.StatusCode}
+		return nil, resp, &statusError{req.Method, req.URL.Host, resp.StatusCode, resp.Header}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {

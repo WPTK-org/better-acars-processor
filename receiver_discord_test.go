@@ -2,10 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"math"
+	"net/http"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf16"
 
 	hue "codeberg.org/tyzbit/huenique"
@@ -162,5 +165,84 @@ func TestDiscordDefaultsNameRealFields(t *testing.T) {
 		if got := f.Tag.Get("default"); got != want {
 			t.Errorf("%s default = %q, want %q", field, got, want)
 		}
+	}
+}
+
+// useDiscordClock records the waits instead of sleeping.
+func useDiscordClock(t *testing.T) *[]time.Duration {
+	t.Helper()
+	old := discordWait
+	waits := &[]time.Duration{}
+	discordWait = func(d time.Duration) error {
+		*waits = append(*waits, d)
+		return nil
+	}
+	t.Cleanup(func() { discordWait = old })
+	return waits
+}
+
+func discordServer(t *testing.T, status int, headers map[string]string) (*fakeServer, DiscordReceiver) {
+	t.Helper()
+	// A later test can get the same port, so forget the limits afterwards.
+	discordBuckets.Clear()
+	t.Cleanup(discordBuckets.Clear)
+	f := newFakeServer(t)
+	f.respond = func(w http.ResponseWriter, _ *http.Request) {
+		for k, v := range headers {
+			w.Header().Set(k, v)
+		}
+		w.WriteHeader(status)
+	}
+	return f, DiscordReceiver{URL: f.URL}
+}
+
+func TestDiscordWaitsBeforeItIsLimited(t *testing.T) {
+	waits := useDiscordClock(t)
+	f, d := discordServer(t, http.StatusNoContent, map[string]string{
+		"X-RateLimit-Remaining":   "0",
+		"X-RateLimit-Reset-After": "1.5",
+	})
+	for range 2 {
+		if err := d.Send(receivedMessage()); err != nil {
+			t.Fatal(err) // 204 is success
+		}
+	}
+	if len(*waits) != 1 || (*waits)[0] <= time.Second || (*waits)[0] > 1500*time.Millisecond {
+		t.Errorf("waits = %v, want one of about 1.5s", *waits)
+	}
+	if n := len(f.all()); n != 2 {
+		t.Errorf("%d requests, want 2", n)
+	}
+}
+
+func TestDiscordDoesNotWaitWithRequestsLeft(t *testing.T) {
+	waits := useDiscordClock(t)
+	_, d := discordServer(t, http.StatusNoContent, map[string]string{
+		"X-RateLimit-Remaining":   "4",
+		"X-RateLimit-Reset-After": "1.5",
+	})
+	for range 2 {
+		if err := d.Send(receivedMessage()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(*waits) != 0 {
+		t.Errorf("waits = %v, want none", *waits)
+	}
+}
+
+// A 429 is returned with the time to wait, and a long wait is not slept through.
+func TestDiscordRateLimited(t *testing.T) {
+	waits := useDiscordClock(t)
+	f, d := discordServer(t, http.StatusTooManyRequests, map[string]string{"Retry-After": "3600"})
+	for range 2 {
+		err := d.Send(receivedMessage())
+		var retriable *RetriableError
+		if !errors.As(err, &retriable) || retriable.RetryAfter < 59*time.Minute {
+			t.Fatalf("error = %v, want a RetriableError of an hour", err)
+		}
+	}
+	if n := len(f.all()); n != 1 || len(*waits) != 0 {
+		t.Errorf("%d requests and waits %v, want one request and no wait", n, *waits)
 	}
 }
