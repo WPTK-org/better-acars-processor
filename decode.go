@@ -137,6 +137,14 @@ func airframesDecoding(label, text string, result airframesResult) (decoding, bo
 	if label == "80" {
 		fixDecimalPosition(&d, text)
 	}
+	if adsc, ok := result.Raw["adsc"].(map[string]any); ok {
+		if adsc["crc_ok"] == true {
+			d.kind = kindADSC
+		} else {
+			// The report is damaged, so where it says is not to be trusted.
+			d.position = nil
+		}
+	}
 	return d, true
 }
 

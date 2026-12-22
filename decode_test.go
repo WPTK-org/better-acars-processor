@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -99,5 +100,60 @@ func TestDecimalPosition(t *testing.T) {
 	common(t, m, map[string]any{"DecodedLatitude": 31.5, "DecodedLongitude": -82.25})
 	if text := GetAPMessageCommonFieldAsString(m, "TranslatedText"); !strings.Contains(text, "Aircraft Position: 31.500 N, 82.250 W") {
 		t.Error(text)
+	}
+}
+
+// adscReport is a made-up ADS-C basic report at 45,-90 and 35000 feet, as a
+// downlink with a good or bad checksum.
+func adscReport(good bool) string {
+	var bits []byte
+	// A signed field of that many bits, most significant first.
+	add := func(value, width int) {
+		for i := width - 1; i >= 0; i-- {
+			bits = append(bits, byte(value>>i&1))
+		}
+	}
+	add(45<<20/180, 21)
+	add(-90<<20/180, 21)
+	add(35000/4, 16)
+	add(0, 15)
+	add(0, 7)
+	data := []byte{7}
+	for i := 0; i < len(bits); i += 8 {
+		var b byte
+		for _, bit := range bits[i : i+8] {
+			b = b<<1 | bit
+		}
+		data = append(data, b)
+	}
+	runes := []rune("ADS.N999ZZ")
+	for _, b := range data {
+		runes = append(runes, rune(b))
+	}
+	crc := crcGenibus(string(runes))
+	if !good {
+		crc ^= 1
+	}
+	return fmt.Sprintf("/AKLCDYA.ADS.N999ZZ%X%04X", data, crc)
+}
+
+// An ADS-C report only the Airframes decoder reads counts as ADS-C, and gives
+// no position when its checksum does not match.
+func TestAirframesADSC(t *testing.T) {
+	useConfig(t, Config{})
+	message := func(good bool) APMessage {
+		return decodeACARS(t, `{"label":"B6","block_id":"1","text":"`+adscReport(good)+`"}`).Prepare()
+	}
+	m := message(true)
+	common(t, m, map[string]any{"Kind": kindADSC, "DecodedPositionSource": kindADSC, "DecodedAltitudeFeet": 35000})
+	if lat, lon := GetAPMessageCommonFieldAsFloat64(m, "DecodedLatitude"), GetAPMessageCommonFieldAsFloat64(m, "DecodedLongitude"); lat != 45 || lon != -90 {
+		t.Errorf("position %v %v", lat, lon)
+	}
+	m = message(false)
+	common(t, m, map[string]any{"Kind": kindACARS, "Translation": translationDone})
+	for _, name := range positionFieldNames {
+		if v, ok := m[ACARSProcessorPrefix+name]; ok {
+			t.Errorf("bad checksum: %s = %v", name, v)
+		}
 	}
 }
