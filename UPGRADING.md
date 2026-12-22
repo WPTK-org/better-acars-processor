@@ -21,6 +21,10 @@ The tagged commit must be on `main`. Release notes are in
   cannot break the JSON.
 - `ACARSProcessor.TailCode` has all the periods that pad a tail code removed
   for VDLM2 too, as for ACARS. VDLM2 kept the third and later ones.
+- A receiver template that looks up a field no message can have, such as
+  `{{ index . "ACARSProcessor.TailCod" }}` or `{{ .ACARSProcessor.TailCode }}`,
+  is now reported at the start, as such names in `SelectedFields` are. It is a
+  warning: the config still loads.
 
 ## Unreleased: configuration
 

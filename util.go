@@ -210,6 +210,10 @@ func unknownFieldWarnings(c Config) (warnings []string) {
 		check(at+"ADSB.SelectedFields", step.Annotate.ADSB.SelectedFields...)
 		check(at+"Discord.EmbedColorFacetFields", step.Send.Discord.EmbedColorFacetFields...)
 		check(at+"Discord.EmbedColorGradientField", step.Send.Discord.EmbedColorGradientField)
+		discord, webhook, mastodon := step.Send.Discord, step.Send.Webhook, step.Send.Mastodon
+		check(at+"Discord: MessageGoTemplate", templateFields(discord.Name(), discord.MessageGoTemplate)...)
+		check(at+"Webhook: PayloadGoTemplate", templateFields(webhook.Name(), webhook.PayloadGoTemplate)...)
+		check(at+"Mastodon: PostGoTemplate", templateFields(mastodon.Name(), mastodon.PostGoTemplate)...)
 	}
 	return warnings
 }
