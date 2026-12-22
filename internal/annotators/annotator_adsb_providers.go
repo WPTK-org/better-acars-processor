@@ -227,6 +227,8 @@ func (a ADSBProvidersAnnotator) Annotate(s *core.Store, m core.APMessage) (core.
 	var errs error
 	for _, p := range a.Providers {
 		found, err := a.Find(s, p, icao, tail)
+		// Also of an answer that another one replaces.
+		core.NoteIdentities(m, core.Identity{Tail: found.aircraft.Registration, Flight: found.aircraft.Callsign, ICAO: found.aircraft.Hex})
 		switch {
 		case errors.Is(err, core.ErrRateLimited):
 			log.Debug(core.Aside("%s: %s: %s, skipping it", a.Name(), p.Name, err))
