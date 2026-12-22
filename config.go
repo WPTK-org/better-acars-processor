@@ -201,6 +201,7 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 		value, max int
 	}{
 		{"MessageQueueSize", s.MessageQueueSize, math.MaxInt32},
+		{"Database.RetentionDays", s.Database.RetentionDays, math.MaxInt32},
 		{"ProfilingPort", s.ProfilingPort, 65535},
 		{"ACARSHub.MaxConcurrentRequests", s.ACARSHub.MaxConcurrentRequests, math.MaxInt32},
 		{"ACARSHub.ACARS.Port", s.ACARSHub.ACARS.Port, 65535},
@@ -365,6 +366,8 @@ type ACARSProcessorDatabaseConfig struct {
 	Type string `json:"" jsonschema:"default=sqlite,enum=sqlite,enum=mariadb,enum=mysql" default:"sqlite"`
 	// Connection string (if using an external database)
 	ConnectionString string `json:",omitempty" jsonschema:"example=user:pass@tcp(127.0.0.1:3306)/dbname?charset=utf8mb4&parseTime=True&loc=Local" default:"user:pass@tcp(127.0.0.1:3306)/dbname?charset=utf8mb4&parseTime=True&loc=Local"`
+	// How many days processed messages are kept. Unset or 0 keeps a database on disk for ever and one in memory for 1 day. Unprocessed messages, and the newest ones PreviousMessageSimilarity looks back at, are never deleted.
+	RetentionDays int `json:",omitempty" jsonschema:"default=0,minimum=0" default:"0"`
 	// Path to the database file (if using SQLITE). Unset or "" means ./messages.db; ":memory:" keeps the database in memory.
 	SQLiteDatabasePath string `json:",omitempty" jsonschema:"default=./messages.db" default:"./messages.db"`
 }

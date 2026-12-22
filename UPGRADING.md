@@ -90,8 +90,8 @@ The tagged commit must be on `main`. Release notes are in
 
 ## Unreleased: outside calls, receivers and lookups
 
-- Every call to a receiver or lookup service has a timeout (15 seconds, 10 for
-  New Relic, 30 for a Mastodon post, 5 for a photo lookup), and a reply outside 2xx is now a failure.
+- Every call to a receiver or lookup service has a timeout (15 seconds, 30 for
+  a Mastodon post, 5 for a photo lookup), and a reply outside 2xx is now a failure.
   Failures that were silent before will show up in the log.
 - A webhook or lookup address that answers a POST with a 301, 302 or 303
   redirect is a failure. Put the final address in the config.
@@ -248,14 +248,32 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
 
 - An existing SQLite database is copied to
   `<database>.<date>-<time>.bak` beside it before new columns are added. Delete
-  the copy when you are satisfied.
+  the copy when you are satisfied. A file ending in `.bak.partial` is a copy
+  that was cut off; delete it.
 - MariaDB users: dump the database before upgrading. No automatic backup is
   made for MariaDB.
+- The VDLM2 columns `address`, `type` and `status` are renamed to
+  `dst_address`, `dst_type` and `src_status`, and `src_address` and `src_type`
+  are new. The source's address and type were not stored before, so old rows
+  have none. MariaDB needs version 10.5.2 or later for the rename.
 - `Type` must be empty, `sqlite`, `mariadb` or `mysql`. Anything else stops the
   program.
 - A new database file is readable by its owner only, and missing folders are
   created.
 - `SQLiteDatabasePath` unset or `""` still means `./messages.db`.
+- The first start turns on SQLite's incremental `auto_vacuum`, which rewrites
+  the whole file once (`VACUUM`), after the backup. It needs free disk space of
+  about twice the database's size, and a large database takes a while.
+  `VACUUM` writes its temporary copy to `SQLITE_TMPDIR`, or else the system's
+  temporary folder (`/tmp` in the container), not beside the database. If it
+  fails, the program logs a warning, runs without it and tries again at the
+  next start. No backup is made when this is the only change.
+- Indexes are added for reading recent and old messages.
+- `Database.RetentionDays` is new. A database on disk keeps everything unless
+  you set it. A database in memory, including a disabled one, now keeps
+  processed messages for 1 day instead of until the program stops. Unprocessed
+  messages, and the newest `MaximumLookBehind` processed ones the similarity
+  filter needs, are never deleted. A negative value stops the program.
 
 ### Queue
 
@@ -263,6 +281,28 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
 - When the queue is full, saved messages wait for room; without a database they
   are dropped and counted in the log. Standard input (`-i`) instead stops
   reading until there is room.
+
+## Unreleased: delivery and shutdown
+
+- A failed send is retried up to 3 times, waiting about 30 seconds in all and
+  honouring `Retry-After`. Every receiver retries a rate limit (429) and a
+  server that could not be reached. Discord also retries server errors (5xx)
+  and lost connections, so it may now and then post twice. Other errors are not
+  retried, and neither are lookups.
+- With the database enabled, a message counts as processed once every send
+  worked or failed for good. If a send still fails in a way worth retrying, the
+  message stays unprocessed and is sent again at the next start; after 3 starts
+  it is given up and logged. Delivery is therefore at least once: receivers
+  that already got the message get it again. Without a database nothing is kept
+  for the next start.
+- A Discord webhook that answers 404 (deleted) is logged once and not called
+  again until restart.
+- On `SIGINT` or `SIGTERM` the program stops receiving, gives the messages
+  being processed 10 seconds to finish, cancels the rest and closes the
+  database. A second signal ends it at once. A container stop should allow more
+  than the Docker default of 10 seconds, for example `stop_grace_period: 20s`.
+- With the database enabled, queued and unfinished messages are picked up again
+  after a restart. Without a database that is not promised: they are lost.
 
 ## Unreleased: filters
 

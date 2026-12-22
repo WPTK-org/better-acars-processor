@@ -34,7 +34,8 @@ func squashValueIntoMapStringAny(prefix string, v reflect.Value) APMessage {
 		for i := 0; i < v.NumField(); i++ {
 			field := v.Type().Field(i)
 			// Skip unexported fields
-			if !field.IsExported() {
+			// ap:"-" keeps a field out of the message.
+			if !field.IsExported() || field.Tag.Get("ap") == "-" {
 				continue
 			}
 

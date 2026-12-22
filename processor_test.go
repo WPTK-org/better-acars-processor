@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -13,7 +15,6 @@ func TestPanicOnOneMessage(t *testing.T) {
 	useConfig(t, Config{})
 	newTestDB(t)
 	queue := make(chan APMessageQeueueItem, 2)
-	t.Cleanup(func() { close(queue) })
 	for _, text := range []string{"PANIC", "FINE"} {
 		m := ACARSMessage{MessageText: text}
 		if err := db.Create(&m).Error; err != nil {
@@ -21,10 +22,11 @@ func TestPanicOnOneMessage(t *testing.T) {
 		}
 		queue <- APMessageQeueueItem{ACARSMessage: m}
 	}
-	startWorkers(queue, func(item APMessageQeueueItem) {
+	runWorkers(t, queue, func(item APMessageQeueueItem) bool {
 		if item.MessageText == "PANIC" {
 			panic("made up")
 		}
+		return false
 	})
 	waitProcessed(t, 2, 0)
 }
@@ -45,9 +47,10 @@ func TestShutdownLeavesMessagesUnprocessed(t *testing.T) {
 	}
 	close(queue)
 	var taken []string
-	work(queue, func(item APMessageQeueueItem) {
+	work(context.Background(), queue, func(item APMessageQeueueItem) bool {
 		taken = append(taken, item.MessageText)
 		stop() // the send is cancelled
+		return true
 	})
 	if len(taken) != 1 {
 		t.Errorf("took %q, want only the first message", taken)
@@ -66,7 +69,7 @@ func TestRunStopsDuringStartup(t *testing.T) {
 	defer close(release)
 	done := make(chan error, 1)
 	go func() {
-		done <- run(ctx, func() error { <-release; return nil })
+		done <- run(ctx, func() (func(), error) { <-release; return nil, nil })
 	}()
 	stop()
 	select {
@@ -81,9 +84,56 @@ func TestRunStopsDuringStartup(t *testing.T) {
 
 func TestRunReportsAFailedStart(t *testing.T) {
 	failed := errors.New("made up")
-	if err := run(context.Background(), func() error { return failed }); !errors.Is(err, failed) {
+	if err := run(context.Background(), func() (func(), error) { return nil, failed }); !errors.Is(err, failed) {
 		t.Errorf("error = %v", err)
 	}
+}
+
+// Marking a message writes empty and false values too, records when processing
+// started, and a database that refuses the write is logged.
+func TestMarkProcessedWritesEveryValue(t *testing.T) {
+	useConfig(t, Config{})
+	newTestDB(t)
+	m := ACARSMessage{MessageText: "made up", Partial: true}
+	if err := db.Create(&m).Error; err != nil {
+		t.Fatal(err)
+	}
+	queue := make(chan APMessageQeueueItem, 1)
+	m.MessageText, m.Partial = "", false
+	queue <- APMessageQeueueItem{ACARSMessage: m}
+	close(queue)
+	work(context.Background(), queue, func(APMessageQeueueItem) bool { return false })
+	var got ACARSMessage
+	if err := db.First(&got, m.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.MessageText != "" || got.Partial || !got.Processed {
+		t.Errorf("text %q, partial %t, processed %t", got.MessageText, got.Partial, got.Processed)
+	}
+	if got.ProcessingStartedAt.IsZero() || got.ProcessingFinishedAt.Before(got.ProcessingStartedAt) {
+		t.Errorf("started %s, finished %s", got.ProcessingStartedAt, got.ProcessingFinishedAt)
+	}
+
+	logs := captureLogs(t)
+	if err := db.Migrator().DropTable(&ACARSMessage{}); err != nil {
+		t.Fatal(err)
+	}
+	markProcessed(APMessageQeueueItem{ACARSMessage: m})
+	if !strings.Contains(logs.String(), "unable to update") {
+		t.Errorf("nothing logged: %q", logs.String())
+	}
+}
+
+// runWorkers starts the workers and, when the test ends, waits for them to exit,
+// so that none is left reading what the next test replaces.
+func runWorkers(t *testing.T, queue chan APMessageQeueueItem, process processor) {
+	t.Helper()
+	running := new(sync.WaitGroup)
+	startWorkers(context.Background(), running, queue, process)
+	t.Cleanup(func() {
+		close(queue)
+		running.Wait()
+	})
 }
 
 // The age in the log is left out for a message without a time.

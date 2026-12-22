@@ -4,7 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+
+	"gorm.io/gorm"
 )
 
 func backups(t *testing.T, database string) []string {
@@ -57,6 +60,32 @@ func TestDatabaseBackupBeforeSchemaChange(t *testing.T) {
 	}
 	if db.Migrator().HasColumn(ACARSMessage{}, "has_acars") {
 		t.Error("the backup has a new column")
+	}
+}
+
+// The copy is made under another name, so that a stop part way through leaves
+// no unfinished file that looks like a backup.
+func TestDatabaseBackupIsRenamedWhenDone(t *testing.T) {
+	path := copyFixtureDB(t)
+	openDB(t, path)
+	var target string
+	err := db.Callback().Raw().After("gorm:raw").Register("test:target", func(tx *gorm.DB) {
+		if strings.HasPrefix(tx.Statement.SQL.String(), "VACUUM INTO") {
+			target, _ = tx.Statement.Vars[0].(string)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(); err != nil {
+		t.Fatal(err)
+	}
+	found := backups(t, path)
+	if len(found) != 1 || target != found[0]+".partial" {
+		t.Errorf("written to %q, backups = %v", target, found)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Errorf("the unfinished name is still there: %v", err)
 	}
 }
 

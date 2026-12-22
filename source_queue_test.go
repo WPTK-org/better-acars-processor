@@ -53,7 +53,7 @@ func TestStartupWithBacklog(t *testing.T) {
 			}
 			t.Cleanup(func() {
 				cancel()
-				<-q.fed
+				q.running.Wait()
 				close(q.messages)
 				if err := sqlDB.Close(); err != nil {
 					t.Error(err)
@@ -113,6 +113,12 @@ func TestFullQueue(t *testing.T) {
 		}
 		cancel()
 		<-q.fed
+		// A dropped message is not kept: nothing would ever prune it.
+		var rows int64
+		db.Unscoped().Model(&ACARSMessage{}).Count(&rows)
+		if want := map[bool]int64{true: 2, false: 1}[enabled]; rows != want {
+			t.Errorf("enabled %t: %d ACARS rows, want %d", enabled, rows, want)
+		}
 		if got := queueDrops.Load() - before; got != dropped {
 			t.Errorf("enabled %t: dropped %d, want %d", enabled, got, dropped)
 		}

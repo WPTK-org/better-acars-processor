@@ -33,11 +33,15 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Failed sends are retried, honouring `Retry-After`.
+- Tightened which redirects are followed.
 - `ACARSHub.Intake` settings for which messages are kept.
 - Message fields for direction, ICAO address, kind, partial blocks, block ID,
   message number, sublabel, MFI, OOOI times, airports, noise level, ARINC 622,
   libacars, XID and X.25.
 - A backup of the SQLite database before its schema changes.
+- `Database.RetentionDays`: processed messages older than this are deleted at
+  start and then hourly, and SQLite gives the space back.
 - Filter options `DuplicateWindowSeconds` (exact duplicates, in memory) and
   `MaxAgeSeconds`.
 - `-version` flag. The version, commit and build date are set at build time and
@@ -60,6 +64,15 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- Stopping the program cut off work in progress and left the database open.
+- A message was marked processed when its receivers were down, so it was
+  never delivered.
+- The database grew without limit, in memory and on disk.
+- A failure to write the processed mark to the database was not logged, empty
+  and false values were not written back, and the time processing started was
+  never recorded.
+- Saved VDLM2 messages lost the source address and type: source and
+  destination shared columns.
 - One failed connection ended the VDLM2 feed, reconnecting leaked sockets, and
   one bad line dropped the connection or ended the program.
 - Reading stdin looped forever at the end of the input.

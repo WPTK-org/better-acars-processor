@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"reflect"
 	"sort"
 	"sync"
-	"time"
 
 	"github.com/newrelic/newrelic-telemetry-sdk-go/telemetry"
 	log "github.com/sirupsen/logrus"
@@ -21,6 +21,7 @@ var (
 	// One send at a time, so that a failure belongs to the event being sent.
 	harvesterLock sync.Mutex
 	harvestError  error
+	harvestStop   context.CancelFunc
 	// Extra harvester options, set by tests.
 	newRelicOptions []func(*telemetry.Config)
 )
@@ -58,16 +59,13 @@ func (n NewRelicReceiver) Send(a APMessage) (err error) {
 			// take the event before HarvestNow did.
 			telemetry.ConfigHarvestPeriod(0),
 			func(c *telemetry.Config) {
-				c.Client = httpClient
-				// The SDK only reports the outcome of a call to its loggers.
+				client := *httpClient
+				client.Transport = newRelicTransport{}
+				c.Client = &client
+				// For a failure that never reaches the transport.
 				c.ErrorLogger = func(fields map[string]interface{}) {
 					if harvestError == nil {
 						harvestError = fmt.Errorf("sending to New Relic: %s", urlInText.ReplaceAllString(fmt.Sprint(fields), "$1$2"))
-					}
-				}
-				c.DebugLogger = func(fields map[string]interface{}) {
-					if fields["event"] == "data post response" {
-						harvestError = nil // a retry succeeded
 					}
 				}
 			},
@@ -98,12 +96,35 @@ func (n NewRelicReceiver) Send(a APMessage) (err error) {
 
 	// Flush events to New Relic. HarvestNow sends any recorded events immediately.
 	log.Debug(Content("%s: calling receiver", n.Name()))
-	ctx, cancel := context.WithTimeout(shutdownContext, 10*time.Second)
+	// Longer than dialTimeout. The SDK's own HarvestTimeout is 15 seconds too.
+	ctx, cancel := context.WithTimeout(shutdownContext, httpTimeout)
 	defer cancel()
-	harvestError = nil
+	harvestError, harvestStop = nil, cancel
 	harvester.HarvestNow(ctx)
 
-	return errors.Join(harvestError, ctx.Err())
+	if harvestError != nil {
+		return harvestError
+	}
+	return ctx.Err()
+}
+
+// newRelicTransport keeps why a harvest failed, and stops the harvest there, so
+// that the retries are ours and not also the SDK's.
+type newRelicTransport struct{}
+
+func (newRelicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := baseTransport().RoundTrip(req)
+	failed := err
+	if err == nil && resp.StatusCode > 299 {
+		failed = &statusError{req.Method, req.URL.Host, resp.StatusCode, retryAfterHeader(resp.Header)}
+	}
+	if failed != nil {
+		if harvestError == nil {
+			harvestError = fmt.Errorf("sending to New Relic: %w", failed)
+		}
+		harvestStop()
+	}
+	return resp, err
 }
 
 func (f NewRelicReceiver) Configured() bool {

@@ -14,6 +14,8 @@ ACARSProcessorSettings:
         Type: sqlite
         # Connection string (if using an external database)
         ConnectionString: user:pass@tcp(127.0.0.1:3306)/dbname?charset=utf8mb4&parseTime=True&loc=Local
+        # How many days processed messages are kept. Unset or 0 keeps a database on disk for ever and one in memory for 1 day. Unprocessed messages, and the newest ones PreviousMessageSimilarity looks back at, are never deleted.
+        RetentionDays: 0
         # Path to the database file (if using SQLITE). Unset or "" means ./messages.db; ":memory:" keeps the database in memory.
         SQLiteDatabasePath: ./messages.db
     # Time zone for ReceivedAtISO8601 and the formatTime template function, such as America/New_York. Unset means UTC.

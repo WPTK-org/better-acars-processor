@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -15,11 +16,22 @@ import (
 const (
 	// Longest a single outside call may take.
 	httpTimeout = 15 * time.Second
+	// Longest a connection may take to come up. Shorter than every request's
+	// limit.
+	dialTimeout = 10 * time.Second
 	// Largest reply read from a receiver or a lookup service.
 	replyLimit = 1 << 20
 	// A busy tar1090 sends every aircraft it can see.
 	aircraftJSONLimit = 32 << 20
 )
+
+// A connection that does not come up fails as a dial error, which is retried,
+// before httpTimeout turns it into one that says nothing about what was sent.
+func init() {
+	if t, ok := http.DefaultTransport.(*http.Transport); ok {
+		t.DialContext = (&net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}).DialContext
+	}
+}
 
 // httpClient makes every outside HTTP call.
 var httpClient = &http.Client{
@@ -28,7 +40,8 @@ var httpClient = &http.Client{
 		// A 301, 302 or 303 turns a POST into a GET and drops the body, so
 		// return the redirect itself, which then counts as a failed call.
 		// A redirect to another host is returned the same way.
-		if req.Method != via[0].Method || req.URL.Host != via[0].URL.Host {
+		downgraded := via[0].URL.Scheme == "https" && req.URL.Scheme != "https"
+		if req.Method != via[0].Method || req.URL.Host != via[0].URL.Host || downgraded {
 			return http.ErrUseLastResponse
 		}
 		if len(via) >= 10 {
@@ -40,8 +53,9 @@ var httpClient = &http.Client{
 	},
 }
 
-// shutdownContext is cancelled when the program is asked to stop, which stops
-// the calls in flight. main sets it before anything makes a call.
+// shutdownContext is cancelled when the program stops and work in flight has
+// had its time, which cancels the calls. main sets it before anything makes a
+// call.
 var shutdownContext = context.Background()
 
 // Matches a URL inside other text; the groups are the parts that may be shown.
@@ -88,6 +102,8 @@ func newRequest(method, url string, body io.Reader) (*http.Request, error) {
 type statusError struct {
 	method, host string
 	code         int
+	// What the Retry-After header asked for.
+	retryAfter time.Duration
 }
 
 func (e *statusError) Error() string {
@@ -107,7 +123,7 @@ func doRequest(req *http.Request, limit int64) ([]byte, http.Header, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, resp.Header, &statusError{req.Method, req.URL.Host, resp.StatusCode}
+		return nil, resp.Header, &statusError{req.Method, req.URL.Host, resp.StatusCode, retryAfterHeader(resp.Header)}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {

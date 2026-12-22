@@ -25,6 +25,8 @@ type VDLM2Message struct {
 	ProcessingStartedAt  time.Time
 	ProcessingFinishedAt time.Time
 	Processed            bool `gorm:"index"`
+	// Starts at which a send of it failed and was worth trying again.
+	SendAttempts int `json:"-" ap:"-"`
 	// Worked out when the message is decoded, and stored so that a saved
 	// message still has them.
 	HasACARS bool   `json:"-"`
@@ -47,13 +49,13 @@ type VDLM2Message struct {
 			Destination struct {
 				Address string `json:"addr"`
 				Type    string `json:"type"`
-			} `json:"dst" gorm:"embedded"`
+			} `json:"dst" gorm:"embedded;embeddedPrefix:dst_"`
 			FrameType string `json:"frame_type"`
 			Source    struct {
 				Address string `json:"addr"`
 				Type    string `json:"type"`
 				Status  string `json:"status"`
-			} `json:"src" gorm:"embedded"`
+			} `json:"src" gorm:"embedded;embeddedPrefix:src_"`
 			RSequence int  `json:"rseq"`
 			SSequence int  `json:"sseq"`
 			Poll      bool `json:"poll"`

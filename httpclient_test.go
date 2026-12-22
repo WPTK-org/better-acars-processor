@@ -130,6 +130,31 @@ func TestNewRelicSends(t *testing.T) {
 	}
 }
 
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// An unreachable New Relic fails as a dial error, which is retried, so the
+// request must have longer than the dial does.
+func TestNewRelicOutlastsDialing(t *testing.T) {
+	f := newFakeServer(t)
+	useNewRelicAt(t, f.URL)
+	old := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = old })
+	var left time.Duration
+	http.DefaultTransport = transportFunc(func(r *http.Request) (*http.Response, error) {
+		deadline, _ := r.Context().Deadline()
+		left = time.Until(deadline)
+		return old.RoundTrip(r)
+	})
+	if err := (NewRelicReceiver{APIKey: "made-up"}).Send(receivedMessage()); err != nil {
+		t.Fatal(err)
+	}
+	if left <= dialTimeout {
+		t.Errorf("the request had %s, want more than %s", left, dialTimeout)
+	}
+}
+
 // A redirect that would turn a POST into a GET loses the message.
 func TestRedirectedPostIsAnError(t *testing.T) {
 	f := newFakeServer(t)
@@ -262,5 +287,28 @@ func TestRedirects(t *testing.T) {
 	seen := f.all()
 	if last := seen[len(seen)-1]; last.Path != "/landed" || last.Header.Get("Referer") != "" {
 		t.Errorf("followed to %s with Referer %q", last.Path, last.Header.Get("Referer"))
+	}
+}
+
+func TestWhichRedirectsAreFollowed(t *testing.T) {
+	for _, c := range []struct {
+		from, to string
+		followed bool
+	}{
+		{"https://example.invalid/a", "https://example.invalid/b", true},
+		{"http://example.invalid/a", "https://example.invalid/b", true},
+		{"https://example.invalid/a", "http://example.invalid/b", false},
+	} {
+		from, err := newRequest("GET", c.from, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		to, err := newRequest("GET", c.to, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := httpClient.CheckRedirect(to, []*http.Request{from}); (err == nil) != c.followed {
+			t.Errorf("%s to %s: %v", c.from, c.to, err)
+		}
 	}
 }

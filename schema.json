@@ -159,6 +159,12 @@
             "user:pass@tcp(127.0.0.1:3306)/dbname?charset=utf8mb4\u0026parseTime=True\u0026loc=Local"
           ]
         },
+        "RetentionDays": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many days processed messages are kept. Unset or 0 keeps a database on disk for ever and one in memory for 1 day. Unprocessed messages, and the newest ones PreviousMessageSimilarity looks back at, are never deleted.",
+          "default": 0
+        },
         "SQLiteDatabasePath": {
           "type": "string",
           "description": "Path to the database file (if using SQLITE). Unset or \"\" means ./messages.db; \":memory:\" keeps the database in memory.",

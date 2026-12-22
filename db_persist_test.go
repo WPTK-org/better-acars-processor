@@ -46,9 +46,6 @@ func TestDatabaseKeepsVDLM2Message(t *testing.T) {
 		t.Fatal(err)
 	}
 	got.Model, got.ProcessingStartedAt, got.ProcessingFinishedAt = gorm.Model{}, time.Time{}, time.Time{}
-	// shortcut: source and destination share columns, so the source is not
-	// stored (B22); compare it once it has its own.
-	got.VDL2.AVLC.Source = want.VDL2.AVLC.Source
 	if got != want {
 		t.Errorf("read back\n%+v\nwant\n%+v", got, want)
 	}
@@ -79,7 +76,6 @@ func TestDatabaseWorkersShareOneConnection(t *testing.T) {
 
 	const each = 25
 	queue := make(chan APMessageQeueueItem, 2*each)
-	t.Cleanup(func() { close(queue) })
 	for i := range each {
 		a := ACARSMessage{MessageText: fmt.Sprintf("acars %d", i)}
 		v := VDLM2Message{}
@@ -93,7 +89,7 @@ func TestDatabaseWorkersShareOneConnection(t *testing.T) {
 		queue <- APMessageQeueueItem{ACARSMessage: a, APMessage: a.Prepare()}
 		queue <- APMessageQeueueItem{VDLM2Message: v, APMessage: v.Prepare()}
 	}
-	HandleAPMessageQueue(queue)
+	runWorkers(t, queue, processMessage)
 
 	done := make(chan struct{})
 	go func() {

@@ -35,6 +35,13 @@ type messageQueue struct {
 	wake    chan struct{}
 	// Closed when feed returns.
 	fed chan struct{}
+	// Closed when the program is asked to stop.
+	stopping <-chan struct{}
+	// The sources, the feeder, the workers and the pruner.
+	running sync.WaitGroup
+	// closed, once the database is, under gate.
+	gate   sync.RWMutex
+	closed bool
 }
 
 func newMessageQueue(size int) *messageQueue {
@@ -49,9 +56,13 @@ func newMessageQueue(size int) *messageQueue {
 }
 
 // addWait queues a message once there is room. It is for input that can be
-// read at any pace, such as a file on standard input.
+// read at any pace, such as a file on standard input. A stop ends the wait; a
+// saved message is then picked up at the next start.
 func (q *messageQueue) addWait(item APMessageQeueueItem) {
-	q.messages <- item
+	select {
+	case q.messages <- item:
+	case <-q.stopping:
+	}
 }
 
 // add queues a newly received message without ever blocking the reader.
@@ -70,7 +81,23 @@ func (q *messageQueue) add(item APMessageQeueueItem) {
 	case saved && item.VDLM2Message.ID != 0:
 		q.later(rowRef{vdlm2: true, id: item.VDLM2Message.ID})
 	default:
+		forget(item)
 		log.Warn(Attention("the queue is full, dropped a message (%d dropped so far)", queueDrops.Add(1)))
+	}
+}
+
+// forget deletes the row of a dropped message: it will never be processed, and
+// unprocessed rows are not pruned.
+func forget(item APMessageQeueueItem) {
+	var err error
+	switch {
+	case item.ACARSMessage.ID != 0:
+		err = db.Unscoped().Delete(&ACARSMessage{}, item.ACARSMessage.ID).Error
+	case item.VDLM2Message.ID != 0:
+		err = db.Unscoped().Delete(&VDLM2Message{}, item.VDLM2Message.ID).Error
+	}
+	if err != nil {
+		log.Error(Attention("unable to delete a dropped message: %v", err))
 	}
 }
 

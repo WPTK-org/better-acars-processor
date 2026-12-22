@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"reflect"
 	"runtime/debug"
+	"sync"
 	"time"
 
 	"github.com/fatih/color"
@@ -24,30 +27,45 @@ func filterAction(filtered bool) string {
 	return Custom(color.New(color.FgCyan), "finished")
 }
 
-// Reads ACARS-Processor messages, filters annotates and
-// sends off to configured receivers
-func HandleAPMessageQueue(apm chan APMessageQeueueItem) {
-	startWorkers(apm, processMessage)
-}
+// processor handles one message. unsent means a send failed that is worth
+// trying again later.
+type processor func(APMessageQeueueItem) (unsent bool)
 
-// startWorkers runs the workers, which call process with each queued message.
-func startWorkers(apm chan APMessageQeueueItem, process func(APMessageQeueueItem)) {
-	// Start workers (they run forever, waiting for channel messages)
+// Most starts a message is processed at while a send of it keeps failing.
+const maxSendStarts = 3
+
+// startWorkers runs the workers, which call process with each queued message
+// until ctx is cancelled.
+func startWorkers(ctx context.Context, running *sync.WaitGroup, apm chan APMessageQeueueItem, process processor) {
 	for range config.ACARSProcessorSettings.ACARSHub.MaxConcurrentRequests {
-		go work(apm, process)
+		running.Go(func() { work(ctx, apm, process) })
 	}
 }
 
-// work is one worker.
-func work(apm chan APMessageQeueueItem, process func(APMessageQeueueItem)) {
-	for message := range apm {
-		if shutdownContext.Err() != nil {
+// work is one worker. A stop (ctx) lets it finish its message; shutdownContext
+// is what cancels that too.
+func work(ctx context.Context, apm chan APMessageQeueueItem, process processor) {
+	for ctx.Err() == nil && shutdownContext.Err() == nil {
+		var message APMessageQeueueItem
+		var open bool
+		select {
+		case <-ctx.Done():
+			return
+		case message, open = <-apm:
+		}
+		// Both may have been ready, and the select picks either.
+		if !open || ctx.Err() != nil || shutdownContext.Err() != nil {
 			return
 		}
-		recoverProcessing(message, process)
+		started := time.Now()
+		message.ACARSMessage.ProcessingStartedAt, message.VDLM2Message.ProcessingStartedAt = started, started
+		unsent := recoverProcessing(message, process)
 		// A stop cancels the sends, so leave the message for the next start.
 		if shutdownContext.Err() != nil {
 			return
+		}
+		if unsent && keepForNextStart(&message) {
+			continue
 		}
 		// Also after a panic, so the message is not tried again at every start.
 		markProcessed(message)
@@ -55,17 +73,17 @@ func work(apm chan APMessageQeueueItem, process func(APMessageQeueueItem)) {
 }
 
 // recoverProcessing keeps a panic on one message from ending the program.
-func recoverProcessing(message APMessageQeueueItem, process func(APMessageQeueueItem)) {
+func recoverProcessing(message APMessageQeueueItem, process processor) (unsent bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Error(Attention("panic while processing a message, skipping it: %v\n%s", r, debug.Stack()))
 		}
 	}()
-	process(message)
+	return process(message)
 }
 
 // processMessage runs one message through the steps.
-func processMessage(message APMessageQeueueItem) {
+func processMessage(message APMessageQeueueItem) (unsent bool) {
 	start := time.Now()
 	var filter bool
 	// Iterate through each step and execute every filter, annotator
@@ -94,6 +112,8 @@ func processMessage(message APMessageQeueueItem) {
 		if !reflect.DeepEqual(s.Send, EmptyReceiver) {
 			err := s.Send.Send(message.APMessage)
 			if err != nil {
+				var pending *pendingError
+				unsent = unsent || errors.As(err, &pending)
 				log.Warn(Attention("error sending to receivers in step number %d: %s", stepNum, err))
 			}
 		}
@@ -124,18 +144,56 @@ func processMessage(message APMessageQeueueItem) {
 		Note("%.2f seconds", time.Since(start).Seconds()),
 		Content(" to process"),
 		Content(ingestedAgo(message.APMessage, time.Now())))
+	return unsent
+}
+
+// keepForNextStart leaves a saved message unprocessed, so that the next start
+// sends it again, to every receiver. It reports false when that cannot or will
+// no longer happen.
+func keepForNextStart(message *APMessageQeueueItem) bool {
+	if !config.ACARSProcessorSettings.Database.Enabled {
+		return false
+	}
+	var saved any
+	var attempts *int
+	switch {
+	case message.ACARSMessage.ID != 0:
+		saved, attempts = &message.ACARSMessage, &message.ACARSMessage.SendAttempts
+	case message.VDLM2Message.ID != 0:
+		saved, attempts = &message.VDLM2Message, &message.VDLM2Message.SendAttempts
+	default:
+		return false
+	}
+	*attempts++
+	if *attempts >= maxSendStarts {
+		log.Error(Attention("a message could not be sent at %d starts, giving up on it", *attempts))
+		updateSaved(saved)
+		return false
+	}
+	log.Warn(Attention("a message could not be sent, trying again at the next start"))
+	updateSaved(saved)
+	return true
 }
 
 // markProcessed records that a saved message has been handled.
 func markProcessed(message APMessageQeueueItem) {
+	now := time.Now()
 	if message.ACARSMessage.ID != 0 {
-		message.ACARSMessage.ProcessingFinishedAt = time.Now()
+		message.ACARSMessage.ProcessingFinishedAt = now
 		message.ACARSMessage.Processed = true
-		db.Updates(&message.ACARSMessage)
+		updateSaved(&message.ACARSMessage)
 	}
 	if message.VDLM2Message.ID != 0 {
-		message.VDLM2Message.ProcessingFinishedAt = time.Now()
+		message.VDLM2Message.ProcessingFinishedAt = now
 		message.VDLM2Message.Processed = true
-		db.Updates(&message.VDLM2Message)
+		updateSaved(&message.VDLM2Message)
+	}
+}
+
+// updateSaved writes a saved message back, empty and false values too, which
+// Updates alone would skip.
+func updateSaved(message any) {
+	if err := db.Select("*").Updates(message).Error; err != nil {
+		log.Error(Attention("unable to update a saved message: %v", err))
 	}
 }
