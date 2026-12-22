@@ -86,12 +86,23 @@ func checkDigest(c Config) (errs error) {
 	return errs
 }
 
-// runAt is the digest's time on the day that is days after day's.
-func (d DigestConfig) runAt(day time.Time, days int) time.Time {
+// dateAfter is the calendar date days after day's, at noon in UTC, where no
+// date is out of reach of a clock change.
+func dateAfter(day time.Time, days int) time.Time {
+	return time.Date(day.Year(), day.Month(), day.Day()+days, 12, 0, 0, 0, time.UTC)
+}
+
+// runAt is the digest's time on date, in zone.
+func (d DigestConfig) runAt(date time.Time, zone *time.Location) time.Time {
 	// Loading the config checks Time; unset reads as midnight.
 	clock, _ := time.Parse("15:04", d.Time)
-	// By the calendar, so that a day with a clock change is one day too.
-	return time.Date(day.Year(), day.Month(), day.Day()+days, clock.Hour(), clock.Minute(), 0, 0, day.Location())
+	run := time.Date(date.Year(), date.Month(), date.Day(), clock.Hour(), clock.Minute(), 0, 0, zone)
+	// A clock change can skip the time, and what comes back may then be on the
+	// day before: take the time as far after the change.
+	for wall := clock.Hour() + 1; run.Day() != date.Day() && wall < 48; wall++ {
+		run = time.Date(date.Year(), date.Month(), date.Day(), wall, clock.Minute(), 0, 0, zone)
+	}
+	return run
 }
 
 // next is the first time after after that a digest is due.
@@ -101,8 +112,9 @@ func (d DigestConfig) next(after time.Time, zone *time.Location) time.Time {
 		weekday = time.Monday
 	}
 	for days := 0; ; days++ {
-		run := d.runAt(after.In(zone), days)
-		if run.After(after) && (d.Schedule != "weekly" || run.Weekday() == weekday) {
+		date := dateAfter(after.In(zone), days)
+		run := d.runAt(date, zone)
+		if run.After(after) && (d.Schedule != "weekly" || date.Weekday() == weekday) {
 			return run
 		}
 	}
@@ -112,9 +124,9 @@ func (d DigestConfig) next(after time.Time, zone *time.Location) time.Time {
 // stopped.
 func (d DigestConfig) since(run time.Time) time.Time {
 	if d.Schedule == "weekly" {
-		return d.runAt(run, -7)
+		return d.runAt(dateAfter(run, -7), run.Location())
 	}
-	return d.runAt(run, -1)
+	return d.runAt(dateAfter(run, -1), run.Location())
 }
 
 // sleepFor waits for wait, or until ctx is cancelled.

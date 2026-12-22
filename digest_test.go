@@ -198,3 +198,32 @@ func TestDigestConfig(t *testing.T) {
 		}
 	}
 }
+
+// Havana's clocks skip midnight, the default time: the digest of that day is
+// due on that day, and the next one counts from it.
+func TestDigestSkippedMidnight(t *testing.T) {
+	zone, err := time.LoadLocation("America/Havana")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Sunday the 14th starts at 01:00.
+	due := time.Date(2027, 3, 14, 1, 0, 0, 0, zone)
+	for name, c := range map[string]struct {
+		digest      DigestConfig
+		since, next time.Time
+	}{
+		"daily": {DigestConfig{Schedule: "daily"},
+			time.Date(2027, 3, 13, 0, 0, 0, 0, zone), time.Date(2027, 3, 15, 0, 0, 0, 0, zone)},
+		"weekly": {DigestConfig{Schedule: "weekly", Weekday: "Sunday"},
+			time.Date(2027, 3, 7, 0, 0, 0, 0, zone), time.Date(2027, 3, 21, 0, 0, 0, 0, zone)},
+	} {
+		run := c.digest.next(time.Date(2027, 3, 13, 12, 0, 0, 0, zone), zone)
+		if !run.Equal(due) || !c.digest.since(run).Equal(c.since) {
+			t.Errorf("%s: %s since %s", name, run, c.digest.since(run))
+		}
+		after := c.digest.next(run, zone)
+		if !after.Equal(c.next) || !c.digest.since(after).Equal(due) {
+			t.Errorf("%s: then %s since %s", name, after, c.digest.since(after))
+		}
+	}
+}
