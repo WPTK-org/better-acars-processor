@@ -133,58 +133,41 @@ func InitMariaDB() (err error) {
 	return err
 }
 
-func LoadSavedMessages(ctx context.Context, interactive bool) error {
+// startQueue opens the database, starts the workers and begins feeding them the
+// messages left over from the last run. Nothing is queued before the workers
+// run, so a backlog of any size cannot block the start.
+func startQueue(ctx context.Context) (*messageQueue, error) {
 	if err := InitDatabase(); err != nil {
-		return fmt.Errorf("unable to open the database: %w", err)
+		return nil, fmt.Errorf("unable to open the database: %w", err)
 	}
-	enabled := config.ACARSProcessorSettings.Database.Enabled
 	if err := migrate(); err != nil {
-		return fmt.Errorf("unable to migrate the database: %w", err)
+		return nil, fmt.Errorf("unable to migrate the database: %w", err)
 	}
-
-	APMessageQueue := make(chan APMessageQeueueItem, config.ACARSProcessorSettings.MessageQueueSize)
-
-	if enabled {
-		am := []ACARSMessage{}
-		if err := db.Where("processed = ?", false).Find(&am).Error; err != nil {
-			return err
+	q := newMessageQueue(config.ACARSProcessorSettings.MessageQueueSize)
+	// Read before the sources start, so no new message is in the list.
+	if config.ACARSProcessorSettings.Database.Enabled {
+		refs, err := backlog()
+		if err != nil {
+			return nil, fmt.Errorf("unable to read saved messages: %w", err)
 		}
-		for _, a := range am {
-			if a.Kind == "" {
-				a.derive()
-			}
-			APMessageQueue <- APMessageQeueueItem{
-				// Prepare() fills calculated fields
-				ACARSMessage: a,
-				APMessage:    a.Prepare(),
-			}
-		}
-		log.Info(Content("Loaded %d ACARS messages from the db", len(am)))
-
-		vm := []VDLM2Message{}
-		if err := db.Where("processed = ?", false).Find(&vm).Error; err != nil {
-			return err
-		}
-		for _, v := range vm {
-			if v.Kind == "" {
-				// Rows from v2.0.3 do not say whether there was ACARS data.
-				acars := v.VDL2.AVLC.ACARS
-				v.HasACARS = acars.Label != "" || acars.MessageText != "" || acars.Registration != ""
-				v.derive()
-			}
-			APMessageQueue <- APMessageQeueueItem{
-				VDLM2Message: v,
-				APMessage:    v.Prepare(),
-			}
-		}
-		log.Info(Content("Loaded %d VDLM2 messages from the db", len(vm)))
+		q.later(refs...)
+		log.Info(Content("Loaded %d unprocessed messages from the db", len(refs)))
 	}
+	HandleAPMessageQueue(q.messages)
+	go q.feed(ctx)
+	return q, nil
+}
 
+// LoadSavedMessages starts processing and then the sources.
+func LoadSavedMessages(ctx context.Context, interactive bool) error {
+	q, err := startQueue(ctx)
+	if err != nil {
+		return err
+	}
 	if interactive {
-		go SubscribeToStandardIn(APMessageQueue)
+		go SubscribeToStandardIn(q)
 	} else {
-		go SubscribeToACARSHub(ctx, APMessageQueue)
+		go SubscribeToACARSHub(ctx, q)
 	}
-
 	return nil
 }

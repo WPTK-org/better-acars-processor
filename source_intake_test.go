@@ -96,13 +96,13 @@ func TestIngestDropsBeforeTheDatabase(t *testing.T) {
 	useConfig(t, Config{})
 	newTestDB(t)
 	config.ACARSProcessorSettings.Database.Enabled = true
-	queue := make(chan APMessageQeueueItem, 10)
+	q := newMessageQueue(10)
 	before := droppedMessages.Load()
 	input := line(madeUpACARS, "KEPT") + strings.Replace(line(madeUpACARS, "DROPPED"), "H1", "Q0", 1)
-	readStdin(strings.NewReader(input), queue)
+	readStdin(strings.NewReader(input), q)
 	var rows int64
 	db.Model(&ACARSMessage{}).Count(&rows)
-	if len(queue) != 1 || rows != 1 || droppedMessages.Load()-before != 1 {
-		t.Errorf("queued %d, rows %d, dropped %d", len(queue), rows, droppedMessages.Load()-before)
+	if len(q.messages) != 1 || rows != 1 || droppedMessages.Load()-before != 1 {
+		t.Errorf("queued %d, rows %d, dropped %d", len(q.messages), rows, droppedMessages.Load()-before)
 	}
 }

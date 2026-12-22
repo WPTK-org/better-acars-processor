@@ -1,0 +1,149 @@
+package main
+
+import (
+	"context"
+	"sync"
+	"sync/atomic"
+
+	log "github.com/sirupsen/logrus"
+)
+
+const defaultQueueSize = 1000
+
+// Messages dropped because the queue was full and there was no database.
+var queueDrops atomic.Uint64
+
+// rowRef names a saved message.
+type rowRef struct {
+	vdlm2 bool
+	id    uint
+}
+
+// messageQueue holds the messages waiting for the workers. Saved messages that
+// do not fit (and the backlog from the last run) wait in pending, by row ID.
+type messageQueue struct {
+	messages chan APMessageQeueueItem
+
+	mu      sync.Mutex
+	pending []rowRef
+	wake    chan struct{}
+	// Closed when feed returns.
+	fed chan struct{}
+}
+
+func newMessageQueue(size int) *messageQueue {
+	if size <= 0 {
+		size = defaultQueueSize
+	}
+	return &messageQueue{
+		messages: make(chan APMessageQeueueItem, size),
+		wake:     make(chan struct{}, 1),
+		fed:      make(chan struct{}),
+	}
+}
+
+// add queues a newly received message without ever blocking the reader.
+func (q *messageQueue) add(item APMessageQeueueItem) {
+	select {
+	case q.messages <- item:
+		return
+	default:
+	}
+	switch {
+	case item.ACARSMessage.ID != 0:
+		q.later(rowRef{id: item.ACARSMessage.ID})
+	case item.VDLM2Message.ID != 0:
+		q.later(rowRef{vdlm2: true, id: item.VDLM2Message.ID})
+	default:
+		log.Warn(Attention("the queue is full, dropped a message (%d dropped so far)", queueDrops.Add(1)))
+	}
+}
+
+func (q *messageQueue) later(refs ...rowRef) {
+	q.mu.Lock()
+	q.pending = append(q.pending, refs...)
+	q.mu.Unlock()
+	select {
+	case q.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (q *messageQueue) next() (ref rowRef, ok bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.pending) == 0 {
+		return ref, false
+	}
+	ref = q.pending[0]
+	q.pending = q.pending[1:]
+	return ref, true
+}
+
+// feed moves pending messages into the queue as there is room, until ctx is
+// cancelled.
+func (q *messageQueue) feed(ctx context.Context) {
+	defer close(q.fed)
+	for ctx.Err() == nil {
+		ref, ok := q.next()
+		if !ok {
+			select {
+			case <-ctx.Done():
+			case <-q.wake:
+			}
+			continue
+		}
+		item, err := loadSaved(ref)
+		if err != nil {
+			log.Error(Attention("unable to load saved message %d: %v", ref.id, err))
+			continue
+		}
+		select {
+		case <-ctx.Done():
+		case q.messages <- item:
+		}
+	}
+}
+
+// loadSaved reads a saved message back as a queue item.
+func loadSaved(ref rowRef) (item APMessageQeueueItem, err error) {
+	if ref.vdlm2 {
+		var v VDLM2Message
+		if err := db.First(&v, ref.id).Error; err != nil {
+			return item, err
+		}
+		if v.Kind == "" {
+			// Rows from v2.0.3 do not say whether there was ACARS data.
+			acars := v.VDL2.AVLC.ACARS
+			v.HasACARS = acars.Label != "" || acars.MessageText != "" || acars.Registration != ""
+			v.derive()
+		}
+		// Prepare() fills calculated fields
+		return APMessageQeueueItem{VDLM2Message: v, APMessage: v.Prepare()}, nil
+	}
+	var a ACARSMessage
+	if err := db.First(&a, ref.id).Error; err != nil {
+		return item, err
+	}
+	if a.Kind == "" {
+		a.derive()
+	}
+	return APMessageQeueueItem{ACARSMessage: a, APMessage: a.Prepare()}, nil
+}
+
+// backlog lists the saved messages that were never processed.
+func backlog() (refs []rowRef, err error) {
+	for _, table := range []struct {
+		model any
+		vdlm2 bool
+	}{{&ACARSMessage{}, false}, {&VDLM2Message{}, true}} {
+		var ids []uint
+		if err := db.Model(table.model).Where("processed = ?", false).Order("id").Pluck("id", &ids).Error; err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			refs = append(refs, rowRef{vdlm2: table.vdlm2, id: id})
+		}
+	}
+	return refs, nil
+}

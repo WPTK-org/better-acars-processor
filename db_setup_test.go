@@ -100,12 +100,12 @@ func TestMariaDBDSN(t *testing.T) {
 func TestDisabledDatabaseStoresNothing(t *testing.T) {
 	useConfig(t, Config{})
 	newTestDB(t)
-	queue := make(chan APMessageQeueueItem, 10)
-	readStdin(strings.NewReader(line(madeUpACARS, "A")+line(madeUpVDLM2, "V")), queue)
+	q := newMessageQueue(10)
+	readStdin(strings.NewReader(line(madeUpACARS, "A")+line(madeUpVDLM2, "V")), q)
 	var a, v int64
 	db.Model(&ACARSMessage{}).Count(&a)
 	db.Model(&VDLM2Message{}).Count(&v)
-	if len(queue) != 2 || a != 0 || v != 0 {
-		t.Errorf("queued %d, stored %d and %d", len(queue), a, v)
+	if len(q.messages) != 2 || a != 0 || v != 0 {
+		t.Errorf("queued %d, stored %d and %d", len(q.messages), a, v)
 	}
 }

@@ -16,11 +16,11 @@ func TestStdinSkipsBadLinesAndStopsAtEOF(t *testing.T) {
 		line(madeUpACARS, "FIRST") +
 		// The last line needs no newline.
 		strings.TrimSuffix(line(madeUpVDLM2, "SECOND"), "\n")
-	queue := make(chan APMessageQeueueItem, 10)
+	q := newMessageQueue(10)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		readStdin(strings.NewReader(input), queue)
+		readStdin(strings.NewReader(input), q)
 	}()
 	select {
 	case <-done:
@@ -28,11 +28,11 @@ func TestStdinSkipsBadLinesAndStopsAtEOF(t *testing.T) {
 		t.Fatal("the reader did not return at EOF")
 	}
 	for _, want := range []string{"FIRST", "SECOND"} {
-		if got := nextText(t, queue); got != want {
+		if got := nextText(t, q.messages); got != want {
 			t.Errorf("got %.20q, want %q", got, want)
 		}
 	}
-	if len(queue) != 0 {
-		t.Errorf("%d more messages queued", len(queue))
+	if len(q.messages) != 0 {
+		t.Errorf("%d more messages queued", len(q.messages))
 	}
 }

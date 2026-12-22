@@ -37,18 +37,17 @@ func (vc VDLM2ConnectionConfig) GetDefaultFields() (s []string) {
 }
 
 // Connects to ACARS and starts listening to messages
-func SubscribeToACARSHub(ctx context.Context, APMessageQueue chan APMessageQeueueItem) {
+func SubscribeToACARSHub(ctx context.Context, q *messageQueue) {
 	launched := false
 	hub := config.ACARSProcessorSettings.ACARSHub
 	if hub.ACARS.Host != "" && hub.ACARS.Port != 0 {
-		go readTCP(ctx, "acars", HostPort(hub.ACARS.Host, hub.ACARS.Port), APMessageQueue)
+		go readTCP(ctx, "acars", HostPort(hub.ACARS.Host, hub.ACARS.Port), q)
 		launched = true
 	}
 	if hub.VDLM2.Host != "" && hub.VDLM2.Port != 0 {
-		go readTCP(ctx, "vdlm2", HostPort(hub.VDLM2.Host, hub.VDLM2.Port), APMessageQueue)
+		go readTCP(ctx, "vdlm2", HostPort(hub.VDLM2.Host, hub.VDLM2.Port), q)
 		launched = true
 	}
-	go HandleAPMessageQueue(APMessageQueue)
 	if !launched {
 		log.Warn(Attention("no acarshub subscribers set, please check configuration (%s)()", configFilePath))
 	} else {
@@ -65,10 +64,10 @@ const (
 
 // readTCP reads JSON lines from address until ctx is cancelled, reconnecting
 // whenever the connection fails or ends.
-func readTCP(ctx context.Context, name, address string, queue chan APMessageQeueueItem) {
+func readTCP(ctx context.Context, name, address string, q *messageQueue) {
 	wait := retryMin
 	for ctx.Err() == nil {
-		received, err := readSession(ctx, name, address, queue)
+		received, err := readSession(ctx, name, address, q)
 		if ctx.Err() != nil {
 			return
 		}
@@ -91,7 +90,7 @@ func readTCP(ctx context.Context, name, address string, queue chan APMessageQeue
 var dialer = net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 
 // readSession reads one connection until it ends.
-func readSession(ctx context.Context, name, address string, queue chan APMessageQeueueItem) (received bool, err error) {
+func readSession(ctx context.Context, name, address string, q *messageQueue) (received bool, err error) {
 	log.Debug(Aside("connecting to "), Note(address), Aside(" for %s json", name))
 	conn, err := dialer.DialContext(ctx, "tcp", address)
 	if err != nil {
@@ -103,7 +102,7 @@ func readSession(ctx context.Context, name, address string, queue chan APMessage
 	log.Info(Success("connected to %s json port successfully", name))
 	err = readLines(name, conn, func(line []byte) {
 		received = true
-		ingest(name, line, queue)
+		ingest(name, line, q)
 	})
 	return received, err
 }

@@ -19,12 +19,12 @@ func line(format, text string) string { return strings.Replace(format, "%s", tex
 // runReader starts a TCP reader and stops it, waiting, when the test ends.
 func runReader(t *testing.T, address string) chan APMessageQeueueItem {
 	t.Helper()
-	queue := make(chan APMessageQeueueItem, 10)
+	q := newMessageQueue(10)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		readTCP(ctx, "test", address, queue)
+		readTCP(ctx, "test", address, q)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -34,7 +34,7 @@ func runReader(t *testing.T, address string) chan APMessageQeueueItem {
 			t.Error("the reader did not stop on cancel")
 		}
 	})
-	return queue
+	return q.messages
 }
 
 func nextText(t *testing.T, queue chan APMessageQeueueItem) string {

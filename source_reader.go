@@ -87,7 +87,7 @@ func save(message any) {
 }
 
 // ingest decodes one line and queues the message.
-func ingest(source string, line []byte, queue chan APMessageQeueueItem) {
+func ingest(source string, line []byte, q *messageQueue) {
 	message, err := decodeLine(line)
 	if err != nil {
 		skipLine(source, err.Error())
@@ -121,8 +121,8 @@ func ingest(source string, line []byte, queue chan APMessageQeueueItem) {
 		Note(Last20Characters(text)),
 		Content("\""))
 	log.Debug(Emphasised("new %s message content ", kind),
-		Note("(%d already in queue)", len(queue)),
+		Note("(%d already in queue)", len(q.messages)),
 		Content(": "),
 		Aside("%s", strings.ReplaceAll(string(line), "\t", " ")))
-	queue <- item
+	q.add(item)
 }
