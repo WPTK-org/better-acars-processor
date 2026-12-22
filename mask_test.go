@@ -107,3 +107,10 @@ func TestOwnCallsignFromAnAnnotatorIsHidden(t *testing.T) {
 		assertHidden(t, field, got[ACARSProcessorPrefix+"MessageText"].(string), "QQ 7")
 	}
 }
+
+// Hiding one thing can bare the edge of another that was glued to it.
+func TestWhatWasGluedToAMaskIsHiddenToo(t *testing.T) {
+	useConfig(t, Config{})
+	text := "PNU 0805070122DL1379 AND N123AB0805070DL1380"
+	assertHidden(t, text, sentText(t, &ACARSMessage{MessageText: text}, RedactStep{Enabled: true}), "1379", "1380", "N123AB")
+}

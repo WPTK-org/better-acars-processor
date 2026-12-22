@@ -334,6 +334,13 @@ func (r RedactStep) redactText(text string, own []finder) string {
 		}
 		spans = append(spans, find(text, exp)...)
 	}
+	text = hide(text, append(spans, identifying(text, own)...))
+	// Again, for what was glued to something hidden and so had no edge of its own.
+	return hide(text, identifying(text, own))
+}
+
+// identifying is what the built-in masks and own find in text.
+func identifying(text string, own []finder) (spans []span) {
 	for _, f := range own {
 		spans = append(spans, f(text)...)
 	}
@@ -345,7 +352,7 @@ func (r RedactStep) redactText(text string, own []finder) string {
 			spans = append(spans, at)
 		}
 	}
-	return hide(text, spans)
+	return spans
 }
 
 // redactedAfter tells whether a message that was redacted or not before the
