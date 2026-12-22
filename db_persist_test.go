@@ -89,7 +89,7 @@ func TestDatabaseWorkersShareOneConnection(t *testing.T) {
 		queue <- APMessageQeueueItem{Message: &a, APMessage: a.Prepare()}
 		queue <- APMessageQeueueItem{Message: &v, APMessage: v.Prepare()}
 	}
-	runWorkers(t, queue, newPipeline(config.Steps).process)
+	runWorkers(t, queue, newPipeline(config.Steps, newStore()).process)
 
 	done := make(chan struct{})
 	go func() {

@@ -12,8 +12,7 @@ import (
 func fakePlanespotters(t *testing.T, status int, body string) *[]string {
 	t.Helper()
 	old := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = old; photos.clear() })
-	photos.clear()
+	t.Cleanup(func() { http.DefaultTransport = old })
 	asked := &[]string{}
 	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Hostname() != "api.planespotters.net" {
@@ -39,25 +38,25 @@ func TestPhotoLookupIsCached(t *testing.T) {
 		"refused":  {429, onePhoto, false, 5 * time.Minute},
 	} {
 		asked := fakePlanespotters(t, tc.status, tc.body)
-		now := time.Now()
+		photos, now := newPhotoCache(), time.Now()
 		photos.now = func() time.Time { return now }
 		for _, wait := range []time.Duration{0, tc.kept - time.Second, 2 * time.Second} {
 			now = now.Add(wait)
-			if got := getImageByRegistration("N00001") != nil; got != tc.found {
+			if got := photos.getImageByRegistration("N00001") != nil; got != tc.found {
 				t.Errorf("%s: found = %v", name, got)
 			}
 		}
 		if len(*asked) != 2 {
 			t.Errorf("%s: %d requests, want 2", name, len(*asked))
 		}
-		photos.now = time.Now
 	}
 }
 
 func TestPhotoLookupRegistration(t *testing.T) {
 	asked := fakePlanespotters(t, 200, onePhoto)
+	photos := newPhotoCache()
 	for _, reg := range []string{"", ".", "..", "~abc123", "A/B"} {
-		getImageByRegistration(reg)
+		photos.getImageByRegistration(reg)
 	}
 	if len(*asked) != 1 || (*asked)[0] != "/pub/photos/reg/A%2FB" {
 		t.Errorf("asked for %q, want only the escaped A/B", *asked)
@@ -86,8 +85,9 @@ func TestReceiverStepAddsPhotoLinks(t *testing.T) {
 		m[ACARSProcessorPrefix+"TailCode"] = "N00001"
 		f := newFakeServer(t)
 		w := WebHookReceiver{URL: f.URL, Method: "POST", PayloadGoTemplate: "x"}
+		state := newStore()
 		for range 2 { // two steps, one lookup
-			if err := (ReceiverStep{Webhook: w}).Send(m); err != nil {
+			if err := (ReceiverStep{Webhook: w}).Send(state, m); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -100,7 +100,7 @@ func TestReceiverStepAddsPhotoLinks(t *testing.T) {
 func TestReceiverStepWithoutReceiversLooksNothingUp(t *testing.T) {
 	asked := fakePlanespotters(t, 200, onePhoto)
 	useConfig(t, Config{})
-	if err := (ReceiverStep{}).Send(receivedMessage()); err != nil || len(*asked) != 0 {
+	if err := (ReceiverStep{}).Send(newStore(), receivedMessage()); err != nil || len(*asked) != 0 {
 		t.Errorf("error %v, requests %v", err, *asked)
 	}
 }
@@ -108,7 +108,7 @@ func TestReceiverStepWithoutReceiversLooksNothingUp(t *testing.T) {
 // A slow photo site must not hold a message for the full HTTP timeout.
 func TestPhotoLookupHasAShortTimeout(t *testing.T) {
 	old := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = old; photos.clear() })
+	t.Cleanup(func() { http.DefaultTransport = old })
 	var left time.Duration
 	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if deadline, ok := r.Context().Deadline(); ok {
@@ -116,8 +116,7 @@ func TestPhotoLookupHasAShortTimeout(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(onePhoto)), Request: r}, nil
 	})
-	photos.clear()
-	getImageByRegistration("N00001")
+	newPhotoCache().getImageByRegistration("N00001")
 	if left <= 0 || left > 5*time.Second {
 		t.Errorf("the lookup had %s, want at most 5s", left)
 	}

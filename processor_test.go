@@ -165,7 +165,7 @@ func TestFinishedMessageLog(t *testing.T) {
 		"Q0": "filtered in step 1 by BuiltinFilter",
 	} {
 		logs.Reset()
-		newPipeline(config.Steps).process(APMessageQeueueItem{APMessage: APMessage{ACARSProcessorPrefix + "Label": label}})
+		newPipeline(config.Steps, newStore()).process(APMessageQeueueItem{APMessage: APMessage{ACARSProcessorPrefix + "Label": label}})
 		if got := strings.ReplaceAll(logs.String(), `\"`, `"`); !strings.Contains(got, want) {
 			t.Errorf("label %s: log lacks %q: %s", label, want, got)
 		}

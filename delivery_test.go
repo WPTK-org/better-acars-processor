@@ -18,7 +18,7 @@ func runSaved(t *testing.T, id uint) ACARSMessage {
 	queue := make(chan APMessageQeueueItem, 1)
 	queue <- item
 	close(queue)
-	work(context.Background(), queue, newPipeline(config.Steps).process)
+	work(context.Background(), queue, newPipeline(config.Steps, newStore()).process)
 	var m ACARSMessage
 	if err := db.First(&m, id).Error; err != nil {
 		t.Fatal(err)
@@ -82,12 +82,12 @@ func TestUndeliveredWithoutDatabaseIsProcessed(t *testing.T) {
 func TestDeletedDiscordWebhookIsDisabled(t *testing.T) {
 	f, d := discordServer(t, http.StatusNotFound, nil)
 	logs := captureLogs(t)
-	step := ReceiverStep{Discord: d}
-	if err := step.Send(receivedMessage()); err == nil || pending(err) {
+	step, state := ReceiverStep{Discord: d}, newStore()
+	if err := step.Send(state, receivedMessage()); err == nil || pending(err) {
 		t.Errorf("first send: %v", err)
 	}
 	for range 2 {
-		if err := step.Send(receivedMessage()); err != nil {
+		if err := step.Send(state, receivedMessage()); err != nil {
 			t.Errorf("later send: %v", err)
 		}
 	}

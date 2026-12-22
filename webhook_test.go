@@ -15,7 +15,7 @@ func TestWebhookContentType(t *testing.T) {
 	} {
 		f := newFakeServer(t)
 		w := WebHookReceiver{URL: f.URL, Method: "POST", Headers: tc.headers, PayloadGoTemplate: "{}"}
-		if err := w.Send(receivedMessage()); err != nil {
+		if err := w.Send(newStore(), receivedMessage()); err != nil {
 			t.Fatal(err)
 		}
 		if got := onlyRequest(t, f).Header.Values("Content-Type"); len(got) != 1 || got[0] != tc.want {

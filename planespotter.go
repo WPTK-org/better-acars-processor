@@ -58,7 +58,11 @@ type photoCache struct {
 	now     func() time.Time
 }
 
-var photos = &photoCache{entries: map[string]cachedImage{}, now: time.Now}
+type photoKey struct{}
+
+func newPhotoCache() *photoCache {
+	return &photoCache{entries: map[string]cachedImage{}, now: time.Now}
+}
 
 func (c *photoCache) get(key string) (*Image, bool) {
 	c.lock.Lock()
@@ -67,58 +71,52 @@ func (c *photoCache) get(key string) (*Image, bool) {
 	return entry.image, ok && c.now().Before(entry.expires)
 }
 
-func (c *photoCache) put(key string, image *Image, keep time.Duration) {
+func (c *photoCache) put(key string, image *Image, lifetime time.Duration) {
 	c.lock.Lock()
 	defer c.lock.Unlock()
 	if len(c.entries) >= photoCacheSize {
 		clear(c.entries)
 	}
-	c.entries[key] = cachedImage{image, c.now().Add(keep)}
-}
-
-func (c *photoCache) clear() {
-	c.lock.Lock()
-	defer c.lock.Unlock()
-	clear(c.entries)
+	c.entries[key] = cachedImage{image, c.now().Add(lifetime)}
 }
 
 // getImage returns a planespotters.net photo of the aircraft, by ICAO address
 // first and by registration if that finds none. Either may be empty.
-func getImage(icao, registration string) *Image {
-	if image := cachedLookup("hex", icaoAddress(icao)); image != nil {
+func (c *photoCache) getImage(icao, registration string) *Image {
+	if image := c.cachedLookup("hex", icaoAddress(icao)); image != nil {
 		return image
 	}
-	return getImageByRegistration(registration)
+	return c.getImageByRegistration(registration)
 }
 
 // getImageByRegistration returns a photo of the aircraft, or nil if there is
 // none or it cannot be had.
-func getImageByRegistration(registration string) *Image {
-	return cachedLookup("reg", outboundID(registration))
+func (c *photoCache) getImageByRegistration(registration string) *Image {
+	return c.cachedLookup("reg", outboundID(registration))
 }
 
 // cachedLookup asks for the photo of one aircraft, kind being how id names it.
 // shortcut: workers asking for the same new aircraft at once each send a request.
-func cachedLookup(kind, id string) *Image {
+func (c *photoCache) cachedLookup(kind, id string) *Image {
 	// Nothing to look up. This also keeps schema and docs generation, which
 	// build messages with empty fields, from calling the network.
 	if id == "" {
 		return nil
 	}
 	key := kind + "/" + id
-	if image, ok := photos.get(key); ok {
+	if image, ok := c.get(key); ok {
 		return image
 	}
 	image, err := requestImage(kind, id)
-	keep := photoFound
+	lifetime := photoFound
 	switch {
 	case err != nil:
 		log.Debug(Aside("planespotters: %s", err))
-		keep = photoFailed
+		lifetime = photoFailed
 	case image == nil:
-		keep = photoMissing
+		lifetime = photoMissing
 	}
-	photos.put(key, image, keep)
+	c.put(key, image, lifetime)
 	return image
 }
 
@@ -143,7 +141,7 @@ func requestImage(kind, id string) (*Image, error) {
 
 // addPhotoLinks fills the photo links of a message that is about to be sent, so
 // that only messages that pass the filters cause a lookup.
-func addPhotoLinks(m APMessage) {
+func addPhotoLinks(s *store, m APMessage) {
 	var wanted []string
 	for _, key := range []string{ACARSProcessorPrefix + "ThumbnailLink", ACARSProcessorPrefix + "ImageLink"} {
 		value, present := m[key]
@@ -156,7 +154,7 @@ func addPhotoLinks(m APMessage) {
 	if len(wanted) == 0 {
 		return
 	}
-	image := getImage(GetAPMessageCommonFieldAsString(m, "ICAO"), GetAPMessageCommonFieldAsString(m, "TailCode"))
+	image := keep(s, photoKey{}, newPhotoCache).getImage(GetAPMessageCommonFieldAsString(m, "ICAO"), GetAPMessageCommonFieldAsString(m, "TailCode"))
 	if image == nil {
 		return
 	}

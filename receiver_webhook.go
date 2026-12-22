@@ -81,7 +81,7 @@ func (f WebHookReceiver) Configured() bool {
 	return f.URL != ""
 }
 
-func (w WebHookReceiver) Send(a APMessage) error {
+func (w WebHookReceiver) Send(_ *store, a APMessage) error {
 	if w.URL == "" {
 		return fmt.Errorf("Webhook URL not specified")
 	}

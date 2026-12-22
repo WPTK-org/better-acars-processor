@@ -102,7 +102,7 @@ func withoutMentions(m APMessage) APMessage {
 	return safe
 }
 
-func (mr MastodonReceiver) Send(m APMessage) error {
+func (mr MastodonReceiver) Send(_ *store, m APMessage) error {
 	mstdn := mastodon.NewClient(&mastodon.Config{
 		Server:       mr.Server,
 		ClientID:     mr.ClientID,

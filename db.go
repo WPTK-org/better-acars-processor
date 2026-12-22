@@ -159,7 +159,7 @@ func startQueue(ctx context.Context) (*messageQueue, error) {
 		log.Info(Content("Loaded %d unprocessed messages from the db", len(refs)))
 	}
 	q.stopping = ctx.Done()
-	startWorkers(ctx, &q.running, q.messages, newPipeline(config.Steps).process)
+	startWorkers(ctx, &q.running, q.messages, newPipeline(config.Steps, q.state).process)
 	q.running.Go(func() { pruneLoop(ctx) })
 	q.running.Go(func() { q.feed(ctx) })
 	return q, nil
@@ -208,6 +208,7 @@ func (q *messageQueue) shutdown(cancelWork context.CancelFunc, grace time.Durati
 			log.Error(Attention("some work did not stop"))
 		}
 	}
+	q.state.close()
 	// Standard input cannot be interrupted, so it may still hand in a line.
 	// Closing the gate waits for a save in progress, which may hang.
 	closed := make(chan struct{})

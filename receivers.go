@@ -12,11 +12,11 @@ func (r *ReceiverStep) modules() []Receiver {
 }
 
 // Send calls every configured receiver; one failing does not stop the others.
-func (r ReceiverStep) Send(m APMessage) error {
+func (r ReceiverStep) Send(s *store, m APMessage) error {
 	receivers := r.modules()
 	// Messages get here after the filters, so this is where photos are looked up.
 	if slices.ContainsFunc(receivers, Receiver.Configured) {
-		addPhotoLinks(m)
+		addPhotoLinks(s, m)
 	}
 	var errs []error
 	for _, a := range receivers {
@@ -24,7 +24,7 @@ func (r ReceiverStep) Send(m APMessage) error {
 			continue
 		}
 		_, discord := a.(*DiscordReceiver)
-		if err := sendWithRetry(discord, func() error { return a.Send(m) }); err != nil {
+		if err := sendWithRetry(discord, func() error { return a.Send(s, m) }); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", a.Name(), err))
 		}
 	}

@@ -356,7 +356,8 @@ type Filterer interface {
 // An example is a webhook.
 type Receiver interface {
 	Module
-	Send(APMessage) error
+	// Send sends a message, keeping in the store what it needs for the next.
+	Send(*store, APMessage) error
 	// Provided by embedding PublicPosting.
 	unredactedPublic() bool
 }

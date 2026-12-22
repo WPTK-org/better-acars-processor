@@ -14,16 +14,24 @@ import (
 
 const ACARSCustomEventType = "CustomACARS"
 
-var (
-	// One harvester per API key, made on first use.
-	harvesters = map[string]*telemetry.Harvester{}
+// Extra harvester options, set by tests.
+var newRelicOptions []func(*telemetry.Config)
+
+type newRelicKey struct{}
+
+// harvesters holds the telemetry clients, one per API key, made on first use.
+type harvesters struct {
 	// One send at a time, so that a failure belongs to the event being sent.
-	harvesterLock sync.Mutex
-	harvestError  error
-	harvestStop   context.CancelFunc
-	// Extra harvester options, set by tests.
-	newRelicOptions []func(*telemetry.Config)
-)
+	lock  sync.Mutex
+	byKey map[string]*telemetry.Harvester
+	// Of the send in progress.
+	err  error
+	stop context.CancelFunc
+}
+
+func newHarvesters() *harvesters {
+	return &harvesters{byKey: map[string]*telemetry.Harvester{}}
+}
 
 type NewRelicReceiver struct {
 	PublicPosting
@@ -39,16 +47,17 @@ func (n NewRelicReceiver) Name() string {
 }
 
 // Must satisfy Receiver interface
-func (n NewRelicReceiver) Send(a APMessage) (err error) {
+func (n NewRelicReceiver) Send(s *store, a APMessage) (err error) {
 	if n.APIKey == "" {
 		return errors.New("no New Relic API key specified")
 	}
 
-	harvesterLock.Lock()
-	defer harvesterLock.Unlock()
+	pool := keep(s, newRelicKey{}, newHarvesters)
+	pool.lock.Lock()
+	defer pool.lock.Unlock()
 
 	// Create a new harvester for sending telemetry data.
-	harvester := harvesters[n.APIKey]
+	harvester := pool.byKey[n.APIKey]
 	if harvester == nil {
 		options := []func(*telemetry.Config){
 			telemetry.ConfigAPIKey(n.APIKey),
@@ -57,12 +66,12 @@ func (n NewRelicReceiver) Send(a APMessage) (err error) {
 			telemetry.ConfigHarvestPeriod(0),
 			func(c *telemetry.Config) {
 				client := *httpClient
-				client.Transport = newRelicTransport{}
+				client.Transport = newRelicTransport{pool}
 				c.Client = &client
 				// For a failure that never reaches the transport.
 				c.ErrorLogger = func(fields map[string]interface{}) {
-					if harvestError == nil {
-						harvestError = fmt.Errorf("sending to New Relic: %s", urlInText.ReplaceAllString(fmt.Sprint(fields), "$1$2"))
+					if pool.err == nil {
+						pool.err = fmt.Errorf("sending to New Relic: %s", urlInText.ReplaceAllString(fmt.Sprint(fields), "$1$2"))
 					}
 				}
 			},
@@ -71,7 +80,7 @@ func (n NewRelicReceiver) Send(a APMessage) (err error) {
 		if err != nil {
 			return fmt.Errorf("Error creating harvester: %w", err)
 		}
-		harvesters[n.APIKey] = harvester
+		pool.byKey[n.APIKey] = harvester
 	}
 
 	// Allow overriding the custom event type if set
@@ -96,30 +105,30 @@ func (n NewRelicReceiver) Send(a APMessage) (err error) {
 	// Longer than dialTimeout. The SDK's own HarvestTimeout is 15 seconds too.
 	ctx, cancel := context.WithTimeout(shutdownContext, httpTimeout)
 	defer cancel()
-	harvestError, harvestStop = nil, cancel
+	pool.err, pool.stop = nil, cancel
 	harvester.HarvestNow(ctx)
 
-	if harvestError != nil {
-		return harvestError
+	if pool.err != nil {
+		return pool.err
 	}
 	return ctx.Err()
 }
 
 // newRelicTransport keeps why a harvest failed, and stops the harvest there, so
 // that the retries are ours and not also the SDK's.
-type newRelicTransport struct{}
+type newRelicTransport struct{ pool *harvesters }
 
-func (newRelicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t newRelicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := baseTransport().RoundTrip(req)
 	failed := err
 	if err == nil && resp.StatusCode > 299 {
 		failed = &statusError{req.Method, req.URL.Host, resp.StatusCode, retryAfterHeader(resp.Header)}
 	}
 	if failed != nil {
-		if harvestError == nil {
-			harvestError = fmt.Errorf("sending to New Relic: %w", failed)
+		if t.pool.err == nil {
+			t.pool.err = fmt.Errorf("sending to New Relic: %w", failed)
 		}
-		harvestStop()
+		t.pool.stop()
 	}
 	return resp, err
 }

@@ -78,6 +78,7 @@ func recoverProcessing(message APMessageQeueueItem, process processor) (unsent b
 // pipeline is the steps of a config, ready to run.
 type pipeline struct {
 	steps []pipelineStep
+	state *store
 }
 
 // pipelineStep is a step and the kinds of work it has.
@@ -86,8 +87,9 @@ type pipelineStep struct {
 	filters, annotates, sends bool
 }
 
-func newPipeline(steps []ProcessingStep) *pipeline {
-	p := &pipeline{}
+// newPipeline prepares steps to run with the modules' state kept in state.
+func newPipeline(steps []ProcessingStep, state *store) *pipeline {
+	p := &pipeline{state: state}
 	for _, s := range steps {
 		p.steps = append(p.steps, stepKinds(s))
 	}
@@ -131,7 +133,7 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 			message.APMessage = s.Annotate.Annotate(message.APMessage)
 		}
 		if s.sends {
-			err := s.Send.Send(message.APMessage)
+			err := s.Send.Send(p.state, message.APMessage)
 			if err != nil {
 				var pending *pendingError
 				unsent = unsent || errors.As(err, &pending)

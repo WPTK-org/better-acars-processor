@@ -23,6 +23,8 @@ var queueDrops atomic.Uint64
 // do not fit (and the backlog from the last run) wait in pending, by row ID.
 type messageQueue struct {
 	messages chan APMessageQeueueItem
+	// What the modules remember, until shutdown.
+	state *store
 
 	mu      sync.Mutex
 	pending []rowRef
@@ -46,6 +48,7 @@ func newMessageQueue(size int) *messageQueue {
 		messages: make(chan APMessageQeueueItem, size),
 		wake:     make(chan struct{}, 1),
 		fed:      make(chan struct{}),
+		state:    newStore(),
 	}
 }
 

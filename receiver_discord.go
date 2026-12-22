@@ -75,8 +75,8 @@ type discordBucket struct {
 	gone bool
 }
 
-// One *discordBucket per webhook URL.
-var discordBuckets sync.Map
+// There is one discordBucket per webhook URL.
+type discordKey string
 
 // discordWait sleeps unless the program is stopping. Tests replace it.
 var discordWait = func(d time.Duration) error {
@@ -92,9 +92,8 @@ var discordWait = func(d time.Duration) error {
 // allow. Sends to one webhook take turns.
 // shortcut: each webhook is paced on its own; a global limit is only seen as a
 // 429 per webhook.
-func postToDiscord(req *http.Request) error {
-	value, _ := discordBuckets.LoadOrStore(req.URL.String(), &discordBucket{})
-	bucket := value.(*discordBucket)
+func postToDiscord(s *store, req *http.Request) error {
+	bucket := keep(s, discordKey(req.URL.String()), func() *discordBucket { return &discordBucket{} })
 	bucket.lock.Lock()
 	defer bucket.lock.Unlock()
 	if bucket.gone {
@@ -275,7 +274,7 @@ func (f DiscordReceiver) Configured() bool {
 	return f.URL != ""
 }
 
-func (d DiscordReceiver) Send(m APMessage) error {
+func (d DiscordReceiver) Send(s *store, m APMessage) error {
 	if d.URL == "" {
 		return fmt.Errorf("Discord webhook URL not specified")
 	}
@@ -408,5 +407,5 @@ func (d DiscordReceiver) Send(m APMessage) error {
 	req.Header.Add("Content-Type", "application/json")
 
 	log.Debug(Aside("%s: calling receiver", d.Name()))
-	return postToDiscord(req)
+	return postToDiscord(s, req)
 }
