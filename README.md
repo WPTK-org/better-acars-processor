@@ -162,7 +162,8 @@ step, limits which fields later steps get. A `Filter` step may hold only
   `ExcludeStationIDs`, `Frequency`, `ASSStatus`, `More`, `FromTower`,
   `FromAircraft`, `AboveSignaldB`, `BelowSignaldB`
 - the aircraft, after an ADS-B annotator: `AboveDistanceNm`, `BelowDistanceNm`,
-  `AboveDistanceMi`, `BelowDistanceMi`, `Emergency`
+  `AboveDistanceMi`, `BelowDistanceMi`, `Emergency`, `Squawks`,
+  `EmergencyStatus`
 - reception: `MaximumDecodeErrors`, `MaximumGarbledShare`
 - repeats and age: `PreviousMessageSimilarity`, `DuplicateWindowSeconds`,
   `MaxAgeSeconds`
@@ -240,6 +241,9 @@ Settings that several of them have:
   received. While the file named by
   `ACARSProcessorSettings.PublicKillSwitchFile` exists, nothing is sent to
   public receivers.
+- `HighlightEmergency` (`Discord`) colors the embed red for an emergency, and
+  `EmergencyRoleID` pings that role. Both need an ADS-B annotator, and an
+  emergency aircraft often sends no ACARS at all.
 - `MapURL` (`Discord` with `Embed`, and `Mastodon`) adds a static map from a
   service you name, which is told the aircraft's position.
 

@@ -971,6 +971,20 @@
           "type": "boolean",
           "description": "Only process messages from aircraft that are declaring an emergency or\nsquawking 7500, 7600 or 7700 (false: only those that are not). Requires\nADS-B or tar1090."
         },
+        "Squawks": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only process messages from aircraft squawking one of these codes. Requires ADS-B or tar1090."
+        },
+        "EmergencyStatus": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only process messages from aircraft reporting one of these emergency states: none, general, lifeguard, minfuel, nordo, unlawful, downed or reserved. Requires ADS-B or tar1090."
+        },
         "DictionaryPhraseLengthMinimum": {
           "type": "integer",
           "description": "Only process messages that have at least this many valid dictionary words in a row."
@@ -1225,6 +1239,15 @@
           "type": "boolean",
           "description": "Should an embed be sent instead of a simpler message?",
           "default": false
+        },
+        "HighlightEmergency": {
+          "type": "boolean",
+          "description": "Color the embed red for an aircraft that is declaring an emergency or squawking 7500, 7600 or 7700, in place of any other color. Needs Embed and an ADS-B annotator.",
+          "default": false
+        },
+        "EmergencyRoleID": {
+          "type": "string",
+          "description": "ID of a role to ping for such a message, with HighlightEmergency."
         },
         "EmbedColorFacetFields": {
           "items": {

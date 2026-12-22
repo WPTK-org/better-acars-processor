@@ -68,6 +68,8 @@ an existing config behaves as before.
 - New filter options `MaximumDecodeErrors` and `MaximumGarbledShare`.
 - New `InvertResult` option, and `Unless` and `SkipRemainingFilters` in a filter
   step. `Invert` means what it did.
+- New filter options `Squawks` and `EmergencyStatus`, and Discord
+  `HighlightEmergency` and `EmergencyRoleID`.
 
 
 ## 3.0.0

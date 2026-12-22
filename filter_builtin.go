@@ -140,6 +140,10 @@ type BuiltinFilter struct {
 	// squawking 7500, 7600 or 7700 (false: only those that are not). Requires
 	// ADS-B or tar1090.
 	Emergency *bool `json:",omitempty" default:"true"`
+	// Only process messages from aircraft squawking one of these codes. Requires ADS-B or tar1090.
+	Squawks []string `json:",omitempty" default:"[7500,7600,7700]"`
+	// Only process messages from aircraft reporting one of these emergency states: none, general, lifeguard, minfuel, nordo, unlawful, downed or reserved. Requires ADS-B or tar1090.
+	EmergencyStatus []string `json:",omitempty" default:"[general,minfuel]"`
 	// Only process messages that have at least this many valid dictionary words in a row.
 	DictionaryPhraseLengthMinimum int `json:",omitempty" default:"5"`
 	// Only process messages that have common freetext terms in them. This also looks for messages that start with DISP since just containing DISP is not effective for fiding non-automated messages.
@@ -212,6 +216,8 @@ func checkFilter(b BuiltinFilter) (errs []error) {
 		terms []string
 	}{
 		{"Labels", b.Labels},
+		{"Squawks", b.Squawks},
+		{"EmergencyStatus", b.EmergencyStatus},
 		{"RequireAllTerms", b.RequireAllTerms},
 		{"RequireAllRegexMatches", b.RequireAllRegexMatches},
 	} {
@@ -233,6 +239,16 @@ func checkFilter(b BuiltinFilter) (errs []error) {
 	for i, c := range b.Fields {
 		if err := c.check(); err != nil {
 			fail("Fields[%d]: %w", i, err)
+		}
+	}
+	for _, squawk := range b.Squawks {
+		if len(squawk) != 4 || strings.Trim(squawk, "01234567") != "" {
+			fail("Squawks: %q is not four digits from 0 to 7", squawk)
+		}
+	}
+	for _, state := range b.EmergencyStatus {
+		if !slices.ContainsFunc(emergencyStates, func(s string) bool { return strings.EqualFold(s, state) }) {
+			fail("EmergencyStatus: %q is not one of %s", state, strings.Join(emergencyStates, ", "))
 		}
 	}
 	for _, some := range []struct {

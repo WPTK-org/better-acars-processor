@@ -349,6 +349,15 @@ Steps:
             # squawking 7500, 7600 or 7700 (false: only those that are not). Requires
             # ADS-B or tar1090.
             Emergency: true
+            # Only process messages from aircraft squawking one of these codes. Requires ADS-B or tar1090.
+            Squawks:
+                - "7500"
+                - "7600"
+                - "7700"
+            # Only process messages from aircraft reporting one of these emergency states: none, general, lifeguard, minfuel, nordo, unlawful, downed or reserved. Requires ADS-B or tar1090.
+            EmergencyStatus:
+                - general
+                - minfuel
             # Only process messages that have at least this many valid dictionary words in a row.
             DictionaryPhraseLengthMinimum: 5
             # Only process messages that have common freetext terms in them. This also looks for messages that start with DISP since just containing DISP is not effective for fiding non-automated messages.
@@ -774,6 +783,10 @@ Steps:
             URL: https://discord.com/api/webhooks/1234321/unique_id1234
             # Should an embed be sent instead of a simpler message?
             Embed: true
+            # Color the embed red for an aircraft that is declaring an emergency or squawking 7500, 7600 or 7700, in place of any other color. Needs Embed and an ADS-B annotator.
+            HighlightEmergency: false
+            # ID of a role to ping for such a message, with HighlightEmergency.
+            EmergencyRoleID: ""
             # Pick one or more fields that deterministically determines the embed color
             EmbedColorFacetFields:
                 - ACARSProcessor.TailCode
