@@ -1,4 +1,4 @@
-package main
+package test_test
 
 import (
 	"os"
@@ -6,13 +6,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 // dockerStages returns the instructions of each stage of the Dockerfile, with
 // continued lines joined and comments left out.
 func dockerStages(t *testing.T) (stages [][]string) {
 	t.Helper()
-	b, err := os.ReadFile("Dockerfile")
+	b, err := os.ReadFile(testutil.Repo("Dockerfile"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +100,7 @@ func TestDockerfileBuildContext(t *testing.T) {
 	if download < 0 || sources < download {
 		t.Error("the modules are not downloaded before the sources are copied")
 	}
-	ignored, err := os.ReadFile(".dockerignore")
+	ignored, err := os.ReadFile(testutil.Repo(".dockerignore"))
 	if err != nil {
 		t.Fatal(err)
 	}
