@@ -463,10 +463,28 @@ func (st *llmState) call(e LLMEndpoint, body []byte, maxTokens int) (string, err
 	switch {
 	case err == nil:
 		breaker.succeeded()
+	// A message can bring these on by itself, so hostile ones must not stop
+	// the calls for the others.
+	case contentCaused(err):
 	case shutdownContext.Err() == nil:
 		breaker.failed()
 	}
 	return reply, err
+}
+
+var errCutOff = errors.New("the reply was cut off: raise MaxOutputTokens or switch thinking off")
+
+// contentCaused tells whether a failed call may be down to what was asked: a
+// cut-off reply or a refused request.
+func contentCaused(err error) bool {
+	var status *statusError
+	if errors.As(err, &status) {
+		switch status.code {
+		case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+			return true
+		}
+	}
+	return errors.Is(err, errCutOff)
 }
 
 // post makes the HTTP call and returns the reply's text and the tokens the
@@ -521,7 +539,7 @@ func (st *llmState) post(ctx context.Context, e LLMEndpoint, body []byte) (strin
 		return "", reply.Usage.TotalTokens, errors.New("the reply is not a chat completion")
 	}
 	if reply.Choices[0].FinishReason == "length" {
-		return "", reply.Usage.TotalTokens, errors.New("the reply was cut off: raise MaxOutputTokens or switch thinking off")
+		return "", reply.Usage.TotalTokens, errCutOff
 	}
 	return reply.Choices[0].Message.Content, reply.Usage.TotalTokens, nil
 }

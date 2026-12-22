@@ -259,3 +259,41 @@ func TestLLMBacklogGoesOnWithoutTheModel(t *testing.T) {
 		t.Errorf("in a replay: %d requests", n)
 	}
 }
+
+// A message's own content can get a reply cut off or a request refused, so
+// neither counts against the service. Every other failure does.
+func TestLLMBreakerIgnoresWhatContentCauses(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status, requests int
+		finish           string
+	}{
+		"cut off": {200, 8, "length"},
+		"400":     {400, 8, "stop"},
+		"413":     {413, 8, "stop"},
+		"422":     {422, 8, "stop"},
+		"401":     {401, breakerFailures, "stop"},
+		"403":     {403, breakerFailures, "stop"},
+		"404":     {404, breakerFailures, "stop"},
+		"429":     {429, breakerFailures, "stop"},
+	} {
+		s := llmEnv(t, LLMSettings{})
+		server := newFakeServer(t)
+		server.respond = func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(tc.status)
+			_, _ = io.WriteString(w, chatReply(no, tc.finish, 10))
+		}
+		f := llmFilter(server.URL)
+		for i := range 8 {
+			m := receivedMessage()
+			m[ACARSProcessorPrefix+"MessageText"] = strings.Repeat("z", i+1)
+			_, _, err := f.Filter(s, m)
+			// A wrong setting is a 400 too, so it is still said.
+			if i == 0 && tc.status == 400 && (err == nil || !strings.Contains(err.Error(), "ReasoningEffort")) {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+		if n := len(server.all()); n != tc.requests {
+			t.Errorf("%s: %d requests, want %d", name, n, tc.requests)
+		}
+	}
+}

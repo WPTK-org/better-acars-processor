@@ -89,7 +89,9 @@ and the annotator adds nothing.
 - `ACARSProcessorSettings.LLM.MaxConcurrentCalls` (1) is how many calls run at
   once.
 - After 5 failed calls in a row, a model is asked at most once a minute until it
-  answers.
+  answers. A cut-off reply or a refused request (400, 413, 422) is not counted,
+  as a message's own content can cause it. It is logged, so check the log for a
+  400 that a setting causes.
 - The same question about the same text is answered from memory.
 
 ## Daily limits
