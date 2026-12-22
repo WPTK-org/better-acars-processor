@@ -41,6 +41,10 @@ The tagged commit must be on `main`. Release notes are in
 - New `MapURL` setting on `Discord` (with `Embed` on) and `Mastodon`: a static
   map address with `{lat}` and `{lon}`, shown with messages that have a position.
   There is no default, and the service you name receives aircraft positions.
+- New top-level `Digest` block: a `daily` or `weekly` count of the saved
+  messages, sent to its own `Send` receivers. It needs `Database.Enabled`, and a
+  weekly one `RetentionDays` unset or 7 or more. One due while the program was
+  stopped is skipped. Its posts are taken down with `digest/<receiver>/<post ID>`.
 - New receiver `Apprise` posts to an [Apprise API](https://github.com/caronc/apprise-api)
   server you run, with a saved `ConfigKey` or a list of `URLs`. `@` in the text
   is broken up, and the body is cut at 8000 characters.

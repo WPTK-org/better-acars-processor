@@ -75,24 +75,27 @@ func sendTo(s *store, a Receiver, d Delivery) error {
 		return err
 	})
 	if _, ok := a.(Deleter); ok && err == nil && postID != "" {
-		log.Info(Content("posted, take it down with -takedown "), Note("%d/%s/%s", d.Step, a.info().block, postID))
+		log.Info(Content("posted, take it down with -takedown "), Note("%s/%s/%s", stepName(d.Step), a.info().block, postID))
 	}
 	return err
 }
 
 // takedown deletes the post a reference from the log names:
-// <step>/<receiver>/<post ID>.
+// <step>/<receiver>/<post ID>, or digest/<receiver>/<post ID>.
 func takedown(s *store, ref string) error {
 	// A post ID may hold slashes of its own.
 	parts := strings.SplitN(ref, "/", 3)
 	if len(parts) != 3 || parts[2] == "" {
 		return fmt.Errorf("%q is not a takedown reference such as 1/Discord/123", ref)
 	}
-	step, err := strconv.Atoi(parts[0])
-	if err != nil || step < 1 || step > len(config.Steps) {
-		return fmt.Errorf("the config has no step %q", parts[0])
+	send, where := config.Digest.Send, "the digest"
+	if parts[0] != stepName(digestStep) {
+		step, err := strconv.Atoi(parts[0])
+		if err != nil || step < 1 || step > len(config.Steps) {
+			return fmt.Errorf("the config has no step %q", parts[0])
+		}
+		send, where = config.Steps[step-1].Send, "step "+parts[0]
 	}
-	send := config.Steps[step-1].Send
 	for _, a := range send.modules() {
 		if a.info().block != parts[1] {
 			continue
@@ -102,7 +105,7 @@ func takedown(s *store, ref string) error {
 			return fmt.Errorf("%s posts cannot be taken down", parts[1])
 		}
 		if !a.Configured() {
-			return fmt.Errorf("step %d has no %s receiver", step, parts[1])
+			return fmt.Errorf("%s has no %s receiver", where, parts[1])
 		}
 		// Deleting twice does no harm, so it is retried as Discord sends are.
 		return sendWithRetry(true, func() error { return deleter.Delete(s, parts[2]) })

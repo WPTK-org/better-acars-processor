@@ -237,22 +237,24 @@ func stepWarnings(c Config) (warnings []string) {
 		if kinds := stepKinds(step); !kinds.filters && !kinds.annotates && !kinds.sends {
 			warnings = append(warnings, fmt.Sprintf("step %d has nothing to do", i+1))
 		}
-		for _, m := range step.modules() {
+		sends = sends || slices.ContainsFunc(step.Send.modules(), Receiver.Configured)
+	}
+	for _, group := range c.moduleGroups() {
+		for _, m := range group.modules {
 			info := m.info()
 			if value := reflect.ValueOf(m).Elem(); !value.IsZero() {
 				for _, name := range info.required {
 					if value.FieldByName(name).IsZero() {
-						warnings = append(warnings, fmt.Sprintf("step %d: %s is not used: %s is not set", i+1, info.block, name))
+						warnings = append(warnings, fmt.Sprintf("%s: %s is not used: %s is not set", group.name, info.block, name))
 					}
 				}
 			}
 			for _, tpl := range info.templates {
 				if tpl.json && m.Configured() && unescapedJSON(m.Name(), tpl.value) {
-					warnings = append(warnings, fmt.Sprintf("step %d: %s: %s puts a value in without json: a quote or line break in a message makes it invalid, write {{ json (index . \"ACARSProcessor.MessageText\") }} with no quotes around it", i+1, info.block, tpl.name))
+					warnings = append(warnings, fmt.Sprintf("%s: %s: %s puts a value in without json: a quote or line break in a message makes it invalid, write {{ json (index . \"ACARSProcessor.MessageText\") }} with no quotes around it", group.name, info.block, tpl.name))
 				}
 			}
 		}
-		sends = sends || slices.ContainsFunc(step.Send.modules(), Receiver.Configured)
 	}
 	warnings = append(warnings, unknownFieldWarnings(c)...)
 	if !sends {

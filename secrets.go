@@ -44,11 +44,11 @@ func readSecretFiles(c *Config, dir string) (errs error) {
 		}
 	}
 	read("Database: ConnectionString", &c.ACARSProcessorSettings.Database.ConnectionString)
-	for i := range c.Steps {
-		for _, m := range c.Steps[i].modules() {
+	for _, group := range c.moduleGroups() {
+		for _, m := range group.modules {
 			if module, ok := m.(interface{ secrets() []secretSetting }); ok {
 				for _, secret := range module.secrets() {
-					read(fmt.Sprintf("step %d: %s: %s", i+1, m.info().block, secret.name), secret.value)
+					read(fmt.Sprintf("%s: %s: %s", group.name, m.info().block, secret.name), secret.value)
 				}
 			}
 		}

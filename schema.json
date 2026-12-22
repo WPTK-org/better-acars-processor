@@ -689,6 +689,10 @@
           },
           "type": "array",
           "description": "Actions to take on messages in the order they should be taken."
+        },
+        "Digest": {
+          "$ref": "#/$defs/DigestConfig",
+          "description": "A daily or weekly summary of what was received, sent to the receivers under its Send, which are set up as those of a step are."
         }
       },
       "additionalProperties": false,
@@ -697,6 +701,47 @@
         "ACARSProcessorSettings"
       ],
       "description": "Main configuration for acars-processor. Have fun!"
+    },
+    "DigestConfig": {
+      "properties": {
+        "Schedule": {
+          "type": "string",
+          "enum": [
+            "daily",
+            "weekly"
+          ],
+          "description": "How often a digest is sent: daily or weekly. Unset sends none. It counts the messages in the database, so Database must be Enabled, and a weekly one needs RetentionDays unset or at least 7. A digest that was due while the program was not running is not sent."
+        },
+        "Time": {
+          "type": "string",
+          "description": "Time of day to send it, as HH:MM in the Timezone setting. Unset means 00:00.",
+          "default": "00:00",
+          "examples": [
+            "08:00"
+          ]
+        },
+        "Weekday": {
+          "type": "string",
+          "enum": [
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday",
+            "Sunday"
+          ],
+          "description": "Day a weekly digest is sent. Unset means Monday.",
+          "default": "Monday"
+        },
+        "Send": {
+          "$ref": "#/$defs/ReceiverStep",
+          "description": "The receivers the digest goes to, under Send, set up as those of a step are. Its text is in ACARSProcessor.MessageText.\nLeft out of config_all_options.yaml, where the steps show every receiver."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "DigestConfig is a summary of what was received, sent on a schedule."
     },
     "DiscordReceiver": {
       "properties": {

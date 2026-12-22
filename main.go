@@ -39,7 +39,7 @@ func main() {
 	flag.BoolVar(&interactive, "i", false, "Interactive - read from STDIN only.")
 	flag.BoolVar(&check, "check", false, "Check the config without starting anything, then exit (78 if it cannot be used). With -s, check the generated files instead of writing them.")
 	flag.BoolVar(&showVersion, "version", false, "Print version, commit and build date, then exit.")
-	flag.StringVar(&takedownRef, "takedown", "", "Delete a post, named by the reference the log gave when it was made (<step>/<receiver>/<post ID>), then exit.")
+	flag.StringVar(&takedownRef, "takedown", "", "Delete a post, named by the reference the log gave when it was made (<step or digest>/<receiver>/<post ID>), then exit.")
 	flag.Parse()
 	configGiven := false
 	flag.Visit(func(f *flag.Flag) { configGiven = configGiven || f.Name == "c" })

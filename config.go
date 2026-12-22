@@ -95,9 +95,9 @@ func LoadConfig() (warnings []string, err error) {
 // checkOptions reports options with values that make no sense.
 func checkOptions(c Config) (errs error) {
 	s := c.ACARSProcessorSettings
-	errs = checkSettings(s)
-	for i, step := range c.Steps {
-		for _, m := range step.modules() {
+	errs = errors.Join(checkSettings(s), checkDigest(c))
+	for _, group := range c.moduleGroups() {
+		for _, m := range group.modules {
 			info := m.info()
 			problems := info.problems
 			for _, address := range info.addresses {
@@ -120,7 +120,7 @@ func checkOptions(c Config) (errs error) {
 				}
 			}
 			for _, err := range problems {
-				errs = errors.Join(errs, fmt.Errorf("step %d: %w", i+1, err))
+				errs = errors.Join(errs, fmt.Errorf("%s: %w", group.name, err))
 			}
 		}
 	}
@@ -230,6 +230,26 @@ type Config struct {
 	ACARSProcessorSettings ACARSProcessorSettings `jsonschema:"required"`
 	// Actions to take on messages in the order they should be taken.
 	Steps []ProcessingStep
+	// A daily or weekly summary of what was received, sent to the receivers under its Send, which are set up as those of a step are.
+	Digest DigestConfig `json:",omitempty"`
+}
+
+// moduleGroup is the modules of one step, or of the digest.
+type moduleGroup struct {
+	name    string
+	modules []Module
+}
+
+// moduleGroups is every module the config can set, by where it is.
+func (c *Config) moduleGroups() (groups []moduleGroup) {
+	for i := range c.Steps {
+		groups = append(groups, moduleGroup{fmt.Sprintf("step %d", i+1), c.Steps[i].modules()})
+	}
+	digest := moduleGroup{name: "digest"}
+	for _, m := range c.Digest.Send.modules() {
+		digest.modules = append(digest.modules, m)
+	}
+	return append(groups, digest)
 }
 
 type ACARSProcessorSettings struct {
@@ -379,7 +399,7 @@ type Delivery struct {
 	// The line the message came from, as received. A message read back from
 	// the database after a restart has none.
 	Raw []byte
-	// The number of the step that sends it, from 1.
+	// The number of the step that sends it, from 1, or digestStep.
 	Step int
 }
 

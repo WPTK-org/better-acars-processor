@@ -21,7 +21,11 @@ var vacuumPages = 1000
 // memory is only history for the similarity filter; what is on disk is the
 // user's, and is only deleted when asked for.
 func retentionDays() int {
-	c := config.ACARSProcessorSettings.Database
+	return keptDays(config.ACARSProcessorSettings.Database)
+}
+
+// keptDays is retentionDays for the database settings c.
+func keptDays(c ACARSProcessorDatabaseConfig) int {
 	if c.RetentionDays > 0 {
 		return c.RetentionDays
 	}
