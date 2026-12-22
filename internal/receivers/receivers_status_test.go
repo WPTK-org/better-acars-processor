@@ -19,7 +19,8 @@ func TestEveryHTTPReceiverRecordsStatus(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})
 	f := testutil.NewFakeServer(t)
 	// One reply that every receiver can read. The Bluesky login is answered
-	// differently from the post, to show that the post's status is the one kept.
+	// differently from the post, and it comes first, so the post's status is the
+	// one left (the core test covers that the last status noted wins).
 	f.Respond = func(w http.ResponseWriter, r *http.Request) {
 		status := http.StatusAccepted
 		if strings.HasSuffix(r.URL.Path, "createSession") {

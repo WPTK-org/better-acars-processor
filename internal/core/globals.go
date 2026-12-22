@@ -39,8 +39,10 @@ func Shutdown() context.Context {
 }
 
 // SetShutdown makes ctx the shutdown context and returns the function that puts
-// the previous one back.
+// the previous one back, but only if ctx is still the current one: a run that
+// outlives its stop cannot put a stale context over a newer run's.
 func SetShutdown(ctx context.Context) (restore func()) {
-	previous := shutdown.Swap(&ctx)
-	return func() { shutdown.Store(previous) }
+	mine := &ctx
+	previous := shutdown.Swap(mine)
+	return func() { shutdown.CompareAndSwap(mine, previous) }
 }

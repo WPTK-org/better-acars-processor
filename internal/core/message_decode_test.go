@@ -3,6 +3,7 @@ package core_test
 import (
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
@@ -65,6 +66,35 @@ func TestFrequencyHzIsRounded(t *testing.T) {
 		got := core.ACARSMessage{FrequencyMHz: mhz}.Prepare()[core.ACARSProcessorPrefix+"FrequencyHz"]
 		if got != want {
 			t.Errorf("%v MHz = %v Hz, want %d", mhz, got, want)
+		}
+	}
+}
+
+// A decoded message with no level has none, and one with 0 dB has a level of 0:
+// the head says the same as the filters.
+func TestDecodedSignalLevelPresence(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	level := core.ACARSProcessorPrefix + "SignalLeveldB"
+	for name, c := range map[string]struct {
+		m    core.APMessage
+		want *float64
+	}{
+		"ACARS, none":    {testutil.DecodeACARS(t, `{"label":"H1","text":"MADE UP"}`).Prepare(), nil},
+		"ACARS, 0":       {testutil.DecodeACARS(t, `{"label":"H1","level":0}`).Prepare(), new(0.0)},
+		"ACARS, -12.5":   {testutil.DecodeACARS(t, `{"label":"H1","level":-12.5}`).Prepare(), new(-12.5)},
+		"VDLM2, none":    {testutil.DecodeVDLM2(t, `{"vdl2":{"freq":136975000}}`).Prepare(), nil},
+		"VDLM2, 0":       {testutil.DecodeVDLM2(t, `{"vdl2":{"sig_level":0}}`).Prepare(), new(0.0)},
+		"VDLM2, -30.125": {testutil.DecodeVDLM2(t, `{"vdl2":{"sig_level":-30.125}}`).Prepare(), new(-30.125)},
+	} {
+		if _, has := c.m[level]; has != (c.want != nil) {
+			t.Errorf("%s: the message has the level %t", name, has)
+		}
+		head := core.HeadOf(c.m, nil, time.Now())
+		switch {
+		case c.want == nil && head.Level != nil:
+			t.Errorf("%s: head level %v, want none", name, *head.Level)
+		case c.want != nil && (head.Level == nil || *head.Level != *c.want):
+			t.Errorf("%s: head level %v, want %v", name, head.Level, *c.want)
 		}
 	}
 }

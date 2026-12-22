@@ -378,12 +378,12 @@ func (r BuiltinResult) Reason() string {
 	if len(marks) == 0 {
 		return reason
 	}
-	// The caller puts the reason in parentheses, so with no option before the
-	// marks they are not in parentheses of their own.
+	// The caller puts the reason in parentheses, so the marks follow after a
+	// comma and never nest.
 	if reason == "" {
 		return strings.Join(marks, ", ")
 	}
-	return reason + " (" + strings.Join(marks, ", ") + ")"
+	return reason + ", " + strings.Join(marks, ", ")
 }
 
 // Filter returns true if a message is to be dropped.
@@ -477,15 +477,15 @@ var (
 			return !stationIDMatches, reason, nil
 		},
 		"AboveSignaldB": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
-			level := core.GetAPMessageCommonFieldAsFloat64(m, SignalField)
-			if level == 0.0 {
+			level, ok := core.SignalLevel(m)
+			if !ok {
 				return false, fmt.Sprintf(fieldWasEmpty, SignalField), core.ErrNoData
 			}
 			return level < *f.AboveSignaldB, reason, nil
 		},
 		"BelowSignaldB": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
-			level := core.GetAPMessageCommonFieldAsFloat64(m, SignalField)
-			if level == 0.0 {
+			level, ok := core.SignalLevel(m)
+			if !ok {
 				return false, fmt.Sprintf(fieldWasEmpty, SignalField), core.ErrNoData
 			}
 			return level > *f.BelowSignaldB, reason, nil

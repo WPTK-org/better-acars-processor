@@ -357,12 +357,11 @@ func TestPanicSettlesAndCountsTrace(t *testing.T) {
 	}}
 	server := testutil.NewFakeServer(t)
 	for name, c := range map[string]struct {
-		steps    []config.ProcessingStep
-		wantTry  bool
-		wantStep string
+		steps   []config.ProcessingStep
+		wantTry bool
 	}{
-		"before any send try":  {webhookSteps(server.URL), false, "s1"},
-		"with a send try open": {redacting, true, "s1"},
+		"before any send try":  {webhookSteps(server.URL), false},
+		"with a send try open": {redacting, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			testutil.UseConfig(t, config.Config{Steps: c.steps})
@@ -386,8 +385,8 @@ func TestPanicSettlesAndCountsTrace(t *testing.T) {
 			if n := len(p.Records.List()); n != 1 || p.Records.ProcessedTotal() != 1 {
 				t.Errorf("%d records, %d processed", n, p.Records.ProcessedTotal())
 			}
-			if _, counted := app.StepCounts.Snapshot()[c.wantStep]; !counted {
-				t.Errorf("the message was not counted at %s: %v", c.wantStep, app.StepCounts.Snapshot())
+			if _, counted := app.StepCounts.Snapshot()["s1"]; !counted {
+				t.Errorf("the message was not counted at s1: %v", app.StepCounts.Snapshot())
 			}
 			send := got.Rows[len(got.Rows)-1]
 			if c.wantTry && (len(send.Tries) != 1 || send.Tries[0].OK || send.Result != core.ResultFailed || got.State != core.StateFailed) {

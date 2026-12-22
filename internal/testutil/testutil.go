@@ -464,8 +464,11 @@ func UseNewRelicAt(t *testing.T, url string) {
 func UseShutdownContext(t *testing.T) context.CancelFunc {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	restore := core.SetShutdown(ctx)
-	t.Cleanup(func() { restore(); cancel() })
+	previous := core.Shutdown()
+	core.SetShutdown(ctx)
+	// A run the test started and did not undo has set its own context since,
+	// which a restore leaves alone: the test puts back what it found.
+	t.Cleanup(func() { core.SetShutdown(previous); cancel() })
 	return cancel
 }
 

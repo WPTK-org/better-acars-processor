@@ -134,13 +134,26 @@ func TestUnlessDetailWording(t *testing.T) {
 // no option filtered, and the name and the row carry the cleaned text.
 func TestReasonHasNoNestedParentheses(t *testing.T) {
 	for name, r := range map[string]filters.BuiltinResult{
-		"result inverted": {InvertedResult: true},
-		"inverted":        {Inverted: true},
-		"both":            {Inverted: true, InvertedResult: true},
+		"result inverted":  {InvertedResult: true},
+		"inverted":         {Inverted: true},
+		"both":             {Inverted: true, InvertedResult: true},
+		"option":           {Option: "MinTextLength"},
+		"option, detail":   {Option: "MinTextLength", Detail: "3 characters"},
+		"option, inverted": {Option: "MinTextLength", Inverted: true},
+		"option, result":   {Option: "MinTextLength", InvertedResult: true},
+		"option, all":      {Option: "MinTextLength", Detail: "3 characters", Inverted: true, InvertedResult: true},
 	} {
 		if got := r.Reason(); strings.ContainsAny(got, "()") {
 			t.Errorf("%s: %q has parentheses", name, got)
 		}
+	}
+	if got := (filters.BuiltinResult{Option: "MinTextLength", Inverted: true}).Reason(); got != "MinTextLength, inverted" {
+		t.Errorf("reason %q", got)
+	}
+	// What the step makes of it, wrapped once.
+	inverted := filters.FilterStep{Builtin: filters.BuiltinFilter{Invert: true, MinTextLength: 3}}
+	if name, filtered, _, _ := inverted.RunTraced(nil, core.APMessage{p + "MessageText": "MADE UP"}, core.Sighting{}, nil); !filtered || strings.Count(name, "(") != 1 || strings.Count(name, ")") != 1 {
+		t.Errorf("filtered %v, name %q", filtered, name)
 	}
 	step := filters.FilterStep{Builtin: filters.BuiltinFilter{InvertResult: true, MinTextLength: 3}}
 	name, filtered, _, _ := step.RunTraced(nil, core.APMessage{p + "MessageText": "MADE UP"}, core.Sighting{}, nil)
