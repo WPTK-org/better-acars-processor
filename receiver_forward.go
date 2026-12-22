@@ -23,7 +23,7 @@ type ForwardReceiver struct {
 	Address string `jsonschema:"required,example=feed.example.com:5550" default:"feed.example.com:5550"`
 	// tcp or udp
 	Protocol string `json:",omitempty" jsonschema:"default=tcp,enum=tcp,enum=udp" default:"tcp"`
-	// Added to each forwarded message, under app.forwarded_by (vdl2.app for VDLM2). A message that already lists it is not forwarded, which stops loops. Give two instances that feed each other the same one.
+	// Added to each forwarded message, under app.forwarded_by (vdl2.app for VDLM2). A message that already lists it is not forwarded, which stops loops between instances that feed each other directly: give them the same one. acars_router (0.3.0) removes the mark, so do not forward to a router this program also reads from.
 	InstanceID string `json:",omitempty" jsonschema:"default=better-acars-processor" default:"better-acars-processor"`
 }
 

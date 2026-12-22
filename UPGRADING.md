@@ -549,8 +549,9 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
 - New receiver `Forward` sends each message as the decoder wrote it to
   `Address`, over TCP or UDP (`Protocol`). It adds `InstanceID` to
   `app.forwarded_by` (`vdl2.app.forwarded_by` for VDLM2) and does not forward a
-  message that already lists it. The whole line is sent, whatever
-  `SelectedFields` says.
+  message that already lists it. acars_router removes that mark, so do not
+  forward to a router this program also reads from. The whole line is sent,
+  whatever `SelectedFields` says.
 - With a `Forward` receiver configured, each saved message also keeps the line
   it came from, in a new `raw_line` column that the first start adds. A message
   saved without it, such as one still waiting from before the upgrade, is not
