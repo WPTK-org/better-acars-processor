@@ -19,15 +19,27 @@ var (
 	db              = new(gorm.DB)
 	configFilePath  = "config.yaml"
 	CompiledRegexes = PrecompiledRegex{}
+
+	// Set at build time with -ldflags "-X main.version=... -X main.commit=... -X main.date=...".
+	// A plain "go build" leaves these at their defaults.
+	version = "dev"
+	commit  = "unknown"
+	date    = "unknown"
 )
 
 func main() {
-	var generateSchema, interactive bool
+	var generateSchema, interactive, showVersion bool
 	// flags declaration using flag package
 	flag.StringVar(&configFilePath, "c", configFilePath, "Config file path.")
 	flag.BoolVar(&generateSchema, "s", false, "Generate schema.json, then exit.")
 	flag.BoolVar(&interactive, "i", false, "Interactive - read from STDIN only.")
+	flag.BoolVar(&showVersion, "version", false, "Print version, commit and build date, then exit.")
 	flag.Parse()
+
+	if showVersion {
+		fmt.Printf("better-acars-processor %s (commit %s, built %s)\n", version, commit, date)
+		os.Exit(0)
+	}
 
 	// Generate schema only and then exit
 	if generateSchema {
@@ -43,6 +55,7 @@ func main() {
 
 	LoadConfig()
 	ConfigureLogging()
+	log.Info(Content("better-acars-processor %s (commit %s, built %s)", version, commit, date))
 	if config.ACARSProcessorSettings.ProfilingPort != 0 {
 		addr := fmt.Sprintf("localhost:%d", config.ACARSProcessorSettings.ProfilingPort)
 		log.Info(Content("Enabling debug profiling on http://%s", addr))

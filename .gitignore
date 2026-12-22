@@ -1,5 +1,7 @@
 .env
 acars-processor
+better-acars-processor
+better-acars-processor.exe
 config.yaml
 __debug*
 .DS_Store
