@@ -201,3 +201,16 @@ func TestHealthWithAcceptAndClose(t *testing.T) {
 		t.Errorf("%d %s, want 503", code, body)
 	}
 }
+
+// HEAD gets the headers and takes none of the slots for clients.
+func TestHeadEventsTakesNoSlot(t *testing.T) {
+	feed := &messageFeed{}
+	for range maxEventClients {
+		feed.subscribe()
+	}
+	w := httptest.NewRecorder()
+	httpHandler(feed, func() int { return 0 }, false).ServeHTTP(w, httptest.NewRequest(http.MethodHead, "/events", nil))
+	if w.Code != 200 || w.Header().Get("Content-Type") != "text/event-stream" {
+		t.Errorf("%d %v", w.Code, w.Header())
+	}
+}

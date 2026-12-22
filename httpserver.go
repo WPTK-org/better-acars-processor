@@ -190,6 +190,11 @@ func loopbackHost(host string) bool {
 
 // serveEvents streams the feed as server-sent events.
 func serveEvents(w http.ResponseWriter, r *http.Request, feed *messageFeed) {
+	// The route for GET also gets HEAD, which must not hold a client's place.
+	if r.Method == http.MethodHead {
+		w.Header().Set("Content-Type", "text/event-stream")
+		return
+	}
 	events, ok := feed.subscribe()
 	if !ok {
 		http.Error(w, "too many clients", http.StatusServiceUnavailable)
