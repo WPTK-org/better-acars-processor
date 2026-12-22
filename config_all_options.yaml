@@ -780,6 +780,15 @@ Steps:
                 - WeatherAnnotator.Source
                 - WeatherAnnotator.Station
                 - WeatherAnnotator.TAF
+        # Name the ground station a VDL2 message was sent to, from your file.
+        GroundStation:
+            # A file of yours that names VDL2 ground stations: lines of ADDRESS,NAME, such as 10A1B2,Newark. The annotator adds the name of the station a message was sent to. It reads the VDLM2Message.VDL2.AVLC.Destination fields, so keep those if VDLM2 has SelectedFields. A relative path starts at the config file's folder.
+            File: ground-stations.csv
+            # Only provide these fields to future steps.
+            SelectedFields:
+                - ACARSProcessor.GroundStationName
+                - GroundStationAnnotator.Address
+                - GroundStationAnnotator.Name
       # Send the message to one or more receivers in this step
       Send:
         # Send messages through an Apprise API server, which can notify many services.

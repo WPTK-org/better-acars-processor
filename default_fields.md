@@ -494,3 +494,9 @@
 - WeatherAnnotator.Source
 - WeatherAnnotator.Station
 - WeatherAnnotator.TAF
+
+### GroundStationAnnotator
+
+- ACARSProcessor.GroundStationName
+- GroundStationAnnotator.Address
+- GroundStationAnnotator.Name

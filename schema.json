@@ -815,6 +815,10 @@
         "Weather": {
           "$ref": "#/$defs/WeatherAnnotator",
           "description": "Add the weather at the destination."
+        },
+        "GroundStation": {
+          "$ref": "#/$defs/GroundStationAnnotator",
+          "description": "Name the ground station a VDL2 message was sent to, from your file."
         }
       },
       "additionalProperties": false,
@@ -1333,6 +1337,7 @@
               "ACARSProcessor.GateInTime",
               "ACARSProcessor.GateOutTime",
               "ACARSProcessor.GoogleMapsLink",
+              "ACARSProcessor.GroundStationName",
               "ACARSProcessor.ICAO",
               "ACARSProcessor.ImageLink",
               "ACARSProcessor.Kind",
@@ -1528,6 +1533,8 @@
               "FAAAnnotator.Registration",
               "FAAAnnotator.State",
               "FAAAnnotator.Year",
+              "GroundStationAnnotator.Address",
+              "GroundStationAnnotator.Name",
               "OpenSkyAnnotator.AircraftBarometerAltitudeFeet",
               "OpenSkyAnnotator.AircraftDistanceKm",
               "OpenSkyAnnotator.AircraftDistanceMi",
@@ -1723,6 +1730,7 @@
             "ACARSProcessor.GateInTime",
             "ACARSProcessor.GateOutTime",
             "ACARSProcessor.GoogleMapsLink",
+            "ACARSProcessor.GroundStationName",
             "ACARSProcessor.ICAO",
             "ACARSProcessor.ImageLink",
             "ACARSProcessor.Kind",
@@ -1918,6 +1926,8 @@
             "FAAAnnotator.Registration",
             "FAAAnnotator.State",
             "FAAAnnotator.Year",
+            "GroundStationAnnotator.Address",
+            "GroundStationAnnotator.Name",
             "OpenSkyAnnotator.AircraftBarometerAltitudeFeet",
             "OpenSkyAnnotator.AircraftDistanceKm",
             "OpenSkyAnnotator.AircraftDistanceMi",
@@ -2190,6 +2200,33 @@
       "type": "object",
       "required": [
         "Address"
+      ]
+    },
+    "GroundStationAnnotator": {
+      "properties": {
+        "File": {
+          "type": "string",
+          "description": "A file of yours that names VDL2 ground stations: lines of ADDRESS,NAME, such as 10A1B2,Newark. The annotator adds the name of the station a message was sent to. It reads the VDLM2Message.VDL2.AVLC.Destination fields, so keep those if VDLM2 has SelectedFields. A relative path starts at the config file's folder."
+        },
+        "SelectedFields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Only provide these fields to future steps.",
+          "examples": [
+            [
+              "ACARSProcessor.GroundStationName",
+              "GroundStationAnnotator.Address",
+              "GroundStationAnnotator.Name"
+            ]
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "File"
       ]
     },
     "HTTPServerConfig": {

@@ -575,6 +575,8 @@ type AnnotateStep struct {
 	Airports AirportsAnnotator
 	// Add the weather at the destination.
 	Weather WeatherAnnotator
+	// Name the ground station a VDL2 message was sent to, from your file.
+	GroundStation GroundStationAnnotator
 }
 
 // PublicPosting marks a receiver that anyone can read.
