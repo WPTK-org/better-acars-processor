@@ -1,11 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"fmt"
 	"reflect"
 	"sort"
-	"text/template"
+	"strings"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -19,8 +18,8 @@ type WebHookReceiver struct {
 	Method string `jsonschema:"required,default=POST" default:"POST"`
 	// Additional headers to send along with the request.
 	Headers []WebHookReceiverHeaders
-	// Go template for the post. Use dot notation with double curly braces to insert fields (`{{ .ACARSProcessor.MessageText }}`)
-	PayloadGoTemplate string `jsonschema:"required,example={\"tail_code\": \"{{ index . \"ACARSProcessor.TailCode\" }}\"}" default:"{\n \"tail_code\": \"{{ index . \"\\\"ACARSProcessor.TailCode\\\"\" }}\"\n}"`
+	// Go template for the post. Insert fields with index, and pass them through json, which adds the quotes and escaping: `{{ json (index . "ACARSProcessor.MessageText") }}`
+	PayloadGoTemplate string `jsonschema:"required,example={\"tail_code\": {{ json (index . \"ACARSProcessor.TailCode\") }}}" default:"{\n \"tail_code\": {{ json (index . \"ACARSProcessor.TailCode\") }}\n}"`
 }
 
 type WebHookReceiverHeaders struct {
@@ -47,26 +46,16 @@ func (f WebHookReceiver) GetDefaultFields() (s []string) {
 	return s
 }
 
-func (w WebHookReceiver) Send(a APMessage) (err error) {
+func (w WebHookReceiver) Send(a APMessage) error {
 	if w.URL == "" {
 		return fmt.Errorf("Webhook URL not specified")
 	}
-	t := template.New(w.Name())
+	body, err := renderTemplate(w.Name(), w.PayloadGoTemplate, a)
 	if err != nil {
-		log.Fatal(Attention(fmt.Sprintf("%s", err)))
-	}
-	t, err = t.Parse(w.PayloadGoTemplate)
-	if err != nil {
-		return err
+		return fmt.Errorf("error executing template, err: %w", err)
 	}
 
-	var b bytes.Buffer
-	err = t.Execute(&b, a)
-	if err != nil {
-		return fmt.Errorf("error executing template, err: %v", err)
-	}
-
-	h, err := newRequest(w.Method, w.URL, &b)
+	h, err := newRequest(w.Method, w.URL, strings.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("error preparing new webhook request: %w", err)
 	}

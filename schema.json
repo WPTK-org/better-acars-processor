@@ -916,9 +916,9 @@
         },
         "PayloadGoTemplate": {
           "type": "string",
-          "description": "Go template for the post. Use dot notation with double curly braces to insert fields (`{{ .ACARSProcessor.MessageText }}`)",
+          "description": "Go template for the post. Insert fields with index, and pass them through json, which adds the quotes and escaping: `{{ json (index . \"ACARSProcessor.MessageText\") }}`",
           "examples": [
-            "{\"tail_code\": \"{{ index . \"ACARSProcessor.TailCode\" }}\"}"
+            "{\"tail_code\": {{ json (index . \"ACARSProcessor.TailCode\") }}}"
           ]
         }
       },

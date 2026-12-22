@@ -117,6 +117,19 @@ func checkOptions(c Config) (errs error) {
 				errs = errors.Join(errs, fmt.Errorf("step %d: %s is not an http:// or https:// address", i+1, address.name))
 			}
 		}
+		for _, tpl := range []struct {
+			receiver Receiver
+			field    string
+			text     string
+		}{
+			{step.Send.Discord, "Discord: MessageGoTemplate", step.Send.Discord.MessageGoTemplate},
+			{step.Send.Webhook, "Webhook: PayloadGoTemplate", step.Send.Webhook.PayloadGoTemplate},
+			{step.Send.Mastodon, "Mastodon: PostGoTemplate", step.Send.Mastodon.PostGoTemplate},
+		} {
+			if _, err := parseTemplate(tpl.receiver.Name(), tpl.text); err != nil {
+				errs = errors.Join(errs, fmt.Errorf("step %d: %s: %w", i+1, tpl.field, err))
+			}
+		}
 		if v := step.Send.Mastodon.Visibility; v != "" && !slices.Contains(mastodonVisibilities, v) {
 			errs = errors.Join(errs, fmt.Errorf("step %d: Mastodon: Visibility %q is not one of %s", i+1, v, strings.Join(mastodonVisibilities, ", ")))
 		}

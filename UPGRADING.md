@@ -49,6 +49,14 @@ The tagged commit must be on `main`. Release notes are in
   webhook and tar1090; `Server` and `AccessToken` for Mastodon; `APIKey` for New
   Relic and ADS-B Exchange) is now off and reported once at the start, instead
   of failing on every message.
+- A receiver template that does not parse stops the program when the config
+  loads, instead of failing on each message.
+- Templates have a `json` function, which writes a value with its quotes and
+  escaping: `{"tail_code": {{ json (index . "ACARSProcessor.TailCode") }}}`.
+  The examples use it. The old webhook example looked up a field name with
+  quotes in it and always sent `<no value>`, and the Discord and Mastodon ones
+  did so for VDLM2 messages. If you copied them, use
+  `ACARSProcessor.TailCode` and `ACARSProcessor.MessageText`.
 - `AboveSignaldB: 0` and `BelowSignaldB: 0` are now used. They were ignored.
 
 ## Unreleased: outside calls, receivers and lookups

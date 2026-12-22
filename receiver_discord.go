@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 	"reflect"
@@ -15,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"text/template"
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -153,7 +151,7 @@ type DiscordReceiver struct {
 	// Add Discord-specific formatting to show human-readable instants from timestamps
 	FormatTimestamps bool `jsonschema:"default=false" default:"true"`
 	// Go template for the message. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`
-	MessageGoTemplate string `jsonschema:"example=New message from aircraft! Message is {{ index . \"ACARSProcessor.MessageText\" }}" default:"New message from aircraft! Message is: {{ index . \"ACARSMessage.MessageText\" }}"`
+	MessageGoTemplate string `jsonschema:"example=New message from aircraft! Message is {{ index . \"ACARSProcessor.MessageText\" }}" default:"New message from aircraft! Message is: {{ index . \"ACARSProcessor.MessageText\" }}"`
 }
 
 type DiscordWebhookMessage struct {
@@ -256,21 +254,10 @@ func (d DiscordReceiver) Send(m APMessage) error {
 	var embeds []DiscordEmbed
 	var title, content, signature string
 	if d.MessageGoTemplate != "" {
-		t := template.New(d.Name())
-		tp, err := t.Parse(d.MessageGoTemplate)
-		if err != nil {
+		var err error
+		if content, err = renderTemplate(d.Name(), d.MessageGoTemplate, m); err != nil {
 			return err
 		}
-		b := bytes.Buffer{}
-		err = tp.Execute(&b, m)
-		if err != nil {
-			return err
-		}
-		br, err := io.ReadAll(&b)
-		if err != nil {
-			return err
-		}
-		content = string(br)
 	} else {
 		// The decoded JSON fields go last, so that a long one is cut off rather
 		// than the rest of the message.

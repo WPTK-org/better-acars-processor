@@ -387,7 +387,7 @@ Steps:
             # Add Discord-specific formatting to show human-readable instants from timestamps
             FormatTimestamps: true
             # Go template for the message. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`
-            MessageGoTemplate: 'New message from aircraft! Message is: {{ index . "ACARSMessage.MessageText" }}'
+            MessageGoTemplate: 'New message from aircraft! Message is: {{ index . "ACARSProcessor.MessageText" }}'
         # Create posts with messages using Mastodon.
         Mastodon:
             # Full URL to the Mastodon server
@@ -401,7 +401,7 @@ Steps:
             # Visibility for posts. MUST BE ONE OF: public,unlisted,private,direct
             Visibility: unlisted
             # Go template for the post. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`
-            PostGoTemplate: 'New message from aircraft! Message is: {{ index . "ACARSMessage.MessageText" }}'
+            PostGoTemplate: 'New message from aircraft! Message is: {{ index . "ACARSProcessor.MessageText" }}'
         # Send messages to NewRelic as a custom event type.
         NewRelic:
             # API License key to use New Relic.
@@ -420,8 +420,8 @@ Steps:
                   Name: APIKey
                   # Header value.
                   Value: 1234abcdef
-            # Go template for the post. Use dot notation with double curly braces to insert fields (`{{ .ACARSProcessor.MessageText }}`)
+            # Go template for the post. Insert fields with index, and pass them through json, which adds the quotes and escaping: `{{ json (index . "ACARSProcessor.MessageText") }}`
             PayloadGoTemplate: |-
                 {
-                 "tail_code": "{{ index . "\"ACARSProcessor.TailCode\"" }}"
+                 "tail_code": {{ json (index . "ACARSProcessor.TailCode") }}
                 }

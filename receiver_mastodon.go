@@ -1,14 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"reflect"
 	"sort"
 	"strings"
-	"text/template"
 
 	"github.com/mattn/go-mastodon"
 	log "github.com/sirupsen/logrus"
@@ -28,7 +25,7 @@ type MastodonReceiver struct {
 	// Visibility for posts. MUST BE ONE OF: public,unlisted,private,direct
 	Visibility string `jsonschema:"required,enum=public,enum=unlisted,enum=private,enum=direct,default=unlisted" default:"unlisted"`
 	// Go template for the post. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`
-	PostGoTemplate string `jsonschema:"example=New message from aircraft! Message is {{ index . \"ACARSProcessor.MessageText\" }}" default:"New message from aircraft! Message is: {{ index . \"ACARSMessage.MessageText\" }}"`
+	PostGoTemplate string `jsonschema:"example=New message from aircraft! Message is {{ index . \"ACARSProcessor.MessageText\" }}" default:"New message from aircraft! Message is: {{ index . \"ACARSProcessor.MessageText\" }}"`
 }
 
 func (mr MastodonReceiver) Name() string {
@@ -72,22 +69,10 @@ func (mr MastodonReceiver) Send(m APMessage) error {
 	if mr.Server == "" {
 		return fmt.Errorf("Mastodon server URL not specified")
 	}
-	var status string
-	t := template.New(mr.Name())
-	tp, err := t.Parse(mr.PostGoTemplate)
+	status, err := renderTemplate(mr.Name(), mr.PostGoTemplate, withoutMentions(m))
 	if err != nil {
 		return err
 	}
-	b := bytes.Buffer{}
-	err = tp.Execute(&b, withoutMentions(m))
-	if err != nil {
-		return err
-	}
-	br, err := io.ReadAll(&b)
-	if err != nil {
-		return err
-	}
-	status = string(br)
 	toot := mastodon.Toot{
 		Status:     status,
 		Visibility: mr.Visibility,
