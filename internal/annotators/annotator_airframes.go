@@ -267,7 +267,7 @@ func (a AirframesAnnotator) route(s *core.Store, icao string, m core.APMessage) 
 	// a reply that is only partly read.
 	for _, message := range recent {
 		if f := message.Flight; f != nil {
-			core.NoteIdentities(m, core.Identity{Flight: f.Flight}, core.Identity{Flight: f.ICAO}, core.Identity{Flight: f.IATA})
+			core.NoteIdentities(m, core.Identity{Flight: f.Flight}, core.Identity{Flight: f.ICAO}, core.Identity{Flight: f.IATA}, core.Identity{Owner: f.Airline.Name})
 		}
 	}
 	if err != nil {
@@ -344,7 +344,7 @@ func (a AirframesAnnotator) lookUp(s *core.Store, m core.APMessage) (found airfr
 		err = a.Get(s, airframesAircraftLifetime, "", &aircraft, "v1", "airframes", "tail", tail)
 		icao = core.ICAOAddress(aircraft.ICAO)
 	}
-	core.NoteIdentities(m, core.Identity{Tail: aircraft.Tail, ICAO: aircraft.ICAO})
+	core.NoteIdentities(m, core.Identity{Tail: aircraft.Tail, ICAO: aircraft.ICAO, Owner: aircraft.Airline.Name})
 	found = airframesFields{
 		TypeCode: aircraft.TypeCode, Manufacturer: aircraft.Manufacturer,
 		Model: aircraft.Model, Airline: aircraft.Airline.Name,

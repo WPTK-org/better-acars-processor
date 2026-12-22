@@ -228,7 +228,7 @@ func (a ADSBProvidersAnnotator) Annotate(s *core.Store, m core.APMessage) (core.
 	for _, p := range a.Providers {
 		found, err := a.Find(s, m, p, icao, tail)
 		// Also of an answer that another one replaces.
-		core.NoteIdentities(m, core.Identity{Tail: found.aircraft.Registration, Flight: found.aircraft.Callsign, ICAO: found.aircraft.Hex})
+		core.NoteIdentities(m, core.Identity{Tail: found.aircraft.Registration, Flight: found.aircraft.Callsign, ICAO: found.aircraft.Hex, Owner: found.aircraft.AircraftOwnerOperator})
 		switch {
 		case errors.Is(err, core.ErrRateLimited):
 			log.Debug(core.Aside("%s: %s: %s, skipping it", a.Name(), p.Name, err))
