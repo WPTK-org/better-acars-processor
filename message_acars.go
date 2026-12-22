@@ -15,7 +15,9 @@ func (a ACARSMessage) Name() string {
 }
 
 func (a ACARSMessage) GetDefaultFields() APMessage {
-	return withoutOldNames(ACARSMessage{}.allFields())
+	m := withoutOldNames(ACARSMessage{}.allFields())
+	addPosition(m, examplePosition)
+	return m
 }
 
 // This is the format ACARSHub sends for ACARS messages

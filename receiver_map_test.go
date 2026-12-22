@@ -113,3 +113,16 @@ func TestMastodonSlowMap(t *testing.T) {
 		t.Errorf("posted after %s", took)
 	}
 }
+
+// Without an annotator's position the one in the message is used.
+func TestMapUsesDecodedPosition(t *testing.T) {
+	s := StaticMap{MapURL: "https://maps.example.invalid/{lat}/{lon}"}
+	m := APMessage{ACARSProcessorPrefix + "DecodedLatitude": 40.5, ACARSProcessorPrefix + "DecodedLongitude": -75.5}
+	if address, position := s.mapFor(m); address != "https://maps.example.invalid/40.5/-75.5" || position != "40.5, -75.5" {
+		t.Errorf("%q %q", address, position)
+	}
+	m[ACARSProcessorPrefix+"AircraftLatitude"], m[ACARSProcessorPrefix+"AircraftLongitude"] = 41.0, -76.0
+	if _, position := s.mapFor(m); position != "41, -76" {
+		t.Errorf("%q", position)
+	}
+}

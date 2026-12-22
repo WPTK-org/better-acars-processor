@@ -57,3 +57,47 @@ func TestPlainLanguage(t *testing.T) {
 	m := decodeACARS(t, `{"label":"H1","text":"OIL PRESSURE VALIDATED FOR ENGINE"}`).Prepare()
 	common(t, m, map[string]any{"Translation": translationNone})
 }
+
+func TestDecodedPosition(t *testing.T) {
+	useConfig(t, Config{})
+	m := decodeACARS(t, `{"label":"80","text":"3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ\r\n/POS N40123W075456/ALT +35000/FOB 123/UTC 1200"}`).Prepare()
+	common(t, m, map[string]any{"DecodedPositionSource": "label 80", "DecodedAltitudeFeet": 35000})
+	lat, lon := GetAPMessageCommonFieldAsFloat64(m, "DecodedLatitude"), GetAPMessageCommonFieldAsFloat64(m, "DecodedLongitude")
+	if lat < 40 || lat > 41 || lon > -75 || lon < -76 {
+		t.Errorf("position %v %v", lat, lon)
+	}
+	// No position, no fields: 0 is a place.
+	m = decodeACARS(t, `{"label":"QQ","text":"KAAAKBBB1200"}`).Prepare()
+	for _, name := range positionFieldNames {
+		if v, ok := m[ACARSProcessorPrefix+name]; ok {
+			t.Errorf("%s = %v", name, v)
+		}
+	}
+}
+
+func TestDecodedTimes(t *testing.T) {
+	useConfig(t, Config{})
+	m := decodeACARS(t, `{"label":"QQ","text":"KAAAKBBB1200"}`).Prepare()
+	common(t, m, map[string]any{"WheelsOffTime": "1200", "GateOutTime": ""})
+	m = decodeACARS(t, `{"label":"QQ","wloff":"1159","text":"KAAAKBBB1200"}`).Prepare()
+	common(t, m, map[string]any{"WheelsOffTime": "1159"})
+}
+
+func TestNewPosition(t *testing.T) {
+	for _, c := range [][2]float64{{0, 0}, {91, 0}, {0, 181}} {
+		if p := newPosition(c[0], c[1], "x"); p != nil {
+			t.Errorf("%v was taken", c)
+		}
+	}
+}
+
+// Label 80 also gives a position in decimal degrees, which the Airframes
+// decoder reads as degrees and minutes.
+func TestDecimalPosition(t *testing.T) {
+	useConfig(t, Config{})
+	m := decodeACARS(t, `{"label":"80","text":"3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ/POS N 31.500W 82.250/ALT 36000/MCH ----/FOB 39/ETA 0601"}`).Prepare()
+	common(t, m, map[string]any{"DecodedLatitude": 31.5, "DecodedLongitude": -82.25})
+	if text := GetAPMessageCommonFieldAsString(m, "TranslatedText"); !strings.Contains(text, "Aircraft Position: 31.500 N, 82.250 W") {
+		t.Error(text)
+	}
+}

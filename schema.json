@@ -79,6 +79,10 @@
               "ACARSProcessor.ACARSDramaTailNumberLink",
               "ACARSProcessor.ARINC622",
               "ACARSProcessor.BlockID",
+              "ACARSProcessor.DecodedAltitudeFeet",
+              "ACARSProcessor.DecodedLatitude",
+              "ACARSProcessor.DecodedLongitude",
+              "ACARSProcessor.DecodedPositionSource",
               "ACARSProcessor.DepartureAirport",
               "ACARSProcessor.DestinationAirport",
               "ACARSProcessor.ETA",
@@ -1099,7 +1103,7 @@
         },
         "MapURL": {
           "type": "string",
-          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator has given the message a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded."
+          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded."
         },
         "URL": {
           "type": "string",
@@ -1173,6 +1177,10 @@
               "ACARSProcessor.AircraftLongitude",
               "ACARSProcessor.AirlineName",
               "ACARSProcessor.BlockID",
+              "ACARSProcessor.DecodedAltitudeFeet",
+              "ACARSProcessor.DecodedLatitude",
+              "ACARSProcessor.DecodedLongitude",
+              "ACARSProcessor.DecodedPositionSource",
               "ACARSProcessor.DepartureAirport",
               "ACARSProcessor.DestinationAirport",
               "ACARSProcessor.ETA",
@@ -1517,6 +1525,10 @@
             "ACARSProcessor.AircraftLongitude",
             "ACARSProcessor.AirlineName",
             "ACARSProcessor.BlockID",
+            "ACARSProcessor.DecodedAltitudeFeet",
+            "ACARSProcessor.DecodedLatitude",
+            "ACARSProcessor.DecodedLongitude",
+            "ACARSProcessor.DecodedPositionSource",
             "ACARSProcessor.DepartureAirport",
             "ACARSProcessor.DestinationAirport",
             "ACARSProcessor.ETA",
@@ -2086,7 +2098,7 @@
         },
         "MapURL": {
           "type": "string",
-          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator has given the message a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded."
+          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded."
         },
         "Server": {
           "type": "string",
@@ -2490,6 +2502,10 @@
               "ACARSProcessor.ACARSDramaTailNumberLink",
               "ACARSProcessor.ARINC622",
               "ACARSProcessor.BlockID",
+              "ACARSProcessor.DecodedAltitudeFeet",
+              "ACARSProcessor.DecodedLatitude",
+              "ACARSProcessor.DecodedLongitude",
+              "ACARSProcessor.DecodedPositionSource",
               "ACARSProcessor.FlightNumber",
               "ACARSProcessor.FrequencyHz",
               "ACARSProcessor.FrequencyMHz",

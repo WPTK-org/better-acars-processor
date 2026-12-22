@@ -2,8 +2,11 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -26,6 +29,9 @@ const translatedTextLimit = 1000
 type decoding struct {
 	translation, text      string
 	departure, destination string
+	// Times of the flight, as HHMM UTC, by field name.
+	times    map[string]string
+	position *Position
 }
 
 // translate works out what a message says. text is as received, with its line
@@ -88,12 +94,67 @@ func translateAirframes(label, text string) (decoding, bool) {
 	if len(lines) == 0 {
 		return decoding{}, false
 	}
-	return decoding{
+	d := decoding{
 		translation: translationDone,
 		text:        strings.Join(append([]string{result.Formatted.Description}, lines...), "\n"),
 		departure:   airportCode(result.Raw["departure_icao"], result.Raw["departure_iata"]),
 		destination: airportCode(result.Raw["arrival_icao"], result.Raw["arrival_iata"]),
-	}, true
+		times:       map[string]string{},
+		position:    airframesPosition(label, result),
+	}
+	for name, field := range map[string]string{"out_time": "GateOutTime", "off_time": "WheelsOffTime", "on_time": "WheelsOnTime", "in_time": "GateInTime"} {
+		// Seconds, from midnight or from 1970.
+		if seconds, ok := result.Raw[name].(float64); ok {
+			d.times[field] = time.Unix(int64(seconds), 0).UTC().Format("1504")
+		}
+	}
+	if label == "80" {
+		fixDecimalPosition(&d, text)
+	}
+	return d, true
+}
+
+var decimalPositionForm = regexp.MustCompile(`/POS ([NS]) ?(\d{1,2}\.\d{3}) ?([EW]) ?(\d{1,3}\.\d{3})/`)
+
+var positionLine = regexp.MustCompile(`(?m)^Aircraft Position: .*$`)
+
+// fixDecimalPosition reads a label 80 position given in decimal degrees, which
+// the Airframes decoder takes for degrees and minutes.
+func fixDecimalPosition(d *decoding, text string) {
+	m := decimalPositionForm.FindStringSubmatch(text)
+	if m == nil || d.position == nil {
+		return
+	}
+	latitude, _ := strconv.ParseFloat(m[2], 64)
+	longitude, _ := strconv.ParseFloat(m[4], 64)
+	if m[1] == "S" {
+		latitude = -latitude
+	}
+	if m[3] == "W" {
+		longitude = -longitude
+	}
+	if p := newPosition(latitude, longitude, d.position.Source); p != nil {
+		p.AltitudeFeet, d.position = d.position.AltitudeFeet, p
+		d.text = positionLine.ReplaceAllLiteralString(d.text, fmt.Sprintf("Aircraft Position: %s %s, %s %s", m[2], m[1], m[4], m[3]))
+	}
+}
+
+func airframesPosition(label string, result airframesResult) *Position {
+	at, _ := result.Raw["position"].(map[string]any)
+	latitude, latitudeOK := at["latitude"].(float64)
+	longitude, longitudeOK := at["longitude"].(float64)
+	if !latitudeOK || !longitudeOK {
+		return nil
+	}
+	source := "label " + label
+	if result.Decoder.Name == "adsc" {
+		source = kindADSC
+	}
+	p := newPosition(latitude, longitude, source)
+	if feet, ok := result.Raw["altitude"].(float64); ok && p != nil {
+		p.AltitudeFeet = new(int(math.Round(feet)))
+	}
+	return p
 }
 
 var airportCodeForm = regexp.MustCompile(`^[A-Z0-9]{3,4}$`)
@@ -118,4 +179,10 @@ func addDecoding(m APMessage, d decoding) {
 			m[ACARSProcessorPrefix+name] = code
 		}
 	}
+	for name, value := range d.times {
+		if GetAPMessageCommonFieldAsString(m, name) == "" {
+			m[ACARSProcessorPrefix+name] = value
+		}
+	}
+	addPosition(m, d.position)
 }

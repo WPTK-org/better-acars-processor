@@ -96,6 +96,10 @@ ACARSProcessorSettings:
                 - ACARSProcessor.ACARSDramaTailNumberLink
                 - ACARSProcessor.ARINC622
                 - ACARSProcessor.BlockID
+                - ACARSProcessor.DecodedAltitudeFeet
+                - ACARSProcessor.DecodedLatitude
+                - ACARSProcessor.DecodedLongitude
+                - ACARSProcessor.DecodedPositionSource
                 - ACARSProcessor.DepartureAirport
                 - ACARSProcessor.DestinationAirport
                 - ACARSProcessor.ETA
@@ -144,6 +148,10 @@ ACARSProcessorSettings:
                 - ACARSProcessor.ACARSDramaTailNumberLink
                 - ACARSProcessor.ARINC622
                 - ACARSProcessor.BlockID
+                - ACARSProcessor.DecodedAltitudeFeet
+                - ACARSProcessor.DecodedLatitude
+                - ACARSProcessor.DecodedLongitude
+                - ACARSProcessor.DecodedPositionSource
                 - ACARSProcessor.FlightNumber
                 - ACARSProcessor.FrequencyHz
                 - ACARSProcessor.FrequencyMHz
@@ -714,7 +722,7 @@ Steps:
             AllowUnredactedPublic: false
             # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
             Delay: 0s
-            # Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator has given the message a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.
+            # Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.
             MapURL: https://maps.example.com/map.png?lat={lat}&lon={lon}
             # Full URL to the Discord webhook for a channel (edit a channel in the Discord UI for the option to create a webhook).
             URL: https://discord.com/api/webhooks/1234321/unique_id1234
@@ -814,7 +822,7 @@ Steps:
             AllowUnredactedPublic: false
             # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
             Delay: 0s
-            # Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator has given the message a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.
+            # Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.
             MapURL: https://maps.example.com/map.png?lat={lat}&lon={lon}
             # Full URL to the Mastodon server
             Server: https://mastodon.social

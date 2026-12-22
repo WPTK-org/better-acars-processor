@@ -14,7 +14,9 @@ func (v VDLM2Message) Name() string {
 }
 
 func (v VDLM2Message) GetDefaultFields() APMessage {
-	return withoutOldNames(VDLM2Message{}.allFields())
+	m := withoutOldNames(VDLM2Message{}.allFields())
+	addPosition(m, examplePosition)
+	return m
 }
 
 // This is the format VDLM2Hub sends
