@@ -96,7 +96,7 @@ has their terms and credit.
 | `ADSB` | Position and distance from ADS-B Exchange (needs an API key) |
 | `ADSBProviders` | The same from your tar1090, adsb.lol, airplanes.live and adsb.fi, tried in the order you list them |
 | `Airline` | The airline's name and the flight number as `DL42` and `DAL42`, from a built-in list |
-| `ADSBdb` | The aircraft and the flight's route from adsbdb.com, which does not allow its route data to be published or stored |
+| `ADSBdb` | The aircraft and the flight's route from adsbdb.com, which does not allow its route data to be published or stored. Receivers marked `Public` are not sent it; keeping it from private receivers, databases and services that store messages is up to you |
 
 ## Fields
 
@@ -116,7 +116,8 @@ InfluxDB and OpenSearch, see the [webhook recipes](webhook-recipes.md).
   lost if the program stops.
 - `Public: true` marks a receiver anyone can read. The program then does not
   start without `AllowUnredactedPublic: true`, because messages are sent as
-  received.
+  received. The one exception: it is not sent the `ADSBdbAnnotator.Route`
+  fields, and no setting changes that.
 - While the file named by `ACARSProcessorSettings.PublicKillSwitchFile` exists,
   nothing is sent to public receivers.
 - `MapURL` (`Discord` with `Embed`, and `Mastodon`) adds a static map from a
