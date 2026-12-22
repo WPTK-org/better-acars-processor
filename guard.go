@@ -18,7 +18,8 @@ var errBlockedAddress = errors.New("private address refused by BlockPrivateAddre
 
 // Ranges that are not on the public internet, beyond what netip knows: this
 // network, carrier NAT (also Tailscale), protocol assignments, benchmarking,
-// reserved, and the IPv6 forms that carry an IPv4 address.
+// reserved, the old IPv6 site-local range, and the IPv6 forms that carry an IPv4
+// address (Teredo and IPv4-compatible among them).
 var specialRanges = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("100.64.0.0/10"),
@@ -28,6 +29,9 @@ var specialRanges = []netip.Prefix{
 	netip.MustParsePrefix("64:ff9b::/96"),
 	netip.MustParsePrefix("64:ff9b:1::/48"),
 	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("fec0::/10"),
+	netip.MustParsePrefix("::/96"),
 }
 
 func publicAddress(ip netip.Addr) bool {

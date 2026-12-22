@@ -18,6 +18,7 @@ func TestPublicAddress(t *testing.T) {
 		"100.64.0.1": false, "169.254.169.254": false, "fe80::1": false,
 		"fd00::1": false, "224.0.0.1": false, "255.255.255.255": false,
 		"::ffff:192.168.1.10": false, "64:ff9b::a00:1": false,
+		"fec0::1": false, "2001::1": false, "::192.168.1.10": false,
 	} {
 		if got := publicAddress(netip.MustParseAddr(address)); got != want {
 			t.Errorf("publicAddress(%s) = %t", address, got)
