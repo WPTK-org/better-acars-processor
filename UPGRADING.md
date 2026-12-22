@@ -14,6 +14,32 @@ release leaves it alone. Any other `v*` tag name fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Unreleased: outside calls, receivers and lookups
+
+- Every call to a receiver or lookup service has a timeout (15 seconds, 10 for
+  New Relic, 30 for a Mastodon post), and a reply outside 2xx is now a failure.
+  Failures that were silent before will show up in the log.
+- A webhook or lookup address that answers a POST with a 301, 302 or 303
+  redirect is a failure. Put the final address in the config.
+- Errors and debug logs show only the host of a URL, and reply bodies are no
+  longer logged.
+- One failing receiver no longer stops the others.
+- Discord: messages never ping anyone, long text is cut to Discord's limits,
+  and sends wait for the webhook's rate limit.
+- Discord `EmbedColorGradientField`: any numeric field works, values are
+  clamped to 1 to 100, and 0 counts as a value.
+- Annotators: `AircraftDistanceNm` is new, so `AboveDistanceNm` and
+  `BelowDistanceNm` now filter. If `SelectedFields` is set on an annotator or a
+  filter step, add `ACARSProcessor.AircraftDistanceNm` to it.
+- Annotators: values the service did not send, and positions of aircraft that
+  were not found, are no longer filled with zeros. A template that names such a
+  field gets `<no value>`.
+- Annotators: an empty or invalid `ReferenceGeolocation` gives no distance
+  fields. It used to measure from 0,0.
+- ADS-B Exchange: `AircraftAltitudeFeet` is now the altitude (`alt_geom`), not
+  `nic_baro`, and `AircraftBarometerAltitudeFeet` is new.
+- Photo lookups are cached and happen when a message is sent.
+
 ## Unreleased: rename
 
 - The binary is `better-acars-processor` (it was `acars-processor`). Update

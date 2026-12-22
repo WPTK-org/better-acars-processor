@@ -22,6 +22,10 @@ All notable changes to this project are recorded here. The format follows
   `synchronous=NORMAL`.
 - Release binaries and the container image are built with CGO off.
 
+- Outside calls have a timeout, a checked status and stop on shutdown.
+  Receivers, annotators and photo lookups are fixed as listed in
+  [UPGRADING.md](UPGRADING.md).
+
 ### Added
 
 - `-version` flag. The version, commit and build date are set at build time and
