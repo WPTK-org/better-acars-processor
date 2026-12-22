@@ -66,6 +66,11 @@ func translate(label, text, from, arinc622 string) decoding {
 	if decoded {
 		return d
 	}
+	if decode := labelDecoders[label]; decode != nil {
+		if d, ok := decode(text); ok {
+			return d
+		}
+	}
 	if strings.TrimSpace(text) == "" {
 		return decoding{translation: translationNone}
 	}
