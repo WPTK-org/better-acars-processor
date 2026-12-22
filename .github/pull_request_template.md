@@ -1,0 +1,11 @@
+## What and why
+
+<!-- The problem this fixes, and what the change does about it. -->
+
+## Checklist
+
+- [ ] `go build`, `go vet ./...` and `go test ./...` pass
+- [ ] Generated files are current (`go run . -s` leaves `git status` clean)
+- [ ] `CHANGELOG.md` has a line under Unreleased
+- [ ] `UPGRADING.md` has a line if behaviour or config changed
+- [ ] No secrets, tokens or real captured messages in the diff

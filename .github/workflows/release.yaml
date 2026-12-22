@@ -1,43 +1,142 @@
-# .github/workflows/release.yaml
+name: release
 
+# Runs only for version tags. Nothing is published from main.
 on:
-  release:
-    types: [created]
+  push:
+    tags: ["v*"]
+
+permissions: {}
 
 jobs:
-  releases-matrix:
-    name: Release Go Binary
-    runs-on: ubuntu-latest
+  build:
+    name: build ${{ matrix.goos }}/${{ matrix.goarch }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
     strategy:
+      fail-fast: true
       matrix:
-        goos: [linux, windows, darwin]
-        goarch: ["386", amd64, arm64]
-        ext: ["", ".exe"]
-        # If more than one flag specified, rewrite build script and
-        # build_command below
-        ldflags: ["-w"]
-        exclude:
-          - goarch: "386"
-            goos: darwin
-          - goarch: arm64
-            goos: windows
-          - goos: darwin
-            ext: ".exe"
-          - goos: linux
-            ext: ".exe"
-          - ldflags: "-w"
-            goos: windows
+        include:
+          # SQLite still needs CGO, so each binary is built on its own platform.
+          - { os: ubuntu-24.04, goos: linux, goarch: amd64, ext: "" }
+          - { os: ubuntu-24.04-arm, goos: linux, goarch: arm64, ext: "" }
+          - { os: windows-2025, goos: windows, goarch: amd64, ext: ".exe" }
+          - { os: macos-15, goos: darwin, goarch: arm64, ext: "" }
+    env:
+      CGO_ENABLED: "1"
+      OUT: better-acars-processor-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: wangyoucao577/go-release-action@v1
+      - uses: actions/checkout@v7
         with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          sha256sum: TRUE
-          md5sum: FALSE
-          goos: ${{ matrix.goos }}
-          goarch: ${{ matrix.goarch }}
-          goversion: 1.23.6
-          ldflags: ${{ matrix.ldflags }}
-          compress_assets: OFF
-          asset_name: ${{ github.event.repository.name }}-${{ github.ref_name }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
-          extra_files: LICENSE README.md
+          persist-credentials: false
+          fetch-depth: 0
+      # Fail before anything is built. The tag name only reaches the script
+      # through the environment.
+      - name: Check the tag name
+        shell: bash
+        run: |
+          re='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+          if ! [[ "$GITHUB_REF_NAME" =~ $re ]]; then
+            echo "::error::The tag must look like v3.0.0 or v3.0.0-beta.1"
+            exit 1
+          fi
+      - name: Check the tagged commit is on main
+        shell: bash
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::The tagged commit is not on main"
+            exit 1
+          fi
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build
+        shell: bash
+        run: |
+          date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          go build -o "dist/$OUT" \
+            -ldflags "-s -w -X main.version=$GITHUB_REF_NAME -X main.commit=$GITHUB_SHA -X main.date=$date" .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.OUT }}
+          path: dist/${{ env.OUT }}
+          if-no-files-found: error
+
+  release:
+    name: draft GitHub release
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums and draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd dist
+          sha256sum better-acars-processor-* > SHA256SUMS
+          flags=""
+          case "$GITHUB_REF_NAME" in
+            *-*) flags="--prerelease" ;;
+          esac
+          # Always a draft: a human reads it and publishes it.
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag $flags \
+            --title "$GITHUB_REF_NAME" --generate-notes \
+            better-acars-processor-* SHA256SUMS
+
+  image:
+    name: container image
+    needs: [build, release]
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # "latest" moves only when this tag is a stable version and is the highest
+      # stable tag on main. An older tag or a prerelease leaves it alone.
+      - id: latest
+        run: |
+          highest="$(git tag --list 'v*' --merged origin/main \
+            | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)"
+          value=false
+          if [ "$highest" = "$GITHUB_REF_NAME" ]; then
+            value=true
+          fi
+          echo "value=$value" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/wptk-org/better-acars-processor
+          flavor: latest=false
+          tags: |
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable=${{ steps.latest.outputs.value }}
+      - id: date
+        run: echo "value=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ github.ref_name }}
+            COMMIT=${{ github.sha }}
+            DATE=${{ steps.date.outputs.value }}

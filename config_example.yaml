@@ -1,6 +1,6 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/tyzbit/acars-processor/refs/heads/main/schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/WPTK-org/better-acars-processor/refs/heads/main/schema.json
 
-# Environment variables are substituted at runtime by acars-processor
+# Environment variables are substituted at runtime by better-acars-processor
 ACARSProcessorSettings:
   Database:
     Enabled: true

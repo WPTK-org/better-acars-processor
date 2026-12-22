@@ -1,0 +1,7 @@
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        # Version tags are accepted for now. Pinning every action to a commit
+        # hash with a lockfile is a separate change.
+        "*": ref-pin
