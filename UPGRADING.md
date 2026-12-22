@@ -144,6 +144,7 @@ The tagged commit must be on `main`. Release notes are in
   `TimestampStyle`. A time zone or style that does not exist stops the program.
   Time zone data is built into the program. If you use `SelectedFields`, add
   `ACARSProcessor.ReceivedAtISO8601` to get it.
+- New field `ACARSProcessor.UnixTimestampMs`, the time in milliseconds.
 
 ## Unreleased: sources, messages and database
 

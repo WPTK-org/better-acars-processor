@@ -22,6 +22,7 @@
   "ACARSProcessor.TailCode": "",
   "ACARSProcessor.ThumbnailLink": "",
   "ACARSProcessor.UnixTimestamp": 1760000102,
+  "ACARSProcessor.UnixTimestampMs": 1760000102000,
   "ACARSProcessor.X25": "",
   "ACARSProcessor.XID": "{\"type\":\"XID_CMD_LPM\",\"vdl_params\":[{\"name\":\"made up\",\"value\":1}]}",
   "VDLM2Message.From": "Tower",

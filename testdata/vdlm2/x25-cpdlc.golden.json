@@ -22,6 +22,7 @@
   "ACARSProcessor.TailCode": "",
   "ACARSProcessor.ThumbnailLink": "",
   "ACARSProcessor.UnixTimestamp": 1760000103,
+  "ACARSProcessor.UnixTimestampMs": 1760000103000,
   "ACARSProcessor.X25": "{\"pkt_type_name\":\"Data\",\"clnp\":{\"cotp\":{\"cpdlc\":{\"err\":false,\"msg\":\"made up\"}}}}",
   "ACARSProcessor.XID": "",
   "VDLM2Message.From": "Aircraft",

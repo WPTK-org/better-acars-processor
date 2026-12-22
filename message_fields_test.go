@@ -120,3 +120,20 @@ func TestComputedFieldsAreStored(t *testing.T) {
 		t.Errorf("read back has ACARS %t, kind %q, from %q, ICAO %q, partial %t", got.HasACARS, got.Kind, got.From, got.ICAO, got.Partial)
 	}
 }
+
+func TestUnixTimestampMs(t *testing.T) {
+	useConfig(t, Config{})
+	key := ACARSProcessorPrefix + "UnixTimestampMs"
+	for name, tc := range map[string]struct {
+		m    APMessage
+		want int64
+	}{
+		"acars":       {decodeACARS(t, `{"timestamp":1750000000.2569}`).Prepare(), 1750000000257},
+		"vdlm2":       {decodeVDLM2(t, `{"vdl2":{"t":{"sec":1750000000,"usec":256900}}}`).Prepare(), 1750000000256},
+		"acars unset": {decodeACARS(t, `{}`).Prepare(), 0},
+	} {
+		if got := tc.m[key]; got != tc.want {
+			t.Errorf("%s: %v, want %d", name, got, tc.want)
+		}
+	}
+}

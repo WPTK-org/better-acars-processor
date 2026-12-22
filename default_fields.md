@@ -87,6 +87,7 @@
 - ACARSProcessor.TrackingLink
 - ACARSProcessor.TranslateLink
 - ACARSProcessor.UnixTimestamp
+- ACARSProcessor.UnixTimestampMs
 - ACARSProcessor.WheelsOffTime
 - ACARSProcessor.WheelsOnTime
 
@@ -119,6 +120,7 @@
 - ACARSProcessor.TrackingLink
 - ACARSProcessor.TranslateLink
 - ACARSProcessor.UnixTimestamp
+- ACARSProcessor.UnixTimestampMs
 - ACARSProcessor.X25
 - ACARSProcessor.XID
 - VDLM2Message.From

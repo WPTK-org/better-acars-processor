@@ -26,6 +26,7 @@
   "ACARSProcessor.TrackingLink": "https://flightaware.com/live/flight/N00005",
   "ACARSProcessor.TranslateLink": "https://translate.google.com/?sl=auto\u0026tl=en\u0026text=\u0026op=translate",
   "ACARSProcessor.UnixTimestamp": 1760000101,
+  "ACARSProcessor.UnixTimestampMs": 1760000101000,
   "ACARSProcessor.X25": "",
   "ACARSProcessor.XID": "",
   "VDLM2Message.From": "Aircraft",
