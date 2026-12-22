@@ -20,7 +20,7 @@ import (
 
 // HTTPServerConfig is the server for health, metrics and recent messages.
 type HTTPServerConfig struct {
-	// Address to serve /healthz, /metrics, /api/messages (the last 200 messages) and /events (the same as they happen) on. Empty is off. There is no login: anyone who can reach an address that is not loopback can read message text and positions.
+	// Address to serve /healthz, /metrics, /api/messages (the last 200 messages) and /events (the same as they happen) on. Empty is off. There is no login: anyone who can reach an address that is not loopback can read message text and positions. Such an address also has no Host check, so a web page can reach it through DNS rebinding even if it is published only to localhost, as with a container port.
 	Address string `json:",omitempty" jsonschema:"example=127.0.0.1:8080" default:"127.0.0.1:8080"`
 }
 
