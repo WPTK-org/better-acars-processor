@@ -527,9 +527,11 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
 - New, off unless set: `Annotate.Airline` adds the airline's name and the flight
   number as both `DL42` and `DAL42`, from a list built into the program.
 - New, off unless set: `Annotate.ADSBdb` looks up the aircraft and the flight's
-  route at adsbdb.com. Its route data may not be copied or published, so do not
-  send the `ADSBdbAnnotator.Route` fields to a public receiver or into a
-  database.
+  route at adsbdb.com. Its route data may not be copied or published. Receivers
+  marked `Public: true` are not sent the `ADSBdbAnnotator.Route` fields, and no
+  setting changes that; a template naming one finds no value there. Keeping
+  them from receivers not marked `Public`, and from databases and services that
+  store messages, is up to you: see [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md).
 
 ### Outputs
 

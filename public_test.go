@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A public receiver needs an explicit yes while nothing can redact for it.
@@ -46,5 +47,76 @@ func TestPublicReceiverNeedsAllowUnredactedPublic(t *testing.T) {
 				t.Errorf("%s: %s: %v", receiver, extra, warnings)
 			}
 		}
+	}
+}
+
+// adsbdb does not allow its routes to be published: a public receiver gets
+// none, however it is sent, and a private one in the same step still does.
+func TestPublicReceiversGetNoADSBdbRoute(t *testing.T) {
+	m, err := (ADSBdbAnnotator{Enabled: true, URL: adsbdbServer(t).URL}).Annotate(newStore(), flightMessage("N00001", "DL0042"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const template = `type={{ index . "ADSBdbAnnotator.Aircraft.ICAOType" }} ` +
+		`from={{ index . "ADSBdbAnnotator.Route.Origin.ICAOCode" }} credit={{ index . "ADSBdbAnnotator.Credit" }}`
+	for name, c := range map[string]struct {
+		publicWebhook, publicJSON bool
+		delay                     string
+	}{
+		"public template":       {publicWebhook: true},
+		"public every field":    {publicJSON: true},
+		"delayed public sends":  {publicWebhook: true, publicJSON: true, delay: "10ms"},
+		"private receivers get": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			useConfig(t, Config{})
+			path := filepath.Join(t.TempDir(), "messages.jsonl")
+			f, state := newFakeServer(t), newStore()
+			// Before the directory goes, as it closes the file.
+			t.Cleanup(state.close)
+			step := ReceiverStep{
+				JSONLines: JSONLinesReceiver{Path: path,
+					PublicPosting: PublicPosting{Public: c.publicJSON}, PublicationDelay: PublicationDelay{Delay: c.delay}},
+				Webhook: WebHookReceiver{URL: f.URL, Method: "POST", PayloadGoTemplate: template,
+					PublicPosting: PublicPosting{Public: c.publicWebhook}, PublicationDelay: PublicationDelay{Delay: c.delay}},
+			}
+			if err := step.Send(state, Delivery{Message: m, Step: 1}); err != nil {
+				t.Fatal(err)
+			}
+			var body string
+			select {
+			case r := <-f.requests:
+				body = r.Body
+			case <-time.After(5 * time.Second):
+				t.Fatal("the webhook got nothing")
+			}
+			var line []byte
+			for deadline := time.Now().Add(5 * time.Second); !strings.HasSuffix(string(line), "\n"); time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("nothing was written")
+				}
+				line, _ = os.ReadFile(path)
+			}
+
+			if got := strings.Contains(body, "KAAA"); got == c.publicWebhook {
+				t.Errorf("webhook, public %t: %s", c.publicWebhook, body)
+			}
+			if got := strings.Contains(string(line), "ADSBdbAnnotator.Route."); got == c.publicJSON {
+				t.Errorf("JSONLines, public %t: %s", c.publicJSON, line)
+			}
+			for _, want := range []string{"type=EX10", "credit=Data: adsbdb"} {
+				if !strings.Contains(body, want) {
+					t.Errorf("the webhook lacks %q: %s", want, body)
+				}
+			}
+			for _, want := range []string{"ADSBdbAnnotator.Aircraft.ICAOType", "ADSBdbAnnotator.Credit"} {
+				if !strings.Contains(string(line), want) {
+					t.Errorf("JSONLines lacks %s: %s", want, line)
+				}
+			}
+			if m["ADSBdbAnnotator.Route.Origin.ICAOCode"] != "KAAA" {
+				t.Error("the route was taken out of the step's own message")
+			}
+		})
 	}
 }

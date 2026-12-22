@@ -6,6 +6,11 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Receivers marked `Public` are no longer sent the `ADSBdbAnnotator.Route`
+  fields, as adsbdb does not allow its routes to be published.
+
 ## [3.0.0]
 
 The first release of this fork, from upstream's v2.0.3. Read
