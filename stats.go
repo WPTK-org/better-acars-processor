@@ -53,6 +53,33 @@ var (
 	wouldSend tally[string]
 )
 
+// sourceState is whether a source is connected, and since when.
+type sourceState struct {
+	connected bool
+	since     time.Time
+}
+
+// sources holds the sourceState of each configured TCP source, by name. Each
+// has one writer, its reader.
+var sources sync.Map
+
+// setConnected records a source's connection. since only moves when it changes.
+func setConnected(name string, connected bool) {
+	if old, ok := sources.Load(name); ok && old.(sourceState).connected == connected {
+		return
+	}
+	sources.Store(name, sourceState{connected, time.Now()})
+}
+
+func sourceStates() map[string]sourceState {
+	all := map[string]sourceState{}
+	sources.Range(func(name, state any) bool {
+		all[name.(string)] = state.(sourceState)
+		return true
+	})
+	return all
+}
+
 const statsEvery = 10 * time.Minute
 
 // statsLine is the summary that is logged every statsEvery.

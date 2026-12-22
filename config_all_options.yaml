@@ -30,6 +30,10 @@ ACARSProcessorSettings:
     LogFormat: text
     # Whether to refrain from printing timestamps in logs.
     LogHideTimestamps: false
+    # Health check, metrics and recent messages over HTTP.
+    HTTPServer:
+        # Address to serve /healthz, /metrics, /api/messages (the last 200 messages) and /events (the same as they happen) on. Empty is off. There is no login: anyone who can reach an address that is not loopback can read message text and positions.
+        Address: 127.0.0.1:8080
     # ACARSHub connection settings.
     ACARSHub:
         # ACARS-specific settings when connecting to ACARSHub.

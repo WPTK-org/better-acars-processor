@@ -33,6 +33,13 @@ The tagged commit must be on `main`. Release notes are in
   when `-c` is not given.
 - The first log line after loading the config now also names it, with the
   number of steps, the sources, the receiver types and the database.
+- New, off unless set: `ACARSProcessorSettings.HTTPServer.Address`, such as
+  `127.0.0.1:8080`, serves `/healthz` (503 while a source has been disconnected
+  for over 2 minutes), `/metrics` for Prometheus, `/api/messages` (the last 200
+  messages and what became of them) and `/events` (the same as they happen).
+  There is no login. Anyone who can reach an address that is not loopback can
+  read message text and positions. A loopback address only answers requests
+  that name it as `localhost`, `127.0.0.1` or `::1`.
 
 ## Unreleased: one message path
 

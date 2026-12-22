@@ -12,6 +12,7 @@ func resetStats(t testing.TB) {
 		for _, m := range []interface{ Clear() }{&received.m, &filteredBy.m, &sentTo.m, &sendFailures.m, &wouldSend.m, &droppedMessages.m} {
 			m.Clear()
 		}
+		sources.Clear()
 		finished.Store(0)
 		panics.Store(0)
 		badLines.Store(0)

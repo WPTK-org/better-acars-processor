@@ -233,6 +233,10 @@
           "description": "Whether to refrain from printing timestamps in logs.",
           "default": false
         },
+        "HTTPServer": {
+          "$ref": "#/$defs/HTTPServerConfig",
+          "description": "Health check, metrics and recent messages over HTTP."
+        },
         "ACARSHub": {
           "$ref": "#/$defs/ACARSHubConfig",
           "description": "ACARSHub connection settings."
@@ -1123,6 +1127,20 @@
       },
       "additionalProperties": false,
       "type": "object"
+    },
+    "HTTPServerConfig": {
+      "properties": {
+        "Address": {
+          "type": "string",
+          "description": "Address to serve /healthz, /metrics, /api/messages (the last 200 messages) and /events (the same as they happen) on. Empty is off. There is no login: anyone who can reach an address that is not loopback can read message text and positions.",
+          "examples": [
+            "127.0.0.1:8080"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "HTTPServerConfig is the server for health, metrics and recent messages."
     },
     "IntakeConfig": {
       "properties": {

@@ -84,6 +84,8 @@ type pipeline struct {
 	// Set for a replay or dry run: receivers are not called, and in a replay
 	// neither are annotators.
 	noSend, noAnnotate bool
+	// nil without the HTTP server.
+	feed *messageFeed
 }
 
 // pipelineStep is a step and the kinds of work it has.
@@ -114,6 +116,8 @@ func stepKinds(s ProcessingStep) pipelineStep {
 func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 	start := time.Now()
 	var filtered bool
+	var stoppedStep int
+	var stoppedBy string
 	// Where the message stopped, if it did.
 	stopped := Content(" after all %d steps", len(p.steps))
 	// Iterate through each step and execute every filter, annotator
@@ -133,6 +137,7 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 				// The name ends in the reason, which is not for counting.
 				module, _, _ := strings.Cut(name, "(")
 				filteredBy.add(stepModule{stepNum, module})
+				stoppedStep, stoppedBy = stepNum, module
 				stopped = Content(" in step %d by ", stepNum) + Emphasised(name)
 				break
 			}
@@ -159,6 +164,7 @@ func (p *pipeline) process(message APMessageQeueueItem) (unsent bool) {
 	if !filtered {
 		finished.Add(1)
 	}
+	p.feed.publish(message.APMessage, stoppedStep, stoppedBy)
 	mt := GetAPMessageCommonFieldAsString(message.APMessage, "MessageText")
 	var textPreview string
 	if len(mt) > 0 {

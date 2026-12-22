@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -156,6 +158,12 @@ func checkSettings(s ACARSProcessorSettings) (errs error) {
 	default:
 		fail("unknown database type %q, use sqlite or mariadb", s.Database.Type)
 	}
+	if address := s.HTTPServer.Address; address != "" {
+		_, port, err := net.SplitHostPort(address)
+		if _, portErr := strconv.ParseUint(port, 10, 16); err != nil || portErr != nil {
+			fail("HTTPServer.Address %q is not HOST:PORT such as 127.0.0.1:8080", address)
+		}
+	}
 	for _, number := range []struct {
 		name       string
 		value, max int
@@ -250,6 +258,8 @@ type ACARSProcessorSettings struct {
 	LogFormat string `json:",omitempty" jsonschema:"default=text,enum=text,enum=json" default:"text"`
 	// Whether to refrain from printing timestamps in logs.
 	LogHideTimestamps bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+	// Health check, metrics and recent messages over HTTP.
+	HTTPServer HTTPServerConfig `json:",omitempty"`
 	// ACARSHub connection settings.
 	ACARSHub ACARSHubConfig `jsonschema:"required"`
 }
