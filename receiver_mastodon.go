@@ -26,7 +26,7 @@ type MastodonReceiver struct {
 	// Get this from your Mastodon server
 	AccessToken string `jsonschema:"required,default=Get this from your Mastodon server" default:"1f2a3c4e-9b83736f"`
 	// Visibility for posts. MUST BE ONE OF: public,unlisted,private,direct
-	Visibility string `jsonschema:"required,example=public,example=unlisted,example=private,example=direct,default=unlisted" default:"unlisted"`
+	Visibility string `jsonschema:"required,enum=public,enum=unlisted,enum=private,enum=direct,default=unlisted" default:"unlisted"`
 	// Go template for the post. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`
 	PostGoTemplate string `jsonschema:"example=New message from aircraft! Message is {{ index . \"ACARSProcessor.MessageText\" }}" default:"New message from aircraft! Message is: {{ index . \"ACARSMessage.MessageText\" }}"`
 }

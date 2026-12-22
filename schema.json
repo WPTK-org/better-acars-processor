@@ -12,6 +12,8 @@
         },
         "Port": {
           "type": "integer",
+          "maximum": 65535,
+          "minimum": 0,
           "description": "ACARS JSON port.",
           "default": 15550
         },
@@ -119,6 +121,7 @@
         },
         "MaxConcurrentRequests": {
           "type": "integer",
+          "minimum": 0,
           "description": "Maximum number of requests from ACARSHub to process at once.",
           "default": 1
         },
@@ -139,11 +142,13 @@
         },
         "Type": {
           "type": "string",
-          "description": "Type of database to use",
-          "examples": [
+          "enum": [
             "sqlite",
-            "mariadb"
-          ]
+            "mariadb",
+            "mysql"
+          ],
+          "description": "Type of database to use",
+          "default": "sqlite"
         },
         "ConnectionString": {
           "type": "string",
@@ -174,16 +179,29 @@
         },
         "LogLevel": {
           "type": "string",
+          "enum": [
+            "trace",
+            "debug",
+            "info",
+            "warn",
+            "warning",
+            "error",
+            "fatal",
+            "panic"
+          ],
           "description": "Set logging verbosity.",
           "default": "info"
         },
         "ProfilingPort": {
           "type": "integer",
+          "maximum": 65535,
+          "minimum": 0,
           "description": "Port to listen on for profiling (example: http://localhost:6060/debug/pprof/heap)",
           "default": 0
         },
         "MessageQueueSize": {
           "type": "integer",
+          "minimum": 0,
           "description": "How many messages to queue. If your steps take a long time, recommend no less than 1000. Works out to about 1KB memory used per message (this may become outdated).",
           "default": 1000
         },
@@ -634,14 +652,14 @@
         },
         "Visibility": {
           "type": "string",
-          "description": "Visibility for posts. MUST BE ONE OF: public,unlisted,private,direct",
-          "default": "unlisted",
-          "examples": [
+          "enum": [
             "public",
             "unlisted",
             "private",
             "direct"
-          ]
+          ],
+          "description": "Visibility for posts. MUST BE ONE OF: public,unlisted,private,direct",
+          "default": "unlisted"
         },
         "PostGoTemplate": {
           "type": "string",
@@ -769,6 +787,8 @@
         },
         "Port": {
           "type": "integer",
+          "maximum": 65535,
+          "minimum": 0,
           "description": "VDLM2 JSON port.",
           "default": 15555
         },

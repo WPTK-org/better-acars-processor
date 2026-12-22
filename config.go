@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
+	"net/url"
 	"os"
 	"reflect"
 	"regexp"
@@ -65,6 +67,9 @@ func LoadConfig() (warnings []string, err error) {
 	warnings = append(warnings, renameOldOptions(&config)...)
 	// Every problem is reported, not only the first.
 	invalid := checkOptions(config)
+	if invalid != nil {
+		invalid = fmt.Errorf("bad option in %s:\n%w", configFilePath, invalid)
+	}
 	applyDefaults(&config)
 	warnings = append(warnings, stepWarnings(config)...)
 
@@ -76,23 +81,16 @@ func LoadConfig() (warnings []string, err error) {
 	}
 
 	// Since the regexes will stay the same, compile them once rather than every time a regex step is called
-	return warnings, errors.Join(invalid, compileRegexes(config))
+	if err := compileRegexes(config); err != nil {
+		invalid = errors.Join(invalid, fmt.Errorf("bad regex in %s:\n%w", configFilePath, err))
+	}
+	return warnings, invalid
 }
 
 // checkOptions reports options with values that make no sense.
 func checkOptions(c Config) (errs error) {
 	s := c.ACARSProcessorSettings
-	for _, number := range []struct {
-		name  string
-		value int
-	}{
-		{"MessageQueueSize", s.MessageQueueSize},
-		{"ACARSHub.MaxConcurrentRequests", s.ACARSHub.MaxConcurrentRequests},
-	} {
-		if number.value < 0 {
-			errs = errors.Join(errs, fmt.Errorf("%s: %d is negative (0 means the default)", number.name, number.value))
-		}
-	}
+	errs = checkSettings(s)
 	for i, step := range c.Steps {
 		for _, err := range checkFilter(step.Filter.Builtin) {
 			errs = errors.Join(errs, fmt.Errorf("step %d: %w", i+1, err))
@@ -107,6 +105,64 @@ func checkOptions(c Config) (errs error) {
 			if _, err := parseLatLon(annotator.reference); err != nil {
 				errs = errors.Join(errs, fmt.Errorf("step %d: %s: %w", i+1, annotator.name, err))
 			}
+		}
+		for _, address := range []struct{ name, value string }{
+			{"Tar1090: URL", step.Annotate.Tar1090.URL},
+			{"Discord: URL", step.Send.Discord.URL},
+			{"Webhook: URL", step.Send.Webhook.URL},
+			{"Mastodon: Server", step.Send.Mastodon.Server},
+		} {
+			// The value is not repeated: it can hold a token.
+			if address.value != "" && !isWebAddress(address.value) {
+				errs = errors.Join(errs, fmt.Errorf("step %d: %s is not an http:// or https:// address", i+1, address.name))
+			}
+		}
+		if v := step.Send.Mastodon.Visibility; v != "" && !slices.Contains(mastodonVisibilities, v) {
+			errs = errors.Join(errs, fmt.Errorf("step %d: Mastodon: Visibility %q is not one of %s", i+1, v, strings.Join(mastodonVisibilities, ", ")))
+		}
+	}
+	return errs
+}
+
+var mastodonVisibilities = []string{"public", "unlisted", "private", "direct"}
+
+func isWebAddress(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+// checkSettings reports settings with values the program cannot use. Unset
+// ones are fine.
+func checkSettings(s ACARSProcessorSettings) (errs error) {
+	fail := func(format string, args ...any) {
+		errs = errors.Join(errs, fmt.Errorf(format, args...))
+	}
+	if _, err := log.ParseLevel(s.LogLevel); err != nil && s.LogLevel != "" {
+		fail("LogLevel %q is not one of trace, debug, info, warn, error, fatal, panic", s.LogLevel)
+	}
+	switch s.Database.Type {
+	case "", "sqlite":
+	case "mariadb", "mysql":
+		if s.Database.Enabled {
+			if _, err := mariaDBDSN(s.Database.ConnectionString); err != nil {
+				fail("Database: %w", err)
+			}
+		}
+	default:
+		fail("unknown database type %q, use sqlite or mariadb", s.Database.Type)
+	}
+	for _, number := range []struct {
+		name       string
+		value, max int
+	}{
+		{"MessageQueueSize", s.MessageQueueSize, math.MaxInt32},
+		{"ProfilingPort", s.ProfilingPort, 65535},
+		{"ACARSHub.MaxConcurrentRequests", s.ACARSHub.MaxConcurrentRequests, math.MaxInt32},
+		{"ACARSHub.ACARS.Port", s.ACARSHub.ACARS.Port, 65535},
+		{"ACARSHub.VDLM2.Port", s.ACARSHub.VDLM2.Port, 65535},
+	} {
+		if number.value < 0 || number.value > number.max {
+			fail("%s: %d is not from 0 to %d", number.name, number.value, number.max)
 		}
 	}
 	return errs
@@ -244,11 +300,11 @@ type ACARSProcessorSettings struct {
 	// Database configuration
 	Database ACARSProcessorDatabaseConfig `json:",omitempty"`
 	// Set logging verbosity.
-	LogLevel string `json:",omitempty" jsonschema:"default=info" default:"info"`
+	LogLevel string `json:",omitempty" jsonschema:"default=info,enum=trace,enum=debug,enum=info,enum=warn,enum=warning,enum=error,enum=fatal,enum=panic" default:"info"`
 	// Port to listen on for profiling (example: http://localhost:6060/debug/pprof/heap)
-	ProfilingPort int `json:",omitempty" jsonschema:"default=0" default:"6060"`
+	ProfilingPort int `json:",omitempty" jsonschema:"default=0,minimum=0,maximum=65535" default:"6060"`
 	// How many messages to queue. If your steps take a long time, recommend no less than 1000. Works out to about 1KB memory used per message (this may become outdated).
-	MessageQueueSize int `json:",omitempty" jsonschema:"default=1000" default:"1000"`
+	MessageQueueSize int `json:",omitempty" jsonschema:"default=1000,minimum=0" default:"1000"`
 	// Whether to refrain from printing timestamps in logs.
 	LogHideTimestamps bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// ACARSHub connection settings.
@@ -259,7 +315,7 @@ type ACARSProcessorDatabaseConfig struct {
 	// Whether or not to use a database to save messages.
 	Enabled bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Type of database to use
-	Type string `json:"" jsonschema:"example=sqlite,example=mariadb" default:"sqlite"`
+	Type string `json:"" jsonschema:"default=sqlite,enum=sqlite,enum=mariadb,enum=mysql" default:"sqlite"`
 	// Connection string (if using an external database)
 	ConnectionString string `json:",omitempty" jsonschema:"example=user:pass@tcp(127.0.0.1:3306)/dbname?charset=utf8mb4&parseTime=True&loc=Local" default:"user:pass@tcp(127.0.0.1:3306)/dbname?charset=utf8mb4&parseTime=True&loc=Local"`
 	// Path to the database file (if using SQLITE). Unset or "" means ./messages.db; ":memory:" keeps the database in memory.
@@ -272,7 +328,7 @@ type ACARSHubConfig struct {
 	// VDLM2-specific settings when connecting to ACARSHub.
 	VDLM2 VDLM2ConnectionConfig
 	// Maximum number of requests from ACARSHub to process at once.
-	MaxConcurrentRequests int `jsonschema:"default=1" default:"1"`
+	MaxConcurrentRequests int `jsonschema:"default=1,minimum=0" default:"1"`
 	// Which messages are kept when they are received.
 	Intake IntakeConfig
 }
@@ -286,7 +342,7 @@ type ACARSConnectionConfig struct {
 	Module `json:"-"`
 	ACARSJSONConnection
 	// ACARS JSON port.
-	Port int `jsonschema:"required,default=15550" default:"15550"`
+	Port int `jsonschema:"required,default=15550,minimum=0,maximum=65535" default:"15550"`
 	// Only provide these fields to configured steps.
 	SelectedFields []string
 }
@@ -295,7 +351,7 @@ type VDLM2ConnectionConfig struct {
 	Module `json:"-"`
 	ACARSJSONConnection
 	// VDLM2 JSON port.
-	Port int `jsonschema:"required,default=15555" default:"15555"`
+	Port int `jsonschema:"required,default=15555,minimum=0,maximum=65535" default:"15555"`
 	// Only provide these fields to configured steps.
 	SelectedFields []string
 }

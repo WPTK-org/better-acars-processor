@@ -41,6 +41,10 @@ The tagged commit must be on `main`. Release notes are in
   `RequireRegexMatches` with no `Terms`, or a `Count` (also when left out)
   outside 1 to the number of terms; a `Similarity` outside 0 to 1; and negative
   numbers. Some of these filtered every message and others none.
+- A `LogLevel`, `Database.Type` or Mastodon `Visibility` that does not exist, a
+  port out of range, a URL that is not `http://` or `https://`, and MariaDB
+  enabled without a usable connection string stop the program when the config
+  loads.
 - `AboveSignaldB: 0` and `BelowSignaldB: 0` are now used. They were ignored.
 
 ## Unreleased: outside calls, receivers and lookups
