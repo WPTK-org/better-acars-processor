@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/fatih/color"
-	"github.com/ghodss/yaml"
+	"sigs.k8s.io/yaml"
 	log "github.com/sirupsen/logrus"
 	"gomodules.xyz/envsubst"
 )
