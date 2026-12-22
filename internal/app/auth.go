@@ -230,7 +230,7 @@ func (a *Auth) codeLockedFor(key string) time.Duration {
 // shortcut: the counts are cleared when they hold limiterMaxClients clients, so
 // a flood from that many addresses forgets its lockouts; the limiter's global
 // window still holds it to a few tries an hour.
-func (a *Auth) checkCode(given, key string) bool {
+func (a *Auth) checkCode(given, key string, local bool) bool {
 	given = strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(given))
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -240,6 +240,9 @@ func (a *Auth) checkCode(given, key string) bool {
 	want := strings.ReplaceAll(a.code, "-", "")
 	if subtle.ConstantTimeCompare([]byte(given), []byte(want)) == 1 {
 		return true
+	}
+	if local {
+		return false // the owner at the machine is slowed by the limiter only
 	}
 	if a.codeFails == nil || len(a.codeFails) >= limiterMaxClients {
 		a.codeFails = map[string]*codeTries{}
@@ -513,7 +516,14 @@ func (a *Auth) limitKey(r *http.Request) (key string, local bool) {
 	local = err == nil && peer.Addr().Unmap().IsLoopback() &&
 		r.Header.Get("X-Forwarded-For") == "" && r.Header.Get("CF-Connecting-IP") == "" &&
 		r.Header.Get("Forwarded") == "" && r.Header.Get("X-Forwarded-Proto") == ""
-	return clientKey(a.ClientAddr(r)), local
+	key = clientKey(a.ClientAddr(r))
+	if local {
+		// A tunnel on this host also arrives from 127.0.0.1, so before any
+		// proxy is trusted its clients share that address; the owner at the
+		// machine must not share their tries.
+		key += "|local"
+	}
+	return key, local
 }
 
 // ---- what the edge reads: allowed host names, proxies, metrics token ----
