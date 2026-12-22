@@ -98,6 +98,45 @@ The new annotators are off until you turn them on. See
   or filter's `SelectedFields` does not affect them. An ADS-B annotator's does:
   keep its position fields there.
 
+Filtering, watchlists and privacy, also off unless you set it:
+
+- New filter options `TailCodes`, `FlightNumbers`, `FlightPrefixes`,
+  `StationIDs` and their `Exclude...` forms, and `ExcludeLabels`. They ignore
+  case, and tail codes also hyphens, periods and spaces. `TailCode`,
+  `FlightNumber` and `StationID` still compare exactly.
+- New `Filter.Cooldown` block: a per-aircraft, per-flight or per-station limit.
+  It is kept in memory and never drops an emergency.
+- New filter option `Fields`: conditions (`eq`, `in`, `regex`, `gt`, `gte`, `lt`,
+  `lte`, `nonempty`) on any field. A missing field meets none.
+- New filter option `Expression` (the `expr` language), checked when the config
+  loads.
+- New filter options `MaximumDecodeErrors` and `MaximumGarbledShare`.
+- New `InvertResult` option, and `Unless` and `SkipRemainingFilters` in a filter
+  step. `Invert` means what it did.
+- New filter options `Squawks` and `EmergencyStatus`, and Discord
+  `HighlightEmergency` and `EmergencyRoleID`.
+- New `ACARSHub.Intake.DropBlankText`, which drops ACARS messages with no text
+  before they are saved.
+- New `WordAlerts` filter option: whole words, built-in keyword packs and
+  regexes, with labels to skip and phrases to leave out. `RequireTerms` and the
+  other old text options are unchanged.
+- New filter options `MinTextLength` and `MaxTextLength`, in characters.
+- New `DatabaseFlags` on `Tar1090` and `ADSBProviders`, and `Military` and
+  `Interesting` filter options. They know only aircraft the database lists.
+- New `Annotate.Label` annotator (`LabelDescription`), and `group:NAME` entries
+  in label lists.
+- New `Annotate.Watchlist` annotator. With `URL` it downloads a list and keeps
+  a copy (`plane-alert-db-<mark of the URL>.csv`) beside the config file, which
+  must then be writable.
+- New filter options `WatchlistHit` and `WatchlistCategories`.
+- New `Redact` step member, off unless `Enabled`.
+- In a step after a redacting one, tail, flight and station lists and most
+  cooldowns are refused at start.
+- A `Public` receiver now also starts without `AllowUnredactedPublic` when
+  `Redact` is on in front of it. Masking text is a best effort: check what it
+  leaves before posting. `Forward` and the digest still need the setting.
+
+
 ## 3.0.0
 
 ### Rename

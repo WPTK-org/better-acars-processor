@@ -61,6 +61,8 @@ type ADSBProvidersAnnotator struct {
 	Providers []ADSBProvider `jsonschema:"required"`
 	// Geolocation to use for distance calculations (LAT,LON).
 	ReferenceGeolocation string `default:"35.6244416,139.7753782"`
+	// Add Military, Interesting, PIA and LADD, from the service's aircraft database.
+	DatabaseFlags bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Only provide these fields to future steps.
 	SelectedFields []string
 }
@@ -115,7 +117,7 @@ type providerCredit struct {
 }
 
 func (a ADSBProvidersAnnotator) samples() []any {
-	return []any{TJSONAircraft{NavModes: make([]string, 1)}, AircraftPosition{}, MapLinks{}, providerCredit{}}
+	return []any{TJSONAircraft{NavModes: make([]string, 1)}, AircraftPosition{}, MapLinks{}, providerCredit{}, databaseFlags{}}
 }
 
 // foundAircraft is an answer: source is nil if there is none.
@@ -254,6 +256,9 @@ func (a ADSBProvidersAnnotator) Annotate(s *store, m APMessage) (APMessage, erro
 	if service, _ := adsbServiceNamed(best.provider.Name); service.credit != "" {
 		added[a.Name()+".Credit"] = service.credit
 	}
-	selectFields(added, a.SelectedFields)
+	if a.DatabaseFlags {
+		MergeAPMessages(added, databaseFlagFields(a.Name(), best.source))
+	}
+	selectAnnotated(m, added, a.SelectedFields)
 	return MergeAPMessages(m, added), errors.Join(errs, err)
 }

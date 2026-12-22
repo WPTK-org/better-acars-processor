@@ -51,7 +51,7 @@ func TestEmergencyFilter(t *testing.T) {
 // Filter() finds an option's function by field name, so every field needs one.
 func TestEveryOptionHasAFunction(t *testing.T) {
 	settings := map[string]bool{
-		"FilterOnFailure": true, "Invert": true,
+		"FilterOnFailure": true, "Invert": true, "InvertResult": true,
 		// Replaced by their new names when the config loads.
 		"AboveSignaldBm": true, "BelowSignaldBm": true,
 	}

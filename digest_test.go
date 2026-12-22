@@ -138,7 +138,7 @@ func TestDigestTakedown(t *testing.T) {
 // A delayed digest has its own queue, and the kill switch stops it.
 func TestDigestDelayAndKillSwitch(t *testing.T) {
 	f := newFakeServer(t)
-	receiver := DiscordReceiver{URL: f.URL, PublicPosting: PublicPosting{Public: true}, PublicationDelay: PublicationDelay{Delay: "1h"}}
+	receiver := DiscordReceiver{URL: f.URL, PublicPosting: PublicPosting{Public: true, AllowUnredactedPublic: true}, PublicationDelay: PublicationDelay{Delay: "1h"}}
 	useConfig(t, Config{})
 	s := newStore()
 	t.Cleanup(s.close)
