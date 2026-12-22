@@ -1,28 +1,10 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 )
-
-// copyFixtureDB copies testdata/v2.0.3.db, a database written by the upstream
-// v2.0.3 program (CGO SQLite) from made-up messages. It holds 5 ACARS and 3
-// VDLM2 rows; 2 ACARS and 1 VDLM2 rows were never processed.
-func copyFixtureDB(t *testing.T) string {
-	t.Helper()
-	b, err := os.ReadFile(filepath.Join("testdata", "v2.0.3.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "messages.db")
-	if err := os.WriteFile(path, b, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
 
 func allRows(t *testing.T, table string) []map[string]any {
 	t.Helper()

@@ -13,20 +13,6 @@ func dedupe(window int) BuiltinFilter {
 	return BuiltinFilter{DuplicateWindowSeconds: window, duplicates: newDuplicateMemory()}
 }
 
-// message builds a made-up message. Empty values are left out, as they would be
-// by a SelectedFields list.
-func message(icao, tail, label, number, text string) APMessage {
-	m := APMessage{}
-	for key, value := range map[string]string{
-		"ICAO": icao, "TailCode": tail, "Label": label, "MessageNumber": number, "MessageText": text,
-	} {
-		if value != "" {
-			m[ACARSProcessorPrefix+key] = value
-		}
-	}
-	return m
-}
-
 func TestDuplicateKey(t *testing.T) {
 	const text = "FUEL ON BOARD\nREQUEST GATE"
 	first := message("ABC123", "N00001", "H1", "M01A", text)

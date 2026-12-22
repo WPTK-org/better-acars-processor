@@ -6,19 +6,6 @@ import (
 	"testing"
 )
 
-func loadWarnings(t *testing.T, contents string) (Config, []string) {
-	t.Helper()
-	useConfig(t, Config{})
-	oldPath, oldRegexes := configFilePath, CompiledRegexes
-	t.Cleanup(func() { configFilePath, CompiledRegexes = oldPath, oldRegexes })
-	configFilePath, CompiledRegexes = writeConfig(t, contents), PrecompiledRegex{}
-	warnings, err := LoadConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return config, warnings
-}
-
 func TestUnknownKeysAreNamedWithLineNumbers(t *testing.T) {
 	_, warnings := loadWarnings(t, `
 ACARSProcessorSettings:

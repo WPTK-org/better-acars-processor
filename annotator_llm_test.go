@@ -6,23 +6,6 @@ import (
 	"testing"
 )
 
-// annotation is a full reply, with the given summary.
-func annotation(summary string) string {
-	b, err := json.Marshal(map[string]any{
-		"model_feedback": "done", "processed_number": 250, "processed_text": "made up",
-		"question_answer": true, "summary": summary, "explanation": "why", "translation": "",
-		"extracted": map[string]any{"origin": "KATL", "destination": "KSFO", "runway": "28L", "gate": "", "estimated_arrival": "1830"},
-	})
-	if err != nil {
-		panic(err)
-	}
-	return string(b)
-}
-
-func llmAnnotator(url string) LLMAnnotator {
-	return LLMAnnotator{LLMEndpoint: LLMEndpoint{URL: url + "/v1", Model: "made-up", UserPrompt: "Explain it."}}
-}
-
 func TestLLMAnnotatorFields(t *testing.T) {
 	s := llmEnv(t, LLMSettings{})
 	server := fakeModel(t, "<think>hmm</think>"+annotation("a summary"))

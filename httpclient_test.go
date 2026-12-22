@@ -7,21 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/newrelic/newrelic-telemetry-sdk-go/telemetry"
-	log "github.com/sirupsen/logrus"
 )
-
-// useShutdownContext replaces the shutdown context for one test and returns
-// the function that "stops the program".
-func useShutdownContext(t *testing.T) context.CancelFunc {
-	t.Helper()
-	old := shutdownContext
-	ctx, cancel := context.WithCancel(context.Background())
-	shutdownContext = ctx
-	t.Cleanup(func() { shutdownContext = old; cancel() })
-	return cancel
-}
 
 // Every outside call stops when the program is asked to stop.
 func TestShutdownCancelsCallsInFlight(t *testing.T) {
@@ -172,14 +158,6 @@ func TestRedirectedPostIsAnError(t *testing.T) {
 	}
 }
 
-// useNewRelicAt sends New Relic events to a fake server.
-func useNewRelicAt(t *testing.T, url string) {
-	t.Helper()
-	old := newRelicOptions
-	newRelicOptions = []func(*telemetry.Config){telemetry.ConfigEventsURLOverride(url + "/events")}
-	t.Cleanup(func() { newRelicOptions = old })
-}
-
 const (
 	madeUpPath  = "/api/webhooks/1234/made-up-secret"
 	madeUpQuery = "token=other-secret"
@@ -242,16 +220,6 @@ func TestURLPathAndQueryStayOut(t *testing.T) {
 			t.Errorf("tar1090, %s: %s", name, err)
 		}
 	}
-}
-
-func captureLogs(t *testing.T) *strings.Builder {
-	t.Helper()
-	b := &strings.Builder{}
-	out, level := log.StandardLogger().Out, log.GetLevel()
-	log.SetOutput(b)
-	log.SetLevel(log.DebugLevel)
-	t.Cleanup(func() { log.SetOutput(out); log.SetLevel(level) })
-	return b
 }
 
 // A redirect may not send a request, and its headers, to another host, and no

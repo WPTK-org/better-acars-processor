@@ -28,11 +28,6 @@ func blockNetwork(t *testing.T) *refuseNetwork {
 	return r
 }
 
-func restoreLogLevel(t *testing.T) {
-	level := log.GetLevel()
-	t.Cleanup(func() { log.SetLevel(level) })
-}
-
 func TestEmptyRegistrationMakesNoRequest(t *testing.T) {
 	network := blockNetwork(t)
 	newPhotoCache().getImageByRegistration("")

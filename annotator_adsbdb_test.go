@@ -1,39 +1,9 @@
 package main
 
 import (
-	"net/http"
 	"strings"
 	"testing"
 )
-
-const (
-	madeUpAircraft = `{"response":{"aircraft":{"type":"Example 100","icao_type":"EX10","registration":"N00001","registered_owner":"Example Owner"}}}`
-	madeUpRoute    = `{"response":{"flightroute":{"callsign":"DAL42","callsign_icao":"DAL42","callsign_iata":"DL42","airline":{"name":"Example Air"},"origin":{"icao_code":"KAAA","latitude":1.5},"destination":{"icao_code":"KBBB"}}}}`
-)
-
-func adsbdbServer(t *testing.T) *fakeServer {
-	t.Helper()
-	f := newFakeServer(t)
-	f.respond = func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/v0/aircraft/N00001":
-			_, _ = w.Write([]byte(madeUpAircraft))
-		case "/v0/callsign/DAL42":
-			_, _ = w.Write([]byte(madeUpRoute))
-		default:
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"response":"unknown"}`))
-		}
-	}
-	return f
-}
-
-func flightMessage(tail, flight string) APMessage {
-	m := receivedMessage()
-	m[ACARSProcessorPrefix+"TailCode"] = tail
-	m[ACARSProcessorPrefix+"FlightNumber"] = flight
-	return m
-}
 
 func TestADSBdb(t *testing.T) {
 	f := adsbdbServer(t)

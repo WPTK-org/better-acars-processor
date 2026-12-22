@@ -1,26 +1,11 @@
 package main
 
 import (
-	"errors"
 	"net/http"
 	"testing"
 	"testing/synctest"
 	"time"
 )
-
-// pending tells whether a send failed in a way worth trying again later.
-func pending(err error) bool {
-	var p *pendingError
-	return errors.As(err, &p)
-}
-
-// noRetryWait makes retries immediate for one test.
-func noRetryWait(t *testing.T) {
-	t.Helper()
-	old := retryDelays
-	retryDelays = [len(old)]time.Duration{}
-	t.Cleanup(func() { retryDelays = old })
-}
 
 func TestRetryTiming(t *testing.T) {
 	for name, c := range map[string]struct {

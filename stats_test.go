@@ -5,27 +5,6 @@ import (
 	"testing"
 )
 
-// resetStats starts the counters over for one test.
-func resetStats(t testing.TB) {
-	t.Helper()
-	reset := func() {
-		for _, m := range []interface{ Clear() }{&received.m, &filteredBy.m, &sentTo.m, &sendFailures.m, &wouldSend.m, &droppedMessages.m} {
-			m.Clear()
-		}
-		sources.Clear()
-		finished.Store(0)
-		panics.Store(0)
-		badLines.Store(0)
-		queueDrops.Store(0)
-		llmRequests.Store(0)
-		llmCacheHits.Store(0)
-		llmFailures.Store(0)
-		llmSkipped.Store(0)
-	}
-	reset()
-	t.Cleanup(reset)
-}
-
 func TestStatsCountWhatHappensToMessages(t *testing.T) {
 	server := newFakeServer(t)
 	useConfig(t, Config{Steps: []ProcessingStep{

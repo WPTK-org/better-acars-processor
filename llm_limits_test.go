@@ -9,15 +9,6 @@ import (
 	"time"
 )
 
-// usageDB is a database with the usage table, on disk when path is not empty.
-func usageDB(t testing.TB, path string) {
-	t.Helper()
-	openDB(t, path)
-	if err := db.AutoMigrate(&LLMUsage{}); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func llmLimits(t testing.TB, requests, tokens int) {
 	t.Helper()
 	useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{

@@ -6,36 +6,6 @@ import (
 	"testing"
 )
 
-// A message with something of each kind that must not get out.
-func sensitiveMessage() APMessage {
-	m := ACARSMessage{
-		AircraftTailCode: ".N123AB", FlightNumber: "XY0042", ICAO: "ABC123", Label: "5Z", Timestamp: 1_700_000_000,
-		FrequencyMHz: 131.55, StationID: "MADE-UP-STATION", MessageNumber: "M01A",
-		MessageText: "CAPT JONES EMP 123456 ON XY42 N123AB CALL 555-123-4567 OR A.B@EXAMPLE.COM",
-		Libacars:    `{"arinc622":{"secret":"SECRETDECODE"}}`,
-	}.Prepare()
-	m["Tar1090Annotator.Registration"] = "N123AB"
-	m["Tar1090Annotator.Tar1090Link"] = "http://example.invalid/?icao=abc123"
-	m[ACARSProcessorPrefix+"AircraftLatitude"] = 35.5
-	m[ACARSProcessorPrefix+"ThumbnailLink"] = "https://example.invalid/N123AB.jpg"
-	return m
-}
-
-var secretsOfTheMessage = []string{
-	"JONES", "123456", "XY0042", "XY42", "N123AB", "555-123-4567", "A.B@EXAMPLE.COM", "ABC123", "abc123",
-	"SECRETDECODE", "MADE-UP-STATION", "example.invalid", "35.5",
-}
-
-func assertNoSecrets(t *testing.T, what, sent string) {
-	t.Helper()
-	upper := strings.ToUpper(sent)
-	for _, secret := range secretsOfTheMessage {
-		if strings.Contains(upper, strings.ToUpper(secret)) {
-			t.Errorf("%s has %q: %s", what, secret, sent)
-		}
-	}
-}
-
 // Nothing that identifies the aircraft is left anywhere in the message.
 func TestRedactKeepsOnlyWhatIsSafe(t *testing.T) {
 	for name, r := range map[string]RedactStep{

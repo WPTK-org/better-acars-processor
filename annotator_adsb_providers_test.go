@@ -8,17 +8,6 @@ import (
 	"time"
 )
 
-// answers is a fake ADS-B service that answers every request the same way.
-func answers(t *testing.T, status int, body string) *fakeServer {
-	t.Helper()
-	f := newFakeServer(t)
-	f.respond = func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(status)
-		_, _ = w.Write([]byte(body))
-	}
-	return f
-}
-
 func askedFor(f *fakeServer) (paths []string) {
 	for _, r := range f.all() {
 		paths = append(paths, r.Path)

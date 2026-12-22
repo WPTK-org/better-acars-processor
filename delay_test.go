@@ -9,12 +9,6 @@ import (
 	"time"
 )
 
-func delayedWebhook(url, delay string) ReceiverStep {
-	return ReceiverStep{Webhook: WebHookReceiver{URL: url, Method: "POST",
-		PublicationDelay:  PublicationDelay{Delay: delay},
-		PayloadGoTemplate: `{{ index . "ACARSProcessor.MessageText" }}`}}
-}
-
 // Messages arrive late, in order, and as they were when they were sent.
 func TestDelayedSend(t *testing.T) {
 	f := newFakeServer(t)

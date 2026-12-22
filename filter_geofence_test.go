@@ -6,25 +6,6 @@ import (
 	"time"
 )
 
-// Made-up places: a circle of 10 NM and a square around 40,-75.
-var (
-	testCircle = GeofenceZone{Name: "field", Center: "40,-75", RadiusNm: 10}
-	testSquare = GeofenceZone{Name: "box", Polygon: []string{"41,-76", "41,-74", "39,-74", "39,-76"}}
-	// Crosses the antimeridian.
-	testPacific = GeofenceZone{Name: "pacific", Polygon: []string{"1,179", "1,-179", "-1,-179", "-1,179"}}
-)
-
-func geofence(mode string, zones ...GeofenceZone) GeofenceFilter {
-	return GeofenceFilter{Mode: mode, Zones: zones, memory: newZoneMemory()}
-}
-
-// at is a made-up message with a decoded position.
-func at(tail string, latitude, longitude float64) APMessage {
-	m := message("", tail, "H1", "", "MADE UP")
-	addPosition(m, newPosition(latitude, longitude, "test"))
-	return m
-}
-
 func TestGeofenceInsideOutside(t *testing.T) {
 	adsb := APMessage{ACARSProcessorPrefix + "AircraftLatitude": 40.0, ACARSProcessorPrefix + "AircraftLongitude": -75.0}
 	none := message("", "N00001", "H1", "", "MADE UP")

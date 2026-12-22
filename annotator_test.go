@@ -9,14 +9,6 @@ import (
 	"testing"
 )
 
-// pointADSBAt sends ADS-B Exchange lookups to a fake server.
-func pointADSBAt(t *testing.T, f *fakeServer) {
-	t.Helper()
-	old := adsbapiv2
-	adsbapiv2 = f.URL + "/v2/%s"
-	t.Cleanup(func() { adsbapiv2 = old })
-}
-
 func TestADSBExchangeHangUpIsAnError(t *testing.T) {
 	f := newFakeServer(t)
 	f.respond = func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
@@ -25,14 +17,6 @@ func TestADSBExchangeHangUpIsAnError(t *testing.T) {
 	if _, err := a.Annotate(newStore(), receivedMessage()); err == nil {
 		t.Error("no error when the server hangs up")
 	}
-}
-
-// serveJSON is a fake server that answers every request with body.
-func serveJSON(t *testing.T, body string) *fakeServer {
-	t.Helper()
-	f := newFakeServer(t)
-	f.respond = func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) }
-	return f
 }
 
 func TestTar1090AircraftOnTheGround(t *testing.T) {
@@ -286,26 +270,6 @@ func TestTar1090MatchesByICAOAddress(t *testing.T) {
 			t.Errorf("%s: squawk %v, want %v", name, got, tc.want)
 		}
 	}
-}
-
-// annotate runs an annotator against a service that knows the aircraft and
-// returns only what the annotator added.
-func annotate(t *testing.T, a Annotator, body string) APMessage {
-	t.Helper()
-	f := serveJSON(t, body)
-	pointADSBAt(t, f)
-	if tar1090, ok := a.(Tar1090Annotator); ok {
-		tar1090.URL = f.URL
-		a = tar1090
-	}
-	m, err := a.Annotate(newStore(), receivedMessage())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for key := range receivedMessage() {
-		delete(m, key)
-	}
-	return m
 }
 
 const fullAircraft = `{"r":"N00001","hex":"ABC123","lat":35.1,"lon":-80.1,"alt_baro":1000,"gs":250,"nic":8,"rc":186,"squawk":"1200","nav_modes":["autopilot","vnav"],"mlat":["lat","lon"],"tisb":["x"]}`

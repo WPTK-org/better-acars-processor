@@ -7,19 +7,6 @@ import (
 	"testing"
 )
 
-// loadConfig runs LoadConfig on one file, starting from an empty config.
-func loadConfig(t *testing.T, path string) Config {
-	t.Helper()
-	useConfig(t, Config{})
-	oldPath, oldRegexes := configFilePath, CompiledRegexes
-	t.Cleanup(func() { configFilePath, CompiledRegexes = oldPath, oldRegexes })
-	configFilePath, CompiledRegexes = path, PrecompiledRegex{}
-	if _, err := LoadConfig(); err != nil {
-		t.Fatal(err)
-	}
-	return config
-}
-
 // A config written for upstream v2.0.3 must keep loading.
 func TestLoadUpstreamConfig(t *testing.T) {
 	t.Setenv("reference_geolocation", "0,0")

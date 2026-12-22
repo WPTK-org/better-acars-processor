@@ -8,24 +8,6 @@ import (
 	"time"
 )
 
-// fakePlanespotters answers photo lookups and records the paths asked for.
-func fakePlanespotters(t *testing.T, status int, body string) *[]string {
-	t.Helper()
-	old := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = old })
-	asked := &[]string{}
-	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Hostname() != "api.planespotters.net" {
-			return old.RoundTrip(r)
-		}
-		*asked = append(*asked, r.URL.EscapedPath())
-		return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
-	})
-	return asked
-}
-
-const onePhoto = `{"photos":[{"thumbnail_large":{"src":"https://example.invalid/thumb.jpg"},"link":"https://example.invalid/photo"}]}`
-
 func TestPhotoLookupIsCached(t *testing.T) {
 	for name, tc := range map[string]struct {
 		status int

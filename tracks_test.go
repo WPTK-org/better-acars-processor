@@ -12,35 +12,6 @@ import (
 	"time"
 )
 
-func trackDB(t *testing.T) {
-	t.Helper()
-	useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{HTTPServer: HTTPServerConfig{Address: "127.0.0.1:0", Tracks: true}}})
-	openDB(t, "")
-	if err := migrate(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// fix is a made-up message with a position, received seconds after a start.
-func fix(tail string, seconds int, latitude, longitude float64) APMessage {
-	m := at(tail, latitude, longitude)
-	m[ACARSProcessorPrefix+"UnixTimestampMs"] = time.Date(2026, 1, 1, 0, 0, seconds, 0, time.UTC).UnixMilli()
-	return m
-}
-
-func getTrack(t *testing.T, path string) (int, map[string]any) {
-	t.Helper()
-	w := httptest.NewRecorder()
-	httpHandler(&messageFeed{}, func() int { return 0 }, false).ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
-	var body map[string]any
-	if w.Code == http.StatusOK {
-		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return w.Code, body
-}
-
 // legs are the coordinates of each feature of a track, as [longitude latitude].
 func legs(t *testing.T, track map[string]any) (got [][][]float64) {
 	t.Helper()

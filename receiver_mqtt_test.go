@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -10,93 +9,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"golang.org/x/net/websocket"
 )
-
-// The MQTT 3.1.1 packet types the fake broker knows.
-const (
-	mqttConnect    = 1
-	mqttPublish    = 3
-	mqttSubscribe  = 8
-	mqttPingReq    = 12
-	mqttDisconnect = 14
-)
-
-type brokerConnect struct {
-	username, password, willTopic, willMessage string
-	willRetain                                 bool
-}
-
-type brokerPublish struct {
-	Topic   string
-	Payload []byte
-	QoS     byte
-	Retain  bool
-}
-
-// fakeBroker answers MQTT 3.1.1 clients and passes on what it was sent.
-type fakeBroker struct {
-	address    string
-	connects   chan brokerConnect
-	published  chan brokerPublish
-	subscribed chan string
-	lock       sync.Mutex // the writes and conns
-	conns      []net.Conn
-}
-
-func newFakeBroker(t *testing.T) *fakeBroker {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	b := &fakeBroker{
-		address:    "mqtt://" + listener.Addr().String(),
-		connects:   make(chan brokerConnect, 10),
-		published:  make(chan brokerPublish, 100),
-		subscribed: make(chan string, 10),
-	}
-	var running sync.WaitGroup
-	running.Go(func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			b.lock.Lock()
-			b.conns = append(b.conns, conn)
-			b.lock.Unlock()
-			running.Go(func() { b.serve(conn) })
-		}
-	})
-	t.Cleanup(func() {
-		_ = listener.Close()
-		b.lock.Lock()
-		for _, c := range b.conns {
-			_ = c.Close()
-		}
-		b.lock.Unlock()
-		running.Wait()
-	})
-	return b
-}
-
-func (b *fakeBroker) write(conn net.Conn, p ...byte) {
-	b.lock.Lock()
-	defer b.lock.Unlock()
-	_, _ = conn.Write(p)
-}
-
-// latest is the connection made last.
-func (b *fakeBroker) latest() net.Conn {
-	b.lock.Lock()
-	defer b.lock.Unlock()
-	return b.conns[len(b.conns)-1]
-}
 
 // field takes a length-prefixed field off the front of body.
 func field(body *[]byte) string {
@@ -104,85 +21,6 @@ func field(body *[]byte) string {
 	f := string((*body)[2 : 2+n])
 	*body = (*body)[2+n:]
 	return f
-}
-
-func (b *fakeBroker) serve(conn net.Conn) {
-	defer func() { _ = conn.Close() }()
-	r := bufio.NewReader(conn)
-	for {
-		header, err := r.ReadByte()
-		if err != nil {
-			return
-		}
-		// MQTT writes the length as Go writes an unsigned varint.
-		length, err := binary.ReadUvarint(r)
-		if err != nil {
-			return
-		}
-		body := make([]byte, length)
-		if _, err := io.ReadFull(r, body); err != nil {
-			return
-		}
-		switch header >> 4 {
-		case mqttConnect:
-			field(&body) // the protocol's name
-			flags := body[1]
-			body = body[4:]
-			field(&body) // the client ID
-			c := brokerConnect{willRetain: flags&0x20 != 0}
-			if flags&0x04 != 0 {
-				c.willTopic, c.willMessage = field(&body), field(&body)
-			}
-			if flags&0x80 != 0 {
-				c.username = field(&body)
-			}
-			if flags&0x40 != 0 {
-				c.password = field(&body)
-			}
-			b.connects <- c
-			b.write(conn, 0x20, 2, 0, 0)
-		case mqttPublish:
-			p := brokerPublish{QoS: header >> 1 & 3, Retain: header&1 != 0, Topic: field(&body)}
-			if p.QoS == 1 {
-				id := body[:2]
-				body = body[2:]
-				b.write(conn, 0x40, 2, id[0], id[1])
-			}
-			p.Payload = body
-			b.published <- p
-		case mqttSubscribe:
-			id := body[:2]
-			body = body[2:]
-			topic := field(&body)
-			b.write(conn, 0x90, 3, id[0], id[1], 0)
-			b.subscribed <- topic
-		case mqttPingReq:
-			b.write(conn, 0xd0, 0)
-		case mqttDisconnect:
-			return
-		}
-	}
-}
-
-// say publishes to the client, at QoS 0 and in under 128 bytes.
-func (b *fakeBroker) say(topic, payload string) {
-	p := []byte{0x30, byte(2 + len(topic) + len(payload)), 0, byte(len(topic))}
-	b.write(b.latest(), append(append(p, topic...), payload...)...)
-}
-
-// next is the next publication, which must be on topic.
-func (b *fakeBroker) next(t *testing.T, topic string) brokerPublish {
-	t.Helper()
-	select {
-	case p := <-b.published:
-		if p.Topic != topic {
-			t.Fatalf("published to %s, want %s", p.Topic, topic)
-		}
-		return p
-	case <-time.After(5 * time.Second):
-		t.Fatalf("nothing published to %s", topic)
-		return brokerPublish{}
-	}
 }
 
 func TestMQTTReceiver(t *testing.T) {

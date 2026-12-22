@@ -3,72 +3,10 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strings"
 	"testing"
 )
-
-// fakeModel answers chat requests with content, as the OpenAI API does.
-func fakeModel(t testing.TB, content string) *fakeServer {
-	t.Helper()
-	f := newFakeServer(t)
-	f.respond = func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, chatReply(content, "stop", 100))
-	}
-	return f
-}
-
-func chatReply(content, finish string, tokens int) string {
-	b, err := json.Marshal(map[string]any{
-		"choices": []any{map[string]any{"finish_reason": finish, "message": map[string]any{"role": "assistant", "content": content}}},
-		"usage":   map[string]any{"total_tokens": tokens},
-	})
-	if err != nil {
-		panic(err)
-	}
-	return string(b)
-}
-
-// llmEnv is a config, a usage table and the modules' state for one test.
-func llmEnv(t testing.TB, settings LLMSettings) *store {
-	t.Helper()
-	useConfig(t, Config{ACARSProcessorSettings: ACARSProcessorSettings{LLM: settings}})
-	usageDB(t, "")
-	s := newStore()
-	t.Cleanup(s.close)
-	return s
-}
-
-const (
-	yes = `{"interesting": true, "score": 80, "category": "crew", "reason": "a person wrote it"}`
-	no  = `{"interesting": false, "score": 5, "category": "routine", "reason": "automatic report"}`
-)
-
-func llmFilter(url string) LLMFilter {
-	return LLMFilter{LLMEndpoint: LLMEndpoint{URL: url + "/v1", Model: "made-up", UserPrompt: "Is it about coffee?"}}
-}
-
-// chatRequest is what a module sent.
-type chatRequest struct {
-	Model    string `json:"model"`
-	Messages []struct {
-		Role    string `json:"role"`
-		Content string `json:"content"`
-	} `json:"messages"`
-	ReasoningEffort     string         `json:"reasoning_effort"`
-	Temperature         *float64       `json:"temperature"`
-	MaxCompletionTokens int            `json:"max_completion_tokens"`
-	ResponseFormat      map[string]any `json:"response_format"`
-}
-
-func sentChat(t testing.TB, r fakeRequest) (c chatRequest) {
-	t.Helper()
-	if err := json.Unmarshal([]byte(r.Body), &c); err != nil {
-		t.Fatal(err)
-	}
-	return c
-}
 
 func TestLLMFilterVerdicts(t *testing.T) {
 	for name, tc := range map[string]struct {

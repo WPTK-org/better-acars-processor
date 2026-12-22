@@ -7,38 +7,6 @@ import (
 	"testing"
 )
 
-// receivedMessage is what every receiver test sends.
-func receivedMessage() APMessage {
-	return APMessage{
-		ACARSProcessorPrefix + "TailCode":      "N00001",
-		ACARSProcessorPrefix + "MessageText":   "MADE UP MESSAGE",
-		ACARSProcessorPrefix + "FlightNumber":  "XX0001",
-		ACARSProcessorPrefix + "ThumbnailLink": "https://example.invalid/thumb.jpg",
-	}
-}
-
-// send sends m to one receiver, without the step around it.
-func send(r Receiver, s *store, m APMessage) error {
-	_, err := r.Send(s, Delivery{Message: m})
-	return err
-}
-
-func onlyRequest(t *testing.T, f *fakeServer) fakeRequest {
-	t.Helper()
-	got := f.all()
-	if len(got) != 1 {
-		t.Fatalf("%d requests, want 1", len(got))
-	}
-	return got[0]
-}
-
-// downURL is a loopback URL with nothing listening on it.
-func downURL(t *testing.T) string {
-	f := newFakeServer(t)
-	f.Close()
-	return f.URL
-}
-
 func TestWebhookReceiver(t *testing.T) {
 	f := newFakeServer(t)
 	w := WebHookReceiver{
@@ -76,27 +44,6 @@ func TestWebhookReceiverErrors(t *testing.T) {
 func discordPayload(t *testing.T, d DiscordReceiver) DiscordWebhookMessage {
 	t.Helper()
 	return discordPayloadOf(t, d, receivedMessage())
-}
-
-// discordPayloadOf sends message and returns what Discord was given.
-func discordPayloadOf(t *testing.T, d DiscordReceiver, message APMessage) DiscordWebhookMessage {
-	t.Helper()
-	f := newFakeServer(t)
-	d.URL = f.URL
-	if err := send(d, newStore(), message); err != nil {
-		t.Fatal(err)
-	}
-	r := onlyRequest(t, f)
-	if r.Method != http.MethodPost {
-		t.Errorf("method = %s", r.Method)
-	}
-	if got := r.Header.Get("Content-Type"); got != "application/json" && !strings.HasPrefix(got, "multipart/form-data;") {
-		t.Errorf("Content-Type = %q", got)
-	}
-	if got := r.Header.Get("User-Agent"); got != WebhookUserAgent {
-		t.Errorf("User-Agent = %q", got)
-	}
-	return decodeDiscord(t, r.Body)
 }
 
 func TestDiscordReceiverPlain(t *testing.T) {

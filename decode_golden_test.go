@@ -37,10 +37,6 @@ func TestDecodeEmptyObject(t *testing.T) {
 	}
 }
 
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 // Receiving a message asks nothing of an outside service. The photo keys stay,
 // empty, for the lookup that runs after the filters.
 func TestPrepareMakesNoRequest(t *testing.T) {

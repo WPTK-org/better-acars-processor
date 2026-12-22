@@ -2,25 +2,6 @@ package main
 
 import "testing"
 
-type filterCase struct {
-	filter BuiltinFilter
-	m      APMessage
-	want   bool // true when the message is filtered out
-}
-
-func checkFilters(t *testing.T, cases map[string]filterCase) {
-	t.Helper()
-	for name, test := range cases {
-		got, reason, err := test.filter.Filter(nil, test.m)
-		if err != nil {
-			t.Errorf("%s: %s", name, err)
-		}
-		if got != test.want {
-			t.Errorf("%s: filtered = %t (%s), want %t", name, got, reason, test.want)
-		}
-	}
-}
-
 func TestFlagFilters(t *testing.T) {
 	yes, no := true, false
 	p := ACARSProcessorPrefix
