@@ -208,18 +208,18 @@ func TestDigestSkippedMidnight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Sunday the 14th starts at 01:00.
-	due := time.Date(2027, 3, 14, 1, 0, 0, 0, zone)
+	// Sunday 9 March 2025 starts at 01:00.
+	due := time.Date(2025, 3, 9, 1, 0, 0, 0, zone)
 	for name, c := range map[string]struct {
 		digest      DigestConfig
 		since, next time.Time
 	}{
 		"daily": {DigestConfig{Schedule: "daily"},
-			time.Date(2027, 3, 13, 0, 0, 0, 0, zone), time.Date(2027, 3, 15, 0, 0, 0, 0, zone)},
+			time.Date(2025, 3, 8, 0, 0, 0, 0, zone), time.Date(2025, 3, 10, 0, 0, 0, 0, zone)},
 		"weekly": {DigestConfig{Schedule: "weekly", Weekday: "Sunday"},
-			time.Date(2027, 3, 7, 0, 0, 0, 0, zone), time.Date(2027, 3, 21, 0, 0, 0, 0, zone)},
+			time.Date(2025, 3, 2, 0, 0, 0, 0, zone), time.Date(2025, 3, 16, 0, 0, 0, 0, zone)},
 	} {
-		run := c.digest.next(time.Date(2027, 3, 13, 12, 0, 0, 0, zone), zone)
+		run := c.digest.next(time.Date(2025, 3, 8, 12, 0, 0, 0, zone), zone)
 		if !run.Equal(due) || !c.digest.since(run).Equal(c.since) {
 			t.Errorf("%s: %s since %s", name, run, c.digest.since(run))
 		}
