@@ -24,6 +24,8 @@ The tagged commit must be on `main`. Release notes are in
 - Errors and debug logs show only the host of a URL, and reply bodies are no
   longer logged.
 - One failing receiver no longer stops the others.
+- Mastodon: an `@` in a field value gets a zero-width space after it, so radio
+  text cannot mention accounts.
 - A message still being processed when the program is stopped is processed
   again at the next start, so a receiver that already had it can get it twice.
 - Discord: messages never ping anyone, long text is cut to Discord's limits,

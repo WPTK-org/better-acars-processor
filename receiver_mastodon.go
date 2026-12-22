@@ -7,6 +7,7 @@ import (
 	"io"
 	"reflect"
 	"sort"
+	"strings"
 	"text/template"
 
 	"github.com/mattn/go-mastodon"
@@ -46,6 +47,19 @@ func (f MastodonReceiver) GetDefaultFields() (s []string) {
 	return s
 }
 
+// withoutMentions copies m with a zero-width space after every @ in its text,
+// so that what came over the radio cannot mention an account.
+func withoutMentions(m APMessage) APMessage {
+	safe := APMessage{}
+	for key, value := range m {
+		if text, ok := value.(string); ok {
+			value = strings.ReplaceAll(text, "@", "@\u200b")
+		}
+		safe[key] = value
+	}
+	return safe
+}
+
 func (mr MastodonReceiver) Send(m APMessage) error {
 	mstdn := mastodon.NewClient(&mastodon.Config{
 		Server:       mr.Server,
@@ -65,7 +79,7 @@ func (mr MastodonReceiver) Send(m APMessage) error {
 		return err
 	}
 	b := bytes.Buffer{}
-	err = tp.Execute(&b, m)
+	err = tp.Execute(&b, withoutMentions(m))
 	if err != nil {
 		return err
 	}

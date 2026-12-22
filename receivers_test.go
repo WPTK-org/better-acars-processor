@@ -218,3 +218,25 @@ func TestReceiverStepCallsEveryReceiver(t *testing.T) {
 		}
 	}
 }
+
+// Radio text must not mention anyone; the template's own text is left alone.
+func TestMastodonMessageTextCannotMention(t *testing.T) {
+	f := newFakeServer(t)
+	m := receivedMessage()
+	m[ACARSProcessorPrefix+"MessageText"] = "hi @someone and @other@example.invalid"
+	err := MastodonReceiver{Server: f.URL, PostGoTemplate: `@owner: {{ index . "ACARSProcessor.MessageText" }}`}.Send(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form, err := url.ParseQuery(onlyRequest(t, f).Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "@owner: hi @\u200bsomeone and @\u200bother@\u200bexample.invalid"
+	if got := form.Get("status"); got != want {
+		t.Errorf("status = %q, want %q", got, want)
+	}
+	if got := m[ACARSProcessorPrefix+"MessageText"]; got != "hi @someone and @other@example.invalid" {
+		t.Errorf("the message was changed for later receivers: %q", got)
+	}
+}
