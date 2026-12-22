@@ -7,11 +7,14 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/net/websocket"
 )
 
 // The MQTT 3.1.1 packet types the fake broker knows.
@@ -338,4 +341,78 @@ func TestMQTTWriteDeadline(t *testing.T) {
 	if _, err := (deadlineConn{c}).Write([]byte("x")); err == nil || !c.closed {
 		t.Errorf("%v, closed %t", err, c.closed)
 	}
+}
+
+// A websocket broker that takes the connection and then says nothing does not
+// hold up a stop.
+func TestMQTTSilentWebsocket(t *testing.T) {
+	useConfig(t, Config{})
+	var listen net.ListenConfig
+	listener, err := listen.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted := make(chan net.Conn, 10)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- conn
+		}
+	}()
+	t.Cleanup(func() {
+		_ = listener.Close()
+		<-done
+		for len(accepted) > 0 {
+			_ = (<-accepted).Close()
+		}
+	})
+	for _, scheme := range []string{"ws://", "wss://"} {
+		client := newMQTTClient(mqttKey{broker: scheme + listener.Addr().String() + "/mqtt", prefix: "test"})
+		if err := client.start(); err != nil {
+			t.Fatal(err)
+		}
+		// Into the handshake.
+		time.Sleep(200 * time.Millisecond)
+		closed := make(chan error, 1)
+		go func() { closed <- client.Close() }()
+		select {
+		case err := <-closed:
+			if err != nil {
+				t.Errorf("%s: %v", scheme, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: the stop hangs", scheme)
+		}
+	}
+}
+
+// A websocket broker is spoken to as any other.
+func TestMQTTWebsocket(t *testing.T) {
+	useConfig(t, Config{})
+	b := newFakeBroker(t)
+	bridge := httptest.NewServer(websocket.Server{Handler: func(ws *websocket.Conn) {
+		ws.PayloadType = websocket.BinaryFrame
+		var dialer net.Dialer
+		conn, err := dialer.DialContext(context.Background(), "tcp", strings.TrimPrefix(b.address, "mqtt://"))
+		if err != nil {
+			return
+		}
+		go func() { _, _ = io.Copy(ws, conn) }()
+		_, _ = io.Copy(conn, ws)
+		_ = conn.Close()
+	}})
+	t.Cleanup(bridge.Close)
+	state := newStore()
+	if err := send(MQTTReceiver{Broker: "ws" + strings.TrimPrefix(bridge.URL, "http") + "/mqtt", TopicPrefix: "test"}, state, receivedMessage()); err != nil {
+		t.Fatal(err)
+	}
+	b.next(t, "test/status")
+	b.next(t, "test/message")
+	state.close()
+	b.next(t, "test/status")
 }

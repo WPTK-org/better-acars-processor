@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/at-wat/mqtt-go"
 	log "github.com/sirupsen/logrus"
+	"golang.org/x/net/websocket"
 )
 
 type MQTTReceiver struct {
@@ -112,10 +114,11 @@ type mqttClient struct {
 	// Set once connecting has started: cancel stops it and done says it has.
 	cancel context.CancelFunc
 	done   chan struct{}
-	// The latest connection, and a channel that is closed while it is
-	// announced and in use.
-	conn *mqtt.BaseClient
-	up   chan struct{}
+	// The latest connection, the network connection under it, and a channel
+	// that is closed while it is announced and in use.
+	conn    *mqtt.BaseClient
+	network net.Conn
+	up      chan struct{}
 	// Announcements made because Home Assistant started.
 	births sync.WaitGroup
 	// Why the last attempt to connect failed.
@@ -151,7 +154,7 @@ func (c *mqttClient) run(ctx context.Context) {
 	defer close(c.done)
 	wait := mqttRetryFirst
 	for ctx.Err() == nil {
-		conn, err := c.connect(ctx)
+		conn, network, err := c.connect(ctx)
 		if err != nil {
 			err = redactError(err)
 			c.failure.Store(&err)
@@ -160,7 +163,7 @@ func (c *mqttClient) run(ctx context.Context) {
 			wait = mqttRetryFirst
 			c.failure.Store(nil)
 			c.lock.Lock()
-			c.conn = conn
+			c.conn, c.network = conn, network
 			close(c.up)
 			c.lock.Unlock()
 			watchMQTT(ctx, conn)
@@ -186,6 +189,12 @@ func (c *mqttClient) run(ctx context.Context) {
 // packet, after which the broker reads nothing, so it closes the connection.
 type deadlineConn struct{ net.Conn }
 
+// Close bounds what closing writes, such as a websocket's close frame.
+func (d deadlineConn) Close() error {
+	_ = d.SetWriteDeadline(time.Now().Add(dialTimeout))
+	return d.Conn.Close()
+}
+
 func (d deadlineConn) Write(b []byte) (int, error) {
 	if err := d.SetWriteDeadline(time.Now().Add(dialTimeout)); err != nil {
 		return 0, err
@@ -198,16 +207,68 @@ func (d deadlineConn) Write(b []byte) (int, error) {
 	return n, d.SetWriteDeadline(time.Time{})
 }
 
+// dialMQTT opens the transport to a broker, and also returns the network
+// connection under it, which can be closed whatever the transport is doing. A
+// websocket is dialled here: the library's handshake cannot be interrupted.
+func dialMQTT(ctx context.Context, broker string) (*mqtt.BaseClient, net.Conn, error) {
+	u, err := url.Parse(broker)
+	if err != nil {
+		return nil, nil, err
+	}
+	port := "80"
+	switch u.Scheme {
+	case "ws":
+	case "wss":
+		port = "443"
+	default:
+		conn, err := mqtt.DialContext(ctx, broker)
+		if err != nil {
+			return nil, nil, err
+		}
+		network, ok := conn.Transport.(net.Conn)
+		if !ok {
+			return nil, nil, errors.New("the connection is not a network connection")
+		}
+		if secured, ok := network.(*tls.Conn); ok {
+			network = secured.NetConn()
+		}
+		return conn, network, nil
+	}
+	var dialer net.Dialer
+	network, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(u.Hostname(), cmp.Or(u.Port(), port)))
+	if err != nil {
+		return nil, nil, err
+	}
+	transport := network
+	if u.Scheme == "wss" {
+		transport = tls.Client(network, &tls.Config{ServerName: u.Hostname(), MinVersion: tls.VersionTLS12})
+	}
+	config, err := websocket.NewConfig(u.String(), "https://"+u.Host)
+	if err != nil {
+		_ = network.Close()
+		return nil, nil, err
+	}
+	config.Protocol = []string{"mqtt"}
+	stop := context.AfterFunc(ctx, func() { _ = network.Close() })
+	ws, err := websocket.NewClient(config, transport)
+	if !stop() && err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		_ = network.Close()
+		return nil, nil, err
+	}
+	ws.PayloadType = websocket.BinaryFrame
+	return &mqtt.BaseClient{Transport: ws}, network, nil
+}
+
 // connect makes one connection and announces it.
-func (c *mqttClient) connect(ctx context.Context) (*mqtt.BaseClient, error) {
+func (c *mqttClient) connect(ctx context.Context) (*mqtt.BaseClient, net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
-	// shortcut: the library takes no context for the websocket handshake, so a
-	// ws broker that accepts and then says nothing holds this up; dial the
-	// websocket ourselves if that is ever seen.
-	conn, err := mqtt.DialContext(ctx, c.key.broker)
+	conn, network, err := dialMQTT(ctx, c.key.broker)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if n, ok := conn.Transport.(net.Conn); ok {
 		conn.Transport = deadlineConn{n}
@@ -227,7 +288,7 @@ func (c *mqttClient) connect(ctx context.Context) (*mqtt.BaseClient, error) {
 	}
 	if err != nil {
 		_ = conn.Close()
-		return nil, err
+		return nil, nil, err
 	}
 
 	announce, done := context.WithTimeout(ctx, mqttAnnounceTimeout)
@@ -238,7 +299,7 @@ func (c *mqttClient) connect(ctx context.Context) (*mqtt.BaseClient, error) {
 		}
 	}
 	c.announce(announce, conn)
-	return conn, nil
+	return conn, network, nil
 }
 
 // watchMQTT pings the broker and returns when the connection is lost, or ctx
@@ -376,7 +437,17 @@ func (c *mqttClient) Close() error {
 	defer stop()
 	// A clean disconnect drops the Last Will, so say it ourselves.
 	err := errors.Join(conn.Publish(ctx, c.status("offline")), conn.Disconnect(ctx))
-	<-conn.Done()
+	// A failed DISCONNECT leaves the connection open, and nothing else would
+	// end the wait for it.
+	if err != nil {
+		_ = c.network.Close()
+	}
+	select {
+	case <-conn.Done():
+	case <-time.After(mqttAnnounceTimeout):
+		_ = c.network.Close()
+		err = errors.Join(err, errors.New("MQTT: the connection did not close"))
+	}
 	return err
 }
 
