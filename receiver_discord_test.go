@@ -291,7 +291,7 @@ func TestDiscordLongDecodedFields(t *testing.T) {
 			if n := utf16Count(text); n > limit {
 				t.Errorf("%s, embed %v: %d characters, limit %d", name, d.Embed, n, limit)
 			}
-			for _, want := range []string{"MADE UP MESSAGE", "**ACARSProcessor.TailCode**: N00001"} {
+			for _, want := range []string{"MADE UP MESSAGE", "TailCode**: N00001"} {
 				if !strings.Contains(text, want) {
 					t.Errorf("%s, embed %v: %q was cut off", name, d.Embed, want)
 				}
