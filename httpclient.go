@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,7 +22,20 @@ const (
 )
 
 // httpClient makes every outside HTTP call.
-var httpClient = &http.Client{Timeout: httpTimeout}
+var httpClient = &http.Client{
+	Timeout: httpTimeout,
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		// A 301, 302 or 303 turns a POST into a GET and drops the body, so
+		// return the redirect itself, which then counts as a failed call.
+		if req.Method != via[0].Method {
+			return http.ErrUseLastResponse
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	},
+}
 
 // shutdownContext is cancelled when the program is asked to stop, which stops
 // the calls in flight.
@@ -51,7 +65,19 @@ func newRequest(method, url string, body io.Reader) (*http.Request, error) {
 	return http.NewRequestWithContext(shutdownContext, method, url, body)
 }
 
-// doRequest sends req and reads at most limit bytes of the reply.
+// statusError is a reply outside 2xx. It leaves out the URL's path and query,
+// and the reply body, which may repeat them.
+type statusError struct {
+	method, host string
+	code         int
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("%s %s: status %d %s", e.method, e.host, e.code, http.StatusText(e.code))
+}
+
+// doRequest sends req and reads at most limit bytes of the reply. A status
+// outside 2xx is a *statusError.
 func doRequest(req *http.Request, limit int64) ([]byte, *http.Response, error) {
 	if req.Header.Get("User-Agent") == "" {
 		req.Header.Set("User-Agent", WebhookUserAgent)
@@ -61,6 +87,9 @@ func doRequest(req *http.Request, limit int64) ([]byte, *http.Response, error) {
 		return nil, nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return nil, resp, &statusError{req.Method, req.URL.Host, resp.StatusCode}
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return nil, resp, fmt.Errorf("reading the reply: %w", err)

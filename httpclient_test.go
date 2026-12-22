@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/newrelic/newrelic-telemetry-sdk-go/telemetry"
 )
 
 // useShutdownContext replaces the shutdown context for one test and returns
@@ -97,4 +99,80 @@ func TestShutdownSignal(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no exit")
 	}
+}
+
+// A reply outside 2xx is an error for every receiver and lookup.
+func TestErrorStatusIsAnError(t *testing.T) {
+	calls := map[string]func(t *testing.T, url string) error{
+		"webhook": func(_ *testing.T, url string) error {
+			return WebHookReceiver{URL: url, Method: "POST", PayloadGoTemplate: "x"}.Send(receivedMessage())
+		},
+		"discord": func(_ *testing.T, url string) error { return DiscordReceiver{URL: url}.Send(receivedMessage()) },
+		"tar1090": func(_ *testing.T, url string) error {
+			_, err := Tar1090Annotator{URL: url}.Annotate(receivedMessage())
+			return err
+		},
+		"adsb": func(t *testing.T, url string) error {
+			old := adsbapiv2
+			adsbapiv2 = url + "/v2/%s"
+			t.Cleanup(func() { adsbapiv2 = old })
+			_, err := ADSBExchangeAnnotator{APIKey: "made-up"}.Annotate(receivedMessage())
+			return err
+		},
+		"new relic": func(t *testing.T, url string) error {
+			useNewRelicAt(t, url)
+			return NewRelicReceiver{APIKey: "made-up"}.Send(receivedMessage())
+		},
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeServer(t)
+			f.respond = func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte("{}"))
+			}
+			err := call(t, f.URL)
+			if err == nil || !strings.Contains(err.Error(), "403") {
+				t.Errorf("error = %v, want one naming the 403", err)
+			}
+		})
+	}
+}
+
+func TestNewRelicSends(t *testing.T) {
+	f := newFakeServer(t)
+	useNewRelicAt(t, f.URL)
+	for range 2 {
+		if err := (NewRelicReceiver{APIKey: "made-up"}).Send(receivedMessage()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := len(f.all()); n != 2 {
+		t.Errorf("%d requests, want 2", n)
+	}
+}
+
+// A redirect that would turn a POST into a GET loses the message.
+func TestRedirectedPostIsAnError(t *testing.T) {
+	f := newFakeServer(t)
+	f.respond = func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/elsewhere" {
+			return
+		}
+		http.Redirect(w, r, "/elsewhere", http.StatusFound)
+	}
+	err := WebHookReceiver{URL: f.URL, Method: "POST", PayloadGoTemplate: "x"}.Send(receivedMessage())
+	if err == nil || !strings.Contains(err.Error(), "302") {
+		t.Errorf("error = %v, want one naming the 302", err)
+	}
+}
+
+// useNewRelicAt sends New Relic events to a fake server.
+func useNewRelicAt(t *testing.T, url string) {
+	t.Helper()
+	old := newRelicOptions
+	reset := func() { harvester, configured = nil, false }
+	reset()
+	newRelicOptions = []func(*telemetry.Config){telemetry.ConfigEventsURLOverride(url + "/events")}
+	t.Cleanup(func() { newRelicOptions = old; reset() })
 }
