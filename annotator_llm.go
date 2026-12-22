@@ -79,7 +79,7 @@ func wordsOf(message string) []string {
 // words, after one of the prefixes wordPattern allows, else nothing. A word that
 // only contains it does not count: 27 is not in 12750.
 func stated(value string, shape *regexp.Regexp, message []string, wordPattern func(string) string) string {
-	value = strings.ToUpper(value)
+	value = strings.ToUpper(strings.TrimSpace(value))
 	if !shape.MatchString(value) || !slices.ContainsFunc(message, regexp.MustCompile("^(?:"+wordPattern(value)+")$").MatchString) {
 		return ""
 	}
@@ -105,7 +105,7 @@ func timeWord(at string) string { return "(?:ETA)?" + strings.ReplaceAll(at, ":"
 // count only when the model read both from it, in order: either alone could be
 // part of any word.
 func airports(origin, destination string, message []string) (string, string) {
-	from, to := strings.ToUpper(origin), strings.ToUpper(destination)
+	from, to := strings.ToUpper(strings.TrimSpace(origin)), strings.ToUpper(strings.TrimSpace(destination))
 	if len(from) == len(to) && llmAirport.MatchString(from) && llmAirport.MatchString(to) && slices.Contains(message, from+to) {
 		return from, to
 	}

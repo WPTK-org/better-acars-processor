@@ -113,6 +113,8 @@ func TestLLMExtractedValuesAreChecked(t *testing.T) {
 	const text = "MADE UP ZZZA ZZB ZZ/99.9,-99.9 RWY 04L 36 37 GATE B12 T5 ETA 1830 0915 2575 FDQZZ0001 7"
 	for _, tc := range []struct{ field, value, want string }{
 		{"origin", "ZZZA", "ZZZA"},
+		{"runway", " 04L ", "04L"},
+		{"gate", "B12\n", "B12"},
 		{"origin", "zzb", "ZZB"},
 		{"origin", "FDQZZ0001", ""},
 		{"destination", "99.9,-99.9", ""},
