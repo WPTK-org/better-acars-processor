@@ -47,8 +47,9 @@ The tagged commit must be on `main`. Release notes are in
 - Annotators: values the service did not send, and positions of aircraft that
   were not found, are no longer filled with zeros. A template that names such a
   field gets `<no value>`.
-- Annotators: an empty or invalid `ReferenceGeolocation` gives no distance
-  fields. It used to measure from 0,0.
+- Annotators: an empty `ReferenceGeolocation` gives no distance fields, and an
+  invalid one stops the program when the config loads. Both used to measure
+  from 0,0.
 - ADS-B Exchange: `AircraftAltitudeFeet` is now the altitude (`alt_geom`), not
   `nic_baro`, and `AircraftBarometerAltitudeFeet` is new.
 - Photo lookups are cached.

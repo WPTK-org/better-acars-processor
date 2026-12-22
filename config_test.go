@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -57,5 +58,26 @@ func TestLoadConfigCompilesRegexes(t *testing.T) {
 		if CompiledRegexes[term] == nil {
 			t.Errorf("%q was not compiled", term)
 		}
+	}
+}
+
+// A bad ReferenceGeolocation is reported when the config is loaded.
+func TestCheckReferenceGeolocation(t *testing.T) {
+	var c Config
+	c.Steps = make([]ProcessingStep, 3)
+	c.Steps[0].Annotate.Tar1090.ReferenceGeolocation = "1, 2"
+	c.Steps[1].Annotate.Tar1090.ReferenceGeolocation = "here"
+	c.Steps[2].Annotate.ADSB.ReferenceGeolocation = "91,0"
+	err := checkOptions(c)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	for _, want := range []string{"step 2: Tar1090", "step 3: ADSB"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: does not name %s", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "step 1") {
+		t.Errorf("%v: step 1 is fine", err)
 	}
 }

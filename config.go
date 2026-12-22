@@ -63,7 +63,7 @@ func LoadConfig() {
 	}
 }
 
-// checkOptions reports filter options with values that make no sense.
+// checkOptions reports options with values that make no sense.
 func checkOptions(c Config) (errs error) {
 	for i, step := range c.Steps {
 		b := step.Filter.Builtin
@@ -72,6 +72,17 @@ func checkOptions(c Config) (errs error) {
 		}
 		if b.MaxAgeSeconds < 0 {
 			errs = errors.Join(errs, fmt.Errorf("step %d: MaxAgeSeconds: %d is negative (0 turns it off)", i+1, b.MaxAgeSeconds))
+		}
+		for _, annotator := range []struct{ name, reference string }{
+			{"Tar1090", step.Annotate.Tar1090.ReferenceGeolocation},
+			{"ADSB", step.Annotate.ADSB.ReferenceGeolocation},
+		} {
+			if annotator.reference == "" {
+				continue // no distance fields
+			}
+			if _, err := parseLatLon(annotator.reference); err != nil {
+				errs = errors.Join(errs, fmt.Errorf("step %d: %s: %w", i+1, annotator.name, err))
+			}
 		}
 	}
 	return errs
