@@ -1867,6 +1867,10 @@
           "$ref": "#/$defs/BuiltinFilter",
           "description": "Built-in filters"
         },
+        "Geofence": {
+          "$ref": "#/$defs/GeofenceFilter",
+          "description": "Pass messages by where their aircraft is. It runs after Builtin."
+        },
         "SelectedFields": {
           "items": {
             "type": "string"
@@ -1925,6 +1929,69 @@
       "required": [
         "Address"
       ]
+    },
+    "GeofenceFilter": {
+      "properties": {
+        "Zones": {
+          "items": {
+            "$ref": "#/$defs/GeofenceZone"
+          },
+          "type": "array",
+          "description": "The places."
+        },
+        "Mode": {
+          "type": "string",
+          "enum": [
+            "inside",
+            "outside",
+            "enter",
+            "exit"
+          ],
+          "description": "inside passes messages from in any zone, outside those from in none. enter and exit pass only the message with which an aircraft is first seen in, or first seen out of, a zone it was on the other side of."
+        },
+        "FilterOnFailure": {
+          "type": "boolean",
+          "description": "Whether or not to filter a message without a position under inside and outside. By default it is not filtered. enter and exit always filter it: it is no crossing."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "GeofenceFilter passes messages by where their aircraft is. The position is the\none decoded from the message, or else the one an earlier ADS-B annotator gave."
+    },
+    "GeofenceZone": {
+      "properties": {
+        "Name": {
+          "type": "string",
+          "description": "Used in the log.",
+          "examples": [
+            "home"
+          ]
+        },
+        "Center": {
+          "type": "string",
+          "description": "The middle of a circle, as LAT,LON."
+        },
+        "RadiusNm": {
+          "type": "number",
+          "description": "The circle's radius in nautical miles.",
+          "examples": [
+            25
+          ]
+        },
+        "Polygon": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "The corners of a polygon, in order, each as LAT,LON."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "Name"
+      ],
+      "description": "GeofenceZone is a circle (Center and RadiusNm) or a polygon."
     },
     "HTTPServerConfig": {
       "properties": {

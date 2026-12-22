@@ -16,6 +16,8 @@ All notable changes to this project are recorded here. The format follows
 - Positions from message text and ADS-C in the `Decoded...` fields, used by
   `StaticMap` when no annotator gave a position.
 - The `Kinds` filter.
+- The `Geofence` filter: named circles and polygons, inside, outside, enter and
+  exit.
 - `Intake.WaitForLongestSeconds` for feeds that send no block status.
 
 ### Changed

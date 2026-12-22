@@ -97,6 +97,9 @@ func LoadConfig() (warnings []string, err error) {
 		if b := &config.Steps[i].Filter.Builtin; b.DuplicateWindowSeconds > 0 {
 			b.duplicates = newDuplicateMemory()
 		}
+		if g := &config.Steps[i].Filter.Geofence; g.Configured() {
+			g.memory = newZoneMemory()
+		}
 	}
 
 	// Since the regexes will stay the same, compile them once rather than every time a regex step is called
@@ -529,6 +532,8 @@ type ProcessingStep struct {
 type FilterStep struct {
 	// Built-in filters
 	Builtin BuiltinFilter
+	// Pass messages by where their aircraft is. It runs after Builtin.
+	Geofence GeofenceFilter `json:",omitempty"`
 	// Remove all but these fields for this filter step. You can have a filter step that only selects fields.
 	SelectedFields []string
 }

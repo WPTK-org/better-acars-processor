@@ -192,6 +192,29 @@ lacks the data, such as a distance. **By default the message then passes.** Set
 `FilterOnFailure: true` to filter it instead. `Invert` does not change either
 answer.
 
+`Filter.Geofence` passes messages by where their aircraft is, with named
+circles and polygons. It reads the position in the message, or else the one an
+ADS-B annotator in an earlier step added.
+
+```yaml
+Filter:
+  Geofence:
+    Mode: enter # inside (default), outside, enter or exit
+    Zones:
+      - Name: home
+        Center: "35.55,139.78"
+        RadiusNm: 25
+      - Name: bay
+        Polygon: ["35.7,139.7", "35.7,140.1", "35.4,140.1", "35.4,139.7"]
+```
+
+Most messages have no position. Under `inside` and `outside` they pass unless
+`FilterOnFailure: true` is set on the geofence, so set it to get only what is
+known to be there. `enter` and `exit` pass only a crossing: the aircraft has to
+have been seen on the other side within the last hour, in a message that reached
+this filter, so the first position of an aircraft is never one. What it saw is
+kept in memory only.
+
 ## Annotators
 
 Each is under `Annotate`. Those that ask an outside service send it the tail

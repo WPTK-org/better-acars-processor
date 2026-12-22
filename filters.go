@@ -10,7 +10,7 @@ import (
 
 // The filters, in the order they run. A new one is added here.
 func (f *FilterStep) modules() []Filterer {
-	return []Filterer{&f.Builtin}
+	return []Filterer{&f.Builtin, &f.Geofence}
 }
 
 // Filter

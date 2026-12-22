@@ -363,6 +363,34 @@ Steps:
             DuplicateWindowSeconds: 60
             # Filter a message whose timestamp is more than this many seconds old (0: off).
             MaxAgeSeconds: 300
+        # Pass messages by where their aircraft is. It runs after Builtin.
+        Geofence:
+            # The places.
+            Zones:
+                - # Used in the log.
+                  Name: home
+                  # The middle of a circle, as LAT,LON.
+                  Center: 35.6244416,139.7753782
+                  # The circle's radius in nautical miles.
+                  RadiusNm: 25
+                  # The corners of a polygon, in order, each as LAT,LON.
+                  Polygon: []
+                - # Used in the log.
+                  Name: bay
+                  # The middle of a circle, as LAT,LON.
+                  Center: ""
+                  # The circle's radius in nautical miles.
+                  RadiusNm: 0
+                  # The corners of a polygon, in order, each as LAT,LON.
+                  Polygon:
+                    - 35.7,139.7
+                    - 35.7,140.1
+                    - 35.4,140.1
+                    - 35.4,139.7
+            # inside passes messages from in any zone, outside those from in none. enter and exit pass only the message with which an aircraft is first seen in, or first seen out of, a zone it was on the other side of.
+            Mode: inside
+            # Whether or not to filter a message without a position under inside and outside. By default it is not filtered. enter and exit always filter it: it is no crossing.
+            FilterOnFailure: false
         # Remove all but these fields for this filter step. You can have a filter step that only selects fields.
         SelectedFields: []
       # Add annotations from one or more annotators in this step
