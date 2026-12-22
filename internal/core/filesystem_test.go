@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -50,5 +51,65 @@ func TestLoadConfigMissingFile(t *testing.T) {
 	_, err := config.LoadConfig()
 	if !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("error = %v, want not found", err)
+	}
+}
+
+func TestWriteAtomicPrivateAndNoSymlink(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "auth.json")
+	if err := core.WriteAtomic(path, []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.WriteAtomic(path, []byte("two")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != "two" {
+		t.Fatalf("contents %q, %v", got, err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Errorf("mode %v, want 0600", info.Mode().Perm())
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Errorf("%d files left in the folder, want only the target", len(entries))
+	}
+
+	// A link is refused, and what it points at is left alone.
+	target := filepath.Join(dir, "elsewhere")
+	if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.json")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symbolic links are not available: %v", err)
+	}
+	if err := core.WriteAtomic(link, []byte("x")); err == nil {
+		t.Error("a symbolic link was written")
+	}
+	if got, _ := os.ReadFile(target); string(got) != "keep" {
+		t.Errorf("the link's target was changed to %q", got)
+	}
+}
+
+func TestMkdirPrivateMakesTheFolders(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a", "recording")
+	if err := core.MkdirPrivate(path); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(path); err != nil || !info.IsDir() {
+		t.Fatalf("no folder: %v", err)
+	}
+	if err := core.MkdirPrivate(path); err != nil {
+		t.Errorf("a second call failed: %v", err)
 	}
 }

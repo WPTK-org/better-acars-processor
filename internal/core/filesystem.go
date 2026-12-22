@@ -3,8 +3,10 @@ package core
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 )
 
 // UpdateFile writes contents to filePath if that changes the file, and reports
@@ -18,4 +20,69 @@ func UpdateFile(filePath string, contents []byte) (changed bool, err error) {
 		return false, nil
 	}
 	return true, os.WriteFile(filePath, contents, 0o644) //nolint:gosec // generated files of a source checkout
+}
+
+// WriteAtomic replaces the file at path with data, so a reader sees the old
+// file or the new one and never half of it. The file is private to its owner
+// (see restrictToOwner) and is on disk before it takes the place of the old
+// one. A path that is a symbolic link is refused rather than followed, so a
+// link cannot send the write somewhere else. The folder must exist.
+//
+// shortcut: the folder itself is not synced after the rename, so a power cut
+// right after can bring the old file back; sync it if that ever matters.
+func WriteAtomic(path string, data []byte) (err error) {
+	if err := refuseSymlink(path); err != nil {
+		return err
+	}
+	// CreateTemp opens with O_EXCL and mode 0600, so nobody else's file is
+	// reused and no one else can read it.
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	if err = restrictToOwner(tmp.Name(), false); err != nil {
+		return err
+	}
+	if _, err = tmp.Write(data); err != nil {
+		return err
+	}
+	if err = tmp.Sync(); err != nil {
+		return err
+	}
+	if err = tmp.Close(); err != nil {
+		return err
+	}
+	// Looked at again, so a link made while the temp file was written is caught.
+	if err = refuseSymlink(path); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+func refuseSymlink(path string) error {
+	info, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case info.Mode()&fs.ModeSymlink != 0:
+		return fmt.Errorf("%s is a symbolic link, which is not written through", path)
+	}
+	return nil
+}
+
+// MkdirPrivate creates the folder, and the ones above it, and makes the last
+// one private to its owner. What is made in it is private too.
+func MkdirPrivate(path string) error {
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		return err
+	}
+	return restrictToOwner(path, true)
 }

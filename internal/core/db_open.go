@@ -84,7 +84,10 @@ func CreatePrivateFile(path string) error {
 	if err != nil {
 		return err
 	}
-	return f.Close()
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return restrictToOwner(path, false)
 }
 
 // SqliteDSN turns a database path into the URI the driver opens. Settings in
