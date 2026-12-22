@@ -27,7 +27,8 @@ imports the ones above it in this list:
 
 `testutil`, which only tests import, holds the helpers that several packages
 use. `data/`, `decoder/` and `prompts/` hold what is embedded in the program.
-Tests are beside their code; the sample messages they share are in `testdata/`.
+Tests are beside their code, except those of the program and repository as a
+whole, which are in `test/`. The sample messages tests share are in `testdata/`.
 
 ## Log colors
 

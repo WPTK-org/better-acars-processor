@@ -1,4 +1,4 @@
-package main
+package test_test
 
 import (
 	"encoding/json"
@@ -19,7 +19,7 @@ func webhookRecipes(t *testing.T) map[string]string {
 	t.Helper()
 	recipes := map[string]string{}
 	block := regexp.MustCompile("(?s)```yaml\n(.*?)```")
-	text := strings.ReplaceAll(testutil.ReadFile(t, "docs/webhook-recipes.md"), "\r\n", "\n")
+	text := strings.ReplaceAll(testutil.ReadFile(t, testutil.Repo("docs/webhook-recipes.md")), "\r\n", "\n")
 	for _, section := range strings.Split(text, "\n## ")[1:] {
 		name, _, _ := strings.Cut(section, "\n")
 		if m := block.FindStringSubmatch(section); m != nil {
@@ -104,7 +104,7 @@ func TestWebhookRecipes(t *testing.T) {
 	}
 	// A source passes on only its SelectedFields, so the recipes must get what
 	// they need from the example config's list.
-	loadExample(t, "config_example.yaml", map[string]string{
+	loadExample(t, testutil.Repo("config_example.yaml"), map[string]string{
 		"reference_geolocation": "35.0,-40.0",
 		"acars_discord_webhook": "https://discord.com/api/webhooks/1/made-up",
 	})
