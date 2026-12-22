@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"reflect"
 	"slices"
@@ -96,6 +98,10 @@ func (a ADSBExchangeAnnotator) SingleAircraftPositionByRegistration(reg string) 
 	log.Debug(Aside("%s: making call to ads-b exchange", a.Name()))
 	body, _, err := doRequest(req, replyLimit)
 	if err != nil {
+		var status *statusError
+		if errors.As(err, &status) && (status.code == http.StatusUnauthorized || status.code == http.StatusForbidden) {
+			err = fmt.Errorf("%w, check APIKey", err)
+		}
 		return ac, nil, err
 	}
 	err = json.Unmarshal(body, &ac)

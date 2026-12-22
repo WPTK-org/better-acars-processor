@@ -100,27 +100,28 @@ func postToDiscord(req *http.Request) error {
 	defer bucket.lock.Unlock()
 
 	if wait := time.Until(bucket.blockedUntil); wait > discordMaxWait {
-		return &RetriableError{Err: errors.New("Discord rate limit"), RetryAfter: wait}
+		return &RetriableError{Err: errors.New("rate limited by Discord"), RetryAfter: wait}
 	} else if wait > 0 {
 		if err := discordWait(wait); err != nil {
 			return err
 		}
 	}
 
-	_, resp, err := doRequest(req, replyLimit)
-	if resp == nil {
+	_, header, err := doRequest(req, replyLimit)
+	if header == nil {
 		return err
 	}
-	resetAfter := headerSeconds(resp.Header, "X-RateLimit-Reset-After")
-	if resp.StatusCode == http.StatusTooManyRequests {
-		retryAfter := headerSeconds(resp.Header, "Retry-After")
+	resetAfter := headerSeconds(header, "X-RateLimit-Reset-After")
+	var status *statusError
+	if errors.As(err, &status) && status.code == http.StatusTooManyRequests {
+		retryAfter := headerSeconds(header, "Retry-After")
 		if retryAfter == 0 {
 			retryAfter = resetAfter
 		}
 		bucket.blockedUntil = time.Now().Add(retryAfter)
 		return &RetriableError{Err: err, RetryAfter: retryAfter}
 	}
-	if resp.Header.Get("X-RateLimit-Remaining") == "0" {
+	if header.Get("X-RateLimit-Remaining") == "0" {
 		bucket.blockedUntil = time.Now().Add(resetAfter)
 	}
 	return err

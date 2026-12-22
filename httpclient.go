@@ -107,7 +107,6 @@ func newRequest(method, url string, body io.Reader) (*http.Request, error) {
 type statusError struct {
 	method, host string
 	code         int
-	header       http.Header
 }
 
 func (e *statusError) Error() string {
@@ -115,8 +114,9 @@ func (e *statusError) Error() string {
 }
 
 // doRequest sends req and reads at most limit bytes of the reply. A status
-// outside 2xx is a *statusError.
-func doRequest(req *http.Request, limit int64) ([]byte, *http.Response, error) {
+// outside 2xx is a *statusError. The reply's headers are returned whenever there
+// was a reply.
+func doRequest(req *http.Request, limit int64) ([]byte, http.Header, error) {
 	if req.Header.Get("User-Agent") == "" {
 		req.Header.Set("User-Agent", WebhookUserAgent)
 	}
@@ -124,16 +124,16 @@ func doRequest(req *http.Request, limit int64) ([]byte, *http.Response, error) {
 	if err != nil {
 		return nil, nil, redactError(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, resp, &statusError{req.Method, req.URL.Host, resp.StatusCode, resp.Header}
+		return nil, resp.Header, &statusError{req.Method, req.URL.Host, resp.StatusCode}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, resp, fmt.Errorf("reading the reply: %w", redactError(err))
+		return nil, resp.Header, fmt.Errorf("reading the reply: %w", redactError(err))
 	}
 	if int64(len(body)) > limit {
-		return nil, resp, fmt.Errorf("reply is larger than %d bytes", limit)
+		return nil, resp.Header, fmt.Errorf("reply is larger than %d bytes", limit)
 	}
-	return body, resp, nil
+	return body, resp.Header, nil
 }

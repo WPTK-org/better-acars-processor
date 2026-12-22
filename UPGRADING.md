@@ -38,7 +38,7 @@ The tagged commit must be on `main`. Release notes are in
   fields. It used to measure from 0,0.
 - ADS-B Exchange: `AircraftAltitudeFeet` is now the altitude (`alt_geom`), not
   `nic_baro`, and `AircraftBarometerAltitudeFeet` is new.
-- Photo lookups are cached and happen when a message is sent.
+- Photo lookups are cached.
 
 ## Unreleased: rename
 
