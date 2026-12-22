@@ -1,11 +1,12 @@
 # better-acars-processor
 
-Airliners text the ground all day: gate changes, weather requests, maintenance
-faults. With a radio receiver and a decoder you can catch those messages, but
-they arrive as a firehose, much of it machine readouts. better-acars-processor
-sits between your decoder and wherever you want to read them. You give it a list
-of steps: throw out the noise, look up where the plane is, then send what's left
-to Discord, Mastodon, Telegram, a webhook or a file.
+Airliners text the ground all day: gate changes, unruly passengers, broken
+toilets, medical emergencies, etc. With a radio receiver and a decoder you can
+catch those messages, but they arrive as a firehose, much of it machine
+readouts. better-acars-processor sits between your decoder and wherever you want
+to read them. You give it a list of steps: throw out the noise, look up where the
+plane is, then send what's left to Discord, Mastodon, Telegram, a webhook or a
+file.
 
 [![ci](https://github.com/WPTK-org/better-acars-processor/actions/workflows/ci.yaml/badge.svg)](https://github.com/WPTK-org/better-acars-processor/actions/workflows/ci.yaml) [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
