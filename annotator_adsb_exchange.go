@@ -16,7 +16,7 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-const adsbapiv2 = "https://adsbexchange-com1.p.rapidapi.com/v2/%s"
+var adsbapiv2 = "https://adsbexchange-com1.p.rapidapi.com/v2/%s" // replaced in tests
 const adsbapikeyheader = "x-rapidapi-key"
 
 type ADSBExchangeAnnotator struct {
@@ -110,7 +110,7 @@ func (a ADSBExchangeAnnotator) SingleAircraftPositionByRegistration(reg string) 
 	log.Debug(Aside("%s: making call to ads-b exchange", a.Name()))
 	resp, err := client.Do(req)
 	if err != nil {
-		log.Error(Attention(fmt.Sprintf("%s", err)))
+		return ac, err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
