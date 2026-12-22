@@ -216,7 +216,10 @@ this filter, so the first position of an aircraft is never one. What it saw is
 kept in memory only, and a message received before the last one seen for its
 aircraft is filtered. A geofence also works after a redacting step: it goes by
 the position and aircraft of the message as received, so what it lets through
-can itself tell roughly where the aircraft is.
+can itself tell roughly where the aircraft is. An ADS-B annotator in a step
+after the redacting one has no aircraft to look up, so a geofence that would
+count on it is refused at start: put the annotator in the redacting step or
+before it.
 
 ## Annotators
 
