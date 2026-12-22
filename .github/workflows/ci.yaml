@@ -141,11 +141,55 @@ jobs:
       - name: Check the checksums
         run: cd dist && sha256sum --check --strict SHA256SUMS
 
+  windows:
+    name: build, vet, test, service (Windows)
+    runs-on: windows-2025
+    permissions:
+      contents: read
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./...
+      # Installs the program as a real service, starts it and stops it again.
+      - name: Run as a service
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'service'
+          New-Item -ItemType Directory $dir | Out-Null
+          go build -o "$dir\better-acars-processor.exe" .
+          Set-Content "$dir\config.yaml" 'Steps: []'
+          New-Service -Name bap-ci -BinaryPathName "`"$dir\better-acars-processor.exe`" -c `"$dir\config.yaml`"" | Out-Null
+          try {
+            Start-Service bap-ci
+            Start-Sleep -Seconds 5
+            if ((Get-Service bap-ci).Status -ne 'Running') { throw 'the service did not stay running' }
+            Stop-Service bap-ci
+            (Get-Service bap-ci).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(40))
+            $code = (Get-CimInstance Win32_Service -Filter "Name='bap-ci'").ExitCode
+            if ($code -ne 0) { throw "the service stopped with code $code" }
+            if (-not (Select-String -Quiet 'better-acars-processor' "$dir\better-acars-processor.log")) {
+              throw 'the service wrote no log'
+            }
+          } finally {
+            Get-Content "$dir\better-acars-processor.log" -ErrorAction SilentlyContinue
+            sc.exe delete bap-ci
+          }
+
   # The one required check. It fails if any job above failed or was skipped.
   ci:
     name: ci
     if: always()
-    needs: [test, lint, licenses, workflows, image, binaries]
+    needs: [test, lint, licenses, workflows, image, binaries, windows]
     runs-on: ubuntu-24.04
     permissions: {}
     steps:
