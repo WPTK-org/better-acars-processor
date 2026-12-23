@@ -1,8 +1,8 @@
 package app_test
 
 import (
-	"encoding/json"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -376,7 +376,7 @@ func TestConfigReplaceFailureWords(t *testing.T) {
 		{"another filesystem", &os.LinkError{Op: "rename", Old: "a", New: "b", Err: syscall.EXDEV}, "mount the folder", ""},
 		{"a read-only folder", &os.PathError{Op: "rename", Path: "a", Err: syscall.EROFS}, "read-only", ""},
 		{"no right to write", &os.PathError{Op: "rename", Path: "a", Err: os.ErrPermission}, "cannot be written", ""},
-		{"no right to write, off Windows it is never an open file", &os.PathError{Op: "rename", Path: "a", Err: os.ErrPermission}, "", "another program has it open"},
+		{"no right to write, off Windows it is never an open file", &os.PathError{Op: "rename", Path: "a", Err: os.ErrPermission}, "", "may be open in another program"},
 		{"a symbolic link", errors.Join(errors.New("x"), core.ErrSymbolicLink), "symbolic link", ""},
 		{"another program", errors.New("The process cannot access the file because it is being used by another process."), "another program has it open", ""},
 	} {

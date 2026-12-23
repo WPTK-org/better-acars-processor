@@ -214,6 +214,8 @@ func (h *Host) Status() Status {
 		Counts:    h.counts(runner, ids, shapes),
 		Recording: h.rawLines.Status(),
 		Apply:     h.applyStatus(),
+		Replay:    h.replayStatus(),
+		Preview:   h.previewStatus(),
 	}
 }
 

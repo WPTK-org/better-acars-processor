@@ -77,6 +77,10 @@ type segment struct {
 	annBytes int64
 	lines    int
 	from, to time.Time
+	// The source and tag of the latest marker written to the open segment, and
+	// whether there is one: the first line of a segment always has a marker.
+	source, tag string
+	marked      bool
 }
 
 func (s *segment) size() int64 { return s.rawBytes + s.annBytes }
@@ -343,9 +347,15 @@ func (r *recorder) checkFree(now time.Time) {
 	r.lowDisk = err == nil && free < minFreeBytes
 }
 
-// record writes line, numbered seq and received at, and reports whether it did.
-// A recording that is paused, or cannot be written, writes nothing.
-func (r *recorder) record(seq int64, at time.Time, line []byte) bool {
+// recordFrom writes line, numbered seq and received at from the source called
+// source with tag, and reports whether it did. A recording that is paused, or
+// cannot be written, writes nothing.
+//
+// The raw file holds the lines as the decoder gave them. Which source and tag a
+// line had is in the sidecar, as a marker written when they differ from those of
+// the line before it in the segment, and for the first line of a segment, so
+// that a replay gives each line the source it had live.
+func (r *recorder) recordFrom(seq int64, at time.Time, line []byte, source, tag string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now()
@@ -359,9 +369,14 @@ func (r *recorder) record(seq int64, at time.Time, line []byte) bool {
 		return false
 	}
 	need := int64(len(line)) + 1
+	// The marker that is written before the line counts toward the segment's size.
+	withMarker := need
+	if cur := r.current(); cur == nil || !cur.marked || cur.source != source || cur.tag != tag {
+		withMarker += int64(len(markerOf(seq, source, tag)))
+	}
 	if cur := r.current(); cur != nil {
 		// A line was not recorded since the last one, or the segment is full.
-		if seq != cur.start+int64(cur.lines) || (cur.lines > 0 && cur.size()+need > r.segBytes) {
+		if seq != cur.start+int64(cur.lines) || (cur.lines > 0 && cur.size()+withMarker > r.segBytes) {
 			r.closeCurrent()
 		}
 	}
@@ -371,9 +386,18 @@ func (r *recorder) record(seq int64, at time.Time, line []byte) bool {
 			return false
 		}
 	}
+	cur := r.current()
+	if !cur.marked || cur.source != source || cur.tag != tag {
+		if err := r.mark(cur, seq, source, tag); err != nil {
+			// A part of a marker may be in the file now: the next segment starts clean.
+			r.settleSize(cur)
+			r.closeCurrent()
+			r.fail(err)
+			return false
+		}
+	}
 	buf := make([]byte, 0, need)
 	buf = append(append(buf, line...), '\n')
-	cur := r.current()
 	if _, err := r.raw.Write(buf); err != nil {
 		// A part of a line may be in the file now, which the count does not have;
 		// the next segment starts clean.
@@ -391,6 +415,20 @@ func (r *recorder) record(seq int64, at time.Time, line []byte) bool {
 	r.failure = ""
 	r.enforce(false)
 	return true
+}
+
+// mark writes the marker of the line numbered seq to the open segment s: the
+// source and the tag it came from, which are those of every line after it up to
+// the next marker. A marker for a line that then is not written is harmless: the
+// reader looks at markers only for lines it has.
+func (r *recorder) mark(s *segment, seq int64, source, tag string) error {
+	data := markerOf(seq, source, tag)
+	if _, err := r.ann.Write(data); err != nil {
+		return err
+	}
+	s.annBytes += int64(len(data))
+	s.marked, s.source, s.tag = true, source, tag
+	return nil
 }
 
 // annotate writes what the annotators added to the line numbered seq, which
@@ -688,3 +726,15 @@ func (h *Host) configDir() string {
 // recordingDir is the recording's folder. It is beside the config, and no
 // setting can point it anywhere else.
 func (h *Host) recordingDir() string { return filepath.Join(h.configDir(), "recording") }
+
+// markerOf is the line of the sidecar that gives the source and the tag of the
+// lines from seq on.
+func markerOf(seq int64, source, tag string) []byte {
+	// Marshaling a number and two strings cannot fail.
+	data, _ := json.Marshal(struct {
+		Seq    int64  `json:"seq"`
+		Source string `json:"src"`
+		Tag    string `json:"tag"`
+	}{seq, source, tag})
+	return append(data, '\n')
+}
