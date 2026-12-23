@@ -164,6 +164,9 @@ func (h *Host) Serve() error {
 	}
 	listener, err := net.Listen("tcp", h.opts.Listen)
 	if err != nil {
+		// Nobody will call Close for a Host that did not start, and its watch
+		// for SIGHUP would go on reloading the config beside the next Host.
+		stop()
 		return fmt.Errorf("unable to start the HTTP server: %w", err)
 	}
 	// Opened now so that a setup code is logged at the start, not at the first visit.

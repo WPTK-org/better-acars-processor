@@ -4,10 +4,12 @@ package app_test
 
 import (
 	"context"
+	"net"
 	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
@@ -51,4 +53,43 @@ func TestSighupReloads(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "config.previous.yaml")); err == nil {
 		t.Error("SIGHUP wrote config.previous.yaml")
 	}
+}
+
+// A Host whose Serve failed is not closed by anyone, so it must not go on
+// answering SIGHUP beside the next Host.
+func TestSighupIgnoredAfterFailedServe(t *testing.T) {
+	useProgramGlobals(t)
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = taken.Close() }()
+	old := core.ConfigFilePath
+	t.Cleanup(func() { core.ConfigFilePath = old })
+	core.ConfigFilePath = filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(core.ConfigFilePath, []byte(applyConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	failed := app.NewHost(app.HostOptions{Listen: taken.Addr().String(), ConfigDir: t.TempDir()})
+	if err := failed.Serve(); err == nil {
+		failed.Close()
+		t.Fatal("a taken address did not stop the server")
+	}
+	live := servedHost(t, false)
+	// A second signal that arrives after the first is handled is a barrier: the
+	// live Host has seen the first by then, and so has any watch left running.
+	for range 2 {
+		if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "the live Host to reload", func() bool {
+			job, _ := live.Status().Apply.(*app.ApplyJob)
+			return job != nil && job.State != "running"
+		})
+	}
+	time.Sleep(200 * time.Millisecond)
+	if job, _ := failed.Status().Apply.(*app.ApplyJob); job != nil {
+		t.Errorf("the Host that did not start reloaded: %+v", job)
+	}
+	live.Stop()
 }

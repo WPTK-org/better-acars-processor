@@ -20,7 +20,11 @@ func (h *Host) watchReload(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-hup:
-				h.reloadFromSignal()
+				// A signal and the end of the watch can be ready together, and
+				// select picks one of them at random.
+				if ctx.Err() == nil {
+					h.reloadFromSignal()
+				}
 			}
 		}
 	}()
