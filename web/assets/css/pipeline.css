@@ -9,6 +9,11 @@
 /* No step: the list takes the width; there is no editor. */
 .p-layout[data-single] { grid-template-columns: minmax(0, 560px); }
 .p-layout[data-single] > .a-detail { display: none; }
+/* The one thing to do stands under the sentence that asks for it, not across the page from it. */
+.p-layout[data-single] > .a-list { display: flex; flex-direction: column; }
+.p-layout[data-single] .p-listhead { order: 1; justify-content: flex-start; margin: 0; }
+.p-listhead > p:empty { display: none; } /* a count with nothing to say takes no room, so no gap stands before the button */
+.p-layout[data-single] .p-list > .empty { padding-block: var(--s6) var(--s4); }
 
 /* Step rows in two lines where they fit: the title with its Changed / problem flag, then the description (it wraps,
    never truncates). */
@@ -46,5 +51,5 @@
 @media (min-width: 768px) {
   /* The editor stays in view while the step list scrolls past it. */
   .p-detail { position: sticky; top: calc(var(--ui-topbar-h) + var(--s4)); }
-  .p-panel { max-height: calc(100vh - var(--ui-topbar-h) - var(--ui-bottom-h) - var(--s8)); overflow-y: auto; }
+  .p-panel { position: relative; max-height: calc(100vh - var(--ui-topbar-h) - var(--ui-bottom-h) - var(--s8)); overflow-y: auto; }
 }

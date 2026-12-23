@@ -411,7 +411,10 @@ function stepItems(schema, labels) {
   }).filter((g) => g.items.length);
 }
 
-function conditionItems(schema, labels, exclude) {
+/** What the picker's filter box searches for one choice: its name, what it does and the heading it is under. */
+export const pickerSearchText = (item, group) => (item.label + " " + (item.about || "") + " " + group).toLowerCase();
+
+export function conditionItems(schema, labels, exclude) {
   const props = schema.$defs.BuiltinFilter.properties;
   const ex = new Set([...(exclude || []), ...CONDITION_SETTINGS]);
   const usable = Object.keys(props).filter((k) => !props[k]["x-deprecated"] && !ex.has(k));
@@ -452,7 +455,7 @@ export function picker(o) {
           gp.items.map((it) =>
             h(
               "li",
-              { "data-q": (it.label + " " + (it.about || "") + " " + gp.group).toLowerCase() },
+              { "data-q": pickerSearchText(it, gp.group) },
               h("button", { type: "button", class: "ui-pick", onclick: () => pick(it) }, h("span", { class: "ui-pick-label" }, it.label), it.about ? h("span", { class: "ui-pick-about" }, firstSentence(it.about)) : null, it.note ? h("span", { class: "ui-pick-about" }, it.note) : null),
             ),
           ),
