@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 )
@@ -31,7 +32,22 @@ type llmReply struct {
 }
 
 // wire is the API the endpoint speaks.
-func (e LLMEndpoint) wire() wireFormat { return chatCompletions{} }
+func (e LLMEndpoint) wire() wireFormat {
+	if e.Auth == "signin" {
+		if wire := signInWire(e); wire != nil {
+			return wire
+		}
+	}
+	return chatCompletions{}
+}
+
+// streamingWire reads its reply as it arrives, and its requests are sent once.
+type streamingWire interface {
+	wireFormat
+	read(r io.Reader) (llmReply, error)
+	// refused is the error for a status outside 2xx.
+	refused(status *StatusError) error
+}
 
 // userMessage is the radio message as the model gets it: data, in one JSON
 // object that its text cannot end.

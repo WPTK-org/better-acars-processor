@@ -10,3 +10,19 @@ func SetRestrictFile(f func(string) error) (restore func()) {
 
 // ErrNoPermissions is what a file system without permissions answers.
 var ErrNoPermissions = errNoPermissions
+
+// SetProviderURL points a provider somewhere else, and returns the function that
+// puts it back.
+func SetProviderURL(name, url string) (restore func()) {
+	old := llmProviders[name]
+	changed := old
+	changed.url = url
+	llmProviders[name] = changed
+	return func() { llmProviders[name] = old }
+}
+
+// ResponsesReply reads a streamed reply of the Responses API.
+func ResponsesReply(stream string) (text string, tokens int64, cutOff, refused bool, err error) {
+	reply, err := chatGPTResponses{}.parse([]byte(stream))
+	return reply.text, reply.tokens, reply.cutOff, reply.refused, err
+}

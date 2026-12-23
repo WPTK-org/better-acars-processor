@@ -2822,9 +2822,10 @@
             "",
             "apikey",
             "tokenfile",
-            "none"
+            "none",
+            "signin"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini."
         },
         "APIKey": {
           "type": "string",
@@ -2833,6 +2834,10 @@
         "APIKeyFile": {
           "type": "string",
           "description": "A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder."
+        },
+        "SignIn": {
+          "$ref": "#/$defs/LLMSignIn",
+          "description": "What Auth: signin needs."
         },
         "UserPrompt": {
           "type": "string",
@@ -2962,9 +2967,10 @@
             "",
             "apikey",
             "tokenfile",
-            "none"
+            "none",
+            "signin"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini."
         },
         "APIKey": {
           "type": "string",
@@ -2973,6 +2979,10 @@
         "APIKeyFile": {
           "type": "string",
           "description": "A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder."
+        },
+        "SignIn": {
+          "$ref": "#/$defs/LLMSignIn",
+          "description": "What Auth: signin needs."
         },
         "UserPrompt": {
           "type": "string",
@@ -3072,6 +3082,26 @@
       "additionalProperties": false,
       "type": "object",
       "description": "LLMSettings are the limits shared by every LLM filter and annotator."
+    },
+    "LLMSignIn": {
+      "properties": {
+        "ClientID": {
+          "type": "string",
+          "description": "gemini only: the ID of your own OAuth client of type Desktop app, from the Google Cloud console."
+        },
+        "ClientSecret": {
+          "type": "string",
+          "description": "gemini only: that client's secret."
+        },
+        "BackgroundUse": {
+          "type": "boolean",
+          "description": "openai only, and needed there: you consent to the program using your ChatGPT plan by itself, in the background, as messages arrive.",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "LLMSignIn is what Auth: signin needs besides the Provider."
     },
     "LabelAnnotator": {
       "properties": {

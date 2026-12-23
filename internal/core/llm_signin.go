@@ -1,0 +1,107 @@
+package core
+
+import (
+	"errors"
+	"net/http"
+	"path/filepath"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth/signin"
+)
+
+// Auth: signin, a sign-in made in a browser with -llm-signin. The flows and the
+// token file are in internal/llmauth/signin.
+
+// LLMSignIn is what Auth: signin needs besides the Provider.
+type LLMSignIn struct {
+	// gemini only: the ID of your own OAuth client of type Desktop app, from the Google Cloud console.
+	ClientID string `json:",omitempty" default:""`
+	// gemini only: that client's secret.
+	ClientSecret string `json:",omitempty" secret:"true" default:""`
+	// openai only, and needed there: you consent to the program using your ChatGPT plan by itself, in the background, as messages arrive.
+	BackgroundUse bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+}
+
+// SignInFile is the token file's name, in the config file's folder.
+const SignInFile = "signin.json"
+
+// SignInEndpoints are where the sign-ins go. Tests replace them.
+var SignInEndpoints = signin.Public()
+
+// geminiSignInWire speaks Gemini's native API, the only one Google documents for
+// OAuth. Until a build sets it, gemini cannot be asked with a sign-in.
+var geminiSignInWire wireFormat
+
+// SignInName is the name -llm-signin takes for the Provider, empty when it has
+// no sign-in.
+func SignInName(provider string) string {
+	switch provider {
+	case "openrouter":
+		return signin.OpenRouter
+	case "openai":
+		return signin.ChatGPT
+	case "gemini":
+		return signin.Gemini
+	}
+	return ""
+}
+
+// NewSignInManager signs in and out with the token file beside the config file.
+func NewSignInManager() *signin.Manager { return signInManager(newLLMClient(true)) }
+
+func signInManager(client *http.Client) *signin.Manager {
+	return &signin.Manager{
+		Path:      filepath.Join(filepath.Dir(ConfigFilePath), SignInFile),
+		Write:     WriteAtomic,
+		HTTP:      client,
+		Endpoints: SignInEndpoints,
+		Name:      "better-acars-processor",
+	}
+}
+
+func checkSignIn(e LLMEndpoint) error {
+	switch {
+	case SignInName(e.Provider) == "":
+		return errors.New("Auth: signin is for Provider openrouter, openai (ChatGPT) or gemini")
+	case e.URL != "":
+		return errors.New("with Auth: signin, remove URL: the sign-in is only sent to the Provider's own")
+	case e.APIKey != "" || e.APIKeyFile != "":
+		return errors.New("with Auth: signin, remove APIKey and APIKeyFile")
+	case e.Provider == "openai" && !e.SignIn.BackgroundUse:
+		return errors.New("using your ChatGPT plan needs your consent to its use in the background: set SignIn: {BackgroundUse: true}")
+	case e.Provider == "openai" && (e.Temperature != nil && *e.Temperature >= 0 || e.MaxOutputTokens != 0):
+		return errors.New("a ChatGPT sign-in takes no Temperature or MaxOutputTokens: remove them")
+	case e.Provider == "gemini" && (e.SignIn.ClientID == "" || e.SignIn.ClientSecret == ""):
+		return errors.New("Auth: signin with Provider gemini needs SignIn's ClientID and ClientSecret")
+	case e.Provider == "gemini" && geminiSignInWire == nil:
+		return errors.New("Auth: signin with Provider gemini cannot be used yet: the native Gemini API is not spoken by this build")
+	}
+	return nil
+}
+
+func init() {
+	llmAuthMethods["signin"] = llmAuthMethod{
+		check: checkSignIn,
+		new: func(e LLMEndpoint, client *http.Client) (llmauth.Authorizer, error) {
+			name := SignInName(e.Provider)
+			// Checked again: the token must not go anywhere else.
+			if name == "" || e.URL != "" {
+				return nil, checkSignIn(e)
+			}
+			source := signInManager(client).Source(name, e.SignIn.ClientID, e.SignIn.ClientSecret)
+			return llmauth.New(llmauth.Bearer, source), nil
+		},
+	}
+}
+
+// signInWire is the API a sign-in has to use in place of the Provider's usual
+// one, nil when that one does.
+func signInWire(e LLMEndpoint) wireFormat {
+	switch e.Provider {
+	case "openai":
+		return chatGPTResponses{}
+	case "gemini":
+		return geminiSignInWire
+	}
+	return nil
+}

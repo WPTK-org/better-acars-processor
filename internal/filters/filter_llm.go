@@ -38,7 +38,7 @@ func (f LLMFilter) Configured() bool { return f.Set() }
 func (f LLMFilter) Info() core.ModuleInfo { return f.EndpointInfo("LLM") }
 
 func (f *LLMFilter) Secrets() []core.SecretSetting {
-	return []core.SecretSetting{{Name: "URL", Value: &f.URL}, {Name: "APIKey", Value: &f.APIKey}}
+	return []core.SecretSetting{{Name: "URL", Value: &f.URL}, {Name: "APIKey", Value: &f.APIKey}, {Name: "SignIn: ClientSecret", Value: &f.SignIn.ClientSecret}}
 }
 
 // Filter asks the model about the message's text.

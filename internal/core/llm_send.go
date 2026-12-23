@@ -74,6 +74,13 @@ func exchange(ctx context.Context, client *http.Client, auth llmauth.Authorizer,
 		}
 		last = err
 		var status *StatusError
+		if _, once := wire.(streamingWire); once {
+			if errors.As(err, &status) && (status.Code == http.StatusUnauthorized || status.Code == http.StatusForbidden) {
+				// For the next call: this one is not sent again.
+				auth.Invalidate()
+			}
+			return "", err
+		}
 		if !renewed && errors.As(err, &status) && (status.Code == http.StatusUnauthorized || status.Code == http.StatusForbidden) {
 			renewed, refused = true, sent
 			auth.Invalidate()
@@ -143,10 +150,20 @@ func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		status := &StatusError{req.Method, req.URL.Host, resp.StatusCode, llmRetryAfter(resp.Header)}
+		if stream, ok := wire.(streamingWire); ok {
+			return llmReply{}, stream.refused(status)
+		}
 		if hint := statusHint(e.Provider, resp.StatusCode); hint != "" {
 			return llmReply{}, fmt.Errorf("%w: %s", status, hint)
 		}
 		return llmReply{}, status
+	}
+	if stream, ok := wire.(streamingWire); ok {
+		reply, err := stream.read(resp.Body)
+		if Settings.LLM.LogPrompts {
+			log.Info(Aside("LLM reply: %s", reply.text))
+		}
+		return judged(reply, err)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, LLMReplyLimit+1))
 	if err != nil {
@@ -158,7 +175,11 @@ func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint
 	if Settings.LLM.LogPrompts {
 		log.Info(Aside("LLM reply: %s", raw))
 	}
-	reply, err := wire.parse(raw)
+	return judged(wire.parse(raw))
+}
+
+// judged adds the errors for a reply that was read but cannot be used.
+func judged(reply llmReply, err error) (llmReply, error) {
 	switch {
 	case err != nil:
 	case reply.cutOff:
