@@ -221,8 +221,8 @@ services; a refused request is logged with a hint.
 | --- | --- | --- | --- |
 | (unset) | Ollama and other compatible services | required | Nothing |
 | `openai` | [OpenAI](https://developers.openai.com/api/docs/guides/reasoning) | `https://api.openai.com/v1` | Reasoning models need `Temperature: -1`, and `ReasoningEffort: low` if `none` is refused |
-| `azure` | [Azure OpenAI and Foundry](ai-azure.md) | `URL` or `Azure.ResourceName` | `Model` is the deployment's name. The key goes in the `api-key` header, or sign in with Entra ID. Reasoning models as for `openai` |
-| `vertex` | [Google Vertex AI](ai-google.md) | built from `Google.Project` and `Google.Location` | Signs in with Google credentials |
+| `azure` | [Azure OpenAI and Foundry](ai-azure.md) | `URL` or `Azure.ResourceName` | `Model` is the deployment's name. The key goes in the `api-key` header, or sign in with Entra ID. Reasoning models as for `openai`. [Claude models](ai-azure.md#claude-models) use the Messages API |
+| `vertex` | [Google Vertex AI](ai-google.md) | built from `Google.Project` and `Google.Location` | Signs in with Google credentials. [Claude models](ai-google.md#claude-models) use the Messages API |
 | `gemini` | [Gemini API](https://ai.google.dev/gemini-api/docs/openai) | `https://generativelanguage.googleapis.com/v1beta/openai` | See [Google Cloud](ai-google.md); `Auth: adc` signs in with Google credentials |
 | `bedrock` | [Amazon Bedrock](ai-aws.md) | made from `AWS.Region` | Bedrock API key or AWS credentials; chat completions or Converse by model. See [ai-aws.md](ai-aws.md) |
 | `anthropic` | [Anthropic](ai-anthropic-openai.md#anthropics-api) | `https://api.anthropic.com/v1` | Speaks the Messages API. No `temperature` is sent. Allow for thinking with a larger `MaxOutputTokens` and `Timeout` |
