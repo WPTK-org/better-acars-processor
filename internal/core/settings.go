@@ -24,7 +24,7 @@ type ACARSProcessorSettings struct {
 	// Hide the names of aircraft owners and operators from receivers marked Public. Off by default, so the names are shown. When on, a name that a lookup returns is replaced with [redacted], in its own field and wherever else the message spells it that way; other spellings are not found. Private receivers still get the names, and a Forward receiver passes on the decoder's own line unchanged.
 	HideOwnerNamesFromPublic bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// The folder where reference data that is downloaded is kept, such as the aircraft database. A relative path starts at the config file's folder, so in the container it is on the data volume. Unset means reference-data.
-	ReferenceDataDirectory string `json:",omitempty" jsonschema:"default=reference-data" default:"reference-data"`
+	ReferenceDataDirectory string `json:",omitempty" jsonschema:"default=reference-data" default:"reference-data" path:"true"`
 	// How log lines are written: text, or json with one object per line and never any colour.
 	LogFormat string `json:",omitempty" jsonschema:"default=text,enum=text,enum=json" default:"text"`
 	// Whether to refrain from printing timestamps in logs.
@@ -121,7 +121,7 @@ var Dialer = net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 
 // HTTPServerConfig is the server for health, metrics and recent messages.
 type HTTPServerConfig struct {
-	// Deprecated: the address is set with -listen or ACARS_PROCESSOR_LISTEN instead.
+	// Deprecated: start the program with -listen or ACARS_PROCESSOR_LISTEN instead; this is used only when neither is given, and it warns. Unset means 127.0.0.1:15580.
 	Address string `json:",omitempty" jsonschema:"example=127.0.0.1:8080"`
 	// Keep every position a message or an ADS-B annotator gives, in the database, and serve them: /api/tracks lists the aircraft, and /api/tracks/{tail or ICAO} gives one as GeoJSON. None are kept while any step redacts. Positions are deleted with messages (Database.RetentionDays; without a database, after a day and at a stop).
 	Tracks bool `json:",omitempty" default:"false"`

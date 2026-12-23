@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth"
 )
@@ -14,8 +15,9 @@ import (
 type llmAuthMethod struct {
 	// check reports settings the method lacks. It does not repeat a value.
 	check func(e LLMEndpoint) error
-	// new signs the endpoint's requests. A method that has to ask for a token
-	// does so with client, which keeps to MessageTextLeavesThisMachine.
+	// new signs the endpoint's requests. client keeps to
+	// MessageTextLeavesThisMachine; the Entra ID sign-ins make their own, as a
+	// token request carries no message text.
 	new func(e LLMEndpoint, client *http.Client) (llmauth.Authorizer, error)
 	// What to check after a status, in place of the usual words.
 	hints map[int]string
@@ -26,8 +28,11 @@ var errTwoKeys = errors.New("set APIKey or APIKeyFile, not both")
 var llmAuthMethods = map[string]llmAuthMethod{
 	"": {
 		check: func(e LLMEndpoint) error {
-			if e.APIKey != "" && e.APIKeyFile != "" {
+			switch {
+			case e.APIKey != "" && e.APIKeyFile != "":
 				return errTwoKeys
+			case usesADC(e):
+				return checkADC(e)
 			}
 			return nil
 		},
@@ -38,7 +43,7 @@ var llmAuthMethods = map[string]llmAuthMethod{
 			switch {
 			case e.APIKey != "" && e.APIKeyFile != "":
 				return errTwoKeys
-			case e.APIKey == "" && e.APIKeyFile == "":
+			case e.APIKey == "" && e.APIKeyFile == "" && (e.Provider != "bedrock" || os.Getenv(bedrockKeyVariable) == ""):
 				return errors.New("with Auth: apikey, set APIKey or APIKeyFile")
 			}
 			return nil
@@ -63,6 +68,19 @@ var llmAuthMethods = map[string]llmAuthMethod{
 			http.StatusForbidden:    "check that the owner of APIKeyFile's token may use this model",
 		},
 	},
+	"sigv4": {
+		check: func(e LLMEndpoint) error {
+			switch {
+			case e.Provider != "bedrock":
+				return errors.New("set Provider: bedrock to use Auth: sigv4")
+			case e.APIKey != "" || e.APIKeyFile != "":
+				return errors.New("with Auth: sigv4, set no APIKey or APIKeyFile")
+			}
+			return nil
+		},
+		new: bedrockSigV4,
+	},
+	"adc": {check: checkADC, new: adcAuth},
 	"none": {
 		check: func(LLMEndpoint) error { return nil },
 		new:   func(LLMEndpoint, *http.Client) (llmauth.Authorizer, error) { return llmauth.None{}, nil },
@@ -77,7 +95,10 @@ var llmAuthMethods = map[string]llmAuthMethod{
 }
 
 // keyAuth sends the API key in the provider's header, if there is one.
-func keyAuth(e LLMEndpoint, _ *http.Client) (llmauth.Authorizer, error) {
+func keyAuth(e LLMEndpoint, client *http.Client) (llmauth.Authorizer, error) {
+	if usesADC(e) {
+		return adcAuth(e, client)
+	}
 	header := cmp.Or(llmProviders[e.Provider].keyHeader, llmauth.Bearer)
 	// The Messages API takes a key in its own header wherever it is served.
 	if _, ok := e.wire().(messagesWire); ok {
@@ -88,8 +109,16 @@ func keyAuth(e LLMEndpoint, _ *http.Client) (llmauth.Authorizer, error) {
 		return llmauth.New(header, llmauth.File(e.APIKeyFile)), nil
 	case e.APIKey != "":
 		return llmauth.New(header, llmauth.Key(e.APIKey)), nil
+	case e.Provider == "bedrock":
+		return bedrockAuth(e, client)
 	}
 	return llmauth.None{}, nil
+}
+
+// usesADC tells whether an unset Auth means application default credentials:
+// Vertex AI takes a Google token, so with no key that is what it gets.
+func usesADC(e LLMEndpoint) bool {
+	return e.Auth == "" && e.Provider == "vertex" && e.APIKey == "" && e.APIKeyFile == ""
 }
 
 func newAuthorizer(e LLMEndpoint, client *http.Client) (llmauth.Authorizer, error) {

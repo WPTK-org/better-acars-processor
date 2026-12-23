@@ -112,7 +112,7 @@ func CheckKeys(config []byte) (decode []byte, warnings []string, err error) {
 		return config, nil, nil
 	}
 	budget := 100_000
-	root := expandAliases(document.Content[0], &budget)
+	root := expandAliases(document.Content[0], &budget, false)
 	if root == nil {
 		return config, nil, errors.New("the keys cannot be checked: the config expands to too many values, use fewer anchors")
 	}
@@ -278,8 +278,9 @@ func (c *keyCheck) walk(n *yaml.Node, t reflect.Type, path string) {
 
 // expandAliases copies n, putting a copy of what it names in place of every
 // alias, so that a key can be renamed in one place and not in another. It gives
-// up, returning nil, on a tree that grows past budget nodes.
-func expandAliases(n *yaml.Node, budget *int) *yaml.Node {
+// up, returning nil, on a tree that grows past budget nodes. The decoder has no
+// use for comments, so they are kept only when comments says so.
+func expandAliases(n *yaml.Node, budget *int, comments bool) *yaml.Node {
 	for n.Kind == yaml.AliasNode {
 		n = n.Alias
 	}
@@ -289,11 +290,12 @@ func expandAliases(n *yaml.Node, budget *int) *yaml.Node {
 	}
 	copied := *n
 	copied.Anchor = ""
-	// The decoder has no use for them, and they need not survive being moved.
-	copied.HeadComment, copied.LineComment, copied.FootComment = "", "", ""
+	if !comments {
+		copied.HeadComment, copied.LineComment, copied.FootComment = "", "", ""
+	}
 	copied.Content = make([]*yaml.Node, len(n.Content))
 	for i, child := range n.Content {
-		if copied.Content[i] = expandAliases(child, budget); copied.Content[i] == nil {
+		if copied.Content[i] = expandAliases(child, budget, comments); copied.Content[i] == nil {
 			return nil
 		}
 	}
