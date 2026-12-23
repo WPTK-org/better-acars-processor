@@ -463,10 +463,9 @@ func UseNewRelicAt(t *testing.T, url string) {
 // the function that "stops the program".
 func UseShutdownContext(t *testing.T) context.CancelFunc {
 	t.Helper()
-	old := core.ShutdownContext
 	ctx, cancel := context.WithCancel(context.Background())
-	core.ShutdownContext = ctx
-	t.Cleanup(func() { core.ShutdownContext = old; cancel() })
+	restore := core.SetShutdown(ctx)
+	t.Cleanup(func() { restore(); cancel() })
 	return cancel
 }
 

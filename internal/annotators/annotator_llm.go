@@ -82,7 +82,13 @@ func stated(value string, shape *regexp.Regexp, message []string, wordPattern fu
 	return value
 }
 
-func airportWord(code string) string { return code }
+// A four-letter code is often written against digits, as in a leg number.
+func airportWord(code string) string {
+	if len(code) == 4 {
+		return "[0-9]*" + code + "[0-9]*"
+	}
+	return code
+}
 
 func runwayWord(runway string) string {
 	runway = strings.TrimPrefix(runway, "0")
@@ -102,8 +108,14 @@ func timeWord(at string) string { return "(?:ETA)?" + strings.ReplaceAll(at, ":"
 // part of any word.
 func statedAirports(origin, destination string, message []string) (string, string) {
 	from, to := strings.ToUpper(strings.TrimSpace(origin)), strings.ToUpper(strings.TrimSpace(destination))
-	if len(from) == len(to) && llmAirport.MatchString(from) && llmAirport.MatchString(to) && slices.Contains(message, from+to) {
-		return from, to
+	if len(from) == len(to) && llmAirport.MatchString(from) && llmAirport.MatchString(to) {
+		pair := regexp.MustCompile("^" + from + to + "$")
+		if len(from) == 4 {
+			pair = regexp.MustCompile("^[0-9]*" + from + to + "[0-9]*$")
+		}
+		if slices.ContainsFunc(message, pair.MatchString) {
+			return from, to
+		}
 	}
 	return stated(origin, llmAirport, message, airportWord), stated(destination, llmAirport, message, airportWord)
 }

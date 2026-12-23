@@ -5,21 +5,25 @@ package llmauth
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"strings"
+	"unicode"
 )
 
 // Authorizer adds to a request what shows who is asking.
 type Authorizer interface {
 	// Authorize signs req, whose body is body.
 	Authorize(ctx context.Context, req *http.Request, body []byte) error
-	// Invalidate drops anything kept, after the service refused it.
-	Invalidate()
+	// Invalidate drops what is kept of what was sent, after the service refused
+	// the request with the headers sent.
+	Invalidate(sent http.Header)
 }
 
 // TokenSource gives the key or token sent in a header.
 type TokenSource interface {
 	Token(ctx context.Context) (string, error)
-	Invalidate()
+	Invalidate(refused string)
 }
 
 // Header is the header a key or token is sent in.
@@ -53,16 +57,29 @@ func (h header) Authorize(ctx context.Context, req *http.Request, _ []byte) erro
 	return nil
 }
 
-func (h header) Invalidate() { h.source.Invalidate() }
+func (h header) Invalidate(sent http.Header) {
+	token := sent.Get(string(h.name))
+	if h.name == Bearer {
+		token = strings.TrimPrefix(token, "Bearer ")
+	}
+	h.source.Invalidate(token)
+}
 
 // None signs nothing, for a service that asks for no key.
 type None struct{}
 
 func (None) Authorize(context.Context, *http.Request, []byte) error { return nil }
-func (None) Invalidate()                                            {}
+func (None) Invalidate(http.Header)                                 {}
 
 // Key is a key that does not change.
 type Key string
 
-func (k Key) Token(context.Context) (string, error) { return string(k), nil }
-func (Key) Invalidate()                             {}
+// Token refuses a key that no header can hold, without repeating it.
+func (k Key) Token(context.Context) (string, error) {
+	if strings.ContainsFunc(string(k), unicode.IsControl) {
+		return "", errors.New("the APIKey holds a control character, such as a line break")
+	}
+	return string(k), nil
+}
+
+func (Key) Invalidate(string) {}

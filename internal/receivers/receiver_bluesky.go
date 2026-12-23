@@ -89,7 +89,7 @@ type BlueskySession struct {
 
 // xrpc calls a method of the server. body and result may be nil. A refusal
 // carries the server's name for it.
-func (b BlueskyReceiver) xrpc(method, token string, body, result any) (code string, err error) {
+func (b BlueskyReceiver) xrpc(ref *core.SendRef, method, token string, body, result any) (code string, err error) {
 	var reader io.Reader
 	if body != nil {
 		encoded, err := json.Marshal(body)
@@ -107,7 +107,7 @@ func (b BlueskyReceiver) xrpc(method, token string, body, result any) (code stri
 		}
 		verb, address, body, reader = http.MethodGet, address+"?"+query.Encode(), nil, nil
 	}
-	req, err := core.NewRequest(verb, address, reader)
+	req, err := core.NewRequestFor(ref, verb, address, reader)
 	if err != nil {
 		return "", err
 	}
@@ -134,11 +134,11 @@ func (b BlueskyReceiver) xrpc(method, token string, body, result any) (code stri
 }
 
 // login makes a new session. The lock is held.
-func (b BlueskyReceiver) login(session *BlueskySession) error {
+func (b BlueskyReceiver) login(ref *core.SendRef, session *BlueskySession) error {
 	if time.Now().Before(session.RefusedUntil) {
 		return session.refused
 	}
-	_, err := b.xrpc("com.atproto.server.createSession", "",
+	_, err := b.xrpc(ref, "com.atproto.server.createSession", "",
 		map[string]string{"identifier": b.Identifier, "password": b.AppPassword}, session)
 	if err != nil {
 		err = fmt.Errorf("logging in: %w", err)
@@ -164,29 +164,29 @@ func expired(code string, err error) bool {
 
 // do calls a method on the account's repository, logging in or renewing the
 // session as needed.
-func (b BlueskyReceiver) do(s *core.Store, method string, body map[string]any, result any) error {
+func (b BlueskyReceiver) do(ref *core.SendRef, s *core.Store, method string, body map[string]any, result any) error {
 	key := BlueskyKey{b.Service, b.Identifier, b.AppPassword}
 	session := core.Keep(s, key, func() *BlueskySession { return &BlueskySession{} })
 	session.lock.Lock()
 	defer session.lock.Unlock()
 	if session.Access == "" {
-		if err := b.login(session); err != nil {
+		if err := b.login(ref, session); err != nil {
 			return err
 		}
 	}
 	body["repo"] = session.DID
-	code, err := b.xrpc(method, session.Access, body, result)
+	code, err := b.xrpc(ref, method, session.Access, body, result)
 	if !expired(code, err) {
 		return err
 	}
-	if _, err := b.xrpc("com.atproto.server.refreshSession", session.Refresh, nil, session); err != nil {
-		if err := b.login(session); err != nil {
+	if _, err := b.xrpc(ref, "com.atproto.server.refreshSession", session.Refresh, nil, session); err != nil {
+		if err := b.login(ref, session); err != nil {
 			session.Access = ""
 			return err
 		}
 	}
 	body["repo"] = session.DID
-	_, err = b.xrpc(method, session.Access, body, result)
+	_, err = b.xrpc(ref, method, session.Access, body, result)
 	return err
 }
 
@@ -200,7 +200,7 @@ func (b BlueskyReceiver) Send(s *core.Store, d core.Delivery) (string, error) {
 	var posted struct {
 		URI string `json:"uri"`
 	}
-	err = b.do(s, "com.atproto.repo.createRecord", map[string]any{
+	err = b.do(d.Ref, s, "com.atproto.repo.createRecord", map[string]any{
 		"collection": blueskyPost,
 		"record": map[string]any{
 			"$type":     blueskyPost,
@@ -221,11 +221,11 @@ func (b BlueskyReceiver) Delete(s *core.Store, postID string) error {
 		return fmt.Errorf("%q is not a Bluesky record key", postID)
 	}
 	// deleteRecord succeeds also when there is nothing to delete.
-	if err := b.do(s, blueskyGetRecord, map[string]any{"collection": blueskyPost, "rkey": postID}, nil); err != nil {
+	if err := b.do(nil, s, blueskyGetRecord, map[string]any{"collection": blueskyPost, "rkey": postID}, nil); err != nil {
 		if strings.Contains(err.Error(), "RecordNotFound") {
 			return fmt.Errorf("post %s was not found: %w", postID, err)
 		}
 		return fmt.Errorf("looking for the post: %w", err)
 	}
-	return b.do(s, "com.atproto.repo.deleteRecord", map[string]any{"collection": blueskyPost, "rkey": postID}, nil)
+	return b.do(nil, s, "com.atproto.repo.deleteRecord", map[string]any{"collection": blueskyPost, "rkey": postID}, nil)
 }

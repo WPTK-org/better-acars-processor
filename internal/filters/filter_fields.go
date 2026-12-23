@@ -31,9 +31,6 @@ func (c FieldCondition) holds(m core.APMessage) (bool, error) {
 		return false, nil
 	}
 	have, isNumber := core.ToFloat(v)
-	if isNumber && unreported(c.Field, have) {
-		return false, nil
-	}
 	// A number is compared as a number: 136.950 is 136.95. Text stays text, as
 	// the addresses 00E100 and 00E200 are not the same.
 	_, isText := v.(string)
@@ -72,13 +69,6 @@ func (c FieldCondition) holds(m core.APMessage) (bool, error) {
 		return have <= want, nil
 	}
 	return false, fmt.Errorf("unknown operator %q", c.Op)
-}
-
-// unreported tells whether a field holds a signal level of 0, which is what a
-// message has when the decoder gave none.
-func unreported(field string, value float64) bool {
-	name := field[strings.LastIndexByte(field, '.')+1:]
-	return value == 0 && slices.Contains([]string{SignalField, "SignalLeveldBm", "SignaldBm", "SignalLevel"}, name)
 }
 
 // check reports a condition that cannot do what it says.
