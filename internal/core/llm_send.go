@@ -208,7 +208,11 @@ func judged(reply llmReply, err error) (llmReply, error) {
 
 // statusHint says what to check after a status.
 func statusHint(e LLMEndpoint, code int) string {
-	if hint := cmp.Or(llmProviders[e.Provider].hints[code], llmAuthMethods[e.Auth].hints[code]); hint != "" {
+	hints := llmProviders[e.Provider].hints
+	if e.cloudClaude() {
+		hints = claudeCloudHints[e.Provider]
+	}
+	if hint := cmp.Or(hints[code], llmAuthMethods[e.Auth].hints[code]); hint != "" {
 		return hint
 	}
 	switch {
