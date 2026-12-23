@@ -136,5 +136,6 @@ func TryOf(start time.Time, status int, err error) Try {
 		try.RetryAfter = limited.RetryAfter.Seconds()
 	}
 	try.Error = CleanRemoteText(err.Error())
+	try.Cause = CauseOf(err)
 	return try
 }

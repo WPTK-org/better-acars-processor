@@ -11,6 +11,10 @@ import (
 	"unicode"
 )
 
+// ErrNotSignedIn is a sign-in that is not there or has ended. The errors that
+// say so wrap it, so a caller can tell them without reading their words.
+var ErrNotSignedIn = errors.New("not signed in")
+
 // Authorizer adds to a request what shows who is asking.
 type Authorizer interface {
 	// Authorize signs req, whose body is body.

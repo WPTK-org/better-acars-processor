@@ -100,6 +100,8 @@ type Try struct {
 	OK     bool      `json:"ok"`
 	Status int       `json:"status,omitempty"`
 	Error  string    `json:"error,omitempty"`
+	// Cause is a short code for why it failed (see CauseOf), or empty.
+	Cause string `json:"cause,omitempty"`
 	// Seconds the service asked to wait.
 	RetryAfter float64 `json:"retryAfter,omitempty"`
 }

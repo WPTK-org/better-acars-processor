@@ -1,0 +1,125 @@
+package core_test
+
+import (
+	"context"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
+)
+
+type timeoutError struct{}
+
+func (timeoutError) Error() string   { return "made-up timeout" }
+func (timeoutError) Timeout() bool   { return true }
+func (timeoutError) Temporary() bool { return true }
+
+// Each made-up error is told by its type or its status, never by its words.
+func TestCauseOf(t *testing.T) {
+	dial := &url.Error{Op: "Post", URL: "http://models.example.test/v1", Err: &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}}
+	for name, tc := range map[string]struct {
+		err  error
+		want string
+	}{
+		"no error":               {nil, ""},
+		"refused connection":     {dial, core.CauseUnreachable},
+		"name does not resolve":  {&url.Error{Op: "Post", URL: "http://models.example.test", Err: &net.DNSError{Err: "made up", Name: "models.example.test", IsNotFound: true}}, core.CauseUnreachable},
+		"certificate":            {fmt.Errorf("Post: %w", x509.UnknownAuthorityError{}), core.CauseUnreachable},
+		"connection reset":       {&net.OpError{Op: "read", Err: syscall.ECONNRESET}, core.CauseUnreachable},
+		"deadline":               {fmt.Errorf("Post: %w", context.DeadlineExceeded), core.CauseTimeout},
+		"a network timeout":      {&url.Error{Op: "Post", Err: timeoutError{}}, core.CauseTimeout},
+		"a dial that timed out":  {&net.OpError{Op: "dial", Err: timeoutError{}}, core.CauseTimeout},
+		"401":                    {&core.StatusError{Method: "POST", Host: "a.example.test", Code: 401}, core.CauseRefused},
+		"403 with a hint":        {fmt.Errorf("%w: check the owner", &core.StatusError{Method: "POST", Host: "a.example.test", Code: 403}), core.CauseRefused},
+		"404 alone":              {&core.StatusError{Method: "POST", Host: "a.example.test", Code: 404}, ""},
+		"500":                    {&core.StatusError{Method: "POST", Host: "a.example.test", Code: 500}, ""},
+		"not signed in":          {fmt.Errorf("unable to sign in: %w", fmt.Errorf("%w: run it", llmauth.ErrNotSignedIn)), core.CauseSignIn},
+		"private address":        {fmt.Errorf("Post: %w", core.ErrBlockedAddress), core.CausePrivate},
+		"leaves the machine":     {core.ErrLeavesMachine, core.CausePrivate},
+		"an unknown error":       {errors.New("dial tcp: this text names a cause but the error is not one"), ""},
+		"a word that says 401":   {errors.New("the reply said 401 unauthorized"), ""},
+		"a cause set where made": {core.WithCause(errors.New("made up"), core.CauseModel), core.CauseModel},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := core.CauseOf(tc.err); got != tc.want {
+				t.Errorf("CauseOf(%v) = %q, want %q", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+// The line of an error is what it was before a cause was set on it.
+func TestWithCauseKeepsTheLine(t *testing.T) {
+	inner := errors.New("made up: line")
+	err := core.WithCause(inner, core.CauseModel)
+	if err.Error() != inner.Error() || !errors.Is(err, inner) {
+		t.Errorf("%q", err)
+	}
+	if core.WithCause(nil, core.CauseModel) != nil {
+		t.Error("a cause on no error is an error")
+	}
+}
+
+// A send try carries the cause, and a webhook that cannot be reached says what a model that cannot be reached says.
+func TestTryOfCarriesTheCause(t *testing.T) {
+	dead := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	address := dead.URL
+	dead.Close()
+	req, err := http.NewRequest(http.MethodPost, address, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, callErr := http.DefaultClient.Do(req)
+	if try := core.TryOf(time.Now(), 0, core.RedactError(callErr)); try.Cause != core.CauseUnreachable || try.Error == "" {
+		t.Errorf("%+v", try)
+	}
+	if try := core.TryOf(time.Now(), 0, &core.StatusError{Method: "POST", Host: "h.example.test", Code: 403}); try.Cause != core.CauseRefused {
+		t.Errorf("%+v", try)
+	}
+	if try := core.TryOf(time.Now(), 0, errors.New("made up")); try.Cause != "" {
+		t.Errorf("%+v", try)
+	}
+	if try := core.TryOf(time.Now(), 0, nil); try.Cause != "" {
+		t.Errorf("%+v", try)
+	}
+}
+
+// A model's own 404 is a cause only when the service says the model is unknown: a wrong base path answers 404 too.
+func TestModelTestCauseOf404(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		want string
+	}{
+		"the reply names the model": {`{"error":{"message":"The model made-up-model does not exist"}}`, core.CauseModel},
+		"the service's own code":    {`{"error":{"code":"model_not_found"}}`, core.CauseModel},
+		"a page that is not found":  {`<html>not found</html>`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testutil.LLMEnv(t, core.LLMSettings{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.ReadAll(r.Body)
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			t.Cleanup(server.Close)
+			err := core.TestLLMEndpoint(context.Background(), core.LLMEndpoint{URL: server.URL, Model: "made-up-model", MessageTextLeavesThisMachine: true})
+			if err == nil {
+				t.Fatal("no error")
+			}
+			if got := core.CauseOf(err); got != tc.want {
+				t.Errorf("%v: cause %q, want %q", err, got, tc.want)
+			}
+		})
+	}
+}
