@@ -59,12 +59,17 @@ func (File) Invalidate(string) {}
 
 var errRemotePath = errors.New("a network or device path is refused: keep the file on this machine")
 
-// checkPath refuses, before anything touches it, a path that starts as a UNC or
-// Windows device path does. Opening one on another machine hands it this
+// NetworkOrDevicePath tells a path that starts as a UNC or Windows device path
+// does, such as \\server\share. Opening one on another machine hands it this
 // account's sign-in.
-func checkPath(path string) error {
+func NetworkOrDevicePath(path string) bool {
 	slashed := strings.ReplaceAll(path, `\`, "/")
-	if strings.HasPrefix(slashed, "//") || strings.HasPrefix(slashed, "/??/") {
+	return strings.HasPrefix(slashed, "//") || strings.HasPrefix(slashed, "/??/")
+}
+
+// checkPath refuses such a path, before anything touches it.
+func checkPath(path string) error {
+	if NetworkOrDevicePath(path) {
 		return errRemotePath
 	}
 	return nil

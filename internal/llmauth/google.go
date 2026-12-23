@@ -166,13 +166,6 @@ func subjectTokenURL(address string) bool {
 	return u.Scheme == "https" || u.Scheme == "http" && local
 }
 
-// NetworkOrDevicePath tells a Windows share or device path, such as
-// \\server\share, from a file's. Opening a share signs in to its server.
-func NetworkOrDevicePath(path string) bool {
-	path = strings.ReplaceAll(path, `\`, "/")
-	return strings.HasPrefix(path, "//") || strings.HasPrefix(path, "/??/")
-}
-
 // repeatsName tells whether an object in data, which is JSON, has two names that
 // differ at most in case.
 func repeatsName(data []byte) bool {

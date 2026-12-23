@@ -174,7 +174,9 @@ variables, workload identity, managed identity, then the sign-in of developer
 tools such as `az login` (which runs `az` as a program). It is convenient on
 your own machine. For a server, name the one way you mean: errors are clearer,
 and nothing else is picked up by accident. `TenantID` narrows it to a tenant.
-Once one way has worked, the program stays with it until it restarts.
+Once one way has worked, the program stays with it until it restarts, so a
+certificate named by `AZURE_CLIENT_CERTIFICATE_PATH` is read once: restart after
+replacing it, or use `Auth: azure-certificate`, which reads the file again.
 
 ## Government and China clouds
 

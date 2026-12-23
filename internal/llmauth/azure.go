@@ -51,9 +51,10 @@ type AzureCredential struct {
 }
 
 // AzureToken gets tokens with client, one fetch at a time, as Cached calls it.
-// The credential is kept, so that the default chain stays with the identity it
-// first signed in as. A certificate's is made for each fetch instead, so that a
-// replaced file is read again.
+// The default chain's credential is kept once it has given a token, so that it
+// stays with the identity it first signed in as. The others are made for each
+// fetch: azidentity keeps a credential's tokens, so a kept one would give back
+// one the service refused, and a replaced file would not be read again.
 func AzureToken(c AzureCredential, client *http.Client) Fetch {
 	var kept azcore.TokenCredential
 	// Held while a PFX file is decoded.
@@ -65,14 +66,14 @@ func AzureToken(c AzureCredential, client *http.Client) Fetch {
 			if credential, err = c.credential(ctx, client, decoding); err != nil {
 				return "", 0, fmt.Errorf("cannot sign in to Entra ID: %w", err)
 			}
-			if c.Method != AzureClientCertificate {
-				kept = credential
-			}
 		}
 		start := time.Now()
 		token, err := credential.GetToken(ctx, policy.TokenRequestOptions{Scopes: []string{c.Scope}})
 		if err != nil {
 			return "", 0, azureError(ctx, c.Method, err)
+		}
+		if c.Method == AzureDefault {
+			kept = credential
 		}
 		return token.Token, token.ExpiresOn.Sub(start), nil
 	}

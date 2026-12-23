@@ -193,7 +193,9 @@ func leavesMachine(address, model string) bool {
 		return !localAddress(ip)
 	}
 	return slices.Contains(cloudHosts, host) || isAzureHost(host) || strings.HasSuffix(host, azureGatewayDomain) ||
-		strings.HasSuffix(host, ".googleapis.com")
+		strings.HasSuffix(host, ".googleapis.com") ||
+		// OpenAI's regional hosts, such as eu.api.openai.com.
+		strings.HasSuffix(host, ".api.openai.com")
 }
 
 // localAddress is this machine or a private network.

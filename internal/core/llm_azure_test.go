@@ -535,7 +535,7 @@ func TestAzureSecretsAndPaths(t *testing.T) {
 	for _, s := range f.Secrets() {
 		names = append(names, s.Name)
 	}
-	if got := strings.Join(names, " "); got != "URL APIKey Azure.ClientSecret Azure.CertificatePassword" {
+	if got := strings.Join(names, " "); got != "URL APIKey Azure.ClientSecret Azure.CertificatePassword SignIn: ClientSecret" {
 		t.Error(got)
 	}
 	dir := t.TempDir()
@@ -605,6 +605,25 @@ func TestAzureScope(t *testing.T) {
 	defer f.lock.Unlock()
 	if len(f.asked) != 0 {
 		t.Error("a token was asked for", f.asked)
+	}
+}
+
+// A refused token is not given again: the next one is asked of Entra ID.
+func TestAzureRefusedTokenIsReplaced(t *testing.T) {
+	f := newEntra(t)
+	fetch := llmauth.AzureToken(llmauth.AzureCredential{
+		Method: llmauth.AzureClientSecret, TenantID: tenant, ClientID: "made-up-app", ClientSecret: secret,
+		Scope: "https://ai.azure.com/.default",
+	}, core.NewIdentityClient(false))
+	for range 2 {
+		if _, _, err := fetch(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.lock.Lock()
+	defer f.lock.Unlock()
+	if len(f.asked) != 2 {
+		t.Errorf("%d token requests, want 2", len(f.asked))
 	}
 }
 
