@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   CAPPED_WORDS, CHANGES, RECORDING_PATH, byStep, changeCounts, failedWords, initialChange, isRowId, jobState, opRev, progressDone, progressWords, recordingView,
   ranSeconds, recordingOffNote, recordingSetting, recordingWaitsForApply, rowsQuery, sentenceParts, signed, sourceOf, sourceSpan, staleness, startError, stepInfo, turnOnError, turnOnOp,
@@ -22,7 +23,8 @@ const draftView = (over) => ({ rev: "D1", file: running.file, steps: running.ste
 const config = (draft) => ({ running, draft: draft === undefined ? draftView() : draft });
 
 test("the totals go to the by-step table by step id, running beside draft, with the change", () => {
-  const t = byStep(result(), config());
+  const labels = JSON.parse(readFileSync(new URL("../assets/labels.json", import.meta.url), "utf8"));
+  const t = byStep(result(), config(), labels);
   assert.equal(t.hasDraft, true);
   assert.deepEqual(t.rows.map((r) => r.id), ["s1", "s2", "s3", "s4"]);
   const s1 = t.rows[0];

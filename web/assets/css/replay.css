@@ -1,6 +1,5 @@
 /* Direction A: replay. The file line and Run replay, the sentence, then By step beside Messages. The trace, mark and
-   "Show more" rules the page shares with Messages come from messages.css, which this page links first
-   (shortcut: they move to shell.css when the pull request that owns the shared stylesheet lands). */
+   "Show more" rules the page shares with Messages come from shared.css and messages.css, which this page links first. */
 
 .r-body { display: grid; gap: var(--s3); }
 .r-source { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s1); font-size: var(--fs-dense); line-height: var(--lh-dense); }

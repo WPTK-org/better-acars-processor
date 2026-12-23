@@ -211,7 +211,7 @@ export function stepInfo(entry, labels) {
   const block = kind ? entry[kind] : null;
   const modules = modulesOf(block);
   const lower = kind.toLowerCase();
-  const title = traceTitle({ kind: lower, module: modules[0] || "" });
+  const title = traceTitle({ kind: lower, module: modules[0] || "" }, labels);
   const label = (option) => {
     const e = labels && labels.labels ? labels.labels[option] : null;
     return typeof e === "string" ? e : e && typeof e.label === "string" ? e.label : humanize(option);
