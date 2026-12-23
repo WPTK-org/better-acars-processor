@@ -9,7 +9,6 @@ import (
 	"math"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"time"
@@ -27,11 +26,7 @@ const authBodyMax = 1 << 10
 // nothing.
 func (h *Host) Auth() *Auth {
 	h.authOnce.Do(func() {
-		dir := h.opts.ConfigDir
-		if dir == "" {
-			dir = filepath.Dir(core.ConfigFilePath)
-		}
-		h.auth = OpenAuth(dir)
+		h.auth = OpenAuth(h.configDir())
 	})
 	return h.auth
 }

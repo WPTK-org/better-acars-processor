@@ -106,6 +106,9 @@ type Host struct {
 	authOnce sync.Once
 	auth     *Auth
 
+	// The raw lines of every run, in memory and, when it is on, in the recording.
+	rawLines *Lines
+
 	// The requests that may hold a token, which Close waits for. closing, under
 	// mu, refuses more.
 	tokens  sync.WaitGroup
@@ -120,7 +123,7 @@ type Host struct {
 // NewHost makes a Host that serves nothing yet.
 func NewHost(opts HostOptions) *Host {
 	life, stop := context.WithCancel(context.Background())
-	return &Host{opts: opts, state: RunStopped, records: NewRecordStore(time.Now()), hub: newEventHub(), lifeCtx: life, stopSignal: stop}
+	return &Host{opts: opts, state: RunStopped, records: NewRecordStore(time.Now()), hub: newEventHub(), rawLines: NewLines(), lifeCtx: life, stopSignal: stop}
 }
 
 // run is the current Runner, nil while none is up.
@@ -213,6 +216,7 @@ func (h *Host) Close() {
 	if h.profiler != nil {
 		_ = h.profiler.Close()
 	}
+	h.rawLines.Close()
 }
 
 // configError is a config the program cannot use, which ends it with
@@ -309,7 +313,7 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 	}
 	if err != nil {
 		log.Error(core.Attention("%s", err))
-		h.fail(errorLines(checked))
+		h.failStart(errorLines(checked))
 		return configError{err}
 	}
 	if core.DryRun {
@@ -319,10 +323,12 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 	log.Info(core.Content("%s", StartupSummary(h.opts.Interactive)))
 	// What the run before counted is not this run's.
 	resetRunCounters()
-	runner, err := startRunner(parent, h.opts.Interactive, h.records, id)
+	// Set here, for the run that follows: the recording outlives a run.
+	h.rawLines.Configure(h.recordingDir(), core.Settings.Recording.KeepMegabytes)
+	runner, err := startRunner(parent, h.opts.Interactive, h.records, h.rawLines, id)
 	if err != nil {
 		log.Error(core.Attention("unable to start: %s", err))
-		h.fail(hideEnvironment(data, checkErrorLines(err)))
+		h.failStart(hideEnvironment(data, checkErrorLines(err)))
 		return err
 	}
 	h.mu.Lock()
@@ -336,6 +342,15 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 
 // Fail records that no Run could be started, for State.
 func (h *Host) Fail(err error) { h.fail(checkErrorLines(err)) }
+
+// failStart is Fail for a start that did not get as far as running. Nothing
+// runs after it, so nothing is recorded: the recording is closed first, the one
+// a run before this left open as well as the one this start set, so that the
+// status Fail publishes already says it is off. What was recorded stays.
+func (h *Host) failStart(lines []string) {
+	h.rawLines.Configure(h.recordingDir(), 0)
+	h.fail(lines)
+}
 
 func (h *Host) fail(lines []string) {
 	h.mu.Lock()
@@ -383,6 +398,8 @@ func adjustLoaded(loaded *config.Loaded, dryRun bool) {
 	if dryRun {
 		// The configured database must not have messages marked processed.
 		s.Database.Enabled = false
+		// Nor may it write a recording.
+		s.Recording.KeepMegabytes = 0
 	}
 }
 
