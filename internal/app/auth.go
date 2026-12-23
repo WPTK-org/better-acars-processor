@@ -96,10 +96,14 @@ type Auth struct {
 	minFailure time.Duration // a failure is not answered sooner than this
 	hashes     atomic.Int64  // passwords hashed, for tests
 
-	mu        sync.Mutex
-	file      authFile
-	blocked   error // why auth.json cannot be used, nil when it can
-	proxies   []netip.Prefix
+	mu      sync.Mutex
+	file    authFile
+	blocked error // why auth.json cannot be used, nil when it can
+	proxies []netip.Prefix
+	// afterSave is a test hook, nil in production. It runs at the end of every
+	// successful change, under mu, with the trusted proxies just saved and the
+	// ones now held in memory.
+	afterSave func(saved, trusted []string)
 	sessions  map[[sha256.Size]byte]*session
 	code      string                // the setup code, empty when none is open
 	codeFails map[string]*codeTries // wrong codes by client key
@@ -509,13 +513,12 @@ func (a *Auth) ClientAddr(r *http.Request) netip.Addr {
 }
 
 // limitKey is the limiter bucket of a request, and whether the request is
-// local: from a loopback peer that carries no forwarding header, so it was not
-// relayed for someone else.
+// local (isLocal): from a loopback peer that carries no header a proxy adds, so
+// it was not relayed for someone else. A local request has a bucket of its own
+// that the global window does not hold and a setup lockout does not reach; the
+// bucket still limits it (see isLocal).
 func (a *Auth) limitKey(r *http.Request) (key string, local bool) {
-	peer, err := netip.ParseAddrPort(r.RemoteAddr)
-	local = err == nil && peer.Addr().Unmap().IsLoopback() &&
-		r.Header.Get("X-Forwarded-For") == "" && r.Header.Get("CF-Connecting-IP") == "" &&
-		r.Header.Get("Forwarded") == "" && r.Header.Get("X-Forwarded-Proto") == ""
+	local = isLocal(r)
 	key = clientKey(a.ClientAddr(r))
 	if local {
 		// A tunnel on this host also arrives from 127.0.0.1, so before any
@@ -541,17 +544,35 @@ func (a *Auth) AllowedHosts() []string {
 // SetAllowedHosts replaces the allowed names and stores them. A name is
 // lower-cased and has no port.
 func (a *Auth) SetAllowedHosts(hosts []string) error {
-	var clean []string
-	for _, given := range hosts {
-		host := NormalizeHost(given)
+	clean, bad, ok := cleanHosts(hosts)
+	if !ok {
+		return fmt.Errorf("%q: %w", bad, errBadHost)
+	}
+	return a.update(func(f *authFile) { f.AllowedHosts = clean })
+}
+
+// cleanHosts normalises and de-duplicates host names. When one is not a name
+// it returns that one as given, and ok false.
+func cleanHosts(given []string) (clean []string, bad string, ok bool) {
+	for _, g := range given {
+		host := NormalizeHost(g)
 		if host == "" {
-			return fmt.Errorf("%q: %w", given, errBadHost)
+			return nil, g, false
 		}
 		if !slices.Contains(clean, host) {
 			clean = append(clean, host)
 		}
 	}
-	return a.update(func(f *authFile) { f.AllowedHosts = clean })
+	return clean, "", true
+}
+
+// proxyStrings writes prefixes the way auth.json keeps them.
+func proxyStrings(prefixes []netip.Prefix) []string {
+	out := make([]string, len(prefixes))
+	for i, p := range prefixes {
+		out[i] = p.String()
+	}
+	return out
 }
 
 // TrustedProxies are the addresses and ranges whose forwarding headers are
@@ -569,17 +590,7 @@ func (a *Auth) SetTrustedProxies(proxies []string) error {
 	if err != nil {
 		return err
 	}
-	clean := make([]string, len(prefixes))
-	for i, p := range prefixes {
-		clean[i] = p.String()
-	}
-	if err := a.update(func(f *authFile) { f.TrustedProxies = clean }); err != nil {
-		return err
-	}
-	a.mu.Lock()
-	a.proxies = prefixes
-	a.mu.Unlock()
-	return nil
+	return a.update(func(f *authFile) { f.TrustedProxies = proxyStrings(prefixes) })
 }
 
 // MetricsTokenHash is the SHA-256 of the metrics token, nil when there is
@@ -616,19 +627,32 @@ func (a *Auth) CheckMetricsToken(token string) bool {
 }
 
 // update changes the file's contents and stores them; the change is dropped if
-// storing fails. Nothing is stored while the file is blocked.
+// storing fails. Nothing is stored while the file is blocked. The trusted
+// proxies in memory follow the file, in the same critical section.
 func (a *Auth) update(change func(*authFile)) error {
+	return a.updateChecked(func(f *authFile) error { change(f); return nil })
+}
+
+// updateChecked is update for a change that may refuse, with the file as it is
+// at that moment: the refusal stores nothing.
+func (a *Auth) updateChecked(change func(*authFile) error) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.blocked != nil {
 		return a.blocked
 	}
 	next := a.file
-	change(&next)
+	if err := change(&next); err != nil {
+		return err
+	}
 	if err := a.saveLocked(next); err != nil {
 		return err
 	}
 	a.file = next
+	a.proxies, _ = parseProxies(next.TrustedProxies) // written by this program, so valid
+	if a.afterSave != nil {
+		a.afterSave(slices.Clone(next.TrustedProxies), proxyStrings(a.proxies))
+	}
 	return nil
 }
 
@@ -653,7 +677,7 @@ func parseProxies(proxies []string) ([]netip.Prefix, error) {
 // for anything that is not an address or a plain name.
 func NormalizeHost(host string) string {
 	host = strings.ToLower(strings.TrimSpace(host))
-	if name, _, err := net.SplitHostPort(host); err == nil {
+	if name, port, err := net.SplitHostPort(host); err == nil && port != "" && strings.Trim(port, "0123456789") == "" {
 		host = name
 	}
 	host = strings.TrimSuffix(strings.Trim(host, "[]"), ".")

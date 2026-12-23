@@ -860,9 +860,12 @@ func Fix(tail string, seconds int, latitude, longitude float64) core.APMessage {
 func GetTrack(t *testing.T, path string) (int, map[string]any) {
 	t.Helper()
 	w := httptest.NewRecorder()
-	host := app.NewHost(app.HostOptions{})
+	dir := t.TempDir()
+	host := app.NewHost(app.HostOptions{ConfigDir: dir})
 	host.Attach(&app.Runner{Feed: &app.MessageFeed{}, Tracks: core.Settings.HTTPServer.Tracks})
-	host.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+	r := httptest.NewRequest(http.MethodGet, path, nil)
+	r.AddCookie(SignIn(t, host, dir))
+	host.Handler().ServeHTTP(w, r)
 	var body map[string]any
 	if w.Code == http.StatusOK {
 		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
@@ -870,6 +873,28 @@ func GetTrack(t *testing.T, path string) (int, map[string]any) {
 		}
 	}
 	return w.Code, body
+}
+
+// SignIn sets a password on the Host, whose login files are in dir, and returns the cookie of the session that does it, for a
+// test of a route that needs a session. The Host used by a request must be
+// "example.com", the one httptest gives, which setup then allows.
+func SignIn(t *testing.T, host *app.Host, dir string) *http.Cookie {
+	t.Helper()
+	host.Auth() // makes the setup code
+	handler := host.Handler()
+	code, err := os.ReadFile(filepath.Join(dir, "setup-code.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]string{"code": strings.TrimSpace(string(code)), "password": "made-up password for tests"})
+	r := httptest.NewRequest(http.MethodPost, "/api/setup", strings.NewReader(string(body)))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code != http.StatusNoContent || len(w.Result().Cookies()) == 0 {
+		t.Fatalf("setup: %d %s", w.Code, w.Body)
+	}
+	return w.Result().Cookies()[0]
 }
 
 func TrackDB(t *testing.T) {
