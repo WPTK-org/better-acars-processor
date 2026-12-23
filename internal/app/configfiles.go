@@ -142,9 +142,9 @@ func (h *Host) load(running []byte, gen uint64) (changed bool) {
 	f.loaded, f.gen, f.data, f.table = true, gen, nil, nil
 	f.refuse("", false)
 	path := h.draftPath()
-	f.stamp = stampOf(path)
 	diskLock.RLock()
 	defer diskLock.RUnlock()
+	f.stamp = stampOf(path)
 	file, err := os.Open(path)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
