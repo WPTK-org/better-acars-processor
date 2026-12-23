@@ -131,7 +131,7 @@ func airframesDecoding(label string, result AirframesResult) (decoding, bool) {
 	var lines []string
 	for _, item := range result.Formatted.Items {
 		// A checksum says nothing about the flight.
-		if item.Value == nil || strings.Contains(item.Type, "checksum") {
+		if item.Value == nil || item.Value == "" || strings.Contains(item.Type, "checksum") {
 			continue
 		}
 		lines = append(lines, fmt.Sprintf("%s: %v", item.Label, item.Value))

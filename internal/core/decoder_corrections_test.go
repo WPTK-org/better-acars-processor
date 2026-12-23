@@ -3,10 +3,12 @@ package core_test
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/WPTK-org/better-acars-processor/v3/decoder"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
@@ -107,6 +109,18 @@ func TestBlankTime(t *testing.T) {
 	hasNoTime(t, "44", "00POS01,N30300W081450,350,KAAA,KBBB,0101,,0130,005.0", "", "Message Timestamp")
 }
 
+// A time that is none leaves no line without a value.
+func TestNoEmptyLine(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	const gate = "QUXXXXXXX~1GATE ASSIGN\r\nXX0001/01 KAAA KBBB\r\nGATE A1\r\nEON "
+	if text := core.GetAPMessageCommonFieldAsString(said("RA", gate+"0203Z"), "TranslatedText"); !strings.Contains(text, "Estimated On Time: 02:03") {
+		t.Errorf("the message is not read: %s", text)
+	}
+	if text := core.GetAPMessageCommonFieldAsString(said("RA", gate+"1275Z"), "TranslatedText"); !strings.Contains(text, "A1") || strings.Contains(text, "On Time") {
+		t.Error(text)
+	}
+}
+
 // hasNoTime checks that neither the field nor the words say the time.
 func hasNoTime(t *testing.T, label, text, field, words string) {
 	t.Helper()
@@ -204,9 +218,9 @@ func TestCorrectionsAreNeeded(t *testing.T) {
 		if start, ok := strings.CutSuffix(text, "<crc>"); ok {
 			text = start + fmt.Sprintf("%04X", core.CRCGenibus(start))
 		}
-		decoder, lines, err := core.AirframesSays(c.label, text)
-		if err != nil || decoder != c.decoder {
-			t.Errorf("%q is read by %q (%v), not %q", text, decoder, err, c.decoder)
+		name, lines, err := core.AirframesSays(c.label, text)
+		if err != nil || name != c.decoder {
+			t.Errorf("%q is read by %q (%v), not %q", text, name, err, c.decoder)
 			continue
 		}
 		for _, wrong := range c.wrong {
@@ -215,9 +229,27 @@ func TestCorrectionsAreNeeded(t *testing.T) {
 			}
 		}
 	}
-	for _, decoder := range core.AirframesCorrected() {
-		if !needed[decoder] {
-			t.Errorf("no message here shows that the correction of %s is needed", decoder)
+	for _, name := range core.AirframesCorrected() {
+		if !needed[name] {
+			t.Errorf("no message here shows that the correction of %s is needed", name)
+		}
+	}
+}
+
+// The same for the check of times that build.mjs adds to the decoder (693).
+func TestTimeCheckIsNeeded(t *testing.T) {
+	check := regexp.MustCompile(`(?m)^ *if \(!/\^.*/\.test\(time\)\) return NaN;\n`)
+	if n := len(check.FindAllString(decoder.Bundle, -1)); n != 2 {
+		t.Fatalf("%d checks of times in the bundle, want 2", n)
+	}
+	original, err := core.NewAirframesDecoder(check.ReplaceAllString(decoder.Bundle, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"00POS01,N30300W081450,350,KAAA,KBBB,0101,0102,,005.0", "00ETA01,N30300W081450,350,KAAA,KBBB,0101,010203,,005.0"} {
+		answer, err := original.Call("44", text)
+		if err != nil || !strings.Contains(answer, `"00:00:00"`) {
+			t.Errorf("%q no longer has an arrival at midnight (%v): is the check in build.mjs still needed? %s", text, err, answer)
 		}
 	}
 }
