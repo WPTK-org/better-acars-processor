@@ -1822,11 +1822,20 @@ REPLAY_LAYOUT_JS = """() => {
         const lines = box(c).height / parseFloat(getComputedStyle(c).lineHeight);
         if (lines > 4.05) out.tallCaptions.push(Math.round(lines * 10) / 10);
     }
+    // A count is never broken. On a phone the words after it may go to a second line; nothing may run out of its cell.
     out.wrappedNumbers = [];
-    for (const m of document.querySelectorAll('.r-bystep td.num .mark, .r-bystep td.num .r-n')) {
+    const whole = window.innerWidth < 768 ? '.r-bystep td.num .r-n' : '.r-bystep td.num .mark, .r-bystep td.num .r-n';
+    for (const m of document.querySelectorAll(whole)) {
         const lines = box(m).height / parseFloat(getComputedStyle(m).lineHeight);
         if (lines > 1.6) out.wrappedNumbers.push(m.textContent.trim().slice(0, 30));
     }
+    out.spilled = [];
+    for (const m of document.querySelectorAll('.r-bystep td.num .mark, .r-bystep td.num .r-n, .r-table td .ui-mark-at')) {
+        const cell = m.closest('td');
+        if (box(m).right > box(cell).right + 1) out.spilled.push(m.textContent.trim().slice(0, 30));
+    }
+    // "at step 3" is never broken word by word.
+    out.brokenAt = [...document.querySelectorAll('.r-table td .ui-mark-at')].filter((m) => box(m).height / parseFloat(getComputedStyle(m).lineHeight) > 1.6).length;
     return out;
 }"""
 
@@ -1887,6 +1896,8 @@ def replay_layout(h, rep, area):
                 h.check(area, f"{label}: the step's name has at least 120 px", m["stepWidth"] >= 120, f"{m['stepWidth']} px")
             h.check(area, f"{label}: no caption is taller than four lines", not m["tallCaptions"], str(m["tallCaptions"]))
             h.check(area, f"{label}: no count or mark in the totals is broken over lines", not m["wrappedNumbers"], "; ".join(m["wrappedNumbers"][:3]))
+            h.check(area, f"{label}: no count, mark or step place runs out of its cell", not m["spilled"], "; ".join(m["spilled"][:3]))
+            h.check(area, f"{label}: 'at step n' is never broken over lines", m["brokenAt"] == 0, str(m["brokenAt"]))
             if width in (1280, 390):
                 h.shot(page, f"replay-large-{theme}-{width}")
             # The state in which a header covers a row: the rows scrolled so that the open row starts at the region's top.

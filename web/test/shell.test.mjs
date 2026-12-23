@@ -153,7 +153,7 @@ test("the shell has one gate for every page script, and Pipeline, Messages and S
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../assets/js/shell.js", import.meta.url), "utf8");
   assert.match(src, /whenReleased\(store, shell\)\.then\(resolveReady\)/);
-  for (const page of ["pipeline", "messages", "settings"]) {
+  for (const page of ["pipeline", "messages", "settings", "replay"]) {
     const text = readFileSync(new URL("../assets/js/" + page + ".js", import.meta.url), "utf8");
     assert.match(text, /await ready;/, page + " waits for ready");
     assert.doesNotMatch(text, /signedIn|whenReleased/, page + " has no gate of its own");
