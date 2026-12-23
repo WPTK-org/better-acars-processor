@@ -207,6 +207,8 @@ export function traceRow(row, labels) {
       ok: !!t.ok,
       status: t.status == null ? null : t.status,
       error: t.error || "",
+      // The plain sentence for the cause the program named, from labels.causes, or "".
+      cause: (labels && labels.causes && t.cause && labels.causes[t.cause]) || "",
       retryAfter: t.retryAfter || 0,
     }));
   }

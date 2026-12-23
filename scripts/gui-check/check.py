@@ -2862,6 +2862,11 @@ def check_messages(h):
                 open_row(o, "N00021")
                 o.audit("-open")
                 o.check("its trace shows the send row as held with its try", o.page.locator('.m-panel li[data-result="held"]').count() == 1 and o.page.locator(".m-panel .ui-tries tbody tr").count() >= 1 and o.page.locator(".m-panel .ui-tries .ui-fail").count() >= 1)
+                # The webhook's port refuses the connection: the Reply cell says so in a sentence, the program's line is muted under it.
+                fail = o.page.locator(".m-panel .ui-tries .ui-fail").first
+                o.check("a try that could not connect says so in a sentence, with the program's line under it in muted text",
+                        "The program cannot reach the address. Check the address, and that the service is running." in fail.inner_text()
+                        and fail.locator(".ui-try-line").count() == 1 and "Post" in fail.locator(".ui-try-line").inner_text(), fail.inner_text())
         # A program with a time zone set: a time is in that zone with UTC in brackets, and one from an earlier day has its date.
         zoned = second_harness(h, "messages-z", services.config(timezone="America/New_York"))
         zoned.program.send_udp(acars_line(".N00031", "XX0031", "MADE UP ZONE REPORT"))
@@ -3145,7 +3150,7 @@ def check_llm(h):
                 page.locator(".ui-llm-result[data-state='failed']").wait_for(timeout=20000)
                 said = result.locator(".ui-llm-said > span").inner_text().strip()
                 detail = result.locator(".ui-llm-detail")
-                h.check(area, "with the service gone the main line is plain words, with an icon", said == "The program cannot reach the address of the model. Check the address, and that the service is running." and result.locator("svg").count() == 1, said)
+                h.check(area, "with the service gone the main line is plain words, with an icon", said == "The program cannot reach the address. Check the address, and that the service is running." and result.locator("svg").count() == 1, said)
                 h.check(area, "and the program's own line is the muted detail under it", detail.count() == 1 and "muted" in detail.get_attribute("class") and detail.inner_text().strip() != "" and detail.inner_text().strip() not in said, detail.inner_text() if detail.count() else "")
                 h.shot(page, "llm-test-failed")
             # The step changes: the line goes. Then a change that is not applied turns the button off, with the reason.

@@ -125,6 +125,8 @@ function triesTable(r) {
   const reply = (a) => {
     if (a.ok) return a.status != null ? String(a.status) : "Sent";
     const what = [a.status != null ? String(a.status) : "", a.error].filter(Boolean).join(" · ");
+    // With a cause: the sentence is the main text and the program's line is muted detail under it.
+    if (a.cause) return h("span", null, icon("alert"), a.cause, what ? h("span", { class: "ui-trace-detail ui-try-line" }, what) : null);
     return h("span", null, icon("alert"), what || "No reply");
   };
   const t = h(

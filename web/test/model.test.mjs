@@ -85,6 +85,17 @@ test("a trace row of each kind, with notreached and unchecked", () => {
   assert.equal(send.tries[1].status, null);
 });
 
+test("a send try carries the sentence of the cause the program named, and none for a cause it did not name or this page does not know", () => {
+  const words = { causes: { unreachable: "The program cannot reach the address. Check it." } };
+  const send = (tries) => traceRow({ stepId: "s5", kind: "send", module: "WebHookReceiver", result: "failed", tries }, words).tries.map((t) => t.cause);
+  const at = "2026-12-22T13:14:19Z";
+  assert.deepEqual(
+    send([{ at, ok: false, error: "a made-up line, dial tcp", cause: "unreachable" }, { at, ok: false, error: "dial tcp: made up" }, { at, ok: false, cause: "made-up" }, { at, ok: true }]),
+    ["The program cannot reach the address. Check it.", "", "", ""],
+  );
+  assert.deepEqual(traceRow({ stepId: "s5", kind: "send", module: "WebHookReceiver", result: "failed", tries: [{ at, ok: false, cause: "unreachable" }] }, null).tries.map((t) => t.cause), [""]);
+});
+
 test("a reason uses the labels.json template, then the condition's label, and never the option's key", () => {
   const row = { option: "MinTextLength", detail: "shorter than 20 characters" };
   assert.deepEqual(filterReason(row, { reasons: { MinTextLength: "{detail}" } }), { label: "", reason: "Shorter than 20 characters" });
