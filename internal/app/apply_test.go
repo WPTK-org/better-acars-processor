@@ -332,6 +332,9 @@ func TestApplyRefusesWhenWaiting(t *testing.T) {
 	if job := a.job(); job["state"] != "done" {
 		t.Fatalf("job = %v", job)
 	}
+	if n := a.e.host.Status().Counts.WaitingDelayed; n != 0 {
+		t.Errorf("%d sends are still waiting after the restart that dropped them", n)
+	}
 }
 
 // sendLine puts a made-up message into the run.
@@ -360,7 +363,7 @@ func TestApplyFileChanged(t *testing.T) {
 	a := newApplyEnv(t, secretConfig)
 	a.ok(setDebug)
 	drafted := a.draftText()
-	edited := strings.Replace(secretConfig, "LogLevel: warn", "LogLevel: error", 1) + "# a hand edit\n"
+	edited := strings.Replace(strings.Replace(secretConfig, "LogLevel: warn", "LogLevel: error", 1), "made-up-secret-value", "made-up-other-secret", 1) + "# a hand edit\n"
 	if err := os.WriteFile(a.path, []byte(edited), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +374,7 @@ func TestApplyFileChanged(t *testing.T) {
 	if w.Code != http.StatusConflict || errorCode(t, w) != "file_changed" {
 		t.Fatalf("apply: %d %s", w.Code, w.Body)
 	}
-	if strings.Contains(w.Body.String(), "made-up-secret-value") {
+	if strings.Contains(w.Body.String(), "made-up-secret-value") || strings.Contains(w.Body.String(), "made-up-other-secret") {
 		t.Errorf("a secret is in the answer: %s", w.Body)
 	}
 	diff := jsonBody(t, w)["diff"].([]any)
@@ -511,7 +514,7 @@ func TestOpsRefusedWhileApplying(t *testing.T) {
 			t.Errorf("%s while applying: %d %s", name, w.Code, w.Body)
 		}
 	}
-	// Checking is only reading.
+	// The draft was taken at stage 3, so there is nothing left to check.
 	wantStatus(t, a.do("POST", "/api/draft/check", "{}"), http.StatusNotFound)
 	close(release)
 	if job := a.job(); job["state"] != "done" {
@@ -618,10 +621,11 @@ func TestJobsRefusedInInteractiveMode(t *testing.T) {
 	d := &draftEnv{t: t, e: e, cookie: e.setUp()}
 	useConfigFile(t, e, applyConfig)
 	for _, path := range []string{"/api/apply", "/api/restore", "/api/reload"} {
-		w := d.do("POST", path, `{"rev":"x"}`)
-		if path != "/api/apply" {
-			w = d.do("POST", path, "{}")
+		body := "{}"
+		if path == "/api/apply" {
+			body = `{"rev":"x"}`
 		}
+		w := d.do("POST", path, body)
 		if w.Code != http.StatusConflict || errorCode(t, w) != "readonly" || jsonBody(t, w)["reason"] != "reading standard input" {
 			t.Errorf("%s: %d %s", path, w.Code, w.Body)
 		}
