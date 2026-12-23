@@ -106,46 +106,20 @@ var (
 	llmPossibly         = []string{"IF", "MAY", "MIGHT", "COULD", "POSSIBLE", "POSSIBLY"}
 )
 
-// The automatic reports whose fields are known. An arrival time in one is HHMMSS
-// or ends in N, which elsewhere cannot be told from a day and time.
-var (
-	// The last two fields: the arrival time and the destination.
-	llmPositionReport = regexp.MustCompile(`^\s*POSN [^\n]*,\s*([0-9]{6}),\s*([A-Z]{4})\s*$`)
-	// The destination follows DT.
-	llmProgressDestination = regexp.MustCompile(`^\s*PRG/.*?DT([A-Z]{3,4}),`)
-	// After it: runway, fuel, arrival time.
-	llmProgressReport = regexp.MustCompile(`^\s*PRG/.*?DT[A-Z]{3,4},\s*[0-9]{2}[LRCO]?,\s*[0-9]+,\s*([0-9]{6})\b`)
-	// Label 14: the destination and arrival time follow three yes or no fields.
-	llmStatusReport = regexp.MustCompile(`^\s*[0-9],[^,]*,[^,]*,[YN],[YN],[YN],([A-Z]{4}),([0-9]{6}),`)
-	// Day and time, day and origin, destination, and at times the arrival.
-	llmDatedHeader = regexp.MustCompile(`^\s*[0-9]{6} [0-9]{2}([A-Z]{3}) ([A-Z]{3})\b(?: ([0-9]{4})N[A-Z]?[ \t]*(?:\r?\n|$))?`)
-	// The destination after AD or DS, and after OS at the start.
-	llmDestinationField = regexp.MustCompile(`/(?:AD|DS) ([A-Z]{4})\b|^\s*OS ([A-Z]{4})\s*/`)
-)
+// The destination after AD or DS, and after OS at the start, which the decoders
+// do not take for one in every message.
+var llmDestinationField = regexp.MustCompile(`/(?:AD|DS) ([A-Z]{4})\b|^\s*OS ([A-Z]{4})\s*/`)
 
-// reportFields are the origin, destination and arrival time, as HHMM, of a known
-// report.
-func reportFields(message string) (origin, destination, arrival string) {
-	message = strings.ToUpper(message)
-	if m := llmPositionReport.FindStringSubmatch(message); m != nil {
-		return "", m[2], m[1][:4]
-	}
-	if m := llmStatusReport.FindStringSubmatch(message); m != nil {
-		return "", m[1], m[2][:4]
-	}
-	if m := llmDatedHeader.FindStringSubmatch(message); m != nil {
-		return m[1], m[2], m[3]
-	}
-	if m := llmDestinationField.FindStringSubmatch(message); m != nil {
+// reportFields are the origin, destination, runway to land on and arrival time,
+// as HHMM, that the decoders read in a report.
+func reportFields(label, message string) (origin, destination, runway, arrival string) {
+	decoded := core.TextFields(label, message)
+	field := func(name string) string { return core.GetAPMessageCommonFieldAsString(decoded, name) }
+	destination = field("DestinationAirport")
+	if m := llmDestinationField.FindStringSubmatch(strings.ToUpper(message)); m != nil && destination == "" {
 		destination = m[1] + m[2]
 	}
-	if m := llmProgressReport.FindStringSubmatch(message); m != nil {
-		arrival = m[1][:4]
-	}
-	if m := llmProgressDestination.FindStringSubmatch(message); m != nil {
-		destination = m[1]
-	}
-	return "", destination, arrival
+	return field("DepartureAirport"), destination, field("ArrivalRunway"), field("ETA")
 }
 
 // markedAirport returns value in upper case if a word of marks comes just before
@@ -234,8 +208,9 @@ func statedDestination(value string, message []string, report string) string {
 }
 
 // Clean makes every text safe to pass on, keeps the number in range and drops
-// an extracted value that does not look right or is not in the message.
-func (a *LLMAnswer) Clean(message string) {
+// an extracted value that does not look right, or that the message neither says
+// nor gives in a report we can read.
+func (a *LLMAnswer) Clean(label, message string) {
 	a.ModelFeedbackText = core.CleanReply(a.ModelFeedbackText, 500, true)
 	a.ProcessedText = core.CleanReply(a.ProcessedText, core.LLMMaxInputChars, true)
 	a.Summary = core.CleanReply(a.Summary, 200, false)
@@ -243,7 +218,7 @@ func (a *LLMAnswer) Clean(message string) {
 	a.Translation = core.CleanReply(a.Translation, core.LLMMaxInputChars, true)
 	e := &a.Extracted
 	said := wordsOf(message)
-	origin, destination, arrival := reportFields(message)
+	origin, destination, runway, arrival := reportFields(label, message)
 	from, to := strings.ToUpper(strings.TrimSpace(e.Origin)), strings.ToUpper(strings.TrimSpace(e.Destination))
 	if routePair(from, to, message) {
 		e.Origin, e.Destination = from, to
@@ -255,7 +230,11 @@ func (a *LLMAnswer) Clean(message string) {
 		}
 		e.Destination = statedDestination(e.Destination, said, destination)
 	}
-	e.Runway = stated(e.Runway, llmRunway, said, runwayWord)
+	if at := strings.ToUpper(strings.TrimSpace(e.Runway)); runway != "" && strings.TrimPrefix(at, "0") == strings.TrimPrefix(runway, "0") {
+		e.Runway = runway
+	} else {
+		e.Runway = stated(e.Runway, llmRunway, said, runwayWord)
+	}
 	e.Gate = stated(e.Gate, llmGate, said, gateWord)
 	at := strings.TrimSpace(e.EstimatedArrival)
 	if !llmTime.MatchString(at) || strings.ReplaceAll(at, ":", "") != arrival {
@@ -296,6 +275,7 @@ func (a LLMAnnotator) Annotate(s *core.Store, m core.APMessage) (core.APMessage,
 		System:    core.LLMSystem(a.LLMEndpoint, prompts.Annotate, prompts.AnnotateReply),
 		Label:     core.GetAPMessageCommonFieldAsString(m, "Label"),
 		Text:      text,
+		Decoded:   core.GetAPMessageCommonFieldAsString(m, "TranslatedText"),
 		Name:      "annotation",
 		Schema:    llmAnswerSchema,
 		MaxTokens: 1536,
@@ -307,7 +287,7 @@ func (a LLMAnnotator) Annotate(s *core.Store, m core.APMessage) (core.APMessage,
 		}
 		return m, err
 	}
-	answer.Clean(text)
+	answer.Clean(core.GetAPMessageCommonFieldAsString(m, "Label"), text)
 	if answer == (LLMAnswer{}) {
 		return m, nil
 	}
