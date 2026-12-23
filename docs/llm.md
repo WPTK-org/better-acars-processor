@@ -53,7 +53,7 @@ to keep what a person wrote or would care to read and to drop routine reports an
 position pings, and its verdicts were compared with an answer key built by a
 larger model.
 
-| Model tested | Verdicts that matched | Typical time, filter / annotator | Per 1,000 messages, both |
+| Model tested | Verdicts that matched | Typical time, filter / annotator | Per 1,000 messages sent to the model, both jobs |
 |---|---|---|---|
 | Claude Haiku 5.5 | 98.1% | 1 s / 4 s | $0.53 |
 | Claude Sonnet 5.6 | 99.6% | 1 s / 4 s | $10.60 |

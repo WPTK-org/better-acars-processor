@@ -2898,7 +2898,7 @@
         },
         "Model": {
           "type": "string",
-          "description": "Model to use, by the service's name for it. A small, fast model such as Claude Haiku or its equivalent from other providers is enough to filter and annotate: docs/llm.md has measured accuracy and cost.",
+          "description": "Model to use, by the service's name for it. A small, fast model such as Claude Haiku or its equivalent from other providers is enough to filter and annotate: docs/llm.md has accuracy and cost measured with Claude and one local model; other providers' equivalents are expected to do as well, not measured.",
           "examples": [
             "qwen3:8b"
           ]
@@ -3182,7 +3182,7 @@
         },
         "Model": {
           "type": "string",
-          "description": "Model to use, by the service's name for it. A small, fast model such as Claude Haiku or its equivalent from other providers is enough to filter and annotate: docs/llm.md has measured accuracy and cost.",
+          "description": "Model to use, by the service's name for it. A small, fast model such as Claude Haiku or its equivalent from other providers is enough to filter and annotate: docs/llm.md has accuracy and cost measured with Claude and one local model; other providers' equivalents are expected to do as well, not measured.",
           "examples": [
             "qwen3:8b"
           ]
