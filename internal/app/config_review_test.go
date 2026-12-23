@@ -447,7 +447,7 @@ func TestSessionIsNotToldThePathOfTheFolder(t *testing.T) {
 		wantStatus(t, w, http.StatusOK)
 		check := jsonBody(t, w)["check"].(map[string]any)
 		lines := check["lines"].([]any)
-		if len(lines) != 1 || !strings.HasPrefix(lines[0].(string), "error: The draft is not valid YAML at line ") || !strings.HasSuffix(lines[0].(string), ".") {
+		if len(lines) != 1 || !strings.HasPrefix(lines[0].(string), "error: config.draft.yaml is not valid YAML at line ") || !strings.HasSuffix(lines[0].(string), ".") {
 			t.Errorf("lines %q", lines)
 		}
 	})
