@@ -189,6 +189,12 @@ address in `URL`.
         UserPrompt: Is a person writing about a problem on board?
 ```
 
+**Do not use `openclaw` if you can ask the model server behind it.** Radio text
+is untrusted and anyone can transmit it, it could trick an agent that has tools,
+and OpenClaw's endpoint gives operator-level control.
+[docs/ai-openclaw.md](ai-openclaw.md) shows how to find the model server in
+OpenClaw's config and point the program at it.
+
 A hosted service needs `MessageTextLeavesThisMachine: true` and a key. A `URL`
 you set is used in place of the provider's own. These notes come from the
 services' documentation and have not been tried against the services; a refused
@@ -207,6 +213,7 @@ request is logged with a hint.
 | `xai` | xAI | `https://api.grok.com/v1` | No `reasoning_effort` unless you set it |
 | `meta` | Meta | `https://api.meta.ai/v1` | No `reasoning_effort` unless you set it, and `none` is never sent |
 | `deepseek` | DeepSeek | `https://api.deepseek.com` | It takes no schema, so the schema is put in the instructions. `max_tokens` is sent |
+| `openclaw` | [OpenClaw](ai-openclaw.md) (**not recommended**) | `http://127.0.0.1:18789/v1` | `Model` is an agent. The schema is also put in the instructions. No `reasoning_effort` |
 
 `azure`, `vertex` and `bedrock` sign in here with a key or a token file only.
 
