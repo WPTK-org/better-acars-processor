@@ -11,9 +11,10 @@ import (
 // A setting tagged sendsto:"true" says where something is sent: an address, a
 // host, a server, an endpoint, a broker, or which service a language model is.
 // A secret that the file holds is sent to the destination of the object it is
-// in. So an edit that changes the destination of an object must not keep the
-// secrets of that object, or a session could point a receiver at another server
-// and have the stored key sent there: the secrets are entered again.
+// in, and so is what a ${NAME} or file: value stands for. So an edit that
+// changes the destination of an object must not keep the secrets or the
+// references of that object, or a session could point a receiver at another
+// server and have the stored key sent there: they are entered again, as values.
 
 // notDestination lists the text settings that have a name like a destination
 // and are not one, with why. A test fails for a setting that is in neither.
@@ -25,6 +26,46 @@ var notDestination = map[string]string{
 	"annotators.Tar1090Annotator.PublicURL":               "a link shown to people, never requested",
 	"annotators.ADSBProvider.PublicURL":                   "a link shown to people, never requested",
 	"receivers.ForwardReceiver.InstanceID":                "the name of this instance",
+
+	// The language model blocks. Provider, Auth, URL, Azure.ResourceName,
+	// Azure.Cloud, AWS.Region and Google.Location are tagged: they decide which
+	// service a key is sent to. The rest are decided here, one by one, so that a
+	// new setting of a block has to be decided too.
+	"core.LLMEndpoint.API":                     "which of the service's request formats is used, on the same address",
+	"core.LLMEndpoint.APIKey":                  "the key itself, a secret that goes to the destination",
+	"core.LLMEndpoint.APIKeyFile":              "where the key is read from, a secret that goes to the destination",
+	"core.LLMEndpoint.Model":                   "a model of the service at the address; openclaw with Provider unset names the gateway at the same URL",
+	"core.LLMEndpoint.ReasoningEffort":         "a setting of the request",
+	"core.LLMEndpoint.SystemPrompt":            "message text, not an address",
+	"core.LLMEndpoint.UserPrompt":              "message text, not an address",
+	"annotators.LLMAnnotator.SelectedFields":   "which fields of a message are sent, not where",
+	"core.LLMAWS.AccessKeyID":                  "a credential that goes to the destination",
+	"core.LLMAWS.SecretAccessKey":              "a secret that goes to the destination",
+	"core.LLMAWS.SessionToken":                 "a secret that goes to the destination",
+	"core.LLMAWS.Profile":                      "which profile of this machine signs the request, which goes to the same region",
+	"core.LLMAWS.RoleARN":                      "the role that is assumed, signed for the same region",
+	"core.LLMAWS.ExternalID":                   "proof sent with the role, to the same region",
+	"core.LLMAnthropic.FederationRuleID":       "which rule exchanges the identity token, at Anthropic's own sign-in",
+	"core.LLMAnthropic.IdentityTokenFile":      "a file on this machine (a path setting)",
+	"core.LLMAnthropic.OrganizationID":         "names the account, not a server",
+	"core.LLMAnthropic.Profile":                "which profile of this machine is used, at Anthropic's own sign-in",
+	"core.LLMAnthropic.ServiceAccountID":       "names the identity, not a server",
+	"core.LLMAnthropic.WorkspaceID":            "names the workspace, not a server",
+	"core.LLMAzure.CertificateFile":            "a file on this machine (a path setting)",
+	"core.LLMAzure.CertificatePassword":        "a secret for the sign-in of the cloud chosen by Cloud",
+	"core.LLMAzure.ClientID":                   "names the application at the sign-in of the cloud chosen by Cloud",
+	"core.LLMAzure.ClientSecret":               "a secret for the sign-in of the cloud chosen by Cloud",
+	"core.LLMAzure.FederatedTokenFile":         "a file on this machine (a path setting)",
+	"core.LLMAzure.ManagedIdentityResourceID":  "names an identity of the machine's own identity service",
+	"core.LLMAzure.Scope":                      "what the token is for, limited by the program to the model services",
+	"core.LLMAzure.TenantID":                   "the directory at the sign-in of the cloud chosen by Cloud",
+	"core.LLMGoogle.CredentialsFile":           "a file on this machine (a path setting)",
+	"core.LLMGoogle.ImpersonateServiceAccount": "the account acted as, at Google's own sign-in",
+	"core.LLMGoogle.Project":                   "a part of the path at Google's address, not the host",
+	"core.LLMOpenAI.ServiceAccountID":          "names the identity, not a server",
+	"core.LLMOpenAI.SubjectTokenFile":          "a file on this machine (a path setting)",
+	"core.LLMSignIn.ClientID":                  "names the application at the service's own sign-in",
+	"core.LLMSignIn.ClientSecret":              "a secret for the service's own sign-in",
 }
 
 // SendsTo tells whether the setting names where something is sent.
@@ -46,10 +87,14 @@ func (e *SecretNeededError) Error() string {
 	return "enter again: " + strings.Join(names, ", ")
 }
 
-// sentSecret is a literal secret an object holds.
+// sentSecret is a value an object holds that goes where the object sends: a
+// literal secret, or a reference, which is read when the config is loaded and
+// goes there as well. The session cannot write a reference, so one that has to be
+// asked for again is asked for as the literal value.
 type sentSecret struct {
 	node *yaml.Node
 	path []any
+	ref  bool
 }
 
 // sentObject is an object that has a destination: where it is sent, and the
@@ -157,8 +202,21 @@ func sendObjects(root *yaml.Node, stepIDs []string) map[string]*sentObject {
 					for v.Kind == yaml.AliasNode && v.Alias != nil {
 						v = v.Alias
 					}
-					if m.sendsTo() && cur != nil && v.Kind == yaml.ScalarNode {
-						cur.dest[rel+strings.ToLower(m.Name)] = v.Value
+					if m.sendsTo() && cur != nil {
+						switch v.Kind {
+						case yaml.ScalarNode:
+							cur.dest[rel+strings.ToLower(m.Name)] = v.Value
+						case yaml.SequenceNode:
+							// A list of addresses: one that is added, taken away or changed is another destination.
+							var items []string
+							for _, item := range v.Content {
+								for item.Kind == yaml.AliasNode && item.Alias != nil {
+									item = item.Alias
+								}
+								items = append(items, item.Value)
+							}
+							cur.dest[rel+strings.ToLower(m.Name)] = strings.Join(items, "\x00")
+						}
 					}
 					walk(v, m.Field.Type, m.child(), append(slicesClip(pos), k.Value), name+"."+strings.ToLower(m.Name), cur, rel+strings.ToLower(m.Name)+".", v.Kind == yaml.MappingNode && m.Field.Type.Kind() == reflect.Struct, m.secret(), depth+1)
 				}
@@ -179,7 +237,11 @@ func sendObjects(root *yaml.Node, stepIDs []string) map[string]*sentObject {
 				walk(c, t.Elem(), where, append(slicesClip(pos), i), label, cur, rel, false, secret, depth+1)
 			}
 		case yaml.ScalarNode:
-			if cur != nil && secret && literal(n) {
+			switch {
+			case cur == nil:
+			case n.Tag != keptTag && isRef(n.Value):
+				cur.secrets = append(cur.secrets, sentSecret{node: n, path: slicesClip(pos), ref: true})
+			case secret && literal(n):
 				cur.secrets = append(cur.secrets, sentSecret{node: n, path: slicesClip(pos)})
 			}
 		}

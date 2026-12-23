@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -50,13 +51,25 @@ func TestStepIDsAfterMoveDeleteInsert(t *testing.T) {
 	if !slices.Equal(got.Table.Deleted, []string{"s1"}) {
 		t.Errorf("deleted %v", got.Table.Deleted)
 	}
-	// An op that fails changes nothing, the ids included.
-	table := got.Table.Clone()
-	if _, err := config.ApplyOps([]byte(threeSteps), got.Data, got.Table, ops(t, `[{"op":"insertStep","index":0,"step":{}},{"op":"deleteStep","index":99}]`), t.TempDir()); err == nil {
+	// An op that fails changes nothing, the ids included, however many ops that
+	// were taken come before it: a step is moved, one is inserted (and takes an id),
+	// one is deleted (and is listed as deleted), a value is set.
+	table, data := got.Table.Clone(), string(got.Data)
+	if _, err := config.ApplyOps([]byte(threeSteps), got.Data, got.Table, ops(t, `[
+	  {"op":"moveStep","from":0,"to":2},
+	  {"op":"insertStep","index":0,"step":{"Filter":{"Builtin":{"StationID":"C"}}}},
+	  {"op":"deleteStep","index":1},
+	  {"op":"set","path":["ACARSProcessorSettings","LogLevel"],"value":"debug"},
+	  {"op":"deleteStep","index":99}]`), t.TempDir()); err == nil {
 		t.Fatal("no error")
 	}
-	if !slices.Equal(table.Steps, got.Table.Steps) || table.NextN != got.Table.NextN {
-		t.Errorf("the table changed: %+v", got.Table)
+	if !reflect.DeepEqual(table, got.Table) || string(got.Data) != data {
+		t.Errorf("the table or the text changed: %+v", got.Table)
+	}
+	// A request that is then taken is as if the failed one had not been: the next new step is n3.
+	again := edit(t, threeSteps, string(got.Data), got.Table, `[{"op":"insertStep","index":0,"step":{"Filter":{"Builtin":{"StationID":"D"}}}}]`)
+	if ids := states(again, threeSteps); ids[0] != "n3/-/added" {
+		t.Errorf("after a failed request the new step is %v", ids)
 	}
 }
 

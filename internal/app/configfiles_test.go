@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
@@ -105,5 +106,70 @@ func TestFolderWarning(t *testing.T) {
 	warnings := app.NewHost(app.HostOptions{}).Status().Warnings
 	if len(warnings) != 1 || !strings.Contains(warnings[0], "can be read by other users") {
 		t.Errorf("warnings %v", warnings)
+	}
+}
+
+// Probe files that a crash left are taken away: only regular files named as a probe
+// names them, in the config folder only, and by the probe only when they are old.
+func TestStaleProbeFilesAreSwept(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte("Steps: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	file := func(parent, name string, age time.Time) string {
+		p := filepath.Join(parent, name)
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, age, age); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	stale := file(dir, ".bap-probe-123456", old)
+	fresh := file(dir, ".bap-probe-654321", time.Now())
+	notAProbe := []string{file(dir, ".bap-probe-abc", old), file(dir, ".bap-probe-", old), file(dir, "bap-probe-12", old), file(dir, ".bap-probe-12.txt", old)}
+	if err := os.Mkdir(filepath.Join(dir, ".bap-probe-999"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(dir, "recording")
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	below := file(sub, ".bap-probe-5555", old)
+	outside := file(t.TempDir(), "target", old)
+	link := filepath.Join(dir, ".bap-probe-777")
+	linked := os.Symlink(outside, link) == nil
+	exists := func(p string) bool { _, err := os.Lstat(p); return err == nil }
+
+	// A probe takes away the old file and leaves the rest.
+	if reason := app.ConfigBlock(path); reason != "" {
+		t.Fatalf("reason %q", reason)
+	}
+	if exists(stale) {
+		t.Error("the old probe file is still there")
+	}
+	for _, p := range append(notAProbe, fresh, below, outside, filepath.Join(dir, ".bap-probe-999")) {
+		if !exists(p) {
+			t.Errorf("%s was removed", p)
+		}
+	}
+	if linked && !exists(link) {
+		t.Error("a link was removed")
+	}
+	// At start every probe file goes, whatever its age, and still nothing else.
+	app.SweepProbes(dir, 0)
+	if exists(fresh) {
+		t.Error("a probe file is left at start")
+	}
+	for _, p := range append(notAProbe, below, outside) {
+		if !exists(p) {
+			t.Errorf("%s was removed at start", p)
+		}
+	}
+	if linked && !exists(link) {
+		t.Error("a link was removed at start")
 	}
 }

@@ -242,6 +242,8 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 	h.configGen++
 	h.mu.Unlock()
 	h.publishStatus()
+	// A crash may have left probe files of the write check in the config folder.
+	sweepProbes(dir, 0)
 	loaded, warnings, err := config.Parse(data, dir, config.Options{Name: name})
 	adjustLoaded(&loaded, err == nil && core.DryRun)
 	config.Commit(loaded)

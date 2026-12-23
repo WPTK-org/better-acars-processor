@@ -154,7 +154,7 @@ func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
 			authError(w, http.StatusConflict, "readonly", map[string]any{"reason": "the draft cannot be removed"})
 			return
 		}
-		f.data, f.table = nil, nil
+		f.data, f.table, f.stamp = nil, nil, fileStamp{}
 		if had {
 			h.publishDraft(nil)
 		}
@@ -166,7 +166,7 @@ func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
 		authError(w, http.StatusConflict, "readonly", map[string]any{"reason": "the draft cannot be written"})
 		return
 	}
-	f.data, f.table, f.savedAt = edit.Data, edit.Table, timeNow()
+	f.data, f.table, f.savedAt, f.stamp = edit.Data, edit.Table, timeNow(), stampOf(h.draftPath())
 	view := h.draftView(running, gen)
 	h.publishDraft(view)
 	authReply(w, http.StatusOK, map[string]any{"draft": view})
@@ -205,6 +205,7 @@ func answerOpError(w http.ResponseWriter, err error) {
 		outside *config.OutsideError
 		limit   *config.LimitError
 		needed  *config.SecretNeededError
+		ref     *config.ReferenceError
 	)
 	switch {
 	case errors.As(err, &op):
@@ -215,6 +216,8 @@ func answerOpError(w http.ResponseWriter, err error) {
 		authError(w, http.StatusUnprocessableEntity, "outside_folder", map[string]any{"index": outside.Index, "path": outside.Path, "message": outside.Error()})
 	case errors.As(err, &needed):
 		authError(w, http.StatusUnprocessableEntity, "secret_needed", map[string]any{"index": needed.Index, "paths": needed.Paths, "message": needed.Error()})
+	case errors.As(err, &ref):
+		authError(w, http.StatusUnprocessableEntity, "reference", map[string]any{"index": ref.Index, "path": ref.Path, "message": ref.Error()})
 	case errors.As(err, &limit):
 		authError(w, http.StatusRequestEntityTooLarge, "too_large", map[string]any{"message": limit.Message})
 	default:
@@ -246,7 +249,7 @@ func (h *Host) serveDraftDelete(w http.ResponseWriter, r *http.Request) {
 		authError(w, http.StatusConflict, "readonly", map[string]any{"reason": "the draft cannot be removed"})
 		return
 	}
-	f.loaded, f.data, f.table = false, nil, nil
+	f.loaded, f.data, f.table, f.stamp = false, nil, nil, fileStamp{}
 	h.publishDraft(nil)
 	authReply(w, http.StatusNoContent, nil)
 }
