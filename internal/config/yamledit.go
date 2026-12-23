@@ -231,6 +231,13 @@ func (e *editor) checkDestinations() error {
 		moved := seen && e.objectChanged(name, o)
 		home := e.before[1][name]
 		for _, s := range o.secrets {
+			if src, put := e.guard.placed[s.node]; put && !e.sameAsSource(name, o, src) {
+				if index < 0 || e.index < index {
+					index = e.index
+				}
+				paths = append(paths, s.path)
+				continue
+			}
 			if e.fresh[s.node] && !s.ref {
 				continue
 			}
@@ -253,6 +260,17 @@ func (e *editor) checkDestinations() error {
 	}
 	slices.SortFunc(paths, func(a, b []any) int { return strings.Compare(pathText(a), pathText(b)) })
 	return &SecretNeededError{Index: index, Paths: paths}
+}
+
+// sameAsSource tells whether o sends where it did in the place a reference was
+// put back from: the running config, or the draft.
+func (e *editor) sameAsSource(name string, o *sentObject, from uint8) bool {
+	for i, bit := range [...]uint8{stoodDraft, stoodRunning} {
+		if was := e.before[i][name]; from&bit != 0 && was != nil && sameDest(was, o) {
+			return true
+		}
+	}
+	return false
 }
 
 // heldValues are the values of the running config that a write is checked

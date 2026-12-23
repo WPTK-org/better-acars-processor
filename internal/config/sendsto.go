@@ -71,6 +71,12 @@ var notDestination = map[string]string{ //nolint:gosec // G101 false positive: s
 // SendsTo tells whether the setting names where something is sent.
 func (m member) sendsTo() bool { return m.Field.Tag.Get("sendsto") == "true" }
 
+// A setting tagged readsfile:"true" holds a path whose file content the program
+// sends to the destination of its object, as a key or a token. A session may not
+// write a new value into one, for the reason it may not write a file: reference
+// (see refguard.go).
+func (m member) readsFile() bool { return m.Field.Tag.Get("readsfile") == "true" }
+
 // SecretNeededError is an edit that moves an object to another destination
 // while it keeps the secrets the object held, or that keeps a secret there is
 // none of. Paths are the secrets to enter again.
@@ -95,6 +101,8 @@ type sentSecret struct {
 	node *yaml.Node
 	path []any
 	ref  bool
+	// reads is a path setting whose file is sent: held to the rules of a reference.
+	reads bool
 }
 
 // sentObject is an object that has a destination: where it is sent, and the
@@ -163,8 +171,8 @@ func pairsOf(m *yaml.Node, depth int) (keys, values []*yaml.Node) {
 // name. A step is named by its id, so that it is found again where it moved to.
 func sendObjects(root *yaml.Node, stepIDs []string) map[string]*sentObject {
 	out := map[string]*sentObject{}
-	var walk func(n *yaml.Node, t reflect.Type, where string, pos []any, name string, cur *sentObject, rel string, nested, secret bool, depth int)
-	walk = func(n *yaml.Node, t reflect.Type, where string, pos []any, name string, cur *sentObject, rel string, nested, secret bool, depth int) {
+	var walk func(n *yaml.Node, t reflect.Type, where string, pos []any, name string, cur *sentObject, rel string, nested, secret, reads bool, depth int)
+	walk = func(n *yaml.Node, t reflect.Type, where string, pos []any, name string, cur *sentObject, rel string, nested, secret, reads bool, depth int) {
 		for n.Kind == yaml.AliasNode && n.Alias != nil {
 			n = n.Alias
 		}
@@ -177,7 +185,7 @@ func sendObjects(root *yaml.Node, stepIDs []string) map[string]*sentObject {
 		switch n.Kind {
 		case yaml.DocumentNode:
 			for _, c := range n.Content {
-				walk(c, t, where, pos, name, cur, rel, nested, secret, depth+1)
+				walk(c, t, where, pos, name, cur, rel, nested, secret, reads, depth+1)
 			}
 		case yaml.MappingNode:
 			keys, values := pairsOf(n, 0)
@@ -218,11 +226,11 @@ func sendObjects(root *yaml.Node, stepIDs []string) map[string]*sentObject {
 							cur.dest[rel+strings.ToLower(m.Name)] = strings.Join(items, "\x00")
 						}
 					}
-					walk(v, m.Field.Type, m.child(), append(slicesClip(pos), k.Value), name+"."+strings.ToLower(m.Name), cur, rel+strings.ToLower(m.Name)+".", v.Kind == yaml.MappingNode && m.Field.Type.Kind() == reflect.Struct, m.secret(), depth+1)
+					walk(v, m.Field.Type, m.child(), append(slicesClip(pos), k.Value), name+"."+strings.ToLower(m.Name), cur, rel+strings.ToLower(m.Name)+".", v.Kind == yaml.MappingNode && m.Field.Type.Kind() == reflect.Struct, m.secret(), m.readsFile(), depth+1)
 				}
 			case reflect.Map:
 				for i, k := range keys {
-					walk(values[i], t.Elem(), where, append(slicesClip(pos), k.Value), name+"."+k.Value, cur, rel, false, secret, depth+1)
+					walk(values[i], t.Elem(), where, append(slicesClip(pos), k.Value), name+"."+k.Value, cur, rel, false, secret, reads, depth+1)
 				}
 			}
 		case yaml.SequenceNode:
@@ -234,18 +242,20 @@ func sendObjects(root *yaml.Node, stepIDs []string) map[string]*sentObject {
 				if len(pos) == 1 && isSteps(pos[0]) && i < len(stepIDs) {
 					label = name + "[" + stepIDs[i] + "]"
 				}
-				walk(c, t.Elem(), where, append(slicesClip(pos), i), label, cur, rel, false, secret, depth+1)
+				walk(c, t.Elem(), where, append(slicesClip(pos), i), label, cur, rel, false, secret, reads, depth+1)
 			}
 		case yaml.ScalarNode:
 			switch {
 			case cur == nil:
 			case n.Tag != keptTag && isRef(n.Value):
 				cur.secrets = append(cur.secrets, sentSecret{node: n, path: slicesClip(pos), ref: true})
+			case reads && n.Tag != keptTag && n.ShortTag() != "!!null" && n.Value != "":
+				cur.secrets = append(cur.secrets, sentSecret{node: n, path: slicesClip(pos), ref: true, reads: true})
 			case secret && literal(n):
 				cur.secrets = append(cur.secrets, sentSecret{node: n, path: slicesClip(pos)})
 			}
 		}
 	}
-	walk(root, reflect.TypeFor[Config](), "", nil, "", nil, "", false, false, 0)
+	walk(root, reflect.TypeFor[Config](), "", nil, "", nil, "", false, false, false, 0)
 	return out
 }

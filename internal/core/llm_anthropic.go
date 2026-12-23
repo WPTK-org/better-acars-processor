@@ -26,7 +26,7 @@ type LLMAnthropic struct {
 	// The workspace, wrkspc_..., needed when the rule covers more than one.
 	WorkspaceID string `json:",omitempty" default:""`
 	// For anthropicfederation: a file that holds the JWT of your identity provider. It is read for every exchange. A relative path starts at the config file's folder.
-	IdentityTokenFile string `json:",omitempty" path:"true" default:""`
+	IdentityTokenFile string `json:",omitempty" path:"true" default:"" readsfile:"true"`
 	// For antcli: the ant profile. Unset means ant's active one.
 	Profile string `json:",omitempty" default:""`
 }
@@ -38,7 +38,7 @@ type LLMOpenAI struct {
 	// The service account's ID.
 	ServiceAccountID string `json:",omitempty" default:""`
 	// A file that holds the JWT of your identity provider. It is read for every exchange. A relative path starts at the config file's folder.
-	SubjectTokenFile string `json:",omitempty" path:"true" default:""`
+	SubjectTokenFile string `json:",omitempty" path:"true" default:"" readsfile:"true"`
 }
 
 // Where identity tokens are sent. They are not settings, so that a config cannot

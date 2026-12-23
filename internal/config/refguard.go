@@ -150,10 +150,34 @@ type refGuard struct {
 	// origin is the nodes that held a reference before the request, with its text.
 	// A copy of a node has its origin too.
 	origin map[*yaml.Node]string
-	// stood is the references the running config and the draft held, by place.
-	stood map[string]bool
+	// stood is the references the running config and the draft held, by place, and
+	// in which of the two (stoodDraft, stoodRunning).
+	stood map[string]uint8
+	// placed is the nodes of the tree that are let in because their text stood at
+	// their place, not because they were there: they count as put back from there.
+	placed map[*yaml.Node]uint8
 	// comments is the lines of comment that held one.
 	comments map[string]bool
+}
+
+// Where a reference stood: in the draft, in the running config.
+const (
+	stoodDraft   uint8 = 1
+	stoodRunning uint8 = 2
+)
+
+// readFiles are the path settings of a tree whose file is sent, with a value: they
+// are held to the rules of a reference.
+func readFiles(root *yaml.Node, ids []string) []sentSecret {
+	var out []sentSecret
+	for _, o := range sendObjects(root, ids) {
+		for _, s := range o.secrets {
+			if s.reads {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
 }
 
 // fileWord is a file: that starts a word: the commented-out form of a secret.
@@ -173,10 +197,10 @@ func commentRefs(text string, visit func(line string)) {
 
 // learn notes the references of a tree: those of ids' steps by place, and the
 // nodes. Ids are the ids of the steps of the tree, in order.
-func (g *refGuard) learn(root *yaml.Node, ids []string, follow, nodes bool) {
+func (g *refGuard) learn(root *yaml.Node, ids []string, follow, nodes bool, from uint8) {
 	walkTree(root, follow, func(n *yaml.Node, path []any, key bool) {
 		if n.Kind == yaml.ScalarNode && n.Tag != keptTag && isRef(n.Value) {
-			g.stood[placeKey(path, ids, key, n.Value)] = true
+			g.stood[placeKey(path, ids, key, n.Value)] |= from
 			if nodes {
 				g.origin[n] = n.Value
 			}
@@ -185,18 +209,24 @@ func (g *refGuard) learn(root *yaml.Node, ids []string, follow, nodes bool) {
 			commentRefs(text, func(line string) { g.comments[line] = true })
 		}
 	})
+	for _, s := range readFiles(root, ids) {
+		g.stood[placeKey(s.path, ids, false, s.node.Value)] |= from
+		if nodes {
+			g.origin[s.node] = s.node.Value
+		}
+	}
 }
 
 // newRefGuard notes what the running config and the draft hold. draft is nil when
 // there is none.
 func (e *editor) startGuard(draftIDs, runningIDs []string) {
-	g := &refGuard{origin: map[*yaml.Node]string{}, stood: map[string]bool{}, comments: map[string]bool{}}
-	g.learn(e.doc, draftIDs, true, false)
-	g.learn(e.doc, draftIDs, false, true)
-	g.learn(e.runDoc, runningIDs, true, false)
-	g.learn(e.runDoc, runningIDs, false, true)
+	g := &refGuard{origin: map[*yaml.Node]string{}, stood: map[string]uint8{}, placed: map[*yaml.Node]uint8{}, comments: map[string]bool{}}
+	g.learn(e.doc, draftIDs, true, false, stoodDraft)
+	g.learn(e.doc, draftIDs, false, true, stoodDraft)
+	g.learn(e.runDoc, runningIDs, true, false, stoodRunning)
+	g.learn(e.runDoc, runningIDs, false, true, stoodRunning)
 	if e.run != nil {
-		g.learn(e.run, runningIDs, false, true)
+		g.learn(e.run, runningIDs, false, true, stoodRunning)
 	}
 	e.guard = g
 }
@@ -211,6 +241,22 @@ func (e *editor) copied(from, to *yaml.Node) {
 	}
 }
 
+// admit tells whether a reference may be in the tree: it was there before the request,
+// or its text stood at its place. In the second case it counts as put back from the
+// place it stood, and checkDestinations asks for it again unless its object still
+// sends where that one did.
+func (e *editor) admit(n *yaml.Node, place string) bool {
+	if e.guard.origin[n] == n.Value {
+		return true
+	}
+	from := e.guard.stood[place]
+	if from == 0 {
+		return false
+	}
+	e.guard.placed[n] = from
+	return true
+}
+
 // checkReferences refuses the draft when it holds a reference that was not
 // there before the request.
 func (e *editor) checkReferences() error {
@@ -221,12 +267,13 @@ func (e *editor) checkReferences() error {
 			bad = &ReferenceError{Index: e.index, Path: slicesClip(path)}
 		}
 	}
+	e.guard.placed = map[*yaml.Node]uint8{}
 	complete := walkTree(e.doc, false, func(n *yaml.Node, path []any, key bool) {
 		if bad != nil {
 			return
 		}
 		if n.Kind == yaml.ScalarNode && n.Tag != keptTag && isRef(n.Value) {
-			if e.guard.origin[n] != n.Value && !e.guard.stood[placeKey(path, ids, key, n.Value)] {
+			if !e.admit(n, placeKey(path, ids, key, n.Value)) {
 				refuse(path)
 				return
 			}
@@ -239,6 +286,11 @@ func (e *editor) checkReferences() error {
 			})
 		}
 	})
+	for _, s := range readFiles(e.doc, ids) {
+		if bad == nil && !e.admit(s.node, placeKey(s.path, ids, false, s.node.Value)) {
+			refuse(s.path)
+		}
+	}
 	if bad != nil {
 		return bad
 	}

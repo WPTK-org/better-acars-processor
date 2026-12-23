@@ -53,7 +53,7 @@ type LLMEndpoint struct {
 	// API key, if the service wants one.
 	APIKey string `json:",omitempty" default:"" secret:"true"`
 	// A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
-	APIKeyFile string `json:",omitempty" default:"" path:"true"`
+	APIKeyFile string `json:",omitempty" default:"" path:"true" readsfile:"true"`
 	// Settings of Provider azure.
 	Azure LLMAzure `json:",omitzero"`
 	// What Auth: signin needs.
