@@ -183,7 +183,6 @@ export function traceRow(row, labels) {
     reason: "",
     fields: [],
     links: [],
-    receiver: row.receiver || "",
     tries: [],
   };
   if (row.kind === "filter") {

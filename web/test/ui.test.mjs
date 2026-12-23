@@ -88,7 +88,7 @@ const config = {
   draft: { rev: "d1", file: { Steps: [{ Filter: { Builtin: { MinTextLength: 20 } } }, { Send: { Webhook: { URL: "http://x.test" } } }] }, effective: null, yaml: { steps: ["a", "b"] }, steps: [{ id: "s1", runningId: "s1", state: "changed" }, { id: "s2", runningId: "s2", state: "same" }], deletedSteps: [] },
   defaults: {},
 };
-const row = (stepId, title) => ({ stepId, kind: "filter", module: "BuiltinFilter", title, result: "passed", markKey: "passed", ms: 1, notes: [], label: "", reason: "", fields: [], links: [], receiver: "", tries: [] });
+const row = (stepId, title) => ({ stepId, kind: "filter", module: "BuiltinFilter", title, result: "passed", markKey: "passed", ms: 1, notes: [], label: "", reason: "", fields: [], links: [], tries: [] });
 
 test("a trace row is named as the Pipeline list names its step, on the running and the draft side", () => {
   setStepTables(stepTables(config, { schema, labels }));

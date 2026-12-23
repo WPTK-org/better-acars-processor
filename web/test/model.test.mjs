@@ -76,7 +76,7 @@ test("a trace row of each kind, with notreached and unchecked", () => {
   assert.equal(added.links.length, 1);
 
   const send = traceRow({
-    stepId: "s5", kind: "send", module: "WebHookReceiver", result: "failed", ms: 120, receiver: "made-up",
+    stepId: "s5", kind: "send", module: "WebHookReceiver", result: "failed", ms: 120,
     tries: [{ at: "2026-12-22T13:14:19Z", ms: 90, ok: false, status: 503, error: "service unavailable" }, { at: "2026-12-22T13:14:25Z", ms: 20, ok: true }],
   }, labels);
   assert.equal(send.title, "Send to webhook");

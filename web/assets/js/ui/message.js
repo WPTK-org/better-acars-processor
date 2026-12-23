@@ -213,7 +213,6 @@ export function trace(rows, o = {}) {
         const links = r.links.map(linkEl).filter(Boolean);
         if (links.length) body.append(h("ul", { class: "ui-trace-links" }, links.map((a) => h("li", null, a))));
       } else if (r.kind === "send") {
-        if (r.receiver) body.append(h("p", { class: "ui-trace-detail" }, "To " + r.receiver));
         if (r.tries.length) body.append(triesTable(r));
       }
     }

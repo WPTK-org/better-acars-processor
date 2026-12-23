@@ -781,14 +781,25 @@ def check_pipeline(h):
             page.locator(".ui-editor h2").wait_for()
             over = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
             h.check(area, f"at {width} px the editor has no sideways scrolling", over <= 1, f"{over}px")
+    # One made-up message, sent before the other names are audited, so /messages holds a message with a send row and the
+    # check for a config name in the text can see its trace (a whole run did, a run of this page alone did not).
+    with h.context() as (ctx, _):
+        # The third source is made to be down, so only the first (the UDP one the message goes to) is waited for.
+        poll(lambda: h.api(ctx, "/api/status")[1]["sources"][0]["state"] == "listening", 30)
+    h.program.send_udp(acars_line(".N00090", "XX0090", "MADE UP SHELL REPORT"))
+    kept = wait_for_messages(h, 1)
+    h.check(area, "the program kept the made-up message for /messages", len(kept) >= 1, str(len(kept)))
+    asked = "/messages?msg=" + kept[0]["id"] if kept else "/messages"
     # The same shell for every other name the program serves.
     with h.context() as (ctx, watch):
         page = ctx.new_page()
         for path, title in [("/replay", "Replay"), ("/messages", "Messages"), ("/settings", "Settings")]:
             before = len(watch.console)
-            page.goto(h.base + path)
+            page.goto(h.base + (asked if path == "/messages" else path))
             if not need(h, area, f"{path} draws its heading", page.get_by_role("heading", name=title, exact=True)):
                 continue
+            if path == "/messages":
+                page.locator(".m-panel .ui-trace > li").first.wait_for()
 
             h.check(area, f"{path} draws the shell with its title", page.locator(".ui-topbar").count() == 1 and page.title().startswith(title), page.title())
             # The shared checks too, so a word that must never be drawn (a stray "null") is caught on a page that is
