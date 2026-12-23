@@ -45,6 +45,15 @@ ground station, and the two markup fixtures. A second program with a database an
 third has no message at all. It opens messages, walks a trace with the keyboard, uses the search and each outcome
 filter, follows `?msg=` (and a message that is not kept), and audits light and dark at 1280 and 390 px.
 
+Check of the Replay page (`--only replay`): it starts programs of its own over [testdata/gui/replay.yaml](../../testdata/gui/replay.yaml)
+and the made-up recording in [testdata/gui/recording](../../testdata/gui/recording) (nine lines: one newly sent by the draft, one no
+longer sent, seven the same, one with no distance lookup recorded so that the distance step reads Not checked, one from a ground
+station). It walks the page with the keyboard: Run replay with no draft, then with a made-up draft (totals by step, the sentence,
+the change filter with its counts, a row opened with both traces); a longer run with its progress, Stop keeping the previous result;
+a draft edit marking the result out of date; recording off with Turn on recording (and its refusals in words), recording on but
+empty; and the program stopping, when Run replay goes off and no state mark is drawn. The states are audited in light and dark at
+1280 and 390 px.
+
 ### Adding a page
 
 Write `check_<page>(h)` in check.py, add it to `PAGE_CHECKS`, and describe it here. Inside it:

@@ -561,8 +561,286 @@ def check_pipeline(h):
         h.check(area, "/ goes to /pipeline", True)
 
 
+REPLAY_CONFIG = ROOT / "testdata" / "gui" / "replay.yaml"
+REPLAY_RECORDING = ROOT / "testdata" / "gui" / "recording"
+# The made-up draft of the Replay check: it loosens the text length (the short message is newly sent) and tightens the
+# distance (the one 30 miles out is no longer sent). TestGUIRecordingReplays has the same two edits.
+REPLAY_DRAFT = [
+    {"op": "set", "path": ["Steps", 0, "Filter", "Builtin", "MinTextLength"], "value": 8},
+    {"op": "set", "path": ["Steps", 2, "Filter", "Builtin", "BelowDistanceNm"], "value": 20},
+]
+
+
+def replay_program(h, name, config_text, recording=True):
+    """A program of its own over the made-up recording of testdata/gui (or none), set up and signed in."""
+    if recording:
+        shutil.copytree(REPLAY_RECORDING, h.tmp / name / "recording")
+    return second_harness(h, name, config_text)
+
+
+def draft_ops(h, ctx, ops):
+    """Sends draft operations on the right revision, as the page does. Returns the answer's status."""
+    _, config = h.api(ctx, "/api/config")
+    rev = (config["draft"] or config["running"])["rev"]
+    return ctx.request.post(h.base + "/api/draft/ops", data={"rev": rev, "ops": ops}).status
+
+
+def bulk_segment(folder, first_seq, count):
+    """More made-up lines for the recording, so that a replay lasts long enough to be seen and stopped: one made-up
+    line a second, each with a made-up tail, and none annotated."""
+    texts = ["LATE", "GATE B12 OK", "DEP KAAA ARR KBBB ETA 1530Z FUEL 4.2", "ON STAND 14 GATE B7 PAX 112"]
+    path = Path(folder) / "recording" / f"raw-{first_seq:012d}.jsonl"
+    with open(path, "w", encoding="utf-8", newline="\n") as out:
+        for i in range(count):
+            out.write(json.dumps({
+                "timestamp": 1766412000 + i, "station_id": "TEST-STATION", "channel": 1, "freq": 131.55, "level": -12.5, "error": 0,
+                "mode": "2", "label": "H1", "block_id": "3", "ack": False, "tail": f"N{i % 900:05d}", "flight": f"XX{i % 900:04d}",
+                "msgno": f"M{i % 100:02d}A", "text": texts[i % 4], "assstat": "made up", "app": {"name": "made-up-decoder", "ver": "0.0"},
+            }, separators=(",", ":")) + "\n")
+    return path
+
+
+def replay_text(page, selector):
+    return page.locator(selector).first.inner_text()
+
+
 def check_replay(h):
-    """Nothing but the shell yet: its own page pull request fills this in."""
+    """The Replay page over the made-up recording of testdata/gui (nine lines) and a made-up draft: never replayed,
+    Run replay with no draft, with a draft, progress and Stop with the previous result kept, a draft edit marking the
+    result out of date, Not checked in the totals, rows by change with both traces, the keyboard; then recording off,
+    on but empty, and the program not answering. Light and dark at 1280 and 390 px."""
+    area = "replay"
+    text = REPLAY_CONFIG.read_text(encoding="utf-8")
+    rep = off = empty_h = None
+    try:
+        rep = replay_program(h, "replay", text)
+        off = replay_program(h, "replayoff", text.replace("KeepMegabytes: 20", "KeepMegabytes: 0"), recording=False)
+        empty_h = replay_program(h, "replayempty", text, recording=False)
+        with rep.context() as (ctx, _):
+            ok = poll(lambda: rep.api(ctx, "/api/status")[1]["recording"]["lines"] == 9, 20)
+            h.check(area, "the program counts the nine made-up lines of the recording", ok)
+
+        # ---- Never replayed, no draft ----
+        with rep.visit(area, "/replay", "replay-never") as opened:
+            for o in opened:
+                o.page.get_by_role("heading", name="Replay", exact=True).wait_for()
+                o.page.get_by_text("Nothing has been replayed yet").wait_for()
+                o.audit()
+                o.check("the source line says what the recording holds, in the set zone with UTC in brackets",
+                        "9 lines" in o.page.locator(".r-source").inner_text() and re.search(r"EST.*\(.*\d\d:\d\d(:\d\d)? UTC\)", o.page.locator(".r-source").inner_text(), re.S) is not None,
+                        o.page.locator(".r-source").inner_text())
+                o.check("Run replay is the one primary action", o.page.locator(".btn-primary").count() == 1 and o.page.get_by_role("button", name="Run replay").get_attribute("class").find("btn-primary") >= 0)
+                o.check("it says there is no draft to compare", o.page.get_by_text("There is no draft to compare").count() == 1)
+                o.check("a replay with no draft has no result to show yet", o.page.locator(".r-result").count() == 0)
+
+        # ---- The flow, in one page: no draft, then a draft, then the keyboard ----
+        with rep.context("light", "desktop") as (ctx, watch):
+            page = ctx.new_page()
+            before = len(watch.console)
+            page.goto(rep.base + "/replay")
+            page.get_by_text("Nothing has been replayed yet").wait_for()
+            # The keyboard reaches Run replay, and Enter runs it.
+            reached = False
+            for _ in range(30):
+                page.keyboard.press("Tab")
+                if page.evaluate("document.activeElement.textContent.trim()") == "Run replay":
+                    reached = True
+                    break
+            h.check(area, "the keyboard reaches Run replay", reached)
+            page.keyboard.press("Enter")
+            page.locator(".r-sentence").wait_for(timeout=30000)
+            h.check(area, "with no draft the sentence is the running config's alone", replay_text(page, ".r-sentence") == "Running would send 6 messages.", replay_text(page, ".r-sentence"))
+            heads = page.locator(".r-bystep thead th").all_inner_texts()
+            h.check(area, "with no draft the totals have a Running column and no Draft column", heads == ["Step", "Running"], str(heads))
+            h.check(area, "with no draft the page still says there is no draft to compare", page.get_by_text("There is no draft to compare").count() == 1)
+            h.check(area, "with no draft there is no change filter", page.locator(".r-seg").count() == 0)
+            page.wait_for_selector(".r-table tbody tr[data-id]")
+            h.check(area, "the rows of the replay are listed", page.locator(".r-table tbody tr[data-id]").count() == 9, str(page.locator(".r-table tbody tr[data-id]").count()))
+
+            # A draft is made elsewhere: the page learns of it and calls the result out of date.
+            h.check(area, "the made-up draft is accepted", draft_ops(rep, ctx, REPLAY_DRAFT) == 200)
+            page.locator(".r-stale-line").wait_for(timeout=10000)
+            h.check(area, "a draft begun after the replay marks it out of date, and says which", "Out of date. A draft was started after this replay." in replay_text(page, ".r-stale-line"), replay_text(page, ".r-stale-line"))
+            h.check(area, "the old result stays, and Run replay is the primary action", page.locator(".r-stale .r-sentence").count() == 1 and "btn-primary" in page.get_by_role("button", name="Run replay").get_attribute("class"))
+            page.get_by_role("button", name="Run replay").click()
+            page.locator(".r-bystep thead th", has_text="Draft").wait_for(timeout=30000)
+            page.locator(".r-seg").wait_for()
+            h.check(area, "the sentence reads wouldSendTotal of the draft and of the running config", replay_text(page, ".r-sentence") == "Draft would send 6 messages. Running would send 6 messages.", replay_text(page, ".r-sentence"))
+            h.check(area, "a current result is not out of date", page.locator(".r-stale-line").count() == 0)
+            heads = page.locator(".r-bystep thead th").all_inner_texts()
+            h.check(area, "totals by step: Step, Running, Draft, Change", heads == ["Step", "Running", "Draft", "Change"], str(heads))
+
+            table = page.locator(".r-bystep tbody tr")
+            by = {r.locator("th").inner_text(): r.inner_text() for r in table.all()}
+            text_of = lambda key: next((v for k, v in by.items() if key in k), "")
+            h.check(area, "the distance step shows Not checked and says why", "1 not checked" in text_of("Below distance") and "Not checked: the recording holds no lookup result" in text_of("Below distance"), text_of("Below distance"))
+            h.check(area, "the annotator step shows Skipped and says why", "Skipped" in text_of("Annotate tar1090") and "Skipped: the recording holds no result" in text_of("Annotate tar1090"), text_of("Annotate tar1090"))
+            h.check(area, "the text length step shows the change in words and a sign", "\u22121 fewer" in text_of("Min text length") or "-1 fewer" in text_of("Min text length"), text_of("Min text length"))
+            h.check(area, "the distance step shows the change in words and a sign", "+1 more" in text_of("Below distance"), text_of("Below distance"))
+            h.check(area, "a step with no change says so", "No change" in text_of("Send to webhook"), text_of("Send to webhook"))
+            ids = [t.get_attribute("data-step") for t in page.locator(".r-bystep tbody th[data-step]").all()]
+            h.check(area, "the by-step rows are the steps, matched by their ids, in the draft's order", ids == ["s1", "s2", "s3", "s4"], str(ids))
+
+            # The filters, with counts, by keyboard.
+            counts = {r.get_attribute("value"): page.locator(f'.r-seg label:has(input[value="{r.get_attribute("value")}"]) .r-segn').inner_text() for r in page.locator(".r-seg input").all()}
+            h.check(area, "the filters carry their counts", counts == {"newly": "1", "nolonger": "1", "same": "7", "all": "9"}, str(counts))
+            h.check(area, "the page opens on Newly sent", page.locator('.r-seg input[value="newly"]').is_checked())
+            page.wait_for_selector(".r-table tbody tr[data-id]")
+            tails = lambda: [r.locator(".ui-tail").inner_text() for r in page.locator(".r-table tbody tr[data-id]").all()]
+            h.check(area, "Newly sent lists the message the draft now sends", tails() == ["N00004"], str(tails()))
+            page.locator('.r-seg input[value="newly"]').focus()
+            page.keyboard.press("ArrowRight")
+            poll(lambda: tails() == ["N00003"])
+            h.check(area, "the arrow key moves to No longer sent, which lists the message the draft stops sending", tails() == ["N00003"], str(tails()))
+            page.keyboard.press("ArrowRight")
+            poll(lambda: len(tails()) == 7)
+            h.check(area, "Same lists seven messages", len(tails()) == 7, str(tails()))
+            page.keyboard.press("ArrowRight")
+            poll(lambda: len(tails()) == 9)
+            h.check(area, "All lists nine", len(tails()) == 9)
+            # Back to Newly sent, then Tab to its row and open it with Enter: both traces.
+            page.locator('.r-seg input[value="all"]').focus()
+            for _ in range(3):
+                page.keyboard.press("ArrowLeft")
+            poll(lambda: len(tails()) == 1)
+            landed = False
+            for _ in range(6):
+                page.keyboard.press("Tab")
+                if page.evaluate("document.activeElement.classList.contains('ui-rowbtn')"):
+                    landed = True
+                    break
+            h.check(area, "Tab from the filter reaches the first row", landed)
+            page.keyboard.press("Enter")
+            page.locator(".ui-table-detail").wait_for()
+            h.check(area, "Enter opens the row in place", page.locator(".r-table tr[data-expanded] .ui-rowbtn").get_attribute("aria-expanded") == "true")
+            heads = page.locator(".ui-table-detail h3").all_inner_texts()
+            h.check(area, "an open row shows both traces, Running and Draft", "Running trace" in heads and "Draft trace" in heads, str(heads))
+            running_marks = page.locator(".ui-table-detail .a-col-run.a-tracehead .mark").first.inner_text()
+            draft_marks = page.locator(".ui-table-detail .a-col-draft.a-tracehead").inner_text()
+            h.check(area, "the running trace says Filtered, the draft trace Newly sent", "Filtered" in running_marks and "Newly sent" in draft_marks, f"{running_marks} / {draft_marks}")
+            h.check(area, "the open row's text is the made-up text, as text", "GATE B12 OK" in page.locator(".ui-table-detail .strip").first.inner_text())
+            page.keyboard.press("Enter")
+            h.check(area, "Enter closes it again", page.locator(".ui-table-detail").count() == 0)
+            # A message from a ground station.
+            page.locator('.r-seg input[value="all"]').check()
+            poll(lambda: len(tails()) == 9)
+            page.locator(".r-table tbody tr", has_text="N00008").locator(".ui-rowbtn").click()
+            h.check(area, "a message from a ground station says so", "From ground station" in page.locator(".ui-table-detail .ui-facts").inner_text(), page.locator(".ui-table-detail .ui-facts").inner_text())
+            page.locator(".r-table tbody tr", has_text="N00008").locator(".ui-rowbtn").click()
+            page.locator('.r-seg input[value="newly"]').check()
+            poll(lambda: len(tails()) == 1)
+            watch_new = watch.console[before:]
+            h.check(area, "the flow ran without a console error", not watch_new, "; ".join(watch_new[:3]))
+            h.audit(area, page, watch, "replay finished desktop light (the flow page)", False, before)
+            h.shot(page, "replay-flow-finished")
+
+        # ---- The finished state, in every theme and size, with the changed row open ----
+        with rep.context() as (ctx, _):
+            _, found = rep.api(ctx, "/api/replay/rows?change=newly")
+            newly_id = found["rows"][0]["id"]
+        with rep.visit(area, f"/replay?msg={newly_id}", "replay-finished") as opened:
+            for o in opened:
+                o.page.locator(".r-sentence").wait_for(timeout=30000)
+                o.page.locator(".ui-table-detail").wait_for()
+                o.check("the sentence names both configs", replay_text(o.page, ".r-sentence").startswith("Draft would send"))
+                o.check("?msg= opens that row", o.page.locator(".r-table tr[data-expanded]").get_attribute("data-id") == newly_id)
+                o.check("the replay's time is in the set zone with UTC in brackets", "UTC)" in o.page.locator(".r-ran").inner_text(), o.page.locator(".r-ran").inner_text())
+                if o.phone:
+                    o.check("on a phone the draft trace is behind 'Show draft trace'", o.page.get_by_text("Show draft trace").count() == 1)
+                o.audit()
+
+        # ---- Progress, Stop, and the previous result kept ----
+        bulk_segment(rep.program.folder, 10, 6000)
+        with rep.context("light", "desktop") as (ctx, watch):
+            page = ctx.new_page()
+            before = len(watch.console)
+            page.goto(rep.base + "/replay")
+            page.locator(".r-sentence").wait_for(timeout=30000)
+            previous_text = replay_text(page, ".r-sentence")
+            page.get_by_role("button", name="Run replay").click()
+            page.locator("progress").wait_for(timeout=10000)
+            poll(lambda: re.search(r"Replaying [\d,]+ of [\d,]+ lines", replay_text(page, ".ui-progress-text")) is not None, 15)
+            h.check(area, "a run shows a native progress element with the count in words", page.locator("progress").count() == 1 and bool(re.search(r"Replaying [\d,]+ of [\d,]+ lines", replay_text(page, ".ui-progress-text"))), replay_text(page, ".ui-progress-text"))
+            h.check(area, "the progress element has a maximum", (page.locator("progress").get_attribute("max") or "0") not in ("", "0", "1"), str(page.locator("progress").get_attribute("max")))
+            h.check(area, "while it runs Run replay is off and Stop is on", page.get_by_role("button", name="Run replay").is_disabled() and page.get_by_role("button", name="Stop replay").is_enabled())
+            h.check(area, "while it runs the previous result is kept, dimmed and called the previous result", page.locator(".ui-previous .ui-previous-label").inner_text() == "Previous result" and previous_text in page.locator(".ui-previous-body").inner_text())
+            h.audit(area, page, watch, "replay running desktop light", False, before)
+            h.shot(page, "replay-running")
+            page.get_by_role("button", name="Stop replay").click()
+            page.get_by_text("Stopped. The previous result is shown.").wait_for(timeout=15000)
+            h.check(area, "Stop keeps the previous result, and says it is the previous one", replay_text(page, ".r-sentence") == previous_text and page.locator("progress").count() == 0)
+            h.check(area, "after Stop the focus is on Run replay", page.evaluate("document.activeElement.textContent.trim()") == "Run replay")
+            h.check(area, "after Stop the rows of the kept result are still there", page.locator(".r-table tbody tr[data-id]").count() >= 1)
+            h.shot(page, "replay-stopped")
+            os.remove(rep.program.folder / "recording" / f"raw-{10:012d}.jsonl")
+
+        # ---- A draft edit marks the result out of date ----
+        with rep.context() as (ctx, _):
+            h.check(area, "a draft edit is accepted", draft_ops(rep, ctx, [{"op": "set", "path": ["Steps", 0, "Filter", "Builtin", "MinTextLength"], "value": 9}]) == 200)
+        with rep.visit(area, "/replay", "replay-outofdate") as opened:
+            for o in opened:
+                o.page.locator(".r-stale-line").wait_for(timeout=30000)
+                o.check("the result is out of date because the draft changed", "Out of date. The draft changed after this replay." in replay_text(o.page, ".r-stale-line"), replay_text(o.page, ".r-stale-line"))
+                o.check("the old result stays, in the muted colour", o.page.locator(".r-stale .r-sentence").count() == 1)
+                o.check("Run replay is the primary action of an out-of-date result", "btn-primary" in o.page.get_by_role("button", name="Run replay").get_attribute("class"))
+                o.audit()
+
+        # ---- Recording off, and on but empty ----
+        with off.visit(area, "/replay", "replay-off") as opened:
+            for o in opened:
+                o.page.get_by_role("heading", name="Recording is off").wait_for()
+                o.check("recording off shows Turn on recording as the one primary action", o.page.get_by_role("button", name="Turn on recording").count() == 1 and o.page.locator(".btn-primary").count() == 1)
+                o.check("there is no Run replay button without traffic", o.page.get_by_role("button", name="Run replay").count() == 0)
+                o.audit()
+        with off.context("light", "desktop") as (ctx, watch):
+            page = ctx.new_page()
+            before = len(watch.console)
+            page.goto(off.base + "/replay")
+            page.get_by_role("button", name="Turn on recording").wait_for()
+            # A refusal is told in words, and the button stays.
+            page.route("**/api/draft/ops", lambda route: route.fulfill(status=409, content_type="application/json", body=json.dumps({"error": "readonly", "message": "no", "reason": "the config folder cannot be written"})))
+            page.get_by_role("button", name="Turn on recording").click()
+            page.get_by_text("The config cannot be changed here (the config folder cannot be written)").wait_for()
+            h.check(area, "a read-only config refuses Turn on recording in words", page.get_by_role("button", name="Turn on recording").count() == 1)
+            page.route("**/api/draft/ops", lambda route: route.fulfill(status=409, content_type="application/json", body=json.dumps({"error": "busy", "message": "no"})))
+            page.get_by_role("button", name="Turn on recording").click()
+            page.get_by_text("The program is busy with another job").wait_for()
+            h.check(area, "a busy program refuses Turn on recording in words", True)
+            page.unroute("**/api/draft/ops")
+            before = len(watch.console)  # the two refusals above are made-up answers the browser logs
+            page.get_by_role("button", name="Turn on recording").click()
+            page.get_by_text("Recording is turned on in the draft and takes effect when the draft is applied.").wait_for()
+            link = page.get_by_role("link", name="Open Pipeline")
+            h.check(area, "it says recording is on in the draft, takes effect at Apply, and links to Pipeline", link.get_attribute("href") == "/pipeline")
+            _, config = off.api(ctx, "/api/config")
+            sent = config["draft"] and config["draft"]["effective"]["ACARSProcessorSettings"]["Recording"]["KeepMegabytes"]
+            h.check(area, "Turn on recording was one draft change of the Recording setting", bool(sent) and len(config["draft"]["changes"]) == 1, str(config["draft"] and config["draft"]["changes"]))
+            h.audit(area, page, watch, "replay recording waits for apply desktop light", False, before)
+            h.shot(page, "replay-off-turned-on")
+        with empty_h.visit(area, "/replay", "replay-empty") as opened:
+            for o in opened:
+                o.page.get_by_role("heading", name="No recorded traffic yet").wait_for()
+                o.check("recording on but empty says so, with one action", o.page.locator(".btn-primary, .empty .btn").count() == 1 and "nothing has been recorded yet" in o.page.locator(".empty").inner_text())
+                o.audit()
+
+        # ---- The program stops answering ----
+        with rep.context("light", "desktop") as (ctx, watch):
+            page = ctx.new_page()
+            page.goto(rep.base + "/replay")
+            page.locator(".r-sentence").wait_for(timeout=30000)
+            page.wait_for_selector(".r-table tbody tr[data-id]")
+            rep.program.stop()
+            page.get_by_text("Program not answering").first.wait_for(timeout=15000)
+            page.locator(".r-offline").wait_for(timeout=5000)
+            h.check(area, "when the program stops answering Run replay is off, with the reason for a screen reader", page.get_by_role("button", name="Run replay").is_disabled() and "The program is not answering." in page.locator(".r-controls .visually-hidden").inner_text())
+            h.check(area, "the last result stays, under the caption Last known", page.locator(".r-lastknown").inner_text() == "Last known" and page.locator(".r-sentence").count() == 1)
+            drawn = page.evaluate("[...document.querySelectorAll('.r-result .mark > svg')].filter(e => getComputedStyle(e).display !== 'none').length")
+            h.check(area, "no state mark is drawn while the program is not answering", drawn == 0, str(drawn))
+            h.shot(page, "replay-offline")
+    finally:
+        for other in (rep, off, empty_h):
+            if other:
+                other.program.stop()
 
 
 MESSAGES_CONFIG = ROOT / "testdata" / "gui" / "messages.yaml"
