@@ -63,6 +63,15 @@ func (h *Host) HoldJob() (release func()) {
 // the streams, with the slot given back.
 func (h *Host) OnReplayFinal(hook func()) { h.replay.afterFinal = hook }
 
+// OnReplayStart calls hook with a new replay's job once its start has been told to
+// the streams and the locks are free, before the run begins. SetReplayTotal sets
+// the job's total as the run does.
+func (h *Host) OnReplayStart(hook func(setTotal func(total int))) {
+	h.replay.afterStart = func(job *ReplayJob) {
+		hook(func(total int) { h.setReplay(job, func(j *ReplayJob) { j.Total = total }, false) })
+	}
+}
+
 // ReplayEvents collects the replay events the Host sends from now on, and returns
 // what has come so far when it is called.
 func (h *Host) ReplayEvents(t *testing.T) func() []ReplayJob {

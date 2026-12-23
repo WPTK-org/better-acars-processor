@@ -574,25 +574,46 @@ func readLocked(path string) (data []byte, notices []string, err error) {
 // writes nothing.
 func (h *Host) reloadFile() (data []byte, notices []string, ok bool) {
 	dir, path := filepath.Dir(core.ConfigFilePath), core.ConfigFilePath
-	data, found, err := readLocked(path)
-	// The notices name paths of the machine: the log, which is the operator's,
-	// keeps them, and a session is told the same in words that name none.
-	for _, notice := range found {
-		log.Warn(core.Attention("%s", notice))
-	}
+	data, notices, err := readLocked(path)
 	name := filepath.Base(path)
+	// A restart logs the notices as they are; here none is coming.
+	logNotices := func() {
+		for _, notice := range notices {
+			log.Warn(core.Attention("%s", notice))
+		}
+	}
 	if err != nil {
-		h.endJob(JobCheckFailed, []string{"error: " + name + " cannot be read: " + fileReason(err)})
+		logNotices()
+		h.endJob(JobCheckFailed, append(prefixed("warning: ", statusNotices(path, notices)), readFailure(path, err)))
 		return nil, nil, false
 	}
-	if data == nil {
-		notices = []string{name + " was not found: starting with an empty config"}
-	}
 	if lines, exit := CheckDraftBytes(data, dir, name); exit != 0 {
-		h.endJob(JobCheckFailed, append(prefixed("warning: ", notices), lines...))
+		logNotices()
+		h.endJob(JobCheckFailed, append(prefixed("warning: ", statusNotices(path, notices)), lines...))
 		return nil, nil, false
 	}
 	return data, notices, true
+}
+
+// statusNotices are the notices of reading the config at path as a session is
+// told them, at a start and at a Reload alike: the log, which is the operator's,
+// has them as they are. The one that names the path is told by the file's name; one
+// that holds no path is kept.
+func statusNotices(path string, notices []string) []string {
+	out := make([]string, 0, len(notices))
+	for _, notice := range notices {
+		if notice == config.MissingNotice(path) {
+			notice = filepath.Base(path) + " was not found: starting with an empty config"
+		}
+		out = append(out, notice)
+	}
+	return out
+}
+
+// readFailure is the line a session is told when the config at path cannot be
+// read, at a start and at a Reload alike.
+func readFailure(path string, err error) string {
+	return "error: " + filepath.Base(path) + " cannot be read: " + fileReason(err)
 }
 
 // droppedLine says how many delayed sends the restart dropped, none when none.

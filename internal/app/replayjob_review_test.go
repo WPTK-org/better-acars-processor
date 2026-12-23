@@ -294,6 +294,31 @@ func TestReplayEndDoesNotTouchANewerJob(t *testing.T) {
 	r.wait()
 }
 
+// The snapshot a replay starts with is told to the streams before any the run
+// makes: a run that has counted its lines as the start finishes is not followed
+// by a snapshot that says none.
+func TestReplayStartIsToldBeforeTheRun(t *testing.T) {
+	r := newReplayEnv(t, replayConfig, replayLines())
+	heard := r.e.host.ReplayEvents(t)
+	r.e.host.OnReplayStart(func(setTotal func(int)) { setTotal(7) })
+	job, _ := r.replay(`{"range":"all"}`)
+	if job["state"] != "done" {
+		t.Fatalf("job %v", job)
+	}
+	seven := false
+	for _, ev := range heard() {
+		switch {
+		case ev.Total == 7:
+			seven = true
+		case ev.Total == 0 && seven:
+			t.Errorf("the start was told after a later snapshot: %+v", ev)
+		}
+	}
+	if !seven {
+		t.Error("the later snapshot was not told")
+	}
+}
+
 // A recording that loses a segment between the plan and the feed fails the job
 // with that reason, not with the helpers' that the feeder killed.
 func TestReplayRecordingChangedIsSaid(t *testing.T) {
