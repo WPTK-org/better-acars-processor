@@ -1678,18 +1678,42 @@ def pipeline_keys(h, size):
             clear(page, "Move up")
             ok("the step that moved is selected", page.locator(".ui-step-btn").nth(1).get_attribute("aria-current") == "true")
             # Each step waits for the page to draw what the one before made: a row is drawn after the program has answered.
-            page.get_by_role("button", name="Add zone").click()
-            until(page, "document.querySelectorAll('.ui-set-row').length === 1", 15000)
-            page.get_by_role("button", name="Add zone").click()
-            until(page, "document.querySelectorAll('.ui-set-row').length === 2", 15000)
-            first = page.locator(".ui-set-row").nth(0).get_by_label("Name", exact=True)
-            first.fill("First zone")
-            first.blur()
-            page.get_by_role("button", name="Add zone").click()
-            until(page, "document.querySelectorAll('.ui-set-row').length === 3", 15000)
-            shown_name = page.locator(".ui-set-row").nth(0).get_by_label("Name", exact=True).input_value()
-            ok("a row typed in keeps its text when another row is added", shown_name == "First zone", shown_name)
-            ok("three rows are listed", page.locator(".ui-set-row").count() == 3, str(page.locator(".ui-set-row").count()))
+            # Every write is held for 1.5 s, as a busy machine holds it: the name is typed and left while the write of the
+            # second row is still on its way, and a third row is asked for while the write of the name is held. The first row
+            # must keep its text, and the list must end with three rows, each with its own box.
+            held = [0]  # writes held now
+
+            def slow(route):
+                if route.request.method == "POST":
+                    held[0] += 1
+                    page.wait_for_timeout(1500)
+                    held[0] -= 1
+                route.continue_()
+
+            page.route("**/api/draft/ops", slow)
+            try:
+                page.get_by_role("button", name="Add zone").click()
+                until(page, "document.querySelectorAll('.ui-set-row').length === 1", 15000)
+                page.get_by_role("button", name="Add zone").click()
+                until(page, "document.querySelectorAll('.ui-set-row').length === 2", 15000)
+                first = page.locator(".ui-set-row").nth(0).get_by_label("Name", exact=True)
+                first.fill("First zone")
+                first.blur()
+                page.get_by_role("button", name="Add zone").click()
+                three = until(page, "document.querySelectorAll('.ui-set-row').length === 3", 15000)
+                # Once every held write has gone through and the page has drawn what they made.
+                for _ in range(150):  # not time.sleep: the page's events (the held routes) are handled while the page waits
+                    if held[0] == 0:
+                        break
+                    page.wait_for_timeout(100)
+                settled = held[0] == 0
+                until(page, "document.querySelectorAll('.ui-set-row').length === 3", 15000)
+                page.wait_for_timeout(300)
+                shown_name = page.locator(".ui-set-row").nth(0).get_by_label("Name", exact=True).input_value()
+                rows = page.locator(".ui-set-row").count()
+            finally:
+                page.unroute_all(behavior="ignoreErrors")
+            ok("a row typed in keeps its text, and three rows are listed, when a row is added while the write of the text is held", three and settled and shown_name == "First zone" and rows == 3, f"rows {rows}, first name {shown_name!r}")
             # The scroll padding clears the bars that stick to the top and the bottom.
             room = page.evaluate("""() => {
               const stuck = (el) => el && getComputedStyle(el).display !== 'none' && ['sticky', 'fixed'].includes(getComputedStyle(el).position) ? el.getBoundingClientRect().height : 0;
@@ -1846,6 +1870,68 @@ def check_pipeline_forms(h):
                 page.keyboard.press("Escape")
     finally:
         positions.program.stop()
+    # A read of the config that is answered late, with what was true before the new run started, is not the Pipeline page's
+    # last word (Settings has the same case). The first read after Apply is held until the new run is up, while the reads
+    # asked after it are answered at once with the applied config; the held one is then given the config as it was before
+    # Apply (the draft still there, the old value running). The page must end on the applied config, not on that answer.
+    late = second_harness(h, "late-pipeline", EMPTY_CONFIG + "Steps:\n  - Filter:\n      Builtin:\n        MinTextLength: 5\n")
+    try:
+        with late.context() as (ctx, watch):
+            page = ctx.new_page()
+            page.goto(late.base + "/pipeline")
+            page.locator(".ui-editor h2").wait_for()
+            box = page.get_by_label("Text at least (characters)", exact=True)
+            box.fill("9")
+            box.blur()
+            poll(lambda: draft_changes(late, ctx), 10)
+            row = page.locator(".ui-step-btn").first
+            changed = until(page, "document.querySelector('.ui-step-btn') && /Text length at least 9/.test(document.querySelector('.ui-step-btn').textContent)", 8000)
+            stale = ctx.request.get(late.base + "/api/config")
+            run_before = late.api(ctx, "/api/status")[1]["run"]["id"]
+            holding, held = [True], []
+
+            def hold(route):
+                # Only the first read is held: the ones asked after it go through (or wait behind it, if the page reads one at a time).
+                if holding[0] and route.request.method == "GET" and not held and not released[0]:
+                    held.append(route)
+                else:
+                    route.continue_()
+
+            released = [False]
+
+            def release():
+                released[0] = True
+                while held:
+                    route = held.pop(0)
+                    try:
+                        route.fulfill(response=stale)
+                    except Exception:
+                        pass
+
+            new_run = False
+            page.route("**/api/config", hold)
+            try:
+                page.locator("button:visible", has_text="Apply draft").first.click()
+                for _ in range(200):
+                    now = late.api(ctx, "/api/status")[1]
+                    if now["run"]["id"] != run_before and now["run"]["state"] == "running":
+                        new_run = True
+                        break
+                    page.wait_for_timeout(200)
+                page.wait_for_timeout(1500)  # the news of the new run has reached the page
+                held_count = len(held)
+                release()
+                page.wait_for_timeout(1000)
+                settled = until(page, "!document.querySelector('.ui-draftbar') || !/Draft/.test(document.querySelector('.ui-draftbar').textContent)", 15000)
+            finally:
+                release()
+                page.unroute_all(behavior="ignoreErrors")
+            bar = " ".join(page.locator(".ui-draftbar:visible").all_inner_texts())
+            h.check(area, "a late answer from before the new run is not the page's last word",
+                    changed and new_run and held_count >= 1 and settled and "Draft" not in bar and "Text length at least 9" in row.inner_text() and not (draft_changes(late, ctx) or []),
+                    f"changed {changed}, new run {new_run}, held {held_count}, settled {settled}, bar {bar[:60]!r}, first step {row.inner_text()[:60]!r}")
+    finally:
+        late.program.stop()
     # No motion under prefers-reduced-motion, and no sideways scrolling at 320 px with a form open.
     with h.context(reduced_motion="reduce") as (ctx, watch):
         page = ctx.new_page()

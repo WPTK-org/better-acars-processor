@@ -13,6 +13,7 @@ import { choosesGroups, savedPosition, testRev } from "./llmmodel.js";
 import { newStepValue, same, stepsView } from "./model.js";
 import { createWriter } from "./opqueue.js";
 import { createPress } from "./press.js";
+import { serialReads } from "./serialreads.js";
 import { ready } from "./shell.js";
 import { conditions, configHasSource, fill, loadLabels } from "./store.js";
 import { announce, backButton, empty, h, isPhone, notice, plural, setParams, skeletonRows, skeletonText } from "./ui/core.js";
@@ -736,6 +737,9 @@ function settleStale() {
   if (staleConfig && !keepsTyped()) showNewConfig();
 }
 
+// One read of the config at a time: a read held across an Apply answers late, and must not be the page's last word.
+const readConfig = serialReads(() => api.config());
+
 /**
  * Reads the config again. reloaded: a job finished, so what the editor holds from before it is stale. own: it is this
  * tab's job (Apply, Restore or Reload from the bar): held and unsent values are dropped and the editor is drawn again from
@@ -748,7 +752,7 @@ async function load(reloaded = false, own = true) {
   try {
     if (!labels) labels = await loadLabels();
     if (!schema) schema = await api.schema();
-    cfg = await api.config();
+    cfg = await readConfig();
     rebuildView();
     bar.setConfig(cfg);
   } catch (err) {

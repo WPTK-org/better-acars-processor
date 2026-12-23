@@ -12,6 +12,7 @@ import {
   recordingOffNote, recordingView, recordingWaitsForApply, rowsQuery, sentenceParts, signed, sourceOf, sourceSpan, staleness, startError, turnOnError, turnOnOp,
 } from "./replaymodel.js";
 import { ready } from "./shell.js";
+import { serialReads } from "./serialreads.js";
 import { loadLabels } from "./store.js";
 import { announce, empty, filterCount, h, icon, mk, notice, num, plural, setParams, setZone, skeletonRows, skeletonText, table, timeEl, uid, word } from "./ui/core.js";
 import { aircraft, changeMark, firstLine, messageHead, outcomeMark, strip, traces } from "./ui/message.js";
@@ -706,8 +707,10 @@ async function refreshReplay() {
   if (mine === replaySeq) replay = answer;
 }
 
+// One read of the config at a time, so that a late answer is not the last word (as the Pipeline page reads it).
+const readConfig = serialReads(() => api.config());
 async function refreshConfig() {
-  config = await api.config();
+  config = await readConfig();
 }
 
 function drawLoading() {
