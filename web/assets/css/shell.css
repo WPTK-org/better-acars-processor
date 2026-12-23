@@ -1,4 +1,5 @@
 /* Direction A, "Three pages" (four: Pipeline, Replay, Messages, Settings): the shell shared by every page in a/.
+   The mockups' mark and trace rules are not here: they arrive with the page PRs that use them.
    Layout only. Every colour comes from a token in tokens.css, so both themes work without a rule here.
 
    - body.a-body: a column, so the docked draft bar rests on the bottom edge of a short page.
@@ -20,15 +21,20 @@ body.a-body { display: flex; flex-direction: column; min-height: 100vh; min-heig
 .a-head .caption .ui-time { font-size: var(--fs-caption); line-height: var(--lh-caption); }
 
 /* Docked draft bar: full width, its content lined up with the page column. */
-.a-draftbar {
+/* Same specificity as components.css's .ui-draftbar[data-form="desktop"] and later in the cascade, so no !important. */
+.ui-draftbar.a-draftbar {
   position: sticky; bottom: 0; z-index: 9;
-  padding-inline: max(var(--a-pad), calc((100% - var(--a-max)) / 2 + var(--a-pad))) !important;
+  padding-inline: max(var(--a-pad), calc((100% - var(--a-max)) / 2 + var(--a-pad)));
 }
 @media (max-width: 767px) {
   .a-draftbar { display: none; }
   /* The phone bar is fixed: the page keeps its height free at the foot. */
   body.a-body { padding-bottom: var(--ui-bottom-h); }
 }
+
+/* The Sources heading row keeps its total at every width: the total is never taken for the last source's count. */
+.ui-sources-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s3); }
+.ui-sources-head .ui-sources-count { grid-column: auto; text-align: right; }
 
 /* List and detail */
 .a-list, .a-detail { min-width: 0; }

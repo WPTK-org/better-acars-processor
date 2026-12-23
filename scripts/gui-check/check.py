@@ -77,11 +77,14 @@ class Report:
 # ---------- The program ----------
 
 
-def free_port(kind=socket.SOCK_STREAM):
-    """A port the system hands out now. The program binds it a moment later."""
-    with socket.socket(socket.AF_INET, kind) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+def free_port(kind=socket.SOCK_STREAM, avoid=()):
+    """A port the system hands out now, other than the numbers in avoid. The program binds it a moment later."""
+    while True:
+        with socket.socket(socket.AF_INET, kind) as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        if str(port) not in avoid:
+            return port
 
 
 def go_env():
@@ -103,19 +106,36 @@ class Program:
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         self.port = free_port()
-        self.ports = {"5550": free_port(socket.SOCK_DGRAM), "5555": free_port(), "5557": free_port()}
         text = config_text if config_text is not None else CONFIG.read_text(encoding="utf-8")
-        for placeholder, port in self.ports.items():
-            text = text.replace(f"Port: {placeholder} ", f"Port: {port} ")
+        # Every placeholder is swapped in one pass, and no free port is one of the placeholders, so a port is never
+        # rewritten a second time.
+        kinds = {"5550": socket.SOCK_DGRAM, "5555": socket.SOCK_STREAM, "5557": socket.SOCK_STREAM}
+        self.ports = {}
+        for name, kind in kinds.items():
+            taken = {str(self.port), *(str(p) for p in self.ports.values())}
+            self.ports[name] = free_port(kind, avoid=taken | set(kinds))
+        text = re.sub(r"\bPort:\s*(5550|5555|5557)\b", lambda m: f"Port: {self.ports[m.group(1)]}", text)
+        if re.search(r"\bPort:\s*(5550|5555|5557)\b", text):
+            raise RuntimeError("the made-up config still holds a placeholder port; its Port lines are not written as 'Port: 5550'")
         (self.folder / "config.yaml").write_text(text, encoding="utf-8")
         for name, content in (files or {}).items():
             (self.folder / name).write_text(content, encoding="utf-8")
-        self.log = open(log_path, "w", encoding="utf-8")
-        self.proc = subprocess.Popen(
-            [str(binary), "-c", str(self.folder / "config.yaml"), "-listen", f"127.0.0.1:{self.port}"],
-            stdout=self.log, stderr=subprocess.STDOUT, cwd=self.folder,
-        )
+        self.binary, self.log_path = binary, log_path
         self.base = f"http://127.0.0.1:{self.port}"
+        self.log = self.proc = None
+        self.start()
+
+    def start(self):
+        """Starts the program over the same folder and the same port: the first time, and again after a stop."""
+        self.log = open(self.log_path, "a", encoding="utf-8")
+        try:
+            self.proc = subprocess.Popen(
+                [str(self.binary), "-c", str(self.folder / "config.yaml"), "-listen", f"127.0.0.1:{self.port}"],
+                stdout=self.log, stderr=subprocess.STDOUT, cwd=self.folder,
+            )
+        except BaseException:
+            self.log.close()
+            raise
 
     def wait_ready(self, seconds=30):
         deadline = time.time() + seconds
@@ -130,11 +150,20 @@ class Program:
         raise RuntimeError("the program did not answer in time")
 
     def setup_code(self):
+        """The code in setup-code.txt, once two reads in a row agree and look like a code: the file may be half written."""
         path = self.folder / "setup-code.txt"
         deadline = time.time() + 10
-        while time.time() < deadline and not path.exists():
+        last = None
+        while time.time() < deadline:
+            try:
+                text = path.read_text(encoding="utf-8").strip()
+            except OSError:
+                text = ""
+            if text and text == last and re.fullmatch(r"[A-Z0-9]{4}(-[A-Z0-9]{4}){3}", text):
+                return text
+            last = text
             time.sleep(0.1)
-        return path.read_text(encoding="utf-8").strip()
+        raise RuntimeError(f"{path} was not written with a setup code in 10 seconds")
 
     def send_udp(self, payload):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -147,7 +176,9 @@ class Program:
                 self.proc.wait(10)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
-        self.log.close()
+        if self.log:
+            self.log.close()
+            self.log = None
 
 
 # ---------- What the browser saw ----------
@@ -198,17 +229,32 @@ class Watch:
 
 
 # Contrast, in the page: for each element with its own text, the ratio of its colour over what is behind it.
-# Colours come back from the browser as rgb() or color(srgb ...), whatever the token's light-dark() or
-# color-mix() resolved to. An element behind an image or a gradient is skipped, as is a disabled control.
+# Colours come back from the browser as rgb() or color(srgb ...) for most tokens; any other CSS colour (oklch,
+# oklab, display-p3, lab) is read through a 1 by 1 canvas. An element behind an image or a gradient is skipped (and
+# counted), as is a disabled control. A colour that cannot be read by either way is reported, with its element, and
+# fails the check: a skipped text must never look like a passed one.
 CONTRAST_JS = r"""
 () => {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const g = canvas.getContext('2d', { willReadFrequently: true });
+  const viaCanvas = (c) => {
+    // A string the canvas does not understand leaves the fill style as it was: try it over two different ones.
+    g.fillStyle = '#000'; g.fillStyle = c; const a = g.fillStyle;
+    g.fillStyle = '#fff'; g.fillStyle = c; const b = g.fillStyle;
+    if (a !== b) return null;
+    g.clearRect(0, 0, 1, 1); g.fillStyle = c; g.fillRect(0, 0, 1, 1);
+    const d = g.getImageData(0, 0, 1, 1).data;
+    return [d[0], d[1], d[2], d[3] / 255];
+  };
   const parse = (c) => {
     let m = c.match(/^rgba?\(([^)]+)\)$/);
     if (m) { const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1]; }
     m = c.match(/^color\(srgb ([^)]+)\)$/);
     if (m) { const p = m[1].split(/[ /]+/).filter(Boolean).map(Number); return [p[0] * 255, p[1] * 255, p[2] * 255, p.length > 3 ? p[3] : 1]; }
-    return null;
+    return viaCanvas(c);
   };
+  const name = (el) => el.tagName.toLowerCase() + '.' + el.className;
   const over = (top, bottom) => {
     const a = top[3] + bottom[3] * (1 - top[3]);
     return [0, 1, 2].map((i) => (top[i] * top[3] + bottom[i] * bottom[3] * (1 - top[3])) / (a || 1)).concat([a]);
@@ -221,15 +267,18 @@ CONTRAST_JS = r"""
     const layers = [];
     for (let e = el; e; e = e.parentElement) {
       const cs = getComputedStyle(e);
-      if (cs.backgroundImage !== 'none') return null;
+      if (cs.backgroundImage !== 'none') return { image: name(e) };
       const c = parse(cs.backgroundColor);
-      if (c && c[3] > 0) { layers.push(c); if (c[3] >= 1) break; }
+      if (!c) return { unparsed: name(e) + ' background ' + cs.backgroundColor };
+      if (c[3] > 0) { layers.push(c); if (c[3] >= 1) break; }
     }
     let base = [255, 255, 255, 1];
     for (let i = layers.length - 1; i >= 0; i--) base = over(layers[i], base);
     return base;
   };
   const bad = [];
+  const unparsed = [];
+  let skippedImages = 0;
   let checked = 0;
   for (const el of document.body.querySelectorAll('*')) {
     const own = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
@@ -239,8 +288,10 @@ CONTRAST_JS = r"""
     const cs = getComputedStyle(el);
     if (cs.visibility === 'hidden' || cs.display === 'none') continue;
     const bg = background(el);
+    if (bg && bg.image) { skippedImages++; continue; } // a real image or gradient: the person's eye is the check
+    if (bg && bg.unparsed) { unparsed.push(bg.unparsed); continue; }
     const fg0 = parse(cs.color);
-    if (!bg || !fg0) continue;
+    if (!fg0) { unparsed.push(name(el) + ' color ' + cs.color); continue; }
     const fg = over(fg0, bg);
     const l1 = lum(fg), l2 = lum(bg);
     const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
@@ -249,11 +300,13 @@ CONTRAST_JS = r"""
     checked++;
     if (ratio < need) bad.push(el.tagName.toLowerCase() + '.' + el.className + ' "' + el.textContent.trim().slice(0, 30) + '" ' + ratio.toFixed(2) + ' < ' + need);
   }
-  return { checked, bad: bad.slice(0, 8) };
+  return { checked, bad: bad.slice(0, 8), unparsed: unparsed.slice(0, 8), skippedImages };
 }
 """
 
-# Targets: every control that is on screen is at least 24 by 24 px, 44 on a phone. A link inside a sentence is exempt.
+# Targets: every control that is on screen is at least `min` px wide and high: 24 on a desktop, 44 on a phone. A link
+# inside a sentence is exempt, and so is the skip link (.ui-skip: it is off screen until it has focus, and then it is a
+# button like the rest, so it is measured only by the keyboard check of the first Tab stop).
 TARGETS_JS = r"""
 (min) => {
   const small = [];
@@ -267,7 +320,7 @@ TARGETS_JS = r"""
     if (!r.width || !r.height || r.bottom < 0 || r.right < 0) continue;
     const inline = el.tagName === 'A' && getComputedStyle(el).display === 'inline' && el.closest('p, li > span');
     if (inline) continue;
-    if (r.width < 24 || r.height < min) small.push(el.tagName.toLowerCase() + '.' + el.className + ' ' + Math.round(r.width) + 'x' + Math.round(r.height));
+    if (r.width < min || r.height < min) small.push(el.tagName.toLowerCase() + '.' + el.className + ' ' + Math.round(r.width) + 'x' + Math.round(r.height));
   }
   return small.slice(0, 8);
 }
@@ -301,9 +354,11 @@ def schema_words():
 
 
 class Harness:
-    def __init__(self, report, program, browser, out):
+    def __init__(self, report, program, browser, out, binary, tmp):
         self.report = report
         self.program = program
+        self.binary = binary  # the built program: check_login starts a second one with an unreadable login file
+        self.tmp = tmp
         self.base = program.base
         self.browser = browser
         self.out = Path(out)
@@ -350,10 +405,17 @@ class Harness:
         overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
         self.check(area, f"{label}: no sideways scrolling", overflow <= 1, f"{overflow}px too wide")
         contrast = page.evaluate(CONTRAST_JS)
-        self.check(area, f"{label}: contrast ({contrast['checked']} texts)", not contrast["bad"] and contrast["checked"] > 0, "; ".join(contrast["bad"]))
+        self.check(
+            area, f"{label}: contrast ({contrast['checked']} texts, {contrast['skippedImages']} over images)",
+            not contrast["bad"] and not contrast["unparsed"] and contrast["checked"] > 0,
+            "; ".join(contrast["bad"] + ["colour not read: " + u for u in contrast["unparsed"]]),
+        )
         small = page.evaluate(TARGETS_JS, 44 if phone else 24)
         self.check(area, f"{label}: targets big enough", not small, "; ".join(small))
         text = page.evaluate("document.body.innerText")
+        # A value that was never set, drawn as a word: JavaScript turns null, undefined, NaN and an object into these.
+        stray = sorted({m.group(0) for m in re.finditer(r"\b(?:null|undefined|NaN)\b|\[object \w+\]", text)})
+        self.check(area, f"{label}: no stray null, undefined, NaN or [object Object] in the text", not stray, ", ".join(stray))
         found = [w for w in self.schema_words if re.search(rf"\b{re.escape(w)}\b", text)]
         self.check(area, f"{label}: no option name in the text", not found, ", ".join(found[:5]))
         self.check(area, f"{label}: 'Ground station', never 'Tower'", not re.search(r"\bTower\b", text))
@@ -382,7 +444,7 @@ class Harness:
         before = len(watch.console)
         page.goto(self.base + path)
         label = f"{name} {theme} {size}"
-        page.wait_for_selector("main#main")
+        need(self, area, f"{label}: the page is drawn", page.locator("main#main"))
         return Opened(self, area, page, watch, label, size == "phone", before, theme, size, name, audit_args)
 
     def api(self, ctx, path):
@@ -408,6 +470,65 @@ class Opened:
 # ---------- Page checks ----------
 
 
+def appears(locator, timeout=5000):
+    """True when the locator shows within the time; False on a timeout. A failed wait is a failed check, not a crash."""
+    try:
+        locator.wait_for(timeout=timeout)
+        return True
+    except Exception as err:
+        if type(err).__name__ != "TimeoutError":
+            raise
+        return False
+
+
+def goes_to(page, pattern, timeout=5000):
+    """True when the address comes to match the pattern (a regular expression) within the time."""
+    try:
+        page.wait_for_url(re.compile(pattern), timeout=timeout)
+        return True
+    except Exception as err:
+        if type(err).__name__ != "TimeoutError":
+            raise
+        return False
+
+
+def need(h, area, name, locator, timeout=15000):
+    """A wait that must succeed, recorded as a check: True when the locator shows. On False the caller stops what it
+    was doing (return or continue), so one slow page is a failed line in the summary and not an exception."""
+    ok = appears(locator, timeout)
+    h.check(area, name, ok)
+    return ok
+
+
+def need_url(h, area, name, page, pattern, timeout=15000):
+    """The same for an address that must come to match the pattern."""
+    ok = goes_to(page, pattern, timeout)
+    h.check(area, name, ok, page.url)
+    return ok
+
+
+def until(page, expression, timeout=8000):
+    """True when the JavaScript expression comes to be true in the page within the time. It is asked with evaluate,
+    not wait_for_function: the page's content security policy forbids the eval that wait_for_function uses."""
+    deadline = time.time() + timeout / 1000
+    while True:
+        try:
+            if page.evaluate(expression):
+                return True
+        except Exception as err:
+            # The page is going somewhere else: ask again on the page it arrives at.
+            if "context was destroyed" not in str(err) and "navigation" not in str(err):
+                raise
+        if time.time() >= deadline:
+            return False
+        page.wait_for_timeout(100)
+
+
+def in_main(page, text, **kwargs):
+    """A sentence on the page itself. The hidden live region (#ui-live) repeats what it announced: it is not the page."""
+    return page.locator("#main").get_by_text(text, **kwargs)
+
+
 def fill_setup(page, code, password, repeat=None):
     page.get_by_label("Setup code").fill(code)
     page.get_by_label("New password", exact=True).fill(password)
@@ -425,83 +546,157 @@ def check_login(h):
     with h.context(signed_in=False) as (ctx, watch):
         page = ctx.new_page()
         page.goto(h.base + "/pipeline?step=s1")
-        page.wait_for_url(re.compile(r"/login\?"))
+        if not need_url(h, area, "a page with no session goes to /login", page, r"/login\?"):
+            return
         h.check(area, "a page with no session goes to /login with next", "next=%2Fpipeline%3Fstep%3Ds1" in page.url, page.url)
-        page.get_by_role("heading", name="Set a password").wait_for()
+        if not need(h, area, "no password yet: the setup form is drawn", page.get_by_role("heading", name="Set a password")):
+            return
         h.check(area, "no password yet: the setup form", page.get_by_label("Setup code").is_visible())
         h.audit(area, page, watch, "setup form", False)
         h.shot(page, "login-setup-form")
         # 2. Mistakes are said in words, next to the field, and nothing is sent for what can be seen at once.
         page.get_by_role("button", name="Set password").click()
-        h.check(area, "an empty code is said so", page.get_by_text("Enter the setup code.").is_visible())
+        h.check(area, "an empty code is said so", in_main(page, "Enter the setup code.").is_visible())
         fill_setup(page, code, "short")
-        h.check(area, "a short password is refused in words", page.get_by_text("at least 12 characters").is_visible())
+        h.check(area, "a short password is refused in words", in_main(page, "at least 12 characters").first.is_visible())
         fill_setup(page, code, PASSWORD, repeat=PASSWORD + "x")
-        h.check(area, "two different passwords are refused in words", page.get_by_text("The two passwords are not the same.").is_visible())
+        h.check(area, "two different passwords are refused in words", in_main(page, "The two passwords are not the same.").is_visible())
         fill_setup(page, "AAAA-AAAA-AAAA-AAAA", PASSWORD)
-        page.get_by_text("That code is not right").wait_for()
-        h.check(area, "a wrong code is refused in words", page.get_by_label("Setup code").get_attribute("aria-invalid") == "true")
+        h.check(area, "a wrong code is refused in words", appears(in_main(page, "That code is not right")) and page.get_by_label("Setup code").get_attribute("aria-invalid") == "true")
         # 3. The right code and a password: the page goes where it was going.
         fill_setup(page, code, PASSWORD)
-        page.wait_for_url(re.compile(r"/pipeline\?step=s1$"))
-        h.check(area, "setup with the code lands on the page asked for", page.url.endswith("/pipeline?step=s1"), page.url)
-        page.get_by_role("heading", name="Pipeline").wait_for()
+        landed = goes_to(page, r"/pipeline\?step=s1$", 15000)
+        h.check(area, "setup with the code lands on the page asked for", landed and page.url.endswith("/pipeline?step=s1"), page.url)
+        if not landed:
+            return  # no session was made: h.storage stays empty, and main says why the other pages were not checked
+        h.check(area, "the page asked for is drawn", appears(page.get_by_role("heading", name="Pipeline"), 10000))
         h.check(area, "setup-code.txt is deleted after setup", not (program.folder / "setup-code.txt").exists())
         state, _ = h.api(ctx, "/api/status")
         h.check(area, "the new session reads /api/status", state == 200, str(state))
         h.storage = ctx.storage_state()
-    # 4. The login page: `next` is followed only inside this site. A new context has no cookie.
+    # 4. The login page: `next` is followed only inside this site. One login through the form with a good next. The
+    # others ask a browser that is signed in: the page then goes on with the same function, without a slow password check.
+    with h.context(signed_in=False) as (ctx, watch):
+        page = ctx.new_page()
+        page.goto(h.base + "/login?next=" + quote("/messages?q=a", safe=""))
+        if not need(h, area, "the login form is drawn", page.get_by_role("heading", name="Log in")):
+            return
+        page.get_by_label("Password", exact=True).fill(PASSWORD)
+        page.get_by_role("button", name=re.compile(r"^(Log in|Please wait)$")).click()
+        left = goes_to(page, r"/messages\?q=a$", 20000)
+        h.check(area, "login through the form with next=/messages?q=a goes there", left and page.url.removeprefix(h.base) == "/messages?q=a", page.url)
+    # The values that must be refused go through the real form too: this is where an open redirect would show.
+    for next_value in ["//evil.example", "https://evil.example", "javascript:alert(1)", "/\\evil.example"]:
+        with h.context(signed_in=False) as (ctx, watch):
+            page = ctx.new_page()
+            page.goto(h.base + "/login?next=" + quote(next_value, safe=""))
+            if not need(h, area, f"the login form is drawn for next={next_value}", page.get_by_role("heading", name="Log in")):
+                continue
+            page.get_by_label("Password", exact=True).fill(PASSWORD)
+            page.get_by_role("button", name=re.compile(r"^(Log in|Please wait)$")).click()
+            left = until(page, "!location.pathname.startsWith('/login')", 20000)
+            where = page.url.removeprefix(h.base)
+            h.check(area, f"login through the form with next={next_value} goes to /pipeline", left and where == "/pipeline", page.url)
+            h.check(area, f"login through the form with next={next_value} stays on this site", page.url.startswith(h.base + "/"), page.url)
     for next_value, want in [
         ("//evil.example", "/pipeline"), ("https://evil.example", "/pipeline"), ("/\\evil.example", "/pipeline"),
         ("javascript:alert(1)", "/pipeline"), ("/messages?q=a", "/messages?q=a"), ("/login", "/pipeline"),
     ]:
-        with h.context(signed_in=False) as (ctx, watch):
+        with h.context() as (ctx, watch):
             page = ctx.new_page()
             page.goto(h.base + "/login?next=" + quote(next_value, safe=""))
-            page.get_by_role("heading", name="Log in").wait_for()
-            page.get_by_label("Password", exact=True).fill(PASSWORD)
-            page.get_by_role("button", name="Log in").click()
-            page.wait_for_url(lambda url: not url.removeprefix(h.base).startswith("/login"))
+            left = until(page, "!location.pathname.startsWith('/login')", 10000)
             where = page.url.removeprefix(h.base)
-            h.check(area, f"login with next={next_value} goes to {want}", where == want, where)
+            h.check(area, f"login with next={next_value} goes to {want}", left and where == want, where)
             h.check(area, f"login with next={next_value} stays on this site", page.url.startswith(h.base))
     # 5. Already logged in: the login page goes straight on.
     with h.context() as (ctx, watch):
         page = ctx.new_page()
         page.goto(h.base + "/login?next=%2Fsettings")
-        page.wait_for_url(re.compile(r"/settings$"))
-        h.check(area, "a signed-in browser on /login goes to next", page.url.endswith("/settings"), page.url)
+        h.check(area, "a signed-in browser on /login goes to next", goes_to(page, r"/settings$", 10000) and page.url.endswith("/settings"), page.url)
     # 6. The login form, in both themes and sizes, then the wait after too many wrong tries.
     for theme in THEMES:
         for size in ("desktop", "phone"):
             with h.context(theme, size, signed_in=False) as (ctx, watch):
                 page = ctx.new_page()
                 page.goto(h.base + "/login")
-                page.get_by_role("heading", name="Log in").wait_for()
+                if not need(h, area, f"login {theme} {size}: the form is drawn", page.get_by_role("heading", name="Log in")):
+                    continue
                 h.audit(area, page, watch, f"login {theme} {size}", size == "phone")
                 h.shot(page, f"login-{theme}-{size}")
     with h.context(signed_in=False) as (ctx, watch):
         page = ctx.new_page()
         page.goto(h.base + "/login")
-        page.get_by_role("heading", name="Log in").wait_for()
-        seen = None
-        for _ in range(9):
+        if not need(h, area, "the login form is drawn for the wrong tries", page.get_by_role("heading", name="Log in")):
+            return
+        submit = page.get_by_role("button", name=re.compile(r"^(Log in|Please wait)$"))
+        summary = page.locator("#summary")
+
+        def try_password():
             page.get_by_label("Password", exact=True).fill("wrong password here")
-            page.get_by_role("button", name="Log in").click()
-            wait = page.get_by_text(re.compile(r"Too many tries\. Try again in"))
-            try:
-                wait.wait_for(timeout=2500)
-                seen = wait.inner_text()
+            submit.click()
+            # The answer is in when the button is no longer busy; this does not depend on how fast the program is.
+            until(page, "!document.querySelector('form button[type=submit]').hasAttribute('aria-busy')", 15000)
+
+        # The first wrong try is held in flight, to see the page while it waits: on a busy machine the answer can take
+        # seconds, and a button that is off with nothing said is what an earlier run of this check once caught.
+        held = []
+        # Everything the live region ever holds is kept, so the sentence can be shown to have been there before it is gone.
+        page.evaluate("""() => {
+          window.__said = [];
+          new MutationObserver(() => { const el = document.getElementById('ui-live'); if (el && el.textContent) window.__said.push(el.textContent); })
+            .observe(document.body, { childList: true, subtree: true, characterData: true });
+        }""")
+        page.route("**/api/login", lambda route: held.append(route))
+        page.get_by_label("Password", exact=True).fill("wrong password here")
+        submit.click()
+        until(page, "document.querySelector('form button[type=submit]').hasAttribute('aria-busy')", 5000)
+        h.check(area, "while a try is out the button is off and says 'Please wait'",
+                submit.get_attribute("aria-disabled") == "true" and submit.inner_text() == "Please wait" and len(held) == 1, f"{submit.inner_text()!r} {len(held)}")
+        for route in held:
+            route.continue_()
+        page.unroute("**/api/login")
+        until(page, "!document.querySelector('form button[type=submit]').hasAttribute('aria-busy')", 15000)
+        h.check(area, "one wrong password is said in words", appears(in_main(page, "That password is not right.").first, 2000))
+        seen = None
+        for _ in range(12):
+            if summary.get_by_text(re.compile(r"Too many tries\. Try again in")).count():
                 break
-            except Exception:
-                continue
-        # Read the state first: the wait is 30 s, and a screenshot on a busy machine can take long.
-        disabled = page.get_by_role("button", name="Log in").is_disabled()
-        still = page.locator("#summary").inner_text()
+            try_password()
+        wait = summary.get_by_text(re.compile(r"Too many tries\. Try again in"))
+        if appears(wait, 5000):
+            seen = wait.inner_text()
+        # Read the state first: the wait is 30 s, and a screenshot on a busy machine can take long. The words are read
+        # from #summary only, and the button is read in the same breath: a button that is off for a request in flight
+        # says "Please wait", so it is never off with nothing said.
+        disabled = submit.get_attribute("aria-disabled") == "true"
+        still = summary.inner_text()
         h.shot(page, "login-wait")
-        h.check(area, "a wrong password is said in words", seen is not None or page.get_by_text("not right").count() > 0)
         h.check(area, "too many wrong tries show the wait in plain words", bool(seen and re.search(r"in \d+ seconds?\.", seen)), str(seen))
         h.check(area, "during the wait the button is off and the words stay on screen", disabled and "Too many tries" in still, f"{disabled} {still!r}")
+        said = page.evaluate("window.__said")
+        h.check(area, "the wait was announced in the live region", any("Too many tries" in t for t in said), str(said))
+        emptied = until(page, "document.getElementById('ui-live').textContent === ''", 8000)
+        h.check(area, "the live region does not keep the sentence it announced", emptied, page.locator("#ui-live").inner_text())
+    # 6b. A setup form drawn before the password was set: the program answers already_set, the page says so and draws
+    # the login form again by itself, and the button is free again there.
+    with h.context(signed_in=False) as (ctx, watch):
+        page = ctx.new_page()
+
+        def says_setup(route):
+            response = route.fetch()
+            route.fulfill(response=response, json={"state": "setup"})
+
+        page.route("**/api/session", says_setup)
+        page.goto(h.base + "/login")
+        if not need(h, area, "a setup form is drawn though a password is set", page.get_by_role("heading", name="Set a password")):
+            return
+        page.unroute("**/api/session")
+        fill_setup(page, code, PASSWORD)
+        h.check(area, "a setup form drawn too early says a password is already set", appears(in_main(page, "A password is already set. Log in with it."), 5000))
+        h.check(area, "and draws the login form again by itself", appears(page.get_by_role("heading", name="Log in"), 6000))
+        broken = [m for m in watch.console if m.startswith("pageerror")]
+        h.check(area, "and the page threw no error doing it", not broken, str(broken))
     # 7. A login file that cannot be read: setup is blocked, and no form is offered.
     blocked = Program(h.binary, h.tmp / "blocked", h.tmp / "blocked.log", files={"auth.json": "this is not json"})
     try:
@@ -509,8 +704,7 @@ def check_login(h):
         with h.browser.new_context() as ctx:
             page = ctx.new_page()
             page.goto(blocked.base + "/login")
-            page.get_by_role("heading", name="Setup is blocked").wait_for()
-            h.check(area, "an unreadable login file shows 'Setup is blocked'", True)
+            h.check(area, "an unreadable login file shows 'Setup is blocked'", appears(page.get_by_role("heading", name="Setup is blocked")))
             h.check(area, "and offers no form", page.get_by_label("Setup code").count() == 0)
     finally:
         blocked.stop()
@@ -521,9 +715,10 @@ def check_pipeline(h):
     area = "pipeline"
     with h.visit(area, "/pipeline", "pipeline") as opened:
         for o in opened:
-            o.page.get_by_role("heading", name="Pipeline").wait_for()
-            o.page.wait_for_selector(".ui-sources-list li")
-            o.page.wait_for_selector(".ui-steps .ui-step")
+            if not (need(h, area, f"{o.label}: the heading is drawn", o.page.get_by_role("heading", name="Pipeline"))
+                    and need(h, area, f"{o.label}: the sources are drawn", o.page.locator(".ui-sources-list li").first)
+                    and need(h, area, f"{o.label}: the steps are drawn", o.page.locator(".ui-steps .ui-step").first)):
+                continue
             o.audit()
             o.check("the top bar names the program", o.page.locator(".ui-topbar-name").inner_text() == "better-acars-processor")
             status = o.page.locator(".ui-topbar-status").inner_text()
@@ -538,6 +733,12 @@ def check_pipeline(h):
             o.check("the current page is marked", o.page.locator('[aria-current="page"]').first.inner_text() == "Pipeline")
             sources = o.page.locator(".ui-sources-list").inner_text()
             o.check("sources say Listening, Connected or Not connected in words", "Listening" in sources and "Not connected" in sources, sources)
+            # The total ("N received") is on the Sources heading row at every width, never under the last source.
+            title, count = o.page.locator(".ui-sources-title").bounding_box(), o.page.locator(".ui-sources-count").bounding_box()
+            first_source = o.page.locator(".ui-sources-list li").first.bounding_box()
+            o.check("the total is on the Sources heading row, above the sources",
+                    abs((count["y"] + count["height"] / 2) - (title["y"] + title["height"] / 2)) < 4 and count["y"] + count["height"] <= first_source["y"] + 1,
+                    f"title {title}, total {count}, first source {first_source}")
             o.check("a source's tag is shown as text", o.page.locator(".ui-sources-name", has_text=XSS_TAG).count() == 1)
             o.check("the draft bar has a place to mount", o.page.locator("#draftbar-docked").count() == 1 and o.page.locator("#draftbar-phone").count() == 1)
             titles = o.page.locator(".ui-step-title").all_inner_texts()
@@ -568,24 +769,29 @@ def check_pipeline(h):
         with h.context(size=(width, 700)) as (ctx, watch):
             page = ctx.new_page()
             page.goto(h.base + "/pipeline")
-            page.wait_for_selector(".ui-sources-list li")
-            page.wait_for_selector(".ui-steps .ui-step")
+            if not (need(h, area, f"at {width} px the sources are drawn", page.locator(".ui-sources-list li").first)
+                    and need(h, area, f"at {width} px the steps are drawn", page.locator(".ui-steps .ui-step").first)):
+                continue
             over = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
             h.check(area, f"at {width} px there is no sideways scrolling", over <= 1, f"{over}px")
             page.locator(".ui-step-btn", has_text="Webhook").click()
             page.locator(".ui-editor h2").wait_for()
             over = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
             h.check(area, f"at {width} px the editor has no sideways scrolling", over <= 1, f"{over}px")
-    # The same page for every other name the program serves.
+    # The same shell for every other name the program serves.
     with h.context() as (ctx, watch):
         page = ctx.new_page()
         for path, title in [("/replay", "Replay"), ("/messages", "Messages"), ("/settings", "Settings")]:
+            before = len(watch.console)
             page.goto(h.base + path)
-            page.get_by_role("heading", name=title, exact=True).wait_for()
+            if not need(h, area, f"{path} draws its heading", page.get_by_role("heading", name=title, exact=True)):
+                continue
             h.check(area, f"{path} draws the shell with its title", page.locator(".ui-topbar").count() == 1 and page.title().startswith(title), page.title())
+            # The shared checks too, so a word that must never be drawn (a stray "null") is caught on a page that is
+            # not the Pipeline: the sources line exists on Pipeline only, and a page without it is where it went wrong.
+            h.audit(area, page, watch, f"{path} light desktop", False, before)
         page.goto(h.base + "/")
-        page.wait_for_url(re.compile(r"/pipeline$"))
-        h.check(area, "/ goes to /pipeline", True)
+        h.check(area, "/ goes to /pipeline", goes_to(page, r"/pipeline$") and page.url.endswith("/pipeline"), page.url)
     check_pipeline_steps(h)
 
 
@@ -1174,6 +1380,15 @@ def check_settings(h):
     """Nothing but the shell yet: its own page pull request fills this in."""
 
 
+def made_up_line(text, label="H1", tail=".N00001"):
+    """One made-up ACARS line, as a decoder would send it over UDP."""
+    return json.dumps({
+        "timestamp": time.time(), "station_id": "TEST-STATION", "channel": 1, "freq": 131.55, "level": -12.5, "error": 0,
+        "mode": "2", "label": label, "block_id": "3", "ack": False, "tail": tail, "flight": "XX0001", "msgno": "M01A",
+        "text": text, "assstat": "made up", "app": {"name": "made-up-decoder", "ver": "0.0"},
+    })
+
+
 def check_api(h):
     """What the interface depends on, asked the way a script would: a session is needed, markup stays data."""
     area = "api"
@@ -1185,11 +1400,7 @@ def check_api(h):
         h.check(area, "session: /api/status answers with the sources", status == 200 and len(body["sources"]) == 3, str(status))
         # Feed the made-up messages: they must come back as JSON strings, and no page may turn them into markup.
         for text in XSS_TEXTS:
-            line = json.dumps({
-                "timestamp": time.time(), "station_id": "TEST-STATION", "channel": 1, "freq": 131.55, "level": -12.5, "error": 0,
-                "mode": "2", "label": "H1", "block_id": "3", "ack": False, "tail": ".N00001", "flight": "XX0001", "msgno": "M01A",
-                "text": text, "assstat": "made up", "app": {"name": "made-up-decoder", "ver": "0.0"},
-            })
+            line = made_up_line(text)
             h.program.send_udp(line)
         deadline = time.time() + 10
         got = 0
@@ -1200,25 +1411,111 @@ def check_api(h):
         h.check(area, "the made-up messages with markup in their text were received", got >= len(XSS_TEXTS), str(got))
 
 
+def refusal(status, code):
+    """A route handler that answers the session question with a refusal."""
+    return lambda route: route.fulfill(status=status, json={"error": code, "message": "made up, from the program"})
+
+
+def check_refused(h):
+    """The program answers the session question with a refusal: the page says why, in words, with one action, and
+    does not wait for ever behind a grey skeleton. A real blocked name cannot be used for this: with a password set the
+    program refuses the page itself on such a name (a JSON 421), so the interface is never drawn there. The answer is
+    put in the page's way instead, in the form the program gives it."""
+    area = "refused"
+    cases = [
+        (421, "host", "This name is not allowed. Add it in Settings, Login and access."),
+        (500, "http_500", "The program answered with an error."),
+    ]
+    for status, code, sentence in cases:
+        with h.context() as (ctx, watch):
+            page = ctx.new_page()
+            refuse = refusal(status, code)
+            page.route("**/api/session", refuse)
+            page.goto(h.base + "/pipeline")
+            if not need(h, area, f"{status}: the sentence is drawn", in_main(page, sentence).first, 10000):
+                continue
+            h.check(area, f"{status}: the loading skeleton is not left on screen", page.locator(".a-wait").is_hidden())
+            h.check(area, f"{status}: the page says what is wrong and offers 'Try now'", page.get_by_role("button", name="Try now").is_visible())
+            h.check(area, f"{status}: nothing says the program is not answering", "not answering" not in page.locator("#page-state").inner_text())
+            h.shot(page, f"refused-{status}")
+            # The refusal ends: Try now asks again at once, and the page carries on.
+            page.unroute("**/api/session", refuse)
+            page.get_by_role("button", name="Try now").click()
+            gone = until(page, "document.querySelectorAll('#page-state .notice').length === 0", 10000)
+            h.check(area, f"{status}: Try now asks again at once, and the notice goes when the program answers", gone)
+
+
+OBSERVE_JS = """
+() => {
+  window.__muts = 0;
+  const watch = new MutationObserver((records) => { window.__muts += records.length; });
+  for (const el of [document.querySelector('.ui-topbar-status'), document.getElementById('page-state')]) {
+    watch.observe(el, { childList: true, subtree: true, characterData: true });
+  }
+}
+"""
+
+
 def check_offline(h):
-    """A stopped program: the page says so within 10 seconds. This is the last check, as it stops the program."""
+    """A stopped program: the page says so within 10 seconds and shows nothing as live. Then the program starts again.
+    This is the last check, as it stops the program."""
     area = "offline"
     with h.context() as (ctx, watch):
         page = ctx.new_page()
         page.goto(h.base + "/pipeline")
-        page.wait_for_selector(".ui-sources-list li")
-        h.check(area, "before the stop the page says the program answers", "not answering" not in page.locator(".ui-topbar-status").inner_text())
+        if not need(h, area, "the sources are drawn before the stop", page.locator(".ui-sources-list li").first):
+            return
+        status = page.locator(".ui-topbar-status")
+        marks = page.locator(".ui-sources-state svg")
+        h.check(area, "before the stop the page says the program answers", "not answering" not in status.inner_text())
+        h.check(area, "before the stop the sources carry state marks and no 'Last known'", marks.count() > 0 and page.locator(".ui-sources-known").count() == 0)
+        # A message dropped at intake makes the "Dropped at intake" line. Opened, it stays open while the numbers change.
+        h.program.send_udp(made_up_line("made up text, dropped at intake", label="_d"))
+        summary = page.locator(".ui-intake > summary")
+        shown = appears(summary, 8000)
+        h.check(area, "a message dropped at intake shows the 'Dropped at intake' line", shown)
+        if shown:
+            summary.click()
+            h.program.send_udp(made_up_line("a second one, dropped at intake", label="_d", tail=".N00002"))
+            counted = until(page, "document.querySelector('.ui-intake > summary').textContent.endsWith(': 2')", 8000)
+            h.check(area, "an open 'Dropped at intake' stays open while its numbers change", counted and page.evaluate("document.querySelector('.ui-intake').open"))
         started = time.time()
         h.program.stop()
-        try:
-            page.get_by_text("Program not answering").first.wait_for(timeout=10000)
+        took = None
+        if appears(status.get_by_text("Program not answering"), 10000):
             took = time.time() - started
-        except Exception:
-            took = None
         h.check(area, "a stopped program shows 'Program not answering' within 10 seconds" + (f" (took {took:.1f} s)" if took is not None else ""), took is not None and took <= 10, f"{took}")
         if took is not None:
-            h.check(area, "the page also explains it, with a way out", page.get_by_role("button", name="Try now").is_visible())
+            banner = page.locator("#page-state")
+            try_now = page.get_by_role("button", name="Try now")
+            h.check(area, "the page also explains it, with a way out", appears(try_now, 2000))
+            h.check(area, "the banner says what it shows was known at a time, in the set zone with UTC in brackets",
+                    bool(re.search(r"Showing what was known at \d\d:\d\d:\d\d( UTC| \S+ \(.*UTC\))\.", banner.inner_text())), banner.inner_text())
+            h.check(area, "the banner says the page tries again by itself", "This page tries again by itself." in banner.inner_text(), banner.inner_text())
+            h.check(area, "no source shows a state mark while the program is gone", marks.count() == 0, str(marks.count()))
+            h.check(area, "the sources are captioned 'Last known', and their words stay", page.locator(".ui-sources-known").inner_text() == "Last known" and " received" in page.locator(".ui-sources-list").inner_text())
+            # Redrawn every 2 s by the store's tries, the page must not change what is under a person's hands.
+            if shown:
+                summary.focus()
+            try_now.focus()
+            page.evaluate(OBSERVE_JS)
+            page.wait_for_timeout(5500)
+            h.check(area, "'Try now' keeps keyboard focus through the page's own tries", page.evaluate("document.activeElement.textContent") == "Try now", page.evaluate("document.activeElement.tagName"))
+            h.check(area, "nothing in the banner or the status line is rewritten while nothing changes", page.evaluate("window.__muts") == 0, str(page.evaluate("window.__muts")))
+            if shown:
+                h.check(area, "the open 'Dropped at intake' is still open", page.evaluate("document.querySelector('.ui-intake').open"))
+            h.check(area, "the live region is emptied once it has been read", page.locator("#ui-live").inner_text() == "", page.locator("#ui-live").inner_text())
         h.shot(page, "pipeline-offline")
+        # The program starts again. Its sessions are kept in memory, so the page is sent to log in, and comes back.
+        h.program.start()
+        h.program.wait_ready()
+        h.check(area, "after a restart the old session is gone and the page goes to the login, keeping where it was", goes_to(page, r"/login\?next=%2Fpipeline", 30000), page.url)
+        if "/login" in page.url:
+            page.get_by_label("Password", exact=True).fill(PASSWORD)
+            page.get_by_role("button", name="Log in").click()
+            h.check(area, "after the login the page is back with its marks, and no banner", goes_to(page, r"/pipeline$", 15000)
+                    and appears(page.locator(".ui-sources-state svg").first, 15000) and page.locator("#page-state .notice").count() == 0
+                    and page.locator(".ui-sources-known").count() == 0 and "not answering" not in page.locator(".ui-topbar-status").inner_text())
 
 
 # One function per page, in the order they run. A page pull request adds its own line. login runs first: it makes
@@ -1231,6 +1528,7 @@ PAGE_CHECKS = {
     "replay": check_replay,
     "messages": check_messages,
     "settings": check_settings,
+    "refused": check_refused,
     "offline": check_offline,
 }
 
@@ -1247,17 +1545,24 @@ def main():
     parser.add_argument("--headed", action="store_true", help="show the browser")
     args = parser.parse_args()
 
+    # The files the check reads must be in this checkout: a file that git ignores is on one machine only.
+    for needed in (CONFIG, ROOT / "schema.json"):
+        if not needed.is_file():
+            print(f"{needed.relative_to(ROOT).as_posix()} is missing from this checkout: the check cannot run without it. "
+                  "If the file is in the repository, check that .gitignore does not hide it (git check-ignore -v <file>).", file=sys.stderr)
+            return 2
     from playwright.sync_api import sync_playwright
 
+    if args.out:
+        try:
+            Path(args.out).resolve().relative_to(ROOT)
+            print("--out is inside the repository; screenshots must go outside it", file=sys.stderr)
+            return 2
+        except ValueError:
+            pass
     tmp = Path(tempfile.mkdtemp(prefix="bap-gui-check-"))
     out = Path(args.out) if args.out else tmp / "shots"
     out.mkdir(parents=True, exist_ok=True)
-    try:
-        out.resolve().relative_to(ROOT)
-        print("--out is inside the repository; screenshots must go outside it", file=sys.stderr)
-        return 2
-    except ValueError:
-        pass
     binary = Path(args.binary) if args.binary else tmp / ("bap.exe" if os.name == "nt" else "bap")
     report = Report()
     program = None
@@ -1273,11 +1578,14 @@ def main():
             wanted.add("api")
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=not args.headed)
-            h = Harness(report, program, browser, out)
-            h.binary, h.tmp = binary, tmp
+            h = Harness(report, program, browser, out, binary, tmp)
             for name, fn in PAGE_CHECKS.items():
                 if name in wanted:
                     print(f"\n{name}", flush=True)
+                    if name != "login" and h.storage is None:
+                        # Without the session login makes, a page would run signed out and report what is not its fault.
+                        report.add(name, "not run: login made no session, so the page cannot be checked", False)
+                        continue
                     try:
                         fn(h)
                     except Exception as err:  # a check that cannot run is a failed check

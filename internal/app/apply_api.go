@@ -34,11 +34,12 @@ func (h *Host) serveReload(w http.ResponseWriter, r *http.Request) {
 	h.answerJobWithDrop(w, r, JobReload)
 }
 
+// answerJobWithDrop answers the routes whose body is optional.
 func (h *Host) answerJobWithDrop(w http.ResponseWriter, r *http.Request, kind string) {
 	var body struct {
 		DropWaiting bool `json:"dropWaiting"`
 	}
-	if !readOps(w, r, &body) {
+	if !readOptionalOps(w, r, &body) {
 		return
 	}
 	h.answerJob(w, jobRequest{kind: kind, dropWaiting: body.DropWaiting})

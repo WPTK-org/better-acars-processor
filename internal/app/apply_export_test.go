@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -57,15 +58,33 @@ func (h *Host) ApplyEvents(t *testing.T) func() []ApplyJob {
 // Settle waits for the job that runs, if any, and stops the Run it left, so that
 // a test that reaches the job routes leaves nothing behind.
 func (h *Host) Settle() {
-	for h.jobs.isBusy() {
+	for deadline := time.Now().Add(10 * time.Second); h.jobs.isBusy(); {
+		if time.Now().After(deadline) {
+			panic(fmt.Sprintf("the job did not end: %+v", h.jobs.snapshot()))
+		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	h.Stop()
 }
 
+// LifeDone is closed when the Host's lifetime ends, which Close does.
+func (h *Host) LifeDone() <-chan struct{} { return h.lifeCtx.Done() }
+
+// JobBusy tells whether a job runs.
+func (h *Host) JobBusy() bool { return h.jobs.isBusy() }
+
+// JobNow is the job as it is, read without the status, which reads the config files.
+func (h *Host) JobNow() *ApplyJob { return h.jobs.snapshot() }
+
+// HoldConfigFiles reads the config files, as a request does, until release is called.
+func HoldConfigFiles() (release func()) {
+	diskLock.RLock()
+	return diskLock.RUnlock
+}
+
 // SetWriteAtomic replaces the write of the config files, and returns what puts it back.
 func SetWriteAtomic(write func(path string, data []byte) error) (restore func()) {
-	old := writeAtomic
-	writeAtomic = write
-	return func() { writeAtomic = old }
+	oldWrite, oldReplace := writeAtomic, replaceFile
+	writeAtomic, replaceFile = write, write
+	return func() { writeAtomic, replaceFile = oldWrite, oldReplace }
 }

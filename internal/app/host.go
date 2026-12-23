@@ -94,9 +94,11 @@ type Host struct {
 	// The draft, the probe of the config folder and what goes with them.
 	files configFiles
 
-	// The apply, restore or reload job that runs, or the last that did, and what
-	// ends the watch for SIGHUP.
+	// The apply, restore or reload job that runs, or the last that did. lifeCtx
+	// is the Host's own lifetime, which Close ends: the watch for SIGHUP and every
+	// job last no longer than it, and a job starts no Run after it.
 	jobs       jobState
+	lifeCtx    context.Context
 	stopSignal context.CancelFunc
 
 	authOnce sync.Once
@@ -118,7 +120,8 @@ type Host struct {
 
 // NewHost makes a Host that serves nothing yet.
 func NewHost(opts HostOptions) *Host {
-	return &Host{opts: opts, state: RunStopped, records: NewRecordStore(time.Now()), hub: newEventHub(), rawLines: NewLines()}
+	life, stop := context.WithCancel(context.Background())
+	return &Host{opts: opts, state: RunStopped, records: NewRecordStore(time.Now()), hub: newEventHub(), rawLines: NewLines(), lifeCtx: life, stopSignal: stop}
 }
 
 // run is the current Runner, nil while none is up.
@@ -167,9 +170,7 @@ func (h *Host) Serve() error {
 		}
 		h.profiler = profiler
 	}
-	hup, stop := context.WithCancel(context.Background())
-	h.stopSignal = stop
-	h.watchReload(hup)
+	h.watchReload(h.lifeCtx)
 	if h.opts.Listen == "" || h.opts.Listen == ListenOff {
 		return nil
 	}
@@ -177,7 +178,7 @@ func (h *Host) Serve() error {
 	if err != nil {
 		// Nobody will call Close for a Host that did not start, and its watch
 		// for SIGHUP would go on reloading the config beside the next Host.
-		stop()
+		h.stopSignal()
 		return fmt.Errorf("unable to start the HTTP server: %w", err)
 	}
 	// Opened now so that a setup code is logged at the start, not at the first visit.
@@ -199,12 +200,12 @@ func (h *Host) Serve() error {
 }
 
 // Close ends the web server and the profiler, and returns when the requests
-// have ended, those that renew or exchange a sign-in's token included. Stop the
-// Runner first.
+// have ended, those that renew or exchange a sign-in's token included, and the
+// job that runs, if any, has ended: it starts no Run once Close has begun. Stop
+// the Runner first.
 func (h *Host) Close() {
-	if h.stopSignal != nil {
-		h.stopSignal()
-	}
+	h.stopSignal()
+	h.jobs.close()
 	if h.closeHTTP != nil {
 		h.closeHTTP()
 		<-h.served
@@ -238,6 +239,34 @@ func ExitCode(err error) int {
 func (h *Host) Start(parent context.Context, data []byte, dir, name string, notices ...string) error {
 	h.life.Lock()
 	defer h.life.Unlock()
+	return h.startLocked(parent, data, dir, name, notices...)
+}
+
+// Restart stops the Run, if one is up, and starts another on data, with life
+// held throughout: a Stop of the program cannot come between the two and find a
+// Run started after it. before is asked once the lock is held and, when it
+// answers an error, nothing is stopped and the error is returned. parent that is
+// done, or a Host that is closing, refuses the start.
+func (h *Host) Restart(parent context.Context, before func() error, data []byte, dir, name string, notices ...string) error {
+	h.life.Lock()
+	defer h.life.Unlock()
+	if err := errors.Join(parent.Err(), h.lifeCtx.Err()); err != nil {
+		return err
+	}
+	if before != nil {
+		if err := before(); err != nil {
+			return err
+		}
+	}
+	h.stopLocked()
+	return h.startLocked(parent, data, dir, name, notices...)
+}
+
+func (h *Host) startLocked(parent context.Context, data []byte, dir, name string, notices ...string) error {
+	// A program that is stopping gets no Run, and none is built for it.
+	if err := parent.Err(); err != nil {
+		return err
+	}
 	if h.run() != nil {
 		return errors.New("a run is already up")
 	}
@@ -320,6 +349,10 @@ func (h *Host) Fail(err error) {
 func (h *Host) Stop() {
 	h.life.Lock()
 	defer h.life.Unlock()
+	h.stopLocked()
+}
+
+func (h *Host) stopLocked() {
 	h.mu.Lock()
 	runner := h.runner
 	h.runner = nil

@@ -100,6 +100,13 @@ func TestOutboundClientsGuarded(t *testing.T) {
 		"MQTT over a websocket": func(t *testing.T) error {
 			return sendMQTT(t, "ws://"+tcp.Addr().String()+"/mqtt")
 		},
+		// The tls variants reach the same dialer, and the listener answers no
+		// handshake: the call fails after the address is let through, and that is
+		// not a refusal.
+		"MQTT over TLS": func(t *testing.T) error { return sendMQTT(t, "mqtts://"+tcp.Addr().String()) },
+		"MQTT over a secure websocket": func(t *testing.T) error {
+			return sendMQTT(t, "wss://"+tcp.Addr().String()+"/mqtt")
+		},
 	}
 	for name, call := range clients {
 		t.Run(name, func(t *testing.T) {
@@ -140,7 +147,7 @@ var connectionSites = map[string]struct {
 	guard string
 	why   string
 }{
-	"internal/core/httpclient.go|http.Client{":             {1, "guardedDial", "HTTPClient: the default transport dials through guardedDial"},
+	"internal/core/httpclient.go|http.Client{":             {1, "-", "HTTPClient: the transport it is given is the default one, which dials through guardedDial (the rows below)"},
 	"internal/core/httpclient.go|http.DefaultTransport":    {1, "guardedDial", "its DialContext is guardedDial"},
 	"internal/core/httpclient.go|net.Dialer{":              {1, "guardedDial", "the dialer that guardedDial wraps"},
 	"internal/core/retry.go|http.DefaultTransport":         {1, "-", "the transport of HTTPClient, as above"},
@@ -155,7 +162,7 @@ var connectionSites = map[string]struct {
 	"internal/core/llm_bedrock.go|http.Client{":            {1, "-", "a copy of the language model client's guarded transport"},
 	"internal/core/llm_bedrock.go|net.Dialer{":             {1, "-", "reaches only AWS's fixed metadata addresses, for an instance's role"},
 	"internal/core/llm_bedrock.go|.DialContext(":           {1, "-", "as above"},
-	"internal/core/guard.go|.DialContext(":                 {1, "Control", "the guard itself"},
+	"internal/core/guard.go|.DialContext(":                 {1, "GuardedDialer", "the guard itself: a dialer with the Control that checks the address"},
 	"internal/core/settings.go|net.Dialer{":                {1, "-", "Dialer, the base of the guarded dialers"},
 	"internal/receivers/receiver_forward.go|.DialContext(": {1, "core.DialContext", "Forward"},
 	"internal/receivers/receiver_mqtt.go|.DialContext(":    {2, "core.GuardedDialer", "mqtt.DialContext with a guarded dialer, and the websocket dial"},
@@ -167,8 +174,29 @@ var connectionSites = map[string]struct {
 var connectionPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`http\.Client\{`), regexp.MustCompile(`http\.Transport\{`), regexp.MustCompile(`net\.Dialer\{`),
 	regexp.MustCompile(`\.DialContext\(`), regexp.MustCompile(`http\.DefaultClient`), regexp.MustCompile(`http\.DefaultTransport`),
-	regexp.MustCompile(`tls\.Dial`), regexp.MustCompile(`net\.Dial\(`), regexp.MustCompile(`net\.DialTimeout`),
+	regexp.MustCompile(`tls\.Dial`), regexp.MustCompile(`net\.Dial\(`),
+	// DialTimeout, DialUDP, DialTCP, DialIP, DialUnix and the Dial of a net.Dialer that was declared as a variable.
+	regexp.MustCompile(`net\.Dial[A-Z]\w*\(`), regexp.MustCompile(`\.Dial\(`),
 	regexp.MustCompile(`http\.(Get|Post|Head|PostForm)\(`), regexp.MustCompile(`websocket\.Dial`),
+}
+
+// declarationAt is the text of the top-level declaration that holds lines[i]:
+// from the last line before it that starts in the first column with a keyword
+// to the first line from it that closes in the first column.
+func declarationAt(lines []string, i int) string {
+	opens := func(line string) bool {
+		return strings.HasPrefix(line, "func ") || strings.HasPrefix(line, "var ") || strings.HasPrefix(line, "type ") || strings.HasPrefix(line, "const ")
+	}
+	closes := func(line string) bool { return strings.HasPrefix(line, "}") || strings.HasPrefix(line, ")") }
+	start := i
+	for start > 0 && !opens(lines[start]) {
+		start--
+	}
+	end := i
+	for end < len(lines)-1 && !closes(lines[end]) {
+		end++
+	}
+	return strings.Join(lines[start:end+1], "\n")
 }
 
 func TestEveryConnectionSiteIsDecided(t *testing.T) {
@@ -188,13 +216,21 @@ func TestEveryConnectionSiteIsDecided(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		for _, line := range strings.Split(string(data), "\n") {
+		lines := strings.Split(string(data), "\n")
+		for i, line := range lines {
 			if trimmed := strings.TrimSpace(line); strings.HasPrefix(trimmed, "//") {
 				continue
 			}
 			for _, pattern := range connectionPatterns {
 				if n := len(pattern.FindAllString(line, -1)); n > 0 {
-					found["internal/"+strings.TrimPrefix(slash, "../")+"|"+strings.ReplaceAll(pattern.String(), `\`, "")] += n
+					site := "internal/" + strings.TrimPrefix(slash, "../") + "|" + strings.ReplaceAll(pattern.String(), `\`, "")
+					found[site] += n
+					// The guard is named in the declaration that holds the site, not
+					// anywhere in the file: an unguarded dial in a file that has a guarded
+					// one somewhere else must not pass.
+					if want, ok := connectionSites[site]; ok && want.guard != "" && want.guard != "-" && !strings.Contains(line, "*http.Client{") && !strings.Contains(declarationAt(lines, i), want.guard) {
+						t.Errorf("%s:%d: the declaration around it does not name %s: %s", slash, i+1, want.guard, strings.TrimSpace(line))
+					}
 				}
 			}
 		}
