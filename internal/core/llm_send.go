@@ -67,7 +67,7 @@ func exchange(ctx context.Context, client *http.Client, auth llmauth.Authorizer,
 			return "", cmp.Or(last, err)
 		}
 		sent := req.Header.Clone()
-		reply, err := post(client, req, wire, e)
+		reply, err := post(client, req, wire, e, auth)
 		settle(reply.tokens, err)
 		if err == nil {
 			return reply.text, nil
@@ -142,12 +142,15 @@ func llmRetryAfter(h http.Header) time.Duration {
 
 // post sends req and reads the reply. No error repeats the reply's body, which
 // for a status outside 2xx is read only by a provider's failure.
-func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint) (llmReply, error) {
+func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint, auth llmauth.Authorizer) (llmReply, error) {
 	resp, err := client.Do(req)
 	if err != nil {
 		return llmReply{}, connectionError{RedactError(err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if reader, ok := auth.(llmauth.DateReader); ok {
+		reader.ReadDate(resp.Header.Get("Date"))
+	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		status := &StatusError{req.Method, req.URL.Host, resp.StatusCode, llmRetryAfter(resp.Header)}
 		if stream, ok := wire.(streamingWire); ok {

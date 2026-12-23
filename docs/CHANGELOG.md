@@ -33,6 +33,10 @@ All notable changes to this project are recorded here. The format follows
   [docs/ai-azure.md](ai-azure.md). An Entra ID token is not sent to API
   Management, which takes an API key. A model's `...File` settings
   refuse network share and device paths.
+- Amazon Bedrock: Bedrock API keys or AWS credentials (SigV4, with profiles,
+  SSO, roles and instance roles), an `AWS` settings block, the address from the
+  Region, and the Converse API for Claude, Nova, Llama and others. `API` chooses
+  between it and chat completions. See [docs/ai-aws.md](ai-aws.md).
 - LLM `Provider: openclaw`, for an OpenClaw gateway. It is not recommended:
   loading a config that uses it logs why, and how to ask the model server
   behind it instead. See [docs/ai-openclaw.md](ai-openclaw.md).

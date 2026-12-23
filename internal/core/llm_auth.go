@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth"
 )
@@ -42,7 +43,7 @@ var llmAuthMethods = map[string]llmAuthMethod{
 			switch {
 			case e.APIKey != "" && e.APIKeyFile != "":
 				return errTwoKeys
-			case e.APIKey == "" && e.APIKeyFile == "":
+			case e.APIKey == "" && e.APIKeyFile == "" && (e.Provider != "bedrock" || os.Getenv(bedrockKeyVariable) == ""):
 				return errors.New("with Auth: apikey, set APIKey or APIKeyFile")
 			}
 			return nil
@@ -66,6 +67,18 @@ var llmAuthMethods = map[string]llmAuthMethod{
 			http.StatusUnauthorized: "the service does not accept the token: check APIKeyFile and Provider",
 			http.StatusForbidden:    "check that the owner of APIKeyFile's token may use this model",
 		},
+	},
+	"sigv4": {
+		check: func(e LLMEndpoint) error {
+			switch {
+			case e.Provider != "bedrock":
+				return errors.New("set Provider: bedrock to use Auth: sigv4")
+			case e.APIKey != "" || e.APIKeyFile != "":
+				return errors.New("with Auth: sigv4, set no APIKey or APIKeyFile")
+			}
+			return nil
+		},
+		new: bedrockSigV4,
 	},
 	"adc": {check: checkADC, new: adcAuth},
 	"none": {
@@ -96,6 +109,8 @@ func keyAuth(e LLMEndpoint, client *http.Client) (llmauth.Authorizer, error) {
 		return llmauth.New(header, llmauth.File(e.APIKeyFile)), nil
 	case e.APIKey != "":
 		return llmauth.New(header, llmauth.Key(e.APIKey)), nil
+	case e.Provider == "bedrock":
+		return bedrockAuth(e, client)
 	}
 	return llmauth.None{}, nil
 }

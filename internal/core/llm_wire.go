@@ -32,7 +32,7 @@ type llmReply struct {
 }
 
 // The APIs by the name API takes.
-var llmAPIs = map[string]wireFormat{"chat": chatCompletions{}, "messages": messagesWire{}}
+var llmAPIs = map[string]wireFormat{"chat": chatCompletions{}, "messages": messagesWire{}, apiConverse: converse{}}
 
 // wire is the API the endpoint speaks.
 func (e LLMEndpoint) wire() wireFormat {
@@ -45,6 +45,9 @@ func (e LLMEndpoint) wire() wireFormat {
 	// says otherwise.
 	if e.API == "" && e.Provider == "gemini" && e.Auth == "adc" {
 		return geminiNative{}
+	}
+	if e.Provider == "bedrock" && e.API == "" && e.bedrockAPI() == apiConverse {
+		return converse{}
 	}
 	if wire, ok := llmAPIs[cmp.Or(e.API, llmProviders[e.Provider].api)]; ok {
 		return wire

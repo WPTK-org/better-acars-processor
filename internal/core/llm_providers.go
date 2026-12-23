@@ -14,6 +14,8 @@ type llmProvider struct {
 	// Used when URL is unset. A service with an address for each account has
 	// none.
 	url string
+	// Works out the address when URL is unset, in place of url.
+	deriveURL func(e LLMEndpoint) string
 	// Makes the address from the settings, in place of URL and url.
 	base func(e LLMEndpoint) string
 	// Says why a request was refused, from the reply's body, none of which it
@@ -54,7 +56,15 @@ var llmProviders = map[string]llmProvider{
 		url:   "https://generativelanguage.googleapis.com/v1beta/openai",
 		check: checkGoogle, adjust: geminiAdjust, retryDelay: googleRetryDelay, hints: geminiHints,
 	},
-	"bedrock": {},
+	"bedrock": {
+		deriveURL: bedrockURL, noEffort: true, noTemperature: true, adjust: bedrockChat,
+		hints: map[int]string{
+			http.StatusBadRequest:      "check the Model's id, and that it takes the Temperature and ReasoningEffort set; API: converse or chat picks the other API",
+			http.StatusForbidden:       "check the key or AWS identity, its bedrock:InvokeModel permission, access to the model, and this computer's clock",
+			http.StatusNotFound:        "check the Model and the Region: many models are asked by an inference profile, such as us.MODEL or global.MODEL",
+			http.StatusTooManyRequests: "Bedrock is throttling: lower MaxConcurrentCalls or ask AWS for a larger quota",
+		},
+	},
 	"anthropic": {
 		url: "https://api.anthropic.com/v1", api: "messages", noEffort: true, noTemperature: true,
 		hints: map[int]string{http.StatusBadRequest: "check that the model takes structured replies and the ReasoningEffort set"},

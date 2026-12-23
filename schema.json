@@ -2834,6 +2834,44 @@
         "Path"
       ]
     },
+    "LLMAWS": {
+      "properties": {
+        "Region": {
+          "type": "string",
+          "description": "The AWS Region, such as us-east-1. Unset means the one in a Model that is an ARN, AWS_REGION, AWS_DEFAULT_REGION or the profile's."
+        },
+        "Profile": {
+          "type": "string",
+          "description": "A profile of the shared AWS config and credentials files, SSO profiles included. Unset means the SDK's own choice."
+        },
+        "AccessKeyID": {
+          "type": "string",
+          "description": "An access key to sign with, with SecretAccessKey. Unset uses the SDK's default chain.",
+          "x-secret": true
+        },
+        "SecretAccessKey": {
+          "type": "string",
+          "description": "The secret of AccessKeyID.",
+          "x-secret": true
+        },
+        "SessionToken": {
+          "type": "string",
+          "description": "The session token of temporary keys.",
+          "x-secret": true
+        },
+        "RoleARN": {
+          "type": "string",
+          "description": "A role to assume, and ask Bedrock as."
+        },
+        "ExternalID": {
+          "type": "string",
+          "description": "The external ID the role's trust policy asks for, if it asks for one."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "LLMAWS is the AWS settings of an endpoint whose Provider is bedrock."
+    },
     "LLMAnnotator": {
       "properties": {
         "Provider": {
@@ -2885,18 +2923,20 @@
             "azure-managed-identity",
             "azure-workload-identity",
             "azure-default",
-            "signin"
+            "signin",
+            "sigv4"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini. For bedrock, unset also takes AWS_BEARER_TOKEN_BEDROCK, else signs with AWS credentials (sigv4)."
         },
         "API": {
           "type": "string",
           "enum": [
             "",
             "chat",
-            "messages"
+            "messages",
+            "converse"
           ],
-          "description": "The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, generateContent for gemini with Auth: adc, else chat."
+          "description": "The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages, converse Amazon Bedrock's Converse. Unset means messages for Provider anthropic, generateContent for gemini with Auth: adc, whichever the Model takes for bedrock, else chat."
         },
         "Anthropic": {
           "$ref": "#/$defs/LLMAnthropic",
@@ -2945,7 +2985,7 @@
         },
         "ReasoningEffort": {
           "type": "string",
-          "description": "Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta. The Messages API takes it as the effort, and none sends nothing there.",
+          "description": "Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta, and to bedrock what the model takes. The Messages API takes it as the effort, and none sends nothing there.",
           "default": "none",
           "examples": [
             "none",
@@ -2955,7 +2995,7 @@
         },
         "Temperature": {
           "type": "number",
-          "description": "Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and the Messages API takes none at all."
+          "description": "Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and to bedrock what the model takes. The Messages API takes none at all."
         },
         "MaxInputChars": {
           "type": "integer",
@@ -2972,6 +3012,10 @@
         "Google": {
           "$ref": "#/$defs/LLMGoogle",
           "description": "Settings for vertex and gemini."
+        },
+        "AWS": {
+          "$ref": "#/$defs/LLMAWS",
+          "description": "The AWS identity and Region, for Provider: bedrock."
         },
         "SelectedFields": {
           "items": {
@@ -3163,18 +3207,20 @@
             "azure-managed-identity",
             "azure-workload-identity",
             "azure-default",
-            "signin"
+            "signin",
+            "sigv4"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini. For bedrock, unset also takes AWS_BEARER_TOKEN_BEDROCK, else signs with AWS credentials (sigv4)."
         },
         "API": {
           "type": "string",
           "enum": [
             "",
             "chat",
-            "messages"
+            "messages",
+            "converse"
           ],
-          "description": "The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, generateContent for gemini with Auth: adc, else chat."
+          "description": "The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages, converse Amazon Bedrock's Converse. Unset means messages for Provider anthropic, generateContent for gemini with Auth: adc, whichever the Model takes for bedrock, else chat."
         },
         "Anthropic": {
           "$ref": "#/$defs/LLMAnthropic",
@@ -3223,7 +3269,7 @@
         },
         "ReasoningEffort": {
           "type": "string",
-          "description": "Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta. The Messages API takes it as the effort, and none sends nothing there.",
+          "description": "Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta, and to bedrock what the model takes. The Messages API takes it as the effort, and none sends nothing there.",
           "default": "none",
           "examples": [
             "none",
@@ -3233,7 +3279,7 @@
         },
         "Temperature": {
           "type": "number",
-          "description": "Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and the Messages API takes none at all."
+          "description": "Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and to bedrock what the model takes. The Messages API takes none at all."
         },
         "MaxInputChars": {
           "type": "integer",
@@ -3250,6 +3296,10 @@
         "Google": {
           "$ref": "#/$defs/LLMGoogle",
           "description": "Settings for vertex and gemini."
+        },
+        "AWS": {
+          "$ref": "#/$defs/LLMAWS",
+          "description": "The AWS identity and Region, for Provider: bedrock."
         },
         "FilterOnFailure": {
           "type": "boolean",

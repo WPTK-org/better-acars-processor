@@ -535,7 +535,7 @@ func TestAzureSecretsAndPaths(t *testing.T) {
 	for _, s := range f.Secrets() {
 		names = append(names, s.Name)
 	}
-	if got := strings.Join(names, " "); got != "URL APIKey Azure.ClientSecret Azure.CertificatePassword SignIn: ClientSecret" {
+	if got := strings.Join(names, " "); got != "URL APIKey Azure.ClientSecret Azure.CertificatePassword SignIn: ClientSecret AWS.AccessKeyID AWS.SecretAccessKey AWS.SessionToken" {
 		t.Error(got)
 	}
 	dir := t.TempDir()
