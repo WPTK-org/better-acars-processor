@@ -489,9 +489,15 @@ func (a *llmAPI) serveFinish(w http.ResponseWriter, r *http.Request) {
 	// A page that goes away must not lose a code that is being spent.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInExchange)
 	defer cancel()
-	err := p.session.Finish(ctx, body.Input)
-	again := errors.Is(err, signin.ErrInput)
-	a.release(body.ID, p, !again)
+	again := false
+	err := func() (err error) {
+		// Deferred: a sign-in left busy is never expired or replaced.
+		defer func() {
+			again = errors.Is(err, signin.ErrInput)
+			a.release(body.ID, p, !again)
+		}()
+		return p.session.Finish(ctx, body.Input)
+	}()
 	switch {
 	case again:
 		llmError(w, http.StatusUnprocessableEntity, "bad_input", err.Error()+". Paste it again.")
