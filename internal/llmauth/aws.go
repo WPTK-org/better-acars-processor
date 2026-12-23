@@ -30,6 +30,10 @@ const bedrockService = "bedrock"
 // A clock that differs from the service's by more than this is corrected.
 const clockTolerance = 2 * time.Minute
 
+// The longest a fetch of credentials goes on, past what the SDK allows a
+// credential_process.
+const awsFetchLimit = 2 * time.Minute
+
 // DateReader is an Authorizer that wants to know the service's time, as the
 // Date header of its reply gives it.
 type DateReader interface{ ReadDate(date string) }
@@ -79,16 +83,8 @@ func (s *SigV4) Authorize(ctx context.Context, req *http.Request, body []byte) e
 	if err != nil {
 		return awsError(err)
 	}
-	creds, err := current.provider.Retrieve(ctx)
+	creds, err := s.retrieve(ctx, current)
 	if err != nil {
-		// A fetch that is only late goes on, and the next request gets it.
-		if ctx.Err() == nil {
-			s.lock.Lock()
-			if s.creds == current {
-				s.creds = nil
-			}
-			s.lock.Unlock()
-		}
 		return awsError(err)
 	}
 	s.lock.Lock()
@@ -99,6 +95,35 @@ func (s *SigV4) Authorize(ctx context.Context, req *http.Request, body []byte) e
 		return errors.New("unable to sign the request for AWS")
 	}
 	return nil
+}
+
+// retrieve waits for credentials no longer than ctx allows. A fetch that is
+// only late goes on, and the next request gets it. One that fails, however late,
+// drops what was loaded, so that the files are read again.
+func (s *SigV4) retrieve(ctx context.Context, current *loaded) (aws.Credentials, error) {
+	var (
+		creds aws.Credentials
+		err   error
+	)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fetch, cancel := context.WithTimeout(context.WithoutCancel(ctx), awsFetchLimit)
+		defer cancel()
+		if creds, err = current.provider.Retrieve(fetch); err != nil {
+			s.lock.Lock()
+			defer s.lock.Unlock()
+			if s.creds == current {
+				s.creds = nil
+			}
+		}
+	}()
+	select {
+	case <-done:
+		return creds, err
+	case <-ctx.Done():
+		return aws.Credentials{}, ctx.Err()
+	}
 }
 
 // Invalidate drops what was loaded, so that the next request reads the files
@@ -157,8 +182,9 @@ func (s *SigV4) otherProfile(ctx context.Context) bool {
 	}
 	profile, err := LoadProfile(ctx, name)
 	if err != nil {
-		// Loading the config reports it.
-		return false
+		// A name that is not there, such as one mistyped in
+		// AWS_DEFAULT_PROFILE, is still a choice.
+		return true
 	}
 	source := &profile
 	for source.Source != nil {

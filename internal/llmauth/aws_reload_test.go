@@ -2,6 +2,7 @@ package llmauth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,7 +10,10 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/smithy-go/logging"
 )
@@ -86,13 +90,14 @@ source_profile = machine
 		profile, variable string
 		want              bool
 	}{
-		"nothing configured":       {"", "", true},
-		"a profile without":        {"empty", "", false},
-		"AWS_PROFILE without":      {"", "empty", false},
-		"a profile that asks":      {"machine", "", true},
-		"a source that asks":       {"chained", "", true},
-		"AWS_PROFILE that asks":    {"", "machine", true},
-		"the setting wins the env": {"empty", "machine", false},
+		"a profile that is not there": {"mistyped", "", false},
+		"nothing configured":          {"", "", true},
+		"a profile without":           {"empty", "", false},
+		"AWS_PROFILE without":         {"", "empty", false},
+		"a profile that asks":         {"machine", "", true},
+		"a source that asks":          {"chained", "", true},
+		"AWS_PROFILE that asks":       {"", "machine", true},
+		"the setting wins the env":    {"empty", "machine", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			hideAWS(t, shared)
@@ -110,6 +115,50 @@ source_profile = machine
 			}
 		})
 	}
+}
+
+// A mistyped AWS_DEFAULT_PROFILE is not answered with the machine's role.
+func TestSigV4MistypedDefaultProfile(t *testing.T) {
+	hideAWS(t, "")
+	t.Setenv("AWS_DEFAULT_PROFILE", "mistyped")
+	if !NewSigV4(AWS{Region: "us-east-1"}, http.DefaultClient).otherProfile(context.Background()) {
+		t.Error("the machine's role may be used")
+	}
+}
+
+// lateProvider fails when released, after its caller has given up.
+type lateProvider struct{ release chan struct{} }
+
+func (p lateProvider) Retrieve(context.Context) (aws.Credentials, error) {
+	<-p.release
+	return aws.Credentials{}, errors.New("made up")
+}
+
+// A fetch that ends in error after the request gave up, such as a hung
+// credential_process, must not be kept until a restart.
+func TestSigV4DropsAfterALateFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		signer := NewSigV4(AWS{Region: "us-east-1"}, http.DefaultClient)
+		signer.creds = &loaded{lateProvider{release}}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		req, err := http.NewRequest(http.MethodPost, "https://bedrock-runtime.us-east-1.amazonaws.com/x", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := signer.Authorize(ctx, req, nil); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		if signer.creds == nil {
+			t.Fatal("dropped while the fetch may still succeed")
+		}
+		close(release)
+		synctest.Wait()
+		if signer.creds != nil {
+			t.Error("kept after the fetch failed")
+		}
+	})
 }
 
 // The SDK's own log, which can name accounts and roles, goes nowhere.

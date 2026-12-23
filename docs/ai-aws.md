@@ -93,8 +93,9 @@ The files are read again after Bedrock refuses the credentials (at most once a
 minute) or when none can be had, so keys that another program replaces are
 picked up.
 
-A chosen profile (`AWS.Profile` or `AWS_PROFILE`) that gives no credentials does
-not fall back to the EC2 instance's role. To use that role through a profile, put
+A chosen profile (`AWS.Profile`, `AWS_PROFILE` or `AWS_DEFAULT_PROFILE`) that
+gives no credentials, or is not there, does not fall back to the EC2 instance's
+role. To use that role through a profile, put
 `credential_source = Ec2InstanceMetadata` in it, with the `role_arn` to assume.
 
 ### EC2, ECS and EKS
