@@ -2845,9 +2845,10 @@
             "openrouter",
             "xai",
             "meta",
-            "deepseek"
+            "deepseek",
+            "openclaw"
           ],
-          "description": "Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta and deepseek need no URL."
+          "description": "Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta, deepseek and openclaw need no URL. openclaw is not recommended: radio messages are untrusted and anyone can transmit one, so a message can be written to trick an agent that has tools, and OpenClaw's endpoint gives its caller operator-level control of the gateway. If the agent's model is hosted elsewhere, message text leaves this machine, and the program cannot see that. Point URL at the model server itself instead, with Provider unset: see docs/ai-openclaw.md."
         },
         "URL": {
           "type": "string",
@@ -3040,9 +3041,10 @@
             "openrouter",
             "xai",
             "meta",
-            "deepseek"
+            "deepseek",
+            "openclaw"
           ],
-          "description": "Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta and deepseek need no URL."
+          "description": "Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta, deepseek and openclaw need no URL. openclaw is not recommended: radio messages are untrusted and anyone can transmit one, so a message can be written to trick an agent that has tools, and OpenClaw's endpoint gives its caller operator-level control of the gateway. If the agent's model is hosted elsewhere, message text leaves this machine, and the program cannot see that. Point URL at the model server itself instead, with Provider unset: see docs/ai-openclaw.md."
         },
         "URL": {
           "type": "string",
