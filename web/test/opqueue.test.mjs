@@ -72,6 +72,19 @@ test("quick changes of one setting go out as one op, in the place of the last", 
   assert.deepEqual(calls[0].ops.map((o) => [o.path[3], o.value]), [["B", 2], ["A", 3]]);
 });
 
+test("a batch counts as work from the moment it is typed until its answer: the page is never told in between that nothing is unsent", async () => {
+  const seen = [];
+  const r = rig(["s1"], [], { onChange: () => seen.push(r.w.working) });
+  r.w.edit([{ op: "set", path: ["Steps", 0, "A"], value: 1 }], { step: "s1" });
+  const sent = r.w.flush();
+  assert.equal(r.w.working, true, "handed over, its request not begun");
+  assert.ok(seen.length >= 2, "typing and handing over each told the page");
+  assert.deepEqual(seen, seen.map(() => true), "no notice before the request began saw nothing unsent");
+  await sent;
+  assert.equal(r.w.working, false, "answered");
+  assert.equal(seen[seen.length - 1], false);
+});
+
 test("a change is not merged into an earlier one across a move: the order stays", async () => {
   const { w, calls } = rig();
   w.edit([set(0, "A", "first")], { step: "s1" });

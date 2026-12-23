@@ -7,6 +7,7 @@
 // rev is the next request's rev. Step ids come from the program: running steps s<k>, steps added in the draft n<k>.
 
 import { api } from "./api.js";
+import { heldProblems } from "./draftmodel.js";
 import { becauseOf } from "./format.js";
 import { choosesGroups, savedPosition, testRev } from "./llmmodel.js";
 import { newStepValue, same, stepsView } from "./model.js";
@@ -20,6 +21,7 @@ import { addStepButton, deletedList, editor, stepList } from "./ui/steps.js";
 
 const shell = await ready;
 const { store } = shell;
+const bar = shell.draftbar; // the draft bar the shell draws: this page hands it the draft (see attach below)
 const root = shell.content;
 const params = new URLSearchParams(globalThis.location.search);
 
@@ -39,6 +41,7 @@ const fieldErrors = new Map();
 const chosen = new Map(); // the Provider or Sign in with of a language model step that a person picked and the draft does not hold yet
 const showEnabled = new Set(); // step ids whose Enabled switch was shown: it stays while the editor of that step is open
 let pageFailure = null; // a sentence for a read that failed while the page was already drawn
+let staleConfig = false; // another tab's job changed the config while typed values were held or not yet sent: the editor is not drawn again
 
 const isStepId = (v) => /^[sn][0-9]{1,6}$/.test(v || "");
 const pathKey = (p) => JSON.stringify(p);
@@ -95,6 +98,7 @@ const writer = createWriter({
   onWritten: afterWrite,
   onChange() {
     syncDisabled();
+    settleStale();
     if (writer.failure !== shownFailure) drawNotes();
   },
   fieldError(step, path, text) {
@@ -125,6 +129,7 @@ const writer = createWriter({
 function noteDraft(draft) {
   cfg.draft = draft;
   rebuildView();
+  bar.setDraft(draft);
 }
 
 /** The draft changed somewhere else: the list and the editor show the new draft, and what was typed is put back in its box. */
@@ -200,22 +205,27 @@ function onOps(e) {
   const step = stepOfEvent(e);
   unmark(held, step, field.path);
   unmark(fieldErrors, step, field.path);
-  if (!ops.length) return;
-  const moved = !!field.sendsto && !same(value, field.value);
-  // Only a secret or reference that is kept has to be entered again, and not the one being typed now.
-  const stored = moved ? blockSecrets(field).filter((p) => pathKey(p) !== pathKey(field.path)) : [];
-  writer.change(ops, { step, secret, field: { path: field.path, sendsto: !!field.sendsto, moved, stored } });
-  if (choosesGroups(field.path)) {
-    // The groups follow what the control shows, also while the change waits (for a secret, or its turn).
-    mark(chosen, step, field.path, ops[0].op === "set" ? ops[0].value : "");
-    redrawEditor();
+  bar.refresh();
+  if (ops.length) {
+    const moved = !!field.sendsto && !same(value, field.value);
+    // Only a secret or reference that is kept has to be entered again, and not the one being typed now.
+    const stored = moved ? blockSecrets(field).filter((p) => pathKey(p) !== pathKey(field.path)) : [];
+    writer.change(ops, { step, secret, field: { path: field.path, sendsto: !!field.sendsto, moved, stored } });
+    if (choosesGroups(field.path)) {
+      // The groups follow what the control shows, also while the change waits (for a secret, or its turn).
+      mark(chosen, step, field.path, ops[0].op === "set" ? ops[0].value : "");
+      redrawEditor();
+    }
   }
+  // After the value is queued: a redraw for another tab's job then waits until the value has been written.
+  settleStale();
 }
 
 function onInvalid(e) {
   const { field, error } = e.detail;
   e.stopPropagation();
   mark(held, stepOfEvent(e), field.path, error);
+  bar.refresh();
 }
 
 function onRevert(e) {
@@ -225,6 +235,7 @@ function onRevert(e) {
   unmark(fieldErrors, step, f.path);
   unmark(held, step, f.path);
   unmark(chosen, step, f.path);
+  bar.refresh();
   // The field counts as reverted once the program has taken the request; a refused one leaves it as it was.
   const settled = typeof e.detail.settled === "function" ? e.detail.settled : () => {};
   if (!writer.edit([{ op: "revert", path: f.path }], { step, immediate: true })) {
@@ -260,7 +271,7 @@ function drawBanner() {
   const states = labels.states || {};
   const lines = cfg.draft && cfg.draft.check && Array.isArray(cfg.draft.check.lines) ? cfg.draft.check.lines : [];
   const say_ = (state, kind, shown = lines) =>
-    notice({ kind, text: h("div", null, h("p", { class: "label" }, state.title), h("p", null, state.text), shown.map((l) => h("p", { class: "ui-key" }, l))) });
+    notice({ kind, text: h("div", null, h("p", { class: "label" }, state.title), h("p", null, state.text), shown.map((l) => h("p", { class: "ui-key ui-checkline" }, l))) });
   if (c.draftunparsed) nodes.push(say_(states.draftunparsed || {}, "critical"));
   else if (c.checkfailed && lines.length) nodes.push(say_(states.checkfailed || {}, "critical"));
   else if (lines.length) {
@@ -280,7 +291,8 @@ function drawNotes() {
   shownFailure = writer.failure;
   if (failure) {
     const again = failure.reapply && writer.refused.length;
-    nodes.push(notice({ kind: "critical", text: h("div", null, failure.title ? h("p", { class: "label" }, failure.title) : null, h("p", null, failure.text)), action: again ? say("reapply") : null }));
+    const action = again ? say("reapply") : offersLoad() ? (labels.draftbar || {}).loadNewConfig : null;
+    nodes.push(notice({ kind: "critical", text: h("div", null, failure.title ? h("p", { class: "label" }, failure.title) : null, h("p", null, failure.text)), action }));
   }
   ui.notes.replaceChildren(...nodes);
 }
@@ -299,7 +311,7 @@ function drawList() {
   ui.split.toggleAttribute("data-single", !total);
   if (!total) {
     const none = (labels.pipeline || {}).noSteps || {};
-    const e = empty({ title: none.title, line: none.line });
+    const e = empty({ title: none.title, line: readonlyReason() ? none.lineReadonly : none.line });
     ui.list.replaceChildren(e);
     ui.count.textContent = "";
     return;
@@ -499,7 +511,7 @@ function build() {
   root.replaceChildren(banner, notes, split);
   ui = { split, count, list, deleted, banner, notes, panel, add, ed: null };
 
-  notes.addEventListener("bap:action", () => reapply());
+  notes.addEventListener("bap:action", () => (offersLoad() ? showNewConfig() : reapply()));
   split.addEventListener("bap:select", (e) => select(e.detail.stepId, true));
   split.addEventListener("bap:ops", onOps);
   split.addEventListener("bap:invalid", onInvalid);
@@ -700,12 +712,61 @@ async function saveYaml({ stepId, text }) {
 
 // ---------- Loading ----------
 
-async function load() {
+/** Where focus is on the page, so that drawing it again does not lose it: "list", "panel" or "". */
+function focusWhere() {
+  if (!ui) return "";
+  return ui.list.contains(document.activeElement) ? "list" : ui.panel.contains(document.activeElement) ? "panel" : "";
+}
+
+/** After the page was drawn again: focus goes back to the selected step's row, or to the heading of its editor. */
+function restoreFocus(where) {
+  if (!ui) return;
+  if (where === "panel" && ui.ed) {
+    if (ui.panel.contains(document.activeElement)) return; // drawing put focus back on its setting
+    const title = ui.panel.querySelector("h2");
+    if (title) title.focus({ preventScroll: true });
+  } else if (where === "list") focusRow(sel);
+}
+
+/** Typed text the page holds back: not yet sent, or not valid. */
+const keepsTyped = () => writer.working || held.size > 0;
+
+/** The sentence for another tab's job, and whether the notice on screen is that one (a failed read says something else). */
+const staleText = () => (labels.draftbar && labels.draftbar.configChanged) || "The running config changed while you were typing.";
+const offersLoad = () => staleConfig && !writer.failure && pageFailure === staleText();
+
+/** Draws the editor from the config the page has, dropping what is held. Focus stays where it was. */
+function showNewConfig() {
+  staleConfig = false;
+  pageFailure = null;
+  held.clear();
+  fieldErrors.clear();
+  yamlErrors.clear();
+  const where = focusWhere();
+  draw();
+  restoreFocus(where);
+}
+
+/** The notice for another tab's job goes by itself once nothing is held or unsent: the editor is then drawn again. */
+function settleStale() {
+  if (staleConfig && !keepsTyped()) showNewConfig();
+}
+
+/**
+ * Reads the config again. reloaded: a job finished, so what the editor holds from before it is stale. own: it is this
+ * tab's job (Apply, Restore or Reload from the bar): held and unsent values are dropped and the editor is drawn again from
+ * the new config. For another tab's job, typed text that was not sent, or is held because it is not valid, is not thrown
+ * away: the editor is then not drawn again and the page says so, with one action to load the new config.
+ */
+async function load(reloaded = false, own = true) {
+  const unsent = reloaded && !own && loaded && keepsTyped();
+  const where = focusWhere();
   try {
     if (!labels) labels = await loadLabels();
     if (!schema) schema = await api.schema();
     cfg = await api.config();
     rebuildView();
+    bar.setConfig(cfg);
   } catch (err) {
     if (err && err.status === 401) return false;
     const text = err && err.message ? err.message : pword("loadFailed");
@@ -719,12 +780,28 @@ async function load() {
     n.addEventListener("bap:action", () => load());
     root.replaceChildren(n);
     ui = null;
+    loaded = false; // nothing is drawn: the page is not loaded
     return false;
   }
   pageFailure = null;
   loaded = true;
   if (!isStepId(sel) || !view.byId[sel]) sel = view.steps[0] ? view.steps[0].id : "";
+  if (unsent) {
+    // Not drawn again, so that nothing typed is lost; the bar and the list know the new config.
+    staleConfig = true;
+    pageFailure = staleText();
+    drawBanner();
+    drawList();
+    return true;
+  }
+  staleConfig = false;
+  if (reloaded) {
+    held.clear();
+    fieldErrors.clear();
+    yamlErrors.clear();
+  }
   draw();
+  if (reloaded) restoreFocus(where);
   if (isPhone() && params.get("step") && view.byId[params.get("step")]) ui.split.setAttribute("data-view", "detail");
   return true;
 }
@@ -737,10 +814,12 @@ store.on("draft", (data) => {
   const have = cfg.draft || null;
   if ((next && have && next.rev === have.rev) || (!next && !have)) return;
   if (writer.working) return;
+  const where = focusWhere();
   noteDraft(next);
   writer.prune();
   if (!writer.refused.length) writer.clearFailure();
   draw();
+  restoreFocus(where);
 });
 store.on("resync", () => {
   if (loaded && !writer.working) load();
@@ -771,6 +850,35 @@ globalThis.addEventListener("pagehide", () => {
 });
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") writer.flush({ keepalive: true });
+});
+
+/** A problem the bar lists: show its step and put focus in its box, keeping what was typed. */
+function focusProblem(p) {
+  if (!loaded || !p.stepId || !view.byId[p.stepId]) return;
+  if (sel !== p.stepId || (isPhone() && ui.split.getAttribute("data-view") !== "detail")) select(p.stepId, true);
+  if (ui && ui.ed) ui.ed.focusField(p.key);
+}
+
+/** The typed values the page holds, by their place in the config as the bar names them: ["Steps", index, ...setting]. */
+function heldByPath() {
+  const out = new Map();
+  for (const v of held.values()) {
+    const s = view.byId[v.step];
+    if (s) out.set(pathKey(["Steps", s.index, ...v.rel]), v.text);
+  }
+  return out;
+}
+
+// The bar sends what is typed before it applies, writes Revert through this page's queue, lists the typed values that are
+// not valid, and has the page read everything again after an Apply, Restore or Reload.
+bar.attach({
+  settle: () => writer.flush(),
+  ops: async (ops) => {
+    if (await writer.run(ops, {})) draw();
+  },
+  problems: () => (loaded ? heldProblems(heldByPath(), view, schema, labels) : []),
+  focus: focusProblem,
+  reload: (own) => load(true, own),
 });
 
 root.setAttribute("aria-busy", "true");

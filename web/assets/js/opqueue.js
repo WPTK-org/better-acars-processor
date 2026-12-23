@@ -117,6 +117,7 @@ export function createWriter(d) {
   let busy = 0;
   let flying = []; // the entries of the request that is on its way: not in the draft until its answer is in
   let refused = []; // entries that did not go out and can go out again
+  let handed = 0; // batches taken from the queue whose request has not begun: behind another request, or about to start
   let failure = null; // { title?, text, reapply? }
   const holds = new Map(); // step id ("" for none) -> { step, entries: Map(key -> entry), needed: Map(key -> path inside the step) }
 
@@ -207,7 +208,13 @@ export function createWriter(d) {
     if (!pending.length) return chain.then(() => true);
     const entries = pending;
     pending = [];
-    chain = chain.then(() => post(entries, o));
+    // The batch is neither waiting nor on its way until its turn comes: it still counts as work, or the page would
+    // be told in this moment that nothing of it is unsent.
+    handed++;
+    chain = chain.then(() => {
+      handed--;
+      return post(entries, o);
+    });
     changed();
     return chain;
   }
@@ -529,7 +536,7 @@ export function createWriter(d) {
     },
     /** True while a request is on its way or waiting: the page does not take a draft from elsewhere. A hold does not count. */
     get working() {
-      return busy > 0 || pending.length > 0;
+      return busy > 0 || pending.length > 0 || handed > 0;
     },
   };
 }

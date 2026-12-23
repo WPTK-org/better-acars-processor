@@ -260,6 +260,10 @@ body:has(dialog.ui-review[open]) .ui-draftbar { visibility: hidden; }
 .ui-draftbar-row .btn { min-height: var(--touch-h); }
 .ui-draftbar-row .ui-draftbar-open { padding: 0 var(--s2); margin-left: calc(var(--s2) * -1); color: var(--text); font-weight: var(--w-strong); text-decoration: underline; text-underline-offset: 2px; }
 .ui-draftbar-row .ui-problems > ul { left: 0; right: auto; }
+@media (max-width: 767px) {
+  .ui-draftbar-row { flex-wrap: wrap; }
+  .ui-draftbar-row .ui-draftbar-actions { margin-left: auto; }
+}
 
 /* 7. Phone surface: one fixed bar at the bottom (L11). */
 .ui-phonebar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; border-width: 1px 0 0; border-radius: 0; padding-bottom: env(safe-area-inset-bottom); }
