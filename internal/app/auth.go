@@ -510,7 +510,9 @@ func (a *Auth) ClientAddr(r *http.Request) netip.Addr {
 
 // limitKey is the limiter bucket of a request, and whether the request is
 // local (isLocal): from a loopback peer that carries no header a proxy adds, so
-// it was not relayed for someone else.
+// it was not relayed for someone else. A local request has a bucket of its own
+// that the global window does not hold and a setup lockout does not reach; the
+// bucket still limits it (see isLocal).
 func (a *Auth) limitKey(r *http.Request) (key string, local bool) {
 	local = isLocal(r)
 	key = clientKey(a.ClientAddr(r))
@@ -644,8 +646,14 @@ func (a *Auth) updateChecked(change func(*authFile) error) error {
 	}
 	a.file = next
 	a.proxies, _ = parseProxies(next.TrustedProxies) // written by this program, so valid
+	if afterSave != nil {
+		afterSave()
+	}
 	return nil
 }
+
+// afterSave is a test hook that runs at the end of updateChecked, under the lock.
+var afterSave func()
 
 func parseProxies(proxies []string) ([]netip.Prefix, error) {
 	out := make([]netip.Prefix, 0, len(proxies))

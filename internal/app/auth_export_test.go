@@ -22,3 +22,13 @@ func (a *Auth) Hashes() int64 { return a.hashes.Load() }
 
 // LimiterClientKey is the key a client address is limited by.
 func LimiterClientKey(addr string) string { return clientKey(netip.MustParseAddr(addr)) }
+
+// The limiter's bounds for one client.
+const (
+	ClientFreeTries  = clientFreeTries
+	ClientRetryAfter = clientRetryAfter
+)
+
+// AfterSave sets a function that runs inside an access change, after the file
+// is stored and before the change returns; nil removes it.
+func AfterSave(f func()) { afterSave = f }

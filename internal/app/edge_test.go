@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -84,6 +84,9 @@ func TestHostAllowlistBeforeSetup(t *testing.T) {
 	e := newAuthEnv(t)
 	if w := e.do("GET", "/api/session", nil, onHost("tunnel.example")); w.Code != http.StatusOK {
 		t.Errorf("/api/session: %d", w.Code)
+	}
+	if w := e.do("HEAD", "/api/session", nil, onHost("tunnel.example")); w.Code != http.StatusOK {
+		t.Errorf("HEAD /api/session: %d", w.Code)
 	}
 	for _, path := range []string{"/", "/pipeline", "/login", "/assets/app.js"} {
 		if w := e.do("GET", path, nil, onHost("tunnel.example")); w.Code == http.StatusMisdirectedRequest {
@@ -656,38 +659,56 @@ func TestWritesOfASessionAreLimited(t *testing.T) {
 }
 
 // Two changes of the access settings at once leave the memory the way the file
-// is.
+// is. The first change is held between its save and its return, the way a slow
+// disk would; the second one is let run meanwhile. If the memory is set after
+// the change returns, the second one finishes first and the first one then
+// overwrites the memory with what the file no longer holds.
 func TestAccessChangesAtOnceAgree(t *testing.T) {
 	e, cookie := signedInEnv(t)
-	now := time.Now()
-	e.a.SetClock(func() time.Time { return now }) // the write limit is not under test
 	proxies := []string{"198.51.100.1", "198.51.100.2"}
-	for round := range 20 {
-		now = now.Add(time.Second)
-		var wg sync.WaitGroup
-		for _, p := range proxies {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				b, _ := json.Marshal(map[string]any{"trustedProxies": []string{p}})
-				body := string(b)
-				e.do("POST", "/api/access", &body, withCookie(cookie))
-			}()
+	paused, release := make(chan struct{}), make(chan struct{})
+	var held atomic.Bool
+	app.AfterSave(func() {
+		if held.CompareAndSwap(false, true) { // only the first change is held
+			close(paused)
+			<-release
 		}
-		wg.Wait()
-		stored := e.a.TrustedProxies()
-		if len(stored) != 1 {
-			t.Fatalf("round %d: stored %v", round, stored)
-		}
-		// A client is told apart only behind a proxy that is trusted now.
-		for _, p := range proxies {
-			r := httptest.NewRequest("GET", "/", nil)
-			r.RemoteAddr = p + ":1"
-			r.Header.Set("X-Forwarded-For", "203.0.113.5")
-			trusted := e.a.ClientAddr(r).String() == "203.0.113.5"
-			if trusted != (stored[0] == p+"/32") {
-				t.Fatalf("round %d: file has %v, but %s is trusted in memory: %v", round, stored, p, trusted)
-			}
+	})
+	t.Cleanup(func() { app.AfterSave(nil) })
+
+	change := func(p string) chan struct{} {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			b, _ := json.Marshal(map[string]any{"trustedProxies": []string{p}})
+			body := string(b)
+			e.do("POST", "/api/access", &body, withCookie(cookie))
+		}()
+		return done
+	}
+	first := change(proxies[0])
+	<-paused
+	second := change(proxies[1])
+	select {
+	case <-second: // the memory is not guarded: it finishes while the first is held
+	case <-time.After(200 * time.Millisecond): // it waits for the first, as it must
+	}
+	close(release)
+	<-first
+	<-second
+
+	stored := e.reopen().a.TrustedProxies() // what the file holds
+	if len(stored) != 1 {
+		t.Fatalf("stored %v", stored)
+	}
+	// A client is told apart only behind a proxy that is trusted now.
+	for _, p := range proxies {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = p + ":1"
+		r.Header.Set("X-Forwarded-For", "203.0.113.5")
+		trusted := e.a.ClientAddr(r).String() == "203.0.113.5"
+		if trusted != (stored[0] == p+"/32") {
+			t.Errorf("the file has %v, but %s is trusted in memory: %v", stored, p, trusted)
 		}
 	}
 }
