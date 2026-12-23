@@ -14,3 +14,6 @@ dist/
 decoder/node_modules/
 setup-code.txt
 auth.json
+# Sign-ins and the web server's logins: secrets.
+signin.json*
+.signin.json.*.tmp

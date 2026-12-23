@@ -134,7 +134,8 @@ func (r *reservation) settle(tokens int64, err error) {
 	// Nothing was sent.
 	case errors.As(err, &dial) && (dial.Op == "dial" || dial.Op == "proxyconnect"):
 		r.NotSent()
-	case errors.As(err, &status):
+	// A failure told inside a stream may come with what was used.
+	case errors.As(err, &status) && tokens <= 0:
 		r.refused()
 	default:
 		// After a timeout the service may still have used them.
