@@ -69,7 +69,7 @@ export function draftBar(form) {
         "div",
         { class: "ui-draftbar-fail", role: "alert" },
         h("p", { class: "ui-bad" }, icon("alert"), text),
-        lines && lines.length ? (sentences ? lines.map((l) => h("p", null, l)) : h("pre", { class: "code ui-checklines" }, lines.join("\n"))) : null,
+        lines && lines.length ? (sentences ? lines.map((l) => h("p", null, l)) : h("pre", { class: "code ui-checklines", tabindex: "0" }, lines.join("\n"))) : null,
       );
     const reviewButton = (primary) => btn("ui-review-btn" + (primary ? " btn-primary" : ""), w.review, () => on.review(model), { off: !!off.review });
     const problemsEl = () => problemList(model.problems, labels, on.focusProblem);
@@ -138,7 +138,7 @@ export function draftBar(form) {
         left = status(fill(w.filechanged, { file }), { icon: "alert", alert: true });
         parts.push(left, h("p", { class: "caption" }, w.filechangedLoad), h("div", { class: "ui-draftbar-actions" }, right), reasonLine(off.reload || off.apply));
         if (model.diff && model.diff.length) {
-          diffEl = h("details", { class: "ui-diff" }, h("summary", null, w.diff), h("pre", { class: "code ui-checklines" }, model.diff.join("\n")));
+          diffEl = h("details", { class: "ui-diff" }, h("summary", null, w.diff), h("pre", { class: "code ui-checklines", tabindex: "0" }, model.diff.join("\n")));
           parts.push(diffEl);
         }
         break;
@@ -194,7 +194,7 @@ export function draftBar(form) {
         right = [restore, load].filter(Boolean);
         parts.push(left, h("div", { class: "ui-draftbar-actions" }, right), reasonLine(off.restore || off.reload));
         if (model.lines && model.lines.length) {
-          noteEl = h("div", { class: "ui-draftbar-lines" }, model.lines.map((l) => h("p", null, l)));
+          noteEl = h("div", { class: "ui-draftbar-lines", tabindex: "0" }, model.lines.map((l) => h("p", null, l)));
           parts.push(noteEl);
         }
         break;
@@ -221,7 +221,7 @@ export function draftBar(form) {
       }
       // The program's lines of a failure sit under the row, as they do on a desktop.
       if (!noteEl && model.lines && model.lines.length && ["applyfailed", "checkfailed", "draftunparsed"].includes(model.state)) {
-        noteEl = h("div", { class: "ui-draftbar-lines" }, model.lines.map((l) => h("p", null, l)));
+        noteEl = h("div", { class: "ui-draftbar-lines", tabindex: "0" }, model.lines.map((l) => h("p", null, l)));
       }
       const row = left || right.length ? h("div", { class: "ui-draftbar-row" }, left, h("div", { class: "ui-draftbar-actions" }, right)) : null;
       body.replaceChildren(...[row, reasonEl, noteEl, diffEl, failureEl].filter(Boolean));

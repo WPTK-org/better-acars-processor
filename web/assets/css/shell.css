@@ -77,5 +77,5 @@ body.a-body { display: flex; flex-direction: column; min-height: 100vh; min-heig
 .ui-draftbar[data-form="desktop"] .ui-draftbar-actions + .ui-draftbar-why { text-align: right; }
 .ui-diff, .ui-draftbar-lines { flex: 1 1 100%; min-width: 0; }
 .ui-diff > summary { display: flex; align-items: center; min-height: var(--s6); cursor: pointer; font-size: var(--fs-dense); line-height: var(--lh-dense); }
-.ui-diff > pre, .ui-draftbar-lines { max-height: calc(var(--s12) * 3); overflow: auto; }
+.ui-diff > pre, .ui-draftbar-lines, .ui-draftbar-fail .ui-checklines { max-height: calc(var(--s12) * 3); overflow: auto; }
 .ui-review-body h3.ui-bad { display: flex; align-items: center; gap: var(--s1); }
