@@ -160,7 +160,7 @@ strong, b { font-weight: var(--w-strong); }
   font: var(--w-regular) var(--fs-dense)/var(--lh-dense) var(--font-mono);
   white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;
 }
-.strip[data-clamped] { max-height: calc(var(--lh-dense) * 8 + var(--s3) * 2); padding-bottom: 0; border-bottom: var(--s3) solid transparent; overflow: hidden; }
+.strip[data-clamped] { max-height: calc(var(--lh-dense) * var(--strip-lines) + var(--s3) * 2); padding-bottom: 0; border-bottom: var(--s3) solid transparent; overflow: hidden; }
 
 /* Config and code */
 .code { margin: 0; padding: var(--s3) var(--s4); background: var(--surface); font: var(--w-regular) var(--fs-dense)/var(--lh-dense) var(--font-mono); white-space: pre; overflow-x: auto; }
