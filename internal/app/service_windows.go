@@ -19,7 +19,7 @@ const serviceLogName = serviceName + ".log"
 
 // How long the service manager is told a stop can take. Shutdown gives work in
 // flight shutdownGrace and then closes the database.
-const serviceStopWait = 3 * core.ShutdownGrace
+const serviceStopWait = 12 * core.ShutdownGrace
 
 // RunAsService runs serve under the Windows service manager, if that is what
 // started the program. A stop from the manager cancels serve's context.
@@ -70,7 +70,7 @@ func (h *serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, 
 			case svc.Interrogate:
 				status <- request.CurrentStatus
 			case svc.Stop, svc.Shutdown:
-				status <- svc.Status{State: svc.StopPending, WaitHint: uint32(serviceStopWait.Milliseconds())} //nolint:gosec // 30 seconds
+				status <- svc.Status{State: svc.StopPending, WaitHint: uint32(serviceStopWait.Milliseconds())} //nolint:gosec // two minutes
 				cancel()
 				h.code = <-done
 				return h.code != 0, uint32(h.code) //nolint:gosec // as above
