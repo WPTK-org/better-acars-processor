@@ -223,6 +223,13 @@ type route struct {
 // ruleFor in edge.go is closed to anyone without a session.
 var routeRules = []route{
 	{"GET /healthz", "open"},
+	{"GET /{$}", "open"},
+	{"GET /pipeline", "open"},
+	{"GET /replay", "open"},
+	{"GET /messages", "open"},
+	{"GET /settings", "open"},
+	{"GET /login", "open"},
+	{"GET /assets/{path...}", "open"},
 	{"GET /metrics", "metrics"},
 	{"GET /api/messages", "session"},
 	{"GET /api/messages/{id}", "session"},
@@ -290,7 +297,7 @@ func registeredRoutes(t *testing.T) []string {
 
 func requestFor(pattern string) (method, path string) {
 	method, path, _ = strings.Cut(pattern, " ")
-	path = strings.NewReplacer("{aircraft}", "N00001", "{id}", "m1", "{path...}", "x/y").Replace(path)
+	path = strings.NewReplacer("{aircraft}", "N00001", "{id}", "m1", "{path...}", "x/y", "{$}", "").Replace(path)
 	return method, path
 }
 
