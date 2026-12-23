@@ -18,6 +18,7 @@ h.check(area, name, ok, detail) records one result.
 """
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -743,7 +744,7 @@ def check_pipeline(h):
             o.check("a source's tag is shown as text", o.page.locator(".ui-sources-name", has_text=XSS_TAG).count() == 1)
             o.check("the draft bar has a place to mount", o.page.locator("#draftbar-docked").count() == 1 and o.page.locator("#draftbar-phone").count() == 1)
             titles = o.page.locator(".ui-step-title").all_inner_texts()
-            o.check("the steps are listed in order, each by what it does", titles == ["Has text", "JSON Lines file", "Text length at least 100000", "Webhook"], str(titles))
+            o.check("the steps are listed in order, each by what it does", titles == ["Has text", "JSON Lines file", "Text length at least 100,000", "Webhook"], str(titles))
             rows = o.page.locator(".ui-step-btn").all_inner_texts()
             o.check("each step shows what it did since start, in words", all(("sent" in r) or ("filtered" in r) for r in rows), str(rows))
             if not o.phone:
@@ -945,20 +946,77 @@ MATRIX_CONFIG = EMPTY_CONFIG + """Steps:
         Homeserver: http://127.0.0.1:9
         AccessToken: MADE-UP-TOKEN-ONE
         RoomID: '!made-up:example.invalid'
+  - Send:
+      JSONLines:
+        Path: made-up.jsonl
 """
 
 
+FOCUS_CLEAR_JS = """() => {
+  const el = document.activeElement;
+  if (!el || el === document.body) return 'focus is on the page body';
+  const r = el.getBoundingClientRect();
+  const top = document.querySelector('.ui-topbar');
+  const bar = document.querySelector('.ui-tabbar');
+  const t = top && getComputedStyle(top).display !== 'none' ? top.getBoundingClientRect() : null;
+  const b = bar && getComputedStyle(bar).display !== 'none' ? bar.getBoundingClientRect() : null;
+  if (t && r.top < t.bottom - 1 && r.bottom > t.top) return 'under the top bar';
+  if (b && r.bottom > b.top + 1 && r.top < b.bottom) return 'under the tab bar';
+  return '';
+}"""
+
+KEYS_CONFIG = EMPTY_CONFIG + """Steps:
+  - Send:
+      Webhook:
+        URL: http://127.0.0.1:9/first
+  - Annotate:
+      FAA:
+        Enabled: false
+"""
+
+
+def open_step(page, n):
+    """Selects the n-th step of the list with the keyboard (Enter on its row); on a phone that shows its editor."""
+    row = page.locator(".ui-step-btn").nth(n)
+    row.focus()
+    page.keyboard.press("Enter")
+    page.locator(".ui-editor h2").wait_for()
+
+
 def check_pipeline_writes(h):
-    """How the editor writes: the keyboard and focus, rows, a refused reference, a program that stops while a value is
-    typed, a change of address with a stored secret, and every module's form read for words and names."""
+    """How the editor writes: the keyboard and focus at both sizes, rows, a refused reference, a program that stops while a
+    value is typed, a change of address with a stored secret, and every module's form read for words and names."""
+    for size in ("desktop", "phone"):
+        pipeline_keys(h, size)
+    check_pipeline_forms(h)
+
+
+def pipeline_keys(h, size):
+    """The keyboard cases of the editor at one size: the picker, the Enabled switch, Move, Revert, rows, Delete (focus never
+    on the page body, under the top bar or under the tab bar), then a refused reference and a program that stops."""
     area = "pipeline"
-    other = second_harness(h, "writes-pipeline", EMPTY_CONFIG)
+    tag = f"{size}: "
+    other = second_harness(h, f"keys-{size}", KEYS_CONFIG)
+
+    def ok(name, cond, detail=""):
+        h.check(area, tag + name, cond, detail)
+
+    def clear(page, name):
+        problem = page.evaluate(FOCUS_CLEAR_JS)
+        ok(f"{name}: focus is on a control, clear of the bars", problem == "", problem)
+
+    def to_list(page):
+        # On a phone the list and the editor take the screen one at a time.
+        if size == "phone" and page.locator(".p-layout[data-view='detail']").count():
+            page.locator(".a-back").first.click()
+            page.locator(".ui-step-btn").first.wait_for()
+
     try:
         draft = other.program.folder / "config.draft.yaml"
-        with other.context() as (ctx, watch):
+        with other.context(size=size) as (ctx, watch):
             page = ctx.new_page()
             page.goto(other.base + "/pipeline")
-            page.get_by_role("heading", name="No steps yet").wait_for()
+            page.wait_for_selector(".ui-steps .ui-step")
             # The picker opens on Enter and on Space, closes on Escape, and focus returns to the button.
             for key in ("Enter", "Space"):
                 button = page.get_by_role("button", name="Add step").first
@@ -969,35 +1027,85 @@ def check_pipeline_writes(h):
                 page.keyboard.press("Escape")
                 closed = until(page, "!document.querySelector('dialog[open]')", 3000)
                 back = page.evaluate("document.activeElement.classList.contains('ui-addstep')")
-                h.check(area, f"the picker opens on {key}, closes on Escape and gives focus back to Add step", opened and closed and back)
-            add_step(page, "Webhook")
+                ok(f"the picker opens on {key}, closes on Escape and gives focus back to Add step", opened and closed and back)
+            # The Enabled switch is shown while the file says off, and stays once the person turned it on.
+            open_step(page, 1)
+            switch = page.get_by_role("switch", name="Add from the registry")
+            ok("the Enabled switch is shown while the file says off", switch.count() == 1)
+            switch.focus()
+            page.keyboard.press("Space")
+            ok("the Enabled switch is written on", file_has(draft, "Enabled: true"))
+            page.keyboard.press("Tab")
+            page.wait_for_timeout(700)
+            ok("the Enabled switch is still there after the editor was drawn again", switch.count() == 1 and switch.is_checked())
+            switch.focus()
+            clear(page, "the Enabled switch")
+            # Revert step: a moved step goes back, and focus goes to the editor's heading, not to the page body.
+            to_list(page)
+            open_step(page, 0)
+            down = page.get_by_role("button", name="Move down")
+            down.focus()
+            page.keyboard.press("Enter")
+            until(page, "document.getElementById('ui-live') && /^Moved to step/.test(document.getElementById('ui-live').textContent)", 4000)
+            clear(page, "Move down")
+            revert = page.get_by_role("button", name="Revert step")
+            ok("a moved step has Revert step", appears(revert, 4000))
+            revert.focus()
+            page.keyboard.press("Enter")
+            try:
+                revert.wait_for(state="detached", timeout=4000)
+                reverted = True
+            except Exception as err:
+                if type(err).__name__ != "TimeoutError":
+                    raise
+                reverted = False
+            ok("Revert step takes its button away once the step is back", reverted)
+            focused = until(page, "document.activeElement && document.activeElement.matches('.ui-editor-head h2, .ui-step-btn')", 3000)
+            ok("Revert step puts focus on the editor's heading or the step's row", focused, page.evaluate("document.activeElement && document.activeElement.outerHTML.slice(0, 60)"))
+            clear(page, "Revert step")
+            to_list(page)
+            ok("the step is back in its place", "Webhook" in page.locator(".ui-step-btn").nth(0).inner_text())
+            # Add a step, move it, type rows.
             add_step(page, "Geofence")
-            h.check(area, "two steps are listed", page.locator(".ui-step-btn").count() == 2)
-            # Move up keeps focus on a Move button and says where the step is now.
-            page.get_by_role("button", name="Move up").click()
-            said = until(page, "document.getElementById('ui-live') && document.getElementById('ui-live').textContent === 'Moved to step 1 of 2.'", 4000)
-            h.check(area, "Move up says 'Moved to step 1 of 2.'", said)
-            h.check(area, "Move up keeps focus on a Move button", page.evaluate("/^Move /.test(document.activeElement.textContent)"), page.evaluate("document.activeElement.textContent"))
-            h.check(area, "the step that moved is first and selected", page.locator(".ui-step-btn").first.get_attribute("aria-current") == "true")
-            # Rows: a row typed in keeps its text when another row is added.
+            ok("three steps are listed", page.locator(".ui-step-btn").count() == 3)
+            up = page.get_by_role("button", name="Move up")
+            up.focus()
+            page.keyboard.press("Enter")
+            said = until(page, "document.getElementById('ui-live') && document.getElementById('ui-live').textContent === 'Moved to step 2 of 3.'", 4000)
+            ok("Move up says 'Moved to step 2 of 3.'", said)
+            ok("Move up keeps focus on a Move button", page.evaluate("/^Move /.test(document.activeElement.textContent)"), page.evaluate("document.activeElement.textContent"))
+            clear(page, "Move up")
+            ok("the step that moved is selected", page.locator(".ui-step-btn").nth(1).get_attribute("aria-current") == "true")
             page.get_by_role("button", name="Add zone").click()
             page.get_by_role("button", name="Add zone").click()
             first = page.locator(".ui-set-row").nth(0).get_by_label("Name", exact=True)
             first.fill("First zone")
             first.blur()
             page.get_by_role("button", name="Add zone").click()
-            h.check(area, "a row typed in keeps its text when another row is added", page.locator(".ui-set-row").nth(0).get_by_label("Name", exact=True).input_value() == "First zone")
-            h.check(area, "three rows are listed", page.locator(".ui-set-row").count() == 3)
-            # The scroll padding clears the bar that sticks to the top.
-            clears = page.evaluate("parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) >= document.querySelector('.ui-topbar').getBoundingClientRect().height")
-            h.check(area, "a focused control is scrolled clear of the sticky top bar", clears)
-            # Delete: focus goes to the next step, then to Add step when none is left.
-            page.get_by_role("button", name="Delete step").click()
-            until(page, "document.querySelectorAll('.ui-step-btn').length === 1", 6000)
-            h.check(area, "Delete step moves focus to a step of the list", page.evaluate("document.activeElement.classList.contains('ui-step-btn')"))
+            shown_name = page.locator(".ui-set-row").nth(0).get_by_label("Name", exact=True).input_value()
+            ok("a row typed in keeps its text when another row is added", shown_name == "First zone", shown_name)
+            ok("three rows are listed", page.locator(".ui-set-row").count() == 3)
+            # The scroll padding clears the bars that stick to the top and the bottom.
+            room = page.evaluate("""() => {
+              const stuck = (el) => el && getComputedStyle(el).display !== 'none' && ['sticky', 'fixed'].includes(getComputedStyle(el).position) ? el.getBoundingClientRect().height : 0;
+              const root = getComputedStyle(document.documentElement);
+              return [parseFloat(root.scrollPaddingTop) - stuck(document.querySelector('.ui-topbar')), parseFloat(root.scrollPaddingBottom) - stuck(document.querySelector('.ui-tabbar'))];
+            }""")
+            # A value that is missing (NaN, shown as null) is a failure: min() would skip it.
+            ok("a focused control is scrolled clear of the bars that stick (top bar, tab bar)", len(room) == 2 and all(isinstance(v, (int, float)) and math.isfinite(v) and v >= 0 for v in room), str(room))
+            # Delete: focus goes to a step of the list, then to Add step when none is left.
+            for left in (2, 1):
+                delete = page.get_by_role("button", name="Delete step")
+                delete.focus()
+                page.keyboard.press("Enter")
+                until(page, f"document.querySelectorAll('.ui-step-btn').length === {left}", 6000)
+                page.wait_for_timeout(400)
+                ok(f"Delete step moves focus to a step of the list ({left} left)", page.evaluate("document.activeElement.classList.contains('ui-step-btn')"), page.evaluate("document.activeElement.outerHTML.slice(0, 60)"))
+                clear(page, f"Delete step ({left} left)")
+                open_step(page, 0)
             page.get_by_role("button", name="Delete step").click()
             page.get_by_role("heading", name="No steps yet").wait_for()
-            h.check(area, "deleting the last step moves focus to Add step", page.evaluate("document.activeElement.classList.contains('ui-addstep')"))
+            ok("deleting the last step moves focus to Add step", page.evaluate("document.activeElement.classList.contains('ui-addstep')"))
             # A value that is a reference: refused, the program's refusal is shown in labels.json words, the text stays.
             add_step(page, "Webhook")
 
@@ -1014,14 +1122,19 @@ def check_pipeline_writes(h):
             error = page.locator(".ui-editor .field-error")
             shown = appears(error, 6000)
             text = error.first.inner_text() if shown else ""
-            h.check(area, "a typed reference is answered under its box in the page's words", shown and "environment variable" in text and "raw program words" not in text, text)
-            h.check(area, "the box keeps the typed text and is marked invalid", box.input_value() == "${MADE_UP_VAR}" and box.get_attribute("aria-invalid") == "true")
-            h.check(area, "the box names its error", (box.get_attribute("aria-describedby") or "").split(" ")[0] == error.first.get_attribute("id"))
-            h.check(area, "nothing was saved for the refused reference", not draft.exists() or "MADE_UP_VAR" not in draft.read_text(encoding="utf-8"))
+            ok("a typed reference is answered under its box in the page's words", shown and "environment variable" in text and "raw program words" not in text, text)
+            ok("the box keeps the typed text and is marked invalid", box.input_value() == "${MADE_UP_VAR}" and box.get_attribute("aria-invalid") == "true")
+            ok("the box names its error", (box.get_attribute("aria-describedby") or "").split(" ")[0] == error.first.get_attribute("id"))
+            ok("nothing was saved for the refused reference", not draft.exists() or "MADE_UP_VAR" not in draft.read_text(encoding="utf-8"))
             page.unroute("**/api/draft/ops")
             box.fill("http://127.0.0.1:9/typed")
+            right_after = error.count()
             box.blur()
-            h.check(area, "a plain value replaces it and is saved", file_has(draft, "127.0.0.1:9/typed") and error.count() == 0)
+            saved = file_has(draft, "127.0.0.1:9/typed")
+            count_now = error.count()
+            seen = error.first.evaluate("e => e.parentElement.outerHTML.slice(0, 400)") if count_now else ""
+            ok("typing over a refused value takes its error away at once", right_after == 0, f"{right_after} errors shown")
+            ok("a plain value replaces it and is saved", saved and count_now == 0, f"saved {saved}, errors shown right after typing {right_after}, now {count_now}: {seen}")
             # The program stops while a value is typed: the value stays, and the page offers to apply it again.
             # The saved address is stored and shown as Set; Replace opens the box again.
             page.get_by_role("button", name="Replace").first.click()
@@ -1030,10 +1143,16 @@ def check_pipeline_writes(h):
             box.blur()
             note = page.locator(".p-notes .notice")
             shown = appears(note, 10000)
-            h.check(area, "a program that stops while a value is typed gives a notice with Apply again", shown and page.locator(".p-notes").get_by_role("button", name="Apply again").count() == 1, note.first.inner_text() if shown else "")
-            h.check(area, "the typed value is still in its box", box.input_value() == "http://127.0.0.1:9/while-stopped")
+            ok("a program that stops while a value is typed gives a notice with Apply again", shown and page.locator(".p-notes").get_by_role("button", name="Apply again").count() == 1, note.first.inner_text() if shown else "")
+            ok("the typed value is still in its box", box.input_value() == "http://127.0.0.1:9/while-stopped")
     finally:
         other.program.stop()
+
+
+def check_pipeline_forms(h):
+    """A change of address with a stored secret (also after another step was shown and this one is back), every module's
+    form read for words and names, and no motion under prefers-reduced-motion."""
+    area = "pipeline"
     # A change of address with a stored secret waits until the secret is entered again.
     held = second_harness(h, "hold-pipeline", MATRIX_CONFIG)
     try:
@@ -1050,6 +1169,16 @@ def check_pipeline_writes(h):
             page.wait_for_timeout(800)
             h.check(area, "a changed address with a stored secret asks for the secret again", shown)
             h.check(area, "nothing is written while the secret is missing", not draft.exists())
+            # Another step is selected and this one comes back: the secret is still asked for, and nothing of the change is in
+            # the draft. The step's row says it needs a value while another step is shown.
+            page.locator(".ui-step-btn").nth(1).click()
+            page.locator(".ui-editor h2", has_text="JSON Lines").wait_for()
+            needs = page.locator(".ui-step-btn").nth(0).locator(".ui-needs")
+            h.check(area, "a step that waits for a secret says 'Needs a value' in its row while another step is shown", appears(needs, 3000) and "Needs a value" in needs.inner_text())
+            page.locator(".ui-step-btn").nth(0).click()
+            page.locator(".ui-editor h2", has_text="Matrix").wait_for()
+            h.check(area, "back on the step, the secret is asked for again and the address is the one typed", appears(warn, 3000) and page.get_by_label("Server address", exact=True).input_value() == "http://127.0.0.1:10")
+            h.check(area, "nothing of the change is in the draft file after the step was left and came back", not draft.exists() or "127.0.0.1:10" not in draft.read_text(encoding="utf-8"))
             token = page.get_by_label("Access token", exact=True)
             token.fill("MADE-UP-TOKEN-TWO")
             token.blur()
@@ -1307,6 +1436,19 @@ def check_messages(h):
                     o.page.keyboard.press("Tab")
                 o.check("Tab walks the trace's steps in order", seen[:2] == ["s1", "s2"], str(seen))
                 o.check("focus is visible on a trace link", o.page.evaluate("getComputedStyle(document.activeElement).outlineStyle") != "none")
+                # One step has one name: each trace row's name is the title of that step in the Pipeline list, word for word.
+                named = o.page.evaluate("[...document.querySelectorAll('.m-panel .ui-trace > li')].map((li) => [li.dataset.step, li.querySelector('.ui-trace-name').textContent])")
+                listing = o.page.context.new_page()
+                try:
+                    listing.goto(main.base + "/pipeline")
+                    listing.locator(".ui-step-btn").first.wait_for()
+                    titles = listing.evaluate("Object.fromEntries([...document.querySelectorAll('.ui-step-btn')].map((b) => [b.dataset.step, b.querySelector('.ui-step-title').textContent]))")
+                finally:
+                    listing.close()
+                wrong = [f"{step}: {name_!r} is {titles.get(step)!r} in the list" for step, name_ in named if titles.get(step) != name_]
+                lost = [step for step, _ in named if step not in titles]
+                o.check("the Pipeline list gave the titles of the steps", bool(titles) and bool(named) and not lost, f"{len(titles)} titles, {len(named)} rows, not found: {lost[:3]}")
+                o.check("a trace row names its step as the Pipeline list does", bool(named) and not wrong, "; ".join(wrong[:3]))
                 if o.phone:
                     o.check("on a phone the message replaces the list", not o.page.locator(".m-list").is_visible() and o.page.get_by_role("button", name="Messages").is_visible())
                     o.page.get_by_role("button", name="Messages").click()
@@ -1319,6 +1461,15 @@ def check_messages(h):
                 o.check("a message from a ground station says so", "ground station" in o.page.locator(".m-panel .ui-facts").inner_text())
                 open_row(o, "N00002")
                 o.check("a filtered message gives its reason", o.page.locator('.m-panel li[data-result="filtered"] .ui-trace-detail').count() >= 1)
+                # The mark in the open message names the step as the trace row does: "at step N", a dot, the title.
+                said = o.page.evaluate("""() => {
+                  // One trace is open here (no draft), so the mark and the row are of the same trace.
+                  const heads = document.querySelectorAll('.m-panel .a-tracehead');
+                  const at = document.querySelector('.m-panel .a-tracehead .ui-mark-at');
+                  const row = document.querySelector('.m-panel li[data-result="filtered"] .ui-trace-name');
+                  return at && row ? [at.textContent, row.textContent, heads.length] : null;
+                }""")
+                o.check("the open message's mark says at step N, a dot and the step's title", bool(said) and said[2] == 1 and bool(said[1]) and bool(re.fullmatch(r"at step \d+ \u00b7 " + re.escape(said[1]), said[0])), str(said))
                 open_row(o, "N00007")
                 o.check("a failed lookup has the same row with the word Failed and its text", o.page.locator('.m-panel li[data-step="s3"][data-result="failed"]').count() == 1 and "Failed" in o.page.locator('.m-panel li[data-step="s3"]').inner_text())
                 if o.phone:
@@ -1792,14 +1943,14 @@ def check_refused(h):
             if not need(h, area, f"{status}: the sentence is drawn", in_main(page, sentence).first, 10000):
                 continue
             h.check(area, f"{status}: the loading skeleton is not left on screen", page.locator(".a-wait").is_hidden())
-            h.check(area, f"{status}: the page says what is wrong and offers 'Try now'", page.get_by_role("button", name="Try now").is_visible())
+            h.check(area, f"{status}: the page says what is wrong and offers 'Try again', the words of its sentence", page.get_by_role("button", name="Try again", exact=True).is_visible())
             h.check(area, f"{status}: nothing says the program is not answering", "not answering" not in page.locator("#page-state").inner_text())
             h.shot(page, f"refused-{status}")
-            # The refusal ends: Try now asks again at once, and the page carries on.
+            # The refusal ends: Try again asks at once, and the page carries on.
             page.unroute("**/api/session", refuse)
-            page.get_by_role("button", name="Try now").click()
+            page.get_by_role("button", name="Try again", exact=True).click()
             gone = until(page, "document.querySelectorAll('#page-state .notice').length === 0", 10000)
-            h.check(area, f"{status}: Try now asks again at once, and the notice goes when the program answers", gone)
+            h.check(area, f"{status}: Try again asks at once, and the notice goes when the program answers", gone)
 
 
 OBSERVE_JS = """

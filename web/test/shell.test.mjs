@@ -41,6 +41,15 @@ test("the offline banner uses the plan's words and says when the page last knew"
   ]);
 });
 
+test("the button beside a sentence that says Try again reads Try again; beside the page's own retries it reads Try now", () => {
+  const off = stateOf({ answering: false });
+  assert.equal(bannerModel(conditions(off), off).action, "Try now");
+  const refused = stateOf({ session: null, error: { status: 500, message: "from the program" } });
+  const words = { errors: { refused: "Try again, or check the log.", tryAgain: "Try again", tryNow: "Try now" } };
+  assert.equal(bannerModel(conditions(refused), refused, words).action, "Try again");
+  assert.equal(bannerModel(conditions(refused), refused).action, "Try again", "without the words file the same");
+});
+
 test("the known-at line is left out when the page never had an answer, and the banner goes when the program is back", () => {
   const first = stateOf({ answering: false, status: null, knownAt: null });
   assert.deepEqual(bannerModel(conditions(first), first).lines, ["Check that it is running. This page tries again by itself."]);

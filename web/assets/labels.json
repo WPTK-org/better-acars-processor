@@ -42,7 +42,9 @@
     "timeout": "The program did not answer in time.",
     "refusedTitle": "The page cannot start",
     "host": "This name is not allowed. Open the program by an address it allows (its IP, or 127.0.0.1 on the machine), then add this name under Settings, Login and access.",
-    "refused": "The program answered with an error. Try now, or check the program's log."
+    "refused": "The program answered with an error. Try again, or check the program's log.",
+    "tryAgain": "Try again",
+    "tryNow": "Try now"
   },
   "labels": {
     "ACARSConnectionConfig.Host": "Address",
@@ -575,7 +577,7 @@
     "BuiltinFilter.RequireAllRegexMatches": "Passes messages that every one of these patterns matches. A pattern that does not compile stops the program from starting.",
     "BuiltinFilter.RequireRegexMatches": "Passes messages that at least so many of these patterns match. A pattern that does not compile stops the program from starting.",
     "BuiltinFilter.MaximumDecodeErrors": "Filters a message the decoder had to correct more than this many times. ACARS reports up to 3 on a valid message; a VDL2 message marked with an error is always filtered.",
-    "BuiltinFilter.MaximumGarbledShare": "Filters a message whose text is more than this share unreadable characters. From 0 to 1; 0 is off.",
+    "BuiltinFilter.MaximumGarbledShare": "Filters a message whose text is more than this share unreadable characters. A number from 0 to 1, so 0.25 is a quarter of the text; 0 is off.",
     "BuiltinFilter.DuplicateWindowSeconds": "Filters a message already seen in this step within this many seconds. Same aircraft, label, message number and text; 0 is off.",
     "BuiltinFilter.MaxAgeSeconds": "Filters a message whose timestamp is more than this many seconds old.",
     "BuiltinFilter.LLMProcessedNumberAbove": "Passes messages whose score from a Language model step is greater than this.",
@@ -590,8 +592,8 @@
     "WordAlert.SkipLabels": "Messages with these labels are not searched.",
     "WordAlert.ExcludePhrases": "Left out of the text before searching, such as no smoking.",
     "GeofenceFilter.Zones": "Each zone is a circle or a polygon.",
-    "GeofenceFilter.Mode": "With Entering or Leaving, only the first message seen on the other side passes.",
-    "GeofenceFilter.FilterOnFailure": "With Entering or Leaving, a message with no position is always filtered.",
+    "GeofenceFilter.Mode": "With Entering a zone or Leaving a zone, only the first message seen on the other side passes.",
+    "GeofenceFilter.FilterOnFailure": "With Entering a zone or Leaving a zone, a message with no position is always filtered.",
     "GeofenceZone.Name": "Shown in the log.",
     "GeofenceZone.Center": "The middle of a circle.",
     "GeofenceZone.Polygon": "Instead of a circle: one lat, lon pair per line, in order.",
@@ -809,7 +811,7 @@
     "NewRelicReceiver.AllowUnredactedPublic": "Posts messages as received. They can name people.",
     "NewRelicReceiver.Delay": "Holds each message this long first, such as 30s or 5m.",
     "TelegramReceiver.BotToken": "The token BotFather gave your bot.",
-    "TelegramReceiver.ChatID": "The chat's number, or @ and the channel name. The bot must be a member.",
+    "TelegramReceiver.ChatID": "The chat's number, such as -1001234567890, or @ and the channel name, such as @examplechannel. The bot must be a member.",
     "TelegramReceiver.MessageThreadID": "The topic to post in, in a group with topics.",
     "TelegramReceiver.ParseMode": "Telegram tags let the template format the post; the message text is escaped.",
     "TelegramReceiver.DisableNotification": "Posts without a sound.",
@@ -1138,7 +1140,7 @@
     "RequireAllRegexMatches": "Matches every pattern",
     "RequireRegexMatches": "Matches some patterns",
     "MaximumDecodeErrors": "At most {value} decoder corrections",
-    "MaximumGarbledShare": "No more than {value} of the text unreadable",
+    "MaximumGarbledShare": "Unreadable share at most {value}",
     "DuplicateWindowSeconds": "Not a duplicate within {value} seconds",
     "MaxAgeSeconds": "No older than {value} seconds",
     "LLMProcessedNumberAbove": "Model score above {value}",
@@ -1844,7 +1846,6 @@
       }
     }
   },
-  "percent": ["BuiltinFilter.MaximumGarbledShare"],
   "uncheckedReason": "The message had no value to check.",
   "aliases": {
     "ACARSProcessorSettings.LogLevel": { "warning": "warn" }
@@ -1889,7 +1890,8 @@
     "reverted": "Step reverted.",
     "loadFailed": "The config could not be read.",
     "tryAgain": "Try again",
-    "addOff": "Editing is off, or the program is not answering."
+    "addOff": "Editing is off, or the program is not answering.",
+    "needsValue": "Needs a value"
   },
   "states": {
     "draftunparsed": {

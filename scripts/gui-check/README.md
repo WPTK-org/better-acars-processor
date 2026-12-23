@@ -46,9 +46,9 @@ say it is not answering within 10 seconds, show no state mark and the caption "L
 now" and an open "Dropped at intake" open while the store tries again, and the program is started again: its sessions
 are in memory, so the page goes to the login, and after the login the marks are back.
 
-Check of a refused session question (421, 500): the page says why in words, offers Try now, shows no skeleton, and the
-notice goes when the program answers. The refusal is put in the page's way with a route, because with a password set
-the program refuses a page on a name it does not allow before the interface is drawn.
+Check of a refused session question (421, 500): the page says why in words, offers Try again (the words of its
+sentence), shows no skeleton, and the notice goes when the program answers. The refusal is put in the page's way with a
+route, because with a password set the program refuses a page on a name it does not allow before the interface is drawn.
 
 Not checked yet: Replay, Messages and Settings have only their shell, so there is no check for them, and the made-up
 messages with markup in their text (`XSS_TEXTS`) are received by the program but drawn on no page until the Messages
@@ -58,25 +58,27 @@ A check that cannot run is a failed check, never a silent pass: a page whose log
 run", a colour the contrast measure cannot read fails it (it reports the element), and every wait that must succeed
 is a recorded check, not an exception that ends the function.
 
-Check of the Messages page (`--only messages`): it starts programs of its own over [testdata/gui/messages.yaml](../../testdata/gui/messages.yaml),
-each fed only once its sources are listening, with two small web servers of its own (an ADS-B list that knows one aircraft,
-and a webhook that refuses a message whose text holds FAILME), and feeds them made-up ACARS lines so that the page has one
-message of every outcome it can show: sent, filtered with its reason, failed with the reply status of the send, a failed
-lookup, a message with links, one from a ground station, and the two markup fixtures. It opens messages (the audit runs
-again on the open message), walks a trace with the keyboard, uses the search and each outcome filter, follows `?msg=` (and
-a message that is not kept, and an id that is not an id), sends a message while the page is open and waits for the caption's
-total to count it (the table shows at most 50 rows, so rows are not counted), and checks that `Tower` is never the word for
-a ground station, in light and dark at 1280 and 390 px. A second program with a database and a webhook address that refuses
-every connection holds a message back; the check waits for the program to say `held`, and fails with what it found. A
-third has a time zone set: times show in that zone with UTC in brackets, and one from an earlier day has its date. A
-fourth has no message at all and shows the empty state.
+Check of the Messages page (`--only messages`): it starts programs of its own over
+[testdata/gui/messages.yaml](../../testdata/gui/messages.yaml), each fed only once its sources are listening, with two
+small web servers of its own (an ADS-B list that knows one aircraft, and a webhook that refuses a message whose text
+holds FAILME), and feeds them made-up ACARS lines so that the page has one message of every outcome it can show: sent,
+filtered with its reason, failed with the reply status of the send, a failed lookup, a message with links, one from a
+ground station, and the two markup fixtures. It opens messages (the audit runs again on the open message), walks a trace
+with the keyboard, uses the search and each outcome filter, follows `?msg=` (and a message that is not kept, and an id
+that is not an id), sends a message while the page is open and waits for the caption's total to count it (the table
+shows at most 50 rows, so rows are not counted), and checks that `Tower` is never the word for a ground station, in
+light and dark at 1280 and 390 px. A trace row names its step as the Pipeline page's list does, and the open message's
+mark says "at step N", a dot and that title. A second program with a database and a webhook address that refuses every
+connection holds a message back; the check waits for the program to say `held`, and fails with what it found. A third
+has a time zone set: times show in that zone with UTC in brackets, and one from an earlier day has its date. A fourth
+has no message at all and shows the empty state.
 
-Check of the Pipeline page's steps (`--only pipeline`): the made-up config's four steps are listed in order by what they do,
-each with its counts in words; on a phone the list and the editor take the screen one at a time. A program of its own with
-no steps shows the empty state; Add step opens the picker (its filter narrows the list), adding a Webhook step writes
-`config.draft.yaml`, a typed address reaches the draft by itself, a misspelt option in the YAML view is answered with the
-program's own check lines, and a draft file the program cannot decode shows the draft banner with its lines. The form is
-audited in both themes and both sizes, where no option name may appear in the text.
+Check of the Pipeline page's steps (`--only pipeline`): the made-up config's four steps are listed in order by what they
+do, each with its counts in words; on a phone the list and the editor take the screen one at a time. A program of its
+own with no steps shows the empty state; Add step opens the picker (its filter narrows the list), adding a Webhook step
+writes `config.draft.yaml`, a typed address reaches the draft by itself, a misspelt option in the YAML view is answered
+with the program's own check lines, and a draft file the program cannot decode shows the draft banner with its lines.
+The form is audited in both themes and both sizes, where no option name may appear in the text.
 
 Check of the Settings page (`--only settings`): every group in order (This device, the program settings, Set at start,
 Login and access) in both themes and sizes; the owner's texts (owner names, partial messages, CPDLC acknowledgments,
@@ -86,12 +88,15 @@ its own, with a database and a made-up connection string, shows the secret as Se
 the time zone adds one draft change, and after Apply every time follows it; removing the host the page is open on is
 refused with a sentence; the password and the metrics token.
 
-The editing checks (also `--only pipeline`) use programs of their own: the picker opens on Enter and Space and closes on
-Escape with focus back on its button; Move up keeps focus and says "Moved to step N of M"; Delete step puts focus on the
-next step, then on Add step; a row typed in keeps its text when a row is added; a reference typed into a box is answered
+The editing checks (also `--only pipeline`) use programs of their own, once at 1280 and once at 390 px: the picker opens on
+Enter and Space and closes on Escape with focus back on its button; the Enabled switch of a step the file turned off stays
+after it was turned on; Revert step puts focus on the editor's heading; Move up keeps focus and says "Moved to step N of M";
+Delete step puts focus on a step of the list, then on Add step; after each of these focus is on a control, never on the
+page body, under the top bar or under the tab bar; a row typed in keeps its text when a row is added; a reference typed into a box is answered
 with a refusal made by a route of the check (the made-up program does not make that answer) and shown in the page's
 words; a program stopped while a value is typed gives "Apply again" and keeps the value; a changed address on a step
-with a stored secret writes nothing until the secret is entered again; every module is added in turn (and every
+with a stored secret writes nothing until the secret is entered again, also after another step was shown and this one is
+back (the row of the step says "Needs a value" meanwhile); every module is added in turn (and every
 condition of the Conditions step) and its form is read for option names, a name and a described-by for each control and
 fieldsets for groups. The phone checks include 320 and 640 px with a form open, the phone Back round trip, deleting the
 only step, and no animation under `prefers-reduced-motion`.

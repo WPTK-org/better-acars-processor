@@ -82,8 +82,7 @@ export async function request(method, path, body, opts = {}) {
     headers: { Accept: "application/json", ...(opts.headers || {}) },
     signal: AbortSignal.timeout(opts.timeoutMs || TIMEOUT_MS),
   };
-  // A request sent as the page closes: the browser finishes it after the page is gone.
-  if (opts.keepalive) init.keepalive = true;
+  if (opts.keepalive) init.keepalive = true; // the browser finishes it after the page is gone
   if (method !== "GET" && method !== "HEAD") {
     init.headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body === undefined ? {} : body);

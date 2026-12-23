@@ -671,9 +671,7 @@ globalThis.addEventListener("pagehide", () => {
 });
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") writer.leave();
-  else writer.stay();
 });
-globalThis.addEventListener("pageshow", () => writer.stay());
 
 setZone(status() ? status().timezone : "UTC");
 onStatus();

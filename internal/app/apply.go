@@ -258,8 +258,9 @@ func (h *Host) startJob(req jobRequest) (ApplyJob, *jobRefusal) {
 			return refuse(http.StatusNotFound, "no_previous", nil)
 		}
 	}
-	// What is waiting is counted again, and logged, just before the Run stops
-	// (see restart): a send can be queued between now and then.
+	// What waits for a send delay is the consent given here: sends queued
+	// between now and the restart are dropped with the rest, and the restart logs
+	// and reports how many (see restart).
 	if n := h.waitingDelayed(); n > 0 && !req.dropWaiting {
 		return refuse(http.StatusConflict, "waiting", map[string]any{"count": n})
 	}
@@ -405,23 +406,6 @@ func putBack(path string, old []byte, existed bool) {
 	}
 }
 
-// jobCheck checks a config the way the program loads it, and says what is wrong
-// with it without a value of the environment: the verdict is the real check's,
-// the lines are those of the check that reads the environment as the references
-// that name it (the draft's), as the program's -check would not.
-func jobCheck(data []byte, dir, name string) (lines []string, exit int) {
-	lines, exit = CheckBytes(data, dir, name)
-	if exit == 0 {
-		return lines, 0
-	}
-	hidden, hiddenExit := CheckDraftBytes(data, dir, name)
-	if hiddenExit != 0 {
-		return hidden, exit
-	}
-	// Fails only with the values read, which are not to be shown.
-	return append(slices.Clone(hidden[:len(hidden)-1]), "error: a value that comes from the environment is not valid (its text is not shown)"), exit
-}
-
 // envName finds the names of the variables a config text refers to.
 var envName = regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)`)
 
@@ -434,8 +418,8 @@ var envName = regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)`)
 // because it would turn up in ordinary words of nearly every line and the lines
 // would be unreadable; a value that short is no secret worth a line's meaning.
 // A value that was changed on its way (cut, case folded) is not found either.
-// The lines of a start that failed (a port that cannot be bound, a database that
-// cannot be opened) cannot be made a second way, so this is what hides them.
+// Only the lines of a start that failed (a port that cannot be bound, a database that
+// cannot be opened) go through this: the lines of a CHECK come from CheckDraftBytes.
 func hideEnvironment(data []byte, lines []string) []string {
 	type variable struct{ name, value string }
 	var vars []variable
@@ -459,7 +443,7 @@ func hideEnvironment(data []byte, lines []string) []string {
 // whether to go on. Whatever fails before stage 3 has written leaves the files as
 // they were; a failure at stage 3 puts back what stage 2 wrote.
 func (h *Host) applyFiles(plan jobPlan) ([]byte, bool) {
-	if lines, exit := jobCheck(plan.draft, filepath.Dir(core.ConfigFilePath), h.draftPath()); exit != 0 {
+	if lines, exit := CheckDraftBytes(plan.draft, filepath.Dir(core.ConfigFilePath), filepath.Base(h.draftPath())); exit != 0 {
 		h.endJob(JobCheckFailed, lines)
 		return nil, false
 	}
@@ -536,7 +520,7 @@ func (h *Host) restoreFiles(plan jobPlan) ([]byte, bool) {
 		h.endJob(JobFailed, []string{"config.previous.yaml cannot be read"})
 		return nil, false
 	}
-	if lines, exit := jobCheck(before, filepath.Dir(core.ConfigFilePath), prev); exit != 0 {
+	if lines, exit := CheckDraftBytes(before, filepath.Dir(core.ConfigFilePath), filepath.Base(prev)); exit != 0 {
 		h.endJob(JobCheckFailed, lines)
 		return nil, false
 	}
@@ -580,13 +564,21 @@ func readLocked(path string) (data []byte, notices []string, err error) {
 // writes nothing.
 func (h *Host) reloadFile() (data []byte, notices []string, ok bool) {
 	dir, path := filepath.Dir(core.ConfigFilePath), core.ConfigFilePath
-	data, notices, err := readLocked(path)
+	data, found, err := readLocked(path)
+	// The notices name paths of the machine: the log, which is the operator's,
+	// keeps them, and a session is told the same in words that name none.
+	for _, notice := range found {
+		log.Warn(core.Attention("%s", notice))
+	}
+	name := filepath.Base(path)
 	if err != nil {
-		lines, _ := checkLines(notices, err, path)
-		h.endJob(JobCheckFailed, lines)
+		h.endJob(JobCheckFailed, []string{"error: " + name + " cannot be read: " + fileReason(err)})
 		return nil, nil, false
 	}
-	if lines, exit := jobCheck(data, dir, path); exit != 0 {
+	if data == nil {
+		notices = []string{name + " was not found: starting with an empty config"}
+	}
+	if lines, exit := CheckDraftBytes(data, dir, name); exit != 0 {
 		h.endJob(JobCheckFailed, append(prefixed("warning: ", notices), lines...))
 		return nil, nil, false
 	}

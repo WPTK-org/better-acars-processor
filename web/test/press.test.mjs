@@ -1,0 +1,93 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createPress } from "../assets/js/press.js";
+
+const rig = () => {
+  let drawn = 0;
+  const p = createPress((f) => f());
+  return { p, draw: () => p.whenIdle(() => drawn++), get drawn() { return drawn; } };
+};
+
+test("a redraw during a press waits for the release", () => {
+  const r = rig();
+  r.p.event("pointerdown", { buttons: 1 });
+  r.draw();
+  assert.equal(r.drawn, 0);
+  r.p.event("pointerup");
+  assert.equal(r.drawn, 1);
+});
+
+test("a key pressed while the pointer is down does not end the press", () => {
+  const r = rig();
+  r.p.event("pointerdown", { buttons: 1 });
+  r.draw();
+  r.p.event("keydown");
+  assert.equal(r.p.active, true);
+  assert.equal(r.drawn, 0);
+  r.p.event("pointerup");
+  assert.equal(r.drawn, 1);
+});
+
+test("a release outside the window ends the press (a move with no button, or a cancel)", () => {
+  const a = rig();
+  a.p.event("pointerdown", { buttons: 1 });
+  a.draw();
+  a.p.event("pointermove", { buttons: 0 });
+  assert.equal(a.drawn, 1);
+  const b = rig();
+  b.p.event("pointerdown", { buttons: 1 });
+  b.draw();
+  b.p.event("pointercancel");
+  assert.equal(b.drawn, 1);
+});
+
+test("the window losing focus or the page being hidden ends the press", () => {
+  for (const name of ["blur", "visibilitychange"]) {
+    const r = rig();
+    r.p.event("pointerdown", { buttons: 1 });
+    r.draw();
+    r.p.event(name);
+    assert.equal(r.drawn, 1, name);
+  }
+});
+
+test("a key ends a press only when no button is known to be down", () => {
+  const r = rig();
+  r.p.event("pointerdown", { buttons: 1 });
+  r.p.event("pointermove", { buttons: 1 });
+  r.p.event("keydown");
+  assert.equal(r.p.active, true);
+  const stuck = rig();
+  stuck.p.event("pointerdown", { buttons: 1 });
+  stuck.p.event("pointermove", { buttons: 0 });
+  assert.equal(stuck.p.active, false);
+  stuck.draw();
+  assert.equal(stuck.drawn, 1, "no press: drawn at once");
+});
+
+test("a redraw with no press runs at once, and several during one run once", () => {
+  const r = rig();
+  r.draw();
+  assert.equal(r.drawn, 1);
+  r.p.event("pointerdown", { buttons: 1 });
+  r.draw();
+  r.draw();
+  r.p.event("pointerup");
+  assert.equal(r.drawn, 2);
+});
+
+test("a press that begins before the waiting redraw ran keeps it for its own release", () => {
+  let drawn = 0;
+  const queue = [];
+  const p = createPress((f) => queue.push(f));
+  p.event("pointerdown", { buttons: 1 });
+  p.whenIdle(() => drawn++);
+  p.event("pointerup");
+  // The redraw is queued for after the click; the person presses again first.
+  p.event("pointerdown", { buttons: 1 });
+  queue.splice(0).forEach((f) => f());
+  assert.equal(drawn, 0);
+  p.event("pointerup");
+  queue.splice(0).forEach((f) => f());
+  assert.equal(drawn, 1);
+});

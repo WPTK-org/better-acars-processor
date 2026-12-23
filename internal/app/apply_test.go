@@ -127,8 +127,8 @@ func TestApplyCheckFailedTouchesNothing(t *testing.T) {
 	if job["state"] != "checkfailed" || job["stage"] != float64(1) {
 		t.Fatalf("job = %v", job)
 	}
-	// The lines are the ones -check prints for the draft.
-	want, exit := app.CheckBytes([]byte(a.draftText()), a.e.dir, filepath.Join(a.e.dir, "config.draft.yaml"))
+	// The lines are the ones the draft's check gives.
+	want, exit := app.CheckDraftBytes([]byte(a.draftText()), a.e.dir, "config.draft.yaml")
 	if got := toStrings(job["lines"].([]any)); exit != 78 || strings.Join(got, "\n") != strings.Join(want, "\n") || !strings.Contains(strings.Join(got, "\n"), "Nowhere/Land") {
 		t.Errorf("lines = %v, want %v", got, want)
 	}

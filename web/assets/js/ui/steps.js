@@ -15,6 +15,7 @@
 
 import { KINDS, KIND_ICON, blockTitle, conditionSummary, countsView, deref, fieldsFor, moduleWords, modulesOf, same, writtenConditions, CONDITION_SETTINGS, labelFor, hintFor, humanize } from "../model.js";
 import { fieldEl } from "./fields.js";
+import { becauseOf } from "../format.js";
 import { emit, h, icon, mk, num, plural, uid, vh } from "./core.js";
 
 const cap = (t) => String(t).charAt(0).toUpperCase() + String(t).slice(1);
@@ -52,7 +53,7 @@ export function stepRow(step, o = {}) {
       "span",
       { class: "ui-step-main" },
       h("span", { class: "ui-step-line" }, h("span", { class: "ui-step-title" }, step.title), word ? h("span", { class: "ui-changed" }, word) : null),
-      o.problem ? h("span", { class: "ui-step-flags" }, problemEl(o.problem)) : null,
+      o.problem || o.needs ? h("span", { class: "ui-step-flags" }, o.problem ? problemEl(o.problem) : null, o.needs ? h("span", { class: "ui-problem ui-needs" }, icon("alert"), o.needs) : null) : null,
       step.summary && step.summary !== step.title ? h("span", { class: "ui-step-meta ui-step-desc" }, step.summary) : null,
     ),
     countsEl(step, o),
@@ -63,7 +64,7 @@ export function stepRow(step, o = {}) {
 
 /** The ordered list of steps. */
 export function stepList(view, o = {}) {
-  return h("ol", { class: "ui-steps", "aria-label": "Steps in order" }, view.steps.map((s) => stepRow(s, { selected: s.id === o.selected, problem: (o.problems || {})[s.id] || 0, offline: o.offline })));
+  return h("ol", { class: "ui-steps", "aria-label": "Steps in order" }, view.steps.map((s) => stepRow(s, { selected: s.id === o.selected, problem: (o.problems || {})[s.id] || 0, needs: o.needs && o.needs.has(s.id) ? o.needsText || "Needs a value" : "", offline: o.offline })));
 }
 
 /** Steps the draft deleted, each with Revert: the person can take a deletion back without leaving the page. */
@@ -91,7 +92,7 @@ export function deletedList(view, o = {}) {
 // ---------- The editor ----------
 
 function readonlyLine(reason) {
-  return h("p", { class: "ui-readonly" }, icon("lock"), h("span", null, "Editing is off" + (reason ? ": " + reason + "." : ".")));
+  return h("p", { class: "ui-readonly" }, icon("lock"), h("span", null, "Editing is off" + becauseOf(reason)));
 }
 
 /**
@@ -113,7 +114,7 @@ export function yamlLines(a, b) {
   };
 }
 
-function yamlDiff(a, b) {
+export function yamlDiff(a, b) {
   const d = yamlLines(a, b);
   const pre = h("pre", { class: "code" });
   const out = [...d.head.map((t) => t + "\n")];
@@ -126,7 +127,8 @@ function yamlDiff(a, b) {
 
 /**
  * The editor of one step. o: { schema, labels, mode, total, disabled (a write cannot be made now), readonly (reason),
- * held(f) (a typed value not yet valid), yamlError {line, message} }.
+ * held(f) (a typed value not yet valid), keepEnabled (the Enabled switch is shown although the file does not turn it off),
+ * yamlError {line, message} }.
  * The element has fieldFor(path), demand(path) and focusField(key), for the page.
  */
 export function editor(step, o) {
@@ -267,7 +269,8 @@ export function editor(step, o) {
     const def = (step.defaults || {})[block.key];
     const running = step.runningFile ? (block.kind === "Redact" ? step.runningFile.Redact : (step.runningFile[block.kind] || {})[block.module]) : undefined;
     // An Enabled switch that is hidden is on and not shown, unless the file turned it off: then it must be reachable.
-    const unhide = obj && obj.Enabled === false ? ["Enabled"] : [];
+    // Once shown it stays while this editor is drawn again (o.keepEnabled): the person's focus may be on it.
+    const unhide = (obj && obj.Enabled === false) || o.keepEnabled ? ["Enabled"] : [];
     const fields = fieldsFor({ schema, labels, def: block.def, prefix: block.defName, path: [...stepPath, ...block.path], file: obj, effective: eff || def, running, hasRunning: !!step.runningFile, only: null, hide: [], unhide, moduleKey: block.key });
     const out = fields.map(draw);
     if (block.kind === "Filter") {
