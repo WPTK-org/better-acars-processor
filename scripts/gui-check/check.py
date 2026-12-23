@@ -588,7 +588,8 @@ def check_login(h):
         fill_setup(page, code, PASSWORD, repeat=PASSWORD + "x")
         h.check(area, "two different passwords are refused in words", in_main(page, "The two passwords are not the same.").is_visible())
         fill_setup(page, "AAAA-AAAA-AAAA-AAAA", PASSWORD)
-        h.check(area, "a wrong code is refused in words", appears(in_main(page, "That code is not right")) and page.get_by_label("Setup code").get_attribute("aria-invalid") == "true")
+        # The program waits before it answers a wrong code, and hashes first: on a busy machine that is more than the usual 5 s.
+        h.check(area, "a wrong code is refused in words", appears(in_main(page, "That code is not right"), 15000) and page.get_by_label("Setup code").get_attribute("aria-invalid") == "true")
         # 3. The right code and a password: the page goes where it was going.
         fill_setup(page, code, PASSWORD)
         landed = goes_to(page, r"/pipeline\?step=s1$", 15000)

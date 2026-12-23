@@ -481,6 +481,9 @@ func TestSessionIsNotToldThePathOfTheFolder(t *testing.T) {
 func TestDraftOpsMakeNoProbeFile(t *testing.T) {
 	probes := 0
 	defer app.UseWriteProbe(func(string) error { probes++; return nil })()
+	// The status probes again when its answer is old. Fifty ops take longer than
+	// that on a busy machine, so the age is taken out of this count.
+	defer app.UseProbeEvery(time.Hour)()
 	d := newDraftEnv(t, draftConfig)
 	for i := range 50 {
 		level := []string{"debug", "info"}[i%2]
