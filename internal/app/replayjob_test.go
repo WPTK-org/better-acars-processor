@@ -696,3 +696,14 @@ func TestPreviewGivesWayToReplay(t *testing.T) {
 		t.Error("no replay in the status")
 	}
 }
+
+// A write after Close, such as the one a replay makes as it ends, starts no
+// preview: its timer would be one that Close never stops and waits on.
+func TestReplayCloseThenDraftWrite(t *testing.T) {
+	r := newReplayEnv(t, replayConfig, replayLines())
+	r.e.host.Close()
+	r.draftOps(`[{"op":"set","path":["ACARSProcessorSettings","Timezone"],"value":"UTC"}]`)
+	if r.e.host.Status().Preview != nil {
+		t.Error("a preview was scheduled after Close")
+	}
+}

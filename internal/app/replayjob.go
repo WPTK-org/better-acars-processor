@@ -150,6 +150,9 @@ type previewState struct {
 	status *PreviewStatus
 	// When the latest run began.
 	lastStart time.Time
+	// Set when the Host closes: a write after that, one a replay's end makes
+	// for instance, starts no timer that Close would then wait for.
+	closed bool
 	// What a test changes.
 	debounce, gap time.Duration
 	// How many children it has started.
@@ -300,6 +303,9 @@ func (h *Host) stopReplay() bool {
 // stopJobs ends the replay and the preview, for a Host that is closing.
 func (h *Host) stopJobs() {
 	h.stopReplay()
+	h.preview.mu.Lock()
+	h.preview.closed = true
+	h.preview.mu.Unlock()
 	h.cancelPreview()
 	h.replay.wg.Wait()
 }
@@ -806,6 +812,9 @@ func (h *Host) draftChanged(rev string) {
 	p := &h.preview
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.closed {
+		return
+	}
 	h.endPreviewLocked()
 	h.records.SetPreview(nil)
 	if rev == "" {
