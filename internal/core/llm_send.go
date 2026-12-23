@@ -1,16 +1,17 @@
 package core
 
 import (
-	"encoding/json"
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"net"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -230,7 +231,8 @@ func unknownModel(body []byte, model string) bool {
 		return true
 	}
 	message := strings.ToLower(failure.Message)
-	return model != "" && strings.Contains(message, "model") && strings.Contains(message, strings.ToLower(model))
+	// The word model, then the name with no '/' between: 'models/<name>' in a path that was echoed back is the address, not the model.
+	return model != "" && regexp.MustCompile(`model[^/]*`+regexp.QuoteMeta(strings.ToLower(model))).MatchString(message)
 }
 
 // judged adds the errors for a reply that was read but cannot be used.

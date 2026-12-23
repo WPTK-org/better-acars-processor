@@ -42,7 +42,7 @@ func TestStoredAddressShowsOnlyItsHost(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			file, effective, whole := webhookViews(t, "'"+address+"'")
-			for _, secret := range append(secrets, "1234", "5678", "9012") {
+			for _, secret := range append(secrets, "1234", "5678", "9012", "3456", "corp.example", "b.example") {
 				if strings.Contains(whole, secret) {
 					t.Errorf("a view holds %s: %s", secret, whole)
 				}
@@ -119,5 +119,14 @@ func TestAddressFromAVariableHasNoHost(t *testing.T) {
 	view := config.View(data, t.TempDir())
 	if body := everything(t, view); strings.Contains(body, "hooks.example.test") || strings.Contains(body, "canary-path") {
 		t.Errorf("a view holds what a variable brought in: %s", body)
+	}
+}
+
+// Only a setting that names where something is sent shows a host: a secret that happens to be written as an address shows none.
+func TestSecretThatIsNotAnAddressHasNoHost(t *testing.T) {
+	data := []byte("Steps:\n  - Send:\n      Telegram:\n        BotToken: 'https://canary-token.example.app/canary-path'\n")
+	view := config.View(data, t.TempDir())
+	if body := everything(t, view); strings.Contains(body, "canary-token") || strings.Contains(body, "example.app") || strings.Contains(body, "canary-path") {
+		t.Errorf("a view holds the secret or its host: %s", body)
 	}
 }

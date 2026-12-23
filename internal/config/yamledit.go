@@ -1477,7 +1477,7 @@ func (e *editor) servedStep(index int) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	root := maskedRoot(data)
+	root := maskedRoot(data, nil)
 	if root == nil {
 		return "", false
 	}
