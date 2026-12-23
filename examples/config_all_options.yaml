@@ -115,12 +115,15 @@ ACARSProcessorSettings:
                 - ACARSMessage.WheelsOn
                 - ACARSProcessor.ACARSDramaTailNumberLink
                 - ACARSProcessor.ARINC622
+                - ACARSProcessor.AlternateAirport
+                - ACARSProcessor.ArrivalRunway
                 - ACARSProcessor.BlockID
                 - ACARSProcessor.DecodedAltitudeFeet
                 - ACARSProcessor.DecodedLatitude
                 - ACARSProcessor.DecodedLongitude
                 - ACARSProcessor.DecodedPositionSource
                 - ACARSProcessor.DepartureAirport
+                - ACARSProcessor.DepartureRunway
                 - ACARSProcessor.DestinationAirport
                 - ACARSProcessor.ETA
                 - ACARSProcessor.FlightNumber
@@ -138,9 +141,11 @@ ACARSProcessorSettings:
                 - ACARSProcessor.MessageNumber
                 - ACARSProcessor.MessageText
                 - ACARSProcessor.Mode
+                - ACARSProcessor.OutsideAirTemperatureC
                 - ACARSProcessor.Partial
                 - ACARSProcessor.PhotosLink
                 - ACARSProcessor.ReceivedAtISO8601
+                - ACARSProcessor.ReportType
                 - ACARSProcessor.SignalLeveldB
                 - ACARSProcessor.SourceTag
                 - ACARSProcessor.StationId
@@ -155,6 +160,8 @@ ACARSProcessorSettings:
                 - ACARSProcessor.UnixTimestampMs
                 - ACARSProcessor.WheelsOffTime
                 - ACARSProcessor.WheelsOnTime
+                - ACARSProcessor.WindDirectionDegrees
+                - ACARSProcessor.WindSpeedKnots
         # VDLM2-specific settings when connecting to ACARSHub.
         VDLM2:
             # With Transport tcp, the IP or DNS name serving JSON on Port. With a listen transport, the local address to listen on, where unset means every address.
@@ -167,11 +174,14 @@ ACARSProcessorSettings:
             SelectedFields:
                 - ACARSProcessor.ACARSDramaTailNumberLink
                 - ACARSProcessor.ARINC622
+                - ACARSProcessor.AlternateAirport
+                - ACARSProcessor.ArrivalRunway
                 - ACARSProcessor.BlockID
                 - ACARSProcessor.DecodedAltitudeFeet
                 - ACARSProcessor.DecodedLatitude
                 - ACARSProcessor.DecodedLongitude
                 - ACARSProcessor.DecodedPositionSource
+                - ACARSProcessor.DepartureRunway
                 - ACARSProcessor.FlightNumber
                 - ACARSProcessor.FrequencyHz
                 - ACARSProcessor.FrequencyMHz
@@ -185,9 +195,11 @@ ACARSProcessorSettings:
                 - ACARSProcessor.MessageText
                 - ACARSProcessor.Mode
                 - ACARSProcessor.NoiseLevel
+                - ACARSProcessor.OutsideAirTemperatureC
                 - ACARSProcessor.Partial
                 - ACARSProcessor.PhotosLink
                 - ACARSProcessor.ReceivedAtISO8601
+                - ACARSProcessor.ReportType
                 - ACARSProcessor.SignalLeveldB
                 - ACARSProcessor.StationId
                 - ACARSProcessor.Sublabel
@@ -199,6 +211,8 @@ ACARSProcessorSettings:
                 - ACARSProcessor.Translation
                 - ACARSProcessor.UnixTimestamp
                 - ACARSProcessor.UnixTimestampMs
+                - ACARSProcessor.WindDirectionDegrees
+                - ACARSProcessor.WindSpeedKnots
                 - ACARSProcessor.X25
                 - ACARSProcessor.XID
                 - VDLM2Message.From
@@ -315,7 +329,7 @@ Steps:
             MaxTextLength: 2000
             # Only process messages that have this tail code.
             TailCode: N999AP
-            # Only process messages that have one of these labels. group:link, group:oooi, group:atc and group:freetext stand for sets of them.
+            # Only process messages that have one of these labels. group:link, group:oooi, group:atc, group:position, group:weather and group:freetext stand for sets of them.
             Labels:
                 - H1
             # Only process messages of one of these kinds, from the ACARSProcessor.Kind field: ACARS, CPDLC, ADS-C, XID or X25.

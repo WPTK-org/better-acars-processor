@@ -131,8 +131,11 @@ The new annotators are off until you turn them on. See
 - New fields: `ACARSProcessor.Translation`, `TranslatedText`,
   `DecodedLatitude`, `DecodedLongitude`, `DecodedAltitudeFeet` and
   `DecodedPositionSource`. If you use `SelectedFields`, add the ones you want.
-  `DepartureAirport`, `DestinationAirport` and the gate and wheels times are now
-  also filled from the message's text when the feed leaves them empty.
+  `DepartureAirport`, `DestinationAirport`, `ETA` and the gate and wheels times
+  are now also filled from the message's text when the feed leaves them empty.
+  A message that says them also has `ReportType`, `AlternateAirport`,
+  `DepartureRunway`, `ArrivalRunway`, `OutsideAirTemperatureC`,
+  `WindDirectionDegrees` and `WindSpeedKnots`.
 - `StaticMap` draws a map from the message's own position when no annotator
   gave one, so more posts carry a map, and your map service is told those
   positions.

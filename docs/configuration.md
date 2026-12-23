@@ -97,6 +97,21 @@ CPDLC and ADS-C come out in words, with `ACARSProcessor.Kind` set to `CPDLC` or
 `DecodedLongitude`, `DecodedAltitudeFeet` (not always given) and
 `DecodedPositionSource`. These are what the message says, not a measurement.
 
+What else a message says is put in these fields, all in `ACARSProcessor.`:
+
+| Field | What it holds |
+| --- | --- |
+| `ReportType` | What kind of message it is, such as `Position Report` |
+| `DepartureAirport`, `DestinationAirport`, `AlternateAirport` | Airport codes, of three or four letters as the message gives them |
+| `ETA`, `GateOutTime`, `WheelsOffTime`, `WheelsOnTime`, `GateInTime` | Times, as `HHMM` in UTC |
+| `DepartureRunway`, `ArrivalRunway` | Runways, such as `27L` |
+| `OutsideAirTemperatureC` | Degrees Celsius |
+| `WindDirectionDegrees`, `WindSpeedKnots` | Where the wind blows from, and its speed |
+
+A message has `ReportType`, `AlternateAirport`, the runways, the temperature and
+the wind only when it says them, so in a template write
+`{{ with index . "ACARSProcessor.ArrivalRunway" }}Runway {{ . }}{{ end }}`. The airports and times only fill what the receiving decoder left empty.
+
 ## Filters
 
 A message must pass every option set in a `Filter.Builtin` step.
@@ -239,7 +254,7 @@ has their terms and credit.
 | `ADSB` | Position and distance from ADS-B Exchange (needs an API key) |
 | `ADSBProviders` | The same from your tar1090, adsb.lol, airplanes.live and adsb.fi, tried in the order you list them |
 | `Airline` | The airline's name and the flight number as `DL42` and `DAL42`, from a built-in list |
-| `Label` | With `Enabled: true`, `LabelDescription`: what the message's label is for. `Descriptions` adds or replaces texts. In `Labels`, `ExcludeLabels` and `SkipLabels`, `group:link`, `group:oooi`, `group:atc` and `group:freetext` stand for sets of labels |
+| `Label` | With `Enabled: true`, `LabelDescription`: what the message's label is for. `Descriptions` adds or replaces texts. In `Labels`, `ExcludeLabels` and `SkipLabels`, `group:link`, `group:oooi`, `group:atc`, `group:position`, `group:weather` and `group:freetext` stand for sets of labels |
 | `Watchlist` | Marks aircraft listed in a CSV in the format of [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db), from `Path`, or downloaded from `URL`, kept in `CacheFile` (with a mark of the URL in its name) and looked for again every `RefreshHours` (168). Matches the ICAO address, then the tail code, and adds `WatchlistAnnotator.Hit` and for a hit `Operator`, `Type`, `CMPG`, `Category`, `Tag1` to `Tag3`, `Link` and `Credit`. Nothing about your messages is sent. The list is under ODbL: credit it where you publish from it |
 | `ADSBdb` | The aircraft and the flight's route from adsbdb.com, which does not allow its route data to be published or stored. Receivers marked `Public` are not sent it; keeping it from private receivers, databases and services that store messages is up to you |
 | `Airframes` | Type and airline, the route of a message that has a flight number, and the ground instruction a CPDLC reply answers, from Airframes, with your API key |

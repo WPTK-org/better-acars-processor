@@ -535,7 +535,7 @@
     "BuiltinFilter.MinTextLength": "Passes messages whose text has at least this many characters.",
     "BuiltinFilter.MaxTextLength": "Passes messages whose text has at most this many characters.",
     "BuiltinFilter.TailCode": "Passes messages with this tail code.",
-    "BuiltinFilter.Labels": "Passes messages that have one of these labels. group:link (link tests), group:oooi (gate and runway times), group:atc (air traffic control) and group:freetext (free text) each stand for a set of labels.",
+    "BuiltinFilter.Labels": "Passes messages that have one of these labels. group:link (link tests), group:oooi (gate and runway times), group:atc (air traffic control), group:position (position reports), group:weather (weather and requests for it) and group:freetext (free text) each stand for a set of labels.",
     "BuiltinFilter.Kinds": "Passes messages of one of these kinds.",
     "BuiltinFilter.FlightNumber": "Passes messages with this flight number.",
     "BuiltinFilter.TailCodes": "Passes messages with one of these tail codes; case, hyphens and spaces do not matter.",
