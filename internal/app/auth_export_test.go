@@ -22,3 +22,18 @@ func (a *Auth) Hashes() int64 { return a.hashes.Load() }
 
 // LimiterClientKey is the key a client address is limited by.
 func LimiterClientKey(addr string) string { return clientKey(netip.MustParseAddr(addr)) }
+
+// The limiter's bounds for one client.
+const (
+	ClientFreeTries  = clientFreeTries
+	ClientRetryAfter = clientRetryAfter
+)
+
+// AfterSave sets a function that runs inside every access change of this Auth,
+// under its lock, with the trusted proxies just saved and the ones now in
+// memory; nil removes it.
+func (a *Auth) AfterSave(f func(saved, trusted []string)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.afterSave = f
+}

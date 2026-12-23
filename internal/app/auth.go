@@ -96,10 +96,14 @@ type Auth struct {
 	minFailure time.Duration // a failure is not answered sooner than this
 	hashes     atomic.Int64  // passwords hashed, for tests
 
-	mu        sync.Mutex
-	file      authFile
-	blocked   error // why auth.json cannot be used, nil when it can
-	proxies   []netip.Prefix
+	mu      sync.Mutex
+	file    authFile
+	blocked error // why auth.json cannot be used, nil when it can
+	proxies []netip.Prefix
+	// afterSave is a test hook, nil in production. It runs at the end of every
+	// successful change, under mu, with the trusted proxies just saved and the
+	// ones now held in memory.
+	afterSave func(saved, trusted []string)
 	sessions  map[[sha256.Size]byte]*session
 	code      string                // the setup code, empty when none is open
 	codeFails map[string]*codeTries // wrong codes by client key
@@ -510,7 +514,9 @@ func (a *Auth) ClientAddr(r *http.Request) netip.Addr {
 
 // limitKey is the limiter bucket of a request, and whether the request is
 // local (isLocal): from a loopback peer that carries no header a proxy adds, so
-// it was not relayed for someone else.
+// it was not relayed for someone else. A local request has a bucket of its own
+// that the global window does not hold and a setup lockout does not reach; the
+// bucket still limits it (see isLocal).
 func (a *Auth) limitKey(r *http.Request) (key string, local bool) {
 	local = isLocal(r)
 	key = clientKey(a.ClientAddr(r))
@@ -644,6 +650,9 @@ func (a *Auth) updateChecked(change func(*authFile) error) error {
 	}
 	a.file = next
 	a.proxies, _ = parseProxies(next.TrustedProxies) // written by this program, so valid
+	if a.afterSave != nil {
+		a.afterSave(slices.Clone(next.TrustedProxies), proxyStrings(a.proxies))
+	}
 	return nil
 }
 
