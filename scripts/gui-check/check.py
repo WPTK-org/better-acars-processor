@@ -1185,8 +1185,7 @@ def second_harness(h, name, config_text, files=None):
             answer = ctx.request.post(program.base + "/api/setup", data={"code": program.setup_code(), "password": PASSWORD})
             if answer.status not in (200, 204):
                 raise RuntimeError(f"setup of {name} answered {answer.status}")
-            other = Harness(h.report, program, h.browser, h.out)
-            other.binary, other.tmp = h.binary, h.tmp
+            other = Harness(h.report, program, h.browser, h.out, h.binary, h.tmp)
             other.storage = ctx.storage_state()
         finally:
             ctx.close()
