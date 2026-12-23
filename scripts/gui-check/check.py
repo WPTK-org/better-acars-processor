@@ -50,10 +50,11 @@ SIZES = {"desktop": (1280, 800), "phone": (390, 844)}
 class Report:
     def __init__(self):
         self.rows = []  # (area, name, ok, detail)
+        self.started = time.time()
 
     def add(self, area, name, ok, detail=""):
         self.rows.append((area, name, bool(ok), detail))
-        print(("  ok    " if ok else "  FAIL  ") + f"{area}: {name}" + (f"  [{detail}]" if detail and not ok else ""), flush=True)
+        print(f"{time.time() - self.started:6.1f}s " + ("ok    " if ok else "FAIL  ") + f"{area}: {name}" + (f"  [{detail}]" if detail and not ok else ""), flush=True)
 
     @property
     def failed(self):
@@ -488,11 +489,13 @@ def check_login(h):
                 break
             except Exception:
                 continue
-        h.shot(page, "login-wait")
+        # Read the state first: the wait is 30 s, and a screenshot on a busy machine can take long.
+        disabled = page.get_by_role("button", name="Log in").is_disabled()
         still = page.locator("#summary").inner_text()
+        h.shot(page, "login-wait")
         h.check(area, "a wrong password is said in words", seen is not None or page.get_by_text("not right").count() > 0)
         h.check(area, "too many wrong tries show the wait in plain words", bool(seen and re.search(r"in \d+ seconds?\.", seen)), str(seen))
-        h.check(area, "during the wait the button is off and the words stay on screen", page.get_by_role("button", name="Log in").is_disabled() and "Too many tries" in still, still)
+        h.check(area, "during the wait the button is off and the words stay on screen", disabled and "Too many tries" in still, f"{disabled} {still!r}")
     # 7. A login file that cannot be read: setup is blocked, and no form is offered.
     blocked = Program(h.binary, h.tmp / "blocked", h.tmp / "blocked.log", files={"auth.json": "this is not json"})
     try:
