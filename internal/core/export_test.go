@@ -1,5 +1,7 @@
 package core
 
+import "net/http"
+
 // SetRestrictFile replaces what CreatePrivateFile does to restrict the file, and
 // returns the function that puts it back.
 func SetRestrictFile(f func(string) error) (restore func()) {
@@ -10,3 +12,17 @@ func SetRestrictFile(f func(string) error) (restore func()) {
 
 // ErrNoPermissions is what a file system without permissions answers.
 var ErrNoPermissions = errNoPermissions
+
+// SetIdentityTransport sends the requests for Entra ID tokens through
+// transport, and returns the function that puts the client back.
+func SetIdentityTransport(transport http.RoundTripper) (restore func()) {
+	old := newIdentityClient
+	newIdentityClient = func() *http.Client { return &http.Client{Transport: transport} }
+	return func() { newIdentityClient = old }
+}
+
+// NewIdentityClient is the client that asks for Entra ID tokens.
+func NewIdentityClient() *http.Client { return newIdentityClient() }
+
+// BaseURL is the address an endpoint is asked at.
+func (e LLMEndpoint) BaseURL() string { return e.baseURL() }

@@ -42,12 +42,14 @@ type LLMEndpoint struct {
 	URL string `json:",omitempty" jsonschema:"example=http://127.0.0.1:11434/v1" default:"http://127.0.0.1:11434/v1"`
 	// Model to use, by the service's name for it.
 	Model string `json:",omitempty" jsonschema:"required,example=qwen3:8b" default:"qwen3:8b"`
-	// How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing.
-	Auth string `json:",omitempty" jsonschema:"enum=,enum=apikey,enum=tokenfile,enum=none" default:""`
+	// How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure.
+	Auth string `json:",omitempty" jsonschema:"enum=,enum=apikey,enum=tokenfile,enum=none,enum=azure-secret,enum=azure-certificate,enum=azure-managed-identity,enum=azure-workload-identity,enum=azure-default" default:""`
 	// API key, if the service wants one.
 	APIKey string `json:",omitempty" default:""`
 	// A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
 	APIKeyFile string `json:",omitempty" default:""`
+	// Settings of Provider azure.
+	Azure LLMAzure `json:",omitzero"`
 	// Your criteria or instructions for the model. More detail is better.
 	UserPrompt string `json:",omitempty" jsonschema:"required" default:"Does this message talk about coffee makers or lavatories (shorthand LAV is sometimes used)?"`
 	// Replaces the built-in opening instructions, which are in the prompts folder of the source. The rules about the reply and about not trusting the message are always added.
@@ -77,17 +79,24 @@ const (
 )
 
 // baseURL is URL, or else the Provider's own.
-func (e LLMEndpoint) baseURL() string { return cmp.Or(e.URL, llmProviders[e.Provider].url) }
+func (e LLMEndpoint) baseURL() string {
+	p := llmProviders[e.Provider]
+	if p.base != nil {
+		return p.base(e)
+	}
+	return cmp.Or(e.URL, p.url)
+}
 
 // Set tells whether the endpoint and its prompt are set.
 func (e LLMEndpoint) Set() bool { return e.baseURL() != "" && e.Model != "" && e.UserPrompt != "" }
 
-// ResolvePaths makes a relative APIKeyFile start at dir, the config file's
+// ResolvePaths makes a relative APIKeyFile, or another file setting, start at dir, the config file's
 // folder.
 func (e *LLMEndpoint) ResolvePaths(dir string) {
 	if e.APIKeyFile != "" && !filepath.IsAbs(e.APIKeyFile) {
 		e.APIKeyFile = filepath.Join(dir, e.APIKeyFile)
 	}
+	e.Azure.resolvePaths(dir)
 }
 
 // EndpointInfo describes the endpoint settings of the module block.
@@ -97,7 +106,8 @@ func (e LLMEndpoint) EndpointInfo(block string) ModuleInfo {
 		Required:  []string{"URL", "Model", "UserPrompt"},
 		Addresses: []TextSetting{{"URL", e.URL}},
 	}
-	if llmProviders[e.Provider].url != "" {
+	// The Provider or its settings may give the address.
+	if llmProviders[e.Provider].url != "" || e.URL == "" && e.baseURL() != "" {
 		info.Required = info.Required[1:]
 	}
 	problem := func(format string, args ...any) {
@@ -121,6 +131,9 @@ func (e LLMEndpoint) EndpointInfo(block string) ModuleInfo {
 		if err := method.check(e); err != nil {
 			problem("%w", err)
 		}
+	}
+	for _, err := range e.azureProblems() {
+		problem("%w", err)
 	}
 	if e.Set() && !e.MessageTextLeavesThisMachine && leavesMachine(e.baseURL(), e.Model) {
 		problem("this model is not on this machine or network: set MessageTextLeavesThisMachine: true to accept that message text is sent to it")
@@ -155,7 +168,7 @@ func leavesMachine(address, model string) bool {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return !localAddress(ip)
 	}
-	return slices.Contains(cloudHosts, host)
+	return slices.Contains(cloudHosts, host) || isAzureHost(host)
 }
 
 // localAddress is this machine or a private network.

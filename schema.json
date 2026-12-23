@@ -2822,9 +2822,14 @@
             "",
             "apikey",
             "tokenfile",
-            "none"
+            "none",
+            "azure-secret",
+            "azure-certificate",
+            "azure-managed-identity",
+            "azure-workload-identity",
+            "azure-default"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure."
         },
         "APIKey": {
           "type": "string",
@@ -2833,6 +2838,10 @@
         "APIKeyFile": {
           "type": "string",
           "description": "A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder."
+        },
+        "Azure": {
+          "$ref": "#/$defs/LLMAzure",
+          "description": "Settings of Provider azure."
         },
         "UserPrompt": {
           "type": "string",
@@ -2923,6 +2932,65 @@
       ],
       "description": "LLMAnnotator adds what a model says about a message. Its fields are the ones\nbelow and no others."
     },
+    "LLMAzure": {
+      "properties": {
+        "ResourceName": {
+          "type": "string",
+          "description": "The resource's name, in place of URL: the address is made from it and Cloud.",
+          "examples": [
+            "my-resource"
+          ]
+        },
+        "TenantID": {
+          "type": "string",
+          "description": "Directory (tenant) ID, for Auth azure-secret, azure-certificate and azure-workload-identity."
+        },
+        "ClientID": {
+          "type": "string",
+          "description": "Application (client) ID. With azure-managed-identity, that of a user-assigned identity; unset there means the system-assigned one."
+        },
+        "ClientSecret": {
+          "type": "string",
+          "description": "The application's secret value, for Auth azure-secret."
+        },
+        "CertificateFile": {
+          "type": "string",
+          "description": "A PEM file with the certificate and its unencrypted key, or a PFX file, for Auth azure-certificate. A relative path starts at the config file's folder."
+        },
+        "CertificatePassword": {
+          "type": "string",
+          "description": "Password of a PFX CertificateFile."
+        },
+        "ManagedIdentityResourceID": {
+          "type": "string",
+          "description": "Resource ID of a user-assigned identity, in place of ClientID, for azure-managed-identity."
+        },
+        "FederatedTokenFile": {
+          "type": "string",
+          "description": "The token file of azure-workload-identity. Unset means AZURE_FEDERATED_TOKEN_FILE, which AKS sets. A relative path starts at the config file's folder."
+        },
+        "Scope": {
+          "type": "string",
+          "description": "What the token is for. Unset means https://ai.azure.com/.default, or the Cognitive Services scope of a government or China Cloud.",
+          "examples": [
+            "https://cognitiveservices.azure.com/.default"
+          ]
+        },
+        "Cloud": {
+          "type": "string",
+          "enum": [
+            "",
+            "public",
+            "usgovernment",
+            "china"
+          ],
+          "description": "Which Azure the resource and the sign-in are in. Unset means public."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "LLMAzure is what Provider azure takes besides the usual settings."
+    },
     "LLMFilter": {
       "properties": {
         "Provider": {
@@ -2962,9 +3030,14 @@
             "",
             "apikey",
             "tokenfile",
-            "none"
+            "none",
+            "azure-secret",
+            "azure-certificate",
+            "azure-managed-identity",
+            "azure-workload-identity",
+            "azure-default"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure."
         },
         "APIKey": {
           "type": "string",
@@ -2973,6 +3046,10 @@
         "APIKeyFile": {
           "type": "string",
           "description": "A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder."
+        },
+        "Azure": {
+          "$ref": "#/$defs/LLMAzure",
+          "description": "Settings of Provider azure."
         },
         "UserPrompt": {
           "type": "string",

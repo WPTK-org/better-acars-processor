@@ -12,6 +12,11 @@ type llmProvider struct {
 	// Used when URL is unset. A service with an address for each account has
 	// none.
 	url string
+	// Makes the address from the settings, in place of URL and url.
+	base func(e LLMEndpoint) string
+	// Says why a request was refused, from the reply's body, none of which it
+	// repeats. nil if it cannot tell.
+	failure func(status int, body []byte) error
 	// The header an API key is sent in, a bearer token when unset.
 	keyHeader llmauth.Header
 	headers   map[string]string
@@ -31,12 +36,9 @@ const reasoningHint = "a reasoning model takes no temperature: set Temperature: 
 // The services by the name Provider takes. The empty one is any compatible
 // service.
 var llmProviders = map[string]llmProvider{
-	"":       {},
-	"openai": {url: "https://api.openai.com/v1", hints: map[int]string{http.StatusBadRequest: reasoningHint}},
-	"azure": {keyHeader: llmauth.APIKey, hints: map[int]string{
-		http.StatusBadRequest: reasoningHint,
-		http.StatusNotFound:   "Model is the deployment's name, and URL ends in /openai/v1",
-	}},
+	"":        {},
+	"openai":  {url: "https://api.openai.com/v1", hints: map[int]string{http.StatusBadRequest: reasoningHint}},
+	"azure":   {keyHeader: llmauth.APIKey, base: azureBaseURL, failure: azureFailure, hints: azureHints},
 	"vertex":  {},
 	"gemini":  {url: "https://generativelanguage.googleapis.com/v1beta/openai"},
 	"bedrock": {},

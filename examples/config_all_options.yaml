@@ -507,12 +507,34 @@ Steps:
             URL: http://127.0.0.1:11434/v1
             # Model to use, by the service's name for it.
             Model: qwen3:8b
-            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing.
+            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure.
             Auth: ""
             # API key, if the service wants one.
             APIKey: ""
             # A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
             APIKeyFile: ""
+            # Settings of Provider azure.
+            Azure:
+                # The resource's name, in place of URL: the address is made from it and Cloud.
+                ResourceName: ""
+                # Directory (tenant) ID, for Auth azure-secret, azure-certificate and azure-workload-identity.
+                TenantID: ""
+                # Application (client) ID. With azure-managed-identity, that of a user-assigned identity; unset there means the system-assigned one.
+                ClientID: ""
+                # The application's secret value, for Auth azure-secret.
+                ClientSecret: ""
+                # A PEM file with the certificate and its unencrypted key, or a PFX file, for Auth azure-certificate. A relative path starts at the config file's folder.
+                CertificateFile: ""
+                # Password of a PFX CertificateFile.
+                CertificatePassword: ""
+                # Resource ID of a user-assigned identity, in place of ClientID, for azure-managed-identity.
+                ManagedIdentityResourceID: ""
+                # The token file of azure-workload-identity. Unset means AZURE_FEDERATED_TOKEN_FILE, which AKS sets. A relative path starts at the config file's folder.
+                FederatedTokenFile: ""
+                # What the token is for. Unset means https://ai.azure.com/.default, or the Cognitive Services scope of a government or China Cloud.
+                Scope: ""
+                # Which Azure the resource and the sign-in are in. Unset means public.
+                Cloud: ""
             # Your criteria or instructions for the model. More detail is better.
             UserPrompt: Does this message talk about coffee makers or lavatories (shorthand LAV is sometimes used)?
             # Replaces the built-in opening instructions, which are in the prompts folder of the source. The rules about the reply and about not trusting the message are always added.
@@ -1009,12 +1031,34 @@ Steps:
             URL: http://127.0.0.1:11434/v1
             # Model to use, by the service's name for it.
             Model: qwen3:8b
-            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing.
+            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure.
             Auth: ""
             # API key, if the service wants one.
             APIKey: ""
             # A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
             APIKeyFile: ""
+            # Settings of Provider azure.
+            Azure:
+                # The resource's name, in place of URL: the address is made from it and Cloud.
+                ResourceName: ""
+                # Directory (tenant) ID, for Auth azure-secret, azure-certificate and azure-workload-identity.
+                TenantID: ""
+                # Application (client) ID. With azure-managed-identity, that of a user-assigned identity; unset there means the system-assigned one.
+                ClientID: ""
+                # The application's secret value, for Auth azure-secret.
+                ClientSecret: ""
+                # A PEM file with the certificate and its unencrypted key, or a PFX file, for Auth azure-certificate. A relative path starts at the config file's folder.
+                CertificateFile: ""
+                # Password of a PFX CertificateFile.
+                CertificatePassword: ""
+                # Resource ID of a user-assigned identity, in place of ClientID, for azure-managed-identity.
+                ManagedIdentityResourceID: ""
+                # The token file of azure-workload-identity. Unset means AZURE_FEDERATED_TOKEN_FILE, which AKS sets. A relative path starts at the config file's folder.
+                FederatedTokenFile: ""
+                # What the token is for. Unset means https://ai.azure.com/.default, or the Cognitive Services scope of a government or China Cloud.
+                Scope: ""
+                # Which Azure the resource and the sign-in are in. Unset means public.
+                Cloud: ""
             # Your criteria or instructions for the model. More detail is better.
             UserPrompt: Does this message talk about coffee makers or lavatories (shorthand LAV is sometimes used)?
             # Replaces the built-in opening instructions, which are in the prompts folder of the source. The rules about the reply and about not trusting the message are always added.
