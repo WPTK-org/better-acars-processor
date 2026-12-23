@@ -123,17 +123,25 @@ To remove it: `Stop-Service better-acars-processor`, then
 computer. To give it less, run it as the built-in `LocalService` account
 (`*S-1-5-19`). After step 3, let that account read the folder, so it cannot
 replace the program, and write only the folders it needs: `data` (the database
-and the log) and, for the web interface, the folder that holds `config.yaml`
-(see [The web interface](#the-web-interface), which moves it to `config`). The
-config folder is where the program keeps `config.yaml`, `config.draft.yaml`,
-`config.previous.yaml`, `auth.json`, `setup-code.txt` and the `recording`
-folder:
+and the log) and `config`, the folder that holds `config.yaml`. The web
+interface keeps `config.draft.yaml`, `config.previous.yaml`, `auth.json`,
+`setup-code.txt` and the `recording` folder there too (see [The web
+interface](#the-web-interface)).
+
+The order matters. `icacls` fails on a folder that does not exist yet, so make
+`config` and move `config.yaml` into it before the `grant` on it. The first
+`grant` on `$dir` passes down to the folders in it, new and old, so the other
+two lines add the right to write on top of the right to read. The service's
+`-c` has to name the moved file, and `sc.exe config` can change that in the
+same command that changes the account (it replaces the whole `binPath`):
 
 ```powershell
+New-Item -ItemType Directory "$dir\config"
+Move-Item "$dir\config.yaml" "$dir\config\config.yaml"
 icacls $dir /grant "*S-1-5-19:(OI)(CI)RX"
 icacls "$dir\data" /grant "*S-1-5-19:(OI)(CI)M"
 icacls "$dir\config" /grant "*S-1-5-19:(OI)(CI)M"
-sc.exe config better-acars-processor obj= "NT AUTHORITY\LocalService"
+sc.exe config better-acars-processor obj= "NT AUTHORITY\LocalService" binPath= '"C:\better-acars-processor\better-acars-processor.exe" -c "C:\better-acars-processor\config\config.yaml" -log "C:\better-acars-processor\data\better-acars-processor.log"'
 Restart-Service better-acars-processor
 ```
 
@@ -163,24 +171,20 @@ The interface keeps `auth.json`, `config.draft.yaml`, `config.previous.yaml` and
 `recording` folder there too, and rewrites `config.yaml` when you Apply. So the
 account that runs the service must be able to **write the folder that holds
 `config.yaml`**, not only `data`. To keep the program itself read only, put the
-config in its own folder:
+config in its own folder, as [Account and secrets](#account-and-secrets) does, and
+use `-c "C:\better-acars-processor\config\config.yaml"` in the service's
+arguments. Anyone who can sign in to the interface can do what the config can do:
+see [SECURITY.md](SECURITY.md).
 
-```powershell
-New-Item -ItemType Directory "$dir\config"
-Move-Item "$dir\config.yaml" "$dir\config\config.yaml"
-icacls "$dir\config" /grant "*S-1-5-19:(OI)(CI)M"
-```
-
-Run that before the `icacls` lines in [Account and secrets](#account-and-secrets),
-or the `grant` on `$dir\config` fails. Then use
-`-c "C:\better-acars-processor\config\config.yaml"` in the service's
-arguments. Anyone who can sign in to the
-interface can do what the config can do: see [SECURITY.md](SECURITY.md).
-
-The program gives `auth.json`, the draft, the previous config and everything
-under `recording` an access list of its own account, `SYSTEM` and Administrators,
-and no inherited entries. It warns at start when the config folder can be read by
-Users or Everyone: remove them from the folder's list, as in step 3 above.
+The program gives `auth.json`, `setup-code.txt`, the draft, the previous config,
+a `config.yaml` that Apply has written and everything under `recording` an access
+list of its own account, `SYSTEM` and Administrators, and no inherited entries.
+The database file gets the same when the program makes it. When the program runs
+as `LocalService`, its own account is `LocalService`, so the files it writes
+are not readable by the account you edit the config with, unless that is an
+administrator: use an administrator's editor, as in step 3. At start it warns
+when the config folder can be read by Users or Everyone: remove them from the
+folder's list, as in step 3.
 
 Keep the config folder on a local NTFS disk. The program stops rather than keep
 the login where it cannot be made private, and a network share that answers
