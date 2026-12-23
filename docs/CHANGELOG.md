@@ -19,6 +19,8 @@ All notable changes to this project are recorded here. The format follows
 - An opt-in LLM filter and annotator for any OpenAI-compatible API, with daily
   limits, and `LLMProcessedNumberAbove` and `LLMProcessedNumberBelow` again. See
   [docs/llm.md](llm.md).
+- The language model is told what a message's label is for and what the decoders
+  read in it, and its extracted values are checked against the decoders too.
 - LLM `Provider` for OpenAI, Azure, Vertex AI, Gemini, Bedrock, Anthropic,
   OpenRouter, xAI, Meta and DeepSeek, with each one's address and parameters;
   `APIKeyFile`, a key or token read for every request; and `Auth`.
@@ -60,8 +62,8 @@ All notable changes to this project are recorded here. The format follows
   (`Translation`), with the translation in `TranslatedText`, from the Airframes
   decoder run inside the program.
 - Our own decoders for many airline formats that the Airframes decoder does
-  not read: airports, positions, arrival times, runways, wind, temperature and
-  crews' own words. See [Decoding](configuration.md#decoding).
+  not read: airports, positions, gate, runway and arrival times, runways, wind,
+  temperature, weather observations and crews' own words. See [Decoding](configuration.md#decoding).
 - CPDLC and ADS-C are read into words, and `Kind` says which.
 - Positions from message text and ADS-C in the `Decoded...` fields, used by
   `StaticMap` when no annotator gave a position.

@@ -3037,7 +3037,7 @@
         "MaxInputChars": {
           "type": "integer",
           "minimum": 0,
-          "description": "Message text is cut to this many characters. Unset means 4000.",
+          "description": "Message text, and what the decoders read in it, is cut to this many characters. Unset means 4000.",
           "default": 4000
         },
         "MaxOutputTokens": {
@@ -3326,7 +3326,7 @@
         "MaxInputChars": {
           "type": "integer",
           "minimum": 0,
-          "description": "Message text is cut to this many characters. Unset means 4000.",
+          "description": "Message text, and what the decoders read in it, is cut to this many characters. Unset means 4000.",
           "default": 4000
         },
         "MaxOutputTokens": {
