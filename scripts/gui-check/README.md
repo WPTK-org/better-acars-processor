@@ -45,6 +45,13 @@ ground station, and the two markup fixtures. A second program with a database an
 third has no message at all. It opens messages, walks a trace with the keyboard, uses the search and each outcome
 filter, follows `?msg=` (and a message that is not kept), and audits light and dark at 1280 and 390 px.
 
+Check of the Pipeline page's steps (`--only pipeline`): the made-up config's four steps are listed in order by what they do,
+each with its counts in words; on a phone the list and the editor take the screen one at a time. A program of its own with
+no steps shows the empty state; Add step opens the picker (its filter narrows the list), adding a Webhook step writes
+`config.draft.yaml`, a typed address reaches the draft by itself, a misspelt option in the YAML view is answered with the
+program's own check lines, and a draft file the program cannot decode shows the draft banner with its lines. The form is
+audited in both themes and both sizes, where no option name may appear in the text.
+
 ### Adding a page
 
 Write `check_<page>(h)` in check.py, add it to `PAGE_CHECKS`, and describe it here. Inside it:

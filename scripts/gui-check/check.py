@@ -261,7 +261,9 @@ TARGETS_JS = r"""
     if (el.closest('[hidden], .visually-hidden') || el.classList.contains('ui-skip')) continue;
     // A row button of a card list stretches over its whole card (::after), so the card is the target.
     const covers = el.classList.contains('ui-rowbtn') && getComputedStyle(el, '::after').content !== 'none' && el.closest('tr');
-    const r = (covers || el).getBoundingClientRect();
+    // A switch or a box inside its label: the label is the target, as a click on its words works too.
+    const label = (el.type === 'checkbox' || el.type === 'radio') && el.closest('label');
+    const r = (covers || label || el).getBoundingClientRect();
     if (!r.width || !r.height || r.bottom < 0 || r.right < 0) continue;
     const inline = el.tagName === 'A' && getComputedStyle(el).display === 'inline' && el.closest('p, li > span');
     if (inline) continue;
@@ -290,6 +292,8 @@ def schema_words():
     walk(schema)
     # A name with a second capital or a digit, six letters or more: "HasText", "ACARSHub". A plain word such as
     # "Transport" or "Host" can be part of a sentence, so it is left out.
+    # "OpenAI" is a setting's name and also the company's name, which a sentence may use.
+    names.discard("OpenAI")
     return sorted(n for n in names if len(n) >= 6 and re.fullmatch(r"[A-Z][a-z0-9]*[A-Z0-9][A-Za-z0-9]*", n))
 
 
@@ -519,6 +523,7 @@ def check_pipeline(h):
         for o in opened:
             o.page.get_by_role("heading", name="Pipeline").wait_for()
             o.page.wait_for_selector(".ui-sources-list li")
+            o.page.wait_for_selector(".ui-steps .ui-step")
             o.audit()
             o.check("the top bar names the program", o.page.locator(".ui-topbar-name").inner_text() == "better-acars-processor")
             status = o.page.locator(".ui-topbar-status").inner_text()
@@ -535,20 +540,42 @@ def check_pipeline(h):
             o.check("sources say Listening, Connected or Not connected in words", "Listening" in sources and "Not connected" in sources, sources)
             o.check("a source's tag is shown as text", o.page.locator(".ui-sources-name", has_text=XSS_TAG).count() == 1)
             o.check("the draft bar has a place to mount", o.page.locator("#draftbar-docked").count() == 1 and o.page.locator("#draftbar-phone").count() == 1)
+            titles = o.page.locator(".ui-step-title").all_inner_texts()
+            o.check("the steps are listed in order, each by what it does", titles == ["Has text", "JSON Lines file", "Text at least 100000 characters", "Webhook"], str(titles))
+            rows = o.page.locator(".ui-step-btn").all_inner_texts()
+            o.check("each step shows what it did since start, in words", all(("sent" in r) or ("filtered" in r) for r in rows), str(rows))
+            if not o.phone:
+                o.check("the editor opens on the first step", o.page.locator(".ui-editor h2").first.inner_text() == "Has text")
             # Keyboard: the skip link is the first stop, and focus is visible.
             o.page.keyboard.press("Tab")
             first = o.page.evaluate("document.activeElement.textContent.trim()")
             outline = o.page.evaluate("getComputedStyle(document.activeElement).outlineStyle")
             o.check("the first Tab stop is 'Skip to content'", first == "Skip to content", first)
             o.check("focus is visible", outline != "none", outline)
+            if o.phone:
+                # On a phone the list comes first; a step opens its editor, and Back returns to the list.
+                o.check("on a phone the list shows first and the editor not at all", o.page.locator(".ui-editor").is_hidden())
+                o.page.locator(".ui-step-btn").first.click()
+                o.page.locator(".ui-editor h2").wait_for()
+                o.audit()
+                o.check("a step opens its editor with Back", o.page.locator(".ui-editor h2").is_visible() and o.page.locator(".a-back").is_visible())
+                o.page.locator(".a-back").click()
+                o.check("Back returns to the list", o.page.locator(".ui-steps").is_visible() and o.page.locator(".ui-editor").is_hidden())
+            else:
+                o.check("the first step's form has Form and YAML", o.page.get_by_role("radio", name="YAML").count() == 1 and o.page.get_by_role("radio", name="Form").count() == 1)
     # 320 px, and 200% zoom (which is 640 px wide at the same device size).
     for width in (320, 640):
         with h.context(size=(width, 700)) as (ctx, watch):
             page = ctx.new_page()
             page.goto(h.base + "/pipeline")
             page.wait_for_selector(".ui-sources-list li")
+            page.wait_for_selector(".ui-steps .ui-step")
             over = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
             h.check(area, f"at {width} px there is no sideways scrolling", over <= 1, f"{over}px")
+            page.locator(".ui-step-btn", has_text="Webhook").click()
+            page.locator(".ui-editor h2").wait_for()
+            over = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+            h.check(area, f"at {width} px the editor has no sideways scrolling", over <= 1, f"{over}px")
     # The same page for every other name the program serves.
     with h.context() as (ctx, watch):
         page = ctx.new_page()
@@ -559,6 +586,105 @@ def check_pipeline(h):
         page.goto(h.base + "/")
         page.wait_for_url(re.compile(r"/pipeline$"))
         h.check(area, "/ goes to /pipeline", True)
+    check_pipeline_steps(h)
+
+
+EMPTY_CONFIG = """ACARSProcessorSettings:
+  ACARSHub:
+    ACARS:
+      Transport: udp-listen
+      Host: 127.0.0.1
+      Port: 5550 # swapped by check.py
+"""
+
+
+def check_pipeline_steps(h):
+    """The steps editor, on a program with no steps at all: add a step, see the draft file, edit in Form and in YAML."""
+    area = "pipeline"
+    other = second_harness(h, "empty-pipeline", EMPTY_CONFIG)
+    try:
+        draft = other.program.folder / "config.draft.yaml"
+        address = "http://127.0.0.1:9/hook"
+        with other.context() as (ctx, watch):
+            page = ctx.new_page()
+            page.goto(other.base + "/pipeline")
+            page.get_by_role("heading", name="No steps yet").wait_for()
+            h.check(area, "with no step the page says so and offers Add step", page.get_by_role("button", name="Add step").count() >= 1)
+            h.check(area, "nothing is written before a change", not draft.exists())
+            page.get_by_role("button", name="Add step").first.click()
+            dialog = page.get_by_role("dialog")
+            dialog.wait_for()
+            h.check(area, "the picker lists the modules by their labels, grouped by kind", dialog.get_by_role("button", name=re.compile(r"^Webhook\b")).count() == 1 and dialog.get_by_role("heading", name="Send", exact=True).count() == 1)
+            dialog.get_by_label("Filter steps").fill("webh")
+            visible = [t for t in dialog.locator("button.ui-pick:visible").all_inner_texts()]
+            h.check(area, "the picker's filter narrows the list to what matches", len(visible) >= 1 and all("webh" in t.lower() for t in visible) and any(t.startswith("Webhook") for t in visible), str(visible))
+            dialog.get_by_role("button", name=re.compile(r"^Webhook\b")).click()
+            page.locator(".ui-editor h2", has_text="Webhook").wait_for()
+            deadline = time.time() + 6
+            while time.time() < deadline and not draft.exists():
+                time.sleep(0.1)
+            text = draft.read_text(encoding="utf-8") if draft.exists() else ""
+            h.check(area, "adding a Webhook step writes config.draft.yaml", draft.exists() and "Webhook" in text and "Send" in text, text)
+            h.check(area, "the list shows the new step as New, with no counts", page.locator(".ui-step .ui-changed", has_text="New").count() == 1 and page.locator(".ui-step-counts").count() == 0)
+            page.get_by_label("Webhook address", exact=True).fill(address)
+            page.wait_for_timeout(1000)
+            h.check(area, "a typed address reaches the draft file by itself", address in draft.read_text(encoding="utf-8"))
+            page.get_by_label("Payload template").click()
+            page.get_by_role("button", name="Revert Webhook address").wait_for()
+            h.check(area, "a field that differs from running says so and offers Revert", True)
+            # The YAML view: the step as the program holds it, and a misspelt option answered with the program's lines.
+            page.get_by_role("radio", name="YAML").check()
+            box = page.get_by_label("Step YAML")
+            box.wait_for()
+            h.check(area, "the YAML view shows the step as the program holds it", "Webhook" in box.input_value() and address in box.input_value(), box.input_value())
+            box.fill("Send:\n  Webhook:\n    URLL: " + address + "\n")
+            box.blur()
+            banner = page.locator(".p-banner .notice")
+            field_error = page.locator(".ui-yaml .field-error")
+            deadline = time.time() + 6
+            while time.time() < deadline and not (banner.count() or field_error.count()):
+                time.sleep(0.2)
+            said = (banner.first.inner_text() if banner.count() else "") + " | " + (field_error.first.inner_text() if field_error.count() else "")
+            # The program takes a misspelt option and says so in its check lines; the page shows those lines as they are.
+            h.check(area, "a misspelt option in the YAML view shows the program's own check lines", banner.count() == 1 and "URLL" in banner.first.inner_text() and "ignored" in banner.first.inner_text(), said)
+            h.shot(page, "pipeline-check-lines")
+            box.fill("Send:\n  Webhook:\n    URL: " + address + "\n    Method: PUT\n")
+            box.blur()
+            page.wait_for_function("document.querySelectorAll('.p-banner .notice').length === 0", timeout=6000)
+            h.check(area, "saving the corrected step takes the banner away", True)
+            page.get_by_role("radio", name="Form").check()
+            method = page.get_by_label("Method", exact=True)
+            method.wait_for()
+            h.check(area, "back in Form, the corrected option shows in its box", method.input_value() == "PUT", method.input_value())
+        # The form in every theme and size, with the step in the draft; no option name may show outside the YAML view.
+        with other.visit(area, "/pipeline", "pipeline-draft") as opened:
+            for o in opened:
+                o.page.wait_for_selector(".ui-editor h2")
+                o.audit()
+                o.check("the step's title is its module's label", o.page.locator(".ui-editor h2").inner_text() == "Webhook")
+                o.check("Move up and Move down are buttons with words, and say why they are off", o.page.get_by_role("button", name="Move up").is_disabled() and o.page.get_by_text("Only step").count() == 1)
+                o.check("Delete step is a button", o.page.get_by_role("button", name="Delete step").count() == 1)
+        with other.context() as (ctx, watch):
+            page = ctx.new_page()
+            page.goto(other.base + "/pipeline")
+            page.get_by_role("button", name="Delete step").click()
+            page.get_by_role("heading", name="No steps yet").wait_for()
+            page.wait_for_timeout(600)
+            h.check(area, "deleting the only step, which the running config never had, leaves no draft file", not draft.exists())
+    finally:
+        other.program.stop()
+    # A draft file the program cannot decode: the draft banner with the program's lines, and no step made up from it.
+    broken = second_harness(h, "broken-draft", EMPTY_CONFIG, files={"config.draft.yaml": EMPTY_CONFIG + "Steps: [\n"})
+    try:
+        with broken.visit(area, "/pipeline", "pipeline-draftunparsed", themes=["light", "dark"], sizes=("desktop", "phone")) as opened:
+            for o in opened:
+                banner = o.page.locator(".p-banner .notice")
+                banner.wait_for()
+                text = banner.inner_text()
+                o.check("an undecodable draft shows the draft banner with the program's lines", "The draft does not load" in text and "error:" in text, text)
+                o.audit()
+    finally:
+        broken.program.stop()
 
 
 def check_replay(h):
@@ -649,9 +775,9 @@ def acars_line(tail, flight, text, block="3"):
     })
 
 
-def second_harness(h, name, config_text):
+def second_harness(h, name, config_text, files=None):
     """Another program on its own config folder, set up and signed in, with a harness of its own."""
-    program = Program(h.binary, h.tmp / name, h.tmp / f"{name}.log", config_text=config_text)
+    program = Program(h.binary, h.tmp / name, h.tmp / f"{name}.log", config_text=config_text, files=files)
     program.wait_ready()
     ctx = h.browser.new_context()
     try:
