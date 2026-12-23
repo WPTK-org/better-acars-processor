@@ -80,7 +80,10 @@ type Host struct {
 	warnings []string
 	// The bytes the run started with, and whether any start has been made.
 	running []byte
-	ranOnce bool
+	// configGen counts the configs the Host has had as running, so that what is
+	// kept of the draft is known to belong to this one.
+	configGen uint64
+	ranOnce   bool
 	// The number of the latest start.
 	runSeq int
 
@@ -106,6 +109,11 @@ type Host struct {
 	// children of this program.
 	replay  replayState
 	preview previewState
+
+	// The requests that may hold a token, which Close waits for. closing, under
+	// mu, refuses more.
+	tokens  sync.WaitGroup
+	closing bool
 
 	listener  net.Listener
 	closeHTTP context.CancelFunc
@@ -196,7 +204,8 @@ func (h *Host) Serve() error {
 }
 
 // Close ends the web server and the profiler, and returns when the requests
-// have ended. Stop the Runner first.
+// have ended, those that renew or exchange a sign-in's token included. Stop the
+// Runner first.
 func (h *Host) Close() {
 	// Before the server, so that nothing is left running that it started.
 	h.stopJobs()
@@ -207,6 +216,7 @@ func (h *Host) Close() {
 		h.closeHTTP()
 		<-h.served
 	}
+	h.waitForTokens()
 	if h.profiler != nil {
 		_ = h.profiler.Close()
 	}
@@ -254,13 +264,12 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 	id := h.runSeq
 	h.last.id, h.last.startedAt = id, time.Time{}
 	h.running, h.ranOnce = slices.Clone(data), true
+	h.configGen++
 	h.mu.Unlock()
 	// What a job starts its run under.
 	h.jobs.mu.Lock()
 	h.jobs.parent = parent
 	h.jobs.mu.Unlock()
-	// The draft is the running config's, so it is read again for this one.
-	h.files.forget()
 	h.publishStatus()
 	loaded, warnings, err := config.Parse(data, dir, config.Options{Name: name})
 	adjustLoaded(&loaded, err == nil && core.DryRun)

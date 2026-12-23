@@ -129,7 +129,7 @@ func TestEffectiveViewResolvesPaths(t *testing.T) {
 
 // A file the program refuses as a whole has no effective view.
 func TestEffectiveViewNilWhenNotAConfig(t *testing.T) {
-	for _, data := range []string{"- a\n- b\n", "just text\n", "42\n"} {
+	for _, data := range []string{"- a\n- b\n", "just text\n", "42\n", "? [a, b]\n: c\n"} {
 		if view := config.View([]byte(data), t.TempDir()); view.Effective != nil {
 			t.Errorf("%q has an effective view: %v", data, view.Effective)
 		}
