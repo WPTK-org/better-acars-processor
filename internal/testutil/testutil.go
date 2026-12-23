@@ -464,8 +464,11 @@ func UseNewRelicAt(t *testing.T, url string) {
 func UseShutdownContext(t *testing.T) context.CancelFunc {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	restore := core.SetShutdown(ctx)
-	t.Cleanup(func() { restore(); cancel() })
+	previous := core.Shutdown()
+	core.SetShutdown(ctx)
+	// A run the test started and did not undo has set its own context since,
+	// which a restore leaves alone: the test puts back what it found.
+	t.Cleanup(func() { core.SetShutdown(previous); cancel() })
 	return cancel
 }
 
@@ -862,7 +865,7 @@ func GetTrack(t *testing.T, path string) (int, map[string]any) {
 	w := httptest.NewRecorder()
 	dir := t.TempDir()
 	host := app.NewHost(app.HostOptions{ConfigDir: dir})
-	host.Attach(&app.Runner{Feed: &app.MessageFeed{}, Tracks: core.Settings.HTTPServer.Tracks})
+	host.Attach(&app.Runner{Tracks: core.Settings.HTTPServer.Tracks})
 	r := httptest.NewRequest(http.MethodGet, path, nil)
 	r.AddCookie(SignIn(t, host, dir))
 	host.Handler().ServeHTTP(w, r)

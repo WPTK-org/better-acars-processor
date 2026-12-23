@@ -93,13 +93,13 @@ type pipeline struct {
 	NoSend, noAnnotate bool
 	// Set for a dry replay, which runs the LLM annotator all the same.
 	askModels bool
-	// nil without the HTTP server.
-	Feed *MessageFeed
 	// Set when positions are kept.
 	Tracks bool
 	// Where finished traces go, nil to keep none. RunID is shown with each.
 	Records *RecordStore
 	RunID   int
+	// The id of each step, from the run.
+	ids []string
 	// The trace rows of a message that reaches no step, and where each step's
 	// rows begin in them.
 	template []core.TraceRow
@@ -112,7 +112,12 @@ type stepRows struct{ filter, annotate, redact, send int }
 
 // NewPipeline prepares steps to run with the modules' state kept in state.
 func NewPipeline(steps []config.ProcessingStep, state *core.Store) *pipeline {
-	p := &pipeline{state: state}
+	return newPipeline(steps, state, StepIDs(len(steps)))
+}
+
+// newPipeline is NewPipeline with the ids that the run made for the steps.
+func newPipeline(steps []config.ProcessingStep, state *core.Store, ids []string) *pipeline {
+	p := &pipeline{state: state, ids: ids}
 	for _, s := range steps {
 		p.steps = append(p.steps, config.StepKinds(s))
 	}
@@ -120,9 +125,17 @@ func NewPipeline(steps []config.ProcessingStep, state *core.Store) *pipeline {
 	return p
 }
 
-// StepID names step number n, counted from 1.
-// shortcut: made here, from the position; the run makes the ids once there is one.
-func StepID(n int) string { return fmt.Sprintf("s%d", n) }
+// StepIDs are the ids of n steps: s1 to sN. A run makes them when it starts, and
+// every record and count of the run names a step by one.
+// shortcut: the position of the step; Apply is to keep the id of a step that
+// stays, once there is a draft to carry them across.
+func StepIDs(n int) []string {
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("s%d", i+1)
+	}
+	return ids
+}
 
 // makeTemplate lists a row for each module of each step, none reached yet.
 func (p *pipeline) makeTemplate() {
@@ -131,7 +144,7 @@ func (p *pipeline) makeTemplate() {
 		return len(p.template) - 1
 	}
 	for i := range p.steps {
-		s, id, r := &p.steps[i], StepID(i+1), stepRows{-1, -1, -1, -1}
+		s, id, r := &p.steps[i], p.ids[i], stepRows{-1, -1, -1, -1}
 		if s.Filters {
 			r.filter = len(p.template)
 			for _, m := range s.Filter.Modules() {
@@ -184,8 +197,6 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 		id = fmt.Sprintf("%t/%d/%d", saved.Ref.VDLM2, saved.Ref.ID, saved.Created.Unix())
 	}
 	var filtered, skipped bool
-	var stoppedStep int
-	var stoppedBy string
 	// Where the message stopped, if it did.
 	stopped := core.Content(" after all %d steps", len(p.steps))
 	// Set by a step with SkipRemainingFilters.
@@ -222,7 +233,7 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 			var rows []core.TraceRow
 			name, filter, sure, err := s.Filter.RunTraced(p.state, message.APMessage, seen, &rows)
 			for k, row := range rows {
-				row.StepID = StepID(stepNum)
+				row.StepID = p.ids[stepNum-1]
 				trace.Edit(p.rows[stepNum-1].filter+k, func(r *core.TraceRow) { *r = row })
 			}
 			skipFilters = s.Filter.SkipRemainingFilters && sure
@@ -236,7 +247,6 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 				// The name ends in the reason, which is not for counting.
 				module, _, _ := strings.Cut(name, "(")
 				FilteredBy.Add(StepModule{stepNum, module})
-				stoppedStep, stoppedBy = stepNum, module
 				stopped = core.Content(" in step %d by ", stepNum) + core.Emphasised(name)
 				break
 			}
@@ -338,7 +348,6 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 	if !filtered {
 		Finished.Add(1)
 	}
-	p.Feed.Publish(message.APMessage, stoppedStep, stoppedBy)
 	trace.SetDist(core.GetAPMessageCommonFieldAsFloat64(message.APMessage, "AircraftDistanceNm"))
 	// Tracks name aircraft and where they were to anyone who reaches the server,
 	// so none are kept when a step redacts: also not of a message that a filter
@@ -428,7 +437,7 @@ func (p *pipeline) span(n int, kind string) (start, count int) {
 	if start < 0 {
 		return 0, 0
 	}
-	for start+count < len(p.template) && p.template[start+count].Kind == kind && p.template[start+count].StepID == StepID(n) {
+	for start+count < len(p.template) && p.template[start+count].Kind == kind && p.template[start+count].StepID == p.ids[n-1] {
 		count++
 	}
 	return start, count
@@ -451,7 +460,7 @@ func (p *pipeline) annotated(trace *core.Trace, n int, rows []core.TraceRow) {
 		module := p.template[i].Module
 		if k := slices.IndexFunc(rows, func(r core.TraceRow) bool { return r.Module == module }); k >= 0 {
 			row := rows[k]
-			row.StepID = StepID(n)
+			row.StepID = p.ids[n-1]
 			trace.Edit(i, func(r *core.TraceRow) { *r = row })
 		} else if p.noAnnotate {
 			trace.Edit(i, func(r *core.TraceRow) { r.Result = core.ResultSkipped })

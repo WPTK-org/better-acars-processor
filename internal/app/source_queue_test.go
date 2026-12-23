@@ -38,7 +38,7 @@ func TestStartupWithBacklog(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			started := make(chan *app.MessageQueue, 1)
 			go func() {
-				q, err := app.StartQueue(ctx)
+				q, err := app.StartQueue(ctx, app.QueueOptions{})
 				if err != nil {
 					t.Error(err)
 				}

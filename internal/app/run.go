@@ -78,14 +78,13 @@ func RunProgram(parent context.Context, interactive bool, replayFile string) int
 		log.Error(core.Attention("%s", err))
 		return config.ExitConfig
 	}
-	profilePort, err := ResolveProfilePort(ProfilePortFlag, os.Getenv(ProfilePortEnv), fileProfilePort)
+	profilePort, asked, err := ResolveProfilePort(ProfilePortFlag, os.Getenv(ProfilePortEnv), fileProfilePort)
 	if err != nil {
 		log.Error(core.Attention("%s", err))
 		return config.ExitConfig
 	}
-	// Only the flag and the variable may stop the start over their port.
-	asked, _ := ResolveProfilePort(ProfilePortFlag, os.Getenv(ProfilePortEnv), 0)
-	host := NewHost(HostOptions{Listen: listen, ProfilePort: profilePort, ProfilePortRequired: asked != 0, Interactive: interactive})
+	// Only the flag and the variable (asked) may stop the start over their port.
+	host := NewHost(HostOptions{Listen: listen, ProfilePort: profilePort, ProfilePortRequired: asked, Interactive: interactive, FileListen: fileListen, FileProfilePort: fileProfilePort})
 	// Before Serve, which may have started the profiler when the bind fails.
 	defer host.Close()
 	if err := host.Serve(); err != nil {

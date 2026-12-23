@@ -72,7 +72,7 @@ func TestTracks(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	host := app.NewHost(app.HostOptions{ConfigDir: t.TempDir()})
-	host.Attach(&app.Runner{Feed: &app.MessageFeed{}, Tracks: true})
+	host.Attach(&app.Runner{Tracks: true})
 	req := httptest.NewRequest(http.MethodGet, "/api/tracks", nil)
 	req.Host = "127.0.0.1"
 	req.AddCookie(host.TestSession())
@@ -139,15 +139,15 @@ func TestPositionWithoutSelectedFields(t *testing.T) {
 		{Filter: filters.FilterStep{SelectedFields: only}},
 		{Filter: filters.FilterStep{Geofence: testutil.Geofence(filters.ZoneInside, filters.GeofenceZone{Name: "far", Center: "0,10", RadiusNm: 1})}},
 	}, core.NewStore())
-	p.Tracks, p.Feed = true, &app.MessageFeed{}
+	p.Tracks, p.Records = true, app.NewRecordStore(time.Now())
 	q := app.NewMessageQueue(10)
 	send := func(block string) {
 		app.Ingest("test", "", []byte(`{"tail":"N999ZZ","block_id":"`+block+`","label":"80","timestamp":1800000000,"text":"3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ/POS N 31.500W 82.250/FOB 39"}`), q, q.Add)
 		p.Process(<-q.Messages)
 	}
 	send("1")
-	if last := string(p.Feed.Recent[0]); !strings.Contains(last, `"outcome":"filtered"`) {
-		t.Errorf("the geofence did not see the position: %s", last)
+	if last := p.Records.List()[0]; last.Outcome.State != core.StateFiltered {
+		t.Errorf("the geofence did not see the position: %+v", last.Outcome)
 	}
 	var points []app.TrackPoint
 	if err := core.DB.Find(&points).Error; err != nil || len(points) != 1 || points[0].Aircraft != "N999ZZ" || points[0].Latitude != 31.5 {
@@ -155,8 +155,8 @@ func TestPositionWithoutSelectedFields(t *testing.T) {
 	}
 	// From a ground station, the same text is no position.
 	send("A")
-	if last := string(p.Feed.Recent[1]); !strings.Contains(last, `"outcome":"finished"`) {
-		t.Errorf("a ground station's position was fenced: %s", last)
+	if last := p.Records.List()[0]; last.Outcome.State != core.StateFinished {
+		t.Errorf("a ground station's position was fenced: %+v", last.Outcome)
 	}
 }
 
@@ -242,7 +242,7 @@ func TestTrackQueriesAreBounded(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	host := app.NewHost(app.HostOptions{ConfigDir: t.TempDir()})
-	host.Attach(&app.Runner{Feed: &app.MessageFeed{}, Tracks: true})
+	host.Attach(&app.Runner{Tracks: true})
 	req := httptest.NewRequest(http.MethodGet, "/api/tracks", nil)
 	req.Host = "127.0.0.1"
 	req.AddCookie(host.TestSession())

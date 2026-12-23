@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,91 +11,18 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
 	log "github.com/sirupsen/logrus"
 )
 
 const (
-	RecentMessages = 200
-	// Most /events clients at once, and the events one may fall behind.
-	MaxEventClients = 10
-	EventBacklog    = 16
-	httpWriteWait   = 10 * time.Second
+	httpWriteWait = 10 * time.Second
 	// How long a source may be disconnected before /healthz fails.
 	maxDisconnected = 2 * time.Minute
 )
-
-// MessageEvent is a processed message and what became of it.
-type MessageEvent struct {
-	Time    time.Time `json:"time"`
-	Outcome string    `json:"outcome"`
-	// The step and filter that stopped it.
-	Step    int            `json:"step,omitempty"`
-	Filter  string         `json:"filter,omitempty"`
-	Message core.APMessage `json:"message"`
-}
-
-// MessageFeed keeps the newest events and hands new ones to /events clients.
-type MessageFeed struct {
-	mu      sync.Mutex
-	Recent  []json.RawMessage
-	clients map[chan []byte]struct{}
-}
-
-// Publish never waits: a client that is behind misses the event. A nil feed
-// does nothing.
-func (f *MessageFeed) Publish(m core.APMessage, step int, filter string) {
-	if f == nil {
-		return
-	}
-	// The server has no login: no looked-up route or CPDLC instruction goes there.
-	event := MessageEvent{Time: time.Now(), Outcome: "finished", Message: annotators.WithoutRoute(m)}
-	if filter != "" {
-		event.Outcome, event.Step, event.Filter = "filtered", step, filter
-	}
-	data, err := json.Marshal(event)
-	if err != nil {
-		log.Debug(core.Aside("message left out of the feed: %v", err))
-		return
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.Recent) == RecentMessages {
-		f.Recent = slices.Delete(f.Recent, 0, 1)
-	}
-	f.Recent = append(f.Recent, data)
-	for client := range f.clients {
-		select {
-		case client <- data:
-		default:
-		}
-	}
-}
-
-// Subscribe returns a channel of new events, unless there are enough clients.
-func (f *MessageFeed) Subscribe() (chan []byte, bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.clients) >= MaxEventClients {
-		return nil, false
-	}
-	if f.clients == nil {
-		f.clients = map[chan []byte]struct{}{}
-	}
-	client := make(chan []byte, EventBacklog)
-	f.clients[client] = struct{}{}
-	return client, true
-}
-
-func (f *MessageFeed) unsubscribe(client chan []byte) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	delete(f.clients, client)
-}
 
 // ServeHTTP serves until ctx is cancelled and the requests have ended.
 func ServeHTTP(ctx context.Context, listener net.Listener, handler http.Handler) {
@@ -105,7 +31,7 @@ func ServeHTTP(ctx context.Context, listener net.Listener, handler http.Handler)
 		ReadHeaderTimeout: httpWriteWait,
 		WriteTimeout:      httpWriteWait,
 		IdleTimeout:       time.Minute,
-		// A stop ends the /events requests.
+		// A stop ends the requests that stream, such as /api/events.
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 	stopped := make(chan struct{})
@@ -133,54 +59,13 @@ func loopbackHost(host string) bool {
 	return strings.EqualFold(host, "localhost") || ip != nil && ip.IsLoopback()
 }
 
-// serveEvents streams the feed as server-sent events, until the client goes or
-// the run that made the feed ends.
-func serveEvents(w http.ResponseWriter, r *http.Request, run *Runner) {
-	feed := run.Feed
-	// The route for GET also gets HEAD, which must not hold a client's place.
-	if r.Method == http.MethodHead {
-		w.Header().Set("Content-Type", "text/event-stream")
-		return
-	}
-	events, ok := feed.Subscribe()
-	if !ok {
-		http.Error(w, "too many clients", http.StatusServiceUnavailable)
-		return
-	}
-	defer feed.unsubscribe(events)
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	control := http.NewResponseController(w)
-	// A client that stops reading is dropped after httpWriteWait.
-	send := func(text ...[]byte) bool {
-		_ = control.SetWriteDeadline(time.Now().Add(httpWriteWait))
-		for _, part := range text {
-			if _, err := w.Write(part); err != nil {
-				return false
-			}
-		}
-		return control.Flush() == nil
-	}
-	ok = send([]byte(": connected\n\n"))
-	for ok {
-		select {
-		case <-r.Context().Done():
-			return
-		case <-run.ended:
-			return
-		case event := <-events:
-			ok = send([]byte("data: "), event, []byte("\n\n"))
-		}
-	}
-}
-
 // serveHealth fails while a source has been disconnected too long. No messages
 // is not a failure: nights are quiet. A request that is neither a session nor
 // local is not told which source.
 func serveHealth(w http.ResponseWriter, r *http.Request) {
 	var down []string
 	for name, state := range sourceStates() {
-		if !state.up() && time.Since(state.Since) > maxDisconnected {
+		if !state.Listener && !state.up() && time.Since(state.Since) > maxDisconnected {
 			down = append(down, fmt.Sprintf("%s has been disconnected for %s", name, time.Since(state.Since).Round(time.Second)))
 		}
 	}
@@ -205,7 +90,7 @@ func label(name, value string) string {
 // writeMetrics writes the counters in the Prometheus text format. Labels only
 // ever hold a source, step number, module name or drop reason: nothing from a
 // message.
-func writeMetrics(w io.Writer, queued int) {
+func writeMetrics(w io.Writer, queued int, startedAt time.Time) {
 	metric := func(name, kind string, values map[string]uint64) {
 		_, _ = fmt.Fprintf(w, "# TYPE acars_processor_%s %s\n", name, kind)
 		for _, labels := range slices.Sorted(maps.Keys(values)) {
@@ -227,6 +112,10 @@ func writeMetrics(w io.Writer, queued int) {
 
 	connected := map[string]uint64{}
 	for name, state := range sourceStates() {
+		// A listener has no connection to count.
+		if state.Listener {
+			continue
+		}
 		connected[label("source", name)] = 0
 		if !state.ConnectedAt.IsZero() {
 			connected[label("source", name)] = 1
@@ -263,4 +152,11 @@ func writeMetrics(w io.Writer, queued int) {
 	metric("step_failed_total", "counter", byStep(func(n StepCount) uint64 { return n.Failed }))
 	metric("step_held_total", "counter", byStep(func(n StepCount) uint64 { return n.Held }))
 	metric("send_tries_total", "counter", byStep(func(n StepCount) uint64 { return n.Tries }))
+	// The kill switch's skips, and when the run began (0 before one has).
+	metric("killed_total", "counter", single(receivers.KilledSends.Load()))
+	started := uint64(0)
+	if !startedAt.IsZero() {
+		started = uint64(startedAt.Unix()) //nolint:gosec // a time after 1970
+	}
+	metric("run_started_seconds", "gauge", single(started))
 }

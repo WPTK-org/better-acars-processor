@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -70,6 +71,12 @@ func (e *authEnv) do(method, path string, body *string, opts ...reqOpt) *httptes
 	}
 	r := httptest.NewRequest(method, "http://bap.test"+path, strings.NewReader(text))
 	r.RemoteAddr = otherClient
+	if path == "/api/events" {
+		// A stream that has nothing to wait for: the client is gone once it has been told.
+		ctx, cancel := context.WithCancel(r.Context())
+		cancel()
+		r = r.WithContext(ctx)
+	}
 	r.Header.Set("Content-Type", "application/json")
 	for _, o := range opts {
 		o(r)
