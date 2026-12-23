@@ -19,6 +19,8 @@ All notable changes to this project are recorded here. The format follows
 - An opt-in LLM filter and annotator for any OpenAI-compatible API, with daily
   limits, and `LLMProcessedNumberAbove` and `LLMProcessedNumberBelow` again. See
   [docs/llm.md](llm.md).
+- The language model is told what a message's label is for and what the decoders
+  read in it, and its extracted values are checked against the decoders too.
 - LLM `Provider` for OpenAI, Azure, Vertex AI, Gemini, Bedrock, Anthropic,
   OpenRouter, xAI, Meta and DeepSeek, with each one's address and parameters;
   `APIKeyFile`, a key or token read for every request; and `Auth`.
@@ -59,10 +61,18 @@ All notable changes to this project are recorded here. The format follows
 - Every message is marked plain language, translated or untranslated
   (`Translation`), with the translation in `TranslatedText`, from the Airframes
   decoder run inside the program.
-- Our own decoders for labels 18, 32, 39, 19 and 4R.
+- Our own decoders for many airline formats that the Airframes decoder does
+  not read: airports, positions, gate, runway and arrival times, runways, wind,
+  temperature, weather observations and crews' own words. See [Decoding](configuration.md#decoding).
 - CPDLC and ADS-C are read into words, and `Kind` says which.
 - Positions from message text and ADS-C in the `Decoded...` fields, used by
   `StaticMap` when no annotator gave a position.
+- What else a message says, as fields: `ReportType`, `ETA`, `AlternateAirport`,
+  `DepartureRunway`, `ArrivalRunway`, `OutsideAirTemperatureC`,
+  `WindDirectionDegrees` and `WindSpeedKnots`. See
+  [Decoding](configuration.md#decoding).
+- `LabelDescription` for many more labels, and the label groups `group:position`
+  and `group:weather`. `group:atc` has every air traffic control label.
 - The `Kinds` filter.
 - The `Geofence` filter: named circles and polygons, inside, outside, enter and
   exit.
@@ -75,6 +85,7 @@ All notable changes to this project are recorded here. The format follows
   [Redaction](configuration.md#redaction).
 - Redaction hides the message's own flight number however its airline and number
   are split, and also where the number stands alone or without its letters.
+- Redaction masks positions given with two decimals too.
 - Redaction also hides the identifiers that lookups return for the message,
   whether or not they are selected.
 - `HTTPServer.Tracks` keeps nothing while any step redacts, and the program says

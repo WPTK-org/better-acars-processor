@@ -19,7 +19,7 @@ func (v VDLM2Message) GetDefaultFields() APMessage {
 	level := 0.0
 	example.VDL2.SignalLevel = &level
 	m := WithoutOldNames(example.AllFields())
-	AddPosition(m, examplePosition)
+	addExampleFacts(m)
 	return m
 }
 
