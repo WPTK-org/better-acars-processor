@@ -1316,8 +1316,9 @@ REPLAY_LAYOUT_JS = """() => {
     const hit = (a, b) => a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5;
     const out = {};
     const region = q('.r-rows'); const rr = box(region);
-    const head = q('.r-table thead'); const open = q('.r-table tr[data-expanded]'); const ae = document.activeElement;
-    const hb = box(head);
+    // The header's cells are what sticks (the thead's own box scrolls away with the rows): their band across the region.
+    const cell = q('.r-table thead th'); const open = q('.r-table tr[data-expanded]'); const ae = document.activeElement;
+    const hb = { top: box(cell).top, bottom: box(cell).bottom, left: rr.left, right: rr.right };
     out.headGap = Math.round(hb.top - rr.top);
     out.rowHitsHead = hit(box(open), hb);
     out.focusHitsHead = hit(box(ae), hb);
@@ -1337,6 +1338,7 @@ REPLAY_LAYOUT_JS = """() => {
         const marks = [...cell.querySelectorAll('.mark')].filter((m) => box(m).right > cb.right + 1);
         if (cut || marks.length) out.badMarks.push(cell.textContent.trim().slice(0, 40));
     }
+    out.columns = getComputedStyle(q('.r-cols')).gridTemplateColumns.split(' ').filter(Boolean).length;
     out.regionCut = region.scrollWidth - region.clientWidth;
     const totals = q('.r-scroll');
     out.totalsCut = totals ? totals.scrollWidth - totals.clientWidth : 0;
@@ -1357,12 +1359,28 @@ REPLAY_LAYOUT_JS = """() => {
 }"""
 
 
+# After a Tab inside the open row: null when focus has left the row, "" when it is clear of the sticky header, else what is under it.
+REPLAY_FOCUS_JS = """() => {
+    const ae = document.activeElement;
+    const open = document.querySelector('.r-table tr[data-expanded]');
+    const detail = document.querySelector('.ui-table-detail');
+    if (!ae || !((open && open.contains(ae)) || (detail && detail.contains(ae)))) return null;
+    // The header's cells are what sticks: their band across the rows region.
+    const cell = document.querySelector('.r-table thead th');
+    if (!cell || !cell.getClientRects().length) return '';
+    const a = ae.getBoundingClientRect(), c = cell.getBoundingClientRect(), r = document.querySelector('.r-rows').getBoundingClientRect();
+    const b = { top: c.top, bottom: c.bottom, left: r.left, right: r.right };
+    const hit = a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5;
+    return hit ? ae.tagName + ' ' + ae.textContent.trim().slice(0, 30) : '';
+}"""
+
+
 def replay_layout(h, rep, area):
     """The large result (the 10,000-line probe replay the Stop case leaves as the previous result), with a row opened by
     the keyboard, measured at 1280, 1024, 768, 390 and 320 px: the open row and the focus are never under the sticky
     header, the by-step names and captions have room, the message text shows, no outcome is cut, and the page does not
     scroll sideways. Screenshots at 1280 and 390 in both themes."""
-    for theme, width, height in [("light", 1280, 800), ("dark", 1280, 800), ("light", 1024, 768), ("light", 768, 1024), ("light", 390, 844), ("dark", 390, 844), ("light", 320, 640)]:
+    for theme, width, height in [("light", 1920, 1080), ("light", 1500, 900), ("light", 1499, 900), ("light", 1280, 800), ("dark", 1280, 800), ("light", 1024, 768), ("light", 768, 1024), ("light", 390, 844), ("dark", 390, 844), ("light", 320, 640)]:
         label = f"the large replay result, {theme} {width} px"
         with rep.context(theme, (width, height)) as (ctx, _):
             page = ctx.new_page()
@@ -1389,6 +1407,7 @@ def replay_layout(h, rep, area):
             else:
                 h.check(area, f"{label}: the focused control is not under the header", not m["focusHitsHead"], str(m))
                 h.check(area, f"{label}: the Text line has room for at least 12 characters", m["textRoom"] >= m["textNeed"] - 1, f"{m['textRoom']:.0f} px of {m['textNeed']:.0f}")
+            h.check(area, f"{label}: By step and Messages are side by side only from 1500 px", m["columns"] == (2 if width >= 1500 else 1), f"{m['columns']} columns")
             h.check(area, f"{label}: no outcome mark is cut by its cell or the region's edge", not m["badMarks"], "; ".join(m["badMarks"][:3]))
             h.check(area, f"{label}: neither the rows nor the totals scroll sideways", m["regionCut"] <= 1 and m["totalsCut"] <= 1, f"rows {m['regionCut']} px, totals {m['totalsCut']} px")
             h.check(area, f"{label}: the page does not scroll sideways", m["pageOver"] <= 1, f"{m['pageOver']} px")
@@ -1398,6 +1417,27 @@ def replay_layout(h, rep, area):
             h.check(area, f"{label}: no count or mark in the totals is broken over lines", not m["wrappedNumbers"], "; ".join(m["wrappedNumbers"][:3]))
             if width in (1280, 390):
                 h.shot(page, f"replay-large-{theme}-{width}")
+            # The state in which a header covers a row: the rows scrolled so that the open row starts at the region's top.
+            # The header stays at the top of the region (no row shows above it), and tabbing through the row's controls
+            # brings each one clear of the header.
+            if not phone:
+                gap = page.evaluate("""() => {
+                    const region = document.querySelector('.r-rows'), open = document.querySelector('.r-table tr[data-expanded]');
+                    region.scrollTop += open.getBoundingClientRect().top - region.getBoundingClientRect().top;
+                    return Math.round(document.querySelector('.r-table thead th').getBoundingClientRect().top - region.getBoundingClientRect().top);
+                }""")
+                h.check(area, f"{label}: with the rows scrolled, the header is at the top of its region and no row shows above it", abs(gap) <= 2, f"{gap} px")
+            under, stops = [], 0
+            for _ in range(10):
+                page.keyboard.press("Tab")
+                page.wait_for_timeout(60)
+                where = page.evaluate(REPLAY_FOCUS_JS)
+                if where is None:
+                    break
+                stops += 1
+                if where:
+                    under.append(where)
+            h.check(area, f"{label}: tabbing through the open row ({stops} stops) never leaves focus under the header", stops > 0 and not under, "; ".join(under[:3]) or f"{stops} stops")
 
 
 def check_replay(h):

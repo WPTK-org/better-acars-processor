@@ -31,7 +31,8 @@ let loaded = false;
 let runError = ""; // the sentence for a refused Run replay or Turn on recording, until the next try
 let turnOnBusy = false;
 let runBusy = false; // Run replay was sent and the program has not answered yet
-let stopLate = false; // Stop came too late (answered "not running", or the replay was found done): said whenever the job is done, by any path, until the next run
+let stopLate = null; // the id of the job Stop came too late for (answered "not running", or found done): said while that job is the one shown
+let headWatch = null; // watches the height of the rows table's sticky header
 let replaySeq = 0; // the newest read of /api/replay; an older answer that arrives after it is dropped
 let ui = null; // the pieces of the page, once drawn
 let signature = "";
@@ -348,9 +349,15 @@ function drawRows() {
   const t = table({ caption: "Replay rows, newest first", columns: columns(result), rows: rows.list.map((m) => rowOf(m, result)) });
   t.classList.add("r-table");
   ui.table = t;
-  // The sticky header's real height, so a row or control scrolled into the region is never left under it.
+  // The sticky header's real height, for the region's scroll padding: a row or a control inside one that is scrolled
+  // into view is never left under the header. One watcher at a time.
   const head = t.querySelector(":scope > thead");
-  if (head && globalThis.ResizeObserver) new ResizeObserver(() => ui.rowsHost.style.setProperty("--r-head-h", head.getBoundingClientRect().height + "px")).observe(head);
+  if (headWatch) headWatch.disconnect();
+  headWatch = null;
+  if (head && globalThis.ResizeObserver) {
+    headWatch = new ResizeObserver(() => ui.rowsHost.style.setProperty("--r-head-h", head.getBoundingClientRect().height + "px"));
+    headWatch.observe(head);
+  }
   const foot = h("div", { class: "a-more" });
   ui.more = null;
   if (rows.list.length < rows.total) {
@@ -519,7 +526,7 @@ function drawMain(rec, js, stale) {
   if (offNote) notes.push(h("p", { class: "r-note r-recoff" }, offNote));
   if (errEl) notes.push(errEl);
   if (failed) notes.push(notice({ kind: "critical", text: failedWords(js.job) + (result ? " The previous result is shown." : "") }));
-  if (stopLate && js.state === "done") notes.push(h("p", { class: "r-note r-nostop" }, "The replay had already finished, so nothing was stopped. Its result is shown."));
+  if (stopLate && js.state === "done" && js.job && js.job.id === stopLate) notes.push(h("p", { class: "r-note r-nostop" }, "The replay had already finished, so nothing was stopped. Its result is shown."));
   if (js.state === "stopped") notes.push(h("p", { class: "r-note" }, result ? "Stopped. The previous result is shown." : "Stopped before it finished, so there is no result yet."));
   if (!config || !config.draft) {
     notes.push(
@@ -633,7 +640,7 @@ async function run() {
   if (!answering() || runBusy) return;
   runBusy = true;
   runError = "";
-  stopLate = false;
+  stopLate = null;
   // At once, so a second click cannot send a second request and the person sees the button is busy; the redraw
   // below replaces the button.
   if (ui && ui.runBtn) {
@@ -661,12 +668,14 @@ async function run() {
 }
 
 async function stopReplay() {
-  stopLate = false;
+  // The job Stop is pressed for: a note that it came too late is about this job, and no other.
+  const meant = replay && replay.job ? replay.job.id : null;
+  stopLate = null;
   runError = "";
   try {
     await api.replayStop();
   } catch (err) {
-    if (err && err.code === "not_running") stopLate = true;
+    if (err && err.code === "not_running") stopLate = meant;
     else runError = err && err.message ? err.message : "The replay could not be stopped.";
   }
   try {
@@ -681,7 +690,7 @@ async function stopReplay() {
   else if (js.state === "done") {
     // The replay ended by itself before Stop reached it (the program answered not running, or the stop lost the race):
     // the finished result is shown, and the page says nothing was stopped.
-    stopLate = true;
+    stopLate = js.job ? js.job.id : meant;
     announce("The replay had already finished, so nothing was stopped.");
   }
   render(true);
@@ -752,7 +761,7 @@ async function onJob(job) {
   const was = replay && replay.job;
   replay = { ...(replay || {}), job };
   if (job.state === "running") {
-    stopLate = false;
+    stopLate = null;
     render(false);
     return;
   }
