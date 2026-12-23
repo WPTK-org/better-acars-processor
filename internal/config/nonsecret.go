@@ -58,6 +58,9 @@ var nonSecret = lines(`
 	core.LLMEndpoint.ReasoningEffort
 	core.LLMEndpoint.SystemPrompt
 	core.LLMEndpoint.UserPrompt
+	core.LLMGoogle.ImpersonateServiceAccount
+	core.LLMGoogle.Location
+	core.LLMGoogle.Project
 	core.LLMOpenAI.IdentityProviderID
 	core.LLMOpenAI.ServiceAccountID
 	core.PublicationDelay.Delay
