@@ -85,16 +85,47 @@ func TestOpsKeepComments(t *testing.T) {
 	if string(got.Data) != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got.Data, want)
 	}
-	// Each comment of the original is in the result, but those on what was removed.
+	// Each comment of the original is in the result on the node it was on, but those
+	// on what was removed. A comment is on the line it ends, or on the next line
+	// that is not a comment.
 	removed := []string{"# Step four: write lines.", "# kept beside the config", "# second header"}
-	for _, line := range strings.Split(running, "\n") {
-		if i := strings.Index(line, "#"); i >= 0 {
-			comment := strings.TrimSpace(line[i:])
-			if !strings.Contains(string(got.Data), comment) && !contains(removed, comment) {
-				t.Errorf("the comment %q is gone", comment)
+	was, now := commentNodes(running), commentNodes(string(got.Data))
+	for comment, node := range was {
+		switch at, there := now[comment]; {
+		case contains(removed, comment):
+			if there {
+				t.Errorf("the comment %q is still there, on %q", comment, at)
 			}
+		case !there:
+			t.Errorf("the comment %q is gone", comment)
+		case at != node:
+			t.Errorf("the comment %q was on %q and is on %q", comment, node, at)
 		}
 	}
+}
+
+// commentNodes tells, for each comment of a text, the key of the node it is on.
+func commentNodes(text string) map[string]string {
+	lines := strings.Split(text, "\n")
+	out := map[string]string{}
+	for i, line := range lines {
+		hash := strings.Index(line, "#")
+		if hash < 0 {
+			continue
+		}
+		comment, code := strings.TrimSpace(line[hash:]), strings.TrimSpace(line[:hash])
+		for j := i + 1; code == "" && j < len(lines); j++ {
+			if next := strings.TrimSpace(lines[j]); next != "" && !strings.HasPrefix(next, "#") {
+				code = next
+			}
+		}
+		// The node is its key: its value may be what the op changed.
+		if key, _, found := strings.Cut(code, ":"); found {
+			code = key
+		}
+		out[comment] = code
+	}
+	return out
 }
 
 func contains(list []string, s string) bool {
@@ -137,9 +168,9 @@ func TestOpsKeepReferences(t *testing.T) {
 		"deleteStep": {ops: `[{"op":"deleteStep","index":2}]`},
 		"deleteFile": {ops: `[{"op":"deleteStep","index":1}]`, gone: []string{fileSecret}},
 		"deleteHook": {ops: `[{"op":"deleteStep","index":0}]`, gone: []string{webhook, headerA}},
-		"insertItem": {ops: `[{"op":"insertItem","path":["Steps",0,"Send","Webhook","Headers"],"index":1,"value":{"Name":"X-B","Value":"${HEADER_B}"}}]`, also: []string{"${HEADER_B}"}},
-		"moveItem": {ops: `[{"op":"insertItem","path":["Steps",0,"Send","Webhook","Headers"],"index":1,"value":{"Name":"X-B","Value":"${HEADER_B}"}},` +
-			`{"op":"moveItem","path":["Steps",0,"Send","Webhook","Headers"],"from":0,"to":1}]`, also: []string{"${HEADER_B}"}},
+		"insertItem": {ops: `[{"op":"insertItem","path":["Steps",0,"Send","Webhook","Headers"],"index":1,"value":{"Name":"X-B","Value":"b-value"}}]`, also: []string{"b-value"}},
+		"moveItem": {ops: `[{"op":"insertItem","path":["Steps",0,"Send","Webhook","Headers"],"index":1,"value":{"Name":"X-B","Value":"b-value"}},` +
+			`{"op":"moveItem","path":["Steps",0,"Send","Webhook","Headers"],"from":0,"to":1}]`, also: []string{"b-value"}},
 		"setYAML": {ops: `[{"op":"setStepYAML","index":2,"yaml":"Filter:\n  Builtin:\n    StationID: TEST-4\n"}]`},
 		"revert":  {ops: `[{"op":"set","path":["Steps",2,"Filter","Builtin","StationID"],"value":"TEST-2"},{"op":"revert","path":["Steps",2,"Filter","Builtin","StationID"]}]`},
 	} {

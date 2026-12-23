@@ -81,6 +81,9 @@ func UseUsersCanRead(look func(dir string) bool) (restore func()) {
 	return func() { usersCanRead = old }
 }
 
+// SweepProbes is sweepProbes, for tests in app_test.
+var SweepProbes = sweepProbes
+
 // ConfigBlock is configBlock, for tests in app_test.
 var ConfigBlock = configBlock
 

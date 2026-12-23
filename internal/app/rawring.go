@@ -2,7 +2,9 @@ package app
 
 import (
 	"bytes"
+	"io/fs"
 	"maps"
+	"os"
 	"sync"
 	"time"
 
@@ -135,6 +137,8 @@ type Lines struct {
 	// What the setting asked for, and why there is no recorder when there should be.
 	wanted  bool
 	openErr string
+	// What the folder holds when no recorder is open.
+	kept keptFiles
 }
 
 // NewLines makes an empty ring and no recording.
@@ -186,24 +190,47 @@ func (l *Lines) Annotated(seq int64, by Annotations) {
 // Ring is the lines held in memory, oldest first.
 func (l *Lines) Ring() []RawLine { return l.ring.Snapshot() }
 
+// keptFiles is what the folder holds while nothing is recording into it.
+type keptFiles struct {
+	// dir is the folder these are the totals of.
+	dir      string
+	lines    int
+	size     int64
+	from, to time.Time
+}
+
 // Configure sets the recording: megabytes is Recording.KeepMegabytes, and 0 is
 // off, which closes it and leaves what it recorded. The same folder and cap
 // keep the recording that is open. A folder that cannot be used is logged and
 // shown as the reason the recording is paused; it never stops the program.
 func (l *Lines) Configure(dir string, megabytes int) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	capBytes := int64(max(megabytes, 0)) << 20
 	l.wanted, l.openErr = capBytes > 0, ""
 	if l.rec != nil && l.rec.dir == dir && l.rec.capBytes == capBytes {
+		l.mu.Unlock()
 		return
 	}
-	if l.rec != nil {
-		l.rec.close(l.ring.lastSeq())
-		l.rec = nil
-	}
+	l.release()
 	if capBytes == 0 {
+		// What is kept is known when the recording just closed was of this
+		// folder, or the folder was read before. Until another folder is read,
+		// the status shows nothing of it rather than the totals of the last one.
+		known := l.kept.dir == dir
+		if !known {
+			l.kept = keptFiles{dir: dir}
+		}
+		l.mu.Unlock()
+		if !known {
+			l.keepScanned(dir)
+		}
 		return
+	}
+	defer l.mu.Unlock()
+	if l.kept.dir != dir {
+		// Not this folder's: if it cannot be opened, the status shows nothing
+		// kept, and a later turning off reads the folder.
+		l.kept = keptFiles{}
 	}
 	rec, next, err := openRecorder(dir, capBytes, min(segmentBytes, capBytes/4))
 	if err != nil {
@@ -215,17 +242,47 @@ func (l *Lines) Configure(dir string, megabytes int) {
 	l.ring.atLeast(next - 1)
 }
 
+// keepScanned remembers what the folder holds of an earlier process's
+// recording, read outside the lock, which a large folder would hold for long.
+// A link is not read through, as openRecorder does not record into one.
+// shortcut: the files are counted line by line, once per start; a recording of
+// 2,000 MiB takes a second or two.
+func (l *Lines) keepScanned(dir string) {
+	if info, err := os.Lstat(dir); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+		return
+	}
+	segs, err := readSegments(dir, false)
+	if err != nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.rec == nil && !l.wanted && l.kept.dir == dir {
+		l.kept.lines, l.kept.size, l.kept.from, l.kept.to = totalsOf(segs)
+	}
+}
+
+// release closes the recording, if there is one, and remembers what it holds.
+// Callers hold the lock.
+func (l *Lines) release() {
+	if l.rec == nil {
+		return
+	}
+	l.rec.close(l.ring.lastSeq())
+	l.kept = keptFiles{dir: l.rec.dir}
+	l.kept.lines, l.kept.size, l.kept.from, l.kept.to = l.rec.totals()
+	l.rec = nil
+}
+
 // Close closes the recording.
 func (l *Lines) Close() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.rec != nil {
-		l.rec.close(l.ring.lastSeq())
-		l.rec = nil
-	}
+	l.release()
 }
 
-// Status is the recording as the status shows it.
+// Status is the recording as the status shows it. With the recording off it
+// still says how much of an earlier one is kept.
 func (l *Lines) Status() RecordingStatus {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
@@ -234,13 +291,13 @@ func (l *Lines) Status() RecordingStatus {
 		reason := l.openErr
 		s.Paused = &reason
 	}
-	if l.rec == nil {
-		return s
+	lines, size, from, to := l.kept.lines, l.kept.size, l.kept.from, l.kept.to
+	if l.rec != nil {
+		if reason := l.rec.paused(); reason != "" {
+			s.Paused = &reason
+		}
+		lines, size, from, to = l.rec.totals()
 	}
-	if reason := l.rec.paused(); reason != "" {
-		s.Paused = &reason
-	}
-	lines, size, from, to := l.rec.totals()
 	s.Lines, s.Bytes = lines, int(size)
 	if !from.IsZero() {
 		from, to := from.UTC(), to.UTC()

@@ -179,6 +179,7 @@ func (h *Host) Status() Status {
 	runner := h.runner
 	h.mu.Unlock()
 	// These look at files, so they are not asked while the Host's lock is held.
+	h.watchDraft()
 	recordingWarning := ""
 	if reason := h.rawLines.Status().Paused; reason != nil {
 		recordingWarning = "Recording is paused: " + *reason + "."

@@ -25,7 +25,7 @@ type LLMGoogle struct {
 	// The Google Cloud project's ID. Unset means GOOGLE_CLOUD_PROJECT, else the one the credentials name, else the one of the Google Cloud machine this runs on. With gemini it is the project the use is counted against.
 	Project string `json:",omitempty" default:""`
 	// Where Vertex AI runs the model: global, us, eu or a region such as us-central1. Unset means global.
-	Location string `json:",omitempty" jsonschema:"example=global,example=us-central1" default:""`
+	Location string `json:",omitempty" jsonschema:"example=global,example=us-central1" default:"" sendsto:"true"`
 	// A service account key, gcloud credentials or workload identity federation file, used with Auth: adc. Unset means application default credentials: GOOGLE_APPLICATION_CREDENTIALS, then gcloud's file, then the Google Cloud machine's service account. A relative path starts at the config file's folder. A network share or device path is refused.
 	CredentialsFile string `json:",omitempty" default:"" path:"true"`
 	// Email address of a service account to act as, which the credentials must be allowed to.

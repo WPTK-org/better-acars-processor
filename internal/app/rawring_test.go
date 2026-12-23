@@ -131,6 +131,15 @@ func TestConcurrentAddKeepsSeqOrder(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+	// All 800 lines fit in one segment, so lines written out of the order of their
+	// numbers would close it and start another at each gap.
+	l.mu.RLock()
+	for i := 1; i < len(l.rec.segs); i++ {
+		if l.rec.segs[i].start <= l.rec.segs[i-1].start {
+			t.Errorf("segment starts %d then %d", l.rec.segs[i-1].start, l.rec.segs[i].start)
+		}
+	}
+	l.mu.RUnlock()
 	l.Close()
 	ring := l.Ring()
 	if len(ring) != workers*each {
@@ -141,8 +150,8 @@ func TestConcurrentAddKeepsSeqOrder(t *testing.T) {
 		want[line.Seq] = string(line.Line)
 	}
 	raw, _ := names(t, dir)
-	if len(raw) == 0 {
-		t.Fatal("nothing recorded")
+	if len(raw) != 1 {
+		t.Fatalf("%d segments, want 1: the lines were written out of order: %v", len(raw), raw)
 	}
 	var total int
 	for _, name := range raw {
