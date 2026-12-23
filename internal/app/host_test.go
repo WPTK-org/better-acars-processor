@@ -48,6 +48,17 @@ func healthz(host *app.Host) (code int, body string, err error) {
 	return resp.StatusCode, string(text), nil
 }
 
+// signedGet is a GET to the served Host from a signed-in client.
+func signedGet(t *testing.T, host *app.Host, path string) *http.Request {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, "http://"+host.Addr()+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(host.TestSession())
+	return req
+}
+
 // useProgramGlobals saves what Host.Start replaces and puts it back.
 func useProgramGlobals(t *testing.T) {
 	t.Helper()
@@ -220,11 +231,20 @@ func TestBadConfigKeepsServer(t *testing.T) {
 	if len(config.Active.Steps) != 1 || host.Run() != nil {
 		t.Errorf("%d steps committed of a config that failed, run %v", len(config.Active.Steps), host.Run())
 	}
-	if code, body, err := healthz(host); err != nil || code != http.StatusServiceUnavailable || !strings.Contains(body, "error: ") {
+	if code, body, err := healthz(host); err != nil || code != http.StatusServiceUnavailable || strings.TrimSpace(body) != "not running" {
 		t.Errorf("/healthz: %d %q %v", code, body, err)
 	}
+	if resp, err := http.DefaultClient.Do(signedGet(t, host, "/healthz")); err != nil || resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("/healthz with a session: %v", err)
+	} else {
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if !strings.Contains(string(body), "error: ") {
+			t.Errorf("/healthz with a session: %q", body)
+		}
+	}
 	for _, path := range []string{"/api/messages", "/metrics"} {
-		resp, err := http.Get("http://" + host.Addr() + path)
+		resp, err := http.DefaultClient.Do(signedGet(t, host, path))
 		if err != nil || resp.StatusCode != http.StatusOK {
 			t.Errorf("%s: %v", path, err)
 		}
