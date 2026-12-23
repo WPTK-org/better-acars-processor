@@ -3283,7 +3283,8 @@
         },
         "CredentialsFile": {
           "type": "string",
-          "description": "A service account key, gcloud credentials or workload identity federation file, used with Auth: adc. Unset means application default credentials: GOOGLE_APPLICATION_CREDENTIALS, then gcloud's file, then the Google Cloud machine's service account. A relative path starts at the config file's folder. A network share or device path is refused."
+          "description": "A service account key, gcloud credentials or workload identity federation file, used with Auth: adc. Unset means application default credentials: GOOGLE_APPLICATION_CREDENTIALS, then gcloud's file, then the Google Cloud machine's service account. A relative path starts at the config file's folder. A network share or device path is refused.",
+          "x-path": true
         },
         "ImpersonateServiceAccount": {
           "type": "string",
