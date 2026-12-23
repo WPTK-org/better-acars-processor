@@ -369,9 +369,14 @@ func (r *recorder) recordFrom(seq int64, at time.Time, line []byte, source, tag 
 		return false
 	}
 	need := int64(len(line)) + 1
+	// The marker that is written before the line counts toward the segment's size.
+	withMarker := need
+	if cur := r.current(); cur == nil || !cur.marked || cur.source != source || cur.tag != tag {
+		withMarker += int64(len(markerOf(seq, source, tag)))
+	}
 	if cur := r.current(); cur != nil {
 		// A line was not recorded since the last one, or the segment is full.
-		if seq != cur.start+int64(cur.lines) || (cur.lines > 0 && cur.size()+need > r.segBytes) {
+		if seq != cur.start+int64(cur.lines) || (cur.lines > 0 && cur.size()+withMarker > r.segBytes) {
 			r.closeCurrent()
 		}
 	}
@@ -417,15 +422,7 @@ func (r *recorder) recordFrom(seq int64, at time.Time, line []byte, source, tag 
 // the next marker. A marker for a line that then is not written is harmless: the
 // reader looks at markers only for lines it has.
 func (r *recorder) mark(s *segment, seq int64, source, tag string) error {
-	data, err := json.Marshal(struct {
-		Seq    int64  `json:"seq"`
-		Source string `json:"src"`
-		Tag    string `json:"tag"`
-	}{seq, source, tag})
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
+	data := markerOf(seq, source, tag)
 	if _, err := r.ann.Write(data); err != nil {
 		return err
 	}
@@ -729,3 +726,15 @@ func (h *Host) configDir() string {
 // recordingDir is the recording's folder. It is beside the config, and no
 // setting can point it anywhere else.
 func (h *Host) recordingDir() string { return filepath.Join(h.configDir(), "recording") }
+
+// markerOf is the line of the sidecar that gives the source and the tag of the
+// lines from seq on.
+func markerOf(seq int64, source, tag string) []byte {
+	// Marshaling a number and two strings cannot fail.
+	data, _ := json.Marshal(struct {
+		Seq    int64  `json:"seq"`
+		Source string `json:"src"`
+		Tag    string `json:"tag"`
+	}{seq, source, tag})
+	return append(data, '\n')
+}

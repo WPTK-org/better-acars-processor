@@ -12,6 +12,8 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
@@ -172,17 +174,45 @@ func TestReplayHoldsBlocksBySource(t *testing.T) {
 func TestReplayFilterOnSourceTag(t *testing.T) {
 	useDisk(t)
 	text := strings.Replace(replayConfig, "Steps:\n", "Steps:\n  - Filter:\n      Builtin:\n        Fields:\n          - {Field: ACARSProcessor.SourceTag, Op: eq, Value: east}\n", 1)
+	tags := []string{"east", "west", "east", "", "east", "west"}
+
+	// Live: the same lines and the same filter, through the pipeline of a run.
+	steps := []config.ProcessingStep{
+		{Filter: filters.FilterStep{Builtin: filters.BuiltinFilter{Fields: []filters.FieldCondition{{Field: core.ACARSProcessorPrefix + "SourceTag", Op: "eq", Value: "east"}}}}},
+		{Filter: filters.FilterStep{Builtin: filters.BuiltinFilter{MinTextLength: 3}}},
+		{Filter: filters.FilterStep{Builtin: filters.BuiltinFilter{MaxTextLength: 9}}},
+		{Send: receivers.ReceiverStep{Webhook: receivers.WebHookReceiver{URL: "http://127.0.0.1:9/hook", PayloadGoTemplate: "x"}}},
+	}
+	testutil.UseConfig(t, config.Config{Steps: steps})
+	testutil.OpenDB(t, "")
+	closeDBAtEnd(t)
+	testutil.ResetStats(t)
+	q := app.NewMessageQueue(10)
+	t.Cleanup(q.State.Close)
+	p := app.NewPipeline(config.Active.Steps, q.State)
+	p.NoSend = true
+	for i, tag := range tags {
+		app.Ingest("receiver", tag, []byte(replayLine(i+1, "ABCDEFGH")), q, func(item core.APMessageQeueueItem) { p.Process(item) })
+	}
+	q.Hold.Flush()
+	live := 0
+	for _, n := range app.WouldSend.Snapshot() {
+		live += int(n)
+	}
+	if live != 3 {
+		t.Fatalf("%d lines would be sent live, want 3 of the 6 (those of the tag east)", live)
+	}
+
 	r := newReplayEnv(t, text, nil)
 	r.e.host.ConfigureRecording(1)
-	tags := []string{"east", "west", "east", "", "east", "west"}
 	for i, tag := range tags {
 		r.e.host.AddRawLineFrom("receiver", tag, []byte(replayLine(i+1, "ABCDEFGH")))
 	}
 	r.e.host.ConfigureRecording(0)
 	job, result := r.replay(`{"range":"all"}`)
 	running := totalsOf(t, result, "running")
-	if job["state"] != "done" || number(running["read"]) != len(tags) || number(running["filteredTotal"]) != 3 || number(running["wouldSendTotal"]) != 3 {
-		t.Fatalf("job %v totals %v, want 3 of the 6 kept (those of the tag east)", job, running)
+	if job["state"] != "done" || number(running["read"]) != len(tags) || number(running["filteredTotal"]) != len(tags)-live || number(running["wouldSendTotal"]) != live {
+		t.Fatalf("job %v totals %v, want %d of the %d kept, as live", job, running, live, len(tags))
 	}
 	_, rows := r.rows("?change=all&limit=100")
 	for _, row := range rows {

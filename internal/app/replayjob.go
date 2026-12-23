@@ -148,6 +148,9 @@ type replayState struct {
 	// afterFinal is called by a test between setting the end of a job and telling
 	// the streams.
 	afterFinal func()
+	// afterStart is called by a test with the job once the start has told the
+	// streams and let go of the locks, before the run begins.
+	afterStart func(job *ReplayJob)
 	started    func(cmd *exec.Cmd, exited <-chan struct{})
 }
 
@@ -280,12 +283,17 @@ func (h *Host) startReplay(rng recRange) (ReplayJob, *jobRefusal) {
 	snapshot := *job
 	r.lastEvent = time.Time{}
 	r.wg.Add(1)
+	// Told while the lock is held, as setReplay does: the first line of the run
+	// cannot tell the streams before this, and be followed by it.
+	h.PublishEvent(EventReplay, map[string]any{"replay": snapshot})
 	r.mu.Unlock()
 	s.mu.Unlock()
 	f.mu.Unlock()
+	if r.afterStart != nil {
+		r.afterStart(job)
+	}
 	// A preview in progress gives way.
 	h.cancelPreview()
-	h.PublishEvent(EventReplay, map[string]any{"replay": snapshot})
 	go func() {
 		defer r.wg.Done()
 		defer close(ended)

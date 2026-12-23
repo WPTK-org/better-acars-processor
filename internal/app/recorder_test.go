@@ -131,6 +131,24 @@ func TestRecorderRotatesAndCaps(t *testing.T) {
 	}
 }
 
+// The marker that is written before a line counts toward the size of its
+// segment: a line that fits only without its marker starts the next segment.
+func TestRecorderCountsTheMarkerInTheSegmentSize(t *testing.T) {
+	size := int64(len(madeUp(1)) + 1)
+	marker := int64(len(markerOf(1, "a", "")))
+	// Room for two lines and the first marker, and one byte short of the second.
+	seg := 2*size + 2*marker - 1
+	r, dir, _ := testRecorder(t, 100*seg, seg)
+	for i, source := range []string{"a", "b"} {
+		if !r.recordFrom(int64(i+1), time.Now(), []byte(madeUp(i+1)), source, "") {
+			t.Fatalf("line %d was not recorded", i+1)
+		}
+	}
+	if raw, _ := names(t, dir); !slices.Equal(raw, []string{rawName(1), rawName(2)}) {
+		t.Errorf("segments %v, want one each", raw)
+	}
+}
+
 // A line whose annotations arrive after its segment was closed still gets its
 // entry, in its own segment's sidecar.
 func TestRecorderSidecarOfClosedSegment(t *testing.T) {

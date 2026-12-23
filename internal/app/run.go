@@ -113,7 +113,7 @@ func RunProgram(parent context.Context, interactive bool, replayFile string) int
 				log.Warn(core.Attention("%s", notice))
 			}
 			log.Error(core.Attention("%s", readErr))
-			host.Fail(readErr)
+			host.Fail(core.ConfigFilePath, notices, readErr)
 			err = configError{readErr}
 		} else {
 			err = host.Start(ctx, data, dir, core.ConfigFilePath, notices...)
