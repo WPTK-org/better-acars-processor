@@ -47,7 +47,7 @@ type LLMEndpoint struct {
 	// API key, if the service wants one.
 	APIKey string `json:",omitempty" default:""`
 	// A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
-	APIKeyFile string `json:",omitempty" default:""`
+	APIKeyFile string `json:",omitempty" default:"" path:"true"`
 	// Your criteria or instructions for the model. More detail is better.
 	UserPrompt string `json:",omitempty" jsonschema:"required" default:"Does this message talk about coffee makers or lavatories (shorthand LAV is sometimes used)?"`
 	// Replaces the built-in opening instructions, which are in the prompts folder of the source. The rules about the reply and about not trusting the message are always added.
@@ -483,7 +483,9 @@ func (st *llmState) Call(e LLMEndpoint, body []byte, maxTokens int) (string, err
 		}
 		return reserved.settle, nil
 	}
-	reply, err := exchange(ctx, st.clients[e.MessageTextLeavesThisMachine], auth, e, body, count)
+	// The one call a minute to a service that keeps failing is one request.
+	again := func() bool { return !breaker.Failing() }
+	reply, err := exchange(ctx, st.clients[e.MessageTextLeavesThisMachine], auth, e, body, count, again)
 	var status *StatusError
 	var retryAfter time.Duration
 	if errors.As(err, &status) {

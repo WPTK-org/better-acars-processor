@@ -10,3 +10,6 @@ func SetRestrictFile(f func(string) error) (restore func()) {
 
 // ErrNoPermissions is what a file system without permissions answers.
 var ErrNoPermissions = errNoPermissions
+
+// Settle counts a reservation whose request failed with err.
+func Settle(r *reservation, err error) { r.settle(0, err) }
