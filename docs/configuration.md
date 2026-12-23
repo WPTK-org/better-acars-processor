@@ -42,6 +42,11 @@ The config file is the one `-c` names, or else `$ACARS_PROCESSOR_CONFIG`, or els
 | `-s` | Regenerate `schema.json` and the other generated files, from the source folder. With `-check`, only compare them |
 | `-version` | Print the version |
 
+On Linux and macOS a `SIGHUP` makes the program read the config file again and
+restart on it, as the web interface's Reload does; it no longer ends the
+program. Messages that are waiting out a send delay are dropped by that restart,
+since nobody is there to be asked.
+
 ## Secrets
 
 `${NAME}` anywhere in the file is replaced from the environment before the file

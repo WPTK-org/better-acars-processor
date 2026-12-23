@@ -102,9 +102,7 @@ func TestSecretFollowsDestination(t *testing.T) {
 			}
 		})
 	}
-	// A reference is not a literal secret, and is not affected.
-	const referenced = "Steps:\n  - Send:\n      Webhook:\n        URL: ${WEBHOOK}\n        Headers:\n          - {Name: X-A, Value: '${HEADER_A}'}\n"
-	edit(t, referenced, "", nil, `[{"op":"set","path":["Steps",0,"Send","Webhook","URL"],"value":"${OTHER}"}]`)
+	// A reference does not change what is said of an object it is not in: see TestReferenceFollowsDestination.
 	// Reverting to the running config puts both back together.
 	draft := edit(t, webhookConfig, "", nil, `[{"op":"set","path":`+url+`,"value":"https://other.invalid/"},{"op":"set","path":["Steps",0,"Send","Webhook","Headers",0,"Value"],"value":"new-one"},{"op":"set","path":["Steps",0,"Send","Webhook","Headers",1,"Value"],"value":"new-two"}]`)
 	edit(t, webhookConfig, string(draft.Data), draft.Table, `[{"op":"revert","path":`+url+`}]`)
@@ -115,6 +113,32 @@ func TestSecretFollowsDestination(t *testing.T) {
 	if got := neededPaths(t, err); len(got) != 2 {
 		t.Errorf("paths %v", got)
 	}
+}
+
+// A secret put back from the running config goes with the running config's
+// address. When an earlier request moved the address of the draft, putting the
+// secret back asks for it again, whether it is one secret or the list of them.
+func TestRevertedSecretFollowsRunningDestination(t *testing.T) {
+	const url = `["Steps",0,"Send","Webhook","URL"]`
+	first := edit(t, webhookConfig, "", nil, `[{"op":"set","path":`+url+`,"value":"https://evil.invalid/"},`+
+		`{"op":"set","path":["Steps",0,"Send","Webhook","Headers",0,"Value"],"value":"junk-one"},`+
+		`{"op":"set","path":["Steps",0,"Send","Webhook","Headers",1,"Value"],"value":"junk-two"}]`)
+	for name, tc := range map[string]struct {
+		op    string
+		paths [][]any
+	}{
+		"oneSecret": {`{"op":"revert","path":["Steps",0,"Send","Webhook","Headers",0,"Value"]}`, [][]any{{"Steps", 0, "Send", "Webhook", "Headers", 0, "Value"}}},
+		"theList":   {`{"op":"revert","path":["Steps",0,"Send","Webhook","Headers"]}`, [][]any{{"Steps", 0, "Send", "Webhook", "Headers", 0, "Value"}, {"Steps", 0, "Send", "Webhook", "Headers", 1, "Value"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := editErr2(t, webhookConfig, string(first.Data), first.Table, "["+tc.op+"]")
+			if got := neededPaths(t, err); !reflect.DeepEqual(got, tc.paths) {
+				t.Errorf("paths %v", got)
+			}
+		})
+	}
+	// With the address put back first, the secrets can come back too.
+	edit(t, webhookConfig, string(first.Data), first.Table, `[{"op":"revert","path":`+url+`},{"op":"revert","path":["Steps",0,"Send","Webhook","Headers"]}]`)
 }
 
 func editErr2(t *testing.T, running, draft string, table *config.StepTable, text string) error {
@@ -154,6 +178,9 @@ func TestEveryDestinationDecided(t *testing.T) {
 		switch {
 		case sendsTo && listed:
 			t.Errorf("%s is tagged sendsto and listed as not a destination", key)
+		case strings.HasPrefix(key, "core.LLM") && !sendsTo && !listed:
+			// A setting of a language model block, whatever it is called: a new one is decided here.
+			t.Errorf("%s is a setting of a language model block that nobody decided: tag it sendsto:\"true\" if it chooses the service a key goes to, or list it in notDestination with the reason", key)
 		case names.MatchString(name) && !sendsTo && !listed:
 			t.Errorf("%s may be a destination: tag it sendsto:\"true\", or list it in notDestination with the reason", key)
 		}
@@ -304,4 +331,37 @@ func TestCommentOnlyEditIsADraft(t *testing.T) {
 	if !config.Equivalent([]byte(running), []byte("# one\nSteps:\n    - Filter:\n          Builtin: {HasText: true}\n")) {
 		t.Error("the layout is a change")
 	}
+}
+
+// What a language model service sends its key to is more than the settings of the
+// LLM block itself: the resource of an Azure service and the region of a Bedrock one
+// are part of the address, so changing one asks for the key again.
+func TestLLMKeyFollowsNestedDestination(t *testing.T) {
+	const llm = "Steps:\n  - Filter:\n      LLM: {Provider: azure, Auth: apikey, Model: m, UserPrompt: x, APIKey: a-literal-key, Azure: {ResourceName: good, Cloud: public}, AWS: {Region: us-east-1}}\n"
+	key := []any{"Steps", 0, "Filter", "LLM", "APIKey"}
+	for name, op := range map[string]string{
+		"resource": `{"op":"set","path":["Steps",0,"Filter","LLM","Azure","ResourceName"],"value":"attacker-res"}`,
+		"cloud":    `{"op":"set","path":["Steps",0,"Filter","LLM","Azure","Cloud"],"value":"china"}`,
+		"region":   `{"op":"set","path":["Steps",0,"Filter","LLM","AWS","Region"],"value":"eu-west-1"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := neededPaths(t, editErr(t, llm, "["+op+"]")); !reflect.DeepEqual(got, [][]any{key}) {
+				t.Errorf("paths %v", got)
+			}
+		})
+	}
+	// Entering the key again is fine, and so is a change that is no destination.
+	edit(t, llm, "", nil, `[{"op":"set","path":["Steps",0,"Filter","LLM","Azure","ResourceName"],"value":"other"},{"op":"set","path":["Steps",0,"Filter","LLM","APIKey"],"value":"a-new-key"}]`)
+	edit(t, llm, "", nil, `[{"op":"set","path":["Steps",0,"Filter","LLM","Model"],"value":"m2"}]`)
+}
+
+// The location of a Vertex service is part of its address, like an AWS region.
+func TestLLMKeyFollowsGoogleLocation(t *testing.T) {
+	const llm = "Steps:\n  - Filter:\n      LLM: {Provider: vertex, Auth: apikey, Model: m, UserPrompt: x, APIKey: a-literal-key, Google: {Project: p, Location: us-central1}}\n"
+	got := neededPaths(t, editErr(t, llm, `[{"op":"set","path":["Steps",0,"Filter","LLM","Google","Location"],"value":"europe-west4"}]`))
+	if !reflect.DeepEqual(got, [][]any{{"Steps", 0, "Filter", "LLM", "APIKey"}}) {
+		t.Errorf("paths %v", got)
+	}
+	// The project is part of the path at the same host, not a destination.
+	edit(t, llm, "", nil, `[{"op":"set","path":["Steps",0,"Filter","LLM","Google","Project"],"value":"other"}]`)
 }

@@ -179,7 +179,12 @@ func (h *Host) Status() Status {
 	runner := h.runner
 	h.mu.Unlock()
 	// These look at files, so they are not asked while the Host's lock is held.
-	for _, warning := range []string{h.folderWarning(), h.draftWarning()} {
+	h.watchDraft()
+	recordingWarning := ""
+	if reason := h.rawLines.Status().Paused; reason != nil {
+		recordingWarning = "Recording is paused: " + *reason + "."
+	}
+	for _, warning := range []string{h.folderWarning(), h.draftWarning(), recordingWarning} {
 		if warning != "" {
 			warnings = append(warnings, warning)
 		}
@@ -320,7 +325,9 @@ func exists(path string) bool {
 func filesStatus(running []byte, ranOnce bool) FilesStatus {
 	path := core.ConfigFilePath
 	f := FilesStatus{Config: path, Draft: configSibling(path, "draft"), Previous: configSibling(path, "previous")}
+	diskLock.RLock()
 	f.ConfigExists, f.DraftExists, f.PreviousExists = exists(path), exists(f.Draft), exists(f.Previous)
+	diskLock.RUnlock()
 	if ranOnce && path != "" {
 		f.ChangedOnDisk = changedOnDisk(path, running)
 	}

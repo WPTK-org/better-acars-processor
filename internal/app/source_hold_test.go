@@ -127,3 +127,35 @@ func TestShutdownLogsLostHeldMessages(t *testing.T) {
 		t.Errorf("log: %s", logged.String())
 	}
 }
+
+// A hold on a clock of its own releases by that clock only, oldest first, and a
+// flush delivers in the order the blocks came.
+func TestHoldOnItsOwnClock(t *testing.T) {
+	var h app.LongestHold
+	at := time.Unix(1600000000, 0)
+	h.SetClock(func() time.Time { return at })
+	var got []string
+	add := func(block string, length int, wait time.Duration) {
+		h.Add(block, length, wait, func() { got = append(got, block) })
+	}
+	add("b", 1, 10*time.Second)
+	at = at.Add(time.Second)
+	add("a", 1, 5*time.Second)
+	add("c", 1, time.Hour)
+	if h.Len() != 3 {
+		t.Fatalf("%d held", h.Len())
+	}
+	// No real time passes: nothing is released by waiting.
+	time.Sleep(50 * time.Millisecond)
+	h.ReleaseDue(at.Add(4 * time.Second))
+	if len(got) != 0 {
+		t.Errorf("released early: %v", got)
+	}
+	h.ReleaseDue(at.Add(9 * time.Second))
+	if strings.Join(got, "") != "ab" || h.Len() != 1 {
+		t.Errorf("released %v, %d left", got, h.Len())
+	}
+	if n := h.Flush(); n != 1 || strings.Join(got, "") != "abc" {
+		t.Errorf("flush: %d, %v", n, got)
+	}
+}

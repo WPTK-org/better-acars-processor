@@ -97,17 +97,25 @@ func (q *MessageQueue) Save(message core.Message) bool {
 // Ingest decodes one line and hands the message to enqueue, q.add or q.addWait.
 // tag is the SourceTag of an ACARS message.
 func Ingest(source, tag string, line []byte, q *MessageQueue, enqueue func(core.APMessageQeueueItem)) {
-	// Before anything can drop it: the recording is of what was received.
-	ingest(q.Lines.Add(source, line), source, tag, line, q, enqueue)
+	ingest(source, tag, line, q, enqueue, q.Lines.Add)
 }
 
-// ingest is Ingest for a line that has its number already. A replay of recorded
-// lines gives each the number it was recorded under.
-func ingest(seq int64, source, tag string, line []byte, q *MessageQueue, enqueue func(core.APMessageQeueueItem)) {
+// ingest is Ingest with the way the line is kept: Lines.Add, or AddUnrecorded
+// for standard input.
+func ingest(source, tag string, line []byte, q *MessageQueue, enqueue func(core.APMessageQeueueItem), keep func(source, tag string, line []byte) int64) {
+	// Before anything can drop it: the recording is of what was received.
+	_ = ingestAt(keep(source, tag, line), source, tag, line, q, enqueue)
+}
+
+// ingestAt is ingest for a line that has its number already. A replay of
+// recorded lines gives each the number it was recorded under. It reports whether
+// the line went to the hold, which waits for the longest copy of its block: only
+// such a line can still be delivered after this returns.
+func ingestAt(seq int64, source, tag string, line []byte, q *MessageQueue, enqueue func(core.APMessageQeueueItem)) (held bool) {
 	message, err := DecodeLine(line)
 	if err != nil {
 		skipLine(source, err.Error())
-		return
+		return false
 	}
 	if acars, ok := message.(*core.ACARSMessage); ok {
 		acars.SourceTag = tag
@@ -119,11 +127,11 @@ func ingest(seq int64, source, tag string, line []byte, q *MessageQueue, enqueue
 	intake := core.Settings.ACARSHub.Intake
 	if reason := intake.DropReason(info.Kind, info.Status, info.Label, info.Text, info.Partial); reason != "" {
 		countDropped(source, reason)
-		return
+		return false
 	}
 	if !intake.KeepCPDLCAcknowledgments && message.Acknowledgement() {
 		countDropped(source, "CPDLC acknowledgement")
-		return
+		return false
 	}
 	item := core.NewItem(message)
 	item.Trace.Seq = seq
@@ -135,9 +143,10 @@ func ingest(seq int64, source, tag string, line []byte, q *MessageQueue, enqueue
 	deliver := func() { q.deliver(info, item, enqueue) }
 	if wait := intake.WaitForLongestSeconds; wait > 0 && info.Status == "" && info.Block != "" {
 		q.Hold.Add(source+"/"+info.Block, len(info.Text), time.Duration(wait)*time.Second, deliver)
-		return
+		return true
 	}
 	deliver()
+	return false
 }
 
 // deliver saves a message intake kept and hands it to enqueue.

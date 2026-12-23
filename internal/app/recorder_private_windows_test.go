@@ -39,6 +39,12 @@ func assertPrivate(t *testing.T, path string, _ bool) {
 		if err := windows.GetAce(dacl, i, &ace); err != nil {
 			t.Fatal(err)
 		}
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+			t.Errorf("%s has an access entry of type %d, not a plain grant", path, ace.Header.AceType)
+		}
+		if ace.Mask == 0 {
+			t.Errorf("%s has an access entry that grants nothing", path)
+		}
 		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
 		if !windows.EqualSid(sid, user.User.Sid) && !windows.EqualSid(sid, system) && !windows.EqualSid(sid, admins) {
 			t.Errorf("%s grants access to %s", path, sid)

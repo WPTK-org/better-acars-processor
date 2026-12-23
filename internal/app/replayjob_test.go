@@ -398,12 +398,25 @@ func TestReplayResultStale(t *testing.T) {
 	if got["result"].(map[string]any)["stale"] != true {
 		t.Errorf("the result after the draft was removed is not stale")
 	}
+	// The running config changing (Apply, Restore) makes it stale too.
+	_, result = r.replay(`{"range":"all"}`)
+	if result["stale"] != false {
+		t.Fatalf("a new result is stale: %v", result)
+	}
+	r.e.host.SetRunning([]byte(replayConfig + "# applied\n"))
+	if got := decode(t, r.do("GET", "/api/replay", "").Body); got["result"].(map[string]any)["stale"] != true {
+		t.Errorf("the result after the running config changed is not stale")
+	}
 }
 
-// What a replay is busy with: apply, restore, reload, a second replay and the
-// draft routes answer 409 busy while it runs.
+// What a replay is busy with: a second replay, apply, restore and reload answer
+// 409 busy while it runs. Editing the draft does not: the result goes stale.
 func TestReplayBusyRoutes(t *testing.T) {
 	r := newReplayEnv(t, replayConfig, replayLines())
+	r.draftOps(`[{"op":"set","path":["Steps",0,"Filter","Builtin","MinTextLength"],"value":8}]`)
+	if _, result := r.replay(`{"range":"all"}`); result["stale"] != false {
+		t.Fatalf("a new result is stale: %v", result)
+	}
 	r.e.host.SetChildArgs("-replay-child-hang")
 	if w := r.do("POST", "/api/replay", `{"range":"all"}`); w.Code != http.StatusAccepted {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -413,11 +426,19 @@ func TestReplayBusyRoutes(t *testing.T) {
 		{"POST", "/api/apply", `{"rev":"x"}`},
 		{"POST", "/api/restore", `{}`},
 		{"POST", "/api/reload", `{}`},
-		{"POST", "/api/draft/ops", `{"rev":"` + r.rev() + `","ops":[]}`},
 	} {
 		if w := r.do(tc.method, tc.path, tc.body); w.Code != http.StatusConflict || errorCode(t, w) != "busy" {
 			t.Errorf("%s %s: %d %s", tc.method, tc.path, w.Code, w.Body)
 		}
+	}
+	// The draft can be edited, and the result of the replay before is then stale.
+	r.draftOps(`[{"op":"set","path":["Steps",0,"Filter","Builtin","MinTextLength"],"value":9}]`)
+	if got := decode(t, r.do("GET", "/api/replay", "").Body); got["result"].(map[string]any)["stale"] != true {
+		t.Errorf("the result after an edit during a replay is not stale: %v", got["result"])
+	}
+	// And removed.
+	if w := r.do("DELETE", "/api/draft", "", withHeader("If-Match", r.rev())); w.Code != http.StatusNoContent {
+		t.Errorf("DELETE /api/draft during a replay: %d %s", w.Code, w.Body)
 	}
 	// Reading stays open, and so does Stop.
 	if w := r.do("GET", "/api/config", ""); w.Code != http.StatusOK {
@@ -430,9 +451,31 @@ func TestReplayBusyRoutes(t *testing.T) {
 	if job["state"] != "stopped" {
 		t.Errorf("job: %v", job)
 	}
-	// The slot is free again.
-	if w := r.do("POST", "/api/draft/ops", `{"rev":"`+r.rev()+`","ops":[]}`); w.Code == http.StatusConflict {
-		t.Errorf("draft ops after the replay: %d %s", w.Code, w.Body)
+}
+
+// A replay does not start while Apply, Restore or Reload runs.
+func TestReplayRefusedWhileAnotherJobRuns(t *testing.T) {
+	r := newReplayEnv(t, replayConfig, replayLines())
+	release := r.e.host.HoldJob()
+	if w := r.do("POST", "/api/replay", `{"range":"all"}`); w.Code != http.StatusConflict || errorCode(t, w) != "busy" {
+		t.Errorf("a replay during another job: %d %s", w.Code, w.Body)
+	}
+	// Draft writes are refused too, as they were.
+	if w := r.ops(`[]`); w.Code != http.StatusConflict {
+		t.Errorf("a draft write during another job: %d", w.Code)
+	}
+	release()
+	if job, _ := r.replay(`{"range":"all"}`); job["state"] != "done" {
+		t.Errorf("job: %v", job)
+	}
+}
+
+// A replay posted once the Host is closing is refused, and not waited for.
+func TestReplayRefusedWhileClosing(t *testing.T) {
+	r := newReplayEnv(t, replayConfig, replayLines())
+	r.e.host.Close()
+	if w := r.do("POST", "/api/replay", `{"range":"all"}`); w.Code != http.StatusConflict {
+		t.Errorf("a replay after Close: %d %s", w.Code, w.Body)
 	}
 }
 
@@ -604,30 +647,30 @@ func TestPreviewAttachesDraftAndUnchecked(t *testing.T) {
 	if status["draftRev"] != r.rev() || status["reason"] != nil {
 		t.Errorf("status: %v", status)
 	}
-	byText := map[string]app.Record{}
+	bySeq := map[int64]app.Record{}
 	for _, rec := range r.e.host.Messages().Messages {
-		byText[rec.Text] = rec
+		bySeq[rec.Seq] = rec
 	}
-	if len(byText) != 3 {
-		t.Fatalf("records: %v", byText)
+	if len(bySeq) != 3 {
+		t.Fatalf("records: %v", bySeq)
 	}
-	for text, want := range map[string]string{"ABCD": "nolonger", "ABCDEFGH": "same", "AB": "same"} {
-		rec := byText[text]
+	// seqs are in the order of the texts: ABCD, ABCDEFGH, AB.
+	for i, want := range []string{"nolonger", "same", "same"} {
+		rec := bySeq[seqs[i]]
 		if rec.Draft == nil || rec.Change != want || rec.Seq == 0 {
-			t.Errorf("%s: change %q, draft %v", text, rec.Change, rec.Draft)
+			t.Errorf("record %d: change %q, draft %v", i, rec.Change, rec.Draft)
 		}
 	}
-	if d := byText["ABCD"].Draft; d.Outcome.State != "filtered" || len(d.Trace) == 0 {
+	if d := bySeq[seqs[0]].Draft; d.Outcome.State != "filtered" || len(d.Trace) == 0 {
 		t.Errorf("ABCD draft: %v", d)
 	}
-	if got := r.e.host.Messages().Preview; got == nil {
-		t.Error("the messages hold no preview status")
+	// The messages carry the preview's status under the names of the contract.
+	var preview map[string]any
+	data, _ := json.Marshal(r.e.host.Messages().Preview)
+	if err := json.Unmarshal(data, &preview); err != nil || preview["state"] != "done" || preview["draftRev"] != r.rev() || preview["reason"] != nil || preview["ranAt"] == nil || len(preview) != 4 {
+		t.Errorf("the messages hold the preview status %s", data)
 	}
-	// What is not in the ring is not covered, and the draft going clears it.
-	if _, ok := r.e.host.Records().Get("m1"); !ok {
-		t.Fatal("no record m1")
-	}
-	_ = seqs
+	// The draft going clears what the preview attached.
 	if w := r.do("DELETE", "/api/draft", "", withHeader("If-Match", r.rev())); w.Code != http.StatusNoContent {
 		t.Fatal(w.Code)
 	}
@@ -660,41 +703,112 @@ func TestPreviewUnchecked(t *testing.T) {
 	}
 }
 
-// Five quick writes to the draft start one run of the preview, not five.
+// previewIs tells whether the preview's status is for draftRev and in state.
+func previewIs(r *replayEnv, draftRev, state string) bool {
+	data, _ := json.Marshal(r.e.host.Status().Preview)
+	var status map[string]any
+	return json.Unmarshal(data, &status) == nil && status != nil && status["draftRev"] == draftRev && status["state"] == state
+}
+
+// Five quick writes to the draft start one run of the preview, not five, and it
+// is of the last draft.
 func TestPreviewDebounce(t *testing.T) {
-	r, _ := previewSetup(t, replayConfig, "ABCD", "ABCDEFGH")
-	r.e.host.SetPreviewTimes(150*time.Millisecond, 10*time.Second)
+	r, seqs := previewSetup(t, replayConfig, "ABCD", "ABCDEFGH")
+	r.e.host.SetPreviewTimes(500*time.Millisecond, 10*time.Second)
 	for _, value := range []int{4, 5, 6, 7, 8} {
 		r.draftOps(fmt.Sprintf(`[{"op":"set","path":["Steps",0,"Filter","Builtin","MinTextLength"],"value":%d}]`, value))
 	}
-	waitFor(t, "the preview", func() bool {
-		data, _ := json.Marshal(r.e.host.Status().Preview)
-		return strings.Contains(string(data), `"state":"done"`)
-	})
-	if n := r.e.host.PreviewChildren(); n < 1 || n > 2 {
+	last := r.rev()
+	waitFor(t, "the preview of the last write", func() bool { return previewIs(r, last, "done") })
+	if n := r.e.host.PreviewChildren(); n != 1 {
 		t.Errorf("%d helpers for five writes", n)
 	}
-	// What the one run covered is the last draft.
+	// ABCD only stops passing with the last write's 8.
 	for _, rec := range r.e.host.Messages().Messages {
-		if rec.Text == "ABCD" && rec.Change != "nolonger" {
+		if rec.Seq == seqs[0] && rec.Change != "nolonger" {
 			t.Errorf("ABCD: %q", rec.Change)
 		}
 	}
 }
 
-// A replay gives the helpers to itself: the preview that waits is dropped.
+// A replay gives the helpers to itself: the preview that waits is dropped, so is
+// one that runs, and the preview is run again once the replay is over.
 func TestPreviewGivesWayToReplay(t *testing.T) {
 	r, _ := previewSetup(t, replayConfig, "ABCD")
 	writeRecording(t, r.e.dir, 1, replayLines(), nil)
+	// A preview that waits.
 	r.e.host.SetPreviewTimes(time.Hour, time.Hour)
 	r.draftOps(`[{"op":"set","path":["Steps",0,"Filter","Builtin","MinTextLength"],"value":8}]`)
 	if r.e.host.Status().Preview == nil {
 		t.Fatal("no preview is waiting")
 	}
-	r.replay(`{"range":"all"}`)
-	if r.e.host.Status().Replay == nil {
-		t.Error("no replay in the status")
+	r.e.host.SetChildArgs("-replay-child-hang")
+	started := make(chan struct{}, 2)
+	r.e.host.OnChildStart(nil, func(*exec.Cmd, <-chan struct{}) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+	})
+	if w := r.do("POST", "/api/replay", `{"range":"all"}`); w.Code != http.StatusAccepted {
+		t.Fatalf("%d %s", w.Code, w.Body)
 	}
+	if got := r.e.host.Status().Preview; got != nil {
+		t.Errorf("the preview was not cancelled by the replay: %v", got)
+	}
+	// Both helpers, the running config's and the draft's, are started with the
+	// arguments they were told before those are changed.
+	for range 2 {
+		select {
+		case <-started:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the replay did not start its helpers")
+		}
+	}
+	// Once it is over, the preview of the draft runs again.
+	r.e.host.SetChildArgs(app.ChildArg)
+	r.e.host.SetPreviewTimes(20*time.Millisecond, time.Millisecond)
+	if w := r.do("DELETE", "/api/replay", ""); w.Code != http.StatusNoContent {
+		t.Fatalf("DELETE: %d %s", w.Code, w.Body)
+	}
+	r.wait()
+	waitFor(t, "the preview after the replay", func() bool { return previewIs(r, r.rev(), "done") })
+	for _, rec := range r.e.host.Messages().Messages {
+		if rec.Draft == nil {
+			t.Errorf("a record without the draft's side after the preview: %v", rec)
+		}
+	}
+}
+
+// A replay posted while the preview's helper runs ends it, and does not wait for
+// it.
+func TestReplayEndsAPreviewThatRuns(t *testing.T) {
+	r, _ := previewSetup(t, replayConfig, "ABCD")
+	writeRecording(t, r.e.dir, 1, replayLines(), nil)
+	var mu sync.Mutex
+	var exits []<-chan struct{}
+	r.e.host.OnChildStart(nil, func(_ *exec.Cmd, c <-chan struct{}) { mu.Lock(); exits = append(exits, c); mu.Unlock() })
+	r.e.host.SetChildArgs("-replay-child-hang")
+	r.e.host.SetPreviewTimes(20*time.Millisecond, time.Millisecond)
+	r.draftOps(`[{"op":"set","path":["Steps",0,"Filter","Builtin","MinTextLength"],"value":8}]`)
+	waitFor(t, "the preview's helper", func() bool { return r.e.host.PreviewChildren() == 1 })
+	waitFor(t, "its start", func() bool { mu.Lock(); defer mu.Unlock(); return len(exits) == 1 })
+	if w := r.do("POST", "/api/replay", `{"range":"all"}`); w.Code != http.StatusAccepted {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	mu.Lock()
+	preview := exits[0]
+	mu.Unlock()
+	select {
+	case <-preview:
+	case <-time.After(5 * time.Second):
+		t.Error("the preview's helper was left running by the replay")
+	}
+	if got := r.e.host.Status().Preview; got != nil {
+		t.Errorf("the preview of a replayed draft shows: %v", got)
+	}
+	r.do("DELETE", "/api/replay", "")
+	r.wait()
 }
 
 // A write after Close, such as the one a replay makes as it ends, starts no

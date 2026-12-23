@@ -141,7 +141,7 @@ func TestReplayShape(t *testing.T) {
 		"annotatorSkipped", "filteredTotal", "finished", "wouldSend", "wouldSendTotal", "seconds",
 	}
 	want := []string{
-		"source", "source.name", "source.lines", "source.from", "source.to", "source.capped",
+		"source", "source.name", "source.lines", "source.from", "source.to", "source.capped", "source.unnumbered",
 		"ranAt", "runningRev", "draftRev", "stale", "running", "draft", "newly", "nolonger", "same",
 	}
 	for _, name := range totals {

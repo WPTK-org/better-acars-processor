@@ -1,7 +1,9 @@
 package core_test
 
 import (
+	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -165,5 +167,46 @@ func TestLoadedConfigGuardsDials(t *testing.T) {
 	}
 	if err := getsThrough(t, server.URL); !errors.Is(err, core.ErrBlockedAddress) {
 		t.Errorf("not refused: %v", err)
+	}
+}
+
+// DenyDials refuses a connection through the program's dialer, even to a listed
+// address, and loading the settings again lifts it.
+func TestDenyDialsRefusesEveryConnection(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	testutil.UseConfig(t, config.Config{ACARSProcessorSettings: core.ACARSProcessorSettings{
+		BlockPrivateAddresses: true, AllowedPrivateAddresses: []string{"127.0.0.1"},
+	}})
+	dial := func() error {
+		c, err := core.DialContext(context.Background(), "tcp", l.Addr().String())
+		if err == nil {
+			_ = c.Close()
+		}
+		return err
+	}
+	if err := dial(); err != nil {
+		t.Fatalf("a listed address before the deny: %v", err)
+	}
+	core.DenyDials()
+	if err := dial(); !errors.Is(err, core.ErrBlockedAddress) {
+		t.Errorf("after the deny: %v", err)
+	}
+	d := core.GuardedDialer(core.Dialer, "example.test")
+	if c, err := d.Dial("tcp", l.Addr().String()); err == nil {
+		_ = c.Close()
+		t.Error("the guarded dialer connected after the deny")
 	}
 }

@@ -34,7 +34,11 @@ import (
 //   - no log is written (the output is discarded: a log line may hold message text);
 //   - no module is started, no annotator is run (only what the bundle holds is
 //     used, when the options match), no receiver is called, no model is asked;
-//   - the database is in memory, and the network is refused.
+//   - the database is in memory, and every connection made through the program's
+//     dialer, which is every one a receiver, an annotator or a model makes, and
+//     every HTTP request through the default transport, is refused. A connection
+//     made another way is not: what keeps it out is that none of those is ever
+//     called.
 //
 // The host starts it from this program's own path, with a scrubbed
 // environment, and kills it on a stop, on a timeout and when the host ends. It
@@ -63,6 +67,11 @@ const ChildArg = "-replay-child"
 // is at most MaxLineBytes, and the rest is its numbers and annotations.
 const maxChildLine = 4 << 20
 
+// unsettledHook is told how many lines the helper holds unsettled, each time that
+// changes, so that a test can see the list stay short. Nothing sets it in the
+// program.
+var unsettledHook func(n int)
+
 var stepIDForm = regexp.MustCompile(`^[sn][0-9]{1,4}$`)
 
 // childHeader is the first line of a child's input.
@@ -77,6 +86,9 @@ type childHeader struct {
 	// Lines is how many lines of the bundle follow. Fewer is an input that was
 	// cut off.
 	Lines int `json:"lines"`
+	// WatchdogMs is how long the child may run before it ends itself, when it is
+	// less than its mode's own limit.
+	WatchdogMs int64 `json:"watchdogMs,omitempty"`
 }
 
 // checkHeader says what is wrong with a header, or nil.
@@ -84,8 +96,8 @@ func (h childHeader) check() error {
 	if h.Mode != ModeReplay && h.Mode != ModePreview {
 		return errors.New("unknown mode")
 	}
-	if h.Lines < 0 {
-		return errors.New("negative line count")
+	if h.Lines < 0 || h.WatchdogMs < 0 {
+		return errors.New("negative count")
 	}
 	for _, id := range h.StepIDs {
 		if !stepIDForm.MatchString(id) {
@@ -100,8 +112,11 @@ func (h childHeader) check() error {
 type childOut struct {
 	Progress *int    `json:"progress,omitempty"`
 	Row      *Record `json:"row,omitempty"`
-	Totals   *Totals `json:"totals,omitempty"`
-	Failed   string  `json:"failed,omitempty"`
+	// Seen is the number of a line that made no row: dropped at intake, not a
+	// message, or merged into a longer copy of its block.
+	Seen   *int64  `json:"seen,omitempty"`
+	Totals *Totals `json:"totals,omitempty"`
+	Failed string  `json:"failed,omitempty"`
 }
 
 // The words of childOut.Failed.
@@ -287,7 +302,11 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 	if header.Mode == ModePreview {
 		limit = previewLimit
 	}
-	watchdog := time.AfterFunc(limit+childGrace, func() { os.Exit(4) })
+	limit += childGrace
+	if header.WatchdogMs > 0 {
+		limit = min(limit, time.Duration(header.WatchdogMs)*time.Millisecond)
+	}
+	watchdog := time.AfterFunc(limit, func() { os.Exit(4) })
 	defer watchdog.Stop()
 
 	loaded, _, err := config.Parse(header.Config, header.Dir, config.Options{Sandbox: true})
@@ -297,6 +316,8 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 	// Nothing may be written or kept: not a database, not a recording.
 	adjustLoaded(&loaded, true)
 	config.Commit(loaded)
+	// After the config: loading it sets the rules a config asks for.
+	core.DenyDials()
 	core.Settings.Database.Enabled = false
 	if err := core.InitDatabase(); err != nil {
 		return fail(failStart)
@@ -322,6 +343,7 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 		work     sync.Mutex // one message at a time, whichever goroutine delivers it
 		emitted  = map[int64]bool{}
 		recorded = core.FilterNow()
+		done     int
 	)
 	defer func(old func() time.Time) { core.FilterNow = old }(core.FilterNow)
 	core.FilterNow = func() time.Time { return recorded }
@@ -331,6 +353,7 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 			return
 		}
 		emitted[snap.Seq] = true
+		delete(annotations, snap.Seq)
 		count.add(snap)
 		snap.ID = fmt.Sprintf("r%d", snap.Seq)
 		rec := recordOf(snap, 0)
@@ -346,9 +369,85 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 		item.Since = time.Time{}
 		recoverProcessing(item, p.Process)
 		MarkProcessed(item)
+		if done++; done%historyEvery == 0 {
+			pruneHistory()
+		}
+	}
+
+	// A block that waits for its longest copy waits by the recorded time of the
+	// lines, never by the clock, so that what merges is the same on every run.
+	holdFor := time.Duration(core.Settings.ACARSHub.Intake.WaitForLongestSeconds) * time.Second
+	var holdNow time.Time
+	q.Hold.SetClock(func() time.Time { return holdNow })
+	// A line that made no row (it was dropped, was not a message, or was merged
+	// into a longer copy of its block) is told to the host once nothing can still
+	// deliver it, so that the host keeps no record of it meanwhile. A line that
+	// did not go to the hold is told at once: it was delivered or lost within its
+	// own ingest. A line that did is released by the time of its block's first copy
+	// plus the wait, which is no later than the time of the line plus the wait,
+	// and the hold is released up to the recorded time before each line: so it is
+	// told once the recorded time has gone that far past its own. The list is
+	// then the lines of one wait of recorded time, however long a block is held.
+	type heldLine struct {
+		seq    int64
+		settle time.Time
+	}
+	var held []heldLine
+	tell := func(seq int64) {
+		if !emitted[seq] {
+			emitted[seq] = true
+			output.write(childOut{Seen: &seq})
+		}
+		delete(annotations, seq)
+	}
+	settleNow := func(seq int64) {
+		work.Lock()
+		defer work.Unlock()
+		tell(seq)
+	}
+	settle := func(all bool) {
+		n := 0
+		for n < len(held) && (all || !holdNow.Before(held[n].settle)) {
+			n++
+		}
+		if n == 0 {
+			return
+		}
+		work.Lock()
+		defer work.Unlock()
+		for _, line := range held[:n] {
+			tell(line.seq)
+		}
+		held = held[n:]
+	}
+	watchUnsettled := func() {
+		if unsettledHook != nil {
+			unsettledHook(len(held))
+		}
+	}
+
+	// one handles one line, and counts it skipped when it panics on it.
+	one := func(raw RawLine, text []byte) (held bool) {
+		defer func() {
+			if recover() != nil {
+				BadLines.Add(1)
+			}
+		}()
+		if holdFor > 0 {
+			if m, err := DecodeLine(text); err == nil {
+				if at := m.Summary().At; at.After(holdNow) {
+					holdNow = at
+				}
+			}
+			q.Hold.ReleaseDue(holdNow)
+		}
+		// The source and the tag it had live: copies of a block are held by source,
+		// and a step may filter on the tag.
+		return ingestAt(raw.Seq, raw.Source, raw.Tag, text, q, process)
 	}
 
 	read := 0
+	var lastSeq int64
 	lastProgress := time.Now()
 	for range header.Lines {
 		line, err := readLine(input, maxChildLine)
@@ -357,25 +456,33 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 			return fail(failInput)
 		}
 		var raw RawLine
-		if json.Unmarshal(line, &raw) != nil || raw.Seq <= 0 {
+		// The numbers rise: a line is one row, and the host pairs the two sides by it.
+		if json.Unmarshal(line, &raw) != nil || raw.Seq <= lastSeq {
 			return fail(failInput)
 		}
+		lastSeq = raw.Seq
 		read++
 		if len(raw.Line) > MaxLineBytes {
-			skipLine("replay", "longer than 1 MiB")
-			continue
-		}
-		text := bytes.TrimSpace(raw.Line)
-		if len(text) == 0 {
+			skipLine(raw.Source, "longer than 1 MiB")
+			settleNow(raw.Seq)
+		} else if text := bytes.TrimSpace(raw.Line); len(text) == 0 {
 			read--
 			continue
+		} else {
+			if len(raw.Ann) > 0 {
+				work.Lock()
+				annotations[raw.Seq] = raw.Ann
+				work.Unlock()
+			}
+			if one(raw, text) {
+				held = append(held, heldLine{raw.Seq, holdNow.Add(holdFor)})
+			} else {
+				settleNow(raw.Seq)
+			}
 		}
-		if len(raw.Ann) > 0 {
-			work.Lock()
-			annotations[raw.Seq] = raw.Ann
-			work.Unlock()
-		}
-		ingest(raw.Seq, "replay", "", text, q, process)
+		watchUnsettled()
+		settle(false)
+		watchUnsettled()
 		if time.Since(lastProgress) > 200*time.Millisecond {
 			lastProgress = time.Now()
 			output.write(childOut{Progress: &read})
@@ -384,8 +491,15 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 			}
 		}
 	}
-	// A block that waits for its longest copy has no clock to wait for here.
-	q.Hold.Flush()
+	func() {
+		defer func() {
+			if recover() != nil {
+				BadLines.Add(1)
+			}
+		}()
+		q.Hold.Flush()
+	}()
+	settle(true)
 	work.Lock()
 	totals := count.totals(read)
 	work.Unlock()
@@ -395,6 +509,28 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 		return 3
 	}
 	return 0
+}
+
+// historyEvery is how many messages pass between two prunings of the history.
+const historyEvery = 256
+
+// pruneHistory deletes the processed messages the filters can no longer look
+// back at. Only the similarity filter reads the history, and no further than
+// similarityHistory rows of each kind, so a replay holds that many and not every
+// message of the recording.
+func pruneHistory() {
+	keep := similarityHistory()
+	for _, model := range Models {
+		query := core.DB.Unscoped().Where("processed = ?", true)
+		if keep > 0 {
+			var before []uint
+			if core.DB.Model(model).Where("processed = ?", true).Order("id DESC").Offset(keep-1).Limit(1).Pluck("id", &before).Error != nil || len(before) == 0 {
+				continue
+			}
+			query = query.Where("id < ?", before[0])
+		}
+		_ = query.Delete(model).Error
+	}
 }
 
 // childEnvironment is what a child's environment holds: where to find programs,
@@ -408,11 +544,23 @@ func childEnvironment(config []byte) []string {
 		}
 	}
 	for _, name := range referencedVariables(config) {
-		if value, ok := os.LookupEnv(name); ok && !slices.ContainsFunc(env, func(e string) bool { return strings.EqualFold(strings.SplitN(e, "=", 2)[0], name) }) {
+		if value, ok := os.LookupEnv(name); ok && !childVariableDenied(name) && !slices.ContainsFunc(env, func(e string) bool { return strings.EqualFold(strings.SplitN(e, "=", 2)[0], name) }) {
 			env = append(env, name+"="+value)
 		}
 	}
 	return env
+}
+
+// childVariableDenied tells whether a variable could change how the child runs
+// instead of what its config says: the Go runtime's, and the ones a program
+// loader reads. A config may name them, and the child then reads them empty.
+func childVariableDenied(name string) bool {
+	upper := strings.ToUpper(name)
+	switch {
+	case strings.HasPrefix(upper, "LD_"), strings.HasPrefix(upper, "DYLD_"), strings.HasPrefix(upper, "GODEBUG"):
+		return true
+	}
+	return slices.Contains([]string{"GOGC", "GOMEMLIMIT", "GOMAXPROCS", "GOTRACEBACK", "GOFLAGS", "GOMAXSTACK", "GORACE", "GOCOVERDIR", "GOTOOLCHAIN", "GOROOT", "GOPATH", "GOEXPERIMENT", "GOARCH", "GOOS"}, upper)
 }
 
 // referencedVariables are the names the config reads from the environment, in

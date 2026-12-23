@@ -6,9 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 	"unicode"
 
@@ -339,34 +337,46 @@ func (c Confinement) checkNode(n *yaml.Node, pl place, pos []any, index int) err
 	})
 }
 
-// envReference matches the name of an environment variable a text refers to.
-var envReference = regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)`)
+// readsDifferently tells whether the loader reads data as another tree than the
+// one in which each value is expanded on its own. The loader expands the whole
+// text at once, and a ${NAME:- that one value opens runs on to the next } of any
+// later value or comment, so the values that were confined are not the ones read.
+// A text that cannot be expanded or read is not read at all, and so is not a
+// difference; one that expands to text that cannot be read as YAML is.
+func readsDifferently(data []byte) bool {
+	text := string(data)
+	if !strings.Contains(text, "$") {
+		return false
+	}
+	whole, err := envsubst.EvalEnv(text)
+	if err != nil {
+		return false
+	}
+	var own, loaded yaml.Node
+	if yaml.Unmarshal(data, &own) != nil {
+		return false
+	}
+	return yaml.Unmarshal([]byte(whole), &loaded) != nil || !sameWhenExpanded(&own, &loaded)
+}
 
-// HideExpanded writes what an environment variable stands for, in lines that
-// quote the config data, as the reference that names it. The check of a draft
-// quotes what it was given, and a session is not to read the environment
-// through it.
-func HideExpanded(data []byte, lines []string) []string {
-	type pair struct{ value, ref string }
-	var pairs []pair
-	seen := map[string]bool{}
-	for _, m := range envReference.FindAllSubmatch(data, -1) {
-		name := string(m[1])
-		if value := os.Getenv(name); value != "" && !seen[name] {
-			seen[name] = true
-			pairs = append(pairs, pair{value, "${" + name + "}"})
+// sameWhenExpanded tells whether loaded is own with every name and value
+// expanded on its own.
+func sameWhenExpanded(own, loaded *yaml.Node) bool {
+	if own.Kind != loaded.Kind || len(own.Content) != len(loaded.Content) {
+		return false
+	}
+	if own.Kind == yaml.ScalarNode || own.Kind == yaml.AliasNode {
+		if got, _ := expanded(own.Value); got != loaded.Value {
+			return false
 		}
 	}
-	if len(pairs) == 0 {
-		return lines
+	if got, _ := expanded(own.Anchor); got != loaded.Anchor {
+		return false
 	}
-	slices.SortFunc(pairs, func(a, b pair) int { return len(b.value) - len(a.value) })
-	out := make([]string, len(lines))
-	for i, line := range lines {
-		for _, p := range pairs {
-			line = strings.ReplaceAll(line, p.value, p.ref)
+	for i := range own.Content {
+		if !sameWhenExpanded(own.Content[i], loaded.Content[i]) {
+			return false
 		}
-		out[i] = line
 	}
-	return out
+	return true
 }
