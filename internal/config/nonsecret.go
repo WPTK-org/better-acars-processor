@@ -47,12 +47,20 @@ var nonSecret = lines(`
 	core.AdditionalConnectionConfig.Tag
 	core.HTTPServerConfig.Address
 	core.IntakeConfig.DropLabels
+	core.LLMAnthropic.FederationRuleID
+	core.LLMAnthropic.OrganizationID
+	core.LLMAnthropic.Profile
+	core.LLMAnthropic.ServiceAccountID
+	core.LLMAnthropic.WorkspaceID
+	core.LLMEndpoint.API
 	core.LLMEndpoint.Provider
 	core.LLMEndpoint.Auth
 	core.LLMEndpoint.Model
 	core.LLMEndpoint.ReasoningEffort
 	core.LLMEndpoint.SystemPrompt
 	core.LLMEndpoint.UserPrompt
+	core.LLMOpenAI.IdentityProviderID
+	core.LLMOpenAI.ServiceAccountID
 	core.PublicationDelay.Delay
 	core.VDLM2ConnectionConfig.SelectedFields
 	filters.BuiltinFilter.ASSStatus

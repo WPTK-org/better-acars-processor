@@ -106,6 +106,9 @@ func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
 	f := &h.files
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if h.jobBusy(w) {
+		return
+	}
 	h.load(running)
 	rev := runningRev
 	if f.data != nil {
@@ -181,6 +184,9 @@ func (h *Host) serveDraftDelete(w http.ResponseWriter, r *http.Request) {
 	f := &h.files
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if h.jobBusy(w) {
+		return
+	}
 	h.load(running)
 	if f.data == nil {
 		authError(w, http.StatusNotFound, "no_draft", nil)

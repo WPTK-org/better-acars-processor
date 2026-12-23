@@ -92,6 +92,11 @@ func (r *Runner) Stop() {
 		log.Error(core.Attention("unable to close the database: %v", err))
 	}
 	r.cancelWork()
+	// Last, on purpose: until now core.Shutdown() was this run's context, which
+	// the line above cancelled. After it, between runs, Shutdown() is a live
+	// context again, so work that outlives its run (a send or a lookup made while
+	// no run is up) is not cut short by a stop signal that was meant for the run
+	// before; it ends at its own timeout. The next start makes its own.
 	r.restore()
 	close(r.ended)
 }
