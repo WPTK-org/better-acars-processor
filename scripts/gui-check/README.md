@@ -37,6 +37,14 @@ Checks of the login page: setup with the code, each mistake in words, `next` fol
 blocked state. Check of the shell: top bar, navigation, sources words, the place for the draft bar, 320 px and 200% zoom,
 the keyboard. Last, the program is stopped and the page must say it is not answering within 10 seconds.
 
+Check of the Messages page (`--only messages`): it starts programs of its own over [testdata/gui/messages.yaml](../../testdata/gui/messages.yaml),
+with two small web servers of its own (an ADS-B list that knows one aircraft, and a webhook that refuses a message
+whose text holds FAILME), and feeds them made-up ACARS lines so that the page has one message of every outcome it can show:
+sent, filtered with its reason, failed with the reply status of the send, a failed lookup, a message with links, one from a
+ground station, and the two markup fixtures. A second program with a database and no webhook holds a message back; a
+third has no message at all. It opens messages, walks a trace with the keyboard, uses the search and each outcome
+filter, follows `?msg=` (and a message that is not kept), and audits light and dark at 1280 and 390 px.
+
 ### Adding a page
 
 Write `check_<page>(h)` in check.py, add it to `PAGE_CHECKS`, and describe it here. Inside it:

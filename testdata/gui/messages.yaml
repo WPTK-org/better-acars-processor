@@ -1,0 +1,26 @@
+# A made-up config for the Messages check in scripts/gui-check/check.py. Everything in it is invented.
+# check.py swaps the ports (and the database lines) before it starts the program, and runs three small web servers of
+# its own for the addresses below: an ADS-B list that knows one aircraft, and a webhook that refuses any message whose text
+# holds FAILME. The ADS-B list answers 500 under /second while check.py has that switched on.
+ACARSProcessorSettings:
+  ACARSHub:
+    ACARS:
+      Transport: udp-listen
+      Host: 127.0.0.1
+      Port: 5550 # swapped by check.py
+__DATABASE__
+Steps:
+  - Filter:
+      Builtin:
+        MinTextLength: 12
+  - Annotate:
+      Tar1090:
+        URL: http://127.0.0.1:__TAR__
+        PublicURL: http://127.0.0.1:__TAR__
+  # Fails for the one message check.py sends while the switch is on, and finds nothing for the rest.
+  - Annotate:
+      Tar1090:
+        URL: http://127.0.0.1:__TAR__/second
+  - Send:
+      Webhook:
+        URL: http://127.0.0.1:__HOOK__/hook

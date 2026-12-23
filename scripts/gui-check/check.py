@@ -259,7 +259,9 @@ TARGETS_JS = r"""
   const small = [];
   for (const el of document.querySelectorAll('a, button, input, select, textarea, summary')) {
     if (el.closest('[hidden], .visually-hidden') || el.classList.contains('ui-skip')) continue;
-    const r = el.getBoundingClientRect();
+    // A row button of a card list stretches over its whole card (::after), so the card is the target.
+    const covers = el.classList.contains('ui-rowbtn') && getComputedStyle(el, '::after').content !== 'none' && el.closest('tr');
+    const r = (covers || el).getBoundingClientRect();
     if (!r.width || !r.height || r.bottom < 0 || r.right < 0) continue;
     const inline = el.tagName === 'A' && getComputedStyle(el).display === 'inline' && el.closest('p, li > span');
     if (inline) continue;
@@ -563,8 +565,255 @@ def check_replay(h):
     """Nothing but the shell yet: its own page pull request fills this in."""
 
 
+MESSAGES_CONFIG = ROOT / "testdata" / "gui" / "messages.yaml"
+FAIL_MARKER = "FAILME"  # in the text of a made-up message the made-up webhook refuses at once (400)
+
+
+class FakeServices:
+    """Two made-up web servers on free ports: an ADS-B list with one aircraft (so a message gets links), and a webhook
+    that answers 400 to a message whose text holds FAIL_MARKER and 200 to the rest. While fail_lookup is set, the list
+    answers 500 under /second, so the annotator that reads it fails."""
+
+    def __init__(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        services = self
+        aircraft = json.dumps({"now": time.time(), "aircraft": [{"hex": "abc123", "r": "N00001", "flight": "XX0001", "lat": 35.7, "lon": 139.8, "seen_pos": 1.0}]}).encode()
+
+        class Handler(BaseHTTPRequestHandler):
+            def _answer(self, code, body=b"{}"):
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                if self.path.startswith("/second") and services.fail_lookup:
+                    self._answer(500)
+                    return
+                self._answer(200, aircraft if "aircraft.json" in self.path else b"{}")
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                self._answer(400 if FAIL_MARKER.encode() in body else 200)
+
+            def log_message(self, *args):
+                pass
+
+        self.servers = [ThreadingHTTPServer(("127.0.0.1", 0), Handler) for _ in range(2)]
+        for server in self.servers:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.tar, self.hook = (server.server_address[1] for server in self.servers)
+        self.fail_lookup = True
+
+    def stop(self):
+        for server in self.servers:
+            server.shutdown()
+            server.server_close()
+
+    def config(self, database=None, hook=None):
+        """The made-up config. hook is a port to send to instead of the webhook: one nothing listens on makes a send that
+        is worth trying again, which a program with a database holds back for its next start."""
+        text = MESSAGES_CONFIG.read_text(encoding="utf-8")
+        db = "" if database is None else f"  Database:\n    Enabled: true\n    SQLiteDatabasePath: '{database}'"
+        for key, value in {"__DATABASE__": db, "__TAR__": self.tar, "__HOOK__": hook or self.hook}.items():
+            text = text.replace(key, str(value))
+        return "\n".join(line for line in text.split("\n") if line != "") + "\n"
+
+
+def open_row(o, tail):
+    """Opens the message with this tail from the list. On a phone the list is hidden while a message is open: Back first."""
+    if o.phone and not o.page.locator(".m-list").is_visible():
+        o.page.get_by_role("button", name="Messages").click()
+    o.page.locator(".m-table tbody tr", has_text=tail).locator(".ui-rowbtn").click()
+
+
+def poll(condition, seconds=8):
+    """True once condition() is true, trying for a few seconds. For what a page does after a short delay."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if condition():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def acars_line(tail, flight, text, block="3"):
+    """One made-up ACARS message in the decoder's JSON. A block id that starts with a letter is from a ground station."""
+    return json.dumps({
+        "timestamp": time.time(), "station_id": "TEST-STATION", "channel": 1, "freq": 131.55, "level": -12.5, "error": 0,
+        "mode": "2", "label": "H1", "block_id": block, "ack": False, "tail": tail, "flight": flight, "msgno": "M01A",
+        "text": text, "assstat": "made up", "app": {"name": "made-up-decoder", "ver": "0.0"},
+    })
+
+
+def second_harness(h, name, config_text):
+    """Another program on its own config folder, set up and signed in, with a harness of its own."""
+    program = Program(h.binary, h.tmp / name, h.tmp / f"{name}.log", config_text=config_text)
+    program.wait_ready()
+    ctx = h.browser.new_context()
+    try:
+        answer = ctx.request.post(program.base + "/api/setup", data={"code": program.setup_code(), "password": PASSWORD})
+        if answer.status not in (200, 204):
+            raise RuntimeError(f"setup of {name} answered {answer.status}")
+        other = Harness(h.report, program, h.browser, h.out)
+        other.binary, other.tmp = h.binary, h.tmp
+        other.storage = ctx.storage_state()
+    finally:
+        ctx.close()
+    return other
+
+
+def wait_for_messages(h, count, timeout=45):
+    """Waits until the program keeps `count` messages and none is still being sent."""
+    with h.context() as (ctx, _):
+        deadline = time.time() + timeout
+        got = []
+        while time.time() < deadline:
+            _, body = h.api(ctx, "/api/messages")
+            got = body["messages"]
+            if len(got) >= count:
+                return got
+            time.sleep(0.3)
+        return got
+
+
 def check_messages(h):
-    """The made-up messages go in here: their text is shown as text, never as markup."""
+    """Every outcome the page can show, fed through a program of its own with made-up messages: sent, filtered with its
+    reason, a failed send with the reply status, a failed lookup, a message with links, one from a ground station and
+    the markup fixtures. Then: open one, walk its trace with the keyboard, the search, each outcome filter, in light
+    and dark at 1280 and 390 px. A second program with a database, whose webhook is not there, holds a message back."""
+    area = "messages"
+    services = FakeServices()
+    other = None
+    try:
+        # The program of this check, and its made-up traffic. The first message meets the failing lookup.
+        main = second_harness(h, "messages-a", services.config())
+        send = main.program.send_udp
+        send(acars_line(".N00007", "XX0007", "MADE UP FIRST MESSAGE"))
+        wait_for_messages(main, 1)
+        services.fail_lookup = False
+        send(acars_line(".N00001", "XX0001", "MADE UP POSITION REPORT SENT"))
+        send(acars_line(".N00002", "XX0002", "SHORT"))
+        send(acars_line(".N00003", "XX0003", "MADE UP " + FAIL_MARKER + " REPORT"))
+        send(acars_line(".N00004", "XX0004", "MADE UP UPLINK TEXT", block="A"))
+        for i, text in enumerate(XSS_TEXTS):
+            send(acars_line(f".N0001{i}", f"XX001{i}", text))
+        records = wait_for_messages(main, 7)
+        h.check(area, "the program kept the made-up messages", len(records) >= 7, str(len(records)))
+        states = {r["outcome"]["state"] for r in records}
+        h.check(area, "the messages cover sent, filtered and failed", {"sent", "filtered", "failed"} <= states, str(sorted(states)))
+        failed_tries = [t for r in records for row in r["trace"] if row["kind"] == "send" for t in row.get("tries", []) if t.get("status") == 400]
+        h.check(area, "a failed send carries the reply status", len(failed_tries) >= 1)
+        h.check(area, "a failed lookup is a failed annotate row", any(row["kind"] == "annotate" and row["result"] == "failed" for r in records for row in r["trace"]))
+        h.check(area, "a message has links", any(row.get("links") for r in records for row in r["trace"]))
+        h.check(area, "one is from a ground station", any(r["from"] == "Ground station" for r in records))
+
+        with main.visit(area, "/messages", "messages") as opened:
+            for o in opened:
+                o.page.locator(".m-table tbody tr").nth(6).wait_for()
+                o.audit()
+                text = o.page.locator(".m-results").inner_text()
+                for word_ in ("Sent", "Filtered", "Failed"):
+                    o.check(f"the list says {word_} in words", word_ in text, text[:200])
+                o.check("markup in a message's text is shown as text", XSS_TEXTS[0] in text and XSS_TEXTS[1] in text)
+                o.check("the head names the count and the host start", "processed since start" in o.page.locator(".a-head").inner_text())
+                o.check("the kept line names the cap and the start", "failed or held kept, since" in o.page.locator(".m-kept").inner_text(), o.page.locator(".m-kept").inner_text())
+                open_row(o, "N00003")
+                panel = o.page.locator(".m-panel")
+                panel.get_by_role("heading", level=2).wait_for()
+                o.check("opening a message shows its head", "N00003" in panel.inner_text() and "Received" in panel.inner_text())
+                steps = panel.locator(".ui-trace > li")
+                o.check("its trace has one row for each module of each step", steps.count() == 4, str(steps.count()))
+                o.check("the failed send shows a try with its reply status", panel.locator(".ui-tries").inner_text().count("400") >= 1, panel.locator(".ui-tries").inner_text())
+                o.check("a failed send is marked in words with an icon", panel.locator('li[data-result="failed"] .mark svg').count() >= 1 and "Failed" in panel.inner_text())
+                o.check("the filter's reason is a sentence with no option name", "MinTextLength" not in o.page.inner_text("body"))
+                # Keyboard: Tab goes through the links of the trace in order.
+                panel.locator(".ui-trace-name").first.focus()
+                seen = []
+                for _ in range(4):
+                    seen.append(o.page.evaluate("document.activeElement.dataset.step || document.activeElement.tagName"))
+                    o.page.keyboard.press("Tab")
+                o.check("Tab walks the trace's steps in order", seen[:2] == ["s1", "s2"], str(seen))
+                o.check("focus is visible on a trace link", o.page.evaluate("getComputedStyle(document.activeElement).outlineStyle") != "none")
+                if o.phone:
+                    o.check("on a phone the message replaces the list", not o.page.locator(".m-list").is_visible() and o.page.get_by_role("button", name="Messages").is_visible())
+                    o.page.get_by_role("button", name="Messages").click()
+                    o.page.locator(".m-table").wait_for()
+                    o.check("Back returns to the list", o.page.locator(".m-list").is_visible())
+                # A message with links, one from a ground station, one filtered, one whose lookup failed.
+                open_row(o, "N00001")
+                o.check("a message with links shows them as links", o.page.locator(".m-panel .ui-trace-links a").count() >= 1)
+                open_row(o, "N00004")
+                o.check("a message from a ground station says so", "ground station" in o.page.locator(".m-panel .ui-facts").inner_text())
+                open_row(o, "N00002")
+                o.check("a filtered message gives its reason", o.page.locator('.m-panel li[data-result="filtered"] .ui-trace-detail').count() >= 1)
+                open_row(o, "N00007")
+                o.check("a failed lookup has the same row with the word Failed and its text", o.page.locator('.m-panel li[data-step="s3"][data-result="failed"]').count() == 1 and "Failed" in o.page.locator('.m-panel li[data-step="s3"]').inner_text())
+                if o.phone:
+                    o.page.get_by_role("button", name="Messages").click()
+                # Search.
+                o.page.get_by_label("Search").fill("N00002")
+                poll(lambda: o.page.locator(".ui-filtercount-n").inner_text().startswith("1 of "))
+                o.check("search finds one message and counts it", o.page.locator(".ui-filtercount-n").inner_text().startswith("1 of "), o.page.locator(".ui-filtercount-n").inner_text())
+                o.page.get_by_label("Search").fill("QZXQZX")
+                o.page.get_by_role("heading", name="No messages match").wait_for()
+                o.check("a search with no match says so and offers one action", o.page.get_by_role("button", name="Clear filter").count() == 1)
+                o.page.get_by_role("button", name="Clear filter").click()
+                o.page.locator(".m-table tbody tr").nth(6).wait_for()
+                # Each outcome in the filter.
+                options = o.page.locator("#m-out option").evaluate_all("els => els.map((e) => e.value)")
+                o.check("the outcome filter lists the states the messages have", {"all", "sent", "filtered", "failed"} <= set(options), str(options))
+                for value in options:
+                    if value == "all":
+                        continue
+                    o.page.locator("#m-out").select_option(value)
+                    words = o.page.evaluate("[...document.querySelectorAll('.m-table tbody tr td[data-col=running]')].map((td) => td.innerText)")
+                    wanted = {"sent": "Sent", "filtered": "Filtered", "failed": "Failed", "held": "Held", "waiting": "Waiting", "finished": "Passed all steps"}[value]
+                    o.check(f"filter {value}: every row says {wanted}", len(words) > 0 and all(wanted in w for w in words), str(words))
+                o.page.locator("#m-out").select_option("all")
+                # ?msg= opens the message, in the list.
+                first = records[-1]["id"]
+                o.page.goto(main.base + "/messages?msg=" + first)
+                o.page.locator(".m-panel h2").wait_for()
+                o.check("?msg= opens that message", "N00007" in o.page.locator(".m-panel").inner_text())
+                o.page.goto(main.base + "/messages?msg=m999999")
+                o.page.get_by_text("no longer kept").wait_for()
+                o.check("a message that is not kept is said so", o.page.get_by_text("no longer kept").is_visible())
+        # A message nothing has kept yet, and no message at all, are states of their own.
+        with main.context() as (ctx, watch):
+            page = ctx.new_page()
+            page.goto(main.base + "/messages?msg=not-an-id")
+            page.locator(".m-table").wait_for()
+            h.check(area, "an id that is not an id is refused in words", page.get_by_text("not a message id").count() == 1)
+
+        # The second program has a database, so a message that cannot be sent is held for the next start.
+        other = second_harness(h, "messages-b", services.config(database=str(h.tmp / "messages-b" / "messages.db").replace("\\", "/"), hook=free_port()))
+        other.program.send_udp(acars_line(".N00021", "XX0021", "MADE UP HELD REPORT"))
+        records = wait_for_messages(other, 1, timeout=90)
+        h.check(area, "with a database a refused send is held", bool(records) and records[0]["outcome"]["state"] == "held", str([r["outcome"] for r in records]))
+        with other.visit(area, "/messages", "messages-held") as opened:
+            for o in opened:
+                o.page.locator(".m-table tbody tr").first.wait_for()
+                o.audit()
+                o.check("the list says Held in words", "Held" in o.page.locator(".m-results").inner_text())
+                open_row(o, "N00021")
+                o.check("its trace shows the send row as held with its try", o.page.locator('.m-panel li[data-result="held"]').count() == 1 and o.page.locator(".m-panel .ui-tries tbody tr").count() >= 1 and o.page.locator(".m-panel .ui-tries .ui-fail").count() >= 1)
+        # No message at all: the empty state, with its cause and one action.
+        empty_h = second_harness(h, "messages-c", services.config())
+        with empty_h.visit(area, "/messages", "messages-empty", themes=["light"], sizes=("desktop",)) as opened:
+            for o in opened:
+                o.page.get_by_role("heading", name="No messages yet").wait_for()
+                o.audit()
+                o.check("no messages: the cause and one action", "Nothing has reached step 1" in o.page.locator(".empty").inner_text() and o.page.locator(".empty button").count() == 1)
+        empty_h.program.stop()
+    finally:
+        for hh in (locals().get("main"), other, locals().get("empty_h")):
+            if hh:
+                hh.program.stop()
+        services.stop()
 
 
 def check_settings(h):
