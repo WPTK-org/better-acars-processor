@@ -206,6 +206,7 @@ func (h *Host) Status() Status {
 		Sources:   h.sources(feeds, runner != nil),
 		Counts:    h.counts(runner, ids, shapes),
 		Recording: RecordingStatus{},
+		Apply:     h.applyStatus(),
 	}
 }
 
