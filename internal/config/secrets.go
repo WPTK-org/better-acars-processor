@@ -18,7 +18,9 @@ const secretFilePrefix = "file:"
 // nothing that reaches another machine or a device namespace: not //host, not
 // \\host, and not the \\?\, \\.\ and \??\ forms, which can name a share.
 func plainLocalPath(path string) bool {
-	slashed := filepath.ToSlash(path)
+	// Not filepath.ToSlash: on Linux it leaves backslashes alone, and the same
+	// config must be refused the same way on every platform.
+	slashed := strings.ReplaceAll(path, `\`, "/")
 	if strings.HasPrefix(slashed, "//") || strings.HasPrefix(slashed, "/??/") {
 		return false
 	}
