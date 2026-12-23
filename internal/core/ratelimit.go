@@ -51,7 +51,7 @@ type limiterKey struct{ service string }
 func newLimiter() *Limiter {
 	return &Limiter{Now: time.Now, Sleep: func(d time.Duration) {
 		select {
-		case <-ShutdownContext.Done():
+		case <-Shutdown().Done():
 		case <-time.After(d):
 		}
 	}}
@@ -122,7 +122,7 @@ func (l *Limiter) Failed(err error) {
 	if !errors.As(err, &status) {
 		var network net.Error
 		// Stopping the program is not the service's fault.
-		if errors.As(err, &network) && network.Timeout() && ShutdownContext.Err() == nil {
+		if errors.As(err, &network) && network.Timeout() && Shutdown().Err() == nil {
 			l.Block(brokenBlock)
 		}
 		return

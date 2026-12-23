@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 )
@@ -76,8 +77,10 @@ func cleanRemote(s string, limit int) string {
 	n := 0
 	for _, r := range s {
 		switch {
-		case r == '\n' || r == '\r' || r == '\t' || r == '\u2028' || r == '\u2029':
+		case r == '\n' || r == '\r' || r == '\t' || r == '\u0085' || r == '\u2028' || r == '\u2029':
 			r = ' '
+		// Joiners are part of how some scripts and emoji are written.
+		case r == '\u200c' || r == '\u200d':
 		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
 			continue
 		}
@@ -394,17 +397,8 @@ func (t *Trace) SetID(id string) {
 type SendRef struct {
 	T *Trace
 	I int
-	// The status of the last reply, noted by a receiver.
-	status int
-}
-
-// NoteStatus is for a receiver to say what the service replied.
-// shortcut: a receiver that does not say leaves the status of its tries at 0;
-// the webhook and Apprise receivers say. Add the call where a status is wanted.
-func (r *SendRef) NoteStatus(code int) {
-	if r != nil {
-		r.status = code
-	}
+	// The status of the last reply, noted through the request's context.
+	status atomic.Int32
 }
 
 // TakeStatus returns the noted status and forgets it.
@@ -412,9 +406,7 @@ func (r *SendRef) TakeStatus() int {
 	if r == nil {
 		return 0
 	}
-	s := r.status
-	r.status = 0
-	return s
+	return int(r.status.Swap(0))
 }
 
 // AddTry records one attempt.
@@ -550,19 +542,11 @@ func HeadOf(m APMessage, summary *Summary, since time.Time) TraceHead {
 		Text:     GetAPMessageCommonFieldAsString(m, "MessageText"),
 		At:       since,
 	}
-	if level := GetAPMessageCommonFieldAsFloat64(m, "SignalLeveldB"); level != 0 {
+	if level, ok := SignalLevel(m); ok {
 		h.Level = &level
 	}
-	switch hz := m[ACARSProcessorPrefix+"FrequencyHz"].(type) {
-	case int:
-		mhz := float64(hz) / 1e6
+	if mhz := FrequencyMHz(m); mhz != 0 {
 		h.Freq = &mhz
-	}
-	if mhz := GetAPMessageCommonFieldAsFloat64(m, "FrequencyMHz"); mhz != 0 {
-		h.Freq = &mhz
-	}
-	if h.Freq != nil && *h.Freq == 0 {
-		h.Freq = nil
 	}
 	if summary != nil {
 		h.Link, h.BlockID = "ACARS", summary.Block
@@ -577,4 +561,34 @@ func HeadOf(m APMessage, summary *Summary, since time.Time) TraceHead {
 		h.At = time.Now()
 	}
 	return h
+}
+
+// SignalLevel is the message's signal level in dB. 0 dB is a level; ok is false
+// for a message whose decoder sent none. Every reader of the level uses this.
+func SignalLevel(m APMessage) (level float64, ok bool) {
+	switch v := m[ACARSProcessorPrefix+"SignalLeveldB"].(type) {
+	case float64, int, int64, uint64:
+		// The decoders write a float; a string is not a level.
+		return ToFloat(v)
+	}
+	return 0, false
+}
+
+// FrequencyMHz is the message's frequency, or 0 if it has none. FrequencyHz is
+// an integer, which the float getter does not read. The types it reads are
+// float64 (MHz or Hz), int and int64 (Hz): decoders feed JSON, and the message
+// fields are those types. int32, uint and json.Number are not read.
+func FrequencyMHz(m APMessage) float64 {
+	if mhz := GetAPMessageCommonFieldAsFloat64(m, "FrequencyMHz"); mhz != 0.0 {
+		return mhz
+	}
+	switch hz := m[ACARSProcessorPrefix+"FrequencyHz"].(type) {
+	case int:
+		return float64(hz) / 1e6
+	case int64:
+		return float64(hz) / 1e6
+	case float64:
+		return hz / 1e6
+	}
+	return 0
 }

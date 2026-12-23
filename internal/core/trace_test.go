@@ -165,3 +165,87 @@ func TestDroppedDelayedSend(t *testing.T) {
 		t.Errorf("reasons %v", reasons)
 	}
 }
+
+// A next-line character separates like a line separator; joiners belong to the
+// text; bidirectional controls, zero-width spaces and byte order marks go.
+func TestCleanRemoteSeparatorsAndJoiners(t *testing.T) {
+	for name, c := range map[string]struct{ in, want string }{
+		"next line":        {"ab\u0085cd", "ab cd"},
+		"line separator":   {"ab\u2028cd", "ab cd"},
+		"zero width join":  {"a\u200db", "a\u200db"},
+		"zero width split": {"a\u200cb", "a\u200cb"},
+		"zero width space": {"a\u200bb", "ab"},
+		"byte order mark":  {"a\ufeffb", "ab"},
+		"bidi override":    {"a\u202eb", "ab"},
+		"bidi isolate":     {"a\u2066b\u2069", "ab"},
+		"left to right":    {"a\u200eb\u200f", "ab"},
+	} {
+		if got := core.CleanRemoteText(c.in); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// Only a number is a level: a string in a hand-built field map is not.
+func TestSignalLevelReadsOnlyNumbers(t *testing.T) {
+	key := core.ACARSProcessorPrefix + "SignalLeveldB"
+	for name, c := range map[string]struct {
+		v    any
+		want bool
+	}{"float": {-3.5, true}, "int": {-3, true}, "string": {" -3 ", false}, "nil": {nil, false}, "bool": {true, false}} {
+		if _, ok := core.SignalLevel(core.APMessage{key: c.v}); ok != c.want {
+			t.Errorf("%s: ok is %t, want %t", name, ok, c.want)
+		}
+	}
+}
+
+// A signal level of 0 dB is a level, a message without one has none, and the
+// frequency is read the same way for the head and for the filters.
+func TestHeadLevelZeroIsAValue(t *testing.T) {
+	p := core.ACARSProcessorPrefix
+	zero := core.HeadOf(core.APMessage{p + "SignalLeveldB": 0.0}, nil, time.Now())
+	if zero.Level == nil || *zero.Level != 0 {
+		t.Errorf("level %v, want 0", zero.Level)
+	}
+	if none := core.HeadOf(core.APMessage{}, nil, time.Now()); none.Level != nil || none.Freq != nil {
+		t.Errorf("level %v, frequency %v, want neither", none.Level, none.Freq)
+	}
+	for name, m := range map[string]core.APMessage{
+		"MHz":      {p + "FrequencyMHz": 131.55},
+		"Hz int":   {p + "FrequencyHz": 131550000},
+		"Hz int64": {p + "FrequencyHz": int64(131550000)},
+		"Hz float": {p + "FrequencyHz": 131550000.0},
+		"both":     {p + "FrequencyMHz": 131.55, p + "FrequencyHz": 1},
+	} {
+		head := core.HeadOf(m, nil, time.Now())
+		if got := core.FrequencyMHz(m); got < 131.549 || got > 131.551 || head.Freq == nil || *head.Freq != got {
+			t.Errorf("%s: %v, head %v", name, got, head.Freq)
+		}
+	}
+}
+
+// A send left for the next start is failed until Work says it is held, and a
+// failure that will not be tried again is settled as failed.
+func TestTraceHold(t *testing.T) {
+	trace := core.NewTrace()
+	trace.Begin(core.TraceHead{}, sendRows())
+	(&core.SendRef{T: trace, I: 0}).Result(core.ResultFailed, true)
+	trace.EndProcess(time.Millisecond, true)
+	if got := trace.Snapshot(); got.State != core.StateFailed || trace.Settled() {
+		t.Fatalf("state %q, settled %v", got.State, trace.Settled())
+	}
+	trace.Hold()
+	got := trace.Snapshot()
+	if got.State != core.StateHeld || got.StepID != "s1" || got.Rows[0].Result != core.ResultHeld || !trace.Settled() {
+		t.Errorf("state %q, step %q, rows %+v", got.State, got.StepID, got.Rows)
+	}
+
+	settled := core.NewTrace()
+	settled.Begin(core.TraceHead{}, sendRows())
+	(&core.SendRef{T: settled, I: 0}).Result(core.ResultFailed, true)
+	settled.EndProcess(time.Millisecond, true)
+	settled.Settle()
+	if got := settled.Snapshot(); got.State != core.StateFailed || got.Rows[0].Result != core.ResultFailed || !settled.Settled() {
+		t.Errorf("state %q, rows %+v, settled %v", got.State, got.Rows, settled.Settled())
+	}
+}
