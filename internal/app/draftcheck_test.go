@@ -107,6 +107,7 @@ func TestDraftCheckDoesNotCallValidYAMLInvalid(t *testing.T) {
 	for name, text := range map[string]string{
 		"an alias built from a variable":                  "base: &anch []\nACARSProcessorSettings: {LogLevel: loud}\nSteps: *${BAP_TEST_ANCHOR}\n",
 		"an operator on a variable that is set but empty": "ACARSProcessorSettings: {LogLevel: loud}\nSteps: []\nk: \"a\"${BAP_TEST_EMPTY:-}\n",
+		"a variable that is set but empty":                "ACARSProcessorSettings: {LogLevel: loud}\nSteps: []\nk: \"a\"${BAP_TEST_EMPTY}\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			lines, exit := draftCheck(t, text)

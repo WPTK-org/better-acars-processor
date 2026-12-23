@@ -188,10 +188,15 @@ func SyntaxProblem(data []byte, name string) string {
 	if shapeChanging.Match(data) {
 		return ""
 	}
-	// A set variable stands for its name alone: a reference with braces is not a
-	// plain word in a flow mapping, which a value usually is.
+	// A variable that holds a value stands for its name alone: a reference with
+	// braces is not a plain word in a flow mapping, which a value usually is. One
+	// that is unset or empty leaves nothing, as it does when the config is loaded.
+	//
+	// shortcut: names stand in for values, so a value that holds YAML syntax (a
+	// bracket, a colon and a space, a hash) can still change the shape; test the
+	// shape of the real value when that turns up.
 	text, err := envsubst.Eval(string(data), func(name string) string {
-		if _, set := os.LookupEnv(name); set {
+		if value, set := os.LookupEnv(name); set && value != "" {
 			return name
 		}
 		return ""
