@@ -18,7 +18,7 @@ import (
 
 // notDestination lists the text settings that have a name like a destination
 // and are not one, with why. A test fails for a setting that is in neither.
-var notDestination = map[string]string{
+var notDestination = map[string]string{ //nolint:gosec // G101 false positive: setting names (some say "Key" or "Secret") mapped to reasons, no credential
 	"core.HTTPServerConfig.Address":                       "where this program listens",
 	"core.ACARSProcessorSettings.AllowedPrivateAddresses": "the addresses a request may reach, a guard",
 	"core.ACARSJSONConnection.Host":                       "a source that is read, nothing is sent to it",
