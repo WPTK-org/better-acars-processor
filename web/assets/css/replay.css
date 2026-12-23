@@ -1,0 +1,61 @@
+/* Direction A: replay. The file line and Run replay, the sentence, then By step beside Messages. The trace, mark and
+   "Show more" rules the page shares with Messages come from messages.css, which this page links first
+   (shortcut: they move to shell.css when the pull request that owns the shared stylesheet lands). */
+
+.r-body { display: grid; gap: var(--s3); }
+.r-source { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s1); font-size: var(--fs-dense); line-height: var(--lh-dense); }
+.r-source .ui-time { font-size: inherit; line-height: inherit; }
+.r-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); }
+.r-ran { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s1); }
+.r-ran .ui-time { font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.r-note { font-size: var(--fs-dense); line-height: var(--lh-dense); }
+.r-stale-line { font-size: var(--fs-dense); line-height: var(--lh-dense); }
+.r-resulthost { display: grid; gap: var(--s4); margin-top: var(--s3); }
+/* Out of date: the last result stays, quieter (muted text keeps 4.5:1 in both themes). */
+.r-stale .r-result, .r-stale .r-result * { color: var(--muted) !important; }
+/* The program is not answering: the words stay, the marks lose their icons, so nothing looks live. */
+.r-offline .mark > .i { display: none; }
+
+.r-progress { margin-top: var(--s1); }
+.r-result { display: grid; gap: var(--s3); }
+.r-sentence { font-size: var(--fs-title); line-height: var(--lh-title); }
+.r-sentence:focus { outline: none; }
+.r-cols { display: grid; grid-template-columns: 520px minmax(0, 1fr); gap: var(--s6); align-items: start; margin-top: var(--s3); }
+@media (max-width: 1099px) { .r-cols { grid-template-columns: minmax(0, 1fr); } }
+.r-cols > section { display: grid; gap: var(--s2); min-width: 0; }
+
+.r-step { display: grid; grid-template-columns: var(--s4) minmax(0, 1fr); gap: var(--s2); }
+.r-pos { font-size: var(--fs-caption); color: var(--muted); text-align: right; }
+.r-stepmain { display: grid; min-width: 0; }
+.r-title { font-weight: var(--w-strong); }
+.r-change { font-weight: var(--w-strong); color: var(--text); }
+.r-bystep tbody th { font-size: var(--fs-dense); line-height: var(--lh-dense); font-weight: var(--w-regular); color: var(--text); white-space: normal; padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); vertical-align: top; }
+.r-bystep td.num { white-space: nowrap; }
+.r-cellbox { display: inline-grid; gap: var(--s1); justify-items: end; }
+.r-n { font-variant-numeric: tabular-nums; }
+.r-bystep td.num .mark { justify-content: flex-end; }
+
+.r-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); margin-bottom: var(--s2); }
+.r-seg { flex-wrap: wrap; }
+.r-segn { margin-left: var(--s1); font-weight: var(--w-regular); font-variant-numeric: tabular-nums; }
+.r-none { padding: var(--s4) 0; }
+.r-draft { display: inline-grid; gap: var(--s1); justify-items: start; }
+
+/* An open row: its chevron turns down and its detail (the table's own detail row) follows on the surface. */
+.r-table > tbody > tr[data-expanded] .ui-col-chev .i { transform: rotate(90deg); }
+.r-table > tbody > tr.ui-table-detail > td { padding: var(--s4) var(--s4) var(--s6); background: var(--surface); }
+.r-table > tbody > tr.ui-table-detail:hover > td { background: var(--surface); }
+.r-detailbody { display: grid; gap: var(--s4); min-width: 0; max-width: 960px; }
+.r-detailbody .ui-strip > .strip, .r-detailbody .ui-strip-empty { background: var(--canvas); }
+
+@media (max-width: 767px) {
+  /* By step on a phone: the step on one line, then Running, Draft and Change side by side with their labels. */
+  .ui-stack.r-bystep > tbody > tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: var(--s3); }
+  .ui-stack.r-bystep td, .ui-stack.r-bystep th { display: block; }
+  .ui-stack.r-bystep th[data-col="step"] { grid-column: 1 / -1; padding: 0; border: 0; }
+  .ui-stack.r-bystep td.num::before { display: block; }
+  .ui-stack.r-bystep td:empty::before { content: none; }
+  .r-bystep td.num .mark, .r-cellbox { justify-content: flex-start; justify-items: start; }
+  .ui-cards.r-table > tbody > tr.ui-table-detail { padding: 0; min-height: 0; }
+  .ui-cards.r-table > tbody > tr.ui-table-detail > td { padding: var(--s4); }
+}
