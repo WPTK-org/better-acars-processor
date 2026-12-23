@@ -75,8 +75,9 @@ A model can put machine data in the extracted fields, so each value is kept
 only if it is a word of the message and has the right shape: a 3 or 4 letter airport
 code, a runway from 01 to 36 with an optional L, R or C, a short gate name such
 as `B12`, or a time as `HHMM` or `HH:MM`. A part of a longer word does not
-count. The usual prefixes do (`RW27L`, `GTB7`, `ETA1830Z`), and two airport codes
-written together (`KATLKDAB`) count when the model gives both, in that order.
+count. The usual prefixes do (`RW27L`, `GTB7`, `ETA1830Z`), digits against a
+four-letter airport code do (`KATL6`), and two airport codes written together
+(`KATLKDAB`) count when the model gives both, in that order.
 Anything else is left out. The check cannot tell whether the value means what the
 field says.
 
