@@ -89,11 +89,25 @@ answered by the check:
   `/finish`, `/api/llm/signout`, `GET /api/llm/signin/models`, and the `signedIn` and `pending` fields of the status. No real
   provider can be reached from a check.
 
-It walks the dialog with the keyboard (focus in, Tab stays in, Escape closes and returns focus), each error beside the box, Start
-again, a ChatGPT sign-in that returns models as choices for the model field, a reload, Sign out and a pending sign-in that reopens
-at step 2; it proves that what is pasted is on no page, address, storage or console; and audits the form and the open dialog in
-light and dark at 1280 and 390 px. The browser logs every 404, 422 and 429 answer to a request the page made on purpose as a
-console error; the check leaves those out and fails on any other.
+It walks the dialog with the keyboard (focus in, Tab goes round the link, the box, Finish and Close and stays in, Escape closes
+and returns focus), each error beside the box, Start again (focus lands on the link in the new body), a ChatGPT sign-in that
+returns models as choices for the model field, an editor drawn again by a draft written in another tab while the dialog is open
+(the answer is still seen and focus lands on the row's button), a reload, Sign out (also one the service did not confirm), a model
+list that could not be read, a pending sign-in that reopens at step 2, one that has run out (a new one is started), and one that
+runs out while the dialog is open (Start again beside the line, Finish off). A failed test shows plain words with the program's own
+line as muted detail. The ChatGPT notice is a fixed sentence that names the setting by the label the form shows, never its key;
+the open ChatGPT dialog gets the same shared checks as the page, option names included. It proves that what is pasted is on no
+page, address, storage or console and left the page only in the finish requests. It also checks a Gemini step with no client
+(Sign in off, with the words), the refusals 409, 422 and 500 of the test route, a sign-in state that cannot be read (Try again,
+one request), Test connection staying on when editing is off, and a missing style file being caught.
+
+The browser logs every answer of 400 and over to a request as a console error. Only the ones the check provokes on purpose are
+left out, by status and route (`PROVOKED` in `check.py`: 409, 422, 429 and 500 of `/api/llm/test`, 404 and 422 of
+`/api/llm/signin/finish`); any other, and any 404 under `/assets`, fails.
+
+Covered by the node tests only (`web/test/llmmodel.test.mjs`): the program not answering (button off), the readings of a failed
+test's line, a result that must not outlive an apply, two overlapping reads of the sign-in state, and the routes' timeouts. The program's side of the routes is covered by the Go tests only
+(`internal/app/llm_api_test.go`), not by this check.
 
 The editing checks (also `--only pipeline`) use programs of their own: the picker opens on Enter and Space and closes on
 Escape with focus back on its button; Move up keeps focus and says "Moved to step N of M"; Delete step puts focus on the

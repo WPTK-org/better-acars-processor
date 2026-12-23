@@ -9,22 +9,21 @@
 
 import { ApiError, api } from "../api.js";
 import { waitWords } from "../format.js";
-import { blockOf, entryFor, expired, modelChoices, safeLink, savedPosition, signinError, splitTime, testError, testGate, testResult } from "../llmmodel.js";
+import { DEFAULT_WAIT_SECONDS, SIGNIN_AUTH, blockOf, entryFor, expired, finishNote, modelChoices, modelsRetry, newestOnly, reopenable, safeLink, signinError, signoutNote, splitTime, testError, testGate, testResult } from "../llmmodel.js";
 import { fill } from "../store.js";
 import { announce, h, icon, timeEl, uid } from "./core.js";
 
-export { savedPosition };
-
 /**
  * Makes the hook for one page. o: { words (labels.llm), context(index) -> what the page knows about the step drawn at
- * that place: { id, isNew, state, position, answering, readonly, rev } or null, subscribe(fn) (the page tells fn when
- * the program's state changed) }. Returns { extra }, which goes in the form's options as `extra`.
+ * that place: { id, isNew, state, position, answering, rev } or null, subscribe(fn) (the page tells fn when the program's
+ * state changed), labelOf(key) (the label the form shows for a setting, by its schema key) }. Returns { extra }, which goes in the form's options as `extra`.
  */
 export function createLLM(o) {
   const { words, context } = o;
-  const tests = new Map(); // "stepId|module" -> { running, result: { ok, text }, rev }
+  const tests = new Map(); // "stepId|module" -> { running, result: { ok, text, detail }, rev }
   const wait = { until: 0 };
   const sg = { state: "idle", providers: [], models: { state: "idle", list: [], at: 0 } };
+  let lastNote = null; // { provider, ok, text, detail }: what the last sign-in or sign-out said, kept here so a redrawn row shows it
   const listeners = new Set();
   let lastStep = null;
   let timer = null;
@@ -59,17 +58,32 @@ export function createLLM(o) {
 
   // ---------- The sign-in state, as the program says it ----------
 
+  // Only the newest answer counts: one that was sent before a sign-out and comes back after it is dropped.
+  const readStatus = newestOnly(() => api.llmSignin());
   async function loadStatus() {
-    if (sg.state === "loading") return;
     sg.state = "loading";
-    try {
-      const answer = await api.llmSignin();
-      sg.providers = answer && Array.isArray(answer.providers) ? answer.providers : [];
+    const r = await readStatus();
+    if (r.stale) return;
+    if (r.ok) {
+      sg.providers = r.value && Array.isArray(r.value.providers) ? r.value.providers : [];
       sg.state = "ok";
-    } catch {
-      sg.state = "error"; // nothing is drawn as signed in or out without the program's answer
-    }
+    } else sg.state = "error"; // nothing is drawn as signed in or out without the program's answer
     changed();
+  }
+
+  function setNote(provider, ok, text, detail) {
+    lastNote = provider ? { provider, ok, text, detail: detail || "" } : null;
+    changed();
+  }
+
+  /** The line of a result or a note: an icon, the sentence, and the program's own line as muted detail under it. */
+  function sentence(ok, text, detail) {
+    return [icon(ok ? "check" : "alert"), h("div", { class: "ui-llm-said" }, h("span", null, text), detail ? h("p", { class: "muted ui-llm-detail" }, detail) : null)];
+  }
+
+  function startWait(seconds) {
+    wait.until = Date.now() + seconds * 1000;
+    startTimer();
   }
 
   async function loadModels() {
@@ -81,8 +95,12 @@ export function createLLM(o) {
       const answer = await api.llmModels("chatgpt");
       m.list = modelChoices(answer && answer.models);
       m.state = "ok";
-    } catch {
-      m.state = "idle"; // tried again later: the field still takes a typed name
+    } catch (err) {
+      // Not shown: the field still takes a typed name. It is asked again later, not at every draw.
+      const again = modelsRetry(err);
+      m.state = "idle";
+      m.at = Date.now() - 15000 + again.afterMs;
+      if (again.refresh) loadStatus();
     }
     changed();
   }
@@ -96,31 +114,46 @@ export function createLLM(o) {
     const id = uid("llmtest");
     const btn = h("button", { type: "button", class: "btn ui-keep-on ui-llm-test", "aria-describedby": id + "-h" }, icon("model"), h("span", { class: "ui-llm-label" }, t.button));
     const hint = h("p", { class: "hint", id: id + "-h" });
-    const result = h("p", { class: "ui-llm-result", id: id + "-r", "aria-live": "polite" });
+    const result = h("div", { class: "ui-llm-result", id: id + "-r", "aria-live": "polite" });
     const box = h("div", { class: "ui-llm ui-llm-testbox" }, btn, hint, result);
+    const label = btn.querySelector(".ui-llm-label");
     const ctx0 = context(b.index);
     if (ctx0 && lastStep !== null && lastStep !== ctx0.id) for (const [k, v] of tests) if (!v.running) tests.delete(k);
     if (ctx0) lastStep = ctx0.id;
 
     const keyOf = (c) => c.id + "|" + b.module;
+    const gateOf = (c) => testGate({ isNew: c.isNew, state: c.state, position: c.position, answering: c.answering, waitLeft: waitLeft() }, words);
+    // What is drawn is touched only when it changes: the result line is a live region, and the page draws on every tick.
+    const drawn = { label: null, hint: null, result: null };
     function render() {
       const c = context(b.index);
       if (!c) return;
       const st = tests.get(keyOf(c));
       const left = waitLeft();
-      const gate = testGate({ isNew: c.isNew, state: c.state, position: c.position, answering: c.answering, waitLeft: left, readonly: c.readonly }, words);
+      const gate = gateOf(c);
       const running = !!(st && st.running);
-      const label = btn.querySelector(".ui-llm-label");
-      label.textContent = running ? t.busy : t.button;
-      btn.toggleAttribute("aria-busy", running);
+      const text = running ? t.busy : t.button;
+      if (drawn.label !== text) {
+        drawn.label = text;
+        label.textContent = text;
+      }
       if (running) btn.setAttribute("aria-busy", "true");
+      else btn.removeAttribute("aria-busy");
       btn.disabled = gate.disabled && !running;
-      hint.textContent = running ? "" : gate.kind === "wait" ? fill(t.wait, { wait: waitWords(left) }) : gate.reason || "";
-      hint.hidden = !hint.textContent;
+      const why = running ? "" : gate.kind === "wait" ? fill(t.wait, { wait: waitWords(left) }) : gate.reason || "";
+      if (drawn.hint !== why) {
+        drawn.hint = why;
+        hint.textContent = why;
+        hint.hidden = !why;
+      }
       const show = st && st.result && st.rev === c.rev && !running ? st.result : null;
-      if (show) result.replaceChildren(icon(show.ok ? "check" : "alert"), h("span", null, show.text));
-      else if (!running) result.replaceChildren();
-      result.setAttribute("data-state", show ? (show.ok ? "ok" : "failed") : "");
+      const key = show ? [show.ok, show.text, show.detail].join("\u0000") : running ? drawn.result : "";
+      if (drawn.result !== key) {
+        drawn.result = key;
+        if (show) result.replaceChildren(...sentence(show.ok, show.text, show.detail));
+        else result.replaceChildren();
+      }
+      if (!running) result.setAttribute("data-state", show ? (show.ok ? "ok" : "failed") : "");
     }
 
     btn.addEventListener("click", async () => {
@@ -129,22 +162,23 @@ export function createLLM(o) {
       const key = keyOf(c);
       const cur = tests.get(key);
       if (cur && cur.running) return;
-      const gate = testGate({ isNew: c.isNew, state: c.state, position: c.position, answering: c.answering, waitLeft: waitLeft(), readonly: c.readonly }, words);
-      if (gate.disabled) return;
-      tests.set(key, { running: true, rev: c.rev });
+      if (gateOf(c).disabled) return;
+      const previous = cur && cur.rev === c.rev ? cur.result : null;
+      tests.set(key, { running: true, rev: c.rev, result: null });
       changed();
       let next = null;
       try {
-        next = { ok: true, ...testResult(await api.llmTest(c.position, b.module), words), rev: c.rev };
+        next = testResult(await api.llmTest(c.position, b.module), words);
+        startWait(DEFAULT_WAIT_SECONDS); // the program lets one test through every 10 seconds: say so before it has to refuse
       } catch (err) {
-        const e = err instanceof ApiError ? testError(err, words) : { text: t.errors.unreachable };
+        const e = err instanceof ApiError ? testError(err, words) : { text: t.errors.unreachable, detail: "" };
         if (e.wait) {
-          wait.until = Date.now() + e.wait * 1000;
-          startTimer();
+          startWait(e.wait);
           announce(fill(t.waitSaid, { wait: waitWords(e.wait) }));
-        } else next = { ok: false, text: e.text, rev: c.rev };
+          next = previous; // a refusal is not a result: the earlier line stays
+        } else next = { ok: false, text: e.text, detail: e.detail };
       }
-      tests.set(key, { running: false, result: next ? { ok: next.ok, text: next.text } : null, rev: c.rev });
+      tests.set(key, { running: false, result: next, rev: c.rev });
       changed();
     });
 
@@ -161,41 +195,97 @@ export function createLLM(o) {
     const state = h("p", { class: "ui-llm-state", id: id + "-s" });
     const btn = h("button", { type: "button", class: "btn ui-keep-on ui-llm-signin", "aria-describedby": id + "-s" });
     const hint = h("p", { class: "hint", id: id + "-h" });
-    const note = h("p", { class: "ui-llm-note", "aria-live": "polite" });
+    const note = h("div", { class: "ui-llm-note", "aria-live": "polite" });
     const row = h("div", { class: "ui-llm ui-llm-row", hidden: true }, h("div", { class: "ui-llm-line" }, state, btn), hint, note);
     let busy = "";
+    let mode = ""; // "retry" while the row only offers to read the sign-in state again
+    const drawn = {};
+    const once = (name, key, fn) => {
+      if (drawn[name] !== key) {
+        drawn[name] = key;
+        fn();
+      }
+    };
 
     function render() {
       const entry = entryOf(opts);
-      row.hidden = !entry;
-      if (!entry) return;
+      const wantsSignin = !!opts.sibling && opts.sibling("Auth") === SIGNIN_AUTH;
+      const unread = !entry && wantsSignin && (sg.state === "error" || (mode === "retry" && sg.state === "loading"));
+      row.hidden = !entry && !unread;
+      if (row.hidden) {
+        mode = "";
+        return;
+      }
+      if (unread) {
+        mode = "retry";
+        row.removeAttribute("data-provider");
+        const loading = sg.state === "loading";
+        once("state", "unread", () => {
+          state.replaceChildren(icon("alert"), h("span", null, s.stateError));
+          state.setAttribute("data-signed", "unread");
+        });
+        once("btn", "retry", () => {
+          btn.textContent = s.tryAgain;
+        });
+        btn.disabled = false;
+        if (loading) btn.setAttribute("aria-busy", "true");
+        else btn.removeAttribute("aria-busy");
+        btn.setAttribute("aria-describedby", id + "-s");
+        once("hint", "", () => {
+          hint.textContent = "";
+          hint.hidden = true;
+        });
+        once("note", "", () => note.replaceChildren());
+        return;
+      }
+      mode = "";
       row.setAttribute("data-provider", entry.provider);
       const signed = entry.signedIn === true;
-      state.replaceChildren(icon(signed ? "check" : "lock"), h("span", null, signed ? s.signedIn : s.signedOut));
-      state.setAttribute("data-signed", signed ? "in" : "out");
+      once("state", "n|" + signed, () => {
+        state.replaceChildren(icon(signed ? "check" : "lock"), h("span", null, signed ? s.signedIn : s.signedOut));
+        state.setAttribute("data-signed", signed ? "in" : "out");
+      });
       const noClient = !signed && entry.clientConfigured === false;
       btn.disabled = noClient && !busy;
-      btn.textContent = "";
-      btn.append(busy === "out" ? s.signingOut : busy === "in" ? s.starting : signed ? s.signOutButton : s.signInButton);
+      const text = busy === "out" ? s.signingOut : busy === "in" ? s.starting : signed ? s.signOutButton : s.signInButton;
+      once("btn", "n|" + text, () => {
+        btn.textContent = text;
+      });
       if (busy) btn.setAttribute("aria-busy", "true");
       else btn.removeAttribute("aria-busy");
-      hint.textContent = noClient ? s.noClient : "";
-      hint.hidden = !noClient;
+      btn.setAttribute("aria-describedby", noClient ? id + "-s " + id + "-h" : id + "-s");
+      once("hint", noClient ? "noclient" : "", () => {
+        hint.textContent = noClient ? s.noClient : "";
+        hint.hidden = !noClient;
+      });
+      const shown = lastNote && lastNote.provider === entry.provider ? lastNote : null;
+      once("note", shown ? [shown.ok, shown.text, shown.detail].join("\u0000") : "", () => {
+        if (shown) note.replaceChildren(...sentence(shown.ok, shown.text, shown.detail));
+        else note.replaceChildren();
+      });
     }
 
     btn.addEventListener("click", async () => {
+      if (mode === "retry") {
+        if (sg.state !== "loading") {
+          const again = loadStatus();
+          render();
+          await again;
+          render();
+        }
+        return;
+      }
       const entry = entryOf(opts);
       if (!entry || busy) return;
-      note.replaceChildren();
+      setNote(null);
       if (entry.signedIn) {
         busy = "out";
         render();
         try {
-          const answer = await api.llmSignout(entry.provider);
-          const text = answer && typeof answer.message === "string" && answer.message ? answer.message : s.signedOutDone;
-          note.replaceChildren(icon("check"), h("span", null, text));
+          const n = signoutNote(await api.llmSignout(entry.provider), words);
+          setNote(entry.provider, true, n.text, n.detail);
         } catch (err) {
-          note.replaceChildren(icon("alert"), h("span", null, signinError(err, words).text));
+          setNote(entry.provider, false, signinError(err, words).text);
         }
         busy = "";
         sg.models = { state: "idle", list: [], at: 0 };
@@ -203,32 +293,29 @@ export function createLLM(o) {
         render();
         return;
       }
-      if (entry.pending) {
-        dialog(entry.provider, entry.pending, btn, { reopened: true, done: afterFinish });
+      const pending = reopenable(entry, Date.now());
+      if (pending) {
+        dialog(entry.provider, pending, btn, { reopened: true, done: afterFinish, module: opts.module });
         return;
       }
-      busy = "in";
+      busy = "in"; // a pending sign-in that has run out is not reopened: a new one is started
       render();
       try {
         const reply = await api.llmSigninStart(entry.provider);
         busy = "";
         render();
-        dialog(entry.provider, reply, btn, { done: afterFinish });
+        dialog(entry.provider, reply, btn, { done: afterFinish, module: opts.module });
       } catch (err) {
         busy = "";
         render();
-        note.replaceChildren(icon("alert"), h("span", null, signinError(err, words).text));
+        setNote(entry.provider, false, signinError(err, words).text);
       }
     });
 
     function afterFinish(provider, reply) {
-      if (reply && Array.isArray(reply.models)) {
-        sg.models = { state: "ok", list: modelChoices(reply.models), at: Date.now() };
-      }
-      const said = [fill(s.done, { provider: words.providers[provider] || provider })];
-      if (reply && Array.isArray(reply.models) && sg.models.list.length) said.push(s.models);
-      else if (reply && typeof reply.message === "string" && reply.message) said.push(reply.message);
-      note.replaceChildren(icon("check"), h("span", null, said.join(" ")));
+      const n = finishNote(provider, reply, words, fill);
+      if (n.models) sg.models = { state: "ok", list: modelChoices(reply.models), at: Date.now() };
+      setNote(provider, true, n.text, n.detail);
       loadStatus();
     }
 
@@ -238,7 +325,7 @@ export function createLLM(o) {
       render();
     };
     follow(row, render);
-    if (sg.state === "idle" || sg.state === "error") loadStatus();
+    if (sg.state === "idle") loadStatus();
     render();
     return row;
   }
@@ -266,14 +353,22 @@ export function createLLM(o) {
       render();
     };
     follow(list, render);
-    if (sg.state === "idle" || sg.state === "error") loadStatus();
+    if (sg.state === "idle") loadStatus();
     render();
     return list;
   }
 
   // ---------- The dialog ----------
 
+  /** The Sign in button of this provider's row that is on the page now: the one that opened a dialog can be redrawn away. */
+  function openerOf(anchor, provider) {
+    if (anchor && anchor.isConnected) return anchor;
+    const buttons = [...document.querySelectorAll(".ui-llm-signin")];
+    return buttons.find((b) => !b.closest("[hidden]") && b.closest(".ui-llm-row") && b.closest(".ui-llm-row").getAttribute("data-provider") === provider) || null;
+  }
+
   function dialog(provider, reply, anchor, opts) {
+    if (document.querySelector("dialog.ui-llm-dialog")) return null; // one dialog at a time
     const s = words.signin;
     const name = words.providers[provider] || provider;
     const tid = uid("llmdlg");
@@ -281,22 +376,61 @@ export function createLLM(o) {
     const body = h("div", { class: "ui-llm-dialog-body" });
     const closeBtn = h("button", { type: "button", class: "btn btn-quiet" }, icon("x"), s.close);
     dlg.append(h("div", { class: "ui-llm-dialog-head" }, h("h2", { id: tid }, fill(s.title, { provider: name })), closeBtn), body);
+    // The program's notice names a config option, which is never shown outside the YAML view: this sentence names the same
+    // setting by the label the form shows for it.
+    const noticeText = () => fill(s.notice, { setting: o.labelOf("LLMSignIn.BackgroundUse"), group: o.labelOf(opts.module === "annotate" ? "LLMAnnotator.SignIn" : "LLMFilter.SignIn") });
     let current = reply;
     let input = null;
     let working = false;
+    let restarting = false;
+    let expiryTimer = null;
+    let showFail = null;
 
+    const stopExpiry = () => {
+      if (expiryTimer) globalThis.clearTimeout(expiryTimer);
+      expiryTimer = null;
+    };
     function close() {
       if (dlg.open) dlg.close();
     }
     closeBtn.addEventListener("click", close);
     dlg.addEventListener("close", () => {
+      stopExpiry();
       if (input) input.value = "";
       dlg.remove();
-      if (anchor && anchor.isConnected) anchor.focus();
+      const back = openerOf(anchor, provider);
+      if (back) back.focus();
       loadStatus();
     });
 
-    function draw(first) {
+    /** What takes the focus after the dialog is drawn: the link to the sign-in page, or the box when there is none. */
+    const firstTarget = (parts) => (parts.link ? parts.stepOne.querySelector("a") : input);
+
+    async function restart(btn) {
+      if (restarting) return;
+      restarting = true;
+      btn.disabled = true;
+      btn.setAttribute("aria-busy", "true");
+      try {
+        current = await api.llmSigninStart(provider);
+        const parts = draw();
+        const target = firstTarget(parts);
+        if (dlg.open && target) target.focus();
+      } catch (e) {
+        btn.disabled = false;
+        btn.removeAttribute("aria-busy");
+        showFail({ ...signinError(e, words), again: false });
+      }
+      restarting = false;
+    }
+    const againButton = () => {
+      const again = h("button", { type: "button", class: "btn" }, icon("retry"), s.startAgain);
+      again.addEventListener("click", () => restart(again));
+      return again;
+    };
+
+    function draw() {
+      stopExpiry();
       const link = safeLink(current.url);
       const id = uid("llmin");
       const stepOne = h("li", { class: "ui-llm-step" });
@@ -314,23 +448,33 @@ export function createLLM(o) {
       const form = h("form", { class: "ui-llm-form", novalidate: true }, h("div", { class: "field" }, h("label", { for: id }, (s.inputLabel[provider] || s.stepThree)), input, h("p", { class: "hint", id: id + "-h" }, s.inputHint), err), h("div", { class: "ui-llm-actions" }, finish));
       const stepThree = h("li", { class: "ui-llm-step" }, h("strong", null, s.stepThree + "."), form);
       const [before, after] = splitTime(s.expires);
-      const when = expired(current.expiresAt, Date.now()) ? h("p", { class: "ui-llm-expires" }, icon("clock"), h("span", null, s.expiredLine)) : h("p", { class: "ui-llm-expires" }, icon("clock"), h("span", null, before, timeEl(current.expiresAt, { form: "full" }), after));
-      const notice = current.notice ? [h("p", { class: "ui-llm-notice" }, icon("info"), h("span", null, String(current.notice).trim()))] : [];
+      // The line under the steps. Once the time has passed it offers Start again and Finish is off; it is drawn again
+      // at that moment, not only when the dialog is drawn.
+      const when = h("div", { class: "ui-llm-expires" });
+      const paintWhen = () => {
+        const gone = expired(current.expiresAt, Date.now());
+        finish.disabled = gone || working;
+        if (gone) when.replaceChildren(icon("clock"), h("span", null, s.expiredLine), againButton());
+        else {
+          when.replaceChildren(icon("clock"), h("span", null, before, timeEl(current.expiresAt, { form: "full" }), after));
+          const left = Date.parse(current.expiresAt) - Date.now();
+          expiryTimer = globalThis.setTimeout(paintWhen, Math.min(left + 50, 2147483647));
+        }
+      };
+      paintWhen();
+      const notice = current.notice ? [h("p", { class: "ui-llm-notice" }, icon("info"), h("span", null, noticeText()))] : [];
       body.replaceChildren(...notice, h("ol", { class: "ui-llm-steps" }, stepOne, stepTwo, stepThree), when);
 
       const fail = (e) => {
         err.replaceChildren(icon("alert"), h("span", null, e.text));
         input.setAttribute("aria-invalid", "true");
         input.setAttribute("aria-describedby", id + "-e " + id + "-h");
-        if (e.again) {
-          const again = h("button", { type: "button", class: "btn" }, icon("retry"), s.startAgain);
-          again.addEventListener("click", restart);
-          err.append(again);
-        }
+        if (e.again) err.append(againButton());
       };
+      showFail = fail;
       form.addEventListener("submit", async (event) => {
         event.preventDefault();
-        if (working) return;
+        if (working || expired(current.expiresAt, Date.now())) return;
         const text = input.value.trim();
         err.replaceChildren();
         input.removeAttribute("aria-invalid");
@@ -359,21 +503,13 @@ export function createLLM(o) {
           else input.focus();
         }
       });
-      async function restart() {
-        try {
-          current = await api.llmSigninStart(provider);
-          draw(true);
-        } catch (e) {
-          fail({ ...signinError(e, words), again: false });
-        }
-      }
       return { stepOne, stepTwo, link };
     }
 
-    const parts = draw(true);
+    const parts = draw();
     document.body.append(dlg);
     dlg.showModal();
-    const target = opts.reopened ? parts.stepTwo : parts.link ? parts.stepOne.querySelector("a") : input;
+    const target = opts.reopened ? parts.stepTwo : firstTarget(parts);
     if (target) target.focus();
     return dlg;
   }
@@ -383,7 +519,7 @@ export function createLLM(o) {
       const b = blockOf(f.path);
       if (!b) return null;
       if (b.key === "APIKeyFile") return testControl(b);
-      if (b.key === "Auth") return signinRow(el, opts);
+      if (b.key === "Auth") return signinRow(el, { ...opts, module: b.module });
       if (b.key === "Model") return modelList(el, opts);
       return null;
     },

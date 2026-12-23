@@ -9,6 +9,8 @@
 .ui-llm-result, .ui-llm-note { display: flex; align-items: flex-start; gap: var(--s2); }
 .ui-llm-result:empty, .ui-llm-note:empty { display: none; }
 .ui-llm-result > .i, .ui-llm-note > .i { margin-top: 2px; flex: none; }
+.ui-llm-said { display: grid; gap: var(--s1); min-width: 0; }
+.ui-llm-detail { margin: 0; font-size: var(--fs-caption); line-height: var(--lh-caption); overflow-wrap: anywhere; }
 .ui-llm-result[data-state="failed"] { color: var(--critical); }
 @media (max-width: 767px) { .ui-llm-state { min-height: var(--touch-h); } }
 

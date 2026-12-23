@@ -7,12 +7,13 @@
 // rev is the next request's rev. Step ids come from the program: running steps s<k>, steps added in the draft n<k>.
 
 import { api } from "./api.js";
+import { savedPosition, testRev } from "./llmmodel.js";
 import { newStepValue, same, stepsView } from "./model.js";
 import { createWriter } from "./opqueue.js";
 import { ready } from "./shell.js";
 import { conditions, fill, loadLabels } from "./store.js";
 import { announce, backButton, empty, h, isPhone, notice, plural, setParams, skeletonRows, skeletonText } from "./ui/core.js";
-import { createLLM, savedPosition } from "./ui/llm.js";
+import { createLLM } from "./ui/llm.js";
 import { addStepButton, deletedList, editor, stepList } from "./ui/steps.js";
 
 const shell = await ready;
@@ -276,6 +277,7 @@ function llmHook() {
   if (!llm) {
     llm = createLLM({
       words: labels.llm,
+      labelOf: (key) => (labels.labels && labels.labels[key]) || "",
       subscribe: (fn) => store.subscribe(fn),
       context(index) {
         const step = view && view.steps[index];
@@ -286,8 +288,7 @@ function llmHook() {
           state: step.state,
           position: savedPosition(cfg.running.steps, step.runningId),
           answering: !offline(),
-          readonly: readonlyReason(),
-          rev: cfg.draft ? cfg.draft.rev : null,
+          rev: testRev(cfg.running.rev, cfg.draft ? cfg.draft.rev : null),
         };
       },
     });
