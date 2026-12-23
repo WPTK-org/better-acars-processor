@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { MARKS, word } from "../assets/js/ui/core.js";
 import {
-  OUTCOME_STATES, filteredAt, ROW_RESULTS, differs, filterReason, humanize, matches, messagesView, outcomeOptions, recordRow, stepPosition, traceRow, traceTitle, uncheckedWords, upsert,
+  OUTCOME_STATES, filteredAt, ROW_RESULTS, differs, filterReason, humanize, matches, messagesView, outcomeOptions, opStepNumber, recordRow, stepPosition, traceRow, traceTitle, uncheckedWords, upsert,
   KINDS, CONDITION_SETTINGS, conditionSummary, countsView, fieldsFor, modulesOf, moduleDef, newStepValue, opsForChange, positionOf, stepBlocks, stepSummary, stepTables, stepsView, valueNote, validators,
   addsPosition, warningFor, POSITION_ANNOTATORS, applyOpIn, mapDiff, secretBox, storedText, stepTitle, titleIn, valueParts, valueText, moduleWords,
 } from "../assets/js/model.js";
@@ -576,4 +576,12 @@ test("the distance conditions warn of a missing position only while no step abov
   const field = (positionAbove) => fieldsFor({ schema, labels, def: schema.$defs.BuiltinFilter, prefix: "BuiltinFilter", path: ["Steps", 0, "Filter", "Builtin"], file: file.Steps[0].Filter.Builtin, only: ["BelowDistanceNm"], hide: [], moduleKey: "Filter.Builtin", positionAbove })[0];
   assert.match(field(false).warning, /Needs a position/);
   assert.equal(field(true).warning, "");
+});
+
+test("opStepNumber is the number the op was made for, from its path or its index", () => {
+  assert.equal(opStepNumber({ op: "set", path: ["Steps", 2, "A"] }), 3);
+  assert.equal(opStepNumber({ op: "moveStep", from: 4, to: 0 }), 5);
+  assert.equal(opStepNumber({ op: "deleteStep", index: 0 }), 1);
+  assert.equal(opStepNumber({ op: "insertStep", index: 6 }), 7);
+  assert.equal(opStepNumber({ op: "set", path: ["Digest", "Send"] }), 0);
 });

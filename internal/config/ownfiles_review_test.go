@@ -263,10 +263,12 @@ func TestWrittenPathExistsByOtherNames(t *testing.T) {
 }
 
 // A request that proved who sent it still gets the confinement, the own files and
-// the limits, and the one after it, without the password, is refused again.
+// the limits. The file it confirmed stays confirmed in its draft: the next request
+// that leaves it as it is passes, and one that names another existing file is asked.
 func TestConfirmedRequestIsNotRemembered(t *testing.T) {
 	dir, _ := ownLayout(t)
 	existingFile(t, dir, "credentials.txt")
+	existingFile(t, dir, "elsewhere.txt")
 	path := []any{"Steps", 0, "Send", "JSONLines", "Path"}
 	running := configWith(t, path, "beside.txt")
 	set := func(value string, confirmed bool) (*Edit, error) {
@@ -276,11 +278,14 @@ func TestConfirmedRequestIsNotRemembered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// What was written is a draft, not the running config: the next request against
-	// the same running config is asked again.
+	// The draft holds the confirmed file: a later request that leaves it as it is
+	// passes; one that names another existing file is asked again.
 	var exists *ExistsError
-	if _, err := ApplyOpsConfirmed(running, edit.Data, edit.Table, []Op{{Op: "set", Path: path, Value: "credentials.txt"}}, dir, false); !errors.As(err, &exists) {
-		t.Errorf("a later request without the password: %v", err)
+	if _, err := ApplyOpsConfirmed(running, edit.Data, edit.Table, []Op{{Op: "set", Path: path, Value: "credentials.txt"}}, dir, false); err != nil {
+		t.Errorf("a later request that leaves the file as it is: %v", err)
+	}
+	if _, err := ApplyOpsConfirmed(running, edit.Data, edit.Table, []Op{{Op: "set", Path: path, Value: "elsewhere.txt"}}, dir, false); !errors.As(err, &exists) {
+		t.Errorf("a later request naming another existing file: %v", err)
 	}
 	// And a reference to put there is refused at config level without it.
 	if _, err := ApplyOpsConfirmed(running, edit.Data, edit.Table, []Op{{Op: "set", Path: apiKey, Value: "${FROM_ENV}"}}, dir, false); !errors.As(err, new(*ReferenceError)) {

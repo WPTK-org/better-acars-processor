@@ -178,7 +178,7 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 	if len(data) > MaxDraft {
 		return nil, &LimitError{Message: "the draft would be larger than 1 MiB"}
 	}
-	if err := checkWrites(running, data, dir, ops, own, confirmed); err != nil {
+	if err := checkWrites(running, draft, data, dir, ops, own, confirmed); err != nil {
 		return nil, err
 	}
 	// shortcut: a running file that already reads differently turns this check off,

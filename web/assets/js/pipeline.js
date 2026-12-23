@@ -7,10 +7,10 @@
 // rev is the next request's rev. Step ids come from the program: running steps s<k>, steps added in the draft n<k>.
 
 import { api } from "./api.js";
-import { heldProblems } from "./draftmodel.js";
+import { heldProblems, pathInfo } from "./draftmodel.js";
 import { becauseOf } from "./format.js";
 import { choosesGroups, savedPosition, testRev } from "./llmmodel.js";
-import { newStepValue, same, stepsView } from "./model.js";
+import { newStepValue, opStepNumber, same, stepsView } from "./model.js";
 import { createWriter } from "./opqueue.js";
 import { createPress } from "./press.js";
 import { serialReads } from "./serialreads.js";
@@ -18,6 +18,7 @@ import { ready } from "./shell.js";
 import { conditions, configHasSource, fill, loadLabels } from "./store.js";
 import { announce, backButton, empty, h, isPhone, notice, plural, setParams, skeletonRows, skeletonText } from "./ui/core.js";
 import { createLLM } from "./ui/llm.js";
+import { askPassword } from "./ui/password.js";
 import { addStepButton, deletedList, editor, stepList } from "./ui/steps.js";
 
 const shell = await ready;
@@ -84,14 +85,39 @@ function rebuildView() {
 
 // ---------- Writing ----------
 
+let editorRev = ""; // the running config's rev the editor on screen was drawn from: what is typed in it was made under that rev
 let stale = false; // the editor's "Running" lines are older than the draft: it is drawn again when focus leaves it
 let shownFailure = null;
 
 const refreshStatus = () => store.refreshStatus({ timeoutMs: 4000 }).catch(() => {});
 
+/** The setting a change is about, in the form's words and with its step's title: "Address in step 2 (Send to Webhook)". */
+function settingWords(step, path) {
+  const title = view.byId[step] ? view.byId[step].title : "";
+  // The step's place in the page's own list: a step added in the draft (n1) or moved has a place there, and none in the running id.
+  const n = view.byId[step] ? view.byId[step].index + 1 : opStepNumber({ path });
+  return say("inStep", { setting: pathInfo(schema, labels, path).label, n }) + (title ? " (" + title + ")" : "");
+}
+
+/** One change that was not saved, in the form's words: "Address in step 2", or a step's title for a change to the step. */
+function describeChange(op, step) {
+  // The number the op was made for: the step id of an entry from an older form can name another step now.
+  const n = opStepNumber(op);
+  if (!Array.isArray(op.path) || op.path[0] !== "Steps") {
+    // A change that names its step by id (Revert of a step) has no number of its own: the step as the page lists it.
+    const here = view.byId[step] || (n ? null : view.byId[op.id] || view.byRunningId[op.id]);
+    if (!n) return (here && (here.title || say("step", { n: here.index + 1 }))) || say("aStep");
+    return (here && here.index + 1 === n && here.title) || say("step", { n });
+  }
+  return say("inStep", { setting: pathInfo(schema, labels, op.path).label, n });
+}
+
 const writer = createWriter({
   api: (rev, ops, opts) => api.draftOps(rev, ops, opts),
   rev: currentRev,
+  base: () => cfg.running.rev,
+  describe: describeChange,
+  confirm: ({ message, step, path, wrong }) => askPassword({ text: message, setting: step && path ? settingWords(step, path) : "", wrong, words: (labels.writes || {}).password }),
   view: () => view,
   offline,
   readonly: readonlyReason,
@@ -205,7 +231,7 @@ function onOps(e) {
     const moved = !!field.sendsto && !same(value, field.value);
     // Only a secret or reference that is kept has to be entered again, and not the one being typed now.
     const stored = moved ? blockSecrets(field).filter((p) => pathKey(p) !== pathKey(field.path)) : [];
-    writer.change(ops, { step, secret, field: { path: field.path, sendsto: !!field.sendsto, moved, stored } });
+    writer.change(ops, { step, secret, base: editorRev, field: { path: field.path, sendsto: !!field.sendsto, moved, stored } });
     if (step === sel) touched.push(field.path);
   }
   // The groups of a language model step follow what Provider and Sign in with show, also while the change waits (for a
@@ -231,7 +257,7 @@ function onRevert(e) {
   bar.refresh();
   // The field counts as reverted once the program has taken the request; a refused one leaves it as it was.
   const settled = typeof e.detail.settled === "function" ? e.detail.settled : () => {};
-  if (!writer.edit([{ op: "revert", path: f.path }], { step, immediate: true })) {
+  if (!writer.edit([{ op: "revert", path: f.path }], { step, immediate: true, base: editorRev })) {
     settled(false);
     writer.flush().then(redrawEditor);
     return;
@@ -248,7 +274,7 @@ function onSecret(e) {
   if (filled) return;
   // A secret that was entered again for a held change never went out; one that did is taken back.
   const step = stepOfEvent(e);
-  if (!writer.secretCleared(field.path, step) && ops) writer.edit(ops, { step, immediate: true });
+  if (!writer.secretCleared(field.path, step) && ops) writer.edit(ops, { step, immediate: true, base: editorRev });
 }
 
 function onRows(e) {
@@ -383,6 +409,7 @@ function redrawEditor() {
     return;
   }
   stale = false;
+  editorRev = cfg.running.rev;
   touched = []; // the editor is drawn from the draft: what it holds is in the fields again
   // Focus inside a setting is put back on the same setting once the editor is drawn again.
   const active = document.activeElement;
@@ -673,7 +700,7 @@ async function addCondition({ stepId, key, unless }) {
   const prop = schema.$defs.BuiltinFilter.properties[key];
   if (!s || !prop) return;
   const part = unless ? "Unless" : "Builtin";
-  if (!(await writer.run([{ op: "set", path: ["Steps", s.index, "Filter", part, key], value: startValue(prop) }], { step: stepId })) || !ui) return;
+  if (!(await writer.run([{ op: "set", path: ["Steps", s.index, "Filter", part, key], value: startValue(prop) }], { step: stepId, base: editorRev })) || !ui) return;
   redrawEditor();
   const now = view.byId[stepId];
   if (now && ui.ed) ui.ed.focusField(["Steps", now.index, "Filter", part, key]);
@@ -681,7 +708,7 @@ async function addCondition({ stepId, key, unless }) {
 
 async function deleteCondition({ stepId, field }) {
   if (!view.byId[stepId]) return;
-  if (!(await writer.run([{ op: "unset", path: field.path }], { step: stepId })) || !ui) return;
+  if (!(await writer.run([{ op: "unset", path: field.path }], { step: stepId, base: editorRev })) || !ui) return;
   redrawEditor();
   const b = ui.panel.querySelector(".ui-addcond");
   if (b) b.focus();
@@ -691,7 +718,7 @@ async function saveYaml({ stepId, text }) {
   const s = view.byId[stepId];
   if (!s || text === s.yaml) return;
   yamlErrors.delete(stepId);
-  const ok = await writer.run([{ op: "setStepYAML", index: s.index, yaml: text }], { step: stepId });
+  const ok = await writer.run([{ op: "setStepYAML", index: s.index, yaml: text }], { step: stepId, base: editorRev });
   if (ok && ui && !yamlErrors.has(stepId)) redrawEditor();
 }
 
@@ -752,9 +779,12 @@ async function load(reloaded = false, own = true) {
   try {
     if (!labels) labels = await loadLabels();
     if (!schema) schema = await api.schema();
+    const before = cfg ? cfg.running.rev : "";
     cfg = await readConfig();
     rebuildView();
     bar.setConfig(cfg);
+    // Another running config: what waited for "Apply again" under the old one is dropped, and the page says so.
+    if (before && before !== cfg.running.rev) writer.rebased();
   } catch (err) {
     if (err && err.status === 401) return false;
     const text = err && err.message ? err.message : pword("loadFailed");

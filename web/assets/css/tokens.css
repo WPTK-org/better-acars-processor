@@ -128,6 +128,7 @@ strong, b { font-weight: var(--w-strong); }
 .hint { font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--muted); }
 .field[data-invalid] .input, .field[data-invalid] .select, .field[data-invalid] .textarea { border-color: var(--critical); border-width: 2px; }
 .field-error { display: flex; gap: var(--s1); align-items: flex-start; font-size: var(--fs-dense); line-height: var(--lh-dense); color: var(--critical); }
+.ui-password .field-error[hidden] { display: none }
 @media (max-width: 767px) { .input, .select, .textarea { font-size: 16px; } }
 
 /* Switch: a real checkbox. State is the knob position plus the word next to it. */
