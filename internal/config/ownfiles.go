@@ -190,7 +190,8 @@ func uriFile(value string) string {
 		if host != "" && host != "localhost" {
 			return value
 		}
-		rest = "/" + path
+		// Any number of slashes lead to the same folder, and none is a share.
+		rest = "/" + strings.TrimLeft(path, "/")
 	}
 	if decoded, err := url.PathUnescape(rest); err == nil {
 		rest = decoded
