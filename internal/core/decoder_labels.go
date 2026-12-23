@@ -64,6 +64,9 @@ const (
 	// At the top of the climb or descent; the time is the estimated arrival.
 	commaNamedForm = `\d\d,(?P<flight>[A-Z0-9]+) *,(?P<orig>[A-Z]{4}),(?P<dest>[A-Z]{4}),\d\d(?:` + months + `)\d\d,` + etaForm + `,`
 
+	// After a report's name: the flight, its airports and the date.
+	commaRouteForm = `\d\d(?:-[A-Z]{2})?,(?P<flight>[A-Z0-9]+) *,(?P<orig>[A-Z]{4}),(?P<dest>[A-Z]{4}),\d\d(?:` + months + `)\d\d`
+
 	// One of the observations of a climb or descent.
 	amdarForm = `(?P<ns>[NS])(?P<lat>\d\d)(?P<latmin>[0-5]\d\d)(?P<ew>[EW])(?P<lon>\d{3})(?P<lonmin>[0-5]\d\d)(?P<tens>\d{2,4})(?P<sign>[PM])(?P<temp>\d{3})(?P<dir>[0-2]\d\d|3[0-5]\d|360)(?P<knots>\d{3})G`
 
@@ -149,10 +152,13 @@ var otherForms = []labelForm{
 	form("23", "Brakes", `^BRAKE/BRAKE (?:SET|RLSD) +`+timeForm+`\s*$`),
 	form("2D 2H", "Top of Climb", `^TOC`+commaNamedForm),
 	form("2D 2H", "Top of Descent", `^TOD`+commaNamedForm),
-	form("2D 26", "Flight Information", `^VER/[^\r\n]*\r?\nSCH/(?P<flight>[A-Z0-9]+) */(?P<orig>[A-Z]{4})/(?P<dest>[A-Z]{4})/(?:[^\r\n]*\r?\nETA/`+etaForm+`\b)?`),
+	form("", "Flight Information", `^VER/[^\r\n]*\r?\nSCH/(?P<flight>[A-Z0-9]+) */(?P<orig>[A-Z]{4})/(?P<dest>[A-Z]{4})/(?:[^\r\n]*\r?\nETA/`+etaForm+`\b)?`),
 	form("2D", "Flight Information", `^\s*(?P<flight>[A-Z]{3}[A-Z0-9]+)/\d\d[A-Z]{3}\d\d/[A-Z0-9-]+/(?P<orig>[A-Z]{4})/(?P<dest>[A-Z]{4})/`),
 	form("3V", "Crew Message", `^[A-Z]{3}\d\d,(?P<flight>[A-Z0-9]+) *,(?P<orig>[A-Z]{4}),(?P<dest>[A-Z]{4}),\d\d[A-Z]{3}\d\d\s+`+wordsForm),
-	form("3C 3G 3I 3K 3M", "Flight Information", `^\d\d`+timeForm+` \d\d(?P<orig>[A-Z]{3}) (?P<dest>[A-Z]{3})(?:\s|$)`),
+	form("3C 3G 3I 3K 3M 3U 3W 4Z", "Flight Information", `^[AU]?\d\d`+timeForm+` \d\d(?P<orig>[A-Z]{3}) (?P<dest>[A-Z]{3})(?:\s|$)`+restForm),
+	form("3H", "Flight Report", `(?s)^.{0,200}?\bORG - (?P<orig>[A-Z]{4})\s+DEST - (?P<dest>[A-Z]{4})\b`+restForm),
+	form("84 86 89", "Position Report", `^V\d\dCA\d*/POSWX/(?P<ns>[NS])(?P<lat>\d\d)(?P<latmin>[0-5]\d)(?P<latsec>[0-5]\d)(?P<ew>[EW])(?P<lon>\d{3})(?P<lonmin>[0-5]\d)(?P<lonsec>[0-5]\d)/(?P<level>\d{3})/\d\.\d\d/\d{4}`+line+timeForm+`/[-+ ]?\d+ +\d+/(?P<temp>[-+ ]?\d+)/`),
+	form("A1", "Oceanic Clearance", `^/[A-Z0-9]{7}\.CLX [\d ]+[A-Z]{4} CLRNCE \d+\s+(?P<flight>[A-Z0-9]+) CLRD TO (?P<dest>[A-Z]{4}) VIA (?P<words>(?s:.+))$`),
 	form("3N", "Departure Clearance", `^PDC (?P<flight>[A-Z0-9]+)/\d\d (?P<orig>[A-Z]{3})-(?P<dest>[A-Z]{3})`+line+wordsForm),
 	form("5U", "Weather Request", `^OS +[A-Z]{3,4} +/WXR?(?P<airport>[A-Z]{4})\b`),
 	form("82", "Load Sheet Confirmation", `^[A-Z0-9]+/LSCONF/(?P<flight>[A-Z0-9]+)/(?P<orig>[A-Z]{4})/(?P<dest>[A-Z]{4})/`),
@@ -170,6 +176,8 @@ var otherForms = []labelForm{
 	form("", "Flight Information", `^/[A-Z0-9]{2} (?P<title>[^/\r\n]{1,20})/ (?P<orig>[A-Z]{4}) (?P<dest>[A-Z]{4}) \d\d `+timeForm+`[0-5]\d`+restForm),
 	form("", "Flight Information", `^[A-Z]{3}\d\d *(?P<flight>[A-Z0-9]{3,7}) */\d{4}`+timeForm+`(?P<orig>[A-Z]{4})(?P<dest>[A-Z]{4})(?:\b|[A-Z]\d)`+restForm),
 	form("", "Flight Information", `^(?P<flight>[A-Z]{2}\d{4})/\d{4}`+timeForm+`(?P<orig>[A-Z]{4})(?P<dest>[A-Z]{4})\b`+restForm),
+	form("", "Weather Request", `^WXR`+commaRouteForm+line+`(?P<airport>[A-Z]{4}(?: [A-Z]{4}\b)*)\s*$`),
+	form("", "Flight Information", `^[A-Z]{3}`+commaRouteForm+`\b`+restForm),
 	form("", "Flight Information", `^(?P<orig>[A-Z]{4}),(?P<dest>[A-Z]{4}),\d\d(?:`+months+`)\d\d,`+restForm),
 	form("", "Flight Information", `^/(?P<flight>[A-Z]{2}\d{4})/[A-Z]{3}\d\d/\d{6}/(?P<orig>[A-Z]{4})/(?P<dest>[A-Z]{4})/`+restForm),
 	form("", "Position Report", `^ *(?P<flight>[A-Z0-9]{4,7}) POSRPT +\d{4}/\d\d(?:/\d\d)? +(?P<orig>[A-Z]{4})/(?P<dest>[A-Z]{4}) [^\r\n]*\r?\n/POS `+tenthsForm+`(?:/ALT (?P<level>\d{3})\b|[/\s]|$)`+restForm),
