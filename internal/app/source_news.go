@@ -7,6 +7,9 @@ import "sync"
 // noted under sourcesMu and published by one goroutine of the Host's, which
 // runs only while there is news, so a source's goroutine never waits for a
 // stream and an idle Host holds no goroutine.
+//
+// Every NewHost must be paired with a Close, which takes the Host off hosts;
+// the registry is process-wide and nothing else removes one.
 var (
 	hostsMu sync.Mutex
 	hosts   = map[*Host]struct{}{}

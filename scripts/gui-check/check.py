@@ -4052,50 +4052,93 @@ def check_api(h):
 
 
 def check_source_connecting(h):
-    """A source that connects says "connecting" until its first attempt has ended, and the top bar follows the status at
-    once. A second program reads ACARS from a port that nothing listens on yet; the check opens it once the page is up."""
+    """A source whose first attempt is under way says "connecting", the top bar says so at once, and nothing is drawn as
+    down until the attempt has ended. A second program reads ACARS from a listener whose queue is full, so that the first
+    dial waits and can be looked at; the check then lets the dial through and waits for "connected"."""
     area = "api"
     port = free_port()
     text = CONFIG.read_text(encoding="utf-8")
     text = re.sub(r"(ACARS:\n\s+Transport: )udp-listen(\n\s+Host: 127.0.0.1\n\s+Port: )5550", rf"\g<1>tcp\g<2>{port}", text, count=1)
     other = second_harness(h, "source-connecting", text, listening=False)
-    server = None
+    held = []
+    server = socket.socket()
     try:
+        # The kernel's queue alone completes a handshake, so nothing accepts. With the queue full, the next dial waits.
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(("127.0.0.1", port))
+        server.listen(1)
+        full = False
+        for _ in range(100):
+            filler = socket.socket()
+            filler.settimeout(0.3)
+            held.append(filler)
+            try:
+                filler.connect(("127.0.0.1", port))
+            except OSError:
+                full = True
+                break
+        h.check(area, "a dial to the listener can be held while its queue is full", full, f"{len(held)} connections went through")
+        if not full:
+            return
         with other.context() as (ctx, _):
             page = ctx.new_page()
             page.goto(other.base + "/pipeline")
             bar = page.locator(".ui-topbar-status")
             bar.wait_for()
-            states, wrong = [], []
+            states, connecting_seen, wrong, alerted = [], [], [], []
+            ended = False
 
             def state_now():
                 _, body = other.api(ctx, "/api/status")
                 return next(s["state"] for s in body["sources"] if s["key"] == "ACARS")
 
-            # While the source fails to connect it is "not connected"; it is never "connecting" with an alert beside it.
+            def alert_drawn():
+                return bar.locator(".ui-bad").count() > 0 or bar.locator("use[href$='#i-alert']").count() > 0
+
             def look():
+                nonlocal ended
                 before = state_now()
                 said = bar.inner_text()
-                if before == "connecting" and state_now() == "connecting" and "ACARS not connected" in said:
-                    wrong.append(said)
+                drawn = alert_drawn()
+                after = state_now()
+                if before == "connecting" and after == "connecting":
+                    # The page may be a poll behind the status, so only a bar that says "connecting" counts as a sample.
+                    if "ACARS not connected" in said or drawn:
+                        wrong.append(said)
+                    elif said.strip().endswith("ACARS connecting"):
+                        connecting_seen.append(said)
+                elif before != "connecting":
+                    ended = True
+                if drawn and not ended:
+                    alerted.append(said)
                 states.append(before)
                 return before
 
-            poll(lambda: look() == "disconnected", 10)
-            server = socket.socket()
-            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            server.bind(("127.0.0.1", port))
-            server.listen(1)
-            server.settimeout(30)
-            poll(lambda: look() == "connected", 30)
+            # The first dial is held: the status says connecting, and the bar must say so, in the neutral mark.
+            poll(lambda: look() == "connecting" and len(connecting_seen) >= 3, 15)
+            h.check(area, "the status said 'connecting' while the first dial was held", "connecting" in states, str(states[-5:]))
+            h.check(area, "the top bar said 'ACARS connecting' while the status said connecting", len(connecting_seen) >= 1, f"{len(connecting_seen)} samples, bar {bar.inner_text()!r}")
+            h.check(area, "the top bar never said 'not connected' nor drew the alert mark while the status said 'connecting'", not wrong and not alerted, str(wrong + alerted))
+
+            # Let the dial through: the queue is emptied, and the retried handshake completes.
+            server.settimeout(0.2)
+
+            def let_through():
+                try:
+                    held.append(server.accept()[0])
+                except OSError:
+                    pass
+                return look() == "connected"
+
+            poll(let_through, 30)
             api_said = time.time()
             bar_said = poll(lambda: re.search(r"\bACARS(, VDL2)? connected", bar.inner_text()) is not None, 3)
-            h.check(area, "the program's source connected once its listener was there", states and states[-1] == "connected", str(states[-5:]))
+            h.check(area, "the program's source connected once its listener took the dial", bool(states) and states[-1] == "connected", str(states[-5:]))
             h.check(area, "the top bar says ACARS is connected within 3 s of the status saying so", bar_said, f"{bar.inner_text()!r} after {time.time() - api_said:.1f} s")
-            h.check(area, "the top bar never said 'not connected' while the status said 'connecting'", not wrong, str(wrong))
     finally:
-        if server is not None:
-            server.close()
+        for sock in held:
+            sock.close()
+        server.close()
         other.program.stop()
 
 

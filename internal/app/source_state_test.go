@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -35,9 +36,9 @@ func stateOf(host *app.Host, name string) string {
 }
 
 // heldDials makes every dial to address wait for a verdict from the test: nil
-// lets it through, an error fails it. It returns the way to give one, and puts
-// the dialer back when the test ends.
-func heldDials(t *testing.T, address string) (verdict func(error)) {
+// lets it through, an error fails it. It returns the way to give one and the way to free
+// those that wait, and puts the dialer back when the test ends.
+func heldDials(t *testing.T, address string) (verdict func(error), free func()) {
 	t.Helper()
 	old := core.Dialer.Control
 	gate := make(chan error)
@@ -53,8 +54,10 @@ func heldDials(t *testing.T, address string) (verdict func(error)) {
 			return errors.New("test over")
 		}
 	}
-	t.Cleanup(func() { close(done); core.Dialer.Control = old })
-	return func(err error) {
+	t.Cleanup(func() { core.Dialer.Control = old })
+	var once sync.Once
+	free = func() { once.Do(func() { close(done) }) }
+	verdict = func(err error) {
 		t.Helper()
 		select {
 		case gate <- err:
@@ -62,6 +65,7 @@ func heldDials(t *testing.T, address string) (verdict func(error)) {
 			t.Fatal("no dial is waiting")
 		}
 	}
+	return verdict, free
 }
 
 // A source whose first attempt is under way is connecting, not disconnected;
@@ -73,11 +77,12 @@ func TestSourceConnectingUntilFirstAttemptEnds(t *testing.T) {
 	address := listener.Addr().String()
 	host.SetFeeds([]core.Feed{tcpFeed("acars", address)})
 	host.Attach(&app.Runner{})
+	verdict, free := heldDials(t, address)
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	t.Cleanup(func() { stop(); <-done })
-	// After the cleanup above, so that it runs first and frees a held dial.
-	verdict := heldDials(t, address)
+	// After heldDials, so that it runs first: it stops the reader and waits for
+	// it before the dialer is put back, and it frees a held dial first.
+	t.Cleanup(func() { stop(); free(); <-done })
 	app.SourceDisconnected("acars") // what the start of a run does
 	go func() {
 		defer close(done)
@@ -254,4 +259,71 @@ func TestConnectingCountsAsDisconnected(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The status that was published last is the newest: a source's news and the
+// Host's own changes, made at the same time, never leave an older status as
+// the last word, and one change is one status.
+func TestStatusEventsNeverGoBack(t *testing.T) {
+	defer app.SetEventTimes(time.Hour, time.Hour)()
+	useProgramGlobals(t)
+	host := servedHost(t, false)
+	host.SetFeeds([]core.Feed{{Name: "acars", Setting: "ACARS", ACARSJSONConnection: core.ACARSJSONConnection{Host: "h"}, Port: 1}})
+	host.Attach(&app.Runner{})
+	events := openStream(t, host, host.TestSession())
+	next(t, events, "status")
+
+	const rounds = 300
+	stop := make(chan struct{})
+	var noise sync.WaitGroup
+	for range 3 {
+		noise.Add(1)
+		go func() {
+			defer noise.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				app.SourceConnected("acars")
+				app.SourceDisconnected("acars")
+			}
+		}()
+	}
+	// The run state changes one step at a time; the number in the path is the step.
+	go func() {
+		for i := 1; i <= rounds; i++ {
+			host.Fail("f"+strconv.Itoa(i), nil, errors.New("x"))
+		}
+		close(stop)
+	}()
+	last := 0
+	timeout := time.After(30 * time.Second)
+	for last < rounds {
+		select {
+		case ev, ok := <-events:
+			if !ok {
+				t.Fatal("the stream ended")
+			}
+			if ev.name != "status" {
+				continue
+			}
+			var s app.Status
+			if err := json.Unmarshal([]byte(ev.data), &s); err != nil {
+				t.Fatal(err)
+			}
+			if len(s.Run.Lines) == 0 {
+				continue
+			}
+			n, _ := strconv.Atoi(strings.TrimPrefix(strings.Fields(s.Run.Lines[0])[1], "f"))
+			if n < last {
+				t.Fatalf("status %d was published after status %d", n, last)
+			}
+			last = n
+		case <-timeout:
+			t.Fatalf("the last status never came: at %d of %d", last, rounds)
+		}
+	}
+	noise.Wait()
 }

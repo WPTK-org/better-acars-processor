@@ -216,3 +216,31 @@ test("a button whose action ends while the group is on is on again", async () =>
   assert.equal(b.disabled, false);
   assert.equal(b.getAttribute("aria-busy"), null);
 });
+
+/** The icons an element draws, by name, and whether any element in it is of class cls. */
+const marksOf = (el) => (el.nodeType === 1 ? [...(el.tagName === "use" ? [el.getAttribute("href").split("#i-")[1]] : []), ...el.children.flatMap(marksOf)] : []);
+const hasClass = (el, cls) => el.nodeType === 1 && (el.className.split(/\s+/).includes(cls) || el.children.some((c) => hasClass(c, cls)));
+
+test("a connecting source is drawn with the neutral mark and never as down, on the Settings line and the top bar", async () => {
+  const { sourceState } = await import("../assets/js/ui/settings.js");
+  const { topbar } = await import("../assets/js/shell.js");
+  const src = (state) => ({ key: "ACARS", name: "acars", state, received: 0 });
+  const line = sourceState(src("connecting"));
+  assert.equal(visibleText(line), "Connecting");
+  assert.deepEqual(marksOf(line), ["minus"]);
+  assert.ok(!hasClass(line, "ui-bad"), "connecting is not drawn as down");
+  // The same words with the alert mark for a source that is down, so the check above can fail.
+  const down = sourceState(src("disconnected"));
+  assert.deepEqual(marksOf(down), ["alert"]);
+  assert.ok(hasClass(down, "ui-bad"));
+
+  const bar = topbar("pipeline");
+  bar.setStatus({ kind: "sources", up: [], connecting: ["ACARS"], down: [] });
+  const status = bar.querySelector(".ui-topbar-status");
+  assert.equal(visibleText(status), "ACARS connecting");
+  assert.deepEqual(marksOf(status), ["info"]);
+  assert.ok(!hasClass(status, "ui-bad"), "connecting is not drawn as down in the bar");
+  bar.setStatus({ kind: "sources", up: [], connecting: [], down: ["ACARS"] });
+  assert.ok(hasClass(status, "ui-bad"));
+  assert.deepEqual(marksOf(status), ["alert"]);
+});

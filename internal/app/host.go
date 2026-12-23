@@ -56,8 +56,6 @@ type HostOptions struct {
 // starts and stops a Runner, so a new config can be applied while the server
 // goes on answering.
 type Host struct {
-	// news is what the Host has not yet published of its sources.
-	news sourceNews
 	opts HostOptions
 
 	// life is held by Start and Stop from beginning to end, so a Stop waits
@@ -94,6 +92,13 @@ type Host struct {
 	// The records of every run, and the streams that follow the Host.
 	records *RecordStore
 	hub     *eventHub
+	// news is what the Host has not yet published of its sources and of its own
+	// changes.
+	news sourceNews
+	// pubMu makes reading the status and sending it one step; lastPublished is
+	// what was sent last, under it.
+	pubMu         sync.Mutex
+	lastPublished []byte
 
 	// The draft, the probe of the config folder and what goes with them.
 	files configFiles
