@@ -531,9 +531,9 @@ Steps:
                 ManagedIdentityResourceID: ""
                 # The token file of azure-workload-identity. Unset means AZURE_FEDERATED_TOKEN_FILE, which AKS sets. A relative path starts at the config file's folder.
                 FederatedTokenFile: ""
-                # What the token is for. Unset means https://ai.azure.com/.default, or the Cognitive Services scope of a government or China Cloud.
+                # What the token is for: https://ai.azure.com/.default or https://cognitiveservices.azure.com/.default (or its .us or .cn form). Unset means the first, or the Cognitive Services scope of a government or China Cloud.
                 Scope: ""
-                # Which Azure the resource and the sign-in are in. Unset means public.
+                # Which Azure the resource and the sign-in are in. Unset means public, except that azure-workload-identity and azure-default sign in where AZURE_AUTHORITY_HOST says, if it is set.
                 Cloud: ""
             # Your criteria or instructions for the model. More detail is better.
             UserPrompt: Does this message talk about coffee makers or lavatories (shorthand LAV is sometimes used)?
@@ -1055,9 +1055,9 @@ Steps:
                 ManagedIdentityResourceID: ""
                 # The token file of azure-workload-identity. Unset means AZURE_FEDERATED_TOKEN_FILE, which AKS sets. A relative path starts at the config file's folder.
                 FederatedTokenFile: ""
-                # What the token is for. Unset means https://ai.azure.com/.default, or the Cognitive Services scope of a government or China Cloud.
+                # What the token is for: https://ai.azure.com/.default or https://cognitiveservices.azure.com/.default (or its .us or .cn form). Unset means the first, or the Cognitive Services scope of a government or China Cloud.
                 Scope: ""
-                # Which Azure the resource and the sign-in are in. Unset means public.
+                # Which Azure the resource and the sign-in are in. Unset means public, except that azure-workload-identity and azure-default sign in where AZURE_AUTHORITY_HOST says, if it is set.
                 Cloud: ""
             # Your criteria or instructions for the model. More detail is better.
             UserPrompt: Does this message talk about coffee makers or lavatories (shorthand LAV is sometimes used)?

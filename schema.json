@@ -2971,7 +2971,7 @@
         },
         "Scope": {
           "type": "string",
-          "description": "What the token is for. Unset means https://ai.azure.com/.default, or the Cognitive Services scope of a government or China Cloud.",
+          "description": "What the token is for: https://ai.azure.com/.default or https://cognitiveservices.azure.com/.default (or its .us or .cn form). Unset means the first, or the Cognitive Services scope of a government or China Cloud.",
           "examples": [
             "https://cognitiveservices.azure.com/.default"
           ]
@@ -2984,7 +2984,7 @@
             "usgovernment",
             "china"
           ],
-          "description": "Which Azure the resource and the sign-in are in. Unset means public."
+          "description": "Which Azure the resource and the sign-in are in. Unset means public, except that azure-workload-identity and azure-default sign in where AZURE_AUTHORITY_HOST says, if it is set."
         }
       },
       "additionalProperties": false,
