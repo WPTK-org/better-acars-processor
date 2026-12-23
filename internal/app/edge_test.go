@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
@@ -129,7 +130,7 @@ func TestHostAllowlistWhenSetupBlocked(t *testing.T) {
 
 func TestSecFetchSiteOnGets(t *testing.T) {
 	e, cookie := signedInEnv(t)
-	for _, path := range []string{"/api/messages", "/events", "/api/access", "/api/session"} {
+	for _, path := range []string{"/api/messages", "/api/events", "/api/status", "/api/access", "/api/session"} {
 		for site, want := range map[string]int{"cross-site": 403, "same-site": 403, "bogus": 403, "same-origin": 0, "none": 0, "": 0} {
 			w := e.do("GET", path, nil, withCookie(cookie), withHeader("Sec-Fetch-Site", site))
 			if want != 0 && (w.Code != want || errorCode(t, w) != "cross_origin") {
@@ -229,7 +230,10 @@ var routeRules = []route{
 	{"GET /healthz", "open"},
 	{"GET /metrics", "metrics"},
 	{"GET /api/messages", "session"},
-	{"GET /events", "session"},
+	{"GET /api/messages/{id}", "session"},
+	{"GET /api/events", "session"},
+	{"GET /api/status", "session"},
+	{"GET /api/schema", "session"},
 	{"GET /api/tracks", "session"},
 	{"GET /api/tracks/{aircraft}", "session"},
 	{"GET /api/config", "session"},
@@ -292,7 +296,7 @@ func registeredRoutes(t *testing.T) []string {
 
 func requestFor(pattern string) (method, path string) {
 	method, path, _ = strings.Cut(pattern, " ")
-	path = strings.NewReplacer("{aircraft}", "N00001", "{path...}", "x/y").Replace(path)
+	path = strings.NewReplacer("{aircraft}", "N00001", "{id}", "m1", "{path...}", "x/y").Replace(path)
 	return method, path
 }
 
@@ -321,7 +325,8 @@ func TestEveryRouteIsDecided(t *testing.T) {
 
 func TestDataRoutesNeedSession(t *testing.T) {
 	e, _ := signedInEnv(t)
-	// No run is attached: an event stream would hold the request open.
+	// /api/events is the only stream in the table; authEnv.do cancels its
+	// request, or the stream would hold the test open.
 	for _, r := range routeRules {
 		method, path := requestFor(r.pattern)
 		anon := e.do(method, path, nil)
@@ -368,13 +373,14 @@ func TestDataRoutesNeedSession(t *testing.T) {
 	}
 }
 
-// The feed's messages and the config are the data: with a session they are
+// The records of messages are the data: with a session they are
 // served, without one the body is only the refusal.
 func TestMessagesBodyOnlyWithSession(t *testing.T) {
 	e, cookie := signedInEnv(t)
-	feed := &app.MessageFeed{}
-	e.host.Attach(&app.Runner{Feed: feed})
-	feed.Publish(map[string]any{"ACARSProcessor.MessageText": "made up text"}, 0, "")
+	trace := core.NewTrace()
+	trace.Begin(core.TraceHead{Tail: "N00001", Text: "made up text"}, nil)
+	trace.OnChange(e.host.Records().Hook(1))
+	trace.EndProcess(time.Millisecond, false)
 	if w := e.do("GET", "/api/messages", nil); strings.Contains(w.Body.String(), "made up") || w.Code != 401 {
 		t.Errorf("without a session: %d %s", w.Code, w.Body)
 	}
@@ -538,7 +544,7 @@ func TestHeadersOnEveryRoute(t *testing.T) {
 		if h.Get("Access-Control-Allow-Origin") != "" {
 			t.Errorf("%s: a CORS header", what)
 		}
-		if strings.HasPrefix(what, "GET /api/") && h.Get("Cache-Control") != "no-store" && !strings.Contains(what, "/events") {
+		if strings.HasPrefix(what, "GET /api/") && h.Get("Cache-Control") != "no-store" {
 			t.Errorf("%s: Cache-Control %q", what, h.Get("Cache-Control"))
 		}
 	}
