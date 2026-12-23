@@ -117,10 +117,8 @@ export function conditions(state, config = null, replay = null) {
   };
   // The program did not come back: the Restarting stage failed, the Run is down, or nothing has answered for 30 s
   // since the Restarting stage (stage 4) began. A process that dies at an earlier stage never began to restart.
-  c.norestart =
-    (!!apply && apply.state === "failed" && apply.stage === 4) ||
-    (!!status && !!status.run && status.run.state === "failed") ||
-    (c.offline && c.applying && apply.stage === 4 && Number.isFinite(stageStarted) && state.now() - stageStarted > NO_RESTART_MS);
+  c.restartLost = c.offline && c.applying && apply.stage === 4 && Number.isFinite(stageStarted) && state.now() - stageStarted > NO_RESTART_MS;
+  c.norestart = (!!apply && apply.state === "failed" && apply.stage === 4) || (!!status && !!status.run && status.run.state === "failed") || c.restartLost;
   if (config) {
     c.draft = !!draft;
     c.nodraft = !draft;

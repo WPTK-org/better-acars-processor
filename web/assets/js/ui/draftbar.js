@@ -23,7 +23,8 @@ const dialogWords = (labels) => words(labels).dialog || {};
  * { labels, on: { review, apply, anyway, restore, reload, discard, cancel, retry, focusProblem } }.
  */
 export function draftBar(form) {
-  const bar = h("section", { class: "ui-draftbar", "aria-label": "Draft", "data-form": form, tabindex: "-1" });
+  // Only one of the two forms is shown at a width (the other is display: none), so the landmark is not exposed twice.
+  const bar = h("section", { class: "ui-draftbar", "data-form": form, tabindex: "-1" });
   const body = h("div", { class: "ui-draftbar-body" });
   bar.append(body);
   bar.hidden = true;
@@ -38,12 +39,21 @@ export function draftBar(form) {
     const why = (key) => (key ? (w.off || {})[key] || "" : "");
     const btn = (cls, text, onclick, o = {}) =>
       h("button", { type: "button", class: "btn" + (cls ? " " + cls : ""), onclick, disabled: o.off ? true : null, "aria-busy": o.busy ? "true" : null, "aria-describedby": o.off && o.describe ? whyId : null }, text);
-    const reasonLine = (key) => (key ? h("p", { class: "caption ui-draftbar-why", id: whyId }, why(key)) : null);
+    // The reason a button is off: kept so the phone row, which draws only its two sides, can show it too.
+    let reasonEl = null;
+    const reasonLine = (key) => {
+      reasonEl = key ? h("p", { class: "caption ui-draftbar-why", id: whyId }, why(key)) : null;
+      return reasonEl;
+    };
+    // Lines under the row on a phone: a note from the job, the file's difference.
+    let noteEl = null;
+    let diffEl = null;
     const savedAt = () =>
       model.draft ? h("span", { class: "caption ui-draftbar-file" }, h("span", { class: "ui-key" }, model.draftFile), w.written, timeEl(model.draft.savedAt, { form: "full" })) : null;
     const countText = () => fill(w.count, { changes: plural(model.changes, "change") });
     const applyButton = (text, primary) => btn(primary ? "btn-primary" : "", text, () => on.apply(model), { off: !!off.apply, describe: true });
 
+    bar.setAttribute("aria-label", w.barLabel || "");
     bar.dataset.state = model.state;
     bar.setAttribute("aria-busy", model.state === "applying" ? "true" : "false");
     bar.hidden = false;
@@ -52,8 +62,15 @@ export function draftBar(form) {
     let right = [];
 
     const status = (text, o = {}) => h("p", { class: "ui-draftbar-status" + (o.bad ? " ui-bad" : ""), role: o.alert ? "alert" : null }, o.icon ? mark(o.icon) : null, text);
-    const panel = (text, lines) =>
-      h("div", { class: "ui-draftbar-fail", role: "alert" }, h("p", { class: "ui-bad" }, icon("alert"), text), lines && lines.length ? h("pre", { class: "code ui-checklines" }, lines.join("\n")) : null);
+    // The program's lines under a headline: the check's lines as they are (a code block), or sentences of a failed job as
+    // paragraphs ("... Nothing was changed.").
+    const panel = (text, lines, sentences) =>
+      h(
+        "div",
+        { class: "ui-draftbar-fail", role: "alert" },
+        h("p", { class: "ui-bad" }, icon("alert"), text),
+        lines && lines.length ? (sentences ? lines.map((l) => h("p", null, l)) : h("pre", { class: "code ui-checklines" }, lines.join("\n"))) : null,
+      );
     const reviewButton = (primary) => btn("ui-review-btn" + (primary ? " btn-primary" : ""), w.review, () => on.review(model), { off: !!off.review });
     const problemsEl = () => problemList(model.problems, labels, on.focusProblem);
     const retryWords = { apply: w.applyAnyway, restore: w.restoreAnyway, reload: w.reloadAnyway };
@@ -63,7 +80,7 @@ export function draftBar(form) {
       case "nodraft": {
         const started = model.runStartedAt;
         const line = started ? status([w.running, timeEl(started, { form: "full" })]) : null;
-        if (!line) bar.hidden = true;
+        if (!line && !model.failure) bar.hidden = true;
         parts.push(line);
         left = line;
         break;
@@ -120,7 +137,10 @@ export function draftBar(form) {
         if (model.refused) right.unshift(btn("", w.cancel, () => on.cancel(model)));
         left = status(fill(w.filechanged, { file }), { icon: "alert", alert: true });
         parts.push(left, h("p", { class: "caption" }, w.filechangedLoad), h("div", { class: "ui-draftbar-actions" }, right), reasonLine(off.reload || off.apply));
-        if (model.diff && model.diff.length && form === "desktop") parts.push(h("details", { class: "ui-diff" }, h("summary", null, w.diff), h("pre", { class: "code ui-checklines" }, model.diff.join("\n"))));
+        if (model.diff && model.diff.length) {
+          diffEl = h("details", { class: "ui-diff" }, h("summary", null, w.diff), h("pre", { class: "code ui-checklines" }, model.diff.join("\n")));
+          parts.push(diffEl);
+        }
         break;
       }
       case "revconflict": {
@@ -155,13 +175,15 @@ export function draftBar(form) {
         left = since(model.at, text);
         const restore = kind === "apply" && model.canRestore ? btn("", w.restore, () => on.restore(model), { off: !!off.restore, describe: true }) : null;
         right = restore ? [restore] : [];
-        parts.push(left, restore ? h("div", { class: "ui-draftbar-actions" }, restore) : null, reasonLine(restore ? off.restore : ""));
+        // What the program said when it finished: how many waiting sends the restart dropped.
+        noteEl = model.lines && model.lines.length ? h("p", { class: "caption ui-draftbar-note" }, model.lines.join(" ")) : null;
+        parts.push(left, restore ? h("div", { class: "ui-draftbar-actions" }, restore) : null, noteEl, reasonLine(restore ? off.restore : ""));
         break;
       }
       case "applyfailed": {
         right = [btn("btn-primary", w.applyAgain, () => on.apply(model), { off: !!off.apply, describe: true })];
         left = h("p", { class: "ui-draftbar-status ui-bad" }, icon("alert"), w.applyfailed);
-        parts.push(h("div", { class: "ui-draftbar-summary" }, h("span", { class: "ui-draftbar-count" }, countText()), savedAt(), reviewButton(false)), h("div", { class: "ui-draftbar-actions" }, right), panel(w.applyfailed, model.lines), reasonLine(off.apply));
+        parts.push(h("div", { class: "ui-draftbar-summary" }, h("span", { class: "ui-draftbar-count" }, countText()), savedAt(), reviewButton(false)), h("div", { class: "ui-draftbar-actions" }, right), panel(w.applyfailed, model.lines, true), reasonLine(off.apply));
         break;
       }
       case "norestart": {
@@ -171,7 +193,10 @@ export function draftBar(form) {
         const load = btn(restore ? "" : "btn-primary", w.loadFile, () => on.reload(model), { off: !!off.reload, describe: true });
         right = [restore, load].filter(Boolean);
         parts.push(left, h("div", { class: "ui-draftbar-actions" }, right), reasonLine(off.restore || off.reload));
-        if (model.lines && model.lines.length && form === "desktop") parts.push(h("pre", { class: "code ui-checklines ui-draftbar-lines" }, model.lines.join("\n")));
+        if (model.lines && model.lines.length) {
+          noteEl = h("div", { class: "ui-draftbar-lines" }, model.lines.map((l) => h("p", null, l)));
+          parts.push(noteEl);
+        }
         break;
       }
       case "readonly": {
@@ -184,13 +209,22 @@ export function draftBar(form) {
         bar.hidden = true;
     }
 
+    // A refusal no state owns (a 400, 413, 422 or 500, a read-only answer): visible words, beside the announcement.
+    const failureEl = model.failure
+      ? h("div", { class: "ui-draftbar-fail", role: "alert" }, h("p", { class: "ui-bad" }, icon("alert"), model.failure), h("div", { class: "ui-draftbar-actions" }, btn("btn-quiet", w.dismiss, () => on.cancel(model))))
+      : null;
+    if (failureEl) parts.push(failureEl);
     if (form === "phone") {
-      if (model.state === "nodraft") {
-        bar.hidden = true;
+      if (bar.hidden) {
         body.replaceChildren();
         return;
       }
-      body.replaceChildren(h("div", { class: "ui-draftbar-row" }, left, h("div", { class: "ui-draftbar-actions" }, right)));
+      // The program's lines of a failure sit under the row, as they do on a desktop.
+      if (!noteEl && model.lines && model.lines.length && ["applyfailed", "checkfailed", "draftunparsed"].includes(model.state)) {
+        noteEl = h("div", { class: "ui-draftbar-lines" }, model.lines.map((l) => h("p", null, l)));
+      }
+      const row = left || right.length ? h("div", { class: "ui-draftbar-row" }, left, h("div", { class: "ui-draftbar-actions" }, right)) : null;
+      body.replaceChildren(...[row, reasonEl, noteEl, diffEl, failureEl].filter(Boolean));
       return;
     }
     body.replaceChildren(...parts.filter(Boolean));
@@ -259,7 +293,7 @@ export function reviewDialog(model, groups, ctx) {
               "div",
               { id: rowId },
               h("span", { class: "ui-change-label" }, r.label),
-              h("span", { class: "ui-change-vals" }, h("span", { class: "muted" }, d.running), r.running, " ", h("span", { "aria-hidden": "true" }, "→"), vh(", "), " ", h("span", { class: "muted" }, d.draft), h("strong", null, r.draft)),
+              h("span", { class: "ui-change-vals" }, h("span", { class: "muted" }, d.running), r.running, " ", h("span", { "aria-hidden": "true" }, d.arrow), vh(", "), " ", h("span", { class: "muted" }, d.draft), h("strong", null, r.draft)),
             ),
             h("button", { type: "button", class: "btn btn-quiet", disabled: model.off.revert ? true : null, "aria-describedby": rowId, title: why(model.off.revert) || null, onclick: () => on.revert(r) }, icon("undo"), w.revert),
           );
@@ -348,9 +382,13 @@ export function mountDraftBar(deps) {
   let lastKey = "";
   let lastState = "";
   let timer = null;
+  let cfgSeq = 0; // moves on with every answer the page gives and every request for the config, so a slow answer is dropped
+  let started = false;
+  const undo = []; // what destroy() lets go of
 
-  const fail = (text) => {
-    refusal = null;
+  // A refusal that no state of the bar owns: visible words in the bar, and the announcement as a second channel.
+  const failed = (kind, text) => {
+    refusal = { kind, code: "failed", text };
     announce(text);
   };
 
@@ -361,8 +399,13 @@ export function mountDraftBar(deps) {
       if (!desktop.isConnected || !wide.matches) return;
       document.documentElement.style.setProperty("--ui-bottom-h", (desktop.hidden ? 0 : desktop.offsetHeight) + "px");
     };
-    new globalThis.ResizeObserver(measure).observe(desktop);
+    const watcher = new globalThis.ResizeObserver(measure);
+    watcher.observe(desktop);
     wide.addEventListener("change", measure);
+    undo.push(() => {
+      watcher.disconnect();
+      wide.removeEventListener("change", measure);
+    });
   }
 
   const problems = () => (owner && owner.problems ? owner.problems() : []);
@@ -385,7 +428,7 @@ export function mountDraftBar(deps) {
     if (state.status && state.status.timezone) setZone(state.status.timezone);
     const m = model();
     m.runStartedAt = runStartedAt();
-    const key = JSON.stringify([m.state, m.changes, m.draft && [m.draft.rev, m.draft.savedAt], m.job && [m.job.id, m.job.state, m.job.stage], m.seconds, m.off, m.problems, m.reason, m.count, m.diff, m.lines, m.offline, m.canRestore, m.runStartedAt, m.at, m.retry, m.replayRunning, m.file]);
+    const key = JSON.stringify([m.state, m.changes, m.draft && [m.draft.rev, m.draft.savedAt], m.job && [m.job.id, m.job.state, m.job.stage], m.stage === 4 ? m.seconds : 0, m.failure, m.off, m.problems, m.reason, m.count, m.diff, m.lines, m.offline, m.canRestore, m.runStartedAt, m.at, m.retry, m.replayRunning, m.file]);
     syncTimer(m);
     if (key === lastKey) return;
     lastKey = key;
@@ -398,7 +441,7 @@ export function mountDraftBar(deps) {
       if (!target.hidden) target.focus({ preventScroll: true });
     }
     if (lastState !== m.state) {
-      const said = words(labels).say;
+      const said = words(labels).say || {};
       if (lastState === "applying" && m.state === "applied") announce(said[m.kind === "restore" ? "restored" : m.kind === "reload" ? "reloaded" : "applied"]);
       else if (lastState === "applying" && (m.state === "applyfailed" || m.state === "norestart" || m.state === "checkfailed")) announce(said.failed);
       lastState = m.state;
@@ -418,11 +461,15 @@ export function mountDraftBar(deps) {
   // ---- Loading ----
 
   async function loadConfig() {
+    const mine = ++cfgSeq;
+    let next;
     try {
-      cfg = await api.config();
+      next = await api.config();
     } catch {
       return; // the page says the program does not answer
     }
+    if (mine !== cfgSeq) return; // something newer was said while this was on its way
+    cfg = next;
     render();
   }
 
@@ -438,20 +485,21 @@ export function mountDraftBar(deps) {
   };
 
   async function run(kind, flags = {}) {
-    await settle();
-    if (kind === "apply" && !(cfg && cfg.draft)) return;
-    refusal = null;
+    if (submitting) return; // a second click or Enter while the first request is on its way
     submitting = kind;
-    render();
     try {
-      const answer = kind === "apply" ? await api.apply(cfg.draft.rev, flags) : kind === "restore" ? await api.restore(flags) : await api.reload(flags);
-      job = newerJob(job, answer.apply);
-      submitting = null;
-      announce(words(labels).say.applying);
+      await settle();
+      if (kind === "apply" && !(cfg && cfg.draft)) return;
+      refusal = null;
       render();
+      const answer = kind === "apply" ? await api.apply(cfg.draft.rev, flags) : kind === "restore" ? await api.restore(flags) : await api.reload(flags);
+      job = newerJob(job, answer && answer.apply);
+      announce((words(labels).say || {}).applying);
     } catch (err) {
       submitting = null;
       await refused(kind, flags, err);
+    } finally {
+      submitting = null;
       render();
     }
   }
@@ -463,6 +511,7 @@ export function mountDraftBar(deps) {
       case "rev":
         // The draft changed in another tab: take the new one, and let the person look before applying it.
         if (err.draft !== undefined) setDraft(err.draft);
+        else await loadConfig();
         refusal = { kind, code: "rev", flags };
         return;
       case "file_changed":
@@ -479,15 +528,15 @@ export function mountDraftBar(deps) {
         await store.refreshStatus({ timeoutMs: 4000 });
         return;
       case "no_draft":
-        announce(w.noDraft);
         await loadConfig();
+        failed(kind, w.noDraft);
         return;
       case "no_previous":
-        announce(w.noPrevious);
         await store.refreshStatus({ timeoutMs: 4000 });
+        failed(kind, w.noPrevious);
         return;
       default:
-        fail(fill(w.failed, { message: err.message }));
+        failed(kind, fill(w.failed, { message: err.message }));
     }
   }
 
@@ -510,7 +559,8 @@ export function mountDraftBar(deps) {
     revert: (row) => revert(row),
     focusProblem: (p) => {
       if (owner && owner.focus) owner.focus(p);
-      else globalThis.location.assign("/pipeline?step=" + encodeURIComponent(p.stepId || ""));
+      else if (p.stepId) globalThis.location.assign("/pipeline?step=" + encodeURIComponent(p.stepId));
+      else review(document.activeElement); // a value outside any step has no page to go to: Review lists it
     },
   };
 
@@ -536,7 +586,8 @@ export function mountDraftBar(deps) {
     document.body.append(dlg);
     dlg.addEventListener("close", () => {
       dlg.remove();
-      if (dialog === dlg) dialog = null;
+      if (dialog !== dlg) return; // another dialog took its place: focus belongs to that one
+      dialog = null;
       if (opener && opener.isConnected && !opener.disabled) opener.focus();
       else {
         const target = isPhone() ? mobile : desktop;
@@ -575,7 +626,10 @@ export function mountDraftBar(deps) {
         if (err.draft !== undefined) setDraft(err.draft);
         refusal = { kind: "apply", code: "rev", flags: {} };
       } else if (!(err instanceof ApiError)) throw err;
-      else announce(fill(words(labels).failed, { message: err.message }));
+      else {
+        failed("apply", fill(words(labels).failed, { message: err.message }));
+        render();
+      }
     }
   }
 
@@ -587,9 +641,18 @@ export function mountDraftBar(deps) {
         await api.draftDelete(cfg && cfg.draft ? cfg.draft.rev : "");
       } catch (err) {
         if (!(err instanceof ApiError)) throw err;
-        if (err.code === "rev" && err.draft !== undefined) setDraft(err.draft);
-        else if (err.code !== "no_draft") {
-          announce(fill(words(labels).failed, { message: err.message }));
+        if (err.code === "rev") {
+          // The draft in the file is a newer one than the page had: show it, and discard nothing.
+          if (err.draft !== undefined) setDraft(err.draft);
+          else await loadConfig();
+          if (dialog) dialog.close();
+          failed("discard", dialogWords(labels).discardConflict);
+          render();
+          return;
+        }
+        if (err.code !== "no_draft") {
+          failed("discard", fill(words(labels).failed, { message: err.message }));
+          render();
           return;
         }
       }
@@ -608,7 +671,10 @@ export function mountDraftBar(deps) {
   // ---- What the page tells the bar ----
 
   function setConfig(next) {
-    cfg = next;
+    cfgSeq++;
+    // The page goes on changing its own object (noteDraft sets its draft); the bar keeps a copy, so a draft handed to
+    // setDraft afterwards is seen as new.
+    cfg = next ? { ...next } : next;
     refusal = refusal && refusal.code === "rev" ? null : refusal;
     render();
   }
@@ -616,17 +682,18 @@ export function mountDraftBar(deps) {
   function setDraft(draft) {
     if (!cfg) return;
     if ((draft && cfg.draft && draft.rev === cfg.draft.rev && draft.savedAt === cfg.draft.savedAt) || (!draft && !cfg.draft)) return;
+    cfgSeq++;
     cfg = { ...cfg, draft: draft || null };
     // A refusal belongs to the draft it was made on.
     if (refusal && refusal.code !== "rev") refusal = null;
     render();
   }
 
-  store.subscribe(() => render());
-  store.on("draft", (data) => {
+  undo.push(store.subscribe(() => render()));
+  undo.push(store.on("draft", (data) => {
     if (data) setDraft(data.draft || null);
-  });
-  store.on("apply", (data) => {
+  }));
+  undo.push(store.on("apply", (data) => {
     if (!data || !data.apply) return;
     job = newerJob(job, data.apply);
     if (data.apply.state !== "running") {
@@ -638,21 +705,30 @@ export function mountDraftBar(deps) {
       store.refreshStatus({ timeoutMs: 4000 });
     }
     render();
-  });
-  store.on("resync", () => {
+  }));
+  undo.push(store.on("resync", () => {
     if (!owner) loadConfig();
-  });
+  }));
+  let gone = false;
   loadLabels().then((l) => {
+    if (gone) return;
     labels = l;
     render();
   });
-  // The first config, for a page that does not edit the draft; a page that does attaches before the status is known.
+  // The first config, for a page that does not edit the draft; a page that does attaches before the status is known. One
+  // trigger: whichever of the two comes first.
+  const begin = () => {
+    if (started || owner || gone) return;
+    started = true;
+    loadConfig();
+  };
   const first = store.subscribe((state) => {
     if (!state.status) return;
     first();
-    if (!owner) loadConfig();
+    begin();
   });
-  if (store.getState().status) setTimeout(() => owner || loadConfig(), 0);
+  undo.push(first);
+  if (store.getState().status) setTimeout(begin, 0);
 
   return {
     attach(page) {
@@ -661,6 +737,18 @@ export function mountDraftBar(deps) {
     setConfig,
     setDraft,
     refresh: render,
+    /** Lets go of everything the bar holds: the subscriptions, the tick, the observers and its two elements. */
+    destroy() {
+      gone = true;
+      cfgSeq++;
+      clearInterval(timer);
+      timer = null;
+      for (const fn of undo.splice(0)) fn();
+      desktop.remove();
+      mobile.remove();
+      if (dialog) dialog.remove();
+      dialog = null;
+    },
     get model() {
       return model();
     },

@@ -27,7 +27,7 @@ import sys
 import tempfile
 import time
 import urllib.request
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from urllib.parse import quote
 
@@ -907,13 +907,29 @@ def make_read_only(folder):
     says so rather than passing on a writable folder."""
     folder = Path(folder)
     if os.name == "nt":
-        user = os.environ.get("USERNAME", "")
-        subprocess.run(["icacls", str(folder), "/deny", f"{user}:(OI)(CI)(WD,AD)"], check=True, capture_output=True)
-        undo = lambda: subprocess.run(["icacls", str(folder), "/remove:d", user], check=False, capture_output=True)
+        # The user's SID, not a name that may be empty or another account's: the second field of `whoami /user /fo csv`.
+        who = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True)
+        fields = who.stdout.strip().split(",")
+        if who.returncode != 0 or len(fields) < 2:
+            raise RuntimeError("could not read the user's SID: " + (who.stderr.strip() or who.stdout.strip()))
+        user = "*" + fields[1].strip('"')
+        deny = subprocess.run(["icacls", str(folder), "/deny", f"{user}:(OI)(CI)(WD,AD)"], capture_output=True, text=True)
+        if deny.returncode != 0:
+            raise RuntimeError("icacls could not make the folder read-only: " + (deny.stderr.strip() or deny.stdout.strip()))
+
+        def undo():
+            back = subprocess.run(["icacls", str(folder), "/remove:d", user], capture_output=True, text=True)
+            if back.returncode != 0:
+                print(f"warning: the folder {folder} is still read-only for this user: {back.stderr.strip() or back.stdout.strip()}", file=sys.stderr)
     else:
         mode = folder.stat().st_mode
         folder.chmod(0o555)
-        undo = lambda: folder.chmod(mode)
+
+        def undo():
+            try:
+                folder.chmod(mode)
+            except OSError as err:
+                print(f"warning: the folder {folder} is still read-only: {err}", file=sys.stderr)
     try:
         (folder / ".probe").write_text("x")
     except OSError:
@@ -924,14 +940,40 @@ def make_read_only(folder):
 
 
 STAGE_WORDS = ["Checking draft", "Keeping previous", "Replacing config", "Restarting"]
-# Watches the desktop bar and records the text of everything drawn into it, so that stages that pass quickly are all seen.
-WATCH_BAR_JS = r"""
+# Scrolls to the foot of the page, focuses the last control in the main part and says where its bottom edge is next to the
+# top edge of the bar: [control bottom, bar top, number of controls].
+FOCUS_LAST_JS = r"""
+(sel) => {
+  window.scrollTo(0, document.documentElement.scrollHeight);
+  const items = [...document.querySelectorAll('#main a[href], #main button:not([disabled]), #main input:not([disabled]), #main textarea, #main select, #main summary')]
+    .filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden');
+  const last = items[items.length - 1];
+  if (!last) return null;
+  last.focus();
+  const r = last.getBoundingClientRect();
+  const b = document.querySelector(sel).getBoundingClientRect();
+  return [Math.round(r.bottom), Math.round(b.top), items.length];
+}
+"""
+
+# Records the program's own "apply" events as the page receives them: the state, the stage and the stage's name. The
+# stages are read from these, not from what the bar happened to draw between two frames, so a stage that passes quickly
+# is still seen.
+WATCH_STAGES_JS = r"""
 () => {
-  window.__bar = [];
-  const bar = document.querySelector('.ui-draftbar[data-form="desktop"]');
-  new MutationObserver((records) => {
-    for (const r of records) for (const n of r.addedNodes) window.__bar.push(bar.dataset.state + '|' + (n.textContent || ''));
-  }).observe(bar, { childList: true, subtree: true });
+  window.__stages = [];
+  const add = EventSource.prototype.addEventListener;
+  EventSource.prototype.addEventListener = function (type, fn, ...rest) {
+    if (type === "apply") {
+      add.call(this, type, (e) => {
+        try {
+          const j = JSON.parse(e.data).apply;
+          window.__stages.push([j.state, j.stage, (j.stages || [])[j.stage - 1] || ""]);
+        } catch (err) { /* a broken line is not an event */ }
+      });
+    }
+    return add.call(this, type, fn, ...rest);
+  };
 }
 """
 
@@ -951,6 +993,7 @@ def check_apply(h):
     try:
         with other.context() as (ctx, watch):
             page = ctx.new_page()
+            page.add_init_script("(" + WATCH_STAGES_JS.strip() + ")()")
             page.goto(other.base + "/pipeline")
             page.get_by_role("heading", name="No steps yet").wait_for()
             page.locator(bar + " .ui-draftbar-status").wait_for()
@@ -959,7 +1002,7 @@ def check_apply(h):
             page.get_by_role("dialog").get_by_role("button", name=re.compile(r"^Webhook\b")).click()
             page.get_by_label("Webhook address", exact=True).fill(address)
             page.locator(bar + '[data-state="draft"]').wait_for()
-            page.wait_for_timeout(900)
+            until(page, "document.querySelector('.ui-draftbar[data-form=desktop]').innerText.includes('written')", 5000)
             text = page.locator(bar).inner_text()
             h.check(area, "a draft shows its count of changes, its file and when it was written", "Draft \u00b7 1 change" in text and "config.draft.yaml" in text and "written" in text and "UTC" in text, text)
             primaries = page.locator(bar + " .btn-primary")
@@ -988,15 +1031,16 @@ def check_apply(h):
             page.keyboard.press("Tab")
             focused = page.evaluate("document.activeElement.textContent")
             h.check(area, "Tab from Review changes reaches Apply draft", focused == "Apply draft", focused)
-            page.evaluate(WATCH_BAR_JS)
             page.keyboard.press("Enter")
             page.locator(bar + '[data-state="applied"]').wait_for(timeout=40000)
-            joined = " ## ".join(page.evaluate("window.__bar"))
-            order = [joined.find(f"{name} \u00b7 {n} of 4") for n, name in enumerate(STAGE_WORDS, 1)]
-            h.check(area, "Apply walks the four stages in order, named, and ends Applied", all(i >= 0 for i in order) and order == sorted(order), joined[:600])
+            events = page.evaluate("window.__stages")
+            seen = [e[1] for e in events]
+            names = {e[1]: e[2] for e in events}
+            h.check(area, "Apply walks the four stages in order, named, and ends done",
+                    seen == sorted(seen) and set(seen) == {1, 2, 3, 4} and [names.get(n) for n in (1, 2, 3, 4)] == STAGE_WORDS and events[-1][0] == "done", str(events))
             shown = page.locator(bar).inner_text()
             h.check(area, "the bar says Applied 1 change with the time it has run since, and offers Restore previous", re.search(r"Applied 1 change\. Running since\s+\S+ UTC", shown) is not None and page.get_by_role("button", name="Restore previous").count() >= 1, shown)
-            h.check(area, "focus is on the bar when the job ends, not lost", page.evaluate("document.activeElement.classList.contains('ui-draftbar')"))
+            h.check(area, "focus is on the bar when the job ends, not lost", until(page, "document.activeElement.classList.contains('ui-draftbar')", 3000))
             h.check(area, "the new config is on disk, and the old one is kept as config.previous.yaml", "Webhook" in config.read_text(encoding="utf-8") and previous.exists() and previous.read_text(encoding="utf-8") == original and not draft.exists())
             h.shot(page, "apply-applied")
 
@@ -1005,23 +1049,44 @@ def check_apply(h):
             page.get_by_text("Restored the previous config").first.wait_for(timeout=40000)
             h.check(area, "Restore previous brings the earlier config back", config.read_text(encoding="utf-8") == original)
             page.get_by_role("heading", name="No steps yet").wait_for(timeout=10000)
-            h.check(area, "after Restore the Pipeline page shows the earlier steps (none)", True)
+            h.check(area, "after Restore the Pipeline page shows the earlier steps (none): no step row is left", page.locator(".ui-step").count() == 0, str(page.locator(".ui-step").count()))
 
-            # A file changed outside the interface: the bar says so and loads it.
-            config.write_text(original + "\n# edited outside the interface\n", encoding="utf-8")
+            # A file changed outside the interface, with no draft: the bar says so and offers to load it, and only that.
+            edited = original + "\n# edited outside the interface\n"
+            config.write_text(edited, encoding="utf-8")
             page.reload()
             page.get_by_text("was changed outside the interface").first.wait_for(timeout=15000)
-            h.check(area, "a config.yaml changed outside the interface is named, with Load the file on disk", page.get_by_role("button", name="Load the file on disk").count() >= 1)
+            h.check(area, "a config.yaml changed outside the interface is named, with Load the file on disk and no Apply", page.get_by_role("button", name="Load the file on disk").count() >= 1 and page.locator(bar).get_by_role("button", name=re.compile("^Apply")).count() == 0, page.locator(bar).inner_text())
+            kept = previous.read_bytes()
             page.get_by_role("button", name="Load the file on disk").first.click()
             page.get_by_text("Loaded config.yaml").first.wait_for(timeout=40000)
-            h.check(area, "Load the file on disk runs the file as it is, and the bar says so", True)
+            h.check(area, "Load the file on disk runs the file as it is: the file is as the outside edit left it, nothing else was written",
+                    config.read_text(encoding="utf-8") == edited and not draft.exists() and previous.read_bytes() == kept, str(config.read_text(encoding="utf-8")[-60:]))
+
+            # The same with a draft: Load the file on disk and Apply anyway, never a plain Apply.
+            running = ctx.request.get(other.base + "/api/config").json()["running"]["rev"]
+            made = ctx.request.post(other.base + "/api/draft/ops", data={"rev": running, "ops": [{"op": "insertStep", "index": 0, "step": {"Send": {"Webhook": {"URL": address}}}}]})
+            h.check(area, "a draft can be made through the API beside a changed file", made.status == 200, str(made.status))
+            config.write_text(edited + "# edited again\n", encoding="utf-8")
+            page.reload()
+            page.get_by_text("was changed outside the interface").first.wait_for(timeout=15000)
+            shown = [page.locator(bar).get_by_role("button", name=name).count() for name in ("Load the file on disk", "Apply anyway", "Apply draft")]
+            h.check(area, "with a draft the changed file offers Load the file on disk and Apply anyway, and not a plain Apply draft", shown[0] >= 1 and shown[1] >= 1 and shown[2] == 0, str(shown))
+            page.get_by_role("button", name="Load the file on disk").first.click()
+            page.get_by_text("Loaded config.yaml").first.wait_for(timeout=40000)
+            h.check(area, "Load the file on disk leaves the draft as it was and runs the file as it is", draft.exists() and config.read_text(encoding="utf-8").endswith("# edited again\n"))
+            cfg_now = ctx.request.get(other.base + "/api/config").json()
+            gone = ctx.request.delete(other.base + "/api/draft", headers={"If-Match": cfg_now["draft"]["rev"]})
+            h.check(area, "the draft is discarded again for the checks that follow", gone.status in (200, 204) and not draft.exists(), str(gone.status))
 
         # The bar and the dialog in every theme and size, with a draft made through the API.
         with other.context() as (ctx, watch):
             cfg = ctx.request.get(other.base + "/api/config").json()
             answer = ctx.request.post(other.base + "/api/draft/ops", data={"rev": cfg["running"]["rev"], "ops": [{"op": "insertStep", "index": 0, "step": {"Send": {"Webhook": {"URL": address}}}}]})
-            h.check(area, "a draft can be made through the API for the audits", answer.status == 200, str(answer.status))
-        with other.visit(area, "/pipeline", "apply-draft") as opened:
+            made = answer.status == 200
+            h.check(area, "a draft can be made through the API for the audits", made, str(answer.status))
+        # The blocks that follow work on that draft, in this order; without it they would only wait and time out.
+        with (other.visit(area, "/pipeline", "apply-draft") if made else nullcontext([])) as opened:
             for o in opened:
                 form = "phone" if o.phone else "desktop"
                 visible = o.page.locator(f'.ui-draftbar[data-form="{form}"][data-state="draft"]')
@@ -1031,28 +1096,104 @@ def check_apply(h):
                 if not o.phone:
                     fit = o.page.evaluate("(sel) => [parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-bottom-h')), document.querySelector(sel).offsetHeight]", bar)
                     o.check("the page keeps room for the bar, so a focused control is never under it", abs(fit[0] - fit[1]) <= 1 and fit[1] > 0, str(fit))
+                # The last control of the page, focused at the foot of the page, is not under the bar.
+                foot = o.page.evaluate(FOCUS_LAST_JS, ".ui-phonebar" if o.phone else bar)
+                o.check("the last control of the page, focused at its foot, is not covered by the bar", foot is not None and foot[0] <= foot[1] + 1, str(foot))
                 opener = visible.locator(".ui-draftbar-open") if o.phone else visible.locator(".ui-review-btn")
                 opener.click()
                 o.page.locator("dialog.ui-review").wait_for()
                 o.audit("-review")
                 o.page.keyboard.press("Escape")
                 o.page.locator("dialog.ui-review").wait_for(state="detached")
-        # Discard asks first, and takes the draft away.
+        # The bar and the dialog where the page is narrow: 320 px, and 200% zoom (640 px wide at the same device size).
+        for width in ((320, 640) if made else ()):
+            with other.context(size=(width, 700)) as (ctx, watch):
+                page = ctx.new_page()
+                page.goto(other.base + "/pipeline")
+                form = page.locator('.ui-draftbar[data-form="phone"][data-state="draft"]')
+                if not need(h, area, f"at {width} px the draft row is drawn", form):
+                    continue
+                over = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+                h.check(area, f"at {width} px the bar causes no sideways scrolling", over <= 1, f"{over}px")
+                clipped = page.evaluate("(sel) => [...document.querySelectorAll(sel + ' .btn, ' + sel + ' a')].filter((e) => e.getClientRects().length).map((e) => e.getBoundingClientRect()).filter((r) => r.left < -0.5 || r.right > window.innerWidth + 0.5).length", ".ui-draftbar[data-form=phone]")
+                h.check(area, f"at {width} px no control of the bar is clipped", clipped == 0, str(clipped))
+                form.locator(".ui-draftbar-open").click()
+                page.locator("dialog.ui-review").wait_for()
+                box = page.evaluate("(() => { const r = document.querySelector('dialog.ui-review').getBoundingClientRect(); return [r.left, r.right, window.innerWidth, document.documentElement.scrollWidth]; })()")
+                h.check(area, f"at {width} px the Review dialog fits the screen", box[0] >= -0.5 and box[1] <= box[2] + 0.5 and box[3] <= box[2] + 1, str(box))
+                page.keyboard.press("Escape")
+
+        # Discard asks first, with the way back first, and takes the draft away.
+        with (other.context() if made else nullcontext((None, None))) as (ctx, watch):
+            if made:
+                page = ctx.new_page()
+                page.goto(other.base + "/pipeline")
+                page.locator(bar + " .ui-review-btn").click()
+                page.get_by_role("button", name="Discard draft").first.click()
+                confirm = page.locator("dialog.ui-dialog:not(.ui-review)")
+                confirm.wait_for()
+                h.check(area, "Discard draft asks first, naming the changes and the file", "1 change" in confirm.inner_text() and "config.draft.yaml" in confirm.inner_text(), confirm.inner_text())
+                h.check(area, "the confirmation lists Keep draft before Discard draft", confirm.get_by_role("button").all_inner_texts() == ["Keep draft", "Discard draft"], str(confirm.get_by_role("button").all_inner_texts()))
+                confirm.get_by_role("button", name="Keep draft").click()
+                confirm.wait_for(state="detached")
+                h.check(area, "Keep draft leaves the draft and Review as they were", draft.exists() and page.locator("dialog.ui-review").count() == 1)
+                page.get_by_role("button", name="Discard draft").first.click()
+                confirm.wait_for()
+                confirm.get_by_role("button", name="Discard draft").click()
+                page.locator('.ui-draftbar[data-form="desktop"]:not([data-state="draft"])').wait_for()
+                deadline = time.time() + 5
+                while time.time() < deadline and draft.exists():
+                    time.sleep(0.1)
+                # The last job (the file loaded above) is still the program's last word until the next draft is written.
+                h.check(area, "confirming takes the draft file away and the bar no longer shows a draft", not draft.exists() and "Draft" not in page.locator(bar).inner_text(), page.locator(bar).inner_text())
+
+        # Revert, with two changes in the draft: the dialog opens again with focus on a Revert button; with none left, focus is not lost.
         with other.context() as (ctx, watch):
+            running = ctx.request.get(other.base + "/api/config").json()["running"]["rev"]
+            ops = [{"op": "insertStep", "index": 0, "step": {"Send": {"Webhook": {"URL": address}}}}, {"op": "insertStep", "index": 0, "step": {"Send": {"Webhook": {"URL": address + "2"}}}}]
+            two = ctx.request.post(other.base + "/api/draft/ops", data={"rev": running, "ops": ops})
+            h.check(area, "a draft of two changes can be made through the API", two.status == 200, str(two.status))
+            if two.status == 200:
+                page = ctx.new_page()
+                page.goto(other.base + "/pipeline")
+                page.locator(bar + " .ui-review-btn").click()
+                dialog = page.locator("dialog.ui-review")
+                dialog.wait_for()
+                dialog.get_by_role("button", name="Revert").first.click()
+                again = until(page, "!!document.activeElement.closest('dialog.ui-review') && document.activeElement.textContent.includes('Revert')", 5000)
+                h.check(area, "after Revert the dialog shows the rest, with focus on the next Revert", again and dialog.get_by_role("button", name="Revert").count() == 1, dialog.inner_text())
+                dialog.get_by_role("button", name="Revert").first.click()
+                kept = until(page, "document.activeElement !== document.body && !document.querySelector('dialog.ui-review[open]')", 5000)
+                h.check(area, "after the last Revert focus is not lost", kept, page.evaluate("document.activeElement.tagName + ' ' + document.activeElement.className"))
+
+        # Another tab applies a draft while this page is open (no text of this page's own is waiting to be sent): the page
+        # reads the config again and draws it, with focus kept in the list and the same step selected.
+        with other.context() as (ctx, watch):
+            def draft_through_api(index, url):
+                state = ctx.request.get(other.base + "/api/config").json()
+                rev = state["draft"]["rev"] if state.get("draft") else state["running"]["rev"]
+                made = ctx.request.post(other.base + "/api/draft/ops", data={"rev": rev, "ops": [{"op": "insertStep", "index": index, "step": {"Send": {"Webhook": {"URL": url}}}}]})
+                return ctx.request.get(other.base + "/api/config").json()["draft"]["rev"] if made.status == 200 else None
+
+            def apply_through_api(rev):
+                return ctx.request.post(other.base + "/api/apply", data={"rev": rev}).status
+
+            rev = draft_through_api(0, address)
             page = ctx.new_page()
             page.goto(other.base + "/pipeline")
-            page.locator(bar + " .ui-review-btn").click()
-            page.get_by_role("button", name="Discard draft").first.click()
-            confirm = page.locator("dialog.ui-dialog:not(.ui-review)")
-            confirm.wait_for()
-            h.check(area, "Discard draft asks first, naming the changes and the file", "1 change" in confirm.inner_text() and "config.draft.yaml" in confirm.inner_text(), confirm.inner_text())
-            confirm.get_by_role("button", name="Discard draft").click()
-            page.locator('.ui-draftbar[data-form="desktop"]:not([data-state="draft"])').wait_for()
-            deadline = time.time() + 5
-            while time.time() < deadline and draft.exists():
-                time.sleep(0.1)
-            # The last job (the file loaded above) is still the program's last word until the next draft is written.
-            h.check(area, "confirming takes the draft file away and the bar no longer shows a draft", not draft.exists() and "Draft" not in page.locator(bar).inner_text(), page.locator(bar).inner_text())
+            page.locator(bar + '[data-state="draft"]').wait_for()
+            status = apply_through_api(rev) if rev else 0
+            h.check(area, "an Apply made through the API (another tab) is accepted", status in (200, 202), str(status))
+            page.locator(bar + '[data-state="applied"]').wait_for(timeout=40000)
+            h.check(area, "a page that did not make the Apply draws the new steps without a reload", page.locator(".ui-step").count() == 1, str(page.locator(".ui-step").count()))
+            page.locator(".ui-step-btn").first.focus()
+            rev = draft_through_api(1, address + "3")
+            page.locator(bar + '[data-state="draft"]').wait_for()
+            status = apply_through_api(rev) if rev else 0
+            page.locator(bar + '[data-state="applied"]').wait_for(timeout=40000)
+            until(page, "document.querySelectorAll('.ui-step').length === 2", 8000)
+            kept = page.evaluate("[document.querySelectorAll('.ui-step').length, !!document.activeElement.closest('.ui-steps')]")
+            h.check(area, "after another tab's Apply the list is drawn again and focus is still in it", status in (200, 202) and kept == [2, True], str(kept))
     finally:
         other.program.stop()
 
@@ -1068,7 +1209,7 @@ def check_apply(h):
             while time.time() < deadline and not off:
                 page.goto(locked.base + "/pipeline")
                 page.locator(bar).wait_for()
-                page.wait_for_timeout(600)
+                until(page, "document.querySelector('.ui-draftbar[data-form=desktop]').innerText.trim().length > 0", 3000)
                 off = "Editing is off" in page.locator(bar).inner_text()
                 if not off:
                     time.sleep(2)  # the program looks at its folder again every few seconds

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { BAR_STATES, barState, changeRows, checkVerdict, heldProblems, newerJob, pathInfo, revertOp, stageLine, valueWords } from "../assets/js/draftmodel.js";
 import { stepsView } from "../assets/js/model.js";
-import { NO_RESTART_MS } from "../assets/js/store.js";
+import { NO_RESTART_MS, conditions } from "../assets/js/store.js";
 
 const schema = JSON.parse(readFileSync(new URL("../../schema.json", import.meta.url), "utf8"));
 const labels = JSON.parse(readFileSync(new URL("../assets/labels.json", import.meta.url), "utf8"));
@@ -387,8 +387,78 @@ test("every key the bar and the dialog read exists in labels.json", () => {
   const d = labels.draftbar;
   for (const key of [
     "running", "count", "commentsOnly", "written", "review", "apply", "applying", "applyAgain", "applyAnyway", "restoreAnyway", "reloadAnyway", "restore", "loadFile", "discard", "keep",
-    "close", "cancel", "tryAgain", "openReplay", "revert", "stage", "stageSeconds", "applied", "restored", "reloaded", "norestart", "notstarted", "checkfailed", "checkfailedLive",
+    "close", "cancel", "dismiss", "barLabel", "configChanged", "tryAgain", "openReplay", "revert", "stage", "stageSeconds", "applied", "restored", "reloaded", "norestart", "notstarted", "checkfailed", "checkfailedLive",
     "applyfailed", "unparsed", "unusable", "waitingOne", "waitingMany", "filechanged", "diff", "revconflict", "busyReplay", "busyJob", "readonly", "readonlyShort", "noPrevious", "noDraft",
   ]) assert.ok(typeof d[key] === "string" && d[key], key);
   for (const key of ["offline", "job", "replay", "readonly", "problems", "check", "unparsed"]) assert.ok(d.off[key], "off." + key);
+  for (const key of ["notChecked", "arrow", "discardConflict", "discarded", "reverted"]) assert.ok(d.dialog[key], "dialog." + key);
+});
+
+// ---------- Rules that were found missing in review ----------
+
+test("a job that failed in Restarting does not hide a newer draft; a run that is down still does", () => {
+  const failed = job({ stage: 4, state: "failed", lines: ["error: could not start"], endedAt: iso(T0 - 5000) });
+  const newer = configOf(draftOf({ savedAt: iso(T0 - 1000) }));
+  assert.equal(barState({ state: storeState(statusOf({ apply: failed })), config: newer }).state, "draft");
+  assert.equal(barState({ state: storeState(statusOf({ apply: failed })), config: configOf(draftOf({ savedAt: iso(T0 - 9000) })) }).state, "norestart");
+  const down = { id: 2, state: "failed", startedAt: null, mode: "normal", lines: ["error: x"] };
+  assert.equal(barState({ state: storeState(statusOf({ apply: failed, run: down })), config: newer }).state, "norestart");
+});
+
+test("a job the page started counts as applying before any status arrived", () => {
+  const m = barState({ state: storeState(null), config: configOf(), job: job({ stage: 1 }) });
+  assert.equal(m.state, "applying");
+  assert.equal(m.off.apply, "job");
+});
+
+test("a draft written at the very moment the job ended is the draft it applied", () => {
+  const at = iso(T0 - 2000);
+  const done = job({ state: "done", stage: 4, endedAt: at, runningSince: at });
+  assert.equal(barState({ state: storeState(statusOf({ apply: done })), config: configOf(draftOf({ savedAt: at })) }).state, "applied");
+});
+
+test("the one rule for a program that did not come back is the store's: the bar reads conditions.restartLost", () => {
+  const at4 = statusOf({ apply: job({ stage: 4, stageStartedAt: iso(T0 - 31000) }) });
+  const offline = { ...storeState(at4), answering: false };
+  assert.equal(conditions(offline).restartLost, true);
+  assert.equal(barState({ state: offline, config: configOf() }).state, "norestart");
+  // Answering again: neither says it.
+  assert.equal(conditions(storeState(at4)).restartLost, false);
+  assert.equal(barState({ state: storeState(at4), config: configOf() }).state, "applying");
+});
+
+test("the lines of a job that finished are kept for the bar: the dropped waiting sends", () => {
+  const at = iso(T0 - 2000);
+  const done = job({ state: "done", stage: 4, endedAt: at, runningSince: at, lines: ["2 waiting sends were dropped."] });
+  const m = barState({ state: storeState(statusOf({ apply: done })), config: configOf(null) });
+  assert.equal(m.state, "applied");
+  assert.deepEqual(m.lines, ["2 waiting sends were dropped."]);
+});
+
+test("a refusal no state owns is a failure the bar can show, with its sentence", () => {
+  const m = barState({ state: storeState(statusOf()), config: configOf(), refusal: { kind: "apply", code: "failed", text: "That did not work: made-up reason" } });
+  assert.equal(m.state, "draft");
+  assert.equal(m.failure, "That did not work: made-up reason");
+  assert.equal(barState({ state: storeState(statusOf()), config: configOf() }).failure, "");
+});
+
+test("the verdict follows the same rule as the bar: exit 78 fails, no check reads Not checked", () => {
+  assert.equal(checkVerdict({ exit: 78, lines: ["error: x"] }, labels).ok, false);
+  assert.equal(checkVerdict({ exit: 78, lines: ["error: x"] }, labels).text, "Check failed");
+  const none = checkVerdict(null, labels);
+  assert.equal(none.text, "Not checked");
+  assert.equal(none.checked, false);
+  assert.deepEqual(none.lines, []);
+});
+
+test("a secret shows only a reference to an environment variable, nothing else", () => {
+  const secretPath = ["Steps", 1, "Send", "Webhook", "Headers", 0, "Value"];
+  const d = labels.draftbar.dialog;
+  const rowFor = (from, to) => changeRows(configOf(draftOf({ changes: [{ path: secretPath, stepId: "s2", from, to, kind: "set" }] })), { schema, labels })[0].rows[0];
+  const odd = rowFor("made-up-plain-value", { not: "a marker" });
+  assert.equal(odd.running, d.set);
+  assert.equal(odd.draft, d.set);
+  assert.equal(rowFor(null, "${MADE_UP_KEY} and more").draft, d.set);
+  assert.equal(rowFor("${MADE_UP_KEY}", "${OTHER_KEY}").draft, "${OTHER_KEY}");
+  assert.equal(rowFor("${MADE_UP_KEY}", null).draft, d.notSet);
 });

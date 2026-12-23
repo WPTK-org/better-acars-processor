@@ -173,6 +173,10 @@ test("no answer for 30 s after the Restarting stage began is 'did not come back'
   assert.equal(at(29999), false);
   assert.equal(at(30000), false);
   assert.equal(at(30001), true);
+  // The draft bar reads the same rule through restartLost, so the two cannot disagree.
+  const lost = (ms) => conditions({ ...state, now: () => Date.parse("2026-12-22T12:59:00Z") + ms }).restartLost;
+  assert.equal(lost(30000), false);
+  assert.equal(lost(30001), true);
   assert.equal(topStatus(base({ status: statusOf({ apply }) })).kind, "restarting");
 });
 

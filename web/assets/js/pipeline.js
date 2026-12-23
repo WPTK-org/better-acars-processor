@@ -622,7 +622,15 @@ async function saveYaml({ stepId, index, text }) {
 
 // ---------- Loading ----------
 
-async function load() {
+/**
+ * Reads the config again. reloaded: a job finished (this tab's or another's), so what the editor holds from before it is
+ * stale. Typed text that was not sent, or is held because it is not valid, is not thrown away: the editor is then not drawn
+ * again and the page says so. Otherwise the held values go, and the editor is drawn again with focus kept where it was.
+ */
+async function load(reloaded = false) {
+  const unsent = reloaded && loaded && (pending.size > 0 || held.size > 0 || !!hold);
+  const inList = !!ui && ui.list.contains(document.activeElement);
+  const inPanel = !!ui && ui.panel.contains(document.activeElement);
   try {
     if (!labels) labels = await loadLabels();
     if (!schema) schema = await api.schema();
@@ -630,6 +638,7 @@ async function load() {
     rebuildView();
     bar.setConfig(cfg);
   } catch (err) {
+    loaded = false;
     if (err && err.status === 401) return;
     const n = notice({ kind: "critical", text: err && err.message ? err.message : "The config could not be read.", action: "Try again" });
     n.addEventListener("bap:action", () => load());
@@ -639,7 +648,26 @@ async function load() {
   }
   loaded = true;
   if (!isStepId(sel) || !view.byId[sel]) sel = view.steps[0] ? view.steps[0].id : "";
+  if (unsent) {
+    failure = { text: (labels.draftbar && labels.draftbar.configChanged) || "The running config changed while you were typing." };
+    drawBanner();
+    drawList();
+    drawNotes();
+    return;
+  }
+  if (reloaded) {
+    held.clear();
+    fieldErrors.clear();
+    yamlErrors.clear();
+    failure = null;
+  }
   draw();
+  if (reloaded) {
+    if (inPanel && ui.ed) {
+      const title = ui.panel.querySelector("h2");
+      if (title) title.focus({ preventScroll: true });
+    } else if (inList) focusRow(sel);
+  }
   if (isPhone() && params.get("step") && view.byId[params.get("step")]) ui.split.setAttribute("data-view", "detail");
 }
 
@@ -696,7 +724,7 @@ bar.attach({
   },
   problems: () => (loaded ? heldProblems(held, view, schema, labels) : []),
   focus: focusProblem,
-  reload: () => load(),
+  reload: () => load(true),
 });
 
 root.setAttribute("aria-busy", "true");

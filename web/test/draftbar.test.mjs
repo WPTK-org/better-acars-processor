@@ -1,0 +1,209 @@
+// The controller of the draft bar (mountDraftBar) over a stand-in for the document, the API and the store: what the
+// person asks for, what the program answers, and what the bar then shows. Made-up data only.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { installFakeDom, visibleText } from "./fakedom.mjs";
+
+installFakeDom();
+globalThis.matchMedia = () => ({ matches: false });
+
+const { mountDraftBar } = await import("../assets/js/ui/draftbar.js");
+const { ApiError } = await import("../assets/js/api.js");
+const labels = JSON.parse(readFileSync(new URL("../assets/labels.json", import.meta.url), "utf8"));
+const schema = JSON.parse(readFileSync(new URL("../../schema.json", import.meta.url), "utf8"));
+
+const T0 = Date.parse("2026-12-23T12:00:00Z");
+const iso = (ms) => new Date(ms).toISOString();
+const step = { Filter: { Builtin: { MinTextLength: 20 } } };
+const draftOf = (rev, length = 40, savedAt = iso(T0 - 60000)) => ({
+  rev, savedAt, file: { Steps: [{ Filter: { Builtin: { MinTextLength: length } } }] }, effective: { Steps: [{ Filter: { Builtin: { MinTextLength: length } } }] }, yaml: { steps: [""] },
+  steps: [{ id: "s1", runningId: "s1", state: "changed" }], deletedSteps: [], check: { ok: true, exit: 0, lines: ["config.yaml can be used"] },
+  changes: [{ path: ["Steps", 0, "Filter", "Builtin", "MinTextLength"], stepId: "s1", from: 20, to: length, kind: "set" }],
+});
+const configOf = (draft) => ({ running: { rev: "r1", file: { Steps: [step] }, effective: { Steps: [step] }, yaml: { steps: [""] }, steps: [{ id: "s1" }] }, draft, defaults: { settings: {}, modules: {} } });
+const statusOf = (over = {}) => ({
+  run: { id: 1, state: "running", startedAt: iso(T0 - 3600000), mode: "normal", lines: [] },
+  files: { config: "/data/config.yaml", draft: "/data/config.draft.yaml", previousExists: true, draftExists: true, changedOnDisk: false },
+  readOnly: null, warnings: [], sources: [], counts: {}, apply: null, replay: null, ...over,
+});
+
+/** A store with the few things the bar uses, and a way to send it an event. */
+function fakeStore(status = statusOf()) {
+  const state = { session: "in", answering: true, slow: false, status, now: () => T0 };
+  const subs = new Set();
+  const handlers = {};
+  return {
+    state,
+    getState: () => state,
+    subscribe: (fn) => (subs.add(fn), () => subs.delete(fn)),
+    on: (name, fn) => ((handlers[name] ||= new Set()).add(fn), () => handlers[name].delete(fn)),
+    refreshStatus: async () => {},
+    emit: (name, data) => (handlers[name] || []).forEach((fn) => fn(data)),
+    handlers,
+    subs,
+  };
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+/** Mounts a bar over a store and an API stand-in. */
+async function mount({ config, status, api = {} }) {
+  installFakeDom();
+  const store = fakeStore(status);
+  const docked = document.createElement("div");
+  const phone = document.createElement("div");
+  document.body.append(docked, phone);
+  const calls = [];
+  const fake = {
+    config: async () => config,
+    schema: async () => schema,
+    ...api,
+  };
+  const bar = mountDraftBar({ store, docked, phone, api: fake, loadLabels: async () => labels });
+  await tick();
+  await tick();
+  const desktop = docked.children[0];
+  const text = () => visibleText(desktop);
+  // The newest button of that name: a dialog opened over the bar comes after it.
+  const button = (name) => {
+    const found = [];
+    const walk = (n) => n.children.forEach((c) => c.nodeType === 1 && (c.tagName === "button" && visibleText(c).trim() === name ? found.push(c) : walk(c)));
+    walk(document.body);
+    return found[found.length - 1] || null;
+  };
+  const click = async (name) => {
+    const b = button(name);
+    assert.ok(b, "a button named " + name);
+    b.listeners.click[0]();
+    await tick();
+    await tick();
+  };
+  return { bar, store, desktop, phone, text, button, click, calls };
+}
+
+test("Discard that meets a newer draft shows the newer one and says nothing was discarded", async () => {
+  const mine = draftOf("d1", 40);
+  const newer = draftOf("d2", 60, iso(T0 - 1000));
+  const m = await mount({
+    config: configOf(mine),
+    api: { draftDelete: async () => { throw new ApiError(409, "rev", "The draft changed.", { draft: newer }); } },
+  });
+  assert.equal(m.desktop.dataset.state, "draft");
+  await m.click("Review changes");
+  assert.ok(document.body.children.some((c) => c.tagName === "dialog" && c.open), "Review is open");
+  await m.click("Discard draft"); // the confirmation opens
+  await m.click("Discard draft"); // and is confirmed
+  await tick();
+  assert.equal(m.bar.model.draft.rev, "d2", "the newer draft is on the screen");
+  assert.notEqual(m.desktop.dataset.state, "nodraft");
+  assert.match(m.text(), /was not discarded/);
+  assert.doesNotMatch(m.text(), /discarded\.$/);
+  assert.equal(document.body.children.filter((c) => c.tagName === "dialog" && c.open).length, 0, "the dialogs are closed");
+  m.bar.destroy();
+});
+
+test("Discard that fails for another reason keeps the draft and says why in the bar", async () => {
+  const m = await mount({
+    config: configOf(draftOf("d1")),
+    api: { draftDelete: async () => { throw new ApiError(500, "internal", "made-up failure", {}); } },
+  });
+  await m.click("Review changes");
+  await m.click("Discard draft");
+  await m.click("Discard draft");
+  assert.equal(m.bar.model.draft.rev, "d1");
+  assert.match(m.text(), /made-up failure/, "visible, not only announced");
+  m.bar.destroy();
+});
+
+test("a page that changes its own config object, then hands the bar the new draft, sees the bar redraw", async () => {
+  const page = configOf(draftOf("d1", 40));
+  const m = await mount({ config: page });
+  m.bar.setConfig(page); // the page's own object, as pipeline.js passes it
+  assert.match(m.text(), /1 change/);
+  page.draft = { ...draftOf("d2", 60, iso(T0 - 500)), changes: [] }; // what noteDraft does: the page's object changes first
+  m.bar.setDraft(page.draft);
+  assert.equal(m.desktop.dataset.state, "commentsonly", "the bar did not stay on the old draft");
+  m.bar.destroy();
+});
+
+test("a slow answer of the config does not overwrite a newer draft the page gave", async () => {
+  let release;
+  const slow = new Promise((r) => (release = r));
+  const m = await mount({ config: configOf(draftOf("d1", 40)), api: { config: () => slow } });
+  m.bar.setConfig(configOf(draftOf("d1", 40)));
+  const next = draftOf("d2", 60, iso(T0 - 500));
+  m.bar.setDraft(next);
+  release(configOf(draftOf("d0", 30)));
+  await tick();
+  await tick();
+  assert.equal(m.bar.model.draft.rev, "d2", "the slow, older answer was dropped");
+  m.bar.destroy();
+});
+
+test("Apply twice in a row sends one request", async () => {
+  let sent = 0;
+  let release;
+  const wait = new Promise((r) => (release = r));
+  const m = await mount({ config: configOf(draftOf("d1")), api: { apply: async () => { sent++; await wait; return { apply: { id: "j1", kind: "apply", state: "running", stage: 1, stages: ["a", "b", "c", "d"], stageStartedAt: iso(T0), changes: 1, lines: [] } }; } } });
+  const apply = m.button("Apply draft");
+  apply.listeners.click[0]();
+  apply.listeners.click[0]();
+  await tick();
+  release();
+  await tick();
+  await tick();
+  assert.equal(sent, 1);
+  m.bar.destroy();
+});
+
+test("an answer without the job is not a crash: the bar is drawn again and Apply works again", async () => {
+  let sent = 0;
+  const m = await mount({ config: configOf(draftOf("d1")), api: { apply: async () => { sent++; return {}; } } });
+  await m.click("Apply draft");
+  assert.equal(m.desktop.dataset.state, "draft");
+  assert.equal(m.button("Apply draft").disabled, undefined, "Apply is not stuck off");
+  await m.click("Apply draft");
+  assert.equal(sent, 2);
+  m.bar.destroy();
+});
+
+test("a refusal with no state of its own is shown in words in the bar", async () => {
+  const m = await mount({ config: configOf(draftOf("d1")), api: { apply: async () => { throw new ApiError(422, "invalid", "made-up refusal", {}); } } });
+  await m.click("Apply draft");
+  assert.match(m.text(), /made-up refusal/);
+  await m.click("Dismiss");
+  assert.doesNotMatch(m.text(), /made-up refusal/);
+  m.bar.destroy();
+});
+
+test("destroy lets go of the subscriptions, the tick and the two elements", async () => {
+  const m = await mount({ config: configOf(draftOf("d1")) });
+  const before = [...Object.values(m.store.handlers)].reduce((n, s) => n + s.size, 0) + m.store.subs.size;
+  assert.ok(before > 0);
+  m.bar.destroy();
+  assert.equal([...Object.values(m.store.handlers)].reduce((n, s) => n + s.size, 0) + m.store.subs.size, 0);
+  assert.equal(m.desktop.isConnected, false);
+});
+
+test("the phone row shows why a button is off, and its reason is what the button points at", async () => {
+  const m = await mount({ config: configOf(draftOf("d1")), status: statusOf({ replay: { state: "running" } }) });
+  const row = m.phone.children[0];
+  const text = visibleText(row);
+  assert.match(text, /A replay is running/);
+  const describedBy = [];
+  const walk = (n) => n.children.forEach((c) => c.nodeType === 1 && (c.getAttribute("aria-describedby") && describedBy.push(c.getAttribute("aria-describedby")), walk(c)));
+  walk(row);
+  assert.ok(describedBy.length > 0);
+  for (const id of describedBy) assert.ok(document.getElementById(id), "the id " + id + " exists");
+  m.bar.destroy();
+});
+
+test("a bar with no owner asks for the config once", async () => {
+  let asked = 0;
+  const m = await mount({ config: configOf(null), api: { config: async () => (asked++, configOf(null)) } });
+  await tick();
+  assert.equal(asked, 1);
+  m.bar.destroy();
+});

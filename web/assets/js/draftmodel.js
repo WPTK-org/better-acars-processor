@@ -19,7 +19,7 @@
 //   norestart      the Restarting stage failed, the run failed, or no answer for 30 s after stage 4 began
 //   readonly       status.readOnly
 
-import { NO_RESTART_MS, conditions } from "./store.js";
+import { conditions } from "./store.js";
 import { plural } from "./format.js";
 import { deref, humanize, isSecret, listText, stepsView } from "./model.js";
 
@@ -32,7 +32,8 @@ const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 const base = (path) => String(path || "").split(/[\\/]/).pop();
 
 /** The draft's own check failed: the program's -check exit code 78. */
-const checkFails = (draft) => !!draft && !!draft.check && (draft.check.ok === false || draft.check.exit === 78);
+const checkFailed = (check) => !!check && (check.ok === false || check.exit === 78);
+const checkFails = (draft) => !!draft && checkFailed(draft.check);
 
 /** The sentence the program's status gives for a draft file it will not use (see Host.draftWarning). */
 const UNUSABLE = /discard it to start again/;
@@ -74,7 +75,8 @@ export function barState(o) {
   const config = o.config || null;
   const draft = config && config.draft ? config.draft : null;
   const job = newerJob(status && status.apply, o.job);
-  const merged = { ...st, status: status ? { ...status, apply: job } : status };
+  // A job the page itself started counts before the first status has arrived.
+  const merged = { ...st, status: status ? { ...status, apply: job } : job ? { apply: job } : null };
   const c = conditions(merged, config);
   const problems = o.problems || [];
   const refusal = o.refusal || null;
@@ -85,6 +87,7 @@ export function barState(o) {
   const out = {
     state: "nodraft", changes, job, draft, problems, file: base(files.config), draftFile: base(files.draft), canRestore: !!files.previousExists, replayRunning,
     kind: job ? job.kind : null, stage: job ? job.stage : 0, seconds: 0, lines: [], offline: c.offline, reason: "", count: 0, diff: [],
+    failure: refusal && refusal.code === "failed" ? refusal.text || "" : "",
     check: draft && draft.check ? draft.check : null, off: {},
   };
 
@@ -114,17 +117,21 @@ export function barState(o) {
   if (!status && !config) return done("nodraft", { loading: true });
 
   // A job that runs. Offline for more than 30 s after stage 4 began is the program not coming back.
+  // The one rule for "did not come back" is the store's (conditions.restartLost, norestart).
   if (running) {
     // A run that failed before this job began is not news until the job reaches the Restarting stage.
     const ms = msSince(job.stageStartedAt, st.now());
-    const lost = c.offline && job.stage === 4 && ms > NO_RESTART_MS;
-    return done(lost ? "norestart" : "applying", { seconds: Math.floor(ms / 1000), lines: job.lines || [] });
+    return done(c.restartLost ? "norestart" : "applying", { seconds: Math.floor(ms / 1000), lines: job.lines || [] });
   }
-  if (c.norestart) return done("norestart", { lines: job && job.state === "failed" ? job.lines || [] : [] });
 
   // What the job's result says is old once the draft was written again.
   const draftAfterJob = !!(draft && job && job.endedAt && Date.parse(draft.savedAt) > Date.parse(job.endedAt));
   const jobCurrent = !!job && !draftAfterJob;
+  // A job that failed in the Restarting stage is no news once a newer draft exists: the person may edit, Review and Apply
+  // again. A run that is down stays news.
+  const runFailed = !!(status && status.run && status.run.state === "failed");
+  const staleStage4 = draftAfterJob && job.state === "failed" && job.stage === 4 && !runFailed;
+  if (c.norestart && !staleStage4) return done("norestart", { lines: job && job.state === "failed" ? job.lines || [] : [] });
 
   if (refusal) {
     switch (refusal.code) {
@@ -143,11 +150,11 @@ export function barState(o) {
   if (!draft && warnings.some((w) => UNUSABLE.test(w)) && files.draftExists) return done("unusable", { reason: warnings.find((w) => UNUSABLE.test(w)) });
   if (c.filechanged) return done("filechanged", { retry: "apply" });
   if (!draft) {
-    if (job && job.state === "done" && c.applied) return done("applied", { at: job.runningSince || job.endedAt });
+    if (job && job.state === "done" && c.applied) return done("applied", { at: job.runningSince || job.endedAt, lines: job.lines || [] });
     return done("nodraft");
   }
   // From here a draft exists. A finished job counts only while the draft is the one it worked on.
-  if (jobCurrent && job.state === "done") return done("applied", { at: job.runningSince || job.endedAt });
+  if (jobCurrent && job.state === "done") return done("applied", { at: job.runningSince || job.endedAt, lines: job.lines || [] });
   if (jobCurrent && job.state === "failed") return done("applyfailed", { lines: job.lines || [] });
   if (draft.effective == null) return done("draftunparsed", { lines: draft.check ? draft.check.lines || [] : [] });
   const tried = jobCurrent && job.state === "checkfailed";
@@ -295,6 +302,9 @@ export function valueWords(v, info, labels) {
 
 // ---------- Review changes ----------
 
+/** A secret's value that is only the name of an environment variable: safe to show. */
+const REFERENCE = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/;
+
 const words = (labels) => (labels && labels.draftbar && labels.draftbar.dialog) || {};
 const fillText = (t, v) => String(t || "").replace(/\{(\w+)\}/g, (hole, k) => (k in v ? String(v[k]) : hole));
 
@@ -385,8 +395,10 @@ export function changeRows(config, o) {
         row.label = (info.context ? info.context + " · " : "") + info.label;
         const secret = info.secret || isSecret(c.from) || isSecret(c.to);
         if (secret) {
-          row.running = isSecret(c.from) ? w.set || "Set" : c.from == null ? w.notSet || "Not set" : String(c.from);
-          row.draft = isSecret(c.to) ? (isSecret(c.from) ? w.changed || "Changed" : w.set || "Set") : c.to == null ? w.notSet || "Not set" : String(c.to);
+          // Only a reference to an environment variable is shown as it is; anything else that is set reads Set.
+          const shown = (v) => (v == null ? w.notSet || "Not set" : typeof v === "string" && REFERENCE.test(v) ? v : w.set || "Set");
+          row.running = shown(c.from);
+          row.draft = isSecret(c.to) && isSecret(c.from) ? w.changed || "Changed" : shown(c.to);
         } else {
           row.running = side(c.from, w.notSet || "Not set");
           row.draft = side(c.to, w.notSet || "Not set");
@@ -403,7 +415,8 @@ export function checkVerdict(check, labels) {
   const w = words(labels);
   const lines = check && Array.isArray(check.lines) ? check.lines : [];
   const warns = lines.filter((l) => /^warning/i.test(l)).length;
-  const ok = !(check && check.ok === false);
+  const ok = !checkFailed(check);
+  if (!check) return { ok: true, checked: false, warnings: 0, text: w.notChecked || "Not checked", lines };
   const text = !ok ? w.checkFailed || "Check failed" : warns ? fillText(w.checkPassedWarn || "Check passed, {warnings}", { warnings: plural(warns, "warning") }) : w.checkPassed || "Check passed";
-  return { ok, warnings: warns, text, lines };
+  return { ok, checked: true, warnings: warns, text, lines };
 }

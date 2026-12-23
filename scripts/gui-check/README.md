@@ -83,7 +83,21 @@ keyboard: Review changes opens a dialog with focus inside (Escape closes it and 
 lines come before the list of changes, and Apply draft walks the four named stages to Applied. Restore previous brings the
 earlier config back; a config.yaml changed outside the interface is named and loaded with Load the file on disk; Discard
 draft asks first. The bar and the dialog are audited in both themes and both sizes. A third program has its config folder
-made read-only (a deny entry on Windows, mode 555 elsewhere): the bar says editing is off and why, and offers no Apply.
+made read-only (a deny entry for the user's SID on Windows, mode 555 elsewhere): the bar says editing is off and why, and
+offers no Apply.
+
+The blocks of the apply check run in order and each works on what the one before left (the draft made through the API for
+the audits, then Discard, Revert and another tab's Apply). If that draft cannot be made, the blocks that need it are
+skipped and the failed check says so, instead of waiting until they time out. The four stages are read from the program's
+own `apply` events as the page received them, not from what the bar happened to draw between two frames, so a stage that
+passes quickly is still seen. More in this check: with a draft, a changed file offers Load the file on disk and Apply
+anyway and never a plain Apply draft, and what Load the file on disk leaves on disk is measured (the file as it was
+edited, the draft kept, `config.previous.yaml` untouched); the last control of the page, focused at its foot, is not under
+the bar at 1280 and 390 px; the bar and the dialog fit at 320 px and at 200% zoom (640 px wide); the confirmation to
+discard lists Keep draft first; after Revert the dialog shows the rest with focus on the next Revert, and after the last
+one focus is not lost; a page that did not make an Apply draws the new steps with focus still in the list. Not checked
+here: a page with text of its own waiting to be sent when another tab applies (the editor is then not drawn again and a
+notice says so), because the 400 ms before the text is sent makes the moment impossible to hit every time.
 
 ### Adding a page
 
