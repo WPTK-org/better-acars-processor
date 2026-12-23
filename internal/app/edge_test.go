@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -13,7 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
@@ -658,57 +659,51 @@ func TestWritesOfASessionAreLimited(t *testing.T) {
 	}
 }
 
-// Two changes of the access settings at once leave the memory the way the file
-// is. The first change is held between its save and its return, the way a slow
-// disk would; the second one is let run meanwhile. If the memory is set after
-// the change returns, the second one finishes first and the first one then
-// overwrites the memory with what the file no longer holds.
+// After every change of the access settings the trusted proxies in memory are
+// the ones just saved, and at the end the file holds what memory holds. The
+// hook runs inside the change, under the lock, so this checks that memory is set
+// in the same critical section as the file: a change that set it after
+// releasing the lock would let another change slip between, leaving the two
+// different. It needs no timing.
 func TestAccessChangesAtOnceAgree(t *testing.T) {
 	e, cookie := signedInEnv(t)
-	proxies := []string{"198.51.100.1", "198.51.100.2"}
-	paused, release := make(chan struct{}), make(chan struct{})
-	var held atomic.Bool
-	app.AfterSave(func() {
-		if held.CompareAndSwap(false, true) { // only the first change is held
-			close(paused)
-			<-release
+	var mu sync.Mutex
+	var seen int
+	e.a.AfterSave(func(saved, trusted []string) {
+		mu.Lock()
+		defer mu.Unlock()
+		seen++
+		if !slices.Equal(saved, trusted) {
+			t.Errorf("saved trusted proxies %v, but memory holds %v", saved, trusted)
 		}
 	})
-	t.Cleanup(func() { app.AfterSave(nil) })
+	t.Cleanup(func() { e.a.AfterSave(nil) })
 
-	change := func(p string) chan struct{} {
-		done := make(chan struct{})
+	post := func(p string) {
+		b, _ := json.Marshal(map[string]any{"trustedProxies": []string{p}})
+		body := string(b)
+		e.do("POST", "/api/access", &body, withCookie(cookie))
+	}
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
 		go func() {
-			defer close(done)
-			b, _ := json.Marshal(map[string]any{"trustedProxies": []string{p}})
-			body := string(b)
-			e.do("POST", "/api/access", &body, withCookie(cookie))
+			defer wg.Done()
+			post(fmt.Sprintf("198.51.100.%d", i+1))
 		}()
-		return done
 	}
-	first := change(proxies[0])
-	<-paused
-	second := change(proxies[1])
-	select {
-	case <-second: // the memory is not guarded: it finishes while the first is held
-	case <-time.After(200 * time.Millisecond): // it waits for the first, as it must
+	wg.Wait()
+	if err := e.a.SetTrustedProxies([]string{"198.51.100.99"}); err != nil {
+		t.Fatal(err)
 	}
-	close(release)
-	<-first
-	<-second
 
-	stored := e.reopen().a.TrustedProxies() // what the file holds
-	if len(stored) != 1 {
-		t.Fatalf("stored %v", stored)
+	mu.Lock()
+	defer mu.Unlock()
+	if seen == 0 {
+		t.Fatal("no change reached the hook")
 	}
-	// A client is told apart only behind a proxy that is trusted now.
-	for _, p := range proxies {
-		r := httptest.NewRequest("GET", "/", nil)
-		r.RemoteAddr = p + ":1"
-		r.Header.Set("X-Forwarded-For", "203.0.113.5")
-		trusted := e.a.ClientAddr(r).String() == "203.0.113.5"
-		if trusted != (stored[0] == p+"/32") {
-			t.Errorf("the file has %v, but %s is trusted in memory: %v", stored, p, trusted)
-		}
+	stored := e.reopen().a.TrustedProxies() // what the file holds
+	if !slices.Equal(stored, e.a.TrustedProxies()) {
+		t.Errorf("the file holds %v, memory %v", stored, e.a.TrustedProxies())
 	}
 }

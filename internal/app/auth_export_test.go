@@ -29,6 +29,11 @@ const (
 	ClientRetryAfter = clientRetryAfter
 )
 
-// AfterSave sets a function that runs inside an access change, after the file
-// is stored and before the change returns; nil removes it.
-func AfterSave(f func()) { afterSave = f }
+// AfterSave sets a function that runs inside every access change of this Auth,
+// under its lock, with the trusted proxies just saved and the ones now in
+// memory; nil removes it.
+func (a *Auth) AfterSave(f func(saved, trusted []string)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.afterSave = f
+}

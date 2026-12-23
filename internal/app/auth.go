@@ -96,10 +96,14 @@ type Auth struct {
 	minFailure time.Duration // a failure is not answered sooner than this
 	hashes     atomic.Int64  // passwords hashed, for tests
 
-	mu        sync.Mutex
-	file      authFile
-	blocked   error // why auth.json cannot be used, nil when it can
-	proxies   []netip.Prefix
+	mu      sync.Mutex
+	file    authFile
+	blocked error // why auth.json cannot be used, nil when it can
+	proxies []netip.Prefix
+	// afterSave is a test hook, nil in production. It runs at the end of every
+	// successful change, under mu, with the trusted proxies just saved and the
+	// ones now held in memory.
+	afterSave func(saved, trusted []string)
 	sessions  map[[sha256.Size]byte]*session
 	code      string                // the setup code, empty when none is open
 	codeFails map[string]*codeTries // wrong codes by client key
@@ -646,14 +650,11 @@ func (a *Auth) updateChecked(change func(*authFile) error) error {
 	}
 	a.file = next
 	a.proxies, _ = parseProxies(next.TrustedProxies) // written by this program, so valid
-	if afterSave != nil {
-		afterSave()
+	if a.afterSave != nil {
+		a.afterSave(slices.Clone(next.TrustedProxies), proxyStrings(a.proxies))
 	}
 	return nil
 }
-
-// afterSave is a test hook that runs at the end of updateChecked, under the lock.
-var afterSave func()
 
 func parseProxies(proxies []string) ([]netip.Prefix, error) {
 	out := make([]netip.Prefix, 0, len(proxies))
