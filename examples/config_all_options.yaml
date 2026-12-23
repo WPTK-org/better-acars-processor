@@ -507,9 +507,9 @@ Steps:
             URL: http://127.0.0.1:11434/v1
             # Model to use, by the service's name for it.
             Model: qwen3:8b
-            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure.
+            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure.
             Auth: ""
-            # The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, else chat.
+            # The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, generateContent for gemini with Auth: adc, else chat.
             API: ""
             # Sign-in settings for Anthropic.
             Anthropic:
@@ -575,6 +575,16 @@ Steps:
             MaxInputChars: 4000
             # Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.
             MaxOutputTokens: 0
+            # Settings for vertex and gemini.
+            Google:
+                # The Google Cloud project's ID. Unset means GOOGLE_CLOUD_PROJECT, else the one the credentials name, else the one of the Google Cloud machine this runs on. With gemini it is the project the use is counted against.
+                Project: ""
+                # Where Vertex AI runs the model: global, us, eu or a region such as us-central1. Unset means global.
+                Location: ""
+                # A service account key, gcloud credentials or workload identity federation file, used with Auth: adc. Unset means application default credentials: GOOGLE_APPLICATION_CREDENTIALS, then gcloud's file, then the Google Cloud machine's service account. A relative path starts at the config file's folder. A network share or device path is refused.
+                CredentialsFile: ""
+                # Email address of a service account to act as, which the credentials must be allowed to.
+                ImpersonateServiceAccount: ""
             # Whether to filter a message the model gave no usable answer for: an error, too slow or over a daily limit. By default the message goes on.
             FilterOnFailure: false
             # Keep the messages that do not match instead. It does not apply without an answer.
@@ -1055,9 +1065,9 @@ Steps:
             URL: http://127.0.0.1:11434/v1
             # Model to use, by the service's name for it.
             Model: qwen3:8b
-            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure.
+            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure.
             Auth: ""
-            # The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, else chat.
+            # The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, generateContent for gemini with Auth: adc, else chat.
             API: ""
             # Sign-in settings for Anthropic.
             Anthropic:
@@ -1123,6 +1133,16 @@ Steps:
             MaxInputChars: 4000
             # Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.
             MaxOutputTokens: 0
+            # Settings for vertex and gemini.
+            Google:
+                # The Google Cloud project's ID. Unset means GOOGLE_CLOUD_PROJECT, else the one the credentials name, else the one of the Google Cloud machine this runs on. With gemini it is the project the use is counted against.
+                Project: ""
+                # Where Vertex AI runs the model: global, us, eu or a region such as us-central1. Unset means global.
+                Location: ""
+                # A service account key, gcloud credentials or workload identity federation file, used with Auth: adc. Unset means application default credentials: GOOGLE_APPLICATION_CREDENTIALS, then gcloud's file, then the Google Cloud machine's service account. A relative path starts at the config file's folder. A network share or device path is refused.
+                CredentialsFile: ""
+                # Email address of a service account to act as, which the credentials must be allowed to.
+                ImpersonateServiceAccount: ""
             # Only provide these fields to future steps.
             SelectedFields:
                 - ACARSProcessor.LLMExplanation

@@ -42,9 +42,9 @@ type LLMEndpoint struct {
 	URL string `json:",omitempty" jsonschema:"example=http://127.0.0.1:11434/v1" default:"http://127.0.0.1:11434/v1"`
 	// Model to use, by the service's name for it.
 	Model string `json:",omitempty" jsonschema:"required,example=qwen3:8b" default:"qwen3:8b"`
-	// How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure.
-	Auth string `json:",omitempty" jsonschema:"enum=,enum=apikey,enum=tokenfile,enum=none,enum=anthropicfederation,enum=antcli,enum=openaifederation,enum=azure-secret,enum=azure-certificate,enum=azure-managed-identity,enum=azure-workload-identity,enum=azure-default" default:""`
-	// The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, else chat.
+	// How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure.
+	Auth string `json:",omitempty" jsonschema:"enum=,enum=apikey,enum=tokenfile,enum=none,enum=adc,enum=anthropicfederation,enum=antcli,enum=openaifederation,enum=azure-secret,enum=azure-certificate,enum=azure-managed-identity,enum=azure-workload-identity,enum=azure-default" default:""`
+	// The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, generateContent for gemini with Auth: adc, else chat.
 	API string `json:",omitempty" jsonschema:"enum=,enum=chat,enum=messages" default:""`
 	// Sign-in settings for Anthropic.
 	Anthropic LLMAnthropic `json:",omitempty"`
@@ -73,6 +73,9 @@ type LLMEndpoint struct {
 	// Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.
 	MaxOutputTokens int `json:",omitempty" jsonschema:"default=0,minimum=0" default:"0"`
 
+	// Settings for vertex and gemini.
+	Google LLMGoogle `json:",omitempty"`
+
 	// The since of the message in hand, which the pipeline sets.
 	Received time.Time `json:"-" yaml:"-" ap:"-"`
 }
@@ -90,6 +93,9 @@ func (e LLMEndpoint) baseURL() string {
 	if p.base != nil {
 		return p.base(e)
 	}
+	if e.URL == "" && p.derive != nil {
+		return p.derive(e, false)
+	}
 	return cmp.Or(e.URL, p.url)
 }
 
@@ -99,7 +105,7 @@ func (e LLMEndpoint) Set() bool { return e.baseURL() != "" && e.Model != "" && e
 // ResolvePaths makes the relative paths of the ...File settings start at dir,
 // the config file's folder.
 func (e *LLMEndpoint) ResolvePaths(dir string) {
-	for _, path := range []*string{&e.APIKeyFile, &e.Anthropic.IdentityTokenFile, &e.OpenAI.SubjectTokenFile} {
+	for _, path := range []*string{&e.APIKeyFile, &e.Anthropic.IdentityTokenFile, &e.OpenAI.SubjectTokenFile, &e.Google.CredentialsFile} {
 		if *path != "" && !filepath.IsAbs(*path) {
 			*path = filepath.Join(dir, *path)
 		}
@@ -115,7 +121,7 @@ func (e LLMEndpoint) EndpointInfo(block string) ModuleInfo {
 		Addresses: []TextSetting{{"URL", e.URL}},
 	}
 	// The Provider or its settings may give the address.
-	if llmProviders[e.Provider].url != "" || e.URL == "" && e.baseURL() != "" {
+	if p := llmProviders[e.Provider]; p.url != "" || p.derive != nil || e.URL == "" && e.baseURL() != "" {
 		info.Required = info.Required[1:]
 	}
 	problem := func(format string, args ...any) {
@@ -132,6 +138,11 @@ func (e LLMEndpoint) EndpointInfo(block string) ModuleInfo {
 	// The values are not repeated: a key may be in the wrong setting.
 	if _, ok := llmProviders[e.Provider]; !ok {
 		problem("Provider is not one of %s", namesOf(llmProviders))
+	}
+	if check := llmProviders[e.Provider].check; check != nil {
+		if err := check(e); err != nil {
+			problem("%w", err)
+		}
 	}
 	if _, ok := llmAPIs[e.API]; !ok && e.API != "" {
 		problem("API is not one of %s", namesOf(llmAPIs))
@@ -179,7 +190,8 @@ func leavesMachine(address, model string) bool {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return !localAddress(ip)
 	}
-	return slices.Contains(cloudHosts, host) || isAzureHost(host) || strings.HasSuffix(host, azureGatewayDomain)
+	return slices.Contains(cloudHosts, host) || isAzureHost(host) || strings.HasSuffix(host, azureGatewayDomain) ||
+		strings.HasSuffix(host, ".googleapis.com")
 }
 
 // localAddress is this machine or a private network.
@@ -467,7 +479,12 @@ func (st *llmState) Call(e LLMEndpoint, body []byte, maxTokens int) (string, err
 	ctx, cancel := context.WithTimeout(Shutdown(), timeout)
 	defer cancel()
 
-	breaker := st.Breaker(e.baseURL() + "\n" + e.Model)
+	key := e.baseURL() + "\n" + e.Model
+	// The address of Vertex AI does not yet hold the file's project.
+	if e.Google.CredentialsFile != "" {
+		key += "\n" + e.Google.CredentialsFile
+	}
+	breaker := st.Breaker(key)
 	// Before the wait for a turn, which would be for nothing. allow, which
 	// claims the trial call, comes after it.
 	if breaker.Open() {

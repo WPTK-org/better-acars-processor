@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth"
 )
@@ -28,6 +29,12 @@ type llmProvider struct {
 	noEffort, noTemperature bool
 	// The service has no reasoning_effort none, so it is left out even when set.
 	refusesNone bool
+	// Builds the address of a service that has one for each account.
+	derive func(e LLMEndpoint, send bool) string
+	// Reports settings of the provider's that cannot be right.
+	check func(e LLMEndpoint) error
+	// Reads how long to wait from the body of a 429.
+	retryDelay func(body []byte) time.Duration
 	// Changes the body of a chat completion.
 	adjust func(q LLMRequest, body map[string]any) error
 	// What to check after a status, in place of the usual words.
@@ -39,11 +46,14 @@ const reasoningHint = "a reasoning model takes no temperature: set Temperature: 
 // The services by the name Provider takes. The empty one is any compatible
 // service.
 var llmProviders = map[string]llmProvider{
-	"":        {},
-	"openai":  {url: "https://api.openai.com/v1", hints: map[int]string{http.StatusBadRequest: reasoningHint}},
-	"azure":   {keyHeader: llmauth.APIKey, base: azureBaseURL, failure: azureFailure, hints: azureHints},
-	"vertex":  {},
-	"gemini":  {url: "https://generativelanguage.googleapis.com/v1beta/openai"},
+	"":       {},
+	"openai": {url: "https://api.openai.com/v1", hints: map[int]string{http.StatusBadRequest: reasoningHint}},
+	"azure":  {keyHeader: llmauth.APIKey, base: azureBaseURL, failure: azureFailure, hints: azureHints},
+	"vertex": {derive: vertexURL, check: checkGoogle, adjust: vertexAdjust, retryDelay: googleRetryDelay, hints: vertexHints},
+	"gemini": {
+		url:   "https://generativelanguage.googleapis.com/v1beta/openai",
+		check: checkGoogle, adjust: geminiAdjust, retryDelay: googleRetryDelay, hints: geminiHints,
+	},
 	"bedrock": {},
 	"anthropic": {
 		url: "https://api.anthropic.com/v1", api: "messages", noEffort: true, noTemperature: true,
