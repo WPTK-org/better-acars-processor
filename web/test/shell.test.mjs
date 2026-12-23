@@ -181,6 +181,11 @@ test("with no source set the Pipeline page says why nothing arrives and links to
   assert.equal(none.querySelector("a").getAttribute("href"), "/settings#set-sources");
   const some = sourcesRow(sourcesModel(statusOf(), false));
   assert.doesNotMatch(visibleText(some), /No source is set/);
+  // The draft sets a source: the thing to do next is Apply draft, so the line says that and has no link.
+  const drafted = sourcesRow(sourcesModel(statusOf({ sources: [], counts: { received: 0 } }), false, true));
+  assert.match(visibleText(drafted), /No source is on yet\. The draft sets one: Apply draft starts it\./);
+  assert.doesNotMatch(visibleText(drafted), /Set a source/);
+  assert.notEqual(regionKeys(stateOf({ status: statusOf({ sources: [] }) }), null, true).sources, regionKeys(stateOf({ status: statusOf({ sources: [] }) }), null, false).sources, "the line is drawn again when the draft starts to set one");
   // While the program does not answer, what is shown is what was known: no advice from old news.
   assert.doesNotMatch(visibleText(sourcesRow(sourcesModel(statusOf({ sources: [], counts: { received: 0 } }), true))), /No source is set/);
 });

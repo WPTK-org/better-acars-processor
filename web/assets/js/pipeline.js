@@ -14,7 +14,7 @@ import { newStepValue, same, stepsView } from "./model.js";
 import { createWriter } from "./opqueue.js";
 import { createPress } from "./press.js";
 import { ready } from "./shell.js";
-import { conditions, fill, loadLabels } from "./store.js";
+import { conditions, configHasSource, fill, loadLabels } from "./store.js";
 import { announce, backButton, empty, h, isPhone, notice, plural, setParams, skeletonRows, skeletonText } from "./ui/core.js";
 import { createLLM } from "./ui/llm.js";
 import { addStepButton, deletedList, editor, stepList } from "./ui/steps.js";
@@ -78,6 +78,7 @@ const writesOff = () => offline();
 
 function rebuildView() {
   view = stepsView(cfg, { schema, labels, counts: counts() });
+  shell.setDraftSources(!!cfg.draft && configHasSource(cfg.draft.effective));
 }
 
 // ---------- Writing ----------

@@ -93,11 +93,12 @@ export function phoneBar(current) {
  * What the sources line shows, as plain data. The line is redrawn only when this changes, so a status that changes
  * nothing visible (every event of a busy program) leaves the page, its focus and an open "Dropped at intake" alone.
  */
-export function sourcesModel(status, offline) {
+export function sourcesModel(status, offline, draftSets = false) {
   const counts = status.counts || {};
   const intake = counts.intake || [];
   return {
     offline: !!offline,
+    draftSets: !!draftSets, // the draft turns a source on (the page that holds the draft says so)
     sources: (status.sources || []).map((s) => ({
       name: sourceLabel(s),
       where: (s.host || "0.0.0.0") + ":" + s.port,
@@ -151,9 +152,12 @@ export function sourcesRow(model) {
         // The total shares the heading's row at every width.
         h("div", { class: "ui-sources-head" }, h("span", { class: "ui-sources-title" }, "Sources"), h("span", { class: "ui-sources-count" }, model.received + " received")),
         model.offline ? h("p", { class: "caption ui-sources-known" }, "Last known") : null,
-        // No source at all (a first start): the page says why nothing arrives and where to change that.
+        // No source at all (a first start): the page says why nothing arrives and where to change that. Once the draft
+        // sets one, the next thing to do is the Apply draft button, not the link.
         !model.sources.length && !model.offline
-          ? h("p", { class: "ui-sources-none" }, "No source is set, so no messages arrive. ", h("a", { href: "/settings#set-sources" }, "Set a source"))
+          ? model.draftSets
+            ? h("p", { class: "ui-sources-none" }, "No source is on yet. The draft sets one: Apply draft starts it.")
+            : h("p", { class: "ui-sources-none" }, "No source is set, so no messages arrive. ", h("a", { href: "/settings#set-sources" }, "Set a source"))
           : null,
         list,
         model.hasDropped ? dropped : null,
@@ -230,20 +234,20 @@ function renderBanner(model, tryNow) {
 }
 
 /** The keys of the three regions the store's notifications redraw: a region is redrawn only when its key changes. */
-export function regionKeys(state, words = null) {
+export function regionKeys(state, words = null, draftSets = false) {
   const c = conditions(state);
   const banner = bannerModel(c, state, words);
   const hasSources = !!(state.status && state.status.sources);
   return {
     top: JSON.stringify(topStatus(state)),
     banner: JSON.stringify(banner),
-    sources: hasSources ? JSON.stringify(sourcesModel(state.status, c.offline)) : null,
+    sources: hasSources ? JSON.stringify(sourcesModel(state.status, c.offline, draftSets)) : null,
   };
 }
 
 // ---------- Mounting ----------
 
-export const shell = { store: null, top: null, main: null, content: null, draftDocked: null, draftPhone: null, draftbar: null, page: null };
+export const shell = { store: null, top: null, main: null, content: null, draftDocked: null, draftPhone: null, draftbar: null, page: null, setDraftSources: () => {} };
 let resolveReady;
 /** Resolves with the shell once the page is drawn and the program has said a session is in, or has not answered (see releases). A page script waits for it, then draws into shell.content. */
 export const ready = new Promise((resolve) => {
@@ -302,6 +306,7 @@ export function mount(page, options = {}) {
   const drawn = { top: null, banner: null, sources: null };
   const tryNow = () => store.tryNow();
   let words = null;
+  let draftSets = false;
   const draw = (state) => {
     if (state.session && state.session !== "in" && !loginSent) {
       // Not logged in (or no password yet): the login page asks, and brings the person back here.
@@ -310,7 +315,7 @@ export function mount(page, options = {}) {
       return;
     }
     const c = conditions(state);
-    const keys = regionKeys(state, words);
+    const keys = regionKeys(state, words, draftSets);
     if (keys.top !== drawn.top) {
       drawn.top = keys.top;
       top.setStatus(topStatus(state));
@@ -323,7 +328,7 @@ export function mount(page, options = {}) {
     wait.hidden = !c.loading;
     if (sources && keys.sources !== null && keys.sources !== drawn.sources) {
       drawn.sources = keys.sources;
-      redraw(sources, sourcesRow(sourcesModel(state.status, c.offline)));
+      redraw(sources, sourcesRow(sourcesModel(state.status, c.offline, draftSets)));
     }
     if (c.offline !== wasOffline) {
       wasOffline = c.offline;
@@ -332,6 +337,12 @@ export function mount(page, options = {}) {
   };
   store.subscribe(draw);
   draw(store.getState());
+  // The page that holds the draft tells the sources line whether the draft turns a source on.
+  shell.setDraftSources = (sets) => {
+    if (!!sets === draftSets) return;
+    draftSets = !!sets;
+    draw(store.getState());
+  };
   // The words of a refusal come from labels.json; the banner is drawn again once they are here.
   loadLabels().then((loaded) => {
     words = loaded;
