@@ -83,6 +83,7 @@ function rebuildView() {
 
 // ---------- Writing ----------
 
+let editorRev = ""; // the running config's rev the editor on screen was drawn from: what is typed in it was made under that rev
 let stale = false; // the editor's "Running" lines are older than the draft: it is drawn again when focus leaves it
 let shownFailure = null;
 
@@ -220,7 +221,7 @@ function onOps(e) {
     const moved = !!field.sendsto && !same(value, field.value);
     // Only a secret or reference that is kept has to be entered again, and not the one being typed now.
     const stored = moved ? blockSecrets(field).filter((p) => pathKey(p) !== pathKey(field.path)) : [];
-    writer.change(ops, { step, secret, field: { path: field.path, sendsto: !!field.sendsto, moved, stored } });
+    writer.change(ops, { step, secret, base: editorRev, field: { path: field.path, sendsto: !!field.sendsto, moved, stored } });
     if (step === sel) touched.push(field.path);
   }
   // The groups of a language model step follow what Provider and Sign in with show, also while the change waits (for a
@@ -404,6 +405,7 @@ function redrawEditor() {
     return;
   }
   stale = false;
+  editorRev = cfg.running.rev;
   touched = []; // the editor is drawn from the draft: what it holds is in the fields again
   // Focus inside a setting is put back on the same setting once the editor is drawn again.
   const active = document.activeElement;

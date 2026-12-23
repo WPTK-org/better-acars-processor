@@ -921,3 +921,13 @@ test("a change made before the running config changed is not sent with the passw
   assert.equal(r.calls.length, 1, "the retry did not go out");
   assert.match(r.w.failure.text, /URL in step s1/);
 });
+
+test("a change typed into a form that is older than the page's config carries the form's rev, and is dropped", async () => {
+  const { w, calls, state } = rig();
+  state.base = "b1"; // the page took the new config; the form on screen was drawn from b0
+  w.change([set(0, "A", 1)], { step: "s1", base: "b0", field: { path: p(0, "A") } });
+  w.change([set(1, "B", 2)], { step: "s2", field: { path: p(1, "B") } }); // the step list: drawn from the new config
+  await w.flush();
+  assert.deepEqual(calls.map((c) => c.ops.map((o) => o.path[3])), [["B"]]);
+  assert.match(w.failure.text, /A in step s1/);
+});

@@ -100,7 +100,9 @@ export function resolveBatch(entries, view) {
  *   confirm({ code, message, step, path, wrong })   optional: asks for the password; answers it, or null when the person
  *                            gives none. message is the program's sentence; wrong is set when the last password was refused
  *   rev()                    the draft's rev (the running config's when there is no draft)
- *   base()                   the running config's rev as the page has it (optional: without it no entry is ever stale)
+ *   base()                   the running config's rev as the page has it (optional: without it no entry is ever stale). A change
+ *                            carries the rev it was made under: o.base of edit and change when the form the person typed
+ *                            into is older than the page's config, else base() at that moment
  *   describe(op, step)       the words for one change that was not saved because the running config changed ("Address in
  *                            step 2"; for a step op the step's title)
  *   view()                   the steps as the page has them (model.stepsView)
@@ -182,8 +184,8 @@ export function createWriter(d) {
   // The running config's rev an entry was made under; undefined when the page does not tell (a test).
   const fresh = (e) => !d.base || e.base === d.base();
 
-  function entriesFor(ops, step) {
-    const base = d.base ? d.base() : undefined;
+  // base: the running rev the form the person typed into was drawn from, when the page keeps a form that is older than its config.
+  function entriesFor(ops, step, base = d.base ? d.base() : undefined) {
     return ops.map((op) => ({ op, step: step && addressesStep(op) ? step : null, base }));
   }
 
@@ -195,7 +197,7 @@ export function createWriter(d) {
 
   /** Puts ops in the queue. false when they cannot be sent now: the program cannot write, or does not answer. */
   function edit(ops, o = {}) {
-    const entries = entriesFor(ops, o.step);
+    const entries = entriesFor(ops, o.step, o.base);
     const reason = d.readonly();
     if (reason) {
       setFailure({ text: d.say("readonly", { reason: becauseOf(reason) }) });
@@ -476,7 +478,7 @@ export function createWriter(d) {
     const f = o.field || {};
     const step = o.step || null;
     const key = keyOf(step, f.path || []);
-    const entry = entriesFor(ops, step)[0];
+    const entry = entriesFor(ops, step, o.base)[0];
     const h = holds.get(stepKey(step));
     if (h) {
       // A secret entered again joins the held change; a new change to the address replaces the held one.
@@ -488,15 +490,15 @@ export function createWriter(d) {
       if (f.sendsto) {
         if (!f.moved) drop(h);
         else h.entries.set(key, entry);
-        if (!holds.has(stepKey(step))) return edit(ops, { step });
+        if (!holds.has(stepKey(step))) return edit(ops, { step, base: o.base });
         return true;
       }
     } else if (f.sendsto && f.moved && f.stored && f.stored.length) {
-      if (d.readonly() || d.offline()) return edit(ops, { step });
-      startHold(entriesFor(ops, step), f.stored, step);
+      if (d.readonly() || d.offline()) return edit(ops, { step, base: o.base });
+      startHold(entriesFor(ops, step, o.base), f.stored, step);
       return true;
     }
-    return edit(ops, { step });
+    return edit(ops, { step, base: o.base });
   }
 
   /** A secret that was typed was taken out again. true when it was part of the held change (nothing went out). */
