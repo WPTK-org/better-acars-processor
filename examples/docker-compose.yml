@@ -30,16 +30,27 @@ services:
     depends_on:
       - acars_router
       - tar1090
+    # The web interface, on this machine only. It asks for a login at the first
+    # visit: the setup code is in the log (docker compose logs better-acars-processor).
+    # Open it beyond this machine only behind HTTPS.
+    ports:
+      - "127.0.0.1:15580:15580"
     # Time to finish the messages in hand before the container is killed.
     stop_grace_period: 20s
     environment:
+      # The program reads its config from a folder it may write to, because the
+      # web interface keeps its login (auth.json) beside the config.
+      ACARS_PROCESSOR_CONFIG: /config/config.yaml
       DISCORD_WEBHOOK: ${DISCORD_WEBHOOK:-}
       REFERENCE_GEOLOCATION: ${LAT:?set LAT in .env},${LONG:?set LONG in .env}
     volumes:
-      # A new named volume belongs to user 10001, which the container runs as,
-      # so the database can be written without a chown.
+      # The database is /data/messages.db (see config.yaml). A new named volume
+      # belongs to user 10001, which the container runs as, so it can be written
+      # without a chown.
       - data:/data
-      - ./config.yaml:/data/config.yaml:ro
+      # Copy examples/config.yaml to ./config/config.yaml. The folder must be
+      # writable by user 10001: chown -R 10001:10001 config
+      - ./config:/config
 
 volumes:
   data:

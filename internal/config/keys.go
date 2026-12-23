@@ -410,7 +410,7 @@ func StepWarnings(c Config) (warnings []string) {
 		warnings = append(warnings, "HTTPServer.Tracks keeps nothing while a step redacts, as tracks would name the aircraft")
 	}
 	if c.ACARSProcessorSettings.HTTPServer.Address != "" { //nolint:staticcheck // the deprecated key is still reported as set
-		warnings = append(warnings, "HTTPServer.Address is deprecated: start the program with -listen or ACARS_PROCESSOR_LISTEN instead, which win over it")
+		warnings = append(warnings, "HTTPServer.Address is deprecated: start the program with -listen or ACARS_PROCESSOR_LISTEN instead, which win over it. A container image sets ACARS_PROCESSOR_LISTEN=:15580, so there this value is ignored, and \"off\" in it does not turn the server off")
 	}
 	if c.ACARSProcessorSettings.ProfilingPort != 0 { //nolint:staticcheck // the deprecated key is still reported as set
 		warnings = append(warnings, "ProfilingPort is deprecated: start the program with -profile-port or ACARS_PROCESSOR_PROFILE_PORT instead, which win over it")
