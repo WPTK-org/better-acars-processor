@@ -143,8 +143,11 @@ func replay(loaded config.Loaded, notices []string, err error, file string) int 
 		log.Error(core.Attention("%s", err))
 		return config.ExitConfig
 	}
-	// Only the totals: the log for each message would bury them.
-	log.SetLevel(min(log.GetLevel(), log.WarnLevel))
+	// Only the totals: the log for each message would bury them. LogPrompts asks
+	// for that log.
+	if !core.DryRun || !core.Settings.LLM.LogPrompts {
+		log.SetLevel(min(log.GetLevel(), log.WarnLevel))
+	}
 	return Replay(file, os.Stdout)
 }
 
