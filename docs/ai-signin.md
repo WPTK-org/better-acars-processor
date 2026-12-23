@@ -22,7 +22,8 @@ The set-up is the same for each:
    are real requests, which may cost money or use up a plan's limit. They do not
    count against the daily limits.
 
-`-llm-signout NAME` ends a sign-in.
+`-llm-signout NAME` ends a sign-in. A running program sees it, or a new
+sign-in, from its next request.
 
 ## Where the tokens are
 
@@ -31,12 +32,15 @@ That folder must be writable, as tokens are renewed while the program runs. On
 Linux and macOS the file is readable by its owner alone (mode 0600). On Windows
 it gets an access list of the user who signed in, SYSTEM and Administrators, so
 administrators can read it, and a service that runs as another user needs that
-user to do the sign-in. It is not encrypted. Keep it out of backups you share,
+user to do the sign-in. A file that others can read is made private again when
+it is read, and a symbolic link is refused. It is not encrypted. Keep it out of backups you share,
 and out of version control.
 
 Only one account for each service is kept. Stop copying the file around once it
 works: ChatGPT's refresh token changes each time it is used, and a second copy
-that uses an old one ends the sign-in.
+that uses an old one ends the sign-in. If a renewed token cannot be written, the
+program keeps it in memory and goes on, so make the folder writable again before
+you stop it.
 
 ## A headless machine or Docker
 

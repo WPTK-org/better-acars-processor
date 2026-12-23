@@ -25,6 +25,13 @@ func (s *Session) finishGoogle(ctx context.Context, code string) error {
 	if err != nil {
 		return err
 	}
+	if err := s.keepGoogle(ctx, reply); err != nil {
+		return s.discard(ctx, err, s.request.ClientID, reply)
+	}
+	return nil
+}
+
+func (s *Session) keepGoogle(ctx context.Context, reply tokenReply) error {
 	if reply.AccessToken == "" || reply.RefreshToken == "" {
 		return errors.New("the reply lacks a token")
 	}

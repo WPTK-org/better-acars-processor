@@ -2,10 +2,13 @@ package signin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,6 +17,14 @@ import (
 
 // A token is renewed when it has less than this left.
 const renewBefore = 5 * time.Minute
+
+// The longest a renewal's request may take, from when the lock is held.
+const refreshTimeout = 15 * time.Second
+
+// RenewalTime is the longest a renewal under way takes to reach the file.
+const RenewalTime = refreshTimeout + saveFor
+
+var errNoPlan = errors.New("the use of your ChatGPT plan is no longer granted")
 
 func notSignedIn(provider string) error {
 	return fmt.Errorf("not signed in: run better-acars-processor -llm-signin %s", provider)
@@ -58,9 +69,46 @@ type source struct {
 	lock sync.Mutex
 	// A token the service refused.
 	refused string
+	// The account as the file had it when last looked at.
+	seen string
 }
 
-func (s *source) Token(ctx context.Context) (string, error) { return s.cached.Token(ctx) }
+// Token looks at the file first, so that a sign-out or a new sign-in by another
+// program counts at once.
+func (s *source) Token(ctx context.Context) (string, error) {
+	if now, ok := s.onDisk(); ok {
+		s.lock.Lock()
+		changed := now != s.seen
+		s.seen = now
+		s.lock.Unlock()
+		if changed {
+			s.cached.Reset()
+		}
+	}
+	return s.cached.Token(ctx)
+}
+
+// Wait waits for a renewal under way.
+func (s *source) Wait(ctx context.Context) { s.cached.Wait(ctx) }
+
+// onDisk is what tells one sign-in and its tokens from another. It is not ok
+// when the file cannot be read for now. No lock is needed: the file is replaced
+// in one step.
+func (s *source) onDisk() (string, bool) {
+	data, err := readPrivate(s.m.Path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", true
+	}
+	var f file
+	if err != nil || json.Unmarshal(data, &f) != nil {
+		return "", false
+	}
+	a := *f.account(s.provider)
+	if a == nil {
+		return "", true
+	}
+	return strings.Join([]string{a.ClientID, a.AccessToken, a.RefreshToken, a.Scope}, "\x00"), true
+}
 
 // Invalidate makes the next call renew the token the service refused, unless
 // another program has already.
@@ -84,9 +132,19 @@ func (s *source) fetch(ctx context.Context) (token string, life time.Duration, e
 	refused := s.refused
 	s.lock.Unlock()
 	err = s.m.update(ctx, func(f *file) (bool, error) {
+		defer func() {
+			if now, ok := s.onDisk(); ok {
+				s.lock.Lock()
+				s.seen = now
+				s.lock.Unlock()
+			}
+		}()
 		a := *f.account(s.provider)
 		if a == nil || a.RefreshToken == "" || s.provider == Gemini && a.ClientID != s.clientID {
 			return false, notSignedIn(s.provider)
+		}
+		if s.provider == ChatGPT && !hasPlanScope(a.Scope) {
+			return false, errNoPlan
 		}
 		if left := time.Until(a.Expiry); left > renewBefore && a.AccessToken != refused {
 			token, life = a.AccessToken, left
@@ -107,7 +165,11 @@ func (s *source) fetch(ctx context.Context) (token string, life time.Duration, e
 			v.Set("client_secret", s.clientSecret)
 		}
 		var reply tokenReply
-		if err := s.m.form(ctx, endpoint, v, &reply); err != nil {
+		// Its own time, whatever the wait for the lock left of the caller's: a
+		// request given up on may still spend the refresh token.
+		post, cancel := context.WithTimeout(context.WithoutCancel(ctx), refreshTimeout)
+		defer cancel()
+		if err := s.m.form(post, endpoint, v, &reply); err != nil {
 			var refusal serviceError
 			if errors.As(err, &refusal) && slices.Contains(spentRefresh, refusal.code) {
 				a.AccessToken, a.RefreshToken, a.Expiry = "", "", time.Time{}
@@ -118,6 +180,7 @@ func (s *source) fetch(ctx context.Context) (token string, life time.Duration, e
 		if reply.AccessToken == "" {
 			return false, errors.New("unable to renew the sign-in: the reply holds no token")
 		}
+		spent := a.RefreshToken
 		a.AccessToken, a.Expiry = reply.AccessToken, reply.expiry()
 		if reply.RefreshToken != "" {
 			a.RefreshToken = reply.RefreshToken
@@ -125,11 +188,16 @@ func (s *source) fetch(ctx context.Context) (token string, life time.Duration, e
 		if reply.Scope != "" {
 			a.Scope = reply.Scope
 		}
+		// The token works though it cannot be written, so it is used and kept;
+		// the next renewal finds the file out before spending anything.
+		if s.m.save(f) != nil {
+			s.m.keepUnsaved(s.provider, spent, *a)
+		}
 		if s.provider == ChatGPT && !hasPlanScope(a.Scope) {
-			return true, errors.New("the use of your ChatGPT plan is no longer granted")
+			return false, errNoPlan
 		}
 		token, life = a.AccessToken, time.Until(a.Expiry)
-		return true, nil
+		return false, nil
 	})
 	if err != nil {
 		return "", 0, err

@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -65,6 +66,11 @@ type Manager struct {
 	Path string
 	// Write replaces a file in one step, readable by its owner alone.
 	Write func(path string, data []byte) error
+	// Restrict makes the lock file its owner's alone, where opening it with
+	// mode 0600 does not. It may be nil.
+	Restrict func(path string) error
+	// SaveRetry is how long a failed write is tried again, 0 for 5 seconds.
+	SaveRetry time.Duration
 	// HTTP calls the services. It must not follow redirects.
 	HTTP      *http.Client
 	Endpoints Endpoints
@@ -113,12 +119,34 @@ func challenge(verifier string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-// Start begins a sign-in. It reads and may write the token file, and calls no
-// service.
+// Start begins a sign-in. It writes the token file, to find out now that it can,
+// and calls no service.
 func (m *Manager) Start(ctx context.Context, r Request) (*Session, error) {
 	s := &Session{m: m, request: r, state: random(32), nonce: random(32), verifier: random(48)}
-	if r.RedirectURL == "" && r.Provider != OpenRouter {
+	switch {
+	case !slices.Contains(Providers, r.Provider):
+		return nil, errors.New("there is no sign-in for that name")
+	case r.RedirectURL == "" && r.Provider != OpenRouter:
 		return nil, errors.New("a redirect address is needed")
+	case r.Provider == Gemini && (r.ClientID == "" || r.ClientSecret == ""):
+		return nil, errors.New("gemini needs the ClientID and ClientSecret of your own OAuth client")
+	}
+	// A sign-in that cannot be kept must be found out before it is made.
+	var hostID, email string
+	err := m.update(ctx, func(f *file) (bool, error) {
+		if r.Provider == ChatGPT {
+			if f.HostID == "" {
+				f.HostID = newHostID()
+			}
+			hostID = f.HostID
+			if f.ChatGPT != nil {
+				s.clientID, email = f.ChatGPT.ClientID, f.ChatGPT.Email
+			}
+		}
+		return true, nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	address := func(base string, q url.Values) string {
 		q.Set("code_challenge", challenge(s.verifier))
@@ -135,21 +163,6 @@ func (m *Manager) Start(ctx context.Context, r Request) (*Session, error) {
 			})
 		}
 	case ChatGPT:
-		var hostID, email string
-		err := m.update(ctx, func(f *file) (bool, error) {
-			created := f.HostID == ""
-			if created {
-				f.HostID = newHostID()
-			}
-			hostID = f.HostID
-			if f.ChatGPT != nil {
-				s.clientID, email = f.ChatGPT.ClientID, f.ChatGPT.Email
-			}
-			return created, nil
-		})
-		if err != nil {
-			return nil, err
-		}
 		q := url.Values{
 			"response_type": {"code"}, "redirect_uri": {r.RedirectURL}, "scope": {chatGPTScopes},
 			"resource": {chatGPTResource}, "state": {s.state}, "nonce": {s.nonce}, "ext_agent_host_id": {hostID},
@@ -166,17 +179,12 @@ func (m *Manager) Start(ctx context.Context, r Request) (*Session, error) {
 		}
 		s.URL = address(m.Endpoints.ChatGPTAuthorize, q)
 	case Gemini:
-		if r.ClientID == "" || r.ClientSecret == "" {
-			return nil, errors.New("gemini needs the ClientID and ClientSecret of your own OAuth client")
-		}
 		s.URL = address(m.Endpoints.GoogleAuthorize, url.Values{
 			"client_id": {r.ClientID}, "redirect_uri": {r.RedirectURL}, "response_type": {"code"},
 			"scope": {strings.Join(googleScopes, " ")}, "state": {s.state},
 			// Both, so that a refresh token is given every time.
 			"access_type": {"offline"}, "prompt": {"consent"},
 		})
-	default:
-		return nil, errors.New("there is no sign-in for that name")
 	}
 	return s, nil
 }

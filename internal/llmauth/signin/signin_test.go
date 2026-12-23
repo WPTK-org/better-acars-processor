@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth/signin"
@@ -37,6 +38,7 @@ type fake struct {
 	// The address the sign-in was started with.
 	nonce, challenge string
 	scope            string
+	refreshScope     string
 	refreshError     string
 	refreshes        int
 	revokeStatus     int
@@ -96,7 +98,9 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			f.refreshes++
 			n := string(rune('0' + f.refreshes))
-			reply(map[string]any{"access_token": "access-" + n, "refresh_token": "refresh-" + n, "expires_in": 3600})
+			reply(map[string]any{
+				"access_token": "access-" + n, "refresh_token": "refresh-" + n, "expires_in": 3600, "scope": f.refreshScope,
+			})
 			return
 		}
 		claims := map[string]any{
@@ -142,7 +146,7 @@ func (f *fake) sent(path string) []url.Values {
 
 func (f *fake) manager(path string) *signin.Manager {
 	return &signin.Manager{
-		Path: path, Write: core.WriteAtomic, HTTP: f.Client(), Name: "made-up-app",
+		Path: path, Write: core.WriteAtomic, HTTP: f.Client(), Name: "made-up-app", SaveRetry: 200 * time.Millisecond,
 		Endpoints: signin.Endpoints{
 			OpenRouterAuthorize: f.URL + "/openrouter/auth", OpenRouterKeys: f.URL + "/openrouter/keys",
 			ChatGPTAuthorize: f.URL + "/authorize", ChatGPTToken: f.URL + "/token", ChatGPTIssuer: f.URL,

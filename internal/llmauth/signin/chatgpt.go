@@ -55,6 +55,13 @@ func (s *Session) finishChatGPT(ctx context.Context, code, issued string) error 
 	if err != nil {
 		return err
 	}
+	if err := s.keepChatGPT(ctx, clientID, reply); err != nil {
+		return s.discard(ctx, err, clientID, reply)
+	}
+	return nil
+}
+
+func (s *Session) keepChatGPT(ctx context.Context, clientID string, reply tokenReply) error {
 	switch {
 	case reply.AccessToken == "" || reply.RefreshToken == "":
 		return errors.New("the reply lacks a token")

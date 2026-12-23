@@ -60,6 +60,24 @@ func (b boundSignIn) Authorize(ctx context.Context, req *http.Request, body []by
 	return b.Authorizer.Authorize(ctx, req, body)
 }
 
+func (b boundSignIn) Wait(ctx context.Context) {
+	if w, ok := b.Authorizer.(llmauth.Waiter); ok {
+		w.Wait(ctx)
+	}
+}
+
+// waitForSignIns lets a renewal under way reach the token file before the
+// program ends: the refresh token it spends works once.
+func waitForSignIns(auths ...llmauth.Authorizer) {
+	ctx, cancel := context.WithTimeout(context.Background(), signin.RenewalTime)
+	defer cancel()
+	for _, auth := range auths {
+		if w, ok := auth.(llmauth.Waiter); ok {
+			w.Wait(ctx)
+		}
+	}
+}
+
 // SignInName is the name -llm-signin takes for the Provider, empty when it has
 // no sign-in.
 func SignInName(provider string) string {
@@ -81,6 +99,7 @@ func signInManager(client *http.Client) *signin.Manager {
 	return &signin.Manager{
 		Path:      filepath.Join(filepath.Dir(ConfigFilePath), SignInFile),
 		Write:     WriteAtomic,
+		Restrict:  restrictFile,
 		HTTP:      client,
 		Endpoints: SignInEndpoints,
 		Name:      "better-acars-processor",
@@ -113,7 +132,7 @@ func init() {
 		new: func(e LLMEndpoint, client *http.Client) (llmauth.Authorizer, error) {
 			name := SignInName(e.Provider)
 			// Checked again: the token must not go anywhere else.
-			if name == "" || e.URL != "" {
+			if name == "" || e.URL != "" || e.Provider == "openai" && !e.SignIn.BackgroundUse {
 				return nil, checkSignIn(e)
 			}
 			source := signInManager(client).Source(name, e.SignIn.ClientID, e.SignIn.ClientSecret)

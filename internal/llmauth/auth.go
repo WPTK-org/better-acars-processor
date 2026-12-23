@@ -26,6 +26,10 @@ type TokenSource interface {
 	Invalidate(refused string)
 }
 
+// Waiter is a TokenSource or Authorizer with work under way that a stop waits
+// for.
+type Waiter interface{ Wait(ctx context.Context) }
+
 // Header is the header a key or token is sent in.
 type Header string
 
@@ -63,6 +67,12 @@ func (h header) Invalidate(sent http.Header) {
 		token = strings.TrimPrefix(token, "Bearer ")
 	}
 	h.source.Invalidate(token)
+}
+
+func (h header) Wait(ctx context.Context) {
+	if w, ok := h.source.(Waiter); ok {
+		w.Wait(ctx)
+	}
 }
 
 // None signs nothing, for a service that asks for no key.

@@ -235,6 +235,10 @@ func LLMStateOf(s *Store) *llmState {
 }
 
 func (st *llmState) Close() error {
+	st.lock.Lock()
+	auths := slices.Collect(maps.Values(st.auths))
+	st.lock.Unlock()
+	waitForSignIns(auths...)
 	for _, c := range st.clients {
 		c.CloseIdleConnections()
 	}
