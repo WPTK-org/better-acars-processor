@@ -452,7 +452,7 @@ func fileToken(ctx context.Context, file string, scopes []string) (string, time.
 		return "", 0, err
 	}
 	// Only what was checked.
-	data, err := json.Marshal(c)
+	data, err := json.Marshal(c) //nolint:gosec // the secrets go only to the library, in memory
 	if err != nil {
 		return "", 0, errors.New("the Google credentials file is incomplete or wrong")
 	}
