@@ -348,31 +348,54 @@ func webhookSteps(url string) []config.ProcessingStep {
 // A panic in a step still ends the trace, so it is stored and counted like the
 // others, and what the page says agrees with Panics.
 func TestPanicSettlesAndCountsTrace(t *testing.T) {
+	// A nil store makes the send panic: before any try when the photo lookup
+	// reads it, and inside the receiver when a redacting step has skipped that
+	// lookup. The test fails, not skips, when nothing panics.
+	redacting := []config.ProcessingStep{{
+		Redact: receivers.RedactStep{Enabled: true},
+		Send:   receivers.ReceiverStep{Discord: receivers.DiscordReceiver{URL: "http://127.0.0.1:1/made-up"}},
+	}}
 	server := testutil.NewFakeServer(t)
-	testutil.UseConfig(t, config.Config{Steps: webhookSteps(server.URL)})
-	testutil.ResetStats(t)
-	// No store of state: the send has nothing to work with and panics.
-	p := app.NewPipeline(config.Active.Steps, nil)
-	p.Records = app.NewRecordStore(time.Now())
-	m := testutil.DecodeACARS(t, traceLine)
-	item := core.NewItem(&m)
-	func() {
-		defer func() {
-			if r := recover(); r == nil {
-				t.Skip("the send no longer panics without state; pick another way to make a step panic")
+	for name, c := range map[string]struct {
+		steps   []config.ProcessingStep
+		wantTry bool
+	}{
+		"before any send try":  {webhookSteps(server.URL), false},
+		"with a send try open": {redacting, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testutil.UseConfig(t, config.Config{Steps: c.steps})
+			testutil.ResetStats(t)
+			p := app.NewPipeline(config.Active.Steps, nil)
+			p.Records = app.NewRecordStore(time.Now())
+			m := testutil.DecodeACARS(t, traceLine)
+			item := core.NewItem(&m)
+			var panicked bool
+			func() {
+				defer func() { panicked = recover() != nil }()
+				p.Process(item)
+			}()
+			if !panicked {
+				t.Fatal("the step did not panic, so nothing was tested: pick another way to make it panic")
 			}
-		}()
-		p.Process(item)
-	}()
-	if !item.Trace.Settled() {
-		t.Error("the trace of a message that panicked is not settled")
-	}
-	if n := len(p.Records.List()); n != 1 || p.Records.ProcessedTotal() != 1 {
-		t.Errorf("%d records, %d processed", n, p.Records.ProcessedTotal())
-	}
-	// It stopped at the send, so the step has a count but was not reached.
-	if _, counted := app.StepCounts.Snapshot()["s1"]; !counted {
-		t.Error("the message was not counted")
+			got := item.Trace.Snapshot()
+			if !item.Trace.Settled() {
+				t.Error("the trace of a message that panicked is not settled")
+			}
+			if n := len(p.Records.List()); n != 1 || p.Records.ProcessedTotal() != 1 {
+				t.Errorf("%d records, %d processed", n, p.Records.ProcessedTotal())
+			}
+			if _, counted := app.StepCounts.Snapshot()["s1"]; !counted {
+				t.Errorf("the message was not counted at s1: %v", app.StepCounts.Snapshot())
+			}
+			send := got.Rows[len(got.Rows)-1]
+			if c.wantTry && (len(send.Tries) != 1 || send.Tries[0].OK || send.Result != core.ResultFailed || got.State != core.StateFailed) {
+				t.Errorf("send row %+v, state %q: a try that was open is closed as failed", send, got.State)
+			}
+			if !c.wantTry && len(send.Tries) != 0 {
+				t.Errorf("send row %+v", send)
+			}
+		})
 	}
 }
 

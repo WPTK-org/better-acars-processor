@@ -1,6 +1,7 @@
 package annotators_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -43,5 +44,39 @@ func TestAnnotateTraceCountsAddedFields(t *testing.T) {
 	// Without rows it is the same call as before.
 	if plain := step.Annotate(core.NewStore(), core.APMessage{core.ACARSProcessorPrefix + "Label": "H1"}); len(plain) != len(got) {
 		t.Errorf("%d fields, want %d", len(plain), len(got))
+	}
+}
+
+// An annotator that replaces a field that was there is reported as having added
+// it, and a value that is not one clean address is not offered as a link.
+func TestAnnotatorOverwriteIsAdded(t *testing.T) {
+	label := func(description string) annotators.AnnotateStep {
+		return annotators.AnnotateStep{Label: annotators.LabelAnnotator{Enabled: true, Descriptions: map[string]string{"H1": description}}}
+	}
+	first := core.APMessage{core.ACARSProcessorPrefix + "Label": "H1"}
+	var rows []core.TraceRow
+	label("made up old").AnnotateTraced(core.NewStore(), first, &rows)
+	if len(rows) != 1 || len(rows[0].Fields) == 0 {
+		t.Fatalf("rows %+v", rows)
+	}
+	key := rows[0].Fields[0][0]
+
+	rows = nil
+	label("made up new").AnnotateTraced(core.NewStore(), first, &rows)
+	if len(rows) != 1 || rows[0].Result != core.ResultAdded || !slices.ContainsFunc(rows[0].Fields, func(f [2]string) bool { return f == [2]string{key, "made up new"} }) {
+		t.Errorf("an overwrite gave %+v", rows)
+	}
+
+	for description, want := range map[string]bool{
+		"https://example.invalid/ok":       true,
+		"https://example.invalid/a b":      false,
+		"https://example.invalid/a\u200bb": false,
+		"https://example.invalid/a\nb":     false,
+	} {
+		rows = nil
+		label(description).AnnotateTraced(core.NewStore(), core.APMessage{core.ACARSProcessorPrefix + "Label": "H1"}, &rows)
+		if len(rows) != 1 || (len(rows[0].Links) > 0) != want {
+			t.Errorf("%q: links %v", description, rows[0].Links)
+		}
 	}
 }

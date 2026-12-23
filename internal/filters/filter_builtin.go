@@ -368,13 +368,22 @@ func (r BuiltinResult) Reason() string {
 	if r.Detail != "" {
 		reason += ": " + r.Detail
 	}
+	var marks []string
 	if r.Inverted {
-		reason += " (inverted)"
+		marks = append(marks, "inverted")
 	}
 	if r.InvertedResult {
-		reason += " (result inverted)"
+		marks = append(marks, "result inverted")
 	}
-	return strings.TrimSpace(reason)
+	if len(marks) == 0 {
+		return reason
+	}
+	// The caller puts the reason in parentheses, so the marks follow after a
+	// comma and never nest.
+	if reason == "" {
+		return strings.Join(marks, ", ")
+	}
+	return reason + ", " + strings.Join(marks, ", ")
 }
 
 // Filter returns true if a message is to be dropped.
@@ -456,7 +465,7 @@ var (
 			return !flightNumberMatches, reason, nil
 		},
 		"Frequency": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
-			mhz := frequencyMHz(m)
+			mhz := core.FrequencyMHz(m)
 			if mhz == 0.0 {
 				return false, "FrequencyMHz and FrequencyHz were empty", core.ErrNoData
 			}
@@ -468,15 +477,15 @@ var (
 			return !stationIDMatches, reason, nil
 		},
 		"AboveSignaldB": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
-			level := core.GetAPMessageCommonFieldAsFloat64(m, SignalField)
-			if level == 0.0 {
+			level, ok := core.SignalLevel(m)
+			if !ok {
 				return false, fmt.Sprintf(fieldWasEmpty, SignalField), core.ErrNoData
 			}
 			return level < *f.AboveSignaldB, reason, nil
 		},
 		"BelowSignaldB": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
-			level := core.GetAPMessageCommonFieldAsFloat64(m, SignalField)
-			if level == 0.0 {
+			level, ok := core.SignalLevel(m)
+			if !ok {
 				return false, fmt.Sprintf(fieldWasEmpty, SignalField), core.ErrNoData
 			}
 			return level > *f.BelowSignaldB, reason, nil
@@ -637,23 +646,6 @@ func filterDirection(m core.APMessage, sender string, wanted bool) (filter bool,
 		return false, fmt.Sprintf(fieldWasEmpty, "From"), core.ErrNoData
 	}
 	return (from == sender) != wanted, "", nil
-}
-
-// frequencyMHz is the message's frequency, or 0 if it has none. FrequencyHz is
-// an integer, which the float getter does not read.
-func frequencyMHz(m core.APMessage) float64 {
-	if mhz := core.GetAPMessageCommonFieldAsFloat64(m, "FrequencyMHz"); mhz != 0.0 {
-		return mhz
-	}
-	switch hz := m[core.ACARSProcessorPrefix+"FrequencyHz"].(type) {
-	case int:
-		return float64(hz) / 1e6
-	case int64:
-		return float64(hz) / 1e6
-	case float64:
-		return hz / 1e6
-	}
-	return 0
 }
 
 // EmergencyStatus reads what the annotators added. known is false when none of

@@ -176,6 +176,14 @@ func TestLLMExtractedValuesAreWords(t *testing.T) {
 		{text: "ZZAZZB", origin: "ZZA", destination: "ZZB", kept: "ZZA ZZB"},
 		{text: "KZZAKZZB", origin: "KZZA"},
 		{text: "KZZAKZZB", origin: "KZZB", destination: "KZZA"},
+		// Headers write a four-letter code against digits.
+		{text: "150030 KZZA KZZB6", destination: "KZZB", kept: "KZZB"},
+		{text: "323KZZA 99", origin: "KZZA", kept: "KZZA"},
+		{text: "ABS001  KZZAKZZB215", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
+		{text: "20202103KZZAKZZB", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
+		{text: "KZZAKZZB215", origin: "KZZA"},
+		{text: "XKZZA1", origin: "KZZA"},
+		{text: "FLT ZZA123", origin: "ZZA"},
 	} {
 		a := annotators.LLMAnswer{Extracted: annotators.LLMExtracted{Origin: tc.origin, Destination: tc.destination, Runway: tc.runway, Gate: tc.gate, EstimatedArrival: tc.arrival}}
 		a.Clean(tc.text)

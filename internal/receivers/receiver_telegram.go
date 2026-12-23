@@ -87,12 +87,12 @@ func (t TelegramReceiver) Configured() bool {
 }
 
 // Call calls a method of the Bot API and reads its result.
-func (t TelegramReceiver) Call(method string, parameters, result any) error {
+func (t TelegramReceiver) Call(ref *core.SendRef, method string, parameters, result any) error {
 	body, err := json.Marshal(parameters)
 	if err != nil {
 		return err
 	}
-	req, err := core.NewRequest("POST", TelegramAPI+"/bot"+t.BotToken+"/"+method, bytes.NewReader(body))
+	req, err := core.NewRequestFor(ref, "POST", TelegramAPI+"/bot"+t.BotToken+"/"+method, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -174,7 +174,7 @@ func (t TelegramReceiver) Send(_ *core.Store, d core.Delivery) (string, error) {
 	var posted struct {
 		ID int64 `json:"message_id"`
 	}
-	if err := t.Call("sendMessage", message, &posted); err != nil {
+	if err := t.Call(d.Ref, "sendMessage", message, &posted); err != nil {
 		return "", err
 	}
 	return strconv.FormatInt(posted.ID, 10), nil
@@ -187,5 +187,5 @@ func (t TelegramReceiver) Delete(_ *core.Store, postID string) error {
 		return fmt.Errorf("%q is not a Telegram message ID", postID)
 	}
 	var deleted bool
-	return t.Call("deleteMessage", map[string]any{"chat_id": t.ChatID, "message_id": id}, &deleted)
+	return t.Call(nil, "deleteMessage", map[string]any{"chat_id": t.ChatID, "message_id": id}, &deleted)
 }

@@ -6,16 +6,21 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
-func TestSignalLevelZeroIsNotReported(t *testing.T) {
+// 0 dB is a level, as the trace head has it. A message with no level has none:
+// the expression reads NaN and the field condition does not hold.
+func TestSignalLevelZeroIsAValue(t *testing.T) {
 	p := core.ACARSProcessorPrefix
-	m := core.APMessage{p + "SignalLeveldB": 0.0}
 	for name, f := range map[string]BuiltinFilter{
-		"expression": {Expression: "SignalLeveldB < -10 or SignalLeveldB >= -10"},
+		"expression": {Expression: "SignalLeveldB == 0"},
 		"field":      {Fields: []FieldCondition{{Field: p + "SignalLeveldB", Op: "gt", Value: "-20"}}},
 		"nonempty":   {Fields: []FieldCondition{{Field: p + "SignalLeveldB", Op: "nonempty"}}},
 	} {
-		if drop, _, err := f.Filter(nil, m); err != nil || !drop {
-			t.Errorf("%s: kept, %v", name, err)
+		// The conditions say what makes a message drop: the ones that hold keep it.
+		if drop, _, err := f.Filter(nil, core.APMessage{p + "SignalLeveldB": 0.0}); err != nil || drop {
+			t.Errorf("%s, level 0: dropped %v, %v", name, drop, err)
+		}
+		if drop, _, err := f.Filter(nil, core.APMessage{}); err != nil || !drop {
+			t.Errorf("%s, no level: dropped %v, %v", name, drop, err)
 		}
 	}
 }
