@@ -226,10 +226,15 @@ func codeOf(src []byte) []byte {
 	}
 }
 
-// continues says that a line of code does not end its statement.
+// continues says that a line of code does not end its statement: it ends in an
+// operator or an opening bracket that wants more. A line ending in ++ or -- is
+// complete, so is a case label, and one ending in { opens a block, which ends the window.
 func continues(line string) bool {
 	line = strings.TrimSpace(line)
-	return line != "" && strings.ContainsRune(",({.=&|+-*/:", rune(line[len(line)-1]))
+	if line == "" || strings.HasSuffix(line, "++") || strings.HasSuffix(line, "--") || strings.HasPrefix(line, "case ") || line == "default:" {
+		return false
+	}
+	return strings.ContainsRune(",(.=&|+-*/:", rune(line[len(line)-1]))
 }
 
 // declarationAt is the code of the top-level declaration that holds lines[i]:
@@ -475,6 +480,12 @@ func TestStopClosesKeptConnections(t *testing.T) {
 		}
 		<-b.Connects
 		first.Close()
+		// The connection the Store kept ends when the Store is closed.
+		select {
+		case <-b.Ended:
+		case <-time.After(5 * time.Second):
+			t.Fatal("closing the Store left the MQTT connection open")
+		}
 		useBlock(t)
 		if err := sendMQTT(t, b.Address); !refused(err) {
 			t.Errorf("after the block was turned on, a send was not refused: %v", err)
@@ -485,4 +496,35 @@ func TestStopClosesKeptConnections(t *testing.T) {
 		default:
 		}
 	})
+}
+
+// A line that ends a statement ends the window of the guard that is looked for:
+// a counter or a block opener before a dial is not part of its statement, so a
+// guard named there does not excuse it.
+func TestConnectionWindowEndsAtACompleteLine(t *testing.T) {
+	for _, tc := range []struct {
+		name, before string
+	}{
+		{"increment", "n++"},
+		{"decrement", "i--"},
+		{"block opener", "if ok {"},
+		{"case", "case x:"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := []byte("package x\n\nfunc f() {\n\tg := core.GuardedDialer(core.Dialer, host)\n\t" + tc.before + "\n\tnet.Dial(\"tcp\", addr)\n}\n")
+			hits, _ := connectionHits(src)
+			if len(hits) != 1 {
+				t.Fatalf("%d hits", len(hits))
+			}
+			if strings.Contains(hits[0].around, "GuardedDialer") {
+				t.Errorf("the guard two statements away is seen: %q", hits[0].around)
+			}
+		})
+	}
+	// An operator that wants more still joins its lines.
+	src := []byte("package x\n\nfunc f() {\n\tg := core.GuardedDialer(core.Dialer, host)\n\td := g +\n\t\tnet.Dial(\"tcp\", addr)\n}\n")
+	hits, _ := connectionHits(src)
+	if len(hits) != 1 || !strings.Contains(hits[0].around, "GuardedDialer") {
+		t.Errorf("a continued statement is cut: %+v", hits)
+	}
 }

@@ -189,7 +189,7 @@ func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
 	}
 	if edit.SameAsRunning {
 		had := f.data != nil
-		if err := removeFile(h.draftPath()); err != nil {
+		if err := removeDraftFile(h.draftPath()); err != nil {
 			h.writeFailed(w, "the draft cannot be removed")
 			return
 		}
@@ -287,7 +287,7 @@ func (h *Host) serveDraftDelete(w http.ResponseWriter, r *http.Request) {
 		h.revConflict(w, running, gen)
 		return
 	}
-	if err := removeFile(h.draftPath()); err != nil {
+	if err := removeDraftFile(h.draftPath()); err != nil {
 		h.writeFailed(w, "the draft cannot be removed")
 		return
 	}

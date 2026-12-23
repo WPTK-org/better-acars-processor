@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -300,12 +302,14 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 	loaded, warnings, err := config.Parse(data, dir, config.Options{Name: name})
 	adjustLoaded(&loaded, err == nil && core.DryRun)
 	config.Commit(loaded)
+	// What the status shows holds no value of the environment, and is what the
+	// draft's check says of the same config; the log, which is the operator's,
+	// keeps the lines as they are.
+	checked, _ := CheckDraftBytes(data, dir, filepath.Base(name))
 	h.mu.Lock()
 	// What the routes show of the config, read here, while nothing else writes it.
 	h.last.feeds, h.last.timezone = core.FeedsOf(core.Settings.ACARSHub), core.ZoneName()
-	// What the status shows holds no value of the environment; the log, which is
-	// the operator's, keeps the lines as they are.
-	h.warnings = hideEnvironment(data, append(slices.Clone(notices), warnings...))
+	h.warnings = append(slices.Clone(notices), warningLines(checked)...)
 	h.mu.Unlock()
 	// A quiet LogLevel must not hide why the program will not start.
 	if err != nil {
@@ -316,7 +320,7 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 	}
 	if err != nil {
 		log.Error(core.Attention("%s", err))
-		h.failStart(hideEnvironment(data, checkErrorLines(err)))
+		h.failStart(errorLines(checked))
 		return configError{err}
 	}
 	if core.DryRun {
@@ -349,7 +353,7 @@ func (h *Host) Fail(err error) { h.fail(checkErrorLines(err)) }
 // failStart is Fail for a start that did not get as far as running. Nothing
 // runs after it, so nothing is recorded: the recording is closed first, the one
 // a run before this left open as well as the one this start set, so that the
-// status it publishes already says it is off. What was recorded stays.
+// status Fail publishes already says it is off. What was recorded stays.
 func (h *Host) failStart(lines []string) {
 	h.rawLines.Configure(h.recordingDir(), 0)
 	h.fail(lines)
@@ -417,4 +421,26 @@ func (h *Host) runStartedAt() time.Time {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.last.startedAt
+}
+
+// warningLines are the warnings among the lines of a check, without their prefix.
+func warningLines(lines []string) []string {
+	out := []string{}
+	for _, line := range lines {
+		if text, ok := strings.CutPrefix(line, "warning: "); ok {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+// errorLines are the error lines among the lines of a check, as they are.
+func errorLines(lines []string) []string {
+	out := []string{}
+	for _, line := range lines {
+		if strings.HasPrefix(line, "error: ") {
+			out = append(out, line)
+		}
+	}
+	return out
 }
