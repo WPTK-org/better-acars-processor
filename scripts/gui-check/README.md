@@ -112,6 +112,16 @@ Covered by the node tests only (`web/test/llmmodel.test.mjs`): the program not a
 test's line, a result that must not outlive an apply, two overlapping reads of the sign-in state, and the routes' timeouts. The program's side of the routes is covered by the Go tests only
 (`internal/app/llm_api_test.go`), not by this check.
 
+Check of the password dialog (`--only password`): programs of their own, each with the check's made-up password and made-up
+files that exist already in its config folder. A reference typed into a stored address opens the dialog in both themes and sizes
+(the shared audit runs with the dialog open, focus stays inside it, 320 px does not scroll sideways; screenshots
+`password-dialog-<theme>-<size>.png`); Cancel and Escape leave the typed text with the program's sentence under the setting
+and give focus back; an empty box does not save; a wrong password is said in the dialog, which asks again; the right one writes
+the reference. A JSON Lines path that names an existing file asks, saves with the password, the next unrelated edit of that
+draft asks for nothing, and a second existing file asks again. A key file of a language model step carries the hint and asks.
+On the Settings page turning the database on when its file exists asks. With two tabs, a value typed in one is not written
+to another step after the other tab applied a draft that moved a step: the first tab says it was not saved.
+
 Check of the Settings page (`--only settings`): every group in order (This device, the program settings, Set at start,
 Login and access) in both themes and sizes; the owner's texts (owner names, partial messages, CPDLC acknowledgments,
 recording); the digest off with one reason while the database is off; the theme acting at once and staying out of the draft;
