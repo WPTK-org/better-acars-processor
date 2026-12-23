@@ -110,8 +110,7 @@ type ReceiverCount struct {
 	Failed uint64 `json:"failed"`
 }
 
-// RecordingStatus is the recording of raw lines. Nothing records yet, so it is
-// always off.
+// RecordingStatus is the recording of raw lines.
 type RecordingStatus struct {
 	Enabled bool       `json:"enabled"`
 	Paused  *string    `json:"paused"`
@@ -181,7 +180,11 @@ func (h *Host) Status() Status {
 	h.mu.Unlock()
 	// These look at files, so they are not asked while the Host's lock is held.
 	h.watchDraft()
-	for _, warning := range []string{h.folderWarning(), h.draftWarning()} {
+	recordingWarning := ""
+	if reason := h.rawLines.Status().Paused; reason != nil {
+		recordingWarning = "Recording is paused: " + *reason + "."
+	}
+	for _, warning := range []string{h.folderWarning(), h.draftWarning(), recordingWarning} {
 		if warning != "" {
 			warnings = append(warnings, warning)
 		}
@@ -209,7 +212,7 @@ func (h *Host) Status() Status {
 		Warnings:  warnings,
 		Sources:   h.sources(feeds, runner != nil),
 		Counts:    h.counts(runner, ids, shapes),
-		Recording: RecordingStatus{},
+		Recording: h.rawLines.Status(),
 	}
 }
 
