@@ -588,7 +588,9 @@ export function mountDraftBar(deps) {
       dlg.remove();
       if (dialog !== dlg) return; // another dialog took its place: focus belongs to that one
       dialog = null;
-      if (opener && opener.isConnected && !opener.disabled) opener.focus();
+      // The bar may have been drawn again while the dialog was open: its Review button is then another element.
+      const again = opener && opener.isConnected ? opener : (isPhone() ? mobile.querySelector(".ui-draftbar-open") : desktop.querySelector(".ui-review-btn"));
+      if (again && !again.disabled) again.focus();
       else {
         const target = isPhone() ? mobile : desktop;
         if (!target.hidden) target.focus({ preventScroll: true });

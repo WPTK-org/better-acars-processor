@@ -207,3 +207,54 @@ test("a bar with no owner asks for the config once", async () => {
   assert.equal(asked, 1);
   m.bar.destroy();
 });
+
+test("when the bar is drawn again under an open Review, closing it puts focus on the new Review button", async () => {
+  const m = await mount({ config: configOf(draftOf("d1", 40)) });
+  m.button("Review changes").focus();
+  await m.click("Review changes");
+  const opener = m.button("Review changes");
+  m.bar.setDraft(draftOf("d2", 60, iso(T0 - 500))); // a write lands while the dialog is open
+  assert.equal(opener.isConnected, false, "the old Review button is gone");
+  const dlg = document.body.children.find((c) => c.tagName === "dialog" && c.open);
+  dlg.close();
+  await tick();
+  assert.ok(document.activeElement && document.activeElement.className.includes("ui-review-btn"), "focus is on a Review button");
+  assert.equal(document.activeElement.isConnected, true);
+  m.bar.destroy();
+});
+
+const doneJob = (over = {}) => ({ id: "j1", kind: "apply", state: "done", stage: 4, stages: ["a", "b", "c", "d"], stageStartedAt: iso(T0 - 5000), changes: 1, lines: [], startedAt: iso(T0 - 6000), endedAt: iso(T0 - 2000), runningSince: iso(T0 - 2000), ...over });
+
+test("a finished Apply shows the program's note, such as the waiting sends it dropped, on both forms", async () => {
+  const m = await mount({ config: configOf(null), status: statusOf({ apply: doneJob({ lines: ["2 waiting sends were dropped."] }) }) });
+  assert.equal(m.desktop.dataset.state, "applied");
+  assert.match(m.text(), /2 waiting sends were dropped\./);
+  assert.match(visibleText(m.phone), /2 waiting sends were dropped\./);
+  m.bar.destroy();
+});
+
+test("a job that failed in stage 3 shows its sentences as the program gave them, on both forms", async () => {
+  const failed = doneJob({ state: "failed", stage: 3, lines: ["config.yaml may be open in another program. Close it there and apply again. Nothing was changed."] });
+  const m = await mount({ config: configOf(draftOf("d1")), status: statusOf({ apply: failed }) });
+  assert.equal(m.desktop.dataset.state, "applyfailed");
+  assert.match(m.text(), /Close it there and apply again\. Nothing was changed\./);
+  assert.match(visibleText(m.phone), /Nothing was changed\./);
+  m.bar.destroy();
+});
+
+test("a changed file shows what changed, or the one sentence that says it cannot be shown, on both forms", async () => {
+  const files = { config: "/data/config.yaml", draft: "/data/config.draft.yaml", previousExists: true, draftExists: false, changedOnDisk: true };
+  const m = await mount({ config: configOf(null), status: statusOf({ files }), api: { reload: async () => ({}) } });
+  assert.equal(m.desktop.dataset.state, "filechanged");
+  // A refusal of Apply carries the diff; here the one sentence of an unreadable file.
+  const refused = await mount({
+    config: configOf(draftOf("d1")),
+    api: { apply: async () => { throw new ApiError(409, "file_changed", "changed", { diff: ["- Steps: []", "+ (this text cannot be shown)"] }); } },
+  });
+  await refused.click("Apply draft");
+  assert.equal(refused.desktop.dataset.state, "filechanged");
+  assert.match(refused.text(), /\(this text cannot be shown\)/);
+  assert.match(visibleText(refused.phone), /\(this text cannot be shown\)/);
+  m.bar.destroy();
+  refused.bar.destroy();
+});

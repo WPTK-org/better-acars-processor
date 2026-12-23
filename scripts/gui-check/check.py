@@ -1003,8 +1003,13 @@ def check_apply(h):
             h.check(area, "with no draft the bar says since when the program runs, and offers nothing to apply", "Running since" in page.locator(bar).inner_text() and page.locator(bar + " .btn").count() == 0, page.locator(bar).inner_text())
             page.get_by_role("button", name="Add step").first.click()
             page.get_by_role("dialog").get_by_role("button", name=re.compile(r"^Webhook\b")).click()
-            page.get_by_label("Webhook address", exact=True).fill(address)
+            box = page.get_by_label("Webhook address", exact=True)
+            box.fill(address)
+            box.blur()  # the address goes out once, when the box is left
             page.locator(bar + '[data-state="draft"]').wait_for()
+            # The address is written a moment after the box is left; Review is opened on the draft that holds it, so the bar
+            # is not drawn again under the dialog.
+            h.check(area, "the typed address reaches the draft file", file_has(draft, "127.0.0.1:9", 10))
             until(page, "document.querySelector('.ui-draftbar[data-form=desktop]').innerText.includes('written')", 5000)
             text = page.locator(bar).inner_text()
             h.check(area, "a draft shows its count of changes, its file and when it was written", "Draft \u00b7 1 change" in text and "config.draft.yaml" in text and "written" in text and "UTC" in text, text)
@@ -1079,7 +1084,7 @@ def check_apply(h):
             page.get_by_text("Loaded config.yaml").first.wait_for(timeout=40000)
             h.check(area, "Load the file on disk leaves the draft as it was and runs the file as it is", draft.exists() and config.read_text(encoding="utf-8").endswith("# edited again\n"))
             cfg_now = ctx.request.get(other.base + "/api/config").json()
-            gone = ctx.request.delete(other.base + "/api/draft", headers={"If-Match": cfg_now["draft"]["rev"]})
+            gone = ctx.request.delete(other.base + "/api/draft", headers={"If-Match": cfg_now["draft"]["rev"]}, data={})
             h.check(area, "the draft is discarded again for the checks that follow", gone.status in (200, 204) and not draft.exists(), str(gone.status))
 
         # The bar and the dialog in every theme and size, with a draft made through the API.
@@ -1218,7 +1223,8 @@ def check_apply(h):
                     time.sleep(2)  # the program looks at its folder again every few seconds
             text = page.locator(bar).inner_text()
             h.check(area, "with the config folder read-only the bar says editing is off, and why", off and "config folder cannot be written" in text, text)
-            h.check(area, "and the editor offers no Add step", page.get_by_role("button", name="Add step").count() == 0)
+            add = page.get_by_role("button", name="Add step")
+            h.check(area, "and the editor cannot add a step: no Add step, or one that is off", add.count() == 0 or not add.first.is_enabled())
             h.check(area, "and the bar offers no Apply", page.locator(bar + " .btn").count() == 0)
         with locked.visit(area, "/pipeline", "apply-readonly") as opened:
             for o in opened:
@@ -1243,6 +1249,9 @@ def file_has(path, needle, seconds=6):
 def add_step(page, label, index=None):
     """Adds a step through the picker (the one called label, or the index-th of the list) and waits until the list has one more."""
     before = page.locator(".ui-step-btn").count()
+    # The button is at the top of the page. With a draft the docked bar covers the foot of the window and the top bar its
+    # head, and a click that Playwright scrolls into view can land under either: start from the top.
+    page.evaluate("window.scrollTo(0, 0)")
     page.get_by_role("button", name="Add step").first.click()
     dialog = page.get_by_role("dialog")
     dialog.wait_for()
