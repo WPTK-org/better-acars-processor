@@ -51,6 +51,12 @@ var nonSecret = lines(`
 	core.LLMAnthropic.Profile
 	core.LLMAnthropic.ServiceAccountID
 	core.LLMAnthropic.WorkspaceID
+	core.LLMAzure.ClientID
+	core.LLMAzure.Cloud
+	core.LLMAzure.ManagedIdentityResourceID
+	core.LLMAzure.ResourceName
+	core.LLMAzure.Scope
+	core.LLMAzure.TenantID
 	core.LLMEndpoint.API
 	core.LLMEndpoint.Auth
 	core.LLMEndpoint.Model
@@ -63,6 +69,7 @@ var nonSecret = lines(`
 	core.LLMGoogle.Project
 	core.LLMOpenAI.IdentityProviderID
 	core.LLMOpenAI.ServiceAccountID
+	core.LLMSignIn.ClientID
 	core.PublicationDelay.Delay
 	core.VDLM2ConnectionConfig.SelectedFields
 	filters.BuiltinFilter.ASSStatus

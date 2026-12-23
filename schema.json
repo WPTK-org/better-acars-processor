@@ -3105,15 +3105,18 @@
         },
         "ClientSecret": {
           "type": "string",
-          "description": "The application's secret value, for Auth azure-secret."
+          "description": "The application's secret value, for Auth azure-secret.",
+          "x-secret": true
         },
         "CertificateFile": {
           "type": "string",
-          "description": "A PEM file with the certificate and its unencrypted key, or a PFX file, for Auth azure-certificate. A relative path starts at the config file's folder."
+          "description": "A PEM file with the certificate and its unencrypted key, or a PFX file, for Auth azure-certificate. A relative path starts at the config file's folder.",
+          "x-path": true
         },
         "CertificatePassword": {
           "type": "string",
-          "description": "Password of a PFX CertificateFile."
+          "description": "Password of a PFX CertificateFile.",
+          "x-secret": true
         },
         "ManagedIdentityResourceID": {
           "type": "string",
@@ -3121,7 +3124,8 @@
         },
         "FederatedTokenFile": {
           "type": "string",
-          "description": "The token file of azure-workload-identity. Unset means AZURE_FEDERATED_TOKEN_FILE, which AKS sets. A relative path starts at the config file's folder."
+          "description": "The token file of azure-workload-identity. Unset means AZURE_FEDERATED_TOKEN_FILE, which AKS sets. A relative path starts at the config file's folder.",
+          "x-path": true
         },
         "Scope": {
           "type": "string",
@@ -3400,7 +3404,8 @@
         },
         "ClientSecret": {
           "type": "string",
-          "description": "gemini only: that client's secret."
+          "description": "gemini only: that client's secret.",
+          "x-secret": true
         },
         "BackgroundUse": {
           "type": "boolean",
