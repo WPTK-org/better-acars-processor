@@ -531,6 +531,21 @@ test("changes to a gone step do not drop the Apply again notice while edits are 
   assert.match(w.failure.text, /1 gone/);
 });
 
+test("a second gone batch while edits are refused says the step is gone once", async () => {
+  const { w, state } = rig(["s1", "s2", "s3"], [new ApiError(409, "readonly", "no", { reason: "x" })]);
+  w.edit([set(0, "A", "kept")], { step: "s1" });
+  await w.flush();
+  w.edit([set(1, "A", "lost")], { step: "s2" });
+  state.view = makeView(["s1", "s3"]);
+  await w.flush();
+  w.edit([set(1, "A", "lost too")], { step: "s3" });
+  state.view = makeView(["s1"]);
+  await w.flush();
+  assert.equal(w.failure.reapply, true);
+  assert.match(w.failure.text, /Editing is off/);
+  assert.equal(w.failure.text.match(/1 gone/g).length, 1);
+});
+
 test("the gone-step notice alone has no Apply again when nothing is refused", async () => {
   const { w, state } = rig(["s1", "s2"]);
   w.edit([set(1, "A", "lost")], { step: "s2" });

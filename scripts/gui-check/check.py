@@ -1461,11 +1461,13 @@ def check_messages(h):
                 o.check("a filtered message gives its reason", o.page.locator('.m-panel li[data-result="filtered"] .ui-trace-detail').count() >= 1)
                 # The mark in the open message names the step as the trace row does: "at step N", a dot, the title.
                 said = o.page.evaluate("""() => {
+                  // One trace is open here (no draft), so the mark and the row are of the same trace.
+                  const heads = document.querySelectorAll('.m-panel .a-tracehead');
                   const at = document.querySelector('.m-panel .a-tracehead .ui-mark-at');
                   const row = document.querySelector('.m-panel li[data-result="filtered"] .ui-trace-name');
-                  return at && row ? [at.textContent, row.textContent] : null;
+                  return at && row ? [at.textContent, row.textContent, heads.length] : null;
                 }""")
-                o.check("the open message's mark says at step N, a dot and the step's title", bool(said) and bool(said[1]) and bool(re.fullmatch(r"at step \d+ \u00b7 " + re.escape(said[1]), said[0])), str(said))
+                o.check("the open message's mark says at step N, a dot and the step's title", bool(said) and said[2] == 1 and bool(said[1]) and bool(re.fullmatch(r"at step \d+ \u00b7 " + re.escape(said[1]), said[0])), str(said))
                 open_row(o, "N00007")
                 o.check("a failed lookup has the same row with the word Failed and its text", o.page.locator('.m-panel li[data-step="s3"][data-result="failed"]').count() == 1 and "Failed" in o.page.locator('.m-panel li[data-step="s3"]').inner_text())
                 if o.phone:

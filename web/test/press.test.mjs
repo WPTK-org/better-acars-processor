@@ -75,3 +75,19 @@ test("a redraw with no press runs at once, and several during one run once", () 
   r.p.event("pointerup");
   assert.equal(r.drawn, 2);
 });
+
+test("a press that begins before the waiting redraw ran keeps it for its own release", () => {
+  let drawn = 0;
+  const queue = [];
+  const p = createPress((f) => queue.push(f));
+  p.event("pointerdown", { buttons: 1 });
+  p.whenIdle(() => drawn++);
+  p.event("pointerup");
+  // The redraw is queued for after the click; the person presses again first.
+  p.event("pointerdown", { buttons: 1 });
+  queue.splice(0).forEach((f) => f());
+  assert.equal(drawn, 0);
+  p.event("pointerup");
+  queue.splice(0).forEach((f) => f());
+  assert.equal(drawn, 1);
+});

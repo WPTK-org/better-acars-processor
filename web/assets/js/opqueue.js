@@ -194,7 +194,9 @@ export function createWriter(d) {
   /** Changes to a step that is gone were dropped. Refused changes still wait: their notice keeps Apply again and says both. */
   function noteGone(n) {
     const gone = d.say("stepGone", { n });
-    if (refused.length && failure && failure.text) setFailure({ ...failure, text: failure.text + " " + gone, reapply: true });
+    // The refusal's own words are kept apart, so a second batch that is gone does not say it twice.
+    const base = failure && (failure.base !== undefined ? failure.base : failure.text);
+    if (refused.length && base) setFailure({ ...failure, base, text: base + " " + gone, reapply: true });
     else setFailure({ text: gone });
   }
 

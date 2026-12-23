@@ -19,7 +19,12 @@ export function createPress(later = (f) => setTimeout(f, 0)) {
     buttons = 0;
     const run = waiting;
     waiting = null;
-    if (run) later(() => !down && run());
+    // A new press that began before the redraw ran keeps it waiting, unless a newer one waits already.
+    if (run)
+      later(() => {
+        if (!down) run();
+        else if (!waiting) waiting = run;
+      });
   }
 
   return {
