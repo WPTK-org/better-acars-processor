@@ -37,6 +37,15 @@ jobs:
         run: |
           # Writes nothing and exits 100 if a file is out of date.
           ./better-acars-processor -s -check
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '22' # the stated minimum, so CI tests the minimum; no cache option
+      - name: Web tests
+        # The tests need no install: the scripts have no dependencies. They need Node 22 or later (the test runner
+        # takes a glob, not a folder, and AbortSignal.timeout exists), so the version is printed.
+        run: |
+          node --version
+          node --test web/test/*.test.mjs
 
   lint:
     name: lint
