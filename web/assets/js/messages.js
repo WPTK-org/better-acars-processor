@@ -123,7 +123,8 @@ function build() {
   const list = h("section", { class: "a-list m-list", "aria-label": "Recent messages" });
   const panel = h("section", { class: "a-panel m-panel", "aria-label": "Message" });
   const detail = h("div", { class: "a-detail m-detail" }, backButton("Messages", showList), panel);
-  const results = h("div", { class: "m-results" });
+  // A region the keyboard can scroll, for the widths where the table has less room than it needs (see messages.css).
+  const results = h("div", { class: "m-results", role: "region", "aria-label": "Message list", tabindex: "0" });
   const failBox = h("div", { class: "m-fail" });
   const missingBox = h("div", { class: "m-missing" });
   list.append(filters, kept, failBox, missingBox, results);

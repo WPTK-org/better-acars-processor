@@ -2705,6 +2705,27 @@ def wait_for_messages(h, count, timeout=45, state=None):
         return got
 
 
+MESSAGES_FIT_JS = """() => {
+  const region = document.querySelector('.m-results'), panel = document.querySelector('.m-detail');
+  const text = document.querySelector('.m-table tbody tr[data-id] td[data-col="text"]');
+  const cut = [];
+  for (const td of document.querySelectorAll('.m-table tbody tr[data-id] td')) {
+    if (td.dataset.col === 'text') continue;
+    const box = td.getBoundingClientRect();
+    for (const el of td.querySelectorAll('*')) {
+      const r = el.getBoundingClientRect();
+      if (r.width && r.right > box.right + 1) cut.push(td.dataset.col + ' ' + Math.round(r.right - box.right) + 'px');
+    }
+  }
+  return {
+    textWidth: Math.round(text.getBoundingClientRect().width), cut,
+    regionRight: Math.round(region.getBoundingClientRect().right), panelLeft: Math.round(panel.getBoundingClientRect().left),
+    scrolls: region.scrollWidth > region.clientWidth + 1, focusable: region.tabIndex === 0 && region.getAttribute('role') === 'region' && !!region.getAttribute('aria-label'),
+    pageOver: document.documentElement.scrollWidth - window.innerWidth,
+  };
+}"""
+
+
 def check_messages(h):
     """Every outcome the page can show, fed through a program of its own with made-up messages: sent, filtered with its
     reason, a failed send with the reply status, a failed lookup, a message with links, one from a ground station and
@@ -2881,7 +2902,8 @@ def check_messages(h):
         zoned = second_harness(h, "messages-z", services.config(timezone="America/New_York"))
         zoned.program.send_udp(acars_line(".N00031", "XX0031", "MADE UP ZONE REPORT"))
         zoned.program.send_udp(acars_line(".N00032", "XX0032", "MADE UP OLDER REPORT", ago=30 * 3600))
-        wait_for_messages(zoned, 2)
+        zoned.program.send_udp(acars_line(".N00033", "XX0033", "MADE UP LONG REPORT " + "WORD " * 40 + "LONGTOKEN" * 12))
+        wait_for_messages(zoned, 3)
         with zoned.visit(area, "/messages", "messages-zone", themes=["light"], sizes=("desktop",)) as opened:
             for o in opened:
                 o.page.locator(".m-table tbody tr").nth(1).wait_for()
@@ -2895,6 +2917,21 @@ def check_messages(h):
                 open_row(o, "N00032")
                 old = o.page.locator(".m-panel .ui-facts-time time").inner_text()
                 o.check("a message from an earlier day has its date in the head", re.match(r"\d{1,2} [A-Za-z]{3} (\d{4} )?\d\d:", old) is not None and re.search(in_zone, old) is not None, old)
+        # The table beside the open message at tablet widths: its columns follow the room the table's region has, and nothing
+        # runs out of its cell (the Replay rows were cut the same way). A long text and a time in a set zone, the widest cell.
+        for width in (1024, 768):
+            with zoned.context(size=(width, 800)) as (ctx, _):
+                page = ctx.new_page()
+                page.goto(zoned.base + "/messages")
+                page.locator(".m-table tbody tr").nth(2).wait_for()
+                page.wait_for_timeout(400)
+                fit = page.evaluate(MESSAGES_FIT_JS)
+                h.check(area, f"at {width} px the text column keeps room to read", fit["textWidth"] >= 100, f"{fit['textWidth']}px")
+                h.check(area, f"at {width} px nothing runs out of its cell", not fit["cut"], "; ".join(fit["cut"]))
+                h.check(area, f"at {width} px the list does not run under the open message", fit["regionRight"] <= fit["panelLeft"] + 1, f"list ends at {fit['regionRight']}, the message starts at {fit['panelLeft']}")
+                h.check(area, f"at {width} px a list wider than its room scrolls in a region the keyboard reaches", not fit["scrolls"] or fit["focusable"], str(fit))
+                h.check(area, f"at {width} px there is no sideways scrolling of the page", fit["pageOver"] <= 1, f"{fit['pageOver']}px")
+                page.close()
         # No message at all: the empty state, with its cause and one action.
         empty_h = second_harness(h, "messages-c", services.config())
         with empty_h.visit(area, "/messages", "messages-empty", themes=["light"], sizes=("desktop",)) as opened:
@@ -3764,6 +3801,8 @@ def check_settings(h):
             o.check("recording says it holds the message text as received, and has its size in megabytes", "nothing taken out" in text and o.page.get_by_label("Recording size (MB)").count() == 1)
             digest = o.page.locator("#set-digest")
             o.check("with the database off the digest is off, with one reason", digest.locator(".ui-set-why").is_visible() and "database" in digest.locator(".ui-set-why").inner_text() and o.page.get_by_label("How often").is_disabled() and digest.locator(".ui-set-why:visible").count() == 1, digest.inner_text()[:200])
+            hint = o.page.locator("#set-sources .hint", has_text="connects out to the source").first
+            o.check("the Address hint of a source says what a person does with it, not the word for the transport", hint.count() == 1 and "transport" not in o.page.locator("#set-sources").inner_text().lower(), o.page.locator("#set-sources .hint").first.inner_text())
             o.check("the sources say what each is doing now", "Listening" in o.page.locator("#set-sources").inner_text() and "Not connected" in o.page.locator("#set-sources").inner_text())
             o.check("every setting shows its default where the value differs, and Reset with it", o.page.locator("#set-sources").get_by_text("Default: ").count() >= 1)
             start = o.page.locator("#set-start").inner_text()
