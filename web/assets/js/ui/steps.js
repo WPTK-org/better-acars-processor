@@ -281,7 +281,9 @@ export function editor(step, o) {
   }
 
   function formView() {
-    const fs = h("fieldset", { class: "ui-fs ui-form", disabled: disabled || null });
+    // A read-only page switches the controls off one by one, not through the fieldset: a control inside a disabled fieldset
+    // cannot be switched on again, and Test connection (ui/llm.js) writes nothing, so it stays on.
+    const fs = h("fieldset", { class: "ui-fs ui-form", disabled: o.disabled || null });
     fs.append(h("legend", { class: "visually-hidden" }, step.title));
     const multi = step.blocks.length > 1;
     step.blocks.forEach((b) => {
@@ -294,6 +296,7 @@ export function editor(step, o) {
       }
     });
     if (!step.blocks.length) fs.append(h("p", { class: "muted ui-none" }, "This step has no options."));
+    if (o.readonly && !o.disabled) for (const c of fs.querySelectorAll("input, select, textarea, button")) if (!c.classList.contains("ui-llm-test")) c.disabled = true;
     return fs;
   }
 
