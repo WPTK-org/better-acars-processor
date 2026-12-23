@@ -2859,12 +2859,19 @@
             "apikey",
             "tokenfile",
             "none",
+            "adc",
             "anthropicfederation",
             "antcli",
             "openaifederation",
+            "azure-secret",
+            "azure-certificate",
+            "azure-managed-identity",
+            "azure-workload-identity",
+            "azure-default",
+            "signin",
             "sigv4"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. For bedrock, unset also takes AWS_BEARER_TOKEN_BEDROCK, else signs with AWS credentials (sigv4)."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini. For bedrock, unset also takes AWS_BEARER_TOKEN_BEDROCK, else signs with AWS credentials (sigv4)."
         },
         "API": {
           "type": "string",
@@ -2874,7 +2881,7 @@
             "messages",
             "converse"
           ],
-          "description": "The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages, converse Amazon Bedrock's Converse. Unset means messages for Provider anthropic, whichever the Model takes for bedrock, else chat."
+          "description": "The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages, converse Amazon Bedrock's Converse. Unset means messages for Provider anthropic, generateContent for gemini with Auth: adc, whichever the Model takes for bedrock, else chat."
         },
         "Anthropic": {
           "$ref": "#/$defs/LLMAnthropic",
@@ -2891,6 +2898,14 @@
         "APIKeyFile": {
           "type": "string",
           "description": "A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder."
+        },
+        "Azure": {
+          "$ref": "#/$defs/LLMAzure",
+          "description": "Settings of Provider azure."
+        },
+        "SignIn": {
+          "$ref": "#/$defs/LLMSignIn",
+          "description": "What Auth: signin needs."
         },
         "UserPrompt": {
           "type": "string",
@@ -2936,6 +2951,10 @@
           "minimum": 0,
           "description": "Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.",
           "default": 0
+        },
+        "Google": {
+          "$ref": "#/$defs/LLMGoogle",
+          "description": "Settings for vertex and gemini."
         },
         "AWS": {
           "$ref": "#/$defs/LLMAWS",
@@ -3016,6 +3035,65 @@
       "type": "object",
       "description": "LLMAnthropic is how to sign in to Anthropic with Auth anthropicfederation or\nantcli."
     },
+    "LLMAzure": {
+      "properties": {
+        "ResourceName": {
+          "type": "string",
+          "description": "The resource's name, in place of URL: the address is made from it and Cloud.",
+          "examples": [
+            "my-resource"
+          ]
+        },
+        "TenantID": {
+          "type": "string",
+          "description": "Directory (tenant) ID, for Auth azure-secret, azure-certificate and azure-workload-identity."
+        },
+        "ClientID": {
+          "type": "string",
+          "description": "Application (client) ID. With azure-managed-identity, that of a user-assigned identity; unset there means the system-assigned one."
+        },
+        "ClientSecret": {
+          "type": "string",
+          "description": "The application's secret value, for Auth azure-secret."
+        },
+        "CertificateFile": {
+          "type": "string",
+          "description": "A PEM file with the certificate and its unencrypted key, or a PFX file, for Auth azure-certificate. A relative path starts at the config file's folder."
+        },
+        "CertificatePassword": {
+          "type": "string",
+          "description": "Password of a PFX CertificateFile."
+        },
+        "ManagedIdentityResourceID": {
+          "type": "string",
+          "description": "Resource ID of a user-assigned identity, in place of ClientID, for azure-managed-identity."
+        },
+        "FederatedTokenFile": {
+          "type": "string",
+          "description": "The token file of azure-workload-identity. Unset means AZURE_FEDERATED_TOKEN_FILE, which AKS sets. A relative path starts at the config file's folder."
+        },
+        "Scope": {
+          "type": "string",
+          "description": "What the token is for: https://ai.azure.com/.default or https://cognitiveservices.azure.com/.default (or its .us or .cn form). Unset means the first, or the Cognitive Services scope of a government or China Cloud.",
+          "examples": [
+            "https://cognitiveservices.azure.com/.default"
+          ]
+        },
+        "Cloud": {
+          "type": "string",
+          "enum": [
+            "",
+            "public",
+            "usgovernment",
+            "china"
+          ],
+          "description": "Which Azure the resource and the sign-in are in. Unset means public, except that azure-workload-identity and azure-default sign in where AZURE_AUTHORITY_HOST says, if it is set."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "LLMAzure is what Provider azure takes besides the usual settings."
+    },
     "LLMFilter": {
       "properties": {
         "Provider": {
@@ -3057,12 +3135,19 @@
             "apikey",
             "tokenfile",
             "none",
+            "adc",
             "anthropicfederation",
             "antcli",
             "openaifederation",
+            "azure-secret",
+            "azure-certificate",
+            "azure-managed-identity",
+            "azure-workload-identity",
+            "azure-default",
+            "signin",
             "sigv4"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. For bedrock, unset also takes AWS_BEARER_TOKEN_BEDROCK, else signs with AWS credentials (sigv4)."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini. For bedrock, unset also takes AWS_BEARER_TOKEN_BEDROCK, else signs with AWS credentials (sigv4)."
         },
         "API": {
           "type": "string",
@@ -3072,7 +3157,7 @@
             "messages",
             "converse"
           ],
-          "description": "The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages, converse Amazon Bedrock's Converse. Unset means messages for Provider anthropic, whichever the Model takes for bedrock, else chat."
+          "description": "The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages, converse Amazon Bedrock's Converse. Unset means messages for Provider anthropic, generateContent for gemini with Auth: adc, whichever the Model takes for bedrock, else chat."
         },
         "Anthropic": {
           "$ref": "#/$defs/LLMAnthropic",
@@ -3089,6 +3174,14 @@
         "APIKeyFile": {
           "type": "string",
           "description": "A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder."
+        },
+        "Azure": {
+          "$ref": "#/$defs/LLMAzure",
+          "description": "Settings of Provider azure."
+        },
+        "SignIn": {
+          "$ref": "#/$defs/LLMSignIn",
+          "description": "What Auth: signin needs."
         },
         "UserPrompt": {
           "type": "string",
@@ -3135,6 +3228,10 @@
           "description": "Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.",
           "default": 0
         },
+        "Google": {
+          "$ref": "#/$defs/LLMGoogle",
+          "description": "Settings for vertex and gemini."
+        },
         "AWS": {
           "$ref": "#/$defs/LLMAWS",
           "description": "The AWS identity and Region, for Provider: bedrock."
@@ -3162,6 +3259,33 @@
         "UserPrompt"
       ],
       "description": "LLMFilter keeps the messages a model says match the user's criteria."
+    },
+    "LLMGoogle": {
+      "properties": {
+        "Project": {
+          "type": "string",
+          "description": "The Google Cloud project's ID. Unset means GOOGLE_CLOUD_PROJECT, else the one the credentials name, else the one of the Google Cloud machine this runs on. With gemini it is the project the use is counted against."
+        },
+        "Location": {
+          "type": "string",
+          "description": "Where Vertex AI runs the model: global, us, eu or a region such as us-central1. Unset means global.",
+          "examples": [
+            "global",
+            "us-central1"
+          ]
+        },
+        "CredentialsFile": {
+          "type": "string",
+          "description": "A service account key, gcloud credentials or workload identity federation file, used with Auth: adc. Unset means application default credentials: GOOGLE_APPLICATION_CREDENTIALS, then gcloud's file, then the Google Cloud machine's service account. A relative path starts at the config file's folder. A network share or device path is refused."
+        },
+        "ImpersonateServiceAccount": {
+          "type": "string",
+          "description": "Email address of a service account to act as, which the credentials must be allowed to."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "LLMGoogle is what Vertex AI and the Gemini API need besides a model."
     },
     "LLMOpenAI": {
       "properties": {
@@ -3211,6 +3335,26 @@
       "additionalProperties": false,
       "type": "object",
       "description": "LLMSettings are the limits shared by every LLM filter and annotator."
+    },
+    "LLMSignIn": {
+      "properties": {
+        "ClientID": {
+          "type": "string",
+          "description": "gemini only: the ID of your own OAuth client of type Desktop app, from the Google Cloud console."
+        },
+        "ClientSecret": {
+          "type": "string",
+          "description": "gemini only: that client's secret."
+        },
+        "BackgroundUse": {
+          "type": "boolean",
+          "description": "openai only, and needed there: you consent to the program using your ChatGPT plan by itself, in the background, as messages arrive.",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "LLMSignIn is what Auth: signin needs besides the Provider."
     },
     "LabelAnnotator": {
       "properties": {

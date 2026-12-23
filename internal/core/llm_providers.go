@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth"
 )
@@ -15,6 +16,11 @@ type llmProvider struct {
 	url string
 	// Works out the address when URL is unset, in place of url.
 	deriveURL func(e LLMEndpoint) string
+	// Makes the address from the settings, in place of URL and url.
+	base func(e LLMEndpoint) string
+	// Says why a request was refused, from the reply's body, none of which it
+	// repeats. nil if it cannot tell.
+	failure func(status int, body []byte) error
 	// The API spoken when API is unset, chat completions when unset.
 	api string
 	// The header an API key is sent in, a bearer token when unset.
@@ -25,6 +31,12 @@ type llmProvider struct {
 	noEffort, noTemperature bool
 	// The service has no reasoning_effort none, so it is left out even when set.
 	refusesNone bool
+	// Builds the address of a service that has one for each account.
+	derive func(e LLMEndpoint, send bool) string
+	// Reports settings of the provider's that cannot be right.
+	check func(e LLMEndpoint) error
+	// Reads how long to wait from the body of a 429.
+	retryDelay func(body []byte) time.Duration
 	// Changes the body of a chat completion.
 	adjust func(q LLMRequest, body map[string]any) error
 	// What to check after a status, in place of the usual words.
@@ -38,12 +50,12 @@ const reasoningHint = "a reasoning model takes no temperature: set Temperature: 
 var llmProviders = map[string]llmProvider{
 	"":       {},
 	"openai": {url: "https://api.openai.com/v1", hints: map[int]string{http.StatusBadRequest: reasoningHint}},
-	"azure": {keyHeader: llmauth.APIKey, hints: map[int]string{
-		http.StatusBadRequest: reasoningHint,
-		http.StatusNotFound:   "Model is the deployment's name, and URL ends in /openai/v1",
-	}},
-	"vertex": {},
-	"gemini": {url: "https://generativelanguage.googleapis.com/v1beta/openai"},
+	"azure":  {keyHeader: llmauth.APIKey, base: azureBaseURL, failure: azureFailure, hints: azureHints},
+	"vertex": {derive: vertexURL, check: checkGoogle, adjust: vertexAdjust, retryDelay: googleRetryDelay, hints: vertexHints},
+	"gemini": {
+		url:   "https://generativelanguage.googleapis.com/v1beta/openai",
+		check: checkGoogle, adjust: geminiAdjust, retryDelay: googleRetryDelay, hints: geminiHints,
+	},
 	"bedrock": {
 		deriveURL: bedrockURL, noEffort: true, noTemperature: true, adjust: bedrockChat,
 		hints: map[int]string{

@@ -41,6 +41,7 @@ func TestLLMEndpoint(ctx context.Context, e LLMEndpoint) error {
 	if err != nil {
 		return err
 	}
+	defer waitForSignIns(auth)
 	schema := LLMSchema{"ok": "boolean"}
 	body, err := e.wire().body(LLMRequest{
 		Endpoint:  e,

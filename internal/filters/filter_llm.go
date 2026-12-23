@@ -37,10 +37,6 @@ func (f LLMFilter) Configured() bool { return f.Set() }
 
 func (f LLMFilter) Info() core.ModuleInfo { return f.EndpointInfo("LLM") }
 
-func (f *LLMFilter) Secrets() []core.SecretSetting {
-	return append([]core.SecretSetting{{Name: "URL", Value: &f.URL}, {Name: "APIKey", Value: &f.APIKey}}, f.AWS.Secrets()...)
-}
-
 // Filter asks the model about the message's text.
 func (f LLMFilter) Filter(s *core.Store, m core.APMessage) (filtered bool, reason string, err error) {
 	filtered, _, _, reason, err = f.evaluate(s, m)

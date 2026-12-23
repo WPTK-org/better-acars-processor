@@ -42,9 +42,9 @@ type LLMEndpoint struct {
 	URL string `json:",omitempty" jsonschema:"example=http://127.0.0.1:11434/v1" default:"http://127.0.0.1:11434/v1"`
 	// Model to use, by the service's name for it.
 	Model string `json:",omitempty" jsonschema:"required,example=qwen3:8b" default:"qwen3:8b"`
-	// How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. For bedrock, unset also takes AWS_BEARER_TOKEN_BEDROCK, else signs with AWS credentials (sigv4).
-	Auth string `json:",omitempty" jsonschema:"enum=,enum=apikey,enum=tokenfile,enum=none,enum=anthropicfederation,enum=antcli,enum=openaifederation,enum=sigv4" default:""`
-	// The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages, converse Amazon Bedrock's Converse. Unset means messages for Provider anthropic, whichever the Model takes for bedrock, else chat.
+	// How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini. For bedrock, unset also takes AWS_BEARER_TOKEN_BEDROCK, else signs with AWS credentials (sigv4).
+	Auth string `json:",omitempty" jsonschema:"enum=,enum=apikey,enum=tokenfile,enum=none,enum=adc,enum=anthropicfederation,enum=antcli,enum=openaifederation,enum=azure-secret,enum=azure-certificate,enum=azure-managed-identity,enum=azure-workload-identity,enum=azure-default,enum=signin,enum=sigv4" default:""`
+	// The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages, converse Amazon Bedrock's Converse. Unset means messages for Provider anthropic, generateContent for gemini with Auth: adc, whichever the Model takes for bedrock, else chat.
 	API string `json:",omitempty" jsonschema:"enum=,enum=chat,enum=messages,enum=converse" default:""`
 	// Sign-in settings for Anthropic.
 	Anthropic LLMAnthropic `json:",omitempty"`
@@ -54,6 +54,10 @@ type LLMEndpoint struct {
 	APIKey string `json:",omitempty" default:""`
 	// A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
 	APIKeyFile string `json:",omitempty" default:"" path:"true"`
+	// Settings of Provider azure.
+	Azure LLMAzure `json:",omitzero"`
+	// What Auth: signin needs.
+	SignIn LLMSignIn `json:",omitzero"`
 	// Your criteria or instructions for the model. More detail is better.
 	UserPrompt string `json:",omitempty" jsonschema:"required" default:"Does this message talk about coffee makers or lavatories (shorthand LAV is sometimes used)?"`
 	// Replaces the built-in opening instructions, which are in the prompts folder of the source. The rules about the reply and about not trusting the message are always added.
@@ -71,6 +75,8 @@ type LLMEndpoint struct {
 	// Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.
 	MaxOutputTokens int `json:",omitempty" jsonschema:"default=0,minimum=0" default:"0"`
 
+	// Settings for vertex and gemini.
+	Google LLMGoogle `json:",omitempty"`
 	// The AWS identity and Region, for Provider: bedrock.
 	AWS LLMAWS `json:",omitempty"`
 
@@ -87,11 +93,17 @@ const (
 
 // baseURL is URL, or else the Provider's own.
 func (e LLMEndpoint) baseURL() string {
-	provider := llmProviders[e.Provider]
-	if e.URL == "" && provider.deriveURL != nil {
-		return provider.deriveURL(e)
+	p := llmProviders[e.Provider]
+	if p.base != nil {
+		return p.base(e)
 	}
-	return cmp.Or(e.URL, provider.url)
+	if e.URL == "" && p.derive != nil {
+		return p.derive(e, false)
+	}
+	if e.URL == "" && p.deriveURL != nil {
+		return p.deriveURL(e)
+	}
+	return cmp.Or(e.URL, p.url)
 }
 
 // Set tells whether the endpoint and its prompt are set.
@@ -100,11 +112,12 @@ func (e LLMEndpoint) Set() bool { return e.baseURL() != "" && e.Model != "" && e
 // ResolvePaths makes the relative paths of the ...File settings start at dir,
 // the config file's folder.
 func (e *LLMEndpoint) ResolvePaths(dir string) {
-	for _, path := range []*string{&e.APIKeyFile, &e.Anthropic.IdentityTokenFile, &e.OpenAI.SubjectTokenFile} {
+	for _, path := range []*string{&e.APIKeyFile, &e.Anthropic.IdentityTokenFile, &e.OpenAI.SubjectTokenFile, &e.Google.CredentialsFile} {
 		if *path != "" && !filepath.IsAbs(*path) {
 			*path = filepath.Join(dir, *path)
 		}
 	}
+	e.Azure.resolvePaths(dir)
 }
 
 // EndpointInfo describes the endpoint settings of the module block.
@@ -114,7 +127,8 @@ func (e LLMEndpoint) EndpointInfo(block string) ModuleInfo {
 		Required:  []string{"URL", "Model", "UserPrompt"},
 		Addresses: []TextSetting{{"URL", e.URL}},
 	}
-	if p := llmProviders[e.Provider]; p.url != "" || p.deriveURL != nil {
+	// The Provider or its settings may give the address.
+	if p := llmProviders[e.Provider]; p.url != "" || p.derive != nil || p.deriveURL != nil || e.URL == "" && e.baseURL() != "" {
 		info.Required = info.Required[1:]
 	}
 	problem := func(format string, args ...any) {
@@ -132,6 +146,11 @@ func (e LLMEndpoint) EndpointInfo(block string) ModuleInfo {
 	if _, ok := llmProviders[e.Provider]; !ok {
 		problem("Provider is not one of %s", namesOf(llmProviders))
 	}
+	if check := llmProviders[e.Provider].check; check != nil {
+		if err := check(e); err != nil {
+			problem("%w", err)
+		}
+	}
 	if _, ok := llmAPIs[e.API]; !ok && e.API != "" {
 		problem("API is not one of %s", namesOf(llmAPIs))
 	}
@@ -141,6 +160,9 @@ func (e LLMEndpoint) EndpointInfo(block string) ModuleInfo {
 		if err := method.check(e); err != nil {
 			problem("%w", err)
 		}
+	}
+	for _, err := range e.azureProblems() {
+		problem("%w", err)
 	}
 	for _, err := range e.checkAWS() {
 		problem("%w", err)
@@ -178,7 +200,10 @@ func leavesMachine(address, model string) bool {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return !localAddress(ip)
 	}
-	return slices.Contains(cloudHosts, host) || bedrockHost(host)
+	return slices.Contains(cloudHosts, host) || isAzureHost(host) || bedrockHost(host) || strings.HasSuffix(host, azureGatewayDomain) ||
+		strings.HasSuffix(host, ".googleapis.com") ||
+		// OpenAI's regional hosts, such as eu.api.openai.com.
+		strings.HasSuffix(host, ".api.openai.com")
 }
 
 // localAddress is this machine or a private network.
@@ -256,6 +281,10 @@ func LLMStateOf(s *Store) *llmState {
 }
 
 func (st *llmState) Close() error {
+	st.lock.Lock()
+	auths := slices.Collect(maps.Values(st.auths))
+	st.lock.Unlock()
+	waitForSignIns(auths...)
 	for _, c := range st.clients {
 		c.CloseIdleConnections()
 	}
@@ -466,7 +495,12 @@ func (st *llmState) Call(e LLMEndpoint, body []byte, maxTokens int) (string, err
 	ctx, cancel := context.WithTimeout(Shutdown(), timeout)
 	defer cancel()
 
-	breaker := st.Breaker(e.baseURL() + "\n" + e.Model)
+	key := e.baseURL() + "\n" + e.Model
+	// The address of Vertex AI does not yet hold the file's project.
+	if e.Google.CredentialsFile != "" {
+		key += "\n" + e.Google.CredentialsFile
+	}
+	breaker := st.Breaker(key)
 	// Before the wait for a turn, which would be for nothing. allow, which
 	// claims the trial call, comes after it.
 	if breaker.Open() {

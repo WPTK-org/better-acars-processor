@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth"
 )
 
 // A secret setting with this prefix names a file that holds the value.
@@ -21,6 +22,13 @@ func readSecretFiles(c *Config, dir string) (errs error) {
 	read := func(setting string, value *string) {
 		path, ok := strings.CutPrefix(*value, secretFilePrefix)
 		if !ok {
+			return
+		}
+		// What was written, not what it resolves to: a config folder on a share
+		// is where the config itself came from.
+		if llmauth.NetworkOrDevicePath(path) {
+			*value = ""
+			errs = errors.Join(errs, fmt.Errorf("%s: the secret file is on a network share or device path: use a local file", setting))
 			return
 		}
 		if !filepath.IsAbs(path) {
