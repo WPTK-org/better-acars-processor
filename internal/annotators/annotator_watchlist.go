@@ -187,10 +187,11 @@ func (a WatchlistAnnotator) File() string { return core.BesideConfig(a.fileName(
 
 // Written is the names, as fileName gives them, of the files the program makes or
 // replaces to keep a downloaded list: the list and the ETag beside it. It is
-// nil when there is no address to download from. It is the one place that knows
+// nil when there is no address to download from, and when there is a Path too:
+// that config is not valid, so the program never loads it and writes nothing. It is the one place that knows
 // them, for the program and for the check of what a request makes it write.
 func (a WatchlistAnnotator) Written() []string {
-	if a.URL == "" {
+	if a.URL == "" || a.Path != "" {
 		return nil
 	}
 	name := a.fileName()

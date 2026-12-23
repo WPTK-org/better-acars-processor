@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
@@ -178,7 +179,7 @@ func TestWatchlistDerivedFileIsNoOwnFile(t *testing.T) {
 func TestWrittenFilesOfTheRunningConfig(t *testing.T) {
 	dir, _ := ownLayout(t)
 	has := func(running, name string) bool {
-		return writtenFiles([]byte(running), dir)[foldCase(filepath.Join(dir, name))]
+		return len(writtenFiles([]byte(running), dir)[foldCase(filepath.Join(dir, name))]) > 0
 	}
 	for label, c := range map[string]struct {
 		running, name string
@@ -204,5 +205,35 @@ func TestWrittenFilesOfTheRunningConfig(t *testing.T) {
 		if got := has(c.running, c.name); got != c.want {
 			t.Errorf("%s: %s written is %v, want %v", label, c.name, got, c.want)
 		}
+	}
+}
+
+// A Path and an address together is no config the program loads, so it writes no
+// file: the list the owner keeps is not judged while they move to a download.
+func TestWatchlistPathWithAnAddressWritesNothing(t *testing.T) {
+	dir, _ := ownLayout(t)
+	existingFile(t, dir, "mylist.csv")
+	running := watchlistConfig("Path: mylist.csv")
+	if _, err := ApplyOpsConfirmed(running, nil, nil, setOps(watchURL, urlOne), dir, false); err != nil {
+		t.Errorf("setting the address with the Path still set: %v", err)
+	}
+	if got := (annotators.WatchlistAnnotator{Path: "mylist.csv", URL: urlOne}).Written(); got != nil {
+		t.Errorf("a Path and an address write %v", got)
+	}
+}
+
+// An address held in a secret file decides a name no check can work out, so a
+// name that is new is judged with the password, and the one held is left alone.
+func TestWatchlistAddressInASecretFile(t *testing.T) {
+	dir, _ := ownLayout(t)
+	running := watchlistConfig("CacheFile: alerts.csv", "URL: file:url.txt")
+	if _, err := ApplyOpsConfirmed(running, nil, nil, setOps(watchHours, 24), dir, false); err != nil {
+		t.Errorf("a change beside the held address: %v", err)
+	}
+	if _, err := ApplyOpsConfirmed(running, nil, nil, setOps(watchCache, "other.csv"), dir, false); !errors.As(err, new(*ExistsError)) {
+		t.Errorf("a new name from a held address without the password: %v", err)
+	}
+	if _, err := ApplyOpsConfirmed(running, nil, nil, setOps(watchCache, "other.csv"), dir, true); err != nil {
+		t.Errorf("with the password: %v", err)
 	}
 }

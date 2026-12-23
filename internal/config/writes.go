@@ -27,6 +27,13 @@ type writeTarget struct {
 	// derived says the names are made of more than one setting, so that no
 	// setting's value is one of them.
 	derived bool
+	// kind is the kind of setting that writes the file, and so the way it is
+	// written: a file one kind of setting appends to is not one another may name.
+	kind string
+	// unresolved says a secret file decides the name. A check reads no secret
+	// file, so the name is worked out from the text of the setting and is not
+	// known to be the file the program writes.
+	unresolved bool
 }
 
 // writeTargets is every file the program will write for c, after its defaults.
@@ -36,8 +43,9 @@ func writeTargets(c *Config) (targets []writeTarget) {
 			return false
 		}
 		// The annotator says what it writes, and its settings are no more than that.
-		if names := v.Interface().(annotators.WatchlistAnnotator).Written(); names != nil {
-			targets = append(targets, writeTarget{names: names, derived: true, paths: [][]any{
+		w := v.Interface().(annotators.WatchlistAnnotator)
+		if names := w.Written(); names != nil {
+			targets = append(targets, writeTarget{names: names, derived: true, kind: "watchlist", unresolved: strings.HasPrefix(w.URL, secretFilePrefix), paths: [][]any{
 				append(slicesClip(path), "CacheFile"), append(slicesClip(path), "URL"),
 			}})
 		}
@@ -49,7 +57,7 @@ func writeTargets(c *Config) (targets []writeTarget) {
 		if settingOf(path) == "acarsprocessorsettings.database.sqlitedatabasepath" && !databaseIsSQLiteFile(c, value) {
 			return
 		}
-		targets = append(targets, writeTarget{names: []string{uriFile(value)}, paths: [][]any{path}})
+		targets = append(targets, writeTarget{names: []string{uriFile(value)}, kind: settingOf(path), paths: [][]any{path}})
 	})
 	return targets
 }
@@ -63,18 +71,33 @@ func databaseIsSQLiteFile(c *Config, value string) bool {
 }
 
 // writtenFiles are the files the running config has the program write, as
-// placesOf gives them and in the case the file system compares them.
-func writtenFiles(running []byte, dir string) map[string]bool {
-	files := map[string]bool{}
+// placesOf gives them and in the case the file system compares them, each with
+// the kinds of setting that write it.
+func writtenFiles(running []byte, dir string) map[string]map[string]bool {
+	files := map[string]map[string]bool{}
 	loaded, _, _ := viewParse(running, dir)
 	for _, t := range writeTargets(&loaded.Config) {
 		for _, name := range t.names {
 			for _, p := range placesOf(dir, name) {
-				files[foldCase(p)] = true
+				at := foldCase(p)
+				if files[at] == nil {
+					files[at] = map[string]bool{}
+				}
+				files[at][t.writtenKind()] = true
 			}
 		}
 	}
 	return files
+}
+
+// writtenKind is the kind that tells a file the running config writes from one a
+// draft names. For a name worked out from a secret file it also holds the names,
+// so that only the very same text matches.
+func (t writeTarget) writtenKind() string {
+	if t.unresolved {
+		return t.kind + "\x00" + strings.Join(t.names, "\x00")
+	}
+	return t.kind
 }
 
 // blame says which op, and which of paths, made a name: the last op that set one
@@ -131,7 +154,7 @@ func checkWrites(running, data []byte, dir string, ops []Op, own ownFiles, confi
 			continue
 		}
 		for _, name := range t.names {
-			if existsNew(dir, name, already) {
+			if t.unresolved && !writtenAlready(dir, name, already, t.writtenKind()) || existsNew(dir, name, already, t.writtenKind()) {
 				return &ExistsError{Index: index, Path: path}
 			}
 		}
@@ -139,15 +162,27 @@ func checkWrites(running, data []byte, dir string, ops []Op, own ownFiles, confi
 	return nil
 }
 
+// writtenAlready tells whether the running config writes the file name through a
+// setting of the kind.
+func writtenAlready(dir, name string, already map[string]map[string]bool, kind string) bool {
+	for _, place := range placesOf(dir, name) {
+		if already[foldCase(place)][kind] {
+			return true
+		}
+	}
+	return false
+}
+
 // existsNew tells whether the file name is there, in any of the places the
-// program looks for it, and is not one the running config writes already.
-func existsNew(dir, name string, already map[string]bool) bool {
+// program looks for it, and is not one the running config writes already through
+// a setting of the same kind.
+func existsNew(dir, name string, already map[string]map[string]bool, kind string) bool {
 	if !plainLocalPath(name) {
 		return false
 	}
 	found := false
 	for _, place := range placesOf(dir, name) {
-		if already[foldCase(place)] {
+		if already[foldCase(place)][kind] {
 			return false
 		}
 		if _, err := os.Stat(place); err == nil {

@@ -236,15 +236,24 @@ func TestWrittenPathExistsByOtherNames(t *testing.T) {
 			t.Errorf("a link to a file not there yet: %v", err)
 		}
 	}
-	// The running config writes to the file in another setting: no news to it.
+	// The running config writes to the file in another kind of setting: the
+	// other way of writing it is news (a JSON Lines file on the live database).
 	step := ops2(`{"op":"insertStep","index":1,"step":{"Send":{"JSONLines":{"Path":"./credentials.txt"}}}}`)
 	running := "ACARSProcessorSettings:\n  Database:\n    Enabled: true\n    SQLiteDatabasePath: credentials.txt\nSteps:\n  - Filter: {Builtin: {HasText: true}}\n"
-	if _, err := ApplyOpsConfirmed([]byte(running), nil, nil, step, dir, false); err != nil {
-		t.Errorf("a file the running config writes to already: %v", err)
-	}
-	// But not through a setting that only reads it.
-	reading := "Steps:\n  - Annotate:\n      Watchlist: {Path: credentials.txt}\n"
 	var exists *ExistsError
+	if _, err := ApplyOpsConfirmed([]byte(running), nil, nil, step, dir, false); !errors.As(err, &exists) {
+		t.Errorf("a JSON Lines path on the running database: %v", err)
+	}
+	if _, err := ApplyOpsConfirmed([]byte(running), nil, nil, step, dir, true); err != nil {
+		t.Errorf("with the password: %v", err)
+	}
+	// The same kind of setting, in another place, is no news.
+	same := "Steps:\n  - Send: {JSONLines: {Path: credentials.txt}}\n"
+	if _, err := ApplyOpsConfirmed([]byte(same), nil, nil, step, dir, false); err != nil {
+		t.Errorf("a file the running config writes the same way: %v", err)
+	}
+	// And not through a setting that only reads it.
+	reading := "Steps:\n  - Annotate:\n      Watchlist: {Path: credentials.txt}\n"
 	step = ops2(`{"op":"insertStep","index":1,"step":{"Send":{"JSONLines":{"Path":"credentials.txt"}}}}`)
 	if _, err := ApplyOpsConfirmed([]byte(reading), nil, nil, step, dir, false); !errors.As(err, &exists) {
 		t.Errorf("a file the running config only reads: %v", err)
