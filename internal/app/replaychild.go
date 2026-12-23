@@ -376,26 +376,37 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 	q.Hold.SetClock(func() time.Time { return holdNow })
 	// Lines that have said nothing yet: a line that made no row, because it was
 	// dropped, was not a message, or was merged into a longer copy of its block,
-	// is told to the host once no block is held, as nothing can still deliver it.
-	// shortcut: while some block is always held the list grows by the lines
-	// between two quiet moments; settle by the oldest held block's line if that
-	// is ever more than the wait of recorded time.
-	var unsettled []int64
-	settle := func() {
-		if q.Hold.Len() > 0 {
+	// is told to the host once nothing can still deliver it. A block that a line
+	// joined is released by the time of its first copy plus the wait, which is no
+	// later than the time of the line plus the wait, and the hold is released up to
+	// the recorded time before each line: so a line is settled once the recorded
+	// time has gone that far past its own, and a line with no hold to wait for at
+	// once. The list is then the lines of one wait of recorded time, however long
+	// a block is held.
+	type unsettledLine struct {
+		seq    int64
+		settle time.Time
+	}
+	var unsettled []unsettledLine
+	settle := func(all bool) {
+		n := 0
+		for n < len(unsettled) && (all || holdFor <= 0 || !holdNow.Before(unsettled[n].settle)) {
+			n++
+		}
+		if n == 0 {
 			return
 		}
 		work.Lock()
 		defer work.Unlock()
-		for _, seq := range unsettled {
-			if !emitted[seq] {
-				emitted[seq] = true
-				seen := seq
+		for _, line := range unsettled[:n] {
+			if !emitted[line.seq] {
+				emitted[line.seq] = true
+				seen := line.seq
 				output.write(childOut{Seen: &seen})
 			}
-			delete(annotations, seq)
+			delete(annotations, line.seq)
 		}
-		unsettled = unsettled[:0]
+		unsettled = unsettled[n:]
 	}
 
 	// one handles one line, and counts it skipped when it panics on it.
@@ -432,12 +443,11 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 		}
 		lastSeq = raw.Seq
 		read++
-		unsettled = append(unsettled, raw.Seq)
 		if len(raw.Line) > MaxLineBytes {
 			skipLine("replay", "longer than 1 MiB")
+			unsettled = append(unsettled, unsettledLine{raw.Seq, time.Time{}})
 		} else if text := bytes.TrimSpace(raw.Line); len(text) == 0 {
 			read--
-			unsettled = unsettled[:len(unsettled)-1]
 			continue
 		} else {
 			if len(raw.Ann) > 0 {
@@ -446,8 +456,9 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 				work.Unlock()
 			}
 			one(raw, text)
+			unsettled = append(unsettled, unsettledLine{raw.Seq, holdNow.Add(holdFor)})
 		}
-		settle()
+		settle(false)
 		if time.Since(lastProgress) > 200*time.Millisecond {
 			lastProgress = time.Now()
 			output.write(childOut{Progress: &read})
@@ -464,7 +475,7 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 		}()
 		q.Hold.Flush()
 	}()
-	settle()
+	settle(true)
 	work.Lock()
 	totals := count.totals(read)
 	work.Unlock()

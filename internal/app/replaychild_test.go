@@ -391,3 +391,61 @@ func TestReplayChildFlushesHold(t *testing.T) {
 		t.Errorf("job %v totals %v", job, running)
 	}
 }
+
+// With a block always held, lines that make no row are told as the recorded time
+// passes their wait, not all at the end: the host does not keep them meanwhile.
+func TestReplayChildSettlesLinesWhileBlocksAreHeld(t *testing.T) {
+	text := strings.Replace(replayConfig, "LogLevel: warn", "LogLevel: warn\n  ACARSHub:\n    Intake:\n      WaitForLongestSeconds: 5\n      DropLabels: [QQ]", 1)
+	const blocks = 40
+	var input strings.Builder
+	header, _ := json.Marshal(map[string]any{"config": []byte(text), "dir": ".", "mode": "replay", "stepIds": []string{"s1", "s2", "s3"}, "lines": 2 * blocks})
+	input.WriteString(string(header) + "\n")
+	// A new block each second, so that one is always held, and after each a line
+	// that intake drops.
+	for i := 1; i <= blocks; i++ {
+		for j, line := range []string{
+			fmt.Sprintf(`{"timestamp":%d,"tail":"N%05d","label":"81","msgno":"M%02dA","text":"ABCDEFGH"}`, 1600000000+i, i, i),
+			fmt.Sprintf(`{"timestamp":%d,"tail":"N%05d","label":"QQ","text":"ABCDEFGH"}`, 1600000000+i, i),
+		} {
+			data, _ := json.Marshal(app.RawLine{Seq: int64(2*i - 1 + j), Line: []byte(line)})
+			input.Write(append(data, '\n'))
+		}
+	}
+	cmd := exec.Command(os.Args[0], app.ChildArg)
+	cmd.Env = []string{}
+	cmd.Stdin = strings.NewReader(input.String())
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	at := map[string]int{}
+	for i, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		var o struct {
+			Seen *int64 `json:"seen"`
+			Row  *struct {
+				Seq int64 `json:"seq"`
+			} `json:"row"`
+		}
+		if json.Unmarshal([]byte(line), &o) != nil {
+			t.Fatalf("not JSON: %s", line)
+		}
+		switch {
+		case o.Seen != nil:
+			at[fmt.Sprintf("seen%d", *o.Seen)] = i
+		case o.Row != nil:
+			at[fmt.Sprintf("row%d", o.Row.Seq)] = i
+		}
+	}
+	// The last block is held until the end of the bundle. The first dropped line
+	// is long settled by then.
+	last, first := fmt.Sprintf("row%d", 2*blocks-1), "seen2"
+	if _, ok := at[last]; !ok {
+		t.Fatalf("no row for the last block: %v", at)
+	}
+	if got, ok := at[first]; !ok || got > at[last] {
+		t.Errorf("the dropped line at %d, told after the last block's row at %d", got, at[last])
+	}
+	if got := len(at); got != 2*blocks {
+		t.Errorf("%d lines told, want %d", got, 2*blocks)
+	}
+}

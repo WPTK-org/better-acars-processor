@@ -2,7 +2,10 @@ package app_test
 
 import (
 	"fmt"
+	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -196,5 +199,85 @@ func TestReplayLinesDroppedOnOneSide(t *testing.T) {
 		if draft := row["draft"].(map[string]any)["outcome"].(map[string]any); draft["option"] != "intake" {
 			t.Errorf("the draft's side: %v", draft)
 		}
+	}
+}
+
+// The newest segment has no next one to show a gap, so its sidecar does: lines
+// 10 to 12 and then 20 to 22 in one segment cannot be numbered from its start,
+// and are left out whole and counted, not shown as 10 to 15.
+func TestReplayGapInsideTheNewestSegment(t *testing.T) {
+	line := func(n int) string { return replayLine(n, "ABCDEFGHIJ") }
+	hash := tarHash(t, distanceConfig)
+	r := newReplayEnv(t, distanceConfig, nil)
+	writeRecording(t, r.e.dir, 1, []string{line(1), line(2)}, nil)
+	writeRecording(t, r.e.dir, 10, []string{line(3), line(4), line(5), line(6), line(7), line(8)}, map[int]string{21: tarAnnotation(hash, 3)})
+	job, result := r.replay(`{"range":"all"}`)
+	source := result["source"].(map[string]any)
+	if job["state"] != "done" || number(totalsOf(t, result, "running")["read"]) != 2 || number(source["unnumbered"]) != 6 {
+		t.Fatalf("job %v source %v", job, source)
+	}
+	_, rows := r.rows("?change=all")
+	for _, row := range rows {
+		if number(row["seq"]) >= 10 {
+			t.Errorf("a line of the segment that cannot be numbered: %v", row["seq"])
+		}
+	}
+}
+
+// A replay that has given its slot back and is about to say how it ended does
+// not write that onto a newer replay started in between.
+func TestReplayEndDoesNotTouchANewerJob(t *testing.T) {
+	r := newReplayEnv(t, replayConfig, replayLines())
+	var once atomic.Bool
+	hooked := make(chan struct{})
+	r.e.host.OnReplayReleased(func() {
+		if !once.CompareAndSwap(false, true) {
+			return
+		}
+		// The second replay's helpers do not answer.
+		r.e.host.SetChildArgs("-replay-child-hang")
+		if w := r.do("POST", "/api/replay", `{"range":"all"}`); w.Code != http.StatusAccepted {
+			t.Errorf("a replay once the slot is free: %d %s", w.Code, w.Body)
+		}
+		close(hooked)
+	})
+	if w := r.do("POST", "/api/replay", `{"range":"all"}`); w.Code != http.StatusAccepted {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	<-hooked
+	// Whatever happens, the newer replay's helpers are stopped before the Host closes.
+	t.Cleanup(func() { r.do("DELETE", "/api/replay", "") })
+	for range 30 {
+		answer := decode(t, r.do("GET", "/api/replay", "").Body)
+		if job, _ := answer["job"].(map[string]any); job["state"] != "running" || job["error"] != nil {
+			t.Fatalf("the newer replay was given the end of the older: %v", job)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if w := r.do("DELETE", "/api/replay", ""); w.Code != http.StatusNoContent {
+		t.Errorf("Stop of the newer replay: %d %s", w.Code, w.Body)
+	}
+	r.wait()
+}
+
+// A recording that loses a segment between the plan and the feed fails the job
+// with that reason, not with the helpers' that the feeder killed.
+func TestReplayRecordingChangedIsSaid(t *testing.T) {
+	r := newReplayEnv(t, replayConfig, replayLines())
+	var once atomic.Bool
+	r.e.host.OnChildStart(func(*exec.Cmd) {
+		if !once.CompareAndSwap(false, true) {
+			return
+		}
+		files, _ := filepath.Glob(filepath.Join(r.e.dir, "recording", "*"))
+		for _, f := range files {
+			if err := os.Remove(f); err != nil {
+				t.Error(err)
+			}
+		}
+	}, nil)
+	job, _ := r.replay(`{"range":"all"}`)
+	if job["state"] != "failed" || job["error"] != "the recording changed while it was read" {
+		t.Errorf("job: %v", job)
 	}
 }

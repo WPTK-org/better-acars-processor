@@ -55,3 +55,7 @@ func (h *Host) HoldJob() (release func()) {
 		h.jobs.mu.Unlock()
 	}
 }
+
+// OnReplayReleased calls hook when a replay has given its slot back and has not
+// yet said how it ended.
+func (h *Host) OnReplayReleased(hook func()) { h.replay.afterRelease = hook }

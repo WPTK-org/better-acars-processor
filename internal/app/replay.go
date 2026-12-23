@@ -256,24 +256,24 @@ func scanRecording(ctx context.Context, segs []recSegment, annotations bool, fn 
 			}
 			return left, errors.New("the recording cannot be read")
 		}
-		var ann map[int64]Annotations
-		if annotations || s.span >= 0 {
-			ann = segmentAnnotations(s.ann)
+		// The sidecar is read before the lines are counted, so that a line it
+		// names is a line that is counted.
+		ann := segmentAnnotations(s.ann)
+		n, err := countRecorded(f)
+		if err == nil {
+			_, err = f.Seek(0, io.SeekStart)
 		}
-		if s.span >= 0 {
-			n, err := countRecorded(f)
-			if err == nil {
-				_, err = f.Seek(0, io.SeekStart)
-			}
-			if err != nil {
-				_ = f.Close()
-				return left, errors.New("the recording cannot be read")
-			}
-			if !numberable(s, n, ann) {
-				_ = f.Close()
-				left += int(n) // #nosec G115 -- a count of lines in one file
-				continue
-			}
+		if err != nil {
+			_ = f.Close()
+			return left, errors.New("the recording cannot be read")
+		}
+		if !numberable(s, n, ann) {
+			_ = f.Close()
+			left += int(n) // #nosec G115 -- a count of lines in one file
+			continue
+		}
+		if !annotations {
+			ann = nil
 		}
 		more, err := scanSegment(ctx, f, s.start, ann, fn)
 		_ = f.Close()
@@ -284,16 +284,19 @@ func scanRecording(ctx context.Context, segs []recSegment, annotations bool, fn 
 	return left, nil
 }
 
-// numberable tells whether a closed segment of n lines can have its lines
-// numbered from its start: it does not if it has more lines than numbers before
-// the next segment starts, or if the sidecar holds the number of a line that
-// the segment's lines do not reach, as when the recorder paused inside it.
+// numberable tells whether a segment of n lines can have its lines numbered from
+// its start: it does not if it has more lines than numbers before the next
+// segment starts, or if the sidecar holds the number of a line that the
+// segment's lines do not reach, as when the recorder paused inside it. The
+// newest segment has no next one, so only the sidecar can show it.
+// shortcut: a gap with no annotation after it is not seen; the recorder should
+// close a segment at a gap (#80).
 func numberable(s recSegment, n int64, ann map[int64]Annotations) bool {
-	if n > s.span {
+	if s.span >= 0 && n > s.span {
 		return false
 	}
 	for seq := range ann {
-		if seq >= s.start+n && seq < s.start+s.span {
+		if seq >= s.start+n && (s.span < 0 || seq < s.start+s.span) {
 			return false
 		}
 	}
@@ -458,6 +461,9 @@ func (p *recPlan) feed(ctx context.Context, w io.Writer) error {
 	case writeErr != nil:
 		// A helper that ended is why the recording could not be sent.
 		return writeErr
+	case ctx.Err() != nil:
+		// Ended from outside: the lines it did not reach were not lost.
+		return ctx.Err()
 	case written < p.want:
 		return errRecordingChanged
 	}

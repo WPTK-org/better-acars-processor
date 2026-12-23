@@ -144,7 +144,10 @@ type replayState struct {
 	// Called with each child before it starts, and after it with a channel that
 	// closes when it has ended.
 	beforeStart func(cmd *exec.Cmd)
-	started     func(cmd *exec.Cmd, exited <-chan struct{})
+	// afterRelease is called by a test between giving the slot back and saying
+	// how the run ended.
+	afterRelease func()
+	started      func(cmd *exec.Cmd, exited <-chan struct{})
 }
 
 // previewState is the preview of the draft: what it waits for and what it knew
@@ -321,20 +324,21 @@ func (h *Host) stopJobs() {
 	h.replay.wg.Wait()
 }
 
-// setReplay changes the job and tells the open streams, at most four times a
-// second unless it is the end.
-func (h *Host) setReplay(change func(*ReplayJob), final bool) {
+// setReplay changes job, the one a run owns, and tells the open streams, at most
+// four times a second unless it is the end. A run whose job a newer replay has
+// replaced changes its own and says nothing: the streams show the newer.
+func (h *Host) setReplay(job *ReplayJob, change func(*ReplayJob), final bool) {
 	r := &h.replay
 	r.mu.Lock()
-	change(r.job)
-	job := *r.job
-	send := final || time.Since(r.lastEvent) >= replayEventEvery
+	change(job)
+	snapshot := *job
+	send := r.job == job && (final || time.Since(r.lastEvent) >= replayEventEvery)
 	if send {
 		r.lastEvent = time.Now()
 	}
 	r.mu.Unlock()
 	if send {
-		h.PublishEvent(EventReplay, map[string]any{"replay": job})
+		h.PublishEvent(EventReplay, map[string]any{"replay": snapshot})
 	}
 }
 
@@ -688,7 +692,10 @@ func (h *Host) runReplay(ctx context.Context, cancel context.CancelFunc, job *Re
 	}()
 	end := func(state, why string) {
 		release()
-		h.setReplay(func(j *ReplayJob) {
+		if hook := h.replay.afterRelease; hook != nil {
+			hook()
+		}
+		h.setReplay(job, func(j *ReplayJob) {
 			j.State = state
 			if why != "" {
 				j.Error = &why
@@ -707,7 +714,7 @@ func (h *Host) runReplay(ctx context.Context, cancel context.CancelFunc, job *Re
 		}
 		return
 	}
-	h.setReplay(func(j *ReplayJob) { j.Total = plan.want }, false)
+	h.setReplay(job, func(j *ReplayJob) { j.Total = plan.want }, false)
 
 	type side struct {
 		child *replayChild
@@ -757,7 +764,7 @@ func (h *Host) runReplay(ctx context.Context, cancel context.CancelFunc, job *Re
 			case <-stop:
 				return
 			case <-t.C:
-				h.setReplay(func(j *ReplayJob) {
+				h.setReplay(job, func(j *ReplayJob) {
 					j.Done.Running = int(running.progress.Load())
 					if draft != nil {
 						j.Done.Draft = int(draft.progress.Load())
@@ -832,19 +839,21 @@ func (h *Host) runReplay(ctx context.Context, cancel context.CancelFunc, job *Re
 	}
 	feedErr := <-fed
 
-	// How it ended is settled before what is left of the pairs is looked at.
+	// How it ended is settled before what is left of the pairs is looked at. The
+	// feeder's own word comes before the helpers': it kills them when the
+	// recording changed, and they then end without an answer.
 	switch {
 	case tooFar:
 		end(ReplayFailed, "the replay helpers fell too far apart")
+		return
+	case errors.Is(feedErr, errRecordingChanged):
+		end(ReplayFailed, errRecordingChanged.Error())
 		return
 	case failed != nil:
 		end(ReplayFailed, childError(failed.child, failed.which))
 		return
 	case ctx.Err() != nil:
 		end(h.endState(ctx), h.endReason(ctx))
-		return
-	case errors.Is(feedErr, errRecordingChanged):
-		end(ReplayFailed, errRecordingChanged.Error())
 		return
 	}
 	for _, s := range sides {
@@ -877,7 +886,7 @@ func (h *Host) runReplay(ctx context.Context, cancel context.CancelFunc, job *Re
 	h.replay.mu.Lock()
 	h.replay.result, h.replay.rows = result, rows
 	h.replay.mu.Unlock()
-	h.setReplay(func(j *ReplayJob) {
+	h.setReplay(job, func(j *ReplayJob) {
 		j.Done.Running, j.Done.Draft = plan.want, 0
 		if draft != nil {
 			j.Done.Draft = plan.want
