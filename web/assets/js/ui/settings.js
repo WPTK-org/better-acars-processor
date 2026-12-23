@@ -172,8 +172,22 @@ export function sourceState(source, o = {}) {
   const up = sourceUp(source);
   const down = sourceDown(source);
   const words = sourceWords(source);
-  if (o.offline) return h("p", { class: "ui-set-live" }, h("span", { class: "muted" }, o.lastKnown + " "), words);
-  return h("p", { class: "ui-set-live" + (down ? " ui-bad" : "") }, icon(up ? "check" : down ? "alert" : "minus"), words);
+  if (o.offline) return h("p", { class: "ui-set-live", "data-source": source.key }, h("span", { class: "muted" }, o.lastKnown + " "), words);
+  return h("p", { class: "ui-set-live" + (down ? " ui-bad" : ""), "data-source": source.key }, icon(up ? "check" : down ? "alert" : "minus"), words);
+}
+
+/**
+ * The lines of the sources under root follow the status: each is made again, where it stands, when what it says has
+ * changed (a count that grew, a connection that dropped). No box is touched, so it is safe under a person who is typing.
+ * A source that is new or gone is the page's own redraw, after the read of the new config.
+ */
+export function refreshSources(root, sources, o = {}) {
+  for (const line of root.querySelectorAll("[data-source]")) {
+    const source = (sources || []).find((s) => s.key === line.getAttribute("data-source"));
+    if (!source) continue;
+    const next = sourceState(source, o);
+    if (next.className !== line.className || next.textContent !== line.textContent) line.replaceWith(next);
+  }
 }
 
 // ---------- The digest's receivers ----------

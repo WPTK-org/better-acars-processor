@@ -13,7 +13,7 @@ import { buildSettings, choiceValue, crossChecks, dependencies, itemEdited, newR
 import { ready } from "./shell.js";
 import { conditions, fill, loadLabels } from "./store.js";
 import { announce, h, icon, notice, setZone, skeletonRows, skeletonText, timeEl } from "./ui/core.js";
-import { accessGroup, group, programGroups, startGroup, themeChoice } from "./ui/settings.js";
+import { accessGroup, group, programGroups, refreshSources, startGroup, themeChoice } from "./ui/settings.js";
 
 const shell = await ready;
 const { store } = shell;
@@ -276,6 +276,9 @@ function drawStatusLines() {
   );
   // Nothing is written while the program does not answer: the boxes stay as typed, and are off.
   ui.fields.disabled = offline();
+  // What each source is doing is news of every status, not of the last read of the config.
+  const s = status();
+  if (s) refreshSources(ui.fields, s.sources, { offline: offline(), lastKnown: W().sources.lastKnown });
 }
 
 /** The one place that makes the element of a setting. It also tells the page about the fields it holds. */

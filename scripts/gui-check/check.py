@@ -3922,8 +3922,13 @@ def check_settings(h):
             drafted = page.locator(".ui-zone-now").inner_text()
             h.check(area, "until Apply every time still follows the running zone", old_abbr in drafted and new_abbr not in drafted, drafted)
             # The Messages page keeps to the running zone too: one made-up message gives it a time to show.
+            source_line = page.locator("#set-sources .ui-set-live").first
+            before_line = source_line.inner_text()
             other.program.send_udp(made_up_line("MADE UP SETTINGS ZONE MESSAGE"))
             poll(lambda: other.api(ctx, "/api/messages")[1].get("messages"), 20)
+            # What a source is doing is live: the count on the Settings page follows the message, with no reload.
+            poll(lambda: "1 received" in source_line.inner_text(), 15)
+            h.check(area, "the line of a source follows the traffic without a reload", "0 received" in before_line and "1 received" in source_line.inner_text(), f"{before_line!r} then {source_line.inner_text()!r}")
             msgs = ctx.new_page()
             msgs.goto(other.base + "/messages")
             msgs.wait_for_selector("main time.ui-time", timeout=20000)
