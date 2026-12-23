@@ -46,11 +46,21 @@ var nonSecret = lines(`
 	core.AdditionalConnectionConfig.Tag
 	core.HTTPServerConfig.Address
 	core.IntakeConfig.DropLabels
+	core.LLMAWS.ExternalID
+	core.LLMAWS.Profile
+	core.LLMAWS.Region
+	core.LLMAWS.RoleARN
 	core.LLMAnthropic.FederationRuleID
 	core.LLMAnthropic.OrganizationID
 	core.LLMAnthropic.Profile
 	core.LLMAnthropic.ServiceAccountID
 	core.LLMAnthropic.WorkspaceID
+	core.LLMAzure.ClientID
+	core.LLMAzure.Cloud
+	core.LLMAzure.ManagedIdentityResourceID
+	core.LLMAzure.ResourceName
+	core.LLMAzure.Scope
+	core.LLMAzure.TenantID
 	core.LLMEndpoint.API
 	core.LLMEndpoint.Auth
 	core.LLMEndpoint.Model
@@ -58,8 +68,12 @@ var nonSecret = lines(`
 	core.LLMEndpoint.ReasoningEffort
 	core.LLMEndpoint.SystemPrompt
 	core.LLMEndpoint.UserPrompt
+	core.LLMGoogle.ImpersonateServiceAccount
+	core.LLMGoogle.Location
+	core.LLMGoogle.Project
 	core.LLMOpenAI.IdentityProviderID
 	core.LLMOpenAI.ServiceAccountID
+	core.LLMSignIn.ClientID
 	core.PublicationDelay.Delay
 	core.VDLM2ConnectionConfig.SelectedFields
 	filters.BuiltinFilter.ASSStatus

@@ -35,6 +35,8 @@ type Cached struct {
 	token           string
 	refresh, expiry time.Time
 	flight          *flight
+	// Every fetch under way, the ones Reset let go of too.
+	flights map[*flight]struct{}
 	// The last failure, and no fetch before retry.
 	err     error
 	retry   time.Time
@@ -70,6 +72,10 @@ func (c *Cached) Token(ctx context.Context) (string, error) {
 	if f == nil {
 		f = &flight{done: make(chan struct{})}
 		c.flight = f
+		if c.flights == nil {
+			c.flights = map[*flight]struct{}{}
+		}
+		c.flights[f] = struct{}{}
 		// Not ended by the caller's context: others may be waiting for it, and
 		// the caller may not wait at all.
 		go c.run(context.WithoutCancel(ctx), f)
@@ -101,6 +107,11 @@ func (c *Cached) run(ctx context.Context, f *flight) {
 	c.lock.Lock()
 	defer c.lock.Unlock()
 	defer close(f.done)
+	delete(c.flights, f)
+	if c.flight != f {
+		// Reset since: what it got is for those already waiting.
+		return
+	}
 	c.flight = nil
 	if err != nil {
 		c.backoff = min(max(2*c.backoff, firstBackoff), maxBackoff)
@@ -111,6 +122,30 @@ func (c *Cached) run(ctx context.Context, f *flight) {
 	c.token = token
 	c.expiry = start.Add(lifetime)
 	c.refresh = c.expiry.Add(-min(refreshMargin, lifetime/2))
+}
+
+// Reset drops the token and the last failure, for a source that changed.
+func (c *Cached) Reset() {
+	c.lock.Lock()
+	defer c.lock.Unlock()
+	c.token, c.err, c.retry, c.backoff, c.flight = "", nil, time.Time{}, 0, nil
+}
+
+// Wait waits, as long as ctx allows, for the fetches under way.
+func (c *Cached) Wait(ctx context.Context) {
+	c.lock.Lock()
+	var running []*flight
+	for f := range c.flights {
+		running = append(running, f)
+	}
+	c.lock.Unlock()
+	for _, f := range running {
+		select {
+		case <-f.done:
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 // Invalidate drops the token the service refused, so that the next call fetches
