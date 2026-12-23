@@ -3,6 +3,7 @@ package config_test
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -21,6 +22,8 @@ func opsIn(t *testing.T, dir, running, text string) error {
 // are refused, and the answer names the setting and says nothing of the system.
 func TestConfineFileAndPath(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("CONFINE_OUTSIDE", t.TempDir())
+	t.Setenv("CONFINE_FILE", "file:"+filepath.ToSlash(filepath.Join(t.TempDir(), "x")))
 	const running = "Steps:\n  - Send:\n      Discord: {URL: \"http://discord.invalid/\"}\n      JSONLines: {Path: lines.jsonl}\n"
 	for name, tc := range map[string]struct{ op, setting string }{
 		"up":       {`{"op":"set","path":["Steps",0,"Send","Discord","URL"],"value":"file:../../x"}`, "Steps[0].Send.Discord.URL"},
@@ -31,6 +34,16 @@ func TestConfineFileAndPath(t *testing.T) {
 		"inStep":   {`{"op":"insertStep","index":1,"step":{"Send":{"JSONLines":{"Path":"/etc/x"}}}}`, "Steps[1].Send.JSONLines.Path"},
 		"inYAML":   {`{"op":"setStepYAML","index":0,"yaml":"Send:\n  Discord:\n    URL: file:/etc/passwd\n"}`, "Steps[0].Send.Discord.URL"},
 		"inItem":   {`{"op":"insertItem","path":["Steps",0,"Send","Webhook","Headers"],"index":0,"value":{"Name":"A","Value":"file:/etc/passwd"}}`, "Steps[0].Send.Webhook.Headers[0].Value"},
+		// A reference is judged by what it stands for, as the loader reads it.
+		"refPath":      {`{"op":"set","path":["Steps",0,"Send","JSONLines","Path"],"value":"/etc/cron.d/x${NOPE}"}`, "Steps[0].Send.JSONLines.Path"},
+		"refPathEmpty": {`{"op":"set","path":["Steps",0,"Send","JSONLines","Path"],"value":"/etc/x${X:-}"}`, "Steps[0].Send.JSONLines.Path"},
+		"refFile":      {`{"op":"set","path":["Steps",0,"Send","Discord","URL"],"value":"file:/etc/shadow${NOPE}"}`, "Steps[0].Send.Discord.URL"},
+		"refDefault":   {`{"op":"set","path":["Steps",0,"Send","Discord","URL"],"value":"file:${U:-/etc/shadow}"}`, "Steps[0].Send.Discord.URL"},
+		"refShare":     {`{"op":"set","path":["Steps",0,"Send","Discord","URL"],"value":"file:\\\\attacker\\share\\x${NOPE}"}`, "Steps[0].Send.Discord.URL"},
+		"refHome":      {`{"op":"set","path":["Steps",0,"Send","Discord","URL"],"value":"file:${CONFINE_OUTSIDE}/x"}`, "Steps[0].Send.Discord.URL"},
+		"refMakesFile": {`{"op":"set","path":["Steps",0,"Send","Discord","URL"],"value":"${CONFINE_FILE}"}`, "Steps[0].Send.Discord.URL"},
+		"share":        {`{"op":"set","path":["Steps",0,"Send","Discord","URL"],"value":"file://server/share/x"}`, "Steps[0].Send.Discord.URL"},
+		"deviceInStep": {`{"op":"insertStep","index":1,"step":{"Send":{"JSONLines":{"Path":"\\\\.\\pipe\\x"}}}}`, "Steps[1].Send.JSONLines.Path"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := opsIn(t, dir, running, "["+tc.op+"]")
@@ -64,12 +77,24 @@ func TestConfineFileAndPath(t *testing.T) {
 	}
 }
 
+// linkDir makes link lead to the folder target: a symbolic link, or on Windows,
+// where that takes a privilege a person may not have, a junction. It skips the
+// test where neither can be made.
+func linkDir(t *testing.T, link, target string) {
+	t.Helper()
+	err := os.Symlink(target, link)
+	if err != nil && runtime.GOOS == "windows" {
+		err = exec.Command("cmd", "/c", "mklink", "/J", link, target).Run()
+	}
+	if err != nil {
+		t.Skipf("no links here: %v", err)
+	}
+}
+
 // A link inside the folder that leads out of it is outside.
 func TestConfineFollowsLinks(t *testing.T) {
 	dir, outside := t.TempDir(), t.TempDir()
-	if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
-		t.Skipf("no links here: %v", err)
-	}
+	linkDir(t, filepath.Join(dir, "link"), outside)
 	err := opsIn(t, dir, "Steps:\n  - Send:\n      Discord: {URL: \"http://discord.invalid/\"}\n", `[{"op":"set","path":["Steps",0,"Send","Discord","URL"],"value":"file:link/hook.txt"}]`)
 	var out *config.OutsideError
 	if !errors.As(err, &out) {
@@ -139,5 +164,49 @@ func TestClientYAMLLimits(t *testing.T) {
 	err = opsIn(t, dir, threeSteps, "["+strings.Join(steps, ",")+"]")
 	if !errors.As(err, &limit) {
 		t.Errorf("a draft over 1 MiB: %T %v", err, err)
+	}
+}
+
+// A value the running file holds is left alone where it is, and nowhere else: a
+// path the file has for the database is not a path for a file of lines.
+func TestConfineHeldValueIsForItsSetting(t *testing.T) {
+	dir := t.TempDir()
+	const held = "ACARSProcessorSettings:\n  Database:\n    SQLiteDatabasePath: /var/db/messages.db\nSteps:\n  - Send:\n      JSONLines: {Path: /var/log/lines.jsonl}\n"
+	if err := opsIn(t, dir, held, `[{"op":"set","path":["ACARSProcessorSettings","Database","SQLiteDatabasePath"],"value":"/var/db/messages.db"}]`); err != nil {
+		t.Errorf("the held value in its own place: %v", err)
+	}
+	err := opsIn(t, dir, held, `[{"op":"set","path":["Steps",0,"Send","JSONLines","Path"],"value":"/var/db/messages.db"}]`)
+	var out *config.OutsideError
+	if !errors.As(err, &out) {
+		t.Errorf("the database path as a file of lines: %T %v", err, err)
+	}
+}
+
+// YAML a client writes cannot bring in a value the check does not see: a merge
+// key and a tag that is not text are refused.
+func TestStepYAMLRefusesWhatHidesAValue(t *testing.T) {
+	dir := t.TempDir()
+	const running = "Steps:\n  - Send:\n      JSONLines: {Path: lines.jsonl}\n"
+	for name, text := range map[string]string{
+		"merge":   "Send:\n  JSONLines:\n    <<: {Path: /etc/cron.d/x}\n",
+		"binary":  "Send:\n  JSONLines:\n    Path: !!binary L2V0Yy9jcm9uLmQveA==\n",
+		"set":     "Send:\n  JSONLines: !!set {Path}\n",
+		"custom":  "Send:\n  JSONLines:\n    Path: !secret x\n",
+		"mergeIn": "Send:\n  Webhook:\n    Headers:\n      - <<: {Name: A, Value: file:/etc/passwd}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			encoded := strings.ReplaceAll(strings.ReplaceAll(text, "\n", `\n`), `"`, `\"`)
+			err := opsIn(t, dir, running, `[{"op":"setStepYAML","index":0,"yaml":"`+encoded+`"}]`)
+			var yamlErr *config.YAMLError
+			if !errors.As(err, &yamlErr) || yamlErr.Line == 0 {
+				t.Errorf("%T %v", err, err)
+			}
+		})
+	}
+	// A key in a set op that is called << is refused: it would be written as a merge.
+	_, err := config.ApplyOps([]byte(running), nil, nil, ops(t, `[{"op":"set","path":["Steps",0,"Send","JSONLines"],"value":{"<<":{"Path":"/etc/cron.d/x"},"Path":"lines.jsonl"}}]`), dir)
+	var op *config.OpError
+	if !errors.As(err, &op) {
+		t.Errorf("a key called <<: %T %v", err, err)
 	}
 }

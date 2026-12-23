@@ -201,10 +201,10 @@ func (h *Host) startJob(req jobRequest) (ApplyJob, *jobRefusal) {
 			return refuse(http.StatusConflict, "readonly", map[string]any{"reason": reason})
 		}
 	}
-	running, _ := h.runningConfig()
 	f := &h.files
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	running, _, gen := h.runningConfig()
 	if h.jobs.isBusy() {
 		return refuse(http.StatusConflict, "busy", nil)
 	}
@@ -212,16 +212,19 @@ func (h *Host) startJob(req jobRequest) (ApplyJob, *jobRefusal) {
 	changes := 0
 	switch req.kind {
 	case JobApply:
-		h.load(running)
+		h.load(running, gen)
+		if reason, _ := f.refusal(); reason != "" {
+			return refuse(http.StatusConflict, "readonly", map[string]any{"reason": reason + ": discard it to start again"})
+		}
 		if f.data == nil {
 			return refuse(http.StatusNotFound, "no_draft", nil)
 		}
 		if req.rev != revOf(f.data) {
-			return refuse(http.StatusConflict, "rev", map[string]any{"draft": h.draftView(running)})
+			return refuse(http.StatusConflict, "rev", map[string]any{"draft": h.draftView(running, gen)})
 		}
 		if !req.overwrite && changedOnDisk(core.ConfigFilePath, running) {
 			disk, _ := os.ReadFile(core.ConfigFilePath)
-			return refuse(http.StatusConflict, "file_changed", map[string]any{"diff": maskedDiff(running, disk, filepath.Dir(core.ConfigFilePath))})
+			return refuse(http.StatusConflict, "file_changed", map[string]any{"diff": maskedDiff(running, disk)})
 		}
 		plan.draft = slices.Clone(f.data)
 		changes = len(config.Changes(running, f.data, f.table))
@@ -475,12 +478,12 @@ const maxDiffLines = 200
 // maskedDiff lists what differs between two texts of a config, line by line,
 // each with "- " (only in the first) or "+ " (only in the second). It is made
 // of the masked texts the views show, so it holds no secret.
-func maskedDiff(before, after []byte, dir string) []string {
+func maskedDiff(before, after []byte) []string {
 	shown := func(data []byte) string {
 		if len(strings.TrimSpace(string(data))) == 0 {
 			return ""
 		}
-		text := config.View(data, dir).Document
+		text := config.MaskedText(data)
 		if text == "" {
 			return "(this text cannot be shown)"
 		}

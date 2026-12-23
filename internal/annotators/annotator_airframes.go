@@ -38,7 +38,7 @@ type AirframesAnnotator struct {
 	// Also send the type and the aircraft's airline Airframes gave to receivers marked Public, never the flight, its airline, its route or a CPDLC instruction. Its terms require arrangement for some kinds of redistribution: ask them first.
 	AllowPublicRepost bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Base URL, if not Airframes' own.
-	URL string `json:",omitempty" secret:"true"`
+	URL string `json:",omitempty" secret:"true" sendsto:"true"`
 	// Only provide these fields to future steps. The credit line is kept with any of them.
 	SelectedFields []string
 }

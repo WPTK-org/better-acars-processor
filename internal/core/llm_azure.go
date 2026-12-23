@@ -24,7 +24,7 @@ import (
 // LLMAzure is what Provider azure takes besides the usual settings.
 type LLMAzure struct {
 	// The resource's name, in place of URL: the address is made from it and Cloud.
-	ResourceName string `json:",omitempty" jsonschema:"example=my-resource" default:""`
+	ResourceName string `json:",omitempty" jsonschema:"example=my-resource" default:"" sendsto:"true"`
 	// Directory (tenant) ID, for Auth azure-secret, azure-certificate and azure-workload-identity.
 	TenantID string `json:",omitempty" default:""`
 	// Application (client) ID. With azure-managed-identity, that of a user-assigned identity; unset there means the system-assigned one.

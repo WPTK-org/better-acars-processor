@@ -386,24 +386,56 @@ func View(data []byte, dir string) (view FileView) {
 	if _, _, err := parseDocument(data); err != nil {
 		return view
 	}
-	root := expandedRoot(data, true)
+	root := maskedRoot(data)
 	if root == nil {
 		// A config with nothing in it loads, and has every setting at its default;
 		// one that expands to too much has no effective view.
 		view.Effective = effectiveView(data, dir)
 		return view
 	}
-	maskTree(root, reflect.TypeFor[Config](), "", false)
-	maskComments(root)
 	view.File = jsonOf(root)
-	for _, step := range stepNodes(root) {
-		// A step that cannot be written still has its place, so ids stay in line.
-		text, _ := yaml.Marshal(step)
-		view.Steps = append(view.Steps, string(text))
-	}
+	view.Steps = stepTexts(root)
 	view.Effective = effectiveView(data, dir)
 	return view
 }
+
+// maskedRoot is the tree of data as a page is shown it: aliases and merges worked
+// out, secrets and what comments say of them hidden. nil as for expandedRoot.
+func maskedRoot(data []byte) *yaml.Node {
+	root := expandedRoot(data, true)
+	if root == nil {
+		return nil
+	}
+	maskTree(root, reflect.TypeFor[Config](), "", false)
+	maskComments(root)
+	return root
+}
+
+// MaskedText is the whole of data as YAML, in the form a page is shown it: secrets
+// and what comments say of them hidden. Empty when data cannot be shown.
+func MaskedText(data []byte) string {
+	root := maskedRoot(data)
+	if root == nil {
+		return ""
+	}
+	text, err := yaml.Marshal(root)
+	if err != nil {
+		return ""
+	}
+	return string(text)
+}
+
+// stepTexts is the YAML of each step of a masked tree.
+func stepTexts(root *yaml.Node) []string {
+	steps := []string{}
+	for _, step := range stepNodes(root) {
+		// A step that cannot be written still has its place, so ids stay in line.
+		text, _ := yaml.Marshal(step)
+		steps = append(steps, string(text))
+	}
+	return steps
+}
+
 // stepNodes are the steps of a tree.
 func stepNodes(root *yaml.Node) []*yaml.Node {
 	if root.Kind != yaml.MappingNode {
@@ -817,41 +849,54 @@ func sameScalar(a, b *yaml.Node) bool {
 func (d *differ) array(a, b []*yaml.Node, path []any, step *string) {
 	matchOf := make([]int, len(b))
 	taken := make([]bool, len(a))
-	canons := make([]string, len(a))
+	// The items of a by what they say, each in order, so that a match is found
+	// without looking through the list.
+	unmatched := map[string][]int{}
 	for k, x := range a {
-		canons[k] = canon(x)
+		text := canon(x)
+		unmatched[text] = append(unmatched[text], k)
 	}
 	for i, y := range b {
 		matchOf[i] = -1
 		text := canon(y)
-		for k := range a {
-			if !taken[k] && canons[k] == text {
-				matchOf[i], taken[k] = k, true
-				break
-			}
+		if ks := unmatched[text]; len(ks) > 0 {
+			matchOf[i], taken[ks[0]] = ks[0], true
+			unmatched[text] = ks[1:]
 		}
 	}
 	// The items that keep their order are the longest run of matches that rises.
-	length := make([]int, len(b))
-	prev := make([]int, len(b))
-	top := -1
-	for i := range b {
-		if matchOf[i] < 0 {
-			continue
-		}
-		length[i], prev[i] = 1, -1
-		for j := range i {
-			if matchOf[j] >= 0 && matchOf[j] < matchOf[i] && length[j]+1 > length[i] {
-				length[i], prev[i] = length[j]+1, j
+	//
+	// shortcut: that search is quadratic, so a list of more than maxMoveList items
+	// is not looked at for moves, and all its matches keep their places; upgrade
+	// with a patience sort if such a list is ever edited.
+	stays := map[int]bool{}
+	if len(b) > maxMoveList {
+		for i := range b {
+			if matchOf[i] >= 0 {
+				stays[i] = true
 			}
 		}
-		if top < 0 || length[i] > length[top] {
-			top = i
+	} else {
+		length := make([]int, len(b))
+		prev := make([]int, len(b))
+		top := -1
+		for i := range b {
+			if matchOf[i] < 0 {
+				continue
+			}
+			length[i], prev[i] = 1, -1
+			for j := range i {
+				if matchOf[j] >= 0 && matchOf[j] < matchOf[i] && length[j]+1 > length[i] {
+					length[i], prev[i] = length[j]+1, j
+				}
+			}
+			if top < 0 || length[i] > length[top] {
+				top = i
+			}
 		}
-	}
-	stays := map[int]bool{}
-	for i := top; i >= 0; i = prev[i] {
-		stays[i] = true
+		for i := top; i >= 0; i = prev[i] {
+			stays[i] = true
+		}
 	}
 	var gapA, gapB []int
 	for k := range a {
@@ -877,3 +922,6 @@ func (d *differ) array(a, b []*yaml.Node, path []any, step *string) {
 		d.add("itemAdded", append(slicesClip(path), i), step, nil, b[i])
 	}
 }
+
+// maxMoveList is the longest list that is looked at for items that moved.
+const maxMoveList = 1000
