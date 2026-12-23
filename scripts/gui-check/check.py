@@ -890,8 +890,7 @@ def second_harness(h, name, config_text):
             answer = ctx.request.post(program.base + "/api/setup", data={"code": program.setup_code(), "password": PASSWORD})
             if answer.status not in (200, 204):
                 raise RuntimeError(f"setup of {name} answered {answer.status}")
-            other = Harness(h.report, program, h.browser, h.out)
-            other.binary, other.tmp = h.binary, h.tmp
+            other = Harness(h.report, program, h.browser, h.out, h.binary, h.tmp)
             other.storage = ctx.storage_state()
         finally:
             ctx.close()
@@ -1238,6 +1237,9 @@ PAGE_CHECKS = {
     "login": check_login,
     "api": check_api,
     "pipeline": check_pipeline,
+    "replay": check_replay,
+    "messages": check_messages,
+    "settings": check_settings,
     "refused": check_refused,
     "offline": check_offline,
 }
