@@ -159,6 +159,13 @@ export const api = {
   replayStop: () => request("DELETE", "/api/replay"),
   replay: () => get("/api/replay"),
   replayRows: (params) => get("/api/replay/rows" + query(params)),
+  // Language model: a test of the saved config (up to 60 s), and the browser sign-ins (a code is exchanged in up to 2 min)
+  llmTest: (step, module) => post("/api/llm/test", { step, module }, { timeoutMs: 65000 }),
+  llmSignin: () => get("/api/llm/signin"),
+  llmSigninStart: (provider) => post("/api/llm/signin/start", { provider }, { timeoutMs: 30000 }),
+  llmSigninFinish: (id, input) => post("/api/llm/signin/finish", { id, input }, { timeoutMs: 130000 }),
+  llmSignout: (provider) => post("/api/llm/signout", { provider }, { timeoutMs: 65000 }),
+  llmModels: (provider) => get("/api/llm/signin/models" + query({ provider }), { timeoutMs: 130000 }),
   // Tracks
   tracks: () => get("/api/tracks"),
   track: (aircraft) => get("/api/tracks/" + enc(aircraft)),
