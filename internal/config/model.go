@@ -32,11 +32,16 @@ func secretOf(text string) map[string]any {
 	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" {
 		return secretSet
 	}
+	// An '@' that url.Parse did not take as the user part sits in the path, query or
+	// fragment, and then u.Host is cut short inside what the person typed.
+	if _, rest, _ := strings.Cut(text, "://"); u.User == nil && strings.Contains(rest, "@") {
+		return secretSet
+	}
 	return map[string]any{"$secret": "set", "host": u.Scheme + "://" + u.Host}
 }
 
 // isKeptValue tells whether a JSON value is a kept secret, with or without the
-// host a view adds to it.
+// host a view adds to it. On input the host is ignored: the stored value is kept whatever host comes back.
 func isKeptValue(v map[string]any) bool {
 	for k := range v {
 		if k != "$secret" && k != "host" {

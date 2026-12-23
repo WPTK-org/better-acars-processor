@@ -123,8 +123,10 @@ function build() {
   const list = h("section", { class: "a-list m-list", "aria-label": "Recent messages" });
   const panel = h("section", { class: "a-panel m-panel", "aria-label": "Message" });
   const detail = h("div", { class: "a-detail m-detail" }, backButton("Messages", showList), panel);
-  // A region the keyboard can scroll, for the widths where the table has less room than it needs (see messages.css).
-  const results = h("div", { class: "m-results", role: "region", "aria-label": "Message list", tabindex: "0" });
+  // A region the keyboard can scroll, for the widths where the table has less room than it needs (see messages.css). It takes
+  // a tab stop only while it scrolls (keyScroll).
+  const results = h("div", { class: "m-results", role: "region", "aria-label": "Messages table" });
+  if (globalThis.ResizeObserver) new ResizeObserver(() => keyScroll(results)).observe(results);
   const failBox = h("div", { class: "m-fail" });
   const missingBox = h("div", { class: "m-missing" });
   list.append(filters, kept, failBox, missingBox, results);
@@ -224,6 +226,12 @@ const shellZone = () => {
 };
 
 /** Whether keyboard focus is on the pager's buttons, which a redraw of the list would destroy. */
+/** A region that scrolls is reachable by the keyboard; one that does not is not a stop for nothing. */
+function keyScroll(region) {
+  if (region.scrollWidth > region.clientWidth || region.scrollHeight > region.clientHeight) region.setAttribute("tabindex", "0");
+  else region.removeAttribute("tabindex");
+}
+
 const inPager = () => !!ui && !!ui.results.contains(document.activeElement) && !!document.activeElement.closest(".a-more");
 let stale = false; // a redraw of the list waits for focus to leave the pager
 
@@ -270,6 +278,7 @@ function renderList() {
     ui.table = table({ caption: "Recent messages, newest first", columns: columns(), rows: rows.map(rowOf) });
     ui.table.classList.add("m-table");
     ui.results.replaceChildren(top, ui.table, foot);
+    keyScroll(ui.results);
   });
   // A selection that the filter or the cap took out of the list moves to the first row; one that is only on another
   // page stays, so a message arriving while the user pages does not change what they are reading.

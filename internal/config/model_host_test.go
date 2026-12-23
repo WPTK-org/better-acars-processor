@@ -34,6 +34,28 @@ func webhookViews(t *testing.T, address string) (file, effective any, whole stri
 // query and the fragment of a made-up address are in no part of a view.
 func TestStoredAddressShowsOnlyItsHost(t *testing.T) {
 	secrets := []string{"canary-user", "canary-pass", "canary-path", "canary-query", "canary-fragment"}
+	// An '@' after the end of the authority is not a user part: no host is shown, since the text before it is secret.
+	for name, address := range map[string]string{
+		"an at in the path":     "https://canary-user:1234/canary-path@hooks.example.test/x",
+		"an at in the fragment": "https://canary-user:5678#canary-fragment@hooks.example.test",
+		"an at in the query":    "https://canary-user:9012?canary-query@hooks.example.test",
+	} {
+		t.Run(name, func(t *testing.T) {
+			file, effective, whole := webhookViews(t, "'"+address+"'")
+			for _, secret := range append(secrets, "1234", "5678", "9012") {
+				if strings.Contains(whole, secret) {
+					t.Errorf("a view holds %s: %s", secret, whole)
+				}
+			}
+			for view, got := range map[string]any{"file": file, "effective": effective} {
+				if m, ok := got.(map[string]any); ok {
+					if _, has := m["host"]; has {
+						t.Errorf("%s view has a host: %v", view, m)
+					}
+				}
+			}
+		})
+	}
 	for name, tc := range map[string]struct{ address, host string }{
 		"every part":       {"https://canary-user:canary-pass@hooks.example.test/canary-path/x?k=canary-query#canary-fragment", "https://hooks.example.test"},
 		"a port":           {"http://hooks.example.test:8443/canary-path?k=canary-query", "http://hooks.example.test:8443"},

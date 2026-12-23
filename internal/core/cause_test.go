@@ -46,7 +46,8 @@ func TestCauseOf(t *testing.T) {
 		"500":                    {&core.StatusError{Method: "POST", Host: "a.example.test", Code: 500}, ""},
 		"not signed in":          {fmt.Errorf("unable to sign in: %w", fmt.Errorf("%w: run it", llmauth.ErrNotSignedIn)), core.CauseSignIn},
 		"private address":        {fmt.Errorf("Post: %w", core.ErrBlockedAddress), core.CausePrivate},
-		"leaves the machine":     {core.ErrLeavesMachine, core.CausePrivate},
+		"leaves the machine":     {core.ErrLeavesMachine, core.CauseLeaves},
+		"a dial that was cancelled": {&net.OpError{Op: "dial", Err: context.Canceled}, ""},
 		"an unknown error":       {errors.New("dial tcp: this text names a cause but the error is not one"), ""},
 		"a word that says 401":   {errors.New("the reply said 401 unauthorized"), ""},
 		"a cause set where made": {core.WithCause(errors.New("made up"), core.CauseModel), core.CauseModel},
@@ -107,6 +108,8 @@ func TestModelTestCauseOf404(t *testing.T) {
 		"the reply names the model": {`{"error":{"message":"The model made-up-model does not exist"}}`, core.CauseModel},
 		"the service's own code":    {`{"error":{"code":"model_not_found"}}`, core.CauseModel},
 		"a page that is not found":  {`<html>not found</html>`, ""},
+		"a short name in a path":    {`{"error":{"message":"Not found: /v1/o1/chat"}}`, ""},
+		"the name in the raw text":  {`{"error":{"message":"Resource not found"},"path":"/made-up-model"}`, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			testutil.LLMEnv(t, core.LLMSettings{})
@@ -124,5 +127,21 @@ func TestModelTestCauseOf404(t *testing.T) {
 				t.Errorf("%v: cause %q, want %q", err, got, tc.want)
 			}
 		})
+	}
+}
+
+// The same on the sign-in wire, which streams.
+func TestChatGPTModelNotFound(t *testing.T) {
+	testutil.LLMEnv(t, core.LLMSettings{})
+	signedIn(t, chatGPTSignedIn)
+	server := testutil.NewFakeServer(t)
+	server.Respond = func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"error":{"code":"model_not_found"}}`)
+	}
+	t.Cleanup(core.SetProviderURL("openai", server.URL))
+	err := core.TestLLMEndpoint(context.Background(), chatGPTEndpoint())
+	if got := core.CauseOf(err); got != core.CauseModel {
+		t.Errorf("%v: cause %q", err, got)
 	}
 }

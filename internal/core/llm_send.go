@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"bytes"
 	"cmp"
 	"context"
@@ -154,9 +155,7 @@ func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		status := &StatusError{req.Method, req.URL.Host, resp.StatusCode, llmRetryAfter(resp.Header)}
-		if stream, ok := wire.(streamingWire); ok {
-			return llmReply{}, stream.refused(status)
-		}
+		stream, streaming := wire.(streamingWire)
 		// Some services say how long to wait only in the body, of which
 		// nothing else is kept.
 		if delay := llmProviders[e.Provider].retryDelay; delay != nil && resp.StatusCode == http.StatusTooManyRequests && status.RetryAfter == 0 {
@@ -168,6 +167,15 @@ func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint
 		if failure := llmProviders[e.Provider].failure; failure != nil || resp.StatusCode == http.StatusNotFound {
 			body, _ = io.ReadAll(io.LimitReader(resp.Body, LLMReplyLimit))
 		}
+		// A 404 is the model only when the service says so: a wrong base path answers 404 too.
+		unknown := resp.StatusCode == http.StatusNotFound && unknownModel(body, e.Model)
+		if streaming {
+			failed := stream.refused(status)
+			if unknown {
+				failed = WithCause(failed, CauseModel)
+			}
+			return llmReply{}, failed
+		}
 		if failure := llmProviders[e.Provider].failure; failure != nil {
 			if why := failure(resp.StatusCode, body); why != nil {
 				return llmReply{}, fmt.Errorf("%w: %w", status, why)
@@ -177,8 +185,7 @@ func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint
 		if hint := statusHint(e, resp.StatusCode); hint != "" {
 			failed = fmt.Errorf("%w: %s", status, hint)
 		}
-		// A 404 is the model only when the service says so: a wrong base path answers 404 too.
-		if resp.StatusCode == http.StatusNotFound && unknownModel(body, e.Model) {
+		if unknown {
 			failed = WithCause(failed, CauseModel)
 		}
 		return llmReply{}, failed
@@ -203,12 +210,27 @@ func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint
 	return judged(wire.parse(raw))
 }
 
-// unknownModel is whether the body of a 404 says the model is not known: it
-// names the model, or carries the code services give for it. Nothing of the
-// body is kept.
+// unknownModel is whether the body of a 404 says the model is not known: the
+// code services give for it, or a message that names the model and says model.
+// The raw body is not searched, since a wrong base path may echo the model in
+// the path. Nothing of the body is kept.
 func unknownModel(body []byte, model string) bool {
-	text := strings.ToLower(string(body))
-	return strings.Contains(text, "model_not_found") || model != "" && strings.Contains(text, strings.ToLower(model))
+	var reply struct {
+		Error struct {
+			Code    any    `json:"code"`
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &reply) != nil {
+		return false
+	}
+	failure := reply.Error
+	if code, _ := failure.Code.(string); code == "model_not_found" || failure.Type == "model_not_found" {
+		return true
+	}
+	message := strings.ToLower(failure.Message)
+	return model != "" && strings.Contains(message, "model") && strings.Contains(message, strings.ToLower(model))
 }
 
 // judged adds the errors for a reply that was read but cannot be used.

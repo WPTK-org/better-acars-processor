@@ -52,7 +52,8 @@
     "model": "The service does not know this model. Choose another model.",
     "timeout": "The service did not answer in time. Try again, or raise the wait.",
     "signin": "The program is not signed in to this service. Sign in first.",
-    "private": "The program does not send to this address. Choose another address, or allow this one in Settings."
+    "private": "The program does not send to this address. Choose another address, or allow this one in Settings.",
+    "leaves": "The program does not send message text to this address. Turn on \"Message text may leave this machine\" in this step."
   },
   "labels": {
     "ACARSConnectionConfig.Host": "Address",

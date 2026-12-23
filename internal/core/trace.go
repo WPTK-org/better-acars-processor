@@ -470,6 +470,7 @@ func (r *SendRef) Dropped(why string) {
 	if r == nil {
 		return
 	}
+	// No Cause on purpose: why is already plain words and no network call failed.
 	r.AddTry(Try{At: time.Now(), Error: why})
 	r.Result(ResultFailed, false)
 	r.Done()

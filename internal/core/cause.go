@@ -28,6 +28,9 @@ const (
 	CauseSignIn = "signin"
 	// CausePrivate is an address the program does not send to.
 	CausePrivate = "private"
+	// CauseLeaves is message text a step may not send to an address off this
+	// machine and its private networks, until the step allows it.
+	CauseLeaves = "leaves"
 )
 
 // causedError is an error with a cause set where it was made. Its line is the
@@ -68,8 +71,13 @@ func CauseOf(err error) string {
 	switch {
 	case errors.As(err, &set):
 		return set.cause
-	case errors.Is(err, ErrBlockedAddress), errors.Is(err, ErrLeavesMachine):
+	case errors.Is(err, ErrBlockedAddress):
 		return CausePrivate
+	case errors.Is(err, ErrLeavesMachine):
+		return CauseLeaves
+	case errors.Is(err, context.Canceled):
+		// Restart or Apply stopped the call: nothing is wrong with the address.
+		return ""
 	case errors.Is(err, llmauth.ErrNotSignedIn):
 		return CauseSignIn
 	case errors.As(err, &status):

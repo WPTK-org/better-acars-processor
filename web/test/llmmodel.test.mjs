@@ -78,11 +78,12 @@ test("a test's answer is Connected, or the sentence of the cause the program nam
 test("every cause is two short sentences, the cause and then the way out, in one place for the test and the trace", () => {
   assert.equal(words.test.causes, undefined);
   for (const [cause, text] of Object.entries(causes)) assert.match(text, /^[^.]+\. [^.]+\.$/, cause);
-  assert.deepEqual(Object.keys(causes).sort(), ["model", "private", "refused", "signin", "timeout", "unreachable"]);
+  assert.deepEqual(Object.keys(causes).sort(), ["leaves", "model", "private", "refused", "signin", "timeout", "unreachable"]);
   assert.equal(words.test.failed, "The test failed.");
   assert.equal(causes.refused, "The service refused the key or the sign-in. Enter the key again, or sign in again.");
   assert.equal(causes.model, "The service does not know this model. Choose another model.");
   assert.equal(causes.timeout, "The service did not answer in time. Try again, or raise the wait.");
+  assert.match(causes.leaves, /Message text may leave this machine/);
   assert.equal(causes.signin, "The program is not signed in to this service. Sign in first.");
 });
 

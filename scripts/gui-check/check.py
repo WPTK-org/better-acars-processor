@@ -1562,15 +1562,19 @@ def pipeline_keys(h, size):
             ok("Move up keeps focus on a Move button", page.evaluate("/^Move /.test(document.activeElement.textContent)"), page.evaluate("document.activeElement.textContent"))
             clear(page, "Move up")
             ok("the step that moved is selected", page.locator(".ui-step-btn").nth(1).get_attribute("aria-current") == "true")
+            # Each step waits for the page to draw what the one before made: a row is drawn after the program has answered.
             page.get_by_role("button", name="Add zone").click()
+            until(page, "document.querySelectorAll('.ui-set-row').length === 1", 15000)
             page.get_by_role("button", name="Add zone").click()
+            until(page, "document.querySelectorAll('.ui-set-row').length === 2", 15000)
             first = page.locator(".ui-set-row").nth(0).get_by_label("Name", exact=True)
             first.fill("First zone")
             first.blur()
             page.get_by_role("button", name="Add zone").click()
+            until(page, "document.querySelectorAll('.ui-set-row').length === 3", 15000)
             shown_name = page.locator(".ui-set-row").nth(0).get_by_label("Name", exact=True).input_value()
             ok("a row typed in keeps its text when another row is added", shown_name == "First zone", shown_name)
-            ok("three rows are listed", page.locator(".ui-set-row").count() == 3)
+            ok("three rows are listed", page.locator(".ui-set-row").count() == 3, str(page.locator(".ui-set-row").count()))
             # The scroll padding clears the bars that stick to the top and the bottom.
             room = page.evaluate("""() => {
               const stuck = (el) => el && getComputedStyle(el).display !== 'none' && ['sticky', 'fixed'].includes(getComputedStyle(el).position) ? el.getBoundingClientRect().height : 0;
@@ -2032,12 +2036,13 @@ def check_replay(h):
             h.check(area, "the by-step rows are the steps, matched by their ids, in the draft's order", ids == ["s1", "s2", "s3", "s4"], str(ids))
             # The by-step names are the Pipeline page's, which names the same steps in its list.
             named = [t.inner_text() for t in page.locator(".r-bystep tbody th[data-step] .r-title").all()]
-            page.goto(rep.base + "/pipeline")
-            page.wait_for_selector(".ui-steps .ui-step")
-            listed = page.locator(".ui-step-title").all_inner_texts()
+            # Read in a page of its own: the Replay results are drawn only after a Run and a reload would lose them.
+            steps_page = page.context.new_page()
+            steps_page.goto(rep.base + "/pipeline")
+            steps_page.wait_for_selector(".ui-steps .ui-step")
+            listed = steps_page.locator(".ui-step-title").all_inner_texts()
+            steps_page.close()
             h.check(area, "the by-step names equal the Pipeline list's names for the same steps", bool(named) and named == listed, f"{named} against {listed}")
-            page.go_back()
-            page.locator(".r-bystep thead th", has_text="Draft").wait_for(timeout=30000)
 
             # The filters, with counts, by keyboard.
             counts = {r.get_attribute("value"): page.locator(f'.r-seg label:has(input[value="{r.get_attribute("value")}"]) .r-segn').inner_text() for r in page.locator(".r-seg input").all()}
@@ -2933,6 +2938,29 @@ def check_messages(h):
                 h.check(area, f"at {width} px a list wider than its room scrolls in a region the keyboard reaches", not fit["scrolls"] or fit["focusable"], str(fit))
                 h.check(area, f"at {width} px there is no sideways scrolling of the page", fit["pageOver"] <= 1, f"{fit['pageOver']}px")
                 page.close()
+        # A row past the first screen of the table's own scrolling region, opened with the keyboard: it is brought into the
+        # region's view, below the sticky header, not left under it or out of sight.
+        for i in range(12):
+            zoned.program.send_udp(acars_line(f".N0004{i:x}", f"XX004{i:x}", "MADE UP FILLER REPORT " + "WORD " * 6, ago=60 + i))
+        wait_for_messages(zoned, 15)
+        with zoned.context(size=(1024, 600)) as (ctx, _):
+            page = ctx.new_page()
+            page.goto(zoned.base + "/messages")
+            page.locator(".m-table tbody tr").nth(14).wait_for()
+            last = page.locator(".m-table tbody tr[data-id]").last
+            last.locator(".ui-rowbtn").focus()
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(400)
+            box = page.evaluate("""() => {
+              const region = document.querySelector('.m-results'), head = region.querySelector('thead').getBoundingClientRect();
+              const row = region.querySelector('tbody tr[data-id][aria-current=true]');
+              const r = row.getBoundingClientRect(), g = region.getBoundingClientRect();
+              return { scrolls: region.scrollHeight > region.clientHeight + 1, top: r.top, bottom: r.bottom, head: head.bottom, regionBottom: g.bottom };
+            }""")
+            h.check(area, "at 1024 px the region scrolls when there are more rows than fit", box["scrolls"], str(box))
+            h.check(area, "a row opened by keyboard past the first screen lies in the region's view, below the sticky header",
+                    box["top"] >= box["head"] - 1 and box["bottom"] <= box["regionBottom"] + 1, str(box))
+            page.close()
         # No message at all: the empty state, with its cause and one action.
         empty_h = second_harness(h, "messages-c", services.config())
         with empty_h.visit(area, "/messages", "messages-empty", themes=["light"], sizes=("desktop",)) as opened:
