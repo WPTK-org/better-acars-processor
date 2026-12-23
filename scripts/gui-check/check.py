@@ -4273,6 +4273,7 @@ def check_password(h):
     # with Apply again pressed on the notice, once without.
     check_password_base(h, area, False)
     check_password_base(h, area, True)
+    check_stale_forms(h, area)
 
 
 def check_password_base(h, area, press_again):
@@ -4320,6 +4321,57 @@ def check_password_base(h, area, press_again):
             h.check(area, f"{how}: the notice is on the page once", notice.count() == 1, str(notice.count()))
             h.check(area, f"{how}: no request of the first tab carried the typed address", not any(typed in body for body in sent), f"{len(sent)} requests")
             h.check(area, f"{how}: the typed address is in no draft and in no step of the running config", typed not in read_settled(draft) and typed not in read_settled(base.program.folder / "config.yaml"))
+    finally:
+        if base:
+            base.program.stop()
+
+
+def check_stale_forms(h, area):
+    """A setting typed before another tab applied is not sent after it, and a time zone picked after this tab's own Apply
+    reaches the draft (the page's idea of the running config follows its own Apply)."""
+    base = None
+    try:
+        base = second_harness(h, "password-stale", BASE_CONFIG, listening=False)
+        queue_marker = "48151"
+        with base.context("light", "desktop") as (ctx_a, _), base.context("light", "desktop") as (ctx_b, _):
+            settings = ctx_a.new_page()
+            settings.goto(base.base + "/settings")
+            settings.wait_for_selector("#set-access")
+            queue = settings.get_by_label("Messages queued")
+            sent = []
+            settings.on("request", lambda r: sent.append(r.post_data or "") if r.method == "POST" and "/api/draft/ops" in r.url else None)
+            # The program does not get the first write: the Settings value waits.
+            settings.route("**/api/draft/ops", lambda route: route.abort("connectionrefused"))
+            queue.fill(queue_marker)
+            queue.blur()
+            poll(lambda: settings.get_by_role("button", name="Apply again").count() > 0, 8)
+            settings.unroute("**/api/draft/ops")
+            sent.clear()
+            _, config = base.api(ctx_b, "/api/config")
+            running = config["running"]["rev"]
+            moved = ctx_b.request.post(base.base + "/api/draft/ops", data={"rev": running, "ops": [{"op": "moveStep", "from": 2, "to": 0}]})
+            status = 0
+            if moved.status == 200:
+                _, config = base.api(ctx_b, "/api/config")
+                status = ctx_b.request.post(base.base + "/api/apply", data={"rev": config["draft"]["rev"]}).status
+            h.check(area, "stale forms: the other tab applies a draft", moved.status == 200 and status in (200, 202), f"{moved.status} {status}")
+            h.check(area, "stale forms: the running config changed", poll(lambda: base.api(ctx_b, "/api/config")[1]["running"]["rev"] != running, 20))
+            settings.wait_for_timeout(3000)  # the event reaches the tab
+            h.check(area, "stale forms: no request carried the setting typed before the other tab applied", not any(queue_marker in body for body in sent), " | ".join(b[:150] for b in sent))
+            # The time zone: picked, applied from this very tab, picked again; the second pick is made under the new running config.
+            settings.reload()
+            settings.wait_for_selector("#set-time")
+            changes = lambda: [c.get("to") for c in (draft_changes(base, ctx_b) or []) if c["path"] == ["ACARSProcessorSettings", "Timezone"]]
+            settings.get_by_label("Filter zones").fill("chicago")
+            settings.get_by_role("radio", name=re.compile(r"Chicago")).check()
+            h.check(area, "zone: the first pick reaches the draft", poll(lambda: changes() == ["America/Chicago"], 10), str(changes()))
+            applied = settings.evaluate("""async () => { const m = await import('/assets/js/api.js'); const c = await m.api.config(); return await m.api.apply(c.draft.rev); }""")
+            h.check(area, "zone: Apply takes the draft", bool(applied and applied.get("apply")), str(applied))
+            h.check(area, "zone: the program runs in the new zone", poll(lambda: base.api(ctx_b, "/api/status")[1].get("timezone") == "America/Chicago", 40))
+            settings.get_by_label("Filter zones").fill("tokyo")
+            settings.get_by_role("radio", name=re.compile(r"Tokyo")).check()
+            h.check(area, "zone: a second pick in the same tab reaches the draft", poll(lambda: changes() == ["Asia/Tokyo"], 10), str(changes()))
+            h.check(area, "zone: the page does not say the running config changed", settings.get_by_text("The running config changed").count() == 0)
     finally:
         if base:
             base.program.stop()

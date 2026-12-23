@@ -377,6 +377,7 @@ function afterWrite(ops) {
     if (item.kind === "zone" && wrap && wrap.refreshState && fresh) {
       // The list keeps its place and its filter; only the lines that say draft and running are made again.
       wrap.refreshState(fresh.zone);
+      drawnRev.set(item.path, cfg.running.rev);
       announce(fresh.zone.changed ? fill(W().zone.announceDraft, { zone: zoneText(fresh.zone.value) }) : W().zone.announceBack);
       continue;
     }
@@ -395,7 +396,10 @@ function refresh() {
   for (const g of next.groups) {
     for (const item of g.items) {
       const wrap = wraps.get(item.path);
-      if (item.kind === "zone" && wrap && wrap.refreshState) wrap.refreshState(item.zone); // the list keeps its place and its filter
+      if (item.kind === "zone" && wrap && wrap.refreshState) {
+        wrap.refreshState(item.zone); // the list keeps its place and its filter
+        drawnRev.set(item.path, cfg.running.rev);
+      }
       else if (touched(item)) stale.add(item.path);
       else redrawItem(item, false, next);
     }
