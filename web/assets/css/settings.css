@@ -1,0 +1,49 @@
+/* Direction A: settings.html. The form in one calm column; from 768 px a short list of the groups beside it. */
+.s-layout { display: grid; gap: var(--s8); align-items: start; }
+.s-host { min-width: 0; max-width: calc(var(--s12) * 14); }
+@media (min-width: 768px) {
+  .s-layout { grid-template-columns: calc(var(--s12) * 4) minmax(0, 1fr); }
+  .s-nav { position: sticky; top: calc(var(--ui-topbar-h) + var(--s4)); max-height: calc(100vh - var(--ui-topbar-h) - var(--ui-bottom-h) - var(--s8)); overflow-y: auto; }
+}
+.s-nav ul, .s-sections ul { display: grid; gap: 0; }
+.s-nav a, .s-sections a {
+  display: flex; align-items: center; min-height: var(--control-h); padding: 0 var(--s3);
+  color: var(--text); text-decoration: none; font-size: var(--fs-body); line-height: var(--lh-body); border-radius: var(--radius);
+}
+.s-nav a:hover, .s-sections a:hover { background: var(--select-tint); text-decoration: underline; text-underline-offset: 2px; }
+.s-nav a:focus-visible, .s-sections a:focus-visible { outline-offset: -2px; }
+/* The group in view: the selected-row look (S5), never colour alone: weight and a 2 px edge in the text colour. */
+.s-nav a[aria-current="true"] { background: var(--select-tint); box-shadow: inset 2px 0 0 var(--text); font-weight: var(--w-strong); }
+.s-host h2[tabindex="-1"]:focus { outline: none; }
+/* Under 768 px: the list of groups is a closed details above the form. */
+.s-sections { margin-bottom: var(--s4); border: 1px solid var(--border); border-radius: var(--radius); }
+.s-sections > summary { display: flex; align-items: center; min-height: var(--control-h); padding: 0 var(--s3); cursor: pointer; font-weight: var(--w-strong); }
+.s-sections > summary:focus-visible { outline-offset: -2px; }
+.s-sections > nav { padding: 0 var(--s1) var(--s2); }
+
+/* The fields sit in one fieldset so that the whole form can be switched off at once (the program is not answering). */
+.s-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
+.s-state:not(:empty) { margin-bottom: var(--s4); display: grid; gap: var(--s2); }
+.p-banner:empty, .p-notes:empty { display: none; }
+.p-banner, .p-notes { display: grid; gap: var(--s3); margin-bottom: var(--s3); }
+
+/* What fields.js draws, which pipeline.css styles for the Pipeline page: a note a chosen value carries, and a setting that is off. */
+.ui-field-slot { display: flex; align-items: flex-start; gap: var(--s2); font-size: var(--fs-dense); line-height: var(--lh-dense); }
+.ui-field-slot:empty { display: none; }
+.ui-field-slot > .i { margin-top: 2px; flex: none; }
+/* A setting that is off is dimmed with the muted token (5.8:1 or better on the canvas), not with opacity, which has no contrast to check. */
+.ui-field[data-off], .ui-field[data-off] .label, .ui-field[data-off] label, .ui-field[data-off] .hint { color: var(--muted); }
+
+/* Login and access: each part is a small form with its own button and its own line for what happened. */
+.ui-set-form { display: grid; gap: var(--s3); justify-items: start; }
+.ui-set-form > .field, .ui-set-form .field { justify-self: stretch; }
+.ui-set-line { display: grid; gap: var(--s2); justify-items: start; }
+.ui-set-said, .ui-set-form .field-error { display: flex; align-items: flex-start; gap: var(--s1); font-size: var(--fs-dense); line-height: var(--lh-dense); }
+.ui-set-said > .i, .ui-set-form .field-error > .i { flex: none; margin-top: 2px; }
+/* The line that says what happened stays in the page, empty, so a screen reader hears what is put in it. It takes no room while empty. */
+.ui-set-msg:empty { margin: 0; padding: 0; }
+.ui-set-form > .ui-set-msg:empty { margin-top: calc(var(--s3) * -1); }
+.ui-set-said[hidden], .ui-set-form [hidden] { display: none; }
+.ui-set-livelist { display: grid; gap: var(--s1); }
+.ui-set-livelist li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s2); }
+.ui-zone-now { font-size: var(--fs-dense); line-height: var(--lh-dense); }

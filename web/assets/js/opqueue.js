@@ -399,6 +399,8 @@ export function createWriter(d) {
    * and references of its object that are kept and not entered now), secret (this is a secret entered again) }.
    */
   function change(ops, o = {}) {
+    // Nothing to send is nothing to hold: a secret with no ops is a secret not filled.
+    if (!ops.length) return true;
     const f = o.field || {};
     const step = o.step || null;
     const key = keyOf(step, f.path || []);
@@ -454,9 +456,29 @@ export function createWriter(d) {
     return flush();
   }
 
+  /**
+   * The page is closing: what waits goes out now, with keepalive, so the browser does not cancel it with the page.
+   * It does not wait for a request that is on its way: the page's script is gone before that one answers, and the
+   * batch behind it would never be sent. It goes on the revision the page holds; when the request ahead of it changed
+   * the draft, the program refuses this one as a revision conflict and nothing is half-written (the change is lost
+   * with the page, as any change typed in the last moment is).
+   */
+  function leave() {
+    timers.clear(timer);
+    timer = null;
+    if (!pending.length) return chain;
+    const entries = pending;
+    pending = [];
+    const sent = post(entries, { keepalive: true });
+    chain = chain.then(() => sent);
+    changed();
+    return sent;
+  }
+
   return {
     edit,
     change,
+    leave,
     run,
     flush,
     reapply,
