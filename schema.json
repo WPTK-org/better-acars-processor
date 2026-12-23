@@ -2876,11 +2876,12 @@
             "apikey",
             "tokenfile",
             "none",
+            "adc",
             "anthropicfederation",
             "antcli",
             "openaifederation"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI."
         },
         "API": {
           "type": "string",
@@ -2889,7 +2890,7 @@
             "chat",
             "messages"
           ],
-          "description": "The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, else chat."
+          "description": "The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, generateContent for gemini with Auth: adc, else chat."
         },
         "Anthropic": {
           "$ref": "#/$defs/LLMAnthropic",
@@ -2953,6 +2954,10 @@
           "minimum": 0,
           "description": "Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.",
           "default": 0
+        },
+        "Google": {
+          "$ref": "#/$defs/LLMGoogle",
+          "description": "Settings for vertex and gemini."
         },
         "SelectedFields": {
           "items": {
@@ -3072,11 +3077,12 @@
             "apikey",
             "tokenfile",
             "none",
+            "adc",
             "anthropicfederation",
             "antcli",
             "openaifederation"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI."
         },
         "API": {
           "type": "string",
@@ -3085,7 +3091,7 @@
             "chat",
             "messages"
           ],
-          "description": "The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, else chat."
+          "description": "The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, generateContent for gemini with Auth: adc, else chat."
         },
         "Anthropic": {
           "$ref": "#/$defs/LLMAnthropic",
@@ -3150,6 +3156,10 @@
           "description": "Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.",
           "default": 0
         },
+        "Google": {
+          "$ref": "#/$defs/LLMGoogle",
+          "description": "Settings for vertex and gemini."
+        },
         "FilterOnFailure": {
           "type": "boolean",
           "description": "Whether to filter a message the model gave no usable answer for: an error, too slow or over a daily limit. By default the message goes on.",
@@ -3173,6 +3183,34 @@
         "UserPrompt"
       ],
       "description": "LLMFilter keeps the messages a model says match the user's criteria."
+    },
+    "LLMGoogle": {
+      "properties": {
+        "Project": {
+          "type": "string",
+          "description": "The Google Cloud project's ID. Unset means GOOGLE_CLOUD_PROJECT, else the one the credentials name, else the one of the Google Cloud machine this runs on. With gemini it is the project the use is counted against."
+        },
+        "Location": {
+          "type": "string",
+          "description": "Where Vertex AI runs the model: global, us, eu or a region such as us-central1. Unset means global.",
+          "examples": [
+            "global",
+            "us-central1"
+          ]
+        },
+        "CredentialsFile": {
+          "type": "string",
+          "description": "A service account key, gcloud credentials or workload identity federation file, used with Auth: adc. Unset means application default credentials: GOOGLE_APPLICATION_CREDENTIALS, then gcloud's file, then the Google Cloud machine's service account. A relative path starts at the config file's folder. A network share or device path is refused.",
+          "x-path": true
+        },
+        "ImpersonateServiceAccount": {
+          "type": "string",
+          "description": "Email address of a service account to act as, which the credentials must be allowed to."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "LLMGoogle is what Vertex AI and the Gemini API need besides a model."
     },
     "LLMOpenAI": {
       "properties": {

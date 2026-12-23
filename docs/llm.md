@@ -222,8 +222,8 @@ services; a refused request is logged with a hint.
 | (unset) | Ollama and other compatible services | required | Nothing |
 | `openai` | [OpenAI](https://developers.openai.com/api/docs/guides/reasoning) | `https://api.openai.com/v1` | Reasoning models need `Temperature: -1`, and `ReasoningEffort: low` if `none` is refused |
 | `azure` | Azure OpenAI | required, ending in `/openai/v1` | `Model` is the deployment's name. The key goes in the `api-key` header. Reasoning models as for `openai` |
-| `vertex` | Google Vertex AI | required | The key or token is sent as a bearer token |
-| `gemini` | [Gemini API](https://ai.google.dev/gemini-api/docs/openai) | `https://generativelanguage.googleapis.com/v1beta/openai` | `none` switches thinking off on 2.5 models; later ones need `ReasoningEffort: low` |
+| `vertex` | [Google Vertex AI](ai-google.md) | built from `Google.Project` and `Google.Location` | Signs in with Google credentials |
+| `gemini` | [Gemini API](https://ai.google.dev/gemini-api/docs/openai) | `https://generativelanguage.googleapis.com/v1beta/openai` | See [Google Cloud](ai-google.md); `Auth: adc` signs in with Google credentials |
 | `bedrock` | Amazon Bedrock | required, ending in `/openai/v1` | Takes a Bedrock API key, for the models its OpenAI API serves |
 | `anthropic` | [Anthropic](ai-anthropic-openai.md#anthropics-api) | `https://api.anthropic.com/v1` | Speaks the Messages API. No `temperature` is sent. Allow for thinking with a larger `MaxOutputTokens` and `Timeout` |
 | `openrouter` | OpenRouter | `https://openrouter.ai/api/v1` | Asks only hosts that take everything sent. If none does, try `ReasoningEffort: omit` |
@@ -232,7 +232,8 @@ services; a refused request is logged with a hint.
 | `deepseek` | DeepSeek | `https://api.deepseek.com` | It takes no schema, so the schema is put in the instructions. `max_tokens` is sent |
 | `openclaw` | [OpenClaw](ai-openclaw.md) (**not recommended**) | `http://127.0.0.1:18789/v1` | `Model` is an agent. The schema is also put in the instructions. No `reasoning_effort` |
 
-`azure`, `vertex` and `bedrock` sign in here with a key or a token file only.
+`azure` and `bedrock` sign in here with a key or a token file only. For
+`vertex` and `gemini` see [Google Cloud](ai-google.md).
 
 ## Keys and token files
 
