@@ -25,6 +25,17 @@ type Confinement struct {
 	Dir string
 	// Held is the values the running file has already, which are left alone.
 	Held map[string]bool
+	// own is the program's own files, which no path may name; worked out from Dir
+	// when it is nil.
+	own *ownFiles
+}
+
+// ownFiles is the program's own files for the folder.
+func (c Confinement) ownFiles() ownFiles {
+	if c.own != nil {
+		return *c.own
+	}
+	return ownFilesOf(c.Dir)
 }
 
 // OutsideError is a value that names a file outside the folder it may be in.
@@ -32,10 +43,40 @@ type Confinement struct {
 type OutsideError struct {
 	Index int
 	Path  []any
+	// Own says the value names one of the program's own files, not a file outside
+	// the folder.
+	Own bool
 }
 
 func (e *OutsideError) Error() string {
+	if e.Own {
+		return OwnFileMessage
+	}
 	return fmt.Sprintf("%s must name a file inside the config folder", pathText(e.Path))
+}
+
+// ExistsError is a setting whose value makes the program write to a file that
+// exists already, which the request did not prove it may write to. It is found
+// in the whole draft an edit makes, not in one value (see checkWrites).
+type ExistsError struct {
+	Index int
+	Path  []any
+	// Unchecked says the name could not be worked out, so that no file is known
+	// to exist: an address kept in a secret file decides it.
+	Unchecked bool
+}
+
+// ExistsMessage is what a person is told of such a value.
+const ExistsMessage = "That file exists already. Enter your password to write to it, or choose a new name."
+
+// UncheckedMessage is what a person is told when the name cannot be worked out.
+const UncheckedMessage = "The address of this list is kept in a file, so the program cannot tell which file it would write. Enter your password to save this."
+
+func (e *ExistsError) Error() string {
+	if e.Unchecked {
+		return UncheckedMessage
+	}
+	return ExistsMessage
 }
 
 // pathText writes a config path as Steps[1].Send.Webhook.URL.
@@ -194,27 +235,55 @@ func expanded(value string) (text string, ok bool) {
 	return text, err == nil
 }
 
+// What is wrong with a value a request writes.
+type valueProblem int
+
+const (
+	valueFine valueProblem = iota
+	// valueOutside names a file where it may not be.
+	valueOutside
+	// valueOwn names one of the program's own files.
+	valueOwn
+)
+
 // checkValue says whether a value the API writes at path, into a place of this
-// kind, may stand. A file: secret is in the config folder or in /run/secrets; a
-// path setting is in the config folder. A reference is judged by what it stands
-// for, as the loader would read it.
-func (c Confinement) checkValue(value string, secret, path bool, at []any) bool {
-	if c.Held[heldKey(at, value)] {
-		return true
-	}
+// kind, may stand. A file: secret is in the config folder or in /run/secrets and
+// is none of the program's own files; a path setting is in the config folder and
+// names none of the program's own files, whatever the running file holds. A
+// reference is judged by what it stands for, as the loader would read it.
+func (c Confinement) checkValue(value string, pl place, at []any) valueProblem {
 	text, ok := expanded(value)
-	switch file, isFile := strings.CutPrefix(text, secretFilePrefix); {
+	file, isFile := strings.CutPrefix(text, secretFilePrefix)
+	secret, path := pl.secret, pl.path
+	switch {
+	case ok && path && text != "" && c.ownFiles().names(c.Dir, uriFile(text)):
+		return valueOwn
+	case ok && secret && isFile && file != "" && c.ownFiles().names(c.Dir, file):
+		return valueOwn
+	}
+	if c.Held[heldKey(at, value)] {
+		return valueFine
+	}
+	var inside bool
+	switch {
 	case secret && !ok:
 		// A reference that cannot be worked out is read as a file or not at all.
-		return !strings.HasPrefix(value, secretFilePrefix)
+		inside = !strings.HasPrefix(value, secretFilePrefix)
 	case secret && isFile:
-		return file == "" || c.inside(file, c.Dir, secretsFolder)
+		inside = file == "" || c.inside(file, c.Dir, secretsFolder)
 	case path && !ok:
-		return value == ""
+		inside = value == ""
 	case path:
-		return text == "" || c.inside(text, c.Dir)
+		// A "file:" value is a URI that SQLite opens from the working folder; no
+		// path setting is written so through the API.
+		inside = text == "" || !strings.HasPrefix(text, "file:") && c.inside(text, c.Dir)
+	default:
+		inside = true
 	}
-	return true
+	if !inside {
+		return valueOutside
+	}
+	return valueFine
 }
 
 // place is what the config says of one spot in it.
@@ -223,6 +292,8 @@ type place struct {
 	where  string
 	secret bool
 	path   bool
+	// writes says the setting makes the program write a file (see writeTargets).
+	writes bool
 	// known is false for a key no setting has.
 	known bool
 }
@@ -247,7 +318,7 @@ func placeIn(t reflect.Type, where string, path []any) (pl place, err error) {
 				if !ok {
 					return place{}, fmt.Errorf("there is no setting named %q at %s", key, pathText(path[:i]))
 				}
-				pl = place{t: m.Field.Type, where: m.child(), secret: m.secret(), path: m.Field.Tag.Get("path") == "true", known: true}
+				pl = place{t: m.Field.Type, where: m.child(), secret: m.secret(), path: m.Field.Tag.Get("path") == "true", writes: m.Field.Tag.Get("writes") == "true", known: true}
 			case reflect.Map:
 				pl.t = pl.t.Elem()
 			default:
@@ -330,8 +401,10 @@ func (c Confinement) checkNode(n *yaml.Node, pl place, pos []any, index int) err
 			if !at.secret {
 				return &OpError{Index: index, Message: fmt.Sprintf("%s is not a secret, so there is nothing to keep", pathText(where))}
 			}
-		case s.ShortTag() == "!!str" && at.known && !c.checkValue(s.Value, at.secret, at.path, where):
-			return &OutsideError{Index: index, Path: where}
+		case s.ShortTag() == "!!str" && at.known:
+			if problem := c.checkValue(s.Value, at, where); problem != valueFine {
+				return &OutsideError{Index: index, Path: where, Own: problem == valueOwn}
+			}
 		}
 		return nil
 	})

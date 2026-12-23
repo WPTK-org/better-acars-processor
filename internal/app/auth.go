@@ -25,6 +25,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 )
@@ -32,8 +33,8 @@ import (
 // The password and the sessions of the web interface. Everything here is held
 // to this rule: when the stored state cannot be read, nobody gets in.
 const (
-	authFileName      = "auth.json"
-	setupCodeFileName = "setup-code.txt"
+	authFileName      = config.AuthFileName
+	setupCodeFileName = config.SetupCodeFileName
 
 	pbkdf2Iterations = 600000
 	pbkdf2MaxStored  = 10_000_000 // a file asking for more is not one this program wrote

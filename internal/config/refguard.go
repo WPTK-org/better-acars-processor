@@ -3,7 +3,6 @@ package config
 import (
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"gomodules.xyz/envsubst/parse"
@@ -18,9 +17,11 @@ import (
 // seeing it. So every reference in the tree after an op must be one that stood,
 // with the same text, where it stands (a step by its id, a list item as it was
 // moved), in the running config or in the draft as it was before the request.
+// A request whose sender has proved who they are with the password is let write
+// them (ApplyOpsConfirmed); the proof is for that request only.
 
 // referenceMessage is what a person is told. The forms show it as it is.
-const referenceMessage = "A value that is read from an environment variable or a file is written in the config file itself, not here. Enter the value instead."
+const referenceMessage = "This value is read from an environment variable or a file when the program runs. Enter your password to save it, or enter the value itself."
 
 // ReferenceError is an op that would write a reference.
 type ReferenceError struct {
@@ -263,7 +264,8 @@ func (e *editor) checkReferences() error {
 	ids := tableIDs(e.table)
 	var bad *ReferenceError
 	refuse := func(path []any) {
-		if bad == nil {
+		// The walk is made for a confirmed request too, for its limit on the tree.
+		if bad == nil && !e.confirmed {
 			bad = &ReferenceError{Index: e.index, Path: slicesClip(path)}
 		}
 	}
@@ -315,19 +317,7 @@ func ReferenceSettings(data []byte) []string {
 		if key || n.Kind != yaml.ScalarNode || n.Tag == keptTag || !isRef(n.Value) {
 			return
 		}
-		var parts []string
-		for i, part := range path {
-			switch p := part.(type) {
-			case int:
-				parts = append(parts, strconv.Itoa(p+1))
-			default:
-				if i == 0 && strings.EqualFold(fmt.Sprint(p), "ACARSProcessorSettings") {
-					continue
-				}
-				parts = append(parts, fmt.Sprint(p))
-			}
-		}
-		if name := strings.Join(parts, " "); name != "" && !seen[name] {
+		if name := settingWords(path); name != "" && !seen[name] {
 			seen[name] = true
 			names = append(names, name)
 		}
