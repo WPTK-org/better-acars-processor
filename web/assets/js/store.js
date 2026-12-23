@@ -46,6 +46,20 @@ export const sourceUp = (s) => s.state === "connected" || s.state === "listening
 export const sourceDown = (s) => s.state === "disconnected";
 
 /**
+ * The sources as one sentence, in the top bar's words: "ACARS connected.", "ACARS, VDL2 connected. Feed 2 not
+ * connected." or "No source is on.". Sources that are off are left out.
+ */
+export function sourcesSentence(status) {
+  const sources = (status && status.sources) || [];
+  const up = sources.filter(sourceUp).map(sourceLabel);
+  const down = sources.filter(sourceDown).map(sourceLabel);
+  const parts = [];
+  if (up.length) parts.push(up.join(", ") + " connected");
+  if (down.length) parts.push(down.join(", ") + " not connected");
+  return parts.length ? parts.join(". ") + "." : "No source is on.";
+}
+
+/**
  * What the top bar's status line says, as data: { kind, up:[names], down:[names] }. kind is, strongest first:
  * "offline" (the program gave no answer), "refused" (it refused the session question; the banner says why),
  * "notrunning" (it answers but its pipeline failed to start),

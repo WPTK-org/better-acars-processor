@@ -190,8 +190,9 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 
 // namedVariable is what a variable stands for when the environment is hidden:
 // the reference that names it, or nothing for one that is not set, which the
-// warnings say already. shortcut: a number from a variable reads as text then, so
-// the check of a draft may object where the running config would load.
+// warnings say already. A number from a variable reads as text then, so the
+// check of a draft shows a line of this run only when the run with the
+// environment says the same.
 func namedVariable(name string) string {
 	if _, set := os.LookupEnv(name); !set {
 		return ""

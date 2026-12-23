@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bapTime, fmtMs, isoZ, num, plural, timeParts, waitWords, zoneLabel } from "../assets/js/format.js";
+import { bapTime, dateLead, fmtMs, isoZ, num, plural, timeParts, waitWords, zoneLabel } from "../assets/js/format.js";
 
 const WINTER = "2026-12-22T13:14:19Z";
 
@@ -102,6 +102,16 @@ test("the zone label for a column head", () => {
 test("isoZ drops zero milliseconds only", () => {
   assert.equal(isoZ("2026-12-22T13:14:19.000Z"), "2026-12-22T13:14:19Z");
   assert.equal(isoZ("2026-12-22T13:14:19.250Z"), "2026-12-22T13:14:19.250Z");
+});
+
+test("a time from another day carries its date in the set zone, and its year when that differs", () => {
+  const now = "2026-12-22T15:00:00Z";
+  assert.equal(dateLead("2026-12-22T13:14:19Z", "America/New_York", now), "");
+  assert.equal(dateLead("2026-12-21T13:14:19Z", "America/New_York", now), "21 Dec ");
+  assert.equal(dateLead("2025-12-22T13:14:19Z", "America/New_York", now), "22 Dec 2025 ");
+  // 01:30 UTC on the 23rd is still the 22nd in New York: today, so no date
+  assert.equal(dateLead("2026-12-23T01:30:00Z", "America/New_York", "2026-12-22T15:00:00Z"), "");
+  assert.equal(dateLead("2026-12-21T23:30:00Z", "UTC", now), "21 Dec ");
 });
 
 test("isoZ gives nothing for a value that is not a time, as timeParts does", () => {

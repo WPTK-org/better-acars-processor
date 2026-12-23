@@ -613,6 +613,7 @@ func NewFakeBroker(t *testing.T) *fakeBroker {
 	b := &fakeBroker{
 		Address:    "mqtt://" + listener.Addr().String(),
 		Connects:   make(chan BrokerConnect, 10),
+		Ended:      make(chan struct{}, 10),
 		Published:  make(chan brokerPublish, 100),
 		Subscribed: make(chan string, 10),
 	}
@@ -645,6 +646,7 @@ func NewFakeBroker(t *testing.T) *fakeBroker {
 type fakeBroker struct {
 	Address    string
 	Connects   chan BrokerConnect
+	Ended      chan struct{} // one for each connection that has ended, from either side
 	Published  chan brokerPublish
 	Subscribed chan string
 	lock       sync.Mutex // the writes and conns
@@ -665,7 +667,13 @@ func (b *fakeBroker) Latest() net.Conn {
 }
 
 func (b *fakeBroker) serve(conn net.Conn) {
-	defer func() { _ = conn.Close() }()
+	defer func() {
+		_ = conn.Close()
+		select {
+		case b.Ended <- struct{}{}:
+		default:
+		}
+	}()
 	r := bufio.NewReader(conn)
 	for {
 		header, err := r.ReadByte()

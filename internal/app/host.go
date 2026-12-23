@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -283,15 +285,20 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 	h.jobs.parent = parent
 	h.jobs.mu.Unlock()
 	h.publishStatus()
+	// A crash may have left probe files of the write check in the config folder;
+	// a probe that is being made now is younger than probeStale and stays.
+	sweepProbes(dir, probeStale)
 	loaded, warnings, err := config.Parse(data, dir, config.Options{Name: name})
 	adjustLoaded(&loaded, err == nil && core.DryRun)
 	config.Commit(loaded)
+	// What the status shows holds no value of the environment, and is what the
+	// draft's check says of the same config; the log, which is the operator's,
+	// keeps the lines as they are.
+	checked, _ := CheckDraftBytes(data, dir, filepath.Base(name))
 	h.mu.Lock()
 	// What the routes show of the config, read here, while nothing else writes it.
 	h.last.feeds, h.last.timezone = core.FeedsOf(core.Settings.ACARSHub), core.ZoneName()
-	// What the status shows holds no value of the environment; the log, which is
-	// the operator's, keeps the lines as they are.
-	h.warnings = hideEnvironment(data, append(slices.Clone(notices), warnings...))
+	h.warnings = append(slices.Clone(notices), warningLines(checked)...)
 	h.mu.Unlock()
 	// A quiet LogLevel must not hide why the program will not start.
 	if err != nil {
@@ -302,7 +309,7 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 	}
 	if err != nil {
 		log.Error(core.Attention("%s", err))
-		h.fail(hideEnvironment(data, checkErrorLines(err)))
+		h.fail(errorLines(checked))
 		return configError{err}
 	}
 	if core.DryRun {
@@ -390,4 +397,26 @@ func (h *Host) runStartedAt() time.Time {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.last.startedAt
+}
+
+// warningLines are the warnings among the lines of a check, without their prefix.
+func warningLines(lines []string) []string {
+	out := []string{}
+	for _, line := range lines {
+		if text, ok := strings.CutPrefix(line, "warning: "); ok {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+// errorLines are the error lines among the lines of a check, as they are.
+func errorLines(lines []string) []string {
+	out := []string{}
+	for _, line := range lines {
+		if strings.HasPrefix(line, "error: ") {
+			out = append(out, line)
+		}
+	}
+	return out
 }

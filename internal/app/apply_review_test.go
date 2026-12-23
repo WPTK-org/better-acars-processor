@@ -37,12 +37,12 @@ func (a *applyEnv) noCanary(what string, job map[string]any) {
 // start that fails.
 func TestJobLinesHideEnvironmentValues(t *testing.T) {
 	t.Setenv("BAP_TEST_ZONE", "Canary/From-The-Environment")
-	const zone = `[{"op":"set","path":["ACARSProcessorSettings","Timezone"],"value":"${BAP_TEST_ZONE}"}]`
 	withZone := strings.Replace(applyConfig, "LogLevel: warn # kept", "LogLevel: warn\n  Timezone: ${BAP_TEST_ZONE}", 1)
 
 	t.Run("apply", func(t *testing.T) {
 		a := newApplyEnv(t, applyConfig)
-		a.ok(zone)
+		// A session cannot write a reference; a draft file put there by hand can hold one.
+		putText(t, a.file(), withZone)
 		wantStatus(t, a.apply(""), http.StatusAccepted)
 		job := a.job()
 		if job["state"] != "checkfailed" {
@@ -89,7 +89,7 @@ func TestJobLinesHideEnvironmentValues(t *testing.T) {
 		t.Setenv("BAP_TEST_DB", filepath.ToSlash(folder))
 		logs := testutil.CaptureLogs(t)
 		a := startApply(t, dir, applyConfig)
-		a.ok(`[{"op":"set","path":["ACARSProcessorSettings","Database"],"value":{"Enabled":true,"Type":"sqlite","SQLiteDatabasePath":"${BAP_TEST_DB}"}}]`)
+		putText(t, a.file(), strings.Replace(applyConfig, "LogLevel: warn # kept", "LogLevel: warn\n  Database: {Enabled: true, Type: sqlite, SQLiteDatabasePath: \"${BAP_TEST_DB}\"}", 1))
 		wantStatus(t, a.apply(""), http.StatusAccepted)
 		job := a.job()
 		if job["state"] != "failed" || job["stage"] != float64(4) || len(job["lines"].([]any)) == 0 {
@@ -374,7 +374,7 @@ func TestConfigReplaceFailureWords(t *testing.T) {
 		{"another filesystem", &os.LinkError{Op: "rename", Old: "a", New: "b", Err: syscall.EXDEV}, "mount the folder"},
 		{"a read-only folder", &os.PathError{Op: "rename", Path: "a", Err: syscall.EROFS}, "read-only"},
 		{"no right to write", &os.PathError{Op: "rename", Path: "a", Err: os.ErrPermission}, "cannot be written"},
-		{"no right to write, folder can be written", &os.PathError{Op: "rename", Path: "a", Err: os.ErrPermission}, "cannot be replaced"},
+		{"no right to write, folder can be written", &os.PathError{Op: "rename", Path: "a", Err: os.ErrPermission}, "config.yaml cannot be replaced: the folder cannot be written by this program; nothing was changed"},
 		{"a symbolic link", errors.Join(errors.New("x"), core.ErrSymbolicLink), "symbolic link"},
 		{"another program", errors.New("The process cannot access the file because it is being used by another process."), "another program has it open"},
 	} {
@@ -382,6 +382,8 @@ func TestConfigReplaceFailureWords(t *testing.T) {
 			t.Run(tc.name+" "+kind, func(t *testing.T) {
 				// Not Windows, where access denied may mean an open file (below).
 				t.Cleanup(app.SetWindows(false))
+				// The folder can be written, so only the platform could make this an open file.
+				t.Cleanup(app.UseWriteProbe(func(string) error { return nil }))
 				a := newApplyEnv(t, applyConfig)
 				previous := filepath.Join(a.e.dir, "config.previous.yaml")
 				if err := os.WriteFile(previous, []byte(older), 0o600); err != nil {
@@ -516,5 +518,75 @@ func TestApplyPanicReleasesLocks(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("a draft read hangs after a panic in the job")
+	}
+}
+
+// A check line names the file by its name, as the draft's check does, never by
+// its path: a session reads the lines of a job, and the path of the config folder
+// is a path of the machine.
+func TestJobCheckLinesNameNoPath(t *testing.T) {
+	const bad = `[{"op":"set","path":["ACARSProcessorSettings","Timezone"],"value":"Nowhere/Made-Up"}]`
+	withBad := strings.Replace(applyConfig, "LogLevel: warn # kept", "LogLevel: warn\n  Timezone: Nowhere/Made-Up", 1)
+	noPath := func(t *testing.T, a *applyEnv, job map[string]any, file string) {
+		t.Helper()
+		if job["state"] != "checkfailed" {
+			t.Fatalf("job = %v", job)
+		}
+		all := strings.Join(toStrings(job["lines"].([]any)), "\n")
+		if !strings.Contains(all, "Nowhere/Made-Up") && !strings.Contains(all, "Timezone") {
+			t.Fatalf("the lines say nothing of the fault, so this test shows nothing:\n%s", all)
+		}
+		for _, path := range []string{a.e.dir, filepath.ToSlash(a.e.dir)} {
+			if strings.Contains(all, path) {
+				t.Errorf("a job line holds the path of the config folder:\n%s", all)
+			}
+		}
+		if !strings.Contains(all, file) {
+			t.Errorf("the lines do not name %s:\n%s", file, all)
+		}
+	}
+	t.Run("apply", func(t *testing.T) {
+		a := newApplyEnv(t, applyConfig)
+		a.ok(bad)
+		wantStatus(t, a.apply(""), http.StatusAccepted)
+		noPath(t, a, a.job(), "config.draft.yaml")
+	})
+	t.Run("restore", func(t *testing.T) {
+		a := newApplyEnv(t, applyConfig)
+		if err := os.WriteFile(filepath.Join(a.e.dir, "config.previous.yaml"), []byte(withBad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		wantStatus(t, a.post("/api/restore", "{}"), http.StatusAccepted)
+		noPath(t, a, a.job(), "config.previous.yaml")
+	})
+	t.Run("reload", func(t *testing.T) {
+		a := newApplyEnv(t, applyConfig)
+		if err := os.WriteFile(a.path, []byte(withBad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		wantStatus(t, a.post("/api/reload", "{}"), http.StatusAccepted)
+		noPath(t, a, a.job(), "config.yaml")
+	})
+	t.Run("reload of a file that cannot be read as a config", func(t *testing.T) {
+		a := newApplyEnv(t, applyConfig)
+		if err := os.WriteFile(a.path, []byte("Steps: [unclosed\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		wantStatus(t, a.post("/api/reload", "{}"), http.StatusAccepted)
+		job := a.job()
+		if job["state"] != "checkfailed" {
+			t.Fatalf("job = %v", job)
+		}
+		if all := strings.Join(toStrings(job["lines"].([]any)), "\n"); strings.Contains(all, a.e.dir) || strings.Contains(all, filepath.ToSlash(a.e.dir)) {
+			t.Errorf("a job line holds the path of the config folder:\n%s", all)
+		}
+	})
+}
+
+// putText writes a file of a test by hand.
+func putText(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
