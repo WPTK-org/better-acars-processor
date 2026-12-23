@@ -49,7 +49,7 @@ was looked up elsewhere is sent.
 
 Start with a small, fast model such as Claude Haiku or its equivalent from other
 providers. These jobs are short. For about 20 times the price, a larger model
-gave nearly the same verdicts and filled more of the extracted fields.
+gave nearly the same verdicts and filled a few more of the extracted fields.
 
 One test, in December 2026: 300 real messages, of which 266 reached the model (the
 rest are automatic acknowledgements the program drops first). The filter was asked
@@ -59,17 +59,20 @@ larger model.
 
 | Model tested | Verdicts that matched | Typical time, filter / annotator | Per 1,000 messages sent to the model, both jobs |
 |---|---|---|---|
-| Claude Haiku 5.5 | 98.1% | 1 s / 4 s | $0.53 |
-| Claude Sonnet 5.6 | 99.6% | 1 s / 4 s | $10.60 |
-| `qwen3:4b` under Ollama, on three cores of a 4-core desktop CPU, no GPU | 88.0% | 10 s / 51 s | nothing |
+| Claude Haiku 5.5 | 98.1% | 1 s / 4 s | $0.58 |
+| Claude Sonnet 5.6 | 98.9% | 1 s / 4 s | $11.50 |
+| `qwen3:4b` under Ollama, on three cores of a 4-core desktop CPU, no GPU (older test, see below) | 88.0% | 10 s / 51 s | nothing |
 
 Equivalent models from other providers are expected to do as well, but were not
 measured. Prices are those of December 2026. The local model kept many routine
 reports (29 of the 165 it should have dropped) and left most extracted fields
 empty. On hardware like that it also needs a `Timeout` far above the default 10
 seconds, and it cannot keep up with a busy receiver. A larger local model or a GPU
-was not tried. The test was done before the model was told what a label is for
-and what the decoders read.
+was not tried.
+
+The Claude rows were measured again after the model began to be told what a label
+is for and what the decoders read, which made its requests about a third longer.
+The local model was not: its row is from before that.
 
 ## Trying it on saved traffic
 
@@ -194,9 +197,9 @@ ACARSProcessorSettings:
     DailyTokenLimit: 2000000
 ```
 
-2,000,000 tokens, the default, is about 750 messages with both a filter and an
-annotator, or 2,500 with a filter alone. With both, 1,000 messages cost about
-$0.50 on Claude Haiku 5.5 and $11 on Claude Sonnet 5.6 (measured on real traffic
+2,000,000 tokens, the default, is about 600 messages with both a filter and an
+annotator, or 1,900 with a filter alone. With both, 1,000 messages cost about
+$0.60 on Claude Haiku 5.5 and $11.50 on Claude Sonnet 5.6 (measured on real traffic
 in December 2026, at the prices then); a model on your own machine costs nothing.
 The default of 5,000 requests a day is high enough that the tokens run out first.
 

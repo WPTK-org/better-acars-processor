@@ -22,7 +22,7 @@ type LLMSettings struct {
 	MaxConcurrentCalls int `json:",omitempty" jsonschema:"default=1,minimum=0" default:"1"`
 	// Requests a day, over all steps. Unset means 5000. The count is kept in the database, so it survives a restart only with Database.Enabled.
 	DailyRequestLimit int `json:",omitempty" jsonschema:"default=5000,minimum=0" default:"5000"`
-	// Tokens a day, over all steps, prompt and reply together. Unset means 2000000: about 750 messages with both an LLM filter and an annotator, or 2,500 with a filter alone, as measured with Claude models in December 2026. 1,000 messages with both then cost about $0.50 on Claude Haiku 5.5 and $11 on Claude Sonnet 5.6; a local model costs nothing. DailyRequestLimit counts each call, two a message with both.
+	// Tokens a day, over all steps, prompt and reply together. Unset means 2000000: about 600 messages with both an LLM filter and an annotator, or 1,900 with a filter alone, as measured with Claude models in December 2026. 1,000 messages with both then cost about $0.60 on Claude Haiku 5.5 and $11.50 on Claude Sonnet 5.6; a local model costs nothing. DailyRequestLimit counts each call, two a message with both.
 	DailyTokenLimit int `json:",omitempty" jsonschema:"default=2000000,minimum=0" default:"2000000"`
 	// Write each request to a model and its reply to the log. They hold message text.
 	LogPrompts bool `json:",omitempty" jsonschema:"default=false" default:"false"`
