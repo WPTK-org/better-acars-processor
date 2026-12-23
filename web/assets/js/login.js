@@ -3,7 +3,7 @@
 
 import { api, ApiError, safeNext } from "./api.js";
 import { waitWords } from "./format.js";
-import { announce, h, icon } from "./shell.js";
+import { announce, h, icon } from "./ui/core.js";
 import { fill, loadLabels } from "./store.js";
 
 const encoder = new TextEncoder();

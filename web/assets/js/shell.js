@@ -5,72 +5,8 @@
 
 import { loginUrl } from "./api.js";
 import { num } from "./format.js";
+import { announce, h, icon, skeletonRows } from "./ui/core.js";
 import { conditions, createStore, sourceDown, sourceLabel, sourceUp, sourceWords, topStatus } from "./store.js";
-
-// ---------- Small helpers (the pages' shared ones move to ui/core.js with the first page that needs more) ----------
-
-/** Builds an element. attrs: class, text, on<event> functions, other names as attributes. No "style": use el.style. */
-export function h(tag, attrs, ...kids) {
-  const el = document.createElement(tag);
-  if (attrs) {
-    for (const [k, v] of Object.entries(attrs)) {
-      if (v == null || v === false) continue;
-      if (k === "style") throw new Error("a style attribute is blocked by the content security policy: use el.style.setProperty");
-      if (k === "class") el.className = v;
-      else if (k === "text") el.textContent = v;
-      else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
-      else el.setAttribute(k, v === true ? "" : v);
-    }
-  }
-  for (const kid of kids.flat(Infinity)) {
-    if (kid == null || kid === false || kid === "") continue;
-    el.append(kid.nodeType ? kid : String(kid));
-  }
-  return el;
-}
-
-const SVG_NS = "http://www.w3.org/2000/svg";
-/** An icon from /assets/icons.svg. Always put it beside a word. */
-export function icon(name) {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("class", "i");
-  svg.setAttribute("aria-hidden", "true");
-  const use = document.createElementNS(SVG_NS, "use");
-  use.setAttribute("href", "/assets/icons.svg#i-" + name);
-  svg.append(use);
-  return svg;
-}
-
-let liveRegion = null;
-/** Says something to a screen reader without moving focus. */
-export function announce(text) {
-  if (!liveRegion) {
-    liveRegion = h("div", { class: "visually-hidden", "aria-live": "polite", id: "ui-live" });
-    document.body.append(liveRegion);
-  }
-  liveRegion.textContent = "";
-  setTimeout(() => {
-    liveRegion.textContent = text;
-  }, 60);
-}
-
-/** A grey bar the shape of text. Its width is set through the style object, which the content security policy allows. */
-function skBar(width, extra) {
-  const bar = h("span", { class: "skel" + (extra ? " " + extra : "") });
-  if (width) bar.style.setProperty("width", width);
-  return bar;
-}
-
-/** Blocks the shape of a list of rows, for a page whose first request is slow. */
-export function skeletonRows(n) {
-  const box = h("div", { class: "ui-skel-rows", "aria-hidden": "true" });
-  for (let i = 0; i < n; i++) {
-    box.append(
-      h("div", null, skBar("50%"), skBar(null, "ui-skel-sq"), h("span", { class: "ui-skel-lines" }, skBar(55 - (i % 3) * 10 + "%"), skBar(35 + (i % 2) * 10 + "%")), skBar("100%")),
-    );
-  }
-  return box;
-}
 
 // ---------- Pages ----------
 
@@ -245,7 +181,7 @@ export function mount(page, options = {}) {
   const wait = h("div", { class: "a-wait", hidden: true }, skeletonRows(4));
   const sources = page === "pipeline" ? h("div", { id: "sources" }) : null;
   const content = h("div", { id: "page" });
-  main.replaceChildren(h("div", { class: "a-head" }, h("h1", null, TITLES[page] || "")), banner, sources, wait, content);
+  main.replaceChildren(h("div", { class: "a-head" }, h("h1", null, TITLES[page] || "")), banner, ...(sources ? [sources] : []), wait, content);
   document.body.prepend(top);
   const phone = phoneBar(page);
   const docked = h("div", { class: "a-draftmount", id: "draftbar-docked" });
