@@ -102,9 +102,7 @@ func TestSecretFollowsDestination(t *testing.T) {
 			}
 		})
 	}
-	// A reference is not a literal secret, and is not affected.
-	const referenced = "Steps:\n  - Send:\n      Webhook:\n        URL: ${WEBHOOK}\n        Headers:\n          - {Name: X-A, Value: '${HEADER_A}'}\n"
-	edit(t, referenced, "", nil, `[{"op":"set","path":["Steps",0,"Send","Webhook","URL"],"value":"${OTHER}"}]`)
+	// A reference does not change what is said of an object it is not in: see TestReferenceFollowsDestination.
 	// Reverting to the running config puts both back together.
 	draft := edit(t, webhookConfig, "", nil, `[{"op":"set","path":`+url+`,"value":"https://other.invalid/"},{"op":"set","path":["Steps",0,"Send","Webhook","Headers",0,"Value"],"value":"new-one"},{"op":"set","path":["Steps",0,"Send","Webhook","Headers",1,"Value"],"value":"new-two"}]`)
 	edit(t, webhookConfig, string(draft.Data), draft.Table, `[{"op":"revert","path":`+url+`}]`)
@@ -180,6 +178,9 @@ func TestEveryDestinationDecided(t *testing.T) {
 		switch {
 		case sendsTo && listed:
 			t.Errorf("%s is tagged sendsto and listed as not a destination", key)
+		case strings.HasPrefix(key, "core.LLM") && !sendsTo && !listed:
+			// A setting of a language model block, whatever it is called: a new one is decided here.
+			t.Errorf("%s is a setting of a language model block that nobody decided: tag it sendsto:\"true\" if it chooses the service a key goes to, or list it in notDestination with the reason", key)
 		case names.MatchString(name) && !sendsTo && !listed:
 			t.Errorf("%s may be a destination: tag it sendsto:\"true\", or list it in notDestination with the reason", key)
 		}
@@ -352,4 +353,15 @@ func TestLLMKeyFollowsNestedDestination(t *testing.T) {
 	// Entering the key again is fine, and so is a change that is no destination.
 	edit(t, llm, "", nil, `[{"op":"set","path":["Steps",0,"Filter","LLM","Azure","ResourceName"],"value":"other"},{"op":"set","path":["Steps",0,"Filter","LLM","APIKey"],"value":"a-new-key"}]`)
 	edit(t, llm, "", nil, `[{"op":"set","path":["Steps",0,"Filter","LLM","Model"],"value":"m2"}]`)
+}
+
+// The location of a Vertex service is part of its address, like an AWS region.
+func TestLLMKeyFollowsGoogleLocation(t *testing.T) {
+	const llm = "Steps:\n  - Filter:\n      LLM: {Provider: vertex, Auth: apikey, Model: m, UserPrompt: x, APIKey: a-literal-key, Google: {Project: p, Location: us-central1}}\n"
+	got := neededPaths(t, editErr(t, llm, `[{"op":"set","path":["Steps",0,"Filter","LLM","Google","Location"],"value":"europe-west4"}]`))
+	if !reflect.DeepEqual(got, [][]any{{"Steps", 0, "Filter", "LLM", "APIKey"}}) {
+		t.Errorf("paths %v", got)
+	}
+	// The project is part of the path at the same host, not a destination.
+	edit(t, llm, "", nil, `[{"op":"set","path":["Steps",0,"Filter","LLM","Google","Project"],"value":"other"}]`)
 }

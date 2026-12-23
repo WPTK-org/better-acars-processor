@@ -3358,7 +3358,8 @@
           "examples": [
             "global",
             "us-central1"
-          ]
+          ],
+          "x-sendsto": true
         },
         "CredentialsFile": {
           "type": "string",
