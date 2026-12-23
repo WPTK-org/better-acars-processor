@@ -4055,7 +4055,7 @@ def check_api(h):
         h.check(area, "the made-up messages with markup in their text were received", got >= len(XSS_TEXTS), str(got))
 
 
-PASSWORD_CONFIG = EMPTY_CONFIG + """Steps:
+DIALOG_CONFIG = EMPTY_CONFIG + """Steps:
   - Send:
       JSONLines:
         Path: ./out.jsonl
@@ -4069,7 +4069,7 @@ PASSWORD_CONFIG = EMPTY_CONFIG + """Steps:
         UserPrompt: Is the message about a made-up topic?
 """
 # Made-up files that exist already in the config folder of the program: a path that names one asks for the password.
-PASSWORD_FILES = {"existing.jsonl": "made-up line\n", "taken.jsonl": "made-up line\n"}
+DIALOG_FILES = {"existing.jsonl": "made-up line\n", "taken.jsonl": "made-up line\n"}
 BASE_CONFIG = EMPTY_CONFIG + """Steps:
   - Filter:
       Builtin:
@@ -4111,7 +4111,7 @@ def check_password(h):
     area = "password"
     other = None
     try:
-        other = second_harness(h, "password", PASSWORD_CONFIG, files=PASSWORD_FILES, listening=False)
+        other = second_harness(h, "password", DIALOG_CONFIG, files=DIALOG_FILES, listening=False)
         draft = other.program.folder / "config.draft.yaml"
         # 1. The dialog in every theme and size, with focus kept inside it, and 320 px.
         with other.visit(area, "/pipeline", "password-dialog") as opened:
