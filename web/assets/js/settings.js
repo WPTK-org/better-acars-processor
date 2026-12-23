@@ -444,23 +444,42 @@ function build() {
   const jump = (e) => {
     const a = e.target.closest("a");
     if (!a) return;
-    const t = document.getElementById(a.dataset.target);
-    if (!t) return;
+    if (!document.getElementById(a.dataset.target)) return;
     e.preventDefault();
     sections.open = false; // the list gives way before the page moves, so the heading is where it was scrolled to
-    t.scrollIntoView({ block: "start", behavior: globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-    const head = t.querySelector("h2");
-    if (head) {
-      head.setAttribute("tabindex", "-1");
-      head.focus({ preventScroll: true });
-    }
-    for (const x of ui.links) x.removeAttribute("aria-current");
-    const mine = ui.links.find((x) => x.dataset.target === a.dataset.target);
-    if (mine) mine.setAttribute("aria-current", "true");
+    goTo(a.dataset.target, true);
   };
   nav.addEventListener("click", jump);
   sections.addEventListener("click", jump);
 }
+
+/** Moves the page to one group of settings: its heading takes focus and its link in the list is the current one. */
+function goTo(id, gently) {
+  const t = document.getElementById(id);
+  if (!t || !ui) return false;
+  const smooth = gently && !globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  t.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
+  const head = t.querySelector("h2");
+  if (head) {
+    head.setAttribute("tabindex", "-1");
+    head.focus({ preventScroll: true });
+  }
+  for (const x of ui.links) x.removeAttribute("aria-current");
+  const mine = ui.links.find((x) => x.dataset.target === id);
+  if (mine) mine.setAttribute("aria-current", "true");
+  return true;
+}
+
+/**
+ * The group the address names (/settings#set-sources), from a link on another page or in the docs. The page is drawn by
+ * this script after it has loaded, so the browser's own jump found nothing to go to: it is done here, once the groups
+ * are there, and again when the address changes while the page is open.
+ */
+function goToAddressed() {
+  const id = decodeURIComponent((globalThis.location.hash || "").slice(1));
+  if (/^set-[a-z-]+$/.test(id)) goTo(id, false);
+}
+globalThis.addEventListener("hashchange", goToAddressed);
 
 /** The group of Login and access: made once, so what is typed in it and the answers it has are not lost to a redraw of the others. */
 function accessEl() {
@@ -612,6 +631,7 @@ async function read() {
   if (!loaded) {
     loaded = true;
     draw();
+    goToAddressed();
     return;
   }
   if (!ui) {

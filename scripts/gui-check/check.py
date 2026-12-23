@@ -855,6 +855,21 @@ def check_first_start(h):
                 h.shot(page, f"first-start-pipeline-light-{size}")
                 none.locator("a").click()
                 page.wait_for_selector("#set-sources .ui-set-live")
+                # The link names one group of settings, and the page is there when it is drawn: its heading has focus.
+                at_sources = poll(lambda: page.evaluate("document.activeElement && document.activeElement.id") == "set-sources-h", 5)
+                top = page.evaluate("document.getElementById('set-sources').getBoundingClientRect().top")
+                h.check(area, f"first start {size}: the link lands on the Sources group, not on the top of Settings", at_sources and 0 <= top < page.viewport_size["height"] * 0.6, f"focus on the heading {at_sources}, the group's top at {top:.0f}px")
+                # From another page, so the whole of Settings loads with the group in its address (from Settings
+                # itself only the fragment changes, and the browser jumps to a group that is already drawn).
+                page.goto(other.base + "/pipeline")
+                page.get_by_role("heading", name="No steps yet").wait_for()
+                page.goto(other.base + "/settings#set-log")
+                page.wait_for_selector("#set-log")
+                log_top = "document.getElementById('set-log').getBoundingClientRect().top"
+                landed = poll(lambda: 0 <= page.evaluate(log_top) < page.viewport_size["height"] * 0.6, 5)
+                h.check(area, f"first start {size}: an address that names a group opens Settings at that group", landed, f"the Log group's top at {page.evaluate(log_top):.0f}px")
+                page.goto(other.base + "/settings#set-sources")
+                page.wait_for_selector("#set-sources .ui-set-live")
                 host = page.locator('#set-sources .ui-field[data-key="Host"] input').first
                 port = page.locator('#set-sources .ui-field[data-key="Port"] input').first
                 h.check(area, f"first start {size}: the address and the port of a source that is not set are empty, not an example", host.input_value() == "" and port.input_value() == "", f"{host.input_value()!r} {port.input_value()!r}")
@@ -3935,6 +3950,7 @@ def check_settings(h):
             msgs.wait_for_selector("main time.ui-time", timeout=20000)
             seen = msgs.locator("main time.ui-time").all_inner_texts()
             head = msgs.locator(".ui-zone-link").first.inner_text()
+            h.check(area, "the zone beside a time links to the Time zone group of Settings", msgs.locator(".ui-zone-link").first.get_attribute("href") == "/settings#set-time", str(msgs.locator(".ui-zone-link").first.get_attribute("href")))
             h.check(area, "before Apply the times of the Messages page are in the running zone", len(seen) >= 1 and old_abbr in head and new_abbr not in head and not any("(" in t for t in seen), f"{head} {seen[:3]}")
             applied = page.evaluate("""async () => { const m = await import('/assets/js/api.js'); const c = await m.api.config(); return await m.api.apply(c.draft.rev); }""")
             h.check(area, "Apply takes the draft", bool(applied and applied.get("apply")), str(applied))
