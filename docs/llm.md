@@ -206,4 +206,5 @@ The built-in instructions are [prompts/filter.md](../prompts/filter.md) and
 your `UserPrompt`. The message is sent separately, as data.
 
 Requests and replies are not logged.
-`ACARSProcessorSettings.LLM.LogPrompts: true` logs them, message text included.
+`ACARSProcessorSettings.LLM.LogPrompts: true` logs them, message text included,
+in a replay too.
