@@ -36,4 +36,26 @@ func SecretCanaries(c *Config) (values []string) {
 }
 
 // EffectiveOf is the effective view of a config that is already loaded.
-func EffectiveOf(c Config) any { return effectiveOf(reflect.ValueOf(c), nil, "", false) }
+func EffectiveOf(c Config) any {
+	return effectiveOf(reflect.ValueOf(c), reflect.Value{}, nil, "", false, false, false)
+}
+
+// ViewLoaded is the config the effective view is built from, read by exactly
+// the parse that view uses.
+func ViewLoaded(data []byte, dir string) Loaded {
+	loaded, _, _ := viewParse(data, dir)
+	return loaded
+}
+
+// NotDestination is the text settings that are named like a destination and are not one.
+var NotDestination = notDestination
+
+// WalkTextSettings calls visit for every text setting: its key, its name and
+// whether it is tagged sendsto.
+func WalkTextSettings(visit func(key, name string, sendsTo bool)) {
+	walkMembers(reflect.TypeFor[Config](), "", func(m member) {
+		if m.text() {
+			visit(m.key(), m.Field.Name, m.sendsTo())
+		}
+	})
+}

@@ -22,7 +22,32 @@ All notable changes to this project are recorded here. The format follows
 - LLM `Provider` for OpenAI, Azure, Vertex AI, Gemini, Bedrock, Anthropic,
   OpenRouter, xAI, Meta and DeepSeek, with each one's address and parameters;
   `APIKeyFile`, a key or token read for every request; and `Auth`.
+- [Sign-in in a browser](ai-signin.md) with `-llm-signin`: OpenRouter, and Sign
+  in with ChatGPT to use your own ChatGPT plan, and Google sign-in for Gemini
+  through its native API (`Auth: signin`). `-llm-signout` ends a sign-in, and
+  `-llm-test` checks every configured model.
 - A busy or unreachable model service is tried again within `Timeout`.
+- Azure OpenAI and Microsoft Foundry: the `Azure` settings and Microsoft Entra
+  ID sign-in (client secret, certificate, managed identity, workload identity
+  and the default chain), government and China clouds, and clearer errors. See
+  [docs/ai-azure.md](ai-azure.md). An Entra ID token is not sent to API
+  Management, which takes an API key. A model's `...File` settings
+  refuse network share and device paths.
+- Amazon Bedrock: Bedrock API keys or AWS credentials (SigV4, with profiles,
+  SSO, roles and instance roles), an `AWS` settings block, the address from the
+  Region, and the Converse API for Claude, Nova, Llama and others. `API` chooses
+  between it and chat completions. See [docs/ai-aws.md](ai-aws.md).
+- LLM `Provider: openclaw`, for an OpenClaw gateway. It is not recommended:
+  loading a config that uses it logs why, and how to ask the model server
+  behind it instead. See [docs/ai-openclaw.md](ai-openclaw.md).
+- Google Cloud for the LLM modules: `Provider: vertex` and `gemini` sign in with
+  application default credentials, a service account key or workload identity
+  federation (`Auth: adc` and a `Google` block), with Vertex AI's address built
+  from the project and location. See [docs/ai-google.md](ai-google.md).
+- LLM `Provider: anthropic` speaks Anthropic's Messages API, and `API` chooses
+  it or chat completions elsewhere. Sign in without a lasting key with `Auth:
+  anthropicfederation`, `antcli` (the `ant` CLI's sign-in) or
+  `openaifederation`. See [docs/ai-anthropic-openai.md](ai-anthropic-openai.md).
 - Every message is marked plain language, translated or untranslated
   (`Translation`), with the translation in `TranslatedText`, from the Airframes
   decoder run inside the program.

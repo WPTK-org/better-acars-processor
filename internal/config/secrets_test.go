@@ -67,3 +67,17 @@ func TestUnreadableSecretNamesTheField(t *testing.T) {
 		t.Errorf("the error repeats the value: %v", err)
 	}
 }
+
+// A path to another machine would hand it this account's Windows sign-in.
+func TestSecretFilesOnANetworkShareAreRefused(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	old := core.ConfigFilePath
+	t.Cleanup(func() { core.ConfigFilePath = old })
+	for _, path := range []string{`\\CANARY.invalid\share\file`, "//CANARY.invalid/share/file", `\\.\pipe\CANARY`} {
+		core.ConfigFilePath = testutil.WriteConfig(t, "Steps:\n  - Send: {Discord: {URL: 'file:"+path+"'}}\n")
+		_, err := config.LoadConfig()
+		if err == nil || !strings.Contains(err.Error(), "network share or device path") || strings.Contains(err.Error(), "CANARY") {
+			t.Errorf("%s: %v", path, err)
+		}
+	}
+}

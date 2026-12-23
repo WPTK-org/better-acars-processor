@@ -50,7 +50,8 @@ arrive as a number.
 
 A secret setting, such as a receiver's `APIKey`, `AccessToken`, `BotToken`,
 `Password`, Discord `URL` or header `Value`, can also be `file:PATH`, which reads
-the value from that file. A relative path starts at the config file's folder.
+the value from that file. A relative path starts at the config file's folder. A
+network share or device path, such as `\\server\share`, is refused.
 
 ## Sources
 

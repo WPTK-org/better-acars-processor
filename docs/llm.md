@@ -11,7 +11,8 @@ them.
   after the other annotators.
 
 Any service with the OpenAI `/chat/completions` API and structured replies
-(`response_format` with `json_schema`) works, and [`Provider`](#providers) names
+(`response_format` with `json_schema`) works, as does Anthropic's Messages API,
+and [`Provider`](#providers) names
 the services that need something of their own. A model can be wrong, can invent
 facts and can be talked round by the text of a message. Read its answers next to
 the message, and do not rely on them for anything that matters.
@@ -205,26 +206,36 @@ address in `URL`.
         UserPrompt: Is a person writing about a problem on board?
 ```
 
+**Do not use `openclaw` if you can ask the model server behind it.** Radio text
+is untrusted and anyone can transmit it, it could trick an agent that has tools,
+and OpenClaw's endpoint gives operator-level control.
+[docs/ai-openclaw.md](ai-openclaw.md) shows how to find the model server in
+OpenClaw's config and point the program at it.
+
 A hosted service needs `MessageTextLeavesThisMachine: true` and a key. A `URL`
 you set is used in place of the provider's own. These notes come from the
-services' documentation and have not been tried against the services; a refused
-request is logged with a hint.
+services' documentation and, except `openclaw`, have not been tried against the
+services; a refused request is logged with a hint.
 
 | `Provider` | Service | `URL` when unset | What differs |
 | --- | --- | --- | --- |
 | (unset) | Ollama and other compatible services | required | Nothing |
 | `openai` | [OpenAI](https://developers.openai.com/api/docs/guides/reasoning) | `https://api.openai.com/v1` | Reasoning models need `Temperature: -1`, and `ReasoningEffort: low` if `none` is refused |
-| `azure` | Azure OpenAI | required, ending in `/openai/v1` | `Model` is the deployment's name. The key goes in the `api-key` header. Reasoning models as for `openai` |
-| `vertex` | Google Vertex AI | required | The key or token is sent as a bearer token |
-| `gemini` | [Gemini API](https://ai.google.dev/gemini-api/docs/openai) | `https://generativelanguage.googleapis.com/v1beta/openai` | `none` switches thinking off on 2.5 models; later ones need `ReasoningEffort: low` |
-| `bedrock` | Amazon Bedrock | required, ending in `/openai/v1` | Takes a Bedrock API key, for the models its OpenAI API serves |
-| `anthropic` | [Anthropic](https://platform.claude.com/docs/en/api/openai-sdk) | `https://api.anthropic.com/v1` | No `temperature` or `reasoning_effort` unless you set them; newer models refuse a `Temperature` below 1. Allow for thinking with a larger `MaxOutputTokens` and `Timeout` |
+| `azure` | [Azure OpenAI and Foundry](ai-azure.md) | `URL` or `Azure.ResourceName` | `Model` is the deployment's name. The key goes in the `api-key` header, or sign in with Entra ID. Reasoning models as for `openai` |
+| `vertex` | [Google Vertex AI](ai-google.md) | built from `Google.Project` and `Google.Location` | Signs in with Google credentials |
+| `gemini` | [Gemini API](https://ai.google.dev/gemini-api/docs/openai) | `https://generativelanguage.googleapis.com/v1beta/openai` | See [Google Cloud](ai-google.md); `Auth: adc` signs in with Google credentials |
+| `bedrock` | [Amazon Bedrock](ai-aws.md) | made from `AWS.Region` | Bedrock API key or AWS credentials; chat completions or Converse by model. See [ai-aws.md](ai-aws.md) |
+| `anthropic` | [Anthropic](ai-anthropic-openai.md#anthropics-api) | `https://api.anthropic.com/v1` | Speaks the Messages API. No `temperature` is sent. Allow for thinking with a larger `MaxOutputTokens` and `Timeout` |
 | `openrouter` | OpenRouter | `https://openrouter.ai/api/v1` | Asks only hosts that take everything sent. If none does, try `ReasoningEffort: omit` |
 | `xai` | [xAI](https://docs.grok.com/developers/quickstart) | `https://api.grok.com/v1` | No `reasoning_effort` unless you set it |
 | `meta` | [Meta](https://dev.meta.ai/docs) | `https://api.meta.ai/v1` | No `reasoning_effort` unless you set it, and `none` is never sent |
 | `deepseek` | DeepSeek | `https://api.deepseek.com` | It takes no schema, so the schema is put in the instructions. `max_tokens` is sent |
+| `openclaw` | [OpenClaw](ai-openclaw.md) (**not recommended**) | `http://127.0.0.1:18789/v1` | `Model` is an agent. The schema is also put in the instructions. No `reasoning_effort` |
 
-`azure`, `vertex` and `bedrock` sign in here with a key or a token file only.
+For `azure`, see [Azure OpenAI and Microsoft Foundry](ai-azure.md), for `vertex`
+and `gemini` [Google Cloud](ai-google.md), and for `bedrock`
+[Amazon Bedrock](ai-aws.md). `openrouter`, `gemini` and `openai` (with a ChatGPT
+plan) can also [sign in through a browser](ai-signin.md).
 
 ## Keys and token files
 
@@ -241,16 +252,21 @@ relative path starts at the config file's folder. The key is plain ASCII text; a
 UTF-8 byte order mark is skipped. If the service refuses a key (401 or 403) and
 the file has changed, the request is sent once more.
 
-`Auth` says how to sign in. Unset sends the key if there is one. `apikey`
+`Auth` says how to sign in ([`signin`](ai-signin.md) is for a browser sign-in). Unset sends the key if there is one. `apikey`
 requires one, `tokenfile` sends what `APIKeyFile` holds as a bearer token (this
 differs only for `azure`, whose keys go in their own header), and `none` sends
-nothing.
+nothing. The `azure-` values sign in to [Microsoft Entra ID](ai-azure.md).
+
+Anthropic and OpenAI also take sign-ins without a lasting key: workload identity
+federation, and for Anthropic the `ant` CLI. See [Signing in to Anthropic and
+OpenAI](ai-anthropic-openai.md).
 
 ## Reasoning models
 
 Thinking is slow and costs tokens, so `reasoning_effort: none` is sent unless
-`ReasoningEffort` says otherwise (except to `anthropic`, `xai` and `meta`), and
-`<think>` blocks are removed before a reply is read. A model that cannot stop
+`ReasoningEffort` says otherwise (except to `anthropic`, `xai` and `meta`; for
+`bedrock` see [its table](ai-aws.md#reasoningeffort-and-temperature)), and
+`<think>` and `<reasoning>` blocks are removed before a reply is read. A model that cannot stop
 thinking needs a larger `Timeout`.
 
 ## Redaction and public receivers

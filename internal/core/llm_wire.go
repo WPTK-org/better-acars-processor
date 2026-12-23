@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 )
@@ -30,8 +31,37 @@ type llmReply struct {
 	refused bool
 }
 
+// The APIs by the name API takes.
+var llmAPIs = map[string]wireFormat{"chat": chatCompletions{}, "messages": messagesWire{}, apiConverse: converse{}}
+
 // wire is the API the endpoint speaks.
-func (e LLMEndpoint) wire() wireFormat { return chatCompletions{} }
+func (e LLMEndpoint) wire() wireFormat {
+	if e.Auth == "signin" {
+		if wire := signInWire(e); wire != nil {
+			return wire
+		}
+	}
+	// With an OAuth token the Gemini API is asked in its own format, unless API
+	// says otherwise.
+	if e.API == "" && e.Provider == "gemini" && e.Auth == "adc" {
+		return geminiNative{}
+	}
+	if e.Provider == "bedrock" && e.API == "" && e.bedrockAPI() == apiConverse {
+		return converse{}
+	}
+	if wire, ok := llmAPIs[cmp.Or(e.API, llmProviders[e.Provider].api)]; ok {
+		return wire
+	}
+	return chatCompletions{}
+}
+
+// streamingWire reads its reply as it arrives, and its requests are sent once.
+type streamingWire interface {
+	wireFormat
+	read(r io.Reader) (llmReply, error)
+	// refused is the error for a status outside 2xx.
+	refused(status *StatusError) error
+}
 
 // userMessage is the radio message as the model gets it: data, in one JSON
 // object that its text cannot end.
@@ -48,7 +78,12 @@ func (q LLMRequest) userMessage() (string, error) {
 type chatCompletions struct{}
 
 func (chatCompletions) url(e LLMEndpoint) string {
-	return strings.TrimRight(e.baseURL(), "/") + "/chat/completions"
+	base := e.baseURL()
+	// A part of the address may have to be asked for over the network.
+	if p := llmProviders[e.Provider]; e.URL == "" && p.derive != nil {
+		base = p.derive(e, true)
+	}
+	return strings.TrimRight(base, "/") + "/chat/completions"
 }
 
 func (chatCompletions) headers(e LLMEndpoint, h http.Header) {

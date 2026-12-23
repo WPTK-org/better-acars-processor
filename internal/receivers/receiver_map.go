@@ -19,7 +19,7 @@ var MapTimeout = 10 * time.Second
 // StaticMap adds a map of where the aircraft is to a post.
 type StaticMap struct {
 	// Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.
-	MapURL string `json:",omitempty" default:"https://maps.example.com/map.png?lat={lat}&lon={lon}" secret:"true"`
+	MapURL string `json:",omitempty" default:"https://maps.example.com/map.png?lat={lat}&lon={lon}" secret:"true" sendsto:"true"`
 }
 
 func (s StaticMap) mapProblems(block string) []error {

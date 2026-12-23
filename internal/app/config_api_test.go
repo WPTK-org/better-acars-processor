@@ -118,7 +118,8 @@ func TestConfigAnswer(t *testing.T) {
 	if len(steps) != 2 || steps[0].(map[string]any)["id"] != "s1" || steps[1].(map[string]any)["id"] != "s2" {
 		t.Errorf("steps = %v", steps)
 	}
-	if yamlView := running["yaml"].(map[string]any); len(yamlView["steps"].([]any)) != 2 || !strings.Contains(yamlView["document"].(string), "StationID: A1") || !strings.Contains(yamlView["document"].(string), "!kept") {
+	yamlView := running["yaml"].(map[string]any)
+	if _, document := yamlView["document"]; document || len(yamlView["steps"].([]any)) != 2 || !strings.Contains(yamlView["steps"].([]any)[0].(string), "StationID: A1") || !strings.Contains(yamlView["steps"].([]any)[1].(string), "!kept") {
 		t.Errorf("yaml = %v", yamlView)
 	}
 	if running["effective"] == nil {
@@ -140,6 +141,9 @@ func TestConfigAnswerWithoutAFile(t *testing.T) {
 	running := view["running"].(map[string]any)
 	if len(running["steps"].([]any)) != 0 || len(running["file"].(map[string]any)) != 0 {
 		t.Errorf("running = %v", running)
+	}
+	if running["effective"] == nil {
+		t.Errorf("effective is null for a config with no file, which loads")
 	}
 }
 
@@ -346,7 +350,8 @@ func TestDraftOpsWriteTheFile(t *testing.T) {
 		{`[{"op":"revertStep","id":"s3"}]`, "", "", "s1/s1/same n1//added s2/s2/changed s3/s3/same"},
 		{`[{"op":"setStepYAML","index":0,"yaml":"Filter:\n  Builtin:\n    StationID: TEST-9\n"}]`, "StationID: TEST-9", "StationID: TEST-1", "s1/s1/changed n1//added s2/s2/changed s3/s3/same"},
 		{`[{"op":"revertStep","id":"s2"},{"op":"deleteStep","index":2}]`, "", "", "s1/s1/changed n1//added s3/s3/same"},
-		{`[{"op":"revertStep","id":"n1"},{"op":"revertStep","id":"s1"},{"op":"revertStep","id":"s2"},{"op":"unset","path":["ACARSProcessorSettings","Timezone"]}]`, "", "", ""},
+		// Every change is taken back but a comment that an unset removed: that is a draft.
+		{`[{"op":"revertStep","id":"n1"},{"op":"revertStep","id":"s1"},{"op":"revertStep","id":"s2"},{"op":"unset","path":["ACARSProcessorSettings","Timezone"]}]`, "LogLevel: warn", "Timezone", "s1/s1/same s2/s2/same s3/s3/same"},
 	} {
 		before := d.draftText()
 		draft := d.ok(tc.ops)
@@ -475,12 +480,26 @@ func TestDraftErrors(t *testing.T) {
 	}
 	check(`[{"op":"nonsense"}]`, 422, "op", "index", "message")
 	check(`[{"op":"set","path":["Nope"],"value":1}]`, 422, "op", "index", "message")
-	body = check(`[{"op":"set","path":["Steps",2,"Send","Discord","URL"],"value":"file:../../x"}]`, 422, "outside_folder", "index", "path", "message")
-	if strings.Contains(strings.ToLower(body["message"].(string)), "no such") || strings.Contains(body["message"].(string), d.e.dir) {
-		t.Errorf("message %v", body["message"])
+	for _, tc := range []struct {
+		ops  string
+		path []any
+	}{
+		{`[{"op":"set","path":["Steps",2,"Send","Discord","URL"],"value":"file:../../x"}]`, []any{"Steps", float64(2), "Send", "Discord", "URL"}},
+		{`[{"op":"set","path":["Steps",2,"Send","Discord","URL"],"value":"file:C:/Windows/win.ini"}]`, []any{"Steps", float64(2), "Send", "Discord", "URL"}},
+		{`[{"op":"insertStep","index":0,"step":{"Send":{"JSONLines":{"Path":"/etc/x"}}}}]`, []any{"Steps", float64(0), "Send", "JSONLines", "Path"}},
+	} {
+		body = check(tc.ops, 422, "outside_folder", "index", "path", "message")
+		if !reflect.DeepEqual(body["path"], tc.path) {
+			t.Errorf("%s: path %v, want %v", tc.ops, body["path"], tc.path)
+		}
+		// What the person is told does not hold what the file system said.
+		message := strings.ToLower(body["message"].(string))
+		for _, os := range []string{"no such", "cannot find", "not found", "the system", "access is denied", "permission denied", strings.ToLower(d.e.dir)} {
+			if strings.Contains(message, os) {
+				t.Errorf("%s: message %q has %q", tc.ops, body["message"], os)
+			}
+		}
 	}
-	check(`[{"op":"set","path":["Steps",2,"Send","Discord","URL"],"value":"file:C:/Windows/win.ini"}]`, 422, "outside_folder")
-	check(`[{"op":"insertStep","index":0,"step":{"Send":{"JSONLines":{"Path":"/etc/x"}}}}]`, 422, "outside_folder")
 	body = check(`[{"op":"setStepYAML","index":0,"yaml":"Filter: &a\n  Builtin: {StationID: A}\n"}]`, 422, "yaml", "index", "line", "message")
 	if body["line"] != float64(1) {
 		t.Errorf("line %v", body["line"])

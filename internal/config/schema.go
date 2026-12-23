@@ -317,8 +317,8 @@ func (ProcessingStep) JSONSchemaExtend(j *jsonschema.Schema) {
 }
 
 // markSchema adds the markers the web interface reads to the schema of Config.
-//   - x-secret and x-path, from the secret and path tags, on the item of a list
-//     or map for a setting that holds one;
+//   - x-secret, x-path and x-sendsto, from the secret, path and sendsto tags, on
+//     the item of a list or map for a setting that holds one;
 //   - x-deprecated, on a setting whose comment starts with "Deprecated:";
 //   - x-modules, the blocks of a filter, annotate or send step;
 //   - x-options-only, on the Redact block, which has settings and no module to
@@ -379,6 +379,9 @@ func markSchema(root *jsonschema.Schema) {
 				}
 				if m.Field.Tag.Get("path") == "true" {
 					extra(leaf, "x-path", true)
+				}
+				if m.sendsTo() {
+					extra(leaf, "x-sendsto", true)
 				}
 				mark(prop, m.Field.Type)
 			}

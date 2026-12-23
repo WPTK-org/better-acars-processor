@@ -8,3 +8,7 @@ dist
 better-acars-processor
 better-acars-processor.exe
 decoder/node_modules
+# Sign-ins and the web server's logins: secrets.
+**/signin.json*
+**/.signin.json.*.tmp
+**/auth.json

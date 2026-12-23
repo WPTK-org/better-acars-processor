@@ -175,12 +175,15 @@ func (h *Host) Status() Status {
 	run := RunStatus{ID: h.last.id, State: state, StartedAt: utc(h.last.startedAt), Mode: h.mode(), Lines: lines}
 	ids, shapes, feeds, zone := h.last.ids, h.last.shapes, h.last.feeds, h.last.timezone
 	warnings := slices.Clone(h.warnings)
-	if warning := h.folderWarning(); warning != "" {
-		warnings = append(warnings, warning)
-	}
 	running, ranOnce := h.running, h.ranOnce
 	runner := h.runner
 	h.mu.Unlock()
+	// These look at files, so they are not asked while the Host's lock is held.
+	for _, warning := range []string{h.folderWarning(), h.draftWarning()} {
+		if warning != "" {
+			warnings = append(warnings, warning)
+		}
+	}
 	if zone == "" {
 		zone = "UTC"
 	}

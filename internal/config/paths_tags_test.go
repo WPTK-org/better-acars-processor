@@ -11,7 +11,7 @@ import (
 func TestPathTags(t *testing.T) {
 	walkMembers(reflect.TypeFor[Config](), "", func(m member) {
 		name := m.Field.Name
-		named := name == "Path" || name == "File" || strings.HasSuffix(name, "Path") || strings.HasSuffix(name, "File")
+		named := name == "Path" || name == "File" || strings.HasSuffix(name, "Path") || strings.HasSuffix(name, "File") || strings.HasSuffix(name, "Dir") || strings.HasSuffix(name, "Directory") || strings.HasSuffix(name, "Folder")
 		tagged := m.Field.Tag.Get("path") == "true"
 		switch {
 		case named && m.text() && !tagged:

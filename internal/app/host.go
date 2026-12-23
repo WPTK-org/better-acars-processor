@@ -80,7 +80,10 @@ type Host struct {
 	warnings []string
 	// The bytes the run started with, and whether any start has been made.
 	running []byte
-	ranOnce bool
+	// configGen counts the configs the Host has had as running, so that what is
+	// kept of the draft is known to belong to this one.
+	configGen uint64
+	ranOnce   bool
 	// The number of the latest start.
 	runSeq int
 
@@ -233,9 +236,8 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 	id := h.runSeq
 	h.last.id, h.last.startedAt = id, time.Time{}
 	h.running, h.ranOnce = slices.Clone(data), true
+	h.configGen++
 	h.mu.Unlock()
-	// The draft is the running config's, so it is read again for this one.
-	h.files.forget()
 	h.publishStatus()
 	loaded, warnings, err := config.Parse(data, dir, config.Options{Name: name})
 	adjustLoaded(&loaded, err == nil && core.DryRun)
