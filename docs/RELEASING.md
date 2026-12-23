@@ -14,9 +14,9 @@ Versions have two numbers. After 3.0.0 comes 3.1, then 3.2, and 3.10 follows
 
 Run `python scripts/gui-check/check.py` on the commit you are about to tag. It
 passes only when every page has no console error, enough contrast in both themes
-at 1280 and 390 pixels, and no option name of the schema in the text, and it
-rewrites the screenshots in `docs/img`: commit those if they changed. Nothing
-else runs it on a tag. See [CONTRIBUTING.md](CONTRIBUTING.md#the-web-interface).
+at 1280 and 390 pixels, and no option name of the schema in the text. It keeps
+its screenshots outside the repository (`--out DIR`): copy the ones that changed
+into `docs/img` and commit them. Nothing else runs it on a tag. See [CONTRIBUTING.md](CONTRIBUTING.md#the-web-interface).
 
 When you tag 3.0.0, change the README's "An actual GUI. Coming soon." to say the
 interface is there, in the same commit that you tag. Until then the README says
