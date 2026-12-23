@@ -50,10 +50,6 @@ Check of a refused session question (421, 500): the page says why in words, offe
 sentence), shows no skeleton, and the notice goes when the program answers. The refusal is put in the page's way with a
 route, because with a password set the program refuses a page on a name it does not allow before the interface is drawn.
 
-Not checked yet: Replay, Messages and Settings have only their shell, so there is no check for them, and the made-up
-messages with markup in their text (`XSS_TEXTS`) are received by the program but drawn on no page until the Messages
-page arrives. Each of those page pull requests adds its `check_<page>` and a line here.
-
 A check that cannot run is a failed check, never a silent pass: a page whose login made no session is reported as "not
 run", a colour the contrast measure cannot read fails it (it reports the element), and every wait that must succeed
 is a recorded check, not an exception that ends the function.
@@ -129,6 +125,23 @@ held gives a notice with one action, Load the new config, which goes by itself w
 focus when another tab's draft arrives. Files the program may be replacing are read with `read_settled`. Not checked
 here: a page with text of its own waiting to be sent when another tab applies, because the 400 ms before the text is sent
 makes the moment impossible to hit every time.
+
+Check of the Replay page (`--only replay`): it starts programs of its own over [testdata/gui/replay.yaml](../../testdata/gui/replay.yaml)
+and the made-up recording in [testdata/gui/recording](../../testdata/gui/recording) (nine lines: one newly sent by the draft, one no
+longer sent, seven the same, one with no distance lookup recorded so that the distance step reads Not checked, one from a ground
+station). The Go test `TestGUIRecordingIsWhatTheRecorderWrites` proves that recording byte for byte through the recorder's own
+writer, markers included. The check walks the page with the keyboard: Run replay with no draft, then with a made-up draft (totals by
+step, the sentence, the change filter with its counts, a row opened with both traces). For progress and Stop it makes the
+recording long itself: it replays a probe, takes the program's own seconds for it as the rate, and writes as many lines as hold a
+replay open for up to a minute (at least 15 s, or the check says it cannot), so that Stop is never raced by the end. Stop is then
+checked in each order of events: the answers as they come, with the event stream cut, with the read after Stop failing, with Stop
+refused in the program's own words, and pressed after the replay ended by itself (the page is given the start answer and status of
+the moment before the end, and the program answers not running), which shows the finished result and says nothing was stopped.
+The rest: a draft edit marking the result out of date; failed requests leaving the focus on the control that failed, with its
+reason tied to it; one time on the source line when the lines share a moment; recording off with Turn on recording (and its
+refusals in words); recording off with the lines kept (a program over a config with recording off and a recording folder, so its
+own status says so); recording on but empty; and the program stopping, when Run replay goes off and no state mark is drawn. The
+states are audited in light and dark at 1280 and 390 px.
 
 ### Adding a page
 

@@ -1,0 +1,26 @@
+# A made-up config for the Replay check in scripts/gui-check/check.py and for the Go test of the made-up recording
+# beside it (testdata/gui/recording). Everything in it is invented. check.py swaps the port below for a free one.
+# The address of the Tar1090 annotator is part of the options hash that the recorded annotations carry: change it and
+# TestGUIRecordingReplays says what the new hash is.
+ACARSProcessorSettings:
+  Timezone: America/New_York
+  Recording:
+    KeepMegabytes: 20
+  ACARSHub:
+    ACARS:
+      Transport: udp-listen
+      Host: 127.0.0.1
+      Port: 5550 # swapped by check.py
+Steps:
+  - Filter:
+      Builtin:
+        MinTextLength: 15
+  - Annotate:
+      Tar1090:
+        URL: http://127.0.0.1:9/tar1090
+  - Filter:
+      Builtin:
+        BelowDistanceNm: 50
+  - Send:
+      Webhook:
+        URL: http://127.0.0.1:9/hook
