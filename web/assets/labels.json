@@ -42,7 +42,9 @@
     "timeout": "The program did not answer in time.",
     "refusedTitle": "The page cannot start",
     "host": "This name is not allowed. Add it in Settings, Login and access.",
-    "refused": "The program answered with an error. Try again, or check the program's log."
+    "refused": "The program answered with an error. Try again, or check the program's log.",
+    "tryAgain": "Try again",
+    "tryNow": "Try now"
   },
   "labels": {
     "ACARSConnectionConfig.Host": "Address",

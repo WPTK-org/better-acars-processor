@@ -8,7 +8,7 @@
 //   - an outcome's "unchecked" is a list of step ids, a filter row's "unchecked" a flag
 //   - a record the draft preview did not cover has no "draft": it gets draftMark "notpreviewed"
 
-import { num } from "./format.js";
+import { exact, num } from "./format.js";
 import { fill } from "./store.js";
 
 /** The outcome states the API sends for a record on the Messages page, in the order the filter lists them. */
@@ -103,6 +103,18 @@ export function stepTables(config, o) {
   const run = side(config && config.running);
   const draft = side(config && config.draft);
   return { running: run.pos, draft: draft.pos, titles: { running: run.title, draft: draft.title } };
+}
+
+/** Do two step tables (stepTables) hold the same places and titles? Compared by value, not by key order. */
+export function sameTables(a, b) {
+  if (!a || !b) return a === b;
+  const eq = (x, y) => {
+    const kx = Object.keys(x || {});
+    return kx.length === Object.keys(y || {}).length && kx.every((k) => has(y || {}, k) && x[k] === y[k]);
+  };
+  const ta = a.titles || {};
+  const tb = b.titles || {};
+  return eq(a.running, b.running) && eq(a.draft, b.draft) && eq(ta.running, tb.running) && eq(ta.draft, tb.draft);
 }
 
 /** The title of a step in the list of `which`, or `fallback` (the name the program sent) when that list does not have it. */
@@ -421,7 +433,7 @@ export const lowerFirst = (s) => (/^[A-Z][a-z]/.test(s) ? s.charAt(0).toLowerCas
 
 /** A list of plain values as people read it: "N1, N2 and 3 more". words maps a value to its label. */
 export function listText(list, words) {
-  const w = (x) => (words && words[String(x)] != null ? words[String(x)] : typeof x === "number" ? num(x) : String(x));
+  const w = (x) => (words && words[String(x)] != null ? words[String(x)] : typeof x === "number" ? exact(x) : String(x));
   const head = list.slice(0, 2).map(w).join(", ");
   return list.length > 2 ? head + " and " + num(list.length - 2) + " more" : head;
 }
@@ -452,7 +464,7 @@ export function valueParts(labels, prefix, key, prop, value) {
   }
   if (typeof value === "boolean") return { text: value ? "on" : "off", word: false };
   if (words && words[String(value)] != null) return { text: words[String(value)], word: true };
-  return { text: typeof value === "number" ? num(value) : String(value), word: false };
+  return { text: typeof value === "number" ? exact(value) : String(value), word: false };
 }
 
 /** A value in words, for a summary: "" for nothing, never a secret. */
@@ -710,7 +722,8 @@ export function opsForChange(field, raw, labels) {
  * setting changes with each op it sends: clearing a box unsets only what an earlier change set.
  */
 export function trackWrites(field, labels) {
-  let written = !!field.written;
+  let written = !!field.written; // the draft has the value
+  let queued = false; // a change that is not in the draft yet (waiting, refused, held) is in the box
   const note = (ops) => {
     for (const op of ops) if (op.path && same(op.path, field.path)) written = op.op === "set";
   };
@@ -720,13 +733,17 @@ export function trackWrites(field, labels) {
     },
     /** opsForChange for the value now typed. */
     change(raw) {
-      const r = opsForChange({ ...field, written }, raw, labels);
-      if (!r.error) note(r.ops);
+      const r = opsForChange({ ...field, written: written || queued }, raw, labels);
+      if (!r.error) {
+        note(r.ops);
+        queued = false; // this change goes after the waiting one
+      }
       return r;
     },
     /** Back to the default: the setting is taken out of the file when the file writes it, else the default is set. */
     reset() {
-      if (written) {
+      if (written || queued) {
+        queued = false;
         const ops = [{ op: "unset", path: field.path }];
         note(ops);
         return { ops, value: undefined };
@@ -736,6 +753,20 @@ export function trackWrites(field, labels) {
     /** The field was reverted: it is written now only when the running config writes it. */
     reverted(runningWritten) {
       written = !!runningWritten;
+      queued = false;
+    },
+    /** A revert was asked for. Returns settle(ok): the field counts as reverted once the program has taken the request. */
+    revert(runningWritten) {
+      return (ok) => {
+        if (ok) this.reverted(runningWritten);
+      };
+    },
+    /**
+     * A change that is not in the draft is shown in the box again: the next change must take it back (an unset), but the
+     * field does not count as written, so nothing shows a value the draft does not have. A later change clears the mark.
+     */
+    pending() {
+      queued = true;
     },
     /** The ops of an outside change (a revert) are noted without being sent. */
     wrote(ops) {

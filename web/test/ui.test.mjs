@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { accessibleName, installFakeDom, visibleText } from "./fakedom.mjs";
 import { h, removeKeepingFocus, rowButton } from "../assets/js/ui/core.js";
-import { STRIP_LINES, outcomeMark, setStepTables, strip, stripText, trace } from "../assets/js/ui/message.js";
+import { STRIP_LINES, outcomeMark, setStepTables, stepTablesNow, strip, stripText, trace, traces } from "../assets/js/ui/message.js";
 import { stepList, yamlDiff } from "../assets/js/ui/steps.js";
-import { stepTables, stepsView } from "../assets/js/model.js";
+import { sameTables, stepTables, stepsView } from "../assets/js/model.js";
 import { readFileSync } from "node:fs";
 
 installFakeDom();
@@ -134,4 +134,31 @@ test("the YAML diff marks the running lines that went and the draft lines that c
   assert.equal(accessibleName(inss[0]), "Draft:     URL: b\n");
   assert.equal(pre.textContent.startsWith("Send:\n  Webhook:\n"), true);
   assert.equal(pre.textContent.endsWith("    Method: GET"), true, "no newline after the last line");
+});
+
+test("the detail panel's mark and the Show draft trace summary show the step's title, a table cell does not", () => {
+  setStepTables(stepTables(config, { schema, labels }));
+  const m = { outcome: { key: "filtered", stepId: "s1", unchecked: 0 }, draft: { outcome: { key: "wouldfilter", stepId: "s1", unchecked: 0 }, rows: [] }, rows: [], tookMs: null };
+  const shown = visibleText(traces(m, { draft: false }));
+  assert.match(shown, /at step 1 \u00b7 Has text/);
+  const both = visibleText(traces({ ...m, change: "nolonger" }, { draft: true }));
+  assert.match(both, /at step 1 \u00b7 Text length at least 20/);
+  assert.doesNotMatch(visibleText(outcomeMark(m)), /Has text/, "the cell keeps the short form");
+  setStepTables(null);
+});
+
+test("the open panel is drawn again only when a step's title or place changed", () => {
+  const a = stepTables(config, { schema, labels });
+  const b = stepTables(config, { schema, labels });
+  assert.equal(sameTables(a, b), true);
+  b.titles.running.s1 = "Another title";
+  assert.equal(sameTables(a, b), false);
+  const c = stepTables(config, { schema, labels });
+  c.running.s1 = 2;
+  assert.equal(sameTables(a, c), false);
+  assert.equal(sameTables(null, null), true);
+  assert.equal(sameTables(null, a), false);
+  setStepTables(a);
+  assert.equal(stepTablesNow(), a);
+  setStepTables(null);
 });

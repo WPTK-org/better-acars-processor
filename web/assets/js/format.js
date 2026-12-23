@@ -7,6 +7,17 @@ export function num(n) {
   return Number(n).toLocaleString("en-US");
 }
 
+/** A number the person typed, with every digit: separators go in the whole part only, the fraction stays as written. */
+export function exact(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return String(n);
+  let s = String(v);
+  if (/e/i.test(s)) s = v.toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 20 }); // very small or very large: no exponent
+  const m = /^(-?)(\d+)(\.\d+)?$/.exec(s);
+  if (!m) return s;
+  return m[1] + m[2].replace(/\B(?=(\d{3})+$)/g, ",") + (m[3] || "");
+}
+
 /** The end of a sentence that gives a reason: ": the folder cannot be written." A full stop the reason has is not doubled. */
 export function becauseOf(reason) {
   const r = String(reason || "").trim().replace(/[.\s]+$/, "");

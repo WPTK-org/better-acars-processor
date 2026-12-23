@@ -120,7 +120,25 @@ export function createWriter(d) {
   let failure = null; // { title?, text, reapply? }
   const holds = new Map(); // step id ("" for none) -> { step, entries: Map(key -> entry), needed: Map(key -> path inside the step) }
 
-  const changed = () => d.onChange && d.onChange();
+  // Every call into the page runs apart: a drawing error is logged, and never refuses, retries or ends a request.
+  const report = (err) => (d.log || ((e) => console.error(e)))(err);
+  const call = (fn, ...args) => {
+    try {
+      return fn ? fn.apply(d, args) : undefined;
+    } catch (err) {
+      report(err);
+      return undefined;
+    }
+  };
+  const callAsync = async (fn, ...args) => {
+    try {
+      return fn ? await fn.apply(d, args) : undefined;
+    } catch (err) {
+      report(err);
+      return undefined;
+    }
+  };
+  const changed = () => call(d.onChange);
   const setFailure = (f) => {
     failure = f;
     changed();
@@ -168,8 +186,16 @@ export function createWriter(d) {
   }
 
   function refuse(entries, f) {
-    refused = refused.concat(entries);
+    // An entry is in refused at most once (by identity): Apply again would send it twice.
+    refused = refused.concat(entries.filter((e) => !refused.includes(e)));
     setFailure({ ...f, reapply: true });
+  }
+
+  /** Changes to a step that is gone were dropped. Refused changes still wait: their notice keeps Apply again and says both. */
+  function noteGone(n) {
+    const gone = d.say("stepGone", { n });
+    if (refused.length && failure && failure.text) setFailure({ ...failure, text: failure.text + " " + gone, reapply: true });
+    else setFailure({ text: gone });
   }
 
   /** o.keepalive: the request may outlive the page (the person is leaving). */
@@ -192,7 +218,7 @@ export function createWriter(d) {
     }
     const { ops, from, skipped } = resolveBatch(entries, d.view());
     if (!ops.length) {
-      if (skipped) setFailure({ text: d.say("stepGone", { n: skipped }) });
+      if (skipped) noteGone(skipped);
       return true;
     }
     busy++;
@@ -224,14 +250,10 @@ export function createWriter(d) {
     }
     // The write went through. What the page does with the answer is its own business: a drawing error is logged, and
     // never makes a write that the program applied look failed (the person would apply it again).
-    try {
-      d.onDraft(answer ? answer.draft : null);
-      prune();
-      d.onWritten(ops);
-    } catch (err) {
-      (d.log || ((e) => console.error(e)))(err);
-    }
-    if (skipped) failure = { text: d.say("stepGone", { n: skipped }) };
+    call(d.onDraft, answer ? answer.draft : null);
+    call(prune);
+    call(d.onWritten, ops);
+    if (skipped) noteGone(skipped);
     else if (!refused.length) failure = null; // changes that did not go out are still waiting: their notice stays
     changed();
     return true;
@@ -253,11 +275,11 @@ export function createWriter(d) {
     switch (err.code) {
       case "rev":
         // The draft changed under the page. Take the new one; what was typed stays in its box and goes out again with "Apply again".
-        if (err.draft !== undefined) d.onDraft(err.draft);
-        else await d.reload();
-        prune();
+        if (err.draft !== undefined) call(d.onDraft, err.draft);
+        else await callAsync(d.reload);
+        call(prune);
         refuse(entries, d.revconflict());
-        if (d.onConflict) d.onConflict();
+        call(d.onConflict);
         return;
       case "busy":
         refuse(entries, { text: err.message || d.say("busy") });
@@ -267,7 +289,7 @@ export function createWriter(d) {
       case "reference": {
         const text = err.code === "reference" ? d.say("reference") : err.message;
         const path = ops[at] && ops[at].path;
-        if (path && bad) d.fieldError(bad.step, path, text);
+        if (path && bad) call(d.fieldError, bad.step, path, text);
         else setFailure({ text });
         // The other changes of the request are not at fault: the ones that stand alone go out again.
         const rest = entries.filter((e, i) => i !== from[at] && isValueOp(e.op));
@@ -277,12 +299,12 @@ export function createWriter(d) {
         return;
       }
       case "yaml":
-        if (bad && bad.step) d.yamlError(bad.step, { line: err.line, message: err.message });
+        if (bad && bad.step) call(d.yamlError, bad.step, { line: err.line, message: err.message });
         else setFailure({ text: err.message });
         return;
       case "secret_needed": {
         const step = (named && bad && bad.step) || (entries.find((e) => e.step) || {}).step || null;
-        const known = d.demandable(err.paths || [], step);
+        const known = call(d.demandable, err.paths || [], step) || [];
         if (!known.length) {
           setFailure({ text: d.say("secretAgain") });
           return;
@@ -293,7 +315,7 @@ export function createWriter(d) {
       case "readonly":
         // The batch is not lost: it waits for "Apply again", which is refused again for as long as the program cannot write.
         refuse(entries, { text: d.say("readonly", { reason: becauseOf(err.reason) }) });
-        if (d.refreshStatus) await d.refreshStatus();
+        await callAsync(d.refreshStatus);
         return;
       default:
         refuse(entries, { text: err.unreachable ? d.say("notAnswering") : err.message });
@@ -337,7 +359,7 @@ export function createWriter(d) {
     }
     entries.forEach((e, i) => h.entries.set(e.op.path ? keyOf(e.step || id, e.op.path) : "op" + i, e));
     for (const p of paths) h.needed.set(keyOf(id, p), innerPath(id, p));
-    d.hold(pathsOf(h), true, id);
+    call(d.hold, pathsOf(h), true, id);
     changed();
   }
 
@@ -345,7 +367,7 @@ export function createWriter(d) {
     if (!holds.has(stepKey(h.step))) return;
     const shown = pathsOf(h);
     holds.delete(stepKey(h.step));
-    d.hold(shown, false, h.step);
+    call(d.hold, shown, false, h.step);
     changed();
   }
 

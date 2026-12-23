@@ -18,6 +18,7 @@ h.check(area, name, ok, detail) records one result.
 """
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -1049,9 +1050,16 @@ def pipeline_keys(h, size):
             ok("a moved step has Revert step", appears(revert, 4000))
             revert.focus()
             page.keyboard.press("Enter")
-            until(page, "!document.querySelector('.ui-editor-foot .btn-quiet:not(.ui-delete)')", 4000)
-            page.wait_for_timeout(300)
-            ok("Revert step puts focus on the editor's heading or the step's row", page.evaluate("document.activeElement && document.activeElement.matches('.ui-editor-head h2, .ui-step-btn')"), page.evaluate("document.activeElement && document.activeElement.outerHTML.slice(0, 60)"))
+            try:
+                revert.wait_for(state="detached", timeout=4000)
+                reverted = True
+            except Exception as err:
+                if type(err).__name__ != "TimeoutError":
+                    raise
+                reverted = False
+            ok("Revert step takes its button away once the step is back", reverted)
+            focused = until(page, "document.activeElement && document.activeElement.matches('.ui-editor-head h2, .ui-step-btn')", 3000)
+            ok("Revert step puts focus on the editor's heading or the step's row", focused, page.evaluate("document.activeElement && document.activeElement.outerHTML.slice(0, 60)"))
             clear(page, "Revert step")
             to_list(page)
             ok("the step is back in its place", "Webhook" in page.locator(".ui-step-btn").nth(0).inner_text())
@@ -1081,7 +1089,8 @@ def pipeline_keys(h, size):
               const root = getComputedStyle(document.documentElement);
               return [parseFloat(root.scrollPaddingTop) - stuck(document.querySelector('.ui-topbar')), parseFloat(root.scrollPaddingBottom) - stuck(document.querySelector('.ui-tabbar'))];
             }""")
-            ok("a focused control is scrolled clear of the bars that stick (top bar, tab bar)", min(room) >= 0, str(room))
+            # A value that is missing (NaN, shown as null) is a failure: min() would skip it.
+            ok("a focused control is scrolled clear of the bars that stick (top bar, tab bar)", len(room) == 2 and all(isinstance(v, (int, float)) and math.isfinite(v) and v >= 0 for v in room), str(room))
             # Delete: focus goes to a step of the list, then to Add step when none is left.
             for left in (2, 1):
                 delete = page.get_by_role("button", name="Delete step")
@@ -1435,6 +1444,8 @@ def check_messages(h):
                 finally:
                     listing.close()
                 wrong = [f"{step}: {name_!r} is {titles.get(step)!r} in the list" for step, name_ in named if titles.get(step) != name_]
+                lost = [step for step, _ in named if step not in titles]
+                o.check("the Pipeline list gave the titles of the steps", bool(titles) and bool(named) and not lost, f"{len(titles)} titles, {len(named)} rows, not found: {lost[:3]}")
                 o.check("a trace row names its step as the Pipeline list does", bool(named) and not wrong, "; ".join(wrong[:3]))
                 if o.phone:
                     o.check("on a phone the message replaces the list", not o.page.locator(".m-list").is_visible() and o.page.get_by_role("button", name="Messages").is_visible())
@@ -1448,6 +1459,13 @@ def check_messages(h):
                 o.check("a message from a ground station says so", "ground station" in o.page.locator(".m-panel .ui-facts").inner_text())
                 open_row(o, "N00002")
                 o.check("a filtered message gives its reason", o.page.locator('.m-panel li[data-result="filtered"] .ui-trace-detail').count() >= 1)
+                # The mark in the open message names the step as the trace row does: "at step N", a dot, the title.
+                said = o.page.evaluate("""() => {
+                  const at = document.querySelector('.m-panel .a-tracehead .ui-mark-at');
+                  const row = document.querySelector('.m-panel li[data-result="filtered"] .ui-trace-name');
+                  return at && row ? [at.textContent, row.textContent] : null;
+                }""")
+                o.check("the open message's mark says at step N, a dot and the step's title", bool(said) and bool(said[1]) and bool(re.fullmatch(r"at step \d+ \u00b7 " + re.escape(said[1]), said[0])), str(said))
                 open_row(o, "N00007")
                 o.check("a failed lookup has the same row with the word Failed and its text", o.page.locator('.m-panel li[data-step="s3"][data-result="failed"]').count() == 1 and "Failed" in o.page.locator('.m-panel li[data-step="s3"]').inner_text())
                 if o.phone:
@@ -1615,14 +1633,14 @@ def check_refused(h):
             if not need(h, area, f"{status}: the sentence is drawn", in_main(page, sentence).first, 10000):
                 continue
             h.check(area, f"{status}: the loading skeleton is not left on screen", page.locator(".a-wait").is_hidden())
-            h.check(area, f"{status}: the page says what is wrong and offers 'Try now'", page.get_by_role("button", name="Try now").is_visible())
+            h.check(area, f"{status}: the page says what is wrong and offers 'Try again', the words of its sentence", page.get_by_role("button", name="Try again", exact=True).is_visible())
             h.check(area, f"{status}: nothing says the program is not answering", "not answering" not in page.locator("#page-state").inner_text())
             h.shot(page, f"refused-{status}")
-            # The refusal ends: Try now asks again at once, and the page carries on.
+            # The refusal ends: Try again asks at once, and the page carries on.
             page.unroute("**/api/session", refuse)
-            page.get_by_role("button", name="Try now").click()
+            page.get_by_role("button", name="Try again", exact=True).click()
             gone = until(page, "document.querySelectorAll('#page-state .notice').length === 0", 10000)
-            h.check(area, f"{status}: Try now asks again at once, and the notice goes when the program answers", gone)
+            h.check(area, f"{status}: Try again asks at once, and the notice goes when the program answers", gone)
 
 
 OBSERVE_JS = """

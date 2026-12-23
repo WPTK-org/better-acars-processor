@@ -479,3 +479,63 @@ test("a change that is on its way is listed as unsent until its answer is in", a
   assert.deepEqual(seenWhileFlying, ["typed"]);
   assert.deepEqual(w.unsent("s1"), []);
 });
+
+test("a conflict whose onConflict throws refuses every entry once, and the page's error is only logged", async () => {
+  const boom = new Error("drawing broke");
+  const { w, log } = rig(["s1"], [new ApiError(409, "rev", "changed", { draft: { rev: "r9" } })], {
+    onConflict: () => {
+      throw boom;
+    },
+  });
+  w.edit([set(0, "A", "one"), set(0, "B", "two")], { step: "s1" });
+  await w.flush();
+  assert.equal(w.refused.length, 2);
+  assert.deepEqual(log.logged, [boom]);
+  assert.equal(w.failure.text, "Apply again.");
+});
+
+test("a conflict whose onDraft throws refuses every entry once", async () => {
+  const boom = new Error("drawing broke");
+  const { w, log } = rig(["s1"], [new ApiError(409, "rev", "changed", { draft: { rev: "r9" } })], {
+    onDraft: () => {
+      throw boom;
+    },
+  });
+  w.edit([set(0, "A", "one"), set(0, "B", "two")], { step: "s1" });
+  await w.flush();
+  assert.equal(w.refused.length, 2);
+  assert.deepEqual(log.logged, [boom]);
+});
+
+test("refusing the same entries twice keeps each once", async () => {
+  const { w, calls } = rig(["s1"], [new ApiError(409, "busy", "busy")]);
+  w.edit([set(0, "A", "one")], { step: "s1" });
+  await w.flush();
+  assert.equal(w.refused.length, 1);
+  await w.reapply();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].ops.length, 1);
+});
+
+test("changes to a gone step do not drop the Apply again notice while edits are refused", async () => {
+  const { w, state } = rig(["s1", "s2"], [new ApiError(409, "readonly", "no", { reason: "x" })]);
+  w.edit([set(0, "A", "kept")], { step: "s1" });
+  await w.flush();
+  assert.equal(w.refused.length, 1);
+  w.edit([set(1, "A", "lost")], { step: "s2" });
+  state.view = makeView(["s1"]);
+  await w.flush();
+  assert.equal(w.refused.length, 1);
+  assert.equal(w.failure.reapply, true);
+  assert.match(w.failure.text, /Editing is off/);
+  assert.match(w.failure.text, /1 gone/);
+});
+
+test("the gone-step notice alone has no Apply again when nothing is refused", async () => {
+  const { w, state } = rig(["s1", "s2"]);
+  w.edit([set(1, "A", "lost")], { step: "s2" });
+  state.view = makeView(["s1"]);
+  await w.flush();
+  assert.equal(w.failure.text, "1 gone");
+  assert.ok(!w.failure.reapply);
+});

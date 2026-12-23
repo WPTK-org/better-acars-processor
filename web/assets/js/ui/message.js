@@ -32,10 +32,12 @@ let tables = null; // the place of each step in the running and the draft list (
 export function setStepTables(t) {
   tables = t;
 }
+/** The step tables the marks are drawn from now. */
+export const stepTablesNow = () => tables;
 
 /**
  * The mark for a record's outcome. which is "running" or "draft"; o.at false leaves out "at step N" for a filtered
- * outcome (o.stepTitle adds the step's title after it). A filtered outcome names the step it was filtered at, and checks that were not made are said in brackets.
+ * outcome (o.stepTitle shows the step's title after it where there is room: the detail panel; a table cell reads it out only). A filtered outcome names the step it was filtered at, and checks that were not made are said in brackets.
  */
 export function outcomeMark(m, which = "running", o = {}) {
   const out = which === "draft" ? (m.draft ? m.draft.outcome : null) : m.outcome;
@@ -240,7 +242,7 @@ export function traces(m, o = {}) {
       "div",
       { class: "a-tracehead" + (cls ? " " + cls : "") },
       h("h3", null, title),
-      outcomeMark(m, which, { at: false }),
+      outcomeMark(m, which, { stepTitle: true }),
       which === "draft" ? changeMark(m) : null,
       which === "running" && m.tookMs != null ? h("span", { class: "caption" }, "Took " + fmtMs(m.tookMs)) : null,
     );
@@ -270,7 +272,7 @@ export function traces(m, o = {}) {
       h(
         "details",
         { class: "a-other" },
-        h("summary", null, h("span", { class: "a-other-label" }, "Show draft trace"), outcomeMark(m, "draft"), changeMark(m)),
+        h("summary", null, h("span", { class: "a-other-label" }, "Show draft trace"), outcomeMark(m, "draft", { stepTitle: true }), changeMark(m)),
         head("Draft trace", "draft"),
         list("draft", m.draft.rows),
       ),
