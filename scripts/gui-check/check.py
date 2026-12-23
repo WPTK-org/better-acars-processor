@@ -1117,8 +1117,13 @@ def pipeline_keys(h, size):
             ok("nothing was saved for the refused reference", not draft.exists() or "MADE_UP_VAR" not in draft.read_text(encoding="utf-8"))
             page.unroute("**/api/draft/ops")
             box.fill("http://127.0.0.1:9/typed")
+            right_after = error.count()
             box.blur()
-            ok("a plain value replaces it and is saved", file_has(draft, "127.0.0.1:9/typed") and error.count() == 0)
+            saved = file_has(draft, "127.0.0.1:9/typed")
+            count_now = error.count()
+            seen = error.first.evaluate("e => e.parentElement.outerHTML.slice(0, 400)") if count_now else ""
+            ok("typing over a refused value takes its error away at once", right_after == 0, f"{right_after} errors shown")
+            ok("a plain value replaces it and is saved", saved and count_now == 0, f"saved {saved}, errors shown right after typing {right_after}, now {count_now}: {seen}")
             # The program stops while a value is typed: the value stays, and the page offers to apply it again.
             # The saved address is stored and shown as Set; Replace opens the box again.
             page.get_by_role("button", name="Replace").first.click()

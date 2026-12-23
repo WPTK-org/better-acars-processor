@@ -223,6 +223,12 @@ function simpleField(f, o) {
       current = f.value;
       emit(wrap, "bap:secret", { field: f, filled: false, ops: r.ops });
     }
+    // Typing over a refused value takes its error away at once, as in every other box.
+    input.addEventListener("input", () => {
+      if (!showing) return;
+      lastInvalid = null;
+      clearError();
+    });
     input.addEventListener("change", () => {
       if (input.value === "") {
         takeBack();
