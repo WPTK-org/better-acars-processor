@@ -43,7 +43,9 @@ export function askPassword(o) {
       h("div", { class: "field" }, h("label", { for: id }, w.label), input, error),
       h("div", { class: "ui-dialog-actions" }, cancel, save),
     );
-    const dlg = h("dialog", { class: "overlay ui-dialog ui-password", "aria-labelledby": tid }, h("h2", { id: tid }, w.title), h("p", null, o.text), o.setting ? h("p", { class: "muted" }, o.setting) : null, form);
+    // The sentence and the setting are what the dialog is about: a screen reader reads them with its title.
+    const said = [h("p", { id: tid + "-text" }, o.text), o.setting ? h("p", { class: "muted", id: tid + "-setting" }, o.setting) : null].filter(Boolean);
+    const dlg = h("dialog", { class: "overlay ui-dialog ui-password", "aria-labelledby": tid, "aria-describedby": said.map((n) => n.getAttribute("id")).join(" ") }, h("h2", { id: tid }, w.title), ...said, form);
     cancel.addEventListener("click", () => dlg.close("cancel"));
     input.addEventListener("input", () => say(""));
     form.addEventListener("submit", (event) => {

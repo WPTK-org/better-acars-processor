@@ -218,10 +218,11 @@ export function createWriter(d) {
   }
 
   /** Changes that were dropped (a step that is gone, a running config that changed). Refused changes still wait: their notice keeps Apply again and says both. */
-  function noteGone(gone) {
+  // keep: a notice that is on screen belongs to this batch (a request that failed): the sentence is added to it. Else it replaces it.
+  function noteGone(gone, keep = refused.length > 0) {
     // The refusal's own words are kept apart, so a second batch that is gone does not say it twice.
     const base = failure && (failure.base !== undefined ? failure.base : failure.text);
-    if (refused.length && base) setFailure({ ...failure, base, text: base + " " + gone, reapply: true });
+    if (keep && base) setFailure({ ...failure, base, text: base + " " + gone, reapply: refused.length > 0 ? true : failure.reapply });
     else setFailure({ text: gone });
   }
 
@@ -256,8 +257,9 @@ export function createWriter(d) {
     const { ops, from, skipped } = resolveBatch(entries, d.view());
     const dropped = [stale.length ? staleWords(stale) : "", skipped ? d.say("stepGone", { n: skipped }) : ""].filter(Boolean).join(" ");
     if (!ops.length) {
+      // Nothing is left to send: what the caller wanted done was not done.
       if (dropped) noteGone(dropped);
-      return true;
+      return !dropped;
     }
     busy++;
     flying = entries;
@@ -278,13 +280,16 @@ export function createWriter(d) {
       answer = await d.api(d.rev(), ops, Object.keys(opts).length ? opts : undefined);
     } catch (err) {
       done();
+      let went = false;
       try {
         // A retry with the password that went through is this batch's answer.
-        return (await onError(err, entries, ops, from, o, ask)) === true;
+        went = (await onError(err, entries, ops, from, o, ask)) === true;
       } catch (inner) {
         refuse(entries, { text: inner && inner.message ? inner.message : d.say("saveFailed") });
       }
-      return false;
+      // What was left out of this batch is said however the request ended.
+      if (dropped) noteGone(dropped, true);
+      return went;
     } finally {
       done();
     }
@@ -331,6 +336,9 @@ export function createWriter(d) {
     else changed();
   }
 
+  // The setting a refusal is about: for "exists" the program names it (a database switched on or a step inserted is refused for its file name, not for the op that carries it).
+  const pathOf = (err, op) => (err.code === "exists" && Array.isArray(err.path) ? err.path : op && op.path);
+
   async function onError(err, entries, ops, from, o, asked) {
     if (!(err instanceof ApiError)) {
       refuse(entries, { text: err && err.message ? err.message : d.say("saveFailed") });
@@ -344,7 +352,7 @@ export function createWriter(d) {
     // cannot ask. A refusal of the second request is handled like a first one, except a wrong password, which asks again.
     const asking = !asked && d.confirm && !(o && o.keepalive) && (err.code === "reference" || err.code === "exists");
     if (asking || (asked && err.code === "password")) {
-      const q = asking ? { code: err.code, message: err.code === "reference" ? d.say("reference") : err.message, bad: named ? bad : null, path: named && ops[at] ? ops[at].path : undefined } : asked;
+      const q = asking ? { code: err.code, message: err.code === "reference" ? d.say("reference") : err.message, bad: named ? bad : null, path: named ? pathOf(err, ops[at]) : undefined } : asked;
       const went = await retry(entries, o, q, asking ? "" : err.message || "");
       if (went !== null) return went;
       // No password: the refusal as it was, with the program's sentence.
@@ -372,7 +380,7 @@ export function createWriter(d) {
       case "outside_folder":
       case "reference":
       case "exists":
-        refusal(err.code === "reference" ? d.say("reference") : err.message, entries, bad, ops[at] && ops[at].path);
+        refusal(err.code === "reference" ? d.say("reference") : err.message, entries, bad, pathOf(err, ops[at]));
         return;
       case "yaml":
         if (bad && bad.step) call(d.yamlError, bad.step, { line: err.line, message: err.message });
@@ -538,6 +546,8 @@ export function createWriter(d) {
    * with the page, as any change typed in the last moment is).
    */
   function leave() {
+    // shortcut: a batch that waits behind the password dialog (retry) is lost when the tab closes: the page cannot ask a
+    // question while it is closing, and sending it without the password would be refused again. Upgrade if a closing page should keep it.
     timers.clear(timer);
     timer = null;
     if (!pending.length) return chain;

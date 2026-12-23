@@ -931,3 +931,85 @@ test("a change typed into a form that is older than the page's config carries th
   assert.deepEqual(calls.map((c) => c.ops.map((o) => o.path[3])), [["B"]]);
   assert.match(w.failure.text, /A in step s1/);
 });
+
+// ---------- Review of the stale-edit rules ----------
+
+test("a list item typed into before another tab applied is dropped, and the run says it did not go out", async () => {
+  // A receiver is addressed by its place in a list: under the new running config the same place can be another row.
+  const { w, calls, state } = rig([], [], { describe: (op) => op.path.join(".") });
+  state.base = "b1";
+  const typed = { op: "set", path: ["Digest", "Send", "Email", 1, "To"], value: "made-up@example.test" };
+  assert.equal(await w.run([typed], { base: "b0" }), false);
+  assert.equal(calls.length, 0, "nothing went out");
+  assert.match(w.failure.text, /Digest\.Send\.Email\.1\.To/);
+  // One drawn from the new config goes out.
+  assert.equal(await w.run([typed], { base: "b1" }), true);
+  assert.equal(calls.length, 1);
+});
+
+test("a step inserted from a stale page is not reported as written: the caller must not select it", async () => {
+  const { w, calls, state } = rig(["s1"], [], { describe: (op) => "insert at " + op.index });
+  state.base = "b1";
+  assert.equal(await w.run([{ op: "insertStep", index: 1, step: {} }], { base: "b0" }), false);
+  assert.equal(calls.length, 0);
+  assert.equal(w.failure.text, "The running config changed, so this was not saved: insert at 1.");
+});
+
+test("a step that is gone makes the run report it did not go out", async () => {
+  const { w } = rig(["s1"]);
+  assert.equal(await w.run([set(0, "A", 1)], { step: "s9" }), false);
+  assert.equal(w.failure.text, "1 gone");
+});
+
+test("what was left out as stale is said when the request with the fresh entries is refused as a conflict", async () => {
+  const { w, calls, state } = rig(["s1", "s2"], [new ApiError(409, "rev", "changed", { draft: { rev: "r9" } })]);
+  w.edit([set(0, "A", 1)], { step: "s1" });
+  state.base = "b1";
+  w.edit([set(1, "B", 2)], { step: "s2" });
+  await w.flush();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].ops.map((o) => o.path[3]), ["B"]);
+  assert.equal(w.failure.reapply, true, "the fresh change waits for Apply again");
+  assert.match(w.failure.text, /Apply again\./);
+  assert.match(w.failure.text, /The running config changed, so this was not saved: A in step s1\./);
+});
+
+test("what was left out as stale is said when the request with the fresh entries fails for another reason", async () => {
+  const { w, state, log } = rig(["s1", "s2"], [new ApiError(422, "yaml", "Bad YAML", { index: 0 })]);
+  w.edit([set(0, "A", 1)], { step: "s1" });
+  state.base = "b1";
+  w.edit([set(1, "B", 2)], { step: "s2" });
+  await w.flush();
+  assert.equal(log.yamlErrors[0].message, "Bad YAML");
+  assert.match(w.failure.text, /A in step s1/);
+});
+
+test("what was left out as stale is said once the retry with the password went through too", async () => {
+  const r = asking([PW], [refusal("exists", "That file exists already.", 0)], ["s1", "s2"]);
+  r.state.base = "b0";
+  r.w.edit([hook(0, "x")], { step: "s1" });
+  r.state.base = "b1";
+  r.w.edit([hook(1, "y")], { step: "s2" });
+  await r.w.flush();
+  assert.equal(r.calls.length, 2);
+  assert.equal(r.w.failure.text, "The running config changed, so this was not saved: URL in step s1.");
+});
+
+test("a refusal that says which setting it is about is shown under that setting, not under the op that carried it", async () => {
+  const named = ["Steps", 4, "Annotate", "Watchlist", "URL"];
+  const err = new ApiError(422, "exists", "That file exists already.", { index: 0, path: named });
+  const { w, log } = rig(["s1"], [err]);
+  w.edit([set(0, "A", 1)], { step: "s1" });
+  await w.flush();
+  assert.deepEqual(log.fieldErrors, [{ step: "s1", path: named, message: "That file exists already." }]);
+});
+
+test("the dialog is asked about the setting the refusal names", async () => {
+  const named = ["Steps", 4, "Annotate", "Watchlist", "URL"];
+  const err = new ApiError(422, "exists", "That file exists already.", { index: 0, path: named });
+  const asked = [];
+  const { w } = rig(["s1"], [err], { confirm: (q) => (asked.push(q), null) });
+  w.edit([set(0, "A", 1)], { step: "s1" });
+  await w.flush();
+  assert.deepEqual(asked[0].path, named);
+});

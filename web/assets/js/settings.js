@@ -47,10 +47,16 @@ const held = new Map(); // dotted path -> sentence: a typed value that is not va
 const fromProgram = new Map(); // dotted path -> sentence from the program for the last refused change
 const shown = new Set(); // dotted paths that carry a sentence of a check across settings
 const stale = new Set(); // dotted paths of items to draw again when focus leaves them
+const drawnRev = new Map(); // item path -> the running config's rev the item's form was drawn from: what is typed in it was made under that rev
 let owed = false; // the whole page is to be drawn again when the person is done typing
 let drawnWith = { status: false, readonly: "" }; // what the page was drawn from, for what the program says about itself
 
 const dot = (path) => path.join(".");
+/** The running rev the form of the setting at `path` was drawn from (a list item such as a receiver is addressed by its place in the list). */
+const baseOf = (path) => {
+  const item = itemFor(path);
+  return (item && drawnRev.get(item.path)) || cfg.running.rev;
+};
 const status = () => store.getState().status;
 const offline = () => !store.getState().answering;
 const readonlyReason = () => {
@@ -146,7 +152,7 @@ function onOps(e) {
   const moved = !!field.sendsto && JSON.stringify(value) !== JSON.stringify(field.value);
   // Only a secret that is stored (shown as "Set") has to be entered again, and not the one being typed now.
   const stored = moved ? blockSecrets(field).filter((p) => dot(p) !== key) : [];
-  writer.change(ops, { secret, field: { path: field.path, sendsto: !!field.sendsto, moved, stored } });
+  writer.change(ops, { secret, base: baseOf(field.path), field: { path: field.path, sendsto: !!field.sendsto, moved, stored } });
 }
 
 /** Focus goes into a setting only when it was in it or nowhere: a person who moved on is not pulled back. */
@@ -166,7 +172,7 @@ function onSecret(e) {
   const { field, filled, ops } = e.detail;
   if (filled) return;
   // A secret that was entered again for a held change never went out; one that did is taken back.
-  if (!writer.secretCleared(field.path) && ops) writer.edit(ops, { immediate: true });
+  if (!writer.secretCleared(field.path) && ops) writer.edit(ops, { immediate: true, base: baseOf(field.path) });
 }
 
 /**
@@ -174,7 +180,7 @@ function onSecret(e) {
  * the button that was pressed is in it) and the words are said; when they did not, the box stays as it is and the notice speaks.
  */
 async function runNow(ops, path, words) {
-  const ok = await writer.run(ops);
+  const ok = await writer.run(ops, { base: baseOf(path) });
   if (!ok || writer.failure) return;
   const item = itemFor(path);
   if (item && stale.has(item.path)) redrawItem(item, true);
@@ -345,6 +351,7 @@ function redrawItem(item, focus, next) {
   if (!el) return;
   if (part.zone) ui.zone = part.zone;
   old.replaceWith(el);
+  drawnRev.set(item.path, cfg.running.rev);
   stale.delete(item.path);
   applyDependencies();
   if (focus && had) focusIn(el);
@@ -493,6 +500,8 @@ function draw() {
   setModel(makeModel());
   wraps.clear();
   stale.clear();
+  drawnRev.clear();
+  for (const g of model.groups) for (const i of g.items) drawnRev.set(i.path, cfg.running.rev);
   const parts = [];
   const device = themeChoice(labels);
   if (device) parts.push({ id: "device", title: W().device.title, el: group("device", W().device.title, device) });

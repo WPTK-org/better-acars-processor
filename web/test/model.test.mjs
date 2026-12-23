@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { MARKS, word } from "../assets/js/ui/core.js";
 import {
-  OUTCOME_STATES, filteredAt, ROW_RESULTS, differs, filterReason, humanize, matches, messagesView, outcomeOptions, recordRow, stepPosition, traceRow, traceTitle, uncheckedWords, upsert,
+  OUTCOME_STATES, filteredAt, ROW_RESULTS, differs, filterReason, humanize, matches, messagesView, outcomeOptions, opStepNumber, recordRow, stepPosition, traceRow, traceTitle, uncheckedWords, upsert,
   KINDS, CONDITION_SETTINGS, conditionSummary, countsView, fieldsFor, modulesOf, moduleDef, newStepValue, opsForChange, positionOf, stepBlocks, stepSummary, stepTables, stepsView, valueNote, validators,
   applyOpIn, mapDiff, secretBox, stepTitle, titleIn, valueParts, valueText, moduleWords,
 } from "../assets/js/model.js";
@@ -530,4 +530,12 @@ test("a step that is no longer in the config keeps the name the program sent", (
   assert.equal(titleIn(tables, "draft", "s9", "Filter conditions"), "Filter conditions");
   assert.equal(titleIn(null, "running", "s1", "Filter conditions"), "Filter conditions", "without the tables too");
   assert.equal(titleIn(stepTables(titleConfig), "running", "s1", "Filter conditions"), "Filter conditions", "tables made without the words");
+});
+
+test("opStepNumber is the number the op was made for, from its path or its index", () => {
+  assert.equal(opStepNumber({ op: "set", path: ["Steps", 2, "A"] }), 3);
+  assert.equal(opStepNumber({ op: "moveStep", from: 4, to: 0 }), 5);
+  assert.equal(opStepNumber({ op: "deleteStep", index: 0 }), 1);
+  assert.equal(opStepNumber({ op: "insertStep", index: 6 }), 7);
+  assert.equal(opStepNumber({ op: "set", path: ["Digest", "Send"] }), 0);
 });

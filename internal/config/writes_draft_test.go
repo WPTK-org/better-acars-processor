@@ -31,7 +31,7 @@ func TestConfirmedFileStaysConfirmedInItsDraft(t *testing.T) {
 
 	// An unrelated edit after the confirmed file passes without the password.
 	other := []any{"Steps", 0, "Send", "JSONLines", "Delay"}
-	if _, err := set(draft, other, "5m", false); errors.As(err, &exists) {
+	if _, err := set(draft, other, "5m", false); err != nil {
 		t.Errorf("an unrelated edit after a confirmed file: %v", err)
 	}
 	// The setting set again to the same file is no news.
@@ -59,7 +59,7 @@ func TestConfirmedFileStaysConfirmedInItsDraft(t *testing.T) {
 	}
 	// A draft the owner made by hand counts.
 	hand := configWith(t, path, "credentials.txt")
-	if _, err := ApplyOpsConfirmed(running, hand, nil, []Op{{Op: "set", Path: other, Value: "5m"}}, dir, false); errors.As(err, &exists) {
+	if _, err := ApplyOpsConfirmed(running, hand, nil, []Op{{Op: "set", Path: other, Value: "5m"}}, dir, false); err != nil {
 		t.Errorf("a hand-made draft: %v", err)
 	}
 }

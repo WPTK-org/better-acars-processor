@@ -10,7 +10,7 @@ import { api } from "./api.js";
 import { heldProblems, pathInfo } from "./draftmodel.js";
 import { becauseOf } from "./format.js";
 import { choosesGroups, savedPosition, testRev } from "./llmmodel.js";
-import { newStepValue, same, stepPosition, stepsView } from "./model.js";
+import { newStepValue, opStepNumber, same, stepsView } from "./model.js";
 import { createWriter } from "./opqueue.js";
 import { createPress } from "./press.js";
 import { ready } from "./shell.js";
@@ -92,13 +92,19 @@ const refreshStatus = () => store.refreshStatus({ timeoutMs: 4000 }).catch(() =>
 /** The setting a change is about, in the form's words and with its step's title: "Address in step 2 (Send to Webhook)". */
 function settingWords(step, path) {
   const title = view.byId[step] ? view.byId[step].title : "";
-  return say("inStep", { setting: pathInfo(schema, labels, path).label, n: stepPosition(step) }) + (title ? " (" + title + ")" : "");
+  // The step's place in the page's own list: a step added in the draft (n1) or moved has a place there, and none in the running id.
+  const n = view.byId[step] ? view.byId[step].index + 1 : opStepNumber({ path });
+  return say("inStep", { setting: pathInfo(schema, labels, path).label, n }) + (title ? " (" + title + ")" : "");
 }
 
 /** One change that was not saved, in the form's words: "Address in step 2", or a step's title for a change to the step. */
 function describeChange(op, step) {
-  const n = stepPosition(step || "");
-  if (!Array.isArray(op.path) || op.path[0] !== "Steps") return (view.byId[step] && view.byId[step].title) || say("step", { n });
+  // The number the op was made for: the step id of an entry from an older form can name another step now.
+  const n = opStepNumber(op);
+  if (!Array.isArray(op.path) || op.path[0] !== "Steps") {
+    const here = view.byId[step];
+    return (here && here.index + 1 === n && here.title) || say("step", { n });
+  }
   return say("inStep", { setting: pathInfo(schema, labels, op.path).label, n });
 }
 
@@ -247,7 +253,7 @@ function onRevert(e) {
   bar.refresh();
   // The field counts as reverted once the program has taken the request; a refused one leaves it as it was.
   const settled = typeof e.detail.settled === "function" ? e.detail.settled : () => {};
-  if (!writer.edit([{ op: "revert", path: f.path }], { step, immediate: true })) {
+  if (!writer.edit([{ op: "revert", path: f.path }], { step, immediate: true, base: editorRev })) {
     settled(false);
     writer.flush().then(redrawEditor);
     return;
@@ -264,7 +270,7 @@ function onSecret(e) {
   if (filled) return;
   // A secret that was entered again for a held change never went out; one that did is taken back.
   const step = stepOfEvent(e);
-  if (!writer.secretCleared(field.path, step) && ops) writer.edit(ops, { step, immediate: true });
+  if (!writer.secretCleared(field.path, step) && ops) writer.edit(ops, { step, immediate: true, base: editorRev });
 }
 
 function onRows(e) {
@@ -696,7 +702,7 @@ async function addCondition({ stepId, key, unless }) {
   const prop = schema.$defs.BuiltinFilter.properties[key];
   if (!s || !prop) return;
   const part = unless ? "Unless" : "Builtin";
-  if (!(await writer.run([{ op: "set", path: ["Steps", s.index, "Filter", part, key], value: startValue(prop) }], { step: stepId })) || !ui) return;
+  if (!(await writer.run([{ op: "set", path: ["Steps", s.index, "Filter", part, key], value: startValue(prop) }], { step: stepId, base: editorRev })) || !ui) return;
   redrawEditor();
   const now = view.byId[stepId];
   if (now && ui.ed) ui.ed.focusField(["Steps", now.index, "Filter", part, key]);
@@ -704,7 +710,7 @@ async function addCondition({ stepId, key, unless }) {
 
 async function deleteCondition({ stepId, field }) {
   if (!view.byId[stepId]) return;
-  if (!(await writer.run([{ op: "unset", path: field.path }], { step: stepId })) || !ui) return;
+  if (!(await writer.run([{ op: "unset", path: field.path }], { step: stepId, base: editorRev })) || !ui) return;
   redrawEditor();
   const b = ui.panel.querySelector(".ui-addcond");
   if (b) b.focus();
@@ -714,7 +720,7 @@ async function saveYaml({ stepId, text }) {
   const s = view.byId[stepId];
   if (!s || text === s.yaml) return;
   yamlErrors.delete(stepId);
-  const ok = await writer.run([{ op: "setStepYAML", index: s.index, yaml: text }], { step: stepId });
+  const ok = await writer.run([{ op: "setStepYAML", index: s.index, yaml: text }], { step: stepId, base: editorRev });
   if (ok && ui && !yamlErrors.has(stepId)) redrawEditor();
 }
 

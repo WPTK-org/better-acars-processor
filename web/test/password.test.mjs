@@ -115,3 +115,13 @@ test("the password is in no attribute and no text of the page", async () => {
   d.submit();
   await d.answer;
 });
+
+test("the dialog is described by the sentence and the setting", async () => {
+  const d = open();
+  const ids = d.dlg.getAttribute("aria-describedby").split(" ");
+  assert.equal(ids.length, 2);
+  const texts = ids.map((id) => find(d.dlg, (n) => n.getAttribute("id") === id)[0].textContent);
+  assert.deepEqual(texts, ["That file exists already.", "Path in step 2 (Send to JSON lines)"]);
+  d.cancel.dispatchEvent({ type: "click" });
+  await d.answer;
+});

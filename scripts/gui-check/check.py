@@ -1596,7 +1596,9 @@ def pipeline_keys(h, size):
             box.fill("${MADE_UP_VAR}")
             box.blur()
             # The refusal asks for the password (the dialog's own check is check_password); cancelled, it stands under the box.
-            ok("a refused reference opens the password dialog, and Escape cancels it", appears(page.locator("dialog.ui-password"), 6000) and page.keyboard.press("Escape") is None)
+            ok("a refused reference opens the password dialog", appears(page.locator("dialog.ui-password"), 6000))
+            page.keyboard.press("Escape")
+            ok("Escape cancels the password dialog", poll(lambda: page.locator("dialog.ui-password").count() == 0, 5))
             error = page.locator(".ui-editor .field-error")
             shown = appears(error, 6000)
             text = error.first.inner_text() if shown else ""
@@ -4126,10 +4128,11 @@ def check_password(h):
                 o.check("a label above the box, a Save button and a Cancel button", dlg.get_by_label("Password", exact=True).is_visible() and dlg.get_by_role("button", name="Save").is_visible() and dlg.get_by_role("button", name="Cancel").is_visible())
                 inside = o.page.evaluate("document.activeElement.type === 'password' && !!document.activeElement.closest('dialog.ui-password')")
                 o.check("focus is in the password box", inside)
+                # The box, Cancel and Save: six presses are two full turns. Focus is in the dialog or on the document, never behind it.
                 held = []
                 for _ in range(6):
                     o.page.keyboard.press("Tab")
-                    held.append(o.page.evaluate("!document.activeElement.closest('#main, .ui-topbar, .ui-tabbar, .ui-draftbar')"))
+                    held.append(o.page.evaluate("document.activeElement === document.body || !!document.activeElement.closest('dialog.ui-password')"))
                 o.check("Tab never reaches the page behind the dialog", all(held), str(held))
                 h.audit(area, o.page, o.watch, o.label + " with the dialog open", o.phone, errors_before=len(o.watch.console))
                 h.shot(o.page, f"password-dialog-{o.theme}-{o.size}")
@@ -4144,6 +4147,29 @@ def check_password(h):
                 inside = page.evaluate("(() => { const r = document.querySelector('dialog.ui-password').getBoundingClientRect(); return r.left >= 0 && r.right <= window.innerWidth; })()")
                 h.check(area, "320 px: the dialog fits and nothing scrolls sideways", over <= 1 and inside, f"{over}px")
                 h.shot(page, "password-dialog-320")
+        # 1b. The walk at phone size, on a program of its own: cancel, a wrong password, the right one.
+        phone = None
+        try:
+            phone = second_harness(h, "password-phone", DIALOG_CONFIG, files=DIALOG_FILES, listening=False)
+            phone_draft = phone.program.folder / "config.draft.yaml"
+            with phone.context(size=(375, 700)) as (ctx, watch):
+                page = ctx.new_page()
+                page.goto(phone.base + "/pipeline")
+                page.locator(".ui-steps .ui-step").first.wait_for()
+                open_llm_step(page, True, 2)
+                if ask_for_reference(h, area, page, "phone", "${MADE_UP_PHONE}", "phone"):
+                    password_dialog(page).get_by_role("button", name="Cancel").click()
+                    h.check(area, "phone: Cancel closes the dialog, nothing is written, the sentence is under the setting", poll(lambda: password_dialog(page).count() == 0, 5) and not phone_draft.exists() and appears(in_main(page, REFERENCE_SENTENCE), 4000))
+                if ask_for_reference(h, area, page, "phone", "${MADE_UP_PHONE2}", "phone again"):
+                    password_dialog(page).get_by_label("Password", exact=True).fill(NOT_THE_PASSWORD)
+                    page.keyboard.press("Enter")
+                    h.check(area, "phone: a wrong password says so in the dialog", appears(password_dialog(page).get_by_text("That is not the password."), 8000))
+                    password_dialog(page).get_by_label("Password", exact=True).fill(PASSWORD)
+                    password_dialog(page).get_by_role("button", name="Save").click()
+                    h.check(area, "phone: the right password saves", poll(lambda: password_dialog(page).count() == 0, 8) and file_has(phone_draft, "MADE_UP_PHONE2"))
+        finally:
+            if phone:
+                phone.program.stop()
         # 2. The walk, in light on a desktop: cancel, a wrong password, the right one, an empty box.
         with other.context("light", "desktop") as (ctx, watch):
             page = ctx.new_page()
@@ -4227,8 +4253,13 @@ def check_password(h):
             page = ctx.new_page()
             page.goto(settings.base + "/settings")
             page.get_by_role("heading", name="Settings", exact=True).wait_for()
-            page.get_by_role("switch", name="Save messages").click()
+            switch = page.get_by_role("switch", name="Save messages")
+            switch.click()
             if need(h, "password", "turning the database on when its file exists opens the dialog", password_dialog(page)):
+                password_dialog(page).get_by_role("button", name="Cancel").click()
+                h.check(area, "Cancel leaves the switch off, shows the sentence under it and writes no draft", poll(lambda: password_dialog(page).count() == 0, 5) and not switch.is_checked() and appears(in_main(page, EXISTS_SENTENCE), 4000) and not draft.exists())
+                switch.click()
+            if need(h, "password", "turning the database on again opens the dialog", password_dialog(page)):
                 text = password_dialog(page).inner_text()
                 h.check(area, "with the program's sentence and the setting in the form's words", EXISTS_SENTENCE in text and "Save messages" in text, text)
                 password_dialog(page).get_by_label("Password", exact=True).fill(PASSWORD)
@@ -4238,10 +4269,18 @@ def check_password(h):
     finally:
         if settings:
             settings.program.stop()
-    # 6. A value typed before another tab applied a changed config is not written to the step that took its number.
+    # 6. A value typed before another tab applied a changed config is not written to the step that took its number: once
+    # with Apply again pressed on the notice, once without.
+    check_password_base(h, area, False)
+    check_password_base(h, area, True)
+
+
+def check_password_base(h, area, press_again):
+    """A value typed in a tab that is behind: nothing carrying it is sent, the page says so once, with and without Apply again."""
+    how = "with Apply again" if press_again else "without Apply again"
     base = None
     try:
-        base = second_harness(h, "password-base", BASE_CONFIG, listening=False)
+        base = second_harness(h, "password-base-" + ("again" if press_again else "left"), BASE_CONFIG, listening=False)
         draft = base.program.folder / "config.draft.yaml"
         typed = "http://127.0.0.1:9/typed-in-a-tab-that-is-behind"
         with base.context("light", "desktop") as (ctx_a, watch_a), base.context("light", "desktop") as (ctx_b, _):
@@ -4256,8 +4295,10 @@ def check_password(h):
             box.fill(typed)
             page.keyboard.press("Tab")
             again = page.get_by_role("button", name="Apply again")
-            h.check(area, "a change the program did not get waits for Apply again", appears(again, 8000))
+            h.check(area, f"{how}: a change the program did not get waits for Apply again", appears(again, 8000))
             page.unroute("**/api/draft/ops")
+            sent = []
+            page.on("request", lambda r: sent.append(r.post_data or "") if r.method == "POST" and "/api/draft/ops" in r.url else None)
             _, config = base.api(ctx_b, "/api/config")
             running = config["running"]["rev"]
             moved = ctx_b.request.post(base.base + "/api/draft/ops", data={"rev": running, "ops": [{"op": "moveStep", "from": 2, "to": 0}]})
@@ -4270,15 +4311,18 @@ def check_password(h):
             h.check(area, "the running config changed", changed)
             page.wait_for_timeout(1500)  # the event reaches the first tab
             again = page.get_by_role("button", name="Apply again")
-            if appears(again, 3000):
+            offered = appears(again, 3000)
+            if press_again and offered:
                 again.click()
-            h.check(area, "the first tab says the change was not saved, with the setting and the step", appears(in_main(page, "The running config changed, so this was not saved: Webhook address in step 3."), 8000))
+            notice = in_main(page, "The running config changed, so this was not saved: Webhook address in step 3.")
+            h.check(area, f"{how}: the first tab says the change was not saved, with the setting and the step", appears(notice, 8000), f"Apply again offered: {offered}")
             page.wait_for_timeout(800)
-            h.check(area, "the typed address is in no draft and in no step of the running config", typed not in read_settled(draft) and typed not in read_settled(base.program.folder / "config.yaml"))
+            h.check(area, f"{how}: the notice is on the page once", notice.count() == 1, str(notice.count()))
+            h.check(area, f"{how}: no request of the first tab carried the typed address", not any(typed in body for body in sent), f"{len(sent)} requests")
+            h.check(area, f"{how}: the typed address is in no draft and in no step of the running config", typed not in read_settled(draft) and typed not in read_settled(base.program.folder / "config.yaml"))
     finally:
         if base:
             base.program.stop()
-
 
 
 def refusal(status, code):

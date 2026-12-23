@@ -522,3 +522,20 @@ func TestDraftOpsAnAddressThatMakesAnExistingFileAsksForThePassword(t *testing.T
 		t.Errorf("the existing file is gone: %v", err)
 	}
 }
+
+// Throwing the draft away forgets the confirmed file: the same write without the
+// password is refused again.
+func TestDraftOpsADiscardedDraftForgetsTheConfirmedFile(t *testing.T) {
+	d := confirmEnv(t)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(core.ConfigFilePath), "other-file.txt"), []byte("made up"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ops := `[{"op":"insertStep","index":4,"step":{"Send":{"JSONLines":{"Path":"other-file.txt"}}}}]`
+	wantStatus(t, d.withPassword(goodPassword, ops), http.StatusOK)
+	wantStatus(t, d.do("DELETE", "/api/draft", "{}", withHeader("If-Match", `"`+revText(d.draftText())+`"`)), http.StatusNoContent)
+	w := d.withPassword("", ops)
+	wantStatus(t, w, http.StatusUnprocessableEntity)
+	if answerOf(t, w)["error"] != "exists" {
+		t.Errorf("after the draft was discarded: %s", w.Body)
+	}
+}
