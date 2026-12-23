@@ -22,6 +22,10 @@
 //   running changed an entry remembers the running config's rev it was made under (d.base()); one made under another
 //                   rev is never sent, sent again or released: it is dropped, and the page says which setting was not
 //                   saved, once for the batch (flush, Apply again, a released hold, leave)
+//   password        a refusal "reference" or "exists" asks for the password (d.confirm): the same batch goes out once more
+//                   with it; a wrong one asks again; "slow_down" refuses the batch (it waits for "Apply again"); no password
+//                   is the refusal as it was; the password is a local of that one retry, in no entry and in no later
+//                   request; a request of a page that is closing never asks
 //   held            a change to where an object sends, while it keeps a secret, waits until the secret is entered again;
 //                   a hold belongs to its step (heldPaths), survives a redraw of the editor and a move of the step, is
 //                   dropped with its step (delete, revert, a draft that no longer has it) and stops no draft event
@@ -91,7 +95,10 @@ export function resolveBatch(entries, view) {
 
 /**
  * The writer. d:
- *   api(rev, ops, opts)      sends the request, answers { draft } or throws ApiError (opts.keepalive: the page is closing)
+ *   api(rev, ops, opts)      sends the request, answers { draft } or throws ApiError (opts.keepalive: the page is closing;
+ *                            opts.password: the password for this one request)
+ *   confirm({ code, message, step, path, wrong })   optional: asks for the password; answers it, or null when the person
+ *                            gives none. message is the program's sentence; wrong is set when the last password was refused
  *   rev()                    the draft's rev (the running config's when there is no draft)
  *   base()                   the running config's rev as the page has it (optional: without it no entry is ever stale)
  *   describe(op, step)       the words for one change that was not saved because the running config changed ("Address in
@@ -235,7 +242,8 @@ export function createWriter(d) {
   }
 
   // Never rejects: a request that went wrong is a notice, not a chain that stays broken.
-  async function post(sent, o) {
+  // password: for this one request only, from a retry (below). ask: the question that retry answers.
+  async function post(sent, o, password, ask) {
     if (d.offline()) {
       refuse(sent, { text: d.say("notAnswering") });
       return false;
@@ -264,11 +272,13 @@ export function createWriter(d) {
     };
     let answer;
     try {
-      answer = await d.api(d.rev(), ops, o && o.keepalive ? { keepalive: true } : undefined);
+      const opts = { ...(o && o.keepalive ? { keepalive: true } : {}), ...(password ? { password } : {}) };
+      answer = await d.api(d.rev(), ops, Object.keys(opts).length ? opts : undefined);
     } catch (err) {
       done();
       try {
-        await onError(err, entries, ops, from);
+        // A retry with the password that went through is this batch's answer.
+        return (await onError(err, entries, ops, from, o, ask)) === true;
       } catch (inner) {
         refuse(entries, { text: inner && inner.message ? inner.message : d.say("saveFailed") });
       }
@@ -287,19 +297,63 @@ export function createWriter(d) {
     return true;
   }
 
-  async function onError(err, entries, ops, from) {
+  /**
+   * Asks for the password and sends the batch once more with it. Answers whether it went through, or null when the
+   * person gave none (the refusal then stands as it was). wrong: the program's words for a password it refused.
+   */
+  async function retry(entries, o, q, wrong) {
+    // While the dialog is open the batch is still work that is on its way: its changes stay in their boxes, and the page
+    // takes no draft from elsewhere under them.
+    handed++;
+    flying = entries;
+    changed();
+    let password;
+    try {
+      password = await callAsync(d.confirm, { code: q.code, message: q.message, step: q.bad ? q.bad.step : null, path: q.path, wrong });
+    } finally {
+      handed--;
+      flying = [];
+    }
+    if (typeof password !== "string" || !password) return null;
+    return post(entries, o, password, q);
+  }
+
+  /** An op the program refuses, shown under its setting; the other changes of the request go out again. */
+  function refusal(text, entries, bad, path) {
+    if (path && bad) call(d.fieldError, bad.step, path, text);
+    else setFailure({ text });
+    // The other changes of the request are not at fault: the ones that stand alone go out again.
+    const rest = entries.filter((e) => e !== bad && isValueOp(e.op));
+    if (rest.length && rest.length === entries.length - 1) queue(rest, true);
+    else if (entries.length > 1) refuse(entries.filter((e) => e !== bad), { text: d.say("othersNotSaved") });
+    else changed();
+  }
+
+  async function onError(err, entries, ops, from, o, asked) {
     if (!(err instanceof ApiError)) {
       refuse(entries, { text: err && err.message ? err.message : d.say("saveFailed") });
       return;
     }
     // A refusal that names no op is the whole request's.
     const named = typeof err.index === "number";
-    if (!named && ["op", "outside_folder", "reference", "yaml"].includes(err.code)) {
+    const at = Math.min(Math.max(err.index || 0, 0), ops.length - 1);
+    const bad = entries[from[at]];
+    // The program wants the password for this: ask once, and send the same batch again with it. A page that is closing
+    // cannot ask. A refusal of the second request is handled like a first one, except a wrong password, which asks again.
+    const asking = !asked && d.confirm && !(o && o.keepalive) && (err.code === "reference" || err.code === "exists");
+    if (asking || (asked && err.code === "password")) {
+      const q = asking ? { code: err.code, message: err.code === "reference" ? d.say("reference") : err.message, bad: named ? bad : null, path: named && ops[at] ? ops[at].path : undefined } : asked;
+      const went = await retry(entries, o, q, asking ? "" : err.message || "");
+      if (went !== null) return went;
+      // No password: the refusal as it was, with the program's sentence.
+      if (q.bad) refusal(q.message, entries, q.bad, q.path);
+      else refuse(entries, { text: q.message || d.say("saveFailed") });
+      return;
+    }
+    if (!named && ["op", "outside_folder", "reference", "yaml", "exists"].includes(err.code)) {
       refuse(entries, { text: err.code === "reference" ? d.say("reference") : err.message || d.say("saveFailed") });
       return;
     }
-    const at = Math.min(Math.max(err.index || 0, 0), ops.length - 1);
-    const bad = entries[from[at]];
     switch (err.code) {
       case "rev":
         // The draft changed under the page. Take the new one; what was typed stays in its box and goes out again with "Apply again".
@@ -314,18 +368,10 @@ export function createWriter(d) {
         return;
       case "op":
       case "outside_folder":
-      case "reference": {
-        const text = err.code === "reference" ? d.say("reference") : err.message;
-        const path = ops[at] && ops[at].path;
-        if (path && bad) call(d.fieldError, bad.step, path, text);
-        else setFailure({ text });
-        // The other changes of the request are not at fault: the ones that stand alone go out again.
-        const rest = entries.filter((e, i) => i !== from[at] && isValueOp(e.op));
-        if (rest.length && rest.length === entries.length - 1) queue(rest, true);
-        else if (entries.length > 1) refuse(entries.filter((e, i) => i !== from[at]), { text: d.say("othersNotSaved") });
-        else changed();
+      case "reference":
+      case "exists":
+        refusal(err.code === "reference" ? d.say("reference") : err.message, entries, bad, ops[at] && ops[at].path);
         return;
-      }
       case "yaml":
         if (bad && bad.step) call(d.yamlError, bad.step, { line: err.line, message: err.message });
         else setFailure({ text: err.message });

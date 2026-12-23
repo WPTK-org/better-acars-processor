@@ -17,6 +17,7 @@ import { ready } from "./shell.js";
 import { conditions, fill, loadLabels } from "./store.js";
 import { announce, backButton, empty, h, isPhone, notice, plural, setParams, skeletonRows, skeletonText } from "./ui/core.js";
 import { createLLM } from "./ui/llm.js";
+import { askPassword } from "./ui/password.js";
 import { addStepButton, deletedList, editor, stepList } from "./ui/steps.js";
 
 const shell = await ready;
@@ -87,6 +88,12 @@ let shownFailure = null;
 
 const refreshStatus = () => store.refreshStatus({ timeoutMs: 4000 }).catch(() => {});
 
+/** The setting a change is about, in the form's words and with its step's title: "Address in step 2 (Send to Webhook)". */
+function settingWords(step, path) {
+  const title = view.byId[step] ? view.byId[step].title : "";
+  return say("inStep", { setting: pathInfo(schema, labels, path).label, n: stepPosition(step) }) + (title ? " (" + title + ")" : "");
+}
+
 /** One change that was not saved, in the form's words: "Address in step 2", or a step's title for a change to the step. */
 function describeChange(op, step) {
   const n = stepPosition(step || "");
@@ -99,6 +106,7 @@ const writer = createWriter({
   rev: currentRev,
   base: () => cfg.running.rev,
   describe: describeChange,
+  confirm: ({ message, step, path, wrong }) => askPassword({ text: message, setting: step && path ? settingWords(step, path) : "", wrong, words: (labels.writes || {}).password }),
   view: () => view,
   offline,
   readonly: readonlyReason,

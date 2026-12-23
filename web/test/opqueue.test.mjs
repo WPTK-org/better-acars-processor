@@ -734,3 +734,190 @@ test("with no base() every change is current", async () => {
   await w.flush();
   assert.equal(calls.length, 1);
 });
+
+// ---------- The password ----------
+
+const refusal = (code, message, index) => new ApiError(422, code, message, index === undefined ? {} : { index });
+const hook = (i, value) => ({ op: "set", path: ["Steps", i, "Send", "Webhook", "URL"], value });
+const PW = "made-up-password";
+
+/** A rig whose page answers the dialog with the next of `replies` and remembers what it was asked. */
+function asking(replies, answers, ids) {
+  const asked = [];
+  const r = rig(ids, answers, {
+    confirm: async (q) => {
+      asked.push(q);
+      return replies.shift();
+    },
+  });
+  r.asked = asked;
+  return r;
+}
+
+test("a refusal that wants the password asks, and the same batch goes out again with it", async () => {
+  const r = asking([PW], [refusal("reference", "Program sentence.", 0)]);
+  r.w.edit([hook(0, "${MADE_UP_NAME}")], { step: "s1" });
+  assert.equal(await r.w.flush(), true);
+  assert.equal(r.calls.length, 2);
+  assert.deepEqual(r.calls[1].ops, r.calls[0].ops, "the same batch");
+  assert.equal(r.asked.length, 1);
+  assert.equal(r.asked[0].code, "reference");
+  assert.equal(r.asked[0].message, "Enter the value itself.", "the page's own sentence for a reference");
+  assert.equal(r.asked[0].step, "s1");
+  assert.deepEqual(r.asked[0].path, ["Steps", 0, "Send", "Webhook", "URL"]);
+  assert.equal(r.asked[0].wrong, "");
+  assert.equal(r.log.written.length, 1);
+  assert.equal(r.w.failure, null);
+});
+
+test("the password goes only in the options of the one request that carries it", async () => {
+  const seen = [];
+  const calls = [];
+  const w = createWriter({
+    timers: { set: (f) => ({ f }), clear: () => {} },
+    api: async (rev, ops, opts) => {
+      calls.push(opts);
+      if (calls.length === 1) throw refusal("exists", "That file exists already.", 0);
+      return { draft: { rev: "r2" } };
+    },
+    rev: () => "r1",
+    view: () => makeView(["s1"]),
+    offline: () => false,
+    readonly: () => "",
+    onDraft: () => {},
+    confirm: async () => PW,
+    say: (k) => k,
+    log: (e) => seen.push(e),
+  });
+  w.edit([hook(0, "x")], { step: "s1" });
+  await w.flush();
+  w.edit([hook(0, "y")], { step: "s1" });
+  await w.flush();
+  assert.deepEqual(calls, [undefined, { password: PW }, undefined], "no later request carries it");
+  assert.ok(!JSON.stringify([w.pending, w.refused, w.held, w.failure]).includes(PW), "it is in no entry, no notice");
+  assert.deepEqual(seen, []);
+});
+
+test("no password: the refusal stands as it was, under its setting, and the other changes go out", async () => {
+  const r = asking([null], [refusal("exists", "That file exists already.", 1)]);
+  r.w.edit([set(0, "A", 1), hook(0, "x")], { step: "s1" });
+  await r.w.flush();
+  assert.equal(r.asked.length, 1);
+  assert.deepEqual(r.log.fieldErrors, [{ step: "s1", path: ["Steps", 0, "Send", "Webhook", "URL"], message: "That file exists already." }]);
+  await r.w.flush(); // the timer of the rig does not run: the other change is queued to go out
+  assert.equal(r.calls.length, 2, "the other change went out again");
+  assert.deepEqual(r.calls[1].ops.map((o) => o.path[3]), ["A"]);
+});
+
+test("a reference that is not given the password is refused with the page's sentence under the setting", async () => {
+  const r = asking([null], [refusal("reference", "Program sentence.", 0)]);
+  r.w.edit([hook(0, "${MADE_UP_NAME}")], { step: "s1" });
+  await r.w.flush();
+  assert.equal(r.log.fieldErrors[0].message, "Enter the value itself.");
+  assert.equal(r.calls.length, 1);
+});
+
+test("a wrong password asks again with the program's words, and the right one saves", async () => {
+  const r = asking(["not-it", PW], [refusal("exists", "That file exists already.", 0), new ApiError(403, "password", "That is not the password.")]);
+  r.w.edit([hook(0, "x")], { step: "s1" });
+  assert.equal(await r.w.flush(), true);
+  assert.equal(r.calls.length, 3);
+  assert.deepEqual(r.asked.map((q) => q.wrong), ["", "That is not the password."]);
+  assert.equal(r.asked[1].message, "That file exists already.", "the same question");
+});
+
+test("a wrong password and then cancel leaves the refusal as it was", async () => {
+  const r = asking(["not-it", null], [refusal("exists", "That file exists already.", 0), new ApiError(403, "password", "That is not the password.")]);
+  r.w.edit([hook(0, "x")], { step: "s1" });
+  assert.equal(await r.w.flush(), false);
+  assert.equal(r.calls.length, 2);
+  assert.equal(r.log.fieldErrors[0].message, "That file exists already.");
+});
+
+test("slow_down stops the asking: the batch is refused and waits for Apply again", async () => {
+  const r = asking([PW, PW], [refusal("exists", "That file exists already.", 0), new ApiError(429, "slow_down", "Too many tries. Wait a little and try again.", { retryAfter: 5 })]);
+  r.w.edit([hook(0, "x")], { step: "s1" });
+  assert.equal(await r.w.flush(), false);
+  assert.equal(r.asked.length, 1, "not asked again");
+  assert.equal(r.w.failure.text, "Too many tries. Wait a little and try again.");
+  assert.equal(r.w.failure.reapply, true);
+  assert.equal(r.w.refused.length, 1);
+});
+
+test("a revision conflict on the resend is handled as for a first request", async () => {
+  const r = asking([PW], [refusal("exists", "That file exists already.", 0), new ApiError(409, "rev", "changed", { draft: { rev: "r9" } })]);
+  r.w.edit([hook(0, "x")], { step: "s1" });
+  assert.equal(await r.w.flush(), false);
+  assert.equal(r.asked.length, 1);
+  assert.equal(r.w.failure.reapply, true);
+  assert.equal(r.w.refused.length, 1);
+  assert.equal(r.log.drafts.at(-1).rev, "r9");
+});
+
+test("a field error on the resend is shown under its setting", async () => {
+  const r = asking([PW], [refusal("reference", "x", 0), refusal("op", "That is not a web address.", 0)]);
+  r.w.edit([hook(0, "${A}")], { step: "s1" });
+  await r.w.flush();
+  assert.equal(r.asked.length, 1);
+  assert.equal(r.log.fieldErrors.at(-1).message, "That is not a web address.");
+});
+
+test("an unnamed refusal asks as well, and cancelled it refuses the whole batch", async () => {
+  const r = asking([null], [refusal("exists", "That file exists already.")]);
+  r.w.edit([hook(0, "x")], { step: "s1" });
+  await r.w.flush();
+  assert.equal(r.asked.length, 1);
+  assert.equal(r.asked[0].path, undefined);
+  assert.equal(r.w.failure.text, "That file exists already.");
+  assert.equal(r.w.refused.length, 1);
+});
+
+test("without confirm a refusal behaves as before", async () => {
+  const r = rig(["s1"], [refusal("reference", "Program sentence.", 0)]);
+  r.w.edit([hook(0, "${A}")], { step: "s1" });
+  await r.w.flush();
+  assert.equal(r.calls.length, 1);
+  assert.equal(r.log.fieldErrors[0].message, "Enter the value itself.");
+});
+
+test("a request of a page that is closing never asks", async () => {
+  const r = asking([PW], [refusal("exists", "That file exists already.", 0)]);
+  r.w.edit([hook(0, "x")], { step: "s1" });
+  await r.w.leave();
+  assert.equal(r.asked.length, 0);
+  assert.equal(r.calls.length, 1);
+  assert.equal(r.log.fieldErrors[0].message, "That file exists already.");
+});
+
+test("while the dialog is open the batch counts as work", async () => {
+  let release;
+  const gate = new Promise((res) => (release = res));
+  const seen = [];
+  const r = rig(["s1"], [refusal("exists", "x", 0)], {
+    confirm: async () => {
+      seen.push(r.w.working);
+      return gate;
+    },
+  });
+  r.w.edit([hook(0, "x")], { step: "s1" });
+  const sent = r.w.flush();
+  await new Promise((res) => setTimeout(res, 5));
+  assert.deepEqual(seen, [true]);
+  release(PW);
+  await sent;
+  assert.equal(r.w.working, false);
+});
+
+test("a change made before the running config changed is not sent with the password either", async () => {
+  let reply;
+  const gate = new Promise((res) => (reply = res));
+  const r = rig(["s1"], [refusal("exists", "x", 0)], { confirm: () => gate });
+  r.w.edit([hook(0, "x")], { step: "s1" });
+  const sent = r.w.flush();
+  await new Promise((res) => setTimeout(res, 5));
+  r.state.base = "b1"; // another tab applied while the dialog was open
+  reply(PW);
+  await sent;
+  assert.equal(r.calls.length, 1, "the retry did not go out");
+  assert.match(r.w.failure.text, /URL in step s1/);
+});

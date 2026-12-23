@@ -144,7 +144,11 @@ export const api = {
   config: () => get("/api/config"),
   schema: () => get("/api/schema"),
   // Draft
-  draftOps: (rev, ops, opts) => post("/api/draft/ops", { rev, ops }, opts),
+  // opts.password goes in the body (only when given, for this one request); the rest are the request's options.
+  draftOps: (rev, ops, opts) => {
+    const { password, ...rest } = opts || {};
+    return post("/api/draft/ops", { rev, ops, ...(password ? { password } : {}) }, rest);
+  },
   draftDelete: (rev) => request("DELETE", "/api/draft", undefined, { headers: { "If-Match": rev } }),
   draftCheck: () => post("/api/draft/check", {}),
   // Apply, restore and reload

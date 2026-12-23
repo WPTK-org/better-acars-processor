@@ -14,6 +14,7 @@ import { buildSettings, choiceValue, crossChecks, dependencies, itemEdited, newR
 import { ready } from "./shell.js";
 import { conditions, fill, loadLabels } from "./store.js";
 import { announce, h, icon, notice, setZone, skeletonRows, skeletonText, timeEl } from "./ui/core.js";
+import { askPassword } from "./ui/password.js";
 import { accessGroup, group, programGroups, startGroup, themeChoice } from "./ui/settings.js";
 
 const shell = await ready;
@@ -72,6 +73,7 @@ const writer = createWriter({
   rev: currentRev,
   base: () => cfg.running.rev,
   describe: (op) => (Array.isArray(op.path) ? pathInfo(schema, labels, op.path).label : ""),
+  confirm: ({ message, path, wrong }) => askPassword({ text: message, setting: path ? pathInfo(schema, labels, path).label : "", wrong, words: (labels.writes || {}).password }),
   view: () => ({ steps: [], byId: {}, byRunningId: {} }), // nothing here is addressed by a step's id
   offline,
   readonly: readonlyReason,

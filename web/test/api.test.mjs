@@ -351,3 +351,12 @@ test("a request can ask the browser to finish it after the page is gone", async 
   assert.equal(calls[0].init.keepalive, true);
   assert.equal(calls[1].init.keepalive, undefined);
 });
+
+test("the password goes in the body of a draft write only when given, and is not an option", async () => {
+  const calls = fakeFetch({ body: { draft: null } }, { body: { draft: null } });
+  await api.draftOps("r1", [], { password: "made-up-word", keepalive: true });
+  await api.draftOps("r1", []);
+  assert.deepEqual(JSON.parse(calls[0].init.body), { rev: "r1", ops: [], password: "made-up-word" });
+  assert.equal(calls[0].init.keepalive, true);
+  assert.deepEqual(JSON.parse(calls[1].init.body), { rev: "r1", ops: [] });
+});
