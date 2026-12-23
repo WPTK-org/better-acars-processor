@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -98,12 +99,32 @@ type pipeline struct {
 	// Where finished traces go, nil to keep none. RunID is shown with each.
 	Records *RecordStore
 	RunID   int
+	// Where what each annotator added goes, nil to keep none, and the hash of each
+	// annotator module's options by step, which a replay checks before it uses them.
+	Lines  *Lines
+	hashes []map[string]string
 	// The id of each step, from the run.
 	ids []string
 	// The trace rows of a message that reaches no step, and where each step's
 	// rows begin in them.
 	template []core.TraceRow
 	rows     []stepRows
+}
+
+// withLines has the pipeline hand what its annotators add to lines. It reads the
+// options of the annotators once, here.
+func (p *pipeline) withLines(lines *Lines) {
+	p.Lines = lines
+	if lines == nil {
+		return
+	}
+	p.hashes = make([]map[string]string, len(p.steps))
+	for i := range p.steps {
+		p.hashes[i] = map[string]string{}
+		for _, m := range p.steps[i].Annotate.Modules() {
+			p.hashes[i][m.Name()] = optionsHash(m)
+		}
+	}
 }
 
 // stepRows is where the rows of a step begin in the pipeline's template, -1
@@ -217,6 +238,11 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 			known = append(known, message.Message.Identity())
 		}
 	}
+	// What the annotators add, for the ring and the recording. A line that came
+	// from the database has no number and is not kept.
+	var added Annotations
+	seq := trace.Seq
+	defer func() { p.Lines.Annotated(seq, added) }()
 	seen := message.Seen
 	seen.Read(message.APMessage)
 	// Iterate through each step and execute every filter, annotator
@@ -278,6 +304,9 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 			var rows []core.TraceRow
 			message.APMessage = annotate.AnnotateTraced(p.state, message.APMessage, &rows)
 			p.annotated(trace, stepNum, rows)
+			if p.Lines != nil && seq != 0 {
+				added = p.noteAdded(added, stepNum, rows, message.APMessage)
+			}
 			trace.NoteAircraft(message.APMessage)
 			delete(message.APMessage, core.SeenKey)
 			for field, value := range hashes {
@@ -466,4 +495,130 @@ func (p *pipeline) annotated(trace *core.Trace, n int, rows []core.TraceRow) {
 			trace.Edit(i, func(r *core.TraceRow) { r.Result = core.ResultSkipped })
 		}
 	}
+}
+
+// noteAdded adds to by what the annotators of step n did, from rows and the
+// message they annotated. A module is named as it is, and a second step that
+// runs the same module has its own entry, named with its step.
+// shortcut: a message has no more than one entry per module and step; a replay
+// of a changed step order must match by step id, which the options hash covers.
+func (p *pipeline) noteAdded(by Annotations, n int, rows []core.TraceRow, annotated core.APMessage) Annotations {
+	if by == nil {
+		by = Annotations{}
+	}
+	for _, row := range rows {
+		// A module that failed or did not run added nothing, and a replay must
+		// not take its empty entry for what it added.
+		if row.Skipped || row.Result == core.ResultFailed || row.Result == core.ResultSkipped {
+			continue
+		}
+		name := row.Module
+		if _, taken := by[name]; taken {
+			name += "@" + p.ids[n-1]
+		}
+		fields := make(map[string]any, len(row.Fields))
+		for _, kv := range row.Fields {
+			// The whole value, as a copy: the row holds it cut short, and a later step may
+			// change the message while the entry is what the annotator returned.
+			fields[kv[0]] = deepCopy(annotated[kv[0]])
+		}
+		by[name] = Annotation{Hash: p.hashes[n-1][row.Module], Fields: fields}
+	}
+	return by
+}
+
+// deepCopy is v with every map, slice, array and pointer in it copied, so that
+// a change to v afterwards does not reach the copy.
+func deepCopy(v any) any {
+	if v == nil {
+		return nil
+	}
+	return copyValue(reflect.ValueOf(v), 0).Interface()
+}
+
+// maxCopyDepth is how deep deepCopy goes. A value that refers to itself has no
+// end, and a stack that overflows ends the program, which cannot be recovered.
+const maxCopyDepth = 32
+
+func copyValue(v reflect.Value, depth int) reflect.Value {
+	if depth > maxCopyDepth && refersOn(v) {
+		return tooDeep(v)
+	}
+	switch v.Kind() {
+	case reflect.Map:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.MakeMapWithSize(v.Type(), v.Len())
+		for it := v.MapRange(); it.Next(); {
+			out.SetMapIndex(it.Key(), copyValue(it.Value(), depth+1))
+		}
+		return out
+	case reflect.Slice:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+		for i := range v.Len() {
+			out.Index(i).Set(copyValue(v.Index(i), depth+1))
+		}
+		return out
+	case reflect.Array:
+		out := reflect.New(v.Type()).Elem()
+		for i := range v.Len() {
+			out.Index(i).Set(copyValue(v.Index(i), depth+1))
+		}
+		return out
+	case reflect.Pointer:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.New(v.Type().Elem())
+		out.Elem().Set(copyValue(v.Elem(), depth+1))
+		return out
+	case reflect.Interface:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.New(v.Type()).Elem()
+		out.Set(copyValue(v.Elem(), depth+1))
+		return out
+	case reflect.Struct:
+		out := reflect.New(v.Type()).Elem()
+		out.Set(v)
+		for i := range v.NumField() {
+			if out.Field(i).CanSet() {
+				out.Field(i).Set(copyValue(v.Field(i), depth+1))
+			}
+		}
+		return out
+	}
+	return v
+}
+
+// refersOn reports whether v may lead on to more values, as a map, a slice, a
+// pointer or an interface holding one does; an array or a struct ends at its type.
+func refersOn(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.Map, reflect.Slice, reflect.Pointer:
+		return !v.IsNil()
+	case reflect.Interface:
+		return !v.IsNil() && refersOn(v.Elem())
+	}
+	return false
+}
+
+// tooDeep stands for a value below the depth that is copied: in a place that
+// holds any value, the text of what it is, and in a place of a fixed type, that
+// type's zero value. The text is not the value printed, as fmt follows a map
+// that holds itself until the stack is gone.
+func tooDeep(v reflect.Value) reflect.Value {
+	// A place typed as error, or as any other interface with methods, cannot
+	// hold a text either.
+	if v.Kind() != reflect.Interface || !reflect.TypeFor[string]().AssignableTo(v.Type()) {
+		return reflect.Zero(v.Type())
+	}
+	out := reflect.New(v.Type()).Elem()
+	out.Set(reflect.ValueOf("<" + v.Elem().Type().String() + ", nested too deeply to keep>"))
+	return out
 }

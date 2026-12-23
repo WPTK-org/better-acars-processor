@@ -97,6 +97,14 @@ func (q *MessageQueue) Save(message core.Message) bool {
 // Ingest decodes one line and hands the message to enqueue, q.add or q.addWait.
 // tag is the SourceTag of an ACARS message.
 func Ingest(source, tag string, line []byte, q *MessageQueue, enqueue func(core.APMessageQeueueItem)) {
+	ingest(source, tag, line, q, enqueue, q.Lines.Add)
+}
+
+// ingest is Ingest with the way the line is kept: Lines.Add, or AddUnrecorded
+// for standard input.
+func ingest(source, tag string, line []byte, q *MessageQueue, enqueue func(core.APMessageQeueueItem), keep func([]byte) int64) {
+	// Before anything can drop it: the recording is of what was received.
+	seq := keep(line)
 	message, err := DecodeLine(line)
 	if err != nil {
 		skipLine(source, err.Error())
@@ -119,6 +127,7 @@ func Ingest(source, tag string, line []byte, q *MessageQueue, enqueue func(core.
 		return
 	}
 	item := core.NewItem(message)
+	item.Trace.Seq = seq
 	if config.Active.Forwards() {
 		*message.Row().Raw = string(line)
 	}
