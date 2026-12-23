@@ -185,13 +185,24 @@ export function createWriter(d) {
     }
     busy++;
     changed();
+    // The request counts as running until its answer is in, and no longer while the page draws what the answer says: a
+    // form drawn while a request counts would be drawn switched off, and stay so.
+    let open = true;
+    const done = () => {
+      if (!open) return;
+      open = false;
+      busy--;
+      changed();
+    };
     try {
       const answer = await d.api(d.rev(), ops);
+      done();
       d.onDraft(answer ? answer.draft : null);
       d.onWritten(ops);
       failure = skipped ? { text: d.say("stepGone", { n: skipped }) } : null;
       return true;
     } catch (err) {
+      done();
       try {
         await onError(err, entries, ops, from);
       } catch (inner) {
@@ -199,8 +210,7 @@ export function createWriter(d) {
       }
       return false;
     } finally {
-      busy--;
-      changed();
+      done();
     }
   }
 

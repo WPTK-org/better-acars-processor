@@ -20,7 +20,7 @@ const WORDS = {
 /** A writer over a fake program. answers: a list of what the next requests do (a draft, or an ApiError to throw). */
 function rig(ids = ["s1", "s2", "s3"], answers = []) {
   const calls = [];
-  const log = { drafts: [], fieldErrors: [], yamlErrors: [], holds: [], written: [], reloads: 0 };
+  const log = { drafts: [], fieldErrors: [], yamlErrors: [], holds: [], written: [], busyAtWritten: [], reloads: 0 };
   const state = { rev: "r0", offline: false, readonly: "", view: makeView(ids) };
   const timers = { set: (f) => ({ f }), clear: () => {} };
   const w = createWriter({
@@ -43,7 +43,10 @@ function rig(ids = ["s1", "s2", "s3"], answers = []) {
     reload: async () => {
       log.reloads++;
     },
-    onWritten: (ops) => log.written.push(ops),
+    onWritten: (ops) => {
+      log.written.push(ops);
+      log.busyAtWritten.push(w.busy);
+    },
     onChange: () => {},
     fieldError: (step, path, message) => log.fieldErrors.push({ step, path, message }),
     yamlError: (step, e) => log.yamlErrors.push({ step, ...e }),
@@ -314,4 +317,13 @@ test("a hold follows its step: released after a move it still reaches the same s
   w.change([{ op: "set", path: token(0), value: "x" }], { step: "s1", field: { path: token(0) }, secret: true });
   await w.flush();
   assert.deepEqual(calls[0].ops.map((o) => o.path[1]), [1, 1]);
+});
+
+test("a request no longer counts as running when the page is told what its answer says", async () => {
+  const { w, log } = rig(["s1"]);
+  w.edit([set(0, "A", "x")], { step: "s1" });
+  await w.flush();
+  // the page draws in onWritten: a form drawn while a request still counts would be drawn switched off, and stay so
+  assert.deepEqual(log.busyAtWritten, [0]);
+  assert.equal(w.busy, 0);
 });

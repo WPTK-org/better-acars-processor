@@ -742,7 +742,7 @@ def check_pipeline(h):
             o.check("a source's tag is shown as text", o.page.locator(".ui-sources-name", has_text=XSS_TAG).count() == 1)
             o.check("the draft bar has a place to mount", o.page.locator("#draftbar-docked").count() == 1 and o.page.locator("#draftbar-phone").count() == 1)
             titles = o.page.locator(".ui-step-title").all_inner_texts()
-            o.check("the steps are listed in order, each by what it does", titles == ["Has text", "JSON Lines file", "Text at least 100000 characters", "Webhook"], str(titles))
+            o.check("the steps are listed in order, each by what it does", titles == ["Has text", "JSON Lines file", "Text length at least 100000", "Webhook"], str(titles))
             rows = o.page.locator(".ui-step-btn").all_inner_texts()
             o.check("each step shows what it did since start, in words", all(("sent" in r) or ("filtered" in r) for r in rows), str(rows))
             if not o.phone:
@@ -784,7 +784,7 @@ def check_pipeline(h):
         for path, title in [("/replay", "Replay"), ("/messages", "Messages"), ("/settings", "Settings")]:
             before = len(watch.console)
             page.goto(h.base + path)
-            if not need(h, area, f"{path} draws its heading", page.get_by_role("heading", name=title)):
+            if not need(h, area, f"{path} draws its heading", page.get_by_role("heading", name=title, exact=True)):
                 continue
             h.check(area, f"{path} draws the shell with its title", page.locator(".ui-topbar").count() == 1 and page.title().startswith(title), page.title())
             # The shared checks too, so a word that must never be drawn (a stray "null") is caught on a page that is
@@ -1195,8 +1195,7 @@ def second_harness(h, name, config_text, files=None):
             answer = ctx.request.post(program.base + "/api/setup", data={"code": program.setup_code(), "password": PASSWORD})
             if answer.status not in (200, 204):
                 raise RuntimeError(f"setup of {name} answered {answer.status}")
-            other = Harness(h.report, program, h.browser, h.out)
-            other.binary, other.tmp = h.binary, h.tmp
+            other = Harness(h.report, program, h.browser, h.out, h.binary, h.tmp)
             other.storage = ctx.storage_state()
         finally:
             ctx.close()
