@@ -105,11 +105,11 @@ async function main() {
     const setup = kind === "setup";
     const code = h("input", { type: "text", autocomplete: "off", spellcheck: "false", autocapitalize: "characters", class: "mono" });
     const pw = passwordInput(setup ? "new-password" : "current-password");
-    const again = passwordInput("new-password");
+    const repeat = passwordInput("new-password");
     const f = {
       code: setup ? field("code", words.fields.code.label, words.fields.code.hint, code) : null,
       pw: field("password", setup ? words.fields.new.label : words.fields.password.label, setup ? words.fields.new.hint : words.fields.password.hint, pw),
-      again: setup ? field("repeat", words.fields.repeat.label, words.fields.repeat.hint, again) : null,
+      again: setup ? field("repeat", words.fields.repeat.label, words.fields.repeat.hint, repeat) : null,
     };
     const summary = h("div", { class: "login-summary", id: "summary" });
     const button = h("button", { type: "submit", class: "btn btn-primary" }, buttonText(words, kind, false));
@@ -171,7 +171,7 @@ async function main() {
         if (!code.value.trim()) return fail(f.code, words.errors.code_missing);
         if (bytes(password) < 12) return fail(f.pw, words.errors.password_short);
         if (bytes(password) > 256) return fail(f.pw, words.errors.password_long);
-        if (again.value !== password) return fail(f.again, words.errors.mismatch);
+        if (repeat.value !== password) return fail(f.again, words.errors.mismatch);
       } else if (!password) {
         return fail(f.pw, words.errors.password_missing);
       }

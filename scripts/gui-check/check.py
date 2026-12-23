@@ -614,6 +614,24 @@ def check_login(h):
         h.check(area, "during the wait the button is off and the words stay on screen", disabled and "Too many tries" in still, f"{disabled} {still!r}")
         emptied = until(page, "document.getElementById('ui-live').textContent === ''", 8000)
         h.check(area, "the live region does not keep the sentence it announced", emptied, page.locator("#ui-live").inner_text())
+    # 6b. A setup form drawn before the password was set: the program answers already_set, the page says so and draws
+    # the login form again by itself, and the button is free again there.
+    with h.context(signed_in=False) as (ctx, watch):
+        page = ctx.new_page()
+
+        def says_setup(route):
+            response = route.fetch()
+            route.fulfill(response=response, json={"state": "setup"})
+
+        page.route("**/api/session", says_setup)
+        page.goto(h.base + "/login")
+        page.get_by_role("heading", name="Set a password").wait_for()
+        page.unroute("**/api/session")
+        fill_setup(page, code, PASSWORD)
+        h.check(area, "a setup form drawn too early says a password is already set", appears(in_main(page, "A password is already set. Log in with it."), 5000))
+        h.check(area, "and draws the login form again by itself", appears(page.get_by_role("heading", name="Log in"), 6000))
+        broken = [m for m in watch.console if m.startswith("pageerror")]
+        h.check(area, "and the page threw no error doing it", not broken, str(broken))
     # 7. A login file that cannot be read: setup is blocked, and no form is offered.
     blocked = Program(h.binary, h.tmp / "blocked", h.tmp / "blocked.log", files={"auth.json": "this is not json"})
     try:
