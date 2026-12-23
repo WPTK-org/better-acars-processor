@@ -4,12 +4,12 @@
 // Radio text, tails and flights reach the page only through textContent.
 
 import { api } from "./api.js";
-import { matches, messagesView, outcomeOptions, recordRow, upsert, RECENT_CAP, differs } from "./model.js";
+import { matches, messagesView, outcomeOptions, recordRow, sameTables, stepTables, upsert, RECENT_CAP, differs } from "./model.js";
 import { createLoader } from "./messagesload.js";
 import { ready } from "./shell.js";
 import { loadLabels, sourcesSentence } from "./store.js";
 import { announce, backButton, empty, filterCount, h, isPhone, notice, num, pager, removeKeepingFocus, selectRow, setParams, setZone, skeletonRows, skeletonText, table, timeEl, word, mk } from "./ui/core.js";
-import { aircraft, changeMark, firstLine, messageHead, outcomeMark, strip, traces } from "./ui/message.js";
+import { aircraft, changeMark, firstLine, messageHead, outcomeMark, setStepTables, stepTablesNow, strip, traces } from "./ui/message.js";
 
 const PAGE_SIZE = 50;
 const WAIT_MS = 1000;
@@ -396,9 +396,17 @@ async function resolveAsked() {
 const feed = createLoader({
   fetchView: async () => {
     if (!labels) labels = await loadLabels().catch(() => null);
-    return messagesView(await api.messages(), labels);
+    const answer = await api.messages();
+    // The places and titles of the steps, for "at step N" and the trace rows. Without them the rows still show, by the
+    // running ids and the names the program sent. They are set in afterLoad, once this load is known to be the newest.
+    const view = messagesView(answer, labels);
+    view.tables = await readTables();
+    return view;
   },
-  afterLoad: () => resolveAsked(),
+  afterLoad: (view) => {
+    setStepTables(view.tables);
+    return resolveAsked();
+  },
   toRow: (rec) => recordRow(rec, labels),
   start: () => {
     const slow = setTimeout(() => {
@@ -423,6 +431,14 @@ const feed = createLoader({
   },
 });
 const load = () => feed.load();
+
+let schema = null;
+/** The step tables of the running and the draft list, with each step's title (the Pipeline page's). */
+async function readTables() {
+  const [config, sch] = await Promise.all([api.config().catch(() => null), schema ? Promise.resolve(schema) : api.schema().catch(() => null)]);
+  schema = sch;
+  return stepTables(config, { schema, labels });
+}
 
 function draw() {
   setHeadCaption();
@@ -451,6 +467,27 @@ store.on("resync", () => {
   if (feed.loaded) load();
 });
 
+// The draft changed (another tab, or this one): its steps may have moved or been renamed, so the places and titles are
+// read again, not the messages. A burst of changes is one read, and only the newest answer is used.
+const DRAFT_WAIT_MS = 300;
+let draftTimer = null;
+let draftRead = 0;
+store.on("draft", (data) => {
+  if (!feed.loaded || !data) return;
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(async () => {
+    const mine = ++draftRead;
+    const tables = await readTables();
+    if (mine !== draftRead || !ui) return;
+    const changed = !sameTables(stepTablesNow(), tables);
+    setStepTables(tables);
+    renderList();
+    // The open panel is drawn again only when a title or a place it shows changed: a person reading a trace keeps the
+    // scroll, the selection and the focus while the draft changes in another tab.
+    if (changed) renderDetail();
+  }, DRAFT_WAIT_MS);
+});
+
 let lastZone = null;
 store.subscribe((state) => {
   const zone = state.status && state.status.timezone;
@@ -464,4 +501,12 @@ store.subscribe((state) => {
 });
 setZone(shellZone());
 
-load();
+// Not before the session is known: a page that is on its way to the login page asks the API for nothing.
+if (store.getState().session === "in") load();
+else {
+  const off = store.subscribe((state) => {
+    if (state.session !== "in") return;
+    off();
+    load();
+  });
+}

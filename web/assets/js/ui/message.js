@@ -2,7 +2,7 @@
 // It draws what model.js made (a record row), and puts every piece of radio text in through textContent.
 
 import { fmtMs } from "../format.js";
-import { differs, filteredAt, uncheckedWords } from "../model.js";
+import { differs, filteredAt, positionOf, titleIn, uncheckedWords } from "../model.js";
 import { h, icon, mk, num, plural, tableRoles, timeEl, timeHead, uid, vh } from "./core.js";
 
 /** The tail and the flight, or "No tail". */
@@ -27,18 +27,28 @@ export function firstLine(m) {
   );
 }
 
+let tables = null; // the place of each step in the running and the draft list (model.stepTables)
+/** The page says where the steps are, for "at step N" and the trace rows. */
+export function setStepTables(t) {
+  tables = t;
+}
+/** The step tables the marks are drawn from now. */
+export const stepTablesNow = () => tables;
+
 /**
  * The mark for a record's outcome. which is "running" or "draft"; o.at false leaves out "at step N" for a filtered
- * outcome. A filtered outcome names the step it was filtered at, and checks that were not made are said in brackets.
+ * outcome (o.stepTitle shows the step's title after it where there is room: the detail panel; a table cell reads it out only). A filtered outcome names the step it was filtered at, and checks that were not made are said in brackets.
  */
 export function outcomeMark(m, which = "running", o = {}) {
   const out = which === "draft" ? (m.draft ? m.draft.outcome : null) : m.outcome;
   if (!out) return mk("notpreviewed");
   const el = mk(out.key);
-  const pos = filteredAt(out, which);
+  const pos = filteredAt(out, which, tables);
   if (pos && o.at !== false) {
     el.classList.add("ui-mark-wrap");
-    el.append(h("span", { class: "ui-mark-at" }, "at step " + pos));
+    // The step's title, the one the Pipeline page gives it, is read out after the place and shown where there is room.
+    const title = titleIn(tables, which, out.stepId);
+    el.append(h("span", { class: "ui-mark-at" }, "at step " + pos, title ? (o.stepTitle ? " \u00b7 " + title : vh(", " + title)) : null));
   }
   const words = uncheckedWords(out.unchecked);
   if (words) el.append(" ", words);
@@ -174,7 +184,9 @@ function resultMark(r) {
 export function trace(rows, o = {}) {
   const ol = h("ol", { class: "ui-trace", "data-which": o.which === "draft" ? "draft" : "running" });
   for (const r of rows) {
-    const nameEl = h("a", { class: "ui-trace-name", href: "/pipeline?step=" + encodeURIComponent(r.stepId), "data-step": r.stepId }, r.title);
+    const pos = positionOf(tables, o.which, r.stepId);
+    // The step's name is what the Pipeline page calls it; a row whose step is no longer in the config keeps the program's.
+    const nameEl = h("a", { class: "ui-trace-name", href: "/pipeline?step=" + encodeURIComponent(r.stepId), "data-step": r.stepId }, titleIn(tables, o.which, r.stepId, r.title));
     const body = h("div", { class: "ui-trace-body" });
     if (r.result !== "notreached") {
       if (r.kind === "filter") {
@@ -209,7 +221,7 @@ export function trace(rows, o = {}) {
       h(
         "li",
         { "data-step": r.stepId, "data-result": r.result },
-        h("span", { class: "ui-trace-pos" }, r.pos ? [vh("Step "), String(r.pos)] : null),
+        h("span", { class: "ui-trace-pos" }, pos ? [vh("Step "), String(pos)] : null),
         h("div", { class: "ui-trace-head" }, nameEl, resultMark(r)),
         h("span", { class: "ui-trace-ms" }, fmtMs(r.ms)),
         body.childNodes.length ? body : null,
@@ -230,7 +242,7 @@ export function traces(m, o = {}) {
       "div",
       { class: "a-tracehead" + (cls ? " " + cls : "") },
       h("h3", null, title),
-      outcomeMark(m, which, { at: false }),
+      outcomeMark(m, which, { stepTitle: true }),
       which === "draft" ? changeMark(m) : null,
       which === "running" && m.tookMs != null ? h("span", { class: "caption" }, "Took " + fmtMs(m.tookMs)) : null,
     );
@@ -260,7 +272,7 @@ export function traces(m, o = {}) {
       h(
         "details",
         { class: "a-other" },
-        h("summary", null, h("span", { class: "a-other-label" }, "Show draft trace"), outcomeMark(m, "draft"), changeMark(m)),
+        h("summary", null, h("span", { class: "a-other-label" }, "Show draft trace"), outcomeMark(m, "draft", { stepTitle: true }), changeMark(m)),
         head("Draft trace", "draft"),
         list("draft", m.draft.rows),
       ),

@@ -159,7 +159,7 @@ type BuiltinFilter struct {
 	FreetextTermPresent *bool `json:",omitempty" default:"false"`
 	// Filter a message whose text is at least this similar (ex: 0.8 for 80 percent) to one of the newest MaximumLookBehind processed messages.
 	PreviousMessageSimilarity struct {
-		Similarity         float64 `default:"0.9"`
+		Similarity         float64 `jsonschema:"exclusiveMinimum=0,maximum=1" default:"0.9"`
 		MaximumLookBehind  int     `default:"100"`
 		DontFilterIfLonger bool    `default:"true"`
 	}
