@@ -38,7 +38,7 @@ func openAsTheProgramDoes(value string) error {
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	db.SetMaxOpenConns(1)
 	_, err = db.Exec("CREATE TABLE made_up (x)")
 	return err

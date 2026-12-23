@@ -215,14 +215,14 @@ func uriFile(value string) string {
 
 // unescapeURI reads the %XX of the path of a URI as SQLite does.
 func unescapeURI(path string) string {
-	hex := func(c byte) (int, bool) {
+	hex := func(c byte) (byte, bool) {
 		switch {
 		case c >= '0' && c <= '9':
-			return int(c - '0'), true
+			return c - '0', true
 		case c >= 'a' && c <= 'f':
-			return int(c-'a') + 10, true
+			return c - 'a' + 10, true
 		case c >= 'A' && c <= 'F':
-			return int(c-'A') + 10, true
+			return c - 'A' + 10, true
 		}
 		return 0, false
 	}
@@ -232,8 +232,8 @@ func unescapeURI(path string) string {
 			hi, okHi := hex(path[i+1])
 			lo, okLo := hex(path[i+2])
 			if okHi && okLo {
-				if octet := hi<<4 + lo; octet != 0 {
-					b.WriteByte(byte(octet))
+				if octet := hi<<4 | lo; octet != 0 {
+					b.WriteByte(octet)
 					i += 2
 					continue
 				}
