@@ -26,9 +26,10 @@ func TestPositionInMinutes(t *testing.T) {
 		latitude, longitude float64
 		words               string
 	}{
-		"label 20": {"20", "POSN30300W081450,AAAAA,010203,330,BBBBB", 30.5, -81.75, "30.500 N, 81.750 W"},
-		"label 4A": {"4A", "S30300E081450AAAAA ,010203330BBBBB ,011500,M50,250100,1234", -30.5, 81.75, "30.500 S, 81.750 E"},
-		"label 80": {"80", "3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ\r\n/POS N30300W081450/ALT +35000/FOB 123/UTC 1200", 30.5, -81.75, "30.500 N, 81.750 W"},
+		"label 20":     {"20", "POSN30300W081450,AAAAA,010203,330,BBBBB", 30.5, -81.75, "30.500 N, 81.750 W"},
+		"with a space": {"20", "POSN30300W 81450,AAAAA,010203,330,BBBBB", 30.5, -81.75, "30.500 N, 81.750 W"},
+		"label 4A":     {"4A", "S30300E081450AAAAA ,010203330BBBBB ,011500,M50,250100,1234", -30.5, 81.75, "30.500 S, 81.750 E"},
+		"label 80":     {"80", "3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ\r\n/POS N30300W081450/ALT +35000/FOB 123/UTC 1200", 30.5, -81.75, "30.500 N, 81.750 W"},
 	} {
 		m := said(c.label, c.text)
 		latitude, longitude := core.GetAPMessageCommonFieldAsFloat64(m, "DecodedLatitude"), core.GetAPMessageCommonFieldAsFloat64(m, "DecodedLongitude")
@@ -76,6 +77,29 @@ func TestSegmentChange(t *testing.T) {
 	text := core.GetAPMessageCommonFieldAsString(m, "TranslatedText")
 	if m[core.ACARSProcessorPrefix+"OutsideAirTemperatureC"] != nil || strings.Contains(text, "Timestamp") || !strings.Contains(text, "Total Air Temperature") {
 		t.Errorf("%v\n%s", m, text)
+	}
+}
+
+// A request for takeoff data names the runway to take off from.
+func TestTakeoffDataRunway(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	m := said("5Z", "/B3 TO DATA REQ    / KAAA KBBB 01 010203 R27L/X")
+	common(t, m, map[string]any{"DepartureRunway": "27L", "DepartureAirport": "KAAA"})
+	if m[core.ACARSProcessorPrefix+"ArrivalRunway"] != nil {
+		t.Errorf("%v", m)
+	}
+}
+
+// The decoder makes midnight of a time left blank.
+func TestBlankTime(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	const start = "00POS01,N30300W081450,350,KAAA,KBBB,0101,0102,"
+	common(t, said("44", start+"0130,005.0"), map[string]any{"ETA": "0130"})
+	common(t, said("44", start+"0000,005.0"), map[string]any{"ETA": "0000"})
+	for _, blank := range []string{"", "9999"} {
+		if eta, ok := said("44", start+blank+",005.0")[core.ACARSProcessorPrefix+"ETA"]; ok {
+			t.Errorf("%q: ETA %v", blank, eta)
+		}
 	}
 }
 

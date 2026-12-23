@@ -171,7 +171,9 @@ Filtering, watchlists and privacy, also off unless you set it:
 - New `DatabaseFlags` on `Tar1090` and `ADSBProviders`, and `Military` and
   `Interesting` filter options. They know only aircraft the database lists.
 - New `Annotate.Label` annotator (`LabelDescription`), and `group:NAME` entries
-  in label lists.
+  in label lists. Since `v3.0.0-rc.3`, `group:atc` also has `A0`, `A5`, `A7`,
+  `A8`, `AC`, `AD`, `B0`, `B4`, `B5`, `B7`, `B8`, `BC` and `BD`, so a filter that
+  uses it matches more messages.
 - New `Annotate.Watchlist` annotator. With `URL` it downloads a list and keeps
   a copy (`plane-alert-db-<mark of the URL>.csv`) beside the config file, which
   must then be writable.

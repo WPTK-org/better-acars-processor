@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // What the Airframes decoder reads wrong, by the name of the part of it that
@@ -34,6 +35,20 @@ var airframesCorrections = map[string]func(text string, r *AirframesResult){
 			r.Raw["arrival_icao"] = code
 			delete(r.Raw, "departure_icao")
 			r.relabel("Origin", "Destination")
+		}
+	},
+	// A request for takeoff data names the runway to take off from.
+	"label-5z-slash": func(text string, r *AirframesResult) {
+		if runway, ok := r.Raw["arrival_runway"]; ok && strings.HasPrefix(text, "/B3 TO DATA REQ") {
+			r.Raw["departure_runway"] = runway
+			delete(r.Raw, "arrival_runway")
+			r.relabel("Arrival Runway", "Departure Runway")
+		}
+	},
+	// Takeoff data for several runways: the first is not yet the one in use.
+	"arinc-702": func(_ string, r *AirframesResult) {
+		if runways, _ := r.Raw["takeoff_runways"].([]any); len(runways) > 1 {
+			r.remove("departure_runway", "Departure Runway")
 		}
 	},
 	// The weather at the airport, for landing there.

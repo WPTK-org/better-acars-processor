@@ -45,7 +45,8 @@ func decodeLabel18(text string) (decoding, bool) {
 
 // degrees makes decimal degrees of a hemisphere, degrees and minutes.
 func degrees(hemisphere, whole, minutes string) float64 {
-	d, _ := strconv.ParseFloat(whole, 64)
+	// A longitude under 100 may have a space for its first digit.
+	d, _ := strconv.ParseFloat(strings.TrimSpace(whole), 64)
 	m, _ := strconv.ParseFloat(minutes, 64)
 	d += m / 60
 	if hemisphere == "S" || hemisphere == "W" {

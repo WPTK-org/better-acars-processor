@@ -181,11 +181,16 @@ ACARSProcessorSettings:
                 - ACARSProcessor.DecodedLatitude
                 - ACARSProcessor.DecodedLongitude
                 - ACARSProcessor.DecodedPositionSource
+                - ACARSProcessor.DepartureAirport
                 - ACARSProcessor.DepartureRunway
+                - ACARSProcessor.DestinationAirport
+                - ACARSProcessor.ETA
                 - ACARSProcessor.FlightNumber
                 - ACARSProcessor.FrequencyHz
                 - ACARSProcessor.FrequencyMHz
                 - ACARSProcessor.From
+                - ACARSProcessor.GateInTime
+                - ACARSProcessor.GateOutTime
                 - ACARSProcessor.ICAO
                 - ACARSProcessor.ImageLink
                 - ACARSProcessor.Kind
@@ -211,6 +216,8 @@ ACARSProcessorSettings:
                 - ACARSProcessor.Translation
                 - ACARSProcessor.UnixTimestamp
                 - ACARSProcessor.UnixTimestampMs
+                - ACARSProcessor.WheelsOffTime
+                - ACARSProcessor.WheelsOnTime
                 - ACARSProcessor.WindDirectionDegrees
                 - ACARSProcessor.WindSpeedKnots
                 - ACARSProcessor.X25
