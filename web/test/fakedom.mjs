@@ -10,6 +10,10 @@ class Node {
     this.listeners = {};
     this.className = "";
     this.style = { setProperty: (k, v) => this.attrs.set("style:" + k, v) };
+    this.classList = { add: (c) => (this.className = (this.className + " " + c).trim()) };
+  }
+  get childNodes() {
+    return this.children;
   }
   append(...kids) {
     for (const k of kids) {

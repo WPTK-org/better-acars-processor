@@ -120,3 +120,26 @@ test("a list of things is named in the plural from labels.json, and with an s wh
   assert.equal(pluralOf(labels, "zone"), "zones");
   assert.equal(valueText(labels, "GeofenceFilter", "Zones", { type: "array" }, [{}, {}, {}]), "3 zones");
 });
+
+test("after a Revert a field is written only when the running config writes it, so the next clear unsets nothing that is not there", () => {
+  const path = ["Steps", 0, "Send", "Webhook", "Name"];
+  const notRunning = trackWrites(textField({ written: false, runningWritten: false }), labels);
+  notRunning.change("typed");
+  assert.equal(notRunning.written, true);
+  notRunning.reverted(false);
+  assert.equal(notRunning.written, false);
+  assert.deepEqual(notRunning.change("").ops, [], "clearing sends nothing for a setting the file does not write");
+  const running = trackWrites(textField({ written: true, runningWritten: true }), labels);
+  running.change("typed");
+  running.reverted(true);
+  assert.equal(running.written, true);
+  assert.deepEqual(running.change("").ops, [{ op: "unset", path }]);
+});
+
+test("a field says whether the running config writes it", () => {
+  const def = { properties: { Name: { type: "string" }, Other: { type: "string" } } };
+  const base = { schema, labels, def, prefix: "WebHookReceiver", path: ["Steps", 0, "Send", "Webhook"], effective: undefined, only: null, hide: [], moduleKey: "" };
+  const [name, other] = fieldsFor({ ...base, file: { Name: "b" }, running: { Name: "a" }, hasRunning: true });
+  assert.equal(name.runningWritten, true);
+  assert.equal(other.runningWritten, false);
+});

@@ -7,6 +7,12 @@ export function num(n) {
   return Number(n).toLocaleString("en-US");
 }
 
+/** The end of a sentence that gives a reason: ": the folder cannot be written." A full stop the reason has is not doubled. */
+export function becauseOf(reason) {
+  const r = String(reason || "").trim().replace(/[.\s]+$/, "");
+  return r ? ": " + r + "." : ".";
+}
+
 /** "1 message", "2 messages", with the count written by num(). */
 export function plural(n, one, many) {
   return num(n) + " " + (n === 1 ? one : many || one + "s");

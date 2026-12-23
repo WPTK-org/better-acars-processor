@@ -8,6 +8,7 @@
 
 import { api } from "./api.js";
 import { heldProblems } from "./draftmodel.js";
+import { becauseOf } from "./format.js";
 import { newStepValue, same, stepsView } from "./model.js";
 import { createWriter } from "./opqueue.js";
 import { ready } from "./shell.js";
@@ -34,6 +35,7 @@ const yamlErrors = new Map(); // step id -> { line, message }
 // id and the setting's place inside the step, so a move, a delete or a revert of another step does not shift them.
 const held = new Map();
 const fieldErrors = new Map();
+const showEnabled = new Set(); // step ids whose Enabled switch was shown: it stays while the editor of that step is open
 let pageFailure = null; // a sentence for a read that failed while the page was already drawn
 
 const isStepId = (v) => /^[sn][0-9]{1,6}$/.test(v || "");
@@ -44,6 +46,7 @@ const unmark = (map, step, path) => map.delete(markKey(step, path));
 const clearStep = (id) => {
   for (const map of [held, fieldErrors]) for (const [k, v] of map) if (v.step === id) map.delete(k);
   yamlErrors.delete(id);
+  showEnabled.delete(id);
 };
 const words = (group, key, vars) => fill(((labels && labels[group]) || {})[key] || key, vars || {});
 const say = (key, vars) => words("writes", key, vars);
@@ -80,7 +83,7 @@ let shownFailure = null;
 const refreshStatus = () => store.refreshStatus({ timeoutMs: 4000 }).catch(() => {});
 
 const writer = createWriter({
-  api: (rev, ops) => api.draftOps(rev, ops),
+  api: (rev, ops, opts) => api.draftOps(rev, ops, opts),
   rev: currentRev,
   view: () => view,
   offline,
@@ -101,13 +104,17 @@ const writer = createWriter({
     yamlErrors.set(step, e);
     redrawEditor();
   },
-  hold(paths, on) {
+  hold(paths, on, step) {
+    drawList();
+    if (step && step !== sel) return; // it is demanded when that step is drawn (redrawEditor)
     for (const p of paths) {
       const w = ui && ui.ed && ui.ed.fieldFor(p);
       if (w && (on ? w.demand : w.undemand)) (on ? w.demand : w.undemand)();
     }
   },
-  demandable: (paths) => paths.filter((p) => ui && ui.ed && ui.ed.fieldFor(p) && ui.ed.fieldFor(p).demand),
+  // A step that is not shown cannot be asked: the program names the settings, and they are demanded when it is drawn.
+  demandable: (paths, step) => (!step || step === sel ? paths.filter((p) => ui && ui.ed && ui.ed.fieldFor(p) && ui.ed.fieldFor(p).demand) : paths),
+  onConflict,
   say,
   revconflict: () => (labels.states && labels.states.revconflict) || { text: "The draft changed somewhere else." },
   refreshStatus,
@@ -119,18 +126,33 @@ function noteDraft(draft) {
   bar.setDraft(draft);
 }
 
+/** The draft changed somewhere else: the list and the editor show the new draft, and what was typed is put back in its box. */
+function onConflict() {
+  if (!ui) return;
+  if (sel && !view.byId[sel]) {
+    sel = view.steps[0] ? view.steps[0].id : "";
+    setParams({ step: sel || null });
+  }
+  drawList();
+  drawDeleted();
+  drawBanner();
+  redrawEditor();
+}
+
 function markFieldError(path, message) {
   if (!path || !ui || !ui.ed) return;
   const w = ui.ed.fieldFor(path);
   if (w && w.setError) w.setError(message);
 }
 
+const STRUCTURAL = ["insertStep", "deleteStep", "moveStep", "revertStep", "setStepYAML"];
+
 /** After a write, the editor is drawn again only when its shape changed; a typed box is never redrawn under the cursor. */
 function afterWrite(ops) {
   if (!ui) return;
-  // A list draws its own rows (Add, Delete, Move), so a change to its items does not draw the editor again.
-  const ITEM = ["insertItem", "deleteItem", "moveItem"];
-  const structural = ops.some((op) => !(op.op === "set" || op.op === "unset" || op.op === "revert" || ITEM.includes(op.op)) || (op.path && op.path.length < 4));
+  // The editor is drawn again only for an op that changes which steps there are or what a step is made of. A change to a
+  // value (a setting of a step or of its module, an item of a list) never draws it under the cursor.
+  const structural = ops.some((op) => STRUCTURAL.includes(op.op));
   const ids = view.steps.map((s) => s.id);
   if (!view.byId[sel] && sel) {
     sel = ids[0] || "";
@@ -201,7 +223,8 @@ function onSecret(e) {
   const { field, filled, ops } = e.detail;
   if (filled) return;
   // A secret that was entered again for a held change never went out; one that did is taken back.
-  if (!writer.secretCleared(field.path) && ops) writer.edit(ops, { step: stepOfEvent(e), immediate: true });
+  const step = stepOfEvent(e);
+  if (!writer.secretCleared(field.path, step) && ops) writer.edit(ops, { step, immediate: true });
 }
 
 function onRows(e) {
@@ -261,10 +284,13 @@ function drawList() {
     ui.count.textContent = "";
     return;
   }
-  // Every status the program sends draws the list again: a row that had focus keeps it.
-  const focused = ui.list.contains(document.activeElement) ? document.activeElement.getAttribute("data-step") : "";
-  ui.list.replaceChildren(stepList(view, { selected: sel, problems, offline: offline() }));
-  if (focused) focusRow(focused);
+  // A step that waits for a secret and is not the one shown says so in its row, until it is drawn and asks for it.
+  const needs = new Set(writer.heldSteps.filter((id) => id !== sel));
+  // A list drawn again must not take focus from the row the person is on.
+  const active = document.activeElement;
+  const row = active && ui.list.contains(active) && active.closest ? active.closest("[data-step]") : null;
+  ui.list.replaceChildren(stepList(view, { selected: sel, problems, needs, needsText: pword("needsValue"), offline: offline() }));
+  if (row) focusRow(row.getAttribute("data-step"));
   ui.count.textContent = pword("stepsInOrder", { count: plural(total, "step") });
 }
 
@@ -280,20 +306,18 @@ function selected() {
 
 let pressing = false; // a pointer is down: a button drawn again now would be gone before the click lands
 let drawAfterPress = false;
-globalThis.addEventListener("pointerdown", () => (pressing = true), true);
-for (const name of ["pointerup", "pointercancel"]) {
-  globalThis.addEventListener(
-    name,
-    () => {
-      pressing = false;
-      if (drawAfterPress) {
-        drawAfterPress = false;
-        setTimeout(() => !pressing && ui && redrawEditor(), 0); // after the click that the press makes
-      }
-    },
-    true,
-  );
+function endPress() {
+  pressing = false;
+  if (drawAfterPress) {
+    drawAfterPress = false;
+    setTimeout(() => !pressing && ui && redrawEditor(), 0); // after the click that the press makes
+  }
 }
+globalThis.addEventListener("pointerdown", () => (pressing = true), true);
+// The press also ends when the pointer is released outside the window, or the person goes on with the keyboard or leaves.
+for (const name of ["pointerup", "pointercancel", "keydown"]) globalThis.addEventListener(name, endPress, true);
+globalThis.addEventListener("blur", endPress);
+document.addEventListener("visibilitychange", endPress);
 
 function redrawEditor() {
   if (!ui) return;
@@ -314,6 +338,8 @@ function redrawEditor() {
     return;
   }
   const ro = readonlyReason();
+  // The Enabled switch is shown while the file says off, and from then on while this step's editor stays open.
+  if (step.blocks.some((b) => (b.kind === "Redact" ? step.file.Redact : (step.file[b.kind] || {})[b.module] || {}).Enabled === false)) showEnabled.add(step.id);
   const ed = editor(step, {
     schema,
     labels,
@@ -321,10 +347,26 @@ function redrawEditor() {
     total: view.steps.length,
     disabled: writesOff(),
     readonly: ro || null,
+    keepEnabled: showEnabled.has(step.id),
     yamlError: yamlErrors.get(step.id) || null,
   });
   ui.ed = ed;
   ui.panel.replaceChildren(ed);
+  // What is not in the draft yet (typed and waiting, refused, held for a secret) is in its box again, and the secrets that
+  // a changed address needs are asked for again: a redraw, or coming back to this step, loses neither.
+  for (const op of writer.unsent(step.id)) {
+    const w = ed.fieldFor(op.path);
+    if (w && w.preset) w.preset(op.value);
+  }
+  const asked = writer.heldPaths(step.id);
+  const demanded = asked.filter((p) => ed.fieldFor(p) && ed.fieldFor(p).demand);
+  demanded.forEach((p) => ed.fieldFor(p).demand());
+  if (asked.length && !demanded.length) {
+    // Nothing on this step can take the secret: the change is not kept waiting for one that can never be entered.
+    writer.dropHold(step.id);
+    pageFailure = say("secretAgain");
+    drawNotes();
+  }
   for (const v of [...held.values(), ...fieldErrors.values()]) {
     if (v.step !== step.id) continue;
     const w = ed.fieldFor(["Steps", step.index, ...v.rel]);
@@ -364,7 +406,7 @@ function syncDisabled() {
   }
   // The Add step button is always there; when it cannot act it says why.
   ui.add.disabled = off || !!ro;
-  const why = ro ? say("readonly", { reason: ": " + ro + "." }) : off && writer.busy === 0 ? pword("addOff") : "";
+  const why = ro ? say("readonly", { reason: becauseOf(ro) }) : off && writer.busy === 0 ? pword("addOff") : "";
   if (why) {
     ui.add.setAttribute("title", why);
     ui.add.setAttribute("aria-description", why);
@@ -382,12 +424,14 @@ function build() {
   const banner = h("div", { class: "p-banner" });
   const notes = h("div", { class: "p-notes", "aria-live": "polite" });
   const add = addStepButton({ schema, labels, disabled: writesOff() || !!readonlyReason() });
-  const left = h("section", { class: "a-list", "aria-label": "Steps" }, banner, notes, h("div", { class: "p-listhead" }, count, add), list, deleted);
+  const left = h("section", { class: "a-list", "aria-label": "Steps" }, h("div", { class: "p-listhead" }, count, add), list, deleted);
   const panel = h("section", { class: "a-panel p-panel" });
   const detail = h("div", { class: "a-detail p-detail" }, backButton("Steps", showList), panel);
   split.append(left, detail);
   root.removeAttribute("aria-busy");
-  root.replaceChildren(split);
+  // The draft's notices and what the page says about a write sit above both columns: on a phone one column is shown at a
+  // time, and "Apply again" must be there whichever it is.
+  root.replaceChildren(banner, notes, split);
   ui = { split, count, list, deleted, banner, notes, panel, add, ed: null };
 
   notes.addEventListener("bap:action", () => reapply());
@@ -447,6 +491,7 @@ function select(id, user) {
 function focusRow(id) {
   const b = ui && ui.list.querySelector('[data-step="' + id + '"]');
   if (b) b.focus({ preventScroll: true });
+  else if (ui && !view.steps.length) ui.add.focus(); // no step left: Add step
 }
 
 function showList() {
@@ -502,12 +547,15 @@ async function deleteStep(id) {
   const next = view.steps[s.index + 1] || view.steps[s.index - 1];
   if (!(await writer.run([{ op: "deleteStep", index: s.index }], { step: id })) || !ui) return;
   clearStep(id);
+  writer.dropHold(id);
   sel = next && view.byId[next.id] ? next.id : view.steps[0] ? view.steps[0].id : "";
   setParams({ step: sel || null });
   draw();
   announce(pword("deleted"));
-  if (sel) focusRow(sel);
-  else ui.add.focus();
+  // On a phone the editor of the deleted step is gone: the list is shown, with focus on the step that is selected now (or on
+  // Add step when none is left).
+  if (isPhone()) showList();
+  else focusRow(sel);
 }
 
 async function revertStep(id) {
@@ -516,6 +564,7 @@ async function revertStep(id) {
   const target = view.byId[id];
   if (!(await writer.run([{ op: "revertStep", id: target ? target.runningId || target.id : id }], {})) || !ui) return;
   clearStep(id);
+  writer.dropHold(id);
   const back = target ? null : view.byId[id] || view.byRunningId[id];
   if (back) {
     sel = back.id;
@@ -523,7 +572,12 @@ async function revertStep(id) {
   } else if (!view.byId[sel]) sel = view.steps[0] ? view.steps[0].id : "";
   draw();
   announce(pword("reverted"));
+  // The Revert button is gone: focus goes to the step's row (a step that came back), to the editor's heading (a step that
+  // is still there) or, when the step was taken out, to the row that is selected now.
   if (back) focusRow(back.id);
+  else if (sel && view.byId[sel] && ui.panel.querySelector("h2")) ui.panel.querySelector("h2").focus();
+  else if (sel) focusRow(sel);
+  else ui.add.focus();
 }
 
 async function addStep(kind, module) {
@@ -657,6 +711,7 @@ store.on("draft", (data) => {
   if (writer.working) return;
   const where = focusWhere();
   noteDraft(next);
+  writer.prune();
   if (!writer.refused.length) writer.clearFailure();
   draw();
   restoreFocus(where);
@@ -682,8 +737,13 @@ root.addEventListener("focusout", (e) => {
     if (leaving && stale && ui && ui.ed && !writer.queued && !writer.busy && !ui.panel.contains(document.activeElement)) redrawEditor();
   });
 });
-globalThis.addEventListener("pagehide", () => {
-  if (writer.queued) writer.flush();
+// What was typed just before the tab closes or is hidden goes out as a request the browser finishes after the page is gone.
+const leaving = () => {
+  if (writer.queued) writer.flush({ keepalive: true });
+};
+globalThis.addEventListener("pagehide", leaving);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") leaving();
 });
 
 /** A problem the bar lists: show its step and put focus in its box, keeping what was typed. */

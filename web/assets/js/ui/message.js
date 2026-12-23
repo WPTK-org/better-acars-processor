@@ -2,7 +2,7 @@
 // It draws what model.js made (a record row), and puts every piece of radio text in through textContent.
 
 import { fmtMs } from "../format.js";
-import { differs, filteredAt, positionOf, uncheckedWords } from "../model.js";
+import { differs, filteredAt, positionOf, titleIn, uncheckedWords } from "../model.js";
 import { h, icon, mk, num, plural, tableRoles, timeEl, timeHead, uid, vh } from "./core.js";
 
 /** The tail and the flight, or "No tail". */
@@ -35,7 +35,7 @@ export function setStepTables(t) {
 
 /**
  * The mark for a record's outcome. which is "running" or "draft"; o.at false leaves out "at step N" for a filtered
- * outcome. A filtered outcome names the step it was filtered at, and checks that were not made are said in brackets.
+ * outcome (o.stepTitle adds the step's title after it). A filtered outcome names the step it was filtered at, and checks that were not made are said in brackets.
  */
 export function outcomeMark(m, which = "running", o = {}) {
   const out = which === "draft" ? (m.draft ? m.draft.outcome : null) : m.outcome;
@@ -44,7 +44,9 @@ export function outcomeMark(m, which = "running", o = {}) {
   const pos = filteredAt(out, which, tables);
   if (pos && o.at !== false) {
     el.classList.add("ui-mark-wrap");
-    el.append(h("span", { class: "ui-mark-at" }, "at step " + pos));
+    // The step's title, the one the Pipeline page gives it, is read out after the place and shown where there is room.
+    const title = titleIn(tables, which, out.stepId);
+    el.append(h("span", { class: "ui-mark-at" }, "at step " + pos, title ? (o.stepTitle ? " \u00b7 " + title : vh(", " + title)) : null));
   }
   const words = uncheckedWords(out.unchecked);
   if (words) el.append(" ", words);
@@ -181,7 +183,8 @@ export function trace(rows, o = {}) {
   const ol = h("ol", { class: "ui-trace", "data-which": o.which === "draft" ? "draft" : "running" });
   for (const r of rows) {
     const pos = positionOf(tables, o.which, r.stepId);
-    const nameEl = h("a", { class: "ui-trace-name", href: "/pipeline?step=" + encodeURIComponent(r.stepId), "data-step": r.stepId }, r.title);
+    // The step's name is what the Pipeline page calls it; a row whose step is no longer in the config keeps the program's.
+    const nameEl = h("a", { class: "ui-trace-name", href: "/pipeline?step=" + encodeURIComponent(r.stepId), "data-step": r.stepId }, titleIn(tables, o.which, r.stepId, r.title));
     const body = h("div", { class: "ui-trace-body" });
     if (r.result !== "notreached") {
       if (r.kind === "filter") {
