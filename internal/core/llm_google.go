@@ -71,7 +71,10 @@ func vertexProject(e LLMEndpoint, send bool) string {
 }
 
 // vertexURL is the base of Vertex AI's OpenAI-compatible API.
-func vertexURL(e LLMEndpoint, send bool) string {
+func vertexURL(e LLMEndpoint, send bool) string { return vertexRoot(e, send) + "/endpoints/openapi" }
+
+// vertexRoot is the project's address in its location.
+func vertexRoot(e LLMEndpoint, send bool) string {
 	location := e.Google.Location
 	if !googleLocation.MatchString(location) {
 		location = "global"
@@ -84,7 +87,7 @@ func vertexURL(e LLMEndpoint, send bool) string {
 		host = "aiplatform." + location + ".rep.googleapis.com"
 	}
 	return "https://" + host + "/v1/projects/" + url.PathEscape(vertexProject(e, send)) +
-		"/locations/" + location + "/endpoints/openapi"
+		"/locations/" + location
 }
 
 // checkGoogle reports Google settings that cannot be right, without repeating
@@ -92,9 +95,6 @@ func vertexURL(e LLMEndpoint, send bool) string {
 func checkGoogle(e LLMEndpoint) error {
 	g := e.Google
 	switch {
-	// Its address is for chat completions, and Claude on Vertex AI is not supported.
-	case e.Provider == "vertex" && e.API == "messages" && e.URL == "":
-		return errors.New("the address built for Vertex AI speaks chat completions: remove API")
 	case g.Project != "" && !googleProject.MatchString(g.Project):
 		return errors.New("Google.Project is not a project ID")
 	case g.Location != "" && !googleLocation.MatchString(g.Location):
@@ -103,6 +103,8 @@ func checkGoogle(e LLMEndpoint) error {
 		return errors.New("Google.ImpersonateServiceAccount is not a service account's email address")
 	case llmauth.NetworkOrDevicePath(g.CredentialsFile):
 		return errors.New("Google.CredentialsFile is on a network share or device path: use a local file")
+	case e.Provider == "vertex":
+		return checkVertexClaude(e)
 	}
 	return nil
 }
@@ -248,10 +250,7 @@ func geminiAdjust(q LLMRequest, body map[string]any) error {
 // vertexAdjust names the model as Vertex AI does, publisher/model.
 func vertexAdjust(q LLMRequest, body map[string]any) error {
 	model := q.Endpoint.Model
-	switch {
-	case strings.HasPrefix(model, "claude-"), strings.HasPrefix(model, "anthropic/"):
-		return errors.New("not supported yet: Claude models on Vertex AI (use Provider: anthropic)")
-	case strings.HasPrefix(model, "gemini-"):
+	if strings.HasPrefix(model, "gemini-") {
 		body["model"] = "google/" + model
 	}
 	if _, ok := geminiModel(model); ok {
@@ -304,6 +303,6 @@ var vertexHints = map[int]string{
 }
 
 var geminiHints = map[int]string{
-	http.StatusForbidden: "check the key; with Auth: adc, grant the identity roles/serviceusage.serviceUsageConsumer on the project " +
+	http.StatusForbidden: "check the key; with Auth: adc or signin, grant the identity roles/serviceusage.serviceUsageConsumer on the project " +
 		"and enable generativelanguage.googleapis.com; " + googleDocs,
 }

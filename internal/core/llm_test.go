@@ -160,6 +160,7 @@ func TestLLMConfigProblems(t *testing.T) {
 		"a name, checked later":   {"http://ollama:11434/v1", "m", false, false},
 		"public address":          {"http://203.0.113.5/v1", "m", false, true},
 		"cloud service":           {"https://api.openai.com/v1", "m", false, true},
+		"regional cloud service":  {"https://eu.api.openai.com/v1", "m", false, true},
 		"cloud model on loopback": {"http://127.0.0.1:11434/v1", "gpt-oss:120b-cloud", false, true},
 		"accepted":                {"https://api.openai.com/v1", "m", true, false},
 	} {
