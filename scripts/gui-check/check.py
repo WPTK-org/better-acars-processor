@@ -110,7 +110,10 @@ class Program:
         # Every placeholder is swapped in one pass, and no free port is one of the placeholders, so a port is never
         # rewritten a second time.
         kinds = {"5550": socket.SOCK_DGRAM, "5555": socket.SOCK_STREAM, "5557": socket.SOCK_STREAM}
-        self.ports = {name: free_port(kind, avoid=kinds) for name, kind in kinds.items()}
+        self.ports = {}
+        for name, kind in kinds.items():
+            taken = {str(self.port), *(str(p) for p in self.ports.values())}
+            self.ports[name] = free_port(kind, avoid=taken | set(kinds))
         text = re.sub(r"\bPort:\s*(5550|5555|5557)\b", lambda m: f"Port: {self.ports[m.group(1)]}", text)
         if re.search(r"\bPort:\s*(5550|5555|5557)\b", text):
             raise RuntimeError("the made-up config still holds a placeholder port; its Port lines are not written as 'Port: 5550'")

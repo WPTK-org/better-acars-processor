@@ -494,6 +494,14 @@ test("before the first answer the top bar says Loading; with no answer it says o
   assert.equal(topStatus(base({ status: statusOf(), answering: false })).kind, "offline");
 });
 
+test("a refused session question is not Loading in the top bar", () => {
+  const refused = base({ session: null, status: null, error: { status: 421, code: "host" } });
+  assert.equal(conditions(refused).refused, true);
+  assert.equal(topStatus(refused).kind, "refused");
+  // An address that cannot be reached is offline, not refused.
+  assert.equal(topStatus(base({ session: null, status: null, answering: false, error: { status: 0, unreachable: true } })).kind, "offline");
+});
+
 test("resync fetches the status again and tells the page to fetch what it shows", async () => {
   const t = setup({ answers: [statusOf(), statusOf({ version: "3.0.1" })] });
   const resyncs = [];

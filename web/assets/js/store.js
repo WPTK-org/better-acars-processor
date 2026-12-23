@@ -47,13 +47,15 @@ export const sourceDown = (s) => s.state === "disconnected";
 
 /**
  * What the top bar's status line says, as data: { kind, up:[names], down:[names] }. kind is, strongest first:
- * "offline" (the program gave no answer), "notrunning" (it answers but its pipeline failed to start),
+ * "offline" (the program gave no answer), "refused" (it refused the session question; the banner says why),
+ * "notrunning" (it answers but its pipeline failed to start),
  * "restarting", "loading" (no status yet), "nosources" (every source is off) or "sources".
  */
 export function topStatus(state) {
   const c = conditions(state);
   const status = state.status;
   if (c.offline) return { kind: "offline", up: [], down: [] };
+  if (c.refused) return { kind: "refused", up: [], down: [] };
   if (!status) return { kind: "loading", up: [], down: [] };
   const run = status.run && status.run.state;
   if (c.applying && state.status.apply.stage === 4) return { kind: "restarting", up: [], down: [] };
@@ -191,8 +193,15 @@ export function createStore(options = {}) {
   // The stream's loss counts from when it began; a loss of 10 s or more means offline even if a fetch works. The tick,
   // the timer and a good status all ask this one question, so the boundary has one answer.
   const streamLostLong = () => state.streamLostAt !== null && clock.now() - state.streamLostAt >= STREAM_LOST_MS;
-  function checkStream() {
-    if (streamLostLong()) setAnswering(false);
+  function checkStream(fromTimer = false) {
+    if (streamLostLong()) {
+      setAnswering(false);
+      return;
+    }
+    // A timer may fire a moment early. Wait out the rest, so the limit does not slip to the next tick.
+    if (fromTimer && state.streamLostAt !== null) {
+      lostTimer = clock.setTimeout(() => checkStream(true), Math.max(1, STREAM_LOST_MS - (clock.now() - state.streamLostAt)));
+    }
   }
 
   function clearLost() {
@@ -256,7 +265,7 @@ export function createStore(options = {}) {
         if (state.streamLostAt === null) {
           state.streamLostAt = clock.now();
           // Exactly when the loss reaches the limit, not at the next tick.
-          lostTimer = clock.setTimeout(checkStream, STREAM_LOST_MS);
+          lostTimer = clock.setTimeout(() => checkStream(true), STREAM_LOST_MS);
         }
         // Do not wait for the limit: if the program is gone, a status fetch fails at once.
         probe();

@@ -105,6 +105,8 @@ function statusLine(top) {
   switch (top.kind) {
     case "offline":
       return [bad("Program not answering")];
+    case "refused":
+      return [bad("Cannot start")];
     case "notrunning":
       return [bad("Not running")];
     case "restarting":
