@@ -441,6 +441,8 @@ type LLMRequest struct {
 	System string
 	// The radio message, and its label.
 	Label, Text string
+	// What our decoders make of the text, if anything.
+	Decoded string
 	// The schema's name.
 	Name      string
 	Schema    LLMSchema

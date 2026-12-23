@@ -19,6 +19,8 @@ All notable changes to this project are recorded here. The format follows
 - An opt-in LLM filter and annotator for any OpenAI-compatible API, with daily
   limits, and `LLMProcessedNumberAbove` and `LLMProcessedNumberBelow` again. See
   [docs/llm.md](llm.md).
+- The language model is told what a message's label is for and what the decoders
+  read in it, and its extracted values are checked against the decoders too.
 - LLM `Provider` for OpenAI, Azure, Vertex AI, Gemini, Bedrock, Anthropic,
   OpenRouter, xAI, Meta and DeepSeek, with each one's address and parameters;
   `APIKeyFile`, a key or token read for every request; and `Auth`.

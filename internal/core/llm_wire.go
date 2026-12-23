@@ -72,10 +72,17 @@ type streamingWire interface {
 // userMessage is the radio message as the model gets it: data, in one JSON
 // object that its text cannot end.
 func (q LLMRequest) userMessage() (string, error) {
-	data, err := json.Marshal(map[string]string{
+	message := map[string]string{
 		"label":        clipText(q.Label, 8),
 		"message_text": clipText(q.Text, cmp.Or(q.Endpoint.MaxInputChars, LLMMaxInputChars)),
-	})
+	}
+	if meaning := LabelDescription(q.Label); meaning != "" {
+		message["label_meaning"] = meaning
+	}
+	if q.Decoded != "" {
+		message["decoded"] = clipText(q.Decoded, TranslatedTextLimit)
+	}
+	data, err := json.Marshal(message)
 	return "The radio message, as data:\n" + string(data), err
 }
 

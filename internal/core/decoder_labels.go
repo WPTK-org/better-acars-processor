@@ -123,7 +123,9 @@ var labelForms = slices.Concat([]labelForm{
 	form("Q3", "Clock Update", `^`+clockForm+` `+timeForm+`\s*$`),
 	// EON is when it expects to be on the ground.
 	form("Q7", "Arrival Estimate", `^OS +(?P<airport>[A-Z]{3,4}) +/EON`+etaForm+`\b`),
-	form("3B 3E 3F 3J 3S", "Flight Information", `^\d\d`+timeForm+` \d\d(?P<orig>[A-Z]{3}) (?P<dest>[A-Z]{3})(?: +`+etaForm+`N|\s|$)`),
+	// Four digits and N are an arrival time at the end of the line, and a latitude
+	// before it.
+	form("3B 3E 3F 3J 3S", "Flight Information", `^\d\d`+timeForm+` \d\d(?P<orig>[A-Z]{3}) (?P<dest>[A-Z]{3})(?: +`+etaForm+`N[A-Z]?[ \t]*(?:\r?\n|$)|\s|$)`),
 }, fuelForms(), otherForms)
 
 // Formats of airlines elsewhere, and of the link itself.

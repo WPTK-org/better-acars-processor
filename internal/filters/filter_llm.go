@@ -61,6 +61,7 @@ func (f LLMFilter) evaluate(s *core.Store, m core.APMessage) (filtered, unchecke
 		System:    core.LLMSystem(f.LLMEndpoint, prompts.Filter, prompts.FilterReply),
 		Label:     core.GetAPMessageCommonFieldAsString(m, "Label"),
 		Text:      text,
+		Decoded:   core.GetAPMessageCommonFieldAsString(m, "TranslatedText"),
 		Name:      "verdict",
 		Schema:    llmVerdictSchema,
 		MaxTokens: 512,
