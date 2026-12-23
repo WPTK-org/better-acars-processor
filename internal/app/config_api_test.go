@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -336,22 +337,29 @@ Steps:
 // Each op is answered, and what it writes to the file is what the answer shows.
 func TestDraftOpsWriteTheFile(t *testing.T) {
 	d := newDraftEnv(t, draftConfig)
-	type step struct{ ops, inFile, notInFile, states string }
+	// touches are the words of every line the op adds or removes, and no other line
+	// of the file changes: a moved step moves its lines and so changes none. Nil is for
+	// the one request that is several things at once.
+	type step struct {
+		ops, inFile, notInFile, states string
+		touches                        []string
+	}
+	none := []string{}
 	for _, tc := range []step{
-		{`[{"op":"set","path":["ACARSProcessorSettings","LogLevel"],"value":"debug"}]`, "LogLevel: debug # kept", "LogLevel: warn", "s1/s1/same s2/s2/same s3/s3/same"},
-		{`[{"op":"set","path":["ACARSProcessorSettings","Timezone"],"value":"UTC"}]`, "Timezone: UTC", "", "s1/s1/same s2/s2/same s3/s3/same"},
-		{`[{"op":"unset","path":["ACARSProcessorSettings","LogLevel"]}]`, "Timezone: UTC", "LogLevel", "s1/s1/same s2/s2/same s3/s3/same"},
-		{`[{"op":"revert","path":["ACARSProcessorSettings","LogLevel"]}]`, "LogLevel: warn", "LogLevel: debug", "s1/s1/same s2/s2/same s3/s3/same"},
-		{`[{"op":"insertItem","path":["Steps",1,"Send","Webhook","Headers"],"index":2,"value":{"Name":"X-Three","Value":"three-secret"}}]`, "X-Three", "", "s1/s1/same s2/s2/changed s3/s3/same"},
-		{`[{"op":"moveItem","path":["Steps",1,"Send","Webhook","Headers"],"from":2,"to":0}]`, "- Name: X-Three", "", "s1/s1/same s2/s2/changed s3/s3/same"},
-		{`[{"op":"deleteItem","path":["Steps",1,"Send","Webhook","Headers"],"index":1}]`, "two-secret", "one-secret", "s1/s1/same s2/s2/changed s3/s3/same"},
-		{`[{"op":"insertStep","index":1,"step":{"Filter":{"Builtin":{"StationID":"TEST-2"}}}}]`, "StationID: TEST-2", "", "s1/s1/same n1//added s2/s2/changed s3/s3/same"},
-		{`[{"op":"moveStep","from":3,"to":0}]`, "", "", "s3/s3/moved s1/s1/same n1//added s2/s2/changed"},
-		{`[{"op":"revertStep","id":"s3"}]`, "", "", "s1/s1/same n1//added s2/s2/changed s3/s3/same"},
-		{`[{"op":"setStepYAML","index":0,"yaml":"Filter:\n  Builtin:\n    StationID: TEST-9\n"}]`, "StationID: TEST-9", "StationID: TEST-1", "s1/s1/changed n1//added s2/s2/changed s3/s3/same"},
-		{`[{"op":"revertStep","id":"s2"},{"op":"deleteStep","index":2}]`, "", "", "s1/s1/changed n1//added s3/s3/same"},
+		{`[{"op":"set","path":["ACARSProcessorSettings","LogLevel"],"value":"debug"}]`, "LogLevel: debug # kept", "LogLevel: warn", "s1/s1/same s2/s2/same s3/s3/same", []string{"LogLevel"}},
+		{`[{"op":"set","path":["ACARSProcessorSettings","Timezone"],"value":"UTC"}]`, "Timezone: UTC", "", "s1/s1/same s2/s2/same s3/s3/same", []string{"Timezone"}},
+		{`[{"op":"unset","path":["ACARSProcessorSettings","LogLevel"]}]`, "Timezone: UTC", "LogLevel", "s1/s1/same s2/s2/same s3/s3/same", []string{"LogLevel"}},
+		{`[{"op":"revert","path":["ACARSProcessorSettings","LogLevel"]}]`, "LogLevel: warn", "LogLevel: debug", "s1/s1/same s2/s2/same s3/s3/same", []string{"LogLevel"}},
+		{`[{"op":"insertItem","path":["Steps",1,"Send","Webhook","Headers"],"index":2,"value":{"Name":"X-Three","Value":"three-secret"}}]`, "X-Three", "", "s1/s1/same s2/s2/changed s3/s3/same", []string{"X-Three", "three-secret"}},
+		{`[{"op":"moveItem","path":["Steps",1,"Send","Webhook","Headers"],"from":2,"to":0}]`, "- Name: X-Three", "", "s1/s1/same s2/s2/changed s3/s3/same", none},
+		{`[{"op":"deleteItem","path":["Steps",1,"Send","Webhook","Headers"],"index":1}]`, "two-secret", "one-secret", "s1/s1/same s2/s2/changed s3/s3/same", []string{"X-One", "one-secret"}},
+		{`[{"op":"insertStep","index":1,"step":{"Filter":{"Builtin":{"StationID":"TEST-2"}}}}]`, "StationID: TEST-2", "", "s1/s1/same n1//added s2/s2/changed s3/s3/same", []string{"Filter", "Builtin", "StationID"}},
+		{`[{"op":"moveStep","from":3,"to":0}]`, "", "", "s3/s3/moved s1/s1/same n1//added s2/s2/changed", none},
+		{`[{"op":"revertStep","id":"s3"}]`, "", "", "s1/s1/same n1//added s2/s2/changed s3/s3/same", none},
+		{`[{"op":"setStepYAML","index":0,"yaml":"Filter:\n  Builtin:\n    StationID: TEST-9\n"}]`, "StationID: TEST-9", "StationID: TEST-1", "s1/s1/changed n1//added s2/s2/changed s3/s3/same", []string{"StationID"}},
+		{`[{"op":"revertStep","id":"s2"},{"op":"deleteStep","index":2}]`, "", "", "s1/s1/changed n1//added s3/s3/same", []string{"# two", "Send", "Webhook", "URL", "Headers", "X-", "secret"}},
 		// Every change is taken back but a comment that an unset removed: that is a draft.
-		{`[{"op":"revertStep","id":"n1"},{"op":"revertStep","id":"s1"},{"op":"revertStep","id":"s2"},{"op":"unset","path":["ACARSProcessorSettings","Timezone"]}]`, "LogLevel: warn", "Timezone", "s1/s1/same s2/s2/same s3/s3/same"},
+		{`[{"op":"revertStep","id":"n1"},{"op":"revertStep","id":"s1"},{"op":"revertStep","id":"s2"},{"op":"unset","path":["ACARSProcessorSettings","Timezone"]}]`, "LogLevel: warn", "Timezone", "s1/s1/same s2/s2/same s3/s3/same", nil},
 	} {
 		before := d.draftText()
 		draft := d.ok(tc.ops)
@@ -378,10 +386,17 @@ func TestDraftOpsWriteTheFile(t *testing.T) {
 		if file == before {
 			t.Errorf("%s: the file did not change", tc.ops)
 		}
-		// What is not touched is as it was.
-		for _, keep := range []string{"${WEBHOOK}", "file:/run/secrets/hook", "# A made-up config."} {
-			if !strings.Contains(file, keep) && !strings.Contains(tc.ops, "deleteStep") {
-				t.Errorf("%s: %q is gone:\n%s", tc.ops, keep, file)
+		// What is not touched is as it was, line for line.
+		if tc.touches != nil {
+			base := before
+			if base == "" {
+				base = draftConfig
+			}
+			removed, added := changedLines(base, file)
+			for _, line := range append(removed, added...) {
+				if line != "" && !slices.ContainsFunc(tc.touches, func(word string) bool { return strings.Contains(line, word) }) {
+					t.Errorf("%s: the line %q is changed, and the op does not touch it", tc.ops, line)
+				}
 			}
 		}
 		if draft["savedAt"] == nil || !strings.HasSuffix(draft["savedAt"].(string), "Z") {
@@ -571,7 +586,9 @@ func TestDraftCheckMatchesCLI(t *testing.T) {
 		var out strings.Builder
 		exit := app.CheckConfig(&out)
 		core.ConfigFilePath = old
-		want := strings.Split(strings.TrimRight(strings.ReplaceAll(out.String(), "\r\n", "\n"), "\n"), "\n")
+		// A session is told the draft by its name, not by where it is.
+		text := strings.ReplaceAll(out.String(), d.file(), "config.draft.yaml")
+		want := strings.Split(strings.TrimRight(strings.ReplaceAll(text, "\r\n", "\n"), "\n"), "\n")
 		if !reflect.DeepEqual(got, want) || check["exit"] != float64(exit) || check["ok"] != (exit == 0) {
 			t.Errorf("check %v (exit %v), the CLI says %q (exit %d)", got, check["exit"], want, exit)
 		}

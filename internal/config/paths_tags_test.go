@@ -21,3 +21,34 @@ func TestPathTags(t *testing.T) {
 		}
 	})
 }
+
+// A path setting of a language model block is read and its content sent to the
+// service, or it is not: a new one is decided here. One that is sent is tagged
+// readsfile:"true", so that a session cannot point it at a file of the config
+// folder.
+func TestLLMFilesDecided(t *testing.T) {
+	notSent := map[string]string{
+		"core.LLMAzure.CertificateFile":    "signs a request to the sign-in of the cloud chosen by Cloud",
+		"core.LLMAzure.FederatedTokenFile": "exchanged at the sign-in of the cloud chosen by Cloud",
+		"core.LLMGoogle.CredentialsFile":   "signs a request to Google's own sign-in",
+	}
+	seen := map[string]bool{}
+	walkMembers(reflect.TypeFor[Config](), "", func(m member) {
+		if !strings.HasPrefix(m.key(), "core.LLM") || m.Field.Tag.Get("path") != "true" {
+			return
+		}
+		seen[m.key()] = true
+		_, listed := notSent[m.key()]
+		switch {
+		case m.readsFile() && listed:
+			t.Errorf("%s is tagged readsfile and listed as not sent", m.key())
+		case !m.readsFile() && !listed:
+			t.Errorf("%s names a file of a language model block that nobody decided: tag it readsfile:\"true\" if its content is sent to the service, or list it here with the reason", m.key())
+		}
+	})
+	for key := range notSent {
+		if !seen[key] {
+			t.Errorf("%s is listed and is not a path setting", key)
+		}
+	}
+}
