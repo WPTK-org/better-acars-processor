@@ -94,19 +94,33 @@ function readonlyLine(reason) {
   return h("p", { class: "ui-readonly" }, icon("lock"), h("span", null, "Editing is off" + (reason ? ": " + reason + "." : ".")));
 }
 
-/** The line a draft diff of one step's YAML needs: running lines that changed, then draft lines. */
-function yamlDiff(a, b) {
+/**
+ * The lines of a step's YAML as a draft changed them: what both share, then the running lines that went (del) and the
+ * draft lines that came (ins) where they differ. One inserted line marks that line only.
+ */
+export function yamlLines(a, b) {
   const run = a.split("\n");
   const dr = b.split("\n");
+  let pre = 0;
+  while (pre < run.length && pre < dr.length && run[pre] === dr[pre]) pre++;
+  let suf = 0;
+  while (suf < run.length - pre && suf < dr.length - pre && run[run.length - 1 - suf] === dr[dr.length - 1 - suf]) suf++;
+  return {
+    head: run.slice(0, pre),
+    del: run.slice(pre, run.length - suf),
+    ins: dr.slice(pre, dr.length - suf),
+    tail: run.slice(run.length - suf),
+  };
+}
+
+function yamlDiff(a, b) {
+  const d = yamlLines(a, b);
   const pre = h("pre", { class: "code" });
-  const n = Math.max(run.length, dr.length);
-  for (let i = 0; i < n; i++) {
-    if (run[i] === dr[i]) pre.append(run[i] + (i < n - 1 ? "\n" : ""));
-    else {
-      if (run[i] != null) pre.append(h("del", null, vh("Running: "), run[i]));
-      if (dr[i] != null) pre.append(h("ins", null, vh("Draft: "), dr[i]));
-    }
-  }
+  const out = [...d.head.map((t) => t + "\n")];
+  for (const t of out) pre.append(t);
+  for (const t of d.del) pre.append(h("del", null, vh("Running: "), t + "\n"));
+  for (const t of d.ins) pre.append(h("ins", null, vh("Draft: "), t + "\n"));
+  d.tail.forEach((t, i) => pre.append(t + (i < d.tail.length - 1 ? "\n" : "")));
   return pre;
 }
 
@@ -132,7 +146,7 @@ export function editor(step, o) {
   };
   const fieldOpts = (f) => ({ labels, disabled: o.disabled, readonly: !!o.readonly, sibling: sibling(f), register, held: o.held });
   const draw = (f) => {
-    const el = fieldEl(f, { ...fieldOpts(f), sibling: sibling(f) });
+    const el = fieldEl(f, fieldOpts(f));
     if (f.offUnless) {
       syncs.push(() => {
         const dep = wraps.get(pathKey([...f.path.slice(0, -1), f.offUnless.key]));
@@ -158,7 +172,7 @@ export function editor(step, o) {
     { class: "seg", role: "radiogroup", "aria-label": "Edit as" },
     ["Form", "YAML"].map((label) => {
       const value = label.toLowerCase();
-      const input = h("input", { type: "radio", name, value, checked: value === o.mode ? true : null, disabled: o.disabled || null });
+      const input = h("input", { type: "radio", name, value, checked: value === (o.mode === "yaml" ? "yaml" : "form") ? true : null, disabled: o.disabled || null });
       input.addEventListener("change", () => emit(sec, "bap:mode", { stepId: step.id, mode: value }));
       return h("label", null, input, label);
     }),
@@ -197,7 +211,7 @@ export function editor(step, o) {
   const region = (headId, heading, extra, kids, multi) =>
     h("section", { class: "ui-region", "aria-labelledby": headId }, h("div", { class: "ui-region-head" }, h(multi ? "h4" : "h3", { id: headId }, heading), extra ? h("span", { class: "caption" }, extra) : null), kids);
 
-  function conditionFieldList(fields, noun, parentPath) {
+  function conditionFieldList(fields, noun) {
     const out = [];
     for (const f of fields) {
       const el = draw(f);
@@ -242,7 +256,7 @@ export function editor(step, o) {
     const cId = uid("rg"), wId = uid("rg"), xId = uid("rg");
     return [
       region(cId, "Conditions", "A message must pass every condition.", [conds.length ? conditionFieldList(condFields, "condition") : h("p", { class: "muted ui-none" }, "No conditions yet."), o.readonly ? null : addConditionBtn(block, false, conds)], multi),
-      region(wId, "All conditions", null, wholeFields.map(draw), multi),
+      wholeFields.length ? region(wId, "All conditions", null, wholeFields.map(draw), multi) : null,
       region(xId, "Exceptions", "A message these conditions would filter passes if it meets every exception.", [unlessConds.length ? conditionFieldList(excFields, "exception") : h("p", { class: "muted ui-none" }, "No exceptions."), o.readonly ? null : addConditionBtn(block, true, unlessConds)], multi),
     ];
   }
@@ -253,17 +267,14 @@ export function editor(step, o) {
     const def = (step.defaults || {})[block.key];
     const running = step.runningFile ? (block.kind === "Redact" ? step.runningFile.Redact : (step.runningFile[block.kind] || {})[block.module]) : undefined;
     // An Enabled switch that is hidden is on and not shown, unless the file turned it off: then it must be reachable.
-    const hide = obj && obj.Enabled === false ? ["__none__"] : [];
-    const fields = fieldsFor({ schema, labels, def: block.def, prefix: block.defName, path: [...stepPath, ...block.path], file: obj, effective: eff || def, running, hasRunning: !!step.runningFile, only: null, hide, moduleKey: block.key });
-    if (obj && obj.Enabled === false) {
-      // shown through the hide list of labels.json being bypassed above: nothing else to do
-    }
+    const unhide = obj && obj.Enabled === false ? ["Enabled"] : [];
+    const fields = fieldsFor({ schema, labels, def: block.def, prefix: block.defName, path: [...stepPath, ...block.path], file: obj, effective: eff || def, running, hasRunning: !!step.runningFile, only: null, hide: [], unhide, moduleKey: block.key });
     const out = fields.map(draw);
     if (block.kind === "Filter") {
       const extra = filterStepFields([...stepPath, "Filter"], step.file.Filter || {}, ["SkipRemainingFilters", "SelectedFields"]);
-      if (!step.blocks.some((b) => b.key === "Filter.Builtin") && step.blocks.filter((b) => b.kind === "Filter")[0] === block) {
+      if (extra.length && !step.blocks.some((b) => b.key === "Filter.Builtin") && step.blocks.filter((b) => b.kind === "Filter")[0] === block) {
         const id = uid("rg");
-        out.push(region(id, "All filters", null, extra.map(draw), false));
+        out.push(region(id, "All filters", null, extra.map(draw), step.blocks.length > 1));
       }
     }
     return out.length ? out : [h("p", { class: "muted ui-none" }, "This step has no options.")];
@@ -274,7 +285,7 @@ export function editor(step, o) {
     fs.append(h("legend", { class: "visually-hidden" }, step.title));
     const multi = step.blocks.length > 1;
     step.blocks.forEach((b) => {
-      const kids = b.key === "Filter.Builtin" ? builtinBlock(b, multi) : moduleBlock(b);
+      const kids = (b.key === "Filter.Builtin" ? builtinBlock(b, multi) : moduleBlock(b)).filter(Boolean);
       if (!multi) fs.append(...kids);
       else {
         const id = uid("blk");
@@ -292,8 +303,9 @@ export function editor(step, o) {
     const errId = id + "-e";
     const hintId = id + "-h";
     const text = step.yaml || "";
-    const ta = h("textarea", { class: "textarea mono", id, rows: String(Math.min(40, text.split("\n").length + 1)), spellcheck: "false", disabled: disabled || null, "aria-describedby": hintId });
+    const ta = h("textarea", { class: "textarea mono", id, spellcheck: "false", disabled: disabled || null, "aria-describedby": hintId });
     ta.value = o.yamlText != null ? o.yamlText : text;
+    ta.rows = Math.min(40, ta.value.split("\n").length + 1);
     const field = h("div", { class: "field" }, h("label", { for: id }, "Step YAML"), ta, h("p", { class: "hint", id: hintId }, "Saved when you leave the box. A line that says !kept keeps the secret that is stored."));
     const box = h("div", { class: "ui-yaml" }, field);
     const show = (msg) => {
@@ -326,16 +338,12 @@ export function editor(step, o) {
 
   sec.fieldFor = (path) => wraps.get(pathKey(path)) || null;
   sec.wraps = wraps;
-  sec.focusField = (key) => {
-    for (const [k, w] of wraps) {
-      const p = JSON.parse(k);
-      if (p[p.length - 1] === key && w.focusControl) {
-        w.focusControl();
-        w.scrollIntoView({ block: "nearest" });
-        return true;
-      }
-    }
-    return false;
+  sec.focusField = (path) => {
+    const w = wraps.get(pathKey(path));
+    if (!w || !w.focusControl) return false;
+    w.focusControl();
+    w.scrollIntoView({ block: "nearest" });
+    return true;
   };
   return sec;
 }

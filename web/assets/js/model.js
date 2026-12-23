@@ -81,12 +81,29 @@ export function stepPosition(stepId) {
 }
 
 /**
- * The step a mark says a record was filtered at, "at step N": the running outcome's own step, and none for a draft
- * outcome (its step ids are the draft's, and a step that moved no longer sits at that position) or an "n<k>" id.
+ * The place of each step in its own list, from /api/config: { running: { s1: 1, ... }, draft: { n1: 3, s2: 1, ... } }.
+ * A running row is placed by the running list and a draft row by the draft list, so a step added in the draft (n1) and a
+ * step that moved both have a place, and the two columns can be compared.
  */
-export function filteredAt(out, which) {
-  if (which === "draft" || !out || (out.key !== "filtered" && out.key !== "wouldfilter")) return 0;
-  return stepPosition(out.stepId);
+export function stepTables(config) {
+  const table = (steps) => Object.fromEntries((Array.isArray(steps) ? steps : []).map((s, i) => [s.id, i + 1]));
+  return { running: table(config && config.running && config.running.steps), draft: table(config && config.draft && config.draft.steps) };
+}
+
+/** The place of a step in the list of `which` ("running" or "draft"); 0 when that list does not have it. */
+export function positionOf(tables, which, stepId) {
+  const table = tables && tables[which === "draft" ? "draft" : "running"];
+  if (table && table[stepId]) return table[stepId];
+  return which === "draft" ? 0 : stepPosition(stepId);
+}
+
+/**
+ * The step a mark says a record was filtered at, "at step N": its place in the list of its own side (the running list
+ * for the running outcome, the draft list for a draft outcome). 0 when the list is not known.
+ */
+export function filteredAt(out, which, tables) {
+  if (!out || (out.key !== "filtered" && out.key !== "wouldfilter")) return 0;
+  return positionOf(tables, which, out.stepId);
 }
 
 const upperFirst = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
@@ -104,6 +121,8 @@ function labelOf(labels, option) {
  */
 export function filterReason(row, labels) {
   const detail = row.detail || "";
+  // A check that could not be made has no reason in the condition's own words: there was nothing to compare.
+  if (row.unchecked && labels && labels.uncheckedReason) return { label: row.option ? labelOf(labels, row.option) || humanize(row.option) : "", reason: labels.uncheckedReason };
   const tpl = labels && labels.reasons && row.option ? labels.reasons[row.option] : null;
   if (typeof tpl === "string" && tpl) {
     const text = fill(tpl, { detail });
@@ -376,6 +395,8 @@ export const labelFor = (labels, prefix, key) => (labels && labels.labels && lab
 export const hintFor = (labels, prefix, key) => (labels && labels.hints && labels.hints[labelKey(prefix, key)]) || "";
 
 const upper = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+/** "Take out" is "take out" inside a sentence; "MQTT" and "N1, N2" stay as they are. */
+export const lowerFirst = (s) => (/^[A-Z][a-z]/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s);
 
 /** A list of plain values as people read it: "N1, N2 and 3 more". words maps a value to its label. */
 export function listText(list, words) {
@@ -392,15 +413,16 @@ export function valueText(labels, prefix, key, prop, value) {
     if (!value.length) return "";
     if (value.every((x) => typeof x === "string" || typeof x === "number")) return listText(value, words);
     const noun = (labels && labels.nouns && labels.nouns[labelKey(prefix, key)]) || "entry";
-    return value.length + " " + (value.length === 1 ? noun : noun + "s");
+    return value.length + " " + (value.length === 1 ? noun : pluralOf(labels, noun));
   }
   if (isObject(value)) {
     if (Array.isArray(value.Terms)) return listText(value.Terms);
     const n = Object.keys(value).length;
     const noun = (labels && labels.nouns && labels.nouns[labelKey(prefix, key)]) || "entry";
-    return n ? n + " " + (n === 1 ? noun : noun + "s") : "";
+    return n ? n + " " + (n === 1 ? noun : pluralOf(labels, noun)) : "";
   }
   if (typeof value === "boolean") return value ? "on" : "off";
+  if (typeof value === "number" && labels && Array.isArray(labels.percent) && labels.percent.includes(labelKey(prefix, key))) return Math.round(value * 1000) / 10 + "%";
   if (words && words[String(value)] != null) return words[String(value)];
   return String(value);
 }
@@ -436,10 +458,10 @@ function zeroOf(prop) {
 }
 
 const LONG = /GoTemplate$|Prompt$|^Expression$/;
+const DECIMAL = /^[+-]?(\d+\.?\d*|\.\d+)$/;
 
 /** What kind of control a setting needs. */
 export function controlOf(schema, labels, prefix, key, prop) {
-  const { def } = deref(schema, prop);
   if (prop.$ref || prop.properties) return "group";
   const values = labels && labels.values ? labels.values[labelKey(prefix, key)] : null;
   switch (prop.type) {
@@ -460,8 +482,6 @@ export function controlOf(schema, labels, prefix, key, prop) {
       if (prop["x-secret"]) return "secret";
       return LONG.test(key) ? "longtext" : "text";
   }
-  // eslint-disable-next-line no-unreachable
-  return def ? "text" : "text";
 }
 
 /** The schema keyword checks of one setting. Returns a function: value -> sentence, or "" when the value is fine. */
@@ -472,7 +492,8 @@ export function validators(prop, labels) {
   return (value) => {
     if (value === "" || value == null) return "";
     if (numeric) {
-      const n = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
+      // Number() takes 0x10 and 1e3: a box takes a plain decimal number only.
+      const n = typeof value === "number" ? value : typeof value === "string" && DECIMAL.test(value.trim()) ? Number(value) : NaN;
       if (!Number.isFinite(n)) return say(prop.type === "integer" ? "integer" : "number");
       if (prop.type === "integer" && !Number.isInteger(n)) return say("integer");
       const lo = prop.minimum != null, hi = prop.maximum != null, xlo = prop.exclusiveMinimum != null;
@@ -482,7 +503,7 @@ export function validators(prop, labels) {
       if (xlo) return say("exclusiveMinimum");
       if (lo && hi) return say(prop.type === "integer" ? "integerRange" : "range");
       if (lo) return say(prop.type === "integer" ? "integerMinimum" : "minimum");
-      return say("maximum");
+      return say(prop.type === "integer" ? "integerMaximum" : "maximum");
     }
     if (Array.isArray(prop.enum) && !prop.enum.includes(value)) return say("enum");
     if (typeof value === "string" && prop.pattern) {
@@ -527,7 +548,7 @@ export function valueNote(labels, prefix, key, value, get) {
  *   schema, labels, def (the object's schema), prefix (the labels.json prefix, usually the definition's name),
  *   path (config path of the object), file (as written, or undefined), effective (as the program sees it, or the
  *   module's defaults), running (as written in the running config, or undefined), only (keys to list, or null),
- *   hide (keys left out), moduleKey (the key of labels.order/hide).
+ *   hide (keys left out), unhide (keys shown although labels.json hides them), moduleKey (the key of labels.order/hide).
  * A field: { key, path, labelKey, label, hint, warning, control, value, written, running, changed, default, options,
  *   secret, secretSet, reference, sendsto, integer, prop, fields, itemDef, itemPrefix, noun, mapLabels, offUnless }.
  */
@@ -537,6 +558,7 @@ export function fieldsFor(o) {
   const eff = isObject(o.effective) ? o.effective : undefined;
   const run = isObject(o.running) ? o.running : undefined;
   const hide = new Set([...(o.hide || []), ...(((labels && labels.hide) || {})[o.moduleKey] || [])]);
+  for (const key of o.unhide || []) hide.delete(key); // a setting labels.json hides, shown anyway (a switch that is off)
   const keys = Object.entries(def.properties || {})
     .filter(([key, prop]) => !prop["x-deprecated"] && !hide.has(key) && (!o.only || o.only.includes(key)))
     .map(([key]) => key);
@@ -558,8 +580,10 @@ function fieldFor(o) {
   const lk = labelKey(prefix, key);
   const control = controlOf(schema, labels, prefix, key, prop);
   const fpath = [...o.path, key];
+  const alias = (labels && labels.aliases && labels.aliases[lk]) || null; // a value that is another value's second name
   const now = inForce(prop, file, eff, key);
   const before = o.running === undefined && !o.hasRunning ? null : inForce(prop, run, null, key);
+  if (alias) for (const x of [now, before]) if (x && has(alias, x.value)) x.value = alias[x.value];
   const f = {
     key,
     path: fpath,
@@ -586,12 +610,12 @@ function fieldFor(o) {
   f.secretSet = isSecret(now.value);
   f.reference = isReference(now.value);
   const words = labels && labels.values ? labels.values[lk] : null;
-  if (control === "select") f.options = prop.enum.map((v) => ({ value: v, label: words && words[v] != null ? words[v] : upper(String(v)) }));
+  if (control === "select") f.options = prop.enum.filter((v) => !(alias && has(alias, v))).map((v) => ({ value: v, label: words && words[v] != null ? words[v] : upper(String(v)) }));
   if (control === "checks") f.options = Object.entries(words).map(([value, label]) => ({ value, label }));
   if (control === "group") {
     const sub = deref(schema, prop);
     f.fields = fieldsFor({
-      ...o, def: sub.def, prefix: sub.name || lk, path: fpath, file: isObject(now.value) ? now.value : undefined,
+      ...o, def: sub.def, prefix: sub.name || lk, path: fpath, file: now.written && isObject(now.value) ? now.value : undefined,
       effective: eff && isObject(eff[key]) ? eff[key] : undefined, running: run && isObject(run[key]) ? run[key] : undefined,
       hasRunning: !!before, only: null, hide: [], moduleKey: "",
     });
@@ -649,6 +673,133 @@ export function opsForChange(field, raw, labels) {
   return { ops: [{ op: "set", path: field.path, value }], value };
 }
 
+/**
+ * What a field has written so far. A field is drawn once and then edited many times, so whether the file holds its
+ * setting changes with each op it sends: clearing a box unsets only what an earlier change set.
+ */
+export function trackWrites(field, labels) {
+  let written = !!field.written;
+  const note = (ops) => {
+    for (const op of ops) if (op.path && same(op.path, field.path)) written = op.op === "set";
+  };
+  return {
+    get written() {
+      return written;
+    },
+    /** opsForChange for the value now typed. */
+    change(raw) {
+      const r = opsForChange({ ...field, written }, raw, labels);
+      if (!r.error) note(r.ops);
+      return r;
+    },
+    /** Back to the default: the setting is taken out of the file when the file writes it, else the default is set. */
+    reset() {
+      if (written) {
+        const ops = [{ op: "unset", path: field.path }];
+        note(ops);
+        return { ops, value: undefined };
+      }
+      return this.change(field.default);
+    },
+    /** The ops of an outside change (a revert) are noted without being sent. */
+    wrote(ops) {
+      note(ops);
+    },
+  };
+}
+
+/**
+ * What a secret box sends. Typing sends nothing: the secret goes out once, when the box is left with something in it, so
+ * a part of a secret is never in the draft. Emptying the box, or Cancel, takes back what went out: the stored value
+ * returns (revert) when there was one, else the setting is taken out (unset).
+ */
+export function secretBox(had, path) {
+  let sent = false;
+  return {
+    get sent() {
+      return sent;
+    },
+    /** The box was left with `text` in it. */
+    leave(text) {
+      if (text === "") return this.clear();
+      sent = true;
+      return { ops: [{ op: "set", path, value: text }], value: text };
+    },
+    /** The box was emptied, or Cancel was chosen. takeBack is true when something had gone out. */
+    clear() {
+      if (!sent) return { ops: [], takeBack: false };
+      sent = false;
+      return { ops: [had ? { op: "revert", path } : { op: "unset", path }], takeBack: true };
+    },
+    /** The change that was held was dropped: nothing went out. */
+    forget() {
+      sent = false;
+    },
+  };
+}
+
+/** The plural of a noun for a list of them: labels.json plurals, else the noun and "s". */
+export function pluralOf(labels, noun) {
+  const table = (labels && labels.plurals) || {};
+  return table[noun] || noun + "s";
+}
+
+/** A copy of value with the op applied at the setting `rel` (a path inside value). set, unset, insertItem, deleteItem, moveItem. */
+export function applyOpIn(value, rel, op) {
+  const copy = (v) => (Array.isArray(v) ? v.slice() : isObject(v) ? { ...v } : v);
+  const walk = (node, path) => {
+    const out = copy(isObject(node) || Array.isArray(node) ? node : {});
+    if (path.length === 0) {
+      if (op.op === "insertItem") {
+        const list = Array.isArray(node) ? node.slice() : [];
+        list.splice(Math.min(op.index, list.length), 0, op.value);
+        return list;
+      }
+      if (op.op === "deleteItem") {
+        const list = Array.isArray(node) ? node.slice() : [];
+        list.splice(op.index, 1);
+        return list;
+      }
+      if (op.op === "moveItem") {
+        const list = Array.isArray(node) ? node.slice() : [];
+        const [x] = list.splice(op.from, 1);
+        list.splice(op.to, 0, x);
+        return list;
+      }
+      return node;
+    }
+    const [head, ...tail] = path;
+    if (tail.length === 0 && (op.op === "set" || op.op === "unset")) {
+      if (op.op === "set") out[head] = op.value;
+      else if (Array.isArray(out)) out.splice(head, 1);
+      else delete out[head];
+      return out;
+    }
+    out[head] = walk(out[head], tail);
+    return out;
+  };
+  return walk(value, rel);
+}
+
+/**
+ * The ops that make the draft's map hold what its rows say. sent is { key: value } as the draft holds it now. The first
+ * row with a name owns it: a later row with the same name is a duplicate, shown with an error and never sent, so
+ * renaming or deleting one row never takes out the name another row still shows. Returns { ops, sent, duplicates }.
+ */
+export function mapDiff(path, sent, rows) {
+  const want = {};
+  const duplicates = [];
+  rows.forEach((r, i) => {
+    if (r.k === "") return;
+    if (Object.prototype.hasOwnProperty.call(want, r.k)) duplicates.push(i);
+    else want[r.k] = r.v == null ? "" : r.v;
+  });
+  const ops = [];
+  for (const k of Object.keys(sent)) if (!has(want, k)) ops.push({ op: "unset", path: [...path, k] });
+  for (const [k, v] of Object.entries(want)) if (!has(sent, k) || sent[k] !== v) ops.push({ op: "set", path: [...path, k], value: v });
+  return { ops, sent: want, duplicates };
+}
+
 // ---------- Summaries and titles ----------
 
 /** The conditions of a Builtin block that are written, in file order. The settings that say how they behave are not conditions. */
@@ -696,13 +847,15 @@ export function blockSummary(schema, labels, block, fileStep, effective) {
   if (!tpl) return empty || moduleWords(labels, block.kind, block.module).about;
   const props = block.def.properties || {};
   let missing = false;
-  const text = tpl.replace(/\{(\w+)\}/g, (_, name) => {
+  const text = tpl.replace(/\{(\w+)\}/g, (_, name, at) => {
     const prop = props[name] || {};
     const v = inForce(prop, isObject(obj) ? obj : {}, effective, name).value;
     // 0 in a count or a limit means off, which a summary does not say.
     const t = v === 0 ? "" : valueText(labels, block.defName, name, prop, v);
     if (!t) missing = true;
-    return t.length > 60 ? t.slice(0, 57) + "..." : t;
+    // A value is written as a choice ("Take out"); inside a sentence it starts with a small letter.
+    const word = at > 0 ? lowerFirst(t) : t;
+    return word.length > 60 ? word.slice(0, 57) + "..." : word;
   });
   return missing ? empty || moduleWords(labels, block.kind, block.module).about : text;
 }
@@ -767,7 +920,7 @@ export function stepsView(config, o) {
       summary: sum.summary,
       counts: runningId && counts[runningId] ? counts[runningId] : null,
       yaml: view.yaml && view.yaml.steps ? view.yaml.steps[i] : "",
-      runningYaml: ri === undefined ? "" : (running.yaml.steps || [])[ri] || "",
+      runningYaml: ri === undefined ? "" : ((running.yaml && running.yaml.steps) || [])[ri] || "",
       defaults,
     };
   });
@@ -791,6 +944,7 @@ export function stepName(view, stepId) {
 export function countsView(step) {
   const c = step.counts;
   if (!c || c.reached == null) return [];
+  // shortcut: a step's counts are those of its first kind; the program counts a step once, as one kind. Count each kind if a step may hold two.
   const kind = step.kinds[0];
   const n = (x) => x || 0;
   if (kind === "Redact") return [];

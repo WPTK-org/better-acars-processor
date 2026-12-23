@@ -73,6 +73,16 @@ no steps shows the empty state; Add step opens the picker (its filter narrows th
 program's own check lines, and a draft file the program cannot decode shows the draft banner with its lines. The form is
 audited in both themes and both sizes, where no option name may appear in the text.
 
+The editing checks (also `--only pipeline`) use programs of their own: the picker opens on Enter and Space and closes on
+Escape with focus back on its button; Move up keeps focus and says "Moved to step N of M"; Delete step puts focus on the
+next step, then on Add step; a row typed in keeps its text when a row is added; a reference typed into a box is answered
+with a refusal made by a route of the check (the made-up program does not make that answer) and shown in the page's
+words; a program stopped while a value is typed gives "Apply again" and keeps the value; a changed address on a step
+with a stored secret writes nothing until the secret is entered again; every module is added in turn (and every
+condition of the Conditions step) and its form is read for option names, a name and a described-by for each control and
+fieldsets for groups. The phone checks include 320 and 640 px with a form open, the phone Back round trip, deleting the
+only step, and no animation under `prefers-reduced-motion`.
+
 ### Adding a page
 
 Write `check_<page>(h)` in check.py, add it to `PAGE_CHECKS`, and describe it here. Inside it:
