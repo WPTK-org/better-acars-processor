@@ -71,9 +71,12 @@ func TestTracks(t *testing.T) {
 		t.Error("unknown aircraft:", code)
 	}
 	w := httptest.NewRecorder()
-	host := app.NewHost(app.HostOptions{})
+	host := app.NewHost(app.HostOptions{ConfigDir: t.TempDir()})
 	host.Attach(&app.Runner{Feed: &app.MessageFeed{}, Tracks: true})
-	host.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/tracks", nil))
+	req := httptest.NewRequest(http.MethodGet, "/api/tracks", nil)
+	req.Host = "127.0.0.1"
+	req.AddCookie(host.TestSession())
+	host.Handler().ServeHTTP(w, req)
 	var list []app.TrackSummary
 	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || len(list) != 2 || list[0].Aircraft != "N00001" || list[0].Positions != 6 {
 		t.Errorf("%v %s", err, w.Body)
@@ -238,9 +241,12 @@ func TestTrackQueriesAreBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	host := app.NewHost(app.HostOptions{})
+	host := app.NewHost(app.HostOptions{ConfigDir: t.TempDir()})
 	host.Attach(&app.Runner{Feed: &app.MessageFeed{}, Tracks: true})
-	host.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/tracks", nil))
+	req := httptest.NewRequest(http.MethodGet, "/api/tracks", nil)
+	req.Host = "127.0.0.1"
+	req.AddCookie(host.TestSession())
+	host.Handler().ServeHTTP(w, req)
 	var list []app.TrackSummary
 	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || len(list) != 1 || list[0].Positions != app.TrackListPoints {
 		t.Errorf("%v %s", err, w.Body)

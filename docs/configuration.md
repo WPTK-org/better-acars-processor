@@ -344,8 +344,8 @@ the decoder's line as received, redaction or not. `-dry-run` logs the redacted
 text.
 
 `HTTPServer.Tracks` keeps nothing while any step redacts, with `hash` too, and
-says so at start: `/api/tracks` has no login and would name the aircraft and
-where it was. That goes for every message, so that a copy a filter stops before
+says so at start: `/api/tracks` would name the aircraft and
+where it was to anyone who logs in. That goes for every message, so that a copy a filter stops before
 it is redacted is not kept either. Positions kept before redaction was turned on
 stay until they are deleted with messages.
 
@@ -428,14 +428,41 @@ Steps:
 
 ## Health, metrics and logs
 
-`ACARSProcessorSettings.HTTPServer.Address`, such as `127.0.0.1:8080`, serves
-`/healthz` (503 while a source has been disconnected for over 2 minutes),
-`/metrics` for Prometheus, and recent messages at `/api/messages` and `/events`,
-without a route or CPDLC instruction looked up at Airframes, a route looked
-up at adsbdb, or the weather at the destination of an adsbdb route. With `ADSBdb` on, keep
-`WeatherAnnotator.Source` in any `SelectedFields`, or no weather is shown there.
-There is no login, so keep it on loopback. `LogFormat: json` writes one JSON
+The web server listens on `127.0.0.1:15580` by default. Start the program with
+`-listen` or `ACARS_PROCESSOR_LISTEN` to change the address, for example
+`-listen 127.0.0.1:8080`. It serves `/healthz` (503 while a source has been
+disconnected for over 2 minutes), `/metrics` for Prometheus, and recent messages
+at `/api/messages` and `/events`, without a route or CPDLC instruction looked up
+at Airframes, a route looked up at adsbdb, or the weather at the destination of
+an adsbdb route. With `ADSBdb` on, keep `WeatherAnnotator.Source` in any
+`SelectedFields`, or no weather is shown there. `LogFormat: json` writes one JSON
 object per log line.
+
+Every route needs a login except `/healthz`, the pages and the login itself. The
+first time you open the web interface it asks for the setup code that the
+program logs at start and saves in `setup-code.txt` beside the config file, and
+for a password. Being on the same machine is not a login. A request whose
+`Host` is not an address, `localhost`, the machine's own name or a name you added
+in Settings, Login and access gets a 421 answer.
+
+`/metrics` needs a login session or the metrics token, which you make in
+Settings, Login and access and send as `Authorization: Bearer <token>`. A scrape
+without either gets 401, from the same machine too. A Prometheus job:
+
+```yaml
+scrape_configs:
+  - job_name: acars-processor
+    authorization: {credentials: "<the metrics token>"}
+    static_configs: [{targets: ["127.0.0.1:15580"]}]
+```
+
+`/healthz` answers 200 or 503 to anyone, and gives the lines that say which
+source is down and why a run failed only to a session.
+
+A reverse proxy on the same machine must add an `X-Forwarded-For` header and be
+listed as a trusted proxy in Settings, Login and access. Without that, the
+program cannot tell its visitors apart, and every one of them counts as a
+program on this machine and shares one limit on wrong passwords.
 
 `HTTPServer.Tracks: true` also keeps every position, from a message or an ADS-B
 annotator, in the database, unless a step [redacts](#redaction). `/api/tracks` lists the aircraft, and
