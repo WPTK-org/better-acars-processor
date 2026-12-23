@@ -46,23 +46,25 @@ func TestSessionCookieNamesCarryThePort(t *testing.T) {
 func TestSessionCookieNameFromHost(t *testing.T) {
 	secureTLS := func(r *http.Request) { r.TLS = &tls.ConnectionState{} }
 	cases := []struct {
-		host string
-		opts []reqOpt
-		want string
+		host    string
+		opts    []reqOpt
+		want    string
+		refused bool // the allowlist refuses this Host at login (421): it names no cookie there
 	}{
-		{"", nil, "bap_session"},
-		{"bap.test", nil, "bap_session"},
-		{"bap.test:8443", nil, "bap_session_8443"},
-		{"127.0.0.1:1", nil, "bap_session_1"},
-		{"127.0.0.1:65535", nil, "bap_session_65535"},
-		{"[::1]:15580", nil, "bap_session_15580"},
-		{"bap.test:123456", nil, "bap_session"},
-		{"bap.test:80a", nil, "bap_session"},
-		{"bap.test:", nil, "bap_session"},
-		{"bap.test:+80", nil, "bap_session"},
-		{"bap.test:\u0663\u0663", nil, "bap_session"},
-		{"example.test:8443", []reqOpt{secureTLS}, "__Host-bap_session_8443"},
-		{"example.test", []reqOpt{secureTLS}, "__Host-bap_session"},
+		{"", nil, "bap_session", true},
+		{"bap.test", nil, "bap_session", false},
+		{"bap.test:8443", nil, "bap_session_8443", false},
+		{"127.0.0.1:1", nil, "bap_session_1", false},
+		{"127.0.0.1:65535", nil, "bap_session_65535", false},
+		{"[::1]:15580", nil, "bap_session_15580", false},
+		// An out-of-range port still names an allowed host: it logs in, under the plain name.
+		{"bap.test:123456", nil, "bap_session", false},
+		{"bap.test:80a", nil, "bap_session", true},
+		{"bap.test:", nil, "bap_session", true},
+		{"bap.test:+80", nil, "bap_session", true},
+		{"bap.test:\u0663\u0663", nil, "bap_session", true},
+		{"example.test:8443", []reqOpt{secureTLS}, "__Host-bap_session_8443", false},
+		{"example.test", []reqOpt{secureTLS}, "__Host-bap_session", false},
 	}
 	for _, tc := range cases {
 		// Set-up accepts any Host, so every row, refused or not, shows the name the Host gives.
@@ -80,12 +82,10 @@ func TestSessionCookieNameFromHost(t *testing.T) {
 			t.Fatal(err)
 		}
 		login := e.login(goodPassword, append([]reqOpt{onHost(tc.host)}, tc.opts...)...)
-		// An out-of-range port still names an allowed host: it logs in, under the plain name.
-		if tc.want == "bap_session" && tc.host != "bap.test" && tc.host != "bap.test:123456" {
+		if tc.refused {
 			// A Host the allowlist refuses is refused as before: it names no cookie.
 			if login.Code != http.StatusMisdirectedRequest {
 				t.Errorf("Host %q: login %d, want %d", tc.host, login.Code, http.StatusMisdirectedRequest)
-				continue
 			}
 			continue
 		}
