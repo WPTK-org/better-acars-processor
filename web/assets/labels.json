@@ -1764,5 +1764,79 @@
       "title": "The draft was changed in another tab",
       "text": "What you typed is kept. Apply it again on top of the new draft."
     }
+  },
+  "llm": {
+    "test": {
+      "button": "Test connection",
+      "busy": "Testing",
+      "connected": "Connected.",
+      "failed": "The test did not pass.",
+      "apply": "Apply first: the test uses the saved config.",
+      "offline": "The program is not answering.",
+      "readonly": "Editing is off, so the test is off too.",
+      "wait": "Wait {wait} before testing again.",
+      "waitSaid": "Too many tests. Wait {wait}.",
+      "errors": {
+        "unreachable": "The program did not answer, so the test did not finish.",
+        "slow_down": "Too many tests.",
+        "bad_block": "This step cannot be tested.",
+        "no_block": "The saved config has no language model at this step. Apply the draft first.",
+        "busy": "Another test is running. Try again when it ends.",
+        "config_invalid": "The saved config has problems. Fix them, then test.",
+        "config_unreadable": "The program cannot read its config file.",
+        "stopping": "The program is stopping."
+      }
+    },
+    "providers": {
+      "openrouter": "OpenRouter",
+      "chatgpt": "ChatGPT",
+      "gemini": "Gemini"
+    },
+    "signin": {
+      "signedIn": "Signed in",
+      "signedOut": "Not signed in",
+      "signInButton": "Sign in",
+      "signOutButton": "Sign out",
+      "signingOut": "Signing out",
+      "starting": "Starting",
+      "noClient": "Needs a client ID and a client secret first. Set them in a language model step that uses Gemini, apply the change, then sign in.",
+      "signedOutDone": "Signed out.",
+      "title": "Sign in to {provider}",
+      "close": "Close",
+      "stepOneLink": "Open the sign-in page",
+      "linkHost": "opens {host}, in a new tab",
+      "noLink": "The program gave no secure address for the sign-in page. Start again.",
+      "stepTwo": "Sign in there",
+      "instructions": {
+        "chatgpt": "Sign in on that page and allow the access. The page then ends on an address where nothing answers, and the browser says it cannot be reached. That is expected. Copy the whole address from the address bar.",
+        "gemini": "Sign in on that page and allow the access. The page then ends on an address where nothing answers, and the browser says it cannot be reached. That is expected. Copy the whole address from the address bar.",
+        "openrouter": "Sign in on that page and allow the access. The page then shows a code. Copy the code."
+      },
+      "stepThree": "Paste it here",
+      "inputLabel": {
+        "chatgpt": "Address from the address bar",
+        "gemini": "Address from the address bar",
+        "openrouter": "Code from the page"
+      },
+      "inputHint": "It is sent to the program and kept nowhere else.",
+      "finish": "Finish",
+      "finishing": "Finishing",
+      "startAgain": "Start again",
+      "expires": "This sign-in expires at {time}.",
+      "expiredLine": "This sign-in has expired. Start again.",
+      "done": "Signed in to {provider}.",
+      "models": "The models your ChatGPT plan offers are now choices for the model.",
+      "errors": {
+        "unreachable": "The program did not answer. Try again when it does.",
+        "bad_input": "That did not work. Paste it again.",
+        "signin_failed": "The sign-in did not go through.",
+        "no_signin": "That sign-in has ended.",
+        "no_client": "Needs a client ID and a client secret first. Set them in a language model step that uses Gemini, apply the change, then sign in.",
+        "slow_down": "Too many tries. Wait a little and try again.",
+        "stopping": "The program is stopping.",
+        "busy": "A sign-in to or out of this provider is under way. Try again when it has ended.",
+        "other": "That did not work. Try again."
+      }
+    }
   }
 }

@@ -981,6 +981,301 @@ def check_messages(h):
         services.stop()
 
 
+LLM_CONFIG = ROOT / "testdata" / "gui" / "llm.yaml"
+PASTED = "PASTED-MADE-UP-9F3A"  # what the check pastes into the sign-in box: it must be found nowhere on the page
+
+
+class FakeModel:
+    """A small web server that answers a chat request as a model would, after a short delay so that the busy button can be
+    seen. Test connection makes a real round trip to it. stop() makes the next test fail the way a dead service does."""
+
+    def __init__(self, delay=0.6):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        reply = json.dumps({"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": '{"ok": true}'}}], "usage": {"total_tokens": 10}}).encode()
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                time.sleep(delay)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(reply)))
+                self.end_headers()
+                self.wfile.write(reply)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.running = True
+
+    def stop(self):
+        if self.running:
+            self.server.shutdown()
+            self.server.server_close()
+            self.running = False
+
+    def config(self):
+        text = LLM_CONFIG.read_text(encoding="utf-8").replace("__MODEL__", str(self.port))
+        return "\n".join(line for line in text.split("\n") if line != "") + "\n"
+
+
+class FakeSignIn:
+    """The provider side of a sign-in, which a check cannot reach. GET /api/llm/signin is the program's real answer (its
+    signedIn and pending are replaced by what this object holds); start, finish, signout and models are answered here, in the
+    form internal/app/llm_api_test.go shows. Every body the page sent is kept in sent."""
+
+    NOTICE = "This lets the program use your made-up plan. It is for a program you run yourself."
+
+    def __init__(self):
+        self.signed = {}
+        self.pending = {}
+        self.finish = []  # (status, body) answers, taken in order
+        self.sent = []
+        self.models = [{"slug": "made-up-large", "name": "Made Up Large"}, {"slug": "made-up-small", "name": "Made Up Small"}]
+        self.model_calls = 0
+
+    def install(self, page):
+        def expires():
+            import datetime
+
+            return (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=15)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def reply(route, status, body):
+            route.fulfill(status=status, content_type="application/json", body=json.dumps(body))
+
+        def status(route):
+            real = route.fetch().json()
+            for entry in real["providers"]:
+                entry["signedIn"] = self.signed.get(entry["provider"], entry["signedIn"])
+                if entry["provider"] in self.pending:
+                    entry["pending"] = self.pending[entry["provider"]]
+            reply(route, 200, real)
+
+        def start(route):
+            body = json.loads(route.request.post_data)
+            self.sent.append(("start", body))
+            provider = body["provider"]
+            pending = {"id": "made-up-id", "provider": provider, "url": "https://signin.example.test/authorize?client=made-up", "expiresAt": expires()}
+            if provider == "chatgpt":
+                pending["notice"] = self.NOTICE
+            self.pending[provider] = pending
+            reply(route, 200, pending)
+
+        def finish(route):
+            self.sent.append(("finish", json.loads(route.request.post_data)))
+            code, body = self.finish.pop(0)
+            if code == 200:
+                self.signed[body["provider"]] = True
+                self.pending.pop(body["provider"], None)
+            reply(route, code, body)
+
+        def signout(route):
+            body = json.loads(route.request.post_data)
+            self.sent.append(("signout", body))
+            self.signed[body["provider"]] = False
+            reply(route, 200, {"message": "Signed out."})
+
+        def models(route):
+            self.model_calls += 1
+            reply(route, 200, {"models": self.models})
+
+        page.route("**/api/llm/signin", status)
+        page.route("**/api/llm/signin/start", start)
+        page.route("**/api/llm/signin/finish", finish)
+        page.route("**/api/llm/signout", signout)
+        page.route("**/api/llm/signin/models*", models)
+
+
+def open_step(page, phone, position):
+    """Chooses the step at this place in the list (from 1); on a phone the editor then takes the screen."""
+    page.locator(".ui-step-btn").nth(position - 1).click()
+    page.locator(".ui-editor").wait_for()
+
+
+def check_llm(h):
+    """The language model controls of the step form. A program of its own has one filter step that points at a small web
+    server of this check (so Test connection makes a real round trip), and two steps that sign in through a browser, which
+    nothing here can reach: GET /api/llm/signin is the program's own answer, and start, finish, signout and models are
+    answered through Playwright routes. See the README for which part is which."""
+    area = "llm"
+    model = FakeModel()
+    other = None
+    try:
+        other = second_harness(h, "llm", model.config())
+        fake = FakeSignIn()
+        # 1. The form and the dialog in every theme and size (no test is run here: one a session every 10 seconds).
+        with other.visit(area, "/pipeline", "llm") as opened:
+            for o in opened:
+                fake.signed.clear()
+                fake.pending.clear()
+                fake.install(o.page)
+                o.page.locator(".ui-steps .ui-step").first.wait_for()
+                open_step(o.page, o.phone, 1)
+                button = o.page.get_by_role("button", name="Test connection")
+                button.wait_for()
+                o.check("Test connection is under the connection fields of the filter step, ready to use", button.is_enabled() and o.page.locator(".ui-llm-testbox .hint").is_hidden())
+                o.check("a step that signs in with an API key has no sign-in row", o.page.locator(".ui-llm-row:visible").count() == 0)
+                o.audit(" form")
+                if o.phone:
+                    o.page.locator(".a-back").click()
+                open_step(o.page, o.phone, 2)
+                row = o.page.locator(".ui-llm-row:visible")
+                row.wait_for()
+                o.check("the sign-in row says Not signed in, with an icon and a button", row.inner_text().startswith("Not signed in") and row.locator(".ui-llm-state svg").count() == 1 and row.get_by_role("button", name="Sign in").count() == 1, row.inner_text())
+                row.get_by_role("button", name="Sign in").click()
+                dialog = o.page.locator("dialog.ui-llm-dialog")
+                dialog.wait_for()
+                link = dialog.get_by_role("link", name="Open the sign-in page")
+                o.check("the dialog is a modal native dialog with the provider named", o.page.evaluate("document.querySelector('dialog.ui-llm-dialog').matches(':modal')") and dialog.get_by_role("heading", name="Sign in to OpenRouter").count() == 1)
+                o.check("step 1 is a link to the sign-in page that opens a new tab, safely, and shows the host in words", link.get_attribute("href").startswith("https://signin.example.test/") and link.get_attribute("target") == "_blank" and "noopener" in link.get_attribute("rel") and "noreferrer" in link.get_attribute("rel") and "signin.example.test" in dialog.inner_text())
+                o.check("focus moved into the dialog", o.page.evaluate("document.querySelector('dialog.ui-llm-dialog').contains(document.activeElement)"))
+                o.check("step 2 says a code is shown, and step 3 has a labelled box and the primary Finish", "shows a code" in dialog.inner_text() and dialog.get_by_label("Code from the page").count() == 1 and dialog.get_by_role("button", name="Finish").count() == 1 and "btn-primary" in dialog.get_by_role("button", name="Finish").get_attribute("class"))
+                o.check("the expiry is a time in the set zone with UTC", dialog.locator(".ui-llm-expires time").count() == 1 and "UTC" in dialog.locator(".ui-llm-expires").inner_text(), dialog.locator(".ui-llm-expires").inner_text())
+                o.audit(" dialog")
+                o.page.keyboard.press("Escape")
+                dialog.wait_for(state="detached")
+                o.check("Escape closes the dialog and focus returns to Sign in", o.page.evaluate("document.activeElement.textContent.trim()") == "Sign in")
+                o.check("no pasted text, no console error", not any("error" in m for m in o.watch.console[o.before:]))
+        # 2. Test connection, step by step, in one browser (a test is allowed once every 10 seconds for a web session).
+        with other.context() as (ctx, watch):
+            page = ctx.new_page()
+            page.goto(other.base + "/pipeline")
+            page.locator(".ui-steps .ui-step").first.wait_for()
+            button = page.get_by_role("button", name="Test connection")
+            result = page.locator(".ui-llm-result")
+            button.wait_for()
+            h.check(area, "the result line is a polite live region", result.get_attribute("aria-live") == "polite")
+            button.click()
+            page.wait_for_function("document.querySelector('.ui-llm-test').getAttribute('aria-busy') === 'true'")
+            h.check(area, "while the test runs the button says Testing and is busy", "Testing" in button.inner_text() and button.get_attribute("aria-busy") == "true", button.inner_text())
+            page.locator(".ui-llm-result", has_text="Connected.").wait_for(timeout=15000)
+            h.check(area, "a model that answers shows Connected. with an icon", result.locator("svg").count() == 1 and result.get_attribute("data-state") == "ok")
+            h.check(area, "the button is itself again after the test", button.get_attribute("aria-busy") is None and "Test connection" in button.inner_text())
+            button.click()
+            hint = page.locator(".ui-llm-testbox .hint")
+            hint.wait_for(state="visible")
+            first = hint.inner_text()
+            h.check(area, "a second test within 10 seconds is refused by the program and the wait is said in words", re.fullmatch(r"Wait \d+ seconds? before testing again\.", first) is not None and button.is_disabled(), first)
+            page.wait_for_function("document.querySelector('.ui-llm-testbox .hint').textContent !== " + json.dumps(first), timeout=4000)
+            h.check(area, "the wait is counted down on screen", True)
+            page.wait_for_function("!document.querySelector('.ui-llm-test').disabled", timeout=15000)
+            h.check(area, "when the wait is over the button works again", hint.is_hidden())
+            model.stop()
+            button.click()
+            page.locator(".ui-llm-result[data-state='failed']").wait_for(timeout=15000)
+            said = result.inner_text().strip()
+            h.check(area, "with the service gone the program's own failure sentence is shown, with an icon", said != "" and "Connected" not in said and result.locator("svg").count() == 1, said)
+            h.shot(page, "llm-test-failed")
+            # The step changes: the line goes. Then a change that is not applied turns the button off, with the reason.
+            open_step(page, False, 2)
+            open_step(page, False, 1)
+            h.check(area, "the result is cleared when the step changes", result.inner_text().strip() == "")
+            page.get_by_label("Model", exact=True).fill("another-made-up-model")
+            page.wait_for_function("document.querySelector('.ui-llm-test').disabled", timeout=6000)
+            page.get_by_label("Model", exact=True).blur()
+            page.wait_for_timeout(1200)
+            h.check(area, "a change that is not applied turns the button off with the reason beside it", button.is_disabled() and "Apply first: the test uses the saved config." in page.locator(".ui-llm-testbox .hint").inner_text(), page.locator(".ui-llm-testbox .hint").inner_text())
+            h.shot(page, "llm-apply-first")
+            h.check(area, "no console error while testing", not [m for m in watch.console if "error" in m], "; ".join(watch.console[:3]))
+        # 3. The sign-in dialog with the keyboard, and each answer of the routes.
+        with other.context() as (ctx, watch):
+            page = ctx.new_page()
+            fake.signed.clear()
+            fake.pending.clear()
+            fake.install(page)
+            page.goto(other.base + "/pipeline")
+            page.locator(".ui-steps .ui-step").first.wait_for()
+            open_step(page, False, 3)
+            row = page.locator(".ui-llm-row:visible")
+            row.wait_for()
+            sign = row.get_by_role("button", name="Sign in")
+            h.check(area, "a step whose provider is ChatGPT also gets a row, found from the program's answer", row.inner_text().startswith("Not signed in"), row.inner_text())
+            sign.focus()
+            page.keyboard.press("Enter")
+            dialog = page.locator("dialog.ui-llm-dialog")
+            dialog.wait_for()
+            h.check(area, "the provider's notice is shown", fake.NOTICE in dialog.inner_text())
+            h.check(area, "step 2 says to copy the address from the address bar", "address bar" in dialog.inner_text() and dialog.get_by_label("Address from the address bar").count() == 1)
+            inside = True
+            for _ in range(8):
+                page.keyboard.press("Tab")
+                inside = inside and page.evaluate("document.querySelector('dialog.ui-llm-dialog').contains(document.activeElement)")
+            for _ in range(3):
+                page.keyboard.press("Shift+Tab")
+                inside = inside and page.evaluate("document.querySelector('dialog.ui-llm-dialog').contains(document.activeElement)")
+            h.check(area, "Tab and Shift+Tab stay inside the open dialog", inside)
+            box = dialog.get_by_label("Address from the address bar")
+            # A paste that does not work: words beside the box, the way out, nothing echoed.
+            fake.finish[:] = [(422, {"error": "bad_input", "message": "that is not an address. Paste it again."})]
+            box.fill(PASTED)
+            page.keyboard.press("Enter")
+            err = dialog.locator(".ui-llm-err")
+            err.get_by_text("That did not work. Paste it again.").wait_for()
+            h.check(area, "a paste that cannot be read says so beside the box and keeps the box to edit", box.get_attribute("aria-invalid") == "true" and box.input_value() == PASTED)
+            h.check(area, "what was pasted is sent in the body of the finish request only", [b for k, b in fake.sent if k == "finish"] == [{"id": "made-up-id", "input": PASTED}] and PASTED not in dialog.inner_text() and PASTED not in page.url)
+            # A sign-in that did not go through: Start again.
+            fake.finish[:] = [(422, {"error": "signin_failed", "message": "invalid_grant"})]
+            page.keyboard.press("Enter")
+            err.get_by_text("The sign-in did not go through.").wait_for()
+            again = err.get_by_role("button", name="Start again")
+            h.check(area, "a sign-in that did not go through offers Start again, and the box is emptied", again.count() == 1 and box.input_value() == "" and "invalid_grant" not in dialog.inner_text())
+            again.click()
+            dialog.get_by_label("Address from the address bar").wait_for()
+            h.check(area, "Start again asks the program for a new sign-in", [k for k, _ in fake.sent].count("start") == 2)
+            # A sign-in that has ended.
+            fake.finish[:] = [(404, {"error": "no_signin", "message": "that sign-in has ended: start again"})]
+            dialog.get_by_label("Address from the address bar").fill(PASTED)
+            page.keyboard.press("Enter")
+            dialog.locator(".ui-llm-err").get_by_text("That sign-in has ended.").wait_for()
+            # Success: the models come back with it.
+            fake.finish[:] = [(200, {"provider": "chatgpt", "signedIn": True, "models": fake.models})]
+            dialog.get_by_role("button", name="Start again").click()
+            box = dialog.get_by_label("Address from the address bar")
+            box.fill(PASTED)
+            dialog.get_by_role("button", name="Finish").click()
+            dialog.wait_for(state="detached")
+            row.get_by_text("Signed in", exact=True).wait_for()
+            h.check(area, "after Finish the dialog closes, focus returns to the row and it says Signed in with Sign out", page.evaluate("document.activeElement.textContent.trim()") == "Sign out" and row.get_by_role("button", name="Sign out").count() == 1, row.inner_text())
+            model_box = page.get_by_label("Model", exact=True)
+            options = page.evaluate("[...document.querySelectorAll('datalist option')].map(o => o.value)")
+            h.check(area, "the models the sign-in returned are choices for the model field", options == ["made-up-large", "made-up-small"] and model_box.get_attribute("list") is not None, str(options))
+            h.check(area, "what was pasted is on no page, address, storage or console", PASTED not in page.evaluate("document.documentElement.innerHTML") and PASTED not in page.url and PASTED not in page.evaluate("JSON.stringify([localStorage, sessionStorage])") and not any(PASTED in m for m in watch.console))
+            # After a reload the program says signed in, and the choices come from the models route.
+            before = fake.model_calls
+            page.reload()
+            page.locator(".ui-steps .ui-step").first.wait_for()
+            open_step(page, False, 3)
+            page.get_by_role("button", name="Sign out").wait_for()
+            page.wait_for_function("document.querySelectorAll('datalist option').length === 2", timeout=8000)
+            h.check(area, "after a reload the choices come from the models route", fake.model_calls == before + 1)
+            page.get_by_role("button", name="Sign out").click()
+            page.get_by_text("Signed out.").wait_for()
+            row.get_by_text("Not signed in", exact=True).wait_for()
+            h.check(area, "Sign out says what the program said and the row goes back to Not signed in", [k for k, _ in fake.sent][-1] == "signout" and page.evaluate("document.querySelectorAll('datalist option').length") == 0)
+            # A pending sign-in from the status reopens at step 2.
+            fake.pending["chatgpt"] = {"id": "made-up-id", "provider": "chatgpt", "url": "https://signin.example.test/authorize?client=made-up", "expiresAt": "2099-01-01T00:00:00Z", "notice": fake.NOTICE}
+            page.reload()
+            page.locator(".ui-steps .ui-step").first.wait_for()
+            open_step(page, False, 3)
+            starts = [k for k, _ in fake.sent].count("start")
+            page.locator(".ui-llm-row:visible").get_by_role("button", name="Sign in").click()
+            dialog = page.locator("dialog.ui-llm-dialog")
+            dialog.wait_for()
+            h.check(area, "a pending sign-in reopens the dialog at step 2 without starting another", [k for k, _ in fake.sent].count("start") == starts and page.evaluate("document.activeElement.textContent.startsWith('Sign in there')"))
+            page.keyboard.press("Escape")
+            open_step(page, False, 1)
+            h.check(area, "no console error in the sign-in walk", not [m for m in watch.console if "error" in m], "; ".join(watch.console[:3]))
+    finally:
+        model.stop()
+        if other:
+            other.program.stop()
+
+
 def check_settings(h):
     """Nothing but the shell yet: its own page pull request fills this in."""
 
@@ -1040,6 +1335,7 @@ PAGE_CHECKS = {
     "pipeline": check_pipeline,
     "replay": check_replay,
     "messages": check_messages,
+    "llm": check_llm,
     "settings": check_settings,
     "offline": check_offline,
 }

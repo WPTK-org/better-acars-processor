@@ -130,7 +130,7 @@ export function editor(step, o) {
     const w = wraps.get(pathKey([...f.path.slice(0, -1), name_]));
     return w && w.current ? w.current() : undefined;
   };
-  const fieldOpts = (f) => ({ labels, disabled: o.disabled, readonly: !!o.readonly, sibling: sibling(f), register, held: o.held });
+  const fieldOpts = (f) => ({ labels, disabled: o.disabled, readonly: !!o.readonly, sibling: sibling(f), register, held: o.held, extra: o.extra });
   const draw = (f) => {
     const el = fieldEl(f, { ...fieldOpts(f), sibling: sibling(f) });
     if (f.offUnless) {

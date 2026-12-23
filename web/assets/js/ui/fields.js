@@ -34,6 +34,14 @@ export function showValue(f, v) {
  * Returns the element, which has demand(), setOff(off), refreshNote(), current() and focusControl().
  */
 export function fieldEl(f, o) {
+  const el = builtField(f, o);
+  // A form section may ask for one more control under a field (o.extra(f, el, o) returns an element or null).
+  const extra = o.extra ? o.extra(f, el, o) : null;
+  if (extra) el.append(extra);
+  return el;
+}
+
+function builtField(f, o) {
   switch (f.control) {
     case "rows":
     case "map":

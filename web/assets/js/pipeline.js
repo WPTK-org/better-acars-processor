@@ -11,6 +11,7 @@ import { newStepValue, same, stepsView } from "./model.js";
 import { ready } from "./shell.js";
 import { loadLabels, conditions } from "./store.js";
 import { announce, backButton, empty, h, isPhone, notice, setParams, skeletonRows, skeletonText } from "./ui/core.js";
+import { createLLM, savedPosition } from "./ui/llm.js";
 import { addStepButton, deletedList, editor, stepList } from "./ui/steps.js";
 
 const FLUSH_MS = 400;
@@ -359,6 +360,31 @@ function selected() {
   return view.byId[sel] || null;
 }
 
+// The language model controls of the step form (Test connection, sign-in). They ask the page what it knows of the step.
+let llm = null;
+function llmHook() {
+  if (!llm) {
+    llm = createLLM({
+      words: labels.llm,
+      subscribe: (fn) => store.subscribe(fn),
+      context(index) {
+        const step = view && view.steps[index];
+        if (!step) return null;
+        return {
+          id: step.id,
+          isNew: step.isNew,
+          state: step.state,
+          position: savedPosition(cfg.running.steps, step.runningId),
+          answering: !offline(),
+          readonly: readonlyReason(),
+          rev: cfg.draft ? cfg.draft.rev : null,
+        };
+      },
+    });
+  }
+  return llm.extra;
+}
+
 function redrawEditor() {
   if (!ui) return;
   stale = false;
@@ -377,6 +403,7 @@ function redrawEditor() {
     disabled: writesOff(),
     readonly: ro || null,
     yamlError: yamlErrors.get(step.id) || null,
+    extra: llmHook(),
   });
   ui.ed = ed;
   ui.panel.replaceChildren(ed);
