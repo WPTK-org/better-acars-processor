@@ -206,6 +206,12 @@ func (s *Store) WaitingDelayed() int {
 	defer s.lock.Unlock()
 	n := 0
 	for _, q := range s.Delays {
+		select {
+		case <-q.Done:
+			// Stopped: what it held is dropped, not waiting.
+			continue
+		default:
+		}
 		n += len(q.waiting)
 		if q.holding.Load() {
 			n++

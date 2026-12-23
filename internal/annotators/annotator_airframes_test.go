@@ -214,6 +214,37 @@ func TestAirframesNeedsAFlightForARoute(t *testing.T) {
 	}
 }
 
+// Weather for the airport of an adsbdb route gives the destination away.
+func TestWithoutRouteHasNoRouteWeather(t *testing.T) {
+	adsbdb := []config.ProcessingStep{{Annotate: annotators.AnnotateStep{ADSBdb: annotators.ADSBdbAnnotator{Enabled: true}}}}
+	for name, tc := range map[string]struct {
+		steps  []config.ProcessingStep
+		source any
+		shown  bool
+	}{
+		"from the route":            {adsbdb, "ADSBdb route", false},
+		"from the message":          {adsbdb, "message", true},
+		"source removed":            {adsbdb, nil, false},
+		"source removed, no adsbdb": {nil, nil, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testutil.UseConfig(t, config.Config{Steps: tc.steps})
+			m := core.APMessage{"WeatherAnnotator.Station": "KAAA", "WeatherAnnotator.METAR": "KAAA 1", "Other": "kept"}
+			if tc.source != nil {
+				m["WeatherAnnotator.Source"] = tc.source
+			}
+			got := fmt.Sprint(annotators.WithoutRoute(m))
+			if strings.Contains(got, "KAAA") != tc.shown || !strings.Contains(got, "kept") {
+				t.Error(got)
+			}
+			// The receivers that are private still get it.
+			if m["WeatherAnnotator.METAR"] != "KAAA 1" {
+				t.Error("the message was changed")
+			}
+		})
+	}
+}
+
 // What the web interface and public receivers get has no looked-up route.
 func TestWithoutRouteHasNoAirframesRoute(t *testing.T) {
 	m := core.APMessage{"AirframesAnnotator.TypeCode": "kept-type", "AirframesAnnotator.Instruction": "route-clearance"}

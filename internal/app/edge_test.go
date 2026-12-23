@@ -320,7 +320,8 @@ func TestEveryRouteIsDecided(t *testing.T) {
 
 func TestDataRoutesNeedSession(t *testing.T) {
 	e, _ := signedInEnv(t)
-	// No run is attached: an event stream would hold the request open.
+	// /api/events is the only stream in the table; authEnv.do cancels its
+	// request, or the stream would hold the test open.
 	for _, r := range routeRules {
 		method, path := requestFor(r.pattern)
 		anon := e.do(method, path, nil)

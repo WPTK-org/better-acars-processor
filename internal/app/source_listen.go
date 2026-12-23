@@ -61,6 +61,11 @@ func acceptSession(ctx context.Context, name, address string, handle func([]byte
 // cancelled, and then closes it and every connection.
 func ServeSenders(ctx context.Context, name string, listener net.Listener, handle func([]byte)) (bool, error) {
 	var received atomic.Bool
+	log.Info(core.Success("listening for %s json on tcp %s", name, listener.Addr()))
+	SourceListening(name)
+	// Declared before the wait so that it runs after it: a connection that is
+	// still delivering must not be able to touch the state after it is cleared.
+	defer SourceNotListening(name)
 	var connections sync.WaitGroup
 	defer connections.Wait()
 	// Cancelled before the wait, so that a closed listener closes what it
@@ -69,9 +74,6 @@ func ServeSenders(ctx context.Context, name string, listener net.Listener, handl
 	defer cancel()
 	defer func() { _ = listener.Close() }()
 	defer context.AfterFunc(ctx, func() { _ = listener.Close() })()
-	log.Info(core.Success("listening for %s json on tcp %s", name, listener.Addr()))
-	SourceListening(name)
-	defer SourceNotListening(name)
 	places := make(chan struct{}, MaxSenders)
 	refusing := false
 	wait := retryMin
@@ -129,12 +131,19 @@ func listenUDP(ctx context.Context, name, address string, handle func([]byte)) {
 	})
 }
 
-// datagramSession listens once, until that fails or ctx is cancelled.
+// datagramSession binds address and serves it once, until that fails or ctx is
+// cancelled.
 func datagramSession(ctx context.Context, name, address string, handle func([]byte)) (received bool, err error) {
 	conn, err := (&net.ListenConfig{}).ListenPacket(ctx, "udp", address)
 	if err != nil {
 		return false, err
 	}
+	return serveDatagrams(ctx, name, conn, handle)
+}
+
+// serveDatagrams reads datagrams from conn until it fails or ctx is cancelled,
+// and then closes it.
+func serveDatagrams(ctx context.Context, name string, conn net.PacketConn, handle func([]byte)) (received bool, err error) {
 	defer func() { _ = conn.Close() }()
 	defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
 	if udp, ok := conn.(*net.UDPConn); ok {

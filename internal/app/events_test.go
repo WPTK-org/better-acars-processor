@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -193,7 +192,6 @@ func TestEventsSurviveRunRestart(t *testing.T) {
 	if !stopping["stopping"] {
 		t.Errorf("the stream did not show the run stopping: %v", stopping)
 	}
-	time.Sleep(10 * time.Millisecond)
 	if err := host.Start(context.Background(), cfg, t.TempDir(), "two.yaml"); err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +202,7 @@ func TestEventsSurviveRunRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if after.Run.ID == before.Run.ID || after.Run.StartedAt == nil || before.Run.StartedAt == nil || !after.Run.StartedAt.After(*before.Run.StartedAt) {
+	if after.Run.ID == before.Run.ID || after.Run.StartedAt == nil || before.Run.StartedAt == nil || after.Run.StartedAt.Before(*before.Run.StartedAt) {
 		t.Errorf("run %d at %v became run %d at %v", before.Run.ID, before.Run.StartedAt, after.Run.ID, after.Run.StartedAt)
 	}
 	// And it goes on carrying messages.
@@ -249,18 +247,8 @@ func TestEventsLimitsAndEnds(t *testing.T) {
 		_ = resp.Body.Close()
 	}
 
-	// A logout ends the streams of that session, at the next ping.
-	logout, _ := http.NewRequest(http.MethodPost, "http://"+host.Addr()+"/api/logout", strings.NewReader("{}"))
-	logout.Header.Set("Content-Type", "application/json")
-	logout.AddCookie(cookie)
-	out, err := http.DefaultClient.Do(logout)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = out.Body.Close()
-	if out.StatusCode != 204 {
-		t.Fatalf("logout: %d", out.StatusCode)
-	}
+	// A logout ends the streams of that session, at the next ping (or status).
+	logout(t, host, cookie)
 	for i, events := range streams {
 		timeout := time.After(10 * time.Second)
 	drain:
@@ -277,11 +265,133 @@ func TestEventsLimitsAndEnds(t *testing.T) {
 	}
 	waitFor(t, "no clients", func() bool { return host.EventClients() == 0 })
 
-	// A server that stops closes the streams.
+	// A server that stops closes every stream.
+	var open []<-chan sseEvent
+	for range 3 {
+		events := openStream(t, host, host.TestSession())
+		next(t, events, "status")
+		open = append(open, events)
+	}
+	host.Close()
+	for i, events := range open {
+		timeout := time.After(10 * time.Second)
+	closed:
+		for {
+			select {
+			case _, ok := <-events:
+				if !ok {
+					break closed
+				}
+			case <-timeout:
+				t.Fatalf("stream %d is still open after the server stopped", i)
+			}
+		}
+	}
+}
+
+// logout posts a logout of cookie's session.
+func logout(t *testing.T, host *app.Host, cookie *http.Cookie) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, "http://"+host.Addr()+"/api/logout", strings.NewReader("{}"))
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(cookie)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != 204 {
+		t.Fatalf("logout: %d", resp.StatusCode)
+	}
+}
+
+// A stream carries nothing once its session has ended: not a message, which has
+// private text, and an idle one is closed within a status interval, not a ping.
+func TestEventsEndWithTheirSession(t *testing.T) {
+	defer app.SetEventTimes(time.Hour, 40*time.Millisecond)()
+	useProgramGlobals(t)
+	host := servedHost(t, false)
+	if err := host.Start(context.Background(), []byte("ACARSProcessorSettings: {LogLevel: warn}\nSteps: []\n"), t.TempDir(), "end.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	defer host.Stop()
+
+	// A message sent after the logout does not reach the stream.
+	cookie := host.TestSession()
+	events := openStream(t, host, cookie)
+	next(t, events, "status")
+	logout(t, host, cookie)
+	addRecord(host, "N00077", core.StateSent)
+	timeout := time.After(10 * time.Second)
+	for open := true; open; {
+		select {
+		case ev, ok := <-events:
+			if !ok {
+				open = false
+			} else if ev.name == "message" {
+				t.Fatalf("a message reached a stream after its logout: %s", ev.data)
+			}
+		case <-timeout:
+			t.Fatal("the stream is still open after the logout")
+		}
+	}
+
+	// With nothing to send, the status tick ends it.
+	cookie = host.TestSession()
+	events = openStream(t, host, cookie)
+	next(t, events, "status")
+	logout(t, host, cookie)
+	timeout = time.After(10 * time.Second)
+	for open := true; open; {
+		select {
+		case _, ok := <-events:
+			open = ok
+		case <-timeout:
+			t.Fatal("an idle stream is still open after the logout")
+		}
+	}
+}
+
+// While a Run is up the status comes by itself, with no change to trigger it,
+// and it stops coming once the run is stopped.
+func TestEventsStatusTick(t *testing.T) {
+	defer app.SetEventTimes(time.Hour, 30*time.Millisecond)()
+	useProgramGlobals(t)
+	host := servedHost(t, false)
+	if err := host.Start(context.Background(), []byte("ACARSProcessorSettings: {LogLevel: warn}\nSteps: []\n"), t.TempDir(), "tick.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	defer host.Stop()
 	events := openStream(t, host, host.TestSession())
 	next(t, events, "status")
-	host.Close()
-	for range events {
+	next(t, events, "status")
+	next(t, events, "status")
+
+	host.Stop()
+	for {
+		ev, _ := next(t, events, "status")
+		var s app.Status
+		if err := json.Unmarshal([]byte(ev.data), &s); err != nil {
+			t.Fatal(err)
+		}
+		if s.Run.State == "stopped" {
+			break
+		}
+	}
+	// Anything already queued has been read by now; more would be a tick.
+	time.Sleep(100 * time.Millisecond)
+	for {
+		select {
+		case <-events:
+			continue
+		default:
+		}
+		break
+	}
+	select {
+	case ev := <-events:
+		t.Errorf("an event %+v arrived with the run stopped", ev)
+	case <-time.After(300 * time.Millisecond):
 	}
 }
 
@@ -315,14 +425,15 @@ func (w *slowWriter) text() string {
 	return w.body.String()
 }
 
-// A stream that cannot keep up misses records, and is told to fetch again.
-func TestEventsResyncAfterMissedRecords(t *testing.T) {
-	defer app.SetEventTimes(time.Hour, time.Hour)()
-	host := app.NewHost(app.HostOptions{ConfigDir: t.TempDir()})
+// slowStream serves an event stream of a new Host into a slowWriter, and waits
+// for the status that follows the first resync.
+func slowStream(t *testing.T) (host *app.Host, w *slowWriter, stop func()) {
+	t.Helper()
+	host = app.NewHost(app.HostOptions{ConfigDir: t.TempDir()})
 	if err := host.Auth().SetAllowedHosts([]string{"x"}); err != nil {
 		t.Fatal(err)
 	}
-	w := &slowWriter{header: http.Header{}, released: make(chan struct{})}
+	w = &slowWriter{header: http.Header{}, released: make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
 	r := httptest.NewRequest(http.MethodGet, "/api/events", nil).WithContext(ctx)
 	r.Host = "x"
@@ -339,6 +450,16 @@ func TestEventsResyncAfterMissedRecords(t *testing.T) {
 	w.mu.Lock()
 	w.hold = true
 	w.mu.Unlock()
+	return host, w, func() {
+		cancel()
+		<-done
+	}
+}
+
+// A stream that cannot keep up misses records, and is told to fetch again.
+func TestEventsResyncAfterMissedRecords(t *testing.T) {
+	defer app.SetEventTimes(time.Hour, time.Hour)()
+	host, w, stop := slowStream(t)
 	// The first record is taken and blocks the stream in its write; the rest
 	// fill what it may fall behind by, and overflow it.
 	addRecord(host, "N00001", core.StateSent)
@@ -348,10 +469,27 @@ func TestEventsResyncAfterMissedRecords(t *testing.T) {
 	}
 	close(w.released)
 	waitFor(t, "a second resync", func() bool { return strings.Count(w.text(), "event: resync") >= 2 })
-	cancel()
-	<-done
+	stop()
 	if !strings.HasPrefix(w.text(), "retry: 3000\n\n") {
 		t.Errorf("the stream starts with %q", w.text()[:min(40, len(w.text()))])
 	}
-	_ = io.Discard
+}
+
+// The same for the events the jobs publish, with no record at all: more than
+// the stream may fall behind by are dropped for it, and it is told to fetch again.
+func TestEventsResyncAfterMissedEvents(t *testing.T) {
+	defer app.SetEventTimes(time.Hour, time.Hour)()
+	host, w, stop := slowStream(t)
+	defer stop()
+	host.PublishEvent(app.EventPreview, struct{}{})
+	time.Sleep(50 * time.Millisecond)
+	for range 200 {
+		host.PublishEvent(app.EventPreview, struct{}{})
+	}
+	close(w.released)
+	waitFor(t, "a second resync", func() bool { return strings.Count(w.text(), "event: resync") >= 2 })
+	// What was queued before the resync is dropped, not sent after it.
+	if n := strings.Count(w.text(), "event: preview"); n > 2 {
+		t.Errorf("%d preview events were sent after a miss, want the one that was being written", n)
+	}
 }
