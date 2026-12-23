@@ -85,14 +85,15 @@ Messages are the JSON the decoders write, under
 
 Each message is marked in `ACARSProcessor.Translation` as `plain language`,
 `translated` or `untranslated`, and a translation is put in `TranslatedText`.
-The [Airframes decoder](https://github.com/airframesio/acars-decoder-typescript)
-runs inside the program (no Node needed). Our own decoders read formats it
-leaves, among them on labels 10, 11, 14, 16 to 20, 1A, 1B, 1D, 1L, 1P, 23, 26,
-27, 2A, 2D, 2H, 30, 32 to 37, 39, 3B, 3C, 3E to 3K, 3M, 3N, 3S, 3U to 3W, 41
-to 45, 4G, 4P, 4R, 4Z, 4s, 5D, 5U, 5Z, 82, 86, 99, A1, H1, H2, Q2, Q3,
-Q7, QA, QG and QT. On any label they read the headers that many airlines open a message with,
-which give the flight, its airports and a time, and weather reports. They leave
-out what they cannot be sure of, such as numbers whose meaning is not known. A
+The [Airframes
+decoder](https://github.com/airframesio/acars-decoder-typescript) runs inside
+the program (no Node needed). Our own decoders read formats it leaves, among
+them on labels 10, 11, 14, 16 to 20, 1A, 1B, 1D, 1L, 1P, 23, 26, 27, 2A, 2D,
+2H, 30, 32 to 37, 39, 3B, 3C, 3E to 3K, 3M, 3N, 3S, 3U to 3W, 41 to 45, 4G, 4P,
+4R, 4Z, 4s, 5D, 5U, 5Z, 82, 86, 99, A1, H1, H2, Q2, Q3, Q7, QA, QG and QT. On
+any label they read the headers that many airlines open a message with, which
+give the flight, its airports and a time, and weather reports. They leave out
+what they cannot be sure of, such as numbers whose meaning is not known. A
 translation can hold only part of a message, and is not a check that the
 message is right.
 [Measuring the decode time](decode-benchmark.md) says how to time it on a
