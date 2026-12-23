@@ -186,6 +186,11 @@ test("with no source set the Pipeline page says why nothing arrives and links to
   assert.match(visibleText(drafted), /No source is on yet\. The draft sets one: Apply draft starts it\./);
   assert.doesNotMatch(visibleText(drafted), /Set a source/);
   assert.notEqual(regionKeys(stateOf({ status: statusOf({ sources: [] }) }), null, true).sources, regionKeys(stateOf({ status: statusOf({ sources: [] }) }), null, false).sources, "the line is drawn again when the draft starts to set one");
+  // Before the page that holds the draft has said (the config is not read yet), neither sentence is drawn.
+  const unknown = sourcesRow(sourcesModel(statusOf({ sources: [], counts: { received: 0 } }), false, null));
+  assert.doesNotMatch(visibleText(unknown), /No source is/);
+  assert.equal(unknown.querySelector(".ui-sources-none"), null);
+  assert.notEqual(regionKeys(stateOf({ status: statusOf({ sources: [] }) }), null, null).sources, regionKeys(stateOf({ status: statusOf({ sources: [] }) }), null, false).sources, "the line is drawn when the page says");
   // While the program does not answer, what is shown is what was known: no advice from old news.
   assert.doesNotMatch(visibleText(sourcesRow(sourcesModel(statusOf({ sources: [], counts: { received: 0 } }), true))), /No source is set/);
 });

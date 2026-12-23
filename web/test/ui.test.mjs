@@ -232,4 +232,7 @@ test("the condition picker finds the distance conditions by the word a person ty
   // An expression can test a distance too, and says so in its example, so it is found beside them.
   assert.deepEqual(found("distance").filter((k) => /Distance/.test(k)), ["AboveDistanceMi", "AboveDistanceNm", "BelowDistanceMi", "BelowDistanceNm"]);
   assert.deepEqual(found("closer than"), ["BelowDistanceMi", "BelowDistanceNm"]);
+  // The four sit in a group named for what they test, not "Position".
+  const groups = conditionItems(schema, labels, []);
+  assert.deepEqual(groups.filter((g) => g.items.some((it) => it.key === "AboveDistanceNm")).map((g) => g.group), ["Distance"]);
 });

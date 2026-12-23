@@ -3993,27 +3993,45 @@ def check_settings(h):
                 else:
                     route.continue_()
 
-            page.route("**/api/config", hold)
-            page.locator("button:visible", has_text="Apply draft").first.click()
             new_run = False
-            for _ in range(200):
-                now = other.api(ctx, "/api/status")[1]
-                if now["run"]["id"] != run_before and now["run"]["state"] == "running":
-                    new_run = True
-                    break
-                page.wait_for_timeout(200)
-            page.wait_for_timeout(1500)  # the news of the new run has reached the page
-            holding[0] = False
-            for route in held:
-                route.fulfill(response=stale)
-            page.wait_for_timeout(3000)  # time to ask again, and for nothing older to be drawn over the answer
-            page.unroute("**/api/config", hold)
-            marks = running_line.count()
+            marks = -1
+
+            def release():
+                # Every held read is answered (once) with the answer from before Apply, and later ones go through.
+                holding[0] = False
+                while held:
+                    route = held.pop(0)
+                    try:
+                        route.fulfill(response=stale)
+                    except Exception:
+                        pass
+
+            page.route("**/api/config", hold)
+            try:
+                page.locator("button:visible", has_text="Apply draft").first.click()
+                for _ in range(200):
+                    now = other.api(ctx, "/api/status")[1]
+                    if now["run"]["id"] != run_before and now["run"]["state"] == "running":
+                        new_run = True
+                        break
+                    page.wait_for_timeout(200)
+                page.wait_for_timeout(1500)  # the news of the new run has reached the page
+                held_count = len(held)
+                release()
+                page.wait_for_timeout(1000)  # one short settle, then wait for the page to end where it should (a loaded machine is slow)
+                poll(lambda: running_line.count() == 0 and queued.input_value() == "777", 15)
+                marks = running_line.count()
+            finally:
+                release()
+                try:
+                    page.unroute("**/api/config", hold)
+                except Exception:
+                    pass
             bar = " ".join(page.locator(".ui-draftbar:visible").all_inner_texts())
             h.check(
                 area, "a late answer from before the new run is not the page's last word",
-                was != "777" and new_run and len(held) >= 1 and queued.input_value() == "777" and marks == 0 and not (draft_changes(other, ctx) or []),
-                f"new run {new_run}, held {len(held)}, the box shows {queued.input_value()!r} (was {was!r}), draft marks {marks}",
+                was != "777" and new_run and held_count >= 1 and queued.input_value() == "777" and marks == 0 and not (draft_changes(other, ctx) or []),
+                f"new run {new_run}, held {held_count}, the box shows {queued.input_value()!r} (was {was!r}), draft marks {marks}",
             )
             h.check(area, "after it the draft bar shows no draft either", "Draft" not in bar, bar[:80])
         with other.context() as (ctx, watch):

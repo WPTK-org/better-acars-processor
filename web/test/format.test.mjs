@@ -184,6 +184,8 @@ test("a measured number is written to one place with a real minus sign", () => {
   assert.equal(tenths(-0.04), "0.0", "nothing rounds to minus nothing");
   assert.equal(tenths(null), "");
   assert.equal(tenths("x"), "");
+  assert.equal(tenths(true), "", "a boolean is not a measure");
+  assert.equal(tenths("12.34"), "12.3");
 });
 
 test("a zone's name reads with spaces", () => {

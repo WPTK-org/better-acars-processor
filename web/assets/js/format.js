@@ -20,8 +20,9 @@ export function exact(n) {
 
 /** A measured number to one place, with a real minus sign: -14.900023 becomes "\u221214.9". Not a number: "". */
 export function tenths(n) {
+  if (typeof n !== "number" && typeof n !== "string") return "";
   const v = Number(n);
-  if (n == null || n === "" || !Number.isFinite(v)) return "";
+  if (n === "" || !Number.isFinite(v)) return "";
   const s = Math.abs(v).toFixed(1);
   return (v < 0 && Number(s) !== 0 ? "\u2212" : "") + s;
 }

@@ -71,4 +71,14 @@ func TestOldNameOfARenamedFieldIsNotListed(t *testing.T) {
 	if len(rows) != 1 || !slices.Equal(names(rows[0]), []string{before}) {
 		t.Errorf("fields %q, want the old name when it is all there is", names(rows[0]))
 	}
+
+	// A change to the old name alone is shown, though the new name is in the message from an earlier step.
+	rows = nil
+	annotateWith([]core.Annotator{
+		madeUp{add: map[string]any{now: "42", before: "42"}},
+		madeUp{add: map[string]any{before: "43"}},
+	}, core.NewStore(), core.APMessage{}, &rows)
+	if len(rows) != 2 || !slices.Equal(names(rows[1]), []string{before}) {
+		t.Errorf("the second row lists %q, want the changed old name %q", names(rows[len(rows)-1]), before)
+	}
 }

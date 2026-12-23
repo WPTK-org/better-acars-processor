@@ -9,7 +9,7 @@
 
 import { api } from "./api.js";
 import { createWriter } from "./opqueue.js";
-import { buildSettings, choiceValue, crossChecks, dependencies, itemEdited, newReceiver, startRows, valueInForce, zoneText } from "./settingsmodel.js";
+import { addressedGroup, buildSettings, choiceValue, crossChecks, dependencies, itemEdited, newReceiver, serialReads, startRows, valueInForce, zoneText } from "./settingsmodel.js";
 import { ready } from "./shell.js";
 import { conditions, fill, loadLabels } from "./store.js";
 import { announce, h, icon, notice, setZone, skeletonRows, skeletonText, timeEl } from "./ui/core.js";
@@ -33,8 +33,6 @@ let accessProblem = ""; // the sentence for a read of /api/access that failed
 let model = null;
 let ui = null; // the page's pieces, once drawn
 let loaded = false;
-let loading = null; // the read that is on its way
-let again = false; // another read was asked for while that one was on its way
 let firstFailed = false; // the first read failed: it is tried again when the program answers
 let retry = false; // a read after the page was drawn failed: it is tried again with the next status
 let pageFailure = ""; // a sentence for a read that failed while the page was drawn
@@ -476,8 +474,8 @@ function goTo(id, gently) {
  * are there, and again when the address changes while the page is open.
  */
 function goToAddressed() {
-  const id = decodeURIComponent((globalThis.location.hash || "").slice(1));
-  if (/^set-[a-z-]+$/.test(id)) goTo(id, false);
+  const id = addressedGroup(globalThis.location.hash);
+  if (id) goTo(id, false);
 }
 globalThis.addEventListener("hashchange", goToAddressed);
 
@@ -574,22 +572,7 @@ globalThis.addEventListener(
  * is a notice, and it is tried again with the next status. One read is on its way at a time, so answers come in the
  * order they were asked for.
  */
-function load() {
-  if (loading) {
-    // The read on its way was asked for before whatever calls for this one (a new run, an apply): its answer may be from
-    // before it, so it is not the last word. One more read follows it.
-    again = true;
-    return loading;
-  }
-  loading = read().finally(() => {
-    loading = null;
-    if (again) {
-      again = false;
-      load();
-    }
-  });
-  return loading;
-}
+const load = serialReads(() => read());
 
 async function read() {
   let next;
@@ -666,7 +649,7 @@ function onStatus() {
     // Every time on the page is made again in the new zone, where it stands: nothing is rebuilt under a person who is typing.
     if (loaded && ui) redrawTimes();
   }
-  if (!loaded && firstFailed && !loading && store.getState().answering) {
+  if (!loaded && firstFailed && !load.busy() && store.getState().answering) {
     firstFailed = false;
     load();
   }

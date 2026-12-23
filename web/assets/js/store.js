@@ -40,7 +40,6 @@ export function sourceLabel(source) {
   return source.name;
 }
 
-/** A source that is up: connected, or listening for a sender to connect. */
 /**
  * Whether a config, as the program sees it (the effective view), turns a source on: a port, and either a listening
  * transport or an address to connect to. The same rule the program uses for a source.
@@ -52,6 +51,7 @@ export function configHasSource(effective) {
   return used(hub.ACARS) || used(hub.VDLM2) || (Array.isArray(hub.Additional) && hub.Additional.some(used));
 }
 
+/** A source that is up: connected, or listening for a sender to connect. */
 export const sourceUp = (s) => s.state === "connected" || s.state === "listening";
 /** A source that should be up and is not. A source that is off is neither. */
 export const sourceDown = (s) => s.state === "disconnected";

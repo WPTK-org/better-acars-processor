@@ -71,7 +71,7 @@ type ACARSHubConfig struct {
 
 type ACARSJSONConnection struct {
 	// With Transport tcp, the IP or DNS name serving JSON on Port, such as acars_router: unset means this source is off. With a listen transport, the local address to listen on, where unset means every address.
-	Host string `json:",omitempty" jsonschema:"example=acars_router" default:"acars_router"`
+	Host string `json:",omitempty" jsonschema:"example=acars_router" default:"acars_router"` // the default tag feeds only the example YAML: ApplyDefaults never sets Host
 	// How messages arrive. tcp connects to Host and Port. tcp-listen and udp-listen wait on Port for a decoder or router to send to this program; anyone who can reach the port can send messages.
 	Transport string `json:",omitempty" jsonschema:"default=tcp,enum=tcp,enum=tcp-listen,enum=udp-listen" default:"tcp"`
 }
@@ -87,7 +87,7 @@ type AdditionalConnectionConfig struct {
 
 type ACARSConnectionConfig struct {
 	ACARSJSONConnection
-	// ACARS JSON port. With tcp, acars_router serves ACARS on 15550 (and Inmarsat L-band on 15557, Iridium on 15558). With a listen transport, the port to send to, such as 5550. Unset means 15550 when Host is set; a listener with no Host needs it, or the source is off. ACARS Hub v4 serves no JSON port: use acars_router.
+	// ACARS JSON port. With tcp, acars_router serves ACARS on 15550 (and Inmarsat L-band on 15557, Iridium on 15558). With a listen transport, the port to send to, such as 5550. Unset means 15550 when Host is set. A listen transport with no Port is off. ACARS Hub v4 serves no JSON port: use acars_router.
 	Port int `jsonschema:"required,example=15550,minimum=0,maximum=65535" default:"15550"`
 	// Only provide these fields to configured steps.
 	SelectedFields []string
@@ -95,7 +95,7 @@ type ACARSConnectionConfig struct {
 
 type VDLM2ConnectionConfig struct {
 	ACARSJSONConnection
-	// VDLM2 JSON port. With tcp, acars_router serves VDLM2 on 15555. With a listen transport, the port to send to, such as 5555. Unset means 15555 when Host is set; a listener with no Host needs it, or the source is off. ACARS Hub v4 serves no JSON port: use acars_router.
+	// VDLM2 JSON port. With tcp, acars_router serves VDLM2 on 15555. With a listen transport, the port to send to, such as 5555. Unset means 15555 when Host is set. A listen transport with no Port is off. ACARS Hub v4 serves no JSON port: use acars_router.
 	Port int `jsonschema:"required,example=15555,minimum=0,maximum=65535" default:"15555"`
 	// Only provide these fields to configured steps.
 	SelectedFields []string

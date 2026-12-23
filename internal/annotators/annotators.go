@@ -187,7 +187,7 @@ func addedRow(module string, began time.Time, have map[string]any, m core.APMess
 	// row lists the name to use, and the old one only when it came by itself.
 	var old map[string]bool
 	for now, before := range core.RenamedFields {
-		if _, ok := m[now]; ok {
+		if slices.Contains(added, now) {
 			if old == nil {
 				old = map[string]bool{}
 			}

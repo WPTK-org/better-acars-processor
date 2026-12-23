@@ -98,7 +98,7 @@ export function sourcesModel(status, offline, draftSets = false) {
   const intake = counts.intake || [];
   return {
     offline: !!offline,
-    draftSets: !!draftSets, // the draft turns a source on (the page that holds the draft says so)
+    draftSets: draftSets === null ? null : !!draftSets, // the draft turns a source on (the page that holds the draft says so); null: not known yet
     sources: (status.sources || []).map((s) => ({
       name: sourceLabel(s),
       where: (s.host || "0.0.0.0") + ":" + s.port,
@@ -154,7 +154,8 @@ export function sourcesRow(model) {
         model.offline ? h("p", { class: "caption ui-sources-known" }, "Last known") : null,
         // No source at all (a first start): the page says why nothing arrives and where to change that. Once the draft
         // sets one, the next thing to do is the Apply draft button, not the link.
-        !model.sources.length && !model.offline
+        // Until the page that holds the draft has said, neither sentence is drawn: the wrong one would show first.
+        !model.sources.length && !model.offline && model.draftSets !== null
           ? model.draftSets
             ? h("p", { class: "ui-sources-none" }, "No source is on yet. The draft sets one: Apply draft starts it.")
             : h("p", { class: "ui-sources-none" }, "No source is set, so no messages arrive. ", h("a", { href: "/settings#set-sources" }, "Set a source"))
@@ -306,7 +307,7 @@ export function mount(page, options = {}) {
   const drawn = { top: null, banner: null, sources: null };
   const tryNow = () => store.tryNow();
   let words = null;
-  let draftSets = false;
+  let draftSets = null; // not known until the page that holds the draft says
   const draw = (state) => {
     if (state.session && state.session !== "in" && !loginSent) {
       // Not logged in (or no password yet): the login page asks, and brings the person back here.
@@ -339,7 +340,7 @@ export function mount(page, options = {}) {
   draw(store.getState());
   // The page that holds the draft tells the sources line whether the draft turns a source on.
   shell.setDraftSources = (sets) => {
-    if (!!sets === draftSets) return;
+    if (draftSets !== null && !!sets === draftSets) return;
     draftSets = !!sets;
     draw(store.getState());
   };

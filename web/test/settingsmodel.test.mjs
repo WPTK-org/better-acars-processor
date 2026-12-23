@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { opsForChange } from "../assets/js/model.js";
 import { isReference, isSecret } from "../assets/js/model.js";
 import {
-  ROOTS, accessErrorText, boxOutcome, buildSettings, choiceValue, crossChecks, dependencies, groupList, itemEdited, labelsFor, newReceiver, removesCurrentHost, resolve, settingLeaves, startRows,
+  ROOTS, accessErrorText, addressedGroup, serialReads, boxOutcome, buildSettings, choiceValue, crossChecks, dependencies, groupList, itemEdited, labelsFor, newReceiver, removesCurrentHost, resolve, settingLeaves, startRows,
   valueInForce, zoneChoices, zoneMatches, zoneOffset, zoneOps, zoneResetOps,
 } from "../assets/js/settingsmodel.js";
 
@@ -515,4 +515,37 @@ test("a source that is not set shows no address and no port: the schema's exampl
   const on = build({ running: set, draft: null, defaults: { settings: {}, modules: {} } });
   assert.equal(find(on, S + ".ACARSHub.ACARS.Host").field.value, "feeder.example.test");
   assert.equal(find(on, S + ".ACARSHub.ACARS.Port").field.value, 15550);
+});
+
+test("the group an address names: a bad escape in it is no group and no error", () => {
+  assert.equal(addressedGroup("#set-sources"), "set-sources");
+  assert.equal(addressedGroup(""), "");
+  assert.equal(addressedGroup("#set-%E0%A4%A"), "");
+  assert.equal(addressedGroup("#%E0%A4%A"), "");
+  assert.equal(addressedGroup("#other"), "");
+});
+
+test("a read asked for while one is out resolves after the follow-up read, and one follow-up serves every asker", async () => {
+  const outs = [];
+  const load = serialReads(() => new Promise((resolve) => outs.push(resolve)));
+  const first = load();
+  assert.equal(load.busy(), true);
+  const second = load();
+  const third = load();
+  assert.equal(outs.length, 1, "one read at a time");
+  let secondDone = false;
+  second.then(() => {
+    secondDone = true;
+  });
+  outs[0]("stale");
+  assert.equal(await first, "stale");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(outs.length, 2, "the follow-up started");
+  assert.equal(secondDone, false, "the asker does not resume on the stale read");
+  outs[1]("fresh");
+  assert.equal(await second, "fresh");
+  assert.equal(await third, "fresh");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(outs.length, 2, "no third read");
+  assert.equal(load.busy(), false);
 });
