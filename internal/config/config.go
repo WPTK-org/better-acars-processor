@@ -157,6 +157,7 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 
 	renamed, renameErr := renameOldOptions(cfg)
 	warnings = append(warnings, renamed...)
+	resolvePaths(cfg, dir)
 	var unreadable error
 	if !opts.Sandbox {
 		unreadable = readSecretFiles(cfg, dir)

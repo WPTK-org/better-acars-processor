@@ -37,3 +37,10 @@ func SecretCanaries(c *Config) (values []string) {
 
 // EffectiveOf is the effective view of a config that is already loaded.
 func EffectiveOf(c Config) any { return effectiveOf(reflect.ValueOf(c), reflect.Value{}, nil, "", false, false, false) }
+
+// ViewLoaded is the config the effective view is built from, read by exactly
+// the parse that view uses.
+func ViewLoaded(data []byte, dir string) Loaded {
+	loaded, _, _ := viewParse(data, dir)
+	return loaded
+}

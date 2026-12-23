@@ -14,9 +14,20 @@ import (
 // A secret setting with this prefix names a file that holds the value.
 const secretFilePrefix = "file:"
 
+// resolvePaths makes the relative paths of every module start at dir. It opens
+// no file.
+func resolvePaths(c *Config, dir string) {
+	for _, group := range c.moduleGroups() {
+		for _, m := range group.modules {
+			if module, ok := m.(interface{ ResolvePaths(dir string) }); ok {
+				module.ResolvePaths(dir)
+			}
+		}
+	}
+}
+
 // readSecretFiles replaces every secret setting of the form file:PATH with the
-// trimmed contents of that file. A relative PATH starts at dir, as do the paths
-// modules resolve here. Errors name the setting and never the value.
+// trimmed contents of that file. A relative PATH starts at dir. Errors name the setting and never the value.
 func readSecretFiles(c *Config, dir string) (errs error) {
 	read := func(setting string, value *string) {
 		path, ok := strings.CutPrefix(*value, secretFilePrefix)
@@ -41,9 +52,6 @@ func readSecretFiles(c *Config, dir string) (errs error) {
 	read("Database: ConnectionString", &c.ACARSProcessorSettings.Database.ConnectionString)
 	for _, group := range c.moduleGroups() {
 		for _, m := range group.modules {
-			if module, ok := m.(interface{ ResolvePaths(dir string) }); ok {
-				module.ResolvePaths(dir)
-			}
 			if module, ok := m.(interface{ Secrets() []core.SecretSetting }); ok {
 				for _, secret := range module.Secrets() {
 					read(fmt.Sprintf("%s: %s: %s", group.name, m.Info().Block, secret.Name), secret.Value)

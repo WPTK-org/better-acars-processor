@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -353,7 +354,8 @@ type FileView struct {
 	// secret as !kept and the comments kept, what they say of a secret hidden.
 	Steps []string
 	// Effective is every setting with its default, zeros included, or nil
-	// when the config does not load.
+	// when the file cannot be decoded into the config or expands past the node
+	// budget.
 	Effective any
 }
 
@@ -431,17 +433,24 @@ func child(n *yaml.Node, key string) *yaml.Node {
 	return found
 }
 
+// viewParse is the one reading the effective view is built from: the config as
+// the program loads it, with no secret file opened.
+func viewParse(data []byte, dir string) (Loaded, []string, error) {
+	return Parse(data, dir, Options{Sandbox: true})
+}
+
 // effectiveView loads data as the program does, and returns every setting it
 // has. It reads no secret file: a value written as file:PATH stays that text,
 // and what a variable or file held is never part of the answer. Whether the
 // config is valid is for the checks and the run state to say, so the settings
 // are shown as far as the reading got when an option is wrong. nil only when
-// the file cannot be decoded into the config at all, or expands past the node
-// budget.
+// the file cannot be decoded into the config (not a mapping, say) or expands
+// past the node budget.
 func effectiveView(data []byte, dir string) any {
-	loaded, _, err := Parse(data, dir, Options{Sandbox: true})
+	loaded, _, err := viewParse(data, dir)
 	var undecoded undecodedError
-	if errors.As(err, &undecoded) {
+	var wrongType *json.UnmarshalTypeError
+	if errors.As(err, &undecoded) || errors.As(err, &wrongType) && wrongType.Type == reflect.TypeFor[Config]() {
 		return nil
 	}
 	root := expandedRoot(data, false)
@@ -451,12 +460,74 @@ func effectiveView(data []byte, dir string) any {
 			return nil
 		}
 	}
-	// shortcut: a default that ApplyDefaults sets only when another setting is
-	// set (a digest's time, a feed's port) is not matched, so such a text from a
-	// variable-bearing file is hidden; match it when a page needs to show it.
-	defaults := Config{Steps: make([]ProcessingStep, len(loaded.Config.Steps))}
+	// A default that ApplyDefaults sets only because another setting is set (a
+	// digest's time, a feed's port) is told by running it again on a copy in
+	// which no text the file does not name exists, so that nothing a variable
+	// brought in can be an input. Once per view.
+	defaults := loaded.Config
+	clearUnnamed(reflect.ValueOf(&defaults).Elem(), root, "")
 	ApplyDefaults(&defaults)
 	return effectiveOf(reflect.ValueOf(loaded.Config), reflect.ValueOf(defaults), root, "", false, false, isReference(string(data)))
+}
+
+// clearUnnamed makes v a deep copy in which every text the file (source) does
+// not name is "". v is a settable value that shares its pointers, slices and
+// maps with the config it was copied from, which is left as it was.
+func clearUnnamed(v reflect.Value, source *yaml.Node, where string) {
+	switch v.Kind() {
+	case reflect.Pointer:
+		if !v.IsNil() {
+			copied := reflect.New(v.Type().Elem())
+			copied.Elem().Set(v.Elem())
+			v.Set(copied)
+			clearUnnamed(copied.Elem(), source, where)
+		}
+	case reflect.Interface:
+		if !v.IsNil() && v.Elem().Kind() == reflect.Pointer {
+			copied := reflect.New(v.Elem().Type()).Elem()
+			copied.Set(v.Elem())
+			clearUnnamed(copied, source, where)
+			v.Set(copied)
+		}
+	case reflect.Struct:
+		for _, m := range members(v.Type(), typeKey(v.Type(), where)) {
+			if field, err := v.FieldByIndexErr(m.Index); err == nil {
+				clearUnnamed(field, child(source, m.Name), m.child())
+			}
+		}
+	case reflect.Slice:
+		if v.IsNil() {
+			return
+		}
+		copied := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+		reflect.Copy(copied, v)
+		v.Set(copied)
+		// As in effectiveOf: when a reference changed the length, no item is the file's.
+		aligned := source != nil && source.Kind == yaml.SequenceNode && len(source.Content) == v.Len()
+		for i := range v.Len() {
+			var itemSource *yaml.Node
+			if aligned {
+				itemSource = source.Content[i]
+			}
+			clearUnnamed(v.Index(i), itemSource, where)
+		}
+	case reflect.Map:
+		if v.IsNil() {
+			return
+		}
+		copied := reflect.MakeMapWithSize(v.Type(), v.Len())
+		for _, key := range v.MapKeys() {
+			entry := reflect.New(v.Type().Elem()).Elem()
+			entry.Set(v.MapIndex(key))
+			clearUnnamed(entry, child(source, fmt.Sprint(key.Interface())), where)
+			copied.SetMapIndex(key, entry)
+		}
+		v.Set(copied)
+	case reflect.String:
+		if source == nil {
+			v.SetString("")
+		}
+	}
 }
 
 // effectiveOf is the JSON value of v, with every field, zeros included, so that

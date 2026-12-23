@@ -99,3 +99,65 @@ func TestEffectiveViewInjectedDefault(t *testing.T) {
 		t.Errorf("an injected value is shown: LogLevel = %v", got)
 	}
 }
+
+// The effective view is built from a parse that opens no secret file: the
+// loaded value is the reference as written, not what the file holds.
+func TestViewParseReadsNoSecretFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "hook"), []byte("canary-file-content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded := config.ViewLoaded([]byte("Steps:\n  - Send:\n      Discord: {URL: 'file:hook'}\n"), dir)
+	if len(loaded.Config.Steps) != 1 {
+		t.Fatalf("steps = %d", len(loaded.Config.Steps))
+	}
+	if got := loaded.Config.Steps[0].Send.Discord.URL; got != "file:hook" {
+		t.Errorf("the loaded URL is %q, want the reference as written", got)
+	}
+}
+
+// A relative key file is shown as the program uses it, joined to the config's
+// folder.
+func TestEffectiveViewResolvesPaths(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte("Steps:\n  - Filter: {LLM: {Provider: openai, Model: m, UserPrompt: x, APIKeyFile: key.txt}}\n")
+	view := config.View(data, dir)
+	if want := filepath.Join(dir, "key.txt"); !strings.Contains(everything(t, view), strings.ReplaceAll(want, `\`, `\\`)) {
+		t.Errorf("the effective view does not show %s: %s", want, everything(t, view))
+	}
+}
+
+// A file the program refuses as a whole has no effective view.
+func TestEffectiveViewNilWhenNotAConfig(t *testing.T) {
+	for _, data := range []string{"- a\n- b\n", "just text\n", "42\n"} {
+		if view := config.View([]byte(data), t.TempDir()); view.Effective != nil {
+			t.Errorf("%q has an effective view: %v", data, view.Effective)
+		}
+	}
+	for _, data := range []string{"", "# only a comment\n", "{}\n"} {
+		if view := config.View([]byte(data), t.TempDir()); view.Effective == nil {
+			t.Errorf("%q has no effective view", data)
+		}
+	}
+}
+
+// A default that exists only because another setting is set is a default too,
+// next to a reference.
+func TestEffectiveViewShowsConditionalDefaults(t *testing.T) {
+	t.Setenv("BAP_TEST_ADDR", "https://example.invalid/hook")
+	data := []byte("Digest: {Schedule: weekly, Send: {Discord: {URL: '${BAP_TEST_ADDR}'}}}\n")
+	view := config.View(data, t.TempDir())
+	effective := view.Effective.(map[string]any)
+	digest, ok := effective["Digest"].(map[string]any)
+	if !ok {
+		t.Fatalf("no digest in %v", effective)
+	}
+	for name, want := range map[string]string{"Time": "00:00", "Weekday": "Monday"} {
+		if digest[name] != want {
+			t.Errorf("Digest %s = %v, want %s", name, digest[name], want)
+		}
+	}
+	if body := everything(t, view); strings.Contains(body, "example.invalid") {
+		t.Errorf("the view holds what the variable holds: %s", body)
+	}
+}
