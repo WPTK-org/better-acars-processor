@@ -45,7 +45,8 @@ const (
 	headerForm = `^\d{4}(?P<label>\d[0-9A-Z]) +(?P<orig>[A-Z]{3,4}) +(?P<dest>[A-Z]{3,4})\d *(?:\r?\n|$)(?:/FN +(?P<flight>\d+) *(?:\r?\n|$))?`
 
 	// Fuel, destination and position.
-	fuelForm    = `^ ?/FB +(?P<fuel>\d+)/AD +(?P<dest>[A-Z]{4})/`
+	fuelForm = `^ ?/FB +(?P<fuel>\d+)/AD +(?P<dest>[A-Z]{4})/`
+	// A flight, when the code of what the message is comes after it.
 	afterFlight = `,(?:(?P<flight>[A-Z]{3}\d+),)?`
 
 	// A report's name, the flight, day and time, and the airports.
@@ -60,7 +61,7 @@ func form(labels, report, pattern string) labelForm {
 // every label.
 var labelForms = slices.Concat([]labelForm{
 	form("18", "Position Report", `^`+timeForm+`[0-5]\d,[A-Z0-9-]+/(?P<flight>[A-Z0-9]+),`+minutesForm+`,\d+,\d+,\d+,\d+\s*$`),
-	form("19", "Position Report", `^POS +>?(?P<waypoint>[A-Z0-9]{2,5}) +/`+timeForm+`/\d+/FL(?P<level>\d{3})/`+windForm+`\s*$`),
+	form("19", "Position Report", `^POS +>?(?P<waypoint>[A-Z0-9]{2,5}) +/`+timeForm+`/\d+/FL(?P<level>[0-4]\d{2})/(?P<dir>[0-3]\d\d)(?P<knots>\d{3})\s*$`),
 	form("4R", "Crew Message", `^C31[A-Z0-9]{1,8} +\d`+wordsForm),
 	form("4R", "Flight Information", `^C32[A-Z0-9]{2,3} +[A-Z0-9]+ +(?P<flight>[A-Z0-9]{2}\d{1,4})/\d\d/\d\d +(?P<orig>[A-Z]{3}) +(?P<dest>[A-Z]{3}) `),
 
@@ -71,7 +72,7 @@ var labelForms = slices.Concat([]labelForm{
 	form("39", "Arrival Estimate", headerForm+etaForm+`N?\s`),
 	form("30", "Crew Message", headerForm+`[A-Z]`+line+wordsForm),
 	form("4G", "Crew Message", headerForm+`[A-Z]{4}`+line+wordsForm),
-	form("", "Flight Information", headerForm),
+	form("", "Flight Information", headerForm+`(?P<rest>(?s:.*))$`),
 
 	// Fields with commas between them.
 	form("32", "Weather Observation", `^\d\d,I,\d*,\d,(?P<airport>[A-Z]{3}),(?P<lat21>\d{1,6}),(?P<lon21>-\d{1,7}),-?\d+,-?\d+,(?P<thousands>\d{1,2}),`+windForm+`,(?P<temp>[-+]?\d\d?),`),
@@ -89,22 +90,22 @@ var labelForms = slices.Concat([]labelForm{
 	form("1L", "Delay Report", `^(?P<flight>[A-Z]{3}\d{1,4}),(?P<orig>[A-Z]{4}),\d{4}, *,`+wordsForm),
 
 	form("10", "Message Acknowledgment", `^\d{6}/ACKMSG/\d{4}`),
-	form("10", "Flight Information", `^\d{6}/OPSCTL/DA (?P<orig>[A-Z]{4})/DS (?P<dest>[A-Z]{4})`),
-	form("10", "Landing Data", `^\d{6}/APSDLDTA/\d\d/DS (?P<dest>[A-Z]{4})`),
+	form("10", "Flight Information", `^\d{6}/OPSCTL/DA (?P<orig>[A-Z]{4})/DS (?P<dest>[A-Z]{4})\b`),
+	form("10", "Landing Data", `^\d{6}/APSDLDTA/\d\d/DS (?P<dest>[A-Z]{4})(?:[^A-Z]|$)`),
 	form("16", "Position Report", `^\d{6}/AUTPOS/LLD (?P<ns>[NS])(?P<lat>\d\d)(?P<latmin>[0-5]\d)(?P<latsec>[0-5]\d) (?P<ew>[EW])(?P<lon>\d{3})(?P<lonmin>[0-5]\d)(?P<lonsec>[0-5]\d)\s(?:(?s:.{0,60})/WND `+windForm+`/)?`),
 	form("16 37", "Crew Message", `^FTX\d\d`+namedForm+`(?:[^\r\n]*\r?\n`+minutesForm+line+`--FREETEXT--`+line+`)?`+wordsForm),
 	form("99", "Position Report", `^EMR\d\d`+namedForm+tenthsForm),
 	form("20", "Flight Information", `^ *\d{7}(?P<orig>[A-Z]{4})(?P<dest>[A-Z]{4}) +\d{15}`),
 	form("4s", "Landing Data Request", `^CFWTL/(?P<flight>[A-Z0-9]+) */(?P<dest>[A-Z]{3})/`+runwayPart+` */L/`),
-	form("5D", "ATIS Request", `^(?P<airport>[A-Z]{4})A[A-Z0-9]{3}\s*$`),
-	form("5U", "Weather Request", `^[A-Z0-9]{3}WX\d\d`+timeForm+`\d\d`+minutesForm+`\d{10}(?:`+line+`[A-Z0-9]{3}AQ,(?P<airport>[A-Z]{4}(?:,[A-Z]{4})*))?`),
-	form("5Z", "Gate Request", `^\d\d(?P<dest>[A-Z]{4}) REQUEST GATE ASSIGNMENT ETA`+etaForm),
+	form("5D", "ATIS Request", `^(?P<airport>[A-Z]{4})A\d{3}\s*$`),
+	form("5U", "Weather Request", `^[A-Z0-9]{3}WX\d\d`+timeForm+`\d\d`+minutesForm+`\d{10}(?:`+line+`[A-Z0-9]{3}AQ,(?P<airport>[A-Z]{4}(?:,[A-Z]{4}\b)*)\b)?`),
+	form("5Z", "Gate Request", `^\d\d(?P<dest>[A-Z]{4}) REQUEST GATE ASSIGNMENT ETA`+etaForm+`\b`),
 	form("5Z", "Flight Information", `^/[A-Z0-9]{2} [^/\r\n]{1,20}/ (?P<orig>[A-Z]{4}) (?P<dest>[A-Z]{4}) \d\d `+timeForm+`[0-5]\d`),
 
-	form("Q2", "Arrival Estimate", `^ *`+etaForm+` +\d+/DS (?P<dest>[A-Z]{4})`),
+	form("Q2", "Arrival Estimate", `^ *`+etaForm+` +\d+/DS (?P<dest>[A-Z]{4})\b`),
 	form("Q3", "Clock Update", `^`+clockForm+` `+timeForm+`\s*$`),
 	// EON is when it expects to be on the ground.
-	form("Q7", "Arrival Estimate", `^OS +(?P<airport>[A-Z]{3,4}) +/EON`+etaForm),
+	form("Q7", "Arrival Estimate", `^OS +(?P<airport>[A-Z]{3,4}) +/EON`+etaForm+`\b`),
 	form("3B 3E 3F 3J 3S", "Flight Information", `^\d\d`+timeForm+` \d\d(?P<orig>[A-Z]{3}) (?P<dest>[A-Z]{3})(?: +`+etaForm+`N|\s|$)`),
 }, fuelForms())
 
@@ -115,11 +116,12 @@ func fuelForms() (forms []labelForm) {
 	for _, position := range []string{minutesForm, degreesForm} {
 		start := fuelForm + position + afterFlight
 		forms = append(forms,
-			form(labels, "In Range Report", start+`IN[AR]\d\d,[A-Z]{4},`+etaForm),
+			form(labels, "In Range Report", start+`IN[AR]\d\d,(?P<landing>[A-Z]{4}),`+etaForm+`\b`),
 			form(labels, "Crew Message", start+`(?:SOM|MCM|MLM|MSX)\d\d,`+wordsForm),
-			form(labels, "ATIS Request", start+`ATI\d\d,(?P<airport>[A-Z]{4}(?:,[A-Z]{4})*)`),
-			form(labels, "Weather Request", start+`TWX\d\d,\d,(?P<airport>[A-Z]{4}(?:,[A-Z]{4})*)`),
-			form(labels, "Position Report", start),
+			form(labels, "ATIS Request", start+`ATI\d\d,(?P<airport>[A-Z]{4}(?:,[A-Z]{4}\b)*)\b`),
+			form(labels, "Weather Request", start+`TWX\d\d,\d,(?P<airport>[A-Z]{4}(?:,[A-Z]{4}\b)*)\b`),
+			// What comes after the position may be a code that looks like a flight.
+			form(labels, "Position Report", fuelForm+position+`,`),
 		)
 	}
 	return forms
@@ -151,6 +153,9 @@ func ownDecoding(label, text string) (decoding, bool) {
 	return decoding{}, false
 }
 
+// Above what any aircraft with ACARS flies at.
+const maxAltitudeFeet = 60000
+
 // formDecoding makes fields and words of a form's parts. It reports false when
 // a part cannot be what it is named.
 func formDecoding(label, report string, parts map[string]string) (decoding, bool) {
@@ -168,10 +173,11 @@ func formDecoding(label, report string, parts map[string]string) (decoding, bool
 		}
 		return hhmm[:2] + ":" + hhmm[2:] + " UTC"
 	}
-	// The runway is the destination's only when that is where it lands.
+	// The runway and the estimate are the destination's only when that is where
+	// it lands.
 	if landing := parts["landing"]; landing != "" && landing != d.destination {
 		say("Landing Airport", landing)
-		d.arrivalRunway = ""
+		d.arrivalRunway, parts["eta"] = "", ""
 	}
 	say("Flight", parts["flight"])
 	say("Origin", d.departure)
@@ -192,22 +198,28 @@ func formDecoding(label, report string, parts map[string]string) (decoding, bool
 		}
 		say("Aircraft Position", positionText(latitude, longitude))
 	}
-	say("Flight Level", parts["level"])
 	feet := parts["feet"]
 	if level := parts["level"]; level != "" {
+		say("Flight Level", level)
 		feet = level + "00"
 	} else if feet != "" {
 		say("Altitude", feet+" feet")
 	}
-	if altitude, err := strconv.Atoi(feet); err == nil && d.position != nil {
-		d.position.AltitudeFeet = &altitude
+	if altitude, err := strconv.Atoi(feet); err == nil {
+		if altitude > maxAltitudeFeet {
+			return decoding{}, false
+		}
+		if d.position != nil {
+			d.position.AltitudeFeet = &altitude
+		}
 	}
-	if thousands := parts["thousands"]; thousands != "" {
+	if thousands := strings.TrimLeft(parts["thousands"], "0"); thousands != "" {
 		say("Altitude", "about "+thousands+",000 feet")
 	}
 	if degrees, err := strconv.ParseFloat(parts["temp"], 64); err == nil {
-		d.temperature = &degrees
-		say("Outside Air Temperature", fmt.Sprintf("%g C", degrees))
+		if d.temperature = temperature(degrees); d.temperature != nil {
+			say("Outside Air Temperature", fmt.Sprintf("%g C", degrees))
+		}
 	}
 	from, fromErr := strconv.ParseFloat(parts["dir"], 64)
 	knots, knotsErr := strconv.ParseFloat(parts["knots"], 64)
@@ -226,6 +238,10 @@ func formDecoding(label, report string, parts map[string]string) (decoding, bool
 		} else if len(lines) == 1 {
 			return decoding{}, false
 		}
+	}
+	// What follows a header is shown when someone wrote it to be read.
+	if rest := strings.TrimSpace(parts["rest"]); isPlainLanguage(label, rest) {
+		lines = append(lines, "Text:", rest)
 	}
 	d.Text = strings.Join(lines, "\n")
 	return d, true
