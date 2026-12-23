@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"net"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -123,6 +124,22 @@ func (r *reservation) refused() { r.adjust(0, -r.tokens) }
 
 // NotSent takes back a call that never reached the service.
 func (r *reservation) NotSent() { r.adjust(-1, -r.tokens) }
+
+// settle counts what a request used: tokens is what the service reported, err
+// how the request failed.
+func (r *reservation) settle(tokens int64, err error) {
+	var dial *net.OpError
+	var status *StatusError
+	switch {
+	case errors.As(err, &dial) && dial.Op == "dial":
+		r.NotSent()
+	case errors.As(err, &status):
+		r.refused()
+	default:
+		// After a timeout the service may still have used them.
+		r.Used(tokens)
+	}
+}
 
 // LLMBreaker stops the calls to a service that keeps failing, and lets one
 // through after a pause to see whether it is back. It also stops them for as long

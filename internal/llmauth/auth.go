@@ -30,7 +30,7 @@ const (
 	Bearer      Header = "Authorization"
 	APIKey      Header = "api-key"
 	XAPIKey     Header = "x-api-key"
-	XGoogAPIKey Header = "x-goog-api-key"
+	XGoogAPIKey Header = "x-goog-api-key" //nolint:gosec // a header name
 )
 
 type header struct {
