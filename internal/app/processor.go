@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -517,10 +518,73 @@ func (p *pipeline) noteAdded(by Annotations, n int, rows []core.TraceRow, annota
 		}
 		fields := make(map[string]any, len(row.Fields))
 		for _, kv := range row.Fields {
-			// The whole value: the row holds it cut short.
-			fields[kv[0]] = annotated[kv[0]]
+			// The whole value, as a copy: the row holds it cut short, and a later step may
+			// change the message while the entry is what the annotator returned.
+			fields[kv[0]] = deepCopy(annotated[kv[0]])
 		}
 		by[name] = Annotation{Hash: p.hashes[n-1][row.Module], Fields: fields}
 	}
 	return by
+}
+
+// deepCopy is v with every map, slice, array and pointer in it copied, so that
+// a change to v afterwards does not reach the copy.
+func deepCopy(v any) any {
+	if v == nil {
+		return nil
+	}
+	return copyValue(reflect.ValueOf(v)).Interface()
+}
+
+func copyValue(v reflect.Value) reflect.Value {
+	switch v.Kind() {
+	case reflect.Map:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.MakeMapWithSize(v.Type(), v.Len())
+		for it := v.MapRange(); it.Next(); {
+			out.SetMapIndex(it.Key(), copyValue(it.Value()))
+		}
+		return out
+	case reflect.Slice:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+		for i := range v.Len() {
+			out.Index(i).Set(copyValue(v.Index(i)))
+		}
+		return out
+	case reflect.Array:
+		out := reflect.New(v.Type()).Elem()
+		for i := range v.Len() {
+			out.Index(i).Set(copyValue(v.Index(i)))
+		}
+		return out
+	case reflect.Pointer:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.New(v.Type().Elem())
+		out.Elem().Set(copyValue(v.Elem()))
+		return out
+	case reflect.Interface:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.New(v.Type()).Elem()
+		out.Set(copyValue(v.Elem()))
+		return out
+	case reflect.Struct:
+		out := reflect.New(v.Type()).Elem()
+		out.Set(v)
+		for i := range v.NumField() {
+			if out.Field(i).CanSet() {
+				out.Field(i).Set(copyValue(v.Field(i)))
+			}
+		}
+		return out
+	}
+	return v
 }

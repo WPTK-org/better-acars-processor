@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
@@ -298,6 +299,104 @@ func TestRecordingPausedShownInStatus(t *testing.T) {
 	}
 	if !slices.ContainsFunc(st.Warnings, func(w string) bool { return strings.Contains(w, *st.Recording.Paused) }) {
 		t.Errorf("warnings %q do not say why recording is paused", st.Warnings)
+	}
+	host.Stop()
+}
+
+// A start that fails must not leave the status saying the recording is on.
+func TestFailedStartRecordingReadsOff(t *testing.T) {
+	useProgramGlobals(t)
+	defer app.SetDiskFree(func(string) (uint64, error) { return 100 << 30, nil })()
+	dir := t.TempDir()
+	cfg := strings.Replace(string(brokenDBConfig(t, dir)), "LogLevel: warn,", "LogLevel: warn, Recording: {KeepMegabytes: 1},", 1)
+	host := app.NewHost(app.HostOptions{Listen: app.ListenOff, ConfigDir: dir})
+	t.Cleanup(host.Close)
+	if err := host.Start(context.Background(), []byte(cfg), dir, "broken.yaml"); err == nil {
+		t.Fatal("the broken config started")
+	}
+	if s := host.Status(); s.Recording.Enabled || host.RecordingOpen() || s.Recording.Paused != nil || s.Run.State != app.RunFailed || len(s.Run.Lines) == 0 {
+		t.Errorf("recording %+v, run %+v", s.Recording, s.Run)
+	}
+}
+
+// A write that fails pauses the recording, and the status and the warnings say
+// why; the next write that works clears both.
+func TestRecordingWriteFailurePausesAndClears(t *testing.T) {
+	useProgramGlobals(t)
+	defer app.SetDiskFree(func(string) (uint64, error) { return 100 << 30, nil })()
+	webhook := testutil.NewFakeServer(t)
+	dir := t.TempDir()
+	cfg := strings.Replace(string(webhookConfig(webhook.URL, 1)), "LogLevel: warn}", "LogLevel: warn, Recording: {KeepMegabytes: 1}}", 1)
+	host := app.NewHost(app.HostOptions{Listen: app.ListenOff, ConfigDir: dir})
+	t.Cleanup(host.Close)
+	if err := host.Start(context.Background(), []byte(cfg), dir, "fail.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	host.AddRawLine([]byte(recordedLine(1)))
+	host.BreakRecording()
+	host.AddRawLine([]byte(recordedLine(2)))
+	st := host.Status()
+	if !st.Recording.Enabled || st.Recording.Paused == nil || !strings.Contains(*st.Recording.Paused, "cannot be written") || st.Recording.Lines != 1 {
+		t.Fatalf("recording %+v", st.Recording)
+	}
+	if !slices.ContainsFunc(st.Warnings, func(w string) bool { return strings.Contains(w, *st.Recording.Paused) }) {
+		t.Errorf("warnings %q do not say why recording is paused", st.Warnings)
+	}
+	// Not before the wait is over.
+	host.AddRawLine([]byte(recordedLine(3)))
+	if s := host.Status().Recording; s.Paused == nil || s.Lines != 1 {
+		t.Errorf("recording %+v: written during the wait", s)
+	}
+	host.RecordingClockAhead(time.Hour)
+	host.AddRawLine([]byte(recordedLine(4)))
+	st = host.Status()
+	if st.Recording.Paused != nil || st.Recording.Lines != 2 {
+		t.Errorf("recording %+v after a write that worked", st.Recording)
+	}
+	if slices.ContainsFunc(st.Warnings, func(w string) bool { return strings.Contains(w, "Recording is paused") }) {
+		t.Errorf("warnings %q still say recording is paused", st.Warnings)
+	}
+	host.Stop()
+}
+
+// A config with the recording off closes the segment at once and writes no
+// more, keeps the files, and the status says how much is kept.
+func TestRecordingOffKeepsFiles(t *testing.T) {
+	useProgramGlobals(t)
+	defer app.SetDiskFree(func(string) (uint64, error) { return 100 << 30, nil })()
+	webhook := testutil.NewFakeServer(t)
+	dir := t.TempDir()
+	on := strings.Replace(string(webhookConfig(webhook.URL, 1)), "LogLevel: warn}", "LogLevel: warn, Recording: {KeepMegabytes: 1}}", 1)
+	host := app.NewHost(app.HostOptions{Listen: app.ListenOff, ConfigDir: dir})
+	t.Cleanup(host.Close)
+	if err := host.Start(context.Background(), []byte(on), dir, "on.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	host.AddRawLine([]byte(recordedLine(1)))
+	host.AddRawLine([]byte(recordedLine(2)))
+	if !host.RecordingOpen() {
+		t.Fatal("no segment is open with the recording on")
+	}
+	before := host.Status().Recording
+	host.Stop()
+	if err := host.Start(context.Background(), webhookConfig(webhook.URL, 1), dir, "off.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	if host.RecordingOpen() {
+		t.Error("a segment is still open with the recording off")
+	}
+	host.AddRawLine([]byte(recordedLine(3)))
+	raw, _ := recordingFiles(dir)
+	if len(raw) != 1 {
+		t.Fatalf("segments %v: the files were not kept", raw)
+	}
+	data, err := os.ReadFile(raw[0])
+	if err != nil || strings.Count(string(data), "\n") != 2 {
+		t.Errorf("the segment holds %q (%v): a line was written after the recording was turned off", data, err)
+	}
+	s := host.Status().Recording
+	if s.Enabled || s.Paused != nil || s.Lines != 2 || s.Bytes != before.Bytes || s.From == nil || s.To == nil {
+		t.Errorf("status %+v, before %+v", s, before)
 	}
 	host.Stop()
 }

@@ -277,6 +277,9 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 	h.rawLines.Configure(h.recordingDir(), core.Settings.Recording.KeepMegabytes)
 	runner, err := startRunner(parent, h.opts.Interactive, h.records, h.rawLines, id)
 	if err != nil {
+		// Nothing runs, so nothing is recorded, and the status must not say it is on.
+		// What was recorded stays.
+		h.rawLines.Configure(h.recordingDir(), 0)
 		log.Error(core.Attention("unable to start: %s", err))
 		h.Fail(err)
 		return err

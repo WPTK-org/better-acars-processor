@@ -135,6 +135,8 @@ type Lines struct {
 	// What the setting asked for, and why there is no recorder when there should be.
 	wanted  bool
 	openErr string
+	// What the folder holds when no recorder is open.
+	kept keptFiles
 }
 
 // NewLines makes an empty ring and no recording.
@@ -186,6 +188,13 @@ func (l *Lines) Annotated(seq int64, by Annotations) {
 // Ring is the lines held in memory, oldest first.
 func (l *Lines) Ring() []RawLine { return l.ring.Snapshot() }
 
+// keptFiles is what the folder holds while nothing is recording into it.
+type keptFiles struct {
+	lines    int
+	size     int64
+	from, to time.Time
+}
+
 // Configure sets the recording: megabytes is Recording.KeepMegabytes, and 0 is
 // off, which closes it and leaves what it recorded. The same folder and cap
 // keep the recording that is open. A folder that cannot be used is logged and
@@ -198,11 +207,13 @@ func (l *Lines) Configure(dir string, megabytes int) {
 	if l.rec != nil && l.rec.dir == dir && l.rec.capBytes == capBytes {
 		return
 	}
-	if l.rec != nil {
-		l.rec.close(l.ring.lastSeq())
-		l.rec = nil
-	}
+	l.release()
 	if capBytes == 0 {
+		// shortcut: the files of an earlier process are counted line by line, once
+		// per start; a recording of 2,000 MiB takes a second or two.
+		if segs, err := readSegments(dir, false); err == nil {
+			l.kept.lines, l.kept.size, l.kept.from, l.kept.to = totalsOf(segs)
+		}
 		return
 	}
 	rec, next, err := openRecorder(dir, capBytes, min(segmentBytes, capBytes/4))
@@ -215,17 +226,27 @@ func (l *Lines) Configure(dir string, megabytes int) {
 	l.ring.atLeast(next - 1)
 }
 
+// release closes the recording, if there is one, and remembers what it holds.
+// Callers hold the lock.
+func (l *Lines) release() {
+	l.kept = keptFiles{}
+	if l.rec == nil {
+		return
+	}
+	l.rec.close(l.ring.lastSeq())
+	l.kept.lines, l.kept.size, l.kept.from, l.kept.to = l.rec.totals()
+	l.rec = nil
+}
+
 // Close closes the recording.
 func (l *Lines) Close() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.rec != nil {
-		l.rec.close(l.ring.lastSeq())
-		l.rec = nil
-	}
+	l.release()
 }
 
-// Status is the recording as the status shows it.
+// Status is the recording as the status shows it. With the recording off it
+// still says how much of an earlier one is kept.
 func (l *Lines) Status() RecordingStatus {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
@@ -234,13 +255,13 @@ func (l *Lines) Status() RecordingStatus {
 		reason := l.openErr
 		s.Paused = &reason
 	}
-	if l.rec == nil {
-		return s
+	lines, size, from, to := l.kept.lines, l.kept.size, l.kept.from, l.kept.to
+	if l.rec != nil {
+		if reason := l.rec.paused(); reason != "" {
+			s.Paused = &reason
+		}
+		lines, size, from, to = l.rec.totals()
 	}
-	if reason := l.rec.paused(); reason != "" {
-		s.Paused = &reason
-	}
-	lines, size, from, to := l.rec.totals()
 	s.Lines, s.Bytes = lines, int(size)
 	if !from.IsZero() {
 		from, to := from.UTC(), to.UTC()
