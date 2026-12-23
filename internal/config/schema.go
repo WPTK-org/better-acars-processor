@@ -11,7 +11,10 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
 	"github.com/invopop/jsonschema"
 
 	log "github.com/sirupsen/logrus"
@@ -44,6 +47,7 @@ func GenerateSchema() (schemaUpdated bool) {
 	r.RequiredFromJSONSchemaTags = true
 	schema := r.Reflect(&Config{})
 	schema.ID = jsonschema.ID(SchemaID)
+	markSchema(schema)
 	out, err := json.MarshalIndent(schema, "", "  ")
 	if err != nil {
 		log.Fatal(core.Attention("unable to marshal schema, %s", err))
@@ -310,4 +314,120 @@ func extractStructFieldComments(dir string) (commentMap, error) {
 func (ProcessingStep) JSONSchemaExtend(j *jsonschema.Schema) {
 	one := uint64(1)
 	j.MinProperties = &one
+}
+
+// markSchema adds the markers the web interface reads to the schema of Config.
+//   - x-secret and x-path, from the secret and path tags, on the item of a list
+//     or map for a setting that holds one;
+//   - x-deprecated, on a setting whose comment starts with "Deprecated:";
+//   - x-modules, the blocks of a filter, annotate or send step;
+//   - x-options-only, on the Redact block, which has settings and no module to
+//     choose.
+func markSchema(root *jsonschema.Schema) {
+	definition := func(s *jsonschema.Schema) *jsonschema.Schema {
+		for s != nil && s.Ref != "" {
+			s = root.Definitions[strings.TrimPrefix(s.Ref, "#/$defs/")]
+		}
+		return s
+	}
+	marked := map[*jsonschema.Schema]bool{}
+	var mark func(s *jsonschema.Schema, t reflect.Type)
+	mark = func(s *jsonschema.Schema, t reflect.Type) {
+		for t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+		s = definition(s)
+		if s == nil {
+			return
+		}
+		switch t.Kind() {
+		case reflect.Slice, reflect.Array:
+			mark(s.Items, t.Elem())
+		case reflect.Map:
+			mark(s.AdditionalProperties, t.Elem())
+		case reflect.Struct:
+			if marked[s] {
+				return
+			}
+			marked[s] = true
+			extra(s, "x-modules", moduleBlocks(t))
+			if t == reflect.TypeFor[receivers.RedactStep]() {
+				extra(s, "x-options-only", true)
+			}
+			for _, m := range members(t, "") {
+				prop, ok := s.Properties.Get(m.Name)
+				if !ok {
+					continue
+				}
+				if strings.HasPrefix(prop.Description, "Deprecated:") {
+					extra(prop, "x-deprecated", true)
+				}
+				// The marker belongs to the text, so for a list or map it is the item's.
+				leaf, ft := prop, m.Field.Type
+				for leaf != nil {
+					ft = derefType(ft)
+					if ft.Kind() == reflect.Slice || ft.Kind() == reflect.Array {
+						leaf, ft = leaf.Items, ft.Elem()
+					} else if ft.Kind() == reflect.Map {
+						leaf, ft = leaf.AdditionalProperties, ft.Elem()
+					} else {
+						break
+					}
+				}
+				if m.Field.Tag.Get("secret") == "true" {
+					extra(leaf, "x-secret", true)
+				}
+				if m.Field.Tag.Get("path") == "true" {
+					extra(leaf, "x-path", true)
+				}
+				mark(prop, m.Field.Type)
+			}
+		}
+	}
+	mark(root, reflect.TypeFor[Config]())
+}
+
+func derefType(t reflect.Type) reflect.Type {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t
+}
+
+// extra sets a marker on s. A nil value is no marker.
+func extra(s *jsonschema.Schema, name string, value any) {
+	if value == nil || s == nil {
+		return
+	}
+	if s.Extras == nil {
+		s.Extras = map[string]any{}
+	}
+	s.Extras[name] = value
+}
+
+// moduleBlocks are the names of the modules of a step type, in order, or nil
+// for a type that has none.
+func moduleBlocks(t reflect.Type) any {
+	var modules []core.Module
+	switch t {
+	case reflect.TypeFor[filters.FilterStep]():
+		for _, m := range new(filters.FilterStep).Modules() {
+			modules = append(modules, m)
+		}
+	case reflect.TypeFor[annotators.AnnotateStep]():
+		for _, m := range new(annotators.AnnotateStep).Modules() {
+			modules = append(modules, m)
+		}
+	case reflect.TypeFor[receivers.ReceiverStep]():
+		for _, m := range new(receivers.ReceiverStep).Modules() {
+			modules = append(modules, m)
+		}
+	default:
+		return nil
+	}
+	blocks := []string{}
+	for _, m := range modules {
+		blocks = append(blocks, m.Info().Block)
+	}
+	return blocks
 }

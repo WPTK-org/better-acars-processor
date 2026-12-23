@@ -48,7 +48,7 @@ ACARSProcessorSettings:
         LogPrompts: false
     # Health check, metrics and recent messages over HTTP.
     HTTPServer:
-        # Deprecated: start the program with -listen or ACARS_PROCESSOR_LISTEN instead; this is used only when neither is given, and it warns. The address to serve /healthz, /metrics, /api/messages (the last 200 messages) and /events (the same as they happen) on. Unset means 127.0.0.1:15580. There is no login: anyone who can reach an address that is not loopback can read message text and positions. Such an address also has no Host check, so a web page can reach it through DNS rebinding even if it is published only to localhost, as with a container port.
+        # Deprecated: start the program with -listen or ACARS_PROCESSOR_LISTEN instead; this is used only when neither is given, and it warns. Unset means 127.0.0.1:15580.
         Address: ""
         # Keep every position a message or an ADS-B annotator gives, in the database, and serve them: /api/tracks lists the aircraft, and /api/tracks/{tail or ICAO} gives one as GeoJSON. None are kept while any step redacts. Positions are deleted with messages (Database.RetentionDays; without a database, after a day and at a stop).
         Tracks: false

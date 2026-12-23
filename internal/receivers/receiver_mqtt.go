@@ -28,11 +28,11 @@ type MQTTReceiver struct {
 	core.PublicPosting
 	core.PublicationDelay
 	// The broker, which must speak MQTT 3.1.1. Use mqtt:// or, for TLS, mqtts://, with the port.
-	Broker string `jsonschema:"required,example=mqtt://broker:1883" default:"mqtt://broker:1883"`
+	Broker string `jsonschema:"required,example=mqtt://broker:1883" default:"mqtt://broker:1883" secret:"true"`
 	// User name, if the broker asks for one.
 	Username string `json:",omitempty"`
 	// Password that goes with Username. MQTT 3.1.1 has no password without one.
-	Password string `json:",omitempty"`
+	Password string `json:",omitempty" secret:"true"`
 	// The client ID to connect with. Unset makes a new one at each start.
 	ClientID string `json:",omitempty"`
 	// Messages are published as JSON to <TopicPrefix>/message, and <TopicPrefix>/status holds online or offline.

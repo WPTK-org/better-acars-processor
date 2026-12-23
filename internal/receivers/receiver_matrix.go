@@ -25,7 +25,7 @@ type MatrixReceiver struct {
 	// Address of your homeserver.
 	Homeserver string `jsonschema:"required,example=https://matrix.org" default:"https://matrix.org"`
 	// An access token of the account that posts.
-	AccessToken string `jsonschema:"required" default:"syt_made-up"`
+	AccessToken string `jsonschema:"required" default:"syt_made-up" secret:"true"`
 	// The room to post in, by its ID (it starts with !), not by an alias. The account must have joined it. Encrypted rooms get the message unencrypted.
 	RoomID string `jsonschema:"required" default:"!abcdefgh:matrix.org"`
 	// Go template for the message. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`. Unset sends the tail code and the text.
