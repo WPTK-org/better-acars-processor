@@ -472,6 +472,27 @@ func TestDraftOpsAnExistingFileAskForThePassword(t *testing.T) {
 	}
 }
 
+// A file that was written with the password stays confirmed in its draft: the next
+// edit of something else needs no password, another existing file does.
+func TestDraftOpsAConfirmedFileIsNotAskedAgain(t *testing.T) {
+	d := confirmEnv(t)
+	for _, name := range []string{"other-file.txt", "second-file.txt"} {
+		if err := os.WriteFile(filepath.Join(filepath.Dir(core.ConfigFilePath), name), []byte("made up"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert := func(name string) string {
+		return `[{"op":"insertStep","index":4,"step":{"Send":{"JSONLines":{"Path":"` + name + `"}}}}]`
+	}
+	wantStatus(t, d.withPassword(goodPassword, insert("other-file.txt")), http.StatusOK)
+	wantStatus(t, d.ops(`[{"op":"set","path":["Steps",4,"Send","JSONLines","Delay"],"value":"5m"}]`), http.StatusOK)
+	w := d.ops(`[{"op":"set","path":["Steps",4,"Send","JSONLines","Path"],"value":"second-file.txt"}]`)
+	wantStatus(t, w, http.StatusUnprocessableEntity)
+	if answerOf(t, w)["error"] != "exists" {
+		t.Errorf("another existing file: %s", w.Body)
+	}
+}
+
 // The watchlist keeps its list under a name made of its CacheFile and a mark of
 // its address, so an address that makes the name of an existing file is refused
 // as that file is, at the address: 422 exists, with the address as the place.
@@ -499,5 +520,22 @@ func TestDraftOpsAnAddressThatMakesAnExistingFileAsksForThePassword(t *testing.T
 	wantStatus(t, d.withPassword(goodPassword, ops), http.StatusOK)
 	if _, err := os.Stat(filepath.Join(filepath.Dir(core.ConfigFilePath), existing)); err != nil {
 		t.Errorf("the existing file is gone: %v", err)
+	}
+}
+
+// Throwing the draft away forgets the confirmed file: the same write without the
+// password is refused again.
+func TestDraftOpsADiscardedDraftForgetsTheConfirmedFile(t *testing.T) {
+	d := confirmEnv(t)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(core.ConfigFilePath), "other-file.txt"), []byte("made up"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ops := `[{"op":"insertStep","index":4,"step":{"Send":{"JSONLines":{"Path":"other-file.txt"}}}}]`
+	wantStatus(t, d.withPassword(goodPassword, ops), http.StatusOK)
+	wantStatus(t, d.do("DELETE", "/api/draft", "{}", withHeader("If-Match", `"`+revText(d.draftText())+`"`)), http.StatusNoContent)
+	w := d.withPassword("", ops)
+	wantStatus(t, w, http.StatusUnprocessableEntity)
+	if answerOf(t, w)["error"] != "exists" {
+		t.Errorf("after the draft was discarded: %s", w.Body)
 	}
 }

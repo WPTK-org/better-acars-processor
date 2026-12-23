@@ -159,9 +159,24 @@ func opSetting(path []any) string {
 // checkWrites refuses the draft data an edit makes when the program would write
 // to one of the program's own files, or, unless the sender proved who they are,
 // to a file that exists and that the running config does not write already.
-func checkWrites(running, data []byte, dir string, ops []Op, own ownFiles, confirmed bool) error {
+//
+// A file the draft already wrote before this request (before, nil when there was
+// no draft) is no news either, the same way: only a request with the password or
+// the owner's own hands can have put it there, so it need not be confirmed again
+// by every later edit. What the request adds or changes is judged as ever.
+func checkWrites(running, before, data []byte, dir string, ops []Op, own ownFiles, confirmed bool) error {
 	draft, _, _ := viewParse(data, dir)
 	already := writtenFiles(running, dir)
+	if before != nil {
+		for file, kinds := range writtenFiles(before, dir) {
+			if already[file] == nil {
+				already[file] = map[string]bool{}
+			}
+			for kind := range kinds {
+				already[file][kind] = true
+			}
+		}
+	}
 	for _, t := range writeTargets(&draft.Config) {
 		index, path := blame(ops, t.paths)
 		if !t.derived {

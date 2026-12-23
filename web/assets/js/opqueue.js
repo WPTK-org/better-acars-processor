@@ -19,6 +19,15 @@
 //   no index        a refusal that names no op is the whole request's: every change in it is kept for "Apply again"
 //   refusal         an op the program refuses (op, outside_folder, reference) is shown under its setting, the typed text
 //                   stays, and the other ops of the request go out again
+//   running changed an entry remembers the running config's rev it was made under (d.base()); one made under another
+//                   rev is never sent, sent again or released: it is dropped, and the page says which setting was not
+//                   saved, once for the batch (flush, Apply again, a released hold, leave); what waits for "Apply again"
+//                   is dropped as soon as the page takes the new running config (rebased), so the button is not left
+//                   on screen for a change that will never be sent
+//   password        a refusal "reference" or "exists" asks for the password (d.confirm): the same batch goes out once more
+//                   with it; a wrong one asks again; "slow_down" refuses the batch (it waits for "Apply again"); no password
+//                   is the refusal as it was; the password is a local of that one retry, in no entry and in no later
+//                   request; a request of a page that is closing never asks
 //   held            a change to where an object sends, while it keeps a secret, waits until the secret is entered again;
 //                   a hold belongs to its step (heldPaths), survives a redraw of the editor and a move of the step, is
 //                   dropped with its step (delete, revert, a draft that no longer has it) and stops no draft event
@@ -88,20 +97,30 @@ export function resolveBatch(entries, view) {
 
 /**
  * The writer. d:
- *   api(rev, ops, opts)      sends the request, answers { draft } or throws ApiError (opts.keepalive: the page is closing)
+ *   api(rev, ops, opts)      sends the request, answers { draft } or throws ApiError (opts.keepalive: the page is closing;
+ *                            opts.password: the password for this one request)
+ *   confirm({ code, message, step, path, wrong })   optional: asks for the password; answers it, or null when the person
+ *                            gives none. message is the program's sentence; wrong is set when the last password was refused
  *   rev()                    the draft's rev (the running config's when there is no draft)
+ *   base()                   the running config's rev as the page has it (optional: without it no entry is ever stale). A change
+ *                            carries the rev it was made under: o.base of edit and change when the form the person typed
+ *                            into is older than the page's config, else base() at that moment
+ *   describe(op, step)       the words for one change that was not saved because the running config changed ("Address in
+ *                            step 2"; for a step op the step's title)
  *   view()                   the steps as the page has them (model.stepsView)
  *   offline(), readonly()    the program is not answering; the reason it cannot write ("" when it can)
  *   onDraft(draft)           the page takes this draft (null: none)
  *   reload()                 the page reads the config again
  *   onWritten(ops)           a request went through
  *   onChange()               busy, the notice or the held state changed
- *   fieldError(stepId, path, message)   a refused op's sentence, to show under its setting
+ *   fieldError(stepId, path, message, op)   a refused op's sentence, to show under its setting. op is the refused change:
+ *                            its own setting is another one than path when the program names the setting at fault itself
+ *                            (a switch refused for the file it would write to)
  *   yamlError(stepId, { line, message })
  *   hold(paths, on, stepId)  show or take away "Enter this again" on the settings of a held change (the page shows it
  *                            when it draws that step, from heldPaths)
  *   say(key, vars)           a sentence from labels.json (notAnswering, readonly, busy, saveFailed, stepGone, reference,
- *                            secretAgain, othersNotSaved)
+ *                            secretAgain, othersNotSaved, baseChanged)
  *   revconflict()            { title, text } of the revision conflict notice
  *   onConflict()             after a revision conflict: the page draws the new draft (what was typed is shown again from unsent)
  *   demandable(paths, stepId)  the paths of a secret_needed answer that the page can demand again
@@ -166,13 +185,23 @@ export function createWriter(d) {
     changed();
   }
 
-  function entriesFor(ops, step) {
-    return ops.map((op) => ({ op, step: step && addressesStep(op) ? step : null }));
+  // The running config's rev an entry was made under; undefined when the page does not tell (a test).
+  const fresh = (e) => !d.base || e.base === d.base();
+
+  // base: the running rev the form the person typed into was drawn from, when the page keeps a form that is older than its config.
+  function entriesFor(ops, step, base = d.base ? d.base() : undefined) {
+    return ops.map((op) => ({ op, step: step && addressesStep(op) ? step : null, base }));
+  }
+
+  /** The words for entries that were made under another running config: nothing of them is sent. */
+  function staleWords(entries) {
+    const what = [...new Set(entries.map((e) => String(call(d.describe, e.op, e.step) || "")).filter(Boolean))];
+    return d.say("baseChanged", { what: what.join(", ") });
   }
 
   /** Puts ops in the queue. false when they cannot be sent now: the program cannot write, or does not answer. */
   function edit(ops, o = {}) {
-    const entries = entriesFor(ops, o.step);
+    const entries = entriesFor(ops, o.step, o.base);
     const reason = d.readonly();
     if (reason) {
       setFailure({ text: d.say("readonly", { reason: becauseOf(reason) }) });
@@ -192,13 +221,25 @@ export function createWriter(d) {
     setFailure({ ...f, reapply: true });
   }
 
-  /** Changes to a step that is gone were dropped. Refused changes still wait: their notice keeps Apply again and says both. */
-  function noteGone(n) {
-    const gone = d.say("stepGone", { n });
+  /** Changes that were dropped (a step that is gone, a running config that changed). Refused changes still wait: their notice keeps Apply again and says both. */
+  // keep: a notice that is on screen belongs to this batch (a request that failed): the sentence is added to it. Else it replaces it.
+  function noteGone(gone, keep = refused.length > 0) {
     // The refusal's own words are kept apart, so a second batch that is gone does not say it twice.
     const base = failure && (failure.base !== undefined ? failure.base : failure.text);
-    if (refused.length && base) setFailure({ ...failure, base, text: base + " " + gone, reapply: true });
+    if (keep && base) setFailure({ ...failure, base, text: base + " " + gone, reapply: refused.length > 0 ? true : failure.reapply });
     else setFailure({ text: gone });
+  }
+
+  /**
+   * What waits for "Apply again" and was made under another running config will never be sent: it is dropped now, and the
+   * page says which setting was not saved. A button left on screen would promise what the page will not do.
+   */
+  function sweep() {
+    const stale = refused.filter((e) => !fresh(e));
+    if (!stale.length) return false;
+    refused = refused.filter(fresh);
+    noteGone(staleWords(stale), refused.length > 0);
+    return true;
   }
 
   /** o.keepalive: the request may outlive the page (the person is leaving). */
@@ -220,15 +261,21 @@ export function createWriter(d) {
   }
 
   // Never rejects: a request that went wrong is a notice, not a chain that stays broken.
-  async function post(entries, o) {
+  // password: for this one request only, from a retry (below). ask: the question that retry answers.
+  async function post(sent, o, password, ask) {
     if (d.offline()) {
-      refuse(entries, { text: d.say("notAnswering") });
+      refuse(sent, { text: d.say("notAnswering") });
       return false;
     }
+    // An entry made under another running config is never sent: the step ids and numbers it holds may name another step.
+    const stale = sent.filter((e) => !fresh(e));
+    const entries = stale.length ? sent.filter(fresh) : sent;
     const { ops, from, skipped } = resolveBatch(entries, d.view());
+    const dropped = [stale.length ? staleWords(stale) : "", skipped ? d.say("stepGone", { n: skipped }) : ""].filter(Boolean).join(" ");
     if (!ops.length) {
-      if (skipped) noteGone(skipped);
-      return true;
+      // Nothing is left to send: what the caller wanted done was not done.
+      if (dropped) noteGone(dropped);
+      return !dropped;
     }
     busy++;
     flying = entries;
@@ -245,15 +292,20 @@ export function createWriter(d) {
     };
     let answer;
     try {
-      answer = await d.api(d.rev(), ops, o && o.keepalive ? { keepalive: true } : undefined);
+      const opts = { ...(o && o.keepalive ? { keepalive: true } : {}), ...(password ? { password } : {}) };
+      answer = await d.api(d.rev(), ops, Object.keys(opts).length ? opts : undefined);
     } catch (err) {
       done();
+      let went = false;
       try {
-        await onError(err, entries, ops, from);
+        // A retry with the password that went through is this batch's answer.
+        went = (await onError(err, entries, ops, from, o, ask)) === true;
       } catch (inner) {
         refuse(entries, { text: inner && inner.message ? inner.message : d.say("saveFailed") });
       }
-      return false;
+      // What was left out of this batch is said however the request ended.
+      if (dropped) noteGone(dropped, true);
+      return went;
     } finally {
       done();
     }
@@ -262,25 +314,72 @@ export function createWriter(d) {
     call(d.onDraft, answer ? answer.draft : null);
     call(prune);
     call(d.onWritten, ops);
-    if (skipped) noteGone(skipped);
+    if (dropped) noteGone(dropped);
     else if (!refused.length) failure = null; // changes that did not go out are still waiting: their notice stays
     changed();
     return true;
   }
 
-  async function onError(err, entries, ops, from) {
+  /**
+   * Asks for the password and sends the batch once more with it. Answers whether it went through, or null when the
+   * person gave none (the refusal then stands as it was). wrong: the program's words for a password it refused.
+   */
+  async function retry(entries, o, q, wrong) {
+    // While the dialog is open the batch is still work that is on its way: its changes stay in their boxes, and the page
+    // takes no draft from elsewhere under them.
+    handed++;
+    flying = entries;
+    changed();
+    let password;
+    try {
+      password = await callAsync(d.confirm, { code: q.code, message: q.message, step: q.bad ? q.bad.step : null, path: q.path, wrong });
+    } finally {
+      handed--;
+      flying = [];
+    }
+    if (typeof password !== "string" || !password) return null;
+    return post(entries, o, password, q);
+  }
+
+  /** An op the program refuses, shown under its setting; the other changes of the request go out again. */
+  function refusal(text, entries, bad, path) {
+    if (path && bad) call(d.fieldError, bad.step, path, text, bad.op);
+    else setFailure({ text });
+    // The other changes of the request are not at fault: the ones that stand alone go out again.
+    const rest = entries.filter((e) => e !== bad && isValueOp(e.op));
+    if (rest.length && rest.length === entries.length - 1) queue(rest, true);
+    else if (entries.length > 1) refuse(entries.filter((e) => e !== bad), { text: d.say("othersNotSaved") });
+    else changed();
+  }
+
+  // The setting a refusal is about: for "exists" the program names it (a database switched on or a step inserted is refused for its file name, not for the op that carries it).
+  const pathOf = (err, op) => (err.code === "exists" && Array.isArray(err.path) ? err.path : op && op.path);
+
+  async function onError(err, entries, ops, from, o, asked) {
     if (!(err instanceof ApiError)) {
       refuse(entries, { text: err && err.message ? err.message : d.say("saveFailed") });
       return;
     }
     // A refusal that names no op is the whole request's.
     const named = typeof err.index === "number";
-    if (!named && ["op", "outside_folder", "reference", "yaml"].includes(err.code)) {
+    const at = Math.min(Math.max(err.index || 0, 0), ops.length - 1);
+    const bad = entries[from[at]];
+    // The program wants the password for this: ask once, and send the same batch again with it. A page that is closing
+    // cannot ask. A refusal of the second request is handled like a first one, except a wrong password, which asks again.
+    const asking = !asked && d.confirm && !(o && o.keepalive) && (err.code === "reference" || err.code === "exists");
+    if (asking || (asked && err.code === "password")) {
+      const q = asking ? { code: err.code, message: err.code === "reference" ? d.say("reference") : err.message, bad: named ? bad : null, path: named ? pathOf(err, ops[at]) : undefined } : asked;
+      const went = await retry(entries, o, q, asking ? "" : err.message || "");
+      if (went !== null) return went;
+      // No password: the refusal as it was, with the program's sentence.
+      if (q.bad) refusal(q.message, entries, q.bad, q.path);
+      else refuse(entries, { text: q.message || d.say("saveFailed") });
+      return;
+    }
+    if (!named && ["op", "outside_folder", "reference", "yaml", "exists"].includes(err.code)) {
       refuse(entries, { text: err.code === "reference" ? d.say("reference") : err.message || d.say("saveFailed") });
       return;
     }
-    const at = Math.min(Math.max(err.index || 0, 0), ops.length - 1);
-    const bad = entries[from[at]];
     switch (err.code) {
       case "rev":
         // The draft changed under the page. Take the new one; what was typed stays in its box and goes out again with "Apply again".
@@ -288,6 +387,8 @@ export function createWriter(d) {
         else await callAsync(d.reload);
         call(prune);
         refuse(entries, d.revconflict());
+        // The reload may have brought another running config: what was made under the old one does not wait for Apply again.
+        sweep();
         call(d.onConflict);
         return;
       case "busy":
@@ -295,18 +396,10 @@ export function createWriter(d) {
         return;
       case "op":
       case "outside_folder":
-      case "reference": {
-        const text = err.code === "reference" ? d.say("reference") : err.message;
-        const path = ops[at] && ops[at].path;
-        if (path && bad) call(d.fieldError, bad.step, path, text);
-        else setFailure({ text });
-        // The other changes of the request are not at fault: the ones that stand alone go out again.
-        const rest = entries.filter((e, i) => i !== from[at] && isValueOp(e.op));
-        if (rest.length && rest.length === entries.length - 1) queue(rest, true);
-        else if (entries.length > 1) refuse(entries.filter((e, i) => i !== from[at]), { text: d.say("othersNotSaved") });
-        else changed();
+      case "reference":
+      case "exists":
+        refusal(err.code === "reference" ? d.say("reference") : err.message, entries, bad, pathOf(err, ops[at]));
         return;
-      }
       case "yaml":
         if (bad && bad.step) call(d.yamlError, bad.step, { line: err.line, message: err.message });
         else setFailure({ text: err.message });
@@ -411,7 +504,7 @@ export function createWriter(d) {
     const f = o.field || {};
     const step = o.step || null;
     const key = keyOf(step, f.path || []);
-    const entry = entriesFor(ops, step)[0];
+    const entry = entriesFor(ops, step, o.base)[0];
     const h = holds.get(stepKey(step));
     if (h) {
       // A secret entered again joins the held change; a new change to the address replaces the held one.
@@ -423,15 +516,15 @@ export function createWriter(d) {
       if (f.sendsto) {
         if (!f.moved) drop(h);
         else h.entries.set(key, entry);
-        if (!holds.has(stepKey(step))) return edit(ops, { step });
+        if (!holds.has(stepKey(step))) return edit(ops, { step, base: o.base });
         return true;
       }
     } else if (f.sendsto && f.moved && f.stored && f.stored.length) {
-      if (d.readonly() || d.offline()) return edit(ops, { step });
-      startHold(entriesFor(ops, step), f.stored, step);
+      if (d.readonly() || d.offline()) return edit(ops, { step, base: o.base });
+      startHold(entriesFor(ops, step, o.base), f.stored, step);
       return true;
     }
-    return edit(ops, { step });
+    return edit(ops, { step, base: o.base });
   }
 
   /** A secret that was typed was taken out again. true when it was part of the held change (nothing went out). */
@@ -471,6 +564,8 @@ export function createWriter(d) {
    * with the page, as any change typed in the last moment is).
    */
   function leave() {
+    // shortcut: a batch that waits behind the password dialog (retry) is lost when the tab closes: the page cannot ask a
+    // question while it is closing, and sending it without the password would be refused again. Upgrade if a closing page should keep it.
     timers.clear(timer);
     timer = null;
     if (!pending.length) return chain;
@@ -489,6 +584,8 @@ export function createWriter(d) {
     run,
     flush,
     reapply,
+    /** The page has taken a new running config: what waits for "Apply again" from before it is dropped, and the page says so. */
+    rebased: sweep,
     secretCleared,
     dropHold,
     prune,
@@ -502,7 +599,7 @@ export function createWriter(d) {
      * the page shows them in the boxes again after it draws the step.
      */
     unsent(step) {
-      const entries = [...flying, ...pending, ...refused, ...[...holds.values()].flatMap((h) => [...h.entries.values()])].filter((e) => e.step === step && e.op.op === "set");
+      const entries = [...flying, ...pending, ...refused, ...[...holds.values()].flatMap((h) => [...h.entries.values()])].filter((e) => e.step === step && e.op.op === "set" && fresh(e));
       return resolveBatch(entries, d.view()).ops;
     },
     /** The ids of the steps that wait for a secret. */

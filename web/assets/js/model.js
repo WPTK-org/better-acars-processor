@@ -81,6 +81,14 @@ export function stepPosition(stepId) {
   return m ? Number(m[1]) : 0;
 }
 
+/** The step number (from 1) an op was made for, as the form the person typed in had it: from its path or its index. 0 for an op that is about no step. */
+export function opStepNumber(op) {
+  if (!op) return 0;
+  if (Array.isArray(op.path) && op.path[0] === "Steps" && typeof op.path[1] === "number") return op.path[1] + 1;
+  if (op.op === "moveStep" && typeof op.from === "number") return op.from + 1;
+  return typeof op.index === "number" ? op.index + 1 : 0;
+}
+
 /**
  * The place and the title of each step in its own list, from /api/config:
  * { running: { s1: 1, ... }, draft: { n1: 3, s2: 1, ... }, titles: { running: { s1: "Has text" }, draft: { ... } } }.
