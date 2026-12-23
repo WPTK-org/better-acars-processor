@@ -63,6 +63,7 @@ func TestLLMProviderRequests(t *testing.T) {
 		"xai":        {"Authorization", "Bearer made-up-key", "temperature max_completion_tokens"},
 		"meta":       {"Authorization", "Bearer made-up-key", "temperature max_completion_tokens"},
 		"deepseek":   {"Authorization", "Bearer made-up-key", "reasoning_effort temperature max_tokens"},
+		"openclaw":   {"Authorization", "Bearer made-up-key", "temperature max_completion_tokens"},
 	} {
 		t.Run(provider, func(t *testing.T) {
 			got, body := sentBody(t, func(f *filters.LLMFilter) { f.Provider = provider })
@@ -96,6 +97,10 @@ func TestLLMProviderRequests(t *testing.T) {
 			switch provider {
 			case "deepseek":
 				if format["type"] != "json_object" || !strings.Contains(system, `"additionalProperties":false`) {
+					t.Errorf("format %v, system %s", format, system)
+				}
+			case "openclaw":
+				if format["type"] != "json_schema" || !strings.Contains(system, `"additionalProperties":false`) {
 					t.Errorf("format %v, system %s", format, system)
 				}
 			case "openrouter":
@@ -437,6 +442,10 @@ func TestLLMErrorHints(t *testing.T) {
 		{"anthropic", 400, "ReasoningEffort"},
 		{"openrouter", 404, "ReasoningEffort: omit"},
 		{"openrouter", 402, "credit"},
+		{"openclaw", 400, "openclaw/"},
+		{"openclaw", 401, "token"},
+		{"openclaw", 404, "chatCompletions.enabled"},
+		{"openclaw", 500, "OpenClaw's log"},
 		{"", 401, "APIKey"},
 		{"", 403, "APIKey"},
 		{"", 404, "URL"},
@@ -565,5 +574,50 @@ func TestTestLLMEndpoint(t *testing.T) {
 		if err := core.TestLLMEndpoint(ctx, tc.e); err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "CANARY") {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+func TestOpenClawDefaultURL(t *testing.T) {
+	e := core.LLMEndpoint{Provider: "openclaw", Model: "openclaw/acars", UserPrompt: "x"}
+	info := e.EndpointInfo("LLM")
+	// On this machine unless URL says otherwise, so nothing is to be accepted.
+	if !e.Set() || len(info.Problems) != 0 || strings.Join(info.Required, " ") != "Model UserPrompt" {
+		t.Errorf("set %v, %v, required %v", e.Set(), info.Problems, info.Required)
+	}
+}
+
+func TestOpenClawWarningIsInTheSchema(t *testing.T) {
+	raw, err := os.ReadFile("../../schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema any
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	var walk func(any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			if p, ok := v["Provider"].(map[string]any); ok {
+				d, _ := p["description"].(string)
+				if !strings.Contains(d, core.OpenClawWarning) {
+					t.Errorf("Provider's description lacks core.OpenClawWarning: %q", d)
+				}
+				found++
+			}
+			for _, c := range v {
+				walk(c)
+			}
+		case []any:
+			for _, c := range v {
+				walk(c)
+			}
+		}
+	}
+	walk(schema)
+	if found == 0 {
+		t.Error("no Provider field in the schema")
 	}
 }

@@ -29,6 +29,9 @@ All notable changes to this project are recorded here. The format follows
   [docs/ai-azure.md](ai-azure.md). An Entra ID token is not sent to API
   Management, which takes an API key. A model's `...File` settings
   refuse network share and device paths.
+- LLM `Provider: openclaw`, for an OpenClaw gateway. It is not recommended:
+  loading a config that uses it logs why, and how to ask the model server
+  behind it instead. See [docs/ai-openclaw.md](ai-openclaw.md).
 - LLM `Provider: anthropic` speaks Anthropic's Messages API, and `API` chooses
   it or chat completions elsewhere. Sign in without a lasting key with `Auth:
   anthropicfederation`, `antcli` (the `ant` CLI's sign-in) or
