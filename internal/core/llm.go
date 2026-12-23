@@ -36,8 +36,8 @@ import (
 
 // LLMEndpoint is the model a filter or annotator asks, and how.
 type LLMEndpoint struct {
-	// Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta and deepseek need no URL.
-	Provider string `json:",omitempty" jsonschema:"enum=,enum=openai,enum=azure,enum=vertex,enum=gemini,enum=bedrock,enum=anthropic,enum=openrouter,enum=xai,enum=meta,enum=deepseek" default:""`
+	// Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta, deepseek and openclaw need no URL. openclaw is not recommended: radio messages are untrusted and anyone can transmit one, so a message can be written to trick an agent that has tools, and OpenClaw's endpoint gives its caller operator-level control of the gateway. If the agent's model is hosted elsewhere, message text leaves this machine, and the program cannot see that. Point URL at the model server itself instead, with Provider unset: see docs/ai-openclaw.md.
+	Provider string `json:",omitempty" jsonschema:"enum=,enum=openai,enum=azure,enum=vertex,enum=gemini,enum=bedrock,enum=anthropic,enum=openrouter,enum=xai,enum=meta,enum=deepseek,enum=openclaw" default:""`
 	// Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1. Unset means the Provider's own, where it has one.
 	URL string `json:",omitempty" jsonschema:"example=http://127.0.0.1:11434/v1" default:"http://127.0.0.1:11434/v1"`
 	// Model to use, by the service's name for it.
