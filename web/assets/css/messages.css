@@ -52,7 +52,7 @@
 
 @media (min-width: 768px) {
   .m-detail { position: sticky; top: calc(var(--ui-topbar-h) + var(--s4)); }
-  .m-panel { max-height: calc(100vh - var(--ui-topbar-h) - var(--ui-bottom-h) - var(--s8)); overflow-y: auto; }
+  .m-panel { position: relative; max-height: calc(100vh - var(--ui-topbar-h) - var(--ui-bottom-h) - var(--s8)); overflow-y: auto; }
 }
 
 .m-kept { margin-bottom: var(--s3); }

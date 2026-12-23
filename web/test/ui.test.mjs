@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { accessibleName, installFakeDom, visibleText } from "./fakedom.mjs";
 import { h, removeKeepingFocus, rowButton } from "../assets/js/ui/core.js";
-import { STRIP_LINES, outcomeMark, setStepTables, stepTablesNow, strip, stripText, trace, traces } from "../assets/js/ui/message.js";
-import { stepList, yamlDiff } from "../assets/js/ui/steps.js";
+import { STRIP_LINES, messageHead, outcomeMark, setStepTables, stepTablesNow, strip, stripText, trace, traces } from "../assets/js/ui/message.js";
+import { conditionItems, pickerSearchText, stepList, yamlDiff } from "../assets/js/ui/steps.js";
 import { sameTables, stepTables, stepsView } from "../assets/js/model.js";
 import { readFileSync } from "node:fs";
 
@@ -230,4 +230,24 @@ test("a failed send try reads as the cause's sentence with the program's line un
   const without = cells([{ at, ms: 5, ok: false, status: 503, error: "service unavailable", cause: "", retryAfter: 0 }]);
   assert.ok(without.includes("503 · service unavailable"), without);
   assert.ok(!without.includes("The program cannot reach"), without);
+});
+
+test("the head of a message gives the signal level to one place, and says the distance is not known when it is not", () => {
+  const m = { tail: "N00000", flight: "ZZ0000", at: "2026-12-22T13:14:19Z", label: "H1", from: "Aircraft", link: "VDL2", freq: 136.975, level: -14.900023, dist: null };
+  const far = visibleText(messageHead(m));
+  assert.match(far, /\u221214\.9 dB/);
+  assert.doesNotMatch(far, /14\.900023/);
+  assert.match(far, /Distance not known/);
+  assert.doesNotMatch(far, /No position/, "an aircraft with a position has no distance either until the receiver's position is set");
+  assert.match(visibleText(messageHead({ ...m, dist: 27.46 })), /27\.5 nm/);
+});
+
+test("the condition picker finds the distance conditions by the word a person types", () => {
+  const found = (q) => conditionItems(schema, labels, []).flatMap((g) => g.items.filter((it) => pickerSearchText(it, g.group).includes(q)).map((it) => it.key)).sort();
+  // An expression can test a distance too, and says so in its example, so it is found beside them.
+  assert.deepEqual(found("distance").filter((k) => /Distance/.test(k)), ["AboveDistanceMi", "AboveDistanceNm", "BelowDistanceMi", "BelowDistanceNm"]);
+  assert.deepEqual(found("closer than"), ["BelowDistanceMi", "BelowDistanceNm"]);
+  // The four sit in a group named for what they test, not "Position".
+  const groups = conditionItems(schema, labels, []);
+  assert.deepEqual(groups.filter((g) => g.items.some((it) => it.key === "AboveDistanceNm")).map((g) => g.group), ["Distance"]);
 });
