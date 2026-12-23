@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,6 +35,7 @@ func TestRecorderBeforeIntake(t *testing.T) {
 	testutil.OpenDB(t, "")
 	closeDBAtEnd(t)
 	testutil.ResetStats(t)
+	defer app.SetDiskFree(func(string) (uint64, error) { return 100 << 30, nil })()
 	dir := t.TempDir()
 	lines := app.NewLines()
 	lines.Configure(filepath.Join(dir, "recording"), 1)
@@ -112,11 +114,11 @@ func TestRawRingAlwaysOn(t *testing.T) {
 	host := app.NewHost(app.HostOptions{Listen: app.ListenOff, ConfigDir: t.TempDir()})
 	t.Cleanup(host.Close)
 	for i := 1; i <= 1100; i++ {
-		source := "test"
+		add := host.AddRawLine
 		if i == 1100 {
-			source = "stdin"
+			add = host.AddUnrecordedRawLine
 		}
-		if seq := host.AddRawLine(source, []byte(recordedLine(i))); seq != int64(i) {
+		if seq := add([]byte(recordedLine(i))); seq != int64(i) {
 			t.Fatalf("line %d is numbered %d", i, seq)
 		}
 	}
@@ -137,6 +139,7 @@ func TestRawRingAlwaysOn(t *testing.T) {
 // continue, no goroutine is left, and the segment replays with -replay.
 func TestRecordingOnThroughRestarts(t *testing.T) {
 	useProgramGlobals(t)
+	defer app.SetDiskFree(func(string) (uint64, error) { return 100 << 30, nil })()
 	webhook := testutil.NewFakeServer(t)
 	dir := t.TempDir()
 	cfg := strings.Replace(string(webhookConfig(webhook.URL, 1)), "LogLevel: warn}", "LogLevel: warn, Recording: {KeepMegabytes: 1}}", 1)
@@ -208,4 +211,93 @@ func closeDBAtEnd(t *testing.T) {
 		}
 		core.DB, core.SqlitePath = oldDB, oldPath
 	})
+}
+
+// Standard input is in the ring and never in the recording, whatever a feed is
+// called: a feed of ACARS Hub named "stdin" is recorded.
+func TestStdinIsNotRecorded(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	testutil.OpenDB(t, "")
+	closeDBAtEnd(t)
+	testutil.ResetStats(t)
+	defer app.SetDiskFree(func(string) (uint64, error) { return 100 << 30, nil })()
+	dir := t.TempDir()
+	lines := app.NewLines()
+	lines.Configure(filepath.Join(dir, "recording"), 1)
+	defer lines.Close()
+	q := app.NewMessageQueue(10)
+	q.Lines = lines
+	keep := func(core.APMessageQeueueItem) {}
+	app.ReadStdin(strings.NewReader(recordedLine(1)+"\n"), q)
+	app.Ingest("test", "", []byte(recordedLine(2)), q, keep)
+	app.Ingest("stdin", "tag", []byte(recordedLine(3)), q, keep)
+	ring := lines.Ring()
+	if len(ring) != 3 {
+		t.Fatalf("the ring holds %d lines", len(ring))
+	}
+	raw, _ := recordingFiles(dir)
+	if len(raw) != 1 {
+		t.Fatalf("segments %v", raw)
+	}
+	var recorded strings.Builder
+	for _, name := range raw {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recorded.Write(data)
+	}
+	if want := recordedLine(2) + "\n" + recordedLine(3) + "\n"; recorded.String() != want {
+		t.Errorf("recorded:\n%s", recorded.String())
+	}
+	if s := lines.Status(); s.Lines != 2 {
+		t.Errorf("status counts %d lines", s.Lines)
+	}
+}
+
+// A dry run records nothing, though the setting is on.
+func TestDryRunRecordsNothing(t *testing.T) {
+	useProgramGlobals(t)
+	core.DryRun = true
+	t.Cleanup(func() { core.DryRun = false })
+	webhook := testutil.NewFakeServer(t)
+	dir := t.TempDir()
+	cfg := strings.Replace(string(webhookConfig(webhook.URL, 1)), "LogLevel: warn}", "LogLevel: warn, Recording: {KeepMegabytes: 1}}", 1)
+	host := app.NewHost(app.HostOptions{Listen: app.ListenOff, ConfigDir: dir})
+	t.Cleanup(host.Close)
+	if err := host.Start(context.Background(), []byte(cfg), dir, "dry.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	host.AddRawLine([]byte(recordedLine(1)))
+	host.Stop()
+	if _, err := os.Stat(filepath.Join(dir, "recording")); !os.IsNotExist(err) {
+		t.Errorf("a recording folder was made: %v", err)
+	}
+	if s := host.Status().Recording; s.Enabled || s.Lines != 0 {
+		t.Errorf("status %+v", s)
+	}
+}
+
+// With too little disk the status says recording is paused, in its recording
+// and in its warnings.
+func TestRecordingPausedShownInStatus(t *testing.T) {
+	useProgramGlobals(t)
+	defer app.SetDiskFree(func(string) (uint64, error) { return 1 << 20, nil })()
+	webhook := testutil.NewFakeServer(t)
+	dir := t.TempDir()
+	cfg := strings.Replace(string(webhookConfig(webhook.URL, 1)), "LogLevel: warn}", "LogLevel: warn, Recording: {KeepMegabytes: 1}}", 1)
+	host := app.NewHost(app.HostOptions{Listen: app.ListenOff, ConfigDir: dir})
+	t.Cleanup(host.Close)
+	if err := host.Start(context.Background(), []byte(cfg), dir, "low.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	host.AddRawLine([]byte(recordedLine(1)))
+	st := host.Status()
+	if !st.Recording.Enabled || st.Recording.Paused == nil || !strings.Contains(*st.Recording.Paused, "1 GiB") || st.Recording.Lines != 0 {
+		t.Fatalf("recording %+v", st.Recording)
+	}
+	if !slices.ContainsFunc(st.Warnings, func(w string) bool { return strings.Contains(w, *st.Recording.Paused) }) {
+		t.Errorf("warnings %q do not say why recording is paused", st.Warnings)
+	}
+	host.Stop()
 }

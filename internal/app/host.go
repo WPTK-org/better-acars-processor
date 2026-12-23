@@ -99,6 +99,7 @@ type Host struct {
 
 	// The raw lines of every run, in memory and, when it is on, in the recording.
 	rawLines *Lines
+
 	// The requests that may hold a token, which Close waits for. closing, under
 	// mu, refuses more.
 	tokens  sync.WaitGroup

@@ -14,14 +14,6 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
-// registerConfigAPI adds the routes for the config views and the draft.
-func (h *Host) registerConfigAPI(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/config", h.serveConfig)
-	mux.HandleFunc("POST /api/draft/ops", h.serveDraftOps)
-	mux.HandleFunc("DELETE /api/draft", h.serveDraftDelete)
-	mux.HandleFunc("POST /api/draft/check", h.serveDraftCheck)
-}
-
 // configReadLimit is the most of the config file that is read: the draft may
 // not pass 1 MiB (the body limit), so a bigger file is not one this program
 // made.
@@ -42,6 +34,14 @@ func savedConfig() ([]byte, error) {
 		err = errors.New("too large")
 	}
 	return data, err
+}
+
+// registerConfigAPI adds the routes for the config views and the draft.
+func (h *Host) registerConfigAPI(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/config", h.serveConfig)
+	mux.HandleFunc("POST /api/draft/ops", h.serveDraftOps)
+	mux.HandleFunc("DELETE /api/draft", h.serveDraftDelete)
+	mux.HandleFunc("POST /api/draft/check", h.serveDraftCheck)
 }
 
 // serveConfig answers GET /api/config: the config as written, as it loads and

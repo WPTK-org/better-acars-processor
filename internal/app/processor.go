@@ -506,6 +506,11 @@ func (p *pipeline) noteAdded(by Annotations, n int, rows []core.TraceRow, annota
 		by = Annotations{}
 	}
 	for _, row := range rows {
+		// A module that failed or did not run added nothing, and a replay must
+		// not take its empty entry for what it added.
+		if row.Skipped || row.Result == core.ResultFailed || row.Result == core.ResultSkipped {
+			continue
+		}
 		name := row.Module
 		if _, taken := by[name]; taken {
 			name += "@" + p.ids[n-1]
