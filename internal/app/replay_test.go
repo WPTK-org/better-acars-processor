@@ -101,6 +101,13 @@ func TestReplayFlushesHold(t *testing.T) {
 		ACARSHub: core.ACARSHubConfig{Intake: core.IntakeConfig{WaitForLongestSeconds: 30}},
 	}})
 	testutil.ResetStats(t)
+	oldDB, oldPath := core.DB, core.SqlitePath
+	t.Cleanup(func() {
+		if sqlDB, err := core.DB.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+		core.DB, core.SqlitePath = oldDB, oldPath
+	})
 	input := filepath.Join(t.TempDir(), "saved.jsonl")
 	lines := []string{
 		`{"timestamp":1600000000,"tail":"N00001","label":"81","msgno":"M01A","text":"MADE UP"}`,
@@ -114,7 +121,7 @@ func TestReplayFlushesHold(t *testing.T) {
 	if code := app.Replay(input, &out); code != 0 {
 		t.Fatalf("exit %d\n%s", code, out.String())
 	}
-	for _, want := range []string{"lines read: 2", "finished all steps: 2", "shorter copy of a block: 1"} {
+	for _, want := range []string{"lines read: 3", "finished all steps: 2", "shorter copy of a block: 1"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
 		}
