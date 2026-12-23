@@ -17,7 +17,7 @@ import (
 func everything(t *testing.T, view config.FileView) string {
 	t.Helper()
 	var all strings.Builder
-	for _, part := range []any{view.File, view.Effective, view.Document, view.Steps} {
+	for _, part := range []any{view.File, view.Effective, view.Steps} {
 		out, err := json.Marshal(part)
 		if err != nil {
 			t.Fatal(err)
@@ -47,17 +47,17 @@ func TestNoSecretInAnyView(t *testing.T) {
 		}
 	}
 	// The secrets are marked, and the rest is not hidden with them.
-	if !strings.Contains(body, `"$secret":"set"`) || !strings.Contains(view.Document, "!kept") {
+	if !strings.Contains(body, `"$secret":"set"`) || !strings.Contains(body, "!kept") {
 		t.Errorf("no secret was marked: %s", body)
 	}
 	shown := 0
 	for n := 1; n < 400; n++ {
-		if name := fmt.Sprintf("CANARY-%03d", n); !slices.Contains(secrets, name) && strings.Contains(view.Document, name) {
+		if name := fmt.Sprintf("CANARY-%03d", n); !slices.Contains(secrets, name) && strings.Contains(body, name) {
 			shown++
 		}
 	}
 	if shown < 40 {
-		t.Errorf("only %d settings that are not secrets are shown: %s", shown, view.Document)
+		t.Errorf("only %d settings that are not secrets are shown: %s", shown, body)
 	}
 	// The effective view of a config that has loaded, which these values would
 	// not let load.
@@ -152,17 +152,19 @@ func TestUserinfoMasked(t *testing.T) {
 Steps:
   - Annotate:
       Tar1090: {URL: "http://tar.invalid/", PublicURL: "https://user:pw@host.invalid/map?x=1"}
+  - Annotate:
+      Tar1090: {URL: "http://tar.invalid/", PublicURL: "https://bob:p@ssw0rd@map.invalid/"}
 `)
 	view := config.View(data, t.TempDir())
 	if view.Effective == nil {
 		t.Fatalf("the config does not load: %s", everything(t, view))
 	}
 	body := everything(t, view)
-	if strings.Contains(body, "user:pw") || strings.Contains(body, "pw@") {
+	if strings.Contains(body, "user:pw") || strings.Contains(body, "pw@") || strings.Contains(body, "ssw0rd") {
 		t.Errorf("a view holds the userinfo: %s", body)
 	}
-	if got := strings.Count(body, "https://***@host.invalid/map?x=1"); got != 4 {
-		t.Errorf("the masked address is shown %d times, not in the file, effective, document and step: %s", got, body)
+	if got := strings.Count(body, "https://***@host.invalid/map?x=1") + strings.Count(body, "https://***@map.invalid/"); got != 6 {
+		t.Errorf("the masked addresses are shown %d times, not in the file, effective and step views: %s", got, body)
 	}
 }
 
@@ -205,12 +207,81 @@ func TestEffectiveNullOnParseError(t *testing.T) {
 	if settings["LogLevel"] != "nope" {
 		t.Errorf("file = %v", view.File)
 	}
-	if len(view.Steps) != 2 || !strings.Contains(view.Document, "LogLevel: nope") || strings.Contains(everything(t, view), "canary.invalid") {
-		t.Errorf("steps = %q, document = %q", view.Steps, view.Document)
+	if len(view.Steps) != 2 || strings.Contains(everything(t, view), "canary.invalid") {
+		t.Errorf("steps = %q", view.Steps)
 	}
 	// Text that is not YAML shows nothing of itself.
 	broken := config.View([]byte("Steps: [\nsecret: canary-broken"), t.TempDir())
 	if strings.Contains(everything(t, broken), "canary-broken") || broken.Effective != nil {
 		t.Errorf("broken: %v", everything(t, broken))
+	}
+}
+
+// A config with nothing in it loads, so it has an effective view.
+func TestEffectiveOfAnEmptyConfig(t *testing.T) {
+	for _, text := range []string{"", "# only a comment\n", "---\n"} {
+		view := config.View([]byte(text), t.TempDir())
+		if view.Effective == nil {
+			t.Errorf("%q: effective is null", text)
+		}
+	}
+}
+
+// A canary in a comment of any kind, in a step or outside, is not in a view,
+// and a comment that says nothing of a secret is kept in the steps.
+func TestNoSecretInComments(t *testing.T) {
+	data := []byte(`# Discord: {URL: https://canary-head.invalid/h}
+# - URL: https://canary-user:canary-pw@host.invalid/
+ACARSProcessorSettings:
+  LogLevel: info # APIKey: canary-line
+  # AppPassword: "canary-quoted value"
+Steps:
+  # Webhook: {URL: https://canary-step-head.invalid/x, Method: POST}
+  - Send: # Password: canary-step-line
+      Webhook:
+        URL: https://canary-set.invalid/y # keep this note
+        # Tar1090: {PublicURL: https://bob:p@ssw0rd@map.invalid/}
+    # - APIKey: canary-step-foot
+  # token: canary-after-the-last-step
+`)
+	view := config.View(data, t.TempDir())
+	body := everything(t, view)
+	if strings.Contains(body, "canary") || strings.Contains(body, "ssw0rd") {
+		t.Errorf("a view holds a canary: %s", body)
+	}
+	if len(view.Steps) != 1 || !strings.Contains(view.Steps[0], "keep this note") || !strings.Contains(view.Steps[0], "!kept") {
+		t.Errorf("steps = %q", view.Steps)
+	}
+	if view.Effective == nil {
+		t.Errorf("the config does not load")
+	}
+}
+
+// A variable that brings in more than the file wrote (a key, an item) is not
+// shown.
+func TestExpandedStructureNotShown(t *testing.T) {
+	t.Setenv("BAP_TEST_KEY", `StationID": "canary-station", "Labels`)
+	t.Setenv("BAP_TEST_LIST", `canary-one", "canary-two`)
+	view := config.View([]byte(`
+Steps:
+  - Filter:
+      Builtin: {"${BAP_TEST_KEY}": [x]}
+  - Filter:
+      Builtin: {Labels: ["${BAP_TEST_LIST}", H1], StationID: plain}
+`), t.TempDir())
+	if view.Effective == nil {
+		t.Fatalf("the config does not load: %s", everything(t, view))
+	}
+	if body := everything(t, view); strings.Contains(body, "canary") {
+		t.Errorf("a view holds a canary: %s", body)
+	}
+}
+
+// No secret setting is filled in by a default, so the views have no secret that
+// the file did not write.
+func TestNoSecretFromDefaults(t *testing.T) {
+	settings, modules := config.Defaults()
+	if out, _ := json.Marshal([]any{settings, modules}); strings.Contains(string(out), `"$secret"`) {
+		t.Errorf("defaults hold a secret: %s", out)
 	}
 }

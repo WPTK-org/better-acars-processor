@@ -54,6 +54,10 @@ type Options struct {
 	// Sandbox reads no secret file. Parse never logs or starts anything, so
 	// that is all it leaves out.
 	Sandbox bool
+	// LocalSecretFiles refuses a secret file written as a path on another
+	// machine, before any call that would reach it, for a caller that parses on
+	// a request.
+	LocalSecretFiles bool
 	// Name is the config as the messages call it, usually its path.
 	Name string
 }
@@ -153,7 +157,7 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 	warnings = append(warnings, renamed...)
 	var unreadable error
 	if !opts.Sandbox {
-		unreadable = readSecretFiles(cfg, dir)
+		unreadable = readSecretFiles(cfg, dir, opts.LocalSecretFiles)
 	}
 	// Every problem is reported, not only the first.
 	invalid := errors.Join(keyErr, renameErr, unreadable, CheckOptions(*cfg))

@@ -5,7 +5,9 @@ import (
 	"math"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"gopkg.in/yaml.v3"
@@ -139,7 +141,8 @@ func walkMembers(t reflect.Type, where string, visit func(member)) {
 }
 
 // An address with a name and a password in it.
-var userinfo = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^/\s@?#]*@`)
+// It runs to the last @ before the authority ends, as a password may hold one.
+var userinfo = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^/\s?#]*@`)
 
 // maskUserinfo hides the name and password in every address in text.
 func maskUserinfo(text string) string {
@@ -147,6 +150,43 @@ func maskUserinfo(text string) string {
 		return text
 	}
 	return userinfo.ReplaceAllString(text, "${1}***@")
+}
+
+// secretNames matches the name of a setting that is secret in some place,
+// then a colon, then its value: a quoted text, or what is left up to a closing
+// brace or the end of the line. A value ends where it is not known to, so what
+// follows it in a flow mapping is lost with it.
+var secretNames = sync.OnceValue(func() *regexp.Regexp {
+	names := map[string]bool{}
+	walkMembers(reflect.TypeFor[Config](), "", func(m member) {
+		if m.secret() {
+			names[regexp.QuoteMeta(m.Name)] = true
+		}
+	})
+	list := make([]string, 0, len(names))
+	for name := range names {
+		list = append(list, name)
+	}
+	slices.Sort(list)
+	return regexp.MustCompile(`(?im)(^|[^a-z0-9_])((?:` + strings.Join(list, "|") + `)["']?[ \t]*:[ \t]*)("(?:[^"\\\n]|\\.)*"|'[^'\n]*'|[^}\n]*)`)
+})
+
+// maskComment hides what a comment says of a secret: the value after the name
+// of a secret setting, which a commented-out line can still hold, and the name
+// and password in an address.
+func maskComment(text string) string {
+	if text == "" {
+		return text
+	}
+	return maskUserinfo(secretNames().ReplaceAllString(text, "${1}${2}"+keptTag))
+}
+
+// maskComments does so for the comments of n and every node under it.
+func maskComments(n *yaml.Node) {
+	n.HeadComment, n.LineComment, n.FootComment = maskComment(n.HeadComment), maskComment(n.LineComment), maskComment(n.FootComment)
+	for _, child := range n.Content {
+		maskComments(child)
+	}
 }
 
 // isReference tells whether text names an environment variable. A reference is
@@ -284,9 +324,8 @@ func jsonOf(n *yaml.Node) any {
 type FileView struct {
 	// File is the settings as written, with aliases and merges worked out.
 	File any
-	// Document is the YAML as written, with comments, a secret as !kept.
-	Document string
-	// Steps is the YAML of each step, worked out the same way.
+	// Steps is the YAML of each step, with aliases and merges worked out, a
+	// secret as !kept and the comments kept, what they say of a secret hidden.
 	Steps []string
 	// Effective is every setting with its default, zeros included, or nil
 	// when the config does not load.
@@ -297,14 +336,15 @@ type FileView struct {
 const treeBudget = 100_000
 
 // expandedRoot is the tree of data with aliases and merges worked out, which is
-// what the decoder reads. nil when data is not YAML or expands to too much.
-func expandedRoot(data []byte) *yaml.Node {
+// what the decoder reads, with its comments when comments says so. nil when
+// data is not YAML or has no content or expands to too much.
+func expandedRoot(data []byte, comments bool) *yaml.Node {
 	document, _, err := parseDocument(data)
 	if err != nil || len(document.Content) == 0 {
 		return nil
 	}
 	budget := treeBudget
-	root := expandAliases(document.Content[0], &budget)
+	root := expandAliases(document.Content[0], &budget, comments)
 	if root == nil {
 		return nil
 	}
@@ -313,33 +353,32 @@ func expandedRoot(data []byte) *yaml.Node {
 }
 
 // View builds what a page is shown of the config in data. Nothing in it holds a
-// secret, the text of a reference or the content of a file. A file the config
-// names is never opened here. dir is where its files are.
+// secret, the text of a reference or the content of a file. A secret file the
+// config names is read, to tell whether the config loads, and nothing of it is
+// shown. dir is where those files are.
 func View(data []byte, dir string) (view FileView) {
 	view.File, view.Steps = map[string]any{}, []string{}
-	document, _, err := parseDocument(data)
-	root := expandedRoot(data)
-	if err != nil || root == nil {
+	if _, _, err := parseDocument(data); err != nil {
+		return view
+	}
+	root := expandedRoot(data, true)
+	if root == nil {
+		// A config with nothing in it loads, and has every setting at its default;
+		// one that expands to too much has no effective view.
+		view.Effective = effectiveView(data, dir)
 		return view
 	}
 	maskTree(root, reflect.TypeFor[Config](), "", false)
+	maskComments(root)
 	view.File = jsonOf(root)
 	for _, step := range stepNodes(root) {
 		// A step that cannot be written still has its place, so ids stay in line.
 		text, _ := yaml.Marshal(step)
 		view.Steps = append(view.Steps, string(text))
 	}
-	// The document keeps its comments and aliases, and says what it hides
-	// where the secret was written.
-	maskTree(&document, reflect.TypeFor[Config](), "", false)
-	plainMergeKeys(&document)
-	if text, err := yaml.Marshal(&document); err == nil {
-		view.Document = string(text)
-	}
 	view.Effective = effectiveView(data, dir)
 	return view
 }
-
 // stepNodes are the steps of a tree.
 func stepNodes(root *yaml.Node) []*yaml.Node {
 	if root.Kind != yaml.MappingNode {
@@ -369,27 +408,48 @@ func child(n *yaml.Node, key string) *yaml.Node {
 	return found
 }
 
-// effectiveView loads data as the program does, files of secrets included, and
-// returns every setting it has. nil when the config does not load. A value the
-// file writes as a reference stays that text: what a variable or file held is
-// never part of the answer.
+// effectiveView loads data as the program does, and returns every setting it
+// has. nil when the config does not load. A secret file on another machine is
+// not opened, as Windows would sign in to it, and the config does not load. A
+// value the file writes as a reference stays that text: what a variable or
+// file held is never part of the answer.
 func effectiveView(data []byte, dir string) any {
-	loaded, _, err := Parse(data, dir, Options{})
+	loaded, _, err := Parse(data, dir, Options{LocalSecretFiles: true})
 	if err != nil {
 		return nil
 	}
-	return effectiveOf(reflect.ValueOf(loaded.Config), expandedRoot(data), "", false)
+	root := expandedRoot(data, false)
+	if root == nil {
+		// Nothing in the file to tell a value from what a variable brought in.
+		if document, _, err := parseDocument(data); err != nil || len(document.Content) != 0 {
+			return nil
+		}
+	}
+	return effectiveOf(reflect.ValueOf(loaded.Config), root, "", false, false)
+}
+
+// hasReferenceKey tells whether a mapping has a key that is a reference, so that
+// the entries it holds may not be the ones the file wrote.
+func hasReferenceKey(n *yaml.Node) bool {
+	if n == nil || n.Kind != yaml.MappingNode {
+		return false
+	}
+	for i := 0; i < len(n.Content); i += 2 {
+		if isReference(n.Content[i].Value) {
+			return true
+		}
+	}
+	return false
 }
 
 // effectiveOf is the JSON value of v, with every field, zeros included, so that
 // a setting that is 0 differs from one that is not set (a null). source is what
 // the file wrote there, or nil. A literal secret is hidden. Where the file
-// wrote a reference, the reference is what is shown.
-//
-// shortcut: a value that an environment variable brings in as YAML structure
-// has no node in source and is shown as it loaded; upgrade if a variable that
-// holds more than one value is ever supported.
-func effectiveOf(v reflect.Value, source *yaml.Node, where string, secret bool) any {
+// wrote a reference, the reference is what is shown. hidden is set where a
+// value came from a variable that the file's text cannot be matched to, such as
+// the entries a variable adds to a mapping: every text under it is hidden,
+// since it may be a secret.
+func effectiveOf(v reflect.Value, source *yaml.Node, where string, secret, hidden bool) any {
 	if source != nil && source.Kind == yaml.ScalarNode && keepsText(source.Value) {
 		return maskUserinfo(source.Value)
 	}
@@ -398,32 +458,40 @@ func effectiveOf(v reflect.Value, source *yaml.Node, where string, secret bool) 
 		if v.IsNil() {
 			return nil
 		}
-		return effectiveOf(v.Elem(), source, where, secret)
+		return effectiveOf(v.Elem(), source, where, secret, hidden)
 	case reflect.Struct:
 		out := map[string]any{}
+		// A key that is a reference may bring in settings the file does not name.
+		unnamed := hasReferenceKey(source)
 		for _, m := range members(v.Type(), typeKey(v.Type(), where)) {
 			field, err := v.FieldByIndexErr(m.Index)
 			if err != nil {
 				continue
 			}
-			out[m.Name] = effectiveOf(field, child(source, m.Name), m.child(), m.secret())
+			named := child(source, m.Name)
+			out[m.Name] = effectiveOf(field, named, m.child(), m.secret(), hidden || (named == nil && unnamed))
 		}
 		return out
 	case reflect.Slice, reflect.Array:
 		out := make([]any, v.Len())
+		// A reference that holds several values makes the list longer than the
+		// file's, and then no item can be told from what the file wrote.
+		moved := source != nil && source.Kind == yaml.SequenceNode && len(source.Content) != v.Len()
 		for i := range out {
 			var itemSource *yaml.Node
 			if source != nil && source.Kind == yaml.SequenceNode && i < len(source.Content) {
 				itemSource = source.Content[i]
 			}
-			out[i] = effectiveOf(v.Index(i), itemSource, where, secret)
+			out[i] = effectiveOf(v.Index(i), itemSource, where, secret, hidden || moved)
 		}
 		return out
 	case reflect.Map:
 		out := map[string]any{}
+		unnamed := hasReferenceKey(source)
 		for _, key := range v.MapKeys() {
 			name := fmt.Sprint(key.Interface())
-			out[name] = effectiveOf(v.MapIndex(key), child(source, name), where, secret)
+			named := child(source, name)
+			out[name] = effectiveOf(v.MapIndex(key), named, where, secret, hidden || (named == nil && unnamed))
 		}
 		return out
 	case reflect.String:
@@ -431,7 +499,7 @@ func effectiveOf(v reflect.Value, source *yaml.Node, where string, secret bool) 
 		switch {
 		case text == "":
 			return ""
-		case secret:
+		case secret || hidden:
 			return secretSet
 		}
 		return maskUserinfo(text)
@@ -462,7 +530,7 @@ func Defaults() (settings any, modules map[string]any) {
 	ApplyDefaults(&c)
 	// Whether the output is a terminal is about where the program runs.
 	c.ACARSProcessorSettings.ColorOutput = nil
-	settings = effectiveOf(reflect.ValueOf(c.ACARSProcessorSettings), nil, "", false)
+	settings = effectiveOf(reflect.ValueOf(c.ACARSProcessorSettings), nil, "", false, false)
 	modules = map[string]any{}
 	var step ProcessingStep
 	add := func(part string, m core.Module) {
@@ -470,7 +538,7 @@ func Defaults() (settings any, modules map[string]any) {
 		if m.Info().Block == part {
 			key = part
 		}
-		modules[key] = effectiveOf(reflect.ValueOf(m).Elem(), nil, "", false)
+		modules[key] = effectiveOf(reflect.ValueOf(m).Elem(), nil, "", false, false)
 	}
 	for _, m := range step.Filter.Modules() {
 		add("Filter", m)
@@ -483,18 +551,4 @@ func Defaults() (settings any, modules map[string]any) {
 		add("Send", m)
 	}
 	return settings, modules
-}
-
-// plainMergeKeys makes the encoder write a merge key as <<, not with its tag.
-func plainMergeKeys(n *yaml.Node) {
-	if n.Kind == yaml.MappingNode {
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			if isMerge(n.Content[i]) {
-				n.Content[i].Tag = ""
-			}
-		}
-	}
-	for _, child := range n.Content {
-		plainMergeKeys(child)
-	}
 }

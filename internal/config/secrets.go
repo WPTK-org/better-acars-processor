@@ -17,11 +17,19 @@ const secretFilePrefix = "file:"
 // readSecretFiles replaces every secret setting of the form file:PATH with the
 // trimmed contents of that file. A relative PATH starts at dir. Errors name the
 // setting and never the value.
-func readSecretFiles(c *Config, dir string) (errs error) {
+func readSecretFiles(c *Config, dir string, local bool) (errs error) {
 	read := func(setting string, value *string) {
 		path, ok := strings.CutPrefix(*value, secretFilePrefix)
 		if !ok {
 			return
+		}
+		if local {
+			// Before any call that would reach the file: a path on another machine
+			// makes Windows sign in to it.
+			if slashed := filepath.ToSlash(path); strings.HasPrefix(slashed, "//") {
+				errs = errors.Join(errs, fmt.Errorf("%s: the secret file is on another machine", setting))
+				return
+			}
 		}
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(dir, path)
