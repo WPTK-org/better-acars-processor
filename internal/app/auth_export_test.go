@@ -1,0 +1,24 @@
+package app
+
+import (
+	"net/netip"
+	"time"
+)
+
+// Hooks for the tests of the login store in app_test. Call them before the
+// Auth is used.
+
+// SetClock replaces the time the Auth and its limiter see.
+func (a *Auth) SetClock(now func() time.Time) { a.now = now }
+
+// SetIterations sets the cost of a new password hash, so tests are not slow.
+func (a *Auth) SetIterations(n int) { a.iterations = n }
+
+// SetMinFailure sets how long a wrong guess takes to be answered.
+func (a *Auth) SetMinFailure(d time.Duration) { a.minFailure = d }
+
+// Hashes is how many passwords have been hashed.
+func (a *Auth) Hashes() int64 { return a.hashes.Load() }
+
+// LimiterClientKey is the key a client address is limited by.
+func LimiterClientKey(addr string) string { return clientKey(netip.MustParseAddr(addr)) }
