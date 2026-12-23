@@ -54,34 +54,31 @@ func TestShutdownAccessor(t *testing.T) {
 	wg.Wait()
 }
 
-// A restore undoes only its own set: one that runs after a newer run has set its
-// context leaves that one in place.
+// Overlapping sets end in either order, each restore called once: the other
+// run's context stays current while it is live, and the original is back when
+// both have ended.
 func TestShutdownRestoreOnlyUndoesItsOwnSet(t *testing.T) {
-	base := core.Shutdown()
-	first, cancelFirst := context.WithCancel(context.Background())
-	defer cancelFirst()
-	restoreFirst := core.SetShutdown(first)
-	second, cancelSecond := context.WithCancel(context.Background())
-	defer cancelSecond()
-	restoreSecond := core.SetShutdown(second)
+	for _, olderFirst := range []bool{true, false} {
+		base := core.Shutdown()
+		a, cancelA := context.WithCancel(context.Background())
+		restoreA := core.SetShutdown(a)
+		b, cancelB := context.WithCancel(context.Background())
+		restoreB := core.SetShutdown(b)
 
-	// The older run ends late: the newer one keeps its stop signal.
-	restoreFirst()
-	if core.Shutdown() != second {
-		t.Fatal("the older run's restore replaced the newer run's context")
-	}
-	cancelSecond()
-	if core.Shutdown().Err() == nil {
-		t.Error("the newer run lost its stop signal")
-	}
-	// The newer run's restore puts back what it found, which was the first.
-	restoreSecond()
-	if core.Shutdown() != first {
-		t.Error("the newer run's restore did not put back what it replaced")
-	}
-	restoreFirst()
-	if core.Shutdown() != base {
-		t.Error("the first run's restore did not put back the original context")
+		first, second, secondCtx := restoreB, restoreA, a
+		if olderFirst {
+			first, second, secondCtx = restoreA, restoreB, b
+		}
+		first()
+		if core.Shutdown() != secondCtx {
+			t.Fatalf("olderFirst=%v: the other run's context is not current while it is live", olderFirst)
+		}
+		cancelA()
+		cancelB()
+		second()
+		if core.Shutdown() != base || core.Shutdown().Err() != nil {
+			t.Errorf("olderFirst=%v: after both runs ended Shutdown is not the original context", olderFirst)
+		}
 	}
 }
 
