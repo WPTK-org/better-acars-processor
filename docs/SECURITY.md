@@ -60,30 +60,55 @@ is named as open.
 - Wrong passwords and wrong setup codes are limited by client address: five free
   tries, then one every 30 seconds, and a limit for everyone together while the
   failures keep coming. Five wrong setup codes from one client block `/api/setup`
-  for about six hours. A request from the machine itself has its own limit and is
-  never blocked from setup. The client address is read from `X-Forwarded-For` only
-  when the connection comes from a trusted proxy.
+  for about six hours. A request from the machine itself (a loopback address that
+  carries no proxy header) has a limit of its own and is not blocked from setup,
+  but its wrong tries are still slowed. The client address is read from
+  `X-Forwarded-For` only when the connection comes from a trusted proxy.
 
-**Paths and addresses.** A `file:` value, and any path setting written through the
-interface, must stay inside the config folder after links are followed, and a
-network share or device path (`\\server\share`, `\\?\`) is refused, because opening one
-makes Windows sign in to that server. A secret is not sent to another address
-when the address changes: the interface asks for the secret again.
+**Paths and addresses.** A path setting written through the interface must stay
+inside the config folder after links are followed, and so must a `file:` value,
+except that a `file:` secret may also be in `/run/secrets`. A network share or
+device path (`\\server\share`, `\\?\`) is refused, because opening one makes
+Windows sign in to that server. A secret is not sent to another address when the
+address it goes to changes: the interface asks for the secret again.
+
+**The program's own files** are never a path setting. No setting that names a
+file may name, or lie under, the config file, its draft and previous copy,
+`auth.json`, `setup-code.txt`, the `recording` folder and what is in it, the
+sign-in token file and its lock, or the temporary and probe files the program
+makes beside them. Otherwise whoever can edit the config could aim a setting at
+the login and replace it. The check follows links and a hard link to one of these
+files, and on Windows and macOS ignores case. A config that breaks this is an
+error when it is checked or loaded, and the interface refuses the edit. A setting
+that would make the program write to a file that exists already (a JSON Lines
+file, the database file, a watchlist's downloaded list) is refused too, unless
+the running config already writes to that file in the same way or the request
+carries the password.
 
 **Where things are kept.** The password is a salted PBKDF2-SHA-256 hash in
 `auth.json` beside the config, with the allowed host names, the trusted proxies
 and a hash of the metrics token. It cannot be read back. Files that hold
-secrets or messages are private to the program's account (mode `0600`, or an
-access list on Windows): `auth.json`, `setup-code.txt`, `config.draft.yaml`,
-`config.previous.yaml` and the `recording` folder. A copy of the config, a draft
-or a recording keeps what the config holds, so treat them like it. The
-interface never shows a secret: it shows `Set`, or the `${NAME}` or `file:` text
-that names it. A secret written in a comment, in free prose, cannot be
-recognised, so keep them out of comments. Records, traces and sessions are in
-memory only and are gone when the program stops.
+secrets or messages are private to the program's account (mode `0600`, and `0700`
+for the `recording` folder, or an access list on Windows): `auth.json`,
+`setup-code.txt`, `config.draft.yaml`, `config.previous.yaml`, a config file that
+Apply has written, and the `recording` folder. A copy of the config, a draft or a
+recording keeps what the config holds, so treat them like it. The interface does
+not show a secret it holds: it shows `Set`, or the `${NAME}` or `file:` text that
+names it, and hides a password inside an address. The one exception is a new
+metrics token, which it shows once, when it is made. A secret written in a
+comment, in free prose, cannot be recognised, so keep them out of comments.
+Records, traces and sessions are in memory only and are gone when the program
+stops.
 
-**Recording** is off unless you turn it on. When on, it keeps the raw lines the
-program received, unredacted, on disk up to its cap. See [legal.md](legal.md).
+**Recording** is off unless you turn it on with `Recording.KeepMegabytes` (shown
+as "Recording size (MB)"). When on, it keeps the raw lines the program received,
+**unredacted**, in the `recording` folder beside the config file, so it holds
+message text. Its total size is capped at that many megabytes, up to 2000, and
+the oldest are deleted first. It is not kept in a dry run or for standard input.
+A replay of it runs in a child process of the program, which reads no secret
+file, writes no log, calls no receiver, annotator or model, and refuses the
+connections the program itself makes, so a config under test cannot send
+anything and a recorded line is never logged. See [legal.md](legal.md).
 
 **Resetting the password.** Stop the program and run it with `-reset-password`.
 It removes the password and keeps the other lists. The next start logs a new

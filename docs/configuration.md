@@ -50,8 +50,9 @@ There are four pages:
 - **Replay** runs the draft and the running config on lines the program has
   recorded, and shows which messages the draft would pass or filter that the
   running config does not. See [Recording and replay](#recording-and-replay).
-- **Settings** has the settings that are not steps, the time zone and theme of
-  this browser, the settings that can only be changed at start, and [Login and
+- **Settings** has the theme of this browser, the program's settings that are
+  not steps (the time zone is one; it is saved in the draft like a step), the
+  settings that can only be changed at start, and [Login and
   access](#login-and-access).
 
 ### Drafts, Apply, Restore and Reload
@@ -61,14 +62,14 @@ as `config.draft.yaml`, and the draft bar counts them. Every edit is checked
 before it is kept, with the same check as `-check`; one that would leave the
 draft invalid is refused and changes nothing. **Review changes** lists what
 differs from the running config. A secret that changed shows only that it did.
-The draft survives a restart. **Discard** deletes it.
+The draft survives a restart. **Discard draft** deletes it.
 
 An edit changes only the lines it must. Comments, blank lines, the indent, `${NAME}`
 and `file:` values stay as you wrote them. A step opened as YAML is shown with
 its aliases written out and its secrets hidden as `!kept`; saving it writes that
 step in that form and leaves anchors elsewhere alone.
 
-**Apply** takes four stages: it checks the draft, saves the running config as
+**Apply draft** takes four stages: it checks the draft, saves the running config as
 `config.previous.yaml`, replaces `config.yaml` and deletes the draft, then
 restarts the pipeline. The program keeps answering while it restarts. Because it
 is a restart, the counters and the duplicate and cooldown memory start again, and
@@ -77,20 +78,22 @@ are held in memory, so Apply refuses while any are waiting, and offers **Apply
 anyway**, which drops them and says so in the log.
 
 If the file on disk changed since the program read it, Apply stops and shows the
-difference, so a hand edit is not overwritten by mistake. You can load the file
-from disk, which keeps your draft for review, or apply anyway.
+difference, so a hand edit is not overwritten by mistake. You can **load the file
+on disk**, which keeps your draft for review, or apply anyway.
 
 If the new config fails the check, nothing is written. If it passes but the
 pipeline cannot start, it stays in place, the page says the program did not
 start, and nothing starts the old config by itself. **Restore previous** swaps
 `config.previous.yaml` and `config.yaml` and restarts, so a restore can itself
-be undone.
+be undone. Like Apply, it refuses while delayed sends wait, and offers **Restore
+anyway**.
 
 **Reload** reads `config.yaml` from disk and restarts the pipeline with it,
 without writing a file. Use it after editing the file by hand. Like Apply, it
-refuses while delayed sends wait and offers to drop them. On Linux and macOS,
-`SIGHUP` does the same, but there is nobody to ask: it drops the waiting sends
-and says so in the log.
+refuses while delayed sends wait, and **Reload anyway** drops them and says so in
+the log. On Linux and macOS, `SIGHUP` does the same, but there is nobody to ask:
+it drops the waiting sends and logs how many. Windows has no `SIGHUP`, so there
+Reload is the button.
 
 The interface cannot edit when the config is read from standard input (`-i`),
 when `config.yaml` is a symbolic link or a mount of its own, or when the
@@ -98,27 +101,53 @@ config's folder cannot be written. The page says which, and Reload still works
 where it writes nothing. If your config folder is a read-only mount, keep the
 config where the program may write beside it, or edit the file by hand.
 
+### Secrets and files
+
+The interface never shows a secret it holds. A secret setting shows **Set**, or
+the `${NAME}` or `file:` text that stands for it, and a password inside an
+address is hidden. When a change would make a secret go to a different address,
+such as a new webhook URL or host, the interface asks for the secret again
+instead of sending the old one there, and does not save the change until you
+have.
+
+A setting that names a file cannot name one of the program's own files: the
+config file with its draft and previous copy, `auth.json`, `setup-code.txt`, the
+`recording` folder and what is in it, and the sign-in token file and its lock.
+This holds whether the program reads the file or writes it, so a setting cannot
+be aimed at the login. A config that does it is an error when you check it with
+`-check` or when the program loads it, and the interface refuses the edit. A
+watchlist's `CacheFile` and `URL` together make the name of the list it
+downloads, and that name is held to the same rule.
+
+A setting that would make the program write to a file that exists already (a
+[JSON Lines](#receivers) file, the database file, a watchlist's downloaded list)
+is refused when you edit the draft, unless the running config already writes to
+that file the same way, or the edit comes with the password.
+
 ### Recording and replay
 
-`Recording.KeepMegabytes` is how much of the raw lines received the program may
-keep on disk, in megabytes. It is `0`, which is off, unless you raise it; the
-most is `2000`. Recording is off by default because it keeps the **unredacted**
+`Recording.KeepMegabytes` ("Recording size (MB)" in the interface) is how much of
+the raw lines received the program may keep on disk, in megabytes. It is `0`,
+which is off, unless you raise it; the most is `2000`. Recording is off by default because it keeps the **unredacted**
 text of every message: see [legal.md](legal.md) before turning it on. Redaction
 does not apply to it.
 
 The lines are kept in the `recording` folder beside the config file, in pairs of
 files that close at 8 MiB (or a quarter of the cap, when that is smaller). When
 the cap is reached the oldest pair is deleted. The folder is private to the
-program's account. Recording stops, and the page says why, when the folder or
+program's account (mode `0700`, or an access list on Windows). Recording stops, and the page says why, when the folder or
 the disk cannot be written or less than 1 GiB is free, and it tries again every
 10 seconds. A dry run and standard input are not recorded.
 
 A replay runs the lines of the recording through the running config and the
-draft, each in a separate process that sends nothing, looks nothing up and
-writes no log, and compares the two. Annotators that look things up, such as
-`Tar1090`, are skipped, so a filter that depends on them, such as a distance
-check, is shown as not checked. The Messages page shows the same comparison for
-recent messages, which carry their annotations.
+draft and compares the two. Each runs in a sandboxed child process of the
+program: it reads no secret file, writes no log, calls no receiver, annotator or
+model, and refuses the connections the program itself makes. Annotators do not
+run. Where an annotator's options have not changed since a line was recorded, the
+replay uses what the annotator added then; where they have, the annotator is
+skipped, so a filter that depends on it, such as a distance check, is shown as
+not checked. While the draft differs from the running config, the Messages page
+shows what the draft would do to each recent message.
 
 ### Set at start
 
@@ -129,8 +158,9 @@ Restart the program to change them.
 
 ### Login and access
 
-On the first start the program writes a setup code to its log and to
-`setup-code.txt` beside the config file. In Docker, read it with `docker logs`.
+At each start while no password is set, the program makes a setup code and writes
+it to its log and to `setup-code.txt` beside the config file. Setting a password
+deletes the file. In Docker, read it with `docker logs`.
 Open the interface, enter the code and choose a password of 12 to 256
 characters. The password is kept as a salted hash in `auth.json` beside the
 config. It is not stored anywhere else.
