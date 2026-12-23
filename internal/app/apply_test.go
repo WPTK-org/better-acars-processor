@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -329,7 +330,7 @@ func TestApplyRefusesWhenWaiting(t *testing.T) {
 		t.Error("a refused Apply changed a file")
 	}
 	wantStatus(t, a.apply(`,"dropWaiting":true`), http.StatusAccepted)
-	if job := a.job(); job["state"] != "done" {
+	if job := a.job(); job["state"] != "done" || fmt.Sprint(job["lines"]) != "[1 waiting send was dropped.]" {
 		t.Fatalf("job = %v", job)
 	}
 	if n := a.e.host.Status().Counts.WaitingDelayed; n != 0 {

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -77,14 +78,16 @@ func TestJobLinesHideEnvironmentValues(t *testing.T) {
 		a.noCanary("reload", job)
 	})
 	t.Run("start", func(t *testing.T) {
+		// A start that fails with a message that holds the whole value: the
+		// database is said to be a folder.
 		useProgramGlobals(t)
 		dir := t.TempDir()
-		brokenDBConfig(t, dir)
-		named := filepath.Join(dir, "Canary-broken.db")
-		if err := os.Rename(filepath.Join(dir, "broken.db"), named); err != nil {
+		folder := filepath.Join(dir, "Canary-a-folder.db")
+		if err := os.Mkdir(folder, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		t.Setenv("BAP_TEST_DB", filepath.ToSlash(named))
+		t.Setenv("BAP_TEST_DB", filepath.ToSlash(folder))
+		logs := testutil.CaptureLogs(t)
 		a := startApply(t, dir, applyConfig)
 		a.ok(`[{"op":"set","path":["ACARSProcessorSettings","Database"],"value":{"Enabled":true,"Type":"sqlite","SQLiteDatabasePath":"${BAP_TEST_DB}"}}]`)
 		wantStatus(t, a.apply(""), http.StatusAccepted)
@@ -92,58 +95,58 @@ func TestJobLinesHideEnvironmentValues(t *testing.T) {
 		if job["state"] != "failed" || job["stage"] != float64(4) || len(job["lines"].([]any)) == 0 {
 			t.Fatalf("job = %v", job)
 		}
+		// The error itself holds the value, so the checks below can fail.
+		if !strings.Contains(logs.String(), "Canary-a-folder.db") {
+			t.Fatalf("the start failure does not hold the value, so this test shows nothing:\n%s", logs)
+		}
+		if all := strings.Join(toStrings(job["lines"].([]any)), "\n"); !strings.Contains(all, "BAP_TEST_DB") {
+			t.Errorf("the lines do not name the variable that stands in for the value:\n%s", all)
+		}
 		a.noCanary("start", job)
+	})
+	// A value that is part of a longer one does not leave the rest showing.
+	t.Run("longest first", func(t *testing.T) {
+		t.Setenv("BAP_TEST_SHORT", "Canary-part")
+		t.Setenv("BAP_TEST_LONG", "Canary-part-and-the-rest")
+		got := app.HideEnvironment([]byte("a: ${BAP_TEST_SHORT}\nb: ${BAP_TEST_LONG}\n"), []string{"error: Canary-part-and-the-rest is wrong"})
+		if len(got) != 1 || got[0] != "error: ${BAP_TEST_LONG} is wrong" {
+			t.Errorf("lines = %q", got)
+		}
 	})
 }
 
 // A send that is queued after the job was accepted, and before the Run stops, is
-// not dropped without a word: with no leave to drop, the job fails and the Run
-// goes on; with it, the send is dropped and the queue is empty.
+// dropped like everything in flight at a restart: the count at acceptance was the
+// consent, so the job does not fail, the new config runs, and the job's lines say
+// how many were really dropped.
 func TestApplyWaitingQueuedAfterAcceptance(t *testing.T) {
 	f := testutil.NewFakeServer(t)
 	text := "ACARSProcessorSettings: {LogLevel: warn}\nSteps:\n  - Send: {Webhook: {URL: " + f.URL + ", Method: POST, PayloadGoTemplate: x, Delay: 1h}}\n"
-	for _, drop := range []bool{false, true} {
-		name := "refused"
-		if drop {
-			name = "dropped"
-		}
-		t.Run(name, func(t *testing.T) {
-			a := newApplyEnv(t, text)
-			a.ok(setDebug)
-			run := a.runID()
-			// The send arrives while the files are written.
-			var once sync.Once
-			t.Cleanup(app.SetWriteAtomic(func(path string, data []byte) error {
-				once.Do(func() {
-					q := a.e.host.Run().Queue
-					app.Ingest("test", "", []byte(strings.TrimSpace(line(madeUpACARS, "MADE UP"))), q, q.Add)
-					deadline := time.Now().Add(5 * time.Second)
-					// Not through the status: the files are locked while this runs.
-					for q.State.WaitingDelayed() != 1 && time.Now().Before(deadline) {
-						time.Sleep(5 * time.Millisecond)
-					}
-				})
-				return core.WriteAtomic(path, data)
-			}))
-			extra := ""
-			if drop {
-				extra = `,"dropWaiting":true`
-			}
-			wantStatus(t, a.apply(extra), http.StatusAccepted)
-			job := a.job()
-			if drop {
-				if job["state"] != "done" || a.e.host.Status().Counts.WaitingDelayed != 0 {
-					t.Fatalf("job = %v, waiting %d", job, a.e.host.Status().Counts.WaitingDelayed)
-				}
-				return
-			}
-			if job["state"] != "failed" || job["stage"] != float64(4) || !strings.Contains(strings.Join(toStrings(job["lines"].([]any)), "\n"), "waiting out a send delay") {
-				t.Fatalf("job = %v", job)
-			}
-			if a.runID() != run || a.e.host.Status().Counts.WaitingDelayed != 1 {
-				t.Errorf("the run was restarted: run %d, waiting %d", a.runID(), a.e.host.Status().Counts.WaitingDelayed)
+	a := newApplyEnv(t, text)
+	a.ok(setDebug)
+	run := a.runID()
+	drafted := a.draftText()
+	// The send arrives while the files are written.
+	var once sync.Once
+	t.Cleanup(app.SetWriteAtomic(func(path string, data []byte) error {
+		once.Do(func() {
+			q := a.e.host.Run().Queue
+			app.Ingest("test", "", []byte(strings.TrimSpace(line(madeUpACARS, "MADE UP"))), q, q.Add)
+			deadline := time.Now().Add(5 * time.Second)
+			// Not through the status: the files are locked while this runs.
+			for q.State.WaitingDelayed() != 1 && time.Now().Before(deadline) {
+				time.Sleep(5 * time.Millisecond)
 			}
 		})
+		return core.WriteAtomic(path, data)
+	}))
+	wantStatus(t, a.apply(""), http.StatusAccepted)
+	job := a.job()
+	if job["state"] != "done" || strings.Join(toStrings(job["lines"].([]any)), "\n") != "1 waiting send was dropped." {
+		t.Fatalf("job = %v", job)
+	}
+	if a.config() != drafted || a.runID() == run || a.e.host.Status().Counts.WaitingDelayed != 0 {
+		t.Errorf("the new config does not run: run %d, waiting %d", a.runID(), a.e.host.Status().Counts.WaitingDelayed)
 	}
 }
 
@@ -280,7 +283,7 @@ func TestStartRefusesAProgramThatIsStopping(t *testing.T) {
 	run := a.runID()
 	done, cancel := context.WithCancel(context.Background())
 	cancel()
-	err := a.e.host.Restart(done, nil, []byte(applyConfig), a.e.dir, a.path)
+	_, err := a.e.host.Restart(done, []byte(applyConfig), a.e.dir, a.path)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Restart = %v", err)
 	}
@@ -371,11 +374,14 @@ func TestConfigReplaceFailureWords(t *testing.T) {
 		{"another filesystem", &os.LinkError{Op: "rename", Old: "a", New: "b", Err: syscall.EXDEV}, "mount the folder"},
 		{"a read-only folder", &os.PathError{Op: "rename", Path: "a", Err: syscall.EROFS}, "read-only"},
 		{"no right to write", &os.PathError{Op: "rename", Path: "a", Err: os.ErrPermission}, "cannot be written"},
+		{"no right to write, folder can be written", &os.PathError{Op: "rename", Path: "a", Err: os.ErrPermission}, "cannot be replaced"},
 		{"a symbolic link", errors.Join(errors.New("x"), core.ErrSymbolicLink), "symbolic link"},
 		{"another program", errors.New("The process cannot access the file because it is being used by another process."), "another program has it open"},
 	} {
 		for _, kind := range []string{"apply", "restore"} {
 			t.Run(tc.name+" "+kind, func(t *testing.T) {
+				// Not Windows, where access denied may mean an open file (below).
+				t.Cleanup(app.SetWindows(false))
 				a := newApplyEnv(t, applyConfig)
 				previous := filepath.Join(a.e.dir, "config.previous.yaml")
 				if err := os.WriteFile(previous, []byte(older), 0o600); err != nil {
@@ -432,5 +438,83 @@ func TestApplyRefusesASymbolicLink(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(target); string(data) != applyConfig {
 		t.Error("the file behind the link was written")
+	}
+}
+
+// On Windows, access denied for config.yaml is told apart: when the folder can
+// be written, the file is held by another program (an editor, antivirus) and the
+// person is told to close it; when it cannot, the folder is the trouble.
+func TestConfigReplaceAccessDeniedOnWindows(t *testing.T) {
+	denied := &os.PathError{Op: "rename", Path: "a", Err: os.ErrPermission}
+	for _, tc := range []struct {
+		name  string
+		probe error
+		want  string
+	}{
+		{"file held", nil, "config.yaml may be open in another program. Close it there and %s again. Nothing was changed."},
+		{"folder not writable", os.ErrPermission, "the folder cannot be written by this program"},
+	} {
+		for _, kind := range []string{"apply", "restore"} {
+			t.Run(tc.name+" "+kind, func(t *testing.T) {
+				t.Cleanup(app.SetWindows(true))
+				a := newApplyEnv(t, applyConfig)
+				if err := os.WriteFile(filepath.Join(a.e.dir, "config.previous.yaml"), []byte("Steps: []\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				a.ok(setDebug)
+				// The folder is writable when the job is accepted and found not to be
+				// when the replace is refused.
+				var refused atomic.Bool
+				t.Cleanup(app.UseWriteProbe(func(string) error {
+					if refused.Load() {
+						return tc.probe
+					}
+					return nil
+				}))
+				t.Cleanup(app.SetWriteAtomic(func(path string, data []byte) error {
+					if filepath.Base(path) == "config.yaml" {
+						refused.Store(true)
+						return denied
+					}
+					return core.WriteAtomic(path, data)
+				}))
+				if kind == "apply" {
+					wantStatus(t, a.apply(""), http.StatusAccepted)
+				} else {
+					wantStatus(t, a.post("/api/restore", "{}"), http.StatusAccepted)
+				}
+				job := a.job()
+				lines := strings.Join(toStrings(job["lines"].([]any)), "\n")
+				want := strings.Replace(tc.want, "%s", kind, 1)
+				if job["state"] != "failed" || job["stage"] != float64(3) || !strings.Contains(lines, want) || a.config() != applyConfig {
+					t.Fatalf("job = %v", job)
+				}
+			})
+		}
+	}
+}
+
+// A panic inside the locked section of a job ends the job as failed, and the
+// draft routes answer afterwards: the locks are released by defer.
+func TestApplyPanicReleasesLocks(t *testing.T) {
+	a := newApplyEnv(t, applyConfig)
+	a.ok(setDebug)
+	t.Cleanup(app.SetRemoveFile(func(string) error { panic("made-up failure") }))
+	wantStatus(t, a.apply(""), http.StatusAccepted)
+	if job := a.job(); job["state"] != "failed" {
+		t.Fatalf("job = %v", job)
+	}
+	restore := app.SetRemoveFile(func(string) error { return nil })
+	defer restore()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.do("GET", "/api/config", "")
+		a.e.host.Status()
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a draft read hangs after a panic in the job")
 	}
 }

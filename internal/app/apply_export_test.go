@@ -82,6 +82,24 @@ func HoldConfigFiles() (release func()) {
 	return diskLock.RUnlock
 }
 
+// HideEnvironment is hideEnvironment.
+func HideEnvironment(data []byte, lines []string) []string { return hideEnvironment(data, lines) }
+
+// SetRemoveFile replaces the removal of a config file, and returns what puts it back.
+func SetRemoveFile(remove func(path string) error) (restore func()) {
+	old := removeFile
+	removeFile = remove
+	return func() { removeFile = old }
+}
+
+// SetWindows says whether access denied for a file is taken to be an open file,
+// and returns what puts the real answer back.
+func SetWindows(windows bool) (restore func()) {
+	old := isWindows
+	isWindows = windows
+	return func() { isWindows = old }
+}
+
 // SetWriteAtomic replaces the write of the config files, and returns what puts it back.
 func SetWriteAtomic(write func(path string, data []byte) error) (restore func()) {
 	oldWrite, oldReplace := writeAtomic, replaceFile

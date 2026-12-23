@@ -331,7 +331,7 @@ func writeDraftFile(path string, data []byte) error {
 }
 
 // removeFile deletes a file; one that is not there is as good.
-func removeFile(path string) error {
+var removeFile = func(path string) error {
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}

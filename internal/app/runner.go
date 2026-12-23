@@ -86,7 +86,9 @@ func startRunner(parent context.Context, interactive bool, records *RecordStore,
 
 // Stop ends the run: the sources stop, work in flight gets core.ShutdownGrace
 // to finish, and the database is closed. It returns when all of it has.
-func (r *Runner) Stop() {
+//
+// It returns how many delayed sends were waiting and are dropped.
+func (r *Runner) Stop() int {
 	r.stop()
 	if err := r.Queue.Shutdown(r.cancelWork, core.ShutdownGrace); err != nil {
 		log.Error(core.Attention("unable to close the database: %v", err))
@@ -99,4 +101,5 @@ func (r *Runner) Stop() {
 	// before; it ends at its own timeout. The next start makes its own.
 	r.restore()
 	close(r.ended)
+	return r.Queue.Dropped
 }
