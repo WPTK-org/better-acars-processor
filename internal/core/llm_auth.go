@@ -100,8 +100,9 @@ func keyAuth(e LLMEndpoint, client *http.Client) (llmauth.Authorizer, error) {
 		return adcAuth(e, client)
 	}
 	header := cmp.Or(llmProviders[e.Provider].keyHeader, llmauth.Bearer)
-	// The Messages API takes a key in its own header wherever it is served.
-	if _, ok := e.wire().(messagesWire); ok {
+	// The Messages API takes a key in its own header, except on Vertex AI, where
+	// what is given as one is a Google access token.
+	if wire, ok := e.wire().(messagesWire); ok && wire.bodyVersion == "" {
 		header = llmauth.XAPIKey
 	}
 	switch {
