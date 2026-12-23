@@ -155,7 +155,13 @@ func (q *DelayQueue) Add(d DelayedSend) {
 
 // Close stops the queue, waiting a while for a send in progress, and logs how
 // many messages that leaves unsent.
-func (q *DelayQueue) Close() (err error) {
+func (q *DelayQueue) Close() error {
+	_, err := q.close()
+	return err
+}
+
+// close is Close, and says how many messages it dropped.
+func (q *DelayQueue) close() (dropped int, err error) {
 	q.halt()
 	select {
 	case <-q.Done:
@@ -178,7 +184,7 @@ func (q *DelayQueue) Close() (err error) {
 	if n > 0 {
 		log.Warn(Attention("%s: stopping, dropped %d delayed messages", q.name, n))
 	}
-	return err
+	return n, err
 }
 
 // Later queues a send for the delayed receiver key. Once the store is closed

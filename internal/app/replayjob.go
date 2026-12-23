@@ -261,7 +261,7 @@ func (h *Host) startReplay(rng recRange) (ReplayJob, *jobRefusal) {
 	}
 	s.mu.Lock()
 	// A Host that is closing starts nothing its Close would not wait for.
-	if s.busy || s.replaying || s.closing {
+	if s.busy || s.replaying || s.closed {
 		s.mu.Unlock()
 		f.mu.Unlock()
 		return h.replayRefuse(http.StatusConflict, "busy", nil)
@@ -314,7 +314,7 @@ func (h *Host) stopReplay() bool {
 // stopJobs ends the replay and the preview, for a Host that is closing.
 func (h *Host) stopJobs() {
 	h.jobs.mu.Lock()
-	h.jobs.closing = true
+	h.jobs.closed = true
 	h.jobs.mu.Unlock()
 	h.stopReplay()
 	h.preview.mu.Lock()

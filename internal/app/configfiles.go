@@ -113,6 +113,8 @@ func (h *Host) load(running []byte, gen uint64) {
 	f.loaded, f.gen, f.data, f.table = true, gen, nil, nil
 	f.refuse("", false)
 	path := h.draftPath()
+	diskLock.RLock()
+	defer diskLock.RUnlock()
 	file, err := os.Open(path)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -173,8 +175,8 @@ type DraftView struct {
 // What an environment variable stands for is shown as the reference that names
 // it: a session is not to read the environment through the check.
 func (h *Host) checkDraft(data []byte) CheckView {
-	lines, exit := CheckBytes(data, filepath.Dir(core.ConfigFilePath), h.draftPath())
-	return CheckView{OK: exit == 0, Exit: exit, Lines: config.HideExpanded(data, lines)}
+	lines, exit := CheckDraftBytes(data, filepath.Dir(core.ConfigFilePath), h.draftPath())
+	return CheckView{OK: exit == 0, Exit: exit, Lines: lines}
 }
 
 // draftView builds what the page is told of the draft, or says it again when the
@@ -305,6 +307,8 @@ func (h *Host) draftWarning() string {
 // was loaded from. A file that is not there is not a change: the program says
 // so when it starts with none.
 func changedOnDisk(path string, running []byte) bool {
+	diskLock.RLock()
+	defer diskLock.RUnlock()
 	disk, err := os.ReadFile(path)
 	if err != nil && !exists(path) {
 		return false
@@ -312,8 +316,22 @@ func changedOnDisk(path string, running []byte) bool {
 	return revOf(disk) != revOf(running)
 }
 
+// removeDraftFile and writeDraftFile change the draft with the files locked, so
+// that no reader has it open (see diskLock).
+func removeDraftFile(path string) error {
+	diskLock.Lock()
+	defer diskLock.Unlock()
+	return removeFile(path)
+}
+
+func writeDraftFile(path string, data []byte) error {
+	diskLock.Lock()
+	defer diskLock.Unlock()
+	return core.WriteAtomic(path, data)
+}
+
 // removeFile deletes a file; one that is not there is as good.
-func removeFile(path string) error {
+var removeFile = func(path string) error {
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}

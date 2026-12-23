@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -329,8 +330,11 @@ func TestApplyRefusesWhenWaiting(t *testing.T) {
 		t.Error("a refused Apply changed a file")
 	}
 	wantStatus(t, a.apply(`,"dropWaiting":true`), http.StatusAccepted)
-	if job := a.job(); job["state"] != "done" {
+	if job := a.job(); job["state"] != "done" || fmt.Sprint(job["lines"]) != "[1 waiting send was dropped.]" {
 		t.Fatalf("job = %v", job)
+	}
+	if n := a.e.host.Status().Counts.WaitingDelayed; n != 0 {
+		t.Errorf("%d sends are still waiting after the restart that dropped them", n)
 	}
 }
 
@@ -360,7 +364,7 @@ func TestApplyFileChanged(t *testing.T) {
 	a := newApplyEnv(t, secretConfig)
 	a.ok(setDebug)
 	drafted := a.draftText()
-	edited := strings.Replace(secretConfig, "LogLevel: warn", "LogLevel: error", 1) + "# a hand edit\n"
+	edited := strings.Replace(strings.Replace(secretConfig, "LogLevel: warn", "LogLevel: error", 1), "made-up-secret-value", "made-up-other-secret", 1) + "# a hand edit\n"
 	if err := os.WriteFile(a.path, []byte(edited), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +375,7 @@ func TestApplyFileChanged(t *testing.T) {
 	if w.Code != http.StatusConflict || errorCode(t, w) != "file_changed" {
 		t.Fatalf("apply: %d %s", w.Code, w.Body)
 	}
-	if strings.Contains(w.Body.String(), "made-up-secret-value") {
+	if strings.Contains(w.Body.String(), "made-up-secret-value") || strings.Contains(w.Body.String(), "made-up-other-secret") {
 		t.Errorf("a secret is in the answer: %s", w.Body)
 	}
 	diff := jsonBody(t, w)["diff"].([]any)
@@ -511,7 +515,7 @@ func TestOpsRefusedWhileApplying(t *testing.T) {
 			t.Errorf("%s while applying: %d %s", name, w.Code, w.Body)
 		}
 	}
-	// Checking is only reading.
+	// The draft was taken at stage 3, so there is nothing left to check.
 	wantStatus(t, a.do("POST", "/api/draft/check", "{}"), http.StatusNotFound)
 	close(release)
 	if job := a.job(); job["state"] != "done" {
@@ -528,6 +532,12 @@ func TestApplyStagesEmitted(t *testing.T) {
 	events := a.e.host.ApplyEvents(t)
 	wantStatus(t, a.apply(""), http.StatusAccepted)
 	a.job()
+	// The job reads as ended just before its last event goes out, and the
+	// collector reads the stream on its own goroutine: wait for that event.
+	waitFor(t, "the last apply event", func() bool {
+		got := events()
+		return len(got) > 0 && got[len(got)-1].State != "running"
+	})
 	last := 0
 	for _, job := range events() {
 		if job.Stage != last {
@@ -612,10 +622,11 @@ func TestJobsRefusedInInteractiveMode(t *testing.T) {
 	d := &draftEnv{t: t, e: e, cookie: e.setUp()}
 	useConfigFile(t, e, applyConfig)
 	for _, path := range []string{"/api/apply", "/api/restore", "/api/reload"} {
-		w := d.do("POST", path, `{"rev":"x"}`)
-		if path != "/api/apply" {
-			w = d.do("POST", path, "{}")
+		body := "{}"
+		if path == "/api/apply" {
+			body = `{"rev":"x"}`
 		}
+		w := d.do("POST", path, body)
 		if w.Code != http.StatusConflict || errorCode(t, w) != "readonly" || jsonBody(t, w)["reason"] != "reading standard input" {
 			t.Errorf("%s: %d %s", path, w.Code, w.Body)
 		}

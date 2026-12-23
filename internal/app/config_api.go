@@ -30,6 +30,8 @@ func (h *Host) registerConfigAPI(mux *http.ServeMux) {
 // savedConfig is the text of the config file as it is now, empty when there is
 // none.
 func savedConfig() ([]byte, error) {
+	diskLock.RLock()
+	defer diskLock.RUnlock()
 	f, err := os.Open(core.ConfigFilePath)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -106,11 +108,24 @@ type draftBody struct {
 // readOps reads a body of at most bodyMax into v, with its numbers kept as
 // written, and answers for itself when it cannot.
 func readOps(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeOps(w, r, v, false)
+}
+
+// readOptionalOps is readOps for a route whose body may be left out, which is
+// then as if it were {}.
+func readOptionalOps(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeOps(w, r, v, true)
+}
+
+func decodeOps(w http.ResponseWriter, r *http.Request, v any, optional bool) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, bodyMax)
 	dec := json.NewDecoder(r.Body)
 	dec.UseNumber()
 	dec.DisallowUnknownFields()
 	err := dec.Decode(v)
+	if optional && errors.Is(err, io.EOF) {
+		return true
+	}
 	var tooBig *http.MaxBytesError
 	switch {
 	case errors.As(err, &tooBig):
@@ -159,7 +174,7 @@ func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
 	}
 	if edit.SameAsRunning {
 		had := f.data != nil
-		if err := removeFile(h.draftPath()); err != nil {
+		if err := removeDraftFile(h.draftPath()); err != nil {
 			authError(w, http.StatusConflict, "readonly", map[string]any{"reason": "the draft cannot be removed"})
 			return
 		}
@@ -170,7 +185,7 @@ func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
 		authReply(w, http.StatusOK, map[string]any{"draft": nil})
 		return
 	}
-	if err := core.WriteAtomic(h.draftPath(), edit.Data); err != nil {
+	if err := writeDraftFile(h.draftPath(), edit.Data); err != nil {
 		// Nothing of the error: it names a path.
 		authError(w, http.StatusConflict, "readonly", map[string]any{"reason": "the draft cannot be written"})
 		return
@@ -254,7 +269,7 @@ func (h *Host) serveDraftDelete(w http.ResponseWriter, r *http.Request) {
 		h.revConflict(w, running, gen)
 		return
 	}
-	if err := removeFile(h.draftPath()); err != nil {
+	if err := removeDraftFile(h.draftPath()); err != nil {
 		authError(w, http.StatusConflict, "readonly", map[string]any{"reason": "the draft cannot be removed"})
 		return
 	}

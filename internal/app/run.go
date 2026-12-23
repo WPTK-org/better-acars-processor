@@ -98,6 +98,8 @@ func RunProgram(parent context.Context, interactive bool, replayFile string) int
 	// Cancelled on the first signal from the OS, which stops the intake.
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// What a job's run lasts for, whether or not the first start succeeds.
+	host.jobs.setParent(ctx)
 	// After the first signal the OS default applies again, so a second one ends
 	// the program even while the start is still blocked.
 	go func() {
@@ -172,8 +174,19 @@ func CheckConfig(out io.Writer) int {
 // the exit code (config.ExitConfig when it cannot be used). name is what the
 // lines call the config, usually its path.
 func CheckBytes(data []byte, dir, name string) (lines []string, exit int) {
-	_, warnings, err := config.Parse(data, dir, config.Options{Name: name})
-	return checkLines(warnings, err, name)
+	return checkBytes(data, dir, config.Options{Name: name})
+}
+
+// CheckDraftBytes is CheckBytes for a config a session wrote: an environment
+// variable is shown as the reference that names it, so that no message holds its
+// value.
+func CheckDraftBytes(data []byte, dir, name string) (lines []string, exit int) {
+	return checkBytes(data, dir, config.Options{Name: name, HideEnvironment: true})
+}
+
+func checkBytes(data []byte, dir string, opts config.Options) (lines []string, exit int) {
+	_, warnings, err := config.Parse(data, dir, opts)
+	return checkLines(warnings, err, opts.Name)
 }
 
 func checkLines(warnings []string, err error, name string) (lines []string, exit int) {
