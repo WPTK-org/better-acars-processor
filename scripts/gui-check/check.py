@@ -767,7 +767,7 @@ def check_replay(h):
             h.audit(area, page, watch, "replay running desktop light", False, before)
             h.shot(page, "replay-running")
             page.get_by_role("button", name="Stop replay").click()
-            page.get_by_text("Stopped. The previous result is shown.").wait_for(timeout=15000)
+            page.locator(".r-note", has_text="Stopped. The previous result is shown.").wait_for(timeout=15000)
             h.check(area, "Stop keeps the previous result, and says it is the previous one", replay_text(page, ".r-sentence") == previous_text and page.locator("progress").count() == 0)
             h.check(area, "after Stop the focus is on Run replay", page.evaluate("document.activeElement.textContent.trim()") == "Run replay")
             h.check(area, "after Stop the rows of the kept result are still there", page.locator(".r-table tbody tr[data-id]").count() >= 1)
