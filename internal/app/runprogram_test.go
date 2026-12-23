@@ -60,6 +60,33 @@ func TestReplayIgnoresTheListenAddress(t *testing.T) {
 	}
 }
 
+// A replay is quiet for each message, unless LogPrompts asks to see the calls.
+func TestReplayKeepsTheLevelForLogPrompts(t *testing.T) {
+	for settings, want := range map[string]log.Level{
+		"Steps: []\n": log.WarnLevel,
+		"ACARSProcessorSettings: {LLM: {LogPrompts: true}}\nSteps: []\n": log.InfoLevel,
+	} {
+		useStartFlags(t, settings)
+		captureLog(t)
+		// Only a dry run asks a model.
+		core.DryRun = true
+		t.Cleanup(func() { core.DryRun = false })
+		input := filepath.Join(t.TempDir(), "saved.jsonl")
+		if err := os.WriteFile(input, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if code := app.RunProgram(context.Background(), false, input); code != 0 {
+			t.Fatalf("exit %d", code)
+		}
+		if got := log.GetLevel(); got != want {
+			t.Errorf("%q: level %v, want %v", settings, got, want)
+		}
+		if sqlDB, err := core.DB.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	}
+}
+
 // A failed bind ends the program without leaving the profiler listening.
 func TestFailedBindClosesProfiler(t *testing.T) {
 	useStartFlags(t, "Steps: []\n")
@@ -137,7 +164,7 @@ func TestBrokenFileKeepsItsAddress(t *testing.T) {
 		code = resp.StatusCode
 		return code != http.StatusOK
 	})
-	if code != http.StatusServiceUnavailable || !strings.Contains(string(text), "error: ") {
+	if code != http.StatusServiceUnavailable || strings.TrimSpace(string(text)) != "not running" {
 		t.Errorf("/healthz: %d %q", code, text)
 	}
 	stop()

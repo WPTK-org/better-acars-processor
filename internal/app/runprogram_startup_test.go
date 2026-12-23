@@ -89,8 +89,10 @@ func TestBadFileAddressStillServesFailedPage(t *testing.T) {
 	if code != http.StatusServiceUnavailable {
 		t.Errorf("/healthz: %d %q", code, text)
 	}
-	if !strings.Contains(string(text), "not an address") {
-		t.Errorf("/healthz does not name the refused address: %q", text)
+	// The lines that name the refused address are for a session; the check
+	// above names it for the owner.
+	if strings.Contains(string(text), "not an address") {
+		t.Errorf("/healthz tells a visitor with no session what is wrong: %q", text)
 	}
 	if got := stop(); got != 0 {
 		t.Errorf("exit %d", got)
