@@ -39,6 +39,7 @@ function statusLine(top) {
     default: {
       const line = [];
       if (top.up.length) line.push(ok("check", top.up.join(", ") + " connected"));
+      if (top.connecting.length) line.push(ok("info", top.connecting.join(", ") + " connecting"));
       for (const name of top.down) line.push(bad(name + " not connected"));
       return line;
     }
