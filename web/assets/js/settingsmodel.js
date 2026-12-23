@@ -399,11 +399,14 @@ export function accessErrorText(w, name, err, extra) {
  * text: what the box holds; saved: the list it was filled from or last saved; next: the list the program has now; focused:
  * the person is in the box. "same": the program has what the box was filled from. "update": the box takes the new list.
  * "mark": the box is the person's (focused, or changed since its last save), so it is kept and marked "changed elsewhere".
+ * "agree": the box holds the new list already, so there is nothing to mark and the text is left as the person has it.
  */
 export function boxOutcome({ text, saved, next, focused }) {
   const a = (saved || []).map(String).join("\n");
-  if (a === (next || []).map(String).join("\n")) return "same";
+  const b = (next || []).map(String).join("\n");
+  if (a === b) return "same";
   const typed = String(text).split("\n").map((x) => x.trim()).filter(Boolean).join("\n");
+  if (typed === b) return "agree";
   return focused || typed !== a ? "mark" : "update";
 }
 

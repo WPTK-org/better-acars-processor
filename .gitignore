@@ -21,4 +21,3 @@ signin.json*
 
 # Python writes these when the browser check runs.
 __pycache__/
-__pycache__/

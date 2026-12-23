@@ -1915,6 +1915,8 @@ def check_settings(h):
             h.check(area, "a host name added elsewhere shows in a box nobody has touched, after a resync", poll(lambda: "outside-one.example.test" in area_box.input_value(), 10), area_box.input_value())
             h.check(area, "a box that took the new list is not marked", changed_mark.count() == 0)
             area_box.fill(area_box.input_value() + "\nmine-typed.example.test")
+            # Focus goes elsewhere, so the box is kept for its unsaved text and not for being focused.
+            page.evaluate("document.activeElement && document.activeElement.blur()")
             hosts_elsewhere("outside-two.example.test")
             resync()
             h.check(area, "a box with unsaved text keeps the text and is marked as changed elsewhere, with Load", appears(changed_mark.first, 10000) and "mine-typed.example.test" in area_box.input_value() and "outside-two.example.test" not in area_box.input_value(), area_box.input_value())

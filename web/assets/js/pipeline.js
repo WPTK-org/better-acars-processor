@@ -691,13 +691,14 @@ root.addEventListener("focusout", (e) => {
     if (leaving && stale && ui && ui.ed && !writer.queued && !writer.busy && !ui.panel.contains(document.activeElement)) redrawEditor();
   });
 });
-// What was typed just before the tab closes or is hidden goes out as a request the browser finishes after the page is gone.
-const leaving = () => {
+// What was typed just before the tab closes goes out at once, as a request the browser finishes after the page is gone.
+// A tab that is only hidden lives on: there it goes out in its turn, behind a request on its way (sent beside it, it
+// would be refused as a revision conflict on a page that is still open).
+globalThis.addEventListener("pagehide", () => {
   writer.leave();
-};
-globalThis.addEventListener("pagehide", leaving);
+});
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") leaving();
+  if (document.visibilityState === "hidden") writer.flush({ keepalive: true });
 });
 
 root.setAttribute("aria-busy", "true");

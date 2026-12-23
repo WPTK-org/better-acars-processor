@@ -456,22 +456,32 @@ export function accessGroup(o) {
     // Another tab or another person changed the list while this box was open: the box keeps what the person has, and says so.
     const marked = h("span");
     const load = reg(h("button", { type: "button", class: "btn btn-quiet", disabled: off || null }, w.load));
-    const mark = h("div", { class: "ui-set-msg", role: "status", hidden: true }, marked, " ", load);
+    // announce() says the sentence; the mark is not a live region of its own, so it is heard once.
+    const mark = h("div", { class: "ui-set-msg", hidden: true }, marked, " ", load);
     load.addEventListener("click", () => {
       fill_();
       mark.hidden = true;
       area.focus();
     });
+    // The list this box was last told about: the mark is said once for each new list, not for every answer.
+    let told = null;
     syncs.push(() => {
       drawHint();
       const next = (view[fieldKey] || []).map(String);
       const what = boxOutcome({ text: area.value, saved, next, focused: !!globalThis.document && globalThis.document.activeElement === area });
       if (what === "update") fill_();
-      else if (what === "mark") {
-        marked.textContent = t.changedElsewhere;
-        mark.hidden = false;
-        announce(t.changedElsewhere);
+      if (what === "agree") saved = next;
+      if (what !== "mark") {
+        mark.hidden = true;
+        told = null;
+        return;
       }
+      const key = next.join("\n");
+      if (told === key) return;
+      told = key;
+      marked.textContent = t.changedElsewhere;
+      mark.hidden = false;
+      announce(t.changedElsewhere);
     });
     const f = h(
       "form",

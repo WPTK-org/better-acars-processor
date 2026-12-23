@@ -676,12 +676,14 @@ root.addEventListener("focusout", (e) => {
   Promise.resolve(writer.flush()).then(() => setTimeout(settle, 0));
 });
 
-// The page closes: what waits is sent with keepalive so the browser does not cancel it with the page.
+// The page closes: what waits is sent at once with keepalive so the browser does not cancel it with the page. A tab that
+// is only hidden lives on, so there what waits goes out in its turn, behind a request on its way: sent beside it, it
+// would be refused as a revision conflict on a page that is still open.
 globalThis.addEventListener("pagehide", () => {
   writer.leave();
 });
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") writer.leave();
+  if (document.visibilityState === "hidden") writer.flush({ keepalive: true });
 });
 
 setZone(status() ? status().timezone : "UTC");

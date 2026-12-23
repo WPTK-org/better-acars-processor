@@ -157,5 +157,18 @@ test("the shell has one gate for every page script, and Pipeline, Messages and S
     const text = readFileSync(new URL("../assets/js/" + page + ".js", import.meta.url), "utf8");
     assert.match(text, /await ready;/, page + " waits for ready");
     assert.doesNotMatch(text, /signedIn|whenReleased/, page + " has no gate of its own");
+    assert.doesNotMatch(text, /\.session\s*[!=]==/, page + " does not test the session itself");
+  }
+});
+
+test("a page sends at once only when it closes; a hidden tab sends in turn", async () => {
+  const { readFileSync } = await import("node:fs");
+  for (const page of ["pipeline", "settings"]) {
+    const text = readFileSync(new URL("../assets/js/" + page + ".js", import.meta.url), "utf8");
+    const hidden = /addEventListener\("visibilitychange"[\s\S]{0,160}/.exec(text);
+    assert.ok(hidden, page + " listens for the tab being hidden");
+    assert.match(hidden[0], /flush\(\{ keepalive: true \}\)/, page + " flushes in turn when hidden");
+    assert.doesNotMatch(hidden[0], /leave\(/, page + " does not send beside a request on its way when only hidden");
+    assert.match(text, /addEventListener\("pagehide"[\s\S]{0,60}leave\(\)/, page + " sends at once when it closes");
   }
 });

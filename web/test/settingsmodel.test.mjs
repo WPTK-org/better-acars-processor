@@ -496,4 +496,6 @@ test("a later answer of /api/access: an untouched box takes it, a focused or cha
   assert.equal(boxOutcome({ text: text + "\nd.example", saved, next, focused: false }), "mark", "typed since the last save");
   assert.equal(boxOutcome({ text: text + "\n  \n", saved, next, focused: false }), "update", "blank lines are not a change");
   assert.equal(boxOutcome({ text: text + "\nd.example", saved, next: saved, focused: true }), "same", "nothing new from the program");
+  assert.equal(boxOutcome({ text: next.join("\n"), saved, next, focused: true }), "agree", "the box holds the new list already");
+  assert.equal(boxOutcome({ text: " " + next.join(" \n\n") + "\n", saved, next, focused: false }), "agree", "spaces and blank lines aside");
 });
