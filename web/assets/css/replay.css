@@ -19,8 +19,9 @@
 .r-result { display: grid; gap: var(--s3); }
 .r-sentence { font-size: var(--fs-title); line-height: var(--lh-title); }
 .r-sentence:focus { outline: none; }
-.r-cols { display: grid; grid-template-columns: 520px minmax(0, 1fr); gap: var(--s6); align-items: start; margin-top: var(--s3); }
-@media (max-width: 1099px) { .r-cols { grid-template-columns: minmax(0, 1fr); } }
+/* By step, then Messages, each at full width. Beside each other only where the six-column messages table has room. */
+.r-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s6); align-items: start; margin-top: var(--s3); }
+@media (min-width: 1500px) { .r-cols { grid-template-columns: minmax(560px, 5fr) minmax(0, 7fr); } }
 .r-cols > section { display: grid; gap: var(--s2); min-width: 0; }
 
 .r-step { display: grid; grid-template-columns: var(--s4) minmax(0, 1fr); gap: var(--s2); }
@@ -28,12 +29,21 @@
 .r-stepmain { display: grid; min-width: 0; }
 .r-title { font-weight: var(--w-strong); }
 .r-change { font-weight: var(--w-strong); color: var(--text); }
+.r-bystep th[data-col="step"] { min-width: 16ch; }
 .r-bystep tbody th { font-size: var(--fs-dense); line-height: var(--lh-dense); font-weight: var(--w-regular); color: var(--text); white-space: normal; padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); vertical-align: top; }
 .r-bystep td.num { white-space: nowrap; }
+/* A step's captions sit in a row of their own under it, across the whole table; the step's name cell points to them. */
+.r-bystep tr.r-hascap > th, .r-bystep tr.r-hascap > td { border-bottom: 0; }
+.r-bystep tr.r-captionrow > td { padding: 0 var(--s3) var(--s2) calc(var(--s4) + var(--s3) + var(--s2)); border-bottom: 1px solid var(--border); text-align: left; white-space: normal; }
+.r-captions { display: grid; gap: 0; max-width: 72ch; }
 /* The totals scroll sideways in their own labelled region when a width cannot hold them, not the page. */
 .r-scroll { overflow-x: auto; max-width: 100%; }
 /* A long list of rows with wide cells scrolls in its own region, not the page. */
-.r-rows { min-width: 0; max-width: 100%; overflow-x: auto; }
+.r-rows { --ui-sticky-top: 0px; min-width: 0; max-width: 100%; overflow: auto; max-height: max(24rem, calc(100vh - var(--ui-topbar-h) - var(--ui-bottom-h) - var(--s8))); scroll-padding-top: var(--r-head-h, var(--row-h)); }
+/* The header sticks to the top of this region (not of the page), and a message's text and outcome are never cut. */
+.r-table td[data-col="text"] { min-width: 16ch; }
+.r-table td .mark { white-space: normal; }
+.r-table td[data-col="running"], .r-table td[data-col="draft"] { min-width: 14ch; }
 .r-cellbox { display: inline-grid; gap: var(--s1); justify-items: end; }
 .r-n { font-variant-numeric: tabular-nums; }
 .r-bystep td.num .mark { justify-content: flex-end; }
@@ -55,6 +65,10 @@
   /* By step on a phone: the step on one line, then Running, Draft and Change side by side with their labels. */
   .ui-stack.r-bystep > tbody > tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: var(--s3); }
   .ui-stack.r-bystep td, .ui-stack.r-bystep th { display: block; }
+  .ui-stack.r-bystep > tbody > tr.r-captionrow { display: block; padding-top: 0; }
+  .ui-stack.r-bystep tr.r-captionrow > td { padding: 0; border: 0; }
+  .ui-stack.r-bystep tr.r-captionrow > td::before { content: none; }
+  .ui-stack.r-bystep > tbody > tr.r-hascap { border-bottom: 0; padding-bottom: 0; }
   .ui-stack.r-bystep th[data-col="step"] { grid-column: 1 / -1; padding: 0; border: 0; }
   .ui-stack.r-bystep td.num::before { display: block; }
   .ui-stack.r-bystep td:empty::before { content: none; }

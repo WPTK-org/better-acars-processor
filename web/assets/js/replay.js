@@ -31,7 +31,7 @@ let loaded = false;
 let runError = ""; // the sentence for a refused Run replay or Turn on recording, until the next try
 let turnOnBusy = false;
 let runBusy = false; // Run replay was sent and the program has not answered yet
-let nothingStopped = false; // Stop was pressed and the replay had already ended by itself: said until the next run
+let stopLate = false; // Stop came too late (answered "not running", or the replay was found done): said whenever the job is done, by any path, until the next run
 let replaySeq = 0; // the newest read of /api/replay; an older answer that arrives after it is dropped
 let ui = null; // the pieces of the page, once drawn
 let signature = "";
@@ -117,17 +117,19 @@ function stepCell(r) {
   const checked = (c) => c && c.kind === "count" && c.notChecked > 0;
   const skippedStep = (c) => c && c.kind === "annotate" && c.skipped;
   const main = h("span", { class: "r-stepmain" }, h("span", { class: "r-title" }, r.title));
-  if (r.checks.length) main.append(h("span", { class: "caption" }, r.checks.join(", ")));
-  if (unit) main.append(h("span", { class: "caption" }, word(unit)));
-  if (r.draft && r.draft.kind !== "absent" && r.running && r.running.kind === "absent") main.append(h("span", { class: "caption" }, "New in the draft"));
-  else if (r.moved) main.append(h("span", { class: "caption" }, "Was step " + r.moved + " in the running pipeline"));
+  // The captions go in a row of their own under the step (see byStepTable), so the numbers cannot squeeze them.
+  const caps = h("div", { class: "r-captions", id: uid("r-cap") });
+  if (r.checks.length) caps.append(h("span", { class: "caption" }, r.checks.join(", ")));
+  if (unit) caps.append(h("span", { class: "caption" }, word(unit)));
+  if (r.draft && r.draft.kind !== "absent" && r.running && r.running.kind === "absent") caps.append(h("span", { class: "caption" }, "New in the draft"));
+  else if (r.moved) caps.append(h("span", { class: "caption" }, "Was step " + r.moved + " in the running pipeline"));
   if (checked(r.running) || checked(r.draft)) {
-    main.append(h("span", { class: "caption r-why" }, "Not checked: the recording holds no lookup result for those messages, so this check could not be made."));
+    caps.append(h("span", { class: "caption r-why" }, "Not checked: the recording holds no lookup result for those messages, so this check could not be made."));
   }
   if (skippedStep(r.running) || skippedStep(r.draft)) {
-    main.append(h("span", { class: "caption r-why" }, "Skipped: the recording holds no result of this lookup that its options still match, so it did not run for some messages."));
+    caps.append(h("span", { class: "caption r-why" }, "Skipped: the recording holds no result of this lookup that its options still match, so it did not run for some messages."));
   }
-  return h("span", { class: "r-step" }, h("span", { class: "r-pos" }, r.pos ? String(r.pos) : ""), main);
+  return { head: h("span", { class: "r-step" }, h("span", { class: "r-pos" }, r.pos ? String(r.pos) : ""), main), caps: caps.children.length ? caps : null };
 }
 
 function byStepTable(result) {
@@ -149,8 +151,16 @@ function byStepTable(result) {
     body.append(line(intake, num(t.intake.running), t.hasDraft ? num(t.intake.draft) : "", t.hasDraft ? changeCell(d) : ""));
   }
   for (const r of t.rows) {
-    const head = h("th", { scope: "row", "data-col": "step", "data-label": "Step", "data-step": r.id }, stepCell(r));
-    body.append(line(head, sideCell(r.running, "running"), t.hasDraft ? sideCell(r.draft, "draft") : "", t.hasDraft ? changeCell(r.change) : ""));
+    const cell = stepCell(r);
+    const head = h("th", { scope: "row", "data-col": "step", "data-label": "Step", "data-step": r.id }, cell.head);
+    const tr = line(head, sideCell(r.running, "running"), t.hasDraft ? sideCell(r.draft, "draft") : "", t.hasDraft ? changeCell(r.change) : "");
+    body.append(tr);
+    if (cell.caps) {
+      // Same row group, spanning the table; the step's name cell is described by it for assistive technology.
+      head.setAttribute("aria-describedby", cell.caps.id);
+      tr.classList.add("r-hascap");
+      body.append(h("tr", { class: "r-captionrow" }, h("td", { colspan: String(cols.length) }, cell.caps)));
+    }
   }
   const el = h(
     "table",
@@ -252,6 +262,7 @@ async function loadRows(more, retry) {
     ui.more.textContent = "Loading more rows";
     const old = ui.rowsHost.querySelector(".r-moreerr");
     if (old) old.remove();
+    ui.more.removeAttribute("aria-describedby");
   } else drawRows();
   try {
     const answer = await api.replayRows(rowsQuery(rows.change, more ? rows.list.length : 0, ROWS_PAGE));
@@ -280,9 +291,11 @@ async function loadRows(more, retry) {
       ui.more.textContent = moreLabel();
       const note = moreNotice();
       ui.rowsHost.append(note);
-      // The focus is on Show more, which is on again, and the reason is tied to it.
+      // The reason is tied to Show more. The focus goes to the new Try again after a failed Try again, else to Show more
+      // (which is on again).
       ui.more.setAttribute("aria-describedby", note.id);
-      ui.more.focus();
+      const again = retry && note.querySelector("button");
+      (again || ui.more).focus();
       return;
     }
     rows.error = why;
@@ -335,6 +348,9 @@ function drawRows() {
   const t = table({ caption: "Replay rows, newest first", columns: columns(result), rows: rows.list.map((m) => rowOf(m, result)) });
   t.classList.add("r-table");
   ui.table = t;
+  // The sticky header's real height, so a row or control scrolled into the region is never left under it.
+  const head = t.querySelector(":scope > thead");
+  if (head && globalThis.ResizeObserver) new ResizeObserver(() => ui.rowsHost.style.setProperty("--r-head-h", head.getBoundingClientRect().height + "px")).observe(head);
   const foot = h("div", { class: "a-more" });
   ui.more = null;
   if (rows.list.length < rows.total) {
@@ -503,7 +519,7 @@ function drawMain(rec, js, stale) {
   if (offNote) notes.push(h("p", { class: "r-note r-recoff" }, offNote));
   if (errEl) notes.push(errEl);
   if (failed) notes.push(notice({ kind: "critical", text: failedWords(js.job) + (result ? " The previous result is shown." : "") }));
-  if (nothingStopped && js.state === "done") notes.push(h("p", { class: "r-note r-nostop" }, "The replay had already finished, so nothing was stopped. Its result is shown."));
+  if (stopLate && js.state === "done") notes.push(h("p", { class: "r-note r-nostop" }, "The replay had already finished, so nothing was stopped. Its result is shown."));
   if (js.state === "stopped") notes.push(h("p", { class: "r-note" }, result ? "Stopped. The previous result is shown." : "Stopped before it finished, so there is no result yet."));
   if (!config || !config.draft) {
     notes.push(
@@ -564,7 +580,7 @@ function signatureOf(js, rec, stale) {
     answering(), zone(), rec.traffic, rec.paused,
     // The count of recorded lines ticks while recording is on; it is drawn only where no result or progress is, so a
     // tick must not rebuild a page the person is working in.
-    result || js.state === "running" ? null : rec.lines, js.state, js.job && js.job.id, js.job && js.job.error, js.previous, result && result.ranAt, stale.words, !!(config && config.draft), recordingWaitsForApply(config), turnOnBusy, runBusy, runError, nothingStopped, rec.enabled,
+    result || js.state === "running" ? null : rec.lines, js.state, js.job && js.job.id, js.job && js.job.error, js.previous, result && result.ranAt, stale.words, !!(config && config.draft), recordingWaitsForApply(config), turnOnBusy, runBusy, runError, stopLate, rec.enabled,
   ]);
 }
 
@@ -617,7 +633,7 @@ async function run() {
   if (!answering() || runBusy) return;
   runBusy = true;
   runError = "";
-  nothingStopped = false;
+  stopLate = false;
   // At once, so a second click cannot send a second request and the person sees the button is busy; the redraw
   // below replaces the button.
   if (ui && ui.runBtn) {
@@ -645,13 +661,13 @@ async function run() {
 }
 
 async function stopReplay() {
-  nothingStopped = false;
+  stopLate = false;
+  runError = "";
   try {
     await api.replayStop();
   } catch (err) {
-    if (!(err && err.code === "not_running")) {
-      runError = err && err.message ? err.message : "The replay could not be stopped.";
-    }
+    if (err && err.code === "not_running") stopLate = true;
+    else runError = err && err.message ? err.message : "The replay could not be stopped.";
   }
   try {
     await refreshReplay();
@@ -665,7 +681,7 @@ async function stopReplay() {
   else if (js.state === "done") {
     // The replay ended by itself before Stop reached it (the program answered not running, or the stop lost the race):
     // the finished result is shown, and the page says nothing was stopped.
-    nothingStopped = true;
+    stopLate = true;
     announce("The replay had already finished, so nothing was stopped.");
   }
   render(true);
@@ -736,7 +752,7 @@ async function onJob(job) {
   const was = replay && replay.job;
   replay = { ...(replay || {}), job };
   if (job.state === "running") {
-    nothingStopped = false;
+    stopLate = false;
     render(false);
     return;
   }
