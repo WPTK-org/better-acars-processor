@@ -51,16 +51,32 @@ export const uid = (prefix) => `${prefix || "ui"}-${++idCount}`;
 export const emit = (el, name, detail) => el.dispatchEvent(new CustomEvent(name, { bubbles: true, detail: detail || {} }));
 
 let liveRegion = null;
-/** Says something to a screen reader without moving focus. */
+let liveTimer = null;
+const LIVE_SAY_MS = 60; // the region is emptied first, so the same sentence said twice is read twice
+const LIVE_CLEAR_MS = 4000; // a sentence is not left in the region once it has been read
+
+/**
+ * Says something to a screen reader without moving focus, then empties the region, so a sentence is never left behind
+ * for a later reader (or a test) to find. announce("") empties it at once, for when the state it announced has ended.
+ */
 export function announce(text) {
   if (!liveRegion) {
     liveRegion = h("div", { class: "visually-hidden", "aria-live": "polite", id: "ui-live" });
     document.body.append(liveRegion);
   }
+  if (liveTimer !== null) clearTimeout(liveTimer);
   liveRegion.textContent = "";
-  setTimeout(() => {
+  if (!text) {
+    liveTimer = null;
+    return;
+  }
+  liveTimer = setTimeout(() => {
     liveRegion.textContent = text;
-  }, 60);
+    liveTimer = setTimeout(() => {
+      liveRegion.textContent = "";
+      liveTimer = null;
+    }, LIVE_CLEAR_MS);
+  }, LIVE_SAY_MS);
 }
 
 /** True under 768 px, where the list and the detail show one at a time. */

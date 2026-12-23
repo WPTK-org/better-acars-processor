@@ -319,7 +319,7 @@ func registeredRoutes(t *testing.T) []string {
 
 func requestFor(pattern string) (method, path string) {
 	method, path, _ = strings.Cut(pattern, " ")
-	path = strings.NewReplacer("{aircraft}", "N00001", "{id}", "m1", "{path...}", "x/y", "{$}", "").Replace(path)
+	path = strings.NewReplacer("{aircraft}", "N00001", "{id}", "m1", "{path...}", "x/y", "/{$}", "/").Replace(path)
 	return method, path
 }
 
@@ -380,6 +380,19 @@ func TestDataRoutesNeedSession(t *testing.T) {
 		case "open":
 			if loginRefusal(t, anon) || anon.Code == 421 {
 				t.Errorf("%s is open but answered %d %s", r.pattern, anon.Code, anon.Body)
+			}
+			// An open page or asset answers as itself: the pages 200, the root 302, an asset that is not there 404.
+			if !strings.HasPrefix(path, "/api/") {
+				want := http.StatusOK
+				switch {
+				case r.pattern == "GET /{$}":
+					want = http.StatusFound
+				case strings.HasPrefix(r.pattern, "GET /assets/"):
+					want = http.StatusNotFound // the stand-in path "x/y" names no file
+				}
+				if anon.Code != want {
+					t.Errorf("%s answered %d, want %d", r.pattern, anon.Code, want)
+				}
 			}
 		case "metrics":
 			if anon.Code != 401 {

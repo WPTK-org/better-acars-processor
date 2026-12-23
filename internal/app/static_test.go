@@ -94,7 +94,15 @@ func TestPagesAreOpen(t *testing.T) {
 		if got := w.Header().Get("Cache-Control"); got != want {
 			t.Errorf("/%s: Cache-Control %q, want %q", page, got, want)
 		}
-		if !strongETag.MatchString(w.Header().Get("ETag")) {
+		if page == "login" {
+			// no-store: nothing to revalidate, so no ETag, and a stale one is not answered with 304.
+			if got := w.Header().Get("ETag"); got != "" {
+				t.Errorf("/login: ETag %q on a no-store page", got)
+			}
+			if again := e.do("GET", "/login", nil, withHeader("If-None-Match", `"anything"`)); again.Code != http.StatusOK {
+				t.Errorf("/login with If-None-Match: %d, want 200", again.Code)
+			}
+		} else if !strongETag.MatchString(w.Header().Get("ETag")) {
 			t.Errorf("/%s: ETag %q", page, w.Header().Get("ETag"))
 		}
 	}
@@ -102,21 +110,28 @@ func TestPagesAreOpen(t *testing.T) {
 	if w.Code != http.StatusFound || w.Header().Get("Location") != "/pipeline" {
 		t.Errorf("/: %d to %q", w.Code, w.Header().Get("Location"))
 	}
-	// A page takes no other method.
-	if w := e.do("POST", "/pipeline", nil); w.Code == http.StatusOK {
-		t.Errorf("POST /pipeline: %d", w.Code)
+	// A page takes no other method. With a password set the host rule applies to every request, so the answer is the router's.
+	cookie := e.setUp()
+	if w := e.do("POST", "/pipeline", nil, withCookie(cookie)); w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST /pipeline: %d, want 405", w.Code)
 	}
 }
 
 func TestUnknownAssetsAre404(t *testing.T) {
 	e := newAuthEnv(t)
+	// Signed in, so the edge lets every path through and the answer is the router's own.
+	cookie := e.setUp()
 	for _, url := range []string{
 		"/assets/nope.js", "/assets/", "/assets", "/assets/js", "/assets/js/", "/assets/css/tokens.css/", "/assets/js/../js/api.js/x",
 		"/assets/%2e%2e/pages/login.html", "/assets/js/..%2fapi.js", "/assets/js/%5capi.js", "/assets/pages/login.html", "/assets//js/api.js",
 	} {
-		w := e.do("GET", url, nil)
-		if w.Code == http.StatusOK {
-			t.Errorf("%s: 200", url)
+		w := e.do("GET", url, nil, withCookie(cookie))
+		// 404, or the router's redirect of an unclean path to its clean one: nothing is served at the odd address itself.
+		switch {
+		case w.Code == http.StatusNotFound:
+		case w.Code == http.StatusTemporaryRedirect && strings.HasPrefix(w.Header().Get("Location"), "/") && !strings.HasPrefix(w.Header().Get("Location"), "//"):
+		default:
+			t.Errorf("%s: %d (Location %q), want 404 or a redirect inside the site", url, w.Code, w.Header().Get("Location"))
 		}
 		if strings.Contains(w.Body.String(), "<script") {
 			t.Errorf("%s: served a page: %d", url, w.Code)
