@@ -180,8 +180,8 @@ func TestLLMExtractedValuesAreWords(t *testing.T) {
 		{text: "DEPARTED FROM KZZA", origin: "KZZA", kept: "KZZA"},
 		// Headers, addresses and ground stations are neither.
 		{text: "151245 KZZA KZZB6", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
-		{text: "OS KZZA /FTM", destination: "KZZA"},
-		{text: "/FB 0112/AD KZZB/N30.1", destination: "KZZB"},
+		{text: "OS KZZA /FTM", destination: "KZZA", kept: "KZZA"},
+		{text: "/FB 0112/AD KZZB/N30.1", destination: "KZZB", kept: "KZZB"},
 		{text: "ZZAZZB", origin: "ZZA", destination: "ZZB"},
 		{text: "151245 KZZA KZZB6", destination: "KZZB"},
 		{text: "3J01 DSPTCH 0535/20 KZZA/KZZB .N1", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
@@ -228,6 +228,20 @@ func TestLLMExtractedValuesAreWords(t *testing.T) {
 		{text: "76401\r\n\r\nC1,.N1,KZZA,KZZB,X", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
 		{text: "SEE /DTKZZB", destination: "KZZB"},
 		{text: "PRG/TS1,2/DTKZZB,35L,122", destination: "KZZB", kept: "KZZB"},
+		{text: "151042/INRANG/DS KZZB/ETA 0635", destination: "KZZB", arrival: "0635", kept: "KZZB 0635"},
+		{text: "OS KZZB /IR KZZB1711", destination: "KZZB", arrival: "1711", kept: "KZZB"},
+		{text: "SEE OS KZZB /FTM", destination: "KZZB"},
+		{text: "AD KZZB", destination: "KZZB"},
+		// Position reports of label 14, the UPS header and the Delta one.
+		{text: "3,,,Y,N,Y,KZZB,082906,6393,,,", destination: "KZZB", arrival: "0829", kept: "KZZB 0829"},
+		{text: "150521 15ZZA ZZB 0623N", origin: "ZZA", destination: "ZZB", arrival: "0623", kept: "ZZA ZZB 0623"},
+		{text: "151212 15ZZA ZZB", origin: "ZZA", destination: "ZZB", kept: "ZZA ZZB"},
+		{text: "151027 15ZZA ZZB 1107NJ", arrival: "1107", kept: "1107"},
+		// A latitude after the route is no arrival time.
+		{text: "150521 15ZZA ZZB 2119N15755W 350", arrival: "2119"},
+		{text: "151212 15ZZA ZZB 1826N 06600W", arrival: "1826"},
+		{text: "151212 15ZZA ZZB", origin: "ZZB", destination: "ZZA"},
+		{text: "/WX02EN15KZZAKZZB", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
 		// A time with seconds counts only in the two formats that hold an arrival time.
 		{text: "SENT 170642", arrival: "1706"},
 		{text: "DAY TIME 191130", arrival: "1911"},
