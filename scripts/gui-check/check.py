@@ -4321,6 +4321,134 @@ def check_api(h):
             got = body["counts"]["received"]
             time.sleep(0.2)
         h.check(area, "the made-up messages with markup in their text were received", got >= len(XSS_TEXTS), str(got))
+    check_source_connecting(h)
+
+
+# Windows: with this option set on a listening socket before bind and listen, the system does not complete a handshake
+# until the program calls accept(), so a dial waits (a probe dial with a 1 s timeout times out, a patient dial was still
+# pending after 8 s, and it connected in 0.02 s when accept() was called: measured on Windows 11). Without it, a dial to a
+# listener whose queue is full is refused after about 2 s there, which is too short to look at. Not in the socket module.
+SO_CONDITIONAL_ACCEPT = 0x3002
+
+
+def check_source_connecting(h):
+    """A source whose first attempt is under way says "connecting", the top bar says so at once, and nothing is drawn as
+    down until the attempt has ended. The listener is set up first, so that a dial to it is held, and only then does a
+    second program start and read ACARS from it: its first dial is the held one. The check then lets the dial through
+    and waits for "connected"."""
+    area = "api"
+    port = free_port()
+    # One source only. The made-up config's other sources are really up or down, and the bar draws their words and
+    # marks beside this one's: a source that is really not connected would be taken for this one's alert.
+    text = EMPTY_CONFIG.replace("Transport: udp-listen", "Transport: tcp").replace("Port: 5550 # swapped by check.py", f"Port: {port}")
+    if f"Port: {port}" not in text or "Transport: tcp" not in text:
+        raise RuntimeError("the made-up empty config no longer reads as this check expects")
+    windows = sys.platform == "win32"
+    other = None
+    held = []
+    server = socket.socket()
+    try:
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if windows:
+            server.setsockopt(socket.SOL_SOCKET, SO_CONDITIONAL_ACCEPT, 1)
+        server.bind(("127.0.0.1", port))
+        if windows:
+            server.listen(5)
+        else:
+            # The kernel's queue alone completes a handshake, so nothing accepts. With the queue full, the kernel drops the
+            # next SYN and the dial waits.
+            server.listen(1)
+            for _ in range(100):
+                filler = socket.socket()
+                filler.settimeout(0.3)
+                try:
+                    filler.connect(("127.0.0.1", port))
+                except OSError:
+                    filler.close()
+                    break
+                held.append(filler)
+        # One probe dial decides whether a dial can be held: only a timeout is a held dial.
+        probe = socket.socket()
+        probe.settimeout(1.0)
+        try:
+            probe.connect(("127.0.0.1", port))
+            verdict = "the dial was completed at once"
+        except (socket.timeout, TimeoutError):
+            verdict = None
+        except ConnectionRefusedError:
+            verdict = "the dial was refused"
+        except OSError as err:
+            verdict = f"the dial failed: {err!r}"
+        finally:
+            probe.close()
+        h.check(area, "a dial to the listener can be held", verdict is None, verdict or "")
+        if verdict is not None:
+            return
+        other = second_harness(h, "source-connecting", text, listening=False)
+        with other.context() as (ctx, _):
+            page = ctx.new_page()
+            page.goto(other.base + "/pipeline")
+            bar = page.locator(".ui-topbar-status")
+            bar.wait_for()
+            states, connecting_seen, wrong, alerted = [], [], [], []
+            ended = False
+
+            def state_now():
+                _, body = other.api(ctx, "/api/status")
+                return next(s["state"] for s in body["sources"] if s["key"] == "ACARS")
+
+            def alert_drawn():
+                return bar.locator(".ui-bad").count() > 0 or bar.locator("use[href$='#i-alert']").count() > 0
+
+            def look():
+                nonlocal ended
+                before = state_now()
+                said = bar.inner_text()
+                drawn = alert_drawn()
+                after = state_now()
+                if before == "connecting" and after == "connecting":
+                    # The page may be a poll behind the status, so only a bar that says "connecting" counts as a sample.
+                    # The alert mark is only wrong before the first attempt has ended: a retry may draw it.
+                    if "ACARS not connected" in said or (drawn and not ended):
+                        wrong.append(said)
+                    elif said.strip().endswith("ACARS connecting"):
+                        connecting_seen.append(said)
+                # An attempt has ended once the state is connected or disconnected; a state from before the dial began is not that.
+                if before in ("connected", "disconnected"):
+                    ended = True
+                if drawn and not ended:
+                    alerted.append(said)
+                states.append(before)
+                return before
+
+            # The first dial is held: the status says connecting, and the bar must say so, in the neutral mark.
+            poll(lambda: look() == "connecting" and len(connecting_seen) >= 3, 15)
+            h.check(area, "the status said 'connecting' while the first dial was held", "connecting" in states, str(states[-5:]))
+            h.check(area, "the top bar said 'ACARS connecting' while the status said connecting", len(connecting_seen) >= 1, f"{len(connecting_seen)} samples, bar {bar.inner_text()!r}")
+            h.check(area, "the top bar never said 'not connected' nor drew the alert mark while the status said 'connecting'", not wrong and not alerted, str(wrong + alerted))
+
+            # Let the dial through. On Windows the pending dial completes at accept(). Elsewhere the queue is emptied and the
+            # dial completes at the kernel's next SYN retransmission, which can be several seconds on (up to 15 s allowed).
+            server.settimeout(0.2)
+
+            def let_through():
+                try:
+                    held.append(server.accept()[0])
+                except OSError:
+                    pass
+                return look() == "connected"
+
+            poll(let_through, 5 if windows else 15)
+            api_said = time.time()
+            bar_said = poll(lambda: re.search(r"\bACARS(, VDL2)? connected", bar.inner_text()) is not None, 3)
+            h.check(area, "the program's source connected once its listener took the dial", bool(states) and states[-1] == "connected", str(states[-5:]))
+            h.check(area, "the top bar says ACARS is connected within 3 s of the status saying so", bar_said, f"{bar.inner_text()!r} after {time.time() - api_said:.1f} s")
+    finally:
+        for sock in held:
+            sock.close()
+        server.close()
+        if other is not None:
+            other.program.stop()
 
 
 DIALOG_CONFIG = EMPTY_CONFIG + """Steps:

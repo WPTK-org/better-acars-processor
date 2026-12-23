@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -123,11 +124,26 @@ func (e *eventHub) publish(name string, v any) {
 // preview events are the jobs' to send, as their state changes.
 func (h *Host) PublishEvent(name string, v any) { h.hub.publish(name, v) }
 
-// publishStatus sends the status to the open streams.
+// publishStatus sends the status to the open streams. Reading the status and
+// sending it is one step under pubMu, for every caller (the Host's own changes
+// and the news worker alike), so an older status is never sent after a newer
+// one. A status that says what the one before said is not sent again. pubMu is
+// taken with no other lock held, and the status and the hub take theirs inside it.
 func (h *Host) publishStatus() {
-	if h.hub.listening() {
-		h.hub.publish(EventStatus, h.Status())
+	h.pubMu.Lock()
+	defer h.pubMu.Unlock()
+	if !h.hub.listening() {
+		// A page that connects later is sent the status then, so nothing is owed it.
+		h.lastPublished = nil
+		return
 	}
+	status := h.Status()
+	data, err := json.Marshal(status)
+	if err == nil && bytes.Equal(data, h.lastPublished) {
+		return
+	}
+	h.lastPublished = data
+	h.hub.publish(EventStatus, status)
 }
 
 func (h *Host) registerEvents(mux *http.ServeMux) {
@@ -149,6 +165,11 @@ func (h *Host) serveEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer h.hub.remove(client)
+	// A change that was not published (no stream was open) is not what the last
+	// send said, so a status equal to the last one sent is owed to this stream.
+	h.pubMu.Lock()
+	h.lastPublished = nil
+	h.pubMu.Unlock()
 	records, unsubscribe := h.records.Subscribe()
 	defer unsubscribe()
 

@@ -48,7 +48,9 @@ const (
 // whenever the connection fails or ends.
 func ReadTCP(ctx context.Context, name, address string, handle func([]byte)) {
 	retry(ctx, name, "disconnected, reconnecting", func() (bool, error) {
-		return ReadSession(ctx, name, address, handle)
+		received, err := ReadSession(ctx, name, address, handle)
+		SourceAttemptEnded(name)
+		return received, err
 	})
 }
 
