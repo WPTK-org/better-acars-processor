@@ -73,9 +73,9 @@ func TestFieldConditionsCompareTextAsText(t *testing.T) {
 	})
 }
 
-// The old name of the signal level is not reported when it is 0, either.
-func TestZeroSignalUnderItsOldNameMeetsNothing(t *testing.T) {
+// 0 under the old name of the signal level is a value too.
+func TestZeroSignalUnderItsOldNameIsAValue(t *testing.T) {
 	m := core.APMessage{core.ACARSProcessorPrefix + "SignalLeveldBm": 0.0}
 	testutil.CheckFilters(t, map[string]testutil.FilterCase{"old name": {Filter: filters.BuiltinFilter{Fields: []filters.FieldCondition{
-		{Field: core.ACARSProcessorPrefix + "SignalLeveldBm", Op: "lt", Value: "5", Values: nil}}}, M: m, Want: true}})
+		{Field: core.ACARSProcessorPrefix + "SignalLeveldBm", Op: "lt", Value: "5", Values: nil}}}, M: m, Want: false}})
 }

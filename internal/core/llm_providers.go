@@ -59,7 +59,11 @@ var llmProviders = map[string]llmProvider{
 			http.StatusNotFound:        "check the model's name; if no host takes all that is sent, try ReasoningEffort: omit or Temperature: -1",
 		},
 	},
-	"xai":  {url: "https://api.grok.com/v1", noEffort: true},
+	// The address of xAI's quickstart, to which docs.x.ai redirects:
+	// https://docs.grok.com/developers/quickstart. api.x.ai, the older one, is in
+	// cloudHosts too.
+	"xai": {url: "https://api.grok.com/v1", noEffort: true},
+	// https://dev.meta.ai/docs
 	"meta": {url: "https://api.meta.ai/v1", noEffort: true, refusesNone: true},
 	"deepseek": {
 		url:    "https://api.deepseek.com",

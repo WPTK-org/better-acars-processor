@@ -25,7 +25,9 @@ func TestSignalFilters(t *testing.T) {
 		"between":                 {Filter: between, M: level(-15), Want: false},
 		"outside":                 {Filter: between, M: level(-25), Want: true},
 		"no level":                {Filter: filters.BuiltinFilter{AboveSignaldB: new(-20.0)}, M: core.APMessage{}, Want: false},
-		"zero is no level":        {Filter: filters.BuiltinFilter{BelowSignaldB: new(-10.0)}, M: level(0), Want: false},
+		"zero is a level, below":  {Filter: filters.BuiltinFilter{BelowSignaldB: new(-10.0)}, M: level(0), Want: true},
+		"zero is a level, above":  {Filter: filters.BuiltinFilter{AboveSignaldB: new(-10.0)}, M: level(0), Want: false},
+		"zero, fail filtered":     {Filter: filters.BuiltinFilter{AboveSignaldB: new(-10.0), FilterOnFailure: true}, M: level(0), Want: false},
 		"no level, fail filtered": {Filter: strict, M: core.APMessage{}, Want: true},
 	})
 }

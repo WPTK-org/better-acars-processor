@@ -114,11 +114,9 @@ func TestMQTTReconnect(t *testing.T) {
 func TestMQTTBrokerDown(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})
 	address := strings.TrimPrefix(testutil.DownURL(t), "http://")
-	old := core.ShutdownContext
-	t.Cleanup(func() { core.ShutdownContext = old })
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
-	core.ShutdownContext = ctx
+	t.Cleanup(core.SetShutdown(ctx))
 	state := core.NewStore()
 	t.Cleanup(state.Close)
 	err := testutil.Send(receivers.MQTTReceiver{Broker: "mqtt://" + address, Username: "made-up", Password: "made-up-password"}, state, testutil.ReceivedMessage())

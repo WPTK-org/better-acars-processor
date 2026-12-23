@@ -253,7 +253,7 @@ func (mr MastodonReceiver) Send(_ *core.Store, d core.Delivery) (string, error) 
 	log.Debug(core.Aside("%s: calling receiver", mr.Name()))
 	if address, position := mr.MapFor(d.Message); address != "" {
 		// Its own limit, so that a slow map server cannot cost the post.
-		mapContext, done := context.WithTimeout(core.ShutdownContext, MapTimeout)
+		mapContext, done := context.WithTimeout(core.WithSendRef(core.Shutdown(), d.Ref), MapTimeout)
 		id, err := uploadMap(mapContext, mstdn, address, position)
 		done()
 		if err != nil {
@@ -262,7 +262,7 @@ func (mr MastodonReceiver) Send(_ *core.Store, d core.Delivery) (string, error) 
 			toot.MediaIDs = []mastodon.ID{id}
 		}
 	}
-	ctx, cancel := context.WithTimeout(core.ShutdownContext, 2*core.HTTPTimeout)
+	ctx, cancel := context.WithTimeout(core.WithSendRef(core.Shutdown(), d.Ref), 2*core.HTTPTimeout)
 	defer cancel()
 	post, err := mstdn.PostStatus(ctx, &toot)
 	if err != nil {
@@ -302,7 +302,7 @@ func (mr MastodonReceiver) Delete(_ *core.Store, postID string) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(core.ShutdownContext, 2*core.HTTPTimeout)
+	ctx, cancel := context.WithTimeout(core.Shutdown(), 2*core.HTTPTimeout)
 	defer cancel()
 	if err := mstdn.DeleteStatus(ctx, mastodon.ID(postID)); err != nil {
 		return fmt.Errorf("deleting failed, err: %w", core.RedactError(err))
