@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -10,11 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -24,21 +24,30 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth"
 	log "github.com/sirupsen/logrus"
 )
 
-// One client for the OpenAI-compatible /chat/completions API, which Ollama and
-// most services serve, shared by the LLM filter and annotator. Neither the radio
-// text sent to the model nor its reply is trusted.
+// One client for the language model services, shared by the LLM filter and
+// annotator. What a service is sent and how its reply is read is in llm_wire.go,
+// what differs between services in llm_providers.go, how a request is signed in
+// llm_auth.go and how it is sent in llm_send.go. Neither the radio text sent to
+// the model nor its reply is trusted.
 
 // LLMEndpoint is the model a filter or annotator asks, and how.
 type LLMEndpoint struct {
-	// Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1.
-	URL string `json:",omitempty" jsonschema:"required,example=http://127.0.0.1:11434/v1" default:"http://127.0.0.1:11434/v1"`
+	// Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta and deepseek need no URL.
+	Provider string `json:",omitempty" jsonschema:"enum=,enum=openai,enum=azure,enum=vertex,enum=gemini,enum=bedrock,enum=anthropic,enum=openrouter,enum=xai,enum=meta,enum=deepseek" default:""`
+	// Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1. Unset means the Provider's own, where it has one.
+	URL string `json:",omitempty" jsonschema:"example=http://127.0.0.1:11434/v1" default:"http://127.0.0.1:11434/v1"`
 	// Model to use, by the service's name for it.
 	Model string `json:",omitempty" jsonschema:"required,example=qwen3:8b" default:"qwen3:8b"`
+	// How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing.
+	Auth string `json:",omitempty" jsonschema:"enum=,enum=apikey,enum=tokenfile,enum=none" default:""`
 	// API key, if the service wants one.
 	APIKey string `json:",omitempty" default:""`
+	// A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
+	APIKeyFile string `json:",omitempty" default:"" path:"true"`
 	// Your criteria or instructions for the model. More detail is better.
 	UserPrompt string `json:",omitempty" jsonschema:"required" default:"Does this message talk about coffee makers or lavatories (shorthand LAV is sometimes used)?"`
 	// Replaces the built-in opening instructions, which are in the prompts folder of the source. The rules about the reply and about not trusting the message are always added.
@@ -47,9 +56,9 @@ type LLMEndpoint struct {
 	Timeout int `json:",omitempty" jsonschema:"default=10,minimum=0" default:"10"`
 	// Needed for a model that is not on this machine or a private network: accept that message text is sent there.
 	MessageTextLeavesThisMachine bool `json:",omitempty" jsonschema:"default=false" default:"false"`
-	// Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing.
+	// Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta.
 	ReasoningEffort string `json:",omitempty" jsonschema:"default=none,example=none,example=low,example=omit" default:"none"`
-	// Unset means 0, the most repeatable. -1 sends none, for services that only take their own.
+	// Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic.
 	Temperature *float64 `json:",omitempty" default:"0"`
 	// Message text is cut to this many characters. Unset means 4000.
 	MaxInputChars int `json:",omitempty" jsonschema:"default=4000,minimum=0" default:"4000"`
@@ -67,8 +76,19 @@ const (
 	LLMReplyLimit = 256 << 10
 )
 
+// baseURL is URL, or else the Provider's own.
+func (e LLMEndpoint) baseURL() string { return cmp.Or(e.URL, llmProviders[e.Provider].url) }
+
 // Set tells whether the endpoint and its prompt are set.
-func (e LLMEndpoint) Set() bool { return e.URL != "" && e.Model != "" && e.UserPrompt != "" }
+func (e LLMEndpoint) Set() bool { return e.baseURL() != "" && e.Model != "" && e.UserPrompt != "" }
+
+// ResolvePaths makes a relative APIKeyFile start at dir, the config file's
+// folder.
+func (e *LLMEndpoint) ResolvePaths(dir string) {
+	if e.APIKeyFile != "" && !filepath.IsAbs(e.APIKeyFile) {
+		e.APIKeyFile = filepath.Join(dir, e.APIKeyFile)
+	}
+}
 
 // EndpointInfo describes the endpoint settings of the module block.
 func (e LLMEndpoint) EndpointInfo(block string) ModuleInfo {
@@ -76,6 +96,9 @@ func (e LLMEndpoint) EndpointInfo(block string) ModuleInfo {
 		Block:     block,
 		Required:  []string{"URL", "Model", "UserPrompt"},
 		Addresses: []TextSetting{{"URL", e.URL}},
+	}
+	if llmProviders[e.Provider].url != "" {
+		info.Required = info.Required[1:]
 	}
 	problem := func(format string, args ...any) {
 		info.Problems = append(info.Problems, fmt.Errorf(block+": "+format, args...))
@@ -88,17 +111,34 @@ func (e LLMEndpoint) EndpointInfo(block string) ModuleInfo {
 			problem("%s: %d is negative", number.name, number.value)
 		}
 	}
-	if e.Set() && !e.MessageTextLeavesThisMachine && leavesMachine(e.URL, e.Model) {
+	// The values are not repeated: a key may be in the wrong setting.
+	if _, ok := llmProviders[e.Provider]; !ok {
+		problem("Provider is not one of %s", namesOf(llmProviders))
+	}
+	if method, ok := llmAuthMethods[e.Auth]; !ok {
+		problem("Auth is not one of %s", namesOf(llmAuthMethods))
+	} else if e.Set() {
+		if err := method.check(e); err != nil {
+			problem("%w", err)
+		}
+	}
+	if e.Set() && !e.MessageTextLeavesThisMachine && leavesMachine(e.baseURL(), e.Model) {
 		problem("this model is not on this machine or network: set MessageTextLeavesThisMachine: true to accept that message text is sent to it")
 	}
 	return info
 }
 
+// namesOf lists the values a setting takes, for a message.
+func namesOf[T any](values map[string]T) string {
+	names := slices.DeleteFunc(slices.Sorted(maps.Keys(values)), func(n string) bool { return n == "" })
+	return strings.Join(names, ", ")
+}
+
 // Services anyone would know to be elsewhere. The connection is checked too,
 // which catches every other address.
 var cloudHosts = []string{
-	"api.anthropic.com", "api.deepseek.com", "api.groq.com", "api.mistral.ai", "api.openai.com",
-	"api.together.xyz", "api.x.ai", "generativelanguage.googleapis.com", "ollama.com", "openrouter.ai",
+	"api.anthropic.com", "api.deepseek.com", "api.grok.com", "api.groq.com", "api.meta.ai", "api.mistral.ai",
+	"api.openai.com", "api.together.xyz", "api.x.ai", "generativelanguage.googleapis.com", "ollama.com", "openrouter.ai",
 }
 
 // leavesMachine tells whether an address or model name is plainly elsewhere.
@@ -174,6 +214,8 @@ type llmState struct {
 	lock    sync.Mutex
 	// By address and model.
 	breakers map[string]*LLMBreaker
+	// By the settings, so that a token is kept from one call to the next.
+	auths map[[sha256.Size]byte]llmauth.Authorizer
 }
 
 type llmKey struct{}
@@ -185,6 +227,7 @@ func LLMStateOf(s *Store) *llmState {
 			clients:  map[bool]*http.Client{false: newLLMClient(false), true: newLLMClient(true)},
 			cache:    NewReplyCache(replyCacheSize),
 			breakers: map[string]*LLMBreaker{},
+			auths:    map[[sha256.Size]byte]llmauth.Authorizer{},
 		}
 	})
 }
@@ -355,48 +398,16 @@ type LLMRequest struct {
 // ErrNotAsked is why a model was not asked, which the limits have already said.
 var ErrNotAsked = errors.New("not asked")
 
-func (q LLMRequest) body() ([]byte, error) {
-	data, err := json.Marshal(map[string]string{
-		"label":        clipText(q.Label, 8),
-		"message_text": clipText(q.Text, cmp.Or(q.Endpoint.MaxInputChars, LLMMaxInputChars)),
-	})
-	if err != nil {
-		return nil, err
-	}
-	body := map[string]any{
-		"model": q.Endpoint.Model,
-		"messages": []any{
-			map[string]string{"role": "system", "content": q.System},
-			map[string]string{"role": "user", "content": "The radio message, as data:\n" + string(data)},
-		},
-		"max_completion_tokens": cmp.Or(q.Endpoint.MaxOutputTokens, q.MaxTokens),
-		"response_format": map[string]any{
-			"type":        "json_schema",
-			"json_schema": map[string]any{"name": q.Name, "strict": true, "schema": q.Schema.json()},
-		},
-	}
-	if effort := cmp.Or(q.Endpoint.ReasoningEffort, "none"); effort != "omit" {
-		body["reasoning_effort"] = effort
-	}
-	temperature := 0.0
-	if q.Endpoint.Temperature != nil {
-		temperature = *q.Endpoint.Temperature
-	}
-	if temperature >= 0 {
-		body["temperature"] = temperature
-	}
-	return json.Marshal(body)
-}
-
 // Ask puts a question to the model and decodes the answer into out. The answer
 // is from the cache when the same was asked before.
 func (st *llmState) Ask(q LLMRequest, out any) error {
-	body, err := q.body()
+	wire := q.Endpoint.wire()
+	body, err := wire.body(q)
 	if err != nil {
 		return err
 	}
 	// The body holds the model, the prompts, the settings and the message.
-	sum := sha256.Sum256(append([]byte(q.Endpoint.URL+"\n"), body...))
+	sum := sha256.Sum256(append([]byte(wire.url(q.Endpoint)+"\n"), body...))
 	key := hex.EncodeToString(sum[:])
 	if reply, ok := st.cache.Get(key); ok {
 		LLMCacheHits.Add(1)
@@ -432,7 +443,7 @@ func (st *llmState) Call(e LLMEndpoint, body []byte, maxTokens int) (string, err
 	ctx, cancel := context.WithTimeout(Shutdown(), timeout)
 	defer cancel()
 
-	breaker := st.Breaker(e.URL + "\n" + e.Model)
+	breaker := st.Breaker(e.baseURL() + "\n" + e.Model)
 	// Before the wait for a turn, which would be for nothing. allow, which
 	// claims the trial call, comes after it.
 	if breaker.Open() {
@@ -447,35 +458,44 @@ func (st *llmState) Call(e LLMEndpoint, body []byte, maxTokens int) (string, err
 	if !breaker.Allow() {
 		return "", fmt.Errorf("%w: the service keeps failing", ErrNotAsked)
 	}
-	// A token is at least one byte, so this is the most the call can use.
-	reserved, err := ReserveLLM(int64(len(body) + maxTokens))
-	if errors.Is(err, ErrLLMCap) {
-		return "", fmt.Errorf("%w: %w", ErrNotAsked, err)
-	}
+	auth, err := st.authorizer(e)
 	if err != nil {
+		// Also ends the trial call that Allow may have claimed.
+		breaker.Failed(0)
 		return "", err
 	}
-	LLMRequests.Add(1)
-	if Settings.LLM.LogPrompts {
-		log.Info(Aside("LLM request: %s", body))
+	// Each request sent is counted on its own, a retry too. capped is why one
+	// was not.
+	var capped error
+	count := func() (func(int64, error), error) {
+		// A token is at least one byte, so this is the most the call can use.
+		reserved, err := ReserveLLM(int64(len(body) + maxTokens))
+		if errors.Is(err, ErrLLMCap) {
+			err = fmt.Errorf("%w: %w", ErrNotAsked, err)
+		}
+		if err != nil {
+			capped = err
+			return nil, err
+		}
+		LLMRequests.Add(1)
+		if Settings.LLM.LogPrompts {
+			log.Info(Aside("LLM request: %s", body))
+		}
+		return reserved.settle, nil
 	}
-	reply, tokens, err := st.post(ctx, e, body)
-	var dial *net.OpError
+	// The one call a minute to a service that keeps failing is one request.
+	again := func() bool { return !breaker.Failing() }
+	reply, err := exchange(ctx, st.clients[e.MessageTextLeavesThisMachine], auth, e, body, count, again)
 	var status *StatusError
 	var retryAfter time.Duration
-	switch {
-	case errors.As(err, &dial) && dial.Op == "dial":
-		reserved.NotSent()
-	case errors.As(err, &status):
+	if errors.As(err, &status) {
 		retryAfter = status.RetryAfter
-		reserved.refused()
-	default:
-		// After a timeout the service may still have used them.
-		reserved.Used(tokens)
 	}
 	switch {
 	case err == nil:
 		breaker.Succeeded()
+	// Nothing was sent, which says nothing about the service.
+	case capped != nil && errors.Is(err, capped):
 	// A message can bring these on by itself, so hostile ones must not stop
 	// the calls for the others.
 	case contentCaused(err):
@@ -487,11 +507,11 @@ func (st *llmState) Call(e LLMEndpoint, body []byte, maxTokens int) (string, err
 
 var (
 	errCutOff  = errors.New("the reply was cut off: raise MaxOutputTokens or switch thinking off")
-	errRefused = errors.New("the service refused to answer")
+	errRefused = errors.New("the model refused to answer, or the service's content filter stopped the reply")
 )
 
 // contentCaused tells whether a failed call may be down to what was asked: a
-// cut-off reply, or a refused request or answer.
+// cut-off or refused reply, or a refused request.
 func contentCaused(err error) bool {
 	var status *StatusError
 	if errors.As(err, &status) {
@@ -501,71 +521,6 @@ func contentCaused(err error) bool {
 		}
 	}
 	return errors.Is(err, errCutOff) || errors.Is(err, errRefused)
-}
-
-// post makes the HTTP call and returns the reply's text and the tokens the
-// service says it used. No error repeats the reply.
-func (st *llmState) post(ctx context.Context, e LLMEndpoint, body []byte) (string, int64, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(e.URL, "/")+"/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return "", 0, RedactError(err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", WebhookUserAgent)
-	if e.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+e.APIKey)
-	}
-	resp, err := st.clients[e.MessageTextLeavesThisMachine].Do(req)
-	if err != nil {
-		return "", 0, RedactError(err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		err = &StatusError{req.Method, req.URL.Host, resp.StatusCode, RetryAfterHeader(resp.Header)}
-		switch resp.StatusCode {
-		case http.StatusBadRequest:
-			err = fmt.Errorf("%w: check that the model takes structured replies, and ReasoningEffort and Temperature", err)
-		case http.StatusNotFound:
-			err = fmt.Errorf("%w: check the model's name and that URL ends in the API's base, such as /v1", err)
-		}
-		return "", 0, err
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, LLMReplyLimit+1))
-	if err != nil {
-		return "", 0, RedactError(err)
-	}
-	if len(raw) > LLMReplyLimit {
-		return "", 0, fmt.Errorf("the reply is larger than %d bytes", LLMReplyLimit)
-	}
-	if Settings.LLM.LogPrompts {
-		log.Info(Aside("LLM reply: %s", raw))
-	}
-	var reply struct {
-		Choices []struct {
-			FinishReason string `json:"finish_reason"`
-			Message      struct {
-				Content string `json:"content"`
-				Refusal string `json:"refusal"`
-			} `json:"message"`
-		} `json:"choices"`
-		Usage struct {
-			TotalTokens int64 `json:"total_tokens"`
-		} `json:"usage"`
-	}
-	if json.Unmarshal(raw, &reply) != nil || len(reply.Choices) == 0 {
-		return "", reply.Usage.TotalTokens, errors.New("the reply is not a chat completion")
-	}
-	switch reply.Choices[0].FinishReason {
-	case "length":
-		return "", reply.Usage.TotalTokens, errCutOff
-	case "content_filter":
-		return "", reply.Usage.TotalTokens, errRefused
-	}
-	// Where a structured reply is refused, this is set in place of the content.
-	if reply.Choices[0].Message.Refusal != "" {
-		return "", reply.Usage.TotalTokens, errRefused
-	}
-	return reply.Choices[0].Message.Content, reply.Usage.TotalTokens, nil
 }
 
 // LLMSystem is the one system message: the opening instructions, the user's,

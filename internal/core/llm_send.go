@@ -1,0 +1,198 @@
+package core
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net"
+	"net/http"
+	"slices"
+	"syscall"
+	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth"
+	log "github.com/sirupsen/logrus"
+)
+
+// Times a request is sent again after the service was busy or the connection
+// failed, within the call's Timeout.
+const llmRetries = 2
+
+// LLMRetryDelay is the wait before the first of them when the service asks for
+// none, doubled for each one after. Tests shorten it.
+var LLMRetryDelay = 500 * time.Millisecond
+
+// connectionError is a request that got no reply.
+type connectionError struct{ err error }
+
+func (e connectionError) Error() string { return e.err.Error() }
+func (e connectionError) Unwrap() error { return e.err }
+
+// exchange asks the service and returns the text of its reply, trying again
+// where that can help and again allows it. count is called before each request
+// is sent, and what it returns with the outcome.
+func exchange(ctx context.Context, client *http.Client, auth llmauth.Authorizer, e LLMEndpoint, body []byte,
+	count func() (func(tokens int64, err error), error), again func() bool,
+) (string, error) {
+	var (
+		last error
+		// The headers of a request whose key was refused.
+		refused http.Header
+		renewed bool
+		retries int
+	)
+	wire := e.wire()
+	for {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, wire.url(e), bytes.NewReader(body))
+		if err != nil {
+			return "", RedactError(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("User-Agent", WebhookUserAgent)
+		wire.headers(e, req.Header)
+		if err := auth.Authorize(ctx, req, body); err != nil {
+			return "", fmt.Errorf("unable to sign in: %w", err)
+		}
+		// The same key would be refused again.
+		if refused != nil && maps.EqualFunc(refused, req.Header, slices.Equal) {
+			return "", last
+		}
+		refused = nil
+		settle, err := count()
+		if err != nil {
+			return "", cmp.Or(last, err)
+		}
+		sent := req.Header.Clone()
+		reply, err := post(client, req, wire, e)
+		settle(reply.tokens, err)
+		if err == nil {
+			return reply.text, nil
+		}
+		last = err
+		var status *StatusError
+		renew := !renewed && errors.As(err, &status) && (status.Code == http.StatusUnauthorized || status.Code == http.StatusForbidden)
+		if renew {
+			auth.Invalidate(sent)
+		}
+		if !again() {
+			return "", err
+		}
+		if renew {
+			renewed, refused = true, sent
+			continue
+		}
+		wait, ok := retryWait(ctx, err, retries)
+		if !ok {
+			return "", err
+		}
+		select {
+		case <-ctx.Done():
+			return "", err
+		case <-time.After(wait):
+		}
+		retries++
+	}
+}
+
+// retryWait is how long to wait before sending again, if that may help and
+// there is time for it. A timeout is never tried again: the service may still be
+// at work.
+func retryWait(ctx context.Context, err error, retries int) (time.Duration, bool) {
+	wait := LLMRetryDelay << retries
+	var status *StatusError
+	var connection connectionError
+	var timeout net.Error
+	var operation *net.OpError
+	switch {
+	case retries >= llmRetries || ctx.Err() != nil:
+		return 0, false
+	case errors.As(err, &status):
+		switch status.Code {
+		// 529 is Anthropic's overloaded.
+		case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, 529:
+		default:
+			return 0, false
+		}
+		if status.RetryAfter > 0 {
+			wait = status.RetryAfter
+		}
+	case !errors.As(err, &connection), errors.As(err, &timeout) && timeout.Timeout(),
+		errors.Is(err, ErrLeavesMachine), errors.Is(err, ErrBlockedAddress):
+		return 0, false
+	case !errors.As(err, &operation) && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, syscall.ECONNRESET):
+		return 0, false
+	}
+	deadline, ok := ctx.Deadline()
+	return wait, !ok || time.Until(deadline) > wait
+}
+
+// llmRetryAfter reads how long the service asks to wait, in milliseconds where
+// it says so.
+func llmRetryAfter(h http.Header) time.Duration {
+	if ms := HeaderSeconds(h, "Retry-After-Ms") / 1000; ms > 0 {
+		return ms
+	}
+	return RetryAfterHeader(h)
+}
+
+// post sends req and reads the reply. No error repeats the reply's body, which
+// is not read at all for a status outside 2xx.
+func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint) (llmReply, error) {
+	resp, err := client.Do(req)
+	if err != nil {
+		return llmReply{}, connectionError{RedactError(err)}
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		status := &StatusError{req.Method, req.URL.Host, resp.StatusCode, llmRetryAfter(resp.Header)}
+		if hint := statusHint(e.Provider, resp.StatusCode); hint != "" {
+			return llmReply{}, fmt.Errorf("%w: %s", status, hint)
+		}
+		return llmReply{}, status
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, LLMReplyLimit+1))
+	if err != nil {
+		return llmReply{}, RedactError(err)
+	}
+	if len(raw) > LLMReplyLimit {
+		return llmReply{}, fmt.Errorf("the reply is larger than %d bytes", LLMReplyLimit)
+	}
+	if Settings.LLM.LogPrompts {
+		log.Info(Aside("LLM reply: %s", raw))
+	}
+	reply, err := wire.parse(raw)
+	switch {
+	case err != nil:
+	case reply.cutOff:
+		err = errCutOff
+	case reply.refused:
+		err = errRefused
+	}
+	return reply, err
+}
+
+// statusHint says what to check after a status.
+func statusHint(provider string, code int) string {
+	if hint := llmProviders[provider].hints[code]; hint != "" {
+		return hint
+	}
+	switch {
+	case code == http.StatusBadRequest:
+		return "check that the model takes structured replies, and ReasoningEffort and Temperature"
+	case code == http.StatusUnauthorized:
+		return "the service does not accept the key: check APIKey or APIKeyFile, and Provider"
+	case code == http.StatusForbidden:
+		return "check that the APIKey or APIKeyFile's owner may use this model"
+	case code == http.StatusNotFound:
+		return "check the model's name and that URL ends in the API's base, such as /v1"
+	case code == http.StatusTooManyRequests:
+		return "the service's rate or spending limit is reached"
+	case code >= 500:
+		return "the service is in trouble, which usually passes"
+	}
+	return ""
+}
