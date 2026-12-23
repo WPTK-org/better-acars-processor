@@ -217,6 +217,11 @@ func existsNew(dir, name string, already map[string]map[string]bool, kind string
 		if already[foldCase(place)][kind] {
 			continue
 		}
+		// The same file by another spelling, such as a working folder reached
+		// through a link, is the file the running config writes.
+		if real, ok := resolved(place); ok && already[foldCase(real)][kind] {
+			continue
+		}
 		if _, err := os.Stat(place); err == nil {
 			return true
 		}

@@ -130,3 +130,26 @@ func TestUncheckedNameSaysWhy(t *testing.T) {
 		t.Errorf("a file that exists: %v", err)
 	}
 }
+
+// A working folder reached through a link names the same files by another
+// spelling: the file the running config writes is no news by that one either.
+func TestWorkingFolderThroughALinkIsTheSameFile(t *testing.T) {
+	dir, _ := ownLayout(t)
+	link := filepath.Join(t.TempDir(), "link")
+	if !makeLink(t, dir, link) {
+		t.Skip("no link can be made here")
+	}
+	t.Chdir(link)
+	existingFile(t, dir, "out.jsonl")
+	existingFile(t, dir, "other.jsonl")
+	whole := "Steps:\n  - Send: {JSONLines: {Path: '" + filepath.Join(dir, "out.jsonl") + "'}}\n"
+	step := ops2(`{"op":"insertStep","index":1,"step":{"Send":{"JSONLines":{"Path":"out.jsonl"}}}}`)
+	if _, err := ApplyOpsConfirmed([]byte(whole), nil, nil, step, dir, false); err != nil {
+		t.Errorf("the file the running config writes, named from a linked working folder: %v", err)
+	}
+	// Another file that is there is still one the running config does not write.
+	step = ops2(`{"op":"insertStep","index":1,"step":{"Send":{"JSONLines":{"Path":"other.jsonl"}}}}`)
+	if index, _ := existsAt(errOf(ApplyOpsConfirmed([]byte(whole), nil, nil, step, dir, false))); index != 0 {
+		t.Errorf("another existing file from a linked working folder: op %d", index)
+	}
+}
