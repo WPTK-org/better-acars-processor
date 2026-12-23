@@ -37,10 +37,10 @@ func (a LabelAnnotator) Annotate(_ *core.Store, m core.APMessage) (core.APMessag
 	description, ok := a.Descriptions[label]
 	if !ok {
 		if description, ok = a.Descriptions[core.NormalLabel(label)]; !ok {
-			description, ok = core.LabelDescriptions[core.NormalLabel(label)]
+			description = core.LabelDescription(label)
 		}
 	}
-	if !ok {
+	if !ok && description == "" {
 		return core.APMessage{}, nil
 	}
 	added := core.FormatAsAPMessage(labelFields{description}, a.Name())

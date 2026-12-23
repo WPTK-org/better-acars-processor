@@ -2,7 +2,6 @@ package core
 
 import (
 	"fmt"
-	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -21,7 +20,7 @@ var labelDecoders = map[string]func(text string) (decoding, bool){
 
 // translated is a decoding made of a description and "Name: value" lines.
 func translated(description string, lines ...string) decoding {
-	return decoding{Translation: TranslationDone, Text: strings.Join(append([]string{description}, lines...), "\n")}
+	return decoding{Translation: TranslationDone, report: strings.TrimSuffix(description, ":"), Text: strings.Join(append([]string{description}, lines...), "\n")}
 }
 
 // Label 18: HHMMSS,tail/flight,position in degrees and minutes, then numbers.
@@ -39,14 +38,15 @@ func decodeLabel18(text string) (decoding, bool) {
 	d := translated("Position Report",
 		fmt.Sprintf("Time: %s:%s:%s UTC", m[1], m[2], m[3]),
 		"Flight: "+m[4],
-		fmt.Sprintf("Aircraft Position: %.3f %s, %.3f %s", math.Abs(position.Latitude), m[5], math.Abs(position.Longitude), m[8]))
+		"Aircraft Position: "+positionText(position.Latitude, position.Longitude))
 	d.position = position
 	return d, true
 }
 
 // degrees makes decimal degrees of a hemisphere, degrees and minutes.
 func degrees(hemisphere, whole, minutes string) float64 {
-	d, _ := strconv.ParseFloat(whole, 64)
+	// A longitude under 100 may have a space for its first digit.
+	d, _ := strconv.ParseFloat(strings.TrimSpace(whole), 64)
 	m, _ := strconv.ParseFloat(minutes, 64)
 	d += m / 60
 	if hemisphere == "S" || hemisphere == "W" {

@@ -37,15 +37,18 @@ type AirframesResult struct {
 		Level string `json:"decodeLevel"`
 	} `json:"decoder"`
 	Formatted struct {
-		Description string `json:"description"`
-		Items       []struct {
-			Type  string `json:"type"`
-			Label string `json:"label"`
-			Value any    `json:"value"`
-		} `json:"items"`
+		Description string          `json:"description"`
+		Items       []AirframesItem `json:"items"`
 	} `json:"formatted"`
 	// Values of any type, as each plugin sets them.
 	Raw map[string]any `json:"raw"`
+}
+
+// AirframesItem is one line of the decoder's words for a message.
+type AirframesItem struct {
+	Type  string `json:"type"`
+	Label string `json:"label"`
+	Value any    `json:"value"`
 }
 
 // airframesDecoder is one engine. It is not safe for two goroutines at once,
