@@ -41,6 +41,31 @@ Steps:
           {{ index . "ACARSProcessor.LLMSummary" | default "" }}
 ```
 
+## Which model
+
+Start with a small, fast model such as Claude Haiku or its equivalent from other
+providers. These jobs are short. For about 20 times the price, a larger model
+gave nearly the same verdicts and filled more of the extracted fields.
+
+One test, in December 2026: 300 real messages, of which 266 reached the model (the
+rest are automatic acknowledgements the program drops first). The filter was asked
+to keep what a person wrote or would care to read and to drop routine reports and
+position pings, and its verdicts were compared with an answer key built by a
+larger model.
+
+| Model tested | Verdicts that matched | Typical time, filter / annotator | Per 1,000 messages sent to the model, both jobs |
+|---|---|---|---|
+| Claude Haiku 5.5 | 98.1% | 1 s / 4 s | $0.53 |
+| Claude Sonnet 5.6 | 99.6% | 1 s / 4 s | $10.60 |
+| `qwen3:4b` under Ollama, on three cores of a 4-core desktop CPU, no GPU | 88.0% | 10 s / 51 s | nothing |
+
+Equivalent models from other providers are expected to do as well, but were not
+measured. Prices are those of December 2026. The local model kept many routine
+reports (29 of the 165 it should have dropped) and left most extracted fields
+empty. On hardware like that it also needs a `Timeout` far above the default 10
+seconds, and it cannot keep up with a busy receiver. A larger local model or a GPU
+was not tried.
+
 ## Trying it on saved traffic
 
 ```bash

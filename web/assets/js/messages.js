@@ -4,12 +4,12 @@
 // Radio text, tails and flights reach the page only through textContent.
 
 import { api } from "./api.js";
-import { matches, messagesView, outcomeOptions, recordRow, upsert, RECENT_CAP, differs } from "./model.js";
+import { matches, messagesView, outcomeOptions, recordRow, stepTables, upsert, RECENT_CAP, differs } from "./model.js";
 import { createLoader } from "./messagesload.js";
 import { ready } from "./shell.js";
 import { loadLabels, sourcesSentence } from "./store.js";
 import { announce, backButton, empty, filterCount, h, isPhone, notice, num, pager, removeKeepingFocus, selectRow, setParams, setZone, skeletonRows, skeletonText, table, timeEl, word, mk } from "./ui/core.js";
-import { aircraft, changeMark, firstLine, messageHead, outcomeMark, strip, traces } from "./ui/message.js";
+import { aircraft, changeMark, firstLine, messageHead, outcomeMark, setStepTables, strip, traces } from "./ui/message.js";
 
 const PAGE_SIZE = 50;
 const WAIT_MS = 1000;
@@ -396,7 +396,10 @@ async function resolveAsked() {
 const feed = createLoader({
   fetchView: async () => {
     if (!labels) labels = await loadLabels().catch(() => null);
-    return messagesView(await api.messages(), labels);
+    const answer = await api.messages();
+    // The places of the steps, for "at step N" and the trace rows. Without them the rows still show, by the running ids.
+    setStepTables(stepTables(await api.config().catch(() => null)));
+    return messagesView(answer, labels);
   },
   afterLoad: () => resolveAsked(),
   toRow: (rec) => recordRow(rec, labels),
@@ -449,6 +452,11 @@ store.on("message", (rec) => {
 // "Fetch everything again": sent on every connection and when the program dropped updates for this page.
 store.on("resync", () => {
   if (feed.loaded) load();
+});
+
+// The draft changed (another tab): its steps may have moved, so the places in the draft trace are read again.
+store.on("draft", (data) => {
+  if (feed.loaded && data) load();
 });
 
 let lastZone = null;
