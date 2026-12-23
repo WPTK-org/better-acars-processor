@@ -25,6 +25,11 @@ var (
 )
 
 func main() {
+	// The helper the web interface runs a replay in. Not a flag: it is not in
+	// the usage, and it takes nothing else.
+	if len(os.Args) == 2 && os.Args[1] == app.ChildArg {
+		os.Exit(app.ReplayChildMain())
+	}
 	app.BuildVersion, app.BuildCommit, app.BuildDate = version, commit, date
 	app.SchemaJSON = schemaJSON
 	var generateSchema, interactive, showVersion, check, askHealth, resetPassword bool

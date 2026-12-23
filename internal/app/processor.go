@@ -102,6 +102,12 @@ type pipeline struct {
 	// annotator module's options by step, which a replay checks before it uses them.
 	Lines  *Lines
 	hashes []map[string]string
+	// Set for a replay of recorded lines: what the annotators added to the line
+	// numbered seq when it was recorded. A module whose options are the same
+	// now gets that in place of a lookup, and the others are skipped.
+	recorded func(seq int64) Annotations
+	// Where a finished trace goes when there are no Records: a replay's rows.
+	OnTrace func(*core.Trace)
 	// The id of each step, from the run.
 	ids []string
 	// The trace rows of a message that reaches no step, and where each step's
@@ -117,6 +123,12 @@ func (p *pipeline) withLines(lines *Lines) {
 	if lines == nil {
 		return
 	}
+	p.hashSteps()
+}
+
+// hashSteps reads the options of the annotators once, as the recording does, so
+// that a replay can tell whether a recorded annotation was made with them.
+func (p *pipeline) hashSteps() {
 	p.hashes = make([]map[string]string, len(p.steps))
 	for i := range p.steps {
 		p.hashes[i] = map[string]string{}
@@ -207,6 +219,8 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 	trace.Begin(traceHead(message), slices.Clone(p.template))
 	if p.Records != nil {
 		trace.OnChange(p.Records.Hook(p.RunID))
+	} else if p.OnTrace != nil {
+		trace.OnChange(p.OnTrace)
 	}
 	// Registered here so that a panic in a step still ends the trace.
 	defer func() { trace.EndProcess(time.Since(start), unsent) }()
@@ -301,7 +315,13 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 				}
 			}
 			var rows []core.TraceRow
-			message.APMessage = annotate.AnnotateTraced(p.state, message.APMessage, &rows)
+			if p.recorded != nil {
+				message.APMessage, rows = p.recordedAnnotations(seq, stepNum, message.APMessage)
+				// What was recorded un-redacts the message as a lookup would.
+				annotates = annotates || len(rows) > 0
+			} else {
+				message.APMessage = annotate.AnnotateTraced(p.state, message.APMessage, &rows)
+			}
 			p.annotated(trace, stepNum, rows)
 			if p.Lines != nil && seq != 0 {
 				added = p.noteAdded(added, stepNum, rows, message.APMessage)
@@ -494,6 +514,34 @@ func (p *pipeline) annotated(trace *core.Trace, n int, rows []core.TraceRow) {
 			trace.Edit(i, func(r *core.TraceRow) { r.Result = core.ResultSkipped })
 		}
 	}
+}
+
+// recordedAnnotations adds what the annotators of step n added to the line
+// numbered seq when it was recorded, for each module whose options have not
+// changed since, and returns m and the trace rows of those modules. The
+// others get no row, so the trace says they were skipped. A module that runs
+// in a second step is recorded under its name and the step's id; that entry is
+// used when there is one, and the plain name otherwise.
+func (p *pipeline) recordedAnnotations(seq int64, n int, m core.APMessage) (core.APMessage, []core.TraceRow) {
+	by := p.recorded(seq)
+	var rows []core.TraceRow
+	for _, a := range p.steps[n-1].Annotate.Modules() {
+		if !a.Configured() {
+			continue
+		}
+		name := a.Name()
+		got, ok := by[name+"@"+p.ids[n-1]]
+		if !ok {
+			got, ok = by[name]
+		}
+		if !ok || got.Hash == "" || got.Hash != p.hashes[n-1][name] {
+			continue
+		}
+		var row core.TraceRow
+		m, row = annotators.RecordedRow(name, m, got.Fields)
+		rows = append(rows, row)
+	}
+	return m, rows
 }
 
 // noteAdded adds to by what the annotators of step n did, from rows and the
