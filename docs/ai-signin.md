@@ -43,6 +43,16 @@ program logs a warning, keeps it in memory and goes on. It tries to write it
 again while it runs and once when it stops, so make the folder writable again
 before you stop it.
 
+## From the web page
+
+The web interface's server can also sign in, show which services are signed in
+and sign out. It opens nothing on your machine: you open the address it gives.
+OpenRouter shows a code. ChatGPT and Google send the browser to an address at
+`127.0.0.1` where nothing listens, so the page does not load: copy the whole
+address from the address bar and paste it back. A sign-in waits 15 minutes and
+only the login that started it can finish it. For Gemini, save `SignIn:
+{ClientID, ClientSecret}` in the config first.
+
 ## A headless machine or Docker
 
 The browser is sent back to the program at an address of its own machine

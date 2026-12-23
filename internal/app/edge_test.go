@@ -244,6 +244,11 @@ var routeRules = []route{
 	{"POST /api/password", "session"},
 	{"GET /api/access", "session"},
 	{"POST /api/access", "session"},
+	{"POST /api/llm/test", "session"},
+	{"GET /api/llm/signin", "session"},
+	{"POST /api/llm/signin/start", "session"},
+	{"POST /api/llm/signin/finish", "session"},
+	{"POST /api/llm/signout", "session"},
 }
 
 // registeredRoutes reads the patterns the program registers on its mux from
