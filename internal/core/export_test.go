@@ -1,6 +1,9 @@
 package core
 
-import "net/http"
+import (
+	"net/http"
+	"net/url"
+)
 
 // SetRestrictFile replaces what CreatePrivateFile does to restrict the file, and
 // returns the function that puts it back.
@@ -23,6 +26,13 @@ func SetIdentityTransport(transport http.RoundTripper) (restore func()) {
 
 // NewIdentityClient is the client that asks for Entra ID tokens.
 func NewIdentityClient() *http.Client { return newIdentityClient() }
+
+// SetTokenHost lets Entra ID tokens go to host too, a made-up model service.
+func SetTokenHost(host string) (restore func()) {
+	old := azureTakesToken
+	azureTakesToken = func(u *url.URL) bool { return u.Host == host || old(u) }
+	return func() { azureTakesToken = old }
+}
 
 // BaseURL is the address an endpoint is asked at.
 func (e LLMEndpoint) BaseURL() string { return e.baseURL() }

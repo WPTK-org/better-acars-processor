@@ -65,8 +65,12 @@ az role assignment create --assignee APP_OR_IDENTITY_CLIENT_ID \
   --scope /subscriptions/SUB/resourceGroups/GROUP/providers/Microsoft.CognitiveServices/accounts/my-resource
 ```
 
-A new assignment can take some minutes to work. `URL` must be `https://` unless
-it is on your own machine or network.
+A new assignment can take some minutes to work.
+
+An Entra ID token is sent only over `https://` to Azure's own domains
+(`openai.azure.com`, `services.ai.azure.com`, `cognitiveservices.azure.com`,
+`azure-api.net`, their government and China forms and the like), whatever `URL`
+says. A gateway on a domain of your own takes an API key.
 
 ### Service principal with a client secret
 

@@ -119,6 +119,7 @@ func azureModel(t *testing.T, e core.LLMEndpoint) (string, error) {
 	testutil.LLMEnv(t, core.LLMSettings{})
 	model := testutil.FakeModel(t, `{"ok": true}`)
 	e.Provider, e.URL, e.Model = "azure", model.URL+"/openai/v1", "my-deployment"
+	t.Cleanup(core.SetTokenHost(strings.TrimPrefix(model.URL, "http://")))
 	if err := core.TestLLMEndpoint(context.Background(), e); err != nil {
 		if len(model.All()) != 0 {
 			t.Error("the model was asked without a token")
@@ -176,6 +177,7 @@ func TestAzureTokenIsKept(t *testing.T) {
 	model := testutil.FakeModel(t, testutil.Yes)
 	filter := filters.LLMFilter{LLMEndpoint: secretEndpoint("")}
 	filter.Provider, filter.URL, filter.Model, filter.UserPrompt = "azure", model.URL, "d", "x"
+	t.Cleanup(core.SetTokenHost(strings.TrimPrefix(model.URL, "http://")))
 	for i := range 3 {
 		m := testutil.ReceivedMessage()
 		filter.UserPrompt = "x" + strconv.Itoa(i)
@@ -494,19 +496,22 @@ func TestAzureAddresses(t *testing.T) {
 func TestAzureSettingProblems(t *testing.T) {
 	app := core.LLMAzure{TenantID: tenant, ClientID: "c", ClientSecret: "CANARY"}
 	local := "http://127.0.0.1:1"
+	azure := "https://r.openai.azure.com"
 	for name, tc := range map[string]struct {
 		e    core.LLMEndpoint
 		want string
 	}{
-		"a good one":         {core.LLMEndpoint{Provider: "azure", URL: local, Auth: "azure-secret", Azure: app}, ""},
-		"missing":            {core.LLMEndpoint{Provider: "azure", URL: local, Auth: "azure-secret"}, "Azure.TenantID, Azure.ClientID, Azure.ClientSecret"},
-		"no certificate":     {core.LLMEndpoint{Provider: "azure", URL: local, Auth: "azure-certificate", Azure: app}, "CertificateFile"},
-		"not azure":          {core.LLMEndpoint{Provider: "openai", URL: local, Auth: "azure-default"}, "Provider: azure"},
+		"a good one":         {core.LLMEndpoint{Provider: "azure", URL: azure, MessageTextLeavesThisMachine: true, Auth: "azure-secret", Azure: app}, ""},
+		"missing":            {core.LLMEndpoint{Provider: "azure", URL: azure, MessageTextLeavesThisMachine: true, Auth: "azure-secret"}, "Azure.TenantID, Azure.ClientID, Azure.ClientSecret"},
+		"no certificate":     {core.LLMEndpoint{Provider: "azure", URL: azure, MessageTextLeavesThisMachine: true, Auth: "azure-certificate", Azure: app}, "CertificateFile"},
+		"not azure":          {core.LLMEndpoint{Provider: "openai", URL: azure, MessageTextLeavesThisMachine: true, Auth: "azure-default"}, "Provider: azure"},
 		"settings elsewhere": {core.LLMEndpoint{URL: local, Azure: app}, "Provider: azure"},
 		"a key too":          {core.LLMEndpoint{Provider: "azure", URL: local, Auth: "azure-secret", Azure: app, APIKey: "CANARY"}, "remove APIKey"},
 		"no Auth":            {core.LLMEndpoint{Provider: "azure", URL: local, Azure: app}, "set Auth"},
 		"two identities":     {core.LLMEndpoint{Provider: "azure", URL: local, Auth: "azure-managed-identity", Azure: core.LLMAzure{ClientID: "a", ManagedIdentityResourceID: "b"}}, "not both"},
-		"in the clear":       {core.LLMEndpoint{Provider: "azure", URL: "http://model.example", Auth: "azure-default", MessageTextLeavesThisMachine: true}, "https://"},
+		"in the clear":       {core.LLMEndpoint{Provider: "azure", URL: "http://r.openai.azure.com", Auth: "azure-default", MessageTextLeavesThisMachine: true}, "https://"},
+		"Ollama's URL":       {core.LLMEndpoint{Provider: "azure", URL: "http://127.0.0.1:11434/v1", Auth: "azure-default"}, "sent nowhere else"},
+		"another host":       {core.LLMEndpoint{Provider: "azure", URL: "https://openai.azure.com.example/v1", Auth: "azure-default", MessageTextLeavesThisMachine: true}, "sent nowhere else"},
 		"two addresses":      {core.LLMEndpoint{Provider: "azure", URL: local, Azure: core.LLMAzure{ResourceName: "r"}}, "not both"},
 		"a bad name":         {core.LLMEndpoint{Provider: "azure", Azure: core.LLMAzure{ResourceName: "CANARY.example"}}, "name alone"},
 		"a bad cloud":        {core.LLMEndpoint{Provider: "azure", URL: local, Azure: core.LLMAzure{Cloud: "CANARY"}}, "Cloud"},
@@ -536,5 +541,20 @@ func TestAzureSecretsAndPaths(t *testing.T) {
 	f.ResolvePaths(dir)
 	if f.Azure.CertificateFile != filepath.Join(dir, "c.pem") || f.Azure.FederatedTokenFile != filepath.Join(dir, "t") {
 		t.Error(f.Azure)
+	}
+}
+
+// A URL left at another service's gets no token, checked config or not.
+func TestAzureTokenOnlyToAzure(t *testing.T) {
+	f := newEntra(t)
+	s := testutil.LLMEnv(t, core.LLMSettings{})
+	model := testutil.FakeModel(t, testutil.Yes)
+	filter := filters.LLMFilter{LLMEndpoint: secretEndpoint("")}
+	filter.Provider, filter.URL, filter.Model, filter.UserPrompt = "azure", model.URL+"/v1", "d", "x"
+	_, _, err := filter.Filter(s, testutil.ReceivedMessage())
+	f.lock.Lock()
+	defer f.lock.Unlock()
+	if err == nil || !strings.Contains(err.Error(), "sent nowhere else") || len(model.All()) != 0 || len(f.asked) != 0 {
+		t.Error(err, len(model.All()), len(f.asked))
 	}
 }

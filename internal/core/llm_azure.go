@@ -74,7 +74,7 @@ func init() {
 					FederatedTokenFile: a.FederatedTokenFile, Cloud: a.Cloud,
 					Scope: cmp.Or(a.Scope, azureClouds[a.Cloud].scope),
 				}, newIdentityClient())
-				return llmauth.New(llmauth.Bearer, llmauth.NewCached(token)), nil
+				return azureOnly{llmauth.New(llmauth.Bearer, llmauth.NewCached(token))}, nil
 			},
 		}
 	}
@@ -110,11 +110,31 @@ func checkAzureAuth(auth string, e LLMEndpoint) error {
 		return fmt.Errorf("with Auth: %s, remove APIKey and APIKeyFile", auth)
 	case len(missing) > 0:
 		return fmt.Errorf("with Auth: %s, set %s", auth, strings.Join(missing, ", "))
-	// A token is not sent in the clear across a network.
-	case err == nil && u.Scheme == "http" && !isLocalHost(u.Hostname()):
-		return fmt.Errorf("with Auth: %s, URL must be https://", auth)
+	// A file: URL is read before it is used, and checked again then.
+	case err == nil && u.Host != "" && !azureTakesToken(u):
+		return fmt.Errorf("with Auth: %s, %w", auth, errNotAzure)
 	}
 	return nil
+}
+
+var errNotAzure = errors.New("the address must be https:// on a domain of Azure's, such as openai.azure.com: " +
+	"an Entra ID token is sent nowhere else. A gateway on another domain takes APIKey")
+
+// azureTakesToken is whether an Entra ID token may be sent to u. It stands for
+// an identity that may reach more than this model, so a URL left at another
+// service's must not get it. Tests replace it.
+var azureTakesToken = func(u *url.URL) bool {
+	return u.Scheme == "https" && isAzureHost(strings.ToLower(strings.TrimSuffix(u.Hostname(), ".")))
+}
+
+// azureOnly signs only what goes to Azure.
+type azureOnly struct{ llmauth.Authorizer }
+
+func (a azureOnly) Authorize(ctx context.Context, req *http.Request, body []byte) error {
+	if !azureTakesToken(req.URL) {
+		return errNotAzure
+	}
+	return a.Authorizer.Authorize(ctx, req, body)
 }
 
 // azureProblems are the settings that no sign-in's own check covers.
