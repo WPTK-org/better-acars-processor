@@ -317,6 +317,10 @@ func (t *Trace) state() {
 		case ResultSent:
 			sent = true
 		case ResultFailed:
+			// A failed lookup is shown on its row; only a send that failed makes the message Failed.
+			if r.Kind != KindSend {
+				continue
+			}
 			if !failed {
 				failedStep = r.StepID
 			}

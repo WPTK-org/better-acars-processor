@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ApiError, onLogin } from "../assets/js/api.js";
 import {
-  LOADING_AFTER_MS, NO_RESTART_MS, REFUSED_RETRY_MS, STREAM_LOST_MS, conditions, createStore, fill, loadLabels, sourceDown, sourceLabel, sourceUp, sourceWords, topStatus,
+  LOADING_AFTER_MS, NO_RESTART_MS, REFUSED_RETRY_MS, STREAM_LOST_MS, conditions, createStore, fill, loadLabels, sourceDown, sourceLabel, sourceUp, sourcesSentence, sourceWords, topStatus,
 } from "../assets/js/store.js";
 
 // ---------- Test doubles ----------
@@ -578,4 +578,12 @@ test("labels: a failed fetch is tried again, then they are fetched once", async 
   assert.equal(n, 2, "the second call fetched again");
   assert.deepEqual(await loadLabels(flaky), { version: 2 });
   assert.equal(n, 2, "and the third came from the cache");
+});
+
+test("the empty state names sources as the top bar does", () => {
+  const src = (key, name, state) => ({ key, name, state });
+  assert.equal(sourcesSentence({ sources: [src("ACARS", "acars", "listening"), src("VDLM2", "vdlm2", "off")] }), "ACARS connected.");
+  assert.equal(sourcesSentence({ sources: [src("ACARS", "acars", "connected"), src("VDLM2", "vdlm2", "connected"), src("X", "feed two", "disconnected")] }), "ACARS, VDL2 connected. feed two not connected.");
+  assert.equal(sourcesSentence({ sources: [src("ACARS", "acars", "off")] }), "No source is on.");
+  assert.equal(sourcesSentence(null), "No source is on.");
 });
