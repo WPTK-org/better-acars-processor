@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -34,7 +35,9 @@ func resetRunCounters() {
 	for _, m := range []interface{ Clear() }{&Received.M, &FilteredBy.M, &core.SentTo.M, &core.SendFailures.M, &WouldSend.M, &DroppedMessages.M} {
 		m.Clear()
 	}
+	sourcesMu.Lock()
 	Sources.Clear()
+	sourcesMu.Unlock()
 	StepCounts.clear()
 	Finished.Store(0)
 	Panics.Store(0)
@@ -44,6 +47,7 @@ func resetRunCounters() {
 	core.LLMCacheHits.Store(0)
 	core.LLMFailures.Store(0)
 	core.LLMSkipped.Store(0)
+	receivers.KilledSends.Store(0)
 }
 
 // ResetRunCounters is resetRunCounters for the packages that test this one.
@@ -59,6 +63,13 @@ type SourceState struct {
 	Since time.Time
 	// When the connection in progress was made, zero without one.
 	ConnectedAt time.Time
+	// Listener is set for a source that waits for senders, which has no connection
+	// to lose: health and the connected gauge leave it out. Listening is whether
+	// it is bound now.
+	Listener  bool
+	Listening bool
+	// When the source last delivered a line, zero if it has not.
+	LastMessageAt time.Time
 	// The connection in progress has delivered a line.
 	delivered bool
 }
@@ -68,11 +79,16 @@ func (s SourceState) up() bool {
 	return s.delivered || !s.ConnectedAt.IsZero() && time.Since(s.ConnectedAt) >= StableConnection
 }
 
-// Sources holds the sourceState of each configured TCP source, by name. Each
-// has one writer, its reader.
+// Sources holds the sourceState of each configured TCP source, by name. A
+// listener source has several writers (its accept loop and one goroutine per
+// connection), so updateSource changes a state under sourcesMu.
 var Sources sync.Map
 
+var sourcesMu sync.Mutex
+
 func updateSource(name string, change func(*SourceState)) {
+	sourcesMu.Lock()
+	defer sourcesMu.Unlock()
 	old, ok := Sources.Load(name)
 	state := SourceState{Since: time.Now()}
 	if ok {
@@ -87,7 +103,17 @@ func SourceConnected(name string) {
 }
 
 func SourceDelivered(name string) {
-	updateSource(name, func(s *SourceState) { s.delivered = true })
+	updateSource(name, func(s *SourceState) { s.delivered, s.LastMessageAt = true, time.Now() })
+}
+
+// SourceListening notes that a listener is bound, and SourceNotListening that it
+// has stopped, until it tries again.
+func SourceListening(name string) {
+	updateSource(name, func(s *SourceState) { s.Listener, s.Listening, s.Since = true, true, time.Now() })
+}
+
+func SourceNotListening(name string) {
+	updateSource(name, func(s *SourceState) { s.Listening, s.Since = false, time.Now() })
 }
 
 func SourceDisconnected(name string) {

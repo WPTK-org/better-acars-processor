@@ -507,8 +507,32 @@ Steps:
             URL: http://127.0.0.1:11434/v1
             # Model to use, by the service's name for it.
             Model: qwen3:8b
-            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure.
+            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure.
             Auth: ""
+            # The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, else chat.
+            API: ""
+            # Sign-in settings for Anthropic.
+            Anthropic:
+                # For anthropicfederation: the federation rule, fdrl_...
+                FederationRuleID: ""
+                # For anthropicfederation: your organization's ID.
+                OrganizationID: ""
+                # Optional: the rule's service account, svac_...
+                ServiceAccountID: ""
+                # The workspace, wrkspc_..., needed when the rule covers more than one.
+                WorkspaceID: ""
+                # For anthropicfederation: a file that holds the JWT of your identity provider. It is read for every exchange. A relative path starts at the config file's folder.
+                IdentityTokenFile: ""
+                # For antcli: the ant profile. Unset means ant's active one.
+                Profile: ""
+            # Sign-in settings for OpenAI.
+            OpenAI:
+                # The workload identity provider's ID.
+                IdentityProviderID: ""
+                # The service account's ID.
+                ServiceAccountID: ""
+                # A file that holds the JWT of your identity provider. It is read for every exchange. A relative path starts at the config file's folder.
+                SubjectTokenFile: ""
             # API key, if the service wants one.
             APIKey: ""
             # A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
@@ -543,9 +567,9 @@ Steps:
             Timeout: 10
             # Needed for a model that is not on this machine or a private network: accept that message text is sent there.
             MessageTextLeavesThisMachine: false
-            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta.
+            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta. The Messages API takes it as the effort, and none sends nothing there.
             ReasoningEffort: none
-            # Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic.
+            # Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and the Messages API takes none at all.
             Temperature: 0
             # Message text is cut to this many characters. Unset means 4000.
             MaxInputChars: 4000
@@ -1031,8 +1055,32 @@ Steps:
             URL: http://127.0.0.1:11434/v1
             # Model to use, by the service's name for it.
             Model: qwen3:8b
-            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure.
+            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure.
             Auth: ""
+            # The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, else chat.
+            API: ""
+            # Sign-in settings for Anthropic.
+            Anthropic:
+                # For anthropicfederation: the federation rule, fdrl_...
+                FederationRuleID: ""
+                # For anthropicfederation: your organization's ID.
+                OrganizationID: ""
+                # Optional: the rule's service account, svac_...
+                ServiceAccountID: ""
+                # The workspace, wrkspc_..., needed when the rule covers more than one.
+                WorkspaceID: ""
+                # For anthropicfederation: a file that holds the JWT of your identity provider. It is read for every exchange. A relative path starts at the config file's folder.
+                IdentityTokenFile: ""
+                # For antcli: the ant profile. Unset means ant's active one.
+                Profile: ""
+            # Sign-in settings for OpenAI.
+            OpenAI:
+                # The workload identity provider's ID.
+                IdentityProviderID: ""
+                # The service account's ID.
+                ServiceAccountID: ""
+                # A file that holds the JWT of your identity provider. It is read for every exchange. A relative path starts at the config file's folder.
+                SubjectTokenFile: ""
             # API key, if the service wants one.
             APIKey: ""
             # A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
@@ -1067,9 +1115,9 @@ Steps:
             Timeout: 10
             # Needed for a model that is not on this machine or a private network: accept that message text is sent there.
             MessageTextLeavesThisMachine: false
-            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta.
+            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta. The Messages API takes it as the effort, and none sends nothing there.
             ReasoningEffort: none
-            # Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic.
+            # Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and the Messages API takes none at all.
             Temperature: 0
             # Message text is cut to this many characters. Unset means 4000.
             MaxInputChars: 4000

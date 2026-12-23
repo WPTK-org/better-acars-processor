@@ -862,7 +862,7 @@ func GetTrack(t *testing.T, path string) (int, map[string]any) {
 	w := httptest.NewRecorder()
 	dir := t.TempDir()
 	host := app.NewHost(app.HostOptions{ConfigDir: dir})
-	host.Attach(&app.Runner{Feed: &app.MessageFeed{}, Tracks: core.Settings.HTTPServer.Tracks})
+	host.Attach(&app.Runner{Tracks: core.Settings.HTTPServer.Tracks})
 	r := httptest.NewRequest(http.MethodGet, path, nil)
 	r.AddCookie(SignIn(t, host, dir))
 	host.Handler().ServeHTTP(w, r)

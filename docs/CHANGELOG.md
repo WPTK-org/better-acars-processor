@@ -27,8 +27,12 @@ All notable changes to this project are recorded here. The format follows
   ID sign-in (client secret, certificate, managed identity, workload identity
   and the default chain), government and China clouds, and clearer errors. See
   [docs/ai-azure.md](ai-azure.md). An Entra ID token is not sent to API
-  Management, which takes an API key. `APIKeyFile` and the Azure file settings
+  Management, which takes an API key. A model's `...File` settings
   refuse network share and device paths.
+- LLM `Provider: anthropic` speaks Anthropic's Messages API, and `API` chooses
+  it or chat completions elsewhere. Sign in without a lasting key with `Auth:
+  anthropicfederation`, `antcli` (the `ant` CLI's sign-in) or
+  `openaifederation`. See [docs/ai-anthropic-openai.md](ai-anthropic-openai.md).
 - Every message is marked plain language, translated or untranslated
   (`Translation`), with the translation in `TranslatedText`, from the Airframes
   decoder run inside the program.

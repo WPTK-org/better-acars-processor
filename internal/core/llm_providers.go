@@ -17,6 +17,8 @@ type llmProvider struct {
 	// Says why a request was refused, from the reply's body, none of which it
 	// repeats. nil if it cannot tell.
 	failure func(status int, body []byte) error
+	// The API spoken when API is unset, chat completions when unset.
+	api string
 	// The header an API key is sent in, a bearer token when unset.
 	keyHeader llmauth.Header
 	headers   map[string]string
@@ -43,8 +45,8 @@ var llmProviders = map[string]llmProvider{
 	"gemini":  {url: "https://generativelanguage.googleapis.com/v1beta/openai"},
 	"bedrock": {},
 	"anthropic": {
-		url: "https://api.anthropic.com/v1", noEffort: true, noTemperature: true,
-		hints: map[int]string{http.StatusBadRequest: "check that the model takes structured replies; newer models refuse a Temperature, so remove it"},
+		url: "https://api.anthropic.com/v1", api: "messages", noEffort: true, noTemperature: true,
+		hints: map[int]string{http.StatusBadRequest: "check that the model takes structured replies and the ReasoningEffort set"},
 	},
 	"openrouter": {
 		url:     "https://openrouter.ai/api/v1",

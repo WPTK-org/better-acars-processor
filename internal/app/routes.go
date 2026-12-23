@@ -1,9 +1,7 @@
 package app
 
 import (
-	"encoding/json"
 	"net/http"
-	"slices"
 )
 
 // Handler is the web server's routes, behind the edge (edge.go): the Host
@@ -17,6 +15,8 @@ func (h *Host) Handler() http.Handler {
 	h.registerRunRoutes(mux)
 	h.registerStatic(mux)
 	h.registerStatus(mux)
+	h.registerMessagesAPI(mux)
+	h.registerEvents(mux)
 	h.registerConfigAPI(mux)
 	h.registerApplyAPI(mux)
 	h.registerReplayAPI(mux)
@@ -55,25 +55,7 @@ func (h *Host) registerRunRoutes(mux *http.ServeMux) {
 		if run := h.run(); run != nil && run.Depth != nil {
 			depth = run.Depth()
 		}
-		writeMetrics(w, depth)
-	})
-	mux.HandleFunc("GET /api/messages", func(w http.ResponseWriter, _ *http.Request) {
-		recent := []json.RawMessage{}
-		if run := h.run(); run != nil && run.Feed != nil {
-			run.Feed.mu.Lock()
-			recent = append(recent, slices.Clone(run.Feed.Recent)...)
-			run.Feed.mu.Unlock()
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(recent) // the client went away
-	})
-	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
-		run := h.run()
-		if run == nil || run.Feed == nil {
-			notRunning(w)
-			return
-		}
-		serveEvents(w, r, run)
+		writeMetrics(w, depth, h.runStartedAt())
 	})
 	tracks := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {

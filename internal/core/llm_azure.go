@@ -68,9 +68,6 @@ func init() {
 			check: func(e LLMEndpoint) error { return checkAzureAuth(name, e) },
 			new: func(e LLMEndpoint, _ *http.Client) (llmauth.Authorizer, error) {
 				a := e.Azure
-				if err := checkAzureScope(a.Scope); err != nil {
-					return nil, err
-				}
 				token := llmauth.AzureToken(llmauth.AzureCredential{
 					Method: method, TenantID: a.TenantID, ClientID: a.ClientID, ResourceID: a.ManagedIdentityResourceID,
 					ClientSecret: a.ClientSecret, CertificateFile: a.CertificateFile, CertificatePassword: a.CertificatePassword,
