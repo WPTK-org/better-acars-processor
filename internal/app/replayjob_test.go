@@ -743,11 +743,27 @@ func TestPreviewGivesWayToReplay(t *testing.T) {
 		t.Fatal("no preview is waiting")
 	}
 	r.e.host.SetChildArgs("-replay-child-hang")
+	started := make(chan struct{}, 2)
+	r.e.host.OnChildStart(nil, func(*exec.Cmd, <-chan struct{}) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+	})
 	if w := r.do("POST", "/api/replay", `{"range":"all"}`); w.Code != http.StatusAccepted {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	if got := r.e.host.Status().Preview; got != nil {
 		t.Errorf("the preview was not cancelled by the replay: %v", got)
+	}
+	// Both helpers, the running config's and the draft's, are started with the
+	// arguments they were told before those are changed.
+	for range 2 {
+		select {
+		case <-started:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the replay did not start its helpers")
+		}
 	}
 	// Once it is over, the preview of the draft runs again.
 	r.e.host.SetChildArgs(app.ChildArg)

@@ -77,6 +77,8 @@ func TestReplayUnnumberableSegmentIsLeftOut(t *testing.T) {
 				t.Errorf("%s: a line of the segment that cannot be numbered: %v", name, row["seq"])
 			}
 		}
+		// The last steps of a job read the config's path, which the next env sets.
+		r.e.host.Close()
 	}
 }
 
