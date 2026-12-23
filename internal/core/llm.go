@@ -485,10 +485,13 @@ func (st *llmState) Call(e LLMEndpoint, body []byte, maxTokens int) (string, err
 	return reply, err
 }
 
-var errCutOff = errors.New("the reply was cut off: raise MaxOutputTokens or switch thinking off")
+var (
+	errCutOff  = errors.New("the reply was cut off: raise MaxOutputTokens or switch thinking off")
+	errRefused = errors.New("the service refused to answer")
+)
 
 // contentCaused tells whether a failed call may be down to what was asked: a
-// cut-off reply or a refused request.
+// cut-off reply, or a refused request or answer.
 func contentCaused(err error) bool {
 	var status *StatusError
 	if errors.As(err, &status) {
@@ -497,7 +500,7 @@ func contentCaused(err error) bool {
 			return true
 		}
 	}
-	return errors.Is(err, errCutOff)
+	return errors.Is(err, errCutOff) || errors.Is(err, errRefused)
 }
 
 // post makes the HTTP call and returns the reply's text and the tokens the
@@ -542,6 +545,7 @@ func (st *llmState) post(ctx context.Context, e LLMEndpoint, body []byte) (strin
 			FinishReason string `json:"finish_reason"`
 			Message      struct {
 				Content string `json:"content"`
+				Refusal string `json:"refusal"`
 			} `json:"message"`
 		} `json:"choices"`
 		Usage struct {
@@ -551,8 +555,15 @@ func (st *llmState) post(ctx context.Context, e LLMEndpoint, body []byte) (strin
 	if json.Unmarshal(raw, &reply) != nil || len(reply.Choices) == 0 {
 		return "", reply.Usage.TotalTokens, errors.New("the reply is not a chat completion")
 	}
-	if reply.Choices[0].FinishReason == "length" {
+	switch reply.Choices[0].FinishReason {
+	case "length":
 		return "", reply.Usage.TotalTokens, errCutOff
+	case "content_filter":
+		return "", reply.Usage.TotalTokens, errRefused
+	}
+	// Where a structured reply is refused, this is set in place of the content.
+	if reply.Choices[0].Message.Refusal != "" {
+		return "", reply.Usage.TotalTokens, errRefused
 	}
 	return reply.Choices[0].Message.Content, reply.Usage.TotalTokens, nil
 }

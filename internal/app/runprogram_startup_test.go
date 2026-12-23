@@ -57,7 +57,13 @@ func TestBadFileAddressStillServesFailedPage(t *testing.T) {
 	log.SetLevel(log.InfoLevel)
 	oldDefault := app.DefaultListen
 	t.Cleanup(func() { app.DefaultListen = oldDefault })
-	app.DefaultListen = "127.0.0.1:0"
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := free.Addr().String()
+	_ = free.Close()
+	app.DefaultListen = want
 
 	lines, exit := app.CheckBytes([]byte(content), t.TempDir(), "the config")
 	if exit != config.ExitConfig || !strings.Contains(strings.Join(lines, "\n"), "not an address") {
@@ -65,6 +71,9 @@ func TestBadFileAddressStillServesFailedPage(t *testing.T) {
 	}
 
 	address, stop := runUntilServing(t, logs)
+	if address != want {
+		t.Errorf("served on %q, want the default %q", address, want)
+	}
 	var code int
 	var text []byte
 	waitFor(t, "the failed start to show", func() bool {
@@ -79,6 +88,9 @@ func TestBadFileAddressStillServesFailedPage(t *testing.T) {
 	})
 	if code != http.StatusServiceUnavailable {
 		t.Errorf("/healthz: %d %q", code, text)
+	}
+	if !strings.Contains(string(text), "not an address") {
+		t.Errorf("/healthz does not name the refused address: %q", text)
 	}
 	if got := stop(); got != 0 {
 		t.Errorf("exit %d", got)

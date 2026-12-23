@@ -186,6 +186,19 @@ func TestCleanRemoteSeparatorsAndJoiners(t *testing.T) {
 	}
 }
 
+// Only a number is a level: a string in a hand-built field map is not.
+func TestSignalLevelReadsOnlyNumbers(t *testing.T) {
+	key := core.ACARSProcessorPrefix + "SignalLeveldB"
+	for name, c := range map[string]struct {
+		v    any
+		want bool
+	}{"float": {-3.5, true}, "int": {-3, true}, "string": {" -3 ", false}, "nil": {nil, false}, "bool": {true, false}} {
+		if _, ok := core.SignalLevel(core.APMessage{key: c.v}); ok != c.want {
+			t.Errorf("%s: ok is %t, want %t", name, ok, c.want)
+		}
+	}
+}
+
 // A signal level of 0 dB is a level, a message without one has none, and the
 // frequency is read the same way for the head and for the filters.
 func TestHeadLevelZeroIsAValue(t *testing.T) {

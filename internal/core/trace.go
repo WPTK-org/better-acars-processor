@@ -542,8 +542,7 @@ func HeadOf(m APMessage, summary *Summary, since time.Time) TraceHead {
 		Text:     GetAPMessageCommonFieldAsString(m, "MessageText"),
 		At:       since,
 	}
-	// 0 dB is a level, and no level is unknown.
-	if level, ok := m[ACARSProcessorPrefix+"SignalLeveldB"].(float64); ok {
+	if level, ok := SignalLevel(m); ok {
 		h.Level = &level
 	}
 	if mhz := FrequencyMHz(m); mhz != 0 {
@@ -564,8 +563,21 @@ func HeadOf(m APMessage, summary *Summary, since time.Time) TraceHead {
 	return h
 }
 
+// SignalLevel is the message's signal level in dB. 0 dB is a level; ok is false
+// for a message whose decoder sent none. Every reader of the level uses this.
+func SignalLevel(m APMessage) (level float64, ok bool) {
+	switch v := m[ACARSProcessorPrefix+"SignalLeveldB"].(type) {
+	case float64, int, int64, uint64:
+		// The decoders write a float; a string is not a level.
+		return ToFloat(v)
+	}
+	return 0, false
+}
+
 // FrequencyMHz is the message's frequency, or 0 if it has none. FrequencyHz is
-// an integer, which the float getter does not read.
+// an integer, which the float getter does not read. The types it reads are
+// float64 (MHz or Hz), int and int64 (Hz): decoders feed JSON, and the message
+// fields are those types. int32, uint and json.Number are not read.
 func FrequencyMHz(m APMessage) float64 {
 	if mhz := GetAPMessageCommonFieldAsFloat64(m, "FrequencyMHz"); mhz != 0.0 {
 		return mhz

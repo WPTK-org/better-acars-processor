@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -38,9 +39,36 @@ func Shutdown() context.Context {
 	return context.Background()
 }
 
-// SetShutdown makes ctx the shutdown context and returns the function that puts
-// the previous one back.
+// shutdownSets are the contexts of the runs that have set one and not yet put it
+// back, oldest first. The current one, which Shutdown reads, is the newest.
+var (
+	shutdownMu   sync.Mutex
+	shutdownSets []*context.Context
+)
+
+// SetShutdown makes ctx the shutdown context and returns the function that takes
+// it back. The restore removes only this set, so overlapping runs may end in
+// any order: the newest set that is left is current, and when none is, Shutdown
+// is never cancelled again. Calling the restore twice does no harm.
 func SetShutdown(ctx context.Context) (restore func()) {
-	previous := shutdown.Swap(&ctx)
-	return func() { shutdown.Store(previous) }
+	mine := &ctx
+	shutdownMu.Lock()
+	shutdownSets = append(shutdownSets, mine)
+	shutdown.Store(mine)
+	shutdownMu.Unlock()
+	return func() {
+		shutdownMu.Lock()
+		defer shutdownMu.Unlock()
+		for i, p := range shutdownSets {
+			if p == mine {
+				shutdownSets = append(shutdownSets[:i], shutdownSets[i+1:]...)
+				break
+			}
+		}
+		if n := len(shutdownSets); n > 0 {
+			shutdown.Store(shutdownSets[n-1])
+		} else {
+			shutdown.Store(nil)
+		}
+	}
 }
