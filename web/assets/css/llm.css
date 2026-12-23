@@ -1,6 +1,7 @@
 /* The language model controls of the step form: Test connection, the sign-in row and the sign-in dialog. Tokens only. */
 
 .ui-llm { display: grid; gap: var(--s1); margin-top: var(--s2); font-size: var(--fs-dense); line-height: var(--lh-dense); }
+.ui-llm[hidden] { display: none; }
 .ui-llm .hint:empty, .ui-llm .hint[hidden] { display: none; }
 .ui-llm-testbox .btn { justify-self: start; }
 .ui-llm-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); }

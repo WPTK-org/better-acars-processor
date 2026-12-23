@@ -73,6 +73,23 @@ no steps shows the empty state; Add step opens the picker (its filter narrows th
 program's own check lines, and a draft file the program cannot decode shows the draft banner with its lines. The form is
 audited in both themes and both sizes, where no option name may appear in the text.
 
+Check of the language model controls in the step form (`--only llm`): a program of its own over [testdata/gui/llm.yaml](../../testdata/gui/llm.yaml),
+whose first step is a filter that points at a small web server the check starts on 127.0.0.1. Which part is real and which is
+answered by the check:
+
+- Real: Test connection (a round trip from the program to that server; it answers `Connected.`, and with the server stopped the
+  program's own failure sentence), the program's limit of one test every 10 seconds (the wait is read from its 429), the draft
+  that turns the button off, and `GET /api/llm/signin`, from which the page learns which steps need a sign-in row.
+- Answered by the check, through Playwright routes, in the form `internal/app/llm_api_test.go` shows: `POST /api/llm/signin/start`,
+  `/finish`, `/api/llm/signout`, `GET /api/llm/signin/models`, and the `signedIn` and `pending` fields of the status. No real
+  provider can be reached from a check.
+
+It walks the dialog with the keyboard (focus in, Tab stays in, Escape closes and returns focus), each error beside the box, Start
+again, a ChatGPT sign-in that returns models as choices for the model field, a reload, Sign out and a pending sign-in that reopens
+at step 2; it proves that what is pasted is on no page, address, storage or console; and audits the form and the open dialog in
+light and dark at 1280 and 390 px. The browser logs every 404, 422 and 429 answer to a request the page made on purpose as a
+console error; the check leaves those out and fails on any other.
+
 ### Adding a page
 
 Write `check_<page>(h)` in check.py, add it to `PAGE_CHECKS`, and describe it here. Inside it:

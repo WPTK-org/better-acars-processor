@@ -315,11 +315,8 @@ export function createLLM(o) {
       const stepThree = h("li", { class: "ui-llm-step" }, h("strong", null, s.stepThree + "."), form);
       const [before, after] = splitTime(s.expires);
       const when = expired(current.expiresAt, Date.now()) ? h("p", { class: "ui-llm-expires" }, icon("clock"), h("span", null, s.expiredLine)) : h("p", { class: "ui-llm-expires" }, icon("clock"), h("span", null, before, timeEl(current.expiresAt, { form: "full" }), after));
-      body.replaceChildren(
-        current.notice ? h("p", { class: "ui-llm-notice" }, icon("info"), h("span", null, String(current.notice).trim())) : null,
-        h("ol", { class: "ui-llm-steps" }, stepOne, stepTwo, stepThree),
-        when,
-      );
+      const notice = current.notice ? [h("p", { class: "ui-llm-notice" }, icon("info"), h("span", null, String(current.notice).trim()))] : [];
+      body.replaceChildren(...notice, h("ol", { class: "ui-llm-steps" }, stepOne, stepTwo, stepThree), when);
 
       const fail = (e) => {
         err.replaceChildren(icon("alert"), h("span", null, e.text));

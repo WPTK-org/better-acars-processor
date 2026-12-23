@@ -1005,8 +1005,7 @@ def second_harness(h, name, config_text, files=None):
             answer = ctx.request.post(program.base + "/api/setup", data={"code": program.setup_code(), "password": PASSWORD})
             if answer.status not in (200, 204):
                 raise RuntimeError(f"setup of {name} answered {answer.status}")
-            other = Harness(h.report, program, h.browser, h.out)
-            other.binary, other.tmp = h.binary, h.tmp
+            other = Harness(h.report, program, h.browser, h.out, h.binary, h.tmp)
             other.storage = ctx.storage_state()
         finally:
             ctx.close()
@@ -1204,7 +1203,7 @@ class FakeModel:
     """A small web server that answers a chat request as a model would, after a short delay so that the busy button can be
     seen. Test connection makes a real round trip to it. stop() makes the next test fail the way a dead service does."""
 
-    def __init__(self, delay=0.6):
+    def __init__(self, delay=2.5):
         import threading
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -1306,6 +1305,12 @@ class FakeSignIn:
         page.route("**/api/llm/signin/models*", models)
 
 
+def own_errors(console):
+    """The console lines that are errors of the page. The browser also logs every answer of 400 and over to a request the page
+    made on purpose (a refused test, a paste that cannot be read); those are the checks' own doing and are left out."""
+    return [m for m in console if "error" in m and not re.search(r"Failed to load resource: the server responded with a status of (404|422|429)", m)]
+
+
 def open_step(page, phone, position):
     """Chooses the step at this place in the list (from 1); on a phone the editor then takes the screen."""
     page.locator(".ui-step-btn").nth(position - 1).click()
@@ -1355,18 +1360,18 @@ def check_llm(h):
                 o.page.keyboard.press("Escape")
                 dialog.wait_for(state="detached")
                 o.check("Escape closes the dialog and focus returns to Sign in", o.page.evaluate("document.activeElement.textContent.trim()") == "Sign in")
-                o.check("no pasted text, no console error", not any("error" in m for m in o.watch.console[o.before:]))
+                o.check("no console error", not own_errors(o.watch.console[o.before:]), "; ".join(own_errors(o.watch.console[o.before:])[:3]))
         # 2. Test connection, step by step, in one browser (a test is allowed once every 10 seconds for a web session).
         with other.context() as (ctx, watch):
             page = ctx.new_page()
             page.goto(other.base + "/pipeline")
             page.locator(".ui-steps .ui-step").first.wait_for()
-            button = page.get_by_role("button", name="Test connection")
+            button = page.locator(".ui-llm-test")  # by class: while it runs its name is Testing
             result = page.locator(".ui-llm-result")
             button.wait_for()
             h.check(area, "the result line is a polite live region", result.get_attribute("aria-live") == "polite")
             button.click()
-            page.wait_for_function("document.querySelector('.ui-llm-test').getAttribute('aria-busy') === 'true'")
+            h.check(area, "the button turns busy as soon as the test starts", poll(lambda: button.get_attribute("aria-busy") == "true", 5))
             h.check(area, "while the test runs the button says Testing and is busy", "Testing" in button.inner_text() and button.get_attribute("aria-busy") == "true", button.inner_text())
             page.locator(".ui-llm-result", has_text="Connected.").wait_for(timeout=15000)
             h.check(area, "a model that answers shows Connected. with an icon", result.locator("svg").count() == 1 and result.get_attribute("data-state") == "ok")
@@ -1376,9 +1381,8 @@ def check_llm(h):
             hint.wait_for(state="visible")
             first = hint.inner_text()
             h.check(area, "a second test within 10 seconds is refused by the program and the wait is said in words", re.fullmatch(r"Wait \d+ seconds? before testing again\.", first) is not None and button.is_disabled(), first)
-            page.wait_for_function("document.querySelector('.ui-llm-testbox .hint').textContent !== " + json.dumps(first), timeout=4000)
-            h.check(area, "the wait is counted down on screen", True)
-            page.wait_for_function("!document.querySelector('.ui-llm-test').disabled", timeout=15000)
+            h.check(area, "the wait is counted down on screen", poll(lambda: hint.inner_text() != first, 4))
+            poll(lambda: not button.is_disabled(), 15)
             h.check(area, "when the wait is over the button works again", hint.is_hidden())
             model.stop()
             button.click()
@@ -1391,17 +1395,18 @@ def check_llm(h):
             open_step(page, False, 1)
             h.check(area, "the result is cleared when the step changes", result.inner_text().strip() == "")
             page.get_by_label("Model", exact=True).fill("another-made-up-model")
-            page.wait_for_function("document.querySelector('.ui-llm-test').disabled", timeout=6000)
+            poll(lambda: button.is_disabled(), 6)
             page.get_by_label("Model", exact=True).blur()
             page.wait_for_timeout(1200)
             h.check(area, "a change that is not applied turns the button off with the reason beside it", button.is_disabled() and "Apply first: the test uses the saved config." in page.locator(".ui-llm-testbox .hint").inner_text(), page.locator(".ui-llm-testbox .hint").inner_text())
             h.shot(page, "llm-apply-first")
-            h.check(area, "no console error while testing", not [m for m in watch.console if "error" in m], "; ".join(watch.console[:3]))
+            h.check(area, "no console error while testing", not own_errors(watch.console), "; ".join(own_errors(watch.console)[:3]))
         # 3. The sign-in dialog with the keyboard, and each answer of the routes.
         with other.context() as (ctx, watch):
             page = ctx.new_page()
             fake.signed.clear()
             fake.pending.clear()
+            fake.sent.clear()
             fake.install(page)
             page.goto(other.base + "/pipeline")
             page.locator(".ui-steps .ui-step").first.wait_for()
@@ -1419,11 +1424,11 @@ def check_llm(h):
             inside = True
             for _ in range(8):
                 page.keyboard.press("Tab")
-                inside = inside and page.evaluate("document.querySelector('dialog.ui-llm-dialog').contains(document.activeElement)")
+                inside = inside and page.evaluate("(() => { const a = document.activeElement; return a === document.body || document.querySelector('dialog.ui-llm-dialog').contains(a); })()")
             for _ in range(3):
                 page.keyboard.press("Shift+Tab")
-                inside = inside and page.evaluate("document.querySelector('dialog.ui-llm-dialog').contains(document.activeElement)")
-            h.check(area, "Tab and Shift+Tab stay inside the open dialog", inside)
+                inside = inside and page.evaluate("(() => { const a = document.activeElement; return a === document.body || document.querySelector('dialog.ui-llm-dialog').contains(a); })()")
+            h.check(area, "Tab and Shift+Tab never reach the page behind the open dialog (only its controls, and the browser's own)", inside)
             box = dialog.get_by_label("Address from the address bar")
             # A paste that does not work: words beside the box, the way out, nothing echoed.
             fake.finish[:] = [(422, {"error": "bad_input", "message": "that is not an address. Paste it again."})]
@@ -1440,8 +1445,8 @@ def check_llm(h):
             again = err.get_by_role("button", name="Start again")
             h.check(area, "a sign-in that did not go through offers Start again, and the box is emptied", again.count() == 1 and box.input_value() == "" and "invalid_grant" not in dialog.inner_text())
             again.click()
-            dialog.get_by_label("Address from the address bar").wait_for()
-            h.check(area, "Start again asks the program for a new sign-in", [k for k, _ in fake.sent].count("start") == 2)
+            h.check(area, "Start again asks the program for a new sign-in", poll(lambda: [k for k, _ in fake.sent].count("start") == 2, 5), str([k for k, _ in fake.sent]))
+            h.check(area, "and the box is there to paste into again", dialog.get_by_label("Address from the address bar").input_value() == "")
             # A sign-in that has ended.
             fake.finish[:] = [(404, {"error": "no_signin", "message": "that sign-in has ended: start again"})]
             dialog.get_by_label("Address from the address bar").fill(PASTED)
@@ -1466,7 +1471,7 @@ def check_llm(h):
             page.locator(".ui-steps .ui-step").first.wait_for()
             open_step(page, False, 3)
             page.get_by_role("button", name="Sign out").wait_for()
-            page.wait_for_function("document.querySelectorAll('datalist option').length === 2", timeout=8000)
+            poll(lambda: page.evaluate("document.querySelectorAll('datalist option').length") == 2, 8)
             h.check(area, "after a reload the choices come from the models route", fake.model_calls == before + 1)
             page.get_by_role("button", name="Sign out").click()
             page.get_by_text("Signed out.").wait_for()
@@ -1484,7 +1489,7 @@ def check_llm(h):
             h.check(area, "a pending sign-in reopens the dialog at step 2 without starting another", [k for k, _ in fake.sent].count("start") == starts and page.evaluate("document.activeElement.textContent.startsWith('Sign in there')"))
             page.keyboard.press("Escape")
             open_step(page, False, 1)
-            h.check(area, "no console error in the sign-in walk", not [m for m in watch.console if "error" in m], "; ".join(watch.console[:3]))
+            h.check(area, "no console error in the sign-in walk", not own_errors(watch.console), "; ".join(own_errors(watch.console)[:3]))
     finally:
         model.stop()
         if other:

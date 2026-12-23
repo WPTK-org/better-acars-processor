@@ -26,5 +26,7 @@ Steps:
         Provider: openai
         Auth: signin
         Model: made-up-chat
+        SignIn:
+          BackgroundUse: true
         UserPrompt: Is the message about a made-up topic?
         MessageTextLeavesThisMachine: true
