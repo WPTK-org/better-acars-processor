@@ -35,7 +35,9 @@ func resetRunCounters() {
 	for _, m := range []interface{ Clear() }{&Received.M, &FilteredBy.M, &core.SentTo.M, &core.SendFailures.M, &WouldSend.M, &DroppedMessages.M} {
 		m.Clear()
 	}
+	sourcesMu.Lock()
 	Sources.Clear()
+	sourcesMu.Unlock()
 	StepCounts.clear()
 	Finished.Store(0)
 	Panics.Store(0)

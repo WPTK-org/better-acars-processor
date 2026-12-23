@@ -363,9 +363,29 @@ func TestEventsStatusTick(t *testing.T) {
 	}
 	defer host.Stop()
 	events := openStream(t, host, host.TestSession())
-	next(t, events, "status")
-	next(t, events, "status")
-	next(t, events, "status")
+	first, _ := next(t, events, "status")
+	var base app.Status
+	if err := json.Unmarshal([]byte(first.data), &base); err != nil {
+		t.Fatal(err)
+	}
+	if base.Run.State == "stopped" {
+		t.Fatalf("the first status is of a stopped run: %+v", base.Run)
+	}
+	// Nothing changed the run and no other event came between: each status
+	// after the first can only be the tick.
+	for range 2 {
+		ev, between := next(t, events, "status")
+		if len(between) != 0 {
+			t.Fatalf("events between the statuses: %+v", between)
+		}
+		var s app.Status
+		if err := json.Unmarshal([]byte(ev.data), &s); err != nil {
+			t.Fatal(err)
+		}
+		if s.Run.ID != base.Run.ID || s.Run.State != base.Run.State {
+			t.Fatalf("the run changed between statuses, so it was not a tick: %+v then %+v", base.Run, s.Run)
+		}
+	}
 
 	host.Stop()
 	for {
@@ -402,7 +422,11 @@ type slowWriter struct {
 	body     strings.Builder
 	hold     bool
 	released chan struct{}
+	once     sync.Once
 }
+
+// release lets the held write go, once however often it is called.
+func (w *slowWriter) release() { w.once.Do(func() { close(w.released) }) }
 
 func (w *slowWriter) Header() http.Header { return w.header }
 func (w *slowWriter) WriteHeader(int)     {}
@@ -451,6 +475,8 @@ func slowStream(t *testing.T) (host *app.Host, w *slowWriter, stop func()) {
 	w.hold = true
 	w.mu.Unlock()
 	return host, w, func() {
+		// A test that failed while the write was held must not hang on it.
+		w.release()
 		cancel()
 		<-done
 	}
@@ -467,7 +493,7 @@ func TestEventsResyncAfterMissedRecords(t *testing.T) {
 	for i := range 200 {
 		addRecord(host, "N0"+strconv.Itoa(i+2), core.StateSent)
 	}
-	close(w.released)
+	w.release()
 	waitFor(t, "a second resync", func() bool { return strings.Count(w.text(), "event: resync") >= 2 })
 	stop()
 	if !strings.HasPrefix(w.text(), "retry: 3000\n\n") {
@@ -486,10 +512,12 @@ func TestEventsResyncAfterMissedEvents(t *testing.T) {
 	for range 200 {
 		host.PublishEvent(app.EventPreview, struct{}{})
 	}
-	close(w.released)
+	w.release()
 	waitFor(t, "a second resync", func() bool { return strings.Count(w.text(), "event: resync") >= 2 })
 	// What was queued before the resync is dropped, not sent after it.
-	if n := strings.Count(w.text(), "event: preview"); n > 2 {
-		t.Errorf("%d preview events were sent after a miss, want the one that was being written", n)
+	// Exactly the one preview whose write was held: the 200 queued behind it
+	// are dropped, and one more is not queued after the resync.
+	if n := strings.Count(w.text(), "event: preview"); n != 1 {
+		t.Errorf("%d preview events were sent, want only the one that was being written", n)
 	}
 }

@@ -269,7 +269,10 @@ func withoutRoute(rows []core.TraceRow) []core.TraceRow {
 			return !ok
 		})
 		if len(row.Links) > 0 {
-			out[i].Links = slices.DeleteFunc(slices.Clone(row.Links), func(link string) bool { return slices.Contains(removed, link) })
+			// Unless a field that is kept holds the same value.
+			out[i].Links = slices.DeleteFunc(slices.Clone(row.Links), func(link string) bool {
+				return slices.Contains(removed, link) && !slices.ContainsFunc(out[i].Fields, func(field [2]string) bool { return field[1] == link })
+			})
 		}
 	}
 	return out
