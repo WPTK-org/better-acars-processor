@@ -35,6 +35,8 @@ func TestClaudeCloudAddresses(t *testing.T) {
 		"base":           {azure("https://my-resource.services.ai.azure.com/anthropic/", "claude-sonnet-5-6", ""), foundry},
 		"target URI":     {azure(foundry, "claude-sonnet-5-6", ""), foundry},
 		"project":        {azure("https://my-resource.services.ai.azure.com/api/projects/p", "claude-sonnet-5-6", ""), foundry},
+		"project v1":     {azure("https://my-resource.services.ai.azure.com/api/projects/p/openai/v1", "claude-sonnet-5-6", ""), foundry},
+		"project chat":   {azure("https://my-resource.services.ai.azure.com/api/projects/p/openai/v1/chat/completions", "claude-sonnet-5-6", ""), foundry},
 		"OpenAI base":    {azure("https://my-resource.services.ai.azure.com/openai/v1", "claude-sonnet-5-6", ""), foundry},
 		"gateway":        {azure("https://gateway.example/claude/v1", "claude-sonnet-5-6", ""), "https://gateway.example/claude/v1/messages"},
 		"chat by choice": {azure("https://my-resource.openai.azure.com", "claude-sonnet-5-6", "chat"), "https://my-resource.openai.azure.com/openai/v1/chat/completions"},

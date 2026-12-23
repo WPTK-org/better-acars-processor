@@ -67,8 +67,10 @@ func checkVertexClaude(e LLMEndpoint) error {
 // address of Azure's. Another path, such as a gateway's, is kept.
 func azureClaudePath(path string) string {
 	path = strings.TrimSuffix(path, "/messages")
+	// An OpenAI address of the resource or a project, maybe copied whole.
+	openai := strings.TrimSuffix(strings.TrimSuffix(path, "/chat/completions"), "/v1")
 	switch {
-	case path == "" || path == "/openai" || strings.HasPrefix(path, "/openai/") || azureProjectPath.MatchString(path):
+	case path == "" || path == "/openai" || strings.HasPrefix(path, "/openai/") || azureProjectPath.MatchString(openai):
 		return "/anthropic/v1"
 	case strings.HasSuffix(path, "/anthropic"):
 		return path + "/v1"
