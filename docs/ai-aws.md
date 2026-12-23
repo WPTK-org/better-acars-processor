@@ -18,7 +18,12 @@ Bedrock runs in AWS, so `MessageTextLeavesThisMachine: true` is needed.
 
 No `URL` is needed: it is made from the Region. The Region is `AWS.Region`, or
 the one in a `Model` that is an ARN, or `AWS_REGION`, `AWS_DEFAULT_REGION` or the
-profile's. Set `URL` only for a VPC endpoint or a proxy of your own.
+profile's. Set `URL` only for a VPC endpoint or the `bedrock-mantle` endpoint.
+
+AWS credentials, and the key in `AWS_BEARER_TOKEN_BEDROCK`, are only sent over
+https to Bedrock's own addresses (`bedrock-runtime` and `bedrock-mantle`, VPC
+endpoints included). Another `URL`, such as a proxy of your own, needs `APIKey`
+or `APIKeyFile`.
 
 ## Signing in
 

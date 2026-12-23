@@ -119,6 +119,31 @@ func bedrockHost(host string) bool {
 		(strings.HasSuffix(host, ".amazonaws.com") || strings.HasSuffix(host, ".amazonaws.com.cn") || strings.HasSuffix(host, ".api.aws"))
 }
 
+// bedrockEndpoint matches the names of Bedrock's own endpoints, VPC endpoints
+// included. Much else is under amazonaws.com that anyone can have.
+var bedrockEndpoint = regexp.MustCompile(`^(vpce-[0-9a-z-]+\.)?bedrock-(runtime|mantle)(-fips)?\.[a-z]{2,8}(-[a-z]+)+-[0-9]{1,2}(\.vpce)?\.(amazonaws\.com(\.cn)?|api\.aws)$`)
+
+// Tests set it, to stand a server of their own in for AWS.
+var awsTrustsLoopback bool
+
+// checkAWSAddress refuses to send this machine's AWS identity, or the key in
+// its environment, anywhere but to Bedrock over https, whatever URL says.
+func checkAWSAddress(base string) error {
+	u, err := url.Parse(base)
+	if err == nil && u.Scheme == "https" && u.User == nil && bedrockEndpoint.MatchString(strings.ToLower(u.Hostname())) {
+		return nil
+	}
+	if err == nil && awsTrustsLoopback {
+		if ip, ipErr := netip.ParseAddr(u.Hostname()); ipErr == nil && ip.IsLoopback() {
+			return nil
+		}
+	}
+	return errAWSAddress
+}
+
+var errAWSAddress = errors.New("AWS credentials and " + bedrockKeyVariable +
+	" are only sent to Bedrock's own https addresses: remove URL, or set APIKey for another address")
+
 // The prefixes of cross-Region inference profile ids.
 var bedrockGeographies = []string{"apac", "au", "ca", "eu", "global", "in", "jp", "us", "us-gov"}
 
@@ -199,6 +224,9 @@ func bedrockSigV4(e LLMEndpoint, client *http.Client) (llmauth.Authorizer, error
 	if region == "" {
 		return nil, errNoRegion
 	}
+	if err := checkAWSAddress(e.baseURL()); err != nil {
+		return nil, err
+	}
 	return llmauth.NewSigV4(llmauth.AWS{
 		Region: region, Profile: e.AWS.Profile,
 		AccessKeyID: e.AWS.AccessKeyID, SecretAccessKey: e.AWS.SecretAccessKey, SessionToken: e.AWS.SessionToken,
@@ -214,6 +242,9 @@ var errNoRegion = errors.New("set AWS.Region, or AWS_REGION, or a region in the 
 func bedrockAuth(e LLMEndpoint, client *http.Client) (llmauth.Authorizer, error) {
 	if e.Auth == "apikey" || e.AWS.AccessKeyID == "" && e.AWS.Profile == "" && e.AWS.RoleARN == "" {
 		if key := os.Getenv(bedrockKeyVariable); key != "" {
+			if err := checkAWSAddress(e.baseURL()); err != nil {
+				return nil, err
+			}
 			return llmauth.New(llmauth.Bearer, llmauth.Key(key)), nil
 		}
 	}
@@ -248,6 +279,13 @@ func (e LLMEndpoint) checkAWS() []error {
 	}
 	if e.Model != "" && e.awsRegion() == "" && (e.URL == "" || e.Auth == "sigv4") {
 		problems = append(problems, errNoRegion)
+	}
+	// Without a key of its own, what is sent is this machine's.
+	identity := e.Auth == "sigv4" || e.Auth != "none" && e.APIKey == "" && e.APIKeyFile == ""
+	if base := e.baseURL(); identity && base != "" {
+		if err := checkAWSAddress(base); err != nil {
+			problems = append(problems, err)
+		}
 	}
 	return problems
 }

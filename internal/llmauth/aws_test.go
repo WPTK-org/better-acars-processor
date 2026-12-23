@@ -74,5 +74,5 @@ func TestSigV4MatchesTheSDK(t *testing.T) {
 			t.Errorf("%s: signed at %s", tc.date, req.Header.Get("X-Amz-Date"))
 		}
 	}
-	signer.Invalidate()
+	signer.Invalidate(nil)
 }

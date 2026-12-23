@@ -41,6 +41,59 @@ func TestAWSCredentialClient(t *testing.T) {
 	}
 }
 
+// This machine's AWS identity goes to Bedrock over https and nowhere else,
+// whatever URL says.
+func TestAWSAddress(t *testing.T) {
+	for base, want := range map[string]bool{
+		"https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1":        true,
+		"https://bedrock-runtime-fips.us-gov-west-1.amazonaws.com":         true,
+		"https://bedrock-runtime.cn-north-1.amazonaws.com.cn":              true,
+		"https://bedrock-mantle.us-east-1.api.aws/openai/v1":               true,
+		"https://vpce-0a1-b2.bedrock-runtime.us-east-1.vpce.amazonaws.com": true,
+		"http://bedrock-runtime.us-east-1.amazonaws.com":                   false,
+		"https://bedrock-runtime.s3.amazonaws.com/x":                       false,
+		"https://bedrock.s3.us-east-1.amazonaws.com":                       false,
+		"https://bedrock-runtime.us-east-1.elb.amazonaws.com":              false,
+		"https://bedrock-runtime.us-east-1.amazonaws.com.attacker.invalid": false,
+		"https://bedrock-runtime.us-east-1.amazonaws.com@attacker.invalid": false,
+		"https://user@bedrock-runtime.us-east-1.amazonaws.com":             false,
+		"https://proxy.example.com/openai/v1":                              false,
+		"http://127.0.0.1:11434/v1":                                        false,
+		"https://localhost/openai/v1":                                      false,
+		"https://bedrock-runtime.us-east-1.amazonaws.com.":                 false,
+		"://": false,
+	} {
+		if got := checkAWSAddress(base) == nil; got != want {
+			t.Errorf("%s: %v", base, got)
+		}
+	}
+	for _, name := range []string{"AWS_REGION", "AWS_DEFAULT_REGION", "AWS_PROFILE"} {
+		t.Setenv(name, "")
+	}
+	t.Setenv(bedrockKeyVariable, "made-up")
+	const leftover = "http://127.0.0.1:11434/v1"
+	client := newLLMClient(true)
+	// The URL of the default settings, left in place.
+	for _, auth := range []string{"", "sigv4", "apikey"} {
+		e := LLMEndpoint{Provider: "bedrock", URL: leftover, Model: "made-up", Auth: auth, AWS: LLMAWS{Region: "us-east-1"}}
+		if err := errors.Join(e.checkAWS()...); !errors.Is(err, errAWSAddress) {
+			t.Errorf("%q: %v", auth, err)
+		}
+		signIn := bedrockAuth
+		if auth == "sigv4" {
+			signIn = bedrockSigV4
+		}
+		if a, err := signIn(e, client); a != nil || !errors.Is(err, errAWSAddress) {
+			t.Errorf("%q: signed in, %v", auth, err)
+		}
+	}
+	// A key set for that address is the user's to send.
+	e := LLMEndpoint{Provider: "bedrock", URL: leftover, Model: "made-up", APIKey: "made-up", AWS: LLMAWS{Region: "us-east-1"}}
+	if err := errors.Join(e.checkAWS()...); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestBedrockHosts(t *testing.T) {
 	for host, want := range map[string]bool{
 		"bedrock-runtime.us-east-1.amazonaws.com":                  true,

@@ -52,6 +52,8 @@ type SigV4 struct {
 	creds aws.CredentialsProvider
 	// What the service's clock is ahead of this one.
 	offset time.Duration
+	// When credentials were last dropped.
+	dropped time.Time
 }
 
 // NewSigV4 signs as a says, asking for credentials with client. It reads and
@@ -81,12 +83,15 @@ func (s *SigV4) Authorize(ctx context.Context, req *http.Request, body []byte) e
 }
 
 // Invalidate drops the temporary credentials, so that the next request asks for
-// new ones.
-func (s *SigV4) Invalidate() {
+// new ones. As Cached does, it drops at most once in maxBackoff: a service that
+// refuses every signature is not one to fetch credentials for on every call.
+func (s *SigV4) Invalidate(http.Header) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
-	if cache, ok := s.creds.(interface{ Invalidate() }); ok {
+	cache, ok := s.creds.(interface{ Invalidate() })
+	if ok && !s.Now().Before(s.dropped.Add(maxBackoff)) {
 		cache.Invalidate()
+		s.dropped = s.Now()
 	}
 }
 

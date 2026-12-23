@@ -47,6 +47,7 @@ func fakeAWS(t *testing.T, config string) {
 	t.Setenv("AWS_CONFIG_FILE", path)
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "none"))
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	core.TrustAWSLoopback(t)
 }
 
 const converseYes = `{"output":{"message":{"role":"assistant","content":[` +
