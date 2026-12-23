@@ -106,8 +106,8 @@ var (
 	llmPossibly         = []string{"IF", "MAY", "MIGHT", "COULD", "POSSIBLE", "POSSIBLY"}
 )
 
-// The two automatic reports whose fields are known. Each holds an arrival time
-// as HHMMSS, which elsewhere cannot be told from a day and time.
+// The automatic reports whose fields are known. An arrival time in one is HHMMSS
+// or ends in N, which elsewhere cannot be told from a day and time.
 var (
 	// The last two fields: the arrival time and the destination.
 	llmPositionReport = regexp.MustCompile(`^\s*POSN [^\n]*,\s*([0-9]{6}),\s*([A-Z]{4})\s*$`)
@@ -115,13 +115,29 @@ var (
 	llmProgressDestination = regexp.MustCompile(`^\s*PRG/.*?DT([A-Z]{3,4}),`)
 	// After it: runway, fuel, arrival time.
 	llmProgressReport = regexp.MustCompile(`^\s*PRG/.*?DT[A-Z]{3,4},\s*[0-9]{2}[LRCO]?,\s*[0-9]+,\s*([0-9]{6})\b`)
+	// Label 14: the destination and arrival time follow three yes or no fields.
+	llmStatusReport = regexp.MustCompile(`^\s*[0-9],[^,]*,[^,]*,[YN],[YN],[YN],([A-Z]{4}),([0-9]{6}),`)
+	// Day and time, day and origin, destination, and at times the arrival.
+	llmDatedHeader = regexp.MustCompile(`^\s*[0-9]{6} [0-9]{2}([A-Z]{3}) ([A-Z]{3})\b(?: ([0-9]{4})N[A-Z]?[ \t]*(?:\r?\n|$))?`)
+	// The destination after AD or DS, and after OS at the start.
+	llmDestinationField = regexp.MustCompile(`/(?:AD|DS) ([A-Z]{4})\b|^\s*OS ([A-Z]{4})\s*/`)
 )
 
-// reportFields are the destination and arrival time, as HHMM, of a known report.
-func reportFields(message string) (destination, arrival string) {
+// reportFields are the origin, destination and arrival time, as HHMM, of a known
+// report.
+func reportFields(message string) (origin, destination, arrival string) {
 	message = strings.ToUpper(message)
 	if m := llmPositionReport.FindStringSubmatch(message); m != nil {
-		return m[2], m[1][:4]
+		return "", m[2], m[1][:4]
+	}
+	if m := llmStatusReport.FindStringSubmatch(message); m != nil {
+		return "", m[1], m[2][:4]
+	}
+	if m := llmDatedHeader.FindStringSubmatch(message); m != nil {
+		return m[1], m[2], m[3]
+	}
+	if m := llmDestinationField.FindStringSubmatch(message); m != nil {
+		destination = m[1] + m[2]
 	}
 	if m := llmProgressReport.FindStringSubmatch(message); m != nil {
 		arrival = m[1][:4]
@@ -129,7 +145,7 @@ func reportFields(message string) (destination, arrival string) {
 	if m := llmProgressDestination.FindStringSubmatch(message); m != nil {
 		destination = m[1]
 	}
-	return destination, arrival
+	return "", destination, arrival
 }
 
 // markedAirport returns value in upper case if a word of marks comes just before
@@ -170,7 +186,7 @@ func routePair(from, to, text string) bool {
 		}
 	}
 	head := strings.Join(lines, "")
-	together := regexp.MustCompile("^(?:[A-Z]{0,4}[0-9]+[A-Z]?)?[0-9]*" + from + to + "[0-9]*$")
+	together := regexp.MustCompile("^(?:[A-Z]{0,4}[0-9]+[A-Z]{0,2}[0-9]*)?" + from + to + "[0-9]*$")
 	fields := regexp.MustCompile("(?m)(?:^|,)[ \t]*" + from + "[ \t]*,[ \t]*" + to + "[ \t]*(?:,|\r?$)")
 	// In order: a dispatch or position report header, a message number and
 	// airports, a TRP line, an FMS request and a flight plan's release line.
@@ -227,12 +243,16 @@ func (a *LLMAnswer) Clean(message string) {
 	a.Translation = core.CleanReply(a.Translation, core.LLMMaxInputChars, true)
 	e := &a.Extracted
 	said := wordsOf(message)
-	destination, arrival := reportFields(message)
+	origin, destination, arrival := reportFields(message)
 	from, to := strings.ToUpper(strings.TrimSpace(e.Origin)), strings.ToUpper(strings.TrimSpace(e.Destination))
 	if routePair(from, to, message) {
 		e.Origin, e.Destination = from, to
 	} else {
-		e.Origin = markedAirport(e.Origin, said, llmOriginMarks, llmDestinationMarks)
+		if origin != "" && from == origin {
+			e.Origin = origin
+		} else {
+			e.Origin = markedAirport(e.Origin, said, llmOriginMarks, llmDestinationMarks)
+		}
 		e.Destination = statedDestination(e.Destination, said, destination)
 	}
 	e.Runway = stated(e.Runway, llmRunway, said, runwayWord)

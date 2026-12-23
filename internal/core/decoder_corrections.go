@@ -1,0 +1,136 @@
+package core
+
+import (
+	"fmt"
+	"math"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// What the Airframes decoder reads wrong, by the name of the part of it that
+// does. Each was checked against where the aircraft was, or against other
+// messages of the same flight. A value that cannot be mended is taken out, as
+// none is better than a wrong one.
+var airframesCorrections = map[string]func(text string, r *AirframesResult){
+	"label-20-pos": func(text string, r *AirframesResult) { r.positionInMinutes(label20Position, text) },
+	"label-4a":     func(text string, r *AirframesResult) { r.positionInMinutes(label4APosition, text) },
+	"label-80": func(text string, r *AirframesResult) {
+		r.positionInMinutes(label80Position, text)
+		r.positionInDegrees(text)
+	},
+	// Flight segment changes: it gives the day and time, which is read as hours,
+	// minutes and seconds, and a temperature far too warm for the air outside.
+	"label-4a-01": func(_ string, r *AirframesResult) {
+		r.remove("message_timestamp", "Message Timestamp")
+		r.relabel("Outside Air Temperature (C)", "Total Air Temperature (C)")
+		delete(r.Raw, "outside_air_temperature")
+	},
+	// The digits after ALT are no altitude: some would be 290,000 feet.
+	"label-16-autpos": func(_ string, r *AirframesResult) { r.remove("altitude", "Altitude") },
+	// A gate, sent to an aircraft on its way to the airport named.
+	"label-hx": func(_ string, r *AirframesResult) {
+		if code, ok := r.Raw["departure_icao"]; ok {
+			r.Raw["arrival_icao"] = code
+			delete(r.Raw, "departure_icao")
+			r.relabel("Origin", "Destination")
+		}
+	},
+	// A request for takeoff data names the runway to take off from.
+	"label-5z-slash": func(text string, r *AirframesResult) {
+		if runway, ok := r.Raw["arrival_runway"]; ok && strings.HasPrefix(text, "/B3 TO DATA REQ") {
+			r.Raw["departure_runway"] = runway
+			delete(r.Raw, "arrival_runway")
+			r.relabel("Arrival Runway", "Departure Runway")
+		}
+	},
+	// Takeoff data for several runways: the first is not yet the one in use.
+	"arinc-702": func(_ string, r *AirframesResult) {
+		if runways, _ := r.Raw["takeoff_runways"].([]any); len(runways) > 1 {
+			r.remove("departure_runway", "Departure Runway")
+		}
+	},
+	// The weather at the airport, for landing there.
+	"label-10-ldr": func(_ string, r *AirframesResult) {
+		delete(r.Raw, "outside_air_temperature")
+		delete(r.Raw, "wind_direction")
+	},
+}
+
+// Positions as degrees, minutes and tenths of a minute without a point, which
+// are read as thousandths of a degree.
+const minutesPosition = `([NS])(\d{2})(\d{3}) ?([EW])([ \d]\d{2})(\d{3})`
+
+var (
+	label20Position = regexp.MustCompile(`^POS` + minutesPosition)
+	label4APosition = regexp.MustCompile(`^` + minutesPosition)
+	label80Position = regexp.MustCompile(`/POS ?` + minutesPosition)
+	// Label 80 also gives decimal degrees, which are read as degrees and minutes.
+	decimalPosition = regexp.MustCompile(`/POS ([NS]) ?(\d{1,2}\.\d{3}) ?([EW]) ?(\d{1,3}\.\d{3})(?:/|\s|$)`)
+)
+
+func (r *AirframesResult) positionInMinutes(form *regexp.Regexp, text string) {
+	m := form.FindStringSubmatch(text)
+	if m == nil || r.Raw["position"] == nil {
+		return
+	}
+	// 60 minutes or more are none.
+	if m[3] >= "600" || m[6] >= "600" {
+		r.remove("position", "Aircraft Position")
+		return
+	}
+	tenths := func(s string) string { return s[:2] + "." + s[2:] }
+	r.setPosition(degrees(m[1], m[2], tenths(m[3])), degrees(m[4], m[5], tenths(m[6])))
+}
+
+func (r *AirframesResult) positionInDegrees(text string) {
+	m := decimalPosition.FindStringSubmatch(text)
+	if m == nil || r.Raw["position"] == nil {
+		return
+	}
+	latitude, _ := strconv.ParseFloat(m[2], 64)
+	longitude, _ := strconv.ParseFloat(m[4], 64)
+	if m[1] == "S" {
+		latitude = -latitude
+	}
+	if m[3] == "W" {
+		longitude = -longitude
+	}
+	r.setPosition(latitude, longitude)
+}
+
+func (r *AirframesResult) setPosition(latitude, longitude float64) {
+	r.Raw["position"] = map[string]any{"latitude": latitude, "longitude": longitude}
+	for i := range r.Formatted.Items {
+		if r.Formatted.Items[i].Label == "Aircraft Position" {
+			r.Formatted.Items[i].Value = positionText(latitude, longitude)
+		}
+	}
+}
+
+// positionText writes a position as the Airframes decoder does.
+func positionText(latitude, longitude float64) string {
+	hemispheres := [2]string{"N", "E"}
+	if latitude < 0 {
+		hemispheres[0] = "S"
+	}
+	if longitude < 0 {
+		hemispheres[1] = "W"
+	}
+	return fmt.Sprintf("%.3f %s, %.3f %s", math.Abs(latitude), hemispheres[0], math.Abs(longitude), hemispheres[1])
+}
+
+// remove takes out a value and the line that says it.
+func (r *AirframesResult) remove(name, label string) {
+	delete(r.Raw, name)
+	r.Formatted.Items = slices.DeleteFunc(r.Formatted.Items, func(i AirframesItem) bool { return i.Label == label })
+}
+
+func (r *AirframesResult) relabel(from, to string) {
+	for i := range r.Formatted.Items {
+		if r.Formatted.Items[i].Label == from {
+			r.Formatted.Items[i].Label = to
+		}
+	}
+}

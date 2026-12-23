@@ -17,7 +17,7 @@ func (a ACARSMessage) Name() string {
 func (a ACARSMessage) GetDefaultFields() APMessage {
 	example := 0.0
 	m := WithoutOldNames(ACARSMessage{SignaldBm: &example}.AllFields())
-	AddPosition(m, examplePosition)
+	addExampleFacts(m)
 	return m
 }
 

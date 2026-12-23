@@ -63,6 +63,12 @@ All notable changes to this project are recorded here. The format follows
 - CPDLC and ADS-C are read into words, and `Kind` says which.
 - Positions from message text and ADS-C in the `Decoded...` fields, used by
   `StaticMap` when no annotator gave a position.
+- What else a message says, as fields: `ReportType`, `ETA`, `AlternateAirport`,
+  `DepartureRunway`, `ArrivalRunway`, `OutsideAirTemperatureC`,
+  `WindDirectionDegrees` and `WindSpeedKnots`. See
+  [Decoding](configuration.md#decoding).
+- `LabelDescription` for many more labels, and the label groups `group:position`
+  and `group:weather`. `group:atc` has every air traffic control label.
 - The `Kinds` filter.
 - The `Geofence` filter: named circles and polygons, inside, outside, enter and
   exit.
