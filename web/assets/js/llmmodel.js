@@ -41,39 +41,17 @@ export function testGate(o, words) {
   return { disabled: false, kind: "", reason: "" };
 }
 
-// The causes a failed test's line can be told from. The program's line names a system error ("dial tcp ...") or an HTTP
-// status; only these patterns are read from it, the words shown come from labels.json. A 404 alone is not a cause: a wrong
-// base path answers it too, so it counts as "model" only when the line also names the model (see causeOf).
-const CAUSES = [
-  ["unreachable", /dial tcp|no such host|connection refused|network is unreachable|no route to host|lookup |connection reset|server misbehaving|tls:|certificate/i],
-  ["timeout", /deadline exceeded|timed out|timeout|did not answer in time/i],
-  ["notSignedIn", /not signed in/i],
-  ["refused", /\b(401|403)\b|unauthori[sz]ed|forbidden|invalid[ _-]?(api[ _-]?)?key|incorrect api key|authentication|permission denied|access denied/i],
-  ["model", /model[^.]*(not found|does not exist|not known|unknown|not supported)|no such model|unknown model|model_not_found/i],
-];
-
 /**
- * Which known cause a line of the program names ("unreachable", "timeout", "notSignedIn", "refused", "model"), or "".
- * model is the name of the model the step asks for: a 404 whose line names it is "model", any other 404 is not told.
+ * What a test's answer says: { ok, text, detail }. A model that does not answer is a result (ok false). The program names
+ * the cause as a code ("cause" in its answer); a known one is put in plain words, the cause and then the way out, and the
+ * program's line goes under it as detail. With no cause the words are generic and the line is the detail.
+ * causes: labels.causes, the sentences the trace's send tries use too.
  */
-export function causeOf(message, model) {
-  const m = typeof message === "string" ? message : "";
-  for (const [cause, re] of CAUSES) if (re.test(m)) return cause;
-  const name = typeof model === "string" ? model.trim().toLowerCase() : "";
-  if (/\b404\b/.test(m) && name && m.toLowerCase().includes(name)) return "model";
-  return "";
-}
-
-/**
- * What a test's answer says: { ok, text, detail }. A model that does not answer is a result (ok false). A known cause is
- * put in plain words, the cause and then the way out, and the program's line goes under it as detail; with no known cause
- * the words are generic and the line is the detail. model: the model name of the saved step, to read a 404 by.
- */
-export function testResult(reply, words, model) {
+export function testResult(reply, words, causes) {
   if (reply && reply.ok === true) return { ok: true, text: words.test.connected, detail: "" };
   const message = reply && typeof reply.message === "string" ? reply.message.trim() : "";
-  const cause = causeOf(message, model);
-  return { ok: false, text: cause ? words.test.causes[cause] : words.test.failed, detail: message };
+  const sentence = reply && typeof reply.cause === "string" && causes ? causes[reply.cause] : "";
+  return { ok: false, text: sentence || words.test.failed, detail: message };
 }
 
 /** The sentence for a test that was refused or did not finish: { text, detail, wait } (wait is seconds, for a 429). */

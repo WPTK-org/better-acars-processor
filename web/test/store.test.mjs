@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ApiError, onLogin } from "../assets/js/api.js";
 import {
-  LOADING_AFTER_MS, NO_RESTART_MS, REFUSED_RETRY_MS, STREAM_LOST_MS, conditions, createStore, fill, loadLabels, sourceDown, sourceLabel, sourceUp, sourcesSentence, sourceWords, topStatus,
+  LOADING_AFTER_MS, NO_RESTART_MS, REFUSED_RETRY_MS, STREAM_LOST_MS, conditions, configHasSource, createStore, fill, loadLabels, sourceDown, sourceLabel, sourceUp, sourcesSentence, sourceWords, topStatus,
 } from "../assets/js/store.js";
 
 // ---------- Test doubles ----------
@@ -590,4 +590,16 @@ test("the empty state names sources as the top bar does", () => {
   assert.equal(sourcesSentence({ sources: [src("ACARS", "acars", "connected"), src("VDLM2", "vdlm2", "connected"), src("X", "feed two", "disconnected")] }), "ACARS, VDL2 connected. feed two not connected.");
   assert.equal(sourcesSentence({ sources: [src("ACARS", "acars", "off")] }), "No source is on.");
   assert.equal(sourcesSentence(null), "No source is on.");
+});
+
+test("configHasSource follows the program's rule for a source that is on: a port, and an address or a listening transport", () => {
+  const eff = (hub) => ({ ACARSProcessorSettings: { ACARSHub: hub } });
+  const off = { Host: "", Port: 0, Transport: "" };
+  assert.equal(configHasSource(null), false);
+  assert.equal(configHasSource(eff({ ACARS: off, VDLM2: off, Additional: [] })), false);
+  assert.equal(configHasSource(eff({ ACARS: { Host: "feeder.example.test", Port: 15550, Transport: "" }, VDLM2: off })), true);
+  assert.equal(configHasSource(eff({ ACARS: { Host: "feeder.example.test", Port: 0, Transport: "tcp" }, VDLM2: off })), false, "no port, no source");
+  assert.equal(configHasSource(eff({ ACARS: off, VDLM2: { Host: "", Port: 5555, Transport: "udp-listen" } })), true, "a listener needs no address");
+  assert.equal(configHasSource(eff({ ACARS: off, VDLM2: { Host: "", Port: 5555, Transport: "tcp" } })), false, "a port alone does not connect");
+  assert.equal(configHasSource(eff({ ACARS: off, VDLM2: off, Additional: [{ Tag: "IMSL", Host: "feeder.example.test", Port: 15557 }] })), true);
 });

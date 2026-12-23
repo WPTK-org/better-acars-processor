@@ -16,6 +16,12 @@ export function destination(search) {
   return path === "/login" ? "/pipeline" : next;
 }
 
+/** The document's title with its first part replaced by the heading: "Log in · name" becomes "Set a password · name". */
+export function pageTitle(title, heading) {
+  const at = title.indexOf(" · ");
+  return at < 0 ? heading : heading + title.slice(at);
+}
+
 /** The button's words: its action, or "Please wait" while a request is out, so a button that is off always says why. */
 export function buttonText(words, kind, busy) {
   if (busy) return words.buttons.busy;
@@ -115,6 +121,8 @@ async function main() {
     // Not shown and not in the tab order: it tells a password manager which account the password belongs to.
     const account = h("input", accountAttrs());
     const form = h("form", { class: "login-form", novalidate: true }, account, f.code, f.pw, f.again, summary, h("div", { class: "login-actions" }, button));
+    // The tab's name follows the heading: a first start is "Set a password", not "Log in".
+    document.title = pageTitle(document.title, setup ? words.title.setup : words.title.login);
     draw(h("h1", { id: "title", tabindex: "-1" }, setup ? words.title.setup : words.title.login), h("p", null, setup ? words.intro.setup : words.intro.login), form);
 
     // aria-disabled, not disabled: a disabled button drops keyboard focus to the page when it is pressed with Space.

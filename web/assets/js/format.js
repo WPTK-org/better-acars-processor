@@ -18,6 +18,18 @@ export function exact(n) {
   return m[1] + m[2].replace(/\B(?=(\d{3})+$)/g, ",") + (m[3] || "");
 }
 
+/** A measured number to one place, with a real minus sign: -14.900023 becomes "\u221214.9". Not a number: "". */
+export function tenths(n) {
+  if (typeof n !== "number" && typeof n !== "string") return "";
+  const v = Number(n);
+  if (n === "" || !Number.isFinite(v)) return "";
+  const s = Math.abs(v).toFixed(1);
+  return (v < 0 && Number(s) !== 0 ? "\u2212" : "") + s;
+}
+
+/** A time zone's name as a person reads it: "America/New_York" as "America/New York". */
+export const zoneText = (z) => String(z || "UTC").replace(/_/g, " ");
+
 /** The end of a sentence that gives a reason: ": the folder cannot be written." A full stop the reason has is not doubled. */
 export function becauseOf(reason) {
   const r = String(reason || "").trim().replace(/[.\s]+$/, "");

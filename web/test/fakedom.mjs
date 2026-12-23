@@ -102,6 +102,10 @@ class Node {
     if (on) this.attrs.set(k, "");
     else this.attrs.delete(k);
   }
+  // No selector is understood: the elements a test needs are found by walking children.
+  querySelectorAll() {
+    return [];
+  }
   addEventListener(name, fn) {
     (this.listeners[name] ||= []).push(fn);
   }

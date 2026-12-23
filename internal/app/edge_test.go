@@ -194,7 +194,7 @@ func TestTrustedOriginForProxy(t *testing.T) {
 	e, cookie := signedInEnv(t)
 	post := func() *httptest.ResponseRecorder {
 		// A proxy that rewrites Host: the browser's Origin is the public name.
-		return e.do("POST", "/api/access", nil, withCookie(cookie), onHost("127.0.0.1:15580"), withHeader("Origin", "https://tunnel.example"))
+		return e.do("POST", "/api/access", nil, withCookie(onPort(cookie, "15580")), onHost("127.0.0.1:15580"), withHeader("Origin", "https://tunnel.example"))
 	}
 	if w := post(); w.Code != 403 {
 		t.Fatalf("before the name is allowed: %d", w.Code)
@@ -205,7 +205,7 @@ func TestTrustedOriginForProxy(t *testing.T) {
 		t.Errorf("after: %d %s", w.Code, w.Body)
 	}
 	// Only the names on the list.
-	w := e.do("POST", "/api/access", nil, withCookie(cookie), onHost("127.0.0.1:15580"), withHeader("Origin", "https://evil.example"))
+	w := e.do("POST", "/api/access", nil, withCookie(onPort(cookie, "15580")), onHost("127.0.0.1:15580"), withHeader("Origin", "https://evil.example"))
 	if w.Code != 403 {
 		t.Errorf("another origin: %d", w.Code)
 	}

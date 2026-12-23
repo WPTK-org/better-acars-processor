@@ -195,7 +195,7 @@ Steps:
       MQTT: {Broker: "mqtt://broker.invalid:1883", Username: bap, Password: canary-mqtt}
       Apprise: {URL: "http://apprise.invalid/", ConfigKey: canary-key}
       Webhook:
-        URL: https://canary-webhook.invalid/path
+        URL: https://hooks.example.invalid/canary-webhook
         Headers: [{Name: X-Key, Value: canary-header-one}, {Name: X-Other, Value: canary-header-two}]
   - Send:
       Apprise: {URLs: ["discord://canary-apprise-one", "discord://canary-apprise-two"]}
@@ -656,7 +656,7 @@ func TestDraftEvent(t *testing.T) {
 	t.Cleanup(func() { core.ConfigFilePath = old })
 	core.ConfigFilePath = filepath.Join(dir, "config.yaml")
 	host.SetRunning([]byte(draftConfig))
-	cookie := host.TestSession()
+	cookie := host.TestSessionAt(host.Addr())
 	events := openStream(t, host, cookie)
 	post := func(method, path, body, ifMatch string) int {
 		req, err := http.NewRequest(method, "http://"+host.Addr()+path, strings.NewReader(body))
@@ -719,5 +719,26 @@ func TestDraftReadOnly(t *testing.T) {
 	}
 	if d.draftText() != "" {
 		t.Error("a draft was written")
+	}
+}
+
+// A stored address says where it points and nothing else of it: the made-up user, password, path, query and fragment of
+// the running config's address, and of the draft's, are in no answer, and the host is.
+func TestStoredAddressShowsOnlyItsHostInTheAnswers(t *testing.T) {
+	parts := []string{"canary-user", "canary-pass", "canary-path", "canary-query", "canary-fragment"}
+	d := newDraftEnv(t, "Steps:\n  - Send:\n      Webhook:\n        URL: 'https://canary-user:canary-pass@hooks.example.test/canary-path?k=canary-query#canary-fragment'\n")
+	changed := "http://canary-user:canary-pass@drafts.example.test:8443/canary-path?k=canary-query#canary-fragment"
+	w := d.ops(`[{"op":"set","path":["Steps",0,"Send","Webhook","URL"],"value":"` + changed + `"}]`)
+	wantStatus(t, w, http.StatusOK)
+	config, _ := getConfig(t, d.e, d.cookie)
+	for name, body := range map[string]string{"POST /api/draft/ops": w.Body.String(), "GET /api/config": config} {
+		for _, part := range parts {
+			if strings.Contains(body, part) {
+				t.Errorf("%s holds %s", name, part)
+			}
+		}
+	}
+	if !strings.Contains(config, `"host":"https://hooks.example.test"`) || !strings.Contains(config, `"host":"http://drafts.example.test:8443"`) {
+		t.Errorf("the hosts are not in the config answer: %s", config)
 	}
 }
