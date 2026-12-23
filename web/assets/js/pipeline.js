@@ -255,14 +255,10 @@ function onOps(e) {
       return;
     }
   } else if (field.sendsto && !same(value, field.value)) {
-    const secrets = blockSecrets(field).filter((p) => {
+    // Only a secret that is stored (shown as "Set") has to be entered again, and not the one being typed now.
+    const stored = blockSecrets(field).filter((p) => {
       const w = ui.ed.fieldFor(p);
-      return w && w.demand && !w.hasAttribute("data-demanded");
-    });
-    // Only a secret that is stored (shown as "Set") has to be entered again.
-    const stored = secrets.filter((p) => {
-      const w = ui.ed.fieldFor(p);
-      return w.querySelector(".ui-secret-state");
+      return pathKey(p) !== key && w && w.demand && !w.hasAttribute("data-demanded") && w.querySelector(".ui-secret-state");
     });
     if (stored.length) {
       startHold(ops, stored);
