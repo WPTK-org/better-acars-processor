@@ -3012,7 +3012,8 @@
         },
         "IdentityTokenFile": {
           "type": "string",
-          "description": "For anthropicfederation: a file that holds the JWT of your identity provider. It is read for every exchange. A relative path starts at the config file's folder."
+          "description": "For anthropicfederation: a file that holds the JWT of your identity provider. It is read for every exchange. A relative path starts at the config file's folder.",
+          "x-path": true
         },
         "Profile": {
           "type": "string",
@@ -3178,7 +3179,8 @@
         },
         "SubjectTokenFile": {
           "type": "string",
-          "description": "A file that holds the JWT of your identity provider. It is read for every exchange. A relative path starts at the config file's folder."
+          "description": "A file that holds the JWT of your identity provider. It is read for every exchange. A relative path starts at the config file's folder.",
+          "x-path": true
         }
       },
       "additionalProperties": false,
