@@ -218,12 +218,12 @@ func (a *LLMAzure) resolvePaths(dir string) {
 
 // Secrets are the settings that may be file:PATH and are never logged.
 func (e *LLMEndpoint) Secrets() []SecretSetting {
-	return []SecretSetting{
+	return append([]SecretSetting{
 		{Name: "URL", Value: &e.URL}, {Name: "APIKey", Value: &e.APIKey},
 		{Name: "Azure.ClientSecret", Value: &e.Azure.ClientSecret},
 		{Name: "Azure.CertificatePassword", Value: &e.Azure.CertificatePassword},
 		{Name: "SignIn: ClientSecret", Value: &e.SignIn.ClientSecret},
-	}
+	}, e.AWS.Secrets()...)
 }
 
 var azureHints = map[int]string{

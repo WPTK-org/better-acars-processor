@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -14,6 +15,9 @@ import (
 // ResolvePaths has seen, as a loaded config's have.
 func TestLLMEndpoint(ctx context.Context, e LLMEndpoint) error {
 	switch {
+	case e.baseURL() == "" && e.Provider == "bedrock":
+		_, err := e.region()
+		return fmt.Errorf("LLM: %w", err)
 	case e.baseURL() == "":
 		return errors.New("LLM: URL is not set")
 	case !IsWebAddress(e.baseURL()):

@@ -66,7 +66,13 @@ func TestLLMProviderRequests(t *testing.T) {
 		"openclaw":   {"Authorization", "Bearer made-up-key", "temperature max_completion_tokens"},
 	} {
 		t.Run(provider, func(t *testing.T) {
-			got, body := sentBody(t, func(f *filters.LLMFilter) { f.Provider = provider })
+			got, body := sentBody(t, func(f *filters.LLMFilter) {
+				f.Provider = provider
+				// The kind of model Bedrock serves through chat completions.
+				if provider == "bedrock" {
+					f.Model = "openai.gpt-oss-20b-1:0"
+				}
+			})
 			path := "/v1/chat/completions"
 			if provider == "anthropic" {
 				path = "/v1/messages"

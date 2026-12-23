@@ -3,6 +3,7 @@ package core
 import (
 	"net/http"
 	neturl "net/url"
+	"testing"
 )
 
 // SetRestrictFile replaces what CreatePrivateFile does to restrict the file, and
@@ -89,3 +90,10 @@ func ResponsesReply(stream string) (text string, tokens int64, cutOff, refused b
 
 // Settle counts a reservation whose request failed with err.
 func Settle(r *reservation, err error) { r.settle(0, err) }
+
+// TrustAWSLoopback lets AWS credentials go to a test's own server.
+func TrustAWSLoopback(t *testing.T) {
+	old := awsTrustsLoopback
+	awsTrustsLoopback = true
+	t.Cleanup(func() { awsTrustsLoopback = old })
+}
