@@ -183,13 +183,28 @@ func addedRow(module string, began time.Time, have map[string]any, m core.APMess
 		}
 	}
 	slices.Sort(added)
+	// A renamed field is carried under its old name too, for one release. The
+	// row lists the name to use, and the old one only when it came by itself.
+	var old map[string]bool
+	for now, before := range core.RenamedFields {
+		if _, ok := m[now]; ok {
+			if old == nil {
+				old = map[string]bool{}
+			}
+			old[before] = true
+		}
+	}
 	for _, key := range added {
+		if old[key] {
+			continue
+		}
 		value := core.AsText(m[key])
 		row.Fields = append(row.Fields, [2]string{key, core.CleanRemoteText(value)})
 		// From the whole value: a link cut short goes nowhere.
 		if strings.HasPrefix(value, "http://") || strings.HasPrefix(value, "https://") {
 			// One that cleaning changed, or that holds a space, is not one address.
-			if link, ok := core.CleanRemoteLink(value); ok && link == value && !strings.ContainsFunc(value, unicode.IsSpace) {
+			// An address given under two names is one link.
+			if link, ok := core.CleanRemoteLink(value); ok && link == value && !strings.ContainsFunc(value, unicode.IsSpace) && !slices.Contains(row.Links, link) {
 				row.Links = append(row.Links, link)
 			}
 		}
