@@ -112,7 +112,7 @@ func CheckKeys(config []byte) (decode []byte, warnings []string, err error) {
 		return config, nil, nil
 	}
 	budget := 100_000
-	root := expandAliases(document.Content[0], &budget)
+	root := expandAliases(document.Content[0], &budget, false)
 	if root == nil {
 		return config, nil, errors.New("the keys cannot be checked: the config expands to too many values, use fewer anchors")
 	}
@@ -256,20 +256,8 @@ func keepPlainScalars(n *yaml.Node) {
 // settings lists the keys a struct type takes, with their types.
 func settings(t reflect.Type) map[string]reflect.Type {
 	found := map[string]reflect.Type{}
-	for i := range t.NumField() {
-		field := t.Field(i)
-		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
-		switch {
-		case name == "-" || !field.IsExported():
-		case field.Anonymous && name == "" && field.Type.Kind() == reflect.Struct:
-			for key, keyType := range settings(field.Type) {
-				found[key] = keyType
-			}
-		case name == "":
-			found[field.Name] = field.Type
-		default:
-			found[name] = field.Type
-		}
+	for _, m := range members(t, "") {
+		found[m.Name] = m.Field.Type
 	}
 	return found
 }
@@ -290,8 +278,9 @@ func (c *keyCheck) walk(n *yaml.Node, t reflect.Type, path string) {
 
 // expandAliases copies n, putting a copy of what it names in place of every
 // alias, so that a key can be renamed in one place and not in another. It gives
-// up, returning nil, on a tree that grows past budget nodes.
-func expandAliases(n *yaml.Node, budget *int) *yaml.Node {
+// up, returning nil, on a tree that grows past budget nodes. The decoder has no
+// use for comments, so they are kept only when comments says so.
+func expandAliases(n *yaml.Node, budget *int, comments bool) *yaml.Node {
 	for n.Kind == yaml.AliasNode {
 		n = n.Alias
 	}
@@ -301,11 +290,12 @@ func expandAliases(n *yaml.Node, budget *int) *yaml.Node {
 	}
 	copied := *n
 	copied.Anchor = ""
-	// The decoder has no use for them, and they need not survive being moved.
-	copied.HeadComment, copied.LineComment, copied.FootComment = "", "", ""
+	if !comments {
+		copied.HeadComment, copied.LineComment, copied.FootComment = "", "", ""
+	}
 	copied.Content = make([]*yaml.Node, len(n.Content))
 	for i, child := range n.Content {
-		if copied.Content[i] = expandAliases(child, budget); copied.Content[i] == nil {
+		if copied.Content[i] = expandAliases(child, budget, comments); copied.Content[i] == nil {
 			return nil
 		}
 	}
@@ -384,6 +374,12 @@ func StepWarnings(c Config) (warnings []string) {
 	for _, group := range c.moduleGroups() {
 		for _, m := range group.modules {
 			info := m.Info()
+			// Said once, however many steps ask.
+			if w, ok := m.(interface{ EndpointWarning() string }); ok {
+				if warning := w.EndpointWarning(); warning != "" && !slices.Contains(warnings, warning) {
+					warnings = append(warnings, warning)
+				}
+			}
 			if p, ok := m.(interface{ PointlessAllow() bool }); ok && p.PointlessAllow() {
 				warnings = append(warnings, fmt.Sprintf("%s: %s: AllowUnredactedPublic does nothing without Public: true", group.name, info.Block))
 			}

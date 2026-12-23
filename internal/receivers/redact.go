@@ -26,7 +26,7 @@ type RedactStep struct {
 	// What happens to the tail code, flight number and ICAO address: remove (the default), or hash, which puts the same made-up value for the same aircraft.
 	Identifiers string `json:",omitempty" jsonschema:"default=remove,enum=remove,enum=hash" default:"remove"`
 	// Secret for hash, at least 16 characters, so that the values cannot be worked out from the list of aircraft. May be file:PATH.
-	Salt string `json:",omitempty"`
+	Salt string `json:",omitempty" secret:"true"`
 	// What happens to the message text: mask (the default) hides what looks personal, remove drops it all. Masking is a best effort and does not find every name.
 	Text string `json:",omitempty" jsonschema:"default=mask,enum=mask,enum=remove" default:"mask"`
 	// Regular expressions of your own to mask in the text.
