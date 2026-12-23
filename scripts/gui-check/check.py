@@ -997,7 +997,7 @@ def second_harness(h, name, config_text, files=None):
             answer = ctx.request.post(program.base + "/api/setup", data={"code": program.setup_code(), "password": PASSWORD})
             if answer.status not in (200, 204):
                 raise RuntimeError(f"setup of {name} answered {answer.status}")
-            other = Harness(h.report, program, h.browser, h.out)
+            other = Harness(h.report, program, h.browser, h.out, h.binary, h.tmp)
             other.binary, other.tmp = h.binary, h.tmp
             other.storage = ctx.storage_state()
         finally:
@@ -1292,11 +1292,15 @@ def check_settings(h):
             route.fulfill(response=real, json={**real.json(), "readOnly": {"reason": "the config folder cannot be written"}})
 
         page.route("**/api/status", read_only)
+        # The event stream also carries the status, and it would put the real one back: it is cut for the few seconds this takes.
+        page.route("**/api/events", lambda route: route.abort())
         page.reload()
         page.wait_for_selector("#set-access")
-        h.check(area, "a config that cannot be changed says why and turns the fields off", "the config folder cannot be written" in page.locator(".s-state").inner_text() and page.get_by_label("Messages queued").is_disabled())
+        shown = poll(lambda: "the config folder cannot be written" in page.locator(".s-state").inner_text() and page.get_by_label("Messages queued").is_disabled(), 10)
+        h.check(area, "a config that cannot be changed says why and turns the fields off", shown, page.locator(".s-state").inner_text())
         h.shot(page, "settings-readonly")
         page.unroute("**/api/status")
+        page.unroute("**/api/events")
     # A program of its own: a secret setting, the time zone through Apply, the refusal to remove this host, the password.
     other = second_harness(h, "settings-db", SETTINGS_CONFIG)
     try:
@@ -1330,7 +1334,7 @@ def check_settings(h):
             h.check(area, "Apply takes the draft", bool(applied and applied.get("apply")), str(applied))
             ok = poll(lambda: other.api(ctx, "/api/status")[1].get("timezone") == "America/Chicago", 40)
             h.check(area, "after Apply the program runs in the new zone", ok)
-            page.wait_for_function("document.querySelector('.ui-zone-now') && /CST/.test(document.querySelector('.ui-zone-now').textContent)", timeout=15000)
+            h.check(area, "after Apply the Time now line shows the new zone", poll(lambda: "CST" in page.locator(".ui-zone-now").inner_text(), 15))
             now = page.locator(".ui-zone-now").inner_text()
             h.check(area, "after Apply every time on the page follows it, with UTC in brackets", "CST" in now and re.search(r"\([^)]*\d\d:\d\d:\d\d UTC\)", now) is not None, now)
             h.check(area, "after Apply the page has no draft left and the zone is the running one", draft_changes(other, ctx) == [] and "Current:" in page.locator("#set-time").inner_text())
@@ -1375,7 +1379,7 @@ def check_settings(h):
             box.fill("1234")
             other.program.stop()
             page.locator(".ui-topbar-status", has_text="Program not answering").wait_for(timeout=20000)
-            page.wait_for_function("document.querySelector('.s-fields').disabled", timeout=5000)
+            poll(lambda: page.locator(".s-fields").is_disabled(), 5)
             h.check(area, "when the program stops answering the fields are off and what was typed is kept", box.is_disabled() and box.input_value() == "1234" and "not answering" in page.locator(".s-state").inner_text())
             h.shot(page, "settings-offline")
     finally:
@@ -1525,6 +1529,9 @@ PAGE_CHECKS = {
     "login": check_login,
     "api": check_api,
     "pipeline": check_pipeline,
+    "replay": check_replay,
+    "messages": check_messages,
+    "settings": check_settings,
     "refused": check_refused,
     "offline": check_offline,
 }

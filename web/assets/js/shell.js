@@ -302,8 +302,16 @@ export function mount(page, options = {}) {
     words = loaded;
     draw(store.getState());
   }, () => {});
+  // A page script runs once a session is known: without one it would ask for its data, be refused, and leave an error in
+  // the console of a page that is about to go to the login.
+  let released = false;
+  store.subscribe((state) => {
+    if (!released && state.session === "in") {
+      released = true;
+      resolveReady(shell);
+    }
+  });
   const result = store.start();
-  resolveReady(shell);
   return result;
 }
 
