@@ -1,12 +1,14 @@
 package llmauth
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 
@@ -16,8 +18,10 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/credentials/ssocreds"
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
+	"github.com/aws/aws-sdk-go-v2/feature/ec2/imds"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/aws/smithy-go"
+	"github.com/aws/smithy-go/logging"
 )
 
 // The name Amazon Bedrock is signed for.
@@ -35,7 +39,9 @@ type DateReader interface{ ReadDate(date string) }
 // credential_process included), web identity, and the container's or machine's
 // role.
 type AWS struct {
-	Region, Profile                            string
+	Region, Profile string
+	// The name requests are signed for, bedrock when unset.
+	Service                                    string
 	AccessKeyID, SecretAccessKey, SessionToken string
 	// A role to assume with that identity.
 	RoleARN, ExternalID string
@@ -48,13 +54,18 @@ type SigV4 struct {
 	aws    AWS
 	client *http.Client
 
-	lock  sync.Mutex
-	creds aws.CredentialsProvider
+	lock sync.Mutex
+	// What was loaded from the settings, the environment and the files, nil
+	// until the next request loads it.
+	creds *loaded
 	// What the service's clock is ahead of this one.
 	offset time.Duration
 	// When credentials were last dropped.
 	dropped time.Time
 }
+
+// A provider is held by pointer, so that one can be told from another.
+type loaded struct{ provider aws.CredentialsProvider }
 
 // NewSigV4 signs as a says, asking for credentials with client. It reads and
 // connects to nothing until the first request.
@@ -64,33 +75,41 @@ func NewSigV4(a AWS, client *http.Client) *SigV4 {
 
 // Authorize signs req, whose body is body.
 func (s *SigV4) Authorize(ctx context.Context, req *http.Request, body []byte) error {
-	provider, err := s.provider(ctx)
+	current, err := s.load(ctx)
 	if err != nil {
 		return awsError(err)
 	}
-	creds, err := provider.Retrieve(ctx)
+	creds, err := current.provider.Retrieve(ctx)
 	if err != nil {
+		// A fetch that is only late goes on, and the next request gets it.
+		if ctx.Err() == nil {
+			s.lock.Lock()
+			if s.creds == current {
+				s.creds = nil
+			}
+			s.lock.Unlock()
+		}
 		return awsError(err)
 	}
 	s.lock.Lock()
 	at := s.Now().Add(s.offset)
 	s.lock.Unlock()
 	sum := sha256.Sum256(body)
-	if err := v4.NewSigner().SignHTTP(ctx, creds, req, hex.EncodeToString(sum[:]), bedrockService, s.aws.Region, at); err != nil {
+	if err := v4.NewSigner().SignHTTP(ctx, creds, req, hex.EncodeToString(sum[:]), cmp.Or(s.aws.Service, bedrockService), s.aws.Region, at); err != nil {
 		return errors.New("unable to sign the request for AWS")
 	}
 	return nil
 }
 
-// Invalidate drops the temporary credentials, so that the next request asks for
-// new ones. As Cached does, it drops at most once in maxBackoff: a service that
-// refuses every signature is not one to fetch credentials for on every call.
+// Invalidate drops what was loaded, so that the next request reads the files
+// again and asks for new credentials. As Cached does, it drops at most once in
+// maxBackoff: a service that refuses every signature is not one to fetch
+// credentials for on every call.
 func (s *SigV4) Invalidate(http.Header) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
-	cache, ok := s.creds.(interface{ Invalidate() })
-	if ok && !s.Now().Before(s.dropped.Add(maxBackoff)) {
-		cache.Invalidate()
+	if s.creds != nil && !s.Now().Before(s.dropped.Add(maxBackoff)) {
+		s.creds = nil
 		s.dropped = s.Now()
 	}
 }
@@ -109,15 +128,51 @@ func (s *SigV4) ReadDate(date string) {
 	}
 }
 
-// provider is loaded once. A failure is not kept, so that a profile that is put
-// right is used.
-func (s *SigV4) provider(ctx context.Context) (aws.CredentialsProvider, error) {
-	s.lock.Lock()
-	defer s.lock.Unlock()
-	if s.creds != nil {
-		return s.creds, nil
+// LoadProfile reads a profile from the shared config and credentials files and
+// nothing else. No name means AWS_PROFILE, or the default profile.
+func LoadProfile(ctx context.Context, name string) (config.SharedConfig, error) {
+	env, err := config.NewEnvConfig()
+	if err != nil {
+		return config.SharedConfig{}, err
 	}
-	options := []func(*config.LoadOptions) error{config.WithRegion(s.aws.Region), config.WithHTTPClient(s.client)}
+	return config.LoadSharedConfigProfile(ctx, cmp.Or(name, env.SharedConfigProfile, "default"),
+		func(o *config.LoadSharedConfigOptions) {
+			if env.SharedConfigFile != "" {
+				o.ConfigFiles = []string{env.SharedConfigFile}
+			}
+			if env.SharedCredentialsFile != "" {
+				o.CredentialsFiles = []string{env.SharedCredentialsFile}
+			}
+			o.Logger = logging.Nop{}
+		})
+}
+
+// otherProfile tells whether a profile was chosen that does not ask for the
+// machine's own role, which the SDK would fall back to if the profile gave no
+// credentials.
+func (s *SigV4) otherProfile(ctx context.Context) bool {
+	name := cmp.Or(s.aws.Profile, os.Getenv("AWS_PROFILE"), os.Getenv("AWS_DEFAULT_PROFILE"))
+	if name == "" {
+		return false
+	}
+	profile, err := LoadProfile(ctx, name)
+	if err != nil {
+		// Loading the config reports it.
+		return false
+	}
+	source := &profile
+	for source.Source != nil {
+		source = source.Source
+	}
+	return source.CredentialSource != "Ec2InstanceMetadata"
+}
+
+func (s *SigV4) loadOptions(ctx context.Context) []func(*config.LoadOptions) error {
+	options := []func(*config.LoadOptions) error{
+		config.WithRegion(s.aws.Region), config.WithHTTPClient(s.client),
+		// The SDK writes to stderr, and its words can name accounts and roles.
+		config.WithLogger(logging.Nop{}),
+	}
 	if s.aws.Profile != "" {
 		options = append(options, config.WithSharedConfigProfile(s.aws.Profile))
 	}
@@ -125,13 +180,26 @@ func (s *SigV4) provider(ctx context.Context) (aws.CredentialsProvider, error) {
 		options = append(options, config.WithCredentialsProvider(
 			credentials.NewStaticCredentialsProvider(s.aws.AccessKeyID, s.aws.SecretAccessKey, s.aws.SessionToken)))
 	}
-	loaded, err := config.LoadDefaultConfig(ctx, options...)
+	if s.otherProfile(ctx) {
+		options = append(options, config.WithEC2IMDSClientEnableState(imds.ClientDisabled))
+	}
+	return options
+}
+
+// load is kept until a request fails to get credentials or has them refused.
+func (s *SigV4) load(ctx context.Context) (*loaded, error) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	if s.creds != nil {
+		return s.creds, nil
+	}
+	cfg, err := config.LoadDefaultConfig(ctx, s.loadOptions(ctx)...)
 	if err != nil {
 		return nil, err
 	}
-	creds := loaded.Credentials
+	creds := cfg.Credentials
 	if s.aws.RoleARN != "" {
-		creds = aws.NewCredentialsCache(stscreds.NewAssumeRoleProvider(sts.NewFromConfig(loaded), s.aws.RoleARN,
+		creds = aws.NewCredentialsCache(stscreds.NewAssumeRoleProvider(sts.NewFromConfig(cfg), s.aws.RoleARN,
 			func(o *stscreds.AssumeRoleOptions) {
 				o.RoleSessionName = "better-acars-processor"
 				if s.aws.ExternalID != "" {
@@ -142,8 +210,8 @@ func (s *SigV4) provider(ctx context.Context) (aws.CredentialsProvider, error) {
 	if creds == nil {
 		return nil, errors.New("no credentials")
 	}
-	s.creds = creds
-	return creds, nil
+	s.creds = &loaded{creds}
+	return s.creds, nil
 }
 
 // awsError says what to check without the SDK's words, which can hold paths,

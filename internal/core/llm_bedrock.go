@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth"
-	"github.com/aws/aws-sdk-go-v2/config"
 )
 
 // What Amazon Bedrock needs of its own: the Region and address, the ways to
@@ -62,39 +61,70 @@ const (
 
 var awsRegion = regexp.MustCompile(`^[a-z]{2,8}(-[a-z]+)+-[0-9]{1,2}$`)
 
-// The profile's Region, which is asked for often and read from files.
-var profileRegions sync.Map
+// The sovereign and isolated partitions, whose endpoints have other domains.
+var unsupportedRegion = regexp.MustCompile(`^eusc-|-iso[a-z]*-`)
 
-// awsRegion is the Region the endpoint is asked in, or "" if none is known.
-func (e LLMEndpoint) awsRegion() string {
+var (
+	errNoRegion          = errors.New("set AWS.Region, or AWS_REGION, or a region in the AWS profile")
+	errUnsupportedRegion = errors.New("the AWS Region is a sovereign or isolated one, which is not supported: set URL and APIKey")
+)
+
+// region is the Region the endpoint is asked in.
+func (e LLMEndpoint) region() (string, error) {
 	region := e.AWS.Region
 	if arn := strings.Split(e.Model, ":"); region == "" && len(arn) > 5 && arn[0] == "arn" {
 		region = arn[3]
 	}
-	region = cmp.Or(region, os.Getenv("AWS_REGION"), os.Getenv("AWS_DEFAULT_REGION"), profileRegion(e.AWS.Profile))
-	// It goes into the host name.
-	if !awsRegion.MatchString(region) {
-		return ""
+	region = cmp.Or(region, os.Getenv("AWS_REGION"), os.Getenv("AWS_DEFAULT_REGION"))
+	// Only now are the files read.
+	if region == "" {
+		region = profileRegion(e.AWS.Profile)
 	}
+	switch {
+	// It goes into the host name.
+	case !awsRegion.MatchString(region):
+		return "", errNoRegion
+	case unsupportedRegion.MatchString(region):
+		return "", errUnsupportedRegion
+	}
+	return region, nil
+}
+
+// awsRegion is region, or "" if there is none to use.
+func (e LLMEndpoint) awsRegion() string {
+	region, _ := e.region()
 	return region
+}
+
+// The profile's Region, which is asked for often and read from files. A Region
+// is kept, and the lack of one for a while.
+var (
+	profileRegions   sync.Map
+	profileRegionNow = time.Now
+)
+
+const profileRegionRetry = time.Minute
+
+type cachedRegion struct {
+	region string
+	until  time.Time
 }
 
 func profileRegion(profile string) string {
 	key := strings.Join([]string{profile, os.Getenv("AWS_PROFILE"), os.Getenv("AWS_CONFIG_FILE")}, "\x00")
-	if region, ok := profileRegions.Load(key); ok {
-		return region.(string)
+	if kept, ok := profileRegions.Load(key); ok {
+		if c := kept.(cachedRegion); c.region != "" || profileRegionNow().Before(c.until) {
+			return c.region
+		}
 	}
-	var options []func(*config.LoadOptions) error
-	if profile != "" {
-		options = append(options, config.WithSharedConfigProfile(profile))
-	}
-	// Reads files and the environment only.
-	loaded, err := config.LoadDefaultConfig(context.Background(), options...)
+	// Not LoadDefaultConfig, which can ask DNS about a container's address.
+	shared, err := llmauth.LoadProfile(context.Background(), profile)
+	region := shared.Region
 	if err != nil {
-		return ""
+		region = ""
 	}
-	profileRegions.Store(key, loaded.Region)
-	return loaded.Region
+	profileRegions.Store(key, cachedRegion{region, profileRegionNow().Add(profileRegionRetry)})
+	return region
 }
 
 // bedrockURL is the address used when URL is unset.
@@ -220,21 +250,30 @@ func bedrockChat(q LLMRequest, body map[string]any) error {
 
 // bedrockSigV4 signs with the endpoint's AWS identity.
 func bedrockSigV4(e LLMEndpoint, client *http.Client) (llmauth.Authorizer, error) {
-	region := e.awsRegion()
-	if region == "" {
-		return nil, errNoRegion
+	region, err := e.region()
+	if err != nil {
+		return nil, err
 	}
 	if err := checkAWSAddress(e.baseURL()); err != nil {
 		return nil, err
 	}
 	return llmauth.NewSigV4(llmauth.AWS{
-		Region: region, Profile: e.AWS.Profile,
+		Region: region, Service: signingService(e.baseURL()), Profile: e.AWS.Profile,
 		AccessKeyID: e.AWS.AccessKeyID, SecretAccessKey: e.AWS.SecretAccessKey, SessionToken: e.AWS.SessionToken,
 		RoleARN: e.AWS.RoleARN, ExternalID: e.AWS.ExternalID,
 	}, awsCredentialClient(client)), nil
 }
 
-var errNoRegion = errors.New("set AWS.Region, or AWS_REGION, or a region in the AWS profile")
+// signingService is what AWS has the requests to base signed for: the mantle
+// endpoint has a name and IAM actions of its own.
+func signingService(base string) string {
+	if u, err := url.Parse(base); err == nil {
+		if m := bedrockEndpoint.FindStringSubmatch(strings.ToLower(u.Hostname())); m != nil && m[2] == "mantle" {
+			return "bedrock-mantle"
+		}
+	}
+	return ""
+}
 
 // bedrockAuth is how bedrock signs in without APIKey or APIKeyFile. Auth: apikey
 // takes the key in the environment. With Auth unset, AWS settings win over that
@@ -277,8 +316,10 @@ func (e LLMEndpoint) checkAWS() []error {
 	if (e.APIKey != "" || e.APIKeyFile != "") && (a.AccessKeyID != "" || a.RoleARN != "" || a.Profile != "") {
 		add("set a Bedrock API key or AWS credentials, not both")
 	}
-	if e.Model != "" && e.awsRegion() == "" && (e.URL == "" || e.Auth == "sigv4") {
-		problems = append(problems, errNoRegion)
+	if e.Model != "" && (e.URL == "" || e.Auth == "sigv4") {
+		if _, err := e.region(); err != nil {
+			problems = append(problems, err)
+		}
 	}
 	// Without a key of its own, what is sent is this machine's.
 	identity := e.Auth == "sigv4" || e.Auth != "none" && e.APIKey == "" && e.APIKeyFile == ""

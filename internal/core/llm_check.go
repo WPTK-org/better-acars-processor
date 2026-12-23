@@ -16,7 +16,8 @@ import (
 func TestLLMEndpoint(ctx context.Context, e LLMEndpoint) error {
 	switch {
 	case e.baseURL() == "" && e.Provider == "bedrock":
-		return fmt.Errorf("LLM: %w", errNoRegion)
+		_, err := e.region()
+		return fmt.Errorf("LLM: %w", err)
 	case e.baseURL() == "":
 		return errors.New("LLM: URL is not set")
 	case !IsWebAddress(e.baseURL()):

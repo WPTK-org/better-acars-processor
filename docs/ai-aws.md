@@ -20,6 +20,10 @@ No `URL` is needed: it is made from the Region. The Region is `AWS.Region`, or
 the one in a `Model` that is an ARN, or `AWS_REGION`, `AWS_DEFAULT_REGION` or the
 profile's. Set `URL` only for a VPC endpoint or the `bedrock-mantle` endpoint.
 
+The AWS European Sovereign Cloud (`eusc-`) and the isolated Regions (`-iso`)
+have addresses of their own, which this program does not know. There, set `URL`
+and an API key.
+
 AWS credentials, and the key in `AWS_BEARER_TOKEN_BEDROCK`, are only sent over
 https to Bedrock's own addresses (`bedrock-runtime` and `bedrock-mantle`, VPC
 endpoints included). Another `URL`, such as a proxy of your own, needs `APIKey`
@@ -85,6 +89,14 @@ sign-in has to be made and renewed with `aws sso login --profile NAME`, so it
 suits a machine you sit at, not one that runs unattended. A service runs as its
 own user, whose home folder has to hold the files.
 
+The files are read again after Bedrock refuses the credentials (at most once a
+minute) or when none can be had, so keys that another program replaces are
+picked up.
+
+A chosen profile (`AWS.Profile` or `AWS_PROFILE`) that gives no credentials does
+not fall back to the EC2 instance's role. To use that role through a profile, put
+`credential_source = Ec2InstanceMetadata` in it, with the `role_arn` to assume.
+
 ### EC2, ECS and EKS
 
 Set the Region only. The instance profile, ECS task role, EKS Pod Identity or
@@ -92,6 +104,10 @@ web identity (IRSA) is found and renewed on its own. The instance metadata and
 container credential addresses are reached directly, whatever
 `BlockPrivateAddresses` and the proxy settings say. In a container on EC2, the
 instance's metadata hop limit has to be 2.
+
+On a machine that is not in AWS, set `AWS_EC2_METADATA_DISABLED=true`. Without
+it, when no other credentials are found, the instance metadata address is asked,
+which on another cloud or network may be answered by something else.
 
 `AWS_CA_BUNDLE` is not supported.
 
@@ -126,6 +142,27 @@ to. Narrow the model names to the ones you use.
 
 The second statement is only for API keys. Some third-party models also need a
 one-time AWS Marketplace subscription, made by an administrator.
+
+The `bedrock-mantle` endpoint has IAM actions of its own, and requests to it are
+signed for the service `bedrock-mantle`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "bedrock-mantle:CreateInference",
+      "Resource": "arn:aws:bedrock-mantle:*:111122223333:project/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "bedrock-mantle:CallWithBearerToken",
+      "Resource": "*"
+    }
+  ]
+}
+```
 
 ## Models
 
@@ -198,4 +235,6 @@ also take over a minute on the first use of a new reply format.
   and [chat completions](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-chat-completions.html)
 - [Structured outputs](https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html)
 - [API keys](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-use.html)
+- [`bedrock-mantle` signing service](https://docs.aws.amazon.com/bedrock/latest/userguide/bedrock-managed-agents-openai-migrate.html)
+  and [IAM actions](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonbedrockpoweredbyawsmantle.html)
 - [Credential providers](https://docs.aws.amazon.com/sdkref/latest/guide/standardized-credentials.html)

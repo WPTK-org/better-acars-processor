@@ -567,3 +567,36 @@ func TestBedrockAddressAndProblems(t *testing.T) {
 		}
 	}
 }
+
+// Keys that are replaced in the credentials file are read after the old ones are
+// refused.
+func TestBedrockRotatedKeys(t *testing.T) {
+	fakeAWS(t, "")
+	path := filepath.Join(t.TempDir(), "credentials")
+	write := func(id string) {
+		content := "[default]\naws_access_key_id = " + id + "\naws_secret_access_key = " + fakeSecret + "\n"
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Error(err)
+		}
+	}
+	write("AKIAOLD")
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", path)
+	server := testutil.NewFakeServer(t)
+	var used []string
+	server.Respond = func(w http.ResponseWriter, r *http.Request) {
+		id, _, _ := strings.Cut(strings.TrimPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential="), "/")
+		used = append(used, id)
+		if id == "AKIAOLD" {
+			write("AKIANEW")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = io.WriteString(w, converseYes)
+	}
+	if err := ask(t, bedrockFilter(server.URL, haiku)); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(used, []string{"AKIAOLD", "AKIANEW"}) {
+		t.Errorf("signed with %v", used)
+	}
+}
