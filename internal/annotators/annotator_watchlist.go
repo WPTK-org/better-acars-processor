@@ -188,8 +188,9 @@ func (a WatchlistAnnotator) File() string { return core.BesideConfig(a.fileName(
 // Written is the names, as fileName gives them, of the files the program makes or
 // replaces to keep a downloaded list: the list and the ETag beside it. It is
 // nil when there is no address to download from, and when there is a Path too:
-// that config is not valid, so the program never loads it and writes nothing. It is the one place that knows
-// them, for the program and for the check of what a request makes it write.
+// that config is not valid, and the list at the Path is the owner's file. It is
+// the one place that knows them, for the download (see update) and for the
+// check of what a request makes the program write. The list is the first name.
 func (a WatchlistAnnotator) Written() []string {
 	if a.URL == "" || a.Path != "" {
 		return nil
@@ -216,7 +217,9 @@ func (a WatchlistAnnotator) Read() (*watchlist, error) {
 // update downloads the list if a URL is set, and reads it. A failed download
 // leaves the copy there was, which is still read.
 func (a WatchlistAnnotator) update() (list *watchlist, err error) {
-	if a.URL != "" {
+	// Only what Written names is written: a list given as a Path is the owner's
+	// file and is never downloaded over, also in a config that names both.
+	if len(a.Written()) > 0 {
 		err = FetchDataset(a.URL, a.File(), watchlistLimit, func(b []byte) error {
 			_, err := parseWatchlist(b)
 			return err

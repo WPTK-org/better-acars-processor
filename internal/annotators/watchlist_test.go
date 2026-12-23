@@ -97,6 +97,37 @@ func TestWatchlistFromAURL(t *testing.T) {
 	s.Close()
 }
 
+// A list given as a Path is the owner's file. It is read and never downloaded
+// over, also when an address is set beside it (a config the check refuses).
+func TestWatchlistPathIsNeverDownloadedOver(t *testing.T) {
+	f := testutil.NewFakeServer(t)
+	f.Respond = func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("$ICAO\nFFFFFF\n"))
+	}
+	path := filepath.Join(t.TempDir(), "list.csv")
+	if err := os.WriteFile(path, []byte(madeWatchlist), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// An old list is one a download would refresh, beside the messages; Close waits for it.
+	old := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	a, s := annotators.WatchlistAnnotator{Path: path, URL: f.URL, RefreshHours: 1}, core.NewStore()
+	if got := watched(t, a, s, "ABC123", ""); got["WatchlistAnnotator.Hit"] != true {
+		t.Errorf("the owner's list is not read: %v", got)
+	}
+	s.Close()
+	if now, err := os.ReadFile(path); err != nil || string(now) != madeWatchlist {
+		t.Errorf("the owner's list was written over: %q, %v", now, err)
+	}
+	select {
+	case r := <-f.Requests:
+		t.Errorf("the address was asked: %s %s", r.Method, r.Path)
+	default:
+	}
+}
+
 // Without a list there is no answer, rather than a miss.
 func TestWatchlistThatCannotBeRead(t *testing.T) {
 	s := core.NewStore()

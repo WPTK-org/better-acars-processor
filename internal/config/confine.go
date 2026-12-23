@@ -61,12 +61,23 @@ func (e *OutsideError) Error() string {
 type ExistsError struct {
 	Index int
 	Path  []any
+	// Unchecked says the name could not be worked out, so that no file is known
+	// to exist: an address kept in a secret file decides it.
+	Unchecked bool
 }
 
 // ExistsMessage is what a person is told of such a value.
 const ExistsMessage = "That file exists already. Enter your password to write to it, or choose a new name."
 
-func (e *ExistsError) Error() string { return ExistsMessage }
+// UncheckedMessage is what a person is told when the name cannot be worked out.
+const UncheckedMessage = "The address of this list is kept in a file, so the program cannot tell which file it would write. Enter your password to save this."
+
+func (e *ExistsError) Error() string {
+	if e.Unchecked {
+		return UncheckedMessage
+	}
+	return ExistsMessage
+}
 
 // pathText writes a config path as Steps[1].Send.Webhook.URL.
 func pathText(path []any) string {

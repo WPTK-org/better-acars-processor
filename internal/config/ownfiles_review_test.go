@@ -182,7 +182,9 @@ func TestWrittenPathMayNotNameAnExistingFile(t *testing.T) {
 			case written && !errors.As(err, &exists):
 				t.Fatalf("an existing neighbour is not refused: %v", err)
 			case written:
-				if exists.Index != 0 || pathText(exists.Path) != pathText(s.path) || exists.Error() != "That file exists already. Enter your password to write to it, or choose a new name." {
+				// The op is the one that made the program write the file (for a database,
+				// the one that turns it on); the setting is the one that holds the name.
+				if exists.Index != len(enable) || pathText(exists.Path) != pathText(s.path) || exists.Error() != "That file exists already. Enter your password to write to it, or choose a new name." {
 					t.Errorf("the refusal is %+v: %v", exists, exists)
 				}
 			case err != nil && !errors.As(err, new(*ReferenceError)):

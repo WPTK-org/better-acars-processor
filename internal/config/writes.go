@@ -21,8 +21,9 @@ type writeTarget struct {
 	// names are the file and any file kept with it, as written: relative names
 	// start at the config folder (see placesOf).
 	names []string
-	// paths are the settings that make the names. A person who changes any of
-	// them moves the file.
+	// paths are the settings that make the program write the names: a person who
+	// changes any of them moves the file, or starts it. The first holds the name,
+	// unless the names are derived.
 	paths [][]any
 	// derived says the names are made of more than one setting, so that no
 	// setting's value is one of them.
@@ -37,6 +38,12 @@ type writeTarget struct {
 }
 
 // writeTargets is every file the program will write for c, after its defaults.
+//
+// shortcut: the reference data the program downloads into
+// ReferenceDataDirectory is not among them. Those names end in fixed words
+// after a mark of the address, so a request can only aim at a file the program
+// itself would have made; judge them here, through one function of the dataset
+// code, if a request can ever choose more of such a name.
 func writeTargets(c *Config) (targets []writeTarget) {
 	walkConfig(c, func(path []any, v reflect.Value) bool {
 		if v.Type() != reflect.TypeFor[annotators.WatchlistAnnotator]() {
@@ -44,20 +51,32 @@ func writeTargets(c *Config) (targets []writeTarget) {
 		}
 		// The annotator says what it writes, and its settings are no more than that.
 		w := v.Interface().(annotators.WatchlistAnnotator)
-		if names := w.Written(); names != nil {
-			targets = append(targets, writeTarget{names: names, derived: true, kind: "watchlist", unresolved: strings.HasPrefix(w.URL, secretFilePrefix), paths: [][]any{
-				append(slicesClip(path), "CacheFile"), append(slicesClip(path), "URL"),
-			}})
+		made := [][]any{append(slicesClip(path), "CacheFile"), append(slicesClip(path), "URL")}
+		// The list comes first, then the mark kept beside it (see Written). They are
+		// written in different ways, so one is not a name the other may take.
+		for i, name := range w.Written() {
+			kind := "watchlist"
+			if i > 0 {
+				kind = "watchlist.etag"
+			}
+			targets = append(targets, writeTarget{names: []string{name}, derived: true, kind: kind, unresolved: strings.HasPrefix(w.URL, secretFilePrefix), paths: made})
 		}
 		return true
 	}, func(path []any, value string) {
 		if pl, err := placeOf(path); err != nil || !pl.writes {
 			return
 		}
-		if settingOf(path) == "acarsprocessorsettings.database.sqlitedatabasepath" && !databaseIsSQLiteFile(c, value) {
-			return
+		made := [][]any{path}
+		if settingOf(path) == "acarsprocessorsettings.database.sqlitedatabasepath" {
+			if !databaseIsSQLiteFile(c, value) {
+				return
+			}
+			// Turning the database on, or to SQLite, makes the program write the file
+			// as much as naming it does (see databaseIsSQLiteFile).
+			beside := path[:len(path)-1]
+			made = append(made, append(slicesClip(beside), "Enabled"), append(slicesClip(beside), "Type"))
 		}
-		targets = append(targets, writeTarget{names: []string{uriFile(value)}, kind: settingOf(path), paths: [][]any{path}})
+		targets = append(targets, writeTarget{names: []string{uriFile(value)}, kind: settingOf(path), paths: made})
 	})
 	return targets
 }
@@ -145,6 +164,11 @@ func checkWrites(running, data []byte, dir string, ops []Op, own ownFiles, confi
 	already := writtenFiles(running, dir)
 	for _, t := range writeTargets(&draft.Config) {
 		index, path := blame(ops, t.paths)
+		if !t.derived {
+			// The op is the one that made the program write the file; the setting is
+			// the one that holds its name, where another name can be chosen.
+			path = t.paths[0]
+		}
 		for _, name := range t.names {
 			if own.names(dir, name) {
 				return &OutsideError{Index: index, Path: path, Own: true}
@@ -154,7 +178,10 @@ func checkWrites(running, data []byte, dir string, ops []Op, own ownFiles, confi
 			continue
 		}
 		for _, name := range t.names {
-			if t.unresolved && !writtenAlready(dir, name, already, t.writtenKind()) || existsNew(dir, name, already, t.writtenKind()) {
+			if t.unresolved && !writtenAlready(dir, name, already, t.writtenKind()) {
+				return &ExistsError{Index: index, Path: path, Unchecked: true}
+			}
+			if existsNew(dir, name, already, t.writtenKind()) {
 				return &ExistsError{Index: index, Path: path}
 			}
 		}
@@ -165,6 +192,9 @@ func checkWrites(running, data []byte, dir string, ops []Op, own ownFiles, confi
 // writtenAlready tells whether the running config writes the file name through a
 // setting of the kind.
 func writtenAlready(dir, name string, already map[string]map[string]bool, kind string) bool {
+	if !plainLocalPath(name) {
+		return false
+	}
 	for _, place := range placesOf(dir, name) {
 		if already[foldCase(place)][kind] {
 			return true
@@ -174,20 +204,22 @@ func writtenAlready(dir, name string, already map[string]map[string]bool, kind s
 }
 
 // existsNew tells whether the file name is there, in any of the places the
-// program looks for it, and is not one the running config writes already through
-// a setting of the same kind.
+// program looks for it, where the running config does not write it already
+// through a setting of the same kind. Each place is judged by itself: a relative
+// name is opened in the working folder when a file is there (core.BesideConfig),
+// so a file there is not covered by one the running config writes in the config
+// folder.
 func existsNew(dir, name string, already map[string]map[string]bool, kind string) bool {
 	if !plainLocalPath(name) {
 		return false
 	}
-	found := false
 	for _, place := range placesOf(dir, name) {
 		if already[foldCase(place)][kind] {
-			return false
+			continue
 		}
 		if _, err := os.Stat(place); err == nil {
-			found = true
+			return true
 		}
 	}
-	return found
+	return false
 }
