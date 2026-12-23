@@ -26,6 +26,10 @@ All notable changes to this project are recorded here. The format follows
 - LLM `Provider: openclaw`, for an OpenClaw gateway. It is not recommended:
   loading a config that uses it logs why, and how to ask the model server
   behind it instead. See [docs/ai-openclaw.md](ai-openclaw.md).
+- LLM `Provider: anthropic` speaks Anthropic's Messages API, and `API` chooses
+  it or chat completions elsewhere. Sign in without a lasting key with `Auth:
+  anthropicfederation`, `antcli` (the `ant` CLI's sign-in) or
+  `openaifederation`. See [docs/ai-anthropic-openai.md](ai-anthropic-openai.md).
 - Every message is marked plain language, translated or untranslated
   (`Translation`), with the translation in `TranslatedText`, from the Airframes
   decoder run inside the program.

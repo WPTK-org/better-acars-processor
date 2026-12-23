@@ -42,8 +42,14 @@ type LLMEndpoint struct {
 	URL string `json:",omitempty" jsonschema:"example=http://127.0.0.1:11434/v1" default:"http://127.0.0.1:11434/v1"`
 	// Model to use, by the service's name for it.
 	Model string `json:",omitempty" jsonschema:"required,example=qwen3:8b" default:"qwen3:8b"`
-	// How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing.
-	Auth string `json:",omitempty" jsonschema:"enum=,enum=apikey,enum=tokenfile,enum=none" default:""`
+	// How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI.
+	Auth string `json:",omitempty" jsonschema:"enum=,enum=apikey,enum=tokenfile,enum=none,enum=anthropicfederation,enum=antcli,enum=openaifederation" default:""`
+	// The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, else chat.
+	API string `json:",omitempty" jsonschema:"enum=,enum=chat,enum=messages" default:""`
+	// Sign-in settings for Anthropic.
+	Anthropic LLMAnthropic `json:",omitempty"`
+	// Sign-in settings for OpenAI.
+	OpenAI LLMOpenAI `json:",omitempty"`
 	// API key, if the service wants one.
 	APIKey string `json:",omitempty" default:""`
 	// A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
@@ -56,9 +62,9 @@ type LLMEndpoint struct {
 	Timeout int `json:",omitempty" jsonschema:"default=10,minimum=0" default:"10"`
 	// Needed for a model that is not on this machine or a private network: accept that message text is sent there.
 	MessageTextLeavesThisMachine bool `json:",omitempty" jsonschema:"default=false" default:"false"`
-	// Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta.
+	// Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta. The Messages API takes it as the effort, and none sends nothing there.
 	ReasoningEffort string `json:",omitempty" jsonschema:"default=none,example=none,example=low,example=omit" default:"none"`
-	// Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic.
+	// Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and the Messages API takes none at all.
 	Temperature *float64 `json:",omitempty" default:"0"`
 	// Message text is cut to this many characters. Unset means 4000.
 	MaxInputChars int `json:",omitempty" jsonschema:"default=4000,minimum=0" default:"4000"`
@@ -82,11 +88,13 @@ func (e LLMEndpoint) baseURL() string { return cmp.Or(e.URL, llmProviders[e.Prov
 // Set tells whether the endpoint and its prompt are set.
 func (e LLMEndpoint) Set() bool { return e.baseURL() != "" && e.Model != "" && e.UserPrompt != "" }
 
-// ResolvePaths makes a relative APIKeyFile start at dir, the config file's
-// folder.
+// ResolvePaths makes the relative paths of the ...File settings start at dir,
+// the config file's folder.
 func (e *LLMEndpoint) ResolvePaths(dir string) {
-	if e.APIKeyFile != "" && !filepath.IsAbs(e.APIKeyFile) {
-		e.APIKeyFile = filepath.Join(dir, e.APIKeyFile)
+	for _, path := range []*string{&e.APIKeyFile, &e.Anthropic.IdentityTokenFile, &e.OpenAI.SubjectTokenFile} {
+		if *path != "" && !filepath.IsAbs(*path) {
+			*path = filepath.Join(dir, *path)
+		}
 	}
 }
 
@@ -114,6 +122,9 @@ func (e LLMEndpoint) EndpointInfo(block string) ModuleInfo {
 	// The values are not repeated: a key may be in the wrong setting.
 	if _, ok := llmProviders[e.Provider]; !ok {
 		problem("Provider is not one of %s", namesOf(llmProviders))
+	}
+	if _, ok := llmAPIs[e.API]; !ok && e.API != "" {
+		problem("API is not one of %s", namesOf(llmAPIs))
 	}
 	if method, ok := llmAuthMethods[e.Auth]; !ok {
 		problem("Auth is not one of %s", namesOf(llmAuthMethods))
@@ -520,7 +531,7 @@ func contentCaused(err error) bool {
 			return true
 		}
 	}
-	return errors.Is(err, errCutOff) || errors.Is(err, errRefused)
+	return errors.Is(err, errCutOff) || errors.Is(err, errRefused) || errors.Is(err, errSchema)
 }
 
 // LLMSystem is the one system message: the opening instructions, the user's,
