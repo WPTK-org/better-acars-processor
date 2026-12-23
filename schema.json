@@ -2842,15 +2842,18 @@
         },
         "AccessKeyID": {
           "type": "string",
-          "description": "An access key to sign with, with SecretAccessKey. Unset uses the SDK's default chain."
+          "description": "An access key to sign with, with SecretAccessKey. Unset uses the SDK's default chain.",
+          "x-secret": true
         },
         "SecretAccessKey": {
           "type": "string",
-          "description": "The secret of AccessKeyID."
+          "description": "The secret of AccessKeyID.",
+          "x-secret": true
         },
         "SessionToken": {
           "type": "string",
-          "description": "The session token of temporary keys."
+          "description": "The session token of temporary keys.",
+          "x-secret": true
         },
         "RoleARN": {
           "type": "string",

@@ -46,6 +46,10 @@ var nonSecret = lines(`
 	core.AdditionalConnectionConfig.Tag
 	core.HTTPServerConfig.Address
 	core.IntakeConfig.DropLabels
+	core.LLMAWS.ExternalID
+	core.LLMAWS.Profile
+	core.LLMAWS.Region
+	core.LLMAWS.RoleARN
 	core.LLMAnthropic.FederationRuleID
 	core.LLMAnthropic.OrganizationID
 	core.LLMAnthropic.Profile
