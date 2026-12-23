@@ -15,13 +15,14 @@ const WORDS = {
   reference: "Enter the value itself.",
   secretAgain: "Enter the secret again.",
   othersNotSaved: "Others not saved.",
+  baseChanged: "The running config changed, so this was not saved: {what}.",
 };
 
 /** A writer over a fake program. answers: a list of what the next requests do (a draft, or an ApiError to throw). */
 function rig(ids = ["s1", "s2", "s3"], answers = [], over = {}) {
   const calls = [];
   const log = { drafts: [], fieldErrors: [], yamlErrors: [], holds: [], logged: [], written: [], busyAtWritten: [], reloads: 0 };
-  const state = { rev: "r0", offline: false, readonly: "", view: makeView(ids) };
+  const state = { rev: "r0", base: "b0", offline: false, readonly: "", view: makeView(ids) };
   const timers = { set: (f) => ({ f }), clear: () => {} };
   const w = createWriter({
     timers,
@@ -33,6 +34,8 @@ function rig(ids = ["s1", "s2", "s3"], answers = [], over = {}) {
       return { draft };
     },
     rev: () => state.rev,
+    base: () => state.base,
+    describe: (op, step) => op.path[op.path.length - 1] + " in step " + step,
     view: () => state.view,
     offline: () => state.offline,
     readonly: () => state.readonly,
@@ -655,4 +658,79 @@ test("leave with nothing waiting sends nothing, and a write before it asks for n
   await w.flush();
   await w.leave();
   assert.deepEqual(seen, [undefined]);
+});
+
+// ---------- An edit from before the running config changed ----------
+
+test("a change made before the running config changed is not sent, and the page says which setting", async () => {
+  const { w, calls, state } = rig();
+  w.edit([set(0, "A", 1)], { step: "s1" });
+  state.base = "b1"; // another tab applied
+  w.edit([set(1, "B", 2)], { step: "s2" }); // made under the new running config
+  await w.flush();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].ops.map((o) => o.path[3]), ["B"], "only what was made under the running config goes out");
+  assert.equal(w.failure.text, "The running config changed, so this was not saved: A in step s1.");
+});
+
+test("a batch made wholly before the change sends nothing and says it once", async () => {
+  const { w, calls, state } = rig();
+  w.edit([set(0, "A", 1)], { step: "s1" });
+  w.edit([set(0, "C", 1)], { step: "s1" });
+  state.base = "b1";
+  await w.flush();
+  assert.equal(calls.length, 0);
+  assert.equal(w.failure.text, "The running config changed, so this was not saved: A in step s1, C in step s1.");
+});
+
+test("Apply again does not send a refused change made before the running config changed", async () => {
+  const { w, calls, state } = rig(["s1", "s2"], [new ApiError(409, "rev", "changed", { draft: { rev: "r9" } })]);
+  w.edit([set(0, "A", 1)], { step: "s1" });
+  await w.flush();
+  assert.equal(calls.length, 1);
+  assert.equal(w.failure.reapply, true);
+  state.base = "b1";
+  await w.reapply();
+  assert.equal(calls.length, 1, "nothing went out again");
+  assert.match(w.failure.text, /^The running config changed, so this was not saved: A in step s1\./);
+  assert.equal(w.refused.length, 0);
+});
+
+test("a held change released after the running config changed is not sent", async () => {
+  const { w, calls, state } = rig();
+  w.change([{ op: "set", path: ["Steps", 0, "Send", "Webhook", "URL"], value: "https://made-up.example.test/" }], {
+    step: "s1",
+    field: { path: ["Steps", 0, "Send", "Webhook", "URL"], sendsto: true, moved: true, stored: [["Steps", 0, "Send", "Webhook", "Key"]] },
+  });
+  assert.equal(w.holding, true);
+  state.base = "b1";
+  w.change([{ op: "set", path: ["Steps", 0, "Send", "Webhook", "Key"], value: "made-up-key" }], { step: "s1", secret: true, field: { path: ["Steps", 0, "Send", "Webhook", "Key"] } });
+  await w.flush();
+  const sent = calls.flatMap((c) => c.ops.map((o) => o.path[o.path.length - 1]));
+  assert.ok(!sent.includes("URL"), "the held address was made under the old running config");
+  assert.match(w.failure.text, /URL in step s1/);
+});
+
+test("leaving the page does not send a change made before the running config changed", async () => {
+  const { w, calls, state } = rig();
+  w.edit([set(0, "A", 1)], { step: "s1" });
+  state.base = "b1";
+  await w.leave();
+  assert.equal(calls.length, 0);
+  assert.match(w.failure.text, /A in step s1/);
+});
+
+test("a change made before the running config changed is not shown again in the boxes", async () => {
+  const { w, state } = rig();
+  w.edit([set(0, "A", 1)], { step: "s1" });
+  assert.equal(w.unsent("s1").length, 1);
+  state.base = "b1";
+  assert.equal(w.unsent("s1").length, 0);
+});
+
+test("with no base() every change is current", async () => {
+  const { w, calls } = rig(["s1"], [], { base: undefined });
+  w.edit([set(0, "A", 1)], { step: "s1" });
+  await w.flush();
+  assert.equal(calls.length, 1);
 });

@@ -7,10 +7,10 @@
 // rev is the next request's rev. Step ids come from the program: running steps s<k>, steps added in the draft n<k>.
 
 import { api } from "./api.js";
-import { heldProblems } from "./draftmodel.js";
+import { heldProblems, pathInfo } from "./draftmodel.js";
 import { becauseOf } from "./format.js";
 import { choosesGroups, savedPosition, testRev } from "./llmmodel.js";
-import { newStepValue, same, stepsView } from "./model.js";
+import { newStepValue, same, stepPosition, stepsView } from "./model.js";
 import { createWriter } from "./opqueue.js";
 import { createPress } from "./press.js";
 import { ready } from "./shell.js";
@@ -87,9 +87,18 @@ let shownFailure = null;
 
 const refreshStatus = () => store.refreshStatus({ timeoutMs: 4000 }).catch(() => {});
 
+/** One change that was not saved, in the form's words: "Address in step 2", or a step's title for a change to the step. */
+function describeChange(op, step) {
+  const n = stepPosition(step || "");
+  if (!Array.isArray(op.path) || op.path[0] !== "Steps") return (view.byId[step] && view.byId[step].title) || say("step", { n });
+  return say("inStep", { setting: pathInfo(schema, labels, op.path).label, n });
+}
+
 const writer = createWriter({
   api: (rev, ops, opts) => api.draftOps(rev, ops, opts),
   rev: currentRev,
+  base: () => cfg.running.rev,
+  describe: describeChange,
   view: () => view,
   offline,
   readonly: readonlyReason,

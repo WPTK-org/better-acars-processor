@@ -19,6 +19,9 @@
 //   no index        a refusal that names no op is the whole request's: every change in it is kept for "Apply again"
 //   refusal         an op the program refuses (op, outside_folder, reference) is shown under its setting, the typed text
 //                   stays, and the other ops of the request go out again
+//   running changed an entry remembers the running config's rev it was made under (d.base()); one made under another
+//                   rev is never sent, sent again or released: it is dropped, and the page says which setting was not
+//                   saved, once for the batch (flush, Apply again, a released hold, leave)
 //   held            a change to where an object sends, while it keeps a secret, waits until the secret is entered again;
 //                   a hold belongs to its step (heldPaths), survives a redraw of the editor and a move of the step, is
 //                   dropped with its step (delete, revert, a draft that no longer has it) and stops no draft event
@@ -90,6 +93,9 @@ export function resolveBatch(entries, view) {
  * The writer. d:
  *   api(rev, ops, opts)      sends the request, answers { draft } or throws ApiError (opts.keepalive: the page is closing)
  *   rev()                    the draft's rev (the running config's when there is no draft)
+ *   base()                   the running config's rev as the page has it (optional: without it no entry is ever stale)
+ *   describe(op, step)       the words for one change that was not saved because the running config changed ("Address in
+ *                            step 2"; for a step op the step's title)
  *   view()                   the steps as the page has them (model.stepsView)
  *   offline(), readonly()    the program is not answering; the reason it cannot write ("" when it can)
  *   onDraft(draft)           the page takes this draft (null: none)
@@ -101,7 +107,7 @@ export function resolveBatch(entries, view) {
  *   hold(paths, on, stepId)  show or take away "Enter this again" on the settings of a held change (the page shows it
  *                            when it draws that step, from heldPaths)
  *   say(key, vars)           a sentence from labels.json (notAnswering, readonly, busy, saveFailed, stepGone, reference,
- *                            secretAgain, othersNotSaved)
+ *                            secretAgain, othersNotSaved, baseChanged)
  *   revconflict()            { title, text } of the revision conflict notice
  *   onConflict()             after a revision conflict: the page draws the new draft (what was typed is shown again from unsent)
  *   demandable(paths, stepId)  the paths of a secret_needed answer that the page can demand again
@@ -166,8 +172,18 @@ export function createWriter(d) {
     changed();
   }
 
+  // The running config's rev an entry was made under; undefined when the page does not tell (a test).
+  const fresh = (e) => !d.base || e.base === d.base();
+
   function entriesFor(ops, step) {
-    return ops.map((op) => ({ op, step: step && addressesStep(op) ? step : null }));
+    const base = d.base ? d.base() : undefined;
+    return ops.map((op) => ({ op, step: step && addressesStep(op) ? step : null, base }));
+  }
+
+  /** The words for entries that were made under another running config: nothing of them is sent. */
+  function staleWords(entries) {
+    const what = [...new Set(entries.map((e) => String(call(d.describe, e.op, e.step) || "")).filter(Boolean))];
+    return d.say("baseChanged", { what: what.join(", ") });
   }
 
   /** Puts ops in the queue. false when they cannot be sent now: the program cannot write, or does not answer. */
@@ -192,9 +208,8 @@ export function createWriter(d) {
     setFailure({ ...f, reapply: true });
   }
 
-  /** Changes to a step that is gone were dropped. Refused changes still wait: their notice keeps Apply again and says both. */
-  function noteGone(n) {
-    const gone = d.say("stepGone", { n });
+  /** Changes that were dropped (a step that is gone, a running config that changed). Refused changes still wait: their notice keeps Apply again and says both. */
+  function noteGone(gone) {
     // The refusal's own words are kept apart, so a second batch that is gone does not say it twice.
     const base = failure && (failure.base !== undefined ? failure.base : failure.text);
     if (refused.length && base) setFailure({ ...failure, base, text: base + " " + gone, reapply: true });
@@ -220,14 +235,18 @@ export function createWriter(d) {
   }
 
   // Never rejects: a request that went wrong is a notice, not a chain that stays broken.
-  async function post(entries, o) {
+  async function post(sent, o) {
     if (d.offline()) {
-      refuse(entries, { text: d.say("notAnswering") });
+      refuse(sent, { text: d.say("notAnswering") });
       return false;
     }
+    // An entry made under another running config is never sent: the step ids and numbers it holds may name another step.
+    const stale = sent.filter((e) => !fresh(e));
+    const entries = stale.length ? sent.filter(fresh) : sent;
     const { ops, from, skipped } = resolveBatch(entries, d.view());
+    const dropped = [stale.length ? staleWords(stale) : "", skipped ? d.say("stepGone", { n: skipped }) : ""].filter(Boolean).join(" ");
     if (!ops.length) {
-      if (skipped) noteGone(skipped);
+      if (dropped) noteGone(dropped);
       return true;
     }
     busy++;
@@ -262,7 +281,7 @@ export function createWriter(d) {
     call(d.onDraft, answer ? answer.draft : null);
     call(prune);
     call(d.onWritten, ops);
-    if (skipped) noteGone(skipped);
+    if (dropped) noteGone(dropped);
     else if (!refused.length) failure = null; // changes that did not go out are still waiting: their notice stays
     changed();
     return true;
@@ -502,7 +521,7 @@ export function createWriter(d) {
      * the page shows them in the boxes again after it draws the step.
      */
     unsent(step) {
-      const entries = [...flying, ...pending, ...refused, ...[...holds.values()].flatMap((h) => [...h.entries.values()])].filter((e) => e.step === step && e.op.op === "set");
+      const entries = [...flying, ...pending, ...refused, ...[...holds.values()].flatMap((h) => [...h.entries.values()])].filter((e) => e.step === step && e.op.op === "set" && fresh(e));
       return resolveBatch(entries, d.view()).ops;
     },
     /** The ids of the steps that wait for a secret. */

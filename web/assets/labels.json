@@ -1878,6 +1878,9 @@
     "reference": "A value that is read from an environment variable or a file is written in the config file itself, not here. Enter the value instead.",
     "secretAgain": "A secret has to be entered again before this change can be saved.",
     "othersNotSaved": "The other changes in that request were not saved. Apply them again.",
+    "baseChanged": "The running config changed, so this was not saved: {what}.",
+    "inStep": "{setting} in step {n}",
+    "step": "Step {n}",
     "reapply": "Apply again"
   },
   "pipeline": {

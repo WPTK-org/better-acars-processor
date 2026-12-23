@@ -8,6 +8,7 @@
 // for "Apply again".
 
 import { api } from "./api.js";
+import { pathInfo } from "./draftmodel.js";
 import { createWriter } from "./opqueue.js";
 import { buildSettings, choiceValue, crossChecks, dependencies, itemEdited, newReceiver, startRows, valueInForce, zoneText } from "./settingsmodel.js";
 import { ready } from "./shell.js";
@@ -69,6 +70,8 @@ const typing = () => !!ui && (ui.fields.contains(document.activeElement) || held
 const writer = createWriter({
   api: (rev, ops, opts) => api.draftOps(rev, ops, opts),
   rev: currentRev,
+  base: () => cfg.running.rev,
+  describe: (op) => (Array.isArray(op.path) ? pathInfo(schema, labels, op.path).label : ""),
   view: () => ({ steps: [], byId: {}, byRunningId: {} }), // nothing here is addressed by a step's id
   offline,
   readonly: readonlyReason,
