@@ -97,6 +97,21 @@ func TestStepsThatDoNothingAreReported(t *testing.T) {
 	}
 }
 
+// One warning says all that is missing.
+func TestEmptyConfigIsReportedOnce(t *testing.T) {
+	const source, receiver = "\nACARSProcessorSettings: {ACARSHub: {ACARS: {Host: a, Port: 1}}}\n", "\nSteps: [{Send: {Webhook: {URL: \"http://example.invalid/\"}}}]\n"
+	for contents, want := range map[string][]string{
+		"{}":              {"no ACARSHub host or listener is set and no receiver is configured, so only -i receives messages, which go nowhere"},
+		source:            {"no receiver is configured, so messages go nowhere"},
+		receiver:          {"no ACARSHub host or listener is set, so only -i receives messages"},
+		source + receiver: nil,
+	} {
+		if _, warnings := testutil.LoadWarnings(t, contents); !slices.Equal(warnings, want) {
+			t.Errorf("%s: warnings %q, want %q", contents, warnings, want)
+		}
+	}
+}
+
 func TestShippedConfigsHaveNoKeyWarnings(t *testing.T) {
 	t.Setenv("reference_geolocation", "0,0")
 	t.Setenv("acars_discord_webhook", "https://discord.com/api/webhooks/1/made-up")
