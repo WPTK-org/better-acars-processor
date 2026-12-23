@@ -138,7 +138,7 @@ func TestFeed(t *testing.T) {
 	}
 }
 
-// The server has no login: no looked-up route is shown there.
+// The feed is read behind a login, but no looked-up route goes into it.
 func TestFeedHasNoRoute(t *testing.T) {
 	feed := &app.MessageFeed{}
 	events, _ := feed.Subscribe()
