@@ -303,6 +303,10 @@ func (e LLMEndpoint) checkAWS() []error {
 		}
 		return problems
 	}
+	// The address made from the Region serves the other two.
+	if e.API == "messages" && e.URL == "" {
+		add("API: messages needs a URL with Provider: bedrock")
+	}
 	a := e.AWS
 	if (a.AccessKeyID == "") != (a.SecretAccessKey == "") {
 		add("set both AWS.AccessKeyID and AWS.SecretAccessKey, or neither")

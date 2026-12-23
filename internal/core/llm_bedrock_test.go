@@ -555,10 +555,11 @@ func TestBedrockAddressAndProblems(t *testing.T) {
 		"sigv4 elsewhere": {func(e *core.LLMEndpoint) {
 			e.Provider, e.Auth, e.APIKey, e.URL = "openai", "sigv4", "", ""
 		}, "Provider: bedrock"},
-		"AWS elsewhere":      {func(e *core.LLMEndpoint) { e.Provider, e.AWS.Region = "openai", "eu-west-1" }, "Provider: bedrock"},
-		"converse elsewhere": {func(e *core.LLMEndpoint) { e.Provider, e.API = "openai", "converse" }, "Provider: bedrock"},
-		"an unknown API":     {func(e *core.LLMEndpoint) { e.API = "CANARY" }, "chat or converse"},
-		"no key":             {func(e *core.LLMEndpoint) { e.Auth, e.APIKey, e.AWS.Region = "apikey", "", "eu-west-1" }, "APIKey"},
+		"AWS elsewhere":        {func(e *core.LLMEndpoint) { e.Provider, e.AWS.Region = "openai", "eu-west-1" }, "Provider: bedrock"},
+		"messages with no URL": {func(e *core.LLMEndpoint) { e.API, e.URL = "messages", "" }, "needs a URL"},
+		"converse elsewhere":   {func(e *core.LLMEndpoint) { e.Provider, e.API = "openai", "converse" }, "Provider: bedrock"},
+		"an unknown API":       {func(e *core.LLMEndpoint) { e.API = "CANARY" }, "API is not one of"},
+		"no key":               {func(e *core.LLMEndpoint) { e.Auth, e.APIKey, e.AWS.Region = "apikey", "", "eu-west-1" }, "APIKey"},
 	} {
 		e := endpoint("m", tc.change)
 		problems := errors.Join(e.EndpointInfo("LLM").Problems...)

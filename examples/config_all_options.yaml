@@ -501,16 +501,38 @@ Steps:
             FilterOnFailure: false
         # Ask a language model whether a message matches what you describe. It runs after the built-in filters. It drops a message with no text without asking, unless Shadow is set.
         LLM:
-            # Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta and deepseek need no URL.
+            # Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta, deepseek and openclaw need no URL. openclaw is not recommended: radio messages are untrusted and anyone can transmit one, so a message can be written to trick an agent that has tools, and OpenClaw's endpoint gives its caller operator-level control of the gateway. If the agent's model is hosted elsewhere, message text leaves this machine, and the program cannot see that. Point URL at the model server itself instead, with Provider unset: see docs/ai-openclaw.md.
             Provider: ""
             # Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1. Unset means the Provider's own, where it has one.
             URL: http://127.0.0.1:11434/v1
             # Model to use, by the service's name for it.
             Model: qwen3:8b
-            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. For bedrock, unset also takes AWS_BEARER_TOKEN_BEDROCK, else signs with AWS credentials (sigv4).
+            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. For bedrock, unset also takes AWS_BEARER_TOKEN_BEDROCK, else signs with AWS credentials (sigv4).
             Auth: ""
-            # Which API to ask a bedrock model through: chat (OpenAI chat completions) or converse. Unset chooses by the Model.
+            # The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages, converse Amazon Bedrock's Converse. Unset means messages for Provider anthropic, whichever the Model takes for bedrock, else chat.
             API: ""
+            # Sign-in settings for Anthropic.
+            Anthropic:
+                # For anthropicfederation: the federation rule, fdrl_...
+                FederationRuleID: ""
+                # For anthropicfederation: your organization's ID.
+                OrganizationID: ""
+                # Optional: the rule's service account, svac_...
+                ServiceAccountID: ""
+                # The workspace, wrkspc_..., needed when the rule covers more than one.
+                WorkspaceID: ""
+                # For anthropicfederation: a file that holds the JWT of your identity provider. It is read for every exchange. A relative path starts at the config file's folder.
+                IdentityTokenFile: ""
+                # For antcli: the ant profile. Unset means ant's active one.
+                Profile: ""
+            # Sign-in settings for OpenAI.
+            OpenAI:
+                # The workload identity provider's ID.
+                IdentityProviderID: ""
+                # The service account's ID.
+                ServiceAccountID: ""
+                # A file that holds the JWT of your identity provider. It is read for every exchange. A relative path starts at the config file's folder.
+                SubjectTokenFile: ""
             # API key, if the service wants one.
             APIKey: ""
             # A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
@@ -523,9 +545,9 @@ Steps:
             Timeout: 10
             # Needed for a model that is not on this machine or a private network: accept that message text is sent there.
             MessageTextLeavesThisMachine: false
-            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta, and to bedrock what the model takes.
+            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta, and to bedrock what the model takes. The Messages API takes it as the effort, and none sends nothing there.
             ReasoningEffort: none
-            # Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and to bedrock what the model takes.
+            # Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and to bedrock what the model takes. The Messages API takes none at all.
             Temperature: 0
             # Message text is cut to this many characters. Unset means 4000.
             MaxInputChars: 4000
@@ -1021,16 +1043,38 @@ Steps:
                 - WatchlistAnnotator.Type
         # Ask a language model to explain, translate, extract from or score the message. It runs after the other annotators.
         LLM:
-            # Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta and deepseek need no URL.
+            # Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta, deepseek and openclaw need no URL. openclaw is not recommended: radio messages are untrusted and anyone can transmit one, so a message can be written to trick an agent that has tools, and OpenClaw's endpoint gives its caller operator-level control of the gateway. If the agent's model is hosted elsewhere, message text leaves this machine, and the program cannot see that. Point URL at the model server itself instead, with Provider unset: see docs/ai-openclaw.md.
             Provider: ""
             # Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1. Unset means the Provider's own, where it has one.
             URL: http://127.0.0.1:11434/v1
             # Model to use, by the service's name for it.
             Model: qwen3:8b
-            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. For bedrock, unset also takes AWS_BEARER_TOKEN_BEDROCK, else signs with AWS credentials (sigv4).
+            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. For bedrock, unset also takes AWS_BEARER_TOKEN_BEDROCK, else signs with AWS credentials (sigv4).
             Auth: ""
-            # Which API to ask a bedrock model through: chat (OpenAI chat completions) or converse. Unset chooses by the Model.
+            # The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages, converse Amazon Bedrock's Converse. Unset means messages for Provider anthropic, whichever the Model takes for bedrock, else chat.
             API: ""
+            # Sign-in settings for Anthropic.
+            Anthropic:
+                # For anthropicfederation: the federation rule, fdrl_...
+                FederationRuleID: ""
+                # For anthropicfederation: your organization's ID.
+                OrganizationID: ""
+                # Optional: the rule's service account, svac_...
+                ServiceAccountID: ""
+                # The workspace, wrkspc_..., needed when the rule covers more than one.
+                WorkspaceID: ""
+                # For anthropicfederation: a file that holds the JWT of your identity provider. It is read for every exchange. A relative path starts at the config file's folder.
+                IdentityTokenFile: ""
+                # For antcli: the ant profile. Unset means ant's active one.
+                Profile: ""
+            # Sign-in settings for OpenAI.
+            OpenAI:
+                # The workload identity provider's ID.
+                IdentityProviderID: ""
+                # The service account's ID.
+                ServiceAccountID: ""
+                # A file that holds the JWT of your identity provider. It is read for every exchange. A relative path starts at the config file's folder.
+                SubjectTokenFile: ""
             # API key, if the service wants one.
             APIKey: ""
             # A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
@@ -1043,9 +1087,9 @@ Steps:
             Timeout: 10
             # Needed for a model that is not on this machine or a private network: accept that message text is sent there.
             MessageTextLeavesThisMachine: false
-            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta, and to bedrock what the model takes.
+            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta, and to bedrock what the model takes. The Messages API takes it as the effort, and none sends nothing there.
             ReasoningEffort: none
-            # Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and to bedrock what the model takes.
+            # Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and to bedrock what the model takes. The Messages API takes none at all.
             Temperature: 0
             # Message text is cut to this many characters. Unset means 4000.
             MaxInputChars: 4000
