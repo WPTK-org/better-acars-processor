@@ -79,7 +79,12 @@ func slowDown(w http.ResponseWriter, wait time.Duration) {
 // readBody reads a JSON body of at most authBodyMax bytes into v, and answers
 // for itself when it cannot.
 func readBody(w http.ResponseWriter, r *http.Request, v any) bool {
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, authBodyMax))
+	return readBodyUpTo(w, r, authBodyMax, v)
+}
+
+// readBodyUpTo is readBody for a body of at most limit bytes.
+func readBodyUpTo(w http.ResponseWriter, r *http.Request, limit int64, v any) bool {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	var tooBig *http.MaxBytesError
 	if errors.As(err, &tooBig) {
 		authError(w, http.StatusRequestEntityTooLarge, "too_large", nil)

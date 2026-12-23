@@ -1,5 +1,7 @@
 # The LLM filter and annotator
 
+Setup by service: [AI provider setup](ai-providers.md).
+
 A language model can do two jobs in a step. Both are off until you configure
 them.
 
@@ -50,6 +52,18 @@ beside the message. Nothing is sent to a receiver and no other service is asked.
 Without `-dry-run` a replay asks no model. The daily limits apply to each replay
 on its own, so raise them for a large file. Live, `-dry-run` or `Shadow: true`
 logs the answers.
+
+## Testing from the web page
+
+The web interface's server has the same check as `-llm-test`, one model at a
+time. It reads the config file as saved, so save a change before you test it,
+and a config with problems is not tested. You pick the module by its step; the
+address, model and key are always the file's. A test gives up after the
+block's `Timeout` (10 seconds when unset) and never later than 60 seconds. One
+test runs at a time, and each login may start one every 10 seconds. It sends a
+made-up message and does not count against the daily limits.
+
+[Signing in](ai-signin.md#from-the-web-page) works from there too.
 
 ## What you get
 
@@ -221,8 +235,8 @@ services; a refused request is logged with a hint.
 | --- | --- | --- | --- |
 | (unset) | Ollama and other compatible services | required | Nothing |
 | `openai` | [OpenAI](https://developers.openai.com/api/docs/guides/reasoning) | `https://api.openai.com/v1` | Reasoning models need `Temperature: -1`, and `ReasoningEffort: low` if `none` is refused |
-| `azure` | [Azure OpenAI and Foundry](ai-azure.md) | `URL` or `Azure.ResourceName` | `Model` is the deployment's name. The key goes in the `api-key` header, or sign in with Entra ID. Reasoning models as for `openai` |
-| `vertex` | [Google Vertex AI](ai-google.md) | built from `Google.Project` and `Google.Location` | Signs in with Google credentials |
+| `azure` | [Azure OpenAI and Foundry](ai-azure.md) | `URL` or `Azure.ResourceName` | `Model` is the deployment's name. The key goes in the `api-key` header, or sign in with Entra ID. Reasoning models as for `openai`. [Claude models](ai-azure.md#claude-models) use the Messages API |
+| `vertex` | [Google Vertex AI](ai-google.md) | built from `Google.Project` and `Google.Location` | Signs in with Google credentials. [Claude models](ai-google.md#claude-models) use the Messages API |
 | `gemini` | [Gemini API](https://ai.google.dev/gemini-api/docs/openai) | `https://generativelanguage.googleapis.com/v1beta/openai` | See [Google Cloud](ai-google.md); `Auth: adc` signs in with Google credentials |
 | `bedrock` | [Amazon Bedrock](ai-aws.md) | made from `AWS.Region` | Bedrock API key or AWS credentials; chat completions or Converse by model. See [ai-aws.md](ai-aws.md) |
 | `anthropic` | [Anthropic](ai-anthropic-openai.md#anthropics-api) | `https://api.anthropic.com/v1` | Speaks the Messages API. No `temperature` is sent. Allow for thinking with a larger `MaxOutputTokens` and `Timeout` |
