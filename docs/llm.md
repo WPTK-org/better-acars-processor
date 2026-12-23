@@ -11,7 +11,8 @@ them.
   after the other annotators.
 
 Any service with the OpenAI `/chat/completions` API and structured replies
-(`response_format` with `json_schema`) works, and [`Provider`](#providers) names
+(`response_format` with `json_schema`) works, as does Anthropic's Messages API,
+and [`Provider`](#providers) names
 the services that need something of their own. A model can be wrong, can invent
 facts and can be talked round by the text of a message. Read its answers next to
 the message, and do not rely on them for anything that matters.
@@ -218,7 +219,7 @@ request is logged with a hint.
 | `vertex` | Google Vertex AI | required | The key or token is sent as a bearer token |
 | `gemini` | [Gemini API](https://ai.google.dev/gemini-api/docs/openai) | `https://generativelanguage.googleapis.com/v1beta/openai` | `none` switches thinking off on 2.5 models; later ones need `ReasoningEffort: low` |
 | `bedrock` | Amazon Bedrock | required, ending in `/openai/v1` | Takes a Bedrock API key, for the models its OpenAI API serves |
-| `anthropic` | [Anthropic](https://platform.claude.com/docs/en/api/openai-sdk) | `https://api.anthropic.com/v1` | No `temperature` or `reasoning_effort` unless you set them; newer models refuse a `Temperature` below 1. Allow for thinking with a larger `MaxOutputTokens` and `Timeout` |
+| `anthropic` | [Anthropic](ai-anthropic-openai.md#anthropics-api) | `https://api.anthropic.com/v1` | Speaks the Messages API. No `temperature` is sent. Allow for thinking with a larger `MaxOutputTokens` and `Timeout` |
 | `openrouter` | OpenRouter | `https://openrouter.ai/api/v1` | Asks only hosts that take everything sent. If none does, try `ReasoningEffort: omit` |
 | `xai` | [xAI](https://docs.grok.com/developers/quickstart) | `https://api.grok.com/v1` | No `reasoning_effort` unless you set it |
 | `meta` | [Meta](https://dev.meta.ai/docs) | `https://api.meta.ai/v1` | No `reasoning_effort` unless you set it, and `none` is never sent |
@@ -245,6 +246,10 @@ the file has changed, the request is sent once more.
 requires one, `tokenfile` sends what `APIKeyFile` holds as a bearer token (this
 differs only for `azure`, whose keys go in their own header), and `none` sends
 nothing.
+
+Anthropic and OpenAI also take sign-ins without a lasting key: workload identity
+federation, and for Anthropic the `ant` CLI. See [Signing in to Anthropic and
+OpenAI](ai-anthropic-openai.md).
 
 ## Reasoning models
 
