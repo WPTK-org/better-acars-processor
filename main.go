@@ -29,6 +29,8 @@ func main() {
 	var generateSchema, interactive, showVersion, check, askHealth, resetPassword bool
 	var takedownRef string
 	var replayFile string
+	var signInTo, signOutOf string
+	var testLLM bool
 	fromEnvironment := os.Getenv(app.ConfigEnv)
 	if fromEnvironment != "" {
 		core.ConfigFilePath = fromEnvironment
@@ -47,14 +49,18 @@ func main() {
 	flag.BoolVar(&askHealth, "healthcheck", false, "Ask the running program's /healthz at the address -listen, $"+app.ListenEnv+" or the default gives, then exit: 1 if it is unhealthy. 0 when the server is off. A container's HEALTHCHECK does not see the flags the program was started with, only $"+app.ListenEnv+".")
 	flag.BoolVar(&resetPassword, "reset-password", false, "Remove the web interface's password from auth.json beside the config, then exit. The program must be stopped. The next start prints a setup code.")
 	flag.BoolVar(&showVersion, "version", false, "Print version, commit and build date, then exit.")
+	flag.StringVar(&signInTo, "llm-signin", "", "Sign in to a model service in a browser (openrouter, chatgpt or gemini), keep the tokens in signin.json beside the config, then exit.")
+	flag.StringVar(&signOutOf, "llm-signout", "", "End a sign-in made with -llm-signin, then exit.")
+	flag.BoolVar(&testLLM, "llm-test", false, "Ask every configured model one made-up question, say which answer as asked, then exit.")
 	flag.StringVar(&takedownRef, "takedown", "", "Delete a post, named by the reference the log gave when it was made (<step or digest>/<receiver>/<post ID>), then exit.")
 	flag.Parse()
 	configGiven := fromEnvironment != ""
-	replaying, takingDown := false, false
+	replaying, takingDown, signing := false, false, false
 	flag.Visit(func(f *flag.Flag) {
 		configGiven = configGiven || f.Name == "c"
 		replaying = replaying || f.Name == "replay"
 		takingDown = takingDown || f.Name == "takedown"
+		signing = signing || f.Name == "llm-signin" || f.Name == "llm-signout"
 	})
 	// Either would otherwise start a live run that sends. flag stops at the
 	// first argument that is not a flag, so later flags are lost too.
@@ -66,6 +72,12 @@ func main() {
 	// An empty reference would start a live run, and a takedown does delete.
 	if takingDown && (takedownRef == "" || replaying || core.DryRun) {
 		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "-takedown needs a reference, and does not go with -replay or -dry-run")
+		flag.Usage()
+		os.Exit(2)
+	}
+	// An empty name would start a live run.
+	if signing && signInTo == "" && signOutOf == "" || signInTo != "" && signOutOf != "" {
+		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "give one of -llm-signin and -llm-signout a name")
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -106,6 +118,10 @@ func main() {
 
 	if check {
 		os.Exit(app.CheckConfig(os.Stdout))
+	}
+
+	if signing || testLLM {
+		os.Exit(app.RunLLMCommand(signInTo, signOutOf))
 	}
 
 	if takedownRef != "" {

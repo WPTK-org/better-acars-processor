@@ -209,6 +209,8 @@ request is logged with a hint.
 | `deepseek` | DeepSeek | `https://api.deepseek.com` | It takes no schema, so the schema is put in the instructions. `max_tokens` is sent |
 
 `azure`, `vertex` and `bedrock` sign in here with a key or a token file only.
+`openrouter` and `openai` (with a ChatGPT plan) can also
+[sign in through a browser](ai-signin.md).
 
 ## Keys and token files
 
@@ -224,7 +226,7 @@ the new one is used without a restart. The file holds the key on one line. A
 relative path starts at the config file's folder. If the service refuses a key
 (401 or 403) and the file has changed, the request is sent once more.
 
-`Auth` says how to sign in. Unset sends the key if there is one. `apikey`
+`Auth` says how to sign in ([`signin`](ai-signin.md) is for a browser sign-in). Unset sends the key if there is one. `apikey`
 requires one, `tokenfile` sends what `APIKeyFile` holds as a bearer token (this
 differs only for `azure`, whose keys go in their own header), and `none` sends
 nothing.
