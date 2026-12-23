@@ -157,6 +157,25 @@ func TestDraftCheckHidesEnvironmentValues(t *testing.T) {
 	}
 }
 
+// A transform of a variable, or a value that a message writes escaped, does not
+// get the value into a check line either: no value of the environment is read.
+func TestDraftCheckHidesTransformedEnvironmentValues(t *testing.T) {
+	t.Setenv("BAP_TEST_KEY", `Canary-Key\With"Odd-Ünicode`)
+	for _, ref := range []string{"${BAP_TEST_KEY:1}", "${BAP_TEST_KEY:0:8}", "${BAP_TEST_KEY,,}", "${BAP_TEST_KEY^^}", "${BAP_TEST_KEY/a/b}", "${BAP_TEST_KEY}"} {
+		d := newDraftEnv(t, draftConfig)
+		draft := d.ok(`[{"op":"set","path":["ACARSProcessorSettings","Timezone"],"value":"` + ref + `"}]`)
+		all := strings.Join(toStrings(draft["check"].(map[string]any)["lines"]), "\n")
+		for _, leak := range []string{"anary", "ANARY", "Canary", "Odd", "dd-", "ODD"} {
+			if strings.Contains(all, leak) {
+				t.Errorf("%s: the check lines hold %q:\n%s", ref, leak, all)
+			}
+		}
+		if body := d.do("GET", "/api/config", "").Body.String(); strings.Contains(body, "anary") || strings.Contains(body, "ANARY") {
+			t.Errorf("%s: GET /api/config holds the value: %s", ref, body)
+		}
+	}
+}
+
 func toStrings(v any) (out []string) {
 	for _, x := range v.([]any) {
 		out = append(out, x.(string))
