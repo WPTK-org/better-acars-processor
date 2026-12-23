@@ -68,6 +68,9 @@ func TestReplayKeepsTheLevelForLogPrompts(t *testing.T) {
 	} {
 		useStartFlags(t, settings)
 		captureLog(t)
+		// Only a dry run asks a model.
+		core.DryRun = true
+		t.Cleanup(func() { core.DryRun = false })
 		input := filepath.Join(t.TempDir(), "saved.jsonl")
 		if err := os.WriteFile(input, nil, 0o600); err != nil {
 			t.Fatal(err)

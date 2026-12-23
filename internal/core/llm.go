@@ -487,7 +487,7 @@ func (st *llmState) Call(e LLMEndpoint, body []byte, maxTokens int) (string, err
 
 var (
 	errCutOff  = errors.New("the reply was cut off: raise MaxOutputTokens or switch thinking off")
-	errRefused = errors.New("the service's content filter refused to answer")
+	errRefused = errors.New("the service refused to answer")
 )
 
 // contentCaused tells whether a failed call may be down to what was asked: a
@@ -545,6 +545,7 @@ func (st *llmState) post(ctx context.Context, e LLMEndpoint, body []byte) (strin
 			FinishReason string `json:"finish_reason"`
 			Message      struct {
 				Content string `json:"content"`
+				Refusal string `json:"refusal"`
 			} `json:"message"`
 		} `json:"choices"`
 		Usage struct {
@@ -558,6 +559,10 @@ func (st *llmState) post(ctx context.Context, e LLMEndpoint, body []byte) (strin
 	case "length":
 		return "", reply.Usage.TotalTokens, errCutOff
 	case "content_filter":
+		return "", reply.Usage.TotalTokens, errRefused
+	}
+	// Where a structured reply is refused, this is set in place of the content.
+	if reply.Choices[0].Message.Refusal != "" {
 		return "", reply.Usage.TotalTokens, errRefused
 	}
 	return reply.Choices[0].Message.Content, reply.Usage.TotalTokens, nil

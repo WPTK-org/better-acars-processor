@@ -145,7 +145,7 @@ func replay(loaded config.Loaded, notices []string, err error, file string) int 
 	}
 	// Only the totals: the log for each message would bury them. LogPrompts asks
 	// for that log.
-	if !core.Settings.LLM.LogPrompts {
+	if !core.DryRun || !core.Settings.LLM.LogPrompts {
 		log.SetLevel(min(log.GetLevel(), log.WarnLevel))
 	}
 	return Replay(file, os.Stdout)

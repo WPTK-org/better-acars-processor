@@ -275,12 +275,17 @@ func TestLLMBacklogGoesOnWithoutTheModel(t *testing.T) {
 func TestLLMContentFilterIsNamed(t *testing.T) {
 	s := testutil.LLMEnv(t, core.LLMSettings{})
 	server := testutil.NewFakeServer(t)
-	server.Respond = func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, testutil.ChatReply("", "content_filter", 10))
-	}
-	_, _, err := testutil.LLMFilter(server.URL).Filter(s, testutil.ReceivedMessage())
-	if err == nil || !strings.Contains(err.Error(), "content filter") {
-		t.Errorf("error %v", err)
+	for name, reply := range map[string]string{
+		"content filter": testutil.ChatReply("", "content_filter", 10),
+		"refusal":        `{"choices":[{"finish_reason":"stop","message":{"content":null,"refusal":"No."}}]}`,
+	} {
+		server.Respond = func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, reply) }
+		m := testutil.ReceivedMessage()
+		m[core.ACARSProcessorPrefix+"MessageText"] = name
+		_, _, err := testutil.LLMFilter(server.URL).Filter(s, m)
+		if err == nil || !strings.Contains(err.Error(), "refused to answer") {
+			t.Errorf("%s: error %v", name, err)
+		}
 	}
 }
 
