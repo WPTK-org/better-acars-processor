@@ -193,6 +193,21 @@ func TestLLMExtractedValuesAreWords(t *testing.T) {
 		{text: "MAY DIVERT TO KZZB", destination: "KZZB"},
 		{text: "HOWS KZZB WX", destination: "KZZB"},
 		{text: "DA:KZZA", destination: "KZZA"},
+		// Column headings do not say which code is which.
+		{text: "ORIG DEST\r\nKZZA KZZB", destination: "KZZA"},
+		{text: "ORIG/DEST KZZA/KZZB", origin: "KZZB", destination: "KZZA"},
+		// Diverting from somewhere to somewhere.
+		{text: "DIVERTING FROM KZZA TO KZZB", origin: "KZZA", destination: "KZZB", kept: "KZZB"},
+		// Possible diversions and alternates.
+		{text: "IF WE END UP DIVERTING TO KZZB", destination: "KZZB"},
+		{text: "ALTERNATE DEST KZZB", destination: "KZZB"},
+		{text: "ALTN DEST KZZB", destination: "KZZB"},
+		// A route pair heads a report; further down it may be a list of airports.
+		{text: "151245 XX\r\nCOULD DIVERT\r\nOR RETURN\r\nKZZA,KZZB", origin: "KZZA", destination: "KZZB"},
+		{text: "76401\r\n02E15KZZAKZZB\r\nN1", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
+		{text: "76401\r\n\r\nC1,.N1,KZZA,KZZB,X", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
+		{text: "SEE /DTKZZB", destination: "KZZB"},
+		{text: "PRG/TS1,2/DTKZZB,35L,122", destination: "KZZB", kept: "KZZB"},
 		// A time with seconds counts only in the two formats that hold an arrival time.
 		{text: "SENT 170642", arrival: "1706"},
 		{text: "DAY TIME 191130", arrival: "1911"},

@@ -81,7 +81,8 @@ An origin or destination is kept only where the message says which end it is:
 after `DA` or `AA` in a flight plan, after words such as `ORIGIN`, `FROM` or
 `DEST`, after `DIVERTING TO`, in the destination field of a `POSN` position
 report or a `PRG/.../DT` progress report, or as the route pair of an automatic
-report (`KATLKDAB`, `KATLKDAB215` or `,KATL,KDAB,`, both codes, in that order).
+report, in its first three lines (`KATLKDAB`, `KATLKDAB215` or `,KATL,KDAB,`,
+both codes, in that order).
 A lone airport in a message header or address, a ground station, a header that
 only spaces or slashes two codes apart, or a possible diversion is left out: it
 need not be an end of this flight. A time with seconds counts only in the arrival

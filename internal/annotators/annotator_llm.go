@@ -82,7 +82,6 @@ func stated(value string, shape *regexp.Regexp, message []string, wordPattern fu
 	return value
 }
 
-// A four-letter code is often written against digits, as in a leg number.
 func runwayWord(runway string) string {
 	runway = strings.TrimPrefix(runway, "0")
 	// A side the model left off may be in the message.
@@ -103,6 +102,8 @@ func timeWord(at string) string { return "(?:ETA|EON)?" + strings.ReplaceAll(at,
 var (
 	llmOriginMarks      = []string{"DA", "ORG", "ORIG", "ORIGIN", "DEP", "DEPARTED", "DEPARTING", "FROM"}
 	llmDestinationMarks = []string{"AA", "DEST", "DESTINATION", "DSTN"}
+	llmNotAnEnd         = []string{"ALTERNATE", "ALTN", "ALT", "DIVERTING", "DIVERTED"}
+	llmPossibly         = []string{"IF", "MAY", "MIGHT", "COULD", "POSSIBLE", "POSSIBLY"}
 )
 
 // The two automatic reports whose fields are known. Each holds an arrival time
@@ -110,8 +111,10 @@ var (
 var (
 	// The last two fields: the arrival time and the destination.
 	llmPositionReport = regexp.MustCompile(`^\s*POSN [^\n]*,\s*([0-9]{6}),\s*([A-Z]{4})\s*$`)
-	// After /DT and the destination: runway, fuel, arrival time.
-	llmProgressReport = regexp.MustCompile(`^\s*PRG/.*?DT([A-Z]{3,4}),\s*[0-9]{2}[LRCO]?,\s*[0-9]+,\s*([0-9]{6})\b`)
+	// The destination follows DT.
+	llmProgressDestination = regexp.MustCompile(`^\s*PRG/.*?DT([A-Z]{3,4}),`)
+	// After it: runway, fuel, arrival time.
+	llmProgressReport = regexp.MustCompile(`^\s*PRG/.*?DT[A-Z]{3,4},\s*[0-9]{2}[LRCO]?,\s*[0-9]+,\s*([0-9]{6})\b`)
 )
 
 // reportFields are the destination and arrival time, as HHMM, of a known report.
@@ -121,22 +124,31 @@ func reportFields(message string) (destination, arrival string) {
 		return m[2], m[1][:4]
 	}
 	if m := llmProgressReport.FindStringSubmatch(message); m != nil {
-		return m[1], m[2][:4]
+		arrival = m[1][:4]
 	}
-	return "", ""
+	if m := llmProgressDestination.FindStringSubmatch(message); m != nil {
+		destination = m[1]
+	}
+	return destination, arrival
 }
 
 // markedAirport returns value in upper case if a word of marks comes just before
-// it.
-func markedAirport(value string, message, marks []string) string {
+// it. A word of others before that one makes the two column headings, which do
+// not say which code is which, and an alternate is no end of the flight.
+func markedAirport(value string, message, marks, others []string) string {
 	value = strings.ToUpper(strings.TrimSpace(value))
 	if !llmAirport.MatchString(value) {
 		return ""
 	}
 	for i := 1; i < len(message); i++ {
-		if message[i] == value && slices.Contains(marks, message[i-1]) {
-			return value
+		if message[i] != value || !slices.Contains(marks, message[i-1]) {
+			continue
 		}
+		// DIVERTING FROM names where the flight no longer goes.
+		if i > 1 && (slices.Contains(others, message[i-2]) || slices.Contains(llmNotAnEnd, message[i-2])) {
+			continue
+		}
+		return value
 	}
 	return ""
 }
@@ -144,14 +156,44 @@ func markedAirport(value string, message, marks []string) string {
 // routePair tells whether the message holds the two codes as a flight's route,
 // the way automatic reports head their lines: written together, with any digits
 // around them, or as two fields side by side. Headers that only space or slash
-// them apart do not count, as either may be a ground station.
-func routePair(from, to string, text string, message []string) bool {
+// them apart do not count, as either may be a ground station. Only the first
+// three lines head a report.
+func routePair(from, to, text string) bool {
 	if len(from) != 4 || len(to) != 4 || !llmAirport.MatchString(from) || !llmAirport.MatchString(to) {
 		return false
 	}
-	together := regexp.MustCompile("^[0-9]*" + from + to + "[0-9]*$")
+	var lines []string
+	for line := range strings.Lines(strings.ToUpper(text)) {
+		if strings.TrimSpace(line) != "" && len(lines) < 3 {
+			lines = append(lines, line)
+		}
+	}
+	head := strings.Join(lines, "")
+	together := regexp.MustCompile("^(?:[0-9]+[A-Z])?[0-9]*" + from + to + "[0-9]*$")
 	fields := regexp.MustCompile("(?m)(?:^|,)[ \t]*" + from + "[ \t]*,[ \t]*" + to + "[ \t]*(?:,|\r?$)")
-	return slices.ContainsFunc(message, together.MatchString) || fields.MatchString(strings.ToUpper(text))
+	return slices.ContainsFunc(wordsOf(head), together.MatchString) || fields.MatchString(head)
+}
+
+// divertingTo tells whether the message says the flight is diverting to value,
+// as against that it might.
+// shortcut: a few words mark a possibility; add one when real traffic has it.
+func divertingTo(value string, message []string) bool {
+	for i, word := range message {
+		if word != "DIVERTING" && word != "DIVERTED" {
+			continue
+		}
+		if slices.ContainsFunc(message[max(0, i-5):i], func(w string) bool { return slices.Contains(llmPossibly, w) }) {
+			continue
+		}
+		rest := message[i+1:]
+		if len(rest) > 2 && rest[0] == "FROM" {
+			rest = rest[2:]
+		}
+		if len(rest) > 1 && rest[0] == "TO" && rest[1] == value {
+			return true
+		}
+	}
+	return false
 }
 
 func statedDestination(value string, message []string, report string) string {
@@ -159,16 +201,10 @@ func statedDestination(value string, message []string, report string) string {
 	if !llmAirport.MatchString(upper) {
 		return ""
 	}
-	// DT written against the code, as progress reports do.
-	if upper == report || slices.Contains(message, "DT"+upper) {
+	if upper == report || divertingTo(upper, message) {
 		return upper
 	}
-	for i := 2; i < len(message); i++ {
-		if message[i] == upper && message[i-1] == "TO" && (message[i-2] == "DIVERTING" || message[i-2] == "DIVERTED") {
-			return upper
-		}
-	}
-	return markedAirport(upper, message, llmDestinationMarks)
+	return markedAirport(upper, message, llmDestinationMarks, llmOriginMarks)
 }
 
 // Clean makes every text safe to pass on, keeps the number in range and drops
@@ -183,10 +219,10 @@ func (a *LLMAnswer) Clean(message string) {
 	said := wordsOf(message)
 	destination, arrival := reportFields(message)
 	from, to := strings.ToUpper(strings.TrimSpace(e.Origin)), strings.ToUpper(strings.TrimSpace(e.Destination))
-	if routePair(from, to, message, said) {
+	if routePair(from, to, message) {
 		e.Origin, e.Destination = from, to
 	} else {
-		e.Origin = markedAirport(e.Origin, said, llmOriginMarks)
+		e.Origin = markedAirport(e.Origin, said, llmOriginMarks, llmDestinationMarks)
 		e.Destination = statedDestination(e.Destination, said, destination)
 	}
 	e.Runway = stated(e.Runway, llmRunway, said, runwayWord)
