@@ -507,14 +507,15 @@ func TestListenSourceNotListeningOnlyAfterSenders(t *testing.T) {
 			}
 		})
 	}()
+	// Every sender connects before any of them writes: the stop below closes the
+	// listener, and a sender that had not dialled yet would be refused.
 	var wg sync.WaitGroup
 	for range 4 {
+		conn, err := net.Dial("tcp", listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
 		wg.Go(func() {
-			conn, err := net.Dial("tcp", listener.Addr().String())
-			if err != nil {
-				t.Error(err)
-				return
-			}
 			defer func() { _ = conn.Close() }()
 			for {
 				if _, err := conn.Write([]byte(`{"tail":"N00001"}` + "\n")); err != nil {
