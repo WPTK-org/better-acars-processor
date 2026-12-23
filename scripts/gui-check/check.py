@@ -1030,8 +1030,14 @@ def check_messages(h):
                 live += 1
                 tail = f"N0004{live - 1}"
                 counted = poll(lambda: processed_total(o.page) > total_before, 20)
-                in_list = poll(lambda: tail in o.page.locator(".m-table tbody tr").first.inner_text(), 20)
-                o.check("a message sent while the page is open appears without a reload", counted and in_list, f"total {total_before}, counted {counted}, first row {o.page.locator('.m-table tbody tr').first.inner_text()[:80]!r}")
+
+                def first_row():
+                    # Read through evaluate so a list that is empty for a moment gives "" at once and not a wait
+                    # that ends in an exception.
+                    return o.page.evaluate("() => document.querySelector('.m-table tbody tr')?.innerText ?? ''")
+
+                in_list = poll(lambda: tail in first_row(), 20)
+                o.check("a message sent while the page is open appears without a reload", counted and in_list, f"total {total_before}, counted {counted}, first row {first_row()[:80]!r}")
                 o.check("Ground station is never worded Tower on this page", "Tower" not in o.page.inner_text("body"))
         # A message nothing has kept yet, and no message at all, are states of their own.
         with main.context() as (ctx, watch):
