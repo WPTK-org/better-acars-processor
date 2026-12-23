@@ -58,8 +58,9 @@ is named as open.
   `Secure` and its name starts with `__Host-`. The name carries the port of the
   `Host` the request came to: `bap_session_15580` over plain `http`,
   `__Host-bap_session_15580` over HTTPS, so two programs on one machine do not
-  share a session. A `Host` with no port, as behind a proxy on port 80 or 443,
-  keeps `bap_session` and `__Host-bap_session`. A session ends after 12 hours without use or
+  share a session. A `Host` with no port, as behind a proxy on port 80 or 443
+  that passes on the `Host` the browser sent, keeps `bap_session` and
+  `__Host-bap_session`. A session ends after 12 hours without use or
   7 days, there are at most 20, and a client may write about 20 times a second.
 - Wrong passwords and wrong setup codes are limited by client address: five free
   tries, then one every 30 seconds, and a limit for everyone together while the

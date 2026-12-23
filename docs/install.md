@@ -126,8 +126,8 @@ Over HTTPS the session cookie is named `__Host-bap_session_<port>` and is `Secur
 the browser sends it to that name only. Over plain `http` the cookie is
 `bap_session_<port>`, without `Secure`. The port is the one in the `Host` the
 program receives, so two programs on one machine do not sign each other out. A
-proxy on port 80 or 443 sends a `Host` with no port, and then the names are
-`__Host-bap_session` and `bap_session`. A proxy rule that names the cookie must
+proxy on port 80 or 443 that passes on the `Host` the browser sent gives a `Host`
+with no port, and then the names are `__Host-bap_session` and `bap_session`. A proxy rule that names the cookie must
 use the name that applies. Sessions end after 12 hours idle or 7 days.
 
 The program makes `auth.json` private to its own account and stops the
