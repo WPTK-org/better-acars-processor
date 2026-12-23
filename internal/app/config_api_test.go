@@ -25,7 +25,10 @@ import (
 func useConfigFile(t *testing.T, e *authEnv, text string) {
 	t.Helper()
 	old := core.ConfigFilePath
+	// Cleanups run last in, first out: the Host's jobs (a preview waits on a
+	// timer and reads the path) end before the path is put back.
 	t.Cleanup(func() { core.ConfigFilePath = old })
+	t.Cleanup(e.host.Close)
 	core.ConfigFilePath = filepath.Join(e.dir, "config.yaml")
 	if text != "" {
 		if err := os.WriteFile(core.ConfigFilePath, []byte(text), 0o600); err != nil {

@@ -1270,7 +1270,9 @@
         "PreviousMessageSimilarity": {
           "properties": {
             "Similarity": {
-              "type": "number"
+              "type": "number",
+              "maximum": 1,
+              "exclusiveMinimum": 0
             },
             "MaximumLookBehind": {
               "type": "integer"
