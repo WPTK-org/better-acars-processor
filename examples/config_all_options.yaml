@@ -507,8 +507,10 @@ Steps:
             URL: http://127.0.0.1:11434/v1
             # Model to use, by the service's name for it.
             Model: qwen3:8b
-            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing.
+            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. For bedrock, unset also takes AWS_BEARER_TOKEN_BEDROCK, else signs with AWS credentials (sigv4).
             Auth: ""
+            # Which API to ask a bedrock model through: chat (OpenAI chat completions) or converse. Unset chooses by the Model.
+            API: ""
             # API key, if the service wants one.
             APIKey: ""
             # A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
@@ -521,14 +523,30 @@ Steps:
             Timeout: 10
             # Needed for a model that is not on this machine or a private network: accept that message text is sent there.
             MessageTextLeavesThisMachine: false
-            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta.
+            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta, and to bedrock what the model takes.
             ReasoningEffort: none
-            # Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic.
+            # Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and to bedrock what the model takes.
             Temperature: 0
             # Message text is cut to this many characters. Unset means 4000.
             MaxInputChars: 4000
             # Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.
             MaxOutputTokens: 0
+            # The AWS identity and Region, for Provider: bedrock.
+            AWS:
+                # The AWS Region, such as us-east-1. Unset means the one in a Model that is an ARN, AWS_REGION, AWS_DEFAULT_REGION or the profile's.
+                Region: ""
+                # A profile of the shared AWS config and credentials files, SSO profiles included. Unset means the SDK's own choice.
+                Profile: ""
+                # An access key to sign with, with SecretAccessKey. Unset uses the SDK's default chain.
+                AccessKeyID: ""
+                # The secret of AccessKeyID.
+                SecretAccessKey: ""
+                # The session token of temporary keys.
+                SessionToken: ""
+                # A role to assume, and ask Bedrock as.
+                RoleARN: ""
+                # The external ID the role's trust policy asks for, if it asks for one.
+                ExternalID: ""
             # Whether to filter a message the model gave no usable answer for: an error, too slow or over a daily limit. By default the message goes on.
             FilterOnFailure: false
             # Keep the messages that do not match instead. It does not apply without an answer.
@@ -1009,8 +1027,10 @@ Steps:
             URL: http://127.0.0.1:11434/v1
             # Model to use, by the service's name for it.
             Model: qwen3:8b
-            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing.
+            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. For bedrock, unset also takes AWS_BEARER_TOKEN_BEDROCK, else signs with AWS credentials (sigv4).
             Auth: ""
+            # Which API to ask a bedrock model through: chat (OpenAI chat completions) or converse. Unset chooses by the Model.
+            API: ""
             # API key, if the service wants one.
             APIKey: ""
             # A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
@@ -1023,14 +1043,30 @@ Steps:
             Timeout: 10
             # Needed for a model that is not on this machine or a private network: accept that message text is sent there.
             MessageTextLeavesThisMachine: false
-            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta.
+            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta, and to bedrock what the model takes.
             ReasoningEffort: none
-            # Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic.
+            # Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and to bedrock what the model takes.
             Temperature: 0
             # Message text is cut to this many characters. Unset means 4000.
             MaxInputChars: 4000
             # Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.
             MaxOutputTokens: 0
+            # The AWS identity and Region, for Provider: bedrock.
+            AWS:
+                # The AWS Region, such as us-east-1. Unset means the one in a Model that is an ARN, AWS_REGION, AWS_DEFAULT_REGION or the profile's.
+                Region: ""
+                # A profile of the shared AWS config and credentials files, SSO profiles included. Unset means the SDK's own choice.
+                Profile: ""
+                # An access key to sign with, with SecretAccessKey. Unset uses the SDK's default chain.
+                AccessKeyID: ""
+                # The secret of AccessKeyID.
+                SecretAccessKey: ""
+                # The session token of temporary keys.
+                SessionToken: ""
+                # A role to assume, and ask Bedrock as.
+                RoleARN: ""
+                # The external ID the role's trust policy asks for, if it asks for one.
+                ExternalID: ""
             # Only provide these fields to future steps.
             SelectedFields:
                 - ACARSProcessor.LLMExplanation

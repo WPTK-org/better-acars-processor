@@ -2783,6 +2783,41 @@
         "Path"
       ]
     },
+    "LLMAWS": {
+      "properties": {
+        "Region": {
+          "type": "string",
+          "description": "The AWS Region, such as us-east-1. Unset means the one in a Model that is an ARN, AWS_REGION, AWS_DEFAULT_REGION or the profile's."
+        },
+        "Profile": {
+          "type": "string",
+          "description": "A profile of the shared AWS config and credentials files, SSO profiles included. Unset means the SDK's own choice."
+        },
+        "AccessKeyID": {
+          "type": "string",
+          "description": "An access key to sign with, with SecretAccessKey. Unset uses the SDK's default chain."
+        },
+        "SecretAccessKey": {
+          "type": "string",
+          "description": "The secret of AccessKeyID."
+        },
+        "SessionToken": {
+          "type": "string",
+          "description": "The session token of temporary keys."
+        },
+        "RoleARN": {
+          "type": "string",
+          "description": "A role to assume, and ask Bedrock as."
+        },
+        "ExternalID": {
+          "type": "string",
+          "description": "The external ID the role's trust policy asks for, if it asks for one."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "LLMAWS is the AWS settings of an endpoint whose Provider is bedrock."
+    },
     "LLMAnnotator": {
       "properties": {
         "Provider": {
@@ -2822,9 +2857,19 @@
             "",
             "apikey",
             "tokenfile",
-            "none"
+            "none",
+            "sigv4"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. For bedrock, unset also takes AWS_BEARER_TOKEN_BEDROCK, else signs with AWS credentials (sigv4)."
+        },
+        "API": {
+          "type": "string",
+          "enum": [
+            "",
+            "chat",
+            "converse"
+          ],
+          "description": "Which API to ask a bedrock model through: chat (OpenAI chat completions) or converse. Unset chooses by the Model."
         },
         "APIKey": {
           "type": "string",
@@ -2855,7 +2900,7 @@
         },
         "ReasoningEffort": {
           "type": "string",
-          "description": "Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta.",
+          "description": "Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta, and to bedrock what the model takes.",
           "default": "none",
           "examples": [
             "none",
@@ -2865,7 +2910,7 @@
         },
         "Temperature": {
           "type": "number",
-          "description": "Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic."
+          "description": "Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and to bedrock what the model takes."
         },
         "MaxInputChars": {
           "type": "integer",
@@ -2878,6 +2923,10 @@
           "minimum": 0,
           "description": "Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.",
           "default": 0
+        },
+        "AWS": {
+          "$ref": "#/$defs/LLMAWS",
+          "description": "The AWS identity and Region, for Provider: bedrock."
         },
         "SelectedFields": {
           "items": {
@@ -2962,9 +3011,19 @@
             "",
             "apikey",
             "tokenfile",
-            "none"
+            "none",
+            "sigv4"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. For bedrock, unset also takes AWS_BEARER_TOKEN_BEDROCK, else signs with AWS credentials (sigv4)."
+        },
+        "API": {
+          "type": "string",
+          "enum": [
+            "",
+            "chat",
+            "converse"
+          ],
+          "description": "Which API to ask a bedrock model through: chat (OpenAI chat completions) or converse. Unset chooses by the Model."
         },
         "APIKey": {
           "type": "string",
@@ -2995,7 +3054,7 @@
         },
         "ReasoningEffort": {
           "type": "string",
-          "description": "Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta.",
+          "description": "Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta, and to bedrock what the model takes.",
           "default": "none",
           "examples": [
             "none",
@@ -3005,7 +3064,7 @@
         },
         "Temperature": {
           "type": "number",
-          "description": "Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic."
+          "description": "Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and to bedrock what the model takes."
         },
         "MaxInputChars": {
           "type": "integer",
@@ -3018,6 +3077,10 @@
           "minimum": 0,
           "description": "Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.",
           "default": 0
+        },
+        "AWS": {
+          "$ref": "#/$defs/LLMAWS",
+          "description": "The AWS identity and Region, for Provider: bedrock."
         },
         "FilterOnFailure": {
           "type": "boolean",

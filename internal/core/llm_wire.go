@@ -31,7 +31,12 @@ type llmReply struct {
 }
 
 // wire is the API the endpoint speaks.
-func (e LLMEndpoint) wire() wireFormat { return chatCompletions{} }
+func (e LLMEndpoint) wire() wireFormat {
+	if e.Provider == "bedrock" && e.bedrockAPI() == apiConverse {
+		return converse{}
+	}
+	return chatCompletions{}
+}
 
 // userMessage is the radio message as the model gets it: data, in one JSON
 // object that its text cannot end.

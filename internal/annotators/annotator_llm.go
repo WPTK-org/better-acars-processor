@@ -139,7 +139,7 @@ func (a LLMAnnotator) Info() core.ModuleInfo {
 }
 
 func (a *LLMAnnotator) Secrets() []core.SecretSetting {
-	return []core.SecretSetting{{Name: "URL", Value: &a.URL}, {Name: "APIKey", Value: &a.APIKey}}
+	return append([]core.SecretSetting{{Name: "URL", Value: &a.URL}, {Name: "APIKey", Value: &a.APIKey}}, a.AWS.Secrets()...)
 }
 
 func (a LLMAnnotator) GetDefaultFields() []string { return core.FieldNames(a.Name(), a.Samples()...) }

@@ -56,7 +56,13 @@ func TestLLMProviderRequests(t *testing.T) {
 		"deepseek":   {"Authorization", "Bearer made-up-key", "reasoning_effort temperature max_tokens"},
 	} {
 		t.Run(provider, func(t *testing.T) {
-			got, body := sentBody(t, func(f *filters.LLMFilter) { f.Provider = provider })
+			got, body := sentBody(t, func(f *filters.LLMFilter) {
+				f.Provider = provider
+				// The kind of model Bedrock serves through chat completions.
+				if provider == "bedrock" {
+					f.Model = "openai.gpt-oss-20b-1:0"
+				}
+			})
 			if got.Path != "/v1/chat/completions" || got.Header.Get(want.header) != want.value {
 				t.Errorf("path %s, headers %v", got.Path, got.Header)
 			}
