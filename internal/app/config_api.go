@@ -38,7 +38,7 @@ func runningConfig() ([]byte, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, configReadLimit+1))
 	if err == nil && len(data) > configReadLimit {
 		err = errors.New("too large")
