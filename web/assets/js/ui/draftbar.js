@@ -396,12 +396,19 @@ export function mountDraftBar(deps) {
   let timer = null;
   let newest = 0; // the number of the newest request for the config, and whether it failed
   let newestFailed = false;
-  let late = null; // an answer that came after a newer request was sent: kept until that one answers or fails
+  let late = null; // { n, cfg }: an answer that came after a newer request was sent, kept until that one answers or fails
+  let cfgFrom = 0; // the number of the request whose answer the bar holds: an answer to an older one never replaces it
   let cfgSeq = 0; // moves on with every answer the page gives and every request for the config, so a slow answer is dropped
   let started = false;
   let gone = false; // destroy() was called: nothing draws, sends or ticks any more
   const ownJobs = new Set(); // ids of the jobs this tab started
   let inflight = false; // from the click of Apply, Restore or Reload until its request is answered and dealt with
+  let posting = false; // the request is sent and not answered yet: whose job an event is about is not known until it is
+  const ended = []; // ids of the jobs that ended meanwhile
+  /** Tells the page a job ended, and whether it was this tab's: only a job whose id the program gave this tab is. */
+  const tellReload = (ids) => {
+    if (ids.length && owner && owner.reload) owner.reload(ids.every((id) => ownJobs.has(id)));
+  };
   const undo = []; // what destroy() lets go of
 
   // A refusal that no state of the bar owns: visible words in the bar, and the announcement as a second channel.
@@ -490,26 +497,30 @@ export function mountDraftBar(deps) {
       // The page says the program does not answer. An older answer that was held back for this one stands now.
       if (mine === newest) {
         newestFailed = true;
-        if (late && mine === cfgSeq) {
-          cfg = late;
-          late = null;
+        if (late && mine === cfgSeq && late.n > cfgFrom) {
+          cfg = late.cfg;
+          cfgFrom = late.n;
           render();
         }
+        if (mine === cfgSeq) late = null;
       }
       return;
     }
     if (mine !== cfgSeq) {
       // Something newer was said while this was on its way. A newer request will replace this answer; when it already failed
       // (and the page said nothing since), this one is the newest the bar has.
-      if (mine < newest && !newestFailed) late = next;
-      else if (newestFailed && newest === cfgSeq) {
+      if (mine < newest && !newestFailed) {
+        if (!late || mine > late.n) late = { n: mine, cfg: next };
+      } else if (newestFailed && newest === cfgSeq && mine > cfgFrom) {
         cfg = next;
+        cfgFrom = mine;
         render();
       }
       return;
     }
     late = null;
     cfg = next;
+    cfgFrom = mine;
     render();
   }
 
@@ -533,9 +544,17 @@ export function mountDraftBar(deps) {
       refusal = null;
       submitting = kind;
       render();
-      const answer = kind === "apply" ? await api.apply(cfg.draft.rev, flags) : kind === "restore" ? await api.restore(flags) : await api.reload(flags);
+      let answer;
+      posting = true;
+      try {
+        answer = kind === "apply" ? await api.apply(cfg.draft.rev, flags) : kind === "restore" ? await api.restore(flags) : await api.reload(flags);
+        if (answer && answer.apply) ownJobs.add(answer.apply.id);
+      } finally {
+        // A job that ended while the request was on its way is judged now, by its id: a refusal named none.
+        posting = false;
+        tellReload(ended.splice(0));
+      }
       job = newerJob(job, answer && answer.apply);
-      if (answer && answer.apply) ownJobs.add(answer.apply.id);
       announce((words(labels).say || {}).applying);
     } catch (err) {
       submitting = null;
@@ -751,8 +770,10 @@ export function mountDraftBar(deps) {
     if (data.apply.state !== "running") {
       // The running config is another one now: the draft, its changes and the steps are read again.
       refusal = null;
-      if (owner && owner.reload) owner.reload(inflight || ownJobs.has(data.apply.id));
-      else if (!owner) loadConfig();
+      if (owner && owner.reload) {
+        if (posting) ended.push(data.apply.id);
+        else tellReload([data.apply.id]);
+      } else if (!owner) loadConfig();
       // The run, the sources and the files are not what they were before the job.
       store.refreshStatus({ timeoutMs: 4000 });
     }

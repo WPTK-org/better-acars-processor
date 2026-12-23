@@ -302,6 +302,62 @@ test("the stand-in job is drawn only once the request goes out, not while the ba
   m.bar.destroy();
 });
 
+test("a job that ends while this tab's request is on its way is judged by the answer, not by the click", async () => {
+  const ended = (id) => ({ apply: { ...runningJob, id, state: "done", stage: 4, endedAt: iso(T0), runningSince: iso(T0) } });
+  // Refused as busy: the job that ended meanwhile is another tab's, and what is typed on the page is not dropped for it.
+  let refuse;
+  const held = new Promise((r) => (refuse = r));
+  let m = await mount({ config: configOf(draftOf("d1")), api: { apply: () => held.then(() => { throw new ApiError(409, "busy", "busy", {}); }) } });
+  let seen = [];
+  m.bar.attach({ reload: (own) => seen.push(own) });
+  m.button("Apply draft").listeners.click[0]();
+  await tick();
+  m.store.emit("apply", ended("j8"));
+  assert.deepEqual(seen, [], "not judged while the request is on its way");
+  refuse();
+  await tick();
+  await tick();
+  assert.deepEqual(seen, [false], "the refusal named no job, so it was another tab's");
+  m.bar.destroy();
+  // The program's answer names the job whose end was told first: it is this tab's.
+  let answer;
+  const wait = new Promise((r) => (answer = r));
+  m = await mount({ config: configOf(draftOf("d1")), api: { apply: () => wait } });
+  seen = [];
+  m.bar.attach({ reload: (own) => seen.push(own) });
+  m.button("Apply draft").listeners.click[0]();
+  await tick();
+  m.store.emit("apply", ended("j7"));
+  answer({ apply: { ...runningJob, id: "j7" } });
+  await tick();
+  await tick();
+  assert.deepEqual(seen, [true]);
+  m.bar.destroy();
+});
+
+test("an answer to an older config request never replaces a newer one the bar holds", async () => {
+  const waits = [];
+  let calls = 0;
+  const m = await mount({
+    config: configOf(null),
+    api: { config: () => (++calls === 1 ? Promise.resolve(configOf(null)) : new Promise((resolve, reject) => waits.push({ resolve, reject }))) },
+  });
+  m.store.emit("resync");
+  m.store.emit("resync");
+  m.store.emit("resync");
+  assert.equal(waits.length, 3);
+  waits[2].reject(new Error("no answer"));
+  await tick();
+  waits[1].resolve(configOf(draftOf("newer")));
+  await tick();
+  assert.equal(m.bar.model.draft && m.bar.model.draft.rev, "newer");
+  waits[0].resolve(configOf(draftOf("older")));
+  await tick();
+  await tick();
+  assert.equal(m.bar.model.draft && m.bar.model.draft.rev, "newer", "the oldest answer came last and is dropped");
+  m.bar.destroy();
+});
+
 test("an older config answer stands when the newest request failed, and waits when it did not", async () => {
   for (const order of ["newest fails first", "older answers first"]) {
     const waits = [];

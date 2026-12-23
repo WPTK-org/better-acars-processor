@@ -1031,7 +1031,7 @@ def check_apply(h):
             # Tab goes once through every stop of the dialog and wraps to its first: the number of presses is the number of stops + 1.
             stops = page.evaluate("""() => {
                 const d = document.querySelector('dialog.ui-review');
-                const s = [...d.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])')].filter((e) => e.getClientRects().length);
+                const s = [...d.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), select, textarea, summary, [tabindex]:not([tabindex="-1"])')].filter((e) => e.getClientRects().length);
                 window.__stops = s;
                 return s.length;
             }""")
@@ -1259,31 +1259,50 @@ def check_apply(h):
             status = apply_filter_step()
             until(page, "document.querySelectorAll('.ui-step').length === %d" % (wanted + 1), 40000)
             rev = draft_through_api(wanted + 1, address + "4")
-            if not rev:
-                h.check(area, "a second draft can be made through the API for the held value", False, "apply %s, steps %d, bar %s" % (status, page.locator(".ui-step").count(), page.locator(bar).inner_text()))
-                return
-            page.locator(bar + '[data-state="draft"]').wait_for()
-            until(page, "document.querySelectorAll('.ui-step').length === %d" % (wanted + 2), 8000)
-            box, original_text, held_shown = hold_a_value()
-            status = apply_through_api(rev) if rev and held_shown else 0
-            page.locator(bar + '[data-state="applied"]').wait_for(timeout=40000)
-            note = page.locator(".p-notes .notice")
-            h.check(area, "another tab's Apply with a value held: the page says so and offers Load the new config, not 'open this page again'",
-                    status in (200, 202) and appears(note, 8000) and "while you were typing" in note.first.inner_text() and page.locator(".p-notes").get_by_role("button", name="Load the new config").count() == 1 and "Open this page again" not in note.first.inner_text(), note.first.inner_text() if note.count() else "")
-            until(page, "document.querySelectorAll('.ui-editor').length === 1 && !!document.querySelector('.ui-editor input[aria-invalid=true]')", 5000)
-            box.fill(original_text)
-            box.blur()
-            until(page, "document.querySelectorAll('.p-notes .notice').length === 0", 6000)
-            h.check(area, "clearing the held value takes the notice away by itself and draws the editor from the new config",
-                    page.locator(".p-notes .notice").count() == 0 and page.get_by_label("Text at least (characters)", exact=True).input_value() == original_text and page.locator(".ui-step").count() == wanted + 2,
-                    page.locator(".p-notes").inner_text() + " | " + str(page.locator(".ui-step").count()))
+            h.check(area, "a second draft can be made through the API for the held value", bool(rev), "apply %s, steps %d, bar %s" % (status, page.locator(".ui-step").count(), page.locator(bar).inner_text()))
+            if rev:
+                page.locator(bar + '[data-state="draft"]').wait_for()
+                until(page, "document.querySelectorAll('.ui-step').length === %d" % (wanted + 2), 8000)
+                box, original_text, held_shown = hold_a_value()
+                status = apply_through_api(rev) if rev and held_shown else 0
+                page.locator(bar + '[data-state="applied"]').wait_for(timeout=40000)
+                note = page.locator(".p-notes .notice")
+                h.check(area, "another tab's Apply with a value held: the page says so and offers Load the new config, not 'open this page again'",
+                        status in (200, 202) and appears(note, 8000) and "while you were typing" in note.first.inner_text() and page.locator(".p-notes").get_by_role("button", name="Load the new config").count() == 1 and "Open this page again" not in note.first.inner_text(), note.first.inner_text() if note.count() else "")
+                h.check(area, "the held value is still in its box, marked, while the notice shows", until(page, "document.querySelectorAll('.ui-editor').length === 1 && !!document.querySelector('.ui-editor input[aria-invalid=true]')", 5000))
+                box.fill(original_text)
+                box.blur()
+                until(page, "document.querySelectorAll('.p-notes .notice').length === 0", 6000)
+                h.check(area, "clearing the held value takes the notice away by itself and draws the editor from the new config",
+                        page.locator(".p-notes .notice").count() == 0 and page.get_by_label("Text at least (characters)", exact=True).input_value() == original_text and page.locator(".ui-step").count() == wanted + 2,
+                        page.locator(".p-notes").inner_text() + " | " + str(page.locator(".ui-step").count()))
 
-            # Focus in a field stays there when another tab's draft arrives.
-            page.get_by_label("Text at least (characters)", exact=True).focus()
-            draft_through_api(1, address + "5")
-            until(page, "document.querySelectorAll('.ui-step').length === %d" % (wanted + 3), 8000)
-            where = page.evaluate("[document.activeElement.tagName, !!document.activeElement.closest('.ui-editor')]")
-            h.check(area, "a field keeps focus when another tab's draft arrives: it is not moved to the heading", where == ["INPUT", True], str(where))
+                # The same, and the held value is corrected to another valid one: it is queued before the editor is drawn
+                # again, so the draft gets it and the box shows what was typed.
+                rev = draft_through_api(wanted + 2, address + "6")
+                page.locator(bar + '[data-state="draft"]').wait_for()
+                until(page, "document.querySelectorAll('.ui-step').length === %d" % (wanted + 3), 8000)
+                box, original_text, held_shown = hold_a_value()
+                status = apply_through_api(rev) if rev and held_shown else 0
+                page.locator(bar + '[data-state="applied"]').wait_for(timeout=40000)
+                told = appears(page.locator(".p-notes .notice"), 8000)
+                typed = str(int(original_text or "0") + 3)
+                box.fill(typed)
+                box.blur()
+                until(page, "document.querySelectorAll('.p-notes .notice').length === 0", 8000)
+                written = poll(lambda: ('"MinTextLength": %s' % typed) in json.dumps((ctx.request.get(other.base + "/api/config").json().get("draft") or {}).get("file", {})), 8)
+                h.check(area, "a held value corrected to another valid one after another tab's Apply is written, and the editor shows what was typed",
+                        status in (200, 202) and told and written and page.get_by_label("Text at least (characters)", exact=True).input_value() == typed and page.locator(".p-notes .notice").count() == 0,
+                        "apply %s, notice %s, written %s, box %s" % (status, told, written, page.get_by_label("Text at least (characters)", exact=True).input_value()))
+
+                # Focus in a field stays there when another tab's draft arrives.
+                page.get_by_label("Text at least (characters)", exact=True).focus()
+                setting = "document.activeElement.closest('[data-path]') ? document.activeElement.closest('[data-path]').getAttribute('data-path') : ''"
+                focused = page.evaluate(setting)
+                draft_through_api(1, address + "5")
+                until(page, "document.querySelectorAll('.ui-step').length === %d" % (wanted + 4), 8000)
+                where = page.evaluate("[document.activeElement.tagName, !!document.activeElement.closest('.ui-editor')]")
+                h.check(area, "a field keeps focus when another tab's draft arrives: it is not moved to the heading", where == ["INPUT", True] and bool(focused) and page.evaluate(setting) == focused, "%s, setting %s then %s" % (where, focused, page.evaluate(setting)))
     finally:
         other.program.stop()
 

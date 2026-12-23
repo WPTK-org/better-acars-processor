@@ -196,12 +196,14 @@ function onOps(e) {
   unmark(held, step, field.path);
   unmark(fieldErrors, step, field.path);
   bar.refresh();
+  if (ops.length) {
+    const moved = !!field.sendsto && !same(value, field.value);
+    // Only a secret or reference that is kept has to be entered again, and not the one being typed now.
+    const stored = moved ? blockSecrets(field).filter((p) => pathKey(p) !== pathKey(field.path)) : [];
+    writer.change(ops, { step, secret, field: { path: field.path, sendsto: !!field.sendsto, moved, stored } });
+  }
+  // After the value is queued: a redraw for another tab's job then waits until the value has been written.
   settleStale();
-  if (!ops.length) return;
-  const moved = !!field.sendsto && !same(value, field.value);
-  // Only a secret or reference that is kept has to be entered again, and not the one being typed now.
-  const stored = moved ? blockSecrets(field).filter((p) => pathKey(p) !== pathKey(field.path)) : [];
-  writer.change(ops, { step, secret, field: { path: field.path, sendsto: !!field.sendsto, moved, stored } });
 }
 
 function onInvalid(e) {
@@ -273,7 +275,7 @@ function drawNotes() {
   shownFailure = writer.failure;
   if (failure) {
     const again = failure.reapply && writer.refused.length;
-    const action = again ? say("reapply") : staleConfig && !writer.failure ? (labels.draftbar || {}).loadNewConfig : null;
+    const action = again ? say("reapply") : offersLoad() ? (labels.draftbar || {}).loadNewConfig : null;
     nodes.push(notice({ kind: "critical", text: h("div", null, failure.title ? h("p", { class: "label" }, failure.title) : null, h("p", null, failure.text)), action }));
   }
   ui.notes.replaceChildren(...nodes);
@@ -437,7 +439,7 @@ function build() {
   root.replaceChildren(banner, notes, split);
   ui = { split, count, list, deleted, banner, notes, panel, add, ed: null };
 
-  notes.addEventListener("bap:action", () => (staleConfig && !writer.failure ? showNewConfig() : reapply()));
+  notes.addEventListener("bap:action", () => (offersLoad() ? showNewConfig() : reapply()));
   split.addEventListener("bap:select", (e) => select(e.detail.stepId, true));
   split.addEventListener("bap:ops", onOps);
   split.addEventListener("bap:invalid", onInvalid);
@@ -657,6 +659,10 @@ function restoreFocus(where) {
 /** Typed text the page holds back: not yet sent, or not valid. */
 const keepsTyped = () => writer.working || held.size > 0;
 
+/** The sentence for another tab's job, and whether the notice on screen is that one (a failed read says something else). */
+const staleText = () => (labels.draftbar && labels.draftbar.configChanged) || "The running config changed while you were typing.";
+const offersLoad = () => staleConfig && !writer.failure && pageFailure === staleText();
+
 /** Draws the editor from the config the page has, dropping what is held. Focus stays where it was. */
 function showNewConfig() {
   staleConfig = false;
@@ -711,7 +717,7 @@ async function load(reloaded = false, own = true) {
   if (unsent) {
     // Not drawn again, so that nothing typed is lost; the bar and the list know the new config.
     staleConfig = true;
-    pageFailure = (labels.draftbar && labels.draftbar.configChanged) || "The running config changed while you were typing.";
+    pageFailure = staleText();
     drawBanner();
     drawList();
     return true;
