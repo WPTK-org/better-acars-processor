@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -148,11 +149,10 @@ type jobRequest struct {
 
 // jobPlan is what a job works on, fixed when it was accepted.
 type jobPlan struct {
-	kind        string
-	draft       []byte
-	running     []byte
-	overwrite   bool
-	dropWaiting bool
+	kind      string
+	draft     []byte
+	running   []byte
+	overwrite bool
 }
 
 // updateJob changes the job and sends it to the open streams. A job that ends is
@@ -233,7 +233,7 @@ func (h *Host) startJob(req jobRequest) (ApplyJob, *jobRefusal) {
 	if h.jobs.isBusy() {
 		return refuse(http.StatusConflict, "busy", nil)
 	}
-	plan := jobPlan{kind: req.kind, running: running, overwrite: req.overwrite, dropWaiting: req.dropWaiting}
+	plan := jobPlan{kind: req.kind, running: running, overwrite: req.overwrite}
 	changes := 0
 	switch req.kind {
 	case JobApply:
@@ -343,6 +343,22 @@ func replaceReason(err error) string {
 	return fileReason(err)
 }
 
+// isWindows tells where a file that another program has open answers access
+// denied; a test sets it.
+var isWindows = runtime.GOOS == "windows"
+
+// replaceFailure is why config.yaml could not be replaced, as a sentence for
+// the job. Access denied has two causes that are told apart by trying to write
+// in the folder: where that works, the file itself is held, as an editor or an
+// antivirus program holds it on Windows; where it does not, the folder is the
+// trouble. verb is what the person pressed.
+func replaceFailure(err error, verb string) string {
+	if errors.Is(err, fs.ErrPermission) && isWindows && writeProbe(filepath.Dir(core.ConfigFilePath)) == nil {
+		return "config.yaml may be open in another program. Close it there and " + verb + " again. Nothing was changed."
+	}
+	return "config.yaml cannot be replaced: " + replaceReason(err) + "; nothing was changed"
+}
+
 // diskLock is held for writing across every change to config.yaml,
 // config.draft.yaml and config.previous.yaml, and for reading across every read
 // of them, so that a replace of one never meets an open handle of the program's
@@ -410,20 +426,30 @@ func jobCheck(data []byte, dir, name string) (lines []string, exit int) {
 var envName = regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)`)
 
 // hideEnvironment replaces, in lines that were made of a config's text, what a
-// variable it names holds with the reference.
+// variable it names holds with the reference. The longest value goes first, so
+// that a value that is part of a longer one cannot be replaced first and leave
+// the rest of the longer one showing.
 //
-// shortcut: a value that was changed on its way (cut, case folded) is not
-// found, and one of fewer than 4 characters is left alone, as it would turn up
-// in every line; the check lines are made without any value (see jobCheck), and
-// this is for the lines of a failed start.
+// Decision, not a shortcut: a value of fewer than 4 characters is left alone,
+// because it would turn up in ordinary words of nearly every line and the lines
+// would be unreadable; a value that short is no secret worth a line's meaning.
+// A value that was changed on its way (cut, case folded) is not found either.
+// The lines of a start that failed (a port that cannot be bound, a database that
+// cannot be opened) cannot be made a second way, so this is what hides them.
 func hideEnvironment(data []byte, lines []string) []string {
-	out := slices.Clone(lines)
+	type variable struct{ name, value string }
+	var vars []variable
 	for _, m := range envName.FindAllSubmatch(data, -1) {
 		name := string(m[1])
-		if value := os.Getenv(name); len(value) >= 4 {
-			for i := range out {
-				out[i] = strings.ReplaceAll(out[i], value, "${"+name+"}")
-			}
+		if value := os.Getenv(name); len(value) >= 4 && !slices.ContainsFunc(vars, func(v variable) bool { return v.name == name }) {
+			vars = append(vars, variable{name, value})
+		}
+	}
+	slices.SortStableFunc(vars, func(a, b variable) int { return len(b.value) - len(a.value) })
+	out := slices.Clone(lines)
+	for _, v := range vars {
+		for i := range out {
+			out[i] = strings.ReplaceAll(out[i], v.value, "${"+v.name+"}")
 		}
 	}
 	return out
@@ -442,19 +468,23 @@ func (h *Host) applyFiles(plan jobPlan) ([]byte, bool) {
 		h.endJob(JobFailed, []string{failure})
 		return nil, false
 	}
-	// The draft is the config now. A file that cannot be removed is read again
-	// at the next load, which finds nothing in it that is not running.
-	f := &h.files
-	f.mu.Lock()
-	diskLock.Lock()
-	if err := removeFile(h.draftPath()); err != nil {
-		log.Warn(core.Attention("the draft file could not be removed: %v", err))
-	}
-	diskLock.Unlock()
-	f.data, f.table = nil, nil
-	f.mu.Unlock()
+	h.dropDraft()
 	h.publishDraft(nil)
 	return plan.draft, true
+}
+
+// dropDraft forgets the draft, which is the config now, and removes its file.
+// The locks are released by defer, so that a panic leaves no draft route stuck.
+// A file that cannot be removed is read again at the next load, which finds
+// nothing in it that is not running.
+func (h *Host) dropDraft() {
+	f := &h.files
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := removeDraftFile(h.draftPath()); err != nil {
+		log.Warn(core.Attention("the draft file could not be removed: %v", err))
+	}
+	f.data, f.table = nil, nil
 }
 
 // putDraftInPlace is stages 2 and 3 of Apply, with the files locked throughout.
@@ -485,18 +515,23 @@ func (h *Host) putDraftInPlace(plan jobPlan) string {
 	h.stage(3)
 	if err := replaceFile(path, plan.draft); err != nil {
 		putBack(prev, old, hadPrev)
-		return "config.yaml cannot be replaced: " + replaceReason(err) + "; nothing was changed"
+		return replaceFailure(err, "apply")
 	}
 	return ""
+}
+
+// readPrevious is readConfigFile with the files locked for reading.
+func readPrevious(path string) (data []byte, existed bool, err error) {
+	diskLock.RLock()
+	defer diskLock.RUnlock()
+	return readConfigFile(path)
 }
 
 // restoreFiles is stages 1 to 3 of Restore: the previous config and the config
 // change places, so that a Restore can itself be undone.
 func (h *Host) restoreFiles(plan jobPlan) ([]byte, bool) {
 	prev := h.previousPath()
-	diskLock.RLock()
-	before, existed, err := readConfigFile(prev)
-	diskLock.RUnlock()
+	before, existed, err := readPrevious(prev)
 	if err != nil || !existed {
 		h.endJob(JobFailed, []string{"config.previous.yaml cannot be read"})
 		return nil, false
@@ -529,18 +564,23 @@ func (h *Host) swapFiles(before []byte) string {
 	h.stage(3)
 	if err := replaceFile(path, before); err != nil {
 		putBack(prev, before, true)
-		return "config.yaml cannot be replaced: " + replaceReason(err) + "; nothing was changed"
+		return replaceFailure(err, "restore")
 	}
 	return ""
+}
+
+// readLocked is config.ReadFile with the files locked for reading.
+func readLocked(path string) (data []byte, notices []string, err error) {
+	diskLock.RLock()
+	defer diskLock.RUnlock()
+	return config.ReadFile(path, true)
 }
 
 // reloadFile is stage 1 of Reload: the file as it is on disk, checked. It
 // writes nothing.
 func (h *Host) reloadFile() (data []byte, notices []string, ok bool) {
 	dir, path := filepath.Dir(core.ConfigFilePath), core.ConfigFilePath
-	diskLock.RLock()
-	data, notices, err := config.ReadFile(path, true)
-	diskLock.RUnlock()
+	data, notices, err := readLocked(path)
 	if err != nil {
 		lines, _ := checkLines(notices, err, path)
 		h.endJob(JobCheckFailed, lines)
@@ -553,12 +593,15 @@ func (h *Host) reloadFile() (data []byte, notices []string, ok bool) {
 	return data, notices, true
 }
 
-// waitingError is a restart that was refused because sends were queued after the
-// job was accepted.
-type waitingError struct{ count int }
-
-func (e waitingError) Error() string {
-	return strconv.Itoa(e.count) + " messages are waiting out a send delay, and the restart would drop them"
+// droppedLine says how many delayed sends the restart dropped, none when none.
+func droppedLine(n int) []string {
+	switch n {
+	case 0:
+		return []string{}
+	case 1:
+		return []string{"1 waiting send was dropped."}
+	}
+	return []string{strconv.Itoa(n) + " waiting sends were dropped."}
 }
 
 // restart is stage 4: the Run is stopped and another is started on data, with
@@ -567,27 +610,13 @@ func (e waitingError) Error() string {
 func (h *Host) restart(plan jobPlan, data []byte, notices []string) {
 	h.stage(4)
 	parent := h.jobContext()
-	dropped := 0
-	err := h.Restart(parent, func() error {
-		// Counted again here: a send can have been queued since the job was accepted.
-		n := h.waitingDelayed()
-		if n > 0 && !plan.dropWaiting {
-			return waitingError{n}
-		}
-		dropped = n
-		return nil
-	}, data, filepath.Dir(core.ConfigFilePath), core.ConfigFilePath, notices...)
+	// The count at acceptance was the consent: what is waiting now, sends that
+	// were queued since included, is dropped like everything else in flight.
+	dropped, err := h.Restart(parent, data, filepath.Dir(core.ConfigFilePath), core.ConfigFilePath, notices...)
 	if dropped > 0 {
 		log.Warn(core.Attention("%d messages that were waiting out a send delay were dropped by the restart", dropped))
 	}
-	var waiting waitingError
 	switch {
-	case errors.As(err, &waiting):
-		lines := []string{waiting.Error() + ", so the program was not restarted"}
-		if plan.kind != JobReload {
-			lines = append(lines, "the new config is in place: reload to run it and drop them")
-		}
-		h.endJob(JobFailed, lines)
 	case err != nil && (parent.Err() != nil || h.lifeCtx.Err() != nil):
 		h.endJob(JobFailed, []string{"the program is stopping"})
 	case err != nil:
@@ -595,14 +624,14 @@ func (h *Host) restart(plan jobPlan, data []byte, notices []string) {
 		if len(lines) == 0 {
 			lines = checkErrorLines(err)
 		}
-		h.endJob(JobFailed, hideEnvironment(data, lines))
+		h.endJob(JobFailed, append(hideEnvironment(data, lines), droppedLine(dropped)...))
 	case parent.Err() != nil || h.lifeCtx.Err() != nil:
 		// The program was told to stop while the Run came up; it has no use for it.
 		h.Stop()
 		h.endJob(JobFailed, []string{"the program is stopping"})
 	default:
 		since := h.runStartedAt().UTC()
-		h.updateJob(func(j *ApplyJob) { j.State, j.Lines, j.RunningSince = JobDone, []string{}, &since }, true)
+		h.updateJob(func(j *ApplyJob) { j.State, j.Lines, j.RunningSince = JobDone, droppedLine(dropped), &since }, true)
 	}
 }
 
