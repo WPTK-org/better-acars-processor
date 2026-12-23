@@ -66,15 +66,15 @@ type ApplyJob struct {
 
 // jobState is the Host's one job: the one that runs, or the last that did.
 type jobState struct {
-	mu     sync.Mutex
-	busy   bool
+	mu   sync.Mutex
+	busy bool
 	// A replay runs. It holds the slot against Apply, Restore, Reload and another
 	// replay, but not against edits of the draft, so it is not busy.
 	replaying bool
-	closed bool
-	seq    int
-	job    *ApplyJob
-	parent context.Context
+	closed    bool
+	seq       int
+	job       *ApplyJob
+	parent    context.Context
 	// wg counts the job goroutines, which Close waits for.
 	wg sync.WaitGroup
 }

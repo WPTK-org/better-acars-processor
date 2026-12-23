@@ -37,7 +37,9 @@ func (h *Host) AddRawLineFrom(source, tag string, line []byte) int64 {
 }
 
 // AddUnrecordedRawLine puts a line in the Host's ring as standard input does.
-func (h *Host) AddUnrecordedRawLine(line []byte) int64 { return h.rawLines.AddUnrecorded(stdinSource, "", line) }
+func (h *Host) AddUnrecordedRawLine(line []byte) int64 {
+	return h.rawLines.AddUnrecorded(stdinSource, "", line)
+}
 
 // RecordingOpen reports whether the recording has a segment open.
 func (h *Host) RecordingOpen() bool {

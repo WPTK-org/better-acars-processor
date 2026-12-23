@@ -258,4 +258,3 @@ func TestReplayOfASegmentWithoutMarkers(t *testing.T) {
 		t.Errorf("job %v result %v", job, result)
 	}
 }
-

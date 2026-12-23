@@ -148,7 +148,7 @@ type replayState struct {
 	// afterFinal is called by a test between setting the end of a job and telling
 	// the streams.
 	afterFinal func()
-	started      func(cmd *exec.Cmd, exited <-chan struct{})
+	started    func(cmd *exec.Cmd, exited <-chan struct{})
 }
 
 // previewState is the preview of the draft: what it waits for and what it knew
