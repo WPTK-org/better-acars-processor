@@ -1,0 +1,329 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { opsForChange } from "../assets/js/model.js";
+import {
+  ROOTS, buildSettings, choiceValue, crossChecks, dependencies, groupList, newReceiver, resolve, settingLeaves, startRows, zoneChoices, zoneMatches, zoneOffset,
+} from "../assets/js/settingsmodel.js";
+
+const schema = JSON.parse(readFileSync(new URL("../../schema.json", import.meta.url), "utf8"));
+const labels = JSON.parse(readFileSync(new URL("../assets/labels.json", import.meta.url), "utf8"));
+
+const S = "ACARSProcessorSettings";
+
+// A running config as the API sends it: what the file writes, and what the program makes of it. All made up.
+const runningFile = {
+  [S]: { Timezone: "America/New_York", LogLevel: "debug", Database: { Enabled: true, ConnectionString: { $secret: "set" } }, ACARSHub: { ACARS: { Port: 5550 }, Intake: { KeepXID: true } } },
+  Digest: { Schedule: "daily", Send: { Webhook: { URL: "${MADE_UP_URL}" } } },
+};
+const effective = {
+  [S]: {
+    Timezone: "America/New_York", LogLevel: "debug", LogFormat: "text", ColorOutput: null, MessageQueueSize: 1000,
+    Database: { Enabled: true, Type: "sqlite", RetentionDays: 0, SQLiteDatabasePath: "./messages.db", ConnectionString: { $secret: "set" } },
+    ACARSHub: { ACARS: { Transport: "tcp", Host: "acars_router", Port: 5550, SelectedFields: [] }, VDLM2: { Transport: "tcp", Host: "acars_router", Port: 15555 }, Intake: { KeepXID: true, KeepPartialBlocks: false }, Additional: [], MaxConcurrentRequests: 1 },
+    Recording: { KeepMegabytes: 0 },
+    HTTPServer: { Tracks: false },
+    HideOwnerNamesFromPublic: false,
+  },
+  Digest: { Schedule: "daily", Time: "00:00", Weekday: "Monday", Send: { Webhook: { URL: "${MADE_UP_URL}" } } },
+};
+const running = { rev: "r1", file: runningFile, effective, yaml: { steps: [] }, steps: [] };
+const config = (draftFile, draftEffective) => ({
+  running,
+  draft: draftFile ? { ...running, rev: "d1", file: draftFile, effective: draftEffective === undefined ? effective : draftEffective, changes: [], check: { ok: true, exit: 0, lines: [] } } : null,
+  defaults: { settings: {}, modules: {} },
+});
+const status = { timezone: "America/New_York", startOnly: [{ key: "-listen", value: "127.0.0.1:15580", setBy: "default", about: "Where the web interface listens." }, { key: "-log", value: "", setBy: "default", about: "" }] };
+const clone = (x) => JSON.parse(JSON.stringify(x));
+const build = (cfg = config(), st = status) => buildSettings({ schema, labels, config: cfg, status: st });
+const find = (model, dot) => model.groups.flatMap((g) => g.items).find((i) => i.path === dot);
+
+// ---------- Groups ----------
+
+test("every setting leaf, with the digest and the recording, sits in exactly one group", () => {
+  const leaves = settingLeaves(schema);
+  assert.ok(leaves.includes("Digest.Schedule") && leaves.includes("Digest.Send"));
+  assert.ok(leaves.includes(S + ".Recording.KeepMegabytes"));
+  assert.ok(leaves.includes(S + ".HideOwnerNamesFromPublic"));
+  assert.ok(leaves.includes(S + ".Database.ConnectionString") && leaves.includes(S + ".HTTPServer.Tracks") && leaves.includes(S + ".LLM.DailyRequestLimit"));
+  const count = new Map();
+  for (const g of groupList(labels)) for (const p of g.paths) count.set(p, (count.get(p) || 0) + 1);
+  for (const leaf of leaves) assert.equal(count.get(leaf), 1, leaf + " is in " + (count.get(leaf) || 0) + " groups");
+  for (const p of count.keys()) assert.ok(leaves.includes(p), p + " is in a group but is not a setting");
+  assert.deepEqual(build().other, []);
+  assert.equal(ROOTS.length, 2);
+});
+
+test("a setting no group names is still shown, under Other settings", () => {
+  const trimmed = clone(labels);
+  trimmed.groups.settings = trimmed.groups.settings.map((g) => ({ ...g, paths: g.paths.filter((p) => p !== S + ".LogLevel") }));
+  const model = buildSettings({ schema, labels: trimmed, config: config(), status });
+  assert.deepEqual(model.other, [S + ".LogLevel"]);
+  assert.equal(model.groups.at(-1).id, "other");
+  assert.equal(model.groups.at(-1).items[0].field.label, "Log detail");
+});
+
+test("a path is resolved to its parent definition, so its words are the labels of that definition", () => {
+  const r = resolve(schema, S + ".ACARSHub.Intake.KeepXID");
+  assert.equal(r.parent.name, "IntakeConfig");
+  assert.deepEqual(r.parentPath, [S, "ACARSHub", "Intake"]);
+  assert.equal(resolve(schema, S + ".Nothing"), null);
+});
+
+// ---------- Value in force, default, reset ----------
+
+test("a field shows the value in force, written or not, and where it differs the default and the running value", () => {
+  const model = build(config(clone(runningFile)));
+  const level = find(model, S + ".LogLevel").field;
+  assert.equal(level.value, "debug");
+  assert.equal(level.default, "info");
+  assert.equal(level.hasDefault, true);
+  assert.equal(level.written, true);
+  assert.equal(level.changed, false);
+  const format = find(model, S + ".LogFormat").field;
+  assert.equal(format.value, "text");
+  assert.equal(format.written, false);
+  const keep = find(model, S + ".ACARSHub.Intake.KeepXID").field;
+  assert.equal(keep.value, true);
+  assert.equal(keep.default, false);
+  // A setting the file leaves out shows the program's own value, never the word Unset.
+  const queue = find(model, S + ".MessageQueueSize").field;
+  assert.equal(queue.value, 1000);
+  for (const g of model.groups) for (const i of g.items) if (i.field) assert.notEqual(String(i.field.value), "Unset");
+});
+
+test("a change in the draft marks the field as changed, with the running value to go back to", () => {
+  const draft = clone(runningFile);
+  draft[S].LogLevel = "warn";
+  const eff = clone(effective);
+  eff[S].LogLevel = "warn";
+  const level = find(build(config(draft, eff)), S + ".LogLevel").field;
+  assert.equal(level.value, "warn");
+  assert.equal(level.running, "debug");
+  assert.equal(level.changed, true);
+  assert.equal(level.hasRunning, true);
+});
+
+test("Reset is an unset when the file writes the setting, and a value equal to the default is shown as the default", () => {
+  const level = find(build(), S + ".LogLevel").field;
+  assert.deepEqual(opsForChange(level, "", labels).ops, [{ op: "unset", path: [S, "LogLevel"] }]);
+  const format = find(build(), S + ".LogFormat").field;
+  assert.deepEqual(opsForChange(format, "", labels).ops, []);
+});
+
+test("a draft that does not load builds its form from the file and the program's defaults", () => {
+  const cfg = config(clone(runningFile), null);
+  cfg.defaults.settings = { LogFormat: "text", ACARSHub: { ACARS: { Port: 15550 } } };
+  const model = build(cfg);
+  assert.equal(find(model, S + ".LogFormat").field.value, "text");
+  assert.equal(find(model, S + ".ACARSHub.ACARS.Port").field.value, 5550);
+});
+
+test("a log colour with no value is a choice of three words, and the words map back to what is written", () => {
+  const colour = find(build(), S + ".ColorOutput").field;
+  assert.equal(colour.control, "select");
+  assert.deepEqual(colour.options.map((o) => o.label), ["Automatic", "On", "Off"]);
+  assert.equal(colour.value, "auto");
+  assert.equal(colour.default, "auto");
+  assert.equal(choiceValue(colour, "on"), true);
+  assert.equal(choiceValue(colour, "off"), false);
+  assert.equal(choiceValue(colour, "auto"), undefined);
+  const draft = clone(runningFile);
+  draft[S].ColorOutput = false;
+  assert.equal(find(build(config(draft)), S + ".ColorOutput").field.value, "off");
+  assert.equal(find(build(config(draft)), S + ".ColorOutput").field.changed, true);
+});
+
+test("a digest that is not sent is a choice too, so the schedule can be put back to none", () => {
+  const sched = find(build(config(clone(runningFile))), "Digest.Schedule").field;
+  assert.deepEqual(sched.options.map((o) => o.label), ["No digest", "Daily", "Weekly"]);
+  assert.equal(sched.value, "daily");
+  assert.equal(choiceValue(sched, "none"), undefined);
+  assert.equal(choiceValue(sched, "weekly"), "weekly");
+  const draft = clone(runningFile);
+  delete draft.Digest.Schedule;
+  const eff = clone(effective);
+  eff.Digest.Schedule = "";
+  const none = find(build(config(draft, eff)), "Digest.Schedule").field;
+  assert.equal(none.value, "none");
+  assert.equal(none.changed, true);
+  // Every setting that is a fixed list with no default of its own has a word for "none".
+  for (const dot of settingLeaves(schema)) {
+    const r = resolve(schema, dot);
+    if (Array.isArray(r.prop.enum) && r.prop.default === undefined) assert.ok(labels.settings.noneWord[r.parent.name + "." + r.key], dot);
+  }
+});
+
+test("a stored secret is shown as Set and a reference as its own text, never expanded", () => {
+  const conn = find(build(), S + ".Database.ConnectionString").field;
+  assert.equal(conn.control, "secret");
+  assert.equal(conn.secretSet, true);
+  const draft = clone(runningFile);
+  draft[S].Database.ConnectionString = "${MADE_UP_DB}";
+  const ref = find(build(config(draft)), S + ".Database.ConnectionString").field;
+  assert.equal(ref.reference, true);
+  assert.equal(ref.value, "${MADE_UP_DB}");
+});
+
+test("the owner's settings carry their words: an explanation, a warning that names filters, a recommendation to keep off", () => {
+  const model = build();
+  const hide = find(model, S + ".HideOwnerNamesFromPublic").field;
+  assert.equal(hide.control, "bool");
+  assert.equal(hide.hint, labels.settings.why[S + ".HideOwnerNamesFromPublic"]);
+  const partial = find(model, S + ".ACARSHub.Intake.KeepPartialBlocks").field;
+  assert.match(partial.warning, /filter/i);
+  const ack = find(model, S + ".ACARSHub.Intake.KeepCPDLCAcknowledgments").field;
+  assert.match(ack.hint, /off is recommended/i);
+  const rec = find(model, S + ".Recording.KeepMegabytes").field;
+  assert.match(rec.warning, /nothing taken out/);
+  assert.equal(rec.prop.maximum, 2000);
+});
+
+// ---------- Dependencies ----------
+
+const valueOf = (map) => (p) => map[p];
+
+test("with the database off the digest is off with one reason, and the database's own fields with another", () => {
+  const dep = dependencies(labels, valueOf({ [S + ".Database.Enabled"]: false, "Digest.Schedule": "daily" }));
+  for (const p of ["Digest.Schedule", "Digest.Time", "Digest.Weekday", "Digest.Send"]) assert.equal(dep.off.get(p).group, "digest", p);
+  assert.match(dep.groups.get("digest"), /database/);
+  assert.equal(dep.groups.get("database"), "Turn on Save messages to use the fields below.");
+  assert.equal(dep.off.get(S + ".Database.Type").group, "database");
+  assert.equal(dep.off.has(S + ".Database.Enabled"), false);
+});
+
+test("with the database on, only what does not apply is off: the connection for SQLite, the file for MariaDB", () => {
+  const on = { [S + ".Database.Enabled"]: true, [S + ".Database.Type"]: "sqlite", "Digest.Schedule": "weekly" };
+  let dep = dependencies(labels, valueOf(on));
+  assert.equal(dep.groups.size, 0);
+  assert.equal(dep.off.get(S + ".Database.ConnectionString").why, "Only for MariaDB or MySQL.");
+  assert.equal(dep.off.has(S + ".Database.SQLiteDatabasePath"), false);
+  assert.equal(dep.off.has("Digest.Weekday"), false);
+  dep = dependencies(labels, valueOf({ ...on, [S + ".Database.Type"]: "mariadb", "Digest.Schedule": "daily" }));
+  assert.equal(dep.off.get(S + ".Database.SQLiteDatabasePath").why, "Only for SQLite.");
+  assert.equal(dep.off.has(S + ".Database.ConnectionString"), false);
+  assert.equal(dep.off.get("Digest.Weekday").why, "Only for a weekly digest.");
+});
+
+test("a digest with no schedule leaves only the schedule on", () => {
+  const dep = dependencies(labels, valueOf({ [S + ".Database.Enabled"]: true, "Digest.Schedule": "" }));
+  assert.equal(dep.groups.get("digest"), "Choose how often first.");
+  assert.equal(dep.off.has("Digest.Schedule"), false);
+  assert.equal(dep.off.has("Digest.Time"), true);
+});
+
+test("private addresses allowed are off while they are not blocked, and the log colour is off for a JSON log", () => {
+  let dep = dependencies(labels, valueOf({ [S + ".BlockPrivateAddresses"]: false, [S + ".LogFormat"]: "text" }));
+  assert.equal(dep.off.get(S + ".AllowedPrivateAddresses").why, "Counts only while private addresses are blocked.");
+  dep = dependencies(labels, valueOf({ [S + ".BlockPrivateAddresses"]: true, [S + ".LogFormat"]: "json" }));
+  assert.equal(dep.off.has(S + ".AllowedPrivateAddresses"), false);
+  assert.equal(dep.off.get(S + ".ColorOutput").why, "A JSON log is never coloured.");
+});
+
+test("every rule names real settings, and has one reason", () => {
+  const leaves = new Set(settingLeaves(schema));
+  const ids = new Set(groupList(labels).map((g) => g.id));
+  for (const r of labels.settings.rules) {
+    assert.ok(r.why && !/[A-Z][a-z]+[A-Z]/.test(r.why.replace(/MariaDB|MySQL|SQLite/g, "")), "the reason of " + r.id);
+    assert.ok(leaves.has(r.path), r.path);
+    for (const p of r.off) assert.ok(leaves.has(p), p);
+    if (r.group) assert.ok(ids.has(r.group), r.group);
+  }
+});
+
+// ---------- Validation sentences ----------
+
+test("a time of day is HH:MM, in the sentence of this page", () => {
+  const time = find(build(), "Digest.Time").field;
+  assert.deepEqual(opsForChange(time, "07:30", labels).ops, [{ op: "set", path: ["Digest", "Time"], value: "07:30" }]);
+  assert.equal(opsForChange(time, "7pm", { ...labels, validation: { ...labels.validation, pattern: labels.settings.validation.time } }).error, "Enter a time as HH:MM, such as 07:30.");
+  assert.equal(opsForChange(time, "24:00", labels).error, labels.validation.pattern);
+});
+
+test("a port and a size are held to the schema's limits, in words", () => {
+  const port = find(build(), S + ".ACARSHub.ACARS.Port").field;
+  assert.equal(opsForChange(port, "70000", labels).error, "Enter a whole number from 0 to 65535.");
+  assert.equal(opsForChange(port, "abc", labels).error, "Enter a whole number.");
+  assert.deepEqual(opsForChange(port, "5551", labels).ops, [{ op: "set", path: [S, "ACARSHub", "ACARS", "Port"], value: 5551 }]);
+  const size = find(build(), S + ".Recording.KeepMegabytes").field;
+  assert.equal(opsForChange(size, "2001", labels).error, "Enter a whole number from 0 to 2000.");
+  assert.equal(opsForChange(size, "-1", labels).error, "Enter a whole number from 0 to 2000.");
+});
+
+test("a digest that counts more days than the database keeps is told so under both settings", () => {
+  const values = { "Digest.Schedule": "weekly", [S + ".Database.Enabled"]: true, [S + ".Database.RetentionDays"]: 3 };
+  const said = crossChecks(labels, valueOf(values));
+  assert.equal(said["Digest.Schedule"], "A weekly digest needs 8 or more days kept, or 0 for all.");
+  assert.equal(said[S + ".Database.RetentionDays"], said["Digest.Schedule"]);
+  assert.deepEqual(crossChecks(labels, valueOf({ ...values, [S + ".Database.RetentionDays"]: 0 })), {});
+  assert.deepEqual(crossChecks(labels, valueOf({ ...values, [S + ".Database.Enabled"]: false })), {});
+  assert.deepEqual(crossChecks(labels, valueOf({ ...values, "Digest.Schedule": "daily", [S + ".Database.RetentionDays"]: 2 })), {});
+});
+
+// ---------- Time zones ----------
+
+test("the zone list is UTC first, then the city zones, each with its offset", () => {
+  const list = zoneChoices(["America/New_York", "Asia/Kolkata", "Europe/London", "EST", "UTC"], "2026-12-23T12:00:00Z", "UTC");
+  assert.deepEqual(list.map((z) => z.zone), ["UTC", "America/New_York", "Asia/Kolkata", "Europe/London"]);
+  assert.equal(list[0].offset, "UTC+00:00");
+  assert.equal(list[1].offset, "UTC\u221205:00");
+  assert.equal(list[2].offset, "UTC+05:30");
+  assert.equal(list[1].name, "America/New York");
+  assert.equal(zoneOffset("America/New_York", "2026-07-01T12:00:00Z"), "UTC\u221204:00");
+});
+
+test("a zone the browser does not list is kept when it is the one in force", () => {
+  const list = zoneChoices(["Europe/London"], "2026-12-23T12:00:00Z", "Mars/Olympus");
+  assert.equal(list.at(-1).zone, "Mars/Olympus");
+});
+
+test("the filter matches the name, with or without the underscore", () => {
+  const list = zoneChoices(["America/New_York", "America/Chicago", "Europe/London"], "2026-12-23T12:00:00Z", "UTC");
+  assert.deepEqual(zoneMatches(list, "new york").map((z) => z.zone), ["America/New_York"]);
+  assert.deepEqual(zoneMatches(list, "AMERICA").length, 2);
+  assert.equal(zoneMatches(list, "  ").length, list.length);
+  assert.equal(zoneMatches(list, "nowhere").length, 0);
+});
+
+test("the zone item holds the zone in the draft and the running one apart", () => {
+  const draft = clone(runningFile);
+  draft[S].Timezone = "Europe/London";
+  const eff = clone(effective);
+  eff[S].Timezone = "Europe/London";
+  const zone = find(build(config(draft, eff)), S + ".Timezone").zone;
+  assert.equal(zone.value, "Europe/London");
+  assert.equal(zone.running, "America/New_York");
+  assert.equal(zone.changed, true);
+  assert.equal(zone.default, "UTC");
+  const none = clone(runningFile);
+  delete none[S].Timezone;
+  const eff2 = clone(effective);
+  eff2[S].Timezone = "";
+  assert.equal(find(build(config(none, eff2), { ...status, timezone: "UTC" }), S + ".Timezone").zone.value, "UTC");
+});
+
+// ---------- Receivers of the digest ----------
+
+test("the digest's receivers are listed by module with their fields, and the rest are offered", () => {
+  const r = find(build(), "Digest.Send").receivers;
+  assert.deepEqual(r.rows.map((x) => x.module), ["Webhook"]);
+  assert.equal(r.rows[0].label, "Webhook");
+  const url = r.rows[0].fields.find((f) => f.key === "URL");
+  assert.equal(url.reference, true);
+  assert.deepEqual(url.path, ["Digest", "Send", "Webhook", "URL"]);
+  assert.ok(!r.choices.some((c) => c.value === "Webhook"));
+  assert.ok(r.choices.some((c) => c.value === "Discord" && c.label));
+  assert.deepEqual(newReceiver(schema, labels, "Discord"), {});
+});
+
+// ---------- Set at start ----------
+
+test("Set at start says what each was set by and shows an empty one in words", () => {
+  const rows = startRows(labels, status);
+  assert.equal(rows[0].label, "Web address");
+  assert.equal(rows[0].value, "127.0.0.1:15580");
+  assert.equal(rows[0].setBy, "The program's own choice");
+  assert.equal(rows[1].empty, true);
+  assert.equal(rows[1].emptyText, "Standard error (no file)");
+  assert.deepEqual(startRows(labels, null), []);
+});
