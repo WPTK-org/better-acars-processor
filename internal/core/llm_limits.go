@@ -131,7 +131,8 @@ func (r *reservation) settle(tokens int64, err error) {
 	var dial *net.OpError
 	var status *StatusError
 	switch {
-	case errors.As(err, &dial) && dial.Op == "dial":
+	// Nothing was sent.
+	case errors.As(err, &dial) && (dial.Op == "dial" || dial.Op == "proxyconnect"):
 		r.NotSent()
 	case errors.As(err, &status):
 		r.refused()
@@ -158,6 +159,13 @@ func (b *LLMBreaker) Open() bool {
 	b.lock.Lock()
 	defer b.lock.Unlock()
 	return b.stopped()
+}
+
+// Failing tells whether the service has failed BreakerFailures times in a row.
+func (b *LLMBreaker) Failing() bool {
+	b.lock.Lock()
+	defer b.lock.Unlock()
+	return b.failures >= BreakerFailures
 }
 
 func (b *LLMBreaker) stopped() bool {

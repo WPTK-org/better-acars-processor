@@ -76,8 +76,9 @@ A model can put machine data in the extracted fields, so each value is kept
 only if it is a word of the message and has the right shape: a 3 or 4 letter airport
 code, a runway from 01 to 36 with an optional L, R or C, a short gate name such
 as `B12`, or a time as `HHMM` or `HH:MM`. A part of a longer word does not
-count. The usual prefixes do (`RW27L`, `GTB7`, `ETA1830Z`), and two airport codes
-written together (`KATLKDAB`) count when the model gives both, in that order.
+count. The usual prefixes do (`RW27L`, `GTB7`, `ETA1830Z`), digits against a
+four-letter airport code do (`KATL6`), and two airport codes written together
+(`KATLKDAB`) count when the model gives both, in that order.
 Anything else is left out. The check cannot tell whether the value means what the
 field says.
 
@@ -117,7 +118,7 @@ and the annotator adds nothing.
   after the wait the service asks for. A timeout is not tried again. Each request
   sent counts against the daily limits.
 - After 5 failed calls in a row, a model is asked at most once a minute until it
-  answers. A cut-off reply, a refusal by the model or its content filter, and a
+  answers, with one request and no retry. A cut-off reply, a refusal by the model or its content filter, and a
   refused request (400, 413, 422) are not counted,
   as a message's own content can cause it. It is logged, so check the log for a
   400 that a setting causes.
@@ -204,8 +205,8 @@ request is logged with a hint.
 | `bedrock` | Amazon Bedrock | required, ending in `/openai/v1` | Takes a Bedrock API key, for the models its OpenAI API serves |
 | `anthropic` | [Anthropic](https://platform.claude.com/docs/en/api/openai-sdk) | `https://api.anthropic.com/v1` | No `temperature` or `reasoning_effort` unless you set them; newer models refuse a `Temperature` below 1. Allow for thinking with a larger `MaxOutputTokens` and `Timeout` |
 | `openrouter` | OpenRouter | `https://openrouter.ai/api/v1` | Asks only hosts that take everything sent. If none does, try `ReasoningEffort: omit` |
-| `xai` | xAI | `https://api.grok.com/v1` | No `reasoning_effort` unless you set it |
-| `meta` | Meta | `https://api.meta.ai/v1` | No `reasoning_effort` unless you set it, and `none` is never sent |
+| `xai` | [xAI](https://docs.grok.com/developers/quickstart) | `https://api.grok.com/v1` | No `reasoning_effort` unless you set it |
+| `meta` | [Meta](https://dev.meta.ai/docs) | `https://api.meta.ai/v1` | No `reasoning_effort` unless you set it, and `none` is never sent |
 | `deepseek` | DeepSeek | `https://api.deepseek.com` | It takes no schema, so the schema is put in the instructions. `max_tokens` is sent |
 
 `azure` and `bedrock` sign in here with a key or a token file only. For
@@ -222,8 +223,9 @@ request is logged with a hint.
 
 Use `APIKeyFile` for a key or a short-lived token that another program replaces:
 the new one is used without a restart. The file holds the key on one line. A
-relative path starts at the config file's folder. If the service refuses a key
-(401 or 403) and the file has changed, the request is sent once more.
+relative path starts at the config file's folder. The key is plain ASCII text; a
+UTF-8 byte order mark is skipped. If the service refuses a key (401 or 403) and
+the file has changed, the request is sent once more.
 
 `Auth` says how to sign in. Unset sends the key if there is one. `apikey`
 requires one, `tokenfile` sends what `APIKeyFile` holds as a bearer token (this
@@ -257,4 +259,5 @@ The built-in instructions are [prompts/filter.md](../prompts/filter.md) and
 your `UserPrompt`. The message is sent separately, as data.
 
 Requests and replies are not logged.
-`ACARSProcessorSettings.LLM.LogPrompts: true` logs them, message text included.
+`ACARSProcessorSettings.LLM.LogPrompts: true` logs them, message text included,
+in a replay too.

@@ -14,7 +14,11 @@ func (v VDLM2Message) Name() string {
 }
 
 func (v VDLM2Message) GetDefaultFields() APMessage {
-	m := WithoutOldNames(VDLM2Message{}.AllFields())
+	// The names of what a message may have, so the level is given a value.
+	example := VDLM2Message{}
+	level := 0.0
+	example.VDL2.SignalLevel = &level
+	m := WithoutOldNames(example.AllFields())
 	AddPosition(m, examplePosition)
 	return m
 }
@@ -86,15 +90,15 @@ type VDLM2Message struct {
 			XID jsonText `json:"xid" ap:"XID"`
 			X25 jsonText `json:"x25" ap:"X25"`
 		} `json:"avlc" gorm:"embedded"`
-		BurstLengthOctets    int     `json:"burst_len_octets"`
-		FrequencyHz          int     `json:"freq" ap:"FrequencyHz"`
-		Index                int     `json:"idx"`
-		FrequencySkew        float64 `json:"freq_skew"`
-		HDRBitsFixed         int     `json:"hdr_bits_fixed"`
-		NoiseLevel           float64 `json:"noise_level" ap:"NoiseLevel"`
-		OctetsCorrectedByFEC int     `json:"octets_corrected_by_fec"`
-		SignalLevel          float64 `json:"sig_level" ap:"SignalLeveldB"`
-		Station              string  `json:"station" ap:"StationId"`
+		BurstLengthOctets    int      `json:"burst_len_octets"`
+		FrequencyHz          int      `json:"freq" ap:"FrequencyHz"`
+		Index                int      `json:"idx"`
+		FrequencySkew        float64  `json:"freq_skew"`
+		HDRBitsFixed         int      `json:"hdr_bits_fixed"`
+		NoiseLevel           float64  `json:"noise_level" ap:"NoiseLevel"`
+		OctetsCorrectedByFEC int      `json:"octets_corrected_by_fec"`
+		SignalLevel          *float64 `json:"sig_level" ap:"SignalLeveldB"` // nil when the decoder sent none
+		Station              string   `json:"station" ap:"StationId"`
 		Timestamp            struct {
 			UnixTimestamp int64 `json:"sec" ap:"UnixTimestamp"`
 			Microseconds  int64 `json:"usec"`

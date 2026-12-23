@@ -68,7 +68,7 @@ func (m MatrixReceiver) Configured() bool {
 }
 
 // Put sends content to a path under the room and reads the event ID.
-func (m MatrixReceiver) Put(content any, path ...string) (string, error) {
+func (m MatrixReceiver) Put(ref *core.SendRef, content any, path ...string) (string, error) {
 	body, err := json.Marshal(content)
 	if err != nil {
 		return "", err
@@ -81,7 +81,7 @@ func (m MatrixReceiver) Put(content any, path ...string) (string, error) {
 	for _, p := range path {
 		elements = append(elements, url.PathEscape(p))
 	}
-	req, err := core.NewRequest(http.MethodPut, address.JoinPath(elements...).String(), bytes.NewReader(body)) // #nosec G125 -- escaped, and an ID starts with ! or $ or is hex
+	req, err := core.NewRequestFor(ref, http.MethodPut, address.JoinPath(elements...).String(), bytes.NewReader(body)) // #nosec G125 -- escaped, and an ID starts with ! or $ or is hex
 	if err != nil {
 		return "", err
 	}
@@ -129,7 +129,7 @@ func (m MatrixReceiver) Send(_ *core.Store, d core.Delivery) (string, error) {
 		return "", err
 	}
 	log.Debug(core.Content("%s: calling receiver", m.Name()))
-	return m.Put(map[string]any{
+	return m.Put(d.Ref, map[string]any{
 		"msgtype":        "m.text",
 		"body":           text,
 		"format":         "org.matrix.custom.html",
@@ -148,6 +148,6 @@ func (m MatrixReceiver) Delete(_ *core.Store, postID string) error {
 	if err != nil {
 		return err
 	}
-	_, err = m.Put(struct{}{}, "redact", postID, txn)
+	_, err = m.Put(nil, struct{}{}, "redact", postID, txn)
 	return err
 }

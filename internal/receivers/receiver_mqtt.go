@@ -411,7 +411,7 @@ func (c *mqttClient) connection(ctx context.Context) (*mqtt.BaseClient, error) {
 }
 
 func (c *mqttClient) Publish(payload []byte) error {
-	ctx, cancel := context.WithTimeout(core.ShutdownContext, core.DialTimeout)
+	ctx, cancel := context.WithTimeout(core.Shutdown(), core.DialTimeout)
 	defer cancel()
 	conn, err := c.connection(ctx)
 	if err != nil {

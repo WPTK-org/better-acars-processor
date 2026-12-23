@@ -49,9 +49,6 @@ func (f FilterStep) RunTraced(s *core.Store, m core.APMessage, seen core.Sightin
 			row.Option, row.Detail, row.Inverted = result.Option, result.Detail, result.Inverted || result.InvertedResult
 		case *CooldownFilter:
 			filterResult, unchecked, reason, err = filter.evaluate(m)
-			// The key is the flight number or station, text from the air. It is
-			// cleaned once, for the row, the name and the log.
-			reason = core.CleanRemoteText(reason)
 			row.Detail = reason
 		case *LLMFilter:
 			// The cooldown counts only what reaches it, so it comes after the
@@ -65,16 +62,20 @@ func (f FilterStep) RunTraced(s *core.Store, m core.APMessage, seen core.Sightin
 			}
 			shadow = filter.Shadow
 			filterResult, unchecked, row.Inverted, reason, err = filter.evaluate(s, m)
-			row.Detail = core.CleanRemoteText(reason)
+			row.Detail = reason
 		case *GeofenceFilter:
 			// It goes by what SelectedFields may have removed from m.
 			filterResult, reason, err = filter.filterSighting(seen)
 			unchecked = !filterResult && seen.Position() == nil
-			row.Detail = core.CleanRemoteText(reason)
+			row.Detail = reason
 		default:
 			filterResult, reason, err = filter.Filter(s, m)
-			row.Detail = core.CleanRemoteText(reason)
+			row.Detail = reason
 		}
+		// Text that came from the air or a service is cleaned once, for the row,
+		// the name and the log.
+		reason = core.CleanRemoteText(reason)
+		row.Detail = core.CleanRemoteText(row.Detail)
 		// A filter in Shadow mode changes nothing, so neither does its failing.
 		sure = sure && !unchecked && (err == nil || shadow)
 		if err != nil {
@@ -90,7 +91,7 @@ func (f FilterStep) RunTraced(s *core.Store, m core.APMessage, seen core.Sightin
 				log.Debug(core.Aside("%s would have filtered the message, but Unless keeps it", filter.Name()))
 				// Not checked by every filter. The ones after this still run.
 				filterResult, sure = false, false
-				row.Rescued, row.Detail = true, fmt.Sprintf("%d conditions", len(NonZeroFields(f.Unless))-countSettings(f.Unless))
+				row.Rescued, row.Detail = true, conditionCount(len(NonZeroFields(f.Unless))-countSettings(f.Unless))
 			}
 		}
 		if filterResult {
@@ -115,6 +116,14 @@ func (f FilterStep) RunTraced(s *core.Store, m core.APMessage, seen core.Sightin
 	}
 	core.SelectFields(m, f.SelectedFields)
 	return name, filtered, sure && !filtered, errs
+}
+
+// conditionCount is "1 condition", "2 conditions".
+func conditionCount(n int) string {
+	if n == 1 {
+		return "1 condition"
+	}
+	return fmt.Sprintf("%d conditions", n)
 }
 
 // elapsed is the time since began in milliseconds.
