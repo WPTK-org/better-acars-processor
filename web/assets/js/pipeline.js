@@ -770,13 +770,14 @@ root.addEventListener("focusout", (e) => {
     if (leaving && stale && ui && ui.ed && !writer.queued && !writer.busy && !ui.panel.contains(document.activeElement)) redrawEditor();
   });
 });
-// What was typed just before the tab closes or is hidden goes out as a request the browser finishes after the page is gone.
-const leaving = () => {
-  if (writer.queued) writer.flush({ keepalive: true });
-};
-globalThis.addEventListener("pagehide", leaving);
+// What was typed just before the tab closes goes out at once, as a request the browser finishes after the page is gone.
+// A tab that is only hidden lives on: there it goes out in its turn, behind a request on its way (sent beside it, it
+// would be refused as a revision conflict on a page that is still open).
+globalThis.addEventListener("pagehide", () => {
+  writer.leave();
+});
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") leaving();
+  if (document.visibilityState === "hidden") writer.flush({ keepalive: true });
 });
 
 /** A problem the bar lists: show its step and put focus in its box, keeping what was typed. */
@@ -810,12 +811,5 @@ bar.attach({
 
 root.setAttribute("aria-busy", "true");
 root.replaceChildren(h("div", { class: "a-split p-layout" }, h("div", { class: "a-wait a-list" }, skeletonRows(4)), h("div", { class: "a-wait a-detail" }, h("div", { class: "a-panel" }, skeletonText(6)))));
-// Not before the session is known: a page that is on its way to the login page asks the API for nothing.
-if (store.getState().session === "in") load();
-else {
-  const off = store.subscribe((state) => {
-    if (state.session !== "in") return;
-    off();
-    load();
-  });
-}
+load();
+

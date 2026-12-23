@@ -33,12 +33,16 @@ type Annotation struct {
 type Annotations map[string]Annotation
 
 // RawLine is a line as a source received it. Seq is the Host's number for it,
-// which only grows within a process.
+// which only grows within a process. Source and Tag are the name and the tag of
+// the connection it came from: a copy of a block is held with the copies from
+// the same source, and a step can filter on the tag, so a replay needs both.
 type RawLine struct {
-	Seq  int64       `json:"seq"`
-	At   time.Time   `json:"at"`
-	Line []byte      `json:"line"`
-	Ann  Annotations `json:"ann,omitempty"`
+	Seq    int64       `json:"seq"`
+	At     time.Time   `json:"at"`
+	Line   []byte      `json:"line"`
+	Ann    Annotations `json:"ann,omitempty"`
+	Source string      `json:"src,omitempty"`
+	Tag    string      `json:"tag,omitempty"`
 }
 
 // rawRing is the lines, oldest first.
@@ -49,12 +53,13 @@ type rawRing struct {
 	bytes int
 }
 
-// add keeps a copy of line and returns its number.
-func (r *rawRing) add(at time.Time, line []byte) int64 {
+// add keeps a copy of line, received from the source called source with tag, and
+// returns its number.
+func (r *rawRing) add(at time.Time, line []byte, source, tag string) int64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.last++
-	r.lines = append(r.lines, RawLine{Seq: r.last, At: at, Line: bytes.Clone(line)})
+	r.lines = append(r.lines, RawLine{Seq: r.last, At: at, Line: bytes.Clone(line), Source: source, Tag: tag})
 	r.bytes += len(line)
 	for len(r.lines) > ringLines || (r.bytes > ringMaxBytes && len(r.lines) > 1) {
 		r.bytes -= len(r.lines[0].Line)
@@ -144,29 +149,32 @@ type Lines struct {
 // NewLines makes an empty ring and no recording.
 func NewLines() *Lines { return &Lines{} }
 
-// Add keeps a line as a source received it, and returns its number, which only
-// grows. The line is recorded when a recording is on.
-func (l *Lines) Add(line []byte) int64 { return l.keep(line, true) }
+// Add keeps a line as the source called source, with tag, received it, and
+// returns its number, which only grows. The line is recorded when a recording is
+// on, with the source and the tag.
+func (l *Lines) Add(source, tag string, line []byte) int64 { return l.keep(source, tag, line, true) }
 
 // AddUnrecorded keeps a line in the ring only: standard input, which is the
 // owner's own file and not traffic.
-func (l *Lines) AddUnrecorded(line []byte) int64 { return l.keep(line, false) }
+func (l *Lines) AddUnrecorded(source, tag string, line []byte) int64 {
+	return l.keep(source, tag, line, false)
+}
 
-func (l *Lines) keep(line []byte, record bool) int64 {
+func (l *Lines) keep(source, tag string, line []byte, record bool) int64 {
 	if l == nil {
 		return 0
 	}
 	l.add.Lock()
 	defer l.add.Unlock()
 	at := time.Now()
-	seq := l.ring.add(at, line)
+	seq := l.ring.add(at, line, source, tag)
 	if !record {
 		return seq
 	}
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	if l.rec != nil {
-		l.rec.record(seq, at, line)
+		l.rec.recordFrom(seq, at, line, source, tag)
 	}
 	return seq
 }
