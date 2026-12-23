@@ -47,9 +47,6 @@ type HostOptions struct {
 // goes on answering.
 type Host struct {
 	opts HostOptions
-	// LoopbackOnly refuses a Host header that is not this machine. Serve sets
-	// it when the address is a loopback one.
-	LoopbackOnly bool
 
 	// life is held by Start and Stop from beginning to end, so a Stop waits
 	// for a Start that is still blocking and then shuts down what it started.
@@ -131,9 +128,8 @@ func (h *Host) Serve() error {
 	h.Auth()
 	h.listener = listener
 	at, ok := listener.Addr().(*net.TCPAddr)
-	h.LoopbackOnly = ok && at.IP.IsLoopback()
-	if !h.LoopbackOnly {
-		log.Warn(core.Attention("the HTTP server on %s is not limited to this machine: message text and positions are readable without a login", listener.Addr()))
+	if !ok || !at.IP.IsLoopback() {
+		log.Warn(core.Attention("the HTTP server on %s can be reached from other machines: it asks for a login and answers only to the host names you allow, but its traffic is not encrypted, so put HTTPS in front of it (a tunnel or a reverse proxy) before you open it beyond your own network", listener.Addr()))
 	}
 	log.Info(core.Content("serving health, metrics and recent messages on http://%s", listener.Addr()))
 	ctx, cancel := context.WithCancel(context.Background())
