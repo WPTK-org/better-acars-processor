@@ -118,7 +118,7 @@ var (
 	// Label 14: the destination and arrival time follow three yes or no fields.
 	llmStatusReport = regexp.MustCompile(`^\s*[0-9],[^,]*,[^,]*,[YN],[YN],[YN],([A-Z]{4}),([0-9]{6}),`)
 	// Day and time, day and origin, destination, and at times the arrival.
-	llmDatedHeader = regexp.MustCompile(`^\s*[0-9]{6} [0-9]{2}([A-Z]{3}) ([A-Z]{3})\b(?: ([0-9]{4})N)?`)
+	llmDatedHeader = regexp.MustCompile(`^\s*[0-9]{6} [0-9]{2}([A-Z]{3}) ([A-Z]{3})\b(?: ([0-9]{4})N[A-Z]?[ \t]*(?:\r?\n|$))?`)
 	// The destination after AD or DS, and after OS at the start.
 	llmDestinationField = regexp.MustCompile(`/(?:AD|DS) ([A-Z]{4})\b|^\s*OS ([A-Z]{4})\s*/`)
 )

@@ -236,6 +236,10 @@ func TestLLMExtractedValuesAreWords(t *testing.T) {
 		{text: "3,,,Y,N,Y,KZZB,082906,6393,,,", destination: "KZZB", arrival: "0829", kept: "KZZB 0829"},
 		{text: "150521 15ZZA ZZB 0623N", origin: "ZZA", destination: "ZZB", arrival: "0623", kept: "ZZA ZZB 0623"},
 		{text: "151212 15ZZA ZZB", origin: "ZZA", destination: "ZZB", kept: "ZZA ZZB"},
+		{text: "151027 15ZZA ZZB 1107NJ", arrival: "1107", kept: "1107"},
+		// A latitude after the route is no arrival time.
+		{text: "150521 15ZZA ZZB 2119N15755W 350", arrival: "2119"},
+		{text: "151212 15ZZA ZZB 1826N 06600W", arrival: "1826"},
 		{text: "151212 15ZZA ZZB", origin: "ZZB", destination: "ZZA"},
 		{text: "/WX02EN15KZZAKZZB", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
 		// A time with seconds counts only in the two formats that hold an arrival time.
