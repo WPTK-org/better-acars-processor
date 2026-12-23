@@ -80,7 +80,10 @@ func TestTryOfCarriesTheCause(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, callErr := http.DefaultClient.Do(req)
+	resp, callErr := http.DefaultClient.Do(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
 	if try := core.TryOf(time.Now(), 0, core.RedactError(callErr)); try.Cause != core.CauseUnreachable || try.Error == "" {
 		t.Errorf("%+v", try)
 	}
