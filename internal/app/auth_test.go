@@ -697,6 +697,10 @@ func TestOwnerAtTheMachineGetsInDuringAnAttack(t *testing.T) {
 	wantStatus(t, e.login(goodPassword, from("127.0.0.1:4000")), http.StatusNoContent)
 	// A request relayed for someone else is not local, even from loopback.
 	wantStatus(t, e.login(goodPassword, from("127.0.0.1:4000"), withHeader("X-Forwarded-For", "203.0.113.99")), http.StatusTooManyRequests)
+	// Any header a proxy adds says so, not only the common ones.
+	for name, value := range map[string]string{"X-Real-IP": "203.0.113.99", "Via": "1.1 proxy", "True-Client-IP": "203.0.113.99", "CF-Ray": "abc", "X-Forwarded-Host": "example.org"} {
+		wantStatus(t, e.login(goodPassword, from("127.0.0.1:4000"), withHeader(name, value)), http.StatusTooManyRequests)
+	}
 }
 
 func TestWrongCodesFromOneClientDoNotReplaceTheCodeForOthers(t *testing.T) {

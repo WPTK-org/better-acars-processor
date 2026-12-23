@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -324,6 +325,13 @@ func TestDataRoutesNeedSession(t *testing.T) {
 		method, path := requestFor(r.pattern)
 		anon := e.do(method, path, nil)
 		signed := e.do(method, path, nil, withCookie(e.fresh()))
+		if method == "GET" && r.rule != "session" {
+			// HEAD is answered by a GET route, so it is decided the same way.
+			head := e.do("HEAD", path, nil)
+			if (head.Code == 401) != (anon.Code == 401) {
+				t.Errorf("HEAD %s: %d, where GET gave %d", path, head.Code, anon.Code)
+			}
+		}
 		switch r.rule {
 		case "session":
 			if !loginRefusal(t, anon) {
@@ -392,15 +400,13 @@ func TestMetricsTokenAndLocal(t *testing.T) {
 	if code := get(withCookie(cookie)); code != 200 {
 		t.Errorf("a session: %d", code)
 	}
-	if code := get(from(localClient)); code != 200 {
-		t.Errorf("a local request: %d", code)
+	// Being on this machine is no login: a reverse proxy here that adds no
+	// header makes every visitor look like this.
+	if code := get(from(localClient)); code != 401 {
+		t.Errorf("a loopback request with no session or token: %d", code)
 	}
-	// A tunnel on this machine shows itself by its headers, and a page of another
-	// site does not count as local.
-	for name, value := range map[string]string{"X-Forwarded-For": "203.0.113.9", "CF-Connecting-IP": "203.0.113.9", "Forwarded": "for=1.2.3.4", "X-Real-IP": "1.2.3.4", "CF-Ray": "abc", "Via": "1.1 proxy", "Sec-Fetch-Site": "cross-site"} {
-		if code := get(from(localClient), withHeader(name, value)); code == 200 {
-			t.Errorf("a loopback request with %s: %d", name, code)
-		}
+	if code := get(from(localClient), withCookie(cookie)); code != 200 {
+		t.Errorf("a loopback request with a session: %d", code)
 	}
 	// A token.
 	w := e.do("POST", "/api/access", asJSON(map[string]string{"metricsToken": "new"}), withCookie(cookie))
@@ -458,16 +464,15 @@ func TestHealthzDetailOnlyLocal(t *testing.T) {
 	if w := e.do("GET", "/healthz", nil); w.Code != 503 || text(w) != "down" {
 		t.Errorf("a stranger: %d %q", w.Code, text(w))
 	}
-	for name, w := range map[string]*httptest.ResponseRecorder{
-		"a session": e.do("GET", "/healthz", nil, withCookie(cookie)),
-		"local":     e.do("GET", "/healthz", nil, from(localClient)),
-	} {
-		if w.Code != 503 || !strings.Contains(w.Body.String(), "acars has been disconnected") {
-			t.Errorf("%s: %d %q", name, w.Code, text(w))
-		}
+	if w := e.do("GET", "/healthz", nil, withCookie(cookie)); w.Code != 503 || !strings.Contains(w.Body.String(), "acars has been disconnected") {
+		t.Errorf("a session: %d %q", w.Code, text(w))
 	}
-	if w := e.do("GET", "/healthz", nil, from(localClient), withHeader("X-Forwarded-For", "203.0.113.9")); text(w) != "down" {
-		t.Errorf("a tunnel on this machine: %q", text(w))
+	// A request from this machine has no more right to the detail than any other.
+	if w := e.do("GET", "/healthz", nil, from(localClient)); w.Code != 503 || text(w) != "down" {
+		t.Errorf("local without a session: %d %q", w.Code, text(w))
+	}
+	if w := e.do("HEAD", "/healthz", nil); w.Code != 503 {
+		t.Errorf("HEAD while down: %d", w.Code)
 	}
 	app.Sources.Clear()
 	if w := e.do("GET", "/healthz", nil); w.Code != 200 || text(w) != "ok" {
@@ -501,10 +506,11 @@ func TestHealthzFailedRunLinesAreDetail(t *testing.T) {
 	if got := ask("198.51.100.7:1", nil); strings.TrimSpace(got) != "not running" {
 		t.Errorf("a stranger: %q", got)
 	}
-	for name, got := range map[string]string{"local": ask(localClient, nil), "a session": ask("198.51.100.7:1", host.TestSession())} {
-		if !strings.Contains(got, "error: ") {
-			t.Errorf("%s: %q", name, got)
-		}
+	if got := ask(localClient, nil); strings.TrimSpace(got) != "not running" {
+		t.Errorf("local without a session: %q", got)
+	}
+	if got := ask("198.51.100.7:1", host.TestSession()); !strings.Contains(got, "error: ") {
+		t.Errorf("a session: %q", got)
 	}
 }
 
@@ -620,7 +626,10 @@ func TestWritesOfASessionAreLimited(t *testing.T) {
 	e, cookie := signedInEnv(t)
 	other := e.login(goodPassword)
 	second := sessionCookie(t, other)
-	limited := 0
+	// A fixed clock puts every write in one window.
+	now := time.Now()
+	e.a.SetClock(func() time.Time { return now })
+	allowed, limited := 0, 0
 	for range 40 {
 		w := e.do("POST", "/api/access", nil, withCookie(cookie))
 		if w.Code == http.StatusTooManyRequests {
@@ -628,10 +637,17 @@ func TestWritesOfASessionAreLimited(t *testing.T) {
 			if errorCode(t, w) != "slow_down" || w.Header().Get("Retry-After") == "" {
 				t.Errorf("the refusal: %s %v", w.Body, w.Header())
 			}
+		} else {
+			allowed++
 		}
 	}
-	if limited < 5 || limited > 25 {
-		t.Errorf("%d of 40 writes in a burst were limited, want about 20", limited)
+	if allowed != 20 || limited != 20 {
+		t.Errorf("of 40 writes in one window %d were allowed and %d limited, want 20 and 20", allowed, limited)
+	}
+	// The next window starts afresh.
+	now = now.Add(time.Second)
+	if w := e.do("POST", "/api/access", nil, withCookie(cookie)); w.Code != 200 {
+		t.Errorf("the next second: %d", w.Code)
 	}
 	// Reads are not limited, and another session has its own allowance.
 	for range 30 {
@@ -641,5 +657,42 @@ func TestWritesOfASessionAreLimited(t *testing.T) {
 	}
 	if w := e.do("POST", "/api/access", nil, withCookie(second)); w.Code != 200 {
 		t.Errorf("another session: %d", w.Code)
+	}
+}
+
+// Two changes of the access settings at once leave the memory the way the file
+// is.
+func TestAccessChangesAtOnceAgree(t *testing.T) {
+	e, cookie := signedInEnv(t)
+	now := time.Now()
+	e.a.SetClock(func() time.Time { return now }) // the write limit is not under test
+	proxies := []string{"198.51.100.1", "198.51.100.2"}
+	for round := range 20 {
+		now = now.Add(time.Second)
+		var wg sync.WaitGroup
+		for _, p := range proxies {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				b, _ := json.Marshal(map[string]any{"trustedProxies": []string{p}})
+				body := string(b)
+				e.do("POST", "/api/access", &body, withCookie(cookie))
+			}()
+		}
+		wg.Wait()
+		stored := e.a.TrustedProxies()
+		if len(stored) != 1 {
+			t.Fatalf("round %d: stored %v", round, stored)
+		}
+		// A client is told apart only behind a proxy that is trusted now.
+		for _, p := range proxies {
+			r := httptest.NewRequest("GET", "/", nil)
+			r.RemoteAddr = p + ":1"
+			r.Header.Set("X-Forwarded-For", "203.0.113.5")
+			trusted := e.a.ClientAddr(r).String() == "203.0.113.5"
+			if trusted != (stored[0] == p+"/32") {
+				t.Fatalf("round %d: file has %v, but %s is trusted in memory: %v", round, stored, p, trusted)
+			}
+		}
 	}
 }
