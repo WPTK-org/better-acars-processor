@@ -151,7 +151,7 @@ type DiscordReceiver struct {
 	core.PublicationDelay
 	StaticMap
 	// Full URL to the Discord webhook for a channel (edit a channel in the Discord UI for the option to create a webhook).
-	URL string `jsonschema:"required" default:"https://discord.com/api/webhooks/1234321/unique_id1234" secret:"true"`
+	URL string `jsonschema:"required" default:"https://discord.com/api/webhooks/1234321/unique_id1234" secret:"true" sendsto:"true"`
 	// Should an embed be sent instead of a simpler message?
 	Embed bool `jsonschema:"default=false" default:"true"`
 	// Color the embed red for an aircraft that is declaring an emergency or squawking 7500, 7600 or 7700, in place of any other color. Needs Embed and an ADS-B annotator.

@@ -25,7 +25,7 @@ type MastodonReceiver struct {
 	core.PublicationDelay
 	StaticMap
 	// Full URL to the Mastodon server
-	Server string `jsonschema:"required,example=https://mastodon.social,default=https://mastodon.social" default:"https://mastodon.social"`
+	Server string `jsonschema:"required,example=https://mastodon.social,default=https://mastodon.social" default:"https://mastodon.social" sendsto:"true"`
 	// Get this from your Mastodon server
 	ClientID string `jsonschema:"required,default=Get this from your Mastodon server" default:"1f2a3c4e-9b83736f" secret:"true"`
 	// Get this from your Mastodon server

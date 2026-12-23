@@ -37,7 +37,7 @@ type FAAAnnotator struct {
 	// A ReleasableAircraft.zip that you keep up to date yourself, read instead of downloading. In December 2026 the FAA's server refused this program's download (403), so set this to a file you fetch in a browser. A relative path starts at the config file's folder.
 	File string `json:",omitempty" path:"true"`
 	// Another address of the file, over https.
-	URL string `json:",omitempty" secret:"true"`
+	URL string `json:",omitempty" secret:"true" sendsto:"true"`
 	// Only provide these fields to future steps.
 	SelectedFields []string
 }

@@ -48,7 +48,7 @@ type ADSBProvider struct {
 	// Which service this is: tar1090 (your own), adsb.lol, airplanes.live or adsb.fi.
 	Name string `jsonschema:"required,enum=tar1090,enum=adsb.lol,enum=airplanes.live,enum=adsb.fi" default:"adsb.lol"`
 	// Base URL. Required for tar1090; the others have their public address.
-	URL string `json:",omitempty" secret:"true"`
+	URL string `json:",omitempty" secret:"true" sendsto:"true"`
 	// For tar1090: its address that people reading your messages can open. Set it to add Tar1090Link; URL is never linked.
 	PublicURL string `json:",omitempty"`
 	// Key to send, if you have one. An adsb.lol feeder key raises its daily limit from 500 to 7,200.
