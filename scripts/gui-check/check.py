@@ -1869,7 +1869,9 @@ def check_pipeline_forms(h):
             for n, expect, distance in ((0, True, "50"), (2, False, "60")):
                 open_step(page, n)
                 # The editor is this step's once its distance box shows this step's number; then its notes are drawn.
-                until(page, "[...document.querySelectorAll('.ui-editor input')].some((i) => i.value === " + repr(distance) + ")", 10000)
+                if not until(page, "[...document.querySelectorAll('.ui-editor input')].some((i) => i.value === " + repr(distance) + ")", 10000):
+                    h.check(area, f"step {n + 1}: its editor is drawn with its distance", False, page.locator(".ui-editor").inner_text()[:160])
+                    continue
                 shown = page.locator(".ui-editor .ui-warn", has_text=note).count() == 1
                 h.check(area, f"step {n + 1}: a distance condition {'warns of a missing' if expect else 'does not warn of a'} position", shown == expect, page.locator(".ui-editor").inner_text()[:160])
                 page.locator(".ui-editor .ui-addcond:not(.ui-addexc)").first.click()
@@ -2988,6 +2990,20 @@ MESSAGES_DRAFT_MARK_JS = """() => {
            chevLeft: chev.left, chevRight: chev.right, regionLeft: region.left, regionRight: region.right };
 }"""
 
+MESSAGES_CARD_JS = """() => {
+  // The card of the first message whose draft outcome is shown: whether the Running cell and the Draft cell each hold
+  // what they draw, label and all (a cell that is too narrow lets its words run into the next one), and what they
+  // draw against each other and against the card.
+  const draft = [...document.querySelectorAll('.m-table td[data-col="draft"]')].find((td) => td.querySelector('.ui-mark-wrap') && td.getClientRects().length);
+  const row = draft.closest('tr'), run = row.querySelector('td[data-col="running"]');
+  const box = (el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect(); };
+  const a = box(run), b = box(draft), c = row.getBoundingClientRect();
+  const round = (r) => [r.left, r.top, r.right, r.bottom].map(Math.round);
+  return { holds: run.scrollWidth <= run.clientWidth + 1 && draft.scrollWidth <= draft.clientWidth + 1, widths: [run.scrollWidth, run.clientWidth, draft.scrollWidth, draft.clientWidth],
+           overlap: a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1,
+           inside: [a, b].every((r) => r.width > 0 && r.left >= c.left - 1 && r.right <= c.right + 1), running: round(a), draft: round(b), card: round(c) };
+}"""
+
 
 def check_messages(h):
     """Every outcome the page can show, fed through a program of its own with made-up messages: sent, filtered with its
@@ -3238,40 +3254,67 @@ def check_messages(h):
                 page = ctx.new_page()
                 page.goto(drafted.base + "/messages")
                 page.locator('.m-table td[data-col="draft"] .ui-mark-wrap').first.wait_for(timeout=20000)
-                # The table has settled once the boxes read are the same twice running (the columns size themselves as it fills).
-                mark = page.evaluate(MESSAGES_DRAFT_MARK_JS)
+                # The table has settled once the boxes read are the same three times running (the columns size themselves as it fills).
+                mark, same = page.evaluate(MESSAGES_DRAFT_MARK_JS), 0
                 for _ in range(50):
                     page.wait_for_timeout(100)
                     again = page.evaluate(MESSAGES_DRAFT_MARK_JS)
-                    settled_mark = again == mark
+                    same = same + 1 if again == mark else 0
                     mark = again
-                    if settled_mark:
+                    if same >= 2:
                         break
                 h.check(area, f"at {width} px the Draft cell reads Would filter, then at step N, in the page's text", mark["text"] == "Would filter at step 1", mark["text"])
                 h.check(area, f"at {width} px the word Would filter stays on one line", mark["wordLines"] == 1, str(mark))
                 h.check(area, f"at {width} px at step N is not beside the end of Would filter on the same line", mark["atTop"] >= mark["wordBottom"] - 1 or mark["atLeft"] >= mark["wordRight"] - 1, str(mark))
                 h.check(area, f"at {width} px the row's arrow lies inside the list's region", mark["chevLeft"] >= mark["regionLeft"] - 1 and mark["chevRight"] <= mark["regionRight"] + 1, str(mark))
                 page.close()
-        # A long step title in the open message, on a phone: "at step N" stays whole, the title wraps, nothing runs past the screen.
-        with drafted.context(size=(375, 700)) as (ctx, _):
+        # On a phone the list is cards. The draft outcome, with its step and its change, lies under the running one:
+        # neither covers the other, and both stay inside the card.
+        with drafted.context(size="phone") as (ctx, _):
+            page = ctx.new_page()
+            page.goto(drafted.base + "/messages")
+            if need(h, area, "on a phone the card of a message the draft would filter shows its draft outcome", page.locator('.m-table td[data-col="draft"] .ui-mark-wrap').first, 20000):
+                page.wait_for_timeout(300)
+                card = page.evaluate(MESSAGES_CARD_JS)
+                h.check(area, "on a phone the Running and the Draft cell each hold what they draw", card["holds"], str(card))
+                h.check(area, "on a phone the draft outcome does not cover the running one", not card["overlap"], str(card))
+                h.check(area, "on a phone both outcomes lie inside the card", card["inside"], str(card))
+            page.close()
+        # A long step title in the open message, at 320 px (the narrowest screen the pages are made for, where this title
+        # has no room on one line): "at step N" stays whole, the title wraps, nothing runs past the screen.
+        with drafted.context(size=(320, 700)) as (ctx, _):
             h.check(area, "a draft whose step has a longer title is accepted",
                     draft_ops(drafted, ctx, [{"op": "set", "path": ["Steps", 0, "Filter", "Builtin", "HasText"], "value": True},
                                              {"op": "set", "path": ["Steps", 0, "Filter", "Builtin", "Invert"], "value": True}]) == 200)
+
+            # The preview of this draft, not of the one before it: the row and the title in the panel are then this draft's.
+            def previewed():
+                _, cfg_now = drafted.api(ctx, "/api/config")
+                _, status_now = drafted.api(ctx, "/api/status")
+                made = status_now.get("preview") or {}
+                return bool(cfg_now.get("draft")) and made.get("state") == "done" and made.get("draftRev") == cfg_now["draft"]["rev"]
+
+            h.check(area, "the preview of the draft with the longer title is made", poll(previewed, 30))
             page = ctx.new_page()
             page.goto(drafted.base + "/messages")
             drafted_row = page.locator(".m-table tbody tr", has=page.locator('td[data-col="draft"] .ui-mark-wrap')).first
-            if need(h, area, "a row the draft would filter is listed at 375 px", drafted_row, 30000):
+            if need(h, area, "a row the draft would filter is listed at 320 px", drafted_row, 30000):
                 drafted_row.locator(".ui-rowbtn").click()
-                page.locator(".m-panel .ui-mark-titled").first.wait_for(timeout=20000)
-                fits = page.evaluate("""() => {
-                  const marks = [...document.querySelectorAll('.m-panel .ui-mark-titled')].filter((m) => m.offsetParent !== null);
-                  const at = marks.map((m) => m.querySelector('.ui-mark-at'));
-                  return { n: marks.length, right: Math.max(...marks.map((m) => m.getBoundingClientRect().right)), width: document.documentElement.clientWidth,
-                           page: document.documentElement.scrollWidth, text: at.map((a) => a.textContent),
-                           stepWhole: at.every((a) => a.querySelector('.ui-mark-step').getClientRects().length === 1) };
-                }""")
-                h.check(area, "at 375 px a long step title in the open message wraps inside the screen and 'at step N' stays whole",
-                        fits["n"] > 0 and fits["right"] <= fits["width"] + 1 and fits["page"] <= fits["width"] + 1 and fits["stepWhole"], str(fits))
+                # The panel holds the traces twice, laid out for a wide and for a narrow screen: the one that shows is meant.
+                if need(h, area, "the open message names the step of the draft outcome with its title", page.locator(".m-panel .ui-mark-titled").locator("visible=true").first, 20000):
+                    fits = page.evaluate("""() => {
+                      const marks = [...document.querySelectorAll('.m-panel .ui-mark-titled')].filter((m) => m.offsetParent !== null);
+                      const at = marks.map((m) => m.querySelector('.ui-mark-at'));
+                      // The lines its words take: the height of what it draws against the height of one piece of it.
+                      const linesOf = (el) => { const r = document.createRange(); r.selectNodeContents(el); const b = [...r.getClientRects()]; return Math.round((Math.max(...b.map((x) => x.bottom)) - Math.min(...b.map((x) => x.top))) / b[0].height); };
+                      return { n: marks.length, right: Math.max(...marks.map((m) => m.getBoundingClientRect().right)), width: document.documentElement.clientWidth,
+                               page: document.documentElement.scrollWidth, text: at.map((a) => a.textContent), lines: Math.max(...at.map(linesOf)),
+                               stepWhole: at.every((a) => a.querySelector('.ui-mark-step').getClientRects().length === 1) };
+                    }""")
+                    h.check(area, "at 320 px a long step title in the open message wraps inside the screen and 'at step N' stays whole",
+                            fits["n"] > 0 and fits["right"] <= fits["width"] + 1 and fits["page"] <= fits["width"] + 1 and fits["stepWhole"], str(fits))
+                    # A title that fits on one line would pass with or without the rule that lets it wrap.
+                    h.check(area, "at 320 px the title in the open message is long enough to take more than one line", fits["lines"] > 1, str(fits))
             page.close()
         # The draft's preview is made a moment after the draft, and a page may be open by then (another tab made the
         # draft, or this page was opened in between): the Draft column comes by itself, and goes with the draft.
