@@ -1,5 +1,11 @@
 package core
 
+import (
+	"net/http"
+	neturl "net/url"
+	"testing"
+)
+
 // SetRestrictFile replaces what CreatePrivateFile does to restrict the file, and
 // returns the function that puts it back.
 func SetRestrictFile(f func(string) error) (restore func()) {
@@ -11,5 +17,83 @@ func SetRestrictFile(f func(string) error) (restore func()) {
 // ErrNoPermissions is what a file system without permissions answers.
 var ErrNoPermissions = errNoPermissions
 
+// SetIdentityTransport sends the requests for Entra ID tokens through
+// transport, and returns the function that puts the client back.
+func SetIdentityTransport(transport http.RoundTripper) (restore func()) {
+	old := newIdentityClient
+	newIdentityClient = func(bool) *http.Client { return &http.Client{Transport: transport} }
+	return func() { newIdentityClient = old }
+}
+
+// NewIdentityClient is the client that asks for Entra ID tokens, for a
+// sign-in that may use the platform's own endpoint or not.
+func NewIdentityClient(platform bool) *http.Client { return newIdentityClient(platform) }
+
+// RecordIdentityClients calls record with what each identity client is made
+// for, and returns the function that stops it.
+func RecordIdentityClients(record func(platform bool)) (restore func()) {
+	old := newIdentityClient
+	newIdentityClient = func(platform bool) *http.Client {
+		record(platform)
+		return old(platform)
+	}
+	return func() { newIdentityClient = old }
+}
+
+// AzureTakesToken is whether an Entra ID token may be sent to u.
+func AzureTakesToken(u *neturl.URL) bool { return azureTakesToken(u) }
+
+// SetTokenHost lets Entra ID tokens go to host too, a made-up model service.
+func SetTokenHost(host string) (restore func()) {
+	old := azureTakesToken
+	azureTakesToken = func(u *neturl.URL) bool { return u.Host == host || old(u) }
+	return func() { azureTakesToken = old }
+}
+
+// BaseURL is the address an endpoint is asked at.
+func (e LLMEndpoint) BaseURL() string { return e.baseURL() }
+
+// SetProviderURL points a provider somewhere else, and returns the function that
+// puts it back.
+func SetProviderURL(name, url string) (restore func()) {
+	old := llmProviders[name]
+	changed := old
+	changed.url = url
+	llmProviders[name] = changed
+	// A sign-in's made-up token may follow it there.
+	host := signInTestHost
+	if u, err := neturl.Parse(url); err == nil {
+		signInTestHost = u.Host
+	}
+	return func() { llmProviders[name], signInTestHost = old, host }
+}
+
+// SignInSends signs a request to address as the endpoint's sign-in would.
+func SignInSends(e LLMEndpoint, address string) (http.Header, error) {
+	auth, err := newAuthorizer(e, newLLMClient(true))
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequest(http.MethodPost, address, nil)
+	if err != nil {
+		return nil, err
+	}
+	err = auth.Authorize(req.Context(), req, nil)
+	return req.Header, err
+}
+
+// ResponsesReply reads a streamed reply of the Responses API.
+func ResponsesReply(stream string) (text string, tokens int64, cutOff, refused bool, err error) {
+	reply, err := chatGPTResponses{}.parse([]byte(stream))
+	return reply.text, reply.tokens, reply.cutOff, reply.refused, err
+}
+
 // Settle counts a reservation whose request failed with err.
 func Settle(r *reservation, err error) { r.settle(0, err) }
+
+// TrustAWSLoopback lets AWS credentials go to a test's own server.
+func TrustAWSLoopback(t *testing.T) {
+	old := awsTrustsLoopback
+	awsTrustsLoopback = true
+	t.Cleanup(func() { awsTrustsLoopback = old })
+}
