@@ -239,7 +239,7 @@ Steps:
   # Webhook: {URL: https://canary-step-head.invalid/x, Method: POST}
   - Send: # Password: canary-step-line
       Webhook:
-        URL: https://canary-set.invalid/y # keep this note
+        URL: https://hooks.example.invalid/canary-set # keep this note
         # Tar1090: {PublicURL: https://bob:p@ssw0rd@map.invalid/}
     # - APIKey: canary-step-foot
   # token: canary-after-the-last-step
