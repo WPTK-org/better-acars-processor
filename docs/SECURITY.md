@@ -55,7 +55,11 @@ is named as open.
   own scripts and styles, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,
   and `no-store` on the API and the login page.
 - The session cookie is `HttpOnly` and `SameSite=Strict`. Over HTTPS it is
-  `Secure` and named `__Host-bap_session`. A session ends after 12 hours without use or
+  `Secure` and its name starts with `__Host-`. The name carries the port of the
+  `Host` the request came to: `bap_session_15580` over plain `http`,
+  `__Host-bap_session_15580` over HTTPS, so two programs on one machine do not
+  share a session. A `Host` with no port, as behind a proxy on port 80 or 443,
+  keeps `bap_session` and `__Host-bap_session`. A session ends after 12 hours without use or
   7 days, there are at most 20, and a client may write about 20 times a second.
 - Wrong passwords and wrong setup codes are limited by client address: five free
   tries, then one every 30 seconds, and a limit for everyone together while the
@@ -71,6 +75,17 @@ except that a `file:` secret may also be in `/run/secrets`. A network share or
 device path (`\\server\share`, `\\?\`) is refused, because opening one makes
 Windows sign in to that server. A secret is not sent to another address when the
 address it goes to changes: the interface asks for the secret again.
+
+**The password is asked for again** when a change needs more than a session.
+These changes are refused until the request carries the password: a value read
+from an environment variable or a file (`${NAME}` or `file:`), a key-file path,
+and a path that makes the program write to a file that exists already. The
+interface opens a dialog, "Enter your password", and sends the same change again
+with it. The password goes with that one request and is not kept on the session.
+A wrong password is asked for again, and counts as a wrong try at the login. If
+you choose Cancel, the change is not saved and the page shows the program's
+sentence under the setting. The program's own files are refused with or without
+the password.
 
 **The program's own files** are never a path setting: no setting that names a file
 may name the config file, its draft, `auth.json`, the recording and the other files
@@ -92,7 +107,12 @@ for the `recording` folder, or an access list on Windows): `auth.json`,
 Apply has written, and the `recording` folder. A copy of the config, a draft or a
 recording keeps what the config holds, so treat them like it. The interface does
 not show a secret it holds: it shows `Set`, or the `${NAME}` or `file:` text that
-names it, and hides a password inside an address. The one exception is a new
+names it, and hides a password inside an address. For a setting that is an
+address, such as a webhook URL, it also says where it points, as the scheme and
+host with the port and a slash and an ellipsis (`Stored: https://example.com/…`),
+and never the user part, the path or the query. An address with an `@` after its
+host shows only `Set`. A service that puts its token in the host name shows it
+there. The one exception is a new
 metrics token, which it shows once, when it is made. A secret written in a
 comment, in free prose, cannot be recognised, so keep them out of comments.
 Records, traces and sessions are in memory only and are gone when the program
