@@ -75,7 +75,7 @@ func TestTracks(t *testing.T) {
 	host.Attach(&app.Runner{Tracks: true})
 	req := httptest.NewRequest(http.MethodGet, "/api/tracks", nil)
 	req.Host = "127.0.0.1"
-	req.AddCookie(host.TestSession())
+	req.AddCookie(host.TestSessionAt(host.Addr()))
 	host.Handler().ServeHTTP(w, req)
 	var list []app.TrackSummary
 	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || len(list) != 2 || list[0].Aircraft != "N00001" || list[0].Positions != 6 {
@@ -245,7 +245,7 @@ func TestTrackQueriesAreBounded(t *testing.T) {
 	host.Attach(&app.Runner{Tracks: true})
 	req := httptest.NewRequest(http.MethodGet, "/api/tracks", nil)
 	req.Host = "127.0.0.1"
-	req.AddCookie(host.TestSession())
+	req.AddCookie(host.TestSessionAt(host.Addr()))
 	host.Handler().ServeHTTP(w, req)
 	var list []app.TrackSummary
 	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || len(list) != 1 || list[0].Positions != app.TrackListPoints {

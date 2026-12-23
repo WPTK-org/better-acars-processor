@@ -414,12 +414,41 @@ func (a *Auth) SessionValid(r *http.Request) bool {
 	return true
 }
 
-func (a *Auth) sessionToken(r *http.Request) (string, bool) {
+// cookieNameFor is the name of the session cookie for r. A browser keeps
+// cookies by host name and path, not port, so two programs on one machine would
+// share one cookie and sign each other out. The port of the request's Host (1 to
+// 5 digits) is part of the name; a Host without one keeps the plain name. The
+// name is fixed text and digits only.
+func (a *Auth) cookieNameFor(r *http.Request) string {
+	return sessionCookieName(r.Host, a.Secure(r))
+}
+
+func sessionCookieName(host string, secure bool) string {
 	name := cookieName
-	if a.Secure(r) {
+	if secure {
 		name = cookieNameSecure
 	}
-	c, err := r.Cookie(name)
+	if _, port, err := net.SplitHostPort(host); err == nil && validPortText(port) {
+		name += "_" + port
+	}
+	return name
+}
+
+// validPortText reports whether s is 1 to 5 ASCII digits.
+func validPortText(s string) bool {
+	if s == "" || len(s) > 5 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *Auth) sessionToken(r *http.Request) (string, bool) {
+	c, err := r.Cookie(a.cookieNameFor(r))
 	if err != nil || c.Value == "" {
 		return "", false
 	}
@@ -431,16 +460,13 @@ func (a *Auth) sessionToken(r *http.Request) (string, bool) {
 func (a *Auth) setCookie(w http.ResponseWriter, r *http.Request, token string) {
 	secure := a.Secure(r)
 	c := &http.Cookie{ //nolint:gosec // Secure is set from the request: a plain-HTTP local address cannot keep a Secure cookie
-		Name:     cookieName,
+		Name:     a.cookieNameFor(r),
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
 		Secure:   secure,
 		MaxAge:   int(sessionAbsolute / time.Second),
-	}
-	if secure {
-		c.Name = cookieNameSecure
 	}
 	if token == "" {
 		c.MaxAge = -1
