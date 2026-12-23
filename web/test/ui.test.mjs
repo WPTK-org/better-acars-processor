@@ -2,7 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { accessibleName, installFakeDom, visibleText } from "./fakedom.mjs";
 import { h, removeKeepingFocus, rowButton } from "../assets/js/ui/core.js";
-import { STRIP_LINES, strip, stripText } from "../assets/js/ui/message.js";
+import { STRIP_LINES, outcomeMark, setStepTables, strip, stripText, trace } from "../assets/js/ui/message.js";
+import { stepList, yamlDiff } from "../assets/js/ui/steps.js";
+import { stepTables, stepsView } from "../assets/js/model.js";
+import { readFileSync } from "node:fs";
 
 installFakeDom();
 
@@ -74,4 +77,61 @@ test("stripText is linear on a long text with many runs of spaces", () => {
   const t0 = Date.now();
   assert.equal(stripText(long).length, 1 + 100000 + 50000 + 1);
   assert.ok(Date.now() - t0 < 500);
+});
+
+// ---------- Round 2 ----------
+
+const schema = JSON.parse(readFileSync(new URL("../../schema.json", import.meta.url), "utf8"));
+const labels = JSON.parse(readFileSync(new URL("../assets/labels.json", import.meta.url), "utf8"));
+const config = {
+  running: { rev: "r1", file: { Steps: [{ Filter: { Builtin: { HasText: true } } }, { Send: { Webhook: { URL: "http://x.test" } } }] }, effective: null, yaml: { steps: ["a", "b"] }, steps: [{ id: "s1" }, { id: "s2" }] },
+  draft: { rev: "d1", file: { Steps: [{ Filter: { Builtin: { MinTextLength: 20 } } }, { Send: { Webhook: { URL: "http://x.test" } } }] }, effective: null, yaml: { steps: ["a", "b"] }, steps: [{ id: "s1", runningId: "s1", state: "changed" }, { id: "s2", runningId: "s2", state: "same" }], deletedSteps: [] },
+  defaults: {},
+};
+const row = (stepId, title) => ({ stepId, kind: "filter", module: "BuiltinFilter", title, result: "passed", markKey: "passed", ms: 1, notes: [], label: "", reason: "", fields: [], links: [], receiver: "", tries: [] });
+
+test("a trace row is named as the Pipeline list names its step, on the running and the draft side", () => {
+  setStepTables(stepTables(config, { schema, labels }));
+  const list = stepsView(config, { schema, labels, counts: {} });
+  const running = trace([row("s1", "Filter conditions")], { which: "running" });
+  const draft = trace([row("s1", "Filter conditions")], { which: "draft" });
+  const name = (ol) => ol.children[0].children[1].children[0].textContent;
+  assert.equal(name(running), "Has text");
+  assert.equal(name(draft), "Text length at least 20");
+  assert.equal(name(draft), list.byId.s1.title, "the list says the same");
+  // a row whose step is gone keeps the name the program sent
+  assert.equal(name(trace([row("s7", "Filter conditions")], { which: "running" })), "Filter conditions");
+  setStepTables(null);
+  assert.equal(name(trace([row("s1", "Filter conditions")], { which: "running" })), "Filter conditions");
+});
+
+test("the mark says where a message was filtered, with the step's title read out and shown on request", () => {
+  setStepTables(stepTables(config, { schema, labels }));
+  const m = { outcome: { key: "filtered", stepId: "s1", unchecked: 0 }, draft: { outcome: { key: "wouldfilter", stepId: "s1", unchecked: 0 } } };
+  assert.equal(accessibleName(outcomeMark(m)), "Filteredat step 1, Has text");
+  assert.equal(visibleText(outcomeMark(m)), "Filteredat step 1");
+  assert.equal(visibleText(outcomeMark(m, "running", { stepTitle: true })), "Filteredat step 1 \u00b7 Has text");
+  assert.match(visibleText(outcomeMark(m, "draft", { stepTitle: true })), /at step 1 \u00b7 Text length at least 20$/);
+  setStepTables(null);
+});
+
+test("a step that waits for a secret says so in its row, and a step that does not, does not", () => {
+  const view = stepsView(config, { schema, labels, counts: {} });
+  const rows = (needs) => stepList(view, { selected: "s1", needs, needsText: "Needs a value" }).children.map((li) => visibleText(li));
+  assert.ok(!rows(new Set()).some((t) => /Needs a value/.test(t)));
+  const r = rows(new Set(["s2"]));
+  assert.ok(!/Needs a value/.test(r[0]));
+  assert.match(r[1], /Needs a value/);
+});
+
+test("the YAML diff marks the running lines that went and the draft lines that came, for a screen reader too", () => {
+  const pre = yamlDiff("Send:\n  Webhook:\n    URL: a\n    Method: GET", "Send:\n  Webhook:\n    URL: b\n    Method: GET");
+  const dels = pre.children.filter((c) => c.tagName === "del");
+  const inss = pre.children.filter((c) => c.tagName === "ins");
+  assert.equal(dels.length, 1);
+  assert.equal(inss.length, 1);
+  assert.equal(accessibleName(dels[0]), "Running:     URL: a\n");
+  assert.equal(accessibleName(inss[0]), "Draft:     URL: b\n");
+  assert.equal(pre.textContent.startsWith("Send:\n  Webhook:\n"), true);
+  assert.equal(pre.textContent.endsWith("    Method: GET"), true, "no newline after the last line");
 });

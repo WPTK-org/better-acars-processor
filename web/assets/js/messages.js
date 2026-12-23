@@ -397,11 +397,16 @@ const feed = createLoader({
   fetchView: async () => {
     if (!labels) labels = await loadLabels().catch(() => null);
     const answer = await api.messages();
-    // The places of the steps, for "at step N" and the trace rows. Without them the rows still show, by the running ids.
-    setStepTables(stepTables(await api.config().catch(() => null)));
-    return messagesView(answer, labels);
+    // The places and titles of the steps, for "at step N" and the trace rows. Without them the rows still show, by the
+    // running ids and the names the program sent. They are set in afterLoad, once this load is known to be the newest.
+    const view = messagesView(answer, labels);
+    view.tables = await readTables();
+    return view;
   },
-  afterLoad: () => resolveAsked(),
+  afterLoad: (view) => {
+    setStepTables(view.tables);
+    return resolveAsked();
+  },
   toRow: (rec) => recordRow(rec, labels),
   start: () => {
     const slow = setTimeout(() => {
@@ -426,6 +431,14 @@ const feed = createLoader({
   },
 });
 const load = () => feed.load();
+
+let schema = null;
+/** The step tables of the running and the draft list, with each step's title (the Pipeline page's). */
+async function readTables() {
+  const [config, sch] = await Promise.all([api.config().catch(() => null), schema ? Promise.resolve(schema) : api.schema().catch(() => null)]);
+  schema = sch;
+  return stepTables(config, { schema, labels });
+}
 
 function draw() {
   setHeadCaption();
@@ -454,9 +467,22 @@ store.on("resync", () => {
   if (feed.loaded) load();
 });
 
-// The draft changed (another tab): its steps may have moved, so the places in the draft trace are read again.
+// The draft changed (another tab, or this one): its steps may have moved or been renamed, so the places and titles are
+// read again, not the messages. A burst of changes is one read, and only the newest answer is used.
+const DRAFT_WAIT_MS = 300;
+let draftTimer = null;
+let draftRead = 0;
 store.on("draft", (data) => {
-  if (feed.loaded && data) load();
+  if (!feed.loaded || !data) return;
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(async () => {
+    const mine = ++draftRead;
+    const tables = await readTables();
+    if (mine !== draftRead || !ui) return;
+    setStepTables(tables);
+    renderList();
+    renderDetail();
+  }, DRAFT_WAIT_MS);
 });
 
 let lastZone = null;
@@ -472,4 +498,12 @@ store.subscribe((state) => {
 });
 setZone(shellZone());
 
-load();
+// Not before the session is known: a page that is on its way to the login page asks the API for nothing.
+if (store.getState().session === "in") load();
+else {
+  const off = store.subscribe((state) => {
+    if (state.session !== "in") return;
+    off();
+    load();
+  });
+}
