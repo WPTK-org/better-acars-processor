@@ -76,6 +76,18 @@ writes `config.draft.yaml`, a typed address reaches the draft by itself, a missp
 with the program's own check lines, and a draft file the program cannot decode shows the draft banner with its lines.
 The form is audited in both themes and both sizes, where no option name may appear in the text.
 
+Check of the Settings page (`--only settings`): every group in order (This device, the program settings, Set at start,
+Login and access) in both themes and sizes; the owner's texts (owner names, partial messages, CPDLC acknowledgments,
+recording); the digest off with one reason while the database is off; the theme acting at once and staying out of the draft;
+the keyboard walking every control with focus visible; a read-only config and a program that stops answering. A program of
+its own, with a database and a made-up connection string, shows the secret as Set and in no file the page loaded; changing
+the time zone adds one draft change, and after Apply every time follows it; removing the host the page is open on is
+refused with a sentence; the password and the metrics token. On a phone a closed Sections list at the head of the page
+lists the same groups and a link moves focus to a heading that is in view. The change-password form and the login page carry
+the same hidden user name. A host list changed in another tab shows after a resync in a box nobody touched, and a box with
+unsaved text keeps it and is marked "changed elsewhere", with Load. A 409 readonly answer of the access routes is said in
+words under the form.
+
 The editing checks (also `--only pipeline`) use programs of their own, once at 1280 and once at 390 px: the picker opens on
 Enter and Space and closes on Escape with focus back on its button; the Enabled switch of a step the file turned off stays
 after it was turned on; Revert step puts focus on the editor's heading; Move up keeps focus and says "Moved to step N of M";
@@ -88,6 +100,31 @@ back (the row of the step says "Needs a value" meanwhile); every module is added
 condition of the Conditions step) and its form is read for option names, a name and a described-by for each control and
 fieldsets for groups. The phone checks include 320 and 640 px with a form open, the phone Back round trip, deleting the
 only step, and no animation under `prefers-reduced-motion`.
+
+Check of the draft bar (`--only apply`): on a program of its own with no steps, it adds a step and walks the bar with the
+keyboard: Review changes opens a dialog with focus inside (Escape closes it and gives focus back), the check's verdict and
+lines come before the list of changes, and Apply draft walks the four named stages to Applied. Restore previous brings the
+earlier config back; a config.yaml changed outside the interface is named and loaded with Load the file on disk; Discard
+draft asks first. The bar and the dialog are audited in both themes and both sizes. A third program has its config folder
+made read-only (a deny entry for the user's SID on Windows, mode 555 elsewhere): the bar says editing is off and why, and
+offers no Apply.
+
+The blocks of the apply check run in order and each works on what the one before left (the draft made through the API for
+the audits, then Discard, Revert and another tab's Apply). If that draft cannot be made, the blocks that need it are
+skipped and the failed check says so, instead of waiting until they time out. The four stages are read from the program's
+own `apply` events as the page received them, not from what the bar happened to draw between two frames, so a stage that
+passes quickly is still seen. More in this check: with a draft, a changed file offers Load the file on disk and Apply
+anyway and never a plain Apply draft, and what Load the file on disk leaves on disk is measured (the file as it was
+edited, the draft kept, `config.previous.yaml` untouched); the last control of the page, focused at its foot, is not under
+the bar at 1280 and 390 px; the bar and the dialog fit at 320 px and at 200% zoom (640 px wide); the confirmation to
+discard lists Keep draft first; after Revert the dialog shows the rest with focus on the next Revert, and after the last
+one focus is on the Review changes button or the bar; Tab goes through every stop of the dialog (counted) and wraps to the
+first; a page that did not make an Apply draws the new steps with focus still in the list; an invalid value that is held
+is dropped by the page's own Restore, which shows the restored steps with no notice; another tab's Apply while a value is
+held gives a notice with one action, Load the new config, which goes by itself when the value is cleared; a field keeps
+focus when another tab's draft arrives. Files the program may be replacing are read with `read_settled`. Not checked
+here: a page with text of its own waiting to be sent when another tab applies, because the 400 ms before the text is sent
+makes the moment impossible to hit every time.
 
 Check of the Replay page (`--only replay`): it starts programs of its own over [testdata/gui/replay.yaml](../../testdata/gui/replay.yaml)
 and the made-up recording in [testdata/gui/recording](../../testdata/gui/recording) (nine lines: one newly sent by the draft, one no

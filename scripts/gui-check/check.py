@@ -28,7 +28,7 @@ import sys
 import tempfile
 import time
 import urllib.request
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
@@ -718,7 +718,8 @@ def check_pipeline(h):
     with h.visit(area, "/pipeline", "pipeline") as opened:
         for o in opened:
             if not (need(h, area, f"{o.label}: the heading is drawn", o.page.get_by_role("heading", name="Pipeline"))
-                    and need(h, area, f"{o.label}: the sources are drawn", o.page.locator(".ui-sources-list li").first)):
+                    and need(h, area, f"{o.label}: the sources are drawn", o.page.locator(".ui-sources-list li").first)
+                    and need(h, area, f"{o.label}: the steps are drawn", o.page.locator(".ui-steps .ui-step").first)):
                 continue
             o.page.wait_for_selector(".ui-steps .ui-step")
             o.audit()
@@ -793,6 +794,7 @@ def check_pipeline(h):
             # not the Pipeline: the sources line exists on Pipeline only, and a page without it is where it went wrong.
             h.audit(area, page, watch, f"{path} light desktop", False, before)
         page.goto(h.base + "/")
+        page.wait_for_url(re.compile(r"/pipeline$"))
         h.check(area, "/ goes to /pipeline", goes_to(page, r"/pipeline$") and page.url.endswith("/pipeline"), page.url)
     check_pipeline_steps(h)
     check_pipeline_writes(h)
@@ -832,7 +834,7 @@ def check_pipeline_steps(h):
             deadline = time.time() + 6
             while time.time() < deadline and not draft.exists():
                 time.sleep(0.1)
-            text = draft.read_text(encoding="utf-8") if draft.exists() else ""
+            text = read_settled(draft)
             h.check(area, "adding a Webhook step writes config.draft.yaml", draft.exists() and "Webhook" in text and "Send" in text, text)
             h.check(area, "the list shows the new step as New, with no counts", page.locator(".ui-step .ui-changed", has_text="New").count() == 1 and page.locator(".ui-step-counts").count() == 0)
             box = page.get_by_label("Webhook address", exact=True)
@@ -901,12 +903,479 @@ def check_pipeline_steps(h):
         broken.program.stop()
 
 
+
+# ---------- The draft bar: Review, Apply, Restore, and a config folder that cannot be written ----------
+
+
+def make_read_only(folder):
+    """Makes a config folder one this user cannot write in, and returns the function that undoes it. A POSIX folder is
+    made 555; on Windows a deny entry for the user does it. A machine that cannot (root, say) raises, so the check
+    says so rather than passing on a writable folder."""
+    folder = Path(folder)
+    if os.name == "nt":
+        # The user's SID, not a name that may be empty or another account's: the second field of `whoami /user /fo csv`.
+        who = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True)
+        fields = who.stdout.strip().split(",")
+        if who.returncode != 0 or len(fields) < 2:
+            raise RuntimeError("could not read the user's SID: " + (who.stderr.strip() or who.stdout.strip()))
+        user = "*" + fields[1].strip('"')
+        deny = subprocess.run(["icacls", str(folder), "/deny", f"{user}:(OI)(CI)(WD,AD)"], capture_output=True, text=True)
+        if deny.returncode != 0:
+            raise RuntimeError("icacls could not make the folder read-only: " + (deny.stderr.strip() or deny.stdout.strip()))
+
+        def undo():
+            back = subprocess.run(["icacls", str(folder), "/remove:d", user], capture_output=True, text=True)
+            if back.returncode != 0:
+                print(f"warning: the folder {folder} is still read-only for this user: {back.stderr.strip() or back.stdout.strip()}", file=sys.stderr)
+    else:
+        mode = folder.stat().st_mode
+        folder.chmod(0o555)
+
+        def undo():
+            try:
+                folder.chmod(mode)
+            except OSError as err:
+                print(f"warning: the folder {folder} is still read-only: {err}", file=sys.stderr)
+    try:
+        (folder / ".probe").write_text("x")
+    except OSError:
+        return undo
+    (folder / ".probe").unlink()
+    undo()
+    raise RuntimeError("this machine cannot make a folder read-only for its own user")
+
+
+STAGE_WORDS = ["Checking draft", "Keeping previous", "Replacing config", "Restarting"]
+# Scrolls to the foot of the page, focuses the last control in the main part and says where its bottom edge is next to the
+# top edge of the bar: [control bottom, bar top, number of controls].
+FOCUS_LAST_JS = r"""
+(sel) => {
+  window.scrollTo(0, document.documentElement.scrollHeight);
+  const items = [...document.querySelectorAll('#main a[href], #main button:not([disabled]), #main input:not([disabled]), #main textarea, #main select, #main summary')]
+    .filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden');
+  const last = items[items.length - 1];
+  if (!last) return null;
+  last.focus();
+  const r = last.getBoundingClientRect();
+  const b = document.querySelector(sel).getBoundingClientRect();
+  return [Math.round(r.bottom), Math.round(b.top), items.length];
+}
+"""
+
+# Records the program's own "apply" events as the page receives them: the state, the stage and the stage's name. The
+# stages are read from these, not from what the bar happened to draw between two frames, so a stage that passes quickly
+# is still seen.
+WATCH_STAGES_JS = r"""
+() => {
+  window.__stages = [];
+  const add = EventSource.prototype.addEventListener;
+  EventSource.prototype.addEventListener = function (type, fn, ...rest) {
+    if (type === "apply") {
+      add.call(this, type, (e) => {
+        try {
+          const j = JSON.parse(e.data).apply;
+          window.__stages.push([j.state, j.stage, (j.stages || [])[j.stage - 1] || ""]);
+        } catch (err) { /* a broken line is not an event */ }
+      });
+    }
+    return add.call(this, type, fn, ...rest);
+  };
+}
+"""
+
+
+def check_apply(h):
+    """The draft bar on the Pipeline page, with the keyboard: add a step, Review shows the check lines, Apply walks the
+    four stages and ends Applied, Restore brings the earlier config back, a file changed outside is loaded, and a
+    read-only config folder turns the editor off with its reason. The bar and the dialog are audited in both themes
+    and both sizes."""
+    area = "apply"
+    other = second_harness(h, "apply-flow", EMPTY_CONFIG)
+    folder = other.program.folder
+    config, previous, draft = folder / "config.yaml", folder / "config.previous.yaml", folder / "config.draft.yaml"
+    original = config.read_text(encoding="utf-8")
+    address = "http://127.0.0.1:9/hook"
+    bar = '.ui-draftbar[data-form="desktop"]'
+    try:
+        with other.context() as (ctx, watch):
+            page = ctx.new_page()
+            page.add_init_script("(" + WATCH_STAGES_JS.strip() + ")()")
+            page.goto(other.base + "/pipeline")
+            page.get_by_role("heading", name="No steps yet").wait_for()
+            page.locator(bar + " .ui-draftbar-status").wait_for()
+            h.check(area, "with no draft the bar says since when the program runs, and offers nothing to apply", "Running since" in page.locator(bar).inner_text() and page.locator(bar + " .btn").count() == 0, page.locator(bar).inner_text())
+            page.get_by_role("button", name="Add step").first.click()
+            page.get_by_role("dialog").get_by_role("button", name=re.compile(r"^Webhook\b")).click()
+            box = page.get_by_label("Webhook address", exact=True)
+            box.fill(address)
+            box.blur()  # the address goes out once, when the box is left
+            page.locator(bar + '[data-state="draft"]').wait_for()
+            # The address is written a moment after the box is left; Review is opened on the draft that holds it, so the bar
+            # is not drawn again under the dialog.
+            h.check(area, "the typed address reaches the draft file", file_has(draft, "127.0.0.1:9", 10))
+            until(page, "document.querySelector('.ui-draftbar[data-form=desktop]').innerText.includes('written')", 5000)
+            text = page.locator(bar).inner_text()
+            h.check(area, "a draft shows its count of changes, its file and when it was written", "Draft \u00b7 1 change" in text and "config.draft.yaml" in text and "written" in text and "UTC" in text, text)
+            primaries = page.locator(bar + " .btn-primary")
+            h.check(area, "the bar has one primary action, Apply draft", primaries.count() == 1 and primaries.first.inner_text() == "Apply draft", str(primaries.all_inner_texts()))
+
+            # Review, by keyboard: Enter opens it with focus inside, Escape closes it and gives focus back.
+            review = page.locator(bar + " .ui-review-btn")
+            review.focus()
+            page.keyboard.press("Enter")
+            dialog = page.locator("dialog.ui-review")
+            dialog.wait_for()
+            inside = lambda: page.evaluate("!!document.activeElement.closest('dialog')")
+            h.check(area, "Review opens as a dialog with focus moved into it", inside())
+            body = dialog.inner_text()
+            h.check(area, "Review heads its list with the check's verdict and the program's own lines", "Check passed" in body and "can be used" in body and body.index("Check passed") < body.index("Step added"), body)
+            h.check(area, "each change has its label in words, Running None for an added step, and Revert", "Step added" in body and re.search(r"Running\s+None", body) is not None and dialog.get_by_role("button", name="Revert").count() == 1, body)
+            # Tab goes once through every stop of the dialog and wraps to its first: the number of presses is the number of stops + 1.
+            stops = page.evaluate("""() => {
+                const d = document.querySelector('dialog.ui-review');
+                const s = [...d.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), select, textarea, summary, [tabindex]:not([tabindex="-1"])')].filter((e) => e.getClientRects().length);
+                window.__stops = s;
+                return s.length;
+            }""")
+            path = []
+            for _ in range(stops + 1):
+                page.keyboard.press("Tab")
+                path.append(page.evaluate("window.__stops.indexOf(document.activeElement)"))
+            # The press after the last stop leaves the dialog for the browser itself (nothing of the page behind takes it); one more is the first stop again.
+            behind = page.evaluate("!!document.activeElement.closest('#main, .a-top, .ui-draftbar') && !document.activeElement.closest('dialog')")
+            page.keyboard.press("Tab")
+            again = page.evaluate("window.__stops.indexOf(document.activeElement)")
+            h.check(area, "Tab goes through the dialog's stops (%d), then leaves the last one for the browser and not for the page behind, and comes back to the first" % stops, stops > 1 and path[:stops] == list(range(stops)) and path[stops] in (0, -1) and not behind and again == (1 if path[stops] == 0 else 0), str([path, behind, again]))
+            page.keyboard.press("Escape")
+            dialog.wait_for(state="detached")
+            returned = page.evaluate("document.activeElement.classList.contains('ui-review-btn')")
+            h.check(area, "Escape closes Review and returns focus to Review changes", returned)
+
+            # Apply, by keyboard: the next control after Review changes is Apply draft.
+            page.keyboard.press("Tab")
+            focused = page.evaluate("document.activeElement.textContent")
+            h.check(area, "Tab from Review changes reaches Apply draft", focused == "Apply draft", focused)
+            page.keyboard.press("Enter")
+            page.locator(bar + '[data-state="applied"]').wait_for(timeout=40000)
+            events = page.evaluate("window.__stages")
+            seen = [e[1] for e in events]
+            names = {e[1]: e[2] for e in events}
+            h.check(area, "Apply walks the four stages in order, named, and ends done",
+                    seen == sorted(seen) and set(seen) == {1, 2, 3, 4} and [names.get(n) for n in (1, 2, 3, 4)] == STAGE_WORDS and events[-1][0] == "done", str(events))
+            shown = page.locator(bar).inner_text()
+            h.check(area, "the bar says Applied 1 change with the time it has run since, and offers Restore previous", re.search(r"Applied 1 change\. Running since\s+\S+ UTC", shown) is not None and page.get_by_role("button", name="Restore previous").count() >= 1, shown)
+            h.check(area, "focus is on the bar when the job ends, not lost", until(page, "document.activeElement.classList.contains('ui-draftbar')", 3000))
+            h.check(area, "the new config is on disk, and the old one is kept as config.previous.yaml", "Webhook" in read_settled(config) and previous.exists() and read_settled(previous) == original and not draft.exists())
+            h.shot(page, "apply-applied")
+
+            # Restore previous brings the earlier config back.
+            page.get_by_role("button", name="Restore previous").first.click()
+            page.get_by_text("Restored the previous config").first.wait_for(timeout=40000)
+            h.check(area, "Restore previous brings the earlier config back", read_settled(config) == original)
+            page.get_by_role("heading", name="No steps yet").wait_for(timeout=10000)
+            h.check(area, "after Restore the Pipeline page shows the earlier steps (none): no step row is left", page.locator(".ui-step").count() == 0, str(page.locator(".ui-step").count()))
+
+            # A file changed outside the interface, with no draft: the bar says so and offers to load it, and only that.
+            edited = original + "\n# edited outside the interface\n"
+            config.write_text(edited, encoding="utf-8")
+            page.reload()
+            page.get_by_text("was changed outside the interface").first.wait_for(timeout=15000)
+            h.check(area, "a config.yaml changed outside the interface is named, with Load the file on disk and no Apply", page.get_by_role("button", name="Load the file on disk").count() >= 1 and page.locator(bar).get_by_role("button", name=re.compile("^Apply")).count() == 0, page.locator(bar).inner_text())
+            kept = read_settled(previous)
+            page.get_by_role("button", name="Load the file on disk").first.click()
+            page.get_by_text("Loaded config.yaml").first.wait_for(timeout=40000)
+            h.check(area, "Load the file on disk runs the file as it is: the file is as the outside edit left it, nothing else was written",
+                    read_settled(config) == edited and not draft.exists() and read_settled(previous) == kept, str(read_settled(config)[-60:]))
+
+            # The same with a draft: Load the file on disk and Apply anyway, never a plain Apply.
+            running = ctx.request.get(other.base + "/api/config").json()["running"]["rev"]
+            made = ctx.request.post(other.base + "/api/draft/ops", data={"rev": running, "ops": [{"op": "insertStep", "index": 0, "step": {"Send": {"Webhook": {"URL": address}}}}]})
+            h.check(area, "a draft can be made through the API beside a changed file", made.status == 200, str(made.status))
+            config.write_text(edited + "# edited again\n", encoding="utf-8")
+            page.reload()
+            page.get_by_text("was changed outside the interface").first.wait_for(timeout=15000)
+            shown = [page.locator(bar).get_by_role("button", name=name).count() for name in ("Load the file on disk", "Apply anyway", "Apply draft")]
+            h.check(area, "with a draft the changed file offers Load the file on disk and Apply anyway, and not a plain Apply draft", shown[0] >= 1 and shown[1] >= 1 and shown[2] == 0, str(shown))
+            page.get_by_role("button", name="Load the file on disk").first.click()
+            page.get_by_text("Loaded config.yaml").first.wait_for(timeout=40000)
+            h.check(area, "Load the file on disk leaves the draft as it was and runs the file as it is", draft.exists() and read_settled(config).endswith("# edited again\n"))
+            cfg_now = ctx.request.get(other.base + "/api/config").json()
+            gone = ctx.request.delete(other.base + "/api/draft", headers={"If-Match": cfg_now["draft"]["rev"]}, data={})
+            h.check(area, "the draft is discarded again for the checks that follow", gone.status in (200, 204) and not draft.exists(), str(gone.status))
+
+        # The bar and the dialog in every theme and size, with a draft made through the API.
+        with other.context() as (ctx, watch):
+            cfg = ctx.request.get(other.base + "/api/config").json()
+            answer = ctx.request.post(other.base + "/api/draft/ops", data={"rev": cfg["running"]["rev"], "ops": [{"op": "insertStep", "index": 0, "step": {"Send": {"Webhook": {"URL": address}}}}]})
+            made = answer.status == 200
+            h.check(area, "a draft can be made through the API for the audits", made, str(answer.status))
+        # The blocks that follow work on that draft, in this order; without it they would only wait and time out.
+        with (other.visit(area, "/pipeline", "apply-draft") if made else nullcontext([])) as opened:
+            for o in opened:
+                form = "phone" if o.phone else "desktop"
+                visible = o.page.locator(f'.ui-draftbar[data-form="{form}"][data-state="draft"]')
+                visible.wait_for()
+                o.audit()
+                o.check("the bar shows the draft and one primary action", "Draft \u00b7 1 change" in visible.inner_text() and visible.locator(".btn-primary").count() == 1, visible.inner_text())
+                if not o.phone:
+                    fit = o.page.evaluate("(sel) => [parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-bottom-h')), document.querySelector(sel).offsetHeight]", bar)
+                    o.check("the page keeps room for the bar, so a focused control is never under it", abs(fit[0] - fit[1]) <= 1 and fit[1] > 0, str(fit))
+                # The last control of the page, focused at the foot of the page, is not under the bar.
+                foot = o.page.evaluate(FOCUS_LAST_JS, ".ui-phonebar" if o.phone else bar)
+                o.check("the last control of the page, focused at its foot, is not covered by the bar", foot is not None and foot[0] <= foot[1] + 1, str(foot))
+                opener = visible.locator(".ui-draftbar-open") if o.phone else visible.locator(".ui-review-btn")
+                opener.click()
+                o.page.locator("dialog.ui-review").wait_for()
+                o.audit("-review")
+                o.page.keyboard.press("Escape")
+                o.page.locator("dialog.ui-review").wait_for(state="detached")
+        # The bar and the dialog where the page is narrow: 320 px, and 200% zoom (640 px wide at the same device size).
+        for width in ((320, 640) if made else ()):
+            with other.context(size=(width, 700)) as (ctx, watch):
+                page = ctx.new_page()
+                page.goto(other.base + "/pipeline")
+                form = page.locator('.ui-draftbar[data-form="phone"][data-state="draft"]')
+                if not need(h, area, f"at {width} px the draft row is drawn", form):
+                    continue
+                over = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+                h.check(area, f"at {width} px the bar causes no sideways scrolling", over <= 1, f"{over}px")
+                clipped = page.evaluate("(sel) => [...document.querySelectorAll(sel + ' .btn, ' + sel + ' a')].filter((e) => e.getClientRects().length).map((e) => e.getBoundingClientRect()).filter((r) => r.left < -0.5 || r.right > window.innerWidth + 0.5).length", ".ui-draftbar[data-form=phone]")
+                h.check(area, f"at {width} px no control of the bar is clipped", clipped == 0, str(clipped))
+                form.locator(".ui-draftbar-open").click()
+                page.locator("dialog.ui-review").wait_for()
+                box = page.evaluate("(() => { const r = document.querySelector('dialog.ui-review').getBoundingClientRect(); return [r.left, r.right, window.innerWidth, document.documentElement.scrollWidth]; })()")
+                h.check(area, f"at {width} px the Review dialog fits the screen", box[0] >= -0.5 and box[1] <= box[2] + 0.5 and box[3] <= box[2] + 1, str(box))
+                page.keyboard.press("Escape")
+
+        # Discard asks first, with the way back first, and takes the draft away.
+        with (other.context() if made else nullcontext((None, None))) as (ctx, watch):
+            if made:
+                page = ctx.new_page()
+                page.goto(other.base + "/pipeline")
+                page.locator(bar + " .ui-review-btn").click()
+                page.get_by_role("button", name="Discard draft").first.click()
+                confirm = page.locator("dialog.ui-dialog:not(.ui-review)")
+                confirm.wait_for()
+                h.check(area, "Discard draft asks first, naming the changes and the file", "1 change" in confirm.inner_text() and "config.draft.yaml" in confirm.inner_text(), confirm.inner_text())
+                h.check(area, "the confirmation lists Keep draft before Discard draft", confirm.get_by_role("button").all_inner_texts() == ["Keep draft", "Discard draft"], str(confirm.get_by_role("button").all_inner_texts()))
+                confirm.get_by_role("button", name="Keep draft").click()
+                confirm.wait_for(state="detached")
+                h.check(area, "Keep draft leaves the draft and Review as they were", draft.exists() and page.locator("dialog.ui-review").count() == 1)
+                page.get_by_role("button", name="Discard draft").first.click()
+                confirm.wait_for()
+                confirm.get_by_role("button", name="Discard draft").click()
+                page.locator('.ui-draftbar[data-form="desktop"]:not([data-state="draft"])').wait_for()
+                deadline = time.time() + 5
+                while time.time() < deadline and draft.exists():
+                    time.sleep(0.1)
+                # The last job (the file loaded above) is still the program's last word until the next draft is written.
+                h.check(area, "confirming takes the draft file away and the bar no longer shows a draft", not draft.exists() and "Draft" not in page.locator(bar).inner_text(), page.locator(bar).inner_text())
+
+        # Revert, with two changes in the draft: the dialog opens again with focus on a Revert button; with none left, focus is not lost.
+        with other.context() as (ctx, watch):
+            running = ctx.request.get(other.base + "/api/config").json()["running"]["rev"]
+            ops = [{"op": "insertStep", "index": 0, "step": {"Send": {"Webhook": {"URL": address}}}}, {"op": "insertStep", "index": 0, "step": {"Send": {"Webhook": {"URL": address + "2"}}}}]
+            two = ctx.request.post(other.base + "/api/draft/ops", data={"rev": running, "ops": ops})
+            h.check(area, "a draft of two changes can be made through the API", two.status == 200, str(two.status))
+            if two.status == 200:
+                page = ctx.new_page()
+                page.goto(other.base + "/pipeline")
+                page.locator(bar + " .ui-review-btn").click()
+                dialog = page.locator("dialog.ui-review")
+                dialog.wait_for()
+                dialog.get_by_role("button", name="Revert").first.click()
+                # The dialog is drawn again with the rest: one Revert left, and focus on it.
+                again = until(page, "document.querySelectorAll('dialog.ui-review[open] .ui-change-list button').length === 1 && !!document.activeElement.closest('dialog.ui-review') && document.activeElement.textContent.includes('Revert')", 8000)
+                h.check(area, "after Revert the dialog shows the rest, with focus on the next Revert", again, dialog.inner_text())
+                dialog.get_by_role("button", name="Revert").first.click()
+                kept = until(page, "!document.querySelector('dialog.ui-review[open]') && (document.activeElement.classList.contains('ui-review-btn') || document.activeElement.classList.contains('ui-draftbar'))", 5000)
+                h.check(area, "after the last Revert focus is on the Review changes button or the bar", kept, page.evaluate("document.activeElement.tagName + ' ' + document.activeElement.className"))
+
+        # Another tab applies a draft while this page is open (no text of this page's own is waiting to be sent): the page
+        # reads the config again and draws it, with focus kept in the list and the same step selected.
+        with other.context() as (ctx, watch):
+            def draft_through_api(index, url, step=None):
+                state = ctx.request.get(other.base + "/api/config").json()
+                rev = state["draft"]["rev"] if state.get("draft") else state["running"]["rev"]
+                made = ctx.request.post(other.base + "/api/draft/ops", data={"rev": rev, "ops": [{"op": "insertStep", "index": index, "step": step or {"Send": {"Webhook": {"URL": url}}}}]})
+                return ctx.request.get(other.base + "/api/config").json()["draft"]["rev"] if made.status == 200 else None
+
+            def apply_through_api(rev):
+                return ctx.request.post(other.base + "/api/apply", data={"rev": rev}).status
+
+            rev = draft_through_api(0, address)
+            page = ctx.new_page()
+            page.goto(other.base + "/pipeline")
+            page.locator(bar + '[data-state="draft"]').wait_for()
+            status = apply_through_api(rev) if rev else 0
+            h.check(area, "an Apply made through the API (another tab) is accepted", status in (200, 202), str(status))
+            page.locator(bar + '[data-state="applied"]').wait_for(timeout=40000)
+            h.check(area, "a page that did not make the Apply draws the new steps without a reload", page.locator(".ui-step").count() == 1, str(page.locator(".ui-step").count()))
+            page.locator(".ui-step-btn").first.focus()
+            rev = draft_through_api(1, address + "3")
+            page.locator(bar + '[data-state="draft"]').wait_for()
+            status = apply_through_api(rev) if rev else 0
+            page.locator(bar + '[data-state="applied"]').wait_for(timeout=40000)
+            until(page, "document.querySelectorAll('.ui-step').length === 2", 8000)
+            kept = page.evaluate("[document.querySelectorAll('.ui-step').length, !!document.activeElement.closest('.ui-steps')]")
+            h.check(area, "after another tab's Apply the list is drawn again and focus is still in it", status in (200, 202) and kept == [2, True], str(kept))
+
+            # A typed value that is not valid is held (a number step's box typed with letters). The page's own Restore from the
+            # bar drops it: the editor shows the restored steps, with no notice about typing.
+            filter_step = {"Filter": {"Builtin": {"MinTextLength": 20}}}
+            wanted = page.locator(".ui-step").count()
+
+            def apply_filter_step():
+                before = ctx.request.get(other.base + "/api/config").json()["running"]["rev"]
+                rev = draft_through_api(0, address, filter_step)
+                page.locator(bar + '[data-state="draft"]').wait_for()
+                answered = apply_through_api(rev) if rev else 0
+                # The page shows the draft's steps at once, so the job's end is read from the program: the running config changed.
+                deadline = time.time() + 40
+                while time.time() < deadline and ctx.request.get(other.base + "/api/config").json()["running"]["rev"] == before:
+                    time.sleep(0.3)
+                return answered
+
+            def hold_a_value():
+                page.locator(".ui-step-btn").first.click()
+                box = page.get_by_label("Text at least (characters)", exact=True)
+                box.wait_for()
+                original_text = box.input_value()
+                box.fill("abc")
+                box.blur()
+                return box, original_text, appears(page.locator(".ui-editor .field-error"), 6000)
+
+            status = apply_filter_step()
+            until(page, "document.querySelectorAll('.ui-step').length === %d" % (wanted + 1), 40000)
+            box, _, held_shown = hold_a_value()
+            h.check(area, "a typed value that is not valid is held and marked", status in (200, 202) and held_shown, str(status))
+            page.get_by_role("button", name="Restore previous").first.click()
+            page.get_by_text("Restored the previous config").first.wait_for(timeout=40000)
+            until(page, "document.querySelectorAll('.ui-step').length === %d" % wanted, 8000)
+            h.check(area, "Restore from the bar with a value held: the editor shows the restored steps, no notice blames typing, and the held text is gone",
+                    page.locator(".ui-step").count() == wanted and page.locator(".p-notes .notice").count() == 0
+                    and page.get_by_label("Text at least (characters)", exact=True).count() == 0, page.locator(".p-notes").inner_text())
+
+            # Another tab applies while a value is held (in a step the running config has): the notice shows, with one action;
+            # clearing the value draws the editor again from the new config.
+            status = apply_filter_step()
+            until(page, "document.querySelectorAll('.ui-step').length === %d" % (wanted + 1), 40000)
+            rev = draft_through_api(wanted + 1, address + "4")
+            h.check(area, "a second draft can be made through the API for the held value", bool(rev), "apply %s, steps %d, bar %s" % (status, page.locator(".ui-step").count(), page.locator(bar).inner_text()))
+            if rev:
+                page.locator(bar + '[data-state="draft"]').wait_for()
+                until(page, "document.querySelectorAll('.ui-step').length === %d" % (wanted + 2), 8000)
+                box, original_text, held_shown = hold_a_value()
+                status = apply_through_api(rev) if rev and held_shown else 0
+                page.locator(bar + '[data-state="applied"]').wait_for(timeout=40000)
+                note = page.locator(".p-notes .notice")
+                h.check(area, "another tab's Apply with a value held: the page says so and offers Load the new config, not 'open this page again'",
+                        status in (200, 202) and appears(note, 8000) and "while you were typing" in note.first.inner_text() and page.locator(".p-notes").get_by_role("button", name="Load the new config").count() == 1 and "Open this page again" not in note.first.inner_text(), note.first.inner_text() if note.count() else "")
+                h.check(area, "the held value is still in its box, marked, while the notice shows", until(page, "document.querySelectorAll('.ui-editor').length === 1 && !!document.querySelector('.ui-editor input[aria-invalid=true]')", 5000))
+                box.fill(original_text)
+                box.blur()
+                until(page, "document.querySelectorAll('.p-notes .notice').length === 0", 6000)
+                h.check(area, "clearing the held value takes the notice away by itself and draws the editor from the new config",
+                        page.locator(".p-notes .notice").count() == 0 and page.get_by_label("Text at least (characters)", exact=True).input_value() == original_text and page.locator(".ui-step").count() == wanted + 2,
+                        page.locator(".p-notes").inner_text() + " | " + str(page.locator(".ui-step").count()))
+
+                # The same, and the held value is corrected to another valid one: it is queued before the editor is drawn
+                # again, so the draft gets it and the box shows what was typed.
+                rev = draft_through_api(wanted + 2, address + "6")
+                page.locator(bar + '[data-state="draft"]').wait_for()
+                until(page, "document.querySelectorAll('.ui-step').length === %d" % (wanted + 3), 8000)
+                box, original_text, held_shown = hold_a_value()
+                status = apply_through_api(rev) if rev and held_shown else 0
+                page.locator(bar + '[data-state="applied"]').wait_for(timeout=40000)
+                told = appears(page.locator(".p-notes .notice"), 8000)
+                typed = str(int(original_text or "0") + 3)
+                # What the box shows at the moment its value is sent: the final state is the same either way, so this is
+                # what tells a value queued first from an editor drawn again first.
+                page.evaluate("""() => {
+                    const send = window.fetch;
+                    window.__boxAtSend = [];
+                    window.fetch = function (url) {
+                        if (String(url).includes('/api/draft/ops')) {
+                            const label = [...document.querySelectorAll('.ui-editor label')].find((l) => l.textContent.trim() === 'Text at least (characters)');
+                            const box = label && document.getElementById(label.htmlFor);
+                            window.__boxAtSend.push(box ? box.value : null);
+                        }
+                        return send.apply(this, arguments);
+                    };
+                }""")
+                box.fill(typed)
+                box.blur()
+                until(page, "document.querySelectorAll('.p-notes .notice').length === 0", 8000)
+                at_send = page.evaluate("window.__boxAtSend")
+                h.check(area, "the corrected value is still in its box when it is sent: the editor is not drawn again first", at_send == [typed], str(at_send))
+                written = poll(lambda: ('"MinTextLength": %s' % typed) in json.dumps((ctx.request.get(other.base + "/api/config").json().get("draft") or {}).get("file", {})), 8)
+                h.check(area, "a held value corrected to another valid one after another tab's Apply is written, and the editor shows what was typed",
+                        status in (200, 202) and told and written and page.get_by_label("Text at least (characters)", exact=True).input_value() == typed and page.locator(".p-notes .notice").count() == 0,
+                        "apply %s, notice %s, written %s, box %s" % (status, told, written, page.get_by_label("Text at least (characters)", exact=True).input_value()))
+
+                # Focus in a field stays there when another tab's draft arrives.
+                page.get_by_label("Text at least (characters)", exact=True).focus()
+                setting = "document.activeElement.closest('[data-path]') ? document.activeElement.closest('[data-path]').getAttribute('data-path') : ''"
+                focused = page.evaluate(setting)
+                draft_through_api(1, address + "5")
+                until(page, "document.querySelectorAll('.ui-step').length === %d" % (wanted + 4), 8000)
+                where = page.evaluate("[document.activeElement.tagName, !!document.activeElement.closest('.ui-editor')]")
+                h.check(area, "a field keeps focus when another tab's draft arrives: it is not moved to the heading", where == ["INPUT", True] and bool(focused) and page.evaluate(setting) == focused, "%s, setting %s then %s" % (where, focused, page.evaluate(setting)))
+    finally:
+        other.program.stop()
+
+    # A config folder that cannot be written: the editor is off, with the reason.
+    locked = second_harness(h, "read-only", EMPTY_CONFIG)
+    undo = None
+    try:
+        undo = make_read_only(locked.program.folder)
+        with locked.context() as (ctx, watch):
+            page = ctx.new_page()
+            deadline = time.time() + 25
+            off = False
+            while time.time() < deadline and not off:
+                page.goto(locked.base + "/pipeline")
+                page.locator(bar).wait_for()
+                until(page, "document.querySelector('.ui-draftbar[data-form=desktop]').innerText.trim().length > 0", 3000)
+                off = "Editing is off" in page.locator(bar).inner_text()
+                if not off:
+                    time.sleep(2)  # the program looks at its folder again every few seconds
+            text = page.locator(bar).inner_text()
+            h.check(area, "with the config folder read-only the bar says editing is off, and why", off and "config folder cannot be written" in text, text)
+            add = page.get_by_role("button", name="Add step")
+            h.check(area, "and the editor cannot add a step: no Add step, or one that is off", add.count() == 0 or not add.first.is_enabled())
+            h.check(area, "and the bar offers no Apply", page.locator(bar + " .btn").count() == 0)
+            empty_text = page.locator("#main").inner_text()
+            h.check(area, "and the empty state does not tell the person to add a step", "Without a step the program sends nothing." in empty_text and "Add a step" not in empty_text, empty_text)
+        with locked.visit(area, "/pipeline", "apply-readonly") as opened:
+            for o in opened:
+                o.page.locator(".ui-draftbar-status:visible", has_text="Editing is off").wait_for()
+                o.audit()
+    finally:
+        if undo:
+            undo()
+        locked.program.stop()
+
+
+def read_settled(path):
+    """The text of a file the program may be replacing at this moment (Windows refuses a read then), or "" when there is none."""
+    for _ in range(50):
+        try:
+            return path.read_text(encoding="utf-8") if path.exists() else ""
+        except PermissionError:
+            time.sleep(0.1)
+    return ""
+
+
 def file_has(path, needle, seconds=6):
     """True when the file holds the text within the time: the page writes a moment after the box is left."""
     deadline = time.time() + seconds
     while time.time() < deadline:
-        if path.exists() and needle in path.read_text(encoding="utf-8"):
-            return True
+        try:
+            if path.exists() and needle in path.read_text(encoding="utf-8"):
+                return True
+        except PermissionError:
+            pass  # the program is replacing it at this moment
         time.sleep(0.1)
     return False
 
@@ -914,6 +1383,9 @@ def file_has(path, needle, seconds=6):
 def add_step(page, label, index=None):
     """Adds a step through the picker (the one called label, or the index-th of the list) and waits until the list has one more."""
     before = page.locator(".ui-step-btn").count()
+    # The button is at the top of the page. With a draft the docked bar covers the foot of the window and the top bar its
+    # head, and a click that Playwright scrolls into view can land under either: start from the top.
+    page.evaluate("window.scrollTo(0, 0)")
     page.get_by_role("button", name="Add step").first.click()
     dialog = page.get_by_role("dialog")
     dialog.wait_for()
@@ -2401,9 +2873,391 @@ def check_messages(h):
         services.stop()
 
 
-def check_settings(h):
-    """Nothing but the shell yet: its own page pull request fills this in."""
+DB_MARKER = "MADE-UP-DB-SECRET"  # in the connection string of the config below
+SETTINGS_CONFIG = """ACARSProcessorSettings:
+  Database:
+    Enabled: true
+    SQLiteDatabasePath: ./messages.db
+    ConnectionString: user:MADE-UP-DB-SECRET@tcp(127.0.0.1:1)/made_up
+  ACARSHub:
+    ACARS:
+      Transport: udp-listen
+      Host: 127.0.0.1
+      Port: 5550 # swapped by check.py
+Digest:
+  Schedule: daily
+  Send:
+    Webhook:
+      URL: http://127.0.0.1:9/digest
+Steps:
+  - Filter:
+      Builtin:
+        HasText: true
+"""
 
+
+def draft_changes(h, ctx):
+    status, body = h.api(ctx, "/api/config")
+    return ((body.get("draft") or {}).get("changes") or []) if status == 200 else None
+
+
+# A value that was never set, shown as a word: Unset, null and undefined anywhere, and Empty when it stands as a value on its
+# own (a line, or after "Running: " or "Default: "). A sentence that explains what an empty box does may say Empty.
+NO_VALUE = re.compile(r"(?m)\b(?:Unset|null|undefined)\b|(?:^|(?:Running|Default|Current|Draft): )Empty\s*$")
+
+
+def tab_stops(page, limit=400):
+    """Presses Tab through the page and lists what takes focus, as (control, visible focus). Stops when focus leaves, or at
+    the limit: then the last stop says so (name "(limit reached)"), so a page with more stops than the walk covers is seen."""
+    js = """() => {
+      const el = document.activeElement;
+      if (!el || el === document.body) return null;
+      const box = el.closest('label') || el;
+      const looks = (e) => { const s = getComputedStyle(e); return s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0; };
+      const name = (el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].textContent) || el.textContent || el.id || el.tagName).trim().slice(0, 40);
+      // Not under a bar that stays on the screen: what is at the middle of the control, inside the window, is the control.
+      const r = box.getBoundingClientRect();
+      const x = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1);
+      const y = Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1);
+      const at = document.elementFromPoint(x, y);
+      const covered = !!at && at !== el && !box.contains(at) && !at.contains(el);
+      return { tag: el.tagName.toLowerCase(), name, visible: looks(el) || looks(box), inMain: !!el.closest('main, header, nav'), off: !!el.closest(':disabled'), covered };
+    }"""
+    stops = []
+    for _ in range(limit):
+        page.keyboard.press("Tab")
+        info = page.evaluate(js)
+        if info is None:
+            break
+        stops.append(info)
+    else:
+        stops.append({"tag": "", "name": "(limit reached)", "visible": True, "inMain": False, "off": True})
+    return stops
+
+
+def check_settings(h):
+    """The Settings page: This device, every group of program settings, Set at start, Login and access, the keyboard, the
+    states (read only, not answering), and on programs of their own the time zone through Apply, a secret, the refusal to
+    remove the host the page is open on, and the password."""
+    area = "settings"
+    with h.visit(area, "/settings", "settings") as opened:
+        for o in opened:
+            o.page.get_by_role("heading", name="Settings", exact=True).wait_for()
+            o.page.wait_for_selector("#set-access")
+            o.audit()
+            text = o.page.locator("main").inner_text()
+            groups = o.page.locator(".ui-settings-group > h2").all_inner_texts()
+            expected = ["This device", "Sources", "Messages kept", "Time zone", "Digest", "Database", "Recording", "Privacy and safety", "Log", "Language models", "General", "Set at start", "Login and access"]
+            o.check("the groups are This device, then every group of program settings, Set at start and Login and access", groups == expected, str(groups))
+            if not o.phone:
+                o.check("on a desktop a list of the groups stands beside the form, with the group in view marked", o.page.locator(".s-nav a").all_inner_texts() == expected and o.page.locator('.s-nav a[aria-current="true"]').count() == 1)
+            else:
+                o.check("on a phone the groups are headings in one column", not o.page.locator(".s-nav").is_visible())
+                sections = o.page.locator("details.s-sections")
+                first = o.page.evaluate("document.querySelector('.s-host').firstElementChild.classList.contains('s-sections')")
+                o.check("on a phone the page starts with a closed Sections list of the same groups as the desktop list", sections.count() == 1 and first and sections.get_attribute("open") is None and sections.locator("a").all_text_contents() == expected, str(sections.locator("a").all_text_contents()))
+                sections.locator("summary").click()
+                sections.get_by_role("link", name="Login and access").click()
+                landed = poll(lambda: o.page.evaluate("(() => { const a = document.activeElement; return !!a && a.tagName === 'H2' && a.textContent === 'Login and access'; })()"), 5)
+                o.check("a link of the list moves focus to the heading of the group", landed, o.page.evaluate("document.activeElement && document.activeElement.outerHTML.slice(0, 80)"))
+                # The page may still be scrolling smoothly: the heading is read when it has stopped.
+                def heading_clear():
+                    return o.page.evaluate("""(() => {
+                      const hd = document.getElementById('set-access-h').getBoundingClientRect();
+                      const bar = document.querySelector('.ui-topbar');
+                      const under = bar && getComputedStyle(bar).position !== 'static' ? bar.getBoundingClientRect().bottom : 0;
+                      const tabs = document.querySelector('.ui-tabbar, .ui-bottom');
+                      const above = tabs && getComputedStyle(tabs).position === 'fixed' ? tabs.getBoundingClientRect().top : innerHeight;
+                      return hd.top >= under - 1 && hd.bottom <= above + 1;
+                    })()""")
+                o.check("after the jump the heading is in view, not under the top bar or the tab bar", poll(heading_clear, 5))
+                o.check("the list is closed again after the jump", o.page.locator("details.s-sections").get_attribute("open") is None)
+            o.check("no setting is shown as Unset, Empty, null or undefined", not NO_VALUE.search(text), str(NO_VALUE.findall(text)[:3]))
+            o.check("hiding owner names is an on or off switch with the schema's explanation", o.page.get_by_role("switch", name="Hide owner names from public receivers").count() == 1 and "Hide the names of aircraft owners and operators from receivers marked Public" in text)
+            o.check("keeping partial messages carries a warning that names filters", "Partial messages can change what filters decide" in text)
+            o.check("keeping CPDLC acknowledgments explains on and off and recommends off", "Off is recommended" in text and "Turn it on to see which ground instruction" in text)
+            o.check("recording says it holds the message text as received, and has its size in megabytes", "nothing taken out" in text and o.page.get_by_label("Recording size (MB)").count() == 1)
+            digest = o.page.locator("#set-digest")
+            o.check("with the database off the digest is off, with one reason", digest.locator(".ui-set-why").is_visible() and "database" in digest.locator(".ui-set-why").inner_text() and o.page.get_by_label("How often").is_disabled() and digest.locator(".ui-set-why:visible").count() == 1, digest.inner_text()[:200])
+            o.check("the sources say what each is doing now", "Listening" in o.page.locator("#set-sources").inner_text() and "Not connected" in o.page.locator("#set-sources").inner_text())
+            o.check("every setting shows its default where the value differs, and Reset with it", o.page.locator("#set-sources").get_by_text("Default: ").count() >= 1)
+            start = o.page.locator("#set-start").inner_text()
+            rows = dict(zip(o.page.locator("#set-start dt").all_inner_texts(), o.page.locator("#set-start dd").all_inner_texts()))
+            o.check("Set at start shows the web address and how it was set, in words", "Web address" in start and "127.0.0.1" in start and ("The program's own choice" in start or "Set by a flag" in start), start[:200])
+            # The program was started with -c and -listen, so both say they were set by a flag.
+            o.check("Set at start says the web address and the config file were set by a flag", "Set by a flag" in rows.get("Web address", "") and "Set by a flag" in rows.get("Config file", ""), str(rows)[:300])
+            o.check("the time zone is a list built from the browser, with offsets", o.page.locator(".ui-zones li").count() > 100 and re.search(r"UTC[+\u2212]\d\d:\d\d", o.page.locator(".ui-zones").inner_text()) is not None)
+            o.check("a changed setting is not written anywhere before it is changed", draft_changes(h, o.page.context) in ([], None))
+    # The theme acts at once, is kept in the browser only, and is not part of the draft.
+    with h.context("light", "desktop") as (ctx, watch):
+        page = ctx.new_page()
+        page.goto(h.base + "/settings")
+        page.get_by_role("radio", name=re.compile(r"^Dark")).wait_for(state="attached")
+        page.get_by_role("radio", name="Dark").check()
+        meta = page.evaluate("document.querySelector('meta[name=color-scheme]').content")
+        stored = page.evaluate("localStorage.getItem('bap-theme')")
+        h.check(area, "choosing Dark acts at once and is kept in this browser", meta == "dark" and stored == "dark", f"{meta} {stored}")
+        h.check(area, "the theme choice is not a draft change", draft_changes(h, ctx) == [])
+        page.get_by_role("radio", name=re.compile(r"^System")).focus()
+        page.keyboard.press("ArrowDown")
+        h.check(area, "the arrow keys move between System, Light and Dark and choose as they go", page.get_by_role("radio", name="Light", exact=True).is_checked() and page.evaluate("localStorage.getItem('bap-theme')") == "light")
+        page.get_by_role("radio", name=re.compile(r"^System")).check()
+        h.check(area, "System follows the device again", page.evaluate("localStorage.getItem('bap-theme')") is None)
+        # The keyboard walks every control of the page, in order, with focus always visible.
+        page.reload()
+        page.wait_for_selector("#set-access")
+        stops = tab_stops(page)
+        names = [s["name"] for s in stops]
+        h.check(area, "the keyboard walk ended on its own, not at the limit of the check", "(limit reached)" not in names, str(len(stops)))
+        h.check(area, "the keyboard reaches the first and the last group", any("System" in n for n in names) and any("Make token" in n for n in names), str(names[:6]) + " ... " + str(names[-4:]))
+        h.check(area, "no control that takes focus is under the draft bar or a fixed bar", not [s["name"] for s in stops if s.get("covered")], str([s["name"] for s in stops if s.get("covered")][:5]))
+        h.check(area, "every stop of the keyboard has a visible focus", all(s["visible"] for s in stops if not s["off"]), str([s["name"] for s in stops if not s["visible"] and not s["off"]][:5]))
+        # A phone-sized read-only page and a page whose program stops answering.
+        def read_only(route):
+            real = route.fetch()
+            route.fulfill(response=real, json={**real.json(), "readOnly": {"reason": "the config folder cannot be written"}})
+
+        page.route("**/api/status", read_only)
+        # The event stream also carries the status, and it would put the real one back: it is cut for the few seconds this takes.
+        page.route("**/api/events", lambda route: route.abort())
+        page.reload()
+        page.wait_for_selector("#set-access")
+        shown = poll(lambda: "the config folder cannot be written" in page.locator(".s-state").inner_text() and page.get_by_label("Messages queued").is_disabled(), 10)
+        h.check(area, "a config that cannot be changed says why and turns the fields off", shown, page.locator(".s-state").inner_text())
+        h.check(area, "a config that cannot be written does not switch off Login and access: the login file is its own", page.evaluate("[...document.querySelectorAll('#set-access button[type=submit]')].length >= 3 && [...document.querySelectorAll('#set-access button[type=submit]')].every((b) => !b.disabled)"))
+        h.shot(page, "settings-readonly")
+        page.unroute("**/api/status")
+        page.unroute("**/api/events")
+        # The program cannot write its login file: the access routes answer 409 readonly, and the form says why in words.
+        def refuse_write(route):
+            if route.request.method == "POST":
+                route.fulfill(status=409, content_type="application/json", body=json.dumps({"error": "readonly", "reason": "auth.json cannot be written."}))
+            else:
+                route.continue_()
+
+        page.route("**/api/access", refuse_write)
+        page.reload()
+        page.wait_for_selector("#set-access")
+        page.get_by_role("button", name="Save names").click()
+        said = page.locator("#set-access .ui-set-msg", has_text="cannot change this now")
+        h.check(area, "a read-only answer of the access routes is said under the form, with one full stop", appears(said.first, 5000) and said.first.inner_text() == "The program cannot change this now: auth.json cannot be written.", said.first.inner_text() if said.count() else "(nothing said)")
+        page.unroute("**/api/access")
+    # A phone: the keyboard never lands under the tab bar, nothing scrolls sideways at 320 px, and motion is left out when asked.
+    with h.context("light", "phone", reduced_motion="reduce") as (ctx, watch):
+        page = ctx.new_page()
+        page.goto(h.base + "/settings")
+        page.wait_for_selector("#set-access")
+        stops = tab_stops(page)
+        h.check(area, "phone: no control that takes focus is under the tab bar", not [s["name"] for s in stops if s.get("covered")], str([s["name"] for s in stops if s.get("covered")][:5]))
+        page.set_viewport_size({"width": 320, "height": 700})
+        page.wait_for_timeout(300)
+        h.check(area, "at 320 px nothing scrolls sideways", page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), str(page.evaluate("document.documentElement.scrollWidth")))
+        h.check(area, "with reduced motion the page does not scroll smoothly", page.evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches && getComputedStyle(document.documentElement).scrollBehavior !== 'smooth'"))
+    # A program of its own: a secret setting, the time zone through Apply, the refusal to remove this host, the password.
+    other = second_harness(h, "settings-db", SETTINGS_CONFIG)
+    try:
+        with other.visit(area, "/settings", "settings-db", themes=["light", "dark"], sizes=("desktop", "phone")) as opened:
+            for o in opened:
+                o.page.wait_for_selector("#set-access")
+                o.audit()
+                db = o.page.locator("#set-database")
+                o.check("with this config too, no setting is shown as Unset, Empty, null or undefined", not NO_VALUE.search(o.page.locator("main").inner_text()))
+                o.check("a secret setting shows Set and no box with its value", "Set" in db.inner_text() and db.locator('input[type="password"]:visible').count() == 0 and DB_MARKER not in o.page.content())
+                o.check("with the database on the digest is on and shows its receiver", o.page.get_by_label("How often").is_enabled() and o.page.locator("#set-digest").get_by_text("Webhook").count() >= 1)
+        with other.context() as (ctx, watch):
+            page = ctx.new_page()
+            page.goto(other.base + "/settings")
+            page.wait_for_selector("#set-time")
+            def zone_abbr(zone):
+                """The short name the browser gives a zone now (UTC, CST in winter, CDT in summer): the page uses the same one."""
+                return page.evaluate("(z) => new Intl.DateTimeFormat('en-US', { timeZone: z, timeZoneName: 'short' }).formatToParts(new Date()).find((p) => p.type === 'timeZoneName').value", zone)
+
+            def times_on_page():
+                return page.locator("main time.ui-time").all_inner_texts()
+
+            running_zone = other.api(ctx, "/api/status")[1].get("timezone") or "UTC"
+            old_abbr, new_abbr = zone_abbr(running_zone), zone_abbr("America/Chicago")
+            before = page.locator(".ui-zone-now").inner_text()
+            h.check(area, "before the change every time is in the running zone", old_abbr in before and new_abbr not in before, before)
+            page.get_by_label("Filter zones").fill("chicago")
+            page.get_by_role("radio", name=re.compile(r"Chicago")).check()
+            changes = []
+            for _ in range(40):
+                changes = draft_changes(other, ctx) or []
+                if changes:
+                    break
+                time.sleep(0.2)
+            h.check(area, "changing the time zone adds one draft change", len(changes) == 1 and changes[0]["path"] == ["ACARSProcessorSettings", "Timezone"], str(changes))
+            page.locator("#set-time .ui-running").first.wait_for()
+            h.check(area, "the page marks it as changed in the draft, with the running zone and Revert", "Draft:" in page.locator("#set-time").inner_text() and page.get_by_role("button", name="Revert").count() >= 1)
+            h.check(area, "the list keeps its filter and its place while the draft answer is drawn", page.get_by_label("Filter zones").input_value() == "chicago")
+            page.get_by_role("button", name="Revert").first.click()
+            h.check(area, "Revert takes the draft away and focus stays in the zone", poll(lambda: not (draft_changes(other, ctx) or []), 10) and poll(lambda: page.evaluate("!!document.activeElement && !!document.activeElement.closest('#set-time')"), 5))
+            page.get_by_label("Filter zones").fill("chicago")
+            page.get_by_role("radio", name=re.compile(r"Chicago")).check()
+            poll(lambda: draft_changes(other, ctx), 10)
+            page.locator("#set-time .ui-running").first.wait_for()
+            drafted = page.locator(".ui-zone-now").inner_text()
+            h.check(area, "until Apply every time still follows the running zone", old_abbr in drafted and new_abbr not in drafted, drafted)
+            # The Messages page keeps to the running zone too: one made-up message gives it a time to show.
+            other.program.send_udp(made_up_line("MADE UP SETTINGS ZONE MESSAGE"))
+            poll(lambda: other.api(ctx, "/api/messages")[1].get("messages"), 20)
+            msgs = ctx.new_page()
+            msgs.goto(other.base + "/messages")
+            msgs.wait_for_selector("main time.ui-time", timeout=20000)
+            seen = msgs.locator("main time.ui-time").all_inner_texts()
+            head = msgs.locator(".ui-zone-link").first.inner_text()
+            h.check(area, "before Apply the times of the Messages page are in the running zone", len(seen) >= 1 and old_abbr in head and new_abbr not in head and not any("(" in t for t in seen), f"{head} {seen[:3]}")
+            applied = page.evaluate("""async () => { const m = await import('/assets/js/api.js'); const c = await m.api.config(); return await m.api.apply(c.draft.rev); }""")
+            h.check(area, "Apply takes the draft", bool(applied and applied.get("apply")), str(applied))
+            ok = poll(lambda: other.api(ctx, "/api/status")[1].get("timezone") == "America/Chicago", 40)
+            h.check(area, "after Apply the program runs in the new zone", ok)
+            h.check(area, "after Apply the Time now line shows the new zone", poll(lambda: new_abbr in page.locator(".ui-zone-now").inner_text(), 15), page.locator(".ui-zone-now").inner_text())
+            now = page.locator(".ui-zone-now").inner_text()
+            h.check(area, "after Apply the Time now line is in the new zone with UTC in brackets", new_abbr in now and re.search(r"\([^)]*\d\d:\d\d:\d\d UTC\)", now) is not None, now)
+            msgs.reload()
+            msgs.wait_for_selector("main time.ui-time", timeout=20000)
+            seen = msgs.locator("main time.ui-time").all_inner_texts()
+            head = msgs.locator(".ui-zone-link").first.inner_text()
+            h.check(area, "after Apply the times of the Messages page are in the new zone, with UTC in brackets", len(seen) >= 1 and new_abbr in head and all("(" in t for t in seen), f"{head} {seen[:3]}")
+            msgs.close()
+            every = times_on_page()
+            h.check(area, "after Apply every time on the Settings page is in the new zone, and none in the old one", len(every) >= 1 and all(new_abbr in t and "(" in t for t in every), str(every))
+            h.check(area, "after Apply the page has no draft left and the zone is the running one", draft_changes(other, ctx) == [] and "Current:" in page.locator("#set-time").inner_text())
+        with other.context() as (ctx, watch):
+            page = ctx.new_page()
+            page.goto(other.base + "/settings")
+            page.wait_for_selector("#set-access")
+            # A typed value that is not valid is kept in its box with its sentence, tied to the box, and never sent.
+            box = page.get_by_label("Messages queued")
+            box.fill("abc")
+            page.keyboard.press("Tab")
+            invalid = poll(lambda: box.get_attribute("aria-invalid") == "true", 5)
+            described = box.get_attribute("aria-describedby") or ""
+            said = page.evaluate("(ids) => ids.split(' ').map((i) => (document.getElementById(i) || {}).textContent || '').join(' ')", described)
+            h.check(area, "a typed value that is not valid is marked invalid, its sentence tied to the box, and kept in it", invalid and "whole number" in said and box.input_value() == "abc", said)
+            h.check(area, "the box that is not valid is not in the draft", not (draft_changes(other, ctx) or []))
+            # Sign out ends this browser's session, and Back does not bring the page back. A session of its own is made for it.
+            with other.context(signed_in=False) as (c2, w2):
+                c2.request.post(other.base + "/api/login", data={"password": PASSWORD})
+                p2 = c2.new_page()
+                p2.goto(other.base + "/settings")
+                p2.wait_for_selector("#set-access")
+                p2.get_by_role("button", name="Sign out").click()
+                h.check(area, "Sign out goes to the login", goes_to(p2, r"/login", 10000), p2.url)
+                p2.go_back()
+                p2.wait_for_timeout(600)
+                h.check(area, "Back after Sign out does not show the Settings page", "Change password" not in p2.content() and not p2.url.endswith("/settings"), p2.url)
+            # The login page and the change-password form carry the same hidden user name, so a password manager keeps one entry.
+            probe_js = "(() => { const i = document.querySelector('input[name=username]'); return i ? [i.value, i.autocomplete, i.classList.contains('visually-hidden'), i.hidden, i.readOnly] : null; })()"
+            with other.context(signed_in=False) as (c3, w3):
+                p3 = c3.new_page()
+                p3.goto(other.base + "/login")
+                p3.wait_for_selector("input[name=username]", state="attached")
+                on_login = p3.evaluate(probe_js)
+            on_settings = page.evaluate(probe_js)
+            h.check(area, "the change-password form carries the same user name as the login page, hidden the same way", on_login is not None and on_login == on_settings and bool(on_login[0]) and on_login[1] == "username" and on_login[2] and not on_login[3], f"{on_login} {on_settings}")
+            # Login and access.
+            area_box = page.get_by_label("Allowed host names")
+            h.check(area, "the allowed host names list holds the name the page was set up on", other.base.split("//")[1].split(":")[0] in area_box.input_value(), area_box.input_value())
+            area_box.fill("")
+            sent = []
+            page.on("request", lambda r: sent.append(r.url) if r.method == "POST" and r.url.endswith("/api/access") else None)
+            page.get_by_role("button", name="Save names").click()
+            err = page.locator("#set-access .field-error")
+            err.first.wait_for()
+            h.check(area, "removing the host the page is open on is refused with a sentence", "This page is open at " + other.base.split("//")[1].split(":")[0] in err.first.inner_text(), err.first.inner_text())
+            h.check(area, "the page refuses it before it asks the program", not sent, str(sent))
+            status, view = other.api(ctx, "/api/access")
+            h.check(area, "the refused change is not saved", other.base.split("//")[1].split(":")[0] in view["allowedHosts"], str(view))
+            # A saved name is not lost to a later save: what the page holds is what the program holds, also after the page took a draft change.
+            mine = other.base.split("//")[1].split(":")[0]
+            area_box.fill(mine + "\nextra.example.test")
+            page.get_by_role("button", name="Save names").click()
+            h.check(area, "a host name is saved and said", appears(page.get_by_text("Host names saved."), 8000))
+            page.get_by_label("Messages queued").fill("1234")
+            page.keyboard.press("Tab")
+            poll(lambda: draft_changes(other, ctx), 10)
+            h.check(area, "the saved host name is still in the box after the page took a draft change", "extra.example.test" in area_box.input_value(), area_box.input_value())
+            area_box.fill(mine + "\nextra.example.test\nsecond.example.test")
+            page.get_by_role("button", name="Save names").click()
+            poll(lambda: "second.example.test" in (other.api(ctx, "/api/access")[1].get("allowedHosts") or []), 8)
+            saved_hosts = other.api(ctx, "/api/access")[1].get("allowedHosts") or []
+            h.check(area, "saving a second name keeps the first", "extra.example.test" in saved_hosts and "second.example.test" in saved_hosts, str(saved_hosts))
+            # Another tab changes the list. This page takes it at the next resync, unless the box is the person's.
+            other_tab = ctx.new_page()
+            other_tab.goto(other.base + "/settings")
+            other_tab.wait_for_selector("#set-access")
+
+            def hosts_elsewhere(extra):
+                names = other.api(ctx, "/api/access")[1].get("allowedHosts") or []
+                return other_tab.evaluate("async (names) => { const m = await import('/assets/js/api.js'); return (await m.api.setAccess({ allowedHosts: names })).allowedHosts; }", names + [extra])
+
+            # The program sends a resync event first on every connection and whenever it dropped updates for a client. The page
+            # keeps its event stream where the check can reach it, and the check sends that event through it.
+            page.add_init_script("(() => { const Native = window.EventSource; window.__sources = []; window.EventSource = class extends Native { constructor(...a) { super(...a); window.__sources.push(this); } }; })()")
+            page.reload()
+            page.wait_for_selector("#set-access")
+
+            def resync():
+                with page.expect_request(lambda r: r.method == "GET" and r.url.endswith("/api/access"), timeout=15000):
+                    page.evaluate("window.__sources[window.__sources.length - 1].dispatchEvent(new MessageEvent('resync', { data: 'null' }))")
+
+            changed_mark = page.locator("#set-access .ui-set-msg:visible", has_text="changed elsewhere")
+            page.evaluate("document.activeElement && document.activeElement.blur()")
+            hosts_elsewhere("outside-one.example.test")
+            resync()
+            h.check(area, "a host name added elsewhere shows in a box nobody has touched, after a resync", poll(lambda: "outside-one.example.test" in area_box.input_value(), 10), area_box.input_value())
+            h.check(area, "a box that took the new list is not marked", changed_mark.count() == 0)
+            area_box.fill(area_box.input_value() + "\nmine-typed.example.test")
+            # Focus goes elsewhere, so the box is kept for its unsaved text and not for being focused.
+            page.evaluate("document.activeElement && document.activeElement.blur()")
+            hosts_elsewhere("outside-two.example.test")
+            resync()
+            h.check(area, "a box with unsaved text keeps the text and is marked as changed elsewhere, with Load", appears(changed_mark.first, 10000) and "mine-typed.example.test" in area_box.input_value() and "outside-two.example.test" not in area_box.input_value(), area_box.input_value())
+            page.get_by_role("button", name="Load", exact=True).click()
+            h.check(area, "Load shows the saved list, and the mark goes", "outside-two.example.test" in area_box.input_value() and "mine-typed.example.test" not in area_box.input_value() and changed_mark.count() == 0, area_box.input_value())
+            other_tab.close()
+            page.get_by_role("button", name="Make token").click()
+            page.get_by_label("New metrics token").wait_for()
+            h.check(area, "a new metrics token is shown once, and the state says Set", len(page.get_by_label("New metrics token").input_value()) > 16 and "Set" in page.locator("#set-access .ui-secret-state").inner_text())
+            h.shot(page, "settings-access")
+            rule_ids = (page.get_by_label("New password", exact=True).get_attribute("aria-describedby") or "").split()
+            rule_text = " ".join(page.evaluate("(ids) => ids.map((i) => (document.getElementById(i) || {}).textContent || '')", rule_ids))
+            h.check(area, "the length rule is on the page and tied to the new password boxes before anything is typed", "At least 12 characters" in rule_text and page.get_by_label("Repeat new password").get_attribute("aria-describedby") == " ".join(rule_ids), rule_text)
+            page.get_by_label("Current password").fill("not the password at all")
+            page.get_by_label("New password", exact=True).fill("a different made up password 7")
+            page.get_by_label("Repeat new password").fill("a different made up password 7")
+            page.get_by_role("button", name="Change password").click()
+            h.check(area, "a wrong current password is said in words", appears(page.get_by_text("The current password is not right."), 8000))
+            h.check(area, "after a refusal the password boxes are empty again", all(page.get_by_label(name, exact=exact).input_value() == "" for name, exact in [("Current password", False), ("New password", True), ("Repeat new password", False)]))
+            page.get_by_label("Current password").fill(PASSWORD)
+            page.get_by_label("New password", exact=True).fill("a different made up password 7")
+            page.get_by_label("Repeat new password").fill("something else entirely 99")
+            page.get_by_role("button", name="Change password").click()
+            h.check(area, "two different new passwords are said in words", poll(lambda: page.get_by_text("The two new passwords are not the same.").count() == 1, 5))
+            page.get_by_label("Repeat new password").fill("a different made up password 7")
+            h.check(area, "the password boxes carry the right autocomplete values", page.get_by_label("Current password").get_attribute("autocomplete") == "current-password" and page.get_by_label("New password", exact=True).get_attribute("autocomplete") == "new-password")
+            page.get_by_role("button", name="Change password").click()
+            page.get_by_text("Password changed.").first.wait_for()
+            h.check(area, "a changed password is said in the live region too", poll(lambda: "Password changed." in page.locator("#ui-live").inner_text(), 3))
+            # The program stops answering: the fields are off and what was typed is kept. This is last, as it stops the program.
+            page = ctx.new_page()
+            page.goto(other.base + "/settings")
+            page.wait_for_selector("#set-access")
+            box = page.get_by_label("Messages queued")
+            box.fill("1234")
+            other.program.stop()
+            page.locator(".ui-topbar-status", has_text="Program not answering").wait_for(timeout=20000)
+            poll(lambda: page.locator(".s-fields").is_disabled(), 5)
+            h.check(area, "when the program stops answering the fields are off and what was typed is kept", box.is_disabled() and box.input_value() == "1234" and "not answering" in page.locator(".s-state").inner_text())
+            h.shot(page, "settings-offline")
+    finally:
+        # Every context of this program has been open by now (the zone, the access and the offline ones): none of the
+        # answers or files its pages loaded holds the secret setting's value. Read once, before the program stops.
+        leaked = [u for w in other.watches for u, body in w.bodies if DB_MARKER in body]
+        h.check(area, "no answer or file any page of this program loaded holds the secret setting's value", not leaked and any(w.bodies for w in other.watches), ", ".join(leaked[:3]))
+        other.program.stop()
 
 def made_up_line(text, label="H1", tail=".N00001"):
     """One made-up ACARS line, as a decoder would send it over UDP."""
@@ -2448,7 +3302,7 @@ def check_refused(h):
     put in the page's way instead, in the form the program gives it."""
     area = "refused"
     cases = [
-        (421, "host", "This name is not allowed. Add it in Settings, Login and access."),
+        (421, "host", "This name is not allowed. Open the program by an address it allows (its IP, or 127.0.0.1 on the machine), then add this name under Settings, Login and access."),
         (500, "http_500", "The program answered with an error."),
     ]
     for status, code, sentence in cases:
@@ -2549,6 +3403,7 @@ PAGE_CHECKS = {
     "login": check_login,
     "api": check_api,
     "pipeline": check_pipeline,
+    "apply": check_apply,
     "replay": check_replay,
     "messages": check_messages,
     "settings": check_settings,
@@ -2561,6 +3416,10 @@ PAGE_CHECKS = {
 
 
 def main():
+    # A made-up message or a heading with an arrow in it must not stop the report on a console that is not UTF-8.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", action="append", choices=list(PAGE_CHECKS), help="run only this check (login always runs, as the others need its session)")
     parser.add_argument("--binary", help="a program you built; otherwise one is built into a temporary folder")

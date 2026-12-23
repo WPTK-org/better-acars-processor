@@ -72,6 +72,19 @@ test("quick changes of one setting go out as one op, in the place of the last", 
   assert.deepEqual(calls[0].ops.map((o) => [o.path[3], o.value]), [["B", 2], ["A", 3]]);
 });
 
+test("a batch counts as work from the moment it is typed until its answer: the page is never told in between that nothing is unsent", async () => {
+  const seen = [];
+  const r = rig(["s1"], [], { onChange: () => seen.push(r.w.working) });
+  r.w.edit([{ op: "set", path: ["Steps", 0, "A"], value: 1 }], { step: "s1" });
+  const sent = r.w.flush();
+  assert.equal(r.w.working, true, "handed over, its request not begun");
+  assert.ok(seen.length >= 2, "typing and handing over each told the page");
+  assert.deepEqual(seen, seen.map(() => true), "no notice before the request began saw nothing unsent");
+  await sent;
+  assert.equal(r.w.working, false, "answered");
+  assert.equal(seen[seen.length - 1], false);
+});
+
 test("a change is not merged into an earlier one across a move: the order stays", async () => {
   const { w, calls } = rig();
   w.edit([set(0, "A", "first")], { step: "s1" });
@@ -553,4 +566,93 @@ test("the gone-step notice alone has no Apply again when nothing is refused", as
   await w.flush();
   assert.equal(w.failure.text, "1 gone");
   assert.ok(!w.failure.reapply);
+});
+
+test("a list index names another row after a delete or a move: the edits before and after are both sent", async () => {
+  const { w, calls } = rig();
+  const row = (i, v) => ({ op: "set", path: ["A", "List", i, "x"], value: v });
+  w.edit([row(1, "first")]);
+  w.edit([{ op: "deleteItem", path: ["A", "List"], index: 0 }]);
+  w.edit([row(1, "second")]);
+  await w.flush();
+  assert.deepEqual(calls[0].ops.map((o) => o.op + ":" + (o.value || o.index)), ["set:first", "deleteItem:0", "set:second"]);
+  // a plain repeat of one box is still one op
+  w.edit([row(0, "a")]);
+  w.edit([row(0, "b")]);
+  await w.flush();
+  assert.equal(calls[1].ops.length, 1);
+});
+
+test("one refused op of a request keeps the others: a request of values goes out again, a mixed one is told", async () => {
+  const bad = new ApiError(400, "op", "No such setting.", { index: 1 });
+  const { w, calls } = rig([], [bad]);
+  const v = (k, x) => ({ op: "set", path: ["A", k], value: x });
+  w.edit([v("a", 1), v("b", 2), v("c", 3)]);
+  await w.flush();
+  await w.flush();
+  assert.deepEqual(calls[1].ops.map((o) => o.path[1]), ["a", "c"]);
+  const mixed = rig([], [new ApiError(400, "op", "No.", { index: 0 })]);
+  mixed.w.edit([v("a", 1), { op: "revert", path: ["A", "b"] }]);
+  await mixed.w.flush();
+  assert.equal(mixed.w.failure.text, "Others not saved.");
+  assert.equal(mixed.w.refused.length, 1);
+});
+
+test("the reason of a read-only answer ends in one full stop", async () => {
+  const a = rig(["s1"], [new ApiError(409, "readonly", "No.", { reason: "the file is read only." })]);
+  a.w.edit([set(0, "A", "x")], { step: "s1" });
+  await a.w.flush();
+  assert.equal(a.w.failure.text, "Editing is off: the file is read only.");
+  const b = rig(["s1"], [new ApiError(409, "readonly", "No.", { reason: "the file is read only" })]);
+  b.w.edit([set(0, "A", "x")], { step: "s1" });
+  await b.w.flush();
+  assert.equal(b.w.failure.text, "Editing is off: the file is read only.");
+});
+
+test("a change that comes with no ops sends nothing and does not break a held change", async () => {
+  const { w, calls } = rig(["s1"]);
+  w.change([{ op: "set", path: url(0), value: "https://made-up.example/b" }], { step: "s1", field: { path: url(0), sendsto: true, moved: true, stored: [token(0)] } });
+  assert.equal(w.holding, true);
+  assert.equal(w.change([], { step: "s1", secret: true, field: { path: token(0) } }), true);
+  assert.equal(w.holding, true, "still waiting for the secret");
+  assert.equal(calls.length, 0);
+  // a change to the address that comes with no ops does not replace the held one with nothing
+  assert.equal(w.change([], { step: "s1", field: { path: url(0), sendsto: true, moved: true } }), true);
+  assert.equal(w.held.length, 1);
+});
+
+test("leave sends the waiting batch at once, with keepalive, while a request is still on its way", async () => {
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const seen = [];
+  const { w } = rig(["s1"], [], {
+    api: async (rev, ops, opts) => {
+      seen.push({ rev, ops, opts });
+      if (seen.length === 1) await gate;
+      return { draft: { rev: "r" + seen.length } };
+    },
+  });
+  w.edit([set(0, "A", "first")], { step: "s1" });
+  const first = w.flush();
+  await Promise.resolve();
+  w.edit([set(0, "B", "second")], { step: "s1" });
+  const left = w.leave();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(seen.length, 2, "the second batch did not wait for the first answer");
+  assert.deepEqual(seen[1].opts, { keepalive: true });
+  assert.equal(seen[1].ops[0].value, "second");
+  assert.equal(seen[1].rev, "r0", "on the revision the page holds");
+  release();
+  await first;
+  await left;
+});
+
+test("leave with nothing waiting sends nothing, and a write before it asks for no keepalive", async () => {
+  const seen = [];
+  const { w } = rig(["s1"], [], { api: async (rev, ops, opts) => (seen.push(opts), { draft: { rev: "r1" } }) });
+  w.edit([set(0, "A", "x")], { step: "s1" });
+  await w.flush();
+  await w.leave();
+  assert.deepEqual(seen, [undefined]);
 });
