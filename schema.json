@@ -2832,9 +2832,26 @@
     },
     "LLMAnnotator": {
       "properties": {
+        "Provider": {
+          "type": "string",
+          "enum": [
+            "",
+            "openai",
+            "azure",
+            "vertex",
+            "gemini",
+            "bedrock",
+            "anthropic",
+            "openrouter",
+            "xai",
+            "meta",
+            "deepseek"
+          ],
+          "description": "Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta and deepseek need no URL."
+        },
         "URL": {
           "type": "string",
-          "description": "Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1.",
+          "description": "Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1. Unset means the Provider's own, where it has one.",
           "examples": [
             "http://127.0.0.1:11434/v1"
           ],
@@ -2847,10 +2864,25 @@
             "qwen3:8b"
           ]
         },
+        "Auth": {
+          "type": "string",
+          "enum": [
+            "",
+            "apikey",
+            "tokenfile",
+            "none"
+          ],
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing."
+        },
         "APIKey": {
           "type": "string",
           "description": "API key, if the service wants one.",
           "x-secret": true
+        },
+        "APIKeyFile": {
+          "type": "string",
+          "description": "A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.",
+          "x-path": true
         },
         "UserPrompt": {
           "type": "string",
@@ -2873,7 +2905,7 @@
         },
         "ReasoningEffort": {
           "type": "string",
-          "description": "Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing.",
+          "description": "Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta.",
           "default": "none",
           "examples": [
             "none",
@@ -2883,7 +2915,7 @@
         },
         "Temperature": {
           "type": "number",
-          "description": "Unset means 0, the most repeatable. -1 sends none, for services that only take their own."
+          "description": "Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic."
         },
         "MaxInputChars": {
           "type": "integer",
@@ -2936,7 +2968,6 @@
       "additionalProperties": false,
       "type": "object",
       "required": [
-        "URL",
         "Model",
         "UserPrompt"
       ],
@@ -2944,9 +2975,26 @@
     },
     "LLMFilter": {
       "properties": {
+        "Provider": {
+          "type": "string",
+          "enum": [
+            "",
+            "openai",
+            "azure",
+            "vertex",
+            "gemini",
+            "bedrock",
+            "anthropic",
+            "openrouter",
+            "xai",
+            "meta",
+            "deepseek"
+          ],
+          "description": "Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta and deepseek need no URL."
+        },
         "URL": {
           "type": "string",
-          "description": "Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1.",
+          "description": "Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1. Unset means the Provider's own, where it has one.",
           "examples": [
             "http://127.0.0.1:11434/v1"
           ],
@@ -2959,10 +3007,25 @@
             "qwen3:8b"
           ]
         },
+        "Auth": {
+          "type": "string",
+          "enum": [
+            "",
+            "apikey",
+            "tokenfile",
+            "none"
+          ],
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing."
+        },
         "APIKey": {
           "type": "string",
           "description": "API key, if the service wants one.",
           "x-secret": true
+        },
+        "APIKeyFile": {
+          "type": "string",
+          "description": "A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.",
+          "x-path": true
         },
         "UserPrompt": {
           "type": "string",
@@ -2985,7 +3048,7 @@
         },
         "ReasoningEffort": {
           "type": "string",
-          "description": "Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing.",
+          "description": "Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta.",
           "default": "none",
           "examples": [
             "none",
@@ -2995,7 +3058,7 @@
         },
         "Temperature": {
           "type": "number",
-          "description": "Unset means 0, the most repeatable. -1 sends none, for services that only take their own."
+          "description": "Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic."
         },
         "MaxInputChars": {
           "type": "integer",
@@ -3028,7 +3091,6 @@
       "additionalProperties": false,
       "type": "object",
       "required": [
-        "URL",
         "Model",
         "UserPrompt"
       ],
@@ -3045,14 +3107,14 @@
         "DailyRequestLimit": {
           "type": "integer",
           "minimum": 0,
-          "description": "Requests a day, over all steps. Unset means 1000. The count is kept in the database, so it survives a restart only with Database.Enabled.",
-          "default": 1000
+          "description": "Requests a day, over all steps. Unset means 5000. The count is kept in the database, so it survives a restart only with Database.Enabled.",
+          "default": 5000
         },
         "DailyTokenLimit": {
           "type": "integer",
           "minimum": 0,
-          "description": "Tokens a day, over all steps, prompt and reply together. Unset means 500000.",
-          "default": 500000
+          "description": "Tokens a day, over all steps, prompt and reply together. Unset means 2000000: about 750 messages with both an LLM filter and an annotator, or 2,500 with a filter alone, as measured with Claude models in December 2026. 1,000 messages with both then cost about $0.50 on Claude Haiku 5.5 and $11 on Claude Sonnet 5.6; a local model costs nothing. DailyRequestLimit counts each call, two a message with both.",
+          "default": 2000000
         },
         "LogPrompts": {
           "type": "boolean",

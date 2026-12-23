@@ -19,6 +19,10 @@ All notable changes to this project are recorded here. The format follows
 - An opt-in LLM filter and annotator for any OpenAI-compatible API, with daily
   limits, and `LLMProcessedNumberAbove` and `LLMProcessedNumberBelow` again. See
   [docs/llm.md](llm.md).
+- LLM `Provider` for OpenAI, Azure, Vertex AI, Gemini, Bedrock, Anthropic,
+  OpenRouter, xAI, Meta and DeepSeek, with each one's address and parameters;
+  `APIKeyFile`, a key or token read for every request; and `Auth`.
+- A busy or unreachable model service is tried again within `Timeout`.
 - Every message is marked plain language, translated or untranslated
   (`Translation`), with the translation in `TranslatedText`, from the Airframes
   decoder run inside the program.

@@ -40,10 +40,10 @@ ACARSProcessorSettings:
     LLM:
         # Calls to a model at once, over all steps. Unset means 1. A message waits for its turn within its module's Timeout.
         MaxConcurrentCalls: 1
-        # Requests a day, over all steps. Unset means 1000. The count is kept in the database, so it survives a restart only with Database.Enabled.
-        DailyRequestLimit: 1000
-        # Tokens a day, over all steps, prompt and reply together. Unset means 500000.
-        DailyTokenLimit: 500000
+        # Requests a day, over all steps. Unset means 5000. The count is kept in the database, so it survives a restart only with Database.Enabled.
+        DailyRequestLimit: 5000
+        # Tokens a day, over all steps, prompt and reply together. Unset means 2000000: about 750 messages with both an LLM filter and an annotator, or 2,500 with a filter alone, as measured with Claude models in December 2026. 1,000 messages with both then cost about $0.50 on Claude Haiku 5.5 and $11 on Claude Sonnet 5.6; a local model costs nothing. DailyRequestLimit counts each call, two a message with both.
+        DailyTokenLimit: 2000000
         # Write each request to a model and its reply to the log. They hold message text.
         LogPrompts: false
     # Health check, metrics and recent messages over HTTP.
@@ -501,12 +501,18 @@ Steps:
             FilterOnFailure: false
         # Ask a language model whether a message matches what you describe. It runs after the built-in filters. It drops a message with no text without asking, unless Shadow is set.
         LLM:
-            # Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1.
+            # Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta and deepseek need no URL.
+            Provider: ""
+            # Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1. Unset means the Provider's own, where it has one.
             URL: http://127.0.0.1:11434/v1
             # Model to use, by the service's name for it.
             Model: qwen3:8b
+            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing.
+            Auth: ""
             # API key, if the service wants one.
             APIKey: ""
+            # A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
+            APIKeyFile: ""
             # Your criteria or instructions for the model. More detail is better.
             UserPrompt: Does this message talk about coffee makers or lavatories (shorthand LAV is sometimes used)?
             # Replaces the built-in opening instructions, which are in the prompts folder of the source. The rules about the reply and about not trusting the message are always added.
@@ -515,9 +521,9 @@ Steps:
             Timeout: 10
             # Needed for a model that is not on this machine or a private network: accept that message text is sent there.
             MessageTextLeavesThisMachine: false
-            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing.
+            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta.
             ReasoningEffort: none
-            # Unset means 0, the most repeatable. -1 sends none, for services that only take their own.
+            # Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic.
             Temperature: 0
             # Message text is cut to this many characters. Unset means 4000.
             MaxInputChars: 4000
@@ -997,12 +1003,18 @@ Steps:
                 - WatchlistAnnotator.Type
         # Ask a language model to explain, translate, extract from or score the message. It runs after the other annotators.
         LLM:
-            # Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1.
+            # Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta and deepseek need no URL.
+            Provider: ""
+            # Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1. Unset means the Provider's own, where it has one.
             URL: http://127.0.0.1:11434/v1
             # Model to use, by the service's name for it.
             Model: qwen3:8b
+            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing.
+            Auth: ""
             # API key, if the service wants one.
             APIKey: ""
+            # A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
+            APIKeyFile: ""
             # Your criteria or instructions for the model. More detail is better.
             UserPrompt: Does this message talk about coffee makers or lavatories (shorthand LAV is sometimes used)?
             # Replaces the built-in opening instructions, which are in the prompts folder of the source. The rules about the reply and about not trusting the message are always added.
@@ -1011,9 +1023,9 @@ Steps:
             Timeout: 10
             # Needed for a model that is not on this machine or a private network: accept that message text is sent there.
             MessageTextLeavesThisMachine: false
-            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing.
+            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta.
             ReasoningEffort: none
-            # Unset means 0, the most repeatable. -1 sends none, for services that only take their own.
+            # Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic.
             Temperature: 0
             # Message text is cut to this many characters. Unset means 4000.
             MaxInputChars: 4000
