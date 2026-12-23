@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -164,6 +165,27 @@ func parseDocument(config []byte) (document yaml.Node, extra, err error) {
 			extra = fmt.Errorf("line %d: a second YAML document is not read: remove the --- before it", n.Line)
 		}
 	}
+}
+
+// yamlLine is the line number and the words of an error of the YAML reader.
+var yamlLine = regexp.MustCompile(`^yaml: (?:line (\d+): )?(.*)`)
+
+// SyntaxProblem says in plain words why text is not YAML that can be read, with
+// the line it fails at, and is empty when it is. It holds nothing of the machine.
+func SyntaxProblem(data []byte) string {
+	_, _, err := parseDocument(data)
+	if err == nil {
+		return ""
+	}
+	first, _, _ := strings.Cut(err.Error(), "\n")
+	found := yamlLine.FindStringSubmatch(first)
+	switch {
+	case found == nil:
+		return "The draft is not valid YAML."
+	case found[1] == "":
+		return "The draft is not valid YAML: " + found[2] + "."
+	}
+	return "The draft is not valid YAML at line " + found[1] + ": " + found[2] + "."
 }
 
 // keyTags are the tags of keys that the decoder reads as they are written. It

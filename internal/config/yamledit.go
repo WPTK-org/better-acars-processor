@@ -96,6 +96,8 @@ type editor struct {
 	// config had them; moved is where each object's destination first changed.
 	before [2]map[string]*sentObject
 	moved  map[string]int
+	// guard is the references there were before the request.
+	guard *refGuard
 }
 
 // ApplyOps does ops on the draft, or on the running config when there is no
@@ -137,9 +139,13 @@ func ApplyOps(running, draft []byte, table *StepTable, ops []Op, dir string) (*E
 	orig := map[*yaml.Node]*yaml.Node{}
 	was := pristine(e.doc, orig)
 	e.before = [2]map[string]*sentObject{sendObjects(was, tableIDs(table)), sendObjects(runDoc, tableIDs(NewStepTable(len(runSteps))))}
+	e.startGuard(tableIDs(table), tableIDs(NewStepTable(len(runSteps))))
 	for i, op := range ops {
 		e.index = i
 		if err := e.apply(op); err != nil {
+			return nil, err
+		}
+		if err := e.checkReferences(); err != nil {
 			return nil, err
 		}
 		e.noteDestinations()
@@ -215,7 +221,8 @@ func (e *editor) noteDestinations() {
 // checkDestinations refuses the request when an object sends somewhere new and
 // holds a secret that the request did not write, or holds a secret put back from
 // the running config and does not send where the running config does: the secret
-// is entered again.
+// is entered again. A reference is a secret here, in any setting, and is never
+// written by a request, so it is always entered again, as the value.
 func (e *editor) checkDestinations() error {
 	var paths [][]any
 	index := -1
@@ -224,7 +231,14 @@ func (e *editor) checkDestinations() error {
 		moved := seen && e.objectChanged(name, o)
 		home := e.before[1][name]
 		for _, s := range o.secrets {
-			if e.fresh[s.node] {
+			if src, put := e.guard.placed[s.node]; put && !e.sameAsSource(name, o, src) {
+				if index < 0 || e.index < index {
+					index = e.index
+				}
+				paths = append(paths, s.path)
+				continue
+			}
+			if e.fresh[s.node] && !s.ref {
 				continue
 			}
 			when := at
@@ -246,6 +260,17 @@ func (e *editor) checkDestinations() error {
 	}
 	slices.SortFunc(paths, func(a, b []any) int { return strings.Compare(pathText(a), pathText(b)) })
 	return &SecretNeededError{Index: index, Paths: paths}
+}
+
+// sameAsSource tells whether o sends where it did in the place a reference was
+// put back from: the running config, or the draft.
+func (e *editor) sameAsSource(name string, o *sentObject, from uint8) bool {
+	for i, bit := range [...]uint8{stoodDraft, stoodRunning} {
+		if was := e.before[i][name]; from&bit != 0 && was != nil && sameDest(was, o) {
+			return true
+		}
+	}
+	return false
 }
 
 // heldValues are the values of the running config that a write is checked
@@ -532,6 +557,7 @@ func (e *editor) copyNode(n *yaml.Node) (*yaml.Node, error) {
 	if e.fresh[n] {
 		e.fresh[&c] = true
 	}
+	e.copied(n, &c)
 	c.Content = make([]*yaml.Node, len(n.Content))
 	for i, child := range n.Content {
 		var err error
@@ -553,14 +579,21 @@ func (e *editor) freeAnchor(n *yaml.Node) error {
 			case err != nil:
 				return
 			case child.Kind == yaml.AliasNode && child.Alias == n:
-				m.Content[i], err = e.copyNode(n)
+				// Put in the tree only when it was made.
+				var c *yaml.Node
+				if c, err = e.copyNode(n); err == nil {
+					m.Content[i] = c
+				}
 			default:
 				walk(child)
 			}
 		}
 	}
 	walk(e.doc)
-	n.Anchor = ""
+	if err == nil {
+		// The aliases are copies now: with one that is not, the anchor is still needed.
+		n.Anchor = ""
+	}
 	return err
 }
 
@@ -621,6 +654,48 @@ func pairIndex(m *yaml.Node, key string) int {
 		}
 	}
 	return found
+}
+
+// lookup is the node at path, nil when there is none. It changes nothing: an
+// alias is followed and a merge is read, as the decoder does, and a key is found
+// as written or in another case.
+func (e *editor) lookup(path []any) *yaml.Node {
+	n := e.doc.Content[0]
+	for _, part := range path {
+		for n != nil && n.Kind == yaml.AliasNode {
+			n = n.Alias
+		}
+		if n == nil {
+			return nil
+		}
+		switch key := part.(type) {
+		case string:
+			if n.Kind != yaml.MappingNode {
+				return nil
+			}
+			keys, values := pairsOf(n, 0)
+			found := -1
+			for i, k := range keys {
+				if k.Value == key {
+					found = i
+					break
+				}
+				if found < 0 && strings.EqualFold(k.Value, key) {
+					found = i
+				}
+			}
+			if found < 0 {
+				return nil
+			}
+			n = values[found]
+		case int:
+			if n.Kind != yaml.SequenceNode || key >= len(n.Content) {
+				return nil
+			}
+			n = n.Content[key]
+		}
+	}
+	return n
 }
 
 // slot is the place the node at path is held, so that it can be replaced: a
@@ -827,6 +902,7 @@ func (e *editor) restoreKept(n, old *yaml.Node, path []any) error {
 		n.Anchor = ""
 		n.HeadComment, n.LineComment, n.FootComment = comments.HeadComment, comments.LineComment, comments.FootComment
 		e.kept[n] = true
+		e.copied(old, n)
 		if at, ok := e.fromRunning[old]; ok {
 			e.fromRunning[n] = at
 		}
@@ -936,6 +1012,11 @@ func (e *editor) unset(op Op) error {
 	if _, err := placeOf(path); err != nil {
 		return e.fail("%s", err)
 	}
+	// Looking is not changing: nothing of the tree is touched (an alias copied, an
+	// anchor freed, a merge written out) until there is something to take away.
+	if e.lookup(path) == nil {
+		return nil
+	}
 	parent, err := e.slot(path[:len(path)-1], false)
 	if err != nil || parent == nil {
 		return err
@@ -951,8 +1032,69 @@ func (e *editor) unset(op Op) error {
 	}
 	if k := pairIndex(m, last); k >= 0 {
 		m.Content = slices.Delete(m.Content, k, k+2)
+		e.pruneEmpty(path[:len(path)-1])
 	}
 	return nil
+}
+
+// inRunning says whether the running config holds something at the draft path.
+// A step is found by its identity: one added in the draft is not in it.
+func (e *editor) inRunning(path []any) bool {
+	if len(path) >= 2 && isSteps(path[0]) {
+		i, ok := path[1].(int)
+		if !ok || i >= len(e.table.Steps) {
+			return false
+		}
+		k, ok := runningIndex(e.table.Steps[i].RunningID)
+		if !ok {
+			return false
+		}
+		path = append([]any{path[0], k}, path[2:]...)
+	}
+	n := e.run
+	for _, part := range path {
+		switch key := part.(type) {
+		case string:
+			n = child(n, key)
+		case int:
+			if n == nil || n.Kind != yaml.SequenceNode || key >= len(n.Content) {
+				return false
+			}
+			n = n.Content[key]
+		}
+		if n == nil {
+			return false
+		}
+	}
+	return true
+}
+
+// pruneEmpty takes away what an op has left empty at path and above it: a list
+// or a mapping with nothing in it that the running config does not have, so that
+// undoing an addition leaves the draft as the running config was. One that the
+// running config holds empty is kept as it is. path is where an op took the last
+// of something away; every node on it is already this draft's own.
+func (e *editor) pruneEmpty(path []any) {
+	for len(path) > 0 {
+		n := e.lookup(path)
+		if n == nil || (n.Kind != yaml.SequenceNode && n.Kind != yaml.MappingNode) || len(n.Content) != 0 || e.inRunning(path) {
+			return
+		}
+		key, ok := path[len(path)-1].(string)
+		if !ok {
+			return
+		}
+		parent := e.lookup(path[:len(path)-1])
+		if parent == nil || parent.Kind != yaml.MappingNode {
+			return
+		}
+		k := pairIndex(parent, key)
+		if k < 0 {
+			return
+		}
+		parent.Content = slices.Delete(parent.Content, k, k+2)
+		path = path[:len(path)-1]
+	}
 }
 
 // runningNode is the node of the running config that a draft path stands for,
@@ -1089,6 +1231,7 @@ func (e *editor) deleteItem(op Op, index int) error {
 		return e.fail("%s has %d items, so there is no item %d", pathText(path), len(list.Content), index)
 	}
 	list.Content = slices.Delete(list.Content, index, index+1)
+	e.pruneEmpty(path)
 	return nil
 }
 
@@ -1171,6 +1314,7 @@ func (e *editor) deleteStep(index int) error {
 	}
 	list.Content = slices.Delete(list.Content, index, index+1)
 	e.table.remove(index)
+	e.pruneEmpty([]any{"Steps"})
 	return nil
 }
 
@@ -1186,6 +1330,7 @@ func (e *editor) revertStep(id string) error {
 		}
 		list.Content = slices.Delete(list.Content, at, at+1)
 		e.table.Steps = slices.Delete(e.table.Steps, at, at+1)
+		e.pruneEmpty([]any{"Steps"})
 		return nil
 	}
 	k, ok := runningIndex(id)
@@ -1197,11 +1342,12 @@ func (e *editor) revertStep(id string) error {
 	if err != nil {
 		return err
 	}
-	// It goes after the nearest running step before it that the draft has.
+	// It goes after the nearest running step before it that the draft has, or first.
 	to := 0
-	for j := k - 1; j >= 0 && to == 0; j-- {
+	for j := k - 1; j >= 0; j-- {
 		if i := e.table.indexOf(runningStepID(j)); i >= 0 {
 			to = i + 1
+			break
 		}
 	}
 	if at < 0 {
@@ -1420,7 +1566,10 @@ func (e *editor) fixAliasOrder() error {
 			}
 			if c.Kind == yaml.AliasNode {
 				if !seen[c.Alias] {
-					n.Content[i], err = e.copyNode(c)
+					var written *yaml.Node
+					if written, err = e.copyNode(c); err == nil {
+						n.Content[i] = written
+					}
 				}
 				continue
 			}
