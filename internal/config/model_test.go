@@ -196,12 +196,12 @@ Steps:
 	}
 }
 
-// A config that does not load has no effective view, and its file view is
-// as it was written.
-func TestEffectiveNullOnParseError(t *testing.T) {
+// A config with a wrong option still has its effective view, as far as it was
+// read, and its file view is as it was written. A secret in it stays hidden.
+func TestEffectiveOfConfigWithWrongOption(t *testing.T) {
 	view := config.View([]byte("ACARSProcessorSettings: {LogLevel: nope}\nSteps:\n  - Send: {Discord: {URL: https://canary.invalid/h}}\n  - {}\n"), t.TempDir())
-	if view.Effective != nil {
-		t.Errorf("effective = %v", view.Effective)
+	if view.Effective == nil {
+		t.Errorf("no effective view")
 	}
 	settings := view.File.(map[string]any)["ACARSProcessorSettings"].(map[string]any)
 	if settings["LogLevel"] != "nope" {

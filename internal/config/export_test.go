@@ -36,4 +36,4 @@ func SecretCanaries(c *Config) (values []string) {
 }
 
 // EffectiveOf is the effective view of a config that is already loaded.
-func EffectiveOf(c Config) any { return effectiveOf(reflect.ValueOf(c), nil, "", false, false, false) }
+func EffectiveOf(c Config) any { return effectiveOf(reflect.ValueOf(c), reflect.Value{}, nil, "", false, false, false) }

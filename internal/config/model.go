@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -377,9 +378,7 @@ func expandedRoot(data []byte, comments bool) *yaml.Node {
 }
 
 // View builds what a page is shown of the config in data. Nothing in it holds a
-// secret, the text of a reference or the content of a file. A secret file the
-// config names is read, to tell whether the config loads, and nothing of it is
-// shown. dir is where those files are.
+// secret, the text of a reference or the content of a file. No secret file is read.
 func View(data []byte, dir string) (view FileView) {
 	view.File, view.Steps = map[string]any{}, []string{}
 	if _, _, err := parseDocument(data); err != nil {
@@ -433,13 +432,16 @@ func child(n *yaml.Node, key string) *yaml.Node {
 }
 
 // effectiveView loads data as the program does, and returns every setting it
-// has. nil when the config does not load. A secret file on another machine is
-// not opened, as Windows would sign in to it, and the config does not load. A
-// value the file writes as a reference stays that text: what a variable or
-// file held is never part of the answer.
+// has. It reads no secret file: a value written as file:PATH stays that text,
+// and what a variable or file held is never part of the answer. Whether the
+// config is valid is for the checks and the run state to say, so the settings
+// are shown as far as the reading got when an option is wrong. nil only when
+// the file cannot be decoded into the config at all, or expands past the node
+// budget.
 func effectiveView(data []byte, dir string) any {
-	loaded, _, err := Parse(data, dir, Options{LocalSecretFiles: true})
-	if err != nil {
+	loaded, _, err := Parse(data, dir, Options{Sandbox: true})
+	var undecoded undecodedError
+	if errors.As(err, &undecoded) {
 		return nil
 	}
 	root := expandedRoot(data, false)
@@ -449,7 +451,12 @@ func effectiveView(data []byte, dir string) any {
 			return nil
 		}
 	}
-	return effectiveOf(reflect.ValueOf(loaded.Config), root, "", false, false, isReference(string(data)))
+	// shortcut: a default that ApplyDefaults sets only when another setting is
+	// set (a digest's time, a feed's port) is not matched, so such a text from a
+	// variable-bearing file is hidden; match it when a page needs to show it.
+	defaults := Config{Steps: make([]ProcessingStep, len(loaded.Config.Steps))}
+	ApplyDefaults(&defaults)
+	return effectiveOf(reflect.ValueOf(loaded.Config), reflect.ValueOf(defaults), root, "", false, false, isReference(string(data)))
 }
 
 // effectiveOf is the JSON value of v, with every field, zeros included, so that
@@ -461,8 +468,10 @@ func effectiveView(data []byte, dir string) any {
 // since it may be a secret. expands is set when the file has a reference
 // anywhere, since the text of a variable is spliced in before the file is read
 // and may add keys, as a value or a merge: then every text the file does not
-// name is hidden.
-func effectiveOf(v reflect.Value, source *yaml.Node, where string, secret, hidden, expands bool) any {
+// name is hidden, unless it is the compile-time default of that setting, which
+// def holds (invalid where there is none): that reveals nothing from the
+// environment.
+func effectiveOf(v, def reflect.Value, source *yaml.Node, where string, secret, hidden, expands bool) any {
 	if source != nil && source.Kind == yaml.ScalarNode && keepsText(source.Value) {
 		return maskUserinfo(source.Value)
 	}
@@ -471,7 +480,7 @@ func effectiveOf(v reflect.Value, source *yaml.Node, where string, secret, hidde
 		if v.IsNil() {
 			return nil
 		}
-		return effectiveOf(v.Elem(), source, where, secret, hidden, expands)
+		return effectiveOf(v.Elem(), unwrap(def), source, where, secret, hidden, expands)
 	case reflect.Struct:
 		out := map[string]any{}
 		for _, m := range members(v.Type(), typeKey(v.Type(), where)) {
@@ -480,7 +489,11 @@ func effectiveOf(v reflect.Value, source *yaml.Node, where string, secret, hidde
 				continue
 			}
 			named := child(source, m.Name)
-			out[m.Name] = effectiveOf(field, named, m.child(), m.secret(), hidden || (named == nil && expands), expands)
+			var defField reflect.Value
+			if def = unwrap(def); def.IsValid() && def.Kind() == reflect.Struct {
+				defField, _ = def.FieldByIndexErr(m.Index)
+			}
+			out[m.Name] = effectiveOf(field, defField, named, m.child(), m.secret(), hidden || (named == nil && expands), expands)
 		}
 		return out
 	case reflect.Slice, reflect.Array:
@@ -493,7 +506,11 @@ func effectiveOf(v reflect.Value, source *yaml.Node, where string, secret, hidde
 			if source != nil && source.Kind == yaml.SequenceNode && i < len(source.Content) {
 				itemSource = source.Content[i]
 			}
-			out[i] = effectiveOf(v.Index(i), itemSource, where, secret, hidden || moved, expands)
+			var defItem reflect.Value
+			if def = unwrap(def); def.IsValid() && (def.Kind() == reflect.Slice || def.Kind() == reflect.Array) && i < def.Len() {
+				defItem = def.Index(i)
+			}
+			out[i] = effectiveOf(v.Index(i), defItem, itemSource, where, secret, hidden || moved, expands)
 		}
 		return out
 	case reflect.Map:
@@ -501,7 +518,7 @@ func effectiveOf(v reflect.Value, source *yaml.Node, where string, secret, hidde
 		for _, key := range v.MapKeys() {
 			name := fmt.Sprint(key.Interface())
 			named := child(source, name)
-			out[name] = effectiveOf(v.MapIndex(key), named, where, secret, hidden || (named == nil && expands), expands)
+			out[name] = effectiveOf(v.MapIndex(key), reflect.Value{}, named, where, secret, hidden || (named == nil && expands), expands)
 		}
 		return out
 	case reflect.String:
@@ -509,6 +526,8 @@ func effectiveOf(v reflect.Value, source *yaml.Node, where string, secret, hidde
 		switch {
 		case text == "":
 			return ""
+		case !secret && hidden && unwrap(def).IsValid() && unwrap(def).Kind() == reflect.String && unwrap(def).String() == text:
+			return maskUserinfo(text)
 		case secret || hidden:
 			return secretSet
 		}
@@ -532,6 +551,14 @@ func effectiveOf(v reflect.Value, source *yaml.Node, where string, secret, hidde
 	return secretSet
 }
 
+// unwrap follows pointers and interfaces to the value; invalid where nil.
+func unwrap(v reflect.Value) reflect.Value {
+	for v.IsValid() && (v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface) {
+		v = v.Elem()
+	}
+	return v
+}
+
 // Defaults are what an unset setting is: the program settings after
 // ApplyDefaults, and each module of a step as it is before any of its
 // settings are given.
@@ -540,7 +567,7 @@ func Defaults() (settings any, modules map[string]any) {
 	ApplyDefaults(&c)
 	// Whether the output is a terminal is about where the program runs.
 	c.ACARSProcessorSettings.ColorOutput = nil
-	settings = effectiveOf(reflect.ValueOf(c.ACARSProcessorSettings), nil, "", false, false, false)
+	settings = effectiveOf(reflect.ValueOf(c.ACARSProcessorSettings), reflect.Value{}, nil, "", false, false, false)
 	modules = map[string]any{}
 	var step ProcessingStep
 	add := func(part string, m core.Module) {
@@ -548,7 +575,7 @@ func Defaults() (settings any, modules map[string]any) {
 		if m.Info().Block == part {
 			key = part
 		}
-		modules[key] = effectiveOf(reflect.ValueOf(m).Elem(), nil, "", false, false, false)
+		modules[key] = effectiveOf(reflect.ValueOf(m).Elem(), reflect.Value{}, nil, "", false, false, false)
 	}
 	for _, m := range step.Filter.Modules() {
 		add("Filter", m)
