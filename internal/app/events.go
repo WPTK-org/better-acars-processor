@@ -165,6 +165,11 @@ func (h *Host) serveEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer h.hub.remove(client)
+	// A change that was not published (no stream was open) is not what the last
+	// send said, so a status equal to the last one sent is owed to this stream.
+	h.pubMu.Lock()
+	h.lastPublished = nil
+	h.pubMu.Unlock()
 	records, unsubscribe := h.records.Subscribe()
 	defer unsubscribe()
 
