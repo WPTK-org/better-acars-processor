@@ -256,20 +256,8 @@ func keepPlainScalars(n *yaml.Node) {
 // settings lists the keys a struct type takes, with their types.
 func settings(t reflect.Type) map[string]reflect.Type {
 	found := map[string]reflect.Type{}
-	for i := range t.NumField() {
-		field := t.Field(i)
-		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
-		switch {
-		case name == "-" || !field.IsExported():
-		case field.Anonymous && name == "" && field.Type.Kind() == reflect.Struct:
-			for key, keyType := range settings(field.Type) {
-				found[key] = keyType
-			}
-		case name == "":
-			found[field.Name] = field.Type
-		default:
-			found[name] = field.Type
-		}
+	for _, m := range members(t, "") {
+		found[m.Name] = m.Field.Type
 	}
 	return found
 }

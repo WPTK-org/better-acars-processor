@@ -98,12 +98,32 @@ type pipeline struct {
 	// Where finished traces go, nil to keep none. RunID is shown with each.
 	Records *RecordStore
 	RunID   int
+	// Where what each annotator added goes, nil to keep none, and the hash of each
+	// annotator module's options by step, which a replay checks before it uses them.
+	Lines  *Lines
+	hashes []map[string]string
 	// The id of each step, from the run.
 	ids []string
 	// The trace rows of a message that reaches no step, and where each step's
 	// rows begin in them.
 	template []core.TraceRow
 	rows     []stepRows
+}
+
+// withLines has the pipeline hand what its annotators add to lines. It reads the
+// options of the annotators once, here.
+func (p *pipeline) withLines(lines *Lines) {
+	p.Lines = lines
+	if lines == nil {
+		return
+	}
+	p.hashes = make([]map[string]string, len(p.steps))
+	for i := range p.steps {
+		p.hashes[i] = map[string]string{}
+		for _, m := range p.steps[i].Annotate.Modules() {
+			p.hashes[i][m.Name()] = optionsHash(m)
+		}
+	}
 }
 
 // stepRows is where the rows of a step begin in the pipeline's template, -1
@@ -217,6 +237,11 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 			known = append(known, message.Message.Identity())
 		}
 	}
+	// What the annotators add, for the ring and the recording. A line that came
+	// from the database has no number and is not kept.
+	var added Annotations
+	seq := trace.Seq
+	defer func() { p.Lines.Annotated(seq, added) }()
 	seen := message.Seen
 	seen.Read(message.APMessage)
 	// Iterate through each step and execute every filter, annotator
@@ -278,6 +303,9 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 			var rows []core.TraceRow
 			message.APMessage = annotate.AnnotateTraced(p.state, message.APMessage, &rows)
 			p.annotated(trace, stepNum, rows)
+			if p.Lines != nil && seq != 0 {
+				added = p.noteAdded(added, stepNum, rows, message.APMessage)
+			}
 			trace.NoteAircraft(message.APMessage)
 			delete(message.APMessage, core.SeenKey)
 			for field, value := range hashes {
@@ -466,4 +494,28 @@ func (p *pipeline) annotated(trace *core.Trace, n int, rows []core.TraceRow) {
 			trace.Edit(i, func(r *core.TraceRow) { r.Result = core.ResultSkipped })
 		}
 	}
+}
+
+// noteAdded adds to by what the annotators of step n did, from rows and the
+// message they annotated. A module is named as it is, and a second step that
+// runs the same module has its own entry, named with its step.
+// shortcut: a message has no more than one entry per module and step; a replay
+// of a changed step order must match by step id, which the options hash covers.
+func (p *pipeline) noteAdded(by Annotations, n int, rows []core.TraceRow, annotated core.APMessage) Annotations {
+	if by == nil {
+		by = Annotations{}
+	}
+	for _, row := range rows {
+		name := row.Module
+		if _, taken := by[name]; taken {
+			name += "@" + p.ids[n-1]
+		}
+		fields := make(map[string]any, len(row.Fields))
+		for _, kv := range row.Fields {
+			// The whole value: the row holds it cut short.
+			fields[kv[0]] = annotated[kv[0]]
+		}
+		by[name] = Annotation{Hash: p.hashes[n-1][row.Module], Fields: fields}
+	}
+	return by
 }

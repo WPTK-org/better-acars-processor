@@ -263,6 +263,7 @@ func CheckSettings(s core.ACARSProcessorSettings) (errs error) {
 	}{
 		{"MessageQueueSize", s.MessageQueueSize, math.MaxInt32},
 		{"Database.RetentionDays", s.Database.RetentionDays, math.MaxInt32},
+		{"Recording.KeepMegabytes", s.Recording.KeepMegabytes, 2000},
 		{"ProfilingPort", s.ProfilingPort, 65535}, //nolint:staticcheck // the deprecated key is still range-checked
 		{"LLM.MaxConcurrentCalls", s.LLM.MaxConcurrentCalls, 100},
 		{"LLM.DailyRequestLimit", s.LLM.DailyRequestLimit, math.MaxInt32},

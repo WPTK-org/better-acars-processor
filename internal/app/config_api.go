@@ -1,7 +1,218 @@
 package app
 
-import "net/http"
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"path/filepath"
+	"strings"
 
-// registerConfigAPI adds the routes for the config views. Nothing yet: its pull request
-// fills this in, and only this file.
-func (h *Host) registerConfigAPI(_ *http.ServeMux) {}
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+)
+
+// registerConfigAPI adds the routes for the config views and the draft.
+func (h *Host) registerConfigAPI(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/config", h.serveConfig)
+	mux.HandleFunc("POST /api/draft/ops", h.serveDraftOps)
+	mux.HandleFunc("DELETE /api/draft", h.serveDraftDelete)
+	mux.HandleFunc("POST /api/draft/check", h.serveDraftCheck)
+}
+
+// serveConfig answers GET /api/config: the config as written, as it loads and
+// the defaults. No secret is in the answer: not a literal one, nor what a
+// ${NAME} or file: value stands for (see config.View). The running config is
+// the text the Host loaded, and the draft is the one it keeps.
+func (h *Host) serveConfig(w http.ResponseWriter, _ *http.Request) {
+	data, rev := h.runningConfig()
+	view := config.View(data, filepath.Dir(core.ConfigFilePath))
+	steps := make([]map[string]string, len(view.Steps))
+	for i, id := range StepIDs(len(view.Steps)) {
+		steps[i] = map[string]string{"id": id}
+	}
+	settings, modules := config.Defaults()
+	var draft any
+	if d := h.currentDraft(); d != nil {
+		draft = d
+	}
+	authReply(w, http.StatusOK, map[string]any{
+		"running": map[string]any{
+			"rev":       rev,
+			"file":      view.File,
+			"effective": view.Effective,
+			"yaml":      map[string]any{"document": view.Document, "steps": view.Steps},
+			"steps":     steps,
+		},
+		"draft":    draft,
+		"defaults": map[string]any{"settings": settings, "modules": modules},
+	})
+}
+
+// publishDraft sends the draft event: the draft, or null when there is none.
+func (h *Host) publishDraft(d *DraftView) {
+	if d == nil {
+		h.PublishEvent(EventDraft, map[string]any{"draft": nil})
+		return
+	}
+	h.PublishEvent(EventDraft, map[string]any{"draft": d})
+}
+
+// refuseReadOnly answers a write that cannot be made; it reports whether it did.
+func (h *Host) refuseReadOnly(w http.ResponseWriter) bool {
+	if reason := h.readOnlyReason(true); reason != "" {
+		authError(w, http.StatusConflict, "readonly", map[string]any{"reason": reason})
+		return true
+	}
+	return false
+}
+
+// draftBody is the body of POST /api/draft/ops.
+type draftBody struct {
+	Rev string      `json:"rev"`
+	Ops []config.Op `json:"ops"`
+}
+
+// readOps reads a body of at most bodyMax into v, with its numbers kept as
+// written, and answers for itself when it cannot.
+func readOps(w http.ResponseWriter, r *http.Request, v any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, bodyMax)
+	dec := json.NewDecoder(r.Body)
+	dec.UseNumber()
+	dec.DisallowUnknownFields()
+	err := dec.Decode(v)
+	var tooBig *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooBig):
+		authError(w, http.StatusRequestEntityTooLarge, "too_large", nil)
+		return false
+	case err != nil || dec.More():
+		authError(w, http.StatusBadRequest, "bad_json", nil)
+		return false
+	}
+	return true
+}
+
+// serveDraftOps answers POST /api/draft/ops: the ops are done together or not
+// at all, on the draft or, when there is none, on a copy of the running config.
+func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
+	if h.refuseReadOnly(w) {
+		return
+	}
+	var body draftBody
+	if !readOps(w, r, &body) {
+		return
+	}
+	running, runningRev := h.runningConfig()
+	f := &h.files
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h.load(running)
+	rev := runningRev
+	if f.data != nil {
+		rev = revOf(f.data)
+	}
+	if body.Rev != rev {
+		h.revConflict(w, running)
+		return
+	}
+	edit, err := config.ApplyOps(running, f.data, f.table, body.Ops, filepath.Dir(core.ConfigFilePath))
+	if err != nil {
+		answerOpError(w, err)
+		return
+	}
+	if edit.SameAsRunning {
+		if err := removeFile(h.draftPath()); err != nil {
+			authError(w, http.StatusConflict, "readonly", map[string]any{"reason": "the draft cannot be removed"})
+			return
+		}
+		f.data, f.table = nil, nil
+		h.publishDraft(nil)
+		authReply(w, http.StatusOK, map[string]any{"draft": nil})
+		return
+	}
+	if err := core.WriteAtomic(h.draftPath(), edit.Data); err != nil {
+		// Nothing of the error: it names a path.
+		authError(w, http.StatusConflict, "readonly", map[string]any{"reason": "the draft cannot be written"})
+		return
+	}
+	f.data, f.table, f.savedAt = edit.Data, edit.Table, timeNow()
+	view := h.draftView(running)
+	h.publishDraft(view)
+	authReply(w, http.StatusOK, map[string]any{"draft": view})
+}
+
+// revConflict answers that the page worked from a draft that has changed.
+func (h *Host) revConflict(w http.ResponseWriter, running []byte) {
+	var draft any
+	if h.files.data != nil {
+		draft = h.draftView(running)
+	}
+	authError(w, http.StatusConflict, "rev", map[string]any{"draft": draft})
+}
+
+// answerOpError says why ops were refused.
+func answerOpError(w http.ResponseWriter, err error) {
+	var (
+		op      *config.OpError
+		yamlErr *config.YAMLError
+		outside *config.OutsideError
+		limit   *config.LimitError
+	)
+	switch {
+	case errors.As(err, &op):
+		authError(w, http.StatusUnprocessableEntity, "op", map[string]any{"index": op.Index, "message": op.Message})
+	case errors.As(err, &yamlErr):
+		authError(w, http.StatusUnprocessableEntity, "yaml", map[string]any{"index": yamlErr.Index, "line": yamlErr.Line, "message": yamlErr.Message})
+	case errors.As(err, &outside):
+		authError(w, http.StatusUnprocessableEntity, "outside_folder", map[string]any{"index": outside.Index, "path": outside.Path, "message": outside.Error()})
+	case errors.As(err, &limit):
+		authError(w, http.StatusRequestEntityTooLarge, "too_large", map[string]any{"message": limit.Message})
+	default:
+		authError(w, http.StatusInternalServerError, "internal", nil)
+	}
+}
+
+// serveDraftDelete answers DELETE /api/draft: the page throws the draft away.
+func (h *Host) serveDraftDelete(w http.ResponseWriter, r *http.Request) {
+	if h.refuseReadOnly(w) {
+		return
+	}
+	running, _ := h.runningConfig()
+	f := &h.files
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h.load(running)
+	if f.data == nil {
+		authError(w, http.StatusNotFound, "no_draft", nil)
+		return
+	}
+	if strings.Trim(r.Header.Get("If-Match"), `"`) != revOf(f.data) {
+		h.revConflict(w, running)
+		return
+	}
+	if err := removeFile(h.draftPath()); err != nil {
+		authError(w, http.StatusConflict, "readonly", map[string]any{"reason": "the draft cannot be removed"})
+		return
+	}
+	f.data, f.table = nil, nil
+	h.publishDraft(nil)
+	authReply(w, http.StatusNoContent, nil)
+}
+
+// serveDraftCheck answers POST /api/draft/check: the check, run again.
+func (h *Host) serveDraftCheck(w http.ResponseWriter, r *http.Request) {
+	var body struct{}
+	if !readOps(w, r, &body) {
+		return
+	}
+	running, _ := h.runningConfig()
+	f := &h.files
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h.load(running)
+	if f.data == nil {
+		authError(w, http.StatusNotFound, "no_draft", nil)
+		return
+	}
+	authReply(w, http.StatusOK, map[string]any{"check": h.checkDraft(f.data)})
+}
