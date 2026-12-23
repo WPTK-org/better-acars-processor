@@ -73,7 +73,8 @@ The Pipeline page and Settings show each source with its state. **Listening** an
 while the first attempt to connect is under way. **Not connected** is shown
 after an attempt has ended and no connection is up, and the top bar says so in
 red. **Off** is a source that is not set: it needs an address to connect to, or a
-port to listen on, and an empty **Address** turns a connecting source off. The
+port to listen on. An empty **Address** turns off a source that connects to a
+sender; for one that listens it means every local address. The
 top bar says it in one line, such as "ACARS, VDL2 connecting", and follows a
 source that connects or drops at once. For
 [health](#health-metrics-and-logs), a source that is connecting counts as
