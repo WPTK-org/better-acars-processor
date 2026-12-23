@@ -31,7 +31,13 @@ type llmReply struct {
 }
 
 // wire is the API the endpoint speaks.
-func (e LLMEndpoint) wire() wireFormat { return chatCompletions{} }
+func (e LLMEndpoint) wire() wireFormat {
+	// With an OAuth token the Gemini API is asked in its own format.
+	if e.Provider == "gemini" && (e.Auth == "adc" || e.Auth == "google-oauth") {
+		return geminiNative{}
+	}
+	return chatCompletions{}
+}
 
 // userMessage is the radio message as the model gets it: data, in one JSON
 // object that its text cannot end.
@@ -48,7 +54,12 @@ func (q LLMRequest) userMessage() (string, error) {
 type chatCompletions struct{}
 
 func (chatCompletions) url(e LLMEndpoint) string {
-	return strings.TrimRight(e.baseURL(), "/") + "/chat/completions"
+	base := e.baseURL()
+	// A part of the address may have to be asked for over the network.
+	if p := llmProviders[e.Provider]; e.URL == "" && p.derive != nil {
+		base = p.derive(e, true)
+	}
+	return strings.TrimRight(base, "/") + "/chat/completions"
 }
 
 func (chatCompletions) headers(e LLMEndpoint, h http.Header) {

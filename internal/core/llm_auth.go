@@ -24,8 +24,11 @@ var errTwoKeys = errors.New("set APIKey or APIKeyFile, not both")
 var llmAuthMethods = map[string]llmAuthMethod{
 	"": {
 		check: func(e LLMEndpoint) error {
-			if e.APIKey != "" && e.APIKeyFile != "" {
+			switch {
+			case e.APIKey != "" && e.APIKeyFile != "":
 				return errTwoKeys
+			case usesADC(e):
+				return checkADC(e)
 			}
 			return nil
 		},
@@ -57,6 +60,7 @@ var llmAuthMethods = map[string]llmAuthMethod{
 			return llmauth.New(llmauth.Bearer, llmauth.File(e.APIKeyFile)), nil
 		},
 	},
+	"adc": {check: checkADC, new: adcAuth},
 	"none": {
 		check: func(LLMEndpoint) error { return nil },
 		new:   func(LLMEndpoint, *http.Client) (llmauth.Authorizer, error) { return llmauth.None{}, nil },
@@ -64,7 +68,10 @@ var llmAuthMethods = map[string]llmAuthMethod{
 }
 
 // keyAuth sends the API key in the provider's header, if there is one.
-func keyAuth(e LLMEndpoint, _ *http.Client) (llmauth.Authorizer, error) {
+func keyAuth(e LLMEndpoint, client *http.Client) (llmauth.Authorizer, error) {
+	if usesADC(e) {
+		return adcAuth(e, client)
+	}
 	header := cmp.Or(llmProviders[e.Provider].keyHeader, llmauth.Bearer)
 	switch {
 	case e.APIKeyFile != "":
@@ -73,6 +80,12 @@ func keyAuth(e LLMEndpoint, _ *http.Client) (llmauth.Authorizer, error) {
 		return llmauth.New(header, llmauth.Key(e.APIKey)), nil
 	}
 	return llmauth.None{}, nil
+}
+
+// usesADC tells whether an unset Auth means application default credentials:
+// Vertex AI takes a Google token, so with no key that is what it gets.
+func usesADC(e LLMEndpoint) bool {
+	return e.Auth == "" && e.Provider == "vertex" && e.APIKey == "" && e.APIKeyFile == ""
 }
 
 func newAuthorizer(e LLMEndpoint, client *http.Client) (llmauth.Authorizer, error) {

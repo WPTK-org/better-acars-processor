@@ -143,6 +143,13 @@ func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		status := &StatusError{req.Method, req.URL.Host, resp.StatusCode, llmRetryAfter(resp.Header)}
+		// Some services say how long to wait only in the body, of which
+		// nothing else is kept.
+		if delay := llmProviders[e.Provider].retryDelay; delay != nil && resp.StatusCode == http.StatusTooManyRequests && status.RetryAfter == 0 {
+			if raw, err := io.ReadAll(io.LimitReader(resp.Body, LLMReplyLimit)); err == nil {
+				status.RetryAfter = delay(raw)
+			}
+		}
 		if hint := statusHint(e.Provider, resp.StatusCode); hint != "" {
 			return llmReply{}, fmt.Errorf("%w: %s", status, hint)
 		}

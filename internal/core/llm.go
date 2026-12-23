@@ -42,8 +42,8 @@ type LLMEndpoint struct {
 	URL string `json:",omitempty" jsonschema:"example=http://127.0.0.1:11434/v1" default:"http://127.0.0.1:11434/v1"`
 	// Model to use, by the service's name for it.
 	Model string `json:",omitempty" jsonschema:"required,example=qwen3:8b" default:"qwen3:8b"`
-	// How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing.
-	Auth string `json:",omitempty" jsonschema:"enum=,enum=apikey,enum=tokenfile,enum=none" default:""`
+	// How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key.
+	Auth string `json:",omitempty" jsonschema:"enum=,enum=apikey,enum=tokenfile,enum=none,enum=adc" default:""`
 	// API key, if the service wants one.
 	APIKey string `json:",omitempty" default:""`
 	// A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
@@ -65,6 +65,9 @@ type LLMEndpoint struct {
 	// Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.
 	MaxOutputTokens int `json:",omitempty" jsonschema:"default=0,minimum=0" default:"0"`
 
+	// Settings for vertex and gemini.
+	Google LLMGoogle `json:",omitempty"`
+
 	// The since of the message in hand, which the pipeline sets.
 	Received time.Time `json:"-" yaml:"-" ap:"-"`
 }
@@ -77,16 +80,24 @@ const (
 )
 
 // baseURL is URL, or else the Provider's own.
-func (e LLMEndpoint) baseURL() string { return cmp.Or(e.URL, llmProviders[e.Provider].url) }
+func (e LLMEndpoint) baseURL() string {
+	p := llmProviders[e.Provider]
+	if e.URL == "" && p.derive != nil {
+		return p.derive(e, false)
+	}
+	return cmp.Or(e.URL, p.url)
+}
 
 // Set tells whether the endpoint and its prompt are set.
 func (e LLMEndpoint) Set() bool { return e.baseURL() != "" && e.Model != "" && e.UserPrompt != "" }
 
-// ResolvePaths makes a relative APIKeyFile start at dir, the config file's
+// ResolvePaths makes relative file settings start at dir, the config file's
 // folder.
 func (e *LLMEndpoint) ResolvePaths(dir string) {
-	if e.APIKeyFile != "" && !filepath.IsAbs(e.APIKeyFile) {
-		e.APIKeyFile = filepath.Join(dir, e.APIKeyFile)
+	for _, path := range []*string{&e.APIKeyFile, &e.Google.CredentialsFile} {
+		if *path != "" && !filepath.IsAbs(*path) {
+			*path = filepath.Join(dir, *path)
+		}
 	}
 }
 
@@ -97,7 +108,7 @@ func (e LLMEndpoint) EndpointInfo(block string) ModuleInfo {
 		Required:  []string{"URL", "Model", "UserPrompt"},
 		Addresses: []TextSetting{{"URL", e.URL}},
 	}
-	if llmProviders[e.Provider].url != "" {
+	if p := llmProviders[e.Provider]; p.url != "" || p.derive != nil {
 		info.Required = info.Required[1:]
 	}
 	problem := func(format string, args ...any) {
@@ -114,6 +125,11 @@ func (e LLMEndpoint) EndpointInfo(block string) ModuleInfo {
 	// The values are not repeated: a key may be in the wrong setting.
 	if _, ok := llmProviders[e.Provider]; !ok {
 		problem("Provider is not one of %s", namesOf(llmProviders))
+	}
+	if check := llmProviders[e.Provider].check; check != nil {
+		if err := check(e); err != nil {
+			problem("%w", err)
+		}
 	}
 	if method, ok := llmAuthMethods[e.Auth]; !ok {
 		problem("Auth is not one of %s", namesOf(llmAuthMethods))
@@ -155,7 +171,7 @@ func leavesMachine(address, model string) bool {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return !localAddress(ip)
 	}
-	return slices.Contains(cloudHosts, host)
+	return slices.Contains(cloudHosts, host) || strings.HasSuffix(host, ".googleapis.com")
 }
 
 // localAddress is this machine or a private network.
