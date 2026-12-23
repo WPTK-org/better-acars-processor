@@ -78,7 +78,8 @@ with a firewall.
 
 Give the program a gateway of its own, with an agent that can do nothing but
 answer. This lowers the risk; it does not remove it. The token still controls
-that gateway.
+that gateway. These steps were tried with OpenClaw 2026.12.18 and a small Ollama
+model.
 
 1. Make a second gateway with its own config and state, and connect nothing to
    it: no channels, accounts, plugins or MCP servers.
@@ -98,19 +99,33 @@ that gateway.
        port: 19789,
        auth: { mode: "token", token: "${OPENCLAW_GATEWAY_TOKEN}" }, // long and random
        http: { endpoints: { chatCompletions: { enabled: true } } }, // off by default
+       controlUi: { enabled: false },
      },
      agents: {
-       defaults: { model: { primary: "ollama/qwen3:8b" }, skills: [] },
+       defaults: {
+         model: { primary: "ollama/qwen3:8b" },
+         skills: [],
+         skipBootstrap: true, // no persona or "who am I" files
+         contextInjection: "never",
+       },
        entries: { acars: {} },
      },
      tools: {
        deny: ["*"],
+       toolSearch: false, // or three tools for finding tools are still offered
        gatewayPolicy: { allow: [] }, // no tools, whatever else allows one
        elevated: { enabled: false },
      },
+     browser: { enabled: false },
      cron: { enabled: false },
    }
    ```
+
+   All of `deny`, `toolSearch` and the two bootstrap settings matter. In a test
+   without `toolSearch: false`, the model was still offered `tool_search`,
+   `tool_describe` and `dispatch_action`. With OpenClaw's starting files in the
+   instructions, a small model chatted instead of answering, and every reply was
+   refused.
 
 3. Check it, and start it:
 

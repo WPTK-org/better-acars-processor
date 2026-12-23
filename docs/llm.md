@@ -198,8 +198,8 @@ OpenClaw's config and point the program at it.
 
 A hosted service needs `MessageTextLeavesThisMachine: true` and a key. A `URL`
 you set is used in place of the provider's own. These notes come from the
-services' documentation and have not been tried against the services; a refused
-request is logged with a hint.
+services' documentation and, except `openclaw`, have not been tried against the
+services; a refused request is logged with a hint.
 
 | `Provider` | Service | `URL` when unset | What differs |
 | --- | --- | --- | --- |
