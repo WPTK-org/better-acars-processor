@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +23,11 @@ func TestMain(m *testing.M) {
 		case app.ChildArg:
 			os.Exit(app.RunReplayChild(os.Stdin, os.Stdout))
 		case hangArg:
+			time.Sleep(time.Hour)
+			os.Exit(0)
+		case "-replay-child-toolong":
+			// A line longer than the host reads, and then nothing more.
+			_, _ = os.Stdout.WriteString(strings.Repeat("x", 5<<20) + "\n")
 			time.Sleep(time.Hour)
 			os.Exit(0)
 		case "-replay-child-nonsense":

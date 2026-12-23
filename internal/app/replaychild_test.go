@@ -3,6 +3,7 @@ package app_test
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -112,9 +114,9 @@ func TestReplayChildSandboxCanary(t *testing.T) {
 		t.Fatalf("the canary config does not pass the check: %v", lines)
 	}
 	r := newReplayEnv(t, text, replayLines())
+	r.e.host.SetPreviewTimes(20*time.Millisecond, time.Millisecond)
 	// A draft that changes a step, so that both children run.
 	r.draftOps(`[{"op":"set","path":["Steps",1,"Filter","Builtin","MinTextLength"],"value":2}]`)
-	r.e.host.SetPreviewTimes(20*time.Millisecond, time.Millisecond)
 	for _, line := range replayLines() {
 		r.e.host.AddRingLine(line, nil)
 	}
@@ -136,15 +138,13 @@ func TestReplayChildSandboxCanary(t *testing.T) {
 		t.Errorf("annotator skipped: %v", got)
 	}
 
-	// Run the preview over the same lines.
+	// Run the preview over the same lines: one more helper, for the last write.
+	before := r.e.host.PreviewChildren()
 	r.draftOps(`[{"op":"set","path":["Steps",1,"Filter","Builtin","MinTextLength"],"value":4}]`)
-	waitFor(t, "the preview", func() bool {
-		data, _ := json.Marshal(r.e.host.Status().Preview)
-		return strings.Contains(string(data), `"state":"done"`)
+	last := r.rev()
+	waitFor(t, "the preview of the last write", func() bool {
+		return r.e.host.PreviewChildren() > before && previewIs(r, last, "done")
 	})
-	if got := r.e.host.PreviewChildren(); got == 0 {
-		t.Error("the preview started no helper")
-	}
 
 	if got := server.All(); len(got) != 0 {
 		t.Errorf("the server was asked %d times", len(got))
@@ -175,8 +175,10 @@ func TestReplayChildEnvScrubbed(t *testing.T) {
 	t.Setenv("BAP_TEST_NAMED", "named")
 	t.Setenv("BAP_TEST_UNNAMED", "secret")
 	t.Setenv("BAP_TEST_DEFAULTED", "defaulted")
+	t.Setenv("GODEBUG", "madeup=1")
+	t.Setenv("LD_PRELOAD", "/made/up.so")
 	text := replayConfig + "# ${BAP_TEST_COMMENTED} is read too, as the loader does.\n" +
-		"Extra: ${BAP_TEST_DEFAULTED:-x} and ${BAP_TEST_NAMED}\n"
+		"Extra: ${BAP_TEST_DEFAULTED:-x} and ${BAP_TEST_NAMED} and ${GODEBUG} and ${LD_PRELOAD}\n"
 	got := app.ChildEnvironment([]byte(text))
 	allowed := []string{"PATH", "SYSTEMROOT", "TZ", "GOMEMLIMIT", "BAP_TEST_NAMED", "BAP_TEST_DEFAULTED", "BAP_TEST_COMMENTED"}
 	names := map[string]string{}
@@ -193,20 +195,31 @@ func TestReplayChildEnvScrubbed(t *testing.T) {
 	if _, ok := names["BAP_TEST_UNNAMED"]; ok {
 		t.Error("a variable the config does not name was passed on")
 	}
+	// A variable the config names that changes how the program runs is not.
+	for _, name := range []string{"GODEBUG", "LD_PRELOAD"} {
+		if _, ok := names[name]; ok {
+			t.Errorf("%s was passed on", name)
+		}
+	}
 
 	// And what the Host really starts the helper with.
 	r := newReplayEnv(t, text, replayLines())
+	var mu sync.Mutex
 	var env []string
-	r.e.host.OnChildStart(func(cmd *exec.Cmd) { env = cmd.Env }, nil)
+	r.e.host.OnChildStart(func(cmd *exec.Cmd) { mu.Lock(); env = slices.Clone(cmd.Env); mu.Unlock() }, nil)
 	r.replay(`{"range":"all"}`)
+	mu.Lock()
+	defer mu.Unlock()
 	for _, entry := range env {
 		name, _, _ := strings.Cut(entry, "=")
 		if !slices.ContainsFunc(allowed, func(a string) bool { return strings.EqualFold(a, name) }) {
 			t.Errorf("the helper was started with %s", name)
 		}
 	}
-	if len(env) < 2 {
-		t.Errorf("the helper's environment: %v", env)
+	for _, want := range []string{"PATH", "GOMEMLIMIT", "BAP_TEST_NAMED"} {
+		if !slices.ContainsFunc(env, func(e string) bool { return strings.HasPrefix(strings.ToUpper(e), want+"=") }) {
+			t.Errorf("the helper's environment lacks %s: %v", want, env)
+		}
 	}
 }
 
@@ -263,7 +276,8 @@ func TestReplayChildEndsWithItsInput(t *testing.T) {
 	}
 }
 
-// The helper ends when nobody reads what it writes: a host that died.
+// The helper ends when nobody reads what it writes, though its input is still
+// open and still fed: a host that went away without closing the pipe it feeds.
 func TestReplayChildEndsWhenItsReaderIsGone(t *testing.T) {
 	cmd := exec.Command(os.Args[0], app.ChildArg)
 	cmd.Env = []string{}
@@ -278,23 +292,88 @@ func TestReplayChildEndsWhenItsReaderIsGone(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	header, _ := json.Marshal(map[string]any{"config": []byte(replayConfig), "dir": ".", "mode": "replay", "stepIds": []string{"s1", "s2", "s3"}, "lines": 100000})
-	w := bufio.NewWriter(stdin)
-	_, _ = w.Write(append(header, '\n'))
-	_ = w.Flush()
-	// The reader goes, and so does the writer: the helper has nobody left.
+	header, _ := json.Marshal(map[string]any{"config": []byte(replayConfig), "dir": ".", "mode": "replay", "stepIds": []string{"s1", "s2", "s3"}, "lines": 1000000})
+	// The reader goes at once; the writer goes on until the helper is gone.
 	_ = stdout.Close()
-	_ = stdin.Close()
+	stop, fed := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(fed)
+		w := bufio.NewWriter(stdin)
+		_, _ = w.Write(append(header, '\n'))
+		for seq := 1; ; seq++ {
+			data, _ := json.Marshal(app.RawLine{Seq: int64(seq), Line: []byte(replayLine(seq%1000, "ABCDEFGH"))})
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if _, err := w.Write(append(data, '\n')); err != nil {
+				return
+			}
+			if seq%50 == 0 && w.Flush() != nil {
+				return
+			}
+		}
+	}()
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	select {
 	case err := <-done:
 		if err == nil {
-			t.Error("the helper ended well with its input cut")
+			t.Error("the helper ended well with nobody reading")
 		}
 	case <-time.After(5 * time.Second):
 		_ = cmd.Process.Kill()
-		t.Fatal("the helper outlived its parent's pipes")
+		t.Error("the helper outlived its reader")
+		<-done
+	}
+	close(stop)
+	<-fed
+}
+
+// A helper whose input never ends ends itself at its own watchdog, with its own
+// exit code, whatever its host does.
+func TestReplayChildWatchdog(t *testing.T) {
+	cmd := exec.Command(os.Args[0], app.ChildArg)
+	cmd.Env = []string{}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	header, _ := json.Marshal(map[string]any{"config": []byte(replayConfig), "dir": ".", "mode": "replay", "stepIds": []string{"s1", "s2", "s3"}, "lines": 5, "watchdogMs": 300})
+	_, _ = stdin.Write(append(header, '\n'))
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 4 {
+			t.Errorf("the helper ended with %v, want exit code 4", err)
+		}
+	case <-time.After(10 * time.Second):
+		_ = cmd.Process.Kill()
+		t.Error("the helper's watchdog did not end it")
+		<-done
+	}
+	_ = stdin.Close()
+}
+
+// Numbers that do not rise are an input the helper refuses: a line is one row.
+func TestReplayChildRefusesRepeatedNumbers(t *testing.T) {
+	header, _ := json.Marshal(map[string]any{"config": []byte(replayConfig), "dir": ".", "mode": "replay", "stepIds": []string{"s1", "s2", "s3"}, "lines": 2})
+	line := func(seq int) string {
+		data, _ := json.Marshal(app.RawLine{Seq: int64(seq), Line: []byte(replayLine(seq, "ABCDEFGH"))})
+		return string(data) + "\n"
+	}
+	cmd := exec.Command(os.Args[0], app.ChildArg)
+	cmd.Env = []string{}
+	cmd.Stdin = strings.NewReader(string(header) + "\n" + line(3) + line(3))
+	out, err := cmd.Output()
+	if err == nil || !strings.Contains(string(out), `"failed":"input"`) || strings.Contains(string(out), `"totals"`) {
+		t.Errorf("a repeated number: %v\n%s", err, out)
 	}
 }
 

@@ -63,11 +63,16 @@ type ApplyJob struct {
 
 // jobState is the Host's one job: the one that runs, or the last that did.
 type jobState struct {
-	mu     sync.Mutex
-	busy   bool
-	seq    int
-	job    *ApplyJob
-	parent context.Context
+	mu   sync.Mutex
+	busy bool
+	// A replay runs. It holds the slot against Apply, Restore, Reload and another
+	// replay, but not against edits of the draft, so it is not busy.
+	replaying bool
+	// The Host is closing: no job starts.
+	closing bool
+	seq     int
+	job     *ApplyJob
+	parent  context.Context
 }
 
 // snapshot is a copy of the job, nil when there has been none.
@@ -82,11 +87,19 @@ func (s *jobState) snapshot() *ApplyJob {
 	return &job
 }
 
-// isBusy tells whether a job runs.
+// isBusy tells whether Apply, Restore or Reload runs, which the draft routes
+// refuse to write during.
 func (s *jobState) isBusy() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.busy
+}
+
+// occupied tells whether any job holds the slot, a replay too.
+func (s *jobState) occupied() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.busy || s.replaying || s.closing
 }
 
 // context is what the run is to last for: the program's, as the Host was
@@ -206,7 +219,7 @@ func (h *Host) startJob(req jobRequest) (ApplyJob, *jobRefusal) {
 	f := &h.files
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if h.jobs.isBusy() {
+	if h.jobs.occupied() {
 		return refuse(http.StatusConflict, "busy", nil)
 	}
 	plan := jobPlan{kind: req.kind, running: running, overwrite: req.overwrite}

@@ -3,11 +3,13 @@ package app
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -29,11 +31,13 @@ import (
 // attaches what the draft does to the records. Neither touches this process's
 // config, database or counters.
 //
-// A replay is a job: it takes the Host's one job slot (jobState.busy), so it
-// answers 409 busy to a second replay and to Apply, Restore and Reload, which
-// answer it too while a replay runs; and the draft routes, which wait for any
-// job. The preview is not a job: it never makes anything busy, a replay or a
-// newer draft cancels it, and it does not run while a replay does.
+// A replay takes the Host's one job slot (jobState.replaying), so it answers 409
+// busy to a second replay and to Apply, Restore and Reload, which answer it too
+// while a replay runs. The draft routes do not wait for it: a replay works on the
+// two configs it was started with, and an edit of the draft only makes its
+// result stale (the result's draftRev no longer matches). The preview is not a
+// job: it never makes anything busy, a replay or a newer draft cancels it, and
+// it does not run while a replay does.
 //
 // What the children print is data: it is read in lines of a limited size,
 // checked, and kept for the page. Nothing of a recorded line, or of what a
@@ -86,6 +90,9 @@ type ReplaySource struct {
 	From   *time.Time `json:"from"`
 	To     *time.Time `json:"to"`
 	Capped bool       `json:"capped"`
+	// Unnumbered is how many lines of the recording were left out because their
+	// numbers could not be told: a segment with more lines than numbers.
+	Unnumbered int `json:"unnumbered,omitempty"`
 }
 
 // ReplayResult is the outcome of the last replay that finished. The names are
@@ -244,28 +251,25 @@ func (h *Host) startReplay(rng recRange) (ReplayJob, *jobRefusal) {
 	f.mu.Lock()
 	in := h.inputsLocked(data, rev, gen)
 	s := &h.jobs
+	r := &h.replay
+	limit := r.replayLimit
+	if limit == 0 {
+		limit = replayLimit
+	}
 	s.mu.Lock()
-	if s.busy {
+	// A Host that is closing starts nothing its Close would not wait for.
+	if s.busy || s.replaying || s.closing {
 		s.mu.Unlock()
 		f.mu.Unlock()
 		return h.replayRefuse(http.StatusConflict, "busy", nil)
 	}
-	s.busy = true
+	s.replaying = true
 	parent := s.parent
-	s.mu.Unlock()
-	f.mu.Unlock()
 	if parent == nil {
 		parent = context.Background()
 	}
-	// A preview in progress gives way.
-	h.cancelPreview()
-
-	limit := h.replay.replayLimit
-	if limit == 0 {
-		limit = replayLimit
-	}
 	ctx, cancel := context.WithTimeout(parent, limit)
-	r := &h.replay
+	// The job is known to stopJobs from the moment it holds the slot.
 	r.mu.Lock()
 	r.seq++
 	job := &ReplayJob{ID: "p" + strconv.Itoa(r.seq), State: ReplayRunning, StartedAt: timeNow().UTC()}
@@ -276,6 +280,10 @@ func (h *Host) startReplay(rng recRange) (ReplayJob, *jobRefusal) {
 	r.lastEvent = time.Time{}
 	r.wg.Add(1)
 	r.mu.Unlock()
+	s.mu.Unlock()
+	f.mu.Unlock()
+	// A preview in progress gives way.
+	h.cancelPreview()
 	h.PublishEvent(EventReplay, map[string]any{"replay": snapshot})
 	go func() {
 		defer r.wg.Done()
@@ -302,6 +310,9 @@ func (h *Host) stopReplay() bool {
 
 // stopJobs ends the replay and the preview, for a Host that is closing.
 func (h *Host) stopJobs() {
+	h.jobs.mu.Lock()
+	h.jobs.closing = true
+	h.jobs.mu.Unlock()
 	h.stopReplay()
 	h.preview.mu.Lock()
 	h.preview.closed = true
@@ -327,18 +338,19 @@ func (h *Host) setReplay(change func(*ReplayJob), final bool) {
 	}
 }
 
-// releaseJob gives the job slot back.
-func (h *Host) releaseJob() {
+// releaseReplay gives the job slot back.
+func (h *Host) releaseReplay() {
 	h.jobs.mu.Lock()
-	h.jobs.busy = false
+	h.jobs.replaying = false
 	h.jobs.mu.Unlock()
 }
 
 // replayChild is one child process and what it has said.
 type replayChild struct {
 	cmd    *exec.Cmd
+	header childHeader
 	stdin  io.WriteCloser
-	rows   chan Record
+	rows   chan childRow
 	exited chan struct{}
 	// How many lines it has run.
 	progress atomic.Int64
@@ -348,6 +360,13 @@ type replayChild struct {
 	// Set when it said something it should not, or died without saying.
 	broken bool
 	waited error
+}
+
+// childRow is what a child said of one line: its row, or nil when the line made
+// none (dropped at intake, not a message, or merged into a longer copy).
+type childRow struct {
+	seq int64
+	rec *Record
 }
 
 // childPath is the program this one runs as a child: its own file, from the
@@ -364,9 +383,9 @@ func (h *Host) childPath() (string, []string, error) {
 	return exe, args, err
 }
 
-// startChild starts a child on the config in header and feeds it with feed.
-// ctx ends it. The header goes first and feed writes the bundle.
-func (h *Host) startChild(ctx context.Context, header childHeader, feed func(w io.Writer) error) (*replayChild, error) {
+// startChild starts a child on the config in header. ctx ends it. Nothing is
+// written to it yet: feedChildren does that.
+func (h *Host) startChild(ctx context.Context, header childHeader) (*replayChild, error) {
 	exe, args, err := h.childPath()
 	if err != nil {
 		return nil, err
@@ -389,26 +408,64 @@ func (h *Host) startChild(ctx context.Context, header childHeader, feed func(w i
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	c := &replayChild{cmd: cmd, stdin: stdin, rows: make(chan Record, 256), exited: make(chan struct{})}
+	c := &replayChild{cmd: cmd, header: header, stdin: stdin, rows: make(chan childRow, 256), exited: make(chan struct{})}
 	if hook := h.replay.started; hook != nil {
 		hook(cmd, c.exited)
 	}
-	go func() {
-		defer func() { _ = stdin.Close() }()
-		data, err := json.Marshal(header)
-		if err == nil {
-			_, err = stdin.Write(append(data, '\n'))
-		}
-		if err == nil {
-			err = feed(stdin)
-		}
-		if err != nil {
-			// The child sees its input end early and says so; a kill is as good.
-			_ = cmd.Process.Kill()
-		}
-	}()
 	go c.read(ctx, stdout, header)
 	return c, nil
+}
+
+// fanout writes to the input of each child that still takes it: a child whose
+// input fails has ended, and says so itself.
+type fanout struct {
+	children []*replayChild
+	gone     []bool
+}
+
+func (f *fanout) Write(p []byte) (int, error) {
+	alive := 0
+	for i, c := range f.children {
+		if f.gone[i] {
+			continue
+		}
+		if _, err := c.stdin.Write(p); err != nil {
+			f.gone[i] = true
+			continue
+		}
+		alive++
+	}
+	if alive == 0 {
+		return 0, errors.New("no helper takes input")
+	}
+	return len(p), nil
+}
+
+// feedChildren writes each child its header, then the bundle that feed makes,
+// which is read once whatever the number of children, and ends their input. A
+// child can run no faster than the slowest, so none gets far ahead of the
+// others.
+func feedChildren(feed func(w io.Writer) error, children ...*replayChild) (err error) {
+	w := &fanout{children: children, gone: make([]bool, len(children))}
+	defer func() {
+		for _, c := range children {
+			_ = c.stdin.Close()
+			if err != nil {
+				// The child sees its input end early and says so; a kill is as good.
+				_ = c.cmd.Process.Kill()
+			}
+		}
+	}()
+	for i, c := range children {
+		data, merr := json.Marshal(c.header)
+		if merr != nil {
+			return merr
+		}
+		if _, werr := c.stdin.Write(append(data, '\n')); werr != nil {
+			w.gone[i] = true
+		}
+	}
+	return feed(w)
 }
 
 // read reads what the child prints, checks each line and passes on the rows. It
@@ -421,6 +478,10 @@ func (c *replayChild) read(ctx context.Context, stdout io.Reader, header childHe
 	for {
 		line, err := readLine(r, maxChildLine)
 		if err != nil {
+			// A line that is too long, or half of one, is not what a child says.
+			if !errors.Is(err, io.EOF) {
+				c.broken = true
+			}
 			break
 		}
 		var out childOut
@@ -433,19 +494,28 @@ func (c *replayChild) read(ctx context.Context, stdout io.Reader, header childHe
 		switch {
 		case out.Progress != nil:
 			c.progress.Store(int64(max(0, min(*out.Progress, header.Lines))))
-		case out.Row != nil:
+		case out.Row != nil, out.Seen != nil:
 			rows++
-			if rows > header.Lines || !validRow(out.Row) {
+			row := childRow{rec: out.Row}
+			switch {
+			case rows > header.Lines:
 				c.broken = true
-			} else {
+			case out.Row != nil && validRow(out.Row):
+				row.seq = out.Row.Seq
+			case out.Seen != nil && *out.Seen > 0:
+				row.seq = *out.Seen
+			default:
+				c.broken = true
+			}
+			if !c.broken {
 				select {
-				case c.rows <- *out.Row:
+				case c.rows <- row:
 				case <-ctx.Done():
 					c.broken = true
 				}
 			}
 		case out.Totals != nil:
-			if !validTotals(out.Totals, header.StepIDs) {
+			if !validTotals(out.Totals, header) {
 				c.broken = true
 			} else {
 				c.totals = out.Totals
@@ -474,23 +544,46 @@ func validRow(r *Record) bool {
 	return r.Seq > 0 && rowIDForm.MatchString(r.ID) && len(r.Trace) <= 5000
 }
 
-// validTotals is whether totals are ones a child could have made for steps.
-func validTotals(t *Totals, ids []string) bool {
-	if len(t.Intake) > 1000 || len(t.WouldSend) > 1000 || len(t.AnnotatorSkipped) > len(ids)+1 {
+// The longest a name in totals is: a receiver's, or the reason for a drop.
+const maxTotalsName = 200
+
+// validTotals is whether totals are ones a child could have made for the steps
+// and lines of header: every count is of lines it was sent, and every step is
+// one of the config's.
+func validTotals(t *Totals, header childHeader) bool {
+	ids := header.StepIDs
+	count := func(n int) bool { return n >= 0 && n <= header.Lines }
+	if len(t.Intake) > 1000 || len(t.WouldSend) > 1000 || len(t.AnnotatorSkipped) > len(ids) ||
+		len(t.Filtered) > len(ids) || len(t.NotChecked) > len(ids) {
 		return false
 	}
-	for id := range t.Filtered {
-		if !stepIDForm.MatchString(id) {
+	for _, n := range []int{t.Read, t.Skipped, t.IntakeTotal, t.FilteredTotal, t.Finished, t.WouldSendTotal} {
+		if !count(n) {
 			return false
 		}
 	}
-	for id := range t.NotChecked {
-		if !stepIDForm.MatchString(id) {
+	if math.IsNaN(t.Seconds) || math.IsInf(t.Seconds, 0) || t.Seconds < 0 {
+		return false
+	}
+	for _, c := range t.Intake {
+		if !count(int(min(c.Count, uint64(header.Lines+1)))) || len(c.Reason) > maxTotalsName { // #nosec G115 -- bounded by the line count
 			return false
+		}
+	}
+	for _, m := range []map[string]int{t.Filtered, t.NotChecked} {
+		for id, n := range m {
+			if !slices.Contains(ids, id) || !count(n) {
+				return false
+			}
 		}
 	}
 	for _, id := range t.AnnotatorSkipped {
-		if !stepIDForm.MatchString(id) {
+		if !slices.Contains(ids, id) {
+			return false
+		}
+	}
+	for name, n := range t.WouldSend {
+		if len(name) > maxTotalsName || !count(n) {
 			return false
 		}
 	}
@@ -499,10 +592,8 @@ func validTotals(t *Totals, ids []string) bool {
 
 // childError is a sentence for a child that did not give its totals, from what
 // is known of why. It is never made of what the child said.
-func childError(c *replayChild, which string, timedOut bool) string {
+func childError(c *replayChild, which string) string {
 	switch {
-	case timedOut:
-		return "the replay took too long and was stopped"
 	case c.failed == failConfig:
 		return "the " + which + " config does not pass the check"
 	case c.failed == failHeader, c.failed == failInput:
@@ -513,8 +604,16 @@ func childError(c *replayChild, which string, timedOut bool) string {
 	return "the replay helper ended without an answer"
 }
 
-// pair is the two sides of one line, as the two children said it.
-type pair struct{ running, draft *Record }
+// pair is the two sides of one line, as the two children said it. A side that is
+// done with a nil record made no row for the line.
+type pair struct {
+	running, draft         *Record
+	runningDone, draftDone bool
+}
+
+// The most lines one child may be heard from before the other is: the two are
+// fed together, so a gap this wide is a child that is stuck, not one that is slow.
+const maxPending = 50_000
 
 // replayRun is what a replay collects as the children answer.
 type replayRun struct {
@@ -537,6 +636,7 @@ func (rr *replayRun) finish(p pair) {
 		rec = *p.draft
 		rec.Outcome, rec.Trace = droppedOutcome(), []core.TraceRow{}
 	default:
+		// Neither config gave it to its steps.
 		return
 	}
 	if rr.hasDraft {
@@ -577,14 +677,17 @@ func droppedOutcome() core.Outcome {
 // runReplay does a replay and records how it ended.
 func (h *Host) runReplay(ctx context.Context, cancel context.CancelFunc, job *ReplayJob, in replayInputs, dir string, rng recRange) {
 	defer cancel()
+	// The slot is free before anyone is told the replay has ended, as Apply's is.
+	release := sync.OnceFunc(h.releaseReplay)
 	defer func() {
-		h.releaseJob()
+		release()
 		// What the preview showed was cleared when the replay began.
 		if _, draft := h.currentRevs(); draft != "" {
 			h.draftChanged(draft)
 		}
 	}()
 	end := func(state, why string) {
+		release()
 		h.setReplay(func(j *ReplayJob) {
 			j.State = state
 			if why != "" {
@@ -611,18 +714,18 @@ func (h *Host) runReplay(ctx context.Context, cancel context.CancelFunc, job *Re
 		which string
 	}
 	var sides []side
-	start := func(config []byte, ids []string, which string, mark bool) bool {
+	start := func(config []byte, ids []string, which string) bool {
 		header := childHeader{Config: config, Dir: in.dir, Mode: ModeReplay, StepIDs: ids, Lines: plan.want}
-		c, err := h.startChild(ctx, header, func(w io.Writer) error { return plan.feed(ctx, w, mark) })
+		c, err := h.startChild(ctx, h.withWatchdog(header))
 		if err != nil {
 			return false
 		}
 		sides = append(sides, side{c, which})
 		return true
 	}
-	ok := start(in.running, in.runningIDs, "running", true)
+	ok := start(in.running, in.runningIDs, "running")
 	if ok && in.draft != nil {
-		ok = start(in.draft, in.draftIDs, "draft", false)
+		ok = start(in.draft, in.draftIDs, "draft")
 	}
 	if !ok {
 		cancel()
@@ -634,9 +737,14 @@ func (h *Host) runReplay(ctx context.Context, cancel context.CancelFunc, job *Re
 	}
 	running := sides[0].child
 	var draft *replayChild
+	children := []*replayChild{running}
 	if len(sides) > 1 {
 		draft = sides[1].child
+		children = append(children, draft)
 	}
+	// The recording is read once, for both.
+	fed := make(chan error, 1)
+	go func() { fed <- feedChildren(func(w io.Writer) error { return plan.feed(ctx, w) }, children...) }()
 
 	// Progress goes out while the children work.
 	stop := make(chan struct{})
@@ -661,44 +769,60 @@ func (h *Host) runReplay(ctx context.Context, cancel context.CancelFunc, job *Re
 
 	rr := &replayRun{hasDraft: draft != nil}
 	pending := map[int64]*pair{}
-	runCh, draftCh := running.rows, (<-chan Record)(nil)
+	runCh, draftCh := running.rows, (<-chan childRow)(nil)
 	if draft != nil {
 		draftCh = draft.rows
 	}
-	take := func(rec Record, isDraft bool) {
+	// The first child to end without its totals, which ends the other too.
+	var failed *side
+	var tooFar bool
+	take := func(row childRow, isDraft bool) {
 		if draft == nil {
-			rr.finish(pair{running: &rec})
+			if row.rec != nil {
+				rr.finish(pair{running: row.rec, runningDone: true})
+			}
 			return
 		}
-		p := pending[rec.Seq]
+		p := pending[row.seq]
 		if p == nil {
 			p = &pair{}
-			pending[rec.Seq] = p
+			pending[row.seq] = p
 		}
 		if isDraft {
-			p.draft = &rec
+			p.draft, p.draftDone = row.rec, true
 		} else {
-			p.running = &rec
+			p.running, p.runningDone = row.rec, true
 		}
-		if p.running != nil && p.draft != nil {
-			delete(pending, rec.Seq)
+		if p.runningDone && p.draftDone {
+			delete(pending, row.seq)
 			rr.finish(*p)
+		} else if len(pending) > maxPending && !tooFar {
+			tooFar = true
+			cancel()
+		}
+	}
+	ended := func(s *side) {
+		if failed == nil && ctx.Err() == nil && (s.child.totals == nil || s.child.broken) {
+			failed = s
+			cancel()
 		}
 	}
 	for runCh != nil || draftCh != nil {
 		select {
-		case rec, open := <-runCh:
+		case row, open := <-runCh:
 			if !open {
 				runCh = nil
+				ended(&sides[0])
 				continue
 			}
-			take(rec, false)
-		case rec, open := <-draftCh:
+			take(row, false)
+		case row, open := <-draftCh:
 			if !open {
 				draftCh = nil
+				ended(&sides[1])
 				continue
 			}
-			take(rec, true)
+			take(row, true)
 		}
 	}
 	close(stop)
@@ -706,27 +830,40 @@ func (h *Host) runReplay(ctx context.Context, cancel context.CancelFunc, job *Re
 	for _, s := range sides {
 		<-s.child.exited
 	}
-	// What only one side answered: the other dropped the line.
-	for _, seq := range slices.Sorted(maps.Keys(pending)) {
-		rr.finish(*pending[seq])
-	}
+	feedErr := <-fed
 
-	if ctx.Err() != nil {
+	// How it ended is settled before what is left of the pairs is looked at.
+	switch {
+	case tooFar:
+		end(ReplayFailed, "the replay helpers fell too far apart")
+		return
+	case failed != nil:
+		end(ReplayFailed, childError(failed.child, failed.which))
+		return
+	case ctx.Err() != nil:
 		end(h.endState(ctx), h.endReason(ctx))
+		return
+	case errors.Is(feedErr, errRecordingChanged):
+		end(ReplayFailed, errRecordingChanged.Error())
 		return
 	}
 	for _, s := range sides {
 		if s.child.totals == nil || s.child.broken {
-			end(ReplayFailed, childError(s.child, s.which, false))
+			end(ReplayFailed, childError(s.child, s.which))
 			return
 		}
+	}
+	// What only one side answered: the other ended without it. Not seen with a
+	// child that says what it should.
+	for _, seq := range slices.Sorted(maps.Keys(pending)) {
+		rr.finish(*pending[seq])
 	}
 
 	plan.mu.Lock()
 	first, last := plan.first, plan.last
 	plan.mu.Unlock()
 	result := &ReplayResult{
-		Source:     ReplaySource{Name: "Recording", Lines: plan.want, From: utc(first), To: utc(last), Capped: plan.capped},
+		Source:     ReplaySource{Name: "Recording", Lines: plan.want, From: utc(first), To: utc(last), Capped: plan.capped, Unnumbered: plan.unnumbered},
 		RanAt:      timeNow().UTC(),
 		RunningRev: in.runningRev, DraftRev: in.draftRev,
 		Running: *running.totals,
@@ -736,7 +873,7 @@ func (h *Host) runReplay(ctx context.Context, cancel context.CancelFunc, job *Re
 		result.Draft = draft.totals
 	}
 	rows := rr.rows
-	slices.SortFunc(rows, func(a, b Record) int { return int(a.Seq - b.Seq) })
+	slices.SortFunc(rows, func(a, b Record) int { return cmp.Compare(a.Seq, b.Seq) })
 	h.replay.mu.Lock()
 	h.replay.result, h.replay.rows = result, rows
 	h.replay.mu.Unlock()
@@ -747,6 +884,19 @@ func (h *Host) runReplay(ctx context.Context, cancel context.CancelFunc, job *Re
 		}
 	}, false)
 	end(ReplayDone, "")
+}
+
+// withWatchdog gives a child the time its own watchdog goes by: the host's
+// limit for it, and the grace for the host to act first.
+func (h *Host) withWatchdog(header childHeader) childHeader {
+	limit := h.replay.replayLimit
+	if header.Mode == ModePreview {
+		limit = h.replay.previewLimit
+	}
+	if limit > 0 {
+		header.WatchdogMs = (limit + childGrace).Milliseconds()
+	}
+	return header
 }
 
 // endState is how a replay that ctx ended is said to have ended.
@@ -788,19 +938,27 @@ func (h *Host) replayRows(change string, offset, limit int) (total int, page []R
 	r := &h.replay
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var matching []Record
-	for _, rec := range slices.Backward(r.rows) {
-		if change == "all" || rec.Change == change {
-			matching = append(matching, rec)
+	// Newest first, counted and cut by place: no copy of the rows is made.
+	matches := func(rec *Record) bool { return change == "all" || rec.Change == change }
+	for i := range r.rows {
+		if matches(&r.rows[i]) {
+			total++
 		}
 	}
-	total = len(matching)
 	offset = min(offset, total)
-	page = matching[offset:min(total, offset+limit)]
+	for i, seen := len(r.rows)-1, 0; i >= 0 && len(page) < limit; i-- {
+		if !matches(&r.rows[i]) {
+			continue
+		}
+		if seen >= offset {
+			page = append(page, r.rows[i])
+		}
+		seen++
+	}
 	if page == nil {
 		page = []Record{}
 	}
-	return total, slices.Clone(page)
+	return total, page
 }
 
 // The preview.
@@ -909,7 +1067,7 @@ func (h *Host) runPreview(gen int) {
 		p.mu.Unlock()
 		return
 	}
-	if h.jobs.isBusy() {
+	if h.jobs.occupied() {
 		// A replay has the helpers; try again after it.
 		gap := p.gap
 		if gap == 0 {
@@ -938,28 +1096,33 @@ func (h *Host) runPreview(gen int) {
 		h.previewResult(gen, ReplayDone, "", map[int64]DraftSide{})
 		return
 	}
-	header := childHeader{Config: in.draft, Dir: in.dir, Mode: ModePreview, StepIDs: in.draftIDs, Lines: len(ring)}
+	header := h.withWatchdog(childHeader{Config: in.draft, Dir: in.dir, Mode: ModePreview, StepIDs: in.draftIDs, Lines: len(ring)})
 	p.children.Add(1)
-	c, err := h.startChild(ctx, header, func(w io.Writer) error {
-		out := bufio.NewWriterSize(w, 64<<10)
-		for _, line := range ring {
-			data, err := json.Marshal(line)
-			if err != nil {
-				return err
-			}
-			if _, err := out.Write(append(data, '\n')); err != nil {
-				return err
-			}
-		}
-		return out.Flush()
-	})
+	c, err := h.startChild(ctx, header)
 	if err != nil {
 		h.previewResult(gen, ReplayFailed, "the replay helper could not start", nil)
 		return
 	}
+	go func() {
+		_ = feedChildren(func(w io.Writer) error {
+			out := bufio.NewWriterSize(w, 64<<10)
+			for _, line := range ring {
+				data, err := json.Marshal(line)
+				if err != nil {
+					return err
+				}
+				if _, err := out.Write(append(data, '\n')); err != nil {
+					return err
+				}
+			}
+			return out.Flush()
+		}, c)
+	}()
 	sides := map[int64]DraftSide{}
-	for rec := range c.rows {
-		sides[rec.Seq] = DraftSide{Outcome: rec.Outcome, Trace: rec.Trace}
+	for row := range c.rows {
+		if row.rec != nil {
+			sides[row.seq] = DraftSide{Outcome: row.rec.Outcome, Trace: row.rec.Trace}
+		}
 	}
 	<-c.exited
 	switch {
@@ -968,7 +1131,7 @@ func (h *Host) runPreview(gen int) {
 	case ctx.Err() != nil:
 		// Cancelled by a newer write or a replay, which say for themselves.
 	case c.totals == nil || c.broken:
-		h.previewResult(gen, ReplayFailed, childError(c, "draft", false), nil)
+		h.previewResult(gen, ReplayFailed, childError(c, "draft"), nil)
 	default:
 		h.previewResult(gen, ReplayDone, "", sides)
 	}

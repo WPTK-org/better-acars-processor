@@ -42,3 +42,16 @@ func (h *Host) AddRingLine(line string, ann Annotations) int64 {
 
 // OptionsHash is optionsHash, for tests in app_test.
 var OptionsHash = optionsHash
+
+// HoldJob takes the Host's job slot as Apply, Restore and Reload do, and returns
+// what gives it back.
+func (h *Host) HoldJob() (release func()) {
+	h.jobs.mu.Lock()
+	h.jobs.busy = true
+	h.jobs.mu.Unlock()
+	return func() {
+		h.jobs.mu.Lock()
+		h.jobs.busy = false
+		h.jobs.mu.Unlock()
+	}
+}
