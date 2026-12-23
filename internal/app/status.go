@@ -282,7 +282,7 @@ func (h *Host) startOnly() []StartOnlySetting {
 		configBy = "environment"
 	}
 	logBy := "default"
-	if LogFilePath != "" {
+	if flagGiven("log") {
 		logBy = "flag"
 	}
 	// -dry-run and -i have no variable or file key: they are set by the flag or not at all.

@@ -32,8 +32,8 @@ func (h *Host) SetFeeds(feeds []core.Feed) {
 	h.last.feeds = feeds
 }
 
-// DatagramSession is datagramSession, for tests in app_test.
-var DatagramSession = datagramSession
+// ServeDatagrams is serveDatagrams, for tests in app_test.
+var ServeDatagrams = serveDatagrams
 
 // EventClients is how many event streams are open, for tests in app_test.
 func (h *Host) EventClients() int {

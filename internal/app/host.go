@@ -173,7 +173,7 @@ func (h *Host) Serve() error {
 	if !ok || !at.IP.IsLoopback() {
 		log.Warn(core.Attention("the HTTP server on %s can be reached from other machines: it asks for a login and answers only to the host names you allow, but its traffic is not encrypted, so put HTTPS in front of it (a tunnel or a reverse proxy) before you open it beyond your own network", listener.Addr()))
 	}
-	log.Info(core.Content("serving health, metrics and recent messages on http://%s", listener.Addr()))
+	log.Info(core.Content("web interface on http://%s", listener.Addr()))
 	ctx, cancel := context.WithCancel(context.Background())
 	h.closeHTTP = cancel
 	h.served = make(chan struct{})

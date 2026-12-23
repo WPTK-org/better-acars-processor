@@ -139,7 +139,7 @@ func TestBrokenFileKeepsItsAddress(t *testing.T) {
 	defer stop()
 	exit := make(chan int, 1)
 	go func() { exit <- app.RunProgram(ctx, false, "") }()
-	serving := regexp.MustCompile(`serving health, metrics and recent messages on http://(\S+)`)
+	serving := regexp.MustCompile(`web interface on http://(\S+)`)
 	var address string
 	waitFor(t, "the web server", func() bool {
 		for _, m := range logs.Messages() {
@@ -164,7 +164,7 @@ func TestBrokenFileKeepsItsAddress(t *testing.T) {
 		code = resp.StatusCode
 		return code != http.StatusOK
 	})
-	if code != http.StatusServiceUnavailable || !strings.Contains(string(text), "error: ") {
+	if code != http.StatusServiceUnavailable || strings.TrimSpace(string(text)) != "not running" {
 		t.Errorf("/healthz: %d %q", code, text)
 	}
 	stop()

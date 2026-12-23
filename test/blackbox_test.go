@@ -264,7 +264,7 @@ func startServer(t *testing.T, dir, program string, args ...string) (address str
 		_ = cmd.Wait()
 	})
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		if _, rest, found := strings.Cut(logs.String(), "serving health, metrics and recent messages on http://"); found {
+		if _, rest, found := strings.Cut(logs.String(), "web interface on http://"); found {
 			if address, _, found := strings.Cut(rest, "\""); found {
 				return address, logs
 			}
@@ -285,7 +285,12 @@ func TestStartsWithoutConfig(t *testing.T) {
 		t.Fatalf("%v\n%s", err, logs)
 	}
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !strings.Contains(logs.String(), "starting with an empty config") {
+	// The server answers before the config is read, so its notice comes a
+	// moment after the first answer.
+	const notice = "starting with an empty config"
+	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(logs.String(), notice) && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	}
+	if resp.StatusCode != http.StatusOK || !strings.Contains(logs.String(), notice) {
 		t.Errorf("%d\n%s", resp.StatusCode, logs)
 	}
 }
@@ -311,7 +316,7 @@ func TestBadConfigWithAndWithoutServer(t *testing.T) {
 	}
 	body, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), "error: ") {
+	if resp.StatusCode != http.StatusServiceUnavailable || strings.TrimSpace(string(body)) != "not running" {
 		t.Errorf("%d %s", resp.StatusCode, body)
 	}
 }
