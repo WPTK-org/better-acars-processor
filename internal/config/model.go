@@ -411,6 +411,20 @@ func maskedRoot(data []byte) *yaml.Node {
 	return root
 }
 
+// MaskedText is the whole of data as YAML, in the form a page is shown it: secrets
+// and what comments say of them hidden. Empty when data cannot be shown.
+func MaskedText(data []byte) string {
+	root := maskedRoot(data)
+	if root == nil {
+		return ""
+	}
+	text, err := yaml.Marshal(root)
+	if err != nil {
+		return ""
+	}
+	return string(text)
+}
+
 // stepTexts is the YAML of each step of a masked tree.
 func stepTexts(root *yaml.Node) []string {
 	steps := []string{}

@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -61,7 +62,7 @@ func SetShutdown(ctx context.Context) (restore func()) {
 		defer shutdownMu.Unlock()
 		for i, p := range shutdownSets {
 			if p == mine {
-				shutdownSets = append(shutdownSets[:i], shutdownSets[i+1:]...)
+				shutdownSets = slices.Delete(shutdownSets, i, i+1)
 				break
 			}
 		}
