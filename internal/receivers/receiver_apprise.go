@@ -22,11 +22,11 @@ type AppriseReceiver struct {
 	core.PublicPosting
 	core.PublicationDelay
 	// Address of your Apprise API server (https://github.com/caronc/apprise-api). It asks for no password unless you set one up, so keep it on an internal network.
-	URL string `jsonschema:"required,example=http://apprise:8000" default:"http://apprise:8000"`
+	URL string `jsonschema:"required,example=http://apprise:8000" default:"http://apprise:8000" secret:"true"`
 	// Name of a configuration saved on the server. Set this or URLs, not both.
-	ConfigKey string `json:",omitempty" jsonschema:"example=acars" default:"acars"`
+	ConfigKey string `json:",omitempty" jsonschema:"example=acars" default:"acars" secret:"true"`
 	// Apprise URLs to notify, when the server holds no configuration for them. See https://appriseit.com
-	URLs []string `json:",omitempty"`
+	URLs []string `json:",omitempty" secret:"true"`
 	// Only notify the entries of the saved configuration that have these tags.
 	Tag string `json:",omitempty"`
 	// Format of the body. With html or markdown, the text of the message is escaped.
@@ -36,7 +36,7 @@ type AppriseReceiver struct {
 	// User name, if the server or a proxy in front of it asks for one.
 	Username string `json:",omitempty"`
 	// Password that goes with Username.
-	Password string `json:",omitempty"`
+	Password string `json:",omitempty" secret:"true"`
 	// Go template for the title. Unset sends none.
 	TitleGoTemplate string `json:",omitempty" default:"ACARS message"`
 	// Go template for the message. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`. Unset sends the tail code and the text.

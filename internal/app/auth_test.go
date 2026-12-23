@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -70,6 +71,12 @@ func (e *authEnv) do(method, path string, body *string, opts ...reqOpt) *httptes
 	}
 	r := httptest.NewRequest(method, "http://bap.test"+path, strings.NewReader(text))
 	r.RemoteAddr = otherClient
+	if path == "/api/events" {
+		// A stream that has nothing to wait for: the client is gone once it has been told.
+		ctx, cancel := context.WithCancel(r.Context())
+		cancel()
+		r = r.WithContext(ctx)
+	}
 	r.Header.Set("Content-Type", "application/json")
 	for _, o := range opts {
 		o(r)
@@ -130,6 +137,8 @@ func (e *authEnv) login(password string, opts ...reqOpt) *httptest.ResponseRecor
 
 func TestAuthFileFailsClosed(t *testing.T) {
 	good := `{"version":1,"pbkdf2":{"hash":"sha256","iterations":1000,"salt":"AAAAAAAAAAAAAAAAAAAAAA==","key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},"allowedHosts":[],"trustedProxies":[],"metricsToken":null}`
+	// The name is not on a list the damaged file cannot give, so ask by address.
+	here := onHost("127.0.0.1")
 	file := func(contents string) func(dir string) error {
 		return func(dir string) error { return os.WriteFile(filepath.Join(dir, "auth.json"), []byte(contents), 0o600) }
 	}
@@ -149,15 +158,15 @@ func TestAuthFileFailsClosed(t *testing.T) {
 				t.Fatal(err)
 			}
 			e := openAuthEnv(t, dir)
-			if got := e.state(); got != "setup_blocked" {
+			if got := e.state(here); got != "setup_blocked" {
 				t.Fatalf("state %q, want setup_blocked", got)
 			}
-			w := e.do("POST", "/api/setup", asJSON(map[string]string{"code": "AAAA-AAAA-AAAA-AAAA", "password": goodPassword}))
+			w := e.do("POST", "/api/setup", asJSON(map[string]string{"code": "AAAA-AAAA-AAAA-AAAA", "password": goodPassword}), here)
 			wantStatus(t, w, http.StatusConflict)
 			if !strings.Contains(w.Body.String(), "setup_blocked") {
 				t.Errorf("setup answer %s", w.Body.String())
 			}
-			wantStatus(t, e.login(goodPassword), http.StatusConflict)
+			wantStatus(t, e.login(goodPassword, here), http.StatusConflict)
 			if _, err := os.Stat(filepath.Join(dir, "setup-code.txt")); err == nil {
 				t.Error("a setup code was made for a blocked file")
 			}
@@ -173,7 +182,7 @@ func TestAuthFileFailsClosed(t *testing.T) {
 		if err := file(good)(dir); err != nil {
 			t.Fatal(err)
 		}
-		if got := openAuthEnv(t, dir).state(); got != "login" {
+		if got := openAuthEnv(t, dir).state(here); got != "login" {
 			t.Errorf("state %q, want login", got)
 		}
 	})

@@ -28,8 +28,6 @@ type MessageQueue struct {
 	untagged sync.Map
 	// Blocks waiting for a longer copy.
 	Hold LongestHold
-	// The newest messages and what became of them, for the Host's routes.
-	Events *MessageFeed
 
 	mu      sync.Mutex
 	pending []pendingRow

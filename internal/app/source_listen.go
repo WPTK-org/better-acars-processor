@@ -70,6 +70,8 @@ func ServeSenders(ctx context.Context, name string, listener net.Listener, handl
 	defer func() { _ = listener.Close() }()
 	defer context.AfterFunc(ctx, func() { _ = listener.Close() })()
 	log.Info(core.Success("listening for %s json on tcp %s", name, listener.Addr()))
+	SourceListening(name)
+	defer SourceNotListening(name)
 	places := make(chan struct{}, MaxSenders)
 	refusing := false
 	wait := retryMin
@@ -109,6 +111,7 @@ func ServeSenders(ctx context.Context, name string, listener net.Listener, handl
 			defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
 			err := ReadLines(name, idleConn{conn}, func(line []byte) {
 				received.Store(true)
+				SourceDelivered(name)
 				handle(line)
 			})
 			if err != nil && ctx.Err() == nil {
@@ -140,6 +143,8 @@ func datagramSession(ctx context.Context, name, address string, handle func([]by
 		}
 	}
 	log.Info(core.Success("listening for %s json on udp %s", name, conn.LocalAddr()))
+	SourceListening(name)
+	defer SourceNotListening(name)
 	datagram := make([]byte, maxDatagram)
 	for {
 		n, _, err := conn.ReadFrom(datagram)
@@ -147,6 +152,7 @@ func datagramSession(ctx context.Context, name, address string, handle func([]by
 			return received, err
 		}
 		received = true
+		SourceDelivered(name)
 		// Reading from memory cannot fail.
 		_ = ReadLines(name, bytes.NewReader(datagram[:n]), handle)
 	}
