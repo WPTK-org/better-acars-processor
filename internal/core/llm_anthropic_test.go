@@ -179,6 +179,7 @@ func newIdentity(t *testing.T) *identity {
 		_, _ = io.WriteString(w, verdictReply(r.URL.Path))
 	}
 	t.Cleanup(core.SetTokenURLs(id.server.URL))
+	t.Cleanup(core.SetAPIOrigin(id.server.URL))
 	return id
 }
 
@@ -314,6 +315,7 @@ func TestExchangeErrors(t *testing.T) {
 				_, _ = io.WriteString(w, tc.reply)
 			}
 			t.Cleanup(core.SetTokenURLs(server.URL))
+			t.Cleanup(core.SetAPIOrigin(server.URL))
 			e := core.LLMEndpoint{
 				Provider: "anthropic", URL: server.URL + "/v1", Model: "m", Auth: "anthropicfederation",
 				Anthropic: core.LLMAnthropic{FederationRuleID: "r", OrganizationID: "o", IdentityTokenFile: jwtFile(t, "CANARY-JWT")},

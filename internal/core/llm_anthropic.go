@@ -1,9 +1,12 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"slices"
 	"sync"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth"
@@ -45,6 +48,29 @@ var (
 	openAITokenURL    = "https://auth.openai.com/oauth/token"      //nolint:gosec // an address
 )
 
+// Each provider's own API: a fetched token is sent nowhere else. OpenAI's
+// regional hosts are the ones its data residency guide lists,
+// https://developers.openai.com/api/docs/guides/data-residency. Not a setting,
+// for the same reason as above. Tests replace it.
+var tokenOrigins = map[string][]string{
+	"anthropic": {"https://api.anthropic.com"},
+	"openai": {
+		"https://api.openai.com",
+		"https://ae.api.openai.com", "https://au.api.openai.com", "https://ca.api.openai.com",
+		"https://eu.api.openai.com", "https://gb.api.openai.com", "https://in.api.openai.com",
+		"https://jp.api.openai.com", "https://kr.api.openai.com", "https://sg.api.openai.com",
+		"https://us.api.openai.com",
+	},
+}
+
+// ownAddress tells whether the endpoint's address is the provider's own API.
+// The match is exact: a host that only looks the same in another case or script
+// may lead elsewhere.
+func ownAddress(e LLMEndpoint) bool {
+	u, err := url.Parse(e.baseURL())
+	return err == nil && u.User == nil && slices.Contains(tokenOrigins[e.Provider], u.Scheme+"://"+u.Host)
+}
+
 // The sources of access tokens, by their settings, for the whole program: two
 // that exchanged the same identity token would be refused the second time.
 var llmSources sync.Map
@@ -58,17 +84,35 @@ func sharedSource(source func() llmauth.TokenSource, settings ...any) llmauth.To
 	return found.(llmauth.TokenSource)
 }
 
-// tokenOnly checks what every sign-in with a fetched token needs: its provider,
-// so that the token goes to no other service by mistake, and no key.
+// tokenOnly checks what every sign-in with a fetched token needs: its provider
+// and that provider's own address, so that the token goes nowhere else, and no
+// key.
 func tokenOnly(e LLMEndpoint, provider string) error {
 	switch {
 	case e.Provider != provider:
 		return fmt.Errorf("with Auth: %s, set Provider: %s", e.Auth, provider)
+	case !ownAddress(e):
+		return fmt.Errorf("with Auth: %s, remove URL, or use https on %s's own API", e.Auth, provider)
 	case e.APIKey != "" || e.APIKeyFile != "":
 		return fmt.Errorf("with Auth: %s, remove APIKey and APIKeyFile", e.Auth)
 	}
 	return nil
 }
+
+// anthropicToken signs with an OAuth access token, which Anthropic's API takes
+// only with this beta header, on either API: anthropic-sdk-go adds it to every
+// request it signs with one (applyBearerAuth in internal/auth/middleware.go).
+type anthropicToken struct{ llmauth.Authorizer }
+
+func (a anthropicToken) Authorize(ctx context.Context, req *http.Request, body []byte) error {
+	if err := a.Authorizer.Authorize(ctx, req, body); err != nil {
+		return err
+	}
+	req.Header.Set("anthropic-beta", anthropicOAuthBeta)
+	return nil
+}
+
+const anthropicOAuthBeta = "oauth-2025-04-20"
 
 var anthropicFederation = llmAuthMethod{
 	check: func(e LLMEndpoint) error {
@@ -92,12 +136,16 @@ var anthropicFederation = llmAuthMethod{
 			}
 			return llmauth.NewFederated(llmauth.Exchange{
 				Client: client, URL: anthropicTokenURL,
-				Header:            map[string]string{"anthropic-beta": "oauth-2025-04-20,oidc-federation-2026-04-01", "User-Agent": WebhookUserAgent},
+				Header:            map[string]string{"anthropic-beta": anthropicOAuthBeta + ",oidc-federation-2026-04-01", "User-Agent": WebhookUserAgent},
 				IdentityTokenFile: a.IdentityTokenFile, Body: body, JWTField: "assertion",
 				Hint: "check the Anthropic settings, and the authentication history in the Claude Console; an identity token with a jti is accepted once",
 			})
 		}, "anthropic", anthropicTokenURL, e.MessageTextLeavesThisMachine, a)
-		return llmauth.New(llmauth.Bearer, source), nil
+		return anthropicToken{llmauth.New(llmauth.Bearer, source)}, nil
+	},
+	hints: map[int]string{
+		http.StatusUnauthorized: "the service does not accept the access token: check the Anthropic settings and the federation rule",
+		http.StatusForbidden:    "check that the federation rule's service account and workspace may use this model",
 	},
 }
 
@@ -111,7 +159,11 @@ var antCLI = llmAuthMethod{
 	new: func(e LLMEndpoint, _ *http.Client) (llmauth.Authorizer, error) {
 		profile := e.Anthropic.Profile
 		source := sharedSource(func() llmauth.TokenSource { return llmauth.NewAntCLI(profile) }, "antcli", profile)
-		return llmauth.New(llmauth.Bearer, source), nil
+		return anthropicToken{llmauth.New(llmauth.Bearer, source)}, nil
+	},
+	hints: map[int]string{
+		http.StatusUnauthorized: "the service does not accept ant's sign-in: run ant auth login again, and check Anthropic.Profile",
+		http.StatusForbidden:    "check that the account and workspace signed in with ant auth login may use this model",
 	},
 }
 
@@ -139,5 +191,9 @@ var openAIFederation = llmAuthMethod{
 			})
 		}, "openai", openAITokenURL, e.MessageTextLeavesThisMachine, o)
 		return llmauth.New(llmauth.Bearer, source), nil
+	},
+	hints: map[int]string{
+		http.StatusUnauthorized: "the service does not accept the access token: check the OpenAI settings and the workload identity mapping",
+		http.StatusForbidden:    "check that the service account may use this model, and the workload identity mapping",
 	},
 }

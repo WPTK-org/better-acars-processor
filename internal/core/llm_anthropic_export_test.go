@@ -13,6 +13,14 @@ func SetTokenURLs(url string) (restore func()) {
 	return func() { anthropicTokenURL, openAITokenURL = anthropic, openai }
 }
 
+// SetAPIOrigin lets a test server stand for both providers' APIs, and returns
+// what puts the real ones back.
+func SetAPIOrigin(url string) (restore func()) {
+	real := tokenOrigins
+	tokenOrigins = map[string][]string{"anthropic": {url}, "openai": {url}}
+	return func() { tokenOrigins = real }
+}
+
 // CloudMessages is what a cloud that serves Claude its own way sends.
 func CloudMessages(q LLMRequest, address, bodyVersion string) (string, http.Header, map[string]any, error) {
 	wire := messagesWire{address: func(LLMEndpoint) string { return address }, bodyVersion: bodyVersion}

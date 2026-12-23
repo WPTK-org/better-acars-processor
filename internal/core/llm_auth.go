@@ -17,6 +17,8 @@ type llmAuthMethod struct {
 	// new signs the endpoint's requests. A method that has to ask for a token
 	// does so with client, which keeps to MessageTextLeavesThisMachine.
 	new func(e LLMEndpoint, client *http.Client) (llmauth.Authorizer, error)
+	// What to check after a status, in place of the usual words.
+	hints map[int]string
 }
 
 var errTwoKeys = errors.New("set APIKey or APIKeyFile, not both")
@@ -56,10 +58,18 @@ var llmAuthMethods = map[string]llmAuthMethod{
 		new: func(e LLMEndpoint, _ *http.Client) (llmauth.Authorizer, error) {
 			return llmauth.New(llmauth.Bearer, llmauth.File(e.APIKeyFile)), nil
 		},
+		hints: map[int]string{
+			http.StatusUnauthorized: "the service does not accept the token: check APIKeyFile and Provider",
+			http.StatusForbidden:    "check that the owner of APIKeyFile's token may use this model",
+		},
 	},
 	"none": {
 		check: func(LLMEndpoint) error { return nil },
 		new:   func(LLMEndpoint, *http.Client) (llmauth.Authorizer, error) { return llmauth.None{}, nil },
+		hints: map[int]string{
+			http.StatusUnauthorized: "nothing was sent to sign in: the service wants it, so change Auth",
+			http.StatusForbidden:    "nothing was sent to sign in: the service may want it, so check Auth",
+		},
 	},
 	"anthropicfederation": anthropicFederation,
 	"antcli":              antCLI,
@@ -86,6 +96,10 @@ func newAuthorizer(e LLMEndpoint, client *http.Client) (llmauth.Authorizer, erro
 	method, ok := llmAuthMethods[e.Auth]
 	if !ok {
 		return nil, errors.New("unknown Auth")
+	}
+	// Here too, so that no token is fetched for settings the check refuses.
+	if err := method.check(e); err != nil {
+		return nil, err
 	}
 	return method.new(e, client)
 }

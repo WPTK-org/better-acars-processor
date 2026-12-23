@@ -3,6 +3,7 @@ package llmauth
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,12 +52,12 @@ func NewFederated(e Exchange) TokenSource {
 func (f *federated) Token(ctx context.Context) (string, error) { return f.cached.Token(ctx) }
 
 // Invalidate keeps the access token while the file holds the identity token it
-// came from: an identity token with a jti is exchanged only once, so there would
-// be nothing to replace it with.
+// came from, if that one may be exchanged only once: there would be nothing to
+// replace it with.
 func (f *federated) Invalidate(refused string) {
 	jwt, err := File(f.IdentityTokenFile).Token(context.Background())
 	f.lock.Lock()
-	same := err == nil && jwt == f.used
+	same := err == nil && jwt == f.used && singleUse(jwt)
 	f.lock.Unlock()
 	if !same {
 		f.cached.Invalidate(refused)
@@ -109,6 +110,23 @@ func (f *federated) fetch(ctx context.Context) (string, time.Duration, error) {
 	f.used = jwt
 	f.lock.Unlock()
 	return reply.AccessToken, time.Duration(reply.ExpiresIn) * time.Second, nil
+}
+
+// singleUse tells whether an identity token may be taken only once: it has a
+// jti claim, or its claims cannot be read to see that it has none. Nothing is
+// verified here, which is the token endpoint's to do.
+func singleUse(jwt string) bool {
+	parts := strings.Split(jwt, ".")
+	if len(parts) != 3 {
+		return true
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
+	var claims map[string]json.RawMessage
+	if err != nil || json.Unmarshal(raw, &claims) != nil || claims == nil {
+		return true
+	}
+	_, once := claims["jti"]
+	return once
 }
 
 // usableToken tells whether token can be a header's value.

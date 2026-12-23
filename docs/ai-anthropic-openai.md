@@ -11,6 +11,17 @@ these ways. All send message text to the service, so each needs
 | [The `ant` CLI's sign-in](#the-ant-clis-sign-in) | `antcli` | A computer you use yourself |
 | [OpenAI workload identity federation](#openai-workload-identity-federation) | `openaifederation` | Servers and CI with an identity provider |
 
+The last three get a short-lived access token, which is sent only to the
+provider's own API over https. So set `Provider`, and leave `URL` out: a proxy,
+a gateway, plain `http` or another service's address is reported as a problem in
+the config, and no token is fetched for it. A copied `URL:
+http://127.0.0.1:11434/v1` has to go too. `URL` may name `https://api.anthropic.com/v1`
+for Anthropic, and for OpenAI `https://api.openai.com/v1` or a regional host of
+its [data residency
+guide](https://developers.openai.com/api/docs/guides/data-residency), such as
+`https://eu.api.openai.com/v1`. Whether a federation token is accepted on a
+regional host is for OpenAI to say: its guide speaks only of API keys.
+
 A claude.ai Pro or Max subscription is not a way to sign in: its tokens are for
 Anthropic's own applications. These notes come from the services'
 documentation and have not been tried against the services.
@@ -88,6 +99,15 @@ one before the access token runs out, and a restart needs one that has not been
 used. A refused exchange says only that it failed: the reason is in the
 Console's [authentication
 history](https://platform.claude.com/keys/workload-identity?tab=history).
+
+If the service refuses an access token, the program exchanges the JWT again. It
+does not when the JWT has a `jti`, or cannot be read, and the file still holds
+the same one.
+
+**Give each distinct block of settings its own identity token file.** Steps with
+the same `Anthropic` settings and `MessageTextLeavesThisMachine` share one access
+token. Steps that differ in any of these each exchange the JWT, so two that read
+one file would send the same `jti` twice, and one of them would be refused.
 
 ## The `ant` CLI's sign-in
 

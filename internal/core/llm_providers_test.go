@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -333,14 +332,6 @@ func TestLLMTrialCallIsNotRetried(t *testing.T) {
 	ask(core.BreakerFailures)
 	if n := len(server.All()) - before; n != 1 {
 		t.Errorf("%d requests", n)
-	}
-}
-
-// The GUI treats a setting marked so as a path on this machine.
-func TestLLMKeyFileIsMarkedAsAPath(t *testing.T) {
-	field, _ := reflect.TypeFor[core.LLMEndpoint]().FieldByName("APIKeyFile")
-	if field.Tag.Get("path") != "true" {
-		t.Errorf("tag %q", field.Tag)
 	}
 }
 

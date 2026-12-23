@@ -2,8 +2,11 @@ package llmauth_test
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -346,5 +349,45 @@ func TestCachedSingleFlight(t *testing.T) {
 	wg.Wait()
 	if calls.Load() != 1 {
 		t.Errorf("%d calls", calls.Load())
+	}
+}
+
+// A refused access token is exchanged for again unless the identity token may
+// be taken only once, which is when it has a jti, or cannot be read as a JWT.
+func TestFederatedInvalidate(t *testing.T) {
+	jwt := func(claims string) string {
+		encode := base64.RawURLEncoding.EncodeToString
+		return encode([]byte(`{"alg":"RS256"}`)) + "." + encode([]byte(claims)) + ".sig"
+	}
+	for name, tc := range map[string]struct {
+		identity  string
+		exchanges int32
+	}{
+		"no jti":    {jwt(`{"sub":"made-up"}`), 2},
+		"a jti":     {jwt(`{"sub":"made-up","jti":"1"}`), 1},
+		"not a JWT": {"made-up", 1},
+		"no claims": {jwt(`null`), 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var exchanges atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = fmt.Fprintf(w, `{"access_token":"access-%d","expires_in":3600}`, exchanges.Add(1))
+			}))
+			t.Cleanup(server.Close)
+			client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+			path := filepath.Join(t.TempDir(), "jwt")
+			if err := os.WriteFile(path, []byte(tc.identity), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			source := llmauth.NewFederated(llmauth.Exchange{Client: client, URL: server.URL, IdentityTokenFile: path, JWTField: "assertion"})
+			first, err := source.Token(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			source.Invalidate(first)
+			if _, err := source.Token(context.Background()); err != nil || exchanges.Load() != tc.exchanges {
+				t.Errorf("%d exchanges, %v", exchanges.Load(), err)
+			}
+		})
 	}
 }
