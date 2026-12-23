@@ -23,6 +23,9 @@ All notable changes to this project are recorded here. The format follows
   OpenRouter, xAI, Meta and DeepSeek, with each one's address and parameters;
   `APIKeyFile`, a key or token read for every request; and `Auth`.
 - A busy or unreachable model service is tried again within `Timeout`.
+- LLM `Provider: openclaw`, for an OpenClaw gateway. It is not recommended:
+  loading a config that uses it logs why, and how to ask the model server
+  behind it instead. See [docs/ai-openclaw.md](ai-openclaw.md).
 - LLM `Provider: anthropic` speaks Anthropic's Messages API, and `API` chooses
   it or chat completions elsewhere. Sign in without a lasting key with `Auth:
   anthropicfederation`, `antcli` (the `ant` CLI's sign-in) or
