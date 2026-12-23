@@ -578,3 +578,39 @@ func TestOpenClawDefaultURL(t *testing.T) {
 		t.Errorf("set %v, %v, required %v", e.Set(), info.Problems, info.Required)
 	}
 }
+
+func TestOpenClawWarningIsInTheSchema(t *testing.T) {
+	raw, err := os.ReadFile("../../schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema any
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	var walk func(any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			if p, ok := v["Provider"].(map[string]any); ok {
+				d, _ := p["description"].(string)
+				if !strings.Contains(d, core.OpenClawWarning) {
+					t.Errorf("Provider's description lacks core.OpenClawWarning: %q", d)
+				}
+				found++
+			}
+			for _, c := range v {
+				walk(c)
+			}
+		case []any:
+			for _, c := range v {
+				walk(c)
+			}
+		}
+	}
+	walk(schema)
+	if found == 0 {
+		t.Error("no Provider field in the schema")
+	}
+}

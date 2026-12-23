@@ -83,20 +83,32 @@ var llmProviders = map[string]llmProvider{
 	},
 }
 
-const openClawRisk = "radio messages are untrusted and anyone can transmit one, so a message can be written to trick an agent " +
-	"that has tools, and OpenClaw's endpoint gives this program operator-level control of the gateway. " +
+// openClawDanger is what is wrong with asking OpenClaw.
+const openClawDanger = "radio messages are untrusted and anyone can transmit one, so a message can be written to trick an agent " +
+	"that has tools, and OpenClaw's endpoint gives its caller operator-level control of the gateway. " +
+	"If the agent's model is hosted elsewhere, message text leaves this machine, and the program cannot see that. "
+
+// OpenClawWarning is what to show where OpenClaw is chosen. The Provider
+// field's description says it word for word.
+const OpenClawWarning = "openclaw is not recommended: " + openClawDanger +
+	"Point URL at the model server itself instead, with Provider unset: see docs/ai-openclaw.md."
+
+const openClawRisk = openClawDanger +
 	"Safer: point this program at the model server itself: leave Provider unset and set URL to its address " +
 	"(for Ollama, http://127.0.0.1:11434/v1) and Model to its own name for the model. " +
 	"See https://github.com/WPTK-org/better-acars-processor/blob/main/docs/ai-openclaw.md"
 
 // EndpointWarning is what to tell whoever loads a config that asks OpenClaw, or
-// "". Only OpenClaw takes a Model such as openclaw/main, so one without the
-// Provider is taken to be it too.
+// "". Only OpenClaw takes a Model such as openclaw/main or agent:main, so one
+// without the Provider is taken to be it too.
 func (e LLMEndpoint) EndpointWarning() string {
+	// The gateway ignores case and surrounding space.
+	model := strings.ToLower(strings.TrimSpace(e.Model))
 	switch {
 	case e.Provider == "openclaw":
 		return "LLM Provider openclaw: " + openClawRisk
-	case e.Provider == "" && (e.Model == "openclaw" || strings.HasPrefix(e.Model, "openclaw/")):
+	case e.Provider == "" && (model == "openclaw" || strings.HasPrefix(model, "openclaw/") ||
+		strings.HasPrefix(model, "openclaw:") || strings.HasPrefix(model, "agent:")):
 		return "this LLM Model names an OpenClaw agent: " + openClawRisk
 	}
 	return ""

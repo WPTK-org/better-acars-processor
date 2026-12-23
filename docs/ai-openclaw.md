@@ -68,11 +68,24 @@ In a container, `127.0.0.1` is the container itself.
 | In the same Compose project | `http://ollama:11434/v1`, using its service name |
 | On the Docker host | `http://host.docker.internal:11434/v1` |
 
-On Linux, `host.docker.internal` needs `extra_hosts:
-["host.docker.internal:host-gateway"]` on this program's service. A server on the
-host must also listen on an address the container can reach, which for Ollama
-means `OLLAMA_HOST`. Ollama has no login, so keep that address off your network
-with a firewall.
+Docker Desktop (Windows and macOS) needs nothing more:
+`host.docker.internal` reaches a server that listens on `127.0.0.1`.
+
+On Linux only:
+
+- `host.docker.internal` needs `extra_hosts:
+  ["host.docker.internal:host-gateway"]` on this program's service.
+- A server on the host must also listen on an address the container can reach.
+  Use the Docker bridge address, usually `172.17.0.1` (for Ollama,
+  `OLLAMA_HOST=172.17.0.1:11434`), and never `0.0.0.0`: Ollama has no login.
+  This command prints the address:
+
+  ```bash
+  docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}'
+  ```
+
+  The server then no longer answers on `127.0.0.1`, so give its other clients,
+  OpenClaw included, the bridge address too.
 
 ## If you must use OpenClaw
 
@@ -83,6 +96,10 @@ model.
 
 1. Make a second gateway with its own config and state, and connect nothing to
    it: no channels, accounts, plugins or MCP servers.
+
+   Run it as a separate OS user, or in a container of its own. `--profile` keeps
+   config and state apart, but does not contain a stolen token: whoever has it
+   can act as the user the gateway runs as.
 
    ```bash
    openclaw --profile acars onboard
@@ -150,6 +167,12 @@ model.
 Never publish the gateway's port or put it on the internet. With both in Docker,
 use `bind: "lan"` with a token, a private network and no published port, and the
 gateway's service name in `URL`.
+
+With the program in a container and the gateway on the host, do not set
+`bind: "lan"`: that offers operator access to your network. Leave it on
+loopback. Docker Desktop reaches it at
+`http://host.docker.internal:19789/v1`. On Linux, give the program
+`network_mode: host`, or put the gateway in Docker too.
 
 After any change to OpenClaw, check that the agent still has no tools:
 `tools.deny` and `tools.gatewayPolicy` do not limit people who manage the
