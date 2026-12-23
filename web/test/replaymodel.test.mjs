@@ -32,7 +32,7 @@ test("the totals go to the by-step table by step id, running beside draft, with 
   assert.deepEqual(t.rows.map((r) => r.id), ["s1", "s2", "s3", "s4"]);
   const s1 = t.rows[0];
   assert.equal(s1.title, "Text length at least 15");
-  assert.deepEqual(s1.checks, ["Text at least (characters): 15"]);
+  assert.deepEqual(s1.checks, [], "a filter with one condition has no settings line: its title says it");
   assert.deepEqual([s1.running.n, s1.draft.n, s1.change], [2, 1, -1]);
   assert.equal(t.rows[2].change, 1);
   assert.equal(signed(-1), "\u22121");
@@ -47,7 +47,7 @@ test("a step is named as the Pipeline page's list names it, and a check in the f
   assert.deepEqual(t.rows.map((r) => r.title), ["Text length at least 15", "Position from tar1090", "Closer than 50 nm", "Webhook"]);
   // A boolean is its label, or the label and off; a number is the label and the value as the form writes it.
   const entry = { Filter: { Builtin: { HasText: true, Invert: false, MinTextLength: 100000 } } };
-  assert.deepEqual(stepInfo(entry, wordsOf, schema).checks, ["Has text", "Invert each condition: off", "Text at least (characters): 100,000"]);
+  assert.deepEqual(stepInfo(entry, wordsOf, schema).checks, ["Has text", "Invert each condition: off", "Text at least (characters): 100,000"], "two conditions keep both lines");
   assert.equal(stepInfo(entry, wordsOf, schema).checks.some((c) => /Min text length/.test(c)), false);
 });
 
@@ -223,7 +223,8 @@ test("a refused Turn on recording or Run replay is told in plain words", () => {
 test("a step's title is the Pipeline page's, and a filter says what it checks in the form's words; without the schema the kind's title", () => {
   assert.equal(stepInfo(running.file.Steps[1], wordsOf, schema).title, "Position from tar1090");
   assert.equal(stepInfo(running.file.Steps[3], wordsOf, schema).title, "Webhook");
-  assert.deepEqual(stepInfo(running.file.Steps[2], wordsOf, schema).checks, ["Closer than (nm): 50"]);
+  assert.deepEqual(stepInfo(running.file.Steps[2], wordsOf, schema).checks, [], "one condition: the title \"Closer than 50 nm\" already says it");
+  assert.deepEqual(stepInfo({ Filter: { Builtin: { Invert: true, MinTextLength: 20 } } }, wordsOf, schema).checks, [], "an inverted one-condition filter is said by its title too");
   assert.deepEqual(stepInfo(running.file.Steps[3], wordsOf, schema).checks, [], "only a filter lists what it checks");
   assert.equal(stepInfo(running.file.Steps[1], wordsOf).title, "Annotate tar1090");
   assert.deepEqual(stepInfo(running.file.Steps[0], wordsOf).checks, [], "without the schema nothing is guessed from an option's name");

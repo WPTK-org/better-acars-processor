@@ -48,7 +48,7 @@ export function outcomeMark(m, which = "running", o = {}) {
     el.classList.add("ui-mark-wrap");
     // The step's title, the one the Pipeline page gives it, is read out after the place and shown where there is room.
     const title = titleIn(tables, which, out.stepId);
-    el.append(h("span", { class: "ui-mark-at" }, "at step " + pos, title ? (o.stepTitle ? " \u00b7 " + title : vh(", " + title)) : null));
+    el.append(" ", h("span", { class: "ui-mark-at" }, "at step " + pos, title ? (o.stepTitle ? " \u00b7 " + title : vh(", " + title)) : null));
   }
   const words = uncheckedWords(out.unchecked);
   if (words) el.append(" ", words);
@@ -63,7 +63,7 @@ export function changeMark(m) {
 /** The direction in words, as it reads after "From". */
 const direction = (m) => (m.from === "Ground station" ? "ground station" : "aircraft");
 
-/** The head of the message panel: the aircraft as the heading, when it was received, and the facts. */
+/** The head of the message panel: the aircraft as the heading, when it was received, and the facts. o.words is labels.json (for "Distance not known"). */
 export function messageHead(m, o = {}) {
   const facts = [];
   if (m.label) facts.push(["Label ", h("span", { class: "ui-key" }, m.label), m.sublabel ? [" ", h("span", { class: "ui-key" }, m.sublabel)] : null]);
@@ -75,7 +75,8 @@ export function messageHead(m, o = {}) {
   if (m.type) facts.push(m.type);
   if (m.operator) facts.push(m.operator);
   // No distance is not "no position": an aircraft with a position has none either until the step is told where the receiver is.
-  facts.push(m.dist == null ? "Distance not known" : tenths(m.dist) + " nm");
+  if (m.dist != null) facts.push(tenths(m.dist) + " nm");
+  else if (o.words && o.words.message) facts.push(o.words.message.distanceUnknown);
   return h(
     "header",
     { class: "ui-msghead" },

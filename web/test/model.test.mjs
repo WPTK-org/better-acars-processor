@@ -5,7 +5,7 @@ import { MARKS, word } from "../assets/js/ui/core.js";
 import {
   OUTCOME_STATES, filteredAt, ROW_RESULTS, differs, filterReason, humanize, matches, messagesView, outcomeOptions, recordRow, stepPosition, traceRow, traceTitle, uncheckedWords, upsert,
   KINDS, CONDITION_SETTINGS, conditionSummary, countsView, fieldsFor, modulesOf, moduleDef, newStepValue, opsForChange, positionOf, stepBlocks, stepSummary, stepTables, stepsView, valueNote, validators,
-  applyOpIn, mapDiff, secretBox, storedText, stepTitle, titleIn, valueParts, valueText, moduleWords,
+  addsPosition, warningFor, POSITION_ANNOTATORS, applyOpIn, mapDiff, secretBox, storedText, stepTitle, titleIn, valueParts, valueText, moduleWords,
 } from "../assets/js/model.js";
 
 const schema = JSON.parse(readFileSync(new URL("../../schema.json", import.meta.url), "utf8"));
@@ -246,7 +246,9 @@ test("every Builtin condition gives a summary with no key name, on and off", () 
 
 test("a Builtin step names its first condition and how many more", () => {
   const s = stepSummary({ Filter: { Builtin: { HasText: true, MinTextLength: 20, TailCodes: ["N1"] } } }, { schema, labels, effective: null });
-  assert.equal(s.title, "Has text and 2 more");
+  assert.equal(s.title, "Has text and 2 more conditions");
+  const two = stepSummary({ Filter: { Builtin: { TailCodes: ["N1", "N2"], MinTextLength: 20 } } }, { schema, labels, effective: null });
+  assert.match(two.title, / and 1 more condition$/, "one more is one condition, not a third item of the list before it");
   assert.match(s.summary, /Text length at least 20/);
 });
 
@@ -441,11 +443,11 @@ test("every number a summary, a count or a title says is written with separators
   assert.equal(valueText({}, "X", "Y", {}, 1500), "1,500");
   assert.equal(valueText({}, "X", "Y", {}, 0.25), "0.25");
   assert.equal(valueText({}, "X", "Y", {}, Array.from({ length: 1200 }, (_, i) => i)), "0, 1 and 1,198 more");
-  assert.equal(sum({ Filter: { Builtin: { HasText: true, TailCodes: Array.from({ length: 2000 }, (_, i) => "N" + i), MinTextLength: 5 } } }).title, "Has text and 2 more");
+  assert.equal(sum({ Filter: { Builtin: { HasText: true, TailCodes: Array.from({ length: 2000 }, (_, i) => "N" + i), MinTextLength: 5 } } }).title, "Has text and 2 more conditions");
   const many = sum({ Filter: { Builtin: { HasText: true, MinTextLength: 5, MaxTextLength: 9, Frequency: 1, AboveSignaldB: 1, BelowSignaldB: 2, AboveDistanceNm: 3, BelowDistanceNm: 4, AboveDistanceMi: 5, BelowDistanceMi: 6, MaxAgeSeconds: 7, DuplicateWindowSeconds: 8, MaximumDecodeErrors: 9 } } });
-  assert.match(many.title, /and 12 more$/);
+  assert.match(many.title, /and 12 more conditions$/);
   const big = { Filter: { Builtin: Object.fromEntries(Object.keys(schema.$defs.BuiltinFilter.properties).filter((k) => schema.$defs.BuiltinFilter.properties[k].type === "boolean" && !schema.$defs.BuiltinFilter.properties[k]["x-deprecated"] && !CONDITION_SETTINGS.includes(k)).map((k) => [k, true])) } };
-  assert.match(sum(big).title, /and \d+ more$/);
+  assert.match(sum(big).title, /and \d+ more conditions$/);
   const step = { counts: { reached: 20000, filtered: 12345, passed: 7655 }, kinds: ["Filter"] };
   assert.deepEqual(countsView(step).map((c) => c.text), ["12,345 filtered", "7,655 passed"]);
   assert.deepEqual(countsView({ counts: { reached: 1, added: 2000, nothing: 3000 }, kinds: ["Annotate"] }).map((c) => c.text), ["2,000 added", "3,000 nothing added"]);
@@ -550,4 +552,28 @@ test("a step that is no longer in the config keeps the name the program sent", (
   assert.equal(titleIn(tables, "draft", "s9", "Filter conditions"), "Filter conditions");
   assert.equal(titleIn(null, "running", "s1", "Filter conditions"), "Filter conditions", "without the tables too");
   assert.equal(titleIn(stepTables(titleConfig), "running", "s1", "Filter conditions"), "Filter conditions", "tables made without the words");
+});
+
+test("the distance conditions warn of a missing position only while no step above adds one", () => {
+  const key = "BuiltinFilter.BelowDistanceNm";
+  assert.match(warningFor(labels, key, false), /Needs a position from an Annotate step above/);
+  assert.equal(warningFor(labels, key, true), "", "a step above adds one: nothing to warn of");
+  assert.match(warningFor(labels, "BuiltinFilter.Emergency", true), /ADS-B data/, "another condition's warning is its own");
+  assert.equal(warningFor(labels, "BuiltinFilter.MinTextLength", false), "");
+  assert.deepEqual([...POSITION_ANNOTATORS], ["Tar1090", "ADSB", "ADSBProviders"]);
+  for (const m of POSITION_ANNOTATORS) assert.ok(schema.$defs.AnnotateStep.properties[m], m + " is a module of the Annotate step");
+  assert.equal(addsPosition(schema, { Annotate: { Tar1090: { URL: "http://127.0.0.1:1" } } }), true);
+  assert.equal(addsPosition(schema, { Annotate: { ADSBProviders: {} } }), true);
+  assert.equal(addsPosition(schema, { Annotate: { Tar1090: { Enabled: false } } }), false, "a switched-off annotator adds nothing");
+  assert.equal(addsPosition(schema, { Annotate: { Airline: {} } }), false);
+  assert.equal(addsPosition(schema, { Filter: { Builtin: { HasText: true } } }), false);
+  // In the Pipeline list: each step knows whether one ABOVE it adds a position (not itself, not one below).
+  const file = { Steps: [{ Filter: { Builtin: { BelowDistanceNm: 50 } } }, { Annotate: { Tar1090: {} } }, { Filter: { Builtin: { BelowDistanceNm: 50 } } }, { Annotate: { ADSB: {} } }] };
+  const run = { rev: "r", file, effective: null, yaml: { steps: ["a", "b", "c", "d"] }, steps: ["s1", "s2", "s3", "s4"].map((id) => ({ id })) };
+  const view = stepsView({ running: run, draft: null, defaults: {} }, { schema, labels, counts: {} });
+  assert.deepEqual(view.steps.map((s) => s.positionAbove), [false, false, true, true]);
+  // And in the form of a condition: the field carries the warning or not.
+  const field = (positionAbove) => fieldsFor({ schema, labels, def: schema.$defs.BuiltinFilter, prefix: "BuiltinFilter", path: ["Steps", 0, "Filter", "Builtin"], file: file.Steps[0].Filter.Builtin, only: ["BelowDistanceNm"], hide: [], moduleKey: "Filter.Builtin", positionAbove })[0];
+  assert.match(field(false).warning, /Needs a position/);
+  assert.equal(field(true).warning, "");
 });

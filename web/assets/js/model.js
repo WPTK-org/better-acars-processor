@@ -431,6 +431,27 @@ const labelKey = (prefix, key) => prefix + "." + key;
 export const labelFor = (labels, prefix, key) => (labels && labels.labels && labels.labels[labelKey(prefix, key)]) || humanize(key);
 export const hintFor = (labels, prefix, key) => (labels && labels.hints && labels.hints[labelKey(prefix, key)]) || "";
 
+// ---------- A note that is true only while a step above is missing ----------
+
+/** The annotators that add the aircraft's position (the Annotate step's module names in the schema). */
+export const POSITION_ANNOTATORS = Object.freeze(["Tar1090", "ADSB", "ADSBProviders"]);
+/** The conditions that need that position: labels.json warnings says so for them (the same key as a setting's label). */
+const NEEDS_POSITION = Object.freeze(["AboveDistanceMi", "BelowDistanceMi", "AboveDistanceNm", "BelowDistanceNm"].map((k) => "BuiltinFilter." + k));
+
+/** Whether one step adds a position: an Annotate step that writes one of POSITION_ANNOTATORS and has not switched it off. */
+export function addsPosition(schema, fileStep) {
+  return stepBlocks(schema, fileStep).some((b) => b.kind === "Annotate" && POSITION_ANNOTATORS.includes(b.module) && (fileStep.Annotate[b.module] || {}).Enabled !== false);
+}
+
+/**
+ * The warning for a setting, from labels.json, or "" when there is none. A condition that needs a position is a
+ * warning only while no step above adds one (positionAbove false); with one above there is nothing to warn of.
+ */
+export function warningFor(labels, key, positionAbove) {
+  const text = (labels && labels.warnings && labels.warnings[key]) || "";
+  return text && positionAbove && NEEDS_POSITION.includes(key) ? "" : text;
+}
+
 const upper = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 /** "Take out" is "take out" inside a sentence; "MQTT" and "N1, N2" stay as they are. */
 export const lowerFirst = (s) => (/^[A-Z][a-z]/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s);
@@ -639,7 +660,7 @@ function fieldFor(o) {
     labelKey: lk,
     label: labelFor(labels, prefix, key),
     hint: hintFor(labels, prefix, key),
-    warning: (labels && labels.warnings && labels.warnings[lk]) || "",
+    warning: warningFor(labels, lk, o.positionAbove),
     control,
     prop,
     value: now.value,
@@ -895,14 +916,14 @@ export function conditionSummary(schema, labels, name, value) {
   return fill(tpl, { value: text });
 }
 
-/** The title of a block: a condition and how many more, or the module's own label. */
+/** The title of a block: a condition and how many more conditions ("and 1 more condition"), or the module's own label. */
 export function blockTitle(schema, labels, block, fileStep) {
   if (block.module === "Builtin" && block.kind === "Filter") {
     const b = fileStep.Filter.Builtin;
     const names = writtenConditions(schema, b);
     if (!names.length) return (labels.whenEmpty && labels.whenEmpty["Filter.Builtin"]) || moduleWords(labels, "Filter", "Builtin").label;
     const first = conditionSummary(schema, labels, names[0], b[names[0]]);
-    const text = first + (names.length > 1 ? " and " + num(names.length - 1) + " more" : "");
+    const text = first + (names.length > 1 ? " and " + num(names.length - 1) + (names.length === 2 ? " more condition" : " more conditions") : "");
     return b.Invert === true ? "Inverted: " + text : text;
   }
   return moduleWords(labels, block.kind, block.module).label;
@@ -980,6 +1001,7 @@ export function stepsView(config, o) {
   const effSteps = view.effective && view.effective.Steps ? view.effective.Steps : null;
   const defaults = (config.defaults && config.defaults.modules) || {};
   const runIndex = new Map((running.steps || []).map((s, i) => [s.id, i]));
+  let positionAbove = false; // whether a step above the one being made adds a position
   const steps = fileSteps.map((file, i) => {
     const meta = (view.steps || [])[i] || { id: "s" + (i + 1) };
     const runningId = draft ? meta.runningId || null : meta.id;
@@ -988,7 +1010,10 @@ export function stepsView(config, o) {
     const effective = effSteps ? effSteps[i] : null;
     const sum = stepSummary(file, { schema, labels, effective });
     const state = draft ? meta.state || "same" : "same";
+    const above = positionAbove;
+    positionAbove = positionAbove || addsPosition(schema, file);
     return {
+      positionAbove: above,
       id: meta.id,
       runningId,
       state,

@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { bannerModel, regionKeys, sourcesModel, sourcesRow } from "../assets/js/shell.js";
 import { installFakeDom, visibleText } from "./fakedom.mjs";
 import { conditions } from "../assets/js/store.js";
+import { readFileSync } from "node:fs";
+
+const words = JSON.parse(readFileSync(new URL("../assets/labels.json", import.meta.url), "utf8"));
 
 const source = (state, extra = {}) => ({ key: "ACARS", name: "acars", transport: "tcp", host: "127.0.0.1", port: 15550, state, since: null, received: 12, lastMessageAt: null, ...extra });
 const statusOf = (over = {}) => ({
@@ -176,21 +179,24 @@ test("a page sends at once only when it closes; a hidden tab sends in turn", asy
 
 test("with no source set the Pipeline page says why nothing arrives and links to where one is set", () => {
   installFakeDom();
-  const none = sourcesRow(sourcesModel(statusOf({ sources: [], counts: { received: 0 } }), false));
+  const none = sourcesRow(sourcesModel(statusOf({ sources: [], counts: { received: 0 } }), false, false, words));
   assert.match(visibleText(none), /No source is set, so no messages arrive\. Set a source/);
   assert.equal(none.querySelector("a").getAttribute("href"), "/settings#set-sources");
-  const some = sourcesRow(sourcesModel(statusOf(), false));
+  const some = sourcesRow(sourcesModel(statusOf(), false, false, words));
   assert.doesNotMatch(visibleText(some), /No source is set/);
+  // The sentences are labels.json's: without them (that fetch refused) none is drawn, and they appear when the words come.
+  assert.equal(sourcesRow(sourcesModel(statusOf({ sources: [], counts: { received: 0 } }), false)).querySelector(".ui-sources-none"), null);
+  assert.notEqual(regionKeys(stateOf({ status: statusOf({ sources: [] }) }), null, false).sources, regionKeys(stateOf({ status: statusOf({ sources: [] }) }), words, false).sources, "the line is drawn again when the words arrive");
   // The draft sets a source: the thing to do next is Apply draft, so the line says that and has no link.
-  const drafted = sourcesRow(sourcesModel(statusOf({ sources: [], counts: { received: 0 } }), false, true));
+  const drafted = sourcesRow(sourcesModel(statusOf({ sources: [], counts: { received: 0 } }), false, true, words));
   assert.match(visibleText(drafted), /No source is on yet\. The draft sets one: Apply draft starts it\./);
   assert.doesNotMatch(visibleText(drafted), /Set a source/);
-  assert.notEqual(regionKeys(stateOf({ status: statusOf({ sources: [] }) }), null, true).sources, regionKeys(stateOf({ status: statusOf({ sources: [] }) }), null, false).sources, "the line is drawn again when the draft starts to set one");
+  assert.notEqual(regionKeys(stateOf({ status: statusOf({ sources: [] }) }), words, true).sources, regionKeys(stateOf({ status: statusOf({ sources: [] }) }), words, false).sources, "the line is drawn again when the draft starts to set one");
   // Before the page that holds the draft has said (the config is not read yet), neither sentence is drawn.
-  const unknown = sourcesRow(sourcesModel(statusOf({ sources: [], counts: { received: 0 } }), false, null));
+  const unknown = sourcesRow(sourcesModel(statusOf({ sources: [], counts: { received: 0 } }), false, null, words));
   assert.doesNotMatch(visibleText(unknown), /No source is/);
   assert.equal(unknown.querySelector(".ui-sources-none"), null);
-  assert.notEqual(regionKeys(stateOf({ status: statusOf({ sources: [] }) }), null, null).sources, regionKeys(stateOf({ status: statusOf({ sources: [] }) }), null, false).sources, "the line is drawn when the page says");
+  assert.notEqual(regionKeys(stateOf({ status: statusOf({ sources: [] }) }), words, null).sources, regionKeys(stateOf({ status: statusOf({ sources: [] }) }), words, false).sources, "the line is drawn when the page says");
   // While the program does not answer, what is shown is what was known: no advice from old news.
-  assert.doesNotMatch(visibleText(sourcesRow(sourcesModel(statusOf({ sources: [], counts: { received: 0 } }), true))), /No source is set/);
+  assert.doesNotMatch(visibleText(sourcesRow(sourcesModel(statusOf({ sources: [], counts: { received: 0 } }), true, false, words))), /No source is set/);
 });

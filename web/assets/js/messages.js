@@ -225,13 +225,13 @@ const shellZone = () => {
   return (s && s.timezone) || "UTC";
 };
 
-/** Whether keyboard focus is on the pager's buttons, which a redraw of the list would destroy. */
 /** A region that scrolls is reachable by the keyboard; one that does not is not a stop for nothing. */
 function keyScroll(region) {
   if (region.scrollWidth > region.clientWidth || region.scrollHeight > region.clientHeight) region.setAttribute("tabindex", "0");
   else region.removeAttribute("tabindex");
 }
 
+/** Whether keyboard focus is on the pager's buttons, which a redraw of the list would destroy. */
 const inPager = () => !!ui && !!ui.results.contains(document.activeElement) && !!document.activeElement.closest(".a-more");
 let stale = false; // a redraw of the list waits for focus to leave the pager
 
@@ -299,7 +299,7 @@ function renderDetail() {
     ui.panel.replaceChildren(h("p", { class: "muted" }, "Select a message."));
     return;
   }
-  const mh = messageHead(m);
+  const mh = messageHead(m, { words: labels });
   const h2 = mh.querySelector("h2");
   if (h2) {
     h2.id = "m-detail-h";

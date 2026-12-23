@@ -11,7 +11,7 @@
 //   - the source line is the recording (status.recording) until a result says what it replayed
 //   - a replay that was stopped or failed keeps the result before it, which the page says is the previous one
 
-import { labelFor, stepBlocks, stepTitle, traceTitle, valueText } from "./model.js";
+import { labelFor, stepBlocks, stepTitle, traceTitle, valueText, writtenConditions } from "./model.js";
 
 /** The filters of the rows, in the order the control shows them. */
 export const CHANGES = Object.freeze(["newly", "nolonger", "same", "all"]);
@@ -216,6 +216,8 @@ export function stepInfo(entry, labels, schema) {
   const checks = [];
   if (lower === "filter" && schema) {
     for (const b of stepBlocks(schema, entry).filter((x) => x.kind === "Filter")) {
+      // A built-in filter of one condition is titled by it ("Closer than 60 mi"): a line for it would say the same twice.
+      if (b.module === "Builtin" && writtenConditions(schema, entry.Filter.Builtin).length <= 1) continue;
       for (const [k, v] of settingsOf(entry.Filter, b.module)) {
         const label = labelFor(labels, b.defName, k);
         checks.push(typeof v === "boolean" ? label + (v ? "" : ": off") : label + ": " + valueText(labels, b.defName, k, (b.def.properties || {})[k], v));
