@@ -433,6 +433,9 @@ dialog.ui-review[open] { display: flex; }
   .ui-cards .ui-time[data-form="cell"] .ui-time-z { display: inline; }
   .ui-cards > tbody > tr[aria-current="true"] > td, .ui-cards > tbody > tr[aria-current="true"] > td:first-child { background: none; box-shadow: none; }
   .ui-cards > tbody > tr[aria-current="true"] { background: var(--select-tint); box-shadow: inset 2px 0 0 var(--text); }
+  /* A card is one target, so the whole card answers the pointer, not each of its cells as a patch of its own. */
+  .ui-cards.ui-table-open > tbody > tr:hover > td { background: none; }
+  .ui-cards.ui-table-open > tbody > tr:hover { background: var(--select-tint); }
   .ui-cards .ui-rowbtn::after { content: ""; position: absolute; inset: 0; }
   .ui-cards > tbody > tr.ui-table-detail { display: block; padding: var(--s3) var(--s4) var(--s4); }
   .ui-cards > tbody > tr.ui-table-detail > td { display: block; padding: 0; }

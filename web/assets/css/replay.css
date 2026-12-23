@@ -75,6 +75,8 @@
 .r-detailbody .ui-strip > .strip, .r-detailbody .ui-strip-empty { background: var(--canvas); }
 
 @media (max-width: 767px) {
+  /* Cards have no wide cells and no header to hold in place, so the page scrolls them: no list inside a list. */
+  .r-rows { max-height: none; overflow: visible; }
   /* By step on a phone: the step on one line, then Running, Draft and Change side by side with their labels. */
   .ui-stack.r-bystep > tbody > tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: var(--s3); }
   .ui-stack.r-bystep td, .ui-stack.r-bystep th { display: block; }
