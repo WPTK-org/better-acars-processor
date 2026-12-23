@@ -37,6 +37,9 @@ jobs:
         run: |
           # Writes nothing and exits 100 if a file is out of date.
           ./better-acars-processor -s -check
+      - name: Web tests
+        # Node comes with the runner image. The tests need no install: the scripts have no dependencies.
+        run: node --test web/test/*.test.mjs
 
   lint:
     name: lint
