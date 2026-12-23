@@ -14,8 +14,9 @@ import (
 type llmAuthMethod struct {
 	// check reports settings the method lacks. It does not repeat a value.
 	check func(e LLMEndpoint) error
-	// new signs the endpoint's requests. A method that has to ask for a token
-	// does so with client, which keeps to MessageTextLeavesThisMachine.
+	// new signs the endpoint's requests. client keeps to
+	// MessageTextLeavesThisMachine; the Entra ID sign-ins make their own, as a
+	// token request carries no message text.
 	new func(e LLMEndpoint, client *http.Client) (llmauth.Authorizer, error)
 }
 

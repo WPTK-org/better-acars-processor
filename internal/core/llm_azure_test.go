@@ -23,6 +23,7 @@ import (
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 	"software.sslmate.com/src/go-pkcs12"
 )
@@ -408,7 +409,7 @@ func TestIdentityClientFollowsNoRedirect(t *testing.T) {
 	f.Respond = func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
 	}
-	res, err := core.NewIdentityClient().Post(f.URL, "text/plain", strings.NewReader("CANARY"))
+	res, err := core.NewIdentityClient(true).Post(f.URL, "text/plain", strings.NewReader("CANARY"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -556,5 +557,167 @@ func TestAzureTokenOnlyToAzure(t *testing.T) {
 	defer f.lock.Unlock()
 	if err == nil || !strings.Contains(err.Error(), "sent nowhere else") || len(model.All()) != 0 || len(f.asked) != 0 {
 		t.Error(err, len(model.All()), len(f.asked))
+	}
+}
+
+// Anyone who rents API Management gets a name under azure-api.net, so a token
+// does not go there. It is still known to be elsewhere.
+func TestAzureNoTokenToAPIManagement(t *testing.T) {
+	const gateway = "https://made-up.azure-api.net/openai/v1"
+	u, err := url.Parse(gateway)
+	if err != nil || core.AzureTakesToken(u) {
+		t.Error("a token may go to API Management", err)
+	}
+	e := core.LLMEndpoint{Provider: "azure", URL: gateway, Model: "d", UserPrompt: "x", Auth: "azure-default"}
+	problems := errors.Join(e.EndpointInfo("LLM").Problems...)
+	for _, want := range []string{"sent nowhere else", "MessageTextLeavesThisMachine"} {
+		if problems == nil || !strings.Contains(problems.Error(), want) {
+			t.Errorf("no %q in %v", want, problems)
+		}
+	}
+}
+
+// A token is asked for only for the model services.
+func TestAzureScope(t *testing.T) {
+	for _, scope := range []string{
+		"https://ai.azure.com/.default", "https://cognitiveservices.azure.com/.default",
+		"https://cognitiveservices.azure.us/.default", "https://cognitiveservices.azure.cn/.default",
+	} {
+		e := secretEndpoint("")
+		e.Provider, e.URL, e.Model, e.UserPrompt = "azure", "https://r.openai.azure.com", "d", "x"
+		e.MessageTextLeavesThisMachine, e.Azure.Scope = true, scope
+		if problems := e.EndpointInfo("LLM").Problems; len(problems) != 0 {
+			t.Error(scope, problems)
+		}
+	}
+	f := newEntra(t)
+	e := secretEndpoint("")
+	e.Azure.Scope = "https://graph.microsoft.com/.default?CANARY"
+	_, err := azureModel(t, e)
+	e.Provider, e.URL, e.Model, e.UserPrompt = "azure", "https://r.openai.azure.com", "d", "x"
+	problems := errors.Join(e.EndpointInfo("LLM").Problems...)
+	for _, got := range []error{err, problems} {
+		if got == nil || !strings.Contains(got.Error(), "Azure.Scope") || strings.Contains(got.Error(), "CANARY") {
+			t.Error(got)
+		}
+	}
+	f.lock.Lock()
+	defer f.lock.Unlock()
+	if len(f.asked) != 0 {
+		t.Error("a token was asked for", f.asked)
+	}
+}
+
+// The default chain stays with the identity it first signed in as.
+func TestAzureDefaultKeepsItsIdentity(t *testing.T) {
+	noPlatform(t)
+	f := newEntra(t)
+	t.Setenv("AZURE_TENANT_ID", tenant)
+	t.Setenv("AZURE_CLIENT_ID", "first")
+	t.Setenv("AZURE_CLIENT_SECRET", secret)
+	fetch := llmauth.AzureToken(llmauth.AzureCredential{Method: llmauth.AzureDefault, Scope: "https://ai.azure.com/.default"},
+		core.NewIdentityClient(true))
+	for _, id := range []string{"first", "second"} {
+		t.Setenv("AZURE_CLIENT_ID", id)
+		if _, _, err := fetch(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.lock.Lock()
+	defer f.lock.Unlock()
+	for _, asked := range f.asked {
+		if asked.Get("client_id") != "first" {
+			t.Error("signed in as", asked.Get("client_id"))
+		}
+	}
+}
+
+// A variable left in the environment does not send a secret or an assertion of
+// a certificate to another sign-in address.
+func TestAzureAuthorityHost(t *testing.T) {
+	noPlatform(t)
+	t.Setenv("AZURE_AUTHORITY_HOST", "https://login.example.invalid/")
+	for name, tc := range map[string]struct {
+		e           core.LLMEndpoint
+		environment bool
+	}{
+		"secret":      {secretEndpoint(""), false},
+		"certificate": {certificateEndpoint(madeUpCertificate(t, ""), ""), false},
+		"workload identity": {core.LLMEndpoint{Auth: "azure-workload-identity", Azure: core.LLMAzure{
+			TenantID: tenant, ClientID: "made-up-app", FederatedTokenFile: writeFile(t, "made.up.assertion"),
+		}}, true},
+	} {
+		f := newEntra(t)
+		if _, err := azureModel(t, tc.e); err != nil {
+			t.Fatal(name, err)
+		}
+		// MSAL checks an address it does not know with the public one, so
+		// every request is looked at.
+		var mentioned bool
+		for _, r := range f.All() {
+			mentioned = mentioned || strings.Contains(r.Header.Get("X-Asked-Host")+r.Query, "login.example.invalid")
+		}
+		if mentioned != tc.environment {
+			t.Errorf("%s: heeded the variable: %v", name, mentioned)
+		}
+	}
+}
+
+// A path to another machine would hand it this account's Windows sign-in.
+func TestLLMRefusesNetworkAndDevicePaths(t *testing.T) {
+	newEntra(t)
+	for _, path := range []string{
+		`\\CANARY.invalid\share\file`, "//CANARY.invalid/share/file", `\\?\C:\CANARY`, `\\.\pipe\CANARY`,
+		`/\CANARY.invalid\share\file`, `\??\C:\CANARY`,
+	} {
+		for name, e := range map[string]core.LLMEndpoint{
+			"CertificateFile":    certificateEndpoint(path, ""),
+			"FederatedTokenFile": {Auth: "azure-workload-identity", Azure: core.LLMAzure{TenantID: tenant, ClientID: "c", FederatedTokenFile: path}},
+		} {
+			_, err := azureModel(t, e)
+			if err == nil || !strings.Contains(err.Error(), "network or device path") || strings.Contains(err.Error(), "CANARY") {
+				t.Errorf("%s %s: %v", name, path, err)
+			}
+		}
+		testutil.LLMEnv(t, core.LLMSettings{})
+		model := testutil.FakeModel(t, `{"ok": true}`)
+		err := core.TestLLMEndpoint(context.Background(), core.LLMEndpoint{URL: model.URL, Model: "d", APIKeyFile: path})
+		if err == nil || !strings.Contains(err.Error(), "network or device path") || strings.Contains(err.Error(), "CANARY") {
+			t.Errorf("APIKeyFile %s: %v", path, err)
+		}
+	}
+}
+
+// Only a sign-in that may use the platform's own endpoint dials a private
+// address with BlockPrivateAddresses on.
+func TestAzureDirectDialOnlyForTheIdentityEndpoint(t *testing.T) {
+	noPlatform(t)
+	core.SetDialRules(core.ACARSProcessorSettings{BlockPrivateAddresses: true})
+	t.Cleanup(func() { core.SetDialRules(core.ACARSProcessorSettings{}) })
+	server := testutil.NewFakeServer(t)
+	for platform, reaches := range map[bool]bool{true: true, false: false} {
+		res, err := core.NewIdentityClient(platform).Get(server.URL)
+		if err == nil {
+			_ = res.Body.Close()
+		}
+		if reaches != (err == nil) || !reaches && !errors.Is(err, core.ErrBlockedAddress) {
+			t.Error(platform, err)
+		}
+	}
+	for auth, want := range map[string]bool{
+		"azure-secret": false, "azure-certificate": false, "azure-workload-identity": false,
+		"azure-managed-identity": true, "azure-default": true,
+	} {
+		newEntra(t)
+		var got []bool
+		restore := core.RecordIdentityClients(func(platform bool) { got = append(got, platform) })
+		// Only the client it is given is looked at.
+		e := secretEndpoint("")
+		e.Auth, e.Azure.CertificateFile = auth, "made-up"
+		_, _ = azureModel(t, e)
+		restore()
+		if len(got) != 1 || got[0] != want {
+			t.Error(auth, got)
+		}
 	}
 }

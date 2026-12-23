@@ -168,7 +168,7 @@ func leavesMachine(address, model string) bool {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return !localAddress(ip)
 	}
-	return slices.Contains(cloudHosts, host) || isAzureHost(host)
+	return slices.Contains(cloudHosts, host) || isAzureHost(host) || strings.HasSuffix(host, azureGatewayDomain)
 }
 
 // localAddress is this machine or a private network.

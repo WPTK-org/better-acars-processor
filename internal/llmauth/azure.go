@@ -44,19 +44,30 @@ type AzureCredential struct {
 	CertificateFile, CertificatePassword string
 	FederatedTokenFile                   string
 	Scope                                string
-	// public, usgovernment, china, or unset, which is public unless
-	// AZURE_AUTHORITY_HOST says otherwise.
+	// public, usgovernment, china, or unset. Unset is public for a client secret
+	// or certificate; for workload identity and the default chain the SDK takes
+	// AZURE_AUTHORITY_HOST, or else public.
 	Cloud string
 }
 
-// AzureToken gets tokens with client. A credential is made for each fetch, so
-// that a replaced certificate or secret file is read again and the token is
-// kept in one place, the Cached around this.
+// AzureToken gets tokens with client, one fetch at a time, as Cached calls it.
+// The credential is kept, so that the default chain stays with the identity it
+// first signed in as. A certificate's is made for each fetch instead, so that a
+// replaced file is read again.
 func AzureToken(c AzureCredential, client *http.Client) Fetch {
+	var kept azcore.TokenCredential
+	// Held while a PFX file is decoded.
+	decoding := make(chan struct{}, 1)
 	return func(ctx context.Context) (string, time.Duration, error) {
-		credential, err := c.credential(client)
-		if err != nil {
-			return "", 0, fmt.Errorf("cannot sign in to Entra ID: %w", err)
+		credential := kept
+		if credential == nil {
+			var err error
+			if credential, err = c.credential(ctx, client, decoding); err != nil {
+				return "", 0, fmt.Errorf("cannot sign in to Entra ID: %w", err)
+			}
+			if c.Method != AzureClientCertificate {
+				kept = credential
+			}
 		}
 		start := time.Now()
 		token, err := credential.GetToken(ctx, policy.TokenRequestOptions{Scopes: []string{c.Scope}})
@@ -67,9 +78,15 @@ func AzureToken(c AzureCredential, client *http.Client) Fetch {
 	}
 }
 
-func (c AzureCredential) credential(client *http.Client) (azcore.TokenCredential, error) {
+func (c AzureCredential) credential(ctx context.Context, client *http.Client, decoding chan struct{}) (azcore.TokenCredential, error) {
 	options := azcore.ClientOptions{Transport: client}
-	switch c.Cloud {
+	name := c.Cloud
+	// A variable left in the environment does not move a secret or a
+	// certificate's assertion to another sign-in address.
+	if name == "" && (c.Method == AzureClientSecret || c.Method == AzureClientCertificate) {
+		name = "public"
+	}
+	switch name {
 	case "public":
 		options.Cloud = cloud.AzurePublic
 	case "usgovernment":
@@ -82,7 +99,7 @@ func (c AzureCredential) credential(client *http.Client) (azcore.TokenCredential
 		return azidentity.NewClientSecretCredential(c.TenantID, c.ClientID, c.ClientSecret,
 			&azidentity.ClientSecretCredentialOptions{ClientOptions: options})
 	case AzureClientCertificate:
-		certificates, key, err := readCertificate(c.CertificateFile, c.CertificatePassword)
+		certificates, key, err := readCertificate(ctx, decoding, c.CertificateFile, c.CertificatePassword)
 		if err != nil {
 			return nil, err
 		}
@@ -102,7 +119,7 @@ func (c AzureCredential) credential(client *http.Client) (azcore.TokenCredential
 	case AzureWorkloadIdentity:
 		if c.FederatedTokenFile != "" {
 			// azidentity reads it too, but its errors name the path.
-			if _, err := File(c.FederatedTokenFile).Token(context.Background()); err != nil {
+			if _, err := File(c.FederatedTokenFile).Token(ctx); err != nil {
 				return nil, fmt.Errorf("FederatedTokenFile: %w", err)
 			}
 		}
@@ -120,13 +137,16 @@ func (c AzureCredential) credential(client *http.Client) (azcore.TokenCredential
 
 // readCertificate reads a PEM file, or a PFX (PKCS #12) one with its password.
 // azidentity's own parser does not read the PFX files current tools write.
-func readCertificate(path, password string) ([]*x509.Certificate, crypto.PrivateKey, error) {
+func readCertificate(ctx context.Context, decoding chan struct{}, path, password string) ([]*x509.Certificate, crypto.PrivateKey, error) {
 	fail := func(err error) error {
 		var pathError *fs.PathError
 		if errors.As(err, &pathError) {
 			err = pathError.Err
 		}
 		return fmt.Errorf("cannot read the certificate file: %w", err)
+	}
+	if err := checkPath(path); err != nil {
+		return nil, nil, fail(err)
 	}
 	// Before opening: a pipe would block.
 	info, err := os.Stat(path)
@@ -154,11 +174,47 @@ func readCertificate(path, password string) ([]*x509.Certificate, crypto.Private
 		}
 		return certificates, key, nil
 	}
-	key, leaf, others, err := pkcs12.DecodeChain(data, password)
-	if err != nil {
+	certificates, key, err := decodePFX(ctx, decoding, data, password)
+	switch {
+	case errors.Is(err, errSlowPFX):
+		return nil, nil, err
+	case err != nil:
 		return nil, nil, bad
 	}
-	return append([]*x509.Certificate{leaf}, others...), key, nil
+	return certificates, key, nil
+}
+
+var errSlowPFX = errors.New("the certificate file took too long to open: it asks for an absurd number of " +
+	"password rounds, so export it again")
+
+// decodePFX waits no longer than ctx allows. The file says how many rounds its
+// password takes, and pkcs12 has no way to limit or stop them, so a decode left
+// behind runs to its end, and no other starts before then.
+func decodePFX(ctx context.Context, decoding chan struct{}, data []byte, password string) ([]*x509.Certificate, crypto.PrivateKey, error) {
+	select {
+	case decoding <- struct{}{}:
+	case <-ctx.Done():
+		return nil, nil, errSlowPFX
+	}
+	var certificates []*x509.Certificate
+	var key crypto.PrivateKey
+	var err error
+	done := make(chan struct{})
+	go func() {
+		defer func() { <-decoding }()
+		defer close(done)
+		var leaf *x509.Certificate
+		var others []*x509.Certificate
+		if key, leaf, others, err = pkcs12.DecodeChain(data, password); err == nil {
+			certificates = append([]*x509.Certificate{leaf}, others...)
+		}
+	}()
+	select {
+	case <-done:
+		return certificates, key, err
+	case <-ctx.Done():
+		return nil, nil, errSlowPFX
+	}
 }
 
 // The codes Entra ID gives, which hold nothing of the request.

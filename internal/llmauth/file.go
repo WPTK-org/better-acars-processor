@@ -19,6 +19,9 @@ const maxTokenFile = 64 << 10
 type File string
 
 func (f File) Token(context.Context) (string, error) {
+	if err := checkPath(string(f)); err != nil {
+		return "", fmt.Errorf("cannot read the key file: %w", err)
+	}
 	// Before opening: a pipe would block.
 	info, err := os.Stat(string(f))
 	if err != nil {
@@ -53,6 +56,19 @@ func (f File) Token(context.Context) (string, error) {
 }
 
 func (File) Invalidate(string) {}
+
+var errRemotePath = errors.New("a network or device path is refused: keep the file on this machine")
+
+// checkPath refuses, before anything touches it, a path that starts as a UNC or
+// Windows device path does. Opening one on another machine hands it this
+// account's sign-in.
+func checkPath(path string) error {
+	slashed := strings.ReplaceAll(path, `\`, "/")
+	if strings.HasPrefix(slashed, "//") || strings.HasPrefix(slashed, "/??/") {
+		return errRemotePath
+	}
+	return nil
+}
 
 // fileError says why without the path.
 func fileError(err error) error {

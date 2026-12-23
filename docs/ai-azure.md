@@ -28,7 +28,8 @@ Set one of these, not both:
   `https://my-resource.services.ai.azure.com`), a Foundry project's endpoint
   (`.../api/projects/NAME`), the base ending in `/openai/v1`, or a deployment's
   target URI. `/openai/v1` is added or put in place as needed. Another path,
-  such as an API Management gateway's, is used as it is.
+  such as an API Management gateway's, is used as it is. A gateway takes an API
+  key, not Entra ID.
 
 ## API key
 
@@ -69,8 +70,14 @@ A new assignment can take some minutes to work.
 
 An Entra ID token is sent only over `https://` to Azure's own domains
 (`openai.azure.com`, `services.ai.azure.com`, `cognitiveservices.azure.com`,
-`azure-api.net`, their government and China forms and the like), whatever `URL`
-says. A gateway on a domain of your own takes an API key.
+their government and China forms and the like), whatever `URL` says. A gateway
+takes an API key. That includes API Management on `azure-api.net`, where anyone
+with an Azure subscription can register a name.
+
+`CertificateFile`, `FederatedTokenFile` and `APIKeyFile` must be on this
+machine: a network share (`\\server\share`) or device path (`\\?\`, `\\.\`) is
+refused. This also applies to a relative path when the config file is on a
+share.
 
 ### Service principal with a client secret
 
@@ -115,7 +122,8 @@ says. A gateway on a domain of your own takes an API key.
 
 The file is PEM, with the certificate and its unencrypted key, or PFX
 (`.pfx`, `.p12`). Keep it readable by the program alone. It is read again for
-each new token, so it can be replaced while the program runs.
+each new token, so it can be replaced while the program runs. A PFX file that
+asks for so many password rounds that it does not open in time is refused.
 
 ### Managed identity
 
@@ -157,7 +165,7 @@ For AKS, or any cluster that Entra ID trusts.
 
 AKS sets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_FEDERATED_TOKEN_FILE`.
 Elsewhere, set `TenantID`, `ClientID` and `FederatedTokenFile`. The file is read
-for each new token.
+again as its token changes, at most ten minutes late.
 
 ### The default chain
 
@@ -166,6 +174,7 @@ variables, workload identity, managed identity, then the sign-in of developer
 tools such as `az login` (which runs `az` as a program). It is convenient on
 your own machine. For a server, name the one way you mean: errors are clearer,
 and nothing else is picked up by accident. `TenantID` narrows it to a tenant.
+Once one way has worked, the program stays with it until it restarts.
 
 ## Government and China clouds
 
@@ -180,6 +189,14 @@ and nothing else is picked up by accident. `TenantID` narrows it to a tenant.
 | `public` (default) | `.openai.azure.com` | `login.microsoftonline.com` | `https://ai.azure.com/.default` |
 | `usgovernment` | `.openai.azure.us` | `login.microsoftonline.us` | `https://cognitiveservices.azure.us/.default` |
 | `china` | `.openai.azure.cn` | `login.chinacloudapi.cn` | `https://cognitiveservices.azure.cn/.default` |
+
+With `Cloud` unset, `azure-secret` and `azure-certificate` always sign in to the
+public cloud. `azure-workload-identity` and `azure-default` also heed
+`AZURE_AUTHORITY_HOST`, which AKS sets.
+
+`Azure.Scope` takes `https://ai.azure.com/.default` or
+`https://cognitiveservices.azure.com/.default` (or its `.us` or `.cn` form), and
+nothing else.
 
 If your resource's endpoint differs, set `URL`. If Azure refuses the token
 (401), some resources want `Azure.Scope:
@@ -212,8 +229,9 @@ No error or log line repeats a token, a secret or what Azure replied.
 
 Token requests carry no message text. They go to Microsoft's sign-in address or
 to the managed identity endpoint the platform gives. The latter is a local
-address, reached directly, without a proxy, and also with
-`BlockPrivateAddresses` on.
+address. `azure-managed-identity` and `azure-default` reach it directly, without
+a proxy, and also with `BlockPrivateAddresses` on. The other sign-ins get no
+such exception.
 
 `ACARSProcessorSettings.LLM.DailyRequestLimit` and `DailyTokenLimit` apply to
 Azure as to any model: see [Daily limits](llm.md#daily-limits).

@@ -39,9 +39,9 @@ type LLMAzure struct {
 	ManagedIdentityResourceID string `json:",omitempty" default:""`
 	// The token file of azure-workload-identity. Unset means AZURE_FEDERATED_TOKEN_FILE, which AKS sets. A relative path starts at the config file's folder.
 	FederatedTokenFile string `json:",omitempty" default:"" path:"true"`
-	// What the token is for. Unset means https://ai.azure.com/.default, or the Cognitive Services scope of a government or China Cloud.
+	// What the token is for: https://ai.azure.com/.default or https://cognitiveservices.azure.com/.default (or its .us or .cn form). Unset means the first, or the Cognitive Services scope of a government or China Cloud.
 	Scope string `json:",omitempty" jsonschema:"example=https://cognitiveservices.azure.com/.default" default:""`
-	// Which Azure the resource and the sign-in are in. Unset means public.
+	// Which Azure the resource and the sign-in are in. Unset means public, except that azure-workload-identity and azure-default sign in where AZURE_AUTHORITY_HOST says, if it is set.
 	Cloud string `json:",omitempty" jsonschema:"enum=,enum=public,enum=usgovernment,enum=china" default:""`
 }
 
@@ -68,12 +68,15 @@ func init() {
 			check: func(e LLMEndpoint) error { return checkAzureAuth(name, e) },
 			new: func(e LLMEndpoint, _ *http.Client) (llmauth.Authorizer, error) {
 				a := e.Azure
+				if err := checkAzureScope(a.Scope); err != nil {
+					return nil, err
+				}
 				token := llmauth.AzureToken(llmauth.AzureCredential{
 					Method: method, TenantID: a.TenantID, ClientID: a.ClientID, ResourceID: a.ManagedIdentityResourceID,
 					ClientSecret: a.ClientSecret, CertificateFile: a.CertificateFile, CertificatePassword: a.CertificatePassword,
 					FederatedTokenFile: a.FederatedTokenFile, Cloud: a.Cloud,
 					Scope: cmp.Or(a.Scope, azureClouds[a.Cloud].scope),
-				}, newIdentityClient())
+				}, newIdentityClient(method == llmauth.AzureManagedIdentity || method == llmauth.AzureDefault))
 				return azureOnly{llmauth.New(llmauth.Bearer, llmauth.NewCached(token))}, nil
 			},
 		}
@@ -114,11 +117,22 @@ func checkAzureAuth(auth string, e LLMEndpoint) error {
 	case err == nil && u.Host != "" && !azureTakesToken(u):
 		return fmt.Errorf("with Auth: %s, %w", auth, errNotAzure)
 	}
-	return nil
+	return checkAzureScope(a.Scope)
+}
+
+// checkAzureScope keeps a token to the model services.
+func checkAzureScope(scope string) error {
+	switch scope {
+	case "", "https://ai.azure.com/.default", "https://cognitiveservices.azure.com/.default",
+		"https://cognitiveservices.azure.us/.default", "https://cognitiveservices.azure.cn/.default":
+		return nil
+	}
+	return errors.New("Azure.Scope is unset, https://ai.azure.com/.default, or " +
+		"https://cognitiveservices.azure.com/.default or its .us or .cn form")
 }
 
 var errNotAzure = errors.New("the address must be https:// on a domain of Azure's, such as openai.azure.com: " +
-	"an Entra ID token is sent nowhere else. A gateway on another domain takes APIKey")
+	"an Entra ID token is sent nowhere else. A gateway, API Management's included, takes APIKey")
 
 // azureTakesToken is whether an Entra ID token may be sent to u. It stands for
 // an identity that may reach more than this model, so a URL left at another
@@ -266,47 +280,55 @@ func isLocalHost(host string) bool {
 
 // newIdentityClient makes the client that asks for Entra ID tokens. It never
 // carries message text, so MessageTextLeavesThisMachine does not bear on it.
-// A managed identity's endpoint is a link-local, loopback or private address
-// that the platform gives as such: it is reached directly, through no proxy,
-// whatever BlockPrivateAddresses says. Every other address is dialled as other
-// outside calls are. Tests replace it.
-var newIdentityClient = func() *http.Client {
+// It dials as other outside calls do, except with platform, for a sign-in that
+// may use a managed identity: the platform gives that endpoint as a link-local,
+// loopback or private address, which is then reached directly, through no
+// proxy, whatever BlockPrivateAddresses says. Tests replace it.
+var newIdentityClient = func(platform bool) *http.Client {
 	dialer := net.Dialer{Timeout: DialTimeout}
 	guarded := guardedDial(dialer)
-	direct := dialer
-	direct.Control = func(_, resolved string, _ syscall.RawConn) error {
-		to, err := netip.ParseAddrPort(resolved)
-		if err != nil || !localAddress(to.Addr()) {
-			return ErrBlockedAddress
-		}
-		return nil
-	}
 	transport := &http.Transport{
-		Proxy: func(req *http.Request) (*url.URL, error) {
+		Proxy:       http.ProxyFromEnvironment,
+		DialContext: guarded,
+		// A token is asked for about once an hour.
+		DisableKeepAlives: true,
+	}
+	if platform {
+		direct := dialer
+		direct.Control = func(_, resolved string, _ syscall.RawConn) error {
+			to, err := netip.ParseAddrPort(resolved)
+			if err != nil || !localAddress(to.Addr()) {
+				return ErrBlockedAddress
+			}
+			return nil
+		}
+		transport.Proxy = func(req *http.Request) (*url.URL, error) {
 			if isLocalHost(req.URL.Hostname()) {
 				return nil, nil
 			}
 			return http.ProxyFromEnvironment(req)
-		},
-		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+		}
+		transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 			if host, _, err := net.SplitHostPort(address); err == nil && isLocalHost(host) {
 				return direct.DialContext(ctx, network, address)
 			}
 			return guarded(ctx, network, address)
-		},
-		// A token is asked for about once an hour.
-		DisableKeepAlives: true,
+		}
 	}
 	// A redirect is never followed: it would move the credential elsewhere.
 	return &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
-// Domains of Azure's model services.
+// Domains of Azure's model services, which Microsoft alone runs: a token may go
+// to these.
 var azureDomains = []string{
 	".openai.azure.com", ".services.ai.azure.com", ".cognitiveservices.azure.com", ".inference.ai.azure.com",
 	".models.ai.azure.com", ".openai.azure.us", ".cognitiveservices.azure.us", ".openai.azure.cn",
-	".cognitiveservices.azure.cn", ".azure-api.net",
+	".cognitiveservices.azure.cn",
 }
+
+// API Management's domain, where any Azure customer can register a name.
+const azureGatewayDomain = ".azure-api.net"
 
 func isAzureHost(host string) bool {
 	return slices.ContainsFunc(azureDomains, func(d string) bool { return strings.HasSuffix(host, d) })

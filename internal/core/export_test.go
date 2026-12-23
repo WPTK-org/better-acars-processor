@@ -20,12 +20,27 @@ var ErrNoPermissions = errNoPermissions
 // transport, and returns the function that puts the client back.
 func SetIdentityTransport(transport http.RoundTripper) (restore func()) {
 	old := newIdentityClient
-	newIdentityClient = func() *http.Client { return &http.Client{Transport: transport} }
+	newIdentityClient = func(bool) *http.Client { return &http.Client{Transport: transport} }
 	return func() { newIdentityClient = old }
 }
 
-// NewIdentityClient is the client that asks for Entra ID tokens.
-func NewIdentityClient() *http.Client { return newIdentityClient() }
+// NewIdentityClient is the client that asks for Entra ID tokens, for a
+// sign-in that may use the platform's own endpoint or not.
+func NewIdentityClient(platform bool) *http.Client { return newIdentityClient(platform) }
+
+// RecordIdentityClients calls record with what each identity client is made
+// for, and returns the function that stops it.
+func RecordIdentityClients(record func(platform bool)) (restore func()) {
+	old := newIdentityClient
+	newIdentityClient = func(platform bool) *http.Client {
+		record(platform)
+		return old(platform)
+	}
+	return func() { newIdentityClient = old }
+}
+
+// AzureTakesToken is whether an Entra ID token may be sent to u.
+func AzureTakesToken(u *url.URL) bool { return azureTakesToken(u) }
 
 // SetTokenHost lets Entra ID tokens go to host too, a made-up model service.
 func SetTokenHost(host string) (restore func()) {
