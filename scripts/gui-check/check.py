@@ -554,7 +554,7 @@ def check_pipeline(h):
         page = ctx.new_page()
         for path, title in [("/replay", "Replay"), ("/messages", "Messages"), ("/settings", "Settings")]:
             page.goto(h.base + path)
-            page.get_by_role("heading", name=title).wait_for()
+            page.get_by_role("heading", name=title, exact=True).wait_for()
             h.check(area, f"{path} draws the shell with its title", page.locator(".ui-topbar").count() == 1 and page.title().startswith(title), page.title())
         page.goto(h.base + "/")
         page.wait_for_url(re.compile(r"/pipeline$"))
