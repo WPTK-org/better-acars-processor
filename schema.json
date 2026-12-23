@@ -286,6 +286,10 @@
           "$ref": "#/$defs/HTTPServerConfig",
           "description": "Health check, metrics and recent messages over HTTP."
         },
+        "Recording": {
+          "$ref": "#/$defs/RecordingSettings",
+          "description": "Keep the raw lines the program receives, for replay."
+        },
         "BlockPrivateAddresses": {
           "type": "boolean",
           "description": "Refuse HTTP calls to private, loopback and link-local addresses, except those in AllowedPrivateAddresses. Off by default, so webhooks and tar1090 on your own network work.",
@@ -3478,6 +3482,20 @@
         "Webhook",
         "Mastodon"
       ]
+    },
+    "RecordingSettings": {
+      "properties": {
+        "KeepMegabytes": {
+          "type": "integer",
+          "maximum": 2000,
+          "minimum": 0,
+          "description": "How many megabytes of raw lines to keep in the recording folder, beside the config file, for replay. The oldest are deleted above this. 0 is off, and nothing is recorded. Lines are real radio traffic, readable by the account that runs the program only. Recording pauses while the disk has less than 1 GiB free.",
+          "default": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "RecordingSettings is the recording of raw lines."
     },
     "RedactStep": {
       "properties": {
