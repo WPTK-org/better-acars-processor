@@ -1391,9 +1391,12 @@ def check_apply(h):
                 h.check(area, "the held value is still in its box, marked, while the notice shows", until(page, "document.querySelectorAll('.ui-editor').length === 1 && !!document.querySelector('.ui-editor input[aria-invalid=true]')", 5000))
                 box.fill(original_text)
                 box.blur()
-                until(page, "document.querySelectorAll('.p-notes .notice').length === 0", 6000)
-                h.check(area, "clearing the held value takes the notice away by itself and draws the editor from the new config",
-                        page.locator(".p-notes .notice").count() == 0 and page.get_by_label("Text at least (characters)", exact=True).input_value() == original_text and page.locator(".ui-step").count() == wanted + 2,
+                # The value was made in an editor drawn before the other tab's Apply: it is not sent (its step may be another
+                # step now), the page says so, and the editor is drawn from the new config.
+                said = appears(in_main(page, "The running config changed, so this was not saved: Text at least (characters) in step 1."), 8000)
+                until(page, "document.querySelectorAll('.ui-step').length === %d" % (wanted + 2), 6000)
+                h.check(area, "clearing the held value after another tab's Apply is not sent: the page says the running config changed and draws the editor from the new config",
+                        said and page.get_by_label("Text at least (characters)", exact=True).input_value() == original_text and page.locator(".ui-step").count() == wanted + 2,
                         page.locator(".p-notes").inner_text() + " | " + str(page.locator(".ui-step").count()))
 
                 # The same, and the held value is corrected to another valid one: it is queued before the editor is drawn
@@ -1422,13 +1425,13 @@ def check_apply(h):
                 }""")
                 box.fill(typed)
                 box.blur()
-                until(page, "document.querySelectorAll('.p-notes .notice').length === 0", 8000)
+                said = appears(in_main(page, "The running config changed, so this was not saved: Text at least (characters) in step 1."), 8000)
                 at_send = page.evaluate("window.__boxAtSend")
-                h.check(area, "the corrected value is still in its box when it is sent: the editor is not drawn again first", at_send == [typed], str(at_send))
-                written = poll(lambda: ('"MinTextLength": %s' % typed) in json.dumps((ctx.request.get(other.base + "/api/config").json().get("draft") or {}).get("file", {})), 8)
-                h.check(area, "a held value corrected to another valid one after another tab's Apply is written, and the editor shows what was typed",
-                        status in (200, 202) and told and written and page.get_by_label("Text at least (characters)", exact=True).input_value() == typed and page.locator(".p-notes .notice").count() == 0,
-                        "apply %s, notice %s, written %s, box %s" % (status, told, written, page.get_by_label("Text at least (characters)", exact=True).input_value()))
+                h.check(area, "a value corrected after another tab's Apply is not sent at all: it was made under the config that was running before", at_send == [], str(at_send))
+                written = poll(lambda: ('"MinTextLength": %s' % typed) in json.dumps((ctx.request.get(other.base + "/api/config").json().get("draft") or {}).get("file", {})), 3)
+                h.check(area, "and it is in no draft, the page says so, and the editor shows the new config",
+                        status in (200, 202) and told and said and not written and page.get_by_label("Text at least (characters)", exact=True).input_value() == original_text,
+                        "apply %s, notice %s, said %s, written %s, box %s" % (status, told, said, written, page.get_by_label("Text at least (characters)", exact=True).input_value()))
 
                 # Focus in a field stays there when another tab's draft arrives.
                 page.get_by_label("Text at least (characters)", exact=True).focus()
@@ -1711,6 +1714,10 @@ def pipeline_keys(h, size):
             box = page.get_by_label("Webhook address", exact=True)
             box.fill("${MADE_UP_VAR}")
             box.blur()
+            # The refusal asks for the password (the dialog's own check is check_password); cancelled, it stands under the box.
+            ok("a refused reference opens the password dialog", appears(page.locator("dialog.ui-password"), 6000))
+            page.keyboard.press("Escape")
+            ok("Escape cancels the password dialog", poll(lambda: page.locator("dialog.ui-password").count() == 0, 5))
             error = page.locator(".ui-editor .field-error")
             shown = appears(error, 6000)
             text = error.first.inner_text() if shown else ""
@@ -4314,6 +4321,452 @@ def check_api(h):
             got = body["counts"]["received"]
             time.sleep(0.2)
         h.check(area, "the made-up messages with markup in their text were received", got >= len(XSS_TEXTS), str(got))
+    check_source_connecting(h)
+
+
+# Windows: with this option set on a listening socket before bind and listen, the system does not complete a handshake
+# until the program calls accept(), so a dial waits (a probe dial with a 1 s timeout times out, a patient dial was still
+# pending after 8 s, and it connected in 0.02 s when accept() was called: measured on Windows 11). Without it, a dial to a
+# listener whose queue is full is refused after about 2 s there, which is too short to look at. Not in the socket module.
+SO_CONDITIONAL_ACCEPT = 0x3002
+
+
+def check_source_connecting(h):
+    """A source whose first attempt is under way says "connecting", the top bar says so at once, and nothing is drawn as
+    down until the attempt has ended. The listener is set up first, so that a dial to it is held, and only then does a
+    second program start and read ACARS from it: its first dial is the held one. The check then lets the dial through
+    and waits for "connected"."""
+    area = "api"
+    port = free_port()
+    # One source only. The made-up config's other sources are really up or down, and the bar draws their words and
+    # marks beside this one's: a source that is really not connected would be taken for this one's alert.
+    text = EMPTY_CONFIG.replace("Transport: udp-listen", "Transport: tcp").replace("Port: 5550 # swapped by check.py", f"Port: {port}")
+    if f"Port: {port}" not in text or "Transport: tcp" not in text:
+        raise RuntimeError("the made-up empty config no longer reads as this check expects")
+    windows = sys.platform == "win32"
+    other = None
+    held = []
+    server = socket.socket()
+    try:
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if windows:
+            server.setsockopt(socket.SOL_SOCKET, SO_CONDITIONAL_ACCEPT, 1)
+        server.bind(("127.0.0.1", port))
+        if windows:
+            server.listen(5)
+        else:
+            # The kernel's queue alone completes a handshake, so nothing accepts. With the queue full, the kernel drops the
+            # next SYN and the dial waits.
+            server.listen(1)
+            for _ in range(100):
+                filler = socket.socket()
+                filler.settimeout(0.3)
+                try:
+                    filler.connect(("127.0.0.1", port))
+                except OSError:
+                    filler.close()
+                    break
+                held.append(filler)
+        # One probe dial decides whether a dial can be held: only a timeout is a held dial.
+        probe = socket.socket()
+        probe.settimeout(1.0)
+        try:
+            probe.connect(("127.0.0.1", port))
+            verdict = "the dial was completed at once"
+        except (socket.timeout, TimeoutError):
+            verdict = None
+        except ConnectionRefusedError:
+            verdict = "the dial was refused"
+        except OSError as err:
+            verdict = f"the dial failed: {err!r}"
+        finally:
+            probe.close()
+        h.check(area, "a dial to the listener can be held", verdict is None, verdict or "")
+        if verdict is not None:
+            return
+        other = second_harness(h, "source-connecting", text, listening=False)
+        with other.context() as (ctx, _):
+            page = ctx.new_page()
+            page.goto(other.base + "/pipeline")
+            bar = page.locator(".ui-topbar-status")
+            bar.wait_for()
+            states, connecting_seen, wrong, alerted = [], [], [], []
+            ended = False
+
+            def state_now():
+                _, body = other.api(ctx, "/api/status")
+                return next(s["state"] for s in body["sources"] if s["key"] == "ACARS")
+
+            def alert_drawn():
+                return bar.locator(".ui-bad").count() > 0 or bar.locator("use[href$='#i-alert']").count() > 0
+
+            def look():
+                nonlocal ended
+                before = state_now()
+                said = bar.inner_text()
+                drawn = alert_drawn()
+                after = state_now()
+                if before == "connecting" and after == "connecting":
+                    # The page may be a poll behind the status, so only a bar that says "connecting" counts as a sample.
+                    # The alert mark is only wrong before the first attempt has ended: a retry may draw it.
+                    if "ACARS not connected" in said or (drawn and not ended):
+                        wrong.append(said)
+                    elif said.strip().endswith("ACARS connecting"):
+                        connecting_seen.append(said)
+                # An attempt has ended once the state is connected or disconnected; a state from before the dial began is not that.
+                if before in ("connected", "disconnected"):
+                    ended = True
+                if drawn and not ended:
+                    alerted.append(said)
+                states.append(before)
+                return before
+
+            # The first dial is held: the status says connecting, and the bar must say so, in the neutral mark.
+            poll(lambda: look() == "connecting" and len(connecting_seen) >= 3, 15)
+            h.check(area, "the status said 'connecting' while the first dial was held", "connecting" in states, str(states[-5:]))
+            h.check(area, "the top bar said 'ACARS connecting' while the status said connecting", len(connecting_seen) >= 1, f"{len(connecting_seen)} samples, bar {bar.inner_text()!r}")
+            h.check(area, "the top bar never said 'not connected' nor drew the alert mark while the status said 'connecting'", not wrong and not alerted, str(wrong + alerted))
+
+            # Let the dial through. On Windows the pending dial completes at accept(). Elsewhere the queue is emptied and the
+            # dial completes at the kernel's next SYN retransmission, which can be several seconds on (up to 15 s allowed).
+            server.settimeout(0.2)
+
+            def let_through():
+                try:
+                    held.append(server.accept()[0])
+                except OSError:
+                    pass
+                return look() == "connected"
+
+            poll(let_through, 5 if windows else 15)
+            api_said = time.time()
+            bar_said = poll(lambda: re.search(r"\bACARS(, VDL2)? connected", bar.inner_text()) is not None, 3)
+            h.check(area, "the program's source connected once its listener took the dial", bool(states) and states[-1] == "connected", str(states[-5:]))
+            h.check(area, "the top bar says ACARS is connected within 3 s of the status saying so", bar_said, f"{bar.inner_text()!r} after {time.time() - api_said:.1f} s")
+    finally:
+        for sock in held:
+            sock.close()
+        server.close()
+        if other is not None:
+            other.program.stop()
+
+
+DIALOG_CONFIG = EMPTY_CONFIG + """Steps:
+  - Send:
+      JSONLines:
+        Path: ./out.jsonl
+  - Send:
+      Webhook:
+        URL: http://127.0.0.1:9/hook
+  - Filter:
+      LLM:
+        URL: http://127.0.0.1:9/v1
+        Model: made-up-model
+        UserPrompt: Is the message about a made-up topic?
+"""
+# Made-up files that exist already in the config folder of the program: a path that names one asks for the password.
+DIALOG_FILES = {"existing.jsonl": "made-up line\n", "taken.jsonl": "made-up line\n"}
+BASE_CONFIG = EMPTY_CONFIG + """Steps:
+  - Filter:
+      Builtin:
+        HasText: true
+  - Send:
+      JSONLines:
+        Path: ./out.jsonl
+  - Send:
+      Webhook:
+        URL: http://127.0.0.1:9/hook
+"""
+NOT_THE_PASSWORD = "not the made-up password"  # a wrong password, typed into the dialog
+REFERENCE_SENTENCE = "This value is read from an environment variable or a file when the program runs. Enter your password to save it, or enter the value itself."
+EXISTS_SENTENCE = "That file exists already. Enter your password to write to it, or choose a new name."
+# What the page says of a refusal the check provokes: 422 for a reference or a file, 403 for a wrong password.
+PASSWORD_REFUSALS = {"/api/draft/ops": {403, 422}}
+
+
+def password_dialog(page):
+    return page.locator("dialog.ui-password")
+
+
+def ask_for_reference(h, area, page, label, value, tag):
+    """Types a reference into the Webhook address box of the open step and leaves the box. True when the dialog opens."""
+    box = page.get_by_label("Webhook address", exact=True)
+    if not box.is_visible():
+        # The address is a stored secret: its box is behind Replace until it is opened.
+        page.get_by_role("button", name="Replace").click()
+    box.fill(value)
+    page.keyboard.press("Tab")
+    return need(h, area, f"{label}: {tag}: a reference opens the password dialog", password_dialog(page))
+
+
+def check_password(h):
+    """The password dialog of the forms. A program of its own has a JSON Lines step, a webhook and a language model step, and
+    two files that exist already. A reference, a file that exists and a key file ask for the password; a wrong one is said
+    in the dialog; a file that was confirmed stays confirmed in its draft; the Settings page asks too. Another program
+    shows that a value typed before another tab applied a different config is not written to a step that took its number."""
+    area = "password"
+    other = None
+    try:
+        other = second_harness(h, "password", DIALOG_CONFIG, files=DIALOG_FILES, listening=False)
+        draft = other.program.folder / "config.draft.yaml"
+        # 1. The dialog in every theme and size, with focus kept inside it, and 320 px.
+        with other.visit(area, "/pipeline", "password-dialog") as opened:
+            for o in opened:
+                o.page.locator(".ui-steps .ui-step").first.wait_for()
+                open_llm_step(o.page, o.phone, 2)
+                if not ask_for_reference(h, area, o.page, o.label, "${MADE_UP_NAME}", "dialog"):
+                    continue
+                dlg = password_dialog(o.page)
+                text = dlg.inner_text()
+                o.check("the dialog says Enter your password, then the program's sentence, then the setting", text.index("Enter your password") < text.index(REFERENCE_SENTENCE) < text.index("Webhook address in step 2"), text)
+                o.check("a label above the box, a Save button and a Cancel button", dlg.get_by_label("Password", exact=True).is_visible() and dlg.get_by_role("button", name="Save").is_visible() and dlg.get_by_role("button", name="Cancel").is_visible())
+                inside = o.page.evaluate("document.activeElement.type === 'password' && !!document.activeElement.closest('dialog.ui-password')")
+                o.check("focus is in the password box", inside)
+                # The box, Cancel and Save: six presses are two full turns. Focus is in the dialog or on the document, never behind it.
+                held = []
+                for _ in range(6):
+                    o.page.keyboard.press("Tab")
+                    held.append(o.page.evaluate("document.activeElement === document.body || !!document.activeElement.closest('dialog.ui-password')"))
+                o.check("Tab never reaches the page behind the dialog", all(held), str(held))
+                h.audit(area, o.page, o.watch, o.label + " with the dialog open", o.phone, errors_before=len(o.watch.console))
+                h.shot(o.page, f"password-dialog-{o.theme}-{o.size}")
+                o.page.keyboard.press("Escape")
+        with other.context(size=(320, 640)) as (ctx, watch):
+            page = ctx.new_page()
+            page.goto(other.base + "/pipeline")
+            page.locator(".ui-steps .ui-step").first.wait_for()
+            open_llm_step(page, True, 2)
+            if ask_for_reference(h, area, page, "320 px", "${MADE_UP_NAME}", "dialog"):
+                over = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+                inside = page.evaluate("(() => { const r = document.querySelector('dialog.ui-password').getBoundingClientRect(); return r.left >= 0 && r.right <= window.innerWidth; })()")
+                h.check(area, "320 px: the dialog fits and nothing scrolls sideways", over <= 1 and inside, f"{over}px")
+                h.shot(page, "password-dialog-320")
+        # 1b. The walk at phone size, on a program of its own: cancel, a wrong password, the right one.
+        phone = None
+        try:
+            phone = second_harness(h, "password-phone", DIALOG_CONFIG, files=DIALOG_FILES, listening=False)
+            phone_draft = phone.program.folder / "config.draft.yaml"
+            with phone.context(size=(375, 700)) as (ctx, watch):
+                page = ctx.new_page()
+                page.goto(phone.base + "/pipeline")
+                page.locator(".ui-steps .ui-step").first.wait_for()
+                open_llm_step(page, True, 2)
+                if ask_for_reference(h, area, page, "phone", "${MADE_UP_PHONE}", "phone"):
+                    password_dialog(page).get_by_role("button", name="Cancel").click()
+                    h.check(area, "phone: Cancel closes the dialog, nothing is written, the sentence is under the setting", poll(lambda: password_dialog(page).count() == 0, 5) and not phone_draft.exists() and appears(in_main(page, REFERENCE_SENTENCE), 4000))
+                if ask_for_reference(h, area, page, "phone", "${MADE_UP_PHONE2}", "phone again"):
+                    password_dialog(page).get_by_label("Password", exact=True).fill(NOT_THE_PASSWORD)
+                    page.keyboard.press("Enter")
+                    h.check(area, "phone: a wrong password says so in the dialog", appears(password_dialog(page).get_by_text("That is not the password."), 8000))
+                    password_dialog(page).get_by_label("Password", exact=True).fill(PASSWORD)
+                    password_dialog(page).get_by_role("button", name="Save").click()
+                    h.check(area, "phone: the right password saves", poll(lambda: password_dialog(page).count() == 0, 8) and file_has(phone_draft, "MADE_UP_PHONE2"))
+        finally:
+            if phone:
+                phone.program.stop()
+        # 2. The walk, in light on a desktop: cancel, a wrong password, the right one, an empty box.
+        with other.context("light", "desktop") as (ctx, watch):
+            page = ctx.new_page()
+            page.goto(other.base + "/pipeline")
+            page.locator(".ui-steps .ui-step").first.wait_for()
+            page.evaluate("document.addEventListener('focusin', (e) => { if (!e.target.closest('dialog')) window.__last = e.target; })")
+            open_llm_step(page, False, 2)
+            if ask_for_reference(h, area, page, "desktop", "${MADE_UP_NAME}", "first"):
+                dlg = password_dialog(page)
+                dlg.get_by_label("Password", exact=True).fill("typed and then cancelled")
+                dlg.get_by_role("button", name="Cancel").click()
+                h.check(area, "Cancel closes the dialog", poll(lambda: password_dialog(page).count() == 0, 5))
+                box = page.get_by_label("Webhook address", exact=True)
+                h.check(area, "Cancel leaves the typed text in its box", box.input_value() == "${MADE_UP_NAME}")
+                h.check(area, "and the program's sentence is under the setting", appears(in_main(page, REFERENCE_SENTENCE), 4000))
+                h.check(area, "focus goes back to the control that had it", page.evaluate("document.activeElement === window.__last"))
+                h.check(area, "nothing was written", not draft.exists())
+            if ask_for_reference(h, area, page, "desktop", "${MADE_UP_NAME2}", "second"):
+                dlg = password_dialog(page)
+                # Save with an empty box says so and stays.
+                dlg.get_by_role("button", name="Save").click()
+                h.check(area, "an empty box does not save and says what to enter", appears(dlg.get_by_text("Enter your password.", exact=True), 3000) and dlg.get_by_label("Password", exact=True).get_attribute("aria-invalid") == "true")
+                dlg.get_by_label("Password", exact=True).fill(NOT_THE_PASSWORD)
+                page.keyboard.press("Enter")
+                again = password_dialog(page).get_by_text("That is not the password.")
+                h.check(area, "a wrong password says so in the dialog, which asks again", appears(again, 8000) and password_dialog(page).get_by_label("Password", exact=True).get_attribute("aria-invalid") == "true")
+                h.check(area, "and nothing was written", not draft.exists())
+                password_dialog(page).get_by_label("Password", exact=True).fill(PASSWORD)
+                password_dialog(page).get_by_role("button", name="Save").click()
+                h.check(area, "the right password closes the dialog", poll(lambda: password_dialog(page).count() == 0, 8))
+                h.check(area, "and the draft holds the reference", file_has(draft, "MADE_UP_NAME2"))
+                h.check(area, "the sentence under the setting is gone", poll(lambda: in_main(page, REFERENCE_SENTENCE).count() == 0, 4))
+            # 3. A JSON Lines file that exists: asks, saves with the password; the next edit of the draft asks for nothing;
+            # a second existing file asks again.
+            open_llm_step(page, False, 1)
+            file_box = page.get_by_label("File", exact=True)
+            file_box.fill("existing.jsonl")
+            page.keyboard.press("Tab")
+            if need(h, area, "a JSON Lines path that names an existing file opens the dialog", password_dialog(page)):
+                dlg = password_dialog(page)
+                text = dlg.inner_text()
+                h.check(area, "with the program's sentence and the setting in the form's words", EXISTS_SENTENCE in text and "File in step 1" in text, text)
+                dlg.get_by_label("Password", exact=True).fill(PASSWORD)
+                page.keyboard.press("Enter")
+                h.check(area, "with the password the file is saved", file_has(draft, "existing.jsonl") and poll(lambda: password_dialog(page).count() == 0, 8))
+            delay = page.get_by_label("Delay", exact=True)
+            delay.fill("5m")
+            page.keyboard.press("Tab")
+            asked = appears(password_dialog(page), 2500)
+            h.check(area, "the next unrelated edit of that draft is saved with no dialog", not asked and file_has(draft, "5m"))
+            file_box.fill("taken.jsonl")
+            page.keyboard.press("Tab")
+            if need(h, area, "a second existing file asks again", password_dialog(page)):
+                password_dialog(page).get_by_role("button", name="Cancel").click()
+                h.check(area, "and cancelled leaves the program's sentence under the file", appears(in_main(page, EXISTS_SENTENCE), 4000) and "taken.jsonl" not in read_settled(draft))
+            # 4. A key file of a language model step carries the hint, and setting it asks.
+            open_llm_step(page, False, 3)
+            key = page.get_by_label("Key file", exact=True)
+            said = page.evaluate("""() => {
+              const box = [...document.querySelectorAll('.ui-editor input')].find((i) => i.labels && [...i.labels].some((l) => l.textContent.trim() === 'Key file'));
+              return box ? (box.getAttribute('aria-describedby') || '').split(' ').map((id) => (document.getElementById(id) || {}).textContent || '').join(' ') : '';
+            }""")
+            h.check(area, "the key file field carries the hint that changing it asks for the password", "Changing this asks for your password." in said, said)
+            key.fill("made-up-key.txt")
+            page.keyboard.press("Tab")
+            if need(h, area, "setting a key file opens the dialog", password_dialog(page)):
+                password_dialog(page).get_by_label("Password", exact=True).fill(PASSWORD)
+                page.keyboard.press("Enter")
+                h.check(area, "and with the password the key file is in the draft", file_has(draft, "made-up-key.txt"))
+            h.check(area, "no console error but the refusals this check provoked", not own_errors(watch.console, PASSWORD_REFUSALS), "; ".join(own_errors(watch.console, PASSWORD_REFUSALS)[:3]))
+            h.check(area, "the password is in no address, storage or console line", PASSWORD not in page.url and PASSWORD not in page.evaluate("JSON.stringify([localStorage, sessionStorage])") and not any(PASSWORD in m for m in watch.console))
+    finally:
+        if other:
+            other.program.stop()
+    # 5. Settings: turning the database on when its file exists asks, and saves with the password.
+    settings = None
+    try:
+        settings = second_harness(h, "password-settings", EMPTY_CONFIG, files={"messages.db": "made-up, not a database\n"}, listening=False)
+        draft = settings.program.folder / "config.draft.yaml"
+        with settings.context("light", "desktop") as (ctx, watch):
+            page = ctx.new_page()
+            page.goto(settings.base + "/settings")
+            page.get_by_role("heading", name="Settings", exact=True).wait_for()
+            switch = page.get_by_role("switch", name="Save messages")
+            switch.click()
+            if need(h, "password", "turning the database on when its file exists opens the dialog", password_dialog(page)):
+                password_dialog(page).get_by_role("button", name="Cancel").click()
+                h.check(area, "Cancel leaves the switch off, shows the sentence under it and writes no draft", poll(lambda: password_dialog(page).count() == 0, 5) and not switch.is_checked() and appears(in_main(page, EXISTS_SENTENCE), 4000) and not draft.exists())
+                switch.click()
+            if need(h, "password", "turning the database on again opens the dialog", password_dialog(page)):
+                text = password_dialog(page).inner_text()
+                h.check(area, "with the program's sentence and the setting the program names, in the form's words", EXISTS_SENTENCE in text and "Database file" in text, text)
+                password_dialog(page).get_by_label("Password", exact=True).fill(PASSWORD)
+                page.keyboard.press("Enter")
+                h.check(area, "with the password the database is turned on in the draft", file_has(draft, "Enabled: true"))
+            h.shot(page, "password-settings")
+    finally:
+        if settings:
+            settings.program.stop()
+    # 6. A value typed before another tab applied a changed config is not written to the step that took its number, and
+    # the page says so by itself: "Apply again" is not left on screen for a change that will never be sent.
+    check_password_base(h, area)
+    check_stale_forms(h, area)
+
+
+def check_password_base(h, area):
+    """A value typed in a tab that is behind: nothing carrying it is sent, and the page says so once, by itself. The path
+    behind a press of Apply again before the page has learned of the new config is the write queue's, and is tested there
+    (web/test/opqueue.test.mjs): the program refuses that request for its revision."""
+    how = "a tab that is behind"
+    base = None
+    try:
+        base = second_harness(h, "password-base", BASE_CONFIG, listening=False)
+        draft = base.program.folder / "config.draft.yaml"
+        typed = "http://127.0.0.1:9/typed-in-a-tab-that-is-behind"
+        with base.context("light", "desktop") as (ctx_a, watch_a), base.context("light", "desktop") as (ctx_b, _):
+            page = ctx_a.new_page()
+            page.goto(base.base + "/pipeline")
+            page.locator(".ui-steps .ui-step").first.wait_for()
+            open_llm_step(page, False, 3)
+            box = page.get_by_label("Webhook address", exact=True)
+            page.get_by_role("button", name="Replace").click()  # the address is a stored secret: its box is behind Replace
+            # The program does not get this tab's write: the change waits for "Apply again" under the running config it was made under.
+            page.route("**/api/draft/ops", lambda route: route.abort("connectionrefused"))
+            box.fill(typed)
+            page.keyboard.press("Tab")
+            again = page.get_by_role("button", name="Apply again")
+            h.check(area, f"{how}: a change the program did not get waits for Apply again", appears(again, 8000))
+            page.unroute("**/api/draft/ops")
+            sent = []
+            page.on("request", lambda r: sent.append(r.post_data or "") if r.method == "POST" and "/api/draft/ops" in r.url else None)
+            _, config = base.api(ctx_b, "/api/config")
+            running = config["running"]["rev"]
+            moved = ctx_b.request.post(base.base + "/api/draft/ops", data={"rev": running, "ops": [{"op": "moveStep", "from": 2, "to": 0}]})
+            status = 0
+            if moved.status == 200:
+                _, config = base.api(ctx_b, "/api/config")
+                status = ctx_b.request.post(base.base + "/api/apply", data={"rev": config["draft"]["rev"]}).status
+            h.check(area, "the other tab applies a draft that moves the webhook to the front", moved.status == 200 and status in (200, 202), f"{moved.status} {status}")
+            changed = poll(lambda: base.api(ctx_b, "/api/config")[1]["running"]["rev"] != running, 20)
+            h.check(area, "the running config changed", changed)
+            notice = in_main(page, "The running config changed, so this was not saved: Webhook address in step 3.")
+            h.check(area, f"{how}: the first tab says the change was not saved, with the setting and the step", appears(notice, 10000))
+            page.wait_for_timeout(800)
+            h.check(area, f"{how}: the notice is on the page once", notice.count() == 1, str(notice.count()))
+            again = page.get_by_role("button", name="Apply again")
+            h.check(area, f"{how}: Apply again is not left on screen for a change that will never be sent", not any(b.is_visible() for b in again.all()), f"{again.count()} buttons")
+            h.check(area, f"{how}: no request of the first tab carried the typed address", not any(typed in body for body in sent), f"{len(sent)} requests")
+            h.check(area, f"{how}: the typed address is in no draft and in no step of the running config", typed not in read_settled(draft) and typed not in read_settled(base.program.folder / "config.yaml"))
+    finally:
+        if base:
+            base.program.stop()
+
+
+def check_stale_forms(h, area):
+    """A setting typed before another tab applied is not sent after it, and a time zone picked after this tab's own Apply
+    reaches the draft (the page's idea of the running config follows its own Apply)."""
+    base = None
+    try:
+        base = second_harness(h, "password-stale", BASE_CONFIG, listening=False)
+        queue_marker = "48151"
+        with base.context("light", "desktop") as (ctx_a, _), base.context("light", "desktop") as (ctx_b, _):
+            settings = ctx_a.new_page()
+            settings.goto(base.base + "/settings")
+            settings.wait_for_selector("#set-access")
+            queue = settings.get_by_label("Messages queued")
+            sent = []
+            settings.on("request", lambda r: sent.append(r.post_data or "") if r.method == "POST" and "/api/draft/ops" in r.url else None)
+            # The program does not get the first write: the Settings value waits.
+            settings.route("**/api/draft/ops", lambda route: route.abort("connectionrefused"))
+            queue.fill(queue_marker)
+            queue.blur()
+            poll(lambda: settings.get_by_role("button", name="Apply again").count() > 0, 8)
+            settings.unroute("**/api/draft/ops")
+            sent.clear()
+            _, config = base.api(ctx_b, "/api/config")
+            running = config["running"]["rev"]
+            moved = ctx_b.request.post(base.base + "/api/draft/ops", data={"rev": running, "ops": [{"op": "moveStep", "from": 2, "to": 0}]})
+            status = 0
+            if moved.status == 200:
+                _, config = base.api(ctx_b, "/api/config")
+                status = ctx_b.request.post(base.base + "/api/apply", data={"rev": config["draft"]["rev"]}).status
+            h.check(area, "stale forms: the other tab applies a draft", moved.status == 200 and status in (200, 202), f"{moved.status} {status}")
+            h.check(area, "stale forms: the running config changed", poll(lambda: base.api(ctx_b, "/api/config")[1]["running"]["rev"] != running, 20))
+            settings.wait_for_timeout(3000)  # the event reaches the tab
+            h.check(area, "stale forms: no request carried the setting typed before the other tab applied", not any(queue_marker in body for body in sent), " | ".join(b[:150] for b in sent))
+            # The time zone: picked, applied from this very tab, picked again; the second pick is made under the new running config.
+            settings.reload()
+            settings.wait_for_selector("#set-time")
+            changes = lambda: [c.get("to") for c in (draft_changes(base, ctx_b) or []) if c["path"] == ["ACARSProcessorSettings", "Timezone"]]
+            settings.get_by_label("Filter zones").fill("chicago")
+            settings.get_by_role("radio", name=re.compile(r"Chicago")).check()
+            h.check(area, "zone: the first pick reaches the draft", poll(lambda: changes() == ["America/Chicago"], 10), str(changes()))
+            applied = settings.evaluate("""async () => { const m = await import('/assets/js/api.js'); const c = await m.api.config(); return await m.api.apply(c.draft.rev); }""")
+            h.check(area, "zone: Apply takes the draft", bool(applied and applied.get("apply")), str(applied))
+            h.check(area, "zone: the program runs in the new zone", poll(lambda: base.api(ctx_b, "/api/status")[1].get("timezone") == "America/Chicago", 40))
+            settings.get_by_label("Filter zones").fill("tokyo")
+            settings.get_by_role("radio", name=re.compile(r"Tokyo")).check()
+            h.check(area, "zone: a second pick in the same tab reaches the draft", poll(lambda: changes() == ["Asia/Tokyo"], 10), str(changes()))
+            h.check(area, "zone: the page does not say the running config changed", settings.get_by_text("The running config changed").count() == 0)
+    finally:
+        if base:
+            base.program.stop()
 
 
 def refusal(status, code):
@@ -4434,6 +4887,7 @@ PAGE_CHECKS = {
     "messages": check_messages,
     "llm": check_llm,
     "settings": check_settings,
+    "password": check_password,
     "refused": check_refused,
     "offline": check_offline,
 }

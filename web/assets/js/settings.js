@@ -8,11 +8,13 @@
 // for "Apply again".
 
 import { api } from "./api.js";
+import { pathInfo } from "./draftmodel.js";
 import { createWriter } from "./opqueue.js";
 import { addressedGroup, buildSettings, choiceValue, crossChecks, dependencies, itemEdited, newReceiver, serialReads, startRows, valueInForce, zoneText } from "./settingsmodel.js";
 import { ready } from "./shell.js";
 import { conditions, fill, loadLabels } from "./store.js";
 import { announce, h, icon, notice, setZone, skeletonRows, skeletonText, timeEl } from "./ui/core.js";
+import { askPassword } from "./ui/password.js";
 import { accessGroup, group, programGroups, refreshSources, startGroup, themeChoice } from "./ui/settings.js";
 
 const shell = await ready;
@@ -44,10 +46,16 @@ const held = new Map(); // dotted path -> sentence: a typed value that is not va
 const fromProgram = new Map(); // dotted path -> sentence from the program for the last refused change
 const shown = new Set(); // dotted paths that carry a sentence of a check across settings
 const stale = new Set(); // dotted paths of items to draw again when focus leaves them
+const drawnRev = new Map(); // item path -> the running config's rev the item's form was drawn from: what is typed in it was made under that rev
 let owed = false; // the whole page is to be drawn again when the person is done typing
 let drawnWith = { status: false, readonly: "" }; // what the page was drawn from, for what the program says about itself
 
 const dot = (path) => path.join(".");
+/** The running rev the form of the setting at `path` was drawn from (a list item such as a receiver is addressed by its place in the list). */
+const baseOf = (path) => {
+  const item = itemFor(path);
+  return (item && drawnRev.get(item.path)) || cfg.running.rev;
+};
 const status = () => store.getState().status;
 const offline = () => !store.getState().answering;
 const readonlyReason = () => {
@@ -68,6 +76,9 @@ const typing = () => !!ui && (ui.fields.contains(document.activeElement) || held
 const writer = createWriter({
   api: (rev, ops, opts) => api.draftOps(rev, ops, opts),
   rev: currentRev,
+  base: () => cfg.running.rev,
+  describe: (op) => (Array.isArray(op.path) ? pathInfo(schema, labels, op.path).label : ""),
+  confirm: ({ message, path, wrong }) => askPassword({ text: message, setting: path ? pathInfo(schema, labels, path).label : "", wrong, words: (labels.writes || {}).password }),
   view: () => ({ steps: [], byId: {}, byRunningId: {} }), // nothing here is addressed by a step's id
   offline,
   readonly: readonlyReason,
@@ -80,9 +91,16 @@ const writer = createWriter({
     drawNotes();
     if (!writer.working && (owed || stale.size)) setTimeout(settle, 0);
   },
-  fieldError(step, path, text) {
+  fieldError(step, path, text, op) {
     fromProgram.set(dot(path), text);
     wraps.get(dot(path))?.setError?.(text);
+    // The sentence stands under another setting (the file a switch would write to). The control of the refused change
+    // goes back to what is saved: left as the person set it, it would read as saved, and the next click would undo
+    // a change that was never made.
+    if (op && Array.isArray(op.path) && dot(op.path) !== dot(path)) {
+      const item = itemFor(op.path);
+      if (item) redrawItem(item, true);
+    }
   },
   yamlError() {},
   hold(paths, on) {
@@ -140,7 +158,7 @@ function onOps(e) {
   const moved = !!field.sendsto && JSON.stringify(value) !== JSON.stringify(field.value);
   // Only a secret that is stored (shown as "Set") has to be entered again, and not the one being typed now.
   const stored = moved ? blockSecrets(field).filter((p) => dot(p) !== key) : [];
-  writer.change(ops, { secret, field: { path: field.path, sendsto: !!field.sendsto, moved, stored } });
+  writer.change(ops, { secret, base: baseOf(field.path), field: { path: field.path, sendsto: !!field.sendsto, moved, stored } });
 }
 
 /** Focus goes into a setting only when it was in it or nowhere: a person who moved on is not pulled back. */
@@ -160,7 +178,7 @@ function onSecret(e) {
   const { field, filled, ops } = e.detail;
   if (filled) return;
   // A secret that was entered again for a held change never went out; one that did is taken back.
-  if (!writer.secretCleared(field.path) && ops) writer.edit(ops, { immediate: true });
+  if (!writer.secretCleared(field.path) && ops) writer.edit(ops, { immediate: true, base: baseOf(field.path) });
 }
 
 /**
@@ -168,7 +186,7 @@ function onSecret(e) {
  * the button that was pressed is in it) and the words are said; when they did not, the box stays as it is and the notice speaks.
  */
 async function runNow(ops, path, words) {
-  const ok = await writer.run(ops);
+  const ok = await writer.run(ops, { base: baseOf(path) });
   if (!ok || writer.failure) return;
   const item = itemFor(path);
   if (item && stale.has(item.path)) redrawItem(item, true);
@@ -342,6 +360,7 @@ function redrawItem(item, focus, next) {
   if (!el) return;
   if (part.zone) ui.zone = part.zone;
   old.replaceWith(el);
+  drawnRev.set(item.path, cfg.running.rev);
   stale.delete(item.path);
   applyDependencies();
   if (focus && had) focusIn(el);
@@ -367,6 +386,7 @@ function afterWrite(ops) {
     if (item.kind === "zone" && wrap && wrap.refreshState && fresh) {
       // The list keeps its place and its filter; only the lines that say draft and running are made again.
       wrap.refreshState(fresh.zone);
+      drawnRev.set(item.path, cfg.running.rev);
       announce(fresh.zone.changed ? fill(W().zone.announceDraft, { zone: zoneText(fresh.zone.value) }) : W().zone.announceBack);
       continue;
     }
@@ -385,7 +405,10 @@ function refresh() {
   for (const g of next.groups) {
     for (const item of g.items) {
       const wrap = wraps.get(item.path);
-      if (item.kind === "zone" && wrap && wrap.refreshState) wrap.refreshState(item.zone); // the list keeps its place and its filter
+      if (item.kind === "zone" && wrap && wrap.refreshState) {
+        wrap.refreshState(item.zone); // the list keeps its place and its filter
+        drawnRev.set(item.path, cfg.running.rev);
+      }
       else if (touched(item)) stale.add(item.path);
       else redrawItem(item, false, next);
     }
@@ -509,6 +532,8 @@ function draw() {
   setModel(makeModel());
   wraps.clear();
   stale.clear();
+  drawnRev.clear();
+  for (const g of model.groups) for (const i of g.items) drawnRev.set(i.path, cfg.running.rev);
   const parts = [];
   const device = themeChoice(labels);
   if (device) parts.push({ id: "device", title: W().device.title, el: group("device", W().device.title, device) });
@@ -607,7 +632,10 @@ async function read() {
   }
   pageFailure = "";
   retry = false;
+  const rebased = !!cfg && cfg.running.rev !== next.running.rev;
   cfg = next;
+  // Another running config: what waited for "Apply again" under the old one is dropped, and the page says so.
+  if (rebased) writer.rebased();
   access = nextAccess;
   accessProblem = access ? "" : problem;
   if (ui && ui.access && access) ui.access.update(access);

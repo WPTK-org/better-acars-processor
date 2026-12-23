@@ -92,6 +92,13 @@ type Host struct {
 	// The records of every run, and the streams that follow the Host.
 	records *RecordStore
 	hub     *eventHub
+	// news is what the Host has not yet published of its sources and of its own
+	// changes.
+	news sourceNews
+	// pubMu makes reading the status and sending it one step; lastPublished is
+	// what was sent last, under it.
+	pubMu         sync.Mutex
+	lastPublished []byte
 
 	// The draft, the probe of the config folder and what goes with them.
 	files configFiles
@@ -128,7 +135,9 @@ type Host struct {
 // NewHost makes a Host that serves nothing yet.
 func NewHost(opts HostOptions) *Host {
 	life, stop := context.WithCancel(context.Background())
-	return &Host{opts: opts, state: RunStopped, records: NewRecordStore(time.Now()), hub: newEventHub(), rawLines: NewLines(), lifeCtx: life, stopSignal: stop}
+	h := &Host{opts: opts, state: RunStopped, records: NewRecordStore(time.Now()), hub: newEventHub(), rawLines: NewLines(), lifeCtx: life, stopSignal: stop}
+	h.watchSources()
+	return h
 }
 
 // run is the current Runner, nil while none is up.
@@ -214,6 +223,7 @@ func (h *Host) Close() {
 	// Before the server, so that nothing is left running that it started.
 	h.stopJobs()
 	h.stopSignal()
+	h.unwatchSources()
 	h.jobs.close()
 	if h.closeHTTP != nil {
 		h.closeHTTP()
