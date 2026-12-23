@@ -16,7 +16,8 @@ a text you have nothing for, and never guess a fact the message does not state.
   states it, and never guess. Write an airport as its 3 or 4 letter code, a
   runway as its number with L, R or C, and a time as HHMM, without seconds.
   Give "origin" and "destination" only when the message says which end of this
-  flight the airport is, or when an automatic report gives the two as its route
+  flight the airport is (the field after AD, DS or a leading OS is the
+  destination), or when an automatic report gives the two as its route
   (KATLKDAB, or two airports side by side in a header, comma, space or slash
   between them: origin, then destination). A lone code in a header or address,
   a ground station or an airport only being considered, such as a possible
