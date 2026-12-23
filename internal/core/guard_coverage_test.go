@@ -184,12 +184,16 @@ var connectionPatterns = []*regexp.Regexp{
 // from the last line before it that starts in the first column with a keyword
 // to the first line from it that closes in the first column.
 func declarationAt(lines []string, i int) string {
+	opens := func(line string) bool {
+		return strings.HasPrefix(line, "func ") || strings.HasPrefix(line, "var ") || strings.HasPrefix(line, "type ") || strings.HasPrefix(line, "const ")
+	}
+	closes := func(line string) bool { return strings.HasPrefix(line, "}") || strings.HasPrefix(line, ")") }
 	start := i
-	for start > 0 && !(strings.HasPrefix(lines[start], "func ") || strings.HasPrefix(lines[start], "var ") || strings.HasPrefix(lines[start], "type ") || strings.HasPrefix(lines[start], "const ")) {
+	for start > 0 && !opens(lines[start]) {
 		start--
 	}
 	end := i
-	for end < len(lines)-1 && !(strings.HasPrefix(lines[end], "}") || strings.HasPrefix(lines[end], ")")) {
+	for end < len(lines)-1 && !closes(lines[end]) {
 		end++
 	}
 	return strings.Join(lines[start:end+1], "\n")
