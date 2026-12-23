@@ -1,0 +1,34 @@
+# A made-up config for scripts/gui-check. Everything in it is invented. scripts/gui-check/check.py copies it into a
+# temporary folder and swaps the three port numbers below for free ones, so a check never takes a port that is in use.
+ACARSProcessorSettings:
+  ACARSHub:
+    ACARS:
+      Transport: udp-listen
+      Host: 127.0.0.1
+      Port: 5550 # swapped by check.py
+    VDLM2:
+      Transport: tcp-listen
+      Host: 127.0.0.1
+      Port: 5555 # swapped by check.py
+    Additional:
+      # Nothing listens here, so this source reads "Not connected". Its tag is text a page must show as text.
+      - Tag: '<img src=x onerror=alert(1)>'
+        Transport: tcp
+        Host: 127.0.0.1
+        Port: 5557 # swapped by check.py
+
+Steps:
+  - Filter:
+      Builtin:
+        HasText: true
+  - Send:
+      JSONLines:
+        Path: ./sent.jsonl
+  # Nothing is long enough to pass this, so the webhook below is never called. Its address holds a made-up secret
+  # that check.py looks for in every page and answer.
+  - Filter:
+      Builtin:
+        MinTextLength: 100000
+  - Send:
+      Webhook:
+        URL: http://127.0.0.1:9/hook/MADE-UP-SECRET-TOKEN
