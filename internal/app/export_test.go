@@ -91,3 +91,11 @@ func UseProbeEvery(d time.Duration) (restore func()) {
 	probeEvery = d
 	return func() { probeEvery = old }
 }
+
+// SetLLMTestCap sets the longest a connection test from the web page may take,
+// and returns what puts it back.
+func SetLLMTestCap(d time.Duration) (restore func()) {
+	old := llmTestCap
+	llmTestCap = d
+	return func() { llmTestCap = old }
+}

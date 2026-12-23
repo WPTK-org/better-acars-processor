@@ -168,6 +168,10 @@ func (e LLMEndpoint) azureProblems() (problems []error) {
 	if _, ok := azureClouds[a.Cloud]; !ok {
 		problems = append(problems, errors.New("Azure.Cloud is not one of china, public, usgovernment"))
 	}
+	if e.cloudClaude() && (a.Cloud == "usgovernment" || a.Cloud == "china") && a.ResourceName != "" {
+		problems = append(problems, errors.New("only the public Azure cloud is documented to serve Claude models: "+
+			"set URL in place of Azure.ResourceName if your cloud serves them"))
+	}
 	entra := a.TenantID != "" || a.ClientID != "" || a.ClientSecret != "" || a.CertificateFile != "" ||
 		a.ManagedIdentityResourceID != "" || a.FederatedTokenFile != ""
 	if _, ok := azureAuths[e.Auth]; !ok && entra {
@@ -190,6 +194,13 @@ func azureBaseURL(e LLMEndpoint) string {
 		if !ok || !azureResourceName.MatchString(e.Azure.ResourceName) {
 			return ""
 		}
+		if e.cloudClaude() {
+			// Microsoft documents it in the public cloud alone.
+			if e.Azure.Cloud != "" && e.Azure.Cloud != "public" {
+				return ""
+			}
+			return "https://" + e.Azure.ResourceName + ".services.ai.azure.com/anthropic/v1"
+		}
 		return "https://" + e.Azure.ResourceName + cloud.domain + "/openai/v1"
 	}
 	u, err := url.Parse(e.URL)
@@ -198,12 +209,14 @@ func azureBaseURL(e LLMEndpoint) string {
 	}
 	path := strings.TrimSuffix(strings.TrimRight(u.Path, "/"), "/chat/completions")
 	switch {
+	case e.cloudClaude():
+		path = azureClaudePath(path)
 	case path == "" || path == "/openai" || path == "/openai/responses" || strings.HasPrefix(path, "/openai/deployments/"):
 		path = "/openai/v1"
 	case azureProjectPath.MatchString(path):
 		path = strings.TrimSuffix(path, "/openai") + "/openai/v1"
 	}
-	// The v1 API takes no api-version.
+	// Neither API takes an api-version.
 	u.Path, u.RawPath, u.RawQuery, u.Fragment = path, "", "", ""
 	return u.String()
 }

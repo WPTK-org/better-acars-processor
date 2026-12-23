@@ -144,14 +144,6 @@ func TestVertexUnsetAuth(t *testing.T) {
 	}
 }
 
-func TestVertexRefusesClaude(t *testing.T) {
-	server := fakeGemini(t, http.StatusOK, "")
-	_, err := googleFilter(t, server.URL, "vertex", "claude-made-up", nil)
-	if err == nil || !strings.Contains(err.Error(), "not supported") || len(server.All()) != 0 {
-		t.Error(err)
-	}
-}
-
 func TestGeminiNativeRequest(t *testing.T) {
 	for _, tc := range []struct {
 		model, effort string
@@ -318,7 +310,6 @@ func TestGoogleSettingProblems(t *testing.T) {
 		"location":        {core.LLMEndpoint{Provider: "vertex", Google: core.LLMGoogle{Location: "CANARY.example/"}}, "Google.Location"},
 		"service account": {core.LLMEndpoint{Provider: "gemini", Auth: "adc", Google: core.LLMGoogle{ImpersonateServiceAccount: "CANARY"}}, "ImpersonateServiceAccount"},
 		"file on a share": {core.LLMEndpoint{Provider: "vertex", Google: core.LLMGoogle{CredentialsFile: `\\CANARY.invalid\key.json`}}, "Google.CredentialsFile"},
-		"vertex messages": {core.LLMEndpoint{Provider: "vertex", API: "messages"}, "remove API"},
 		"good": {core.LLMEndpoint{Provider: "vertex", Google: core.LLMGoogle{
 			Project: "example.com:my-project", Location: "us-central1", ImpersonateServiceAccount: "a@b.iam.gserviceaccount.com",
 		}}, ""},

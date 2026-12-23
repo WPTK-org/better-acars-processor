@@ -26,6 +26,10 @@ All notable changes to this project are recorded here. The format follows
   in with ChatGPT to use your own ChatGPT plan, and Google sign-in for Gemini
   through its native API (`Auth: signin`). `-llm-signout` ends a sign-in, and
   `-llm-test` checks every configured model.
+- The web interface's server can test a model of the saved config and sign in
+  to and out of OpenRouter, ChatGPT and Gemini. See
+  [docs/llm.md](llm.md#testing-from-the-web-page) and
+  [docs/ai-providers.md](ai-providers.md).
 - A busy or unreachable model service is tried again within `Timeout`.
 - Azure OpenAI and Microsoft Foundry: the `Azure` settings and Microsoft Entra
   ID sign-in (client secret, certificate, managed identity, workload identity
@@ -33,6 +37,10 @@ All notable changes to this project are recorded here. The format follows
   [docs/ai-azure.md](ai-azure.md). An Entra ID token is not sent to API
   Management, which takes an API key. A model's `...File` settings
   refuse network share and device paths.
+- Claude models on Microsoft Foundry (`Provider: azure`) and on Google Vertex
+  AI (`Provider: vertex`), with Anthropic's Messages API and the Azure and
+  Google sign-ins. See [Azure](ai-azure.md#claude-models) and
+  [Vertex AI](ai-google.md#claude-models).
 - Amazon Bedrock: Bedrock API keys or AWS credentials (SigV4, with profiles,
   SSO, roles and instance roles), an `AWS` settings block, the address from the
   Region, and the Converse API for Claude, Nova, Llama and others. `API` chooses
