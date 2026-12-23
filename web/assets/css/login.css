@@ -1,0 +1,12 @@
+/* The login page: one column, one form. Layout only; every colour and size is a token. */
+.login { display: grid; gap: var(--s4); max-width: 440px; margin-inline: auto; padding-block: var(--s8); }
+.login h1:focus { outline: none; } /* the heading takes focus when the view changes, for a screen reader: no ring */
+.login-form { display: grid; gap: var(--s4); }
+.login .notice, .login .empty { max-width: none; }
+.login .empty { padding: var(--s6) 0; }
+.login-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); }
+.login-wait { color: var(--text); }
+@media (max-width: 767px) {
+  .login { padding-block: var(--s4); }
+  .login-actions .btn { flex: 1 1 auto; }
+}
