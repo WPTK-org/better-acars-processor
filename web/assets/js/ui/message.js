@@ -74,20 +74,27 @@ export function messageHead(m, o = {}) {
   );
 }
 
+/** The lines the text strip shows before "Show all n lines". The one place; the stylesheet reads it from --strip-lines. */
+export const STRIP_LINES = 8;
+
+/** The text of a message without the blank lines at its end, which are not lines a person reads. */
+export const stripText = (text) => (text || "").replace(/\s+$/, "");
+
 /** The message text in a block, with "Show all n lines" when it is long. */
-export function strip(m, o) {
-  const clamp = (o && o.clamp) || 8;
+export function strip(m) {
+  const text = stripText(m.text);
   const wrap = h("div", { class: "ui-strip" });
-  if (!m.text) {
+  if (!text) {
     wrap.append(h("p", { class: "ui-strip-empty" }, "No text"));
     return wrap;
   }
   const id = uid("strip");
   const pre = h("pre", { class: "strip", id });
-  pre.textContent = m.text;
+  pre.textContent = text;
+  pre.style.setProperty("--strip-lines", String(STRIP_LINES));
   wrap.append(pre);
-  const n = m.text.split("\n").length;
-  if (n > clamp) {
+  const n = text.split("\n").length;
+  if (n > STRIP_LINES) {
     pre.setAttribute("data-clamped", "");
     const label = h("span", null, "Show all " + num(n) + " lines");
     const b = h("button", { type: "button", class: "btn btn-quiet", "aria-expanded": "false", "aria-controls": id }, icon("chev-down"), label);
