@@ -23,6 +23,10 @@ All notable changes to this project are recorded here. The format follows
   OpenRouter, xAI, Meta and DeepSeek, with each one's address and parameters;
   `APIKeyFile`, a key or token read for every request; and `Auth`.
 - A busy or unreachable model service is tried again within `Timeout`.
+- Amazon Bedrock: Bedrock API keys or AWS credentials (SigV4, with profiles,
+  SSO, roles and instance roles), an `AWS` settings block, the address from the
+  Region, and the Converse API for Claude, Nova, Llama and others. `API` chooses
+  between it and chat completions. See [docs/ai-aws.md](ai-aws.md).
 - Every message is marked plain language, translated or untranslated
   (`Translation`), with the translation in `TranslatedText`, from the Airframes
   decoder run inside the program.

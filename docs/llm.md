@@ -201,14 +201,15 @@ request is logged with a hint.
 | `azure` | Azure OpenAI | required, ending in `/openai/v1` | `Model` is the deployment's name. The key goes in the `api-key` header. Reasoning models as for `openai` |
 | `vertex` | Google Vertex AI | required | The key or token is sent as a bearer token |
 | `gemini` | [Gemini API](https://ai.google.dev/gemini-api/docs/openai) | `https://generativelanguage.googleapis.com/v1beta/openai` | `none` switches thinking off on 2.5 models; later ones need `ReasoningEffort: low` |
-| `bedrock` | Amazon Bedrock | required, ending in `/openai/v1` | Takes a Bedrock API key, for the models its OpenAI API serves |
+| `bedrock` | [Amazon Bedrock](ai-aws.md) | made from `AWS.Region` | Bedrock API key or AWS credentials; chat completions or Converse by model. See [ai-aws.md](ai-aws.md) |
 | `anthropic` | [Anthropic](https://platform.claude.com/docs/en/api/openai-sdk) | `https://api.anthropic.com/v1` | No `temperature` or `reasoning_effort` unless you set them; newer models refuse a `Temperature` below 1. Allow for thinking with a larger `MaxOutputTokens` and `Timeout` |
 | `openrouter` | OpenRouter | `https://openrouter.ai/api/v1` | Asks only hosts that take everything sent. If none does, try `ReasoningEffort: omit` |
 | `xai` | xAI | `https://api.grok.com/v1` | No `reasoning_effort` unless you set it |
 | `meta` | Meta | `https://api.meta.ai/v1` | No `reasoning_effort` unless you set it, and `none` is never sent |
 | `deepseek` | DeepSeek | `https://api.deepseek.com` | It takes no schema, so the schema is put in the instructions. `max_tokens` is sent |
 
-`azure`, `vertex` and `bedrock` sign in here with a key or a token file only.
+`azure` and `vertex` sign in here with a key or a token file only. For
+`bedrock`, see [Amazon Bedrock](ai-aws.md).
 
 ## Keys and token files
 
@@ -232,8 +233,9 @@ nothing.
 ## Reasoning models
 
 Thinking is slow and costs tokens, so `reasoning_effort: none` is sent unless
-`ReasoningEffort` says otherwise (except to `anthropic`, `xai` and `meta`), and
-`<think>` blocks are removed before a reply is read. A model that cannot stop
+`ReasoningEffort` says otherwise (except to `anthropic`, `xai` and `meta`; for
+`bedrock` see [its table](ai-aws.md#reasoningeffort-and-temperature)), and
+`<think>` and `<reasoning>` blocks are removed before a reply is read. A model that cannot stop
 thinking needs a larger `Timeout`.
 
 ## Redaction and public receivers
