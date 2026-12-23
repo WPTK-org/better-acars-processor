@@ -298,31 +298,47 @@ func TestStatusEventsNeverGoBack(t *testing.T) {
 		}
 		close(stop)
 	}()
-	last := 0
+	// The stream has a backlog of 64 events: a reader that falls behind loses
+	// some and is told to fetch again (a resync). So the test does not need every
+	// status: it needs the ones that arrive never to go back, and the host's own
+	// final status to be seen, by an event or by the fetch after a resync.
+	step := func(s app.Status) int {
+		if len(s.Run.Lines) == 0 {
+			return 0
+		}
+		n, _ := strconv.Atoi(strings.TrimPrefix(strings.Fields(s.Run.Lines[0])[1], "f"))
+		return n
+	}
+	last, seen := 0, 0 // the newest event since the last resync; the newest seen at all
 	timeout := time.After(30 * time.Second)
-	for last < rounds {
+	for seen < rounds {
 		select {
 		case ev, ok := <-events:
 			if !ok {
 				t.Fatal("the stream ended")
 			}
-			if ev.name != "status" {
-				continue
+			switch ev.name {
+			case "resync":
+				// Events after this one may be older than the fetch made here, so
+				// the order is checked from the next event on.
+				last = 0
+				seen = max(seen, step(host.Status()))
+			case "status":
+				var s app.Status
+				if err := json.Unmarshal([]byte(ev.data), &s); err != nil {
+					t.Fatal(err)
+				}
+				n := step(s)
+				if n == 0 {
+					continue
+				}
+				if n < last {
+					t.Fatalf("status %d was published after status %d", n, last)
+				}
+				last, seen = n, max(seen, n)
 			}
-			var s app.Status
-			if err := json.Unmarshal([]byte(ev.data), &s); err != nil {
-				t.Fatal(err)
-			}
-			if len(s.Run.Lines) == 0 {
-				continue
-			}
-			n, _ := strconv.Atoi(strings.TrimPrefix(strings.Fields(s.Run.Lines[0])[1], "f"))
-			if n < last {
-				t.Fatalf("status %d was published after status %d", n, last)
-			}
-			last = n
 		case <-timeout:
-			t.Fatalf("the last status never came: at %d of %d", last, rounds)
+			t.Fatalf("the last status never came: at %d of %d", seen, rounds)
 		}
 	}
 	noise.Wait()
