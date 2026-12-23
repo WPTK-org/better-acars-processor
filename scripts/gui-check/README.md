@@ -52,6 +52,13 @@ no steps shows the empty state; Add step opens the picker (its filter narrows th
 program's own check lines, and a draft file the program cannot decode shows the draft banner with its lines. The form is
 audited in both themes and both sizes, where no option name may appear in the text.
 
+Check of the draft bar (`--only apply`): on a program of its own with no steps, it adds a step and walks the bar with the
+keyboard: Review changes opens a dialog with focus inside (Escape closes it and gives focus back), the check's verdict and
+lines come before the list of changes, and Apply draft walks the four named stages to Applied. Restore previous brings the
+earlier config back; a config.yaml changed outside the interface is named and loaded with Load the file on disk; Discard
+draft asks first. The bar and the dialog are audited in both themes and both sizes. A third program has its config folder
+made read-only (a deny entry on Windows, mode 555 elsewhere): the bar says editing is off and why, and offers no Apply.
+
 ### Adding a page
 
 Write `check_<page>(h)` in check.py, add it to `PAGE_CHECKS`, and describe it here. Inside it:

@@ -690,6 +690,195 @@ def check_pipeline_steps(h):
         broken.program.stop()
 
 
+
+# ---------- The draft bar: Review, Apply, Restore, and a config folder that cannot be written ----------
+
+
+def make_read_only(folder):
+    """Makes a config folder one this user cannot write in, and returns the function that undoes it. A POSIX folder is
+    made 555; on Windows a deny entry for the user does it. A machine that cannot (root, say) raises, so the check
+    says so rather than passing on a writable folder."""
+    folder = Path(folder)
+    if os.name == "nt":
+        user = os.environ.get("USERNAME", "")
+        subprocess.run(["icacls", str(folder), "/deny", f"{user}:(OI)(CI)(WD,AD)"], check=True, capture_output=True)
+        undo = lambda: subprocess.run(["icacls", str(folder), "/remove:d", user], check=False, capture_output=True)
+    else:
+        mode = folder.stat().st_mode
+        folder.chmod(0o555)
+        undo = lambda: folder.chmod(mode)
+    try:
+        (folder / ".probe").write_text("x")
+    except OSError:
+        return undo
+    (folder / ".probe").unlink()
+    undo()
+    raise RuntimeError("this machine cannot make a folder read-only for its own user")
+
+
+STAGE_WORDS = ["Checking draft", "Keeping previous", "Replacing config", "Restarting"]
+# Watches the desktop bar and records the text of everything drawn into it, so that stages that pass quickly are all seen.
+WATCH_BAR_JS = r"""
+() => {
+  window.__bar = [];
+  const bar = document.querySelector('.ui-draftbar[data-form="desktop"]');
+  new MutationObserver((records) => {
+    for (const r of records) for (const n of r.addedNodes) window.__bar.push(bar.dataset.state + '|' + (n.textContent || ''));
+  }).observe(bar, { childList: true, subtree: true });
+}
+"""
+
+
+def check_apply(h):
+    """The draft bar on the Pipeline page, with the keyboard: add a step, Review shows the check lines, Apply walks the
+    four stages and ends Applied, Restore brings the earlier config back, a file changed outside is loaded, and a
+    read-only config folder turns the editor off with its reason. The bar and the dialog are audited in both themes
+    and both sizes."""
+    area = "apply"
+    other = second_harness(h, "apply-flow", EMPTY_CONFIG)
+    folder = other.program.folder
+    config, previous, draft = folder / "config.yaml", folder / "config.previous.yaml", folder / "config.draft.yaml"
+    original = config.read_text(encoding="utf-8")
+    address = "http://127.0.0.1:9/hook"
+    bar = '.ui-draftbar[data-form="desktop"]'
+    try:
+        with other.context() as (ctx, watch):
+            page = ctx.new_page()
+            page.goto(other.base + "/pipeline")
+            page.get_by_role("heading", name="No steps yet").wait_for()
+            page.locator(bar + " .ui-draftbar-status").wait_for()
+            h.check(area, "with no draft the bar says since when the program runs, and offers nothing to apply", "Running since" in page.locator(bar).inner_text() and page.locator(bar + " .btn").count() == 0, page.locator(bar).inner_text())
+            page.get_by_role("button", name="Add step").first.click()
+            page.get_by_role("dialog").get_by_role("button", name=re.compile(r"^Webhook\b")).click()
+            page.get_by_label("Webhook address", exact=True).fill(address)
+            page.locator(bar + '[data-state="draft"]').wait_for()
+            page.wait_for_timeout(900)
+            text = page.locator(bar).inner_text()
+            h.check(area, "a draft shows its count of changes, its file and when it was written", "Draft \u00b7 1 change" in text and "config.draft.yaml" in text and "written" in text and "UTC" in text, text)
+            primaries = page.locator(bar + " .btn-primary")
+            h.check(area, "the bar has one primary action, Apply draft", primaries.count() == 1 and primaries.first.inner_text() == "Apply draft", str(primaries.all_inner_texts()))
+
+            # Review, by keyboard: Enter opens it with focus inside, Escape closes it and gives focus back.
+            review = page.locator(bar + " .ui-review-btn")
+            review.focus()
+            page.keyboard.press("Enter")
+            dialog = page.locator("dialog.ui-review")
+            dialog.wait_for()
+            inside = lambda: page.evaluate("!!document.activeElement.closest('dialog')")
+            h.check(area, "Review opens as a dialog with focus moved into it", inside())
+            body = dialog.inner_text()
+            h.check(area, "Review heads its list with the check's verdict and the program's own lines", "Check passed" in body and "can be used" in body and body.index("Check passed") < body.index("Step added"), body)
+            h.check(area, "each change has its label in words, Running None for an added step, and Revert", "Step added" in body and re.search(r"Running\s+None", body) is not None and dialog.get_by_role("button", name="Revert").count() == 1, body)
+            for _ in range(14):
+                page.keyboard.press("Tab")
+            h.check(area, "Tab keeps focus inside the open dialog", inside())
+            page.keyboard.press("Escape")
+            dialog.wait_for(state="detached")
+            returned = page.evaluate("document.activeElement.classList.contains('ui-review-btn')")
+            h.check(area, "Escape closes Review and returns focus to Review changes", returned)
+
+            # Apply, by keyboard: the next control after Review changes is Apply draft.
+            page.keyboard.press("Tab")
+            focused = page.evaluate("document.activeElement.textContent")
+            h.check(area, "Tab from Review changes reaches Apply draft", focused == "Apply draft", focused)
+            page.evaluate(WATCH_BAR_JS)
+            page.keyboard.press("Enter")
+            page.locator(bar + '[data-state="applied"]').wait_for(timeout=40000)
+            joined = " ## ".join(page.evaluate("window.__bar"))
+            order = [joined.find(f"{name} \u00b7 {n} of 4") for n, name in enumerate(STAGE_WORDS, 1)]
+            h.check(area, "Apply walks the four stages in order, named, and ends Applied", all(i >= 0 for i in order) and order == sorted(order), joined[:600])
+            shown = page.locator(bar).inner_text()
+            h.check(area, "the bar says Applied 1 change with the time it has run since, and offers Restore previous", re.search(r"Applied 1 change\. Running since\s+\S+ UTC", shown) is not None and page.get_by_role("button", name="Restore previous").count() >= 1, shown)
+            h.check(area, "focus is on the bar when the job ends, not lost", page.evaluate("document.activeElement.classList.contains('ui-draftbar')"))
+            h.check(area, "the new config is on disk, and the old one is kept as config.previous.yaml", "Webhook" in config.read_text(encoding="utf-8") and previous.exists() and previous.read_text(encoding="utf-8") == original and not draft.exists())
+            h.shot(page, "apply-applied")
+
+            # Restore previous brings the earlier config back.
+            page.get_by_role("button", name="Restore previous").first.click()
+            page.get_by_text("Restored the previous config").first.wait_for(timeout=40000)
+            h.check(area, "Restore previous brings the earlier config back", config.read_text(encoding="utf-8") == original)
+            page.get_by_role("heading", name="No steps yet").wait_for(timeout=10000)
+            h.check(area, "after Restore the Pipeline page shows the earlier steps (none)", True)
+
+            # A file changed outside the interface: the bar says so and loads it.
+            config.write_text(original + "\n# edited outside the interface\n", encoding="utf-8")
+            page.reload()
+            page.get_by_text("was changed outside the interface").first.wait_for(timeout=15000)
+            h.check(area, "a config.yaml changed outside the interface is named, with Load the file on disk", page.get_by_role("button", name="Load the file on disk").count() >= 1)
+            page.get_by_role("button", name="Load the file on disk").first.click()
+            page.get_by_text("Loaded config.yaml").first.wait_for(timeout=40000)
+            h.check(area, "Load the file on disk runs the file as it is, and the bar says so", True)
+
+        # The bar and the dialog in every theme and size, with a draft made through the API.
+        with other.context() as (ctx, watch):
+            cfg = ctx.request.get(other.base + "/api/config").json()
+            answer = ctx.request.post(other.base + "/api/draft/ops", data={"rev": cfg["running"]["rev"], "ops": [{"op": "insertStep", "index": 0, "step": {"Send": {"Webhook": {"URL": address}}}}]})
+            h.check(area, "a draft can be made through the API for the audits", answer.status == 200, str(answer.status))
+        with other.visit(area, "/pipeline", "apply-draft") as opened:
+            for o in opened:
+                form = "phone" if o.phone else "desktop"
+                visible = o.page.locator(f'.ui-draftbar[data-form="{form}"][data-state="draft"]')
+                visible.wait_for()
+                o.audit()
+                o.check("the bar shows the draft and one primary action", "Draft \u00b7 1 change" in visible.inner_text() and visible.locator(".btn-primary").count() == 1, visible.inner_text())
+                if not o.phone:
+                    fit = o.page.evaluate("(sel) => [parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-bottom-h')), document.querySelector(sel).offsetHeight]", bar)
+                    o.check("the page keeps room for the bar, so a focused control is never under it", abs(fit[0] - fit[1]) <= 1 and fit[1] > 0, str(fit))
+                opener = visible.locator(".ui-draftbar-open") if o.phone else visible.locator(".ui-review-btn")
+                opener.click()
+                o.page.locator("dialog.ui-review").wait_for()
+                o.audit("-review")
+                o.page.keyboard.press("Escape")
+                o.page.locator("dialog.ui-review").wait_for(state="detached")
+        # Discard asks first, and takes the draft away.
+        with other.context() as (ctx, watch):
+            page = ctx.new_page()
+            page.goto(other.base + "/pipeline")
+            page.locator(bar + " .ui-review-btn").click()
+            page.get_by_role("button", name="Discard draft").first.click()
+            confirm = page.locator("dialog.ui-dialog:not(.ui-review)")
+            confirm.wait_for()
+            h.check(area, "Discard draft asks first, naming the changes and the file", "1 change" in confirm.inner_text() and "config.draft.yaml" in confirm.inner_text(), confirm.inner_text())
+            confirm.get_by_role("button", name="Discard draft").click()
+            page.locator('.ui-draftbar[data-form="desktop"]:not([data-state="draft"])').wait_for()
+            deadline = time.time() + 5
+            while time.time() < deadline and draft.exists():
+                time.sleep(0.1)
+            # The last job (the file loaded above) is still the program's last word until the next draft is written.
+            h.check(area, "confirming takes the draft file away and the bar no longer shows a draft", not draft.exists() and "Draft" not in page.locator(bar).inner_text(), page.locator(bar).inner_text())
+    finally:
+        other.program.stop()
+
+    # A config folder that cannot be written: the editor is off, with the reason.
+    locked = second_harness(h, "read-only", EMPTY_CONFIG)
+    undo = None
+    try:
+        undo = make_read_only(locked.program.folder)
+        with locked.context() as (ctx, watch):
+            page = ctx.new_page()
+            deadline = time.time() + 25
+            off = False
+            while time.time() < deadline and not off:
+                page.goto(locked.base + "/pipeline")
+                page.locator(bar).wait_for()
+                page.wait_for_timeout(600)
+                off = "Editing is off" in page.locator(bar).inner_text()
+                if not off:
+                    time.sleep(2)  # the program looks at its folder again every few seconds
+            text = page.locator(bar).inner_text()
+            h.check(area, "with the config folder read-only the bar says editing is off, and why", off and "config folder cannot be written" in text, text)
+            h.check(area, "and the editor offers no Add step", page.get_by_role("button", name="Add step").count() == 0)
+            h.check(area, "and the bar offers no Apply", page.locator(bar + " .btn").count() == 0)
+        with locked.visit(area, "/pipeline", "apply-readonly") as opened:
+            for o in opened:
+                o.page.locator(".ui-draftbar-status:visible", has_text="Editing is off").wait_for()
+                o.audit()
+    finally:
+        if undo:
+            undo()
+        locked.program.stop()
+
+
 def check_replay(h):
     """Nothing but the shell yet: its own page pull request fills this in."""
 
@@ -1038,6 +1227,7 @@ PAGE_CHECKS = {
     "login": check_login,
     "api": check_api,
     "pipeline": check_pipeline,
+    "apply": check_apply,
     "replay": check_replay,
     "messages": check_messages,
     "settings": check_settings,
