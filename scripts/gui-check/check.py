@@ -621,17 +621,23 @@ def check_login(h):
     # cookies by host name, not port, so each program's session cookie carries its port and neither signs the other out.
     cookie_two = Program(h.binary, h.tmp / "cookie-two", h.tmp / "cookie-two.log", config_text=EMPTY_CONFIG)
     try:
-        cookie_two.wait_ready()
-        with h.context() as (ctx, watch):
-            answer = ctx.request.post(cookie_two.base + "/api/setup", data={"code": cookie_two.setup_code(), "password": PASSWORD})
-            h.check(area, "a second program on another port is set up in the same browser", answer.status in (200, 204), str(answer.status))
-            first, _ = h.api(ctx, "/api/status")
-            second = ctx.request.get(cookie_two.base + "/api/status").status
-            h.check(area, "two programs on two ports: the first is still signed in after the second signs in", first == 200, str(first))
-            h.check(area, "two programs on two ports: the second is signed in", second == 200, str(second))
-            ctx.request.post(cookie_two.base + "/api/logout", data={})
-            h.check(area, "signing out of the second does not sign out the first", h.api(ctx, "/api/status")[0] == 200)
-            h.check(area, "signing out of the second signs it out", ctx.request.get(cookie_two.base + "/api/status").status == 401)
+        try:
+            cookie_two.wait_ready()
+            code_two = cookie_two.setup_code()
+        except RuntimeError as err:
+            h.check(area, "a second program on another port is set up in the same browser", False, str(err))
+            code_two = None
+        if code_two is not None:
+            with h.context() as (ctx, watch):
+                answer = ctx.request.post(cookie_two.base + "/api/setup", data={"code": code_two, "password": PASSWORD})
+                h.check(area, "a second program on another port is set up in the same browser", answer.status in (200, 204), str(answer.status))
+                first, _ = h.api(ctx, "/api/status")
+                second = ctx.request.get(cookie_two.base + "/api/status").status
+                h.check(area, "two programs on two ports: the first is still signed in after the second signs in", first == 200, str(first))
+                h.check(area, "two programs on two ports: the second is signed in", second == 200, str(second))
+                ctx.request.post(cookie_two.base + "/api/logout", data={})
+                h.check(area, "signing out of the second does not sign out the first", h.api(ctx, "/api/status")[0] == 200)
+                h.check(area, "signing out of the second signs it out", ctx.request.get(cookie_two.base + "/api/status").status == 401)
     finally:
         cookie_two.stop()
     # 6. The login form, in both themes and sizes, then the wait after too many wrong tries.

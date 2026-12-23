@@ -65,19 +65,31 @@ func TestSessionCookieNameFromHost(t *testing.T) {
 		{"example.test", []reqOpt{secureTLS}, "__Host-bap_session"},
 	}
 	for _, tc := range cases {
+		// Set-up accepts any Host, so every row, refused or not, shows the name the Host gives.
+		fresh := newAuthEnv(t)
+		w := fresh.do("POST", "/api/setup", asJSON(map[string]string{"code": fresh.code(), "password": goodPassword}), append([]reqOpt{onHost(tc.host)}, tc.opts...)...)
+		wantStatus(t, w, http.StatusNoContent)
+		if got := sessionCookie(t, w).Name; got != tc.want {
+			t.Errorf("Host %q: set-up cookie %q, want %q", tc.host, got, tc.want)
+		}
+
 		e := newAuthEnv(t)
-		// Set-up learns the host, so the cookie can be made under any of them.
-		w := e.do("POST", "/api/setup", asJSON(map[string]string{"code": e.code(), "password": goodPassword}), append([]reqOpt{onHost("bap.test")}, tc.opts...)...)
+		w = e.do("POST", "/api/setup", asJSON(map[string]string{"code": e.code(), "password": goodPassword}), append([]reqOpt{onHost("bap.test")}, tc.opts...)...)
 		wantStatus(t, w, http.StatusNoContent)
 		if err := e.a.SetAllowedHosts([]string{"bap.test", "example.test"}); err != nil {
 			t.Fatal(err)
 		}
 		login := e.login(goodPassword, append([]reqOpt{onHost(tc.host)}, tc.opts...)...)
-		if login.Code != http.StatusOK && login.Code != http.StatusNoContent {
+		// An out-of-range port still names an allowed host: it logs in, under the plain name.
+		if tc.want == "bap_session" && tc.host != "bap.test" && tc.host != "bap.test:123456" {
 			// A Host the allowlist refuses is refused as before: it names no cookie.
-			if tc.want == "bap_session" && tc.host != "bap.test" {
+			if login.Code != http.StatusMisdirectedRequest {
+				t.Errorf("Host %q: login %d, want %d", tc.host, login.Code, http.StatusMisdirectedRequest)
 				continue
 			}
+			continue
+		}
+		if login.Code != http.StatusOK && login.Code != http.StatusNoContent {
 			t.Errorf("Host %q: login %d", tc.host, login.Code)
 			continue
 		}
