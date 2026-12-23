@@ -88,8 +88,8 @@ var DiscordWait = func(d time.Duration, stop <-chan struct{}) error {
 	select {
 	case <-time.After(d):
 		return nil
-	case <-core.ShutdownContext.Done():
-		return &core.PendingError{Err: core.ShutdownContext.Err()}
+	case <-core.Shutdown().Done():
+		return &core.PendingError{Err: core.Shutdown().Err()}
 	case <-stop:
 		return &core.PendingError{Err: errors.New("stopped while waiting for Discord's rate limit")}
 	}
@@ -428,7 +428,7 @@ func (d DiscordReceiver) Send(s *core.Store, delivery core.Delivery) (string, er
 	if err != nil {
 		return "", err
 	}
-	req, err := core.NewRequest("POST", address, body)
+	req, err := core.NewRequestFor(delivery.Ref, "POST", address, body)
 	if err != nil {
 		return "", err
 	}
