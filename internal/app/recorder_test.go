@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -311,6 +312,10 @@ func TestRecorderSegmentsAreContiguous(t *testing.T) {
 			t.Fatalf("line %d was recorded on a full disk", seq)
 		}
 	}
+	// Skipped lines leave no segment open: a pause is not a segment still waiting.
+	if r.current() != nil || r.raw != nil || r.ann != nil {
+		t.Error("a segment is open during the pause for low disk")
+	}
 	free = 100 << 30
 	*clock = clock.Add(freeCheckEvery)
 	r.record(5, *clock, []byte(madeUp(5)))
@@ -346,6 +351,9 @@ func TestRecorderRetryWaitClosesSegment(t *testing.T) {
 	r.fail(os.ErrClosed)
 	if r.record(2, *clock, []byte(madeUp(2))) {
 		t.Fatal("recorded while waiting to retry")
+	}
+	if r.current() != nil || r.raw != nil || r.ann != nil {
+		t.Error("a segment is open while waiting to retry")
 	}
 	*clock = clock.Add(retryEvery)
 	if !r.record(3, *clock, []byte(madeUp(3))) {
@@ -508,5 +516,308 @@ func TestNoteAddedSkipsFailedModules(t *testing.T) {
 	got := p.noteAdded(nil, 1, rows, core.APMessage{"x": "1"})
 	if len(got) != 1 || got["Good"].Hash != "h1" || got["Good"].Fields["x"] != "1" {
 		t.Errorf("entries %+v", got)
+	}
+}
+
+// stamped is a made-up line the source stamped at ts, in seconds.
+func stamped(n int, ts int64) string {
+	return fmt.Sprintf(`{"timestamp":%d,"label":"H1","tail":"N%05d","text":"MADE UP %04d"}`, ts, n, n)
+}
+
+// A segment from an earlier run says it holds lines from the first line's time
+// to the last complete line's, not the time its file was written; a part of a
+// line at the end counts for nothing.
+func TestSegmentTimesComeFromLines(t *testing.T) {
+	r, dir, clock := testRecorder(t, 10<<20, 1<<20)
+	for i, ts := range []int64{1760000000, 1760000100, 1760000200} {
+		if !r.record(int64(i+1), *clock, []byte(stamped(i+1, ts))) {
+			t.Fatalf("line %d was not recorded", i+1)
+		}
+	}
+	r.close(3)
+	path := filepath.Join(dir, rawName(1))
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"timestamp":1769999999,"label":"H1","te`); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	fileTime := time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(path, fileTime, fileTime); err != nil {
+		t.Fatal(err)
+	}
+	reopened, _, err := openRecorder(dir, 10<<20, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.close(0)
+	_, _, from, to := reopened.totals()
+	if want := time.Unix(1760000000, 0); !from.Equal(want) {
+		t.Errorf("from %v, want %v", from, want)
+	}
+	if want := time.Unix(1760000200, 0); !to.Equal(want) {
+		t.Errorf("to %v, want %v", to, want)
+	}
+}
+
+// The status of a recording paused for low disk is not stale: it looks at the
+// free space again, at most every few seconds, without waiting for a line.
+func TestRecorderPausedLooksAtDiskAgain(t *testing.T) {
+	r, _, clock := testRecorder(t, 10<<20, 1<<20)
+	free := uint64(10 << 20)
+	var reads int
+	r.free = func(string) (uint64, error) { reads++; return free, nil }
+	if r.record(1, *clock, []byte(madeUp(1))) || r.paused() != pausedLowDisk {
+		t.Fatalf("not paused: %q", r.paused())
+	}
+	free = 2 << 30
+	for range 5 {
+		if got := r.paused(); got != pausedLowDisk {
+			t.Fatalf("the free space was read again at once: %q", got)
+		}
+	}
+	if reads != 1 {
+		t.Errorf("%d reads of the disk before the wait is over", reads)
+	}
+	*clock = clock.Add(freeCheckEvery)
+	if got := r.paused(); got != "" {
+		t.Errorf("still paused with room on the disk: %q", got)
+	}
+	if !r.record(2, *clock, []byte(madeUp(2))) {
+		t.Error("not recorded once the pause was cleared")
+	}
+}
+
+// After a write that failed in part, the size pruning counts is the file's.
+func TestRecorderPartialWriteSettlesSize(t *testing.T) {
+	r, dir, clock := testRecorder(t, 10<<20, 1<<20)
+	if !r.record(1, *clock, []byte(madeUp(1))) {
+		t.Fatal("not recorded")
+	}
+	// A part of a line the count never saw, and then a write that fails.
+	path := filepath.Join(dir, rawName(1))
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("PARTIAL"); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	_ = r.raw.Close()
+	if r.record(2, *clock, []byte(madeUp(2))) {
+		t.Fatal("a write to a closed file succeeded")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.segs) != 1 || r.segs[0].rawBytes != info.Size() {
+		t.Errorf("the count is %d bytes, the file has %d", r.segs[0].rawBytes, info.Size())
+	}
+}
+
+// What an annotator returned is what is recorded, whatever a later step does to
+// the message it annotated.
+func TestNoteAddedCopiesFields(t *testing.T) {
+	p := &pipeline{ids: []string{"s1"}, hashes: []map[string]string{{"M": "h"}}}
+	nested := map[string]any{"list": []any{"a", "b"}}
+	flat := []string{"x", "y"}
+	annotated := core.APMessage{"nested": nested, "flat": flat, "plain": "p"}
+	rows := []core.TraceRow{{Module: "M", Result: core.ResultAdded, Fields: [][2]string{{"nested", ""}, {"flat", ""}, {"plain", ""}}}}
+	got := p.noteAdded(nil, 1, rows, annotated)
+	// A later step changes the message in place.
+	nested["list"].([]any)[0] = "changed"
+	nested["extra"] = true
+	flat[0] = "changed"
+	annotated["plain"] = "changed"
+	fields := got["M"].Fields
+	if v, _ := fields["nested"].(map[string]any); len(v) != 1 || v["list"].([]any)[0] != "a" {
+		t.Errorf("nested %v", fields["nested"])
+	}
+	if v, _ := fields["flat"].([]string); v[0] != "x" {
+		t.Errorf("flat %v", fields["flat"])
+	}
+	if fields["plain"] != "p" {
+		t.Errorf("plain %v", fields["plain"])
+	}
+}
+
+// segmentOf is the times of a folder that holds one raw file made of lines.
+func segmentOf(t *testing.T, lines ...string) (from, to time.Time) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "recording")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, rawName(1))
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, fileTimeOfTest, fileTimeOfTest); err != nil {
+		t.Fatal(err)
+	}
+	r, _, err := openRecorder(dir, 10<<20, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.close(0)
+	_, _, from, to = r.totals()
+	return from, to
+}
+
+var fileTimeOfTest = time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// A last line that does not decode, or says no time, or a segment with a time
+// on one line only, still gives times, and never a zero or a span that runs backwards.
+func TestSegmentTimesStepOverLinesWithoutATime(t *testing.T) {
+	t1, t2 := time.Unix(1760000000, 0), time.Unix(1760000100, 0)
+	noTime := `{"label":"H1","tail":"N00001","text":"MADE UP"}`
+	cases := []struct {
+		name     string
+		lines    []string
+		from, to time.Time
+	}{
+		{"last line is junk", []string{stamped(1, 1760000000), stamped(2, 1760000100), "junk"}, t1, t2},
+		{"last line has no time", []string{stamped(1, 1760000000), stamped(2, 1760000100), noTime}, t1, t2},
+		{"first line is junk", []string{"junk", stamped(1, 1760000000), stamped(2, 1760000100)}, t1, t2},
+		{"no line has a time", []string{"junk", noTime, "more junk"}, fileTimeOfTest, fileTimeOfTest},
+		{"only a middle line has a time", []string{"junk", stamped(1, 1760000000), noTime}, t1, t1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			from, to := segmentOf(t, c.lines...)
+			if !from.Equal(c.from) || !to.Equal(c.to) {
+				t.Errorf("from %v to %v, want %v to %v", from, to, c.from, c.to)
+			}
+		})
+	}
+}
+
+// A segment with no time at all does not give a span that ends before it starts.
+func TestTotalsNeverEndBeforeTheyStart(t *testing.T) {
+	a := time.Unix(1760000000, 0)
+	_, _, from, to := totalsOf([]*segment{{lines: 1, from: a, to: a.Add(time.Minute)}, {lines: 1, from: a.Add(time.Hour)}})
+	if !from.Equal(a) || to.Before(from) {
+		t.Errorf("from %v to %v", from, to)
+	}
+}
+
+// Once the wait after a failed write is over the status no longer says the
+// write failed, with no line to try it again.
+func TestRecorderPausedAfterFailedWriteExpires(t *testing.T) {
+	r, _, clock := testRecorder(t, 10<<20, 1<<20)
+	r.fail(errors.New("made up"))
+	if got := r.paused(); got != pausedFailed {
+		t.Fatalf("paused %q", got)
+	}
+	*clock = clock.Add(retryEvery)
+	got := r.paused()
+	if got == "" || got == pausedFailed {
+		t.Errorf("paused %q after the wait", got)
+	}
+}
+
+// A value that refers to itself is cut short, not followed until the stack is gone.
+func TestDeepCopyOfAMapThatHoldsItself(t *testing.T) {
+	m := map[string]any{"a": 1}
+	m["self"] = m
+	got, ok := deepCopy(m).(map[string]any)
+	if !ok || got["a"] != 1 {
+		t.Fatalf("copy %v", got)
+	}
+	cur := got
+	for range maxCopyDepth + 2 {
+		next, ok := cur["self"].(map[string]any)
+		if !ok {
+			break
+		}
+		cur = next
+	}
+	if s, ok := cur["self"].(string); !ok || !strings.Contains(s, "too deeply") {
+		t.Errorf("the end of the copy is %v", cur["self"])
+	}
+}
+
+// What an earlier recording holds is not read through a link.
+func TestKeepScannedRefusesALink(t *testing.T) {
+	base := t.TempDir()
+	target := filepath.Join(base, "elsewhere")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, rawName(1)), []byte(stamped(1, 1760000000)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "recording")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	var l Lines
+	l.Configure(link, 0)
+	if got := l.Status(); got.Lines != 0 {
+		t.Errorf("read %d lines through a link", got.Lines)
+	}
+}
+
+// loopErrs is a value that holds itself in places typed as error.
+type loopErrs []error
+
+func (loopErrs) Error() string { return "loop" }
+
+// Below the depth that is copied, a place typed as error cannot hold the text
+// that stands for the value: it is left empty, and nothing panics. The two
+// values put the depth limit on a place of either kind.
+func TestDeepCopyStopsAtATypedPlace(t *testing.T) {
+	e := make(loopErrs, 1)
+	e[0] = e
+	for name, v := range map[string]any{"itself": e, "one deeper": []any{e}} {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("%s: the copy panicked: %v", name, r)
+				}
+			}()
+			deepCopy(v)
+		}()
+	}
+}
+
+// What one folder keeps is not shown for another: turning the recording off for
+// a second folder says what that folder holds, also when a recording of the
+// first was open until then.
+func TestKeptTotalsAreOfTheirFolder(t *testing.T) {
+	defer SetDiskFree(func(string) (uint64, error) { return 100 << 30, nil })()
+	a, b := t.TempDir(), t.TempDir()
+	two := stamped(1, 1760000000) + "\n" + stamped(2, 1760000001) + "\n"
+	if err := os.WriteFile(filepath.Join(a, rawName(1)), []byte(two), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(b, rawName(1)), []byte(stamped(1, 1760000000)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var l Lines
+	defer l.Close()
+	l.Configure(a, 0)
+	if got := l.Status().Lines; got != 2 {
+		t.Fatalf("the first folder keeps %d lines, want 2", got)
+	}
+	l.Configure(b, 0)
+	if got := l.Status().Lines; got != 1 {
+		t.Errorf("the second folder keeps %d lines, want 1", got)
+	}
+	l.Configure(a, 1)
+	if st := l.Status(); !st.Enabled || st.Paused != nil {
+		t.Fatalf("the recording did not open: %+v", st)
+	}
+	l.Configure(b, 0)
+	if got := l.Status().Lines; got != 1 {
+		t.Errorf("after a recording of the first folder closed, the second keeps %d lines, want 1", got)
+	}
+	l.Configure(b, 0)
+	if got := l.Status().Lines; got != 1 {
+		t.Errorf("asked again, the second folder keeps %d lines, want 1", got)
 	}
 }

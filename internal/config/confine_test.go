@@ -56,13 +56,17 @@ func TestConfineFileAndPath(t *testing.T) {
 			}
 		})
 	}
-	// What is inside is accepted: a file in the folder, in a folder below it, one that is not there
-	// yet, /run/secrets, a reference to a variable, and a value the running file has already.
+	// What is inside is accepted: a path in the folder, in a folder below it, and one that is not there
+	// yet. A file: or ${NAME} value is not written through the API at all: it is
+	// inside the folder, and still a reference.
+	for _, value := range []string{"file:hook.txt", "file:secrets/new/hook.txt", "file:/run/secrets/hook", "${HOOK}"} {
+		err := opsIn(t, dir, running, `[{"op":"set","path":["Steps",0,"Send","Discord","URL"],"value":"`+value+`"}]`)
+		var ref *config.ReferenceError
+		if !errors.As(err, &ref) {
+			t.Errorf("%s: %T %v", value, err, err)
+		}
+	}
 	for _, op := range []string{
-		`{"op":"set","path":["Steps",0,"Send","Discord","URL"],"value":"file:hook.txt"}`,
-		`{"op":"set","path":["Steps",0,"Send","Discord","URL"],"value":"file:secrets/new/hook.txt"}`,
-		`{"op":"set","path":["Steps",0,"Send","Discord","URL"],"value":"file:/run/secrets/hook"}`,
-		`{"op":"set","path":["Steps",0,"Send","Discord","URL"],"value":"${HOOK}"}`,
 		`{"op":"set","path":["Steps",0,"Send","JSONLines","Path"],"value":"` + filepath.ToSlash(filepath.Join(dir, "out", "lines.jsonl")) + `"}`,
 		`{"op":"set","path":["Steps",0,"Send","JSONLines","Path"],"value":"lines.jsonl"}`,
 	} {
@@ -124,20 +128,25 @@ func TestClientYAMLLimits(t *testing.T) {
 	}
 	err := opsIn(t, dir, threeSteps, "["+strings.Join(many, ",")+"]")
 	var op *config.OpError
-	if !errors.As(err, &op) {
+	if !errors.As(err, &op) || !strings.Contains(op.Message, "at most 100 ops") {
 		t.Errorf("101 ops: %T %v", err, err)
 	}
 	if err := opsIn(t, dir, threeSteps, "["+strings.Join(many[:config.MaxOps], ",")+"]"); err != nil {
 		t.Errorf("100 ops: %v", err)
 	}
-	var limit *config.LimitError
-	err = opsIn(t, dir, threeSteps, `[{"op":"setStepYAML","index":0,"yaml":"# `+strings.Repeat("x", 65<<10)+`\nFilter: {}\n"}]`)
-	if !errors.As(err, &limit) {
-		t.Errorf("65 KiB: %T %v", err, err)
+	// The step YAML is exactly 64 KiB at most: 65536 bytes are taken and 65537 are not.
+	const filter = "Filter: {}\n"
+	stepOf := func(size int) string {
+		comment := strings.Repeat("x", size-len(filter)-3)
+		return `[{"op":"setStepYAML","index":0,"yaml":"# ` + comment + `\n` + strings.TrimSuffix(filter, "\n") + `\n"}]`
 	}
-	// 64 KiB is allowed.
-	if err := opsIn(t, dir, threeSteps, `[{"op":"setStepYAML","index":0,"yaml":"# `+strings.Repeat("x", 60<<10)+`\nFilter: {}\n"}]`); err != nil {
-		t.Errorf("60 KiB: %v", err)
+	if err := opsIn(t, dir, threeSteps, stepOf(config.MaxStepYAML)); err != nil {
+		t.Errorf("65536 bytes: %v", err)
+	}
+	var limit *config.LimitError
+	err = opsIn(t, dir, threeSteps, stepOf(config.MaxStepYAML+1))
+	if !errors.As(err, &limit) || !strings.Contains(limit.Message, "64 KiB") {
+		t.Errorf("65537 bytes: %T %v", err, err)
 	}
 	for name, text := range map[string]string{
 		"anchor":      "Filter: &f\n  Builtin: {StationID: A}\n",
@@ -162,7 +171,7 @@ func TestClientYAMLLimits(t *testing.T) {
 		steps = append(steps, `{"op":"insertStep","index":0,"step":{"Filter":{"Builtin":{"StationID":"`+big+`"}}}}`)
 	}
 	err = opsIn(t, dir, threeSteps, "["+strings.Join(steps, ",")+"]")
-	if !errors.As(err, &limit) {
+	if !errors.As(err, &limit) || !strings.Contains(limit.Message, "1 MiB") {
 		t.Errorf("a draft over 1 MiB: %T %v", err, err)
 	}
 }
@@ -225,19 +234,15 @@ func TestConfineValuesThatRunTogether(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := opsIn(t, t.TempDir(), running, text)
-			var bad *config.OpError
-			if !errors.As(err, &bad) || !strings.Contains(bad.Message, "${") {
+			// Each value that opens a ${ is a reference on its own, so it is refused as one.
+			var bad *config.ReferenceError
+			if !errors.As(err, &bad) {
 				t.Fatalf("error %T: %v", err, err)
 			}
 		})
 	}
-	// A reference that closes in its own value is fine, and so is a } of a value.
-	for _, text := range []string{
-		`[{"op":"set","path":["Steps",0,"Send","Discord","URL"],"value":"x${NOPE:-y}"},{"op":"set","path":["Steps",1,"Send","Discord","URL"],"value":"a}b"}]`,
-		`[{"op":"set","path":["Steps",0,"Send","Discord","URL"],"value":"${HOOK}"}]`,
-	} {
-		if err := opsIn(t, t.TempDir(), running, text); err != nil {
-			t.Errorf("%s: %v", text, err)
-		}
+	// A } in a value is fine.
+	if err := opsIn(t, t.TempDir(), running, `[{"op":"set","path":["Steps",1,"Send","Discord","URL"],"value":"a}b"}]`); err != nil {
+		t.Errorf("%v", err)
 	}
 }

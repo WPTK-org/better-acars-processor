@@ -287,6 +287,9 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 	h.jobs.parent = parent
 	h.jobs.mu.Unlock()
 	h.publishStatus()
+	// A crash may have left probe files of the write check in the config folder;
+	// a probe that is being made now is younger than probeStale and stays.
+	sweepProbes(dir, probeStale)
 	loaded, warnings, err := config.Parse(data, dir, config.Options{Name: name})
 	adjustLoaded(&loaded, err == nil && core.DryRun)
 	config.Commit(loaded)
@@ -306,7 +309,7 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 	}
 	if err != nil {
 		log.Error(core.Attention("%s", err))
-		h.fail(hideEnvironment(data, checkErrorLines(err)))
+		h.failStart(hideEnvironment(data, checkErrorLines(err)))
 		return configError{err}
 	}
 	if core.DryRun {
@@ -321,7 +324,7 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 	runner, err := startRunner(parent, h.opts.Interactive, h.records, h.rawLines, id)
 	if err != nil {
 		log.Error(core.Attention("unable to start: %s", err))
-		h.fail(hideEnvironment(data, checkErrorLines(err)))
+		h.failStart(hideEnvironment(data, checkErrorLines(err)))
 		return err
 	}
 	h.mu.Lock()
@@ -335,6 +338,15 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 
 // Fail records that no Run could be started, for State.
 func (h *Host) Fail(err error) { h.fail(checkErrorLines(err)) }
+
+// failStart is Fail for a start that did not get as far as running. Nothing
+// runs after it, so nothing is recorded: the recording is closed first, the one
+// a run before this left open as well as the one this start set, so that the
+// status Fail publishes already says it is off. What was recorded stays.
+func (h *Host) failStart(lines []string) {
+	h.rawLines.Configure(h.recordingDir(), 0)
+	h.fail(lines)
+}
 
 func (h *Host) fail(lines []string) {
 	h.mu.Lock()
