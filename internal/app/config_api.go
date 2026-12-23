@@ -14,6 +14,11 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
+// configReadLimit is the most of the config file that is read: the draft may
+// not pass 1 MiB (the body limit), so a bigger file is not one this program
+// made.
+const configReadLimit = 4 << 20
+
 // registerConfigAPI adds the routes for the config views and the draft.
 func (h *Host) registerConfigAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/config", h.serveConfig)
@@ -22,14 +27,11 @@ func (h *Host) registerConfigAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/draft/check", h.serveDraftCheck)
 }
 
-// configReadLimit is the most of the config file that is read: the draft may
-// not pass 1 MiB (the body limit), so a bigger file is not one this program
-// made.
-const configReadLimit = 4 << 20
-
 // savedConfig is the text of the config file as it is now, empty when there is
 // none.
 func savedConfig() ([]byte, error) {
+	diskLock.RLock()
+	defer diskLock.RUnlock()
 	f, err := os.Open(core.ConfigFilePath)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -115,11 +117,24 @@ type draftBody struct {
 // readOps reads a body of at most bodyMax into v, with its numbers kept as
 // written, and answers for itself when it cannot.
 func readOps(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeOps(w, r, v, false)
+}
+
+// readOptionalOps is readOps for a route whose body may be left out, which is
+// then as if it were {}.
+func readOptionalOps(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeOps(w, r, v, true)
+}
+
+func decodeOps(w http.ResponseWriter, r *http.Request, v any, optional bool) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, bodyMax)
 	dec := json.NewDecoder(r.Body)
 	dec.UseNumber()
 	dec.DisallowUnknownFields()
 	err := dec.Decode(v)
+	if optional && errors.Is(err, io.EOF) {
+		return true
+	}
 	var tooBig *http.MaxBytesError
 	switch {
 	case errors.As(err, &tooBig):
@@ -145,6 +160,9 @@ func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
 	f := &h.files
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if h.jobBusy(w) {
+		return
+	}
 	running, runningRev, gen := h.runningConfig()
 	h.load(running, gen)
 	if h.refuseUnusableDraft(w) {
@@ -165,7 +183,7 @@ func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
 	}
 	if edit.SameAsRunning {
 		had := f.data != nil
-		if err := removeFile(h.draftPath()); err != nil {
+		if err := removeDraftFile(h.draftPath()); err != nil {
 			h.writeFailed(w, "the draft cannot be removed")
 			return
 		}
@@ -176,7 +194,7 @@ func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
 		authReply(w, http.StatusOK, map[string]any{"draft": nil})
 		return
 	}
-	if err := core.WriteAtomic(h.draftPath(), edit.Data); err != nil {
+	if err := writeDraftFile(h.draftPath(), edit.Data); err != nil {
 		// Nothing of the error: it names a path.
 		h.writeFailed(w, "the draft cannot be written")
 		return
@@ -249,6 +267,9 @@ func (h *Host) serveDraftDelete(w http.ResponseWriter, r *http.Request) {
 	f := &h.files
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if h.jobBusy(w) {
+		return
+	}
 	running, _, gen := h.runningConfig()
 	h.load(running, gen)
 	unusable, _ := f.refusal()
@@ -260,7 +281,7 @@ func (h *Host) serveDraftDelete(w http.ResponseWriter, r *http.Request) {
 		h.revConflict(w, running, gen)
 		return
 	}
-	if err := removeFile(h.draftPath()); err != nil {
+	if err := removeDraftFile(h.draftPath()); err != nil {
 		h.writeFailed(w, "the draft cannot be removed")
 		return
 	}

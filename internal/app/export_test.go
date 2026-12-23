@@ -102,3 +102,10 @@ func SetLLMTestCap(d time.Duration) (restore func()) {
 	llmTestCap = d
 	return func() { llmTestCap = old }
 }
+
+// UseCheckAtStart replaces the check whose lines the status shows after a start.
+func UseCheckAtStart(check func(data []byte, dir, name string) ([]string, int)) (restore func()) {
+	old := checkAtStart
+	checkAtStart = check
+	return func() { checkAtStart = old }
+}

@@ -213,6 +213,7 @@ func (h *Host) Status() Status {
 		Sources:   h.sources(feeds, runner != nil),
 		Counts:    h.counts(runner, ids, shapes),
 		Recording: h.rawLines.Status(),
+		Apply:     h.applyStatus(),
 	}
 }
 
@@ -322,7 +323,9 @@ func exists(path string) bool {
 func filesStatus(running []byte, ranOnce bool) FilesStatus {
 	path := core.ConfigFilePath
 	f := FilesStatus{Config: path, Draft: configSibling(path, "draft"), Previous: configSibling(path, "previous")}
+	diskLock.RLock()
 	f.ConfigExists, f.DraftExists, f.PreviousExists = exists(path), exists(f.Draft), exists(f.Previous)
+	diskLock.RUnlock()
 	if ranOnce && path != "" {
 		f.ChangedOnDisk = changedOnDisk(path, running)
 	}
