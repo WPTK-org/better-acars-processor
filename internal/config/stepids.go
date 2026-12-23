@@ -177,8 +177,12 @@ func (t *StepTable) Views(running, draft []*yaml.Node) []StepView {
 // styles, aliases and the order of keys do not count.
 func canon(n *yaml.Node) string {
 	var v any
-	if n == nil || n.Decode(&v) != nil {
+	if n == nil {
 		return ""
+	}
+	if n.Decode(&v) != nil {
+		// Two steps that cannot be read are not the same step.
+		return fmt.Sprintf("unreadable %p", n)
 	}
 	if text, err := json.Marshal(v); err == nil {
 		return string(text)

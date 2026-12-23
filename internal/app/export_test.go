@@ -2,6 +2,7 @@ package app
 
 import (
 	"flag"
+	"slices"
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
@@ -53,9 +54,9 @@ func UseCommandLine(fs *flag.FlagSet) (restore func()) {
 // SetRunning makes data the config the Host says runs, without starting a run.
 func (h *Host) SetRunning(data []byte) {
 	h.mu.Lock()
-	h.running, h.ranOnce = data, true
+	h.running, h.ranOnce = slices.Clone(data), true
+	h.configGen++
 	h.mu.Unlock()
-	h.files.forget()
 }
 
 // UseWriteProbe replaces the probe that tries to write in the config folder,
@@ -82,3 +83,11 @@ func UseUsersCanRead(look func(dir string) bool) (restore func()) {
 
 // ConfigBlock is configBlock, for tests in app_test.
 var ConfigBlock = configBlock
+
+// UseProbeEvery sets how long the status goes on with the answer of the last
+// look at the config folder, and returns what puts it back.
+func UseProbeEvery(d time.Duration) (restore func()) {
+	old := probeEvery
+	probeEvery = d
+	return func() { probeEvery = old }
+}

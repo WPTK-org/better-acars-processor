@@ -416,7 +416,8 @@
         "URL": {
           "type": "string",
           "description": "Base URL. Required for tar1090; the others have their public address.",
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "PublicURL": {
           "type": "string",
@@ -552,7 +553,8 @@
         "URL": {
           "type": "string",
           "description": "Base URL, if not adsbdb's own.",
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "SelectedFields": {
           "items": {
@@ -657,7 +659,8 @@
         "URL": {
           "type": "string",
           "description": "Another address of the file, such as a copy of yours, over https.",
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "SelectedFields": {
           "items": {
@@ -706,7 +709,8 @@
         "URL": {
           "type": "string",
           "description": "Base URL, if not Airframes' own.",
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "SelectedFields": {
           "items": {
@@ -912,7 +916,8 @@
           "examples": [
             "http://apprise:8000"
           ],
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "ConfigKey": {
           "type": "string",
@@ -925,7 +930,8 @@
         "URLs": {
           "items": {
             "type": "string",
-            "x-secret": true
+            "x-secret": true,
+            "x-sendsto": true
           },
           "type": "array",
           "description": "Apprise URLs to notify, when the server holds no configuration for them. See https://appriseit.com"
@@ -1515,12 +1521,14 @@
         "MapURL": {
           "type": "string",
           "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.",
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "URL": {
           "type": "string",
           "description": "Full URL to the Discord webhook for a channel (edit a channel in the Discord UI for the option to create a webhook).",
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "Embed": {
           "type": "boolean",
@@ -2461,7 +2469,8 @@
         "URL": {
           "type": "string",
           "description": "Another address of the file, over https.",
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "SelectedFields": {
           "items": {
@@ -2600,7 +2609,8 @@
           "description": "Where to send each message as the decoder wrote it, as host:port. The whole line is sent: SelectedFields and annotations do not apply to it. The line is saved with each message in the database, for one that is sent later; a message saved without it is not forwarded and counts as a failed send. Feeding a community service such as Airframes (https://airframes.io) needs your own station ident, set in your decoder.",
           "examples": [
             "feed.example.com:5550"
-          ]
+          ],
+          "x-sendsto": true
         },
         "Protocol": {
           "type": "string",
@@ -2848,7 +2858,8 @@
             "deepseek",
             "openclaw"
           ],
-          "description": "Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta, deepseek and openclaw need no URL. openclaw is not recommended: radio messages are untrusted and anyone can transmit one, so a message can be written to trick an agent that has tools, and OpenClaw's endpoint gives its caller operator-level control of the gateway. If the agent's model is hosted elsewhere, message text leaves this machine, and the program cannot see that. Point URL at the model server itself instead, with Provider unset: see docs/ai-openclaw.md."
+          "description": "Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta, deepseek and openclaw need no URL. openclaw is not recommended: radio messages are untrusted and anyone can transmit one, so a message can be written to trick an agent that has tools, and OpenClaw's endpoint gives its caller operator-level control of the gateway. If the agent's model is hosted elsewhere, message text leaves this machine, and the program cannot see that. Point URL at the model server itself instead, with Provider unset: see docs/ai-openclaw.md.",
+          "x-sendsto": true
         },
         "URL": {
           "type": "string",
@@ -2856,7 +2867,8 @@
           "examples": [
             "http://127.0.0.1:11434/v1"
           ],
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "Model": {
           "type": "string",
@@ -2877,7 +2889,8 @@
             "antcli",
             "openaifederation"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI.",
+          "x-sendsto": true
         },
         "API": {
           "type": "string",
@@ -3049,7 +3062,8 @@
             "deepseek",
             "openclaw"
           ],
-          "description": "Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta, deepseek and openclaw need no URL. openclaw is not recommended: radio messages are untrusted and anyone can transmit one, so a message can be written to trick an agent that has tools, and OpenClaw's endpoint gives its caller operator-level control of the gateway. If the agent's model is hosted elsewhere, message text leaves this machine, and the program cannot see that. Point URL at the model server itself instead, with Provider unset: see docs/ai-openclaw.md."
+          "description": "Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta, deepseek and openclaw need no URL. openclaw is not recommended: radio messages are untrusted and anyone can transmit one, so a message can be written to trick an agent that has tools, and OpenClaw's endpoint gives its caller operator-level control of the gateway. If the agent's model is hosted elsewhere, message text leaves this machine, and the program cannot see that. Point URL at the model server itself instead, with Provider unset: see docs/ai-openclaw.md.",
+          "x-sendsto": true
         },
         "URL": {
           "type": "string",
@@ -3057,7 +3071,8 @@
           "examples": [
             "http://127.0.0.1:11434/v1"
           ],
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "Model": {
           "type": "string",
@@ -3078,7 +3093,8 @@
             "antcli",
             "openaifederation"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI.",
+          "x-sendsto": true
         },
         "API": {
           "type": "string",
@@ -3316,7 +3332,8 @@
           "examples": [
             "mqtt://broker:1883"
           ],
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "Username": {
           "type": "string",
@@ -3378,7 +3395,8 @@
         "MapURL": {
           "type": "string",
           "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.",
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "Server": {
           "type": "string",
@@ -3386,7 +3404,8 @@
           "default": "https://mastodon.social",
           "examples": [
             "https://mastodon.social"
-          ]
+          ],
+          "x-sendsto": true
         },
         "ClientID": {
           "type": "string",
@@ -3466,7 +3485,8 @@
           "description": "Address of your homeserver.",
           "examples": [
             "https://matrix.org"
-          ]
+          ],
+          "x-sendsto": true
         },
         "AccessToken": {
           "type": "string",
@@ -3663,7 +3683,8 @@
           "examples": [
             "http://tar1090/"
           ],
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "PublicURL": {
           "type": "string",
@@ -3964,7 +3985,8 @@
         "URL": {
           "type": "string",
           "description": "Address to download the list from, such as https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv. The list is under its own licence: see docs/THIRD_PARTY_DATA.md.",
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "CacheFile": {
           "type": "string",
@@ -4017,7 +4039,8 @@
         "URL": {
           "type": "string",
           "description": "Base URL, if not aviationweather.gov's.",
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "SelectedFields": {
           "items": {
@@ -4068,7 +4091,8 @@
           "examples": [
             "https://webhook:8443/webhook/?enable_feature=yes"
           ],
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "Method": {
           "type": "string",

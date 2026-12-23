@@ -145,6 +145,7 @@ func TestChangesPerItem(t *testing.T) {
 `
 	got := edit(t, running, "", nil, `[
 	  {"op":"set","path":["Steps",0,"Send","Webhook","URL"],"value":"http://new.invalid/"},
+	  {"op":"set","path":["Steps",0,"Send","Webhook","Headers",0,"Value"],"value":"five-secret"},
 	  {"op":"set","path":["Steps",0,"Send","Webhook","Headers",1,"Value"],"value":"three-secret"},
 	  {"op":"insertItem","path":["Steps",0,"Send","Webhook","Headers"],"index":2,"value":{"Name":"X-Three","Value":"four-secret"}},
 	  {"op":"set","path":["ACARSProcessorSettings","LogLevel"],"value":"debug"},
@@ -153,7 +154,7 @@ func TestChangesPerItem(t *testing.T) {
 	]`)
 	changes := config.Changes([]byte(running), got.Data, got.Table)
 	text, _ := json.Marshal(changes)
-	for _, secret := range []string{"one-secret", "two-secret", "three-secret", "four-secret"} {
+	for _, secret := range []string{"one-secret", "two-secret", "three-secret", "four-secret", "five-secret"} {
 		if strings.Contains(string(text), secret) {
 			t.Errorf("the changes hold %s: %s", secret, text)
 		}
@@ -170,6 +171,7 @@ func TestChangesPerItem(t *testing.T) {
 	for k, id := range map[key]string{
 		{"set", "ACARSProcessorSettings.LogLevel"}:      "-",
 		{"set", "Steps.0.Send.Webhook.URL"}:             "s1",
+		{"set", "Steps.0.Send.Webhook.Headers.0.Value"}: "s1",
 		{"set", "Steps.0.Send.Webhook.Headers.1.Value"}: "s1",
 		{"itemAdded", "Steps.0.Send.Webhook.Headers.2"}: "s1",
 		{"stepAdded", "Steps.1"}:                        "n1",
@@ -179,7 +181,7 @@ func TestChangesPerItem(t *testing.T) {
 			t.Errorf("%v: step %q, want %q (all: %v)", k, found[k], id, found)
 		}
 	}
-	if len(changes) != len(found) || len(changes) != 6 {
+	if len(changes) != len(found) || len(changes) != 7 {
 		t.Errorf("%d changes: %s", len(changes), text)
 	}
 	// A secret that was changed is a change, shown as a secret.

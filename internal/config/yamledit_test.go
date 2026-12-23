@@ -5,14 +5,19 @@ import (
 	"errors"
 	"flag"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"gopkg.in/yaml.v3"
 )
 
 // updating is the -update flag that testutil defines.
-func updating() bool { return flag.Lookup("update").Value.String() == "true" }
+func updating() bool {
+	f := flag.Lookup("update")
+	return f != nil && f.Value.String() == "true"
+}
 
 // ops reads a list of ops as the API does.
 func ops(t *testing.T, text string) []config.Op {
@@ -115,33 +120,38 @@ const referenced = `Steps:
       Builtin: {StationID: TEST-1}
 `
 
-// ${NAME} and file: text is never expanded, and survives every kind of op.
+// ${NAME} and file: text is never expanded, and survives every kind of op that
+// does not remove the step it is in.
 func TestOpsKeepReferences(t *testing.T) {
-	for name, text := range map[string]string{
-		"set":        `[{"op":"set","path":["Steps",2,"Filter","Builtin","StationID"],"value":"TEST-2"}]`,
-		"unset":      `[{"op":"unset","path":["Steps",2,"Filter","Builtin","StationID"]}]`,
-		"insertStep": `[{"op":"insertStep","index":0,"step":{"Filter":{"Builtin":{"StationID":"TEST-3"}}}}]`,
-		"moveStep":   `[{"op":"moveStep","from":0,"to":2}]`,
-		"deleteStep": `[{"op":"deleteStep","index":2}]`,
-		"insertItem": `[{"op":"insertItem","path":["Steps",0,"Send","Webhook","Headers"],"index":1,"value":{"Name":"X-B","Value":"${HEADER_B}"}}]`,
-		"moveItem":   `[{"op":"insertItem","path":["Steps",0,"Send","Webhook","Headers"],"index":1,"value":{"Name":"X-B","Value":"${HEADER_B}"}},{"op":"moveItem","path":["Steps",0,"Send","Webhook","Headers"],"from":0,"to":1}]`,
-		"setYAML":    `[{"op":"setStepYAML","index":2,"yaml":"Filter:\n  Builtin:\n    StationID: TEST-4\n"}]`,
-		"revert":     `[{"op":"set","path":["Steps",2,"Filter","Builtin","StationID"],"value":"TEST-2"},{"op":"revert","path":["Steps",2,"Filter","Builtin","StationID"]}]`,
+	const webhook, headerA, fileSecret = "${WEBHOOK}", "${HEADER_A}", "file:/run/secrets/x"
+	for name, tc := range map[string]struct {
+		ops string
+		// gone are the references the op removes with their step; also are those it adds.
+		gone, also []string
+	}{
+		"set":        {ops: `[{"op":"set","path":["Steps",2,"Filter","Builtin","StationID"],"value":"TEST-2"}]`},
+		"unset":      {ops: `[{"op":"unset","path":["Steps",2,"Filter","Builtin","StationID"]}]`},
+		"insertStep": {ops: `[{"op":"insertStep","index":0,"step":{"Filter":{"Builtin":{"StationID":"TEST-3"}}}}]`},
+		"moveStep":   {ops: `[{"op":"moveStep","from":0,"to":2}]`},
+		"moveFile":   {ops: `[{"op":"moveStep","from":1,"to":0}]`},
+		"deleteStep": {ops: `[{"op":"deleteStep","index":2}]`},
+		"deleteFile": {ops: `[{"op":"deleteStep","index":1}]`, gone: []string{fileSecret}},
+		"deleteHook": {ops: `[{"op":"deleteStep","index":0}]`, gone: []string{webhook, headerA}},
+		"insertItem": {ops: `[{"op":"insertItem","path":["Steps",0,"Send","Webhook","Headers"],"index":1,"value":{"Name":"X-B","Value":"${HEADER_B}"}}]`, also: []string{"${HEADER_B}"}},
+		"moveItem": {ops: `[{"op":"insertItem","path":["Steps",0,"Send","Webhook","Headers"],"index":1,"value":{"Name":"X-B","Value":"${HEADER_B}"}},` +
+			`{"op":"moveItem","path":["Steps",0,"Send","Webhook","Headers"],"from":0,"to":1}]`, also: []string{"${HEADER_B}"}},
+		"setYAML": {ops: `[{"op":"setStepYAML","index":2,"yaml":"Filter:\n  Builtin:\n    StationID: TEST-4\n"}]`},
+		"revert":  {ops: `[{"op":"set","path":["Steps",2,"Filter","Builtin","StationID"],"value":"TEST-2"},{"op":"revert","path":["Steps",2,"Filter","Builtin","StationID"]}]`},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := edit(t, referenced, "", nil, text)
-			for _, want := range []string{"${WEBHOOK}"} {
-				if name != "deleteStep" || want != "" {
-					if !strings.Contains(string(got.Data), want) {
-						t.Errorf("%s is gone:\n%s", want, got.Data)
-					}
+			got := string(edit(t, referenced, "", nil, tc.ops).Data)
+			for _, want := range append([]string{webhook, headerA, fileSecret}, tc.also...) {
+				if present := strings.Contains(got, want); present == contains(tc.gone, want) {
+					t.Errorf("%s: present %v, but it should be %v:\n%s", want, present, !contains(tc.gone, want), got)
 				}
 			}
-			if !strings.Contains(string(got.Data), "file:/run/secrets/x") {
-				t.Errorf("the file: secret is gone:\n%s", got.Data)
-			}
-			if strings.Contains(string(got.Data), "!kept") {
-				t.Errorf("a marker was written:\n%s", got.Data)
+			if strings.Contains(got, "!kept") {
+				t.Errorf("a marker was written:\n%s", got)
 			}
 		})
 	}
@@ -150,7 +160,8 @@ func TestOpsKeepReferences(t *testing.T) {
 // A step that is an alias of another is copied before it is changed, so the
 // step it was an alias of stays as it was; and so does the one that has the anchor.
 func TestAliasCopiedOnWrite(t *testing.T) {
-	const running = `Steps:
+	const running = `StationID: TEST-1
+Steps:
   - &base
     Filter:
       Builtin: {StationID: TEST-1}
@@ -170,7 +181,7 @@ func TestAliasCopiedOnWrite(t *testing.T) {
 	}
 	// Changing the one that holds the anchor must not change what is an alias of it.
 	got = edit(t, running, "", nil, `[{"op":"set","path":["Steps",0,"Filter","Builtin","StationID"],"value":"TEST-9"}]`)
-	if strings.Count(string(got.Data), "TEST-1") != 1 || strings.Count(string(got.Data), "TEST-9") != 1 {
+	if strings.Count(string(got.Data), "TEST-1") != 2 || strings.Count(string(got.Data), "TEST-9") != 1 {
 		t.Errorf("the alias followed the change:\n%s", got.Data)
 	}
 	// A nested anchor, too.
@@ -178,14 +189,46 @@ func TestAliasCopiedOnWrite(t *testing.T) {
 	if strings.Count(string(got.Data), "adsb.invalid") != 1 {
 		t.Errorf("the alias of the anchor changed:\n%s", got.Data)
 	}
-	// Deleting or moving an anchor leaves no alias before it or without it.
-	for _, text := range []string{`[{"op":"deleteStep","index":0}]`, `[{"op":"moveStep","from":0,"to":3}]`, `[{"op":"moveStep","from":1,"to":0}]`} {
-		got = edit(t, running, "", nil, text)
+	// Deleting or moving an anchor leaves no alias before it or without it, and
+	// what the aliases stood for is still there.
+	for _, tc := range []struct {
+		ops   string
+		steps int
+		// adsb is how many steps have the address the anchor holds.
+		adsb int
+	}{
+		{`[{"op":"deleteStep","index":0}]`, 3, 2},
+		{`[{"op":"moveStep","from":0,"to":3}]`, 4, 2},
+		{`[{"op":"moveStep","from":1,"to":0}]`, 4, 2},
+		{`[{"op":"deleteStep","index":2}]`, 3, 1},
+		{`[{"op":"moveStep","from":2,"to":3}]`, 4, 2},
+	} {
+		got = edit(t, running, "", nil, tc.ops)
 		if _, _, err := config.CheckKeys(got.Data); err != nil {
-			t.Errorf("%s: %v\n%s", text, err, got.Data)
+			t.Errorf("%s: %v\n%s", tc.ops, err, got.Data)
 		}
-		if steps := config.StepNodes(got.Data); len(steps) != 4 && text[1:12] != `{"op":"dele` {
-			t.Errorf("%s: %d steps", text, len(steps))
+		if steps := config.StepNodes(got.Data); len(steps) != tc.steps {
+			t.Errorf("%s: %d steps, want %d", tc.ops, len(steps), tc.steps)
+		}
+		if !strings.Contains(string(got.Data), "StationID: TEST-1\n") {
+			t.Errorf("%s: the top-level StationID is gone:\n%s", tc.ops, got.Data)
+		}
+		var doc struct {
+			Steps []struct {
+				Annotate map[string]map[string]string `yaml:"Annotate"`
+			} `yaml:"Steps"`
+		}
+		if err := yaml.Unmarshal(got.Data, &doc); err != nil {
+			t.Fatal(err)
+		}
+		found := 0
+		for _, step := range doc.Steps {
+			if step.Annotate["Tar1090"]["URL"] == "http://adsb.invalid/" {
+				found++
+			}
+		}
+		if found != tc.adsb {
+			t.Errorf("%s: %d steps still have the address the anchor holds:\n%s", tc.ops, found, got.Data)
 		}
 	}
 }
@@ -217,10 +260,10 @@ func TestItemOpsKeepSecrets(t *testing.T) {
 	if strings.Index(s, "two-secret") > strings.Index(s, "X-One") || strings.Index(s, "one-secret") < strings.Index(s, "X-One") {
 		t.Errorf("a secret did not stay with its item:\n%s", s)
 	}
-	// A kept secret in a new item has nothing to keep.
+	// A kept secret in a new item has nothing to keep: the secret is asked for.
 	err := editErr(t, twoHeaders, `[{"op":"insertItem","path":`+string(path)+`,"index":0,"value":{"Name":"X","Value":{"$secret":"set"}}}]`)
-	var opErr *config.OpError
-	if !errors.As(err, &opErr) {
+	var needed *config.SecretNeededError
+	if !errors.As(err, &needed) || !reflect.DeepEqual(needed.Paths, [][]any{{"Steps", 0, "Send", "Webhook", "Headers", 0, "Value"}}) {
 		t.Errorf("error %T %v", err, err)
 	}
 }
@@ -231,11 +274,19 @@ func TestKeptTagRestoresSecret(t *testing.T) {
 	if !strings.Contains(string(got.Data), "two-secret") || strings.Contains(string(got.Data), "!kept") {
 		t.Errorf("the secret was not kept:\n%s", got.Data)
 	}
-	text, _ := json.Marshal("Send:\n  Webhook:\n    URL: https://hooks.invalid/b\n    Headers:\n      - Name: X-One\n        Value: !kept\n      - Name: X-Two\n        Value: new-secret\n")
+	step := "Send:\n  Webhook:\n    URL: https://hooks.invalid/a\n    Headers:\n      - Name: X-One\n        Value: !kept\n      - Name: X-Two\n        Value: new-secret\n"
+	text, _ := json.Marshal(step)
 	got = edit(t, twoHeaders, "", nil, `[{"op":"setStepYAML","index":0,"yaml":`+string(text)+`}]`)
 	s := string(got.Data)
-	if !strings.Contains(s, "one-secret") || !strings.Contains(s, "new-secret") || strings.Contains(s, "two-secret") || strings.Contains(s, "!kept") || !strings.Contains(s, "hooks.invalid/b") {
+	if !strings.Contains(s, "one-secret") || !strings.Contains(s, "new-secret") || strings.Contains(s, "two-secret") || strings.Contains(s, "!kept") {
 		t.Errorf("setStepYAML:\n%s", s)
+	}
+	// A kept secret does not go to another address: it is asked for again.
+	moved, _ := json.Marshal(strings.Replace(step, "hooks.invalid/a", "hooks.invalid/b", 1))
+	err := editErr(t, twoHeaders, `[{"op":"setStepYAML","index":0,"yaml":`+string(moved)+`}]`)
+	var needed *config.SecretNeededError
+	if !errors.As(err, &needed) || !reflect.DeepEqual(needed.Paths, [][]any{{"Steps", 0, "Send", "Webhook", "Headers", 0, "Value"}}) {
+		t.Errorf("a changed address kept a secret: %T %v", err, err)
 	}
 	// Not where the setting is no secret, and not where nothing is there.
 	for _, text := range []string{
@@ -246,6 +297,11 @@ func TestKeptTagRestoresSecret(t *testing.T) {
 		if err := editErr(t, twoHeaders, text); err == nil {
 			t.Errorf("%s was accepted", text)
 		}
+	}
+	// A real key written as !kept where the file has no literal secret is asked for.
+	err = editErr(t, referenced, `[{"op":"setStepYAML","index":0,"yaml":"Send:\n  Webhook:\n    URL: ${WEBHOOK}\n    Headers:\n      - Name: X-A\n        Value: !kept\n"}]`)
+	if !errors.As(err, &needed) || needed.Index != 0 {
+		t.Errorf("!kept over a reference: %T %v", err, err)
 	}
 }
 

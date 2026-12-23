@@ -37,13 +37,13 @@ import (
 // LLMEndpoint is the model a filter or annotator asks, and how.
 type LLMEndpoint struct {
 	// Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta, deepseek and openclaw need no URL. openclaw is not recommended: radio messages are untrusted and anyone can transmit one, so a message can be written to trick an agent that has tools, and OpenClaw's endpoint gives its caller operator-level control of the gateway. If the agent's model is hosted elsewhere, message text leaves this machine, and the program cannot see that. Point URL at the model server itself instead, with Provider unset: see docs/ai-openclaw.md.
-	Provider string `json:",omitempty" jsonschema:"enum=,enum=openai,enum=azure,enum=vertex,enum=gemini,enum=bedrock,enum=anthropic,enum=openrouter,enum=xai,enum=meta,enum=deepseek,enum=openclaw" default:""`
+	Provider string `json:",omitempty" jsonschema:"enum=,enum=openai,enum=azure,enum=vertex,enum=gemini,enum=bedrock,enum=anthropic,enum=openrouter,enum=xai,enum=meta,enum=deepseek,enum=openclaw" default:"" sendsto:"true"`
 	// Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1. Unset means the Provider's own, where it has one.
-	URL string `json:",omitempty" jsonschema:"example=http://127.0.0.1:11434/v1" default:"http://127.0.0.1:11434/v1" secret:"true"`
+	URL string `json:",omitempty" jsonschema:"example=http://127.0.0.1:11434/v1" default:"http://127.0.0.1:11434/v1" secret:"true" sendsto:"true"`
 	// Model to use, by the service's name for it.
 	Model string `json:",omitempty" jsonschema:"required,example=qwen3:8b" default:"qwen3:8b"`
 	// How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI.
-	Auth string `json:",omitempty" jsonschema:"enum=,enum=apikey,enum=tokenfile,enum=none,enum=adc,enum=anthropicfederation,enum=antcli,enum=openaifederation" default:""`
+	Auth string `json:",omitempty" jsonschema:"enum=,enum=apikey,enum=tokenfile,enum=none,enum=adc,enum=anthropicfederation,enum=antcli,enum=openaifederation" default:"" sendsto:"true"`
 	// The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, generateContent for gemini with Auth: adc, else chat.
 	API string `json:",omitempty" jsonschema:"enum=,enum=chat,enum=messages" default:""`
 	// Sign-in settings for Anthropic.

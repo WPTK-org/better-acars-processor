@@ -46,3 +46,16 @@ func ViewLoaded(data []byte, dir string) Loaded {
 	loaded, _, _ := viewParse(data, dir)
 	return loaded
 }
+
+// NotDestination is the text settings that are named like a destination and are not one.
+var NotDestination = notDestination
+
+// WalkTextSettings calls visit for every text setting: its key, its name and
+// whether it is tagged sendsto.
+func WalkTextSettings(visit func(key, name string, sendsTo bool)) {
+	walkMembers(reflect.TypeFor[Config](), "", func(m member) {
+		if m.text() {
+			visit(m.key(), m.Field.Name, m.sendsTo())
+		}
+	})
+}
