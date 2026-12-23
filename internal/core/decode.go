@@ -193,7 +193,7 @@ func reportType(description string) string {
 const secondsPerDay = 24 * 60 * 60
 
 // clock is a time as HHMM, or "" for none. The decoder gives seconds from
-// midnight, or from 1970. It makes midnight of a time left blank, so midnight
+// midnight, or from 1970. It makes midnight of a time left blank (693), so midnight
 // is taken only where the text has it.
 func clock(v any, text string) string {
 	seconds, ok := v.(float64)

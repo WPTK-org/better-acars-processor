@@ -12,8 +12,11 @@ import (
 // What the Airframes decoder reads wrong, by the name of the part of it that
 // does. Each was checked against where the aircraft was, or against other
 // messages of the same flight. A value that cannot be mended is taken out, as
-// none is better than a wrong one.
+// none is better than a wrong one. The numbers are the reports to
+// github.com/airframesio/acars-decoder-typescript; a correction can go once the
+// decoder in use has the fix.
 var airframesCorrections = map[string]func(text string, r *AirframesResult){
+	// 628, 691, and 627 and 689.
 	"label-20-pos": func(text string, r *AirframesResult) { r.positionInMinutes(label20Position, text) },
 	"label-4a":     func(text string, r *AirframesResult) { r.positionInMinutes(label4APosition, text) },
 	"label-80": func(text string, r *AirframesResult) {
@@ -21,15 +24,15 @@ var airframesCorrections = map[string]func(text string, r *AirframesResult){
 		r.positionInDegrees(text)
 	},
 	// Flight segment changes: it gives the day and time, which is read as hours,
-	// minutes and seconds, and a temperature far too warm for the air outside.
+	// minutes and seconds, and a temperature far too warm for the air outside (692).
 	"label-4a-01": func(_ string, r *AirframesResult) {
 		r.remove("message_timestamp", "Message Timestamp")
 		r.relabel("Outside Air Temperature (C)", "Total Air Temperature (C)")
 		delete(r.Raw, "outside_air_temperature")
 	},
-	// The digits after ALT are no altitude: some would be 290,000 feet.
+	// The digits after ALT are no altitude: some would be 290,000 feet (631).
 	"label-16-autpos": func(_ string, r *AirframesResult) { r.remove("altitude", "Altitude") },
-	// A gate, sent to an aircraft on its way to the airport named.
+	// A gate, sent to an aircraft on its way to the airport named (694).
 	"label-hx": func(_ string, r *AirframesResult) {
 		if code, ok := r.Raw["departure_icao"]; ok {
 			r.Raw["arrival_icao"] = code
@@ -37,7 +40,7 @@ var airframesCorrections = map[string]func(text string, r *AirframesResult){
 			r.relabel("Origin", "Destination")
 		}
 	},
-	// A request for takeoff data names the runway to take off from.
+	// A request for takeoff data names the runway to take off from (695).
 	"label-5z-slash": func(text string, r *AirframesResult) {
 		if runway, ok := r.Raw["arrival_runway"]; ok && strings.HasPrefix(text, "/B3 TO DATA REQ") {
 			r.Raw["departure_runway"] = runway
