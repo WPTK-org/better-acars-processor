@@ -34,6 +34,7 @@ func (h *Host) Messages() MessagesView {
 	return MessagesView{
 		Kept: kept, KeptAttention: attention, AttentionCap: attentionRecords,
 		Total: h.records.ProcessedTotal(), Since: h.records.HostStartedAt().UTC(),
+		Preview:  h.previewStatus(),
 		Messages: list,
 	}
 }

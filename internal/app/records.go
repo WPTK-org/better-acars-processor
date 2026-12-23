@@ -46,6 +46,45 @@ type Record struct {
 	Dist        *float64        `json:"dist"`
 	Outcome     core.Outcome    `json:"outcome"`
 	Trace       []core.TraceRow `json:"trace"`
+	// What the draft config does with the message, and whether that sends it
+	// where the running config does not (newly) or no longer does (nolonger).
+	// Both are left out when no preview or replay covers the message.
+	Draft  *DraftSide `json:"draft,omitempty"`
+	Change string     `json:"change,omitempty"`
+}
+
+// DraftSide is how a draft config handled a message.
+type DraftSide struct {
+	Outcome core.Outcome    `json:"outcome"`
+	Trace   []core.TraceRow `json:"trace"`
+}
+
+// What a draft changes about a message.
+const (
+	ChangeSame     = "same"
+	ChangeNewly    = "newly"
+	ChangeNoLonger = "nolonger"
+)
+
+// sends tells whether a message that ended as state goes to a receiver, or
+// would have: it got past every filter.
+func sends(state string) bool {
+	switch state {
+	case core.StateSent, core.StateFailed, core.StateHeld, core.StateWaiting, core.StateWouldSend:
+		return true
+	}
+	return false
+}
+
+// changeOf says what the draft changes of a message that ended as running.
+func changeOf(running, draft core.Outcome) string {
+	switch was, is := sends(running.State), sends(draft.State); {
+	case is && !was:
+		return ChangeNewly
+	case was && !is:
+		return ChangeNoLonger
+	}
+	return ChangeSame
 }
 
 // needsAttention says whether a record is kept past the ring of recent ones.
@@ -80,6 +119,26 @@ type RecordStore struct {
 	processedTotal uint64
 	hostStartedAt  time.Time
 	subscribers    map[*Subscription]struct{}
+	// What the current draft does with the lines of the raw-line ring, by line
+	// number.
+	previewSides map[int64]DraftSide
+}
+
+// SetPreview keeps what the draft did with the lines, to show with the records
+// of those lines until the draft changes. nil forgets it.
+func (s *RecordStore) SetPreview(sides map[int64]DraftSide) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.previewSides = sides
+}
+
+// withPreview is rec with the draft's side of it, when there is one. The lock
+// is held, and the stored record is not changed.
+func (s *RecordStore) withPreview(rec Record) Record {
+	if side, ok := s.previewSides[rec.Seq]; ok && rec.Seq != 0 {
+		rec.Draft, rec.Change = &side, changeOf(rec.Outcome, side.Outcome)
+	}
+	return rec
 }
 
 // NewRecordStore makes an empty store for a host that started at startedAt.
@@ -113,7 +172,7 @@ func (s *RecordStore) Update(t *core.Trace, runID int) {
 	// rec is nil when both rings let it go while it waited; it is counted all the same.
 	if rec != nil {
 		s.keepAttention(rec)
-		out := *rec
+		out := s.withPreview(*rec)
 		for sub := range s.subscribers {
 			select {
 			case sub.c <- out:
@@ -159,7 +218,7 @@ func (s *RecordStore) Get(id string) (Record, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if rec := s.find(id); rec != nil {
-		return *rec, true
+		return s.withPreview(*rec), true
 	}
 	return Record{}, false
 }
@@ -171,11 +230,11 @@ func (s *RecordStore) List() []Record {
 	defer s.mu.Unlock()
 	var list []Record
 	for _, rec := range slices.Backward(s.recent) {
-		list = append(list, *rec)
+		list = append(list, s.withPreview(*rec))
 	}
 	for _, rec := range slices.Backward(s.attention) {
 		if !slices.ContainsFunc(s.recent, func(r *Record) bool { return r.ID == rec.ID }) {
-			list = append(list, *rec)
+			list = append(list, s.withPreview(*rec))
 		}
 	}
 	return list

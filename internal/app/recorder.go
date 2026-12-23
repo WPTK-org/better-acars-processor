@@ -1,0 +1,477 @@
+package app
+
+import (
+	"bytes"
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	log "github.com/sirupsen/logrus"
+)
+
+// The recording keeps raw lines in segments, in a private folder beside the
+// config file. A segment is a pair of files named by the number of its first
+// line: raw-<seq>.jsonl holds the lines as received, one per line, which -replay
+// reads as it is, and ann-<seq>.jsonl what the annotators added to them.
+//
+// What is recorded is real radio traffic: no line, nor any part of one, is ever
+// logged or put in an error.
+const (
+	// A segment, raw and annotations together, is closed at this size, or at a
+	// quarter of the cap when that is smaller.
+	recordingSegmentBytes = 8 << 20
+	// Recording pauses while less than this is free on the disk.
+	minFreeBytes = 1 << 30
+	// How often the free space is read, and how long a failed write waits.
+	freeCheckEvery = 5 * time.Second
+	retryEvery     = 10 * time.Second
+
+	pausedLowDisk = "less than 1 GiB is free on the disk"
+	pausedFailed  = "the recording cannot be written (the folder or the disk is not available)"
+)
+
+// segmentBytes is the size of a segment, a variable so that tests need not write
+// megabytes.
+var segmentBytes int64 = recordingSegmentBytes
+
+// diskFree is how much a program may write in the folder's file system, replaced
+// by tests.
+var diskFree = freeBytes
+
+var (
+	rawNameRE = regexp.MustCompile(`^raw-(\d{12})\.jsonl$`)
+	annNameRE = regexp.MustCompile(`^ann-(\d{12})\.jsonl$`)
+)
+
+func rawName(start int64) string { return fmt.Sprintf("raw-%012d.jsonl", start) }
+func annName(start int64) string { return fmt.Sprintf("ann-%012d.jsonl", start) }
+
+// segment is one pair of files. start is the number of the first line in it.
+type segment struct {
+	start    int64
+	rawBytes int64
+	annBytes int64
+	lines    int
+	from, to time.Time
+}
+
+func (s *segment) size() int64 { return s.rawBytes + s.annBytes }
+
+// recorder writes the lines. Its folder holds nothing but its segments.
+type recorder struct {
+	mu       sync.Mutex
+	dir      string
+	capBytes int64
+	segBytes int64
+	free     func(dir string) (uint64, error)
+	now      func() time.Time
+
+	// Oldest first. The last one is the open one when raw is not nil.
+	segs []*segment
+	raw  *os.File
+	ann  *os.File
+
+	nextCheck time.Time
+	lowDisk   bool
+	// A write failed: nothing is tried again before retryAt.
+	failure string
+	retryAt time.Time
+	annWarn bool
+}
+
+// openRecorder opens the folder, makes it if need be, and applies the cap to
+// what is there. nextSeq is the number the next line should have, after every
+// line the folder holds. A segment left from an earlier process is never
+// appended to: the next line starts a new one.
+func openRecorder(dir string, capBytes, segBytes int64) (r *recorder, nextSeq int64, err error) {
+	if info, statErr := os.Lstat(dir); statErr == nil && info.Mode()&fs.ModeSymlink != 0 {
+		return nil, 0, errors.New("the recording folder is a symbolic link, which is not recorded into")
+	}
+	if err := core.MkdirPrivate(dir); err != nil {
+		return nil, 0, fmt.Errorf("unable to make the recording folder private: %w", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, 0, fmt.Errorf("unable to read the recording folder: %w", err)
+	}
+	r = &recorder{dir: dir, capBytes: capBytes, segBytes: max(segBytes, 1), free: diskFree, now: time.Now}
+	have := map[int64]*segment{}
+	for _, e := range entries {
+		if !e.Type().IsRegular() {
+			continue
+		}
+		if m := rawNameRE.FindStringSubmatch(e.Name()); m != nil {
+			start, _ := strconv.ParseInt(m[1], 10, 64)
+			info, err := e.Info()
+			if err != nil {
+				return nil, 0, err
+			}
+			lines, err := countLines(filepath.Join(dir, e.Name()))
+			if err != nil {
+				return nil, 0, fmt.Errorf("unable to read %s: %w", e.Name(), err)
+			}
+			// shortcut: the times of a segment from an earlier process are the
+			// time it was last written; the true first time is not stored.
+			have[start] = &segment{start: start, rawBytes: info.Size(), lines: lines, from: info.ModTime(), to: info.ModTime()}
+		}
+	}
+	for _, e := range entries {
+		if m := annNameRE.FindStringSubmatch(e.Name()); m != nil && e.Type().IsRegular() {
+			start, _ := strconv.ParseInt(m[1], 10, 64)
+			if s := have[start]; s != nil {
+				if info, err := e.Info(); err == nil {
+					s.annBytes = info.Size()
+				}
+			} else {
+				// A sidecar of nothing.
+				_ = os.Remove(filepath.Join(dir, e.Name()))
+			}
+		}
+	}
+	for _, s := range have {
+		r.segs = append(r.segs, s)
+	}
+	slices.SortFunc(r.segs, func(a, b *segment) int { return cmp.Compare(a.start, b.start) })
+	if last := len(r.segs) - 1; last >= 0 {
+		nextSeq = r.segs[last].start + int64(r.segs[last].lines)
+	}
+	// Nothing is open yet, so every segment may go.
+	r.enforce(true)
+	return r, nextSeq, nil
+}
+
+// countLines is how many lines a file holds.
+func countLines(path string) (int, error) {
+	f, err := os.Open(path) //nolint:gosec // a file of the recording folder
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = f.Close() }()
+	buf := make([]byte, 1<<20)
+	var n int
+	endsNL := true
+	for {
+		k, err := f.Read(buf)
+		chunk := buf[:k]
+		n += bytes.Count(chunk, []byte{'\n'})
+		if k > 0 {
+			endsNL = bytes.HasSuffix(chunk, []byte{'\n'})
+		}
+		if errors.Is(err, io.EOF) {
+			if !endsNL {
+				n++
+			}
+			return n, nil
+		}
+		if err != nil {
+			return n, err
+		}
+	}
+}
+
+// record writes line, numbered seq and received at, and reports whether it did.
+// A recording that is paused, or cannot be written, writes nothing.
+func (r *recorder) record(seq int64, at time.Time, line []byte) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := r.now()
+	if now.Before(r.retryAt) {
+		return false
+	}
+	if !now.Before(r.nextCheck) {
+		r.nextCheck = now.Add(freeCheckEvery)
+		// A disk that cannot be asked is taken to have room.
+		free, err := r.free(r.dir)
+		r.lowDisk = err == nil && free < minFreeBytes
+	}
+	if r.lowDisk {
+		return false
+	}
+	need := int64(len(line)) + 1
+	if cur := r.current(); cur != nil && cur.lines > 0 && cur.size()+need > r.segBytes {
+		r.closeCurrent()
+	}
+	if r.raw == nil {
+		if err := r.openSegment(seq, at); err != nil {
+			r.fail(err)
+			return false
+		}
+	}
+	buf := make([]byte, 0, need)
+	buf = append(append(buf, line...), '\n')
+	cur := r.current()
+	if _, err := r.raw.Write(buf); err != nil {
+		// A part of a line may be in the file now; the next segment starts clean.
+		r.closeCurrent()
+		r.fail(err)
+		return false
+	}
+	if cur.lines == 0 {
+		cur.from = at
+	}
+	cur.lines++
+	cur.rawBytes += need
+	cur.to = at
+	r.failure = ""
+	r.enforce(false)
+	return true
+}
+
+// annotate writes what the annotators added to the line numbered seq, which
+// record has written. It is best effort: the raw line is what a replay needs.
+func (r *recorder) annotate(seq int64, by Annotations) {
+	data, err := json.Marshal(struct {
+		Seq int64       `json:"seq"`
+		By  Annotations `json:"by"`
+	}{seq, by})
+	if err != nil {
+		return
+	}
+	data = append(data, '\n')
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i := slices.IndexFunc(r.segs, func(s *segment) bool { return s.start > seq }) - 1
+	if i == -2 { // none starts after seq: the newest holds it
+		i = len(r.segs) - 1
+	}
+	if i < 0 {
+		return
+	}
+	s := r.segs[i]
+	f := r.ann
+	if s != r.current() {
+		// The segment was closed before its lines were annotated.
+		var err error
+		f, err = os.OpenFile(filepath.Join(r.dir, annName(s.start)), os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // a file of the recording folder
+		if err != nil {
+			return
+		}
+		defer func() { _ = f.Close() }()
+	}
+	if _, err := f.Write(data); err != nil {
+		if !r.annWarn {
+			r.annWarn = true
+			log.Warn(core.Attention("unable to write to the recording's annotations: %v", err))
+		}
+		return
+	}
+	s.annBytes += int64(len(data))
+	r.enforce(false)
+}
+
+// current is the open segment, nil when none is.
+func (r *recorder) current() *segment {
+	if r.raw == nil {
+		return nil
+	}
+	return r.segs[len(r.segs)-1]
+}
+
+// openSegment starts a segment whose first line is numbered seq. Both files are
+// made private before anything is written to them.
+func (r *recorder) openSegment(seq int64, at time.Time) (err error) {
+	rawPath, annPath := filepath.Join(r.dir, rawName(seq)), filepath.Join(r.dir, annName(seq))
+	for _, p := range []string{rawPath, annPath} {
+		if err := core.CreatePrivateFile(p); err != nil {
+			return err
+		}
+	}
+	raw, err := os.OpenFile(rawPath, os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // a file of the recording folder
+	if err != nil {
+		return err
+	}
+	ann, err := os.OpenFile(annPath, os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // a file of the recording folder
+	if err != nil {
+		_ = raw.Close()
+		return err
+	}
+	r.raw, r.ann = raw, ann
+	r.segs = append(r.segs, &segment{start: seq, from: at, to: at})
+	return nil
+}
+
+// closeCurrent closes the open segment, which stays in the list.
+func (r *recorder) closeCurrent() {
+	if r.raw != nil {
+		_ = r.raw.Close()
+		_ = r.ann.Close()
+		r.raw, r.ann = nil, nil
+	}
+}
+
+// fail notes that the folder could not be written. The error is logged, with
+// the file's name at most and never a line.
+func (r *recorder) fail(err error) {
+	if r.failure == "" {
+		log.Error(core.Attention("unable to write the recording, trying again in %s: %v", retryEvery, err))
+	}
+	r.failure = pausedFailed
+	r.retryAt = r.now().Add(retryEvery)
+}
+
+// enforce deletes the oldest segments, closed first, while the folder holds
+// more than the cap. The open segment is never deleted, and with allGone nothing
+// is open.
+func (r *recorder) enforce(allGone bool) {
+	for {
+		var total int64
+		for _, s := range r.segs {
+			total += s.size()
+		}
+		keep := 1
+		if allGone {
+			keep = 0
+		}
+		if total <= r.capBytes || len(r.segs) <= keep {
+			return
+		}
+		oldest := r.segs[0]
+		for _, name := range []string{rawName(oldest.start), annName(oldest.start)} {
+			if err := os.Remove(filepath.Join(r.dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				log.Warn(core.Attention("unable to delete an old recording segment: %v", err))
+				return
+			}
+		}
+		r.segs = r.segs[1:]
+	}
+}
+
+// close closes the open segment.
+func (r *recorder) close() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.closeCurrent()
+}
+
+// paused is why nothing is being recorded, or "".
+func (r *recorder) paused() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case r.lowDisk:
+		return pausedLowDisk
+	case r.failure != "":
+		return r.failure
+	}
+	return ""
+}
+
+// totals are the lines and bytes the folder holds, and when the first and the
+// last of them were received.
+func (r *recorder) totals() (lines int, size int64, from, to time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, s := range r.segs {
+		lines += s.lines
+		size += s.size()
+		if s.lines > 0 {
+			if from.IsZero() {
+				from = s.from
+			}
+			to = s.to
+		}
+	}
+	return lines, size, from, to
+}
+
+// optionsHash is the sha256 of a module's options as JSON with its keys sorted, so
+// that the same options always give the same hash. Settings tagged secret are
+// left out: a hash must not let a reader of the recording check a guess at a
+// key, and a changed key does not change what a module adds.
+func optionsHash(options any) string {
+	data, err := json.Marshal(options)
+	if err != nil {
+		return ""
+	}
+	var generic any
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(&generic); err != nil {
+		return ""
+	}
+	dropKeys(generic, secretKeys(reflect.TypeOf(options), map[reflect.Type]bool{}, map[string]bool{}))
+	// Maps are written with their keys sorted.
+	sorted, err := json.Marshal(generic)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(sorted)
+	return hex.EncodeToString(sum[:])
+}
+
+// secretKeys are the JSON names of the settings tagged secret in t and what it
+// holds. A name is dropped at every depth, which may drop a little more than the
+// secret, and never less.
+func secretKeys(t reflect.Type, seen map[reflect.Type]bool, into map[string]bool) map[string]bool {
+	for t != nil && (t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice || t.Kind() == reflect.Array || t.Kind() == reflect.Map) {
+		t = t.Elem()
+	}
+	if t == nil || t.Kind() != reflect.Struct || seen[t] {
+		return into
+	}
+	seen[t] = true
+	for i := range t.NumField() {
+		field := t.Field(i)
+		if !field.IsExported() {
+			continue
+		}
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		if name == "-" {
+			continue
+		}
+		if name == "" {
+			name = field.Name
+		}
+		if field.Tag.Get("secret") == "true" {
+			into[name] = true
+			continue
+		}
+		secretKeys(field.Type, seen, into)
+	}
+	return into
+}
+
+// dropKeys removes the named keys from a decoded JSON value, at every depth.
+func dropKeys(v any, names map[string]bool) {
+	switch v := v.(type) {
+	case map[string]any:
+		for k, child := range v {
+			if names[k] {
+				delete(v, k)
+				continue
+			}
+			dropKeys(child, names)
+		}
+	case []any:
+		for _, child := range v {
+			dropKeys(child, names)
+		}
+	}
+}
+
+// configDir is the folder of the config file, where the Host keeps its own files.
+func (h *Host) configDir() string {
+	if h.opts.ConfigDir != "" {
+		return h.opts.ConfigDir
+	}
+	return filepath.Dir(core.ConfigFilePath)
+}
+
+// recordingDir is the recording's folder. It is beside the config, and no
+// setting can point it anywhere else.
+func (h *Host) recordingDir() string { return filepath.Join(h.configDir(), "recording") }

@@ -244,6 +244,16 @@ var routeRules = []route{
 	{"GET /api/tracks", "session"},
 	{"GET /api/tracks/{aircraft}", "session"},
 	{"GET /api/config", "session"},
+	{"POST /api/draft/ops", "session"},
+	{"DELETE /api/draft", "session"},
+	{"POST /api/draft/check", "session"},
+	{"POST /api/apply", "session"},
+	{"POST /api/restore", "session"},
+	{"POST /api/reload", "session"},
+	{"POST /api/replay", "session"},
+	{"GET /api/replay", "session"},
+	{"DELETE /api/replay", "session"},
+	{"GET /api/replay/rows", "session"},
 	{"GET /api/session", "open"},
 	{"POST /api/setup", "open"},
 	{"POST /api/login", "open"},
@@ -331,7 +341,11 @@ func TestEveryRouteIsDecided(t *testing.T) {
 }
 
 func TestDataRoutesNeedSession(t *testing.T) {
+	// The job routes start a run when they are asked to.
+	useProgramGlobals(t)
 	e, _ := signedInEnv(t)
+	useConfigFile(t, e, "")
+	t.Cleanup(e.host.Settle)
 	// /api/events is the only stream in the table; authEnv.do cancels its
 	// request, or the stream would hold the test open.
 	for _, r := range routeRules {
@@ -528,7 +542,11 @@ func TestHealthzFailedRunLinesAreDetail(t *testing.T) {
 }
 
 func TestHeadersOnEveryRoute(t *testing.T) {
+	// The job routes start a run when they are asked to.
+	useProgramGlobals(t)
 	e, cookie := signedInEnv(t)
+	useConfigFile(t, e, "")
+	t.Cleanup(e.host.Settle)
 	const policy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'"
 	check := func(what string, w *httptest.ResponseRecorder, secure bool) {
 		t.Helper()

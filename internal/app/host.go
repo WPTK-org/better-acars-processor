@@ -88,8 +88,24 @@ type Host struct {
 	records *RecordStore
 	hub     *eventHub
 
+	// The draft, the probe of the config folder and what goes with them.
+	files configFiles
+
+	// The apply, restore or reload job that runs, or the last that did, and what
+	// ends the watch for SIGHUP.
+	jobs       jobState
+	stopSignal context.CancelFunc
+
 	authOnce sync.Once
 	auth     *Auth
+
+	// The raw lines of every run, in memory and, when it is on, in the recording.
+	rawLines *Lines
+
+	// The replay of the recording and the preview of the draft, which run in
+	// children of this program.
+	replay  replayState
+	preview previewState
 
 	listener  net.Listener
 	closeHTTP context.CancelFunc
@@ -99,7 +115,7 @@ type Host struct {
 
 // NewHost makes a Host that serves nothing yet.
 func NewHost(opts HostOptions) *Host {
-	return &Host{opts: opts, state: RunStopped, records: NewRecordStore(time.Now()), hub: newEventHub()}
+	return &Host{opts: opts, state: RunStopped, records: NewRecordStore(time.Now()), hub: newEventHub(), rawLines: NewLines()}
 }
 
 // run is the current Runner, nil while none is up.
@@ -148,11 +164,17 @@ func (h *Host) Serve() error {
 		}
 		h.profiler = profiler
 	}
+	hup, stop := context.WithCancel(context.Background())
+	h.stopSignal = stop
+	h.watchReload(hup)
 	if h.opts.Listen == "" || h.opts.Listen == ListenOff {
 		return nil
 	}
 	listener, err := net.Listen("tcp", h.opts.Listen)
 	if err != nil {
+		// Nobody will call Close for a Host that did not start, and its watch
+		// for SIGHUP would go on reloading the config beside the next Host.
+		stop()
 		return fmt.Errorf("unable to start the HTTP server: %w", err)
 	}
 	// Opened now so that a setup code is logged at the start, not at the first visit.
@@ -176,6 +198,11 @@ func (h *Host) Serve() error {
 // Close ends the web server and the profiler, and returns when the requests
 // have ended. Stop the Runner first.
 func (h *Host) Close() {
+	// Before the server, so that nothing is left running that it started.
+	h.stopJobs()
+	if h.stopSignal != nil {
+		h.stopSignal()
+	}
 	if h.closeHTTP != nil {
 		h.closeHTTP()
 		<-h.served
@@ -183,6 +210,7 @@ func (h *Host) Close() {
 	if h.profiler != nil {
 		_ = h.profiler.Close()
 	}
+	h.rawLines.Close()
 }
 
 // configError is a config the program cannot use, which ends it with
@@ -227,6 +255,12 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 	h.last.id, h.last.startedAt = id, time.Time{}
 	h.running, h.ranOnce = slices.Clone(data), true
 	h.mu.Unlock()
+	// What a job starts its run under.
+	h.jobs.mu.Lock()
+	h.jobs.parent = parent
+	h.jobs.mu.Unlock()
+	// The draft is the running config's, so it is read again for this one.
+	h.files.forget()
 	h.publishStatus()
 	loaded, warnings, err := config.Parse(data, dir, config.Options{Name: name})
 	adjustLoaded(&loaded, err == nil && core.DryRun)
@@ -255,7 +289,9 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 	log.Info(core.Content("%s", StartupSummary(h.opts.Interactive)))
 	// What the run before counted is not this run's.
 	resetRunCounters()
-	runner, err := startRunner(parent, h.opts.Interactive, h.records, id)
+	// Set here, for the run that follows: the recording outlives a run.
+	h.rawLines.Configure(h.recordingDir(), core.Settings.Recording.KeepMegabytes)
+	runner, err := startRunner(parent, h.opts.Interactive, h.records, h.rawLines, id)
 	if err != nil {
 		log.Error(core.Attention("unable to start: %s", err))
 		h.Fail(err)
@@ -311,6 +347,8 @@ func adjustLoaded(loaded *config.Loaded, dryRun bool) {
 	if dryRun {
 		// The configured database must not have messages marked processed.
 		s.Database.Enabled = false
+		// Nor may it write a recording.
+		s.Recording.KeepMegabytes = 0
 	}
 }
 

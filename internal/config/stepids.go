@@ -1,0 +1,262 @@
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Step states, as the draft says them of each step.
+const (
+	StepSame    = "same"
+	StepChanged = "changed"
+	StepMoved   = "moved"
+	StepAdded   = "added"
+)
+
+// StepEntry is one step of the draft: its id, and the running step it came from.
+type StepEntry struct {
+	// ID is s<k> for a running step and n<k> for one the draft added.
+	ID string
+	// RunningID is the running step this one is, empty for an added step.
+	RunningID string
+	// Moved is set by a move, so that of two steps that swapped places it is the
+	// one that was moved which is reported.
+	Moved bool
+}
+
+// StepTable says which step of the draft is which step of the running config.
+// It has one entry for each step of the draft, in the draft's order, and the
+// running steps the draft no longer has.
+type StepTable struct {
+	Steps   []StepEntry
+	Deleted []string
+	// NextN is the number the next added step is given.
+	NextN int
+}
+
+// StepView is a step of the draft as the page is told of it.
+type StepView struct {
+	ID        string  `json:"id"`
+	RunningID *string `json:"runningId"`
+	State     string  `json:"state"`
+}
+
+// NewStepTable is the table of a draft that is the running config: s1 to sn.
+func NewStepTable(n int) *StepTable {
+	t := &StepTable{NextN: 1}
+	for i := range n {
+		id := runningStepID(i)
+		t.Steps = append(t.Steps, StepEntry{ID: id, RunningID: id})
+	}
+	return t
+}
+
+func runningStepID(i int) string { return "s" + strconv.Itoa(i+1) }
+
+// runningIndex is the position of the running step id names.
+func runningIndex(id string) (int, bool) {
+	rest, ok := strings.CutPrefix(id, "s")
+	n, err := strconv.Atoi(rest)
+	return n - 1, ok && err == nil && n >= 1
+}
+
+// Clone is a copy that can be changed on its own.
+func (t *StepTable) Clone() *StepTable {
+	return &StepTable{Steps: slices.Clone(t.Steps), Deleted: slices.Clone(t.Deleted), NextN: t.NextN}
+}
+
+// insert adds a step the draft made, at i, and returns its id.
+func (t *StepTable) insert(i int) string {
+	id := "n" + strconv.Itoa(t.NextN)
+	t.NextN++
+	t.Steps = slices.Insert(t.Steps, i, StepEntry{ID: id})
+	return id
+}
+
+// move takes the step at from and puts it at to.
+func (t *StepTable) move(from, to int) {
+	entry := t.Steps[from]
+	entry.Moved = true
+	t.Steps = slices.Insert(slices.Delete(t.Steps, from, from+1), to, entry)
+}
+
+// remove drops the step at i. One that was running is listed as deleted.
+func (t *StepTable) remove(i int) {
+	if id := t.Steps[i].RunningID; id != "" {
+		t.Deleted = append(t.Deleted, id)
+		t.sortDeleted()
+	}
+	t.Steps = slices.Delete(t.Steps, i, i+1)
+}
+
+func (t *StepTable) sortDeleted() {
+	slices.SortFunc(t.Deleted, func(a, b string) int {
+		x, _ := runningIndex(a)
+		y, _ := runningIndex(b)
+		return x - y
+	})
+}
+
+// indexOf is the position in the draft of the step with this id, or -1.
+func (t *StepTable) indexOf(id string) int {
+	return slices.IndexFunc(t.Steps, func(e StepEntry) bool { return e.ID == id })
+}
+
+// movedSet is the steps whose place differs from the running order. Those
+// that keep the order of the running steps they stand among are not moved: the
+// longest run of them is kept, and a step that was moved by a move is the one
+// to give up its place when it is a tie.
+func (t *StepTable) movedSet() map[int]bool {
+	type link struct{ at, running int }
+	var chain []link
+	for i, e := range t.Steps {
+		if k, ok := runningIndex(e.RunningID); ok {
+			chain = append(chain, link{i, k})
+		}
+	}
+	// best[i] is the weight of the best increasing run that ends at chain[i]: a
+	// step that was not moved by a move weighs a little more.
+	best := make([]int, len(chain))
+	prev := make([]int, len(chain))
+	top := -1
+	for i, l := range chain {
+		weight := 2
+		if t.Steps[l.at].Moved {
+			weight = 1
+		}
+		best[i], prev[i] = weight, -1
+		for j := range i {
+			if chain[j].running < l.running && best[j]+weight > best[i] {
+				best[i], prev[i] = best[j]+weight, j
+			}
+		}
+		if top < 0 || best[i] > best[top] {
+			top = i
+		}
+	}
+	moved := map[int]bool{}
+	for _, l := range chain {
+		moved[l.at] = true
+	}
+	for i := top; i >= 0; i = prev[i] {
+		delete(moved, chain[i].at)
+	}
+	return moved
+}
+
+// Views are the steps of the draft with their states. running and draft are the
+// step nodes of the two files.
+func (t *StepTable) Views(running, draft []*yaml.Node) []StepView {
+	moved := t.movedSet()
+	out := make([]StepView, len(t.Steps))
+	for i, e := range t.Steps {
+		v := StepView{ID: e.ID, State: StepAdded}
+		if k, ok := runningIndex(e.RunningID); ok && k < len(running) && i < len(draft) {
+			id := e.RunningID
+			v.RunningID = &id
+			switch {
+			case canon(running[k]) != canon(draft[i]):
+				v.State = StepChanged
+			case moved[i]:
+				v.State = StepMoved
+			default:
+				v.State = StepSame
+			}
+		}
+		out[i] = v
+	}
+	return out
+}
+
+// canon is a text that is the same for two nodes that mean the same: comments,
+// styles, aliases and the order of keys do not count.
+func canon(n *yaml.Node) string {
+	var v any
+	if n == nil || n.Decode(&v) != nil {
+		return ""
+	}
+	if text, err := json.Marshal(v); err == nil {
+		return string(text)
+	}
+	return fmt.Sprint(v)
+}
+
+// signature names the modules a step uses, as Filter.Builtin or Send.Webhook.
+func signature(step *yaml.Node) string {
+	for step != nil && step.Kind == yaml.AliasNode {
+		step = step.Alias
+	}
+	if step == nil || step.Kind != yaml.MappingNode {
+		return ""
+	}
+	var parts []string
+	for i := 0; i+1 < len(step.Content); i += 2 {
+		block, value := step.Content[i].Value, step.Content[i+1]
+		for value.Kind == yaml.AliasNode {
+			value = value.Alias
+		}
+		if value.Kind != yaml.MappingNode {
+			parts = append(parts, block)
+			continue
+		}
+		for j := 0; j+1 < len(value.Content); j += 2 {
+			parts = append(parts, block+"."+value.Content[j].Value)
+		}
+	}
+	slices.Sort(parts)
+	return strings.Join(parts, ",")
+}
+
+// RebuildStepTable works out which draft step is which running step when
+// nothing remembers: when the program starts with a draft on disk. Steps that are
+// the same as a running one are matched first, then the rest by the blocks and
+// modules they use, each in order. What is left of the draft is new, and what
+// is left of the running steps is deleted.
+func RebuildStepTable(running, draft []*yaml.Node) *StepTable {
+	t := &StepTable{NextN: 1, Steps: make([]StepEntry, len(draft))}
+	used := make([]bool, len(running))
+	matched := make([]bool, len(draft))
+	pair := func(i, k int) {
+		used[k], matched[i] = true, true
+		id := runningStepID(k)
+		t.Steps[i] = StepEntry{ID: id, RunningID: id}
+	}
+	for i, d := range draft {
+		text := canon(d)
+		for k, r := range running {
+			if !used[k] && canon(r) == text {
+				pair(i, k)
+				break
+			}
+		}
+	}
+	for i, d := range draft {
+		if matched[i] {
+			continue
+		}
+		sig := signature(d)
+		for k, r := range running {
+			if !used[k] && signature(r) == sig {
+				pair(i, k)
+				break
+			}
+		}
+	}
+	for i := range draft {
+		if !matched[i] {
+			t.Steps[i] = StepEntry{ID: "n" + strconv.Itoa(t.NextN)}
+			t.NextN++
+		}
+	}
+	for k := range running {
+		if !used[k] {
+			t.Deleted = append(t.Deleted, runningStepID(k))
+		}
+	}
+	return t
+}

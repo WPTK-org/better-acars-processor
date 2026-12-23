@@ -62,9 +62,9 @@ var nonSecret = lines(`
 	core.LLMAzure.Scope
 	core.LLMAzure.TenantID
 	core.LLMEndpoint.API
+	core.LLMEndpoint.Provider
 	core.LLMEndpoint.Auth
 	core.LLMEndpoint.Model
-	core.LLMEndpoint.Provider
 	core.LLMEndpoint.ReasoningEffort
 	core.LLMEndpoint.SystemPrompt
 	core.LLMEndpoint.UserPrompt

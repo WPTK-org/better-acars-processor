@@ -1,8 +1,10 @@
 package app_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -90,5 +92,84 @@ func TestDryRunSendsNothing(t *testing.T) {
 	p.Process(core.APMessageQeueueItem{Message: &m, APMessage: m.Prepare()})
 	if got := server.All(); len(got) != 0 || app.WouldSend.Snapshot()["WebHookReceiver"] != 1 {
 		t.Errorf("made %d requests, would send %v", len(got), app.WouldSend.Snapshot())
+	}
+}
+
+// A feed that says nothing of a block's status holds it for its longest copy.
+// A replay has no clock to wait for, so it lets what is held go at the end:
+// before, it printed its totals first and read none of them.
+func TestReplayFlushesHold(t *testing.T) {
+	testutil.UseConfig(t, config.Config{ACARSProcessorSettings: core.ACARSProcessorSettings{
+		ACARSHub: core.ACARSHubConfig{Intake: core.IntakeConfig{WaitForLongestSeconds: 30}},
+	}})
+	testutil.ResetStats(t)
+	oldDB, oldPath := core.DB, core.SqlitePath
+	t.Cleanup(func() {
+		if sqlDB, err := core.DB.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+		core.DB, core.SqlitePath = oldDB, oldPath
+	})
+	input := filepath.Join(t.TempDir(), "saved.jsonl")
+	lines := []string{
+		`{"timestamp":1600000000,"tail":"N00001","label":"81","msgno":"M01A","text":"MADE UP"}`,
+		`{"timestamp":1600000001,"tail":"N00001","label":"81","msgno":"M01A","text":"MADE UP MESSAGE"}`,
+		`{"timestamp":1600000002,"tail":"N00002","label":"81","msgno":"M02A","text":"ANOTHER"}`,
+	}
+	if err := os.WriteFile(input, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if code := app.Replay(input, &out); code != 0 {
+		t.Fatalf("exit %d\n%s", code, out.String())
+	}
+	for _, want := range []string{"lines read: 3", "finished all steps: 2", "shorter copy of a block: 1"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
+// The names of the replay's answers are fixed by the contract: the Replay page
+// is built on them.
+func TestReplayShape(t *testing.T) {
+	wantNames(t, "ReplayJob", jsonNames(reflect.TypeFor[app.ReplayJob](), ""), []string{
+		"id", "state", "done", "done.running", "done.draft", "total", "startedAt", "error",
+	})
+	totals := []string{
+		"read", "skipped", "intake", "intake[].reason", "intake[].count", "intakeTotal", "filtered", "notChecked",
+		"annotatorSkipped", "filteredTotal", "finished", "wouldSend", "wouldSendTotal", "seconds",
+	}
+	want := []string{
+		"source", "source.name", "source.lines", "source.from", "source.to", "source.capped",
+		"ranAt", "runningRev", "draftRev", "stale", "running", "draft", "newly", "nolonger", "same",
+	}
+	for _, name := range totals {
+		want = append(want, "running."+name, "draft."+name)
+	}
+	wantNames(t, "ReplayResult", jsonNames(reflect.TypeFor[app.ReplayResult](), ""), want)
+	wantNames(t, "PreviewStatus", jsonNames(reflect.TypeFor[app.PreviewStatus](), ""), []string{
+		"draftRev", "ranAt", "state", "reason",
+	})
+}
+
+// A record that a preview covers carries the draft's side and the change, and
+// one that it does not carries neither.
+func TestRecordDraftJSON(t *testing.T) {
+	plain, err := json.Marshal(app.Record{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(plain), `"draft"`) || strings.Contains(string(plain), `"change"`) {
+		t.Errorf("a record with no preview: %s", plain)
+	}
+	covered, err := json.Marshal(app.Record{Change: app.ChangeNewly, Draft: &app.DraftSide{Outcome: core.Outcome{State: core.StateWouldSend, Unchecked: []string{"n1"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"change":"newly"`, `"draft":{"outcome":{"state":"wouldsend","unchecked":["n1"]},"trace":null}`} {
+		if !strings.Contains(string(covered), want) {
+			t.Errorf("record lacks %s: %s", want, covered)
+		}
 	}
 }

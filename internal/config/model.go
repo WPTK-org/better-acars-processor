@@ -404,6 +404,7 @@ func View(data []byte, dir string) (view FileView) {
 	view.Effective = effectiveView(data, dir)
 	return view
 }
+
 // stepNodes are the steps of a tree.
 func stepNodes(root *yaml.Node) []*yaml.Node {
 	if root.Kind != yaml.MappingNode {
@@ -659,4 +660,221 @@ func Defaults() (settings any, modules map[string]any) {
 		add("Send", m)
 	}
 	return settings, modules
+}
+
+// plainMergeKeys makes the encoder write a merge key as <<, not with its tag.
+func plainMergeKeys(n *yaml.Node) {
+	if n.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if isMerge(n.Content[i]) {
+				n.Content[i].Tag = ""
+			}
+		}
+	}
+	for _, child := range n.Content {
+		plainMergeKeys(child)
+	}
+}
+
+// Change is one difference between the running config and the draft. The names
+// are part of the HTTP API.
+type Change struct {
+	Path []any `json:"path"`
+	// StepID is the step the change is in, null for one that is not in a step.
+	StepID *string `json:"stepId"`
+	From   any     `json:"from"`
+	To     any     `json:"to"`
+	// Kind is set, unset, itemAdded, itemDeleted, itemMoved, stepAdded,
+	// stepDeleted or stepMoved.
+	Kind string `json:"kind"`
+}
+
+// maskedAt is the JSON value of n, which is at path, with its secrets hidden.
+// A path no setting has is hidden whole.
+func maskedAt(n *yaml.Node, path []any) any {
+	if n == nil {
+		return nil
+	}
+	c := *n
+	copied, budget := &c, treeBudget
+	if x := expandAliases(n, &budget, false); x != nil {
+		copied = x
+	}
+	if pl, err := placeOf(path); err == nil {
+		maskTree(copied, pl.t, pl.where, pl.secret)
+	} else {
+		maskTree(copied, nil, "", true)
+	}
+	return jsonOf(copied)
+}
+
+// differ collects the differences between two trees.
+type differ struct{ out []Change }
+
+func (d *differ) add(kind string, path []any, step *string, from, to *yaml.Node) {
+	d.out = append(d.out, Change{Path: path, StepID: step, From: maskedAt(from, path), To: maskedAt(to, path), Kind: kind})
+}
+
+// Changes lists what differs between the running config and the draft, one
+// setting at a time and one list item at a time. table says which step is
+// which, so that a step that moved is not shown as deleted and added.
+func Changes(running, draft []byte, table *StepTable) []Change {
+	d := &differ{out: []Change{}}
+	a, b := expandedRoot(running, false), expandedRoot(draft, false)
+	if a == nil {
+		a = &yaml.Node{Kind: yaml.MappingNode}
+	}
+	if b == nil {
+		b = &yaml.Node{Kind: yaml.MappingNode}
+	}
+	// The steps are compared by what the table says they are.
+	d.mapping(a, b, nil, nil, func(key string) bool { return table != nil && strings.EqualFold(key, "Steps") })
+	if table != nil {
+		d.steps(stepNodes(a), stepNodes(b), table)
+	}
+	return d.out
+}
+
+func (d *differ) steps(run, draft []*yaml.Node, table *StepTable) {
+	moved := table.movedSet()
+	for i, e := range table.Steps {
+		if i >= len(draft) {
+			break
+		}
+		id := e.ID
+		path := []any{"Steps", i}
+		k, ok := runningIndex(e.RunningID)
+		if !ok || k >= len(run) {
+			d.add("stepAdded", path, &id, nil, draft[i])
+			continue
+		}
+		d.diff(run[k], draft[i], path, &id)
+		if moved[i] {
+			d.out = append(d.out, Change{Path: path, StepID: &id, From: k, To: i, Kind: "stepMoved"})
+		}
+	}
+	for _, id := range table.Deleted {
+		if k, ok := runningIndex(id); ok && k < len(run) {
+			id := id
+			d.add("stepDeleted", []any{"Steps", k}, &id, run[k], nil)
+		}
+	}
+}
+
+// mapping compares two mappings key by key, leaving out the keys skip names.
+func (d *differ) mapping(a, b *yaml.Node, path []any, step *string, skip func(key string) bool) {
+	for i := 0; i+1 < len(a.Content); i += 2 {
+		if key := a.Content[i].Value; skip == nil || !skip(key) {
+			d.diff(a.Content[i+1], child(b, key), append(slicesClip(path), key), step)
+		}
+	}
+	for i := 0; i+1 < len(b.Content); i += 2 {
+		if key := b.Content[i].Value; (skip == nil || !skip(key)) && child(a, key) == nil {
+			d.diff(nil, b.Content[i+1], append(slicesClip(path), key), step)
+		}
+	}
+}
+
+func (d *differ) diff(a, b *yaml.Node, path []any, step *string) {
+	switch {
+	case a == nil && b == nil:
+	case a == nil && listed(b):
+		d.diff(&yaml.Node{Kind: b.Kind}, b, path, step)
+	case b == nil && listed(a):
+		d.diff(a, &yaml.Node{Kind: a.Kind}, path, step)
+	case a == nil:
+		d.add("set", path, step, nil, b)
+	case b == nil:
+		d.add("unset", path, step, a, nil)
+	case a.Kind == yaml.MappingNode && b.Kind == yaml.MappingNode:
+		d.mapping(a, b, path, step, nil)
+	case a.Kind == yaml.SequenceNode && b.Kind == yaml.SequenceNode:
+		d.array(a.Content, b.Content, path, step)
+	case a.Kind == yaml.ScalarNode && b.Kind == yaml.ScalarNode:
+		if !sameScalar(a, b) {
+			d.add("set", path, step, a, b)
+		}
+	default:
+		d.add("set", path, step, a, b)
+	}
+}
+
+// listed tells whether n is a mapping or a list with something in it, which
+// is told of one item or setting at a time.
+func listed(n *yaml.Node) bool {
+	return (n.Kind == yaml.MappingNode || n.Kind == yaml.SequenceNode) && len(n.Content) > 0
+}
+
+func sameScalar(a, b *yaml.Node) bool {
+	if a.ShortTag() == "!!null" || b.ShortTag() == "!!null" {
+		return a.ShortTag() == b.ShortTag()
+	}
+	return a.Value == b.Value && a.ShortTag() == b.ShortTag()
+}
+
+// array compares two lists. Items that are the same are matched wherever they
+// are, so a moved item is a move; of those that are left, the nth of one list
+// is the changed nth of the other, and the rest were added or deleted.
+func (d *differ) array(a, b []*yaml.Node, path []any, step *string) {
+	matchOf := make([]int, len(b))
+	taken := make([]bool, len(a))
+	canons := make([]string, len(a))
+	for k, x := range a {
+		canons[k] = canon(x)
+	}
+	for i, y := range b {
+		matchOf[i] = -1
+		text := canon(y)
+		for k := range a {
+			if !taken[k] && canons[k] == text {
+				matchOf[i], taken[k] = k, true
+				break
+			}
+		}
+	}
+	// The items that keep their order are the longest run of matches that rises.
+	length := make([]int, len(b))
+	prev := make([]int, len(b))
+	top := -1
+	for i := range b {
+		if matchOf[i] < 0 {
+			continue
+		}
+		length[i], prev[i] = 1, -1
+		for j := range i {
+			if matchOf[j] >= 0 && matchOf[j] < matchOf[i] && length[j]+1 > length[i] {
+				length[i], prev[i] = length[j]+1, j
+			}
+		}
+		if top < 0 || length[i] > length[top] {
+			top = i
+		}
+	}
+	stays := map[int]bool{}
+	for i := top; i >= 0; i = prev[i] {
+		stays[i] = true
+	}
+	var gapA, gapB []int
+	for k := range a {
+		if !taken[k] {
+			gapA = append(gapA, k)
+		}
+	}
+	for i := range b {
+		switch {
+		case matchOf[i] < 0:
+			gapB = append(gapB, i)
+		case !stays[i]:
+			d.out = append(d.out, Change{Path: append(slicesClip(path), i), StepID: step, From: matchOf[i], To: i, Kind: "itemMoved"})
+		}
+	}
+	for n := range min(len(gapA), len(gapB)) {
+		d.diff(a[gapA[n]], b[gapB[n]], append(slicesClip(path), gapB[n]), step)
+	}
+	for _, k := range gapA[min(len(gapA), len(gapB)):] {
+		d.add("itemDeleted", append(slicesClip(path), k), step, a[k], nil)
+	}
+	for _, i := range gapB[min(len(gapA), len(gapB)):] {
+		d.add("itemAdded", append(slicesClip(path), i), step, nil, b[i])
+	}
 }
