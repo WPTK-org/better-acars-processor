@@ -82,6 +82,39 @@ func TestShutdownRestoreOnlyUndoesItsOwnSet(t *testing.T) {
 	}
 }
 
+// A restore that has been used does nothing when it is called again, even while
+// another set is live: it must not remove the other's entry or put back an old one.
+func TestShutdownUsedRestoreChangesNothing(t *testing.T) {
+	a, cancelA := context.WithCancel(context.Background())
+	defer cancelA()
+	restoreA := core.SetShutdown(a)
+	b, cancelB := context.WithCancel(context.Background())
+	defer cancelB()
+	restoreB := core.SetShutdown(b)
+	restoreA()
+	restoreA()
+	restoreA()
+	if core.Shutdown() != b {
+		t.Fatal("a used restore, called again, changed the live set")
+	}
+	c, cancelC := context.WithCancel(context.Background())
+	defer cancelC()
+	restoreC := core.SetShutdown(c)
+	restoreA()
+	if core.Shutdown() != c {
+		t.Fatal("a used restore, called again, changed what is current")
+	}
+	restoreC()
+	if core.Shutdown() != b {
+		t.Fatal("the set below was not current after the newest ended")
+	}
+	restoreB()
+	restoreB()
+	if core.Shutdown().Err() != nil {
+		t.Fatal("no run is live and Shutdown is cancelled")
+	}
+}
+
 // The status of a reply is noted on the send try of the request's context, the
 // last one wins, and TakeStatus forgets it.
 func TestReplyStatusNotedOnTheSendRef(t *testing.T) {

@@ -106,30 +106,20 @@ var (
 	llmPossibly         = []string{"IF", "MAY", "MIGHT", "COULD", "POSSIBLE", "POSSIBLY"}
 )
 
-// The two automatic reports whose fields are known. Each holds an arrival time
-// as HHMMSS, which elsewhere cannot be told from a day and time.
-var (
-	// The last two fields: the arrival time and the destination.
-	llmPositionReport = regexp.MustCompile(`^\s*POSN [^\n]*,\s*([0-9]{6}),\s*([A-Z]{4})\s*$`)
-	// The destination follows DT.
-	llmProgressDestination = regexp.MustCompile(`^\s*PRG/.*?DT([A-Z]{3,4}),`)
-	// After it: runway, fuel, arrival time.
-	llmProgressReport = regexp.MustCompile(`^\s*PRG/.*?DT[A-Z]{3,4},\s*[0-9]{2}[LRCO]?,\s*[0-9]+,\s*([0-9]{6})\b`)
-)
+// The destination after AD or DS, and after OS at the start, which the decoders
+// do not take for one in every message.
+var llmDestinationField = regexp.MustCompile(`/(?:AD|DS) ([A-Z]{4})\b|^\s*OS ([A-Z]{4})\s*/`)
 
-// reportFields are the destination and arrival time, as HHMM, of a known report.
-func reportFields(message string) (destination, arrival string) {
-	message = strings.ToUpper(message)
-	if m := llmPositionReport.FindStringSubmatch(message); m != nil {
-		return m[2], m[1][:4]
+// reportFields are the origin, destination, runway to land on and arrival time,
+// as HHMM, that the decoders read in a report.
+func reportFields(label, message string) (origin, destination, runway, arrival string) {
+	decoded := core.TextFields(label, message)
+	field := func(name string) string { return core.GetAPMessageCommonFieldAsString(decoded, name) }
+	destination = field("DestinationAirport")
+	if m := llmDestinationField.FindStringSubmatch(strings.ToUpper(message)); m != nil && destination == "" {
+		destination = m[1] + m[2]
 	}
-	if m := llmProgressReport.FindStringSubmatch(message); m != nil {
-		arrival = m[1][:4]
-	}
-	if m := llmProgressDestination.FindStringSubmatch(message); m != nil {
-		destination = m[1]
-	}
-	return destination, arrival
+	return field("DepartureAirport"), destination, field("ArrivalRunway"), field("ETA")
 }
 
 // markedAirport returns value in upper case if a word of marks comes just before
@@ -155,9 +145,10 @@ func markedAirport(value string, message, marks, others []string) string {
 
 // routePair tells whether the message holds the two codes as a flight's route,
 // the way automatic reports head their lines: written together, with any digits
-// around them, or as two fields side by side. Headers that only space or slash
-// them apart do not count, as either may be a ground station. Only the first
-// three lines head a report.
+// around them, as two fields side by side, or spaced or slashed apart as one of
+// the known headers writes it. Only the first three lines head a report.
+// shortcut: these header shapes hold 98 in 100 of such pairs on real traffic;
+// add one when another turns up.
 func routePair(from, to, text string) bool {
 	if len(from) != 4 || len(to) != 4 || !llmAirport.MatchString(from) || !llmAirport.MatchString(to) {
 		return false
@@ -169,9 +160,18 @@ func routePair(from, to, text string) bool {
 		}
 	}
 	head := strings.Join(lines, "")
-	together := regexp.MustCompile("^(?:[0-9]+[A-Z])?[0-9]*" + from + to + "[0-9]*$")
+	together := regexp.MustCompile("^(?:[A-Z]{0,4}[0-9]+[A-Z]{0,2}[0-9]*)?" + from + to + "[0-9]*$")
 	fields := regexp.MustCompile("(?m)(?:^|,)[ \t]*" + from + "[ \t]*,[ \t]*" + to + "[ \t]*(?:,|\r?$)")
-	return slices.ContainsFunc(wordsOf(head), together.MatchString) || fields.MatchString(head)
+	// In order: a dispatch or position report header, a message number and
+	// airports, a TRP line, an FMS request and a flight plan's release line.
+	apart := regexp.MustCompile("(?m)(?:" + strings.Join([]string{
+		"[0-9]+[A-Z]?/[0-9]{2}[ \t]+" + from + "/" + to + "[ \t]+\\.[A-Z]",
+		"^[0-9]{5}[0-9A-Z][ \t]+" + from + "[ \t]+" + to + "[0-9]?\r?$",
+		"^TRP[ \t]+" + from + "[ \t]+" + to + "[ \t]+[0-9]",
+		"^/[A-Z][0-9] [^/\n]*/ " + from + " " + to + " [0-9]{2} [0-9]{6}",
+		" [A-Z]{3}[0-9]+[ \t]+" + from + "/" + to + " ",
+	}, "|") + ")")
+	return slices.ContainsFunc(wordsOf(head), together.MatchString) || fields.MatchString(head) || apart.MatchString(head)
 }
 
 // divertingTo tells whether the message says the flight is diverting to value,
@@ -208,8 +208,9 @@ func statedDestination(value string, message []string, report string) string {
 }
 
 // Clean makes every text safe to pass on, keeps the number in range and drops
-// an extracted value that does not look right or is not in the message.
-func (a *LLMAnswer) Clean(message string) {
+// an extracted value that does not look right, or that the message neither says
+// nor gives in a report we can read.
+func (a *LLMAnswer) Clean(label, message string) {
 	a.ModelFeedbackText = core.CleanReply(a.ModelFeedbackText, 500, true)
 	a.ProcessedText = core.CleanReply(a.ProcessedText, core.LLMMaxInputChars, true)
 	a.Summary = core.CleanReply(a.Summary, 200, false)
@@ -217,15 +218,23 @@ func (a *LLMAnswer) Clean(message string) {
 	a.Translation = core.CleanReply(a.Translation, core.LLMMaxInputChars, true)
 	e := &a.Extracted
 	said := wordsOf(message)
-	destination, arrival := reportFields(message)
+	origin, destination, runway, arrival := reportFields(label, message)
 	from, to := strings.ToUpper(strings.TrimSpace(e.Origin)), strings.ToUpper(strings.TrimSpace(e.Destination))
 	if routePair(from, to, message) {
 		e.Origin, e.Destination = from, to
 	} else {
-		e.Origin = markedAirport(e.Origin, said, llmOriginMarks, llmDestinationMarks)
+		if origin != "" && from == origin {
+			e.Origin = origin
+		} else {
+			e.Origin = markedAirport(e.Origin, said, llmOriginMarks, llmDestinationMarks)
+		}
 		e.Destination = statedDestination(e.Destination, said, destination)
 	}
-	e.Runway = stated(e.Runway, llmRunway, said, runwayWord)
+	if at := strings.ToUpper(strings.TrimSpace(e.Runway)); runway != "" && strings.TrimPrefix(at, "0") == strings.TrimPrefix(runway, "0") {
+		e.Runway = runway
+	} else {
+		e.Runway = stated(e.Runway, llmRunway, said, runwayWord)
+	}
 	e.Gate = stated(e.Gate, llmGate, said, gateWord)
 	at := strings.TrimSpace(e.EstimatedArrival)
 	if !llmTime.MatchString(at) || strings.ReplaceAll(at, ":", "") != arrival {
@@ -266,6 +275,7 @@ func (a LLMAnnotator) Annotate(s *core.Store, m core.APMessage) (core.APMessage,
 		System:    core.LLMSystem(a.LLMEndpoint, prompts.Annotate, prompts.AnnotateReply),
 		Label:     core.GetAPMessageCommonFieldAsString(m, "Label"),
 		Text:      text,
+		Decoded:   core.GetAPMessageCommonFieldAsString(m, "TranslatedText"),
 		Name:      "annotation",
 		Schema:    llmAnswerSchema,
 		MaxTokens: 1536,
@@ -277,7 +287,7 @@ func (a LLMAnnotator) Annotate(s *core.Store, m core.APMessage) (core.APMessage,
 		}
 		return m, err
 	}
-	answer.Clean(text)
+	answer.Clean(core.GetAPMessageCommonFieldAsString(m, "Label"), text)
 	if answer == (LLMAnswer{}) {
 		return m, nil
 	}

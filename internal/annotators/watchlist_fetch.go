@@ -18,7 +18,7 @@ func FetchDataset(address, path string, limit int64, valid func([]byte) error) e
 	if err != nil {
 		return err
 	}
-	tagPath := path + ".etag"
+	tagPath := path + etagSuffix
 	// The ETag is sent only for a copy that can be used: a damaged one has to be
 	// downloaded again, not confirmed.
 	if cached, err := os.ReadFile(path); err == nil && valid(cached) == nil {

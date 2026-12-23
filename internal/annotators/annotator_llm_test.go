@@ -2,6 +2,7 @@ package annotators_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -154,8 +155,8 @@ func TestLLMExtractedValuesAreChecked(t *testing.T) {
 // A value must be a word of the message, not part of one.
 func TestLLMExtractedValuesAreWords(t *testing.T) {
 	for _, tc := range []struct {
-		text, origin, destination, runway, gate, arrival string
-		kept                                             string
+		label, text, origin, destination, runway, gate, arrival string
+		kept                                                    string
 	}{
 		{text: "FUEL 12750 LBS", runway: "27"},
 		{text: "SEAT 21 PAX 31", gate: "1"},
@@ -165,6 +166,12 @@ func TestLLMExtractedValuesAreWords(t *testing.T) {
 		{text: "CLRD RWY27", runway: "27", kept: "27"},
 		{text: "RWY 27L IN USE", runway: "27", kept: "27"},
 		{text: "RW27 IN USE", runway: "27L"},
+		// A runway in a report we can read, which writes it without a word for it.
+		{label: "36", text: "12,C,01,01JAN26,020304,30.50,-81.75,35012,12345,KZZA,KZZB,KZZB,09/-,,,", destination: "KZZB", runway: "09", kept: "KZZB 09"},
+		{label: "36", text: "12,C,01,01JAN26,020304,30.50,-81.75,35012,12345,KZZA,KZZB,KZZB,09/-,,,", runway: "35"},
+		{label: "36", text: "12,C,01,01JAN26,020304,30.50,-81.75,35012,12345,KZZA,KZZB,KZZB,09/-,,,", runway: "9", kept: "09"},
+		// A format whose lines end as they were sent.
+		{label: "1L", text: "MADE UP\n/DEP KZZA/DES KZZB/ETA 170642\n/ALT 350", destination: "KZZB", arrival: "1706", kept: "KZZB 1706"},
 		{text: "GATE B7", gate: "B7", kept: "B7"},
 		{text: "GATE:B7", gate: "B7", kept: "B7"},
 		{text: "GTB7", gate: "B7", kept: "B7"},
@@ -173,18 +180,38 @@ func TestLLMExtractedValuesAreWords(t *testing.T) {
 		// An airport counts only where the message says which end it is.
 		{text: "DEST:KZZB", destination: "KZZB", kept: "KZZB"},
 		{text: "RP:DA:KZZA:AA:KZZB:CR:X", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
-		{text: "PRG/TS235045,121526/DTKZZB,28R,113,004645,1D", destination: "KZZB", arrival: "0046", kept: "KZZB 0046"},
-		{text: "PRG/FNZZZ1/DTKZZB,22O,104,170642,2E", arrival: "1706", kept: "1706"},
-		{text: "POSN 30.1W 82.1, 209,151548,34964,269, 161,-46,170642,KZZB", destination: "KZZB", arrival: "17:06", kept: "KZZB 17:06"},
+		{label: "H1", text: "PRG/TS235045,121526/DTKZZB,28R,113,004645,1D", destination: "KZZB", arrival: "0046", kept: "KZZB 0046"},
+		{label: "H1", text: "PRG/FNZZZ1/DTKZZB,22O,104,170642,2E", arrival: "1706", kept: "1706"},
+		{label: "21", text: "POSN 30.100W 82.100, 209,151548,34964,269, 161,-46,170642,KZZB", destination: "KZZB", arrival: "17:06", kept: "KZZB 17:06"},
 		{text: "DIVERTING TO KZZB", destination: "KZZB", kept: "KZZB"},
 		{text: "DEPARTED FROM KZZA", origin: "KZZA", kept: "KZZA"},
 		// Headers, addresses and ground stations are neither.
-		{text: "151245 KZZA KZZB6", origin: "KZZA", destination: "KZZB"},
-		{text: "OS KZZA /FTM", destination: "KZZA"},
-		{text: "/FB 0112/AD KZZB/N30.1", destination: "KZZB"},
+		{text: "151245 KZZA KZZB6", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
+		{text: "OS KZZA /FTM", destination: "KZZA", kept: "KZZA"},
+		{text: "/FB 0112/AD KZZB/N30.1", destination: "KZZB", kept: "KZZB"},
 		{text: "ZZAZZB", origin: "ZZA", destination: "ZZB"},
 		{text: "151245 KZZA KZZB6", destination: "KZZB"},
-		{text: "3J01 DSPTCH 0535/20 KZZA/KZZB", origin: "KZZA", destination: "KZZB"},
+		{text: "3J01 DSPTCH 0535/20 KZZA/KZZB .N1", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
+		{text: "REP291,00,4/\r\nTRP KZZA KZZB  8 8", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
+		{text: "151245 KZZA KZZB6", origin: "KZZB", destination: "KZZA"},
+		// Spaced or slashed apart only as the known headers write them.
+		{text: "01 WXRQ   0863/14 KZZA/KZZB .N1", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
+		{text: "/C4 DISP MSG       / KZZA KZZB 14 055419", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
+		{text: "PLF 1 15DEC26 0609 N1 ZZA2795 KZZA/KZZB BCG59", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
+		{text: "15224H KZZA KZZB7", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
+		{text: "REQ METAR 1830 KZZA KZZB", origin: "KZZA", destination: "KZZB"},
+		{text: "DEST ALTN\r\nKZZA KZZB 1830", origin: "KZZA", destination: "KZZB"},
+		{text: "ALTNS KZZA KZZB 2", origin: "KZZA", destination: "KZZB"},
+		{text: "DIV 1830 KZZA/KZZB", origin: "KZZA", destination: "KZZB"},
+		{text: "1830 KZZC KZZA KZZB", origin: "KZZA", destination: "KZZB"},
+		{text: "PLS SEND 2 KZZA KZZB", origin: "KZZA", destination: "KZZB"},
+		{text: "METAR KZZA KZZB", origin: "KZZA", destination: "KZZB"},
+		{text: "1830 MAY DIVERT KZZA/KZZB", origin: "KZZA", destination: "KZZB"},
+		{text: "REQ WX 1830 KZZA KZZB", origin: "KZZA", destination: "KZZB"},
+		{text: "1830 ONE\r\nTWO\r\nTHREE\r\n1830 KZZA KZZB", origin: "KZZA", destination: "KZZB"},
+		// Letters and a number run into the pair.
+		{text: "CRZN39463KZZAKZZB1712", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
+		{text: "HYDN76528171226KZZAKZZB3880", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
 		// A route pair in an automatic report counts.
 		{text: "ABS001  KZZAKZZB215", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
 		{text: "KZZAKZZB", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
@@ -207,15 +234,34 @@ func TestLLMExtractedValuesAreWords(t *testing.T) {
 		{text: "76401\r\n02E15KZZAKZZB\r\nN1", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
 		{text: "76401\r\n\r\nC1,.N1,KZZA,KZZB,X", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
 		{text: "SEE /DTKZZB", destination: "KZZB"},
-		{text: "PRG/TS1,2/DTKZZB,35L,122", destination: "KZZB", kept: "KZZB"},
+		{label: "H1", text: "PRG/TS123456,010126/DTKZZB,35L,122,,1D", destination: "KZZB", kept: "KZZB"},
+		{text: "151042/INRANG/DS KZZB/ETA 0635", destination: "KZZB", arrival: "0635", kept: "KZZB 0635"},
+		{text: "OS KZZB /IR KZZB1711", destination: "KZZB", arrival: "1711", kept: "KZZB"},
+		{text: "SEE OS KZZB /FTM", destination: "KZZB"},
+		{text: "AD KZZB", destination: "KZZB"},
+		// Position reports of label 14, the UPS header and the Delta one.
+		{label: "14", text: "3,,,Y,N,Y,KZZB,082906,6393,,,", destination: "KZZB", arrival: "0829", kept: "KZZB 0829"},
+		{label: "3F", text: "150521 15ZZA ZZB 0623N", origin: "ZZA", destination: "ZZB", arrival: "0623", kept: "ZZA ZZB 0623"},
+		{label: "3F", text: "151212 15ZZA ZZB", origin: "ZZA", destination: "ZZB", kept: "ZZA ZZB"},
+		{label: "3F", text: "151027 15ZZA ZZB 1107NJ", arrival: "1107", kept: "1107"},
+		// A latitude after the route is no arrival time.
+		{label: "3F", text: "150521 15ZZA ZZB 2119N15755W 350", arrival: "2119"},
+		{label: "3F", text: "151212 15ZZA ZZB 1826N 06600W", arrival: "1826"},
+		{label: "3F", text: "151212 15ZZA ZZB", origin: "ZZB", destination: "ZZA"},
+		{text: "/WX02EN15KZZAKZZB", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
 		// A time with seconds counts only in the two formats that hold an arrival time.
 		{text: "SENT 170642", arrival: "1706"},
 		{text: "DAY TIME 191130", arrival: "1911"},
-		{text: "POSN 30.1W 82.1, 209,151548,34964,269, 161,-46,170642,KZZB", arrival: "1515"},
+		{label: "21", text: "POSN 30.100W 82.100, 209,151548,34964,269, 161,-46,170642,KZZB", arrival: "1515"},
 		{text: "EON1201", arrival: "1201", kept: "1201"},
 	} {
 		a := annotators.LLMAnswer{Extracted: annotators.LLMExtracted{Origin: tc.origin, Destination: tc.destination, Runway: tc.runway, Gate: tc.gate, EstimatedArrival: tc.arrival}}
-		a.Clean(tc.text)
+		text := tc.text
+		if tc.label == "H1" {
+			// These reports end in a checksum.
+			text += fmt.Sprintf("%04X", core.CRCGenibus(text))
+		}
+		a.Clean(tc.label, text)
 		e := a.Extracted
 		got := strings.Join(strings.Fields(strings.Join([]string{e.Origin, e.Destination, e.Runway, e.Gate, e.EstimatedArrival}, " ")), " ")
 		if got != tc.kept {

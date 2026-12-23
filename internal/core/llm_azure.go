@@ -24,7 +24,7 @@ import (
 // LLMAzure is what Provider azure takes besides the usual settings.
 type LLMAzure struct {
 	// The resource's name, in place of URL: the address is made from it and Cloud.
-	ResourceName string `json:",omitempty" jsonschema:"example=my-resource" default:""`
+	ResourceName string `json:",omitempty" jsonschema:"example=my-resource" default:"" sendsto:"true"`
 	// Directory (tenant) ID, for Auth azure-secret, azure-certificate and azure-workload-identity.
 	TenantID string `json:",omitempty" default:""`
 	// Application (client) ID. With azure-managed-identity, that of a user-assigned identity; unset there means the system-assigned one.
@@ -42,7 +42,7 @@ type LLMAzure struct {
 	// What the token is for: https://ai.azure.com/.default or https://cognitiveservices.azure.com/.default (or its .us or .cn form). Unset means the first, or the Cognitive Services scope of a government or China Cloud.
 	Scope string `json:",omitempty" jsonschema:"example=https://cognitiveservices.azure.com/.default" default:""`
 	// Which Azure the resource and the sign-in are in. Unset means public, except that azure-workload-identity and azure-default sign in where AZURE_AUTHORITY_HOST says, if it is set.
-	Cloud string `json:",omitempty" jsonschema:"enum=,enum=public,enum=usgovernment,enum=china" default:""`
+	Cloud string `json:",omitempty" jsonschema:"enum=,enum=public,enum=usgovernment,enum=china" default:"" sendsto:"true"`
 }
 
 // azureClouds is what differs between the Azures.

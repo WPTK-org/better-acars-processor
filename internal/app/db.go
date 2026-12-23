@@ -20,6 +20,8 @@ type QueueOptions struct {
 	// StepIDs are the ids of the config's steps, made when the run starts. Nil
 	// means s1 to sN.
 	StepIDs []string
+	// Lines keeps every line the sources receive, nil to keep none.
+	Lines *Lines
 }
 
 // StartQueue opens the database, starts the workers and begins feeding them the
@@ -59,6 +61,8 @@ func StartQueue(ctx context.Context, opts QueueOptions) (queue *MessageQueue, er
 	}
 	p := newPipeline(config.Active.Steps, q.State, ids)
 	p.Records, p.RunID = opts.Records, opts.RunID
+	q.Lines = opts.Lines
+	p.withLines(opts.Lines)
 	p.NoSend = core.DryRun
 	StartModules(q.State)
 	p.Tracks = core.Settings.HTTPServer.Tracks
@@ -111,7 +115,7 @@ func (q *MessageQueue) Shutdown(cancelWork context.CancelFunc, grace time.Durati
 			log.Error(core.Attention("some work did not stop"))
 		}
 	}
-	q.State.Close()
+	q.Dropped = q.State.CloseDropped()
 	// Standard input cannot be interrupted, so it may still hand in a line.
 	// Closing the gate waits for a save in progress, which may hang.
 	closed := make(chan struct{})

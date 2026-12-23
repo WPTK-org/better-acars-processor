@@ -1,10 +1,10 @@
 package core
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -27,14 +27,23 @@ const TranslatedTextLimit = 1000
 
 // decoding is what a message's content says.
 type decoding struct {
-	Translation, Text      string
-	departure, destination string
+	Translation, Text string
+	// What kind of report it is, in a few words.
+	report                            string
+	departure, destination, alternate string
+	departureRunway, arrivalRunway    string
 	// Times of the flight, as HHMM UTC, by field name.
 	times    map[string]string
 	position *Position
+	// Of the air outside, in degrees Celsius.
+	temperature *float64
+	wind        *wind
 	// kindCPDLC or kindADSC for those, which is what Kind then says.
 	kind string
 }
+
+// wind is where it blows from, in degrees, and its speed in knots.
+type wind struct{ direction, speed float64 }
 
 // Translate works out what a message says. text is as received, with its line
 // endings, which the decoders need. from is who sent it and arinc622 what the
@@ -47,12 +56,15 @@ func Translate(label, text, from, arinc622 string) decoding {
 		if r, err := decodeAirframes(label, text); err != nil {
 			log.Warn(Attention("unable to decode a label %s message: %v", label, err))
 		} else {
+			if correct := airframesCorrections[r.Decoder.Name]; correct != nil {
+				correct(text, &r)
+			}
 			result = &r
 			d, decoded = airframesDecoding(label, text, r)
 		}
 	}
 	if ats, ok := ReadATS(from, result, arinc622); ok {
-		d.Translation, d.kind = TranslationDone, ats.Kind
+		d.Translation, d.kind, d.report = TranslationDone, ats.Kind, cmp.Or(d.report, ats.Kind)
 		// The decoder's own words for an ADS-C report say more, and both
 		// readings of a CPDLC message.
 		if ats.Kind == KindCPDLC || !decoded {
@@ -66,10 +78,8 @@ func Translate(label, text, from, arinc622 string) decoding {
 	if decoded {
 		return d
 	}
-	if decode := labelDecoders[label]; decode != nil {
-		if d, ok := decode(text); ok {
-			return d
-		}
+	if d, ok := ownDecoding(label, text); ok {
+		return d
 	}
 	if strings.TrimSpace(text) == "" {
 		return decoding{Translation: TranslationNone}
@@ -123,54 +133,31 @@ func airframesDecoding(label, text string, result AirframesResult) (decoding, bo
 	d := decoding{
 		Translation: TranslationDone,
 		Text:        strings.Join(append([]string{result.Formatted.Description}, lines...), "\n"),
+		report:      reportType(result.Formatted.Description),
 		departure:   airportCode(result.Raw["departure_icao"], result.Raw["departure_iata"]),
 		destination: airportCode(result.Raw["arrival_icao"], result.Raw["arrival_iata"]),
+		alternate:   airportCode(result.Raw["alternate_icao"], result.Raw["alternate_iata"]),
 		times:       map[string]string{},
 		position:    airframesPosition(label, result),
+		temperature: temperature(result.Raw["outside_air_temperature"]),
+		wind:        newWind(result.Raw["wind_direction"], result.Raw["wind_speed"]),
 	}
-	for name, field := range map[string]string{"out_time": "GateOutTime", "off_time": "WheelsOffTime", "on_time": "WheelsOnTime", "in_time": "GateInTime"} {
-		// Seconds, from midnight or from 1970.
-		if seconds, ok := result.Raw[name].(float64); ok {
-			d.times[field] = time.Unix(int64(seconds), 0).UTC().Format("1504")
+	d.departureRunway, _ = result.Raw["departure_runway"].(string)
+	d.arrivalRunway, _ = result.Raw["arrival_runway"].(string)
+	for name, field := range map[string]string{"eta_time": "ETA", "out_time": "GateOutTime", "off_time": "WheelsOffTime", "on_time": "WheelsOnTime", "in_time": "GateInTime"} {
+		if at := clock(result.Raw[name], text); at != "" {
+			d.times[field] = at
 		}
-	}
-	if label == "80" {
-		fixDecimalPosition(&d, text)
 	}
 	if adsc, ok := result.Raw["adsc"].(map[string]any); ok {
 		if adsc["crc_ok"] == true {
 			d.kind = KindADSC
 		} else {
-			// The report is damaged, so where it says is not to be trusted.
-			d.position = nil
+			// The report is damaged, so what it says is not to be trusted.
+			d.position, d.temperature, d.wind = nil, nil, nil
 		}
 	}
 	return d, true
-}
-
-var decimalPositionForm = regexp.MustCompile(`/POS ([NS]) ?(\d{1,2}\.\d{3}) ?([EW]) ?(\d{1,3}\.\d{3})(?:/|\s|$)`)
-
-var positionLine = regexp.MustCompile(`(?m)^Aircraft Position: .*$`)
-
-// fixDecimalPosition reads a label 80 position given in decimal degrees, which
-// the Airframes decoder takes for degrees and minutes.
-func fixDecimalPosition(d *decoding, text string) {
-	m := decimalPositionForm.FindStringSubmatch(text)
-	if m == nil || d.position == nil {
-		return
-	}
-	latitude, _ := strconv.ParseFloat(m[2], 64)
-	longitude, _ := strconv.ParseFloat(m[4], 64)
-	if m[1] == "S" {
-		latitude = -latitude
-	}
-	if m[3] == "W" {
-		longitude = -longitude
-	}
-	if p := NewPosition(latitude, longitude, d.position.Source); p != nil {
-		p.AltitudeFeet, d.position = d.position.AltitudeFeet, p
-		d.Text = positionLine.ReplaceAllLiteralString(d.Text, fmt.Sprintf("Aircraft Position: %s %s, %s %s", m[2], m[1], m[4], m[3]))
-	}
 }
 
 func airframesPosition(label string, result AirframesResult) *Position {
@@ -191,20 +178,83 @@ func airframesPosition(label string, result AirframesResult) *Position {
 	return p
 }
 
-var airportCodeForm = regexp.MustCompile(`^[A-Z0-9]{3,4}$`)
+// reportType is "" for a description that names no kind of report.
+func reportType(description string) string {
+	switch description {
+	case "Latest New Format", "Airline Defined", "Airline Designated Downlink", "Request", "Response":
+		return ""
+	}
+	if strings.HasPrefix(description, "Unknown") {
+		return ""
+	}
+	return description
+}
+
+const secondsPerDay = 24 * 60 * 60
+
+// clock is a time as HHMM, or "" for none. The decoder gives seconds from
+// midnight, or from 1970. It makes midnight of a time left blank (693), so
+// midnight is taken only where the text has it.
+func clock(v any, text string) string {
+	seconds, ok := v.(float64)
+	if !ok || seconds < 0 || seconds >= secondsPerDay && seconds < 365*secondsPerDay {
+		return ""
+	}
+	at := time.Unix(int64(seconds), 0).UTC().Format("1504")
+	if at == "0000" && !strings.Contains(text, "0000") && !strings.Contains(text, "00:00") {
+		return ""
+	}
+	return at
+}
+
+// temperature is nil for one the air outside does not have.
+func temperature(v any) *float64 {
+	if t, ok := v.(float64); ok && t >= -90 && t <= 60 {
+		return &t
+	}
+	return nil
+}
+
+// newWind is nil unless both are given and can be.
+func newWind(direction, speed any) *wind {
+	from, fromOK := direction.(float64)
+	knots, knotsOK := speed.(float64)
+	if !fromOK || !knotsOK || from < 0 || from > 360 || knots < 0 || knots > 300 {
+		return nil
+	}
+	return &wind{from, knots}
+}
+
+// A flight plan's runway and first waypoints may follow the airport.
+var airportCodeForm = regexp.MustCompile(`^([A-Z0-9]{3,4})(?:$|\(|\.\.)`)
 
 // airportCode is the first of codes that looks like an airport's.
 func airportCode(codes ...any) string {
 	for _, code := range codes {
-		if s, _ := code.(string); airportCodeForm.MatchString(s) {
-			return s
+		s, _ := code.(string)
+		if m := airportCodeForm.FindStringSubmatch(s); m != nil {
+			return m[1]
 		}
 	}
 	return ""
 }
 
+// Characters of a ReportType.
+const reportTypeLimit = 80
+
+// Fields a message has only when its content says them.
+const (
+	fieldReportType      = "ReportType"
+	fieldAlternate       = "AlternateAirport"
+	fieldDepartureRunway = "DepartureRunway"
+	fieldArrivalRunway   = "ArrivalRunway"
+	fieldTemperature     = "OutsideAirTemperatureC"
+	fieldWindDirection   = "WindDirectionDegrees"
+	fieldWindSpeed       = "WindSpeedKnots"
+)
+
 // AddDecoding adds what the message's content says to its fields. The airports
-// only fill what the decoder that received the message left empty.
+// and times only fill what the decoder that received the message left empty.
 func AddDecoding(m APMessage, d decoding) {
 	m[ACARSProcessorPrefix+"Translation"] = d.Translation
 	m[ACARSProcessorPrefix+"TranslatedText"] = Trunc(TranslatedTextLimit, NormalizeText(d.Text))
@@ -218,8 +268,52 @@ func AddDecoding(m APMessage, d decoding) {
 			m[ACARSProcessorPrefix+name] = value
 		}
 	}
-	AddPosition(m, d.position)
+	addFacts(m, d)
 	if d.kind != "" {
 		m[ACARSProcessorPrefix+"Kind"] = d.kind
 	}
+}
+
+// TextFields are the fields that a message's label and text alone give. Some
+// decoders need the line endings a message is sent with, which its text no
+// longer has.
+func TextFields(label, text string) APMessage {
+	m := APMessage{}
+	AddDecoding(m, Translate(label, strings.ReplaceAll(text, "\n", "\r\n"), "", ""))
+	return m
+}
+
+// addFacts adds the fields a message has only when its content says them.
+func addFacts(m APMessage, d decoding) {
+	AddPosition(m, d.position)
+	if d.report != "" {
+		m[ACARSProcessorPrefix+fieldReportType] = Trunc(reportTypeLimit, NormalizeText(d.report))
+	}
+	if d.alternate != "" {
+		m[ACARSProcessorPrefix+fieldAlternate] = d.alternate
+	}
+	for name, runway := range map[string]string{fieldDepartureRunway: d.departureRunway, fieldArrivalRunway: d.arrivalRunway} {
+		if runwayForm.MatchString(runway) {
+			m[ACARSProcessorPrefix+name] = runway
+		}
+	}
+	if d.temperature != nil {
+		m[ACARSProcessorPrefix+fieldTemperature] = *d.temperature
+	}
+	if d.wind != nil {
+		m[ACARSProcessorPrefix+fieldWindDirection] = d.wind.direction
+		m[ACARSProcessorPrefix+fieldWindSpeed] = d.wind.speed
+	}
+}
+
+// addExampleFacts adds every such field, for the lists of fields a message can
+// have, and those that not every kind of message has from its receiver.
+func addExampleFacts(m APMessage) {
+	for _, name := range []string{"DepartureAirport", "DestinationAirport", "ETA", "GateOutTime", "WheelsOffTime", "WheelsOnTime", "GateInTime"} {
+		if _, ok := m[ACARSProcessorPrefix+name]; !ok {
+			m[ACARSProcessorPrefix+name] = ""
+		}
+	}
+	addFacts(m, decoding{report: "Position Report", alternate: "KAAA", departureRunway: "9", arrivalRunway: "27L",
+		position: examplePosition, temperature: new(float64), wind: &wind{}})
 }

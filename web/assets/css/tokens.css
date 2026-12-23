@@ -1,0 +1,231 @@
+/* better-acars-processor GUI: locked design tokens and shared primitives.
+   Every screen in both layout directions imports this file and adds layout only.
+   Rule for anything built on it: no colour, font, size, radius or shadow that is not a token below.
+
+   Fonts are the files in fonts/ (Atkinson Hyperlegible Next and Mono, SIL Open Font License 1.1). Nothing loads
+   from another site. Production embeds the same files in the binary. */
+
+/* Themes (brief D14). One token set, two values per colour: light-dark(light, dark). With no script the page follows
+   the device. A person's choice is applied by theme.js, which sets <meta name="color-scheme">; the two rules after
+   this block map that meta back to the property. No other theme mechanism exists: no data-theme, no .dark class, no
+   prefers-color-scheme query. light-dark() resolves per element, so a container with color-scheme: light or dark
+   pins its subtree (set color and accent-color again on it: they inherit as computed colours).
+   Contrast below is WCAG 2.x, measured: light first, then dark. */
+:root {
+  color-scheme: light dark;
+  accent-color: var(--accent);  /* native checkboxes, radios and progress bars */
+  /* Colour: six semantic tokens ... */
+  --canvas: light-dark(#F3F4F5, #121519);   /* page background */
+  --surface: light-dark(#FFFFFF, #1C2024);  /* raised content: panels, inputs, message text (lighter than canvas in dark too) */
+  --border: light-dark(#D3D7DC, #353A3F);   /* hairline dividers only (decorative): 1.4:1 on surface in both */
+  --text: light-dark(#15191E, #E3E6EA);     /* light 16.0:1 on canvas, 17.7:1 on surface · dark 14.6:1, 13.1:1; 10.6:1 on select-tint */
+  --muted: light-dark(#56606B, #9AA2AD);    /* light 5.8:1, 6.4:1 · dark 7.1:1, 6.4:1; also the edge of every control (3:1 rule) */
+  --accent: light-dark(#0A5CAD, #76AEF2);   /* light 6.1:1 on canvas, 6.7:1 under the surface-coloured label · dark 7.9:1, 7.1:1 on surface, label 7.1:1; the one primary action, links, focus */
+  /* ... plus one reserved token: failed deliveries, validation errors, destructive actions. Never decoration. */
+  --critical: light-dark(#B3261E, #ED8173); /* light 5.9:1 on canvas, 6.5:1 on surface · dark 7.0:1, 6.2:1 */
+  /* Tints are mixes of the tokens above, not new hues, so they follow the theme by themselves. */
+  --accent-tint: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  --critical-tint: color-mix(in srgb, var(--critical) 7%, var(--surface));
+  --scrim: light-dark(rgb(21 25 30 / 0.45), rgb(0 0 0 / 0.6));
+
+  /* Type: two faces, two weights. Mono is for radio text, identifiers and config only. */
+  --font-ui: "Atkinson Hyperlegible Next", system-ui, "Segoe UI", sans-serif;
+  --font-mono: "Atkinson Hyperlegible Mono", "Cascadia Mono", Consolas, monospace;
+  --w-regular: 400;
+  --w-strong: 600;
+  --fs-caption: 12px; --lh-caption: 16px;  /* column heads, hints, counts */
+  --fs-dense: 13px;   --lh-dense: 20px;    /* table rows, message text, config */
+  --fs-body: 14px;    --lh-body: 20px;     /* default */
+  --fs-title: 16px;   --lh-title: 24px;    /* section and panel titles */
+  --fs-page: 20px;    --lh-page: 28px;     /* one per screen */
+
+  /* Space: 4px grid. */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s6: 24px; --s8: 32px; --s12: 48px;
+
+  /* Controls */
+  --control-h: 32px;   /* pointer */
+  --touch-h: 44px;     /* touch, set below 768px */
+  --row-h: 36px;
+  --radius: 4px;
+
+  /* Elevation: three levels.
+     0 canvas. 1 surface: fill only, no border, no shadow.
+     2 overlay (dialog, popover, sticky action bar): surface + hairline + the one shadow. */
+  --shadow-overlay: 0 8px 24px light-dark(rgb(21 25 30 / 0.14), rgb(0 0 0 / 0.5));
+  --header-h: 48px;
+}
+/* A person's theme choice (theme.js sets the meta's content). */
+:root:has(> head > meta[name="color-scheme"][content="dark"]) { color-scheme: dark; }
+:root:has(> head > meta[name="color-scheme"][content="light"]) { color-scheme: light; }
+
+@media (max-width: 767px) {
+  :root { --control-h: 44px; --row-h: 44px; }
+}
+
+/* Base */
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-padding-top: calc(var(--header-h) + var(--s4)); -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--canvas); color: var(--text);
+  font: var(--w-regular) var(--fs-body)/var(--lh-body) var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+h1, h2, h3, p, ul, ol, dl, dd, figure { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+h1 { font-size: var(--fs-page); line-height: var(--lh-page); font-weight: var(--w-strong); }
+h2 { font-size: var(--fs-title); line-height: var(--lh-title); font-weight: var(--w-strong); }
+h3 { font-size: var(--fs-body); line-height: var(--lh-body); font-weight: var(--w-strong); }
+a { color: var(--accent); text-underline-offset: 2px; }
+strong, b { font-weight: var(--w-strong); }
+.muted { color: var(--muted); }
+.caption { font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--muted); }
+.mono { font-family: var(--font-mono); font-size: var(--fs-dense); }
+.num { font-variant-numeric: tabular-nums; text-align: right; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius); }
+
+/* Icons: <svg class="i"><use href="#i-name"/></svg>, sprite injected by kit.js. Always paired with text. */
+.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
+
+/* Buttons: one .btn-primary per view. */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s2);
+  min-height: var(--control-h); padding: 0 var(--s3);
+  font: var(--w-strong) var(--fs-body)/var(--lh-body) var(--font-ui);
+  color: var(--text); background: var(--surface);
+  border: 1px solid var(--muted); border-radius: var(--radius);
+  cursor: pointer; text-decoration: none; white-space: nowrap;
+}
+.btn:hover { background: var(--canvas); }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+.btn-primary:hover { background: color-mix(in srgb, var(--accent) 88%, var(--text)); }
+.btn-quiet { border-color: transparent; background: transparent; color: var(--accent); }
+.btn-quiet:hover { background: var(--accent-tint); }
+.btn-danger { color: var(--critical); border-color: var(--critical); }
+.btn-icon { width: var(--control-h); padding: 0; }
+.btn:disabled, .btn[aria-disabled="true"] { color: var(--muted); background: var(--canvas); border-color: var(--border); cursor: not-allowed; }
+.btn-quiet:disabled, .btn-quiet[aria-disabled="true"] { background: transparent; border-color: transparent; }
+.btn[aria-busy="true"] { cursor: progress; }
+.btn[aria-busy="true"] .i { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Fields: label always visible above the control. */
+.field { display: grid; gap: var(--s1); }
+.field > label, .label { font-size: var(--fs-dense); line-height: var(--lh-dense); font-weight: var(--w-strong); }
+.input, .select, .textarea {
+  width: 100%; min-height: var(--control-h); padding: 0 var(--s2);
+  font: var(--w-regular) var(--fs-body)/var(--lh-body) var(--font-ui);
+  color: var(--text); background: var(--surface);
+  border: 1px solid var(--muted); border-radius: var(--radius);
+}
+.textarea { field-sizing: content; padding: var(--s2); font-family: var(--font-mono); font-size: var(--fs-dense); line-height: var(--lh-dense); }
+.input.mono { font-family: var(--font-mono); font-size: var(--fs-dense); }
+.input:disabled, .select:disabled, .textarea:disabled, .input[readonly], .textarea[readonly] { background: var(--canvas); color: var(--muted); border-color: var(--border); cursor: not-allowed; }
+.hint { font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--muted); }
+.field[data-invalid] .input, .field[data-invalid] .select, .field[data-invalid] .textarea { border-color: var(--critical); border-width: 2px; }
+.field-error { display: flex; gap: var(--s1); align-items: flex-start; font-size: var(--fs-dense); line-height: var(--lh-dense); color: var(--critical); }
+@media (max-width: 767px) { .input, .select, .textarea { font-size: 16px; } }
+
+/* Switch: a real checkbox. State is the knob position plus the word next to it. */
+.switch { display: inline-flex; align-items: center; gap: var(--s2); min-height: var(--control-h); cursor: pointer; }
+.switch input { appearance: none; margin: 0; width: 40px; height: 24px; border-radius: 12px; border: 1px solid var(--muted); background: var(--surface); position: relative; flex: none; cursor: pointer; }
+.switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); }
+.switch input:checked { background: var(--accent); border-color: var(--accent); }
+.switch input:checked::after { left: 19px; background: var(--surface); }
+.switch:has(input:disabled) { color: var(--muted); cursor: not-allowed; }
+.switch input:disabled { border-color: var(--border); cursor: not-allowed; }
+.switch input:disabled:checked { background: var(--muted); border-color: var(--muted); }
+
+/* Segmented control: radio group, 2 to 4 short options. */
+.seg { position: relative; display: inline-flex; width: fit-content; margin: 0; padding: 0; border: 0; border-radius: var(--radius); background: var(--surface); }
+.seg::after { content: ""; position: absolute; inset: 0; border: 1px solid var(--muted); border-radius: var(--radius); pointer-events: none; }
+.seg label { position: relative; display: inline-flex; align-items: center; min-height: var(--control-h); padding: 0 var(--s3); font-size: var(--fs-dense); font-weight: var(--w-strong); color: var(--muted); cursor: pointer; }
+.seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.seg label:has(input:checked) { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); background: var(--accent-tint); }
+.seg label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; z-index: 1; }
+.seg label:has(input:disabled) { cursor: not-allowed; }
+
+/* Outcome marks: icon + word. Colour never carries the meaning alone. */
+.mark { display: inline-flex; align-items: center; gap: var(--s1); white-space: nowrap; font-size: var(--fs-dense); line-height: var(--lh-dense); }
+.mark-sent { color: var(--text); }
+.mark-dropped { color: var(--muted); }
+.mark-failed { color: var(--critical); font-weight: var(--w-strong); }
+.mark-retrying { color: var(--text); }
+.mark-change { color: var(--accent); font-weight: var(--w-strong); }
+
+/* Radio text: the only place a message body appears. Surface fill, no border. */
+.strip {
+  margin: 0; padding: var(--s3) var(--s4); background: var(--surface);
+  font: var(--w-regular) var(--fs-dense)/var(--lh-dense) var(--font-mono);
+  white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;
+}
+.strip[data-clamped] { max-height: calc(var(--lh-dense) * var(--strip-lines) + var(--s3) * 2); padding-bottom: 0; border-bottom: var(--s3) solid transparent; overflow: hidden; }
+
+/* Config and code */
+.code { margin: 0; padding: var(--s3) var(--s4); background: var(--surface); font: var(--w-regular) var(--fs-dense)/var(--lh-dense) var(--font-mono); white-space: pre; overflow-x: auto; }
+.code .k { font-weight: var(--w-strong); }
+.code .c { color: var(--muted); }
+.code:has(ins, del) { padding-left: calc(var(--s4) + 2ch); }
+.code ins, .code del { position: relative; display: block; margin-left: -2ch; padding-left: 2ch; text-decoration: none; }
+.code ins::before, .code del::before { position: absolute; left: 0.5ch; }
+.code ins { background: var(--accent-tint); }
+.code ins::before { content: "+"; color: var(--accent); font-weight: var(--w-strong); }
+.code del { color: var(--muted); background: var(--canvas); }
+.code del::before { content: "\2212"; }
+
+/* Tables: row hairlines only, no outer box. */
+.table { width: 100%; border-collapse: collapse; font-size: var(--fs-dense); line-height: var(--lh-dense); }
+.table th { text-align: left; font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: var(--w-strong); color: var(--muted); padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); white-space: nowrap; }
+.table td { padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); vertical-align: top; }
+.table tr[aria-selected="true"] td, .table tr[aria-current="true"] td { background: var(--accent-tint); }
+.table tr[aria-selected="true"] td:first-child, .table tr[aria-current="true"] td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
+.table .num { text-align: right; }
+
+/* Selection in any list */
+[aria-current="true"].row, [aria-selected="true"].row { background: var(--accent-tint); box-shadow: inset 2px 0 0 var(--accent); }
+
+/* Notices: inline, one line of cause and one action. */
+.notice { display: flex; gap: var(--s2); align-items: flex-start; padding: var(--s3) var(--s4); background: var(--surface); box-shadow: inset 2px 0 0 var(--muted); }
+.notice-critical { background: var(--critical-tint); box-shadow: inset 2px 0 0 var(--critical); }
+.notice-critical > .i { color: var(--critical); }
+.notice > div { flex: 1; min-width: 0; }
+
+/* Empty state: cause + one action. */
+.empty { display: grid; gap: var(--s3); justify-items: start; padding: var(--s8) var(--s6); max-width: 440px; }
+
+/* Loading: blocks the shape of the content they replace. */
+.skel { display: block; height: var(--s3); border-radius: 2px; background: var(--border); }
+@media (prefers-reduced-motion: no-preference) {
+  .skel { animation: skel 1.4s ease-in-out infinite alternate; }
+  @keyframes skel { from { opacity: 1; } to { opacity: 0.55; } }
+}
+
+/* Overlay level */
+.overlay { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-overlay); }
+dialog.overlay { padding: var(--s6); max-width: min(480px, calc(100vw - var(--s8))); color: var(--text); }
+dialog::backdrop { background: var(--scrim); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+
+/* Round 2 additions (change list S3, S5). Nothing above is changed; these later rules take precedence.
+   Accent means one thing: the primary action, focus and links in sentences. */
+:root {
+  /* The selected-row tint: a mix of text into surface, not a new hue. Visible on canvas and on surface.
+     12% so the selected row separates as clearly in light as in dark; text on it stays above 13:1, muted above 4.5:1. */
+  --select-tint: color-mix(in srgb, var(--text) 12%, var(--surface));
+}
+/* YAML diff: an added line is a change, so it takes the change look (text colour, the select tint), not the accent. */
+.code ins { background: var(--select-tint); }
+.code ins::before { color: var(--text); }
+/* Held: not sent after 4 tries, tried again at the next start. A still icon (clock) and the word. */
+.mark-held { color: var(--text); }
+/* Newly sent, No longer sent and signed counts: text colour at weight 600 with their word or sign. */
+.mark-change { color: var(--text); font-weight: var(--w-strong); }
+/* Selection: the tint, a 2 px left edge in the text colour (and a bold title, set by the component). */
+.table tr[aria-selected="true"] td, .table tr[aria-current="true"] td { background: var(--select-tint); }
+.table tr[aria-selected="true"] td:first-child, .table tr[aria-current="true"] td:first-child { box-shadow: inset 2px 0 0 var(--text); }
+[aria-current="true"].row, [aria-selected="true"].row { background: var(--select-tint); box-shadow: inset 2px 0 0 var(--text); }
+.seg label:has(input:checked) { box-shadow: inset 0 -2px 0 var(--text); background: var(--select-tint); }

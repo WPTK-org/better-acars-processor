@@ -37,13 +37,13 @@ import (
 // LLMEndpoint is the model a filter or annotator asks, and how.
 type LLMEndpoint struct {
 	// Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta, deepseek and openclaw need no URL. openclaw is not recommended: radio messages are untrusted and anyone can transmit one, so a message can be written to trick an agent that has tools, and OpenClaw's endpoint gives its caller operator-level control of the gateway. If the agent's model is hosted elsewhere, message text leaves this machine, and the program cannot see that. Point URL at the model server itself instead, with Provider unset: see docs/ai-openclaw.md.
-	Provider string `json:",omitempty" jsonschema:"enum=,enum=openai,enum=azure,enum=vertex,enum=gemini,enum=bedrock,enum=anthropic,enum=openrouter,enum=xai,enum=meta,enum=deepseek,enum=openclaw" default:""`
+	Provider string `json:",omitempty" jsonschema:"enum=,enum=openai,enum=azure,enum=vertex,enum=gemini,enum=bedrock,enum=anthropic,enum=openrouter,enum=xai,enum=meta,enum=deepseek,enum=openclaw" default:"" sendsto:"true"`
 	// Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1. Unset means the Provider's own, where it has one.
-	URL string `json:",omitempty" jsonschema:"example=http://127.0.0.1:11434/v1" default:"http://127.0.0.1:11434/v1" secret:"true"`
-	// Model to use, by the service's name for it.
+	URL string `json:",omitempty" jsonschema:"example=http://127.0.0.1:11434/v1" default:"http://127.0.0.1:11434/v1" secret:"true" sendsto:"true"`
+	// Model to use, by the service's name for it. A small, fast model such as Claude Haiku or its equivalent from other providers is enough to filter and annotate: docs/llm.md has accuracy and cost measured with Claude and one local model; other providers' equivalents are expected to do as well, not measured.
 	Model string `json:",omitempty" jsonschema:"required,example=qwen3:8b" default:"qwen3:8b"`
 	// How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini. For bedrock, unset also takes AWS_BEARER_TOKEN_BEDROCK, else signs with AWS credentials (sigv4).
-	Auth string `json:",omitempty" jsonschema:"enum=,enum=apikey,enum=tokenfile,enum=none,enum=adc,enum=anthropicfederation,enum=antcli,enum=openaifederation,enum=azure-secret,enum=azure-certificate,enum=azure-managed-identity,enum=azure-workload-identity,enum=azure-default,enum=signin,enum=sigv4" default:""`
+	Auth string `json:",omitempty" jsonschema:"enum=,enum=apikey,enum=tokenfile,enum=none,enum=adc,enum=anthropicfederation,enum=antcli,enum=openaifederation,enum=azure-secret,enum=azure-certificate,enum=azure-managed-identity,enum=azure-workload-identity,enum=azure-default,enum=signin,enum=sigv4" default:"" sendsto:"true"`
 	// The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages, converse Amazon Bedrock's Converse. Unset means messages for Provider anthropic and for a Model named claude-... on azure or vertex, generateContent for gemini with Auth: adc, whichever the Model takes for bedrock, else chat.
 	API string `json:",omitempty" jsonschema:"enum=,enum=chat,enum=messages,enum=converse" default:""`
 	// Sign-in settings for Anthropic.
@@ -53,7 +53,7 @@ type LLMEndpoint struct {
 	// API key, if the service wants one.
 	APIKey string `json:",omitempty" default:"" secret:"true"`
 	// A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
-	APIKeyFile string `json:",omitempty" default:"" path:"true"`
+	APIKeyFile string `json:",omitempty" default:"" path:"true" readsfile:"true"`
 	// Settings of Provider azure.
 	Azure LLMAzure `json:",omitzero"`
 	// What Auth: signin needs.
@@ -70,7 +70,7 @@ type LLMEndpoint struct {
 	ReasoningEffort string `json:",omitempty" jsonschema:"default=none,example=none,example=low,example=omit" default:"none"`
 	// Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and to bedrock what the model takes. The Messages API takes none at all.
 	Temperature *float64 `json:",omitempty" default:"0"`
-	// Message text is cut to this many characters. Unset means 4000.
+	// Message text, and what the decoders read in it, is cut to this many characters. Unset means 4000.
 	MaxInputChars int `json:",omitempty" jsonschema:"default=4000,minimum=0" default:"4000"`
 	// Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.
 	MaxOutputTokens int `json:",omitempty" jsonschema:"default=0,minimum=0" default:"0"`
@@ -441,6 +441,8 @@ type LLMRequest struct {
 	System string
 	// The radio message, and its label.
 	Label, Text string
+	// What our decoders make of the text, if anything.
+	Decoded string
 	// The schema's name.
 	Name      string
 	Schema    LLMSchema

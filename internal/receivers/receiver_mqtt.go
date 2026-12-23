@@ -28,7 +28,7 @@ type MQTTReceiver struct {
 	core.PublicPosting
 	core.PublicationDelay
 	// The broker, which must speak MQTT 3.1.1. Use mqtt:// or, for TLS, mqtts://, with the port.
-	Broker string `jsonschema:"required,example=mqtt://broker:1883" default:"mqtt://broker:1883" secret:"true"`
+	Broker string `jsonschema:"required,example=mqtt://broker:1883" default:"mqtt://broker:1883" secret:"true" sendsto:"true"`
 	// User name, if the broker asks for one.
 	Username string `json:",omitempty"`
 	// Password that goes with Username. MQTT 3.1.1 has no password without one.
@@ -231,7 +231,8 @@ func dialMQTT(ctx context.Context, broker string) (*mqtt.BaseClient, net.Conn, e
 	case "wss":
 		port = "443"
 	default:
-		conn, err := mqtt.DialContext(ctx, broker)
+		dialer := core.GuardedDialer(core.Dialer, u.Hostname())
+		conn, err := mqtt.DialContext(ctx, broker, mqtt.WithDialer(&dialer))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -244,7 +245,7 @@ func dialMQTT(ctx context.Context, broker string) (*mqtt.BaseClient, net.Conn, e
 		}
 		return conn, network, nil
 	}
-	var dialer net.Dialer
+	dialer := core.GuardedDialer(core.Dialer, u.Hostname())
 	network, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(u.Hostname(), cmp.Or(u.Port(), port)))
 	if err != nil {
 		return nil, nil, err

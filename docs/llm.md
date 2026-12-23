@@ -1,5 +1,7 @@
 # The LLM filter and annotator
 
+Setup by service: [AI provider setup](ai-providers.md).
+
 A language model can do two jobs in a step. Both are off until you configure
 them.
 
@@ -39,6 +41,36 @@ Steps:
           {{ index . "ACARSProcessor.LLMSummary" | default "" }}
 ```
 
+With each message the model gets its text, its label, what that label is for, and
+what the program's [decoders](configuration.md#decoding) read in it. Nothing that
+was looked up elsewhere is sent.
+
+## Which model
+
+Start with a small, fast model such as Claude Haiku or its equivalent from other
+providers. These jobs are short. For about 20 times the price, a larger model
+gave nearly the same verdicts and filled more of the extracted fields.
+
+One test, in December 2026: 300 real messages, of which 266 reached the model (the
+rest are automatic acknowledgements the program drops first). The filter was asked
+to keep what a person wrote or would care to read and to drop routine reports and
+position pings, and its verdicts were compared with an answer key built by a
+larger model.
+
+| Model tested | Verdicts that matched | Typical time, filter / annotator | Per 1,000 messages sent to the model, both jobs |
+|---|---|---|---|
+| Claude Haiku 5.5 | 98.1% | 1 s / 4 s | $0.53 |
+| Claude Sonnet 5.6 | 99.6% | 1 s / 4 s | $10.60 |
+| `qwen3:4b` under Ollama, on three cores of a 4-core desktop CPU, no GPU | 88.0% | 10 s / 51 s | nothing |
+
+Equivalent models from other providers are expected to do as well, but were not
+measured. Prices are those of December 2026. The local model kept many routine
+reports (29 of the 165 it should have dropped) and left most extracted fields
+empty. On hardware like that it also needs a `Timeout` far above the default 10
+seconds, and it cannot keep up with a busy receiver. A larger local model or a GPU
+was not tried. The test was done before the model was told what a label is for
+and what the decoders read.
+
 ## Trying it on saved traffic
 
 ```bash
@@ -50,6 +82,18 @@ beside the message. Nothing is sent to a receiver and no other service is asked.
 Without `-dry-run` a replay asks no model. The daily limits apply to each replay
 on its own, so raise them for a large file. Live, `-dry-run` or `Shadow: true`
 logs the answers.
+
+## Testing from the web page
+
+The web interface's server has the same check as `-llm-test`, one model at a
+time. It reads the config file as saved, so save a change before you test it,
+and a config with problems is not tested. You pick the module by its step; the
+address, model and key are always the file's. A test gives up after the
+block's `Timeout` (10 seconds when unset) and never later than 60 seconds. One
+test runs at a time, and each login may start one every 10 seconds. It sends a
+made-up message and does not count against the daily limits.
+
+[Signing in](ai-signin.md#from-the-web-page) works from there too.
 
 ## What you get
 
@@ -79,16 +123,20 @@ with an optional L, R or C, a short gate name such as `B12`, or a time as `HHMM`
 or `HH:MM`. A part of a longer word does not count. The usual prefixes do
 (`RW27L`, `GTB7`, `ETA1830Z`, `EON1201`).
 
-An origin or destination is kept only where the message says which end it is:
-after `DA` or `AA` in a flight plan, after words such as `ORIGIN`, `FROM` or
-`DEST`, after `DIVERTING TO`, in the destination field of a `POSN` position
-report or a `PRG/.../DT` progress report, or as the route pair of an automatic
-report, in its first three lines (`KATLKDAB`, `KATLKDAB215` or `,KATL,KDAB,`,
-both codes, in that order).
-A lone airport in a message header or address, a ground station, a header that
-only spaces or slashes two codes apart, or a possible diversion is left out: it
-need not be an end of this flight. A time with seconds counts only in the arrival
-field of those two reports, since elsewhere it looks like a day and time.
+A value that the program's own [decoders](configuration.md#decoding) read in the
+message is kept too, as they know which field of a report is the destination,
+the runway to land on or the arrival time.
+
+Otherwise an origin or destination is kept only where the message says which end
+it is: after `DA` or `AA` in a flight plan, after words such as `ORIGIN`, `FROM`
+or `DEST`, after `DIVERTING TO`, after `/AD`, `/DS` or a leading `OS`, or as the
+route pair of an automatic report, in its first three lines (`KATLKDAB`,
+`KATLKDAB215` or `,KATL,KDAB,`, or `KATL KDAB` and `KATL/KDAB` as the common
+headers write them, such as `TRP KATL KDAB 8 8` or `0535/20 KATL/KDAB .N123`;
+both codes, in that order). A lone airport in a message header or address, a
+ground station or a possible diversion is left out: it need not be an end of
+this flight. A time with seconds counts only where a decoder read it as the
+arrival, since elsewhere it looks like a day and time.
 The check cannot tell whether the value means what the
 field says.
 

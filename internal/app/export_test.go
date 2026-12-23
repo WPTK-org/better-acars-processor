@@ -2,6 +2,7 @@ package app
 
 import (
 	"flag"
+	"slices"
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
@@ -48,4 +49,63 @@ func UseCommandLine(fs *flag.FlagSet) (restore func()) {
 	old := commandLine
 	commandLine = fs
 	return func() { commandLine = old }
+}
+
+// SetRunning makes data the config the Host says runs, without starting a run.
+func (h *Host) SetRunning(data []byte) {
+	h.mu.Lock()
+	h.running, h.ranOnce = slices.Clone(data), true
+	h.configGen++
+	h.mu.Unlock()
+}
+
+// UseWriteProbe replaces the probe that tries to write in the config folder,
+// and returns what puts the real one back.
+func UseWriteProbe(probe func(dir string) error) (restore func()) {
+	old := writeProbe
+	writeProbe = probe
+	return func() { writeProbe = old }
+}
+
+// UseDeviceOf replaces the lookup of the number of the file system of a path.
+func UseDeviceOf(lookup func(path string) (uint64, bool)) (restore func()) {
+	old := deviceOf
+	deviceOf = lookup
+	return func() { deviceOf = old }
+}
+
+// UseUsersCanRead replaces the look at the folder's access list.
+func UseUsersCanRead(look func(dir string) bool) (restore func()) {
+	old := usersCanRead
+	usersCanRead = look
+	return func() { usersCanRead = old }
+}
+
+// SweepProbes is sweepProbes, for tests in app_test.
+var SweepProbes = sweepProbes
+
+// ConfigBlock is configBlock, for tests in app_test.
+var ConfigBlock = configBlock
+
+// UseProbeEvery sets how long the status goes on with the answer of the last
+// look at the config folder, and returns what puts it back.
+func UseProbeEvery(d time.Duration) (restore func()) {
+	old := probeEvery
+	probeEvery = d
+	return func() { probeEvery = old }
+}
+
+// SetLLMTestCap sets the longest a connection test from the web page may take,
+// and returns what puts it back.
+func SetLLMTestCap(d time.Duration) (restore func()) {
+	old := llmTestCap
+	llmTestCap = d
+	return func() { llmTestCap = old }
+}
+
+// UseCheckAtStart replaces the check whose lines the status shows after a start.
+func UseCheckAtStart(check func(data []byte, dir, name string) ([]string, int)) (restore func()) {
+	old := checkAtStart
+	checkAtStart = check
+	return func() { checkAtStart = old }
 }

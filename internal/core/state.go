@@ -3,6 +3,7 @@ package core
 import (
 	"io"
 	"sync"
+	"sync/atomic"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -37,7 +38,11 @@ func Keep[T any](s *Store, key any, make func() T) T {
 
 // Close stops the delayed sends, closes what was kept and can be, forgets
 // everything and drops the connections kept open for reuse.
-func (s *Store) Close() {
+func (s *Store) Close() { s.CloseDropped() }
+
+// CloseDropped is Close, and returns how many delayed sends it dropped: those
+// that were waiting, and the one being waited for.
+func (s *Store) CloseDropped() (dropped int) {
 	s.lock.Lock()
 	s.closed = true
 	delays := s.Delays
@@ -49,8 +54,15 @@ func (s *Store) Close() {
 		q.halt()
 	}
 	var stopping sync.WaitGroup
+	var lost atomic.Int64
 	for _, q := range delays {
-		stopping.Go(func() { closeKept(q) })
+		stopping.Go(func() {
+			n, err := q.close()
+			lost.Add(int64(n))
+			if err != nil {
+				log.Warn(Attention("stopping: %v", err))
+			}
+		})
 	}
 	stopping.Wait()
 
@@ -72,6 +84,7 @@ func (s *Store) Close() {
 	}
 	closing.Wait()
 	HTTPClient.CloseIdleConnections()
+	return int(lost.Load())
 }
 
 func closeKept(c io.Closer) {

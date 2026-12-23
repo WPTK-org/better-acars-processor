@@ -1,0 +1,95 @@
+/* Direction A: replay. The file line and Run replay, the sentence, then By step beside Messages. The trace, mark and
+   "Show more" rules the page shares with Messages come from shared.css and messages.css, which this page links first. */
+
+.r-body { display: grid; gap: var(--s3); }
+.r-source { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s1); font-size: var(--fs-dense); line-height: var(--lh-dense); }
+.r-source .ui-time { font-size: inherit; line-height: inherit; }
+.r-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); }
+.r-ran { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s1); }
+.r-ran .ui-time { font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.r-note { font-size: var(--fs-dense); line-height: var(--lh-dense); }
+.r-stale-line { font-size: var(--fs-dense); line-height: var(--lh-dense); }
+.r-resulthost { display: grid; gap: var(--s4); margin-top: var(--s3); }
+/* Out of date: the last result stays, quieter (muted text keeps 4.5:1 in both themes). */
+.r-stale .r-result, .r-stale .r-result * { color: var(--muted) !important; }
+/* The program is not answering: the words stay, the marks lose their icons, so nothing looks live. */
+.r-offline .mark > .i { display: none; }
+
+.r-progress { margin-top: var(--s1); }
+.r-result { display: grid; gap: var(--s3); }
+.r-sentence { font-size: var(--fs-title); line-height: var(--lh-title); }
+.r-sentence:focus { outline: none; }
+/* By step, then Messages, each at full width. Beside each other only where the six-column messages table has room. */
+.r-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s6); align-items: start; margin-top: var(--s3); }
+@media (min-width: 1500px) { .r-cols { grid-template-columns: minmax(560px, 5fr) minmax(0, 7fr); } }
+.r-cols > section { display: grid; gap: var(--s2); min-width: 0; }
+
+.r-step { display: grid; grid-template-columns: var(--s4) minmax(0, 1fr); gap: var(--s2); }
+.r-pos { font-size: var(--fs-caption); color: var(--muted); text-align: right; }
+.r-stepmain { display: grid; min-width: 0; }
+.r-title { font-weight: var(--w-strong); }
+.r-change { font-weight: var(--w-strong); color: var(--text); }
+.r-bystep th[data-col="step"] { min-width: 16ch; }
+.r-bystep tbody th { font-size: var(--fs-dense); line-height: var(--lh-dense); font-weight: var(--w-regular); color: var(--text); white-space: normal; padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); vertical-align: top; }
+.r-bystep td.num { white-space: nowrap; }
+/* A step's captions sit in a row of their own under it, across the whole table; the step's name cell points to them. */
+.r-bystep tr.r-hascap > th, .r-bystep tr.r-hascap > td { border-bottom: 0; }
+.r-bystep tr.r-captionrow > td { padding: 0 var(--s3) var(--s2) calc(var(--s4) + var(--s3) + var(--s2)); border-bottom: 1px solid var(--border); text-align: left; white-space: normal; }
+.r-captions { display: grid; gap: 0; max-width: 72ch; }
+/* The totals scroll sideways in their own labelled region when a width cannot hold them, not the page. */
+.r-scroll { overflow-x: auto; max-width: 100%; }
+/* A long list of rows with wide cells scrolls in its own region, not the page. */
+.r-rows { container-type: inline-size; --ui-sticky-top: 0px; min-width: 0; max-width: 100%; overflow: auto; max-height: max(24rem, calc(100vh - var(--ui-topbar-h) - var(--ui-bottom-h) - var(--s8))); scroll-padding-top: var(--r-head-h, var(--row-h)); }
+/* The region's scroll padding keeps a row under the header; the shared row margin would add the same height again. */
+.r-rows .ui-table > tbody > tr { scroll-margin-top: 0; }
+/* The header sticks to the top of this region (not of the page), and a message's text and outcome are never cut. */
+.r-table td[data-col="text"] { min-width: 16ch; }
+/* A long outcome wraps as a sentence with its icon on the first line; "at step 3" stays whole on its own line. */
+.r-table td .mark { white-space: normal; align-items: start; }
+.r-table td .ui-mark-at { white-space: nowrap; }
+.r-table td[data-col="running"], .r-table td[data-col="draft"] { min-width: 14ch; }
+/* The columns follow the room the region has, not the window: beside By step it is narrow on a wide screen. With little
+   room the cells stand closer and every column keeps its width; with plenty, an outcome is on one line. */
+@container (max-width: 759px) {
+  .r-table > thead > tr > th, .r-table > tbody > tr[data-id] > td { padding-inline: var(--s2); }
+}
+@container (min-width: 960px) {
+  .r-table td[data-col="running"] { min-width: 20ch; }
+  .r-table td[data-col="draft"] { min-width: 30ch; }
+}
+.r-cellbox { display: inline-grid; gap: var(--s1); justify-items: end; }
+.r-n { font-variant-numeric: tabular-nums; }
+.r-bystep td.num .mark { justify-content: flex-end; }
+
+.r-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); margin-bottom: var(--s2); }
+.r-seg { flex-wrap: wrap; }
+.r-segn { margin-left: var(--s1); font-weight: var(--w-regular); font-variant-numeric: tabular-nums; }
+.r-none { padding: var(--s4) 0; }
+.r-draft { display: inline-grid; gap: var(--s1); justify-items: start; }
+
+/* An open row: its chevron turns down and its detail (the table's own detail row) follows on the surface. */
+.r-table > tbody > tr[data-expanded] .ui-col-chev .i { transform: rotate(90deg); }
+.r-table > tbody > tr.ui-table-detail > td { padding: var(--s4) var(--s4) var(--s6); background: var(--surface); }
+.r-table > tbody > tr.ui-table-detail:hover > td { background: var(--surface); }
+.r-detailbody { display: grid; gap: var(--s4); min-width: 0; max-width: 960px; }
+.r-detailbody .ui-strip > .strip, .r-detailbody .ui-strip-empty { background: var(--canvas); }
+
+@media (max-width: 767px) {
+  /* By step on a phone: the step on one line, then Running, Draft and Change side by side with their labels. */
+  .ui-stack.r-bystep > tbody > tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: var(--s3); }
+  .ui-stack.r-bystep td, .ui-stack.r-bystep th { display: block; }
+  .ui-stack.r-bystep > tbody > tr.r-captionrow { display: block; padding-top: 0; }
+  .ui-stack.r-bystep tr.r-captionrow > td { padding: 0; border: 0; }
+  .ui-stack.r-bystep tr.r-captionrow > td::before { content: none; }
+  .ui-stack.r-bystep > tbody > tr.r-hascap { border-bottom: 0; padding-bottom: 0; }
+  .ui-stack.r-bystep th[data-col="step"] { grid-column: 1 / -1; padding: 0; border: 0; }
+  .ui-stack.r-bystep td.num::before { display: block; }
+  .ui-stack.r-bystep td:empty::before { content: none; }
+  .r-bystep td.num .mark, .r-cellbox { justify-content: flex-start; justify-items: start; }
+  /* A count stays whole; the words after it ("not checked") go to a second line, not into the next column. */
+  .ui-stack.r-bystep td.num, .ui-stack.r-bystep td.num .mark { white-space: normal; }
+  .ui-stack.r-bystep td.num .mark { align-items: start; }
+  .ui-stack.r-bystep td.num .r-n { white-space: nowrap; }
+  .ui-cards.r-table > tbody > tr.ui-table-detail { padding: 0; min-height: 0; }
+  .ui-cards.r-table > tbody > tr.ui-table-detail > td { padding: var(--s4); }
+}

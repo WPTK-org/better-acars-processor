@@ -58,12 +58,15 @@
 - ACARSMessage.WheelsOn
 - ACARSProcessor.ACARSDramaTailNumberLink
 - ACARSProcessor.ARINC622
+- ACARSProcessor.AlternateAirport
+- ACARSProcessor.ArrivalRunway
 - ACARSProcessor.BlockID
 - ACARSProcessor.DecodedAltitudeFeet
 - ACARSProcessor.DecodedLatitude
 - ACARSProcessor.DecodedLongitude
 - ACARSProcessor.DecodedPositionSource
 - ACARSProcessor.DepartureAirport
+- ACARSProcessor.DepartureRunway
 - ACARSProcessor.DestinationAirport
 - ACARSProcessor.ETA
 - ACARSProcessor.FlightNumber
@@ -81,9 +84,11 @@
 - ACARSProcessor.MessageNumber
 - ACARSProcessor.MessageText
 - ACARSProcessor.Mode
+- ACARSProcessor.OutsideAirTemperatureC
 - ACARSProcessor.Partial
 - ACARSProcessor.PhotosLink
 - ACARSProcessor.ReceivedAtISO8601
+- ACARSProcessor.ReportType
 - ACARSProcessor.SignalLeveldB (dB, relative to the decoder's reference)
 - ACARSProcessor.SourceTag
 - ACARSProcessor.StationId
@@ -98,20 +103,30 @@
 - ACARSProcessor.UnixTimestampMs (milliseconds)
 - ACARSProcessor.WheelsOffTime
 - ACARSProcessor.WheelsOnTime
+- ACARSProcessor.WindDirectionDegrees
+- ACARSProcessor.WindSpeedKnots
 
 ### VDLM2 Messages
 
 - ACARSProcessor.ACARSDramaTailNumberLink
 - ACARSProcessor.ARINC622
+- ACARSProcessor.AlternateAirport
+- ACARSProcessor.ArrivalRunway
 - ACARSProcessor.BlockID
 - ACARSProcessor.DecodedAltitudeFeet
 - ACARSProcessor.DecodedLatitude
 - ACARSProcessor.DecodedLongitude
 - ACARSProcessor.DecodedPositionSource
+- ACARSProcessor.DepartureAirport
+- ACARSProcessor.DepartureRunway
+- ACARSProcessor.DestinationAirport
+- ACARSProcessor.ETA
 - ACARSProcessor.FlightNumber
 - ACARSProcessor.FrequencyHz (Hz)
 - ACARSProcessor.FrequencyMHz (MHz)
 - ACARSProcessor.From
+- ACARSProcessor.GateInTime
+- ACARSProcessor.GateOutTime
 - ACARSProcessor.ICAO
 - ACARSProcessor.ImageLink
 - ACARSProcessor.Kind
@@ -121,9 +136,11 @@
 - ACARSProcessor.MessageText
 - ACARSProcessor.Mode
 - ACARSProcessor.NoiseLevel (dB, relative to the decoder's reference)
+- ACARSProcessor.OutsideAirTemperatureC
 - ACARSProcessor.Partial
 - ACARSProcessor.PhotosLink
 - ACARSProcessor.ReceivedAtISO8601
+- ACARSProcessor.ReportType
 - ACARSProcessor.SignalLeveldB (dB, relative to the decoder's reference)
 - ACARSProcessor.StationId
 - ACARSProcessor.Sublabel
@@ -135,6 +152,10 @@
 - ACARSProcessor.Translation
 - ACARSProcessor.UnixTimestamp (seconds)
 - ACARSProcessor.UnixTimestampMs (milliseconds)
+- ACARSProcessor.WheelsOffTime
+- ACARSProcessor.WheelsOnTime
+- ACARSProcessor.WindDirectionDegrees
+- ACARSProcessor.WindSpeedKnots
 - ACARSProcessor.X25
 - ACARSProcessor.XID
 - VDLM2Message.From

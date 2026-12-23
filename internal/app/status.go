@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bytes"
 	"encoding/json"
 	"flag"
 	"maps"
@@ -9,7 +8,6 @@ import (
 	"os"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
@@ -112,8 +110,7 @@ type ReceiverCount struct {
 	Failed uint64 `json:"failed"`
 }
 
-// RecordingStatus is the recording of raw lines. Nothing records yet, so it is
-// always off.
+// RecordingStatus is the recording of raw lines.
 type RecordingStatus struct {
 	Enabled bool       `json:"enabled"`
 	Paused  *string    `json:"paused"`
@@ -181,6 +178,17 @@ func (h *Host) Status() Status {
 	running, ranOnce := h.running, h.ranOnce
 	runner := h.runner
 	h.mu.Unlock()
+	// These look at files, so they are not asked while the Host's lock is held.
+	h.watchDraft()
+	recordingWarning := ""
+	if reason := h.rawLines.Status().Paused; reason != nil {
+		recordingWarning = "Recording is paused: " + *reason + "."
+	}
+	for _, warning := range []string{h.folderWarning(), h.draftWarning(), recordingWarning} {
+		if warning != "" {
+			warnings = append(warnings, warning)
+		}
+	}
 	if zone == "" {
 		zone = "UTC"
 	}
@@ -204,7 +212,10 @@ func (h *Host) Status() Status {
 		Warnings:  warnings,
 		Sources:   h.sources(feeds, runner != nil),
 		Counts:    h.counts(runner, ids, shapes),
-		Recording: RecordingStatus{},
+		Recording: h.rawLines.Status(),
+		Apply:     h.applyStatus(),
+		Replay:    h.replayStatus(),
+		Preview:   h.previewStatus(),
 	}
 }
 
@@ -219,12 +230,11 @@ func (h *Host) mode() string {
 	return "normal"
 }
 
-// readOnly is why the config cannot be changed, nil when it can.
-// shortcut: only standard input is detected; the write probe, a mount of its
-// own and a symlink come with the draft files.
+// readOnly is why the config cannot be changed, nil when it can (see
+// configBlock for the reasons).
 func (h *Host) readOnly() *ReadOnlyStatus {
-	if h.opts.Interactive {
-		return &ReadOnlyStatus{Reason: "reading standard input"}
+	if reason := h.readOnlyReason(false); reason != "" {
+		return &ReadOnlyStatus{Reason: reason}
 	}
 	return nil
 }
@@ -301,20 +311,6 @@ func (h *Host) startOnly() []StartOnlySetting {
 	}
 }
 
-// sibling is the path of a file beside the config that is named after it:
-// config.yaml has config.draft.yaml.
-// shortcut: made here for the status; the draft's own code is to own the names.
-func sibling(config, kind string) string {
-	if config == "" {
-		return ""
-	}
-	dot := strings.LastIndex(config, ".")
-	if dot <= strings.LastIndexAny(config, `/\`) {
-		return config + "." + kind
-	}
-	return config[:dot] + "." + kind + config[dot:]
-}
-
 func exists(path string) bool {
 	if path == "" {
 		return false
@@ -328,11 +324,12 @@ func exists(path string) bool {
 // that is not there is what an empty config started from.
 func filesStatus(running []byte, ranOnce bool) FilesStatus {
 	path := core.ConfigFilePath
-	f := FilesStatus{Config: path, Draft: sibling(path, "draft"), Previous: sibling(path, "previous")}
+	f := FilesStatus{Config: path, Draft: configSibling(path, "draft"), Previous: configSibling(path, "previous")}
+	diskLock.RLock()
 	f.ConfigExists, f.DraftExists, f.PreviousExists = exists(path), exists(f.Draft), exists(f.Previous)
+	diskLock.RUnlock()
 	if ranOnce && path != "" {
-		disk, err := os.ReadFile(path)
-		f.ChangedOnDisk = !bytes.Equal(disk, running) && (err == nil || f.ConfigExists)
+		f.ChangedOnDisk = changedOnDisk(path, running)
 	}
 	return f
 }

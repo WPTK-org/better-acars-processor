@@ -52,6 +52,10 @@ ACARSProcessorSettings:
         Address: ""
         # Keep every position a message or an ADS-B annotator gives, in the database, and serve them: /api/tracks lists the aircraft, and /api/tracks/{tail or ICAO} gives one as GeoJSON. None are kept while any step redacts. Positions are deleted with messages (Database.RetentionDays; without a database, after a day and at a stop).
         Tracks: false
+    # Keep the raw lines the program receives, for replay.
+    Recording:
+        # How many megabytes of raw lines to keep in the recording folder, beside the config file, for replay. The oldest are deleted above this. 0 is off, and nothing is recorded. Lines are real radio traffic, readable by the account that runs the program only. Recording pauses while the disk has less than 1 GiB free.
+        KeepMegabytes: 0
     # Refuse HTTP calls to private, loopback and link-local addresses, except those in AllowedPrivateAddresses. Off by default, so webhooks and tar1090 on your own network work.
     BlockPrivateAddresses: false
     # Host names, IP addresses or ranges (192.168.1.0/24) that may be called when BlockPrivateAddresses is on.
@@ -111,12 +115,15 @@ ACARSProcessorSettings:
                 - ACARSMessage.WheelsOn
                 - ACARSProcessor.ACARSDramaTailNumberLink
                 - ACARSProcessor.ARINC622
+                - ACARSProcessor.AlternateAirport
+                - ACARSProcessor.ArrivalRunway
                 - ACARSProcessor.BlockID
                 - ACARSProcessor.DecodedAltitudeFeet
                 - ACARSProcessor.DecodedLatitude
                 - ACARSProcessor.DecodedLongitude
                 - ACARSProcessor.DecodedPositionSource
                 - ACARSProcessor.DepartureAirport
+                - ACARSProcessor.DepartureRunway
                 - ACARSProcessor.DestinationAirport
                 - ACARSProcessor.ETA
                 - ACARSProcessor.FlightNumber
@@ -134,9 +141,11 @@ ACARSProcessorSettings:
                 - ACARSProcessor.MessageNumber
                 - ACARSProcessor.MessageText
                 - ACARSProcessor.Mode
+                - ACARSProcessor.OutsideAirTemperatureC
                 - ACARSProcessor.Partial
                 - ACARSProcessor.PhotosLink
                 - ACARSProcessor.ReceivedAtISO8601
+                - ACARSProcessor.ReportType
                 - ACARSProcessor.SignalLeveldB
                 - ACARSProcessor.SourceTag
                 - ACARSProcessor.StationId
@@ -151,6 +160,8 @@ ACARSProcessorSettings:
                 - ACARSProcessor.UnixTimestampMs
                 - ACARSProcessor.WheelsOffTime
                 - ACARSProcessor.WheelsOnTime
+                - ACARSProcessor.WindDirectionDegrees
+                - ACARSProcessor.WindSpeedKnots
         # VDLM2-specific settings when connecting to ACARSHub.
         VDLM2:
             # With Transport tcp, the IP or DNS name serving JSON on Port. With a listen transport, the local address to listen on, where unset means every address.
@@ -163,15 +174,23 @@ ACARSProcessorSettings:
             SelectedFields:
                 - ACARSProcessor.ACARSDramaTailNumberLink
                 - ACARSProcessor.ARINC622
+                - ACARSProcessor.AlternateAirport
+                - ACARSProcessor.ArrivalRunway
                 - ACARSProcessor.BlockID
                 - ACARSProcessor.DecodedAltitudeFeet
                 - ACARSProcessor.DecodedLatitude
                 - ACARSProcessor.DecodedLongitude
                 - ACARSProcessor.DecodedPositionSource
+                - ACARSProcessor.DepartureAirport
+                - ACARSProcessor.DepartureRunway
+                - ACARSProcessor.DestinationAirport
+                - ACARSProcessor.ETA
                 - ACARSProcessor.FlightNumber
                 - ACARSProcessor.FrequencyHz
                 - ACARSProcessor.FrequencyMHz
                 - ACARSProcessor.From
+                - ACARSProcessor.GateInTime
+                - ACARSProcessor.GateOutTime
                 - ACARSProcessor.ICAO
                 - ACARSProcessor.ImageLink
                 - ACARSProcessor.Kind
@@ -181,9 +200,11 @@ ACARSProcessorSettings:
                 - ACARSProcessor.MessageText
                 - ACARSProcessor.Mode
                 - ACARSProcessor.NoiseLevel
+                - ACARSProcessor.OutsideAirTemperatureC
                 - ACARSProcessor.Partial
                 - ACARSProcessor.PhotosLink
                 - ACARSProcessor.ReceivedAtISO8601
+                - ACARSProcessor.ReportType
                 - ACARSProcessor.SignalLeveldB
                 - ACARSProcessor.StationId
                 - ACARSProcessor.Sublabel
@@ -195,6 +216,10 @@ ACARSProcessorSettings:
                 - ACARSProcessor.Translation
                 - ACARSProcessor.UnixTimestamp
                 - ACARSProcessor.UnixTimestampMs
+                - ACARSProcessor.WheelsOffTime
+                - ACARSProcessor.WheelsOnTime
+                - ACARSProcessor.WindDirectionDegrees
+                - ACARSProcessor.WindSpeedKnots
                 - ACARSProcessor.X25
                 - ACARSProcessor.XID
                 - VDLM2Message.From
@@ -311,7 +336,7 @@ Steps:
             MaxTextLength: 2000
             # Only process messages that have this tail code.
             TailCode: N999AP
-            # Only process messages that have one of these labels. group:link, group:oooi, group:atc and group:freetext stand for sets of them.
+            # Only process messages that have one of these labels. group:link, group:oooi, group:atc, group:position, group:weather and group:freetext stand for sets of them.
             Labels:
                 - H1
             # Only process messages of one of these kinds, from the ACARSProcessor.Kind field: ACARS, CPDLC, ADS-C, XID or X25.
@@ -505,7 +530,7 @@ Steps:
             Provider: ""
             # Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1. Unset means the Provider's own, where it has one.
             URL: http://127.0.0.1:11434/v1
-            # Model to use, by the service's name for it.
+            # Model to use, by the service's name for it. A small, fast model such as Claude Haiku or its equivalent from other providers is enough to filter and annotate: docs/llm.md has accuracy and cost measured with Claude and one local model; other providers' equivalents are expected to do as well, not measured.
             Model: qwen3:8b
             # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini. For bedrock, unset also takes AWS_BEARER_TOKEN_BEDROCK, else signs with AWS credentials (sigv4).
             Auth: ""
@@ -579,7 +604,7 @@ Steps:
             ReasoningEffort: none
             # Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and to bedrock what the model takes. The Messages API takes none at all.
             Temperature: 0
-            # Message text is cut to this many characters. Unset means 4000.
+            # Message text, and what the decoders read in it, is cut to this many characters. Unset means 4000.
             MaxInputChars: 4000
             # Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.
             MaxOutputTokens: 0
@@ -1087,7 +1112,7 @@ Steps:
             Provider: ""
             # Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1. Unset means the Provider's own, where it has one.
             URL: http://127.0.0.1:11434/v1
-            # Model to use, by the service's name for it.
+            # Model to use, by the service's name for it. A small, fast model such as Claude Haiku or its equivalent from other providers is enough to filter and annotate: docs/llm.md has accuracy and cost measured with Claude and one local model; other providers' equivalents are expected to do as well, not measured.
             Model: qwen3:8b
             # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini. For bedrock, unset also takes AWS_BEARER_TOKEN_BEDROCK, else signs with AWS credentials (sigv4).
             Auth: ""
@@ -1161,7 +1186,7 @@ Steps:
             ReasoningEffort: none
             # Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and to bedrock what the model takes. The Messages API takes none at all.
             Temperature: 0
-            # Message text is cut to this many characters. Unset means 4000.
+            # Message text, and what the decoders read in it, is cut to this many characters. Unset means 4000.
             MaxInputChars: 4000
             # Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.
             MaxOutputTokens: 0

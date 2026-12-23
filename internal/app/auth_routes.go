@@ -9,7 +9,6 @@ import (
 	"math"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"time"
@@ -27,11 +26,7 @@ const authBodyMax = 1 << 10
 // nothing.
 func (h *Host) Auth() *Auth {
 	h.authOnce.Do(func() {
-		dir := h.opts.ConfigDir
-		if dir == "" {
-			dir = filepath.Dir(core.ConfigFilePath)
-		}
-		h.auth = OpenAuth(dir)
+		h.auth = OpenAuth(h.configDir())
 	})
 	return h.auth
 }
@@ -79,7 +74,12 @@ func slowDown(w http.ResponseWriter, wait time.Duration) {
 // readBody reads a JSON body of at most authBodyMax bytes into v, and answers
 // for itself when it cannot.
 func readBody(w http.ResponseWriter, r *http.Request, v any) bool {
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, authBodyMax))
+	return readBodyUpTo(w, r, authBodyMax, v)
+}
+
+// readBodyUpTo is readBody for a body of at most limit bytes.
+func readBodyUpTo(w http.ResponseWriter, r *http.Request, limit int64, v any) bool {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	var tooBig *http.MaxBytesError
 	if errors.As(err, &tooBig) {
 		authError(w, http.StatusRequestEntityTooLarge, "too_large", nil)
@@ -99,9 +99,9 @@ func readBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
-// failed answers a wrong guess no sooner than minFailure after it was made, so
-// a fast machine does not make guessing faster.
-func (a *Auth) failed(ctx context.Context, start time.Time, w http.ResponseWriter, status int, code string) {
+// pause waits until minFailure has passed since start, so a fast machine does
+// not make guessing faster.
+func (a *Auth) pause(ctx context.Context, start time.Time) {
 	if wait := a.minFailure - a.now().Sub(start); wait > 0 {
 		timer := time.NewTimer(wait)
 		select {
@@ -110,6 +110,11 @@ func (a *Auth) failed(ctx context.Context, start time.Time, w http.ResponseWrite
 			timer.Stop()
 		}
 	}
+}
+
+// failed answers a wrong guess no sooner than minFailure after it was made.
+func (a *Auth) failed(ctx context.Context, start time.Time, w http.ResponseWriter, status int, code string) {
+	a.pause(ctx, start)
 	authError(w, status, code, nil)
 }
 

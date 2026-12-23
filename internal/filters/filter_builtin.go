@@ -76,7 +76,7 @@ type BuiltinFilter struct {
 	MaxTextLength int `json:",omitempty" jsonschema:"minimum=0" default:"2000"`
 	// Only process messages that have this tail code.
 	TailCode string `json:",omitempty" default:"N999AP"`
-	// Only process messages that have one of these labels. group:link, group:oooi, group:atc and group:freetext stand for sets of them.
+	// Only process messages that have one of these labels. group:link, group:oooi, group:atc, group:position, group:weather and group:freetext stand for sets of them.
 	Labels []string `json:",omitempty" default:"[H1]"`
 	// Only process messages of one of these kinds, from the ACARSProcessor.Kind field: ACARS, CPDLC, ADS-C, XID or X25.
 	Kinds []string `json:",omitempty" default:"[CPDLC,ADS-C]"`
@@ -159,7 +159,7 @@ type BuiltinFilter struct {
 	FreetextTermPresent *bool `json:",omitempty" default:"false"`
 	// Filter a message whose text is at least this similar (ex: 0.8 for 80 percent) to one of the newest MaximumLookBehind processed messages.
 	PreviousMessageSimilarity struct {
-		Similarity         float64 `default:"0.9"`
+		Similarity         float64 `jsonschema:"exclusiveMinimum=0,maximum=1" default:"0.9"`
 		MaximumLookBehind  int     `default:"100"`
 		DontFilterIfLonger bool    `default:"true"`
 	}

@@ -131,8 +131,11 @@ The new annotators are off until you turn them on. See
 - New fields: `ACARSProcessor.Translation`, `TranslatedText`,
   `DecodedLatitude`, `DecodedLongitude`, `DecodedAltitudeFeet` and
   `DecodedPositionSource`. If you use `SelectedFields`, add the ones you want.
-  `DepartureAirport`, `DestinationAirport` and the gate and wheels times are now
-  also filled from the message's text when the feed leaves them empty.
+  `DepartureAirport`, `DestinationAirport`, `ETA` and the gate and wheels times
+  are now also filled from the message's text when the feed leaves them empty.
+  A message that says them also has `ReportType`, `AlternateAirport`,
+  `DepartureRunway`, `ArrivalRunway`, `OutsideAirTemperatureC`,
+  `WindDirectionDegrees` and `WindSpeedKnots`.
 - `StaticMap` draws a map from the message's own position when no annotator
   gave one, so more posts carry a map, and your map service is told those
   positions.
@@ -168,7 +171,9 @@ Filtering, watchlists and privacy, also off unless you set it:
 - New `DatabaseFlags` on `Tar1090` and `ADSBProviders`, and `Military` and
   `Interesting` filter options. They know only aircraft the database lists.
 - New `Annotate.Label` annotator (`LabelDescription`), and `group:NAME` entries
-  in label lists.
+  in label lists. Since `v3.0.0-rc.3`, `group:atc` also has `A0`, `A5`, `A7`,
+  `A8`, `AC`, `AD`, `B0`, `B4`, `B5`, `B7`, `B8`, `BC` and `BD`, so a filter that
+  uses it matches more messages.
 - New `Annotate.Watchlist` annotator. With `URL` it downloads a list and keeps
   a copy (`plane-alert-db-<mark of the URL>.csv`) beside the config file, which
   must then be writable.
@@ -721,7 +726,7 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
 - On `SIGINT` or `SIGTERM` the program stops receiving, gives the messages
   being processed 10 seconds to finish, cancels the rest and closes the
   database. A second signal ends it at once. A container stop should allow more
-  than the Docker default of 10 seconds, for example `stop_grace_period: 45s`.
+  than the Docker default of 10 seconds, for example `stop_grace_period: 120s`.
 - With the database enabled, queued and unfinished messages are picked up again
   after a restart. Without a database that is not promised: they are lost.
 

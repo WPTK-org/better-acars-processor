@@ -56,6 +56,9 @@ type Options struct {
 	Sandbox bool
 	// Name is the config as the messages call it, usually its path.
 	Name string
+	// HideEnvironment reads every variable that is set as the reference that
+	// names it, so no value of the environment reaches a message.
+	HideEnvironment bool
 }
 
 // Loaded is a config Parse has read and checked, with what goes with it.
@@ -64,6 +67,12 @@ type Options struct {
 type Loaded struct {
 	Config  Config
 	Regexes core.PrecompiledRegex
+}
+
+// MissingNotice is the notice ReadFile gives for a config that is not there and
+// is to be taken as empty.
+func MissingNotice(path string) string {
+	return fmt.Sprintf("config file %q not found: starting with an empty config", path)
 }
 
 // ReadFile reads the config at path. A path that is not there is an error
@@ -80,7 +89,7 @@ func ReadFile(path string, emptyIfMissing bool) (data []byte, warnings []string,
 	data, err = os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		if emptyIfMissing {
-			return nil, append(warnings, fmt.Sprintf("config file %q not found: starting with an empty config", path)), nil
+			return nil, append(warnings, MissingNotice(path)), nil
 		}
 		return nil, warnings, fmt.Errorf("config file %q not found: copy examples/config_example.yaml or pass -c: %w", path, err)
 	}
@@ -136,7 +145,11 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 
 	// Replace environment variables, if present
 	warnings = append(warnings, core.UnsetVariables(string(data))...)
-	envEvalYaml, err := envsubst.EvalEnv(string(data))
+	expand := envsubst.EvalEnv
+	if opts.HideEnvironment {
+		expand = func(text string) (string, error) { return envsubst.Eval(text, namedVariable) }
+	}
+	envEvalYaml, err := expand(string(data))
 	if err != nil {
 		return loaded, warnings, undecodedError{fmt.Errorf("unable to replace environment variables: %w", err)}
 	}
@@ -158,12 +171,14 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 	renamed, renameErr := renameOldOptions(cfg)
 	warnings = append(warnings, renamed...)
 	resolvePaths(cfg, dir)
+	// An own file is refused before any secret file is read, and is not read.
+	ownSecrets := refuseOwnSecretFiles(cfg, dir, !opts.Sandbox)
 	var unreadable error
 	if !opts.Sandbox {
 		unreadable = readSecretFiles(cfg, dir)
 	}
 	// Every problem is reported, not only the first.
-	invalid := errors.Join(keyErr, renameErr, unreadable, CheckOptions(*cfg))
+	invalid := errors.Join(keyErr, renameErr, unreadable, errors.Join(ownSecrets...), errors.Join(checkOwnFiles(cfg, dir)...), CheckOptions(*cfg))
 	if invalid != nil {
 		invalid = fmt.Errorf("bad option in %s:\n%w", name, invalid)
 	}
@@ -179,6 +194,18 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 		invalid = errors.Join(invalid, fmt.Errorf("bad regex or expression in %s:\n%w", name, err))
 	}
 	return loaded, warnings, errors.Join(decodeErr, invalid)
+}
+
+// namedVariable is what a variable stands for when the environment is hidden:
+// the reference that names it, or nothing for one that is not set, which the
+// warnings say already. A number from a variable reads as text then, so the
+// check of a draft shows a line of this run only when the run with the
+// environment says the same.
+func namedVariable(name string) string {
+	if _, set := os.LookupEnv(name); !set {
+		return ""
+	}
+	return "${" + name + "}"
 }
 
 // CheckOptions reports options with values that make no sense.
@@ -270,6 +297,7 @@ func CheckSettings(s core.ACARSProcessorSettings) (errs error) {
 	}{
 		{"MessageQueueSize", s.MessageQueueSize, math.MaxInt32},
 		{"Database.RetentionDays", s.Database.RetentionDays, math.MaxInt32},
+		{"Recording.KeepMegabytes", s.Recording.KeepMegabytes, 2000},
 		{"ProfilingPort", s.ProfilingPort, 65535}, //nolint:staticcheck // the deprecated key is still range-checked
 		{"LLM.MaxConcurrentCalls", s.LLM.MaxConcurrentCalls, 100},
 		{"LLM.DailyRequestLimit", s.LLM.DailyRequestLimit, math.MaxInt32},

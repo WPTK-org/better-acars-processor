@@ -65,6 +65,8 @@ func allowedIP(ip netip.Addr, allowed []string) bool {
 type dialRules struct {
 	block   bool
 	allowed []string
+	// deny refuses every dial, whatever the address.
+	deny bool
 }
 
 // net/http dials on goroutines of its own, which may still be running when the
@@ -75,12 +77,21 @@ var rules atomic.Pointer[dialRules]
 // SetDialRules puts BlockPrivateAddresses and AllowedPrivateAddresses into
 // effect. It is called whenever the settings are loaded.
 func SetDialRules(s ACARSProcessorSettings) {
-	rules.Store(&dialRules{s.BlockPrivateAddresses, slices.Clone(s.AllowedPrivateAddresses)})
+	rules.Store(&dialRules{block: s.BlockPrivateAddresses, allowed: slices.Clone(s.AllowedPrivateAddresses)})
+}
+
+// DenyDials makes every connection through GuardedDialer, GuardedDial and
+// DialContext fail until the settings are loaded again: for a process that must
+// reach nothing. A connection made by other means is not covered.
+func DenyDials() {
+	r := currentDialRules()
+	r.deny = true
+	rules.Store(&r)
 }
 
 // allows tells whether a dial may go to ip, to which host led.
 func (r dialRules) allows(host string, ip netip.Addr) bool {
-	return !r.block || AllowedHost(host, r.allowed) || PublicAddress(ip) || allowedIP(ip, r.allowed)
+	return !r.deny && (!r.block || AllowedHost(host, r.allowed) || PublicAddress(ip) || allowedIP(ip, r.allowed))
 }
 
 func currentDialRules() dialRules {
@@ -90,27 +101,39 @@ func currentDialRules() dialRules {
 	return dialRules{}
 }
 
-// guardedDial is the DialContext of every outside HTTP call. With
-// BlockPrivateAddresses on it checks the address actually being connected to,
-// so a name that leads to a private address is refused too. Through an HTTP
-// proxy that address is the proxy's.
+// GuardedDialer is d with BlockPrivateAddresses in effect for a connection to
+// host: when it is on, the address actually being connected to is checked, so a
+// name that leads to a private address is refused too. Through an HTTP proxy
+// that address is the proxy's. The rules are read now, so make the dialer for
+// each connection.
+func GuardedDialer(d net.Dialer, host string) net.Dialer {
+	rules := currentDialRules()
+	if !rules.deny && (!rules.block || AllowedHost(host, rules.allowed)) {
+		return d
+	}
+	d.Control = func(_, resolved string, _ syscall.RawConn) error {
+		to, err := netip.ParseAddrPort(resolved)
+		if err != nil || !rules.allows(host, to.Addr()) {
+			return ErrBlockedAddress
+		}
+		return nil
+	}
+	return d
+}
+
+// guardedDial is the DialContext of every outside HTTP call.
 func guardedDial(dialer net.Dialer) func(context.Context, string, string) (net.Conn, error) {
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
-		rules := currentDialRules()
-		host, _, err := net.SplitHostPort(address)
-		if !rules.block || err == nil && AllowedHost(host, rules.allowed) {
-			return dialer.DialContext(ctx, network, address)
-		}
-		checked := dialer
-		checked.Control = func(_, resolved string, _ syscall.RawConn) error {
-			to, err := netip.ParseAddrPort(resolved)
-			if err != nil || !rules.allows(host, to.Addr()) {
-				return ErrBlockedAddress
-			}
-			return nil
-		}
+		host, _, _ := net.SplitHostPort(address)
+		checked := GuardedDialer(dialer, host)
 		return checked.DialContext(ctx, network, address)
 	}
+}
+
+// DialContext connects to address as the program's other outside calls do, so
+// that a sink such as Forward obeys BlockPrivateAddresses.
+func DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	return guardedDial(Dialer)(ctx, network, address)
 }
 
 // CheckAllowedAddresses reports entries that could never match: a range that is

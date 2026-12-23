@@ -28,6 +28,8 @@ type MessageQueue struct {
 	untagged sync.Map
 	// Blocks waiting for a longer copy.
 	Hold LongestHold
+	// Every line a source receives is kept here first, nil to keep none.
+	Lines *Lines
 
 	mu      sync.Mutex
 	pending []pendingRow
@@ -41,6 +43,8 @@ type MessageQueue struct {
 	// closed, once the database is, under gate.
 	gate   sync.RWMutex
 	closed bool
+	// Dropped is how many delayed sends Shutdown dropped, set by it.
+	Dropped int
 }
 
 // pendingRow is a saved message waiting for room, with its item's since.

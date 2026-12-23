@@ -1,0 +1,44 @@
+/* Direction A: messages. The message table takes what is left; the selected message sits in a 520 px panel. */
+
+/* Filter row: Search and Outcome share one label line and one field line (subgrid), the count slot sits on the
+   field line, and the hint under Search is the only thing below it. */
+.m-filters {
+  display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 200px) auto; grid-template-rows: auto auto auto;
+  justify-content: start; column-gap: var(--s4); row-gap: var(--s1); margin-bottom: var(--s4);
+}
+.m-filters > .field { grid-row: 1 / span 3; grid-template-rows: subgrid; align-content: start; }
+.m-filters > .ui-filtercount { grid-row: 2; grid-column: 3; }
+@media (max-width: 767px) {
+  .m-filters { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; row-gap: var(--s3); }
+  .m-filters > .field { grid-row: auto; grid-template-rows: none; }
+  .m-filters > .ui-filtercount { grid-row: auto; grid-column: auto; justify-self: start; }
+  /* The count starts at the column edge like the fields above it. */
+  .m-filters .ui-filtercount-n { min-width: 0; text-align: left; }
+}
+.m-missing { margin-bottom: var(--s4); }
+
+.m-layout { display: grid; grid-template-columns: minmax(0, 1fr) 520px; gap: var(--s6); align-items: start; }
+.m-layout[data-single] { grid-template-columns: minmax(0, 1fr); }
+.m-layout[data-single] > .a-detail { display: none; }
+@media (max-width: 1199px) { .m-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 440px); } }
+
+/* Draft column: the draft outcome, then its change mark, or a quiet "Same" when nothing changed. */
+.m-draft { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s2); }
+.m-same { color: var(--muted); font-size: var(--fs-dense); line-height: var(--lh-dense); }
+.m-table td[data-col="label"], .m-table td[data-col="aircraft"] .ui-aircraft > * { white-space: nowrap; }
+@media (max-width: 767px) {
+  /* A phone card shows the draft outcome only when it differs from the running one (S10). */
+  .ui-cards.m-table td[data-col="draft"]:has(> .m-unchanged) { display: none; }
+}
+
+.m-panel { display: grid; gap: var(--s4); align-content: start; }
+/* Message text on the surface panel sits on the canvas, so the strip stays a separate block in both themes. */
+.m-panel .ui-strip > .strip, .m-panel .ui-strip-empty { background: var(--canvas); }
+
+@media (min-width: 768px) {
+  .m-detail { position: sticky; top: calc(var(--ui-topbar-h) + var(--s4)); }
+  .m-panel { max-height: calc(100vh - var(--ui-topbar-h) - var(--ui-bottom-h) - var(--s8)); overflow-y: auto; }
+}
+
+.m-kept { margin-bottom: var(--s3); }
+.m-kept .ui-time { font-size: var(--fs-caption); line-height: var(--lh-caption); }

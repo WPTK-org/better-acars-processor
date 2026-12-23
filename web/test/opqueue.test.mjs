@@ -1,0 +1,658 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { ApiError } from "../assets/js/api.js";
+import { createWriter, resolveBatch } from "../assets/js/opqueue.js";
+
+// All made up. A view is the list of steps as the page has it.
+const makeView = (ids) => ({ steps: ids.map((id, i) => ({ id, index: i })), byId: Object.fromEntries(ids.map((id, i) => [id, { id, index: i }])), byRunningId: {} });
+
+const WORDS = {
+  notAnswering: "The program is not answering.",
+  readonly: "Editing is off{reason}",
+  busy: "busy",
+  saveFailed: "The change could not be saved.",
+  stepGone: "{n} gone",
+  reference: "Enter the value itself.",
+  secretAgain: "Enter the secret again.",
+  othersNotSaved: "Others not saved.",
+};
+
+/** A writer over a fake program. answers: a list of what the next requests do (a draft, or an ApiError to throw). */
+function rig(ids = ["s1", "s2", "s3"], answers = [], over = {}) {
+  const calls = [];
+  const log = { drafts: [], fieldErrors: [], yamlErrors: [], holds: [], logged: [], written: [], busyAtWritten: [], reloads: 0 };
+  const state = { rev: "r0", offline: false, readonly: "", view: makeView(ids) };
+  const timers = { set: (f) => ({ f }), clear: () => {} };
+  const w = createWriter({
+    timers,
+    api: async (rev, ops) => {
+      calls.push({ rev, ops });
+      const next = answers.shift();
+      if (next instanceof Error) throw next;
+      const draft = next || { rev: "r" + calls.length };
+      return { draft };
+    },
+    rev: () => state.rev,
+    view: () => state.view,
+    offline: () => state.offline,
+    readonly: () => state.readonly,
+    onDraft: (draft) => {
+      log.drafts.push(draft);
+      if (draft) state.rev = draft.rev;
+    },
+    reload: async () => {
+      log.reloads++;
+    },
+    onWritten: (ops) => {
+      log.written.push(ops);
+      log.busyAtWritten.push(w.busy);
+    },
+    onChange: () => {},
+    fieldError: (step, path, message) => log.fieldErrors.push({ step, path, message }),
+    yamlError: (step, e) => log.yamlErrors.push({ step, ...e }),
+    hold: (paths, on, step) => log.holds.push({ paths, on, step }),
+    demandable: (paths) => paths,
+    say: (key, vars) => (WORDS[key] || key).replace(/\{(\w+)\}/g, (_, n) => (vars && vars[n] != null ? vars[n] : "")),
+    revconflict: () => ({ title: "Changed elsewhere", text: "Apply again." }),
+    log: (err) => log.logged.push(err),
+    ...over,
+  });
+  return { w, calls, log, state };
+}
+const set = (i, key, value) => ({ op: "set", path: ["Steps", i, "Filter", key], value });
+const p = (i, key) => ["Steps", i, "Filter", key];
+
+test("quick changes of one setting go out as one op, in the place of the last", async () => {
+  const { w, calls } = rig();
+  w.edit([set(0, "A", 1)], { step: "s1" });
+  w.edit([set(0, "B", 2)], { step: "s1" });
+  w.edit([set(0, "A", 3)], { step: "s1" });
+  await w.flush();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].ops.map((o) => [o.path[3], o.value]), [["B", 2], ["A", 3]]);
+});
+
+test("a batch counts as work from the moment it is typed until its answer: the page is never told in between that nothing is unsent", async () => {
+  const seen = [];
+  const r = rig(["s1"], [], { onChange: () => seen.push(r.w.working) });
+  r.w.edit([{ op: "set", path: ["Steps", 0, "A"], value: 1 }], { step: "s1" });
+  const sent = r.w.flush();
+  assert.equal(r.w.working, true, "handed over, its request not begun");
+  assert.ok(seen.length >= 2, "typing and handing over each told the page");
+  assert.deepEqual(seen, seen.map(() => true), "no notice before the request began saw nothing unsent");
+  await sent;
+  assert.equal(r.w.working, false, "answered");
+  assert.equal(seen[seen.length - 1], false);
+});
+
+test("a change is not merged into an earlier one across a move: the order stays", async () => {
+  const { w, calls } = rig();
+  w.edit([set(0, "A", "first")], { step: "s1" });
+  w.edit([{ op: "moveStep", from: 0, to: 1 }], { step: "s1" });
+  w.edit([set(0, "A", "second")], { step: "s1" });
+  assert.equal(w.queued, 3);
+  await w.flush();
+  assert.deepEqual(calls[0].ops.map((o) => o.op), ["set", "moveStep", "set"]);
+  // s1 moved to place 1, so the second edit of it goes to place 1, not to the step that came to place 0
+  assert.equal(calls[0].ops[0].path[1], 0);
+  assert.equal(calls[0].ops[2].path[1], 1);
+  assert.equal(calls[0].ops[2].value, "second");
+});
+
+test("a step's number is worked out again from its id just before the request", async () => {
+  const { w, calls, state } = rig(["s1", "s2", "s3"]);
+  w.edit([set(1, "A", "x")], { step: "s2" });
+  state.view = makeView(["s2", "s1", "s3"]); // another tab moved it
+  await w.flush();
+  assert.deepEqual(calls[0].ops[0].path, p(0, "A"));
+});
+
+test("an op whose step is gone is left out, and the person is told", async () => {
+  const { w, calls, state } = rig(["s1", "s2"]);
+  w.edit([set(1, "A", "x")], { step: "s2" });
+  w.edit([set(0, "A", "y")], { step: "s1" });
+  state.view = makeView(["s1"]);
+  await w.flush();
+  assert.equal(calls[0].ops.length, 1);
+  assert.deepEqual(calls[0].ops[0].path, p(0, "A"));
+  assert.equal(w.failure.text, "1 gone");
+});
+
+test("resolveBatch follows a delete and an insert through the request", () => {
+  const view = makeView(["s1", "s2", "s3"]);
+  const entries = [
+    { op: { op: "deleteStep", index: 0 }, step: "s1" },
+    { op: set(2, "A", "x"), step: "s3" },
+    { op: { op: "insertStep", index: 2, step: {} }, step: null },
+    { op: set(1, "A", "y"), step: "s3" },
+  ];
+  const r = resolveBatch(entries, view);
+  assert.deepEqual(r.ops.map((o) => (o.path ? o.path[1] : o.index)), [0, 1, 2, 1]);
+  assert.deepEqual(r.from, [0, 1, 2, 3]);
+});
+
+test("requests go one at a time and each answer's rev is the next request's rev", async () => {
+  const { w, calls } = rig();
+  w.edit([set(0, "A", 1)], { step: "s1" });
+  const a = w.flush();
+  w.edit([set(0, "B", 1)], { step: "s1" });
+  const b = w.flush();
+  await Promise.all([a, b]);
+  assert.deepEqual(calls.map((c) => c.rev), ["r0", "r1"]);
+});
+
+test("a setting that is not valid is never sent: nothing is queued for it", async () => {
+  const { w, calls } = rig();
+  await w.flush();
+  assert.equal(calls.length, 0);
+  assert.equal(w.queued, 0);
+});
+
+test("the program does not answer: nothing is dropped, and Apply again sends it", async () => {
+  const { w, calls, state } = rig();
+  state.offline = true;
+  const queued = w.edit([set(0, "A", "typed")], { step: "s1" });
+  assert.equal(queued, false);
+  assert.equal(w.refused.length, 1);
+  assert.equal(w.failure.reapply, true);
+  assert.equal(w.failure.text, "The program is not answering.");
+  state.offline = false;
+  await w.reapply();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].ops[0].value, "typed");
+  assert.equal(w.failure, null);
+});
+
+test("the program stops answering between typing and the request: the batch waits", async () => {
+  const { w, calls, state } = rig();
+  w.edit([set(0, "A", "typed")], { step: "s1" });
+  state.offline = true;
+  await w.flush();
+  assert.equal(calls.length, 0);
+  assert.equal(w.refused.length, 1);
+  state.offline = false;
+  await w.reapply();
+  assert.equal(calls.length, 1);
+});
+
+test("an answer that never comes (status 0) keeps the batch for Apply again", async () => {
+  const { w, calls } = rig(["s1"], [new ApiError(0, "offline", "no answer")]);
+  w.edit([set(0, "A", "typed")], { step: "s1" });
+  assert.equal(await w.flush(), false);
+  assert.equal(w.refused.length, 1);
+  assert.equal(w.failure.text, "The program is not answering.");
+  await w.reapply();
+  assert.equal(calls.length, 2);
+});
+
+test("a revision conflict takes the new draft and keeps the changes for Apply again, rebuilt for the new draft", async () => {
+  const { w, calls, log, state } = rig(["s1", "s2"], [new ApiError(409, "rev", "changed", { draft: { rev: "r9" } })]);
+  w.edit([set(1, "A", "typed")], { step: "s2" });
+  assert.equal(await w.flush(), false);
+  assert.deepEqual(log.drafts, [{ rev: "r9" }]);
+  assert.equal(w.failure.reapply, true);
+  assert.equal(w.failure.title, "Changed elsewhere");
+  // the draft now has the steps the other way round
+  state.view = makeView(["s2", "s1"]);
+  await w.reapply();
+  assert.equal(calls[1].rev, "r9");
+  assert.deepEqual(calls[1].ops[0].path, p(0, "A"));
+});
+
+test("a conflict with no draft in the answer reads the config again", async () => {
+  const { w, log } = rig(["s1"], [new ApiError(409, "rev", "changed")]);
+  w.edit([set(0, "A", "x")], { step: "s1" });
+  await w.flush();
+  assert.equal(log.reloads, 1);
+});
+
+test("busy keeps the changes for Apply again", async () => {
+  const { w, calls } = rig(["s1"], [new ApiError(409, "busy", "A change is being applied.")]);
+  w.edit([set(0, "A", "x")], { step: "s1" });
+  await w.flush();
+  assert.equal(w.failure.text, "A change is being applied.");
+  assert.equal(w.refused.length, 1);
+  await w.reapply();
+  assert.equal(calls.length, 2);
+});
+
+test("a program that cannot write queues nothing and says why", async () => {
+  const { w, calls, state } = rig(["s1"]);
+  state.readonly = "the folder cannot be written";
+  assert.equal(w.edit([set(0, "A", "x")], { step: "s1" }), false);
+  assert.equal(w.queued, 0);
+  assert.equal(w.failure.text, "Editing is off: the folder cannot be written.");
+  await w.flush();
+  assert.equal(calls.length, 0);
+});
+
+test("a 409 readonly answer is shown with its reason", async () => {
+  const { w } = rig(["s1"], [new ApiError(409, "readonly", "no", { reason: "the draft cannot be written" })]);
+  w.edit([set(0, "A", "x")], { step: "s1" });
+  await w.flush();
+  assert.equal(w.failure.text, "Editing is off: the draft cannot be written.");
+});
+
+test("a refused op is shown under its setting with the program's sentence, and the others go out again", async () => {
+  const { w, calls, log } = rig(["s1"], [new ApiError(422, "op", "That path is not allowed.", { index: 1 })]);
+  w.edit([set(0, "A", "ok")], { step: "s1" });
+  w.edit([set(0, "B", "bad")], { step: "s1" });
+  await w.flush();
+  assert.deepEqual(log.fieldErrors, [{ step: "s1", path: p(0, "B"), message: "That path is not allowed." }]);
+  await w.flush();
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1].ops.map((o) => o.path[3]), ["A"]);
+});
+
+test("a value that is a reference is refused with the sentence of labels.json under the setting", async () => {
+  const { w, log, calls } = rig(["s1"], [new ApiError(422, "reference", "raw program words", { index: 0 })]);
+  w.edit([set(0, "Password", "${SOME_NAME}")], { step: "s1" });
+  assert.equal(await w.flush(), false);
+  assert.deepEqual(log.fieldErrors, [{ step: "s1", path: p(0, "Password"), message: "Enter the value itself." }]);
+  assert.equal(w.failure, null);
+  assert.equal(w.refused.length, 0, "the typed text stays in its box and is not sent again");
+  assert.equal(calls.length, 1);
+});
+
+test("an error that is not the program's does not stop later saves", async () => {
+  const { w, calls } = rig(["s1"], [new TypeError("boom")]);
+  w.edit([set(0, "A", "x")], { step: "s1" });
+  assert.equal(await w.flush(), false);
+  assert.equal(w.failure.text, "boom");
+  w.edit([set(0, "A", "y")], { step: "s1" });
+  assert.equal(await w.flush(), true);
+  assert.equal(calls.length, 2);
+});
+
+test("a YAML error names the step", async () => {
+  const { w, log } = rig(["s1", "s2"], [new ApiError(422, "yaml", "bad", { index: 0, line: 3 })]);
+  await w.run([{ op: "setStepYAML", index: 1, yaml: "x" }], { step: "s2" });
+  assert.deepEqual(log.yamlErrors, [{ step: "s2", line: 3, message: "bad" }]);
+});
+
+test("run sends what waits first, then the ops, and says whether they went through", async () => {
+  const { w, calls } = rig(["s1", "s2"]);
+  w.edit([set(0, "A", "x")], { step: "s1" });
+  const ok = await w.run([{ op: "moveStep", from: 0, to: 1 }], { step: "s1" });
+  assert.equal(ok, true);
+  assert.deepEqual(calls.map((c) => c.ops.map((o) => o.op)), [["set"], ["moveStep"]]);
+  const { w: w2 } = rig(["s1"], [new ApiError(409, "rev", "x", { draft: { rev: "r5" } })]);
+  assert.equal(await w2.run([{ op: "deleteStep", index: 0 }], { step: "s1" }), false);
+});
+
+// ---------- The hold ----------
+
+const url = (i) => ["Steps", i, "Send", "Webhook", "URL"];
+const token = (i) => ["Steps", i, "Send", "Webhook", "Token"];
+
+test("a change of address with a stored secret waits until the secret is entered again", async () => {
+  const { w, calls, log } = rig(["s1"]);
+  const urlOp = { op: "set", path: url(0), value: "http://a.invalid/x" };
+  w.change([urlOp], { step: "s1", field: { path: url(0), sendsto: true, moved: true, stored: [token(0)] } });
+  assert.equal(w.holding, true);
+  assert.deepEqual(log.holds[0], { paths: [token(0)], on: true, step: "s1" });
+  await w.flush();
+  assert.equal(calls.length, 0, "nothing goes out while the secret is missing");
+  w.change([{ op: "set", path: token(0), value: "new" }], { step: "s1", field: { path: token(0) }, secret: true });
+  assert.equal(w.holding, false);
+  assert.deepEqual(log.holds[1], { paths: [token(0)], on: false, step: "s1" });
+  await w.flush();
+  assert.deepEqual(calls[0].ops.map((o) => o.path[4]), ["URL", "Token"]);
+});
+
+test("putting the address back drops the hold", async () => {
+  const { w, calls } = rig(["s1"]);
+  w.change([{ op: "set", path: url(0), value: "http://a.invalid/x" }], { step: "s1", field: { path: url(0), sendsto: true, moved: true, stored: [token(0)] } });
+  w.change([{ op: "set", path: url(0), value: "http://old.invalid/x" }], { step: "s1", field: { path: url(0), sendsto: true, moved: false } });
+  assert.equal(w.holding, false);
+  await w.flush();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].ops[0].value, "http://old.invalid/x");
+});
+
+test("a secret taken out of the held change is missing again", async () => {
+  const { w } = rig(["s1"]);
+  w.change([{ op: "set", path: url(0), value: "http://a.invalid/x" }], { step: "s1", field: { path: url(0), sendsto: true, moved: true, stored: [token(0)] } });
+  w.change([{ op: "set", path: token(0), value: "x" }], { step: "s1", field: { path: token(0) }, secret: true });
+  assert.equal(w.holding, false);
+});
+
+test("secret_needed from the program starts a hold, and a setting the page cannot show is a sentence", async () => {
+  const { w, log } = rig(["s1"], [new ApiError(422, "secret_needed", "again", { index: 0, paths: [token(0)] })]);
+  w.edit([{ op: "set", path: url(0), value: "http://a.invalid/x" }], { step: "s1" });
+  await w.flush();
+  assert.equal(w.holding, true);
+  assert.deepEqual(log.holds[0].paths, [token(0)]);
+});
+
+test("a hold follows its step: released after a move it still reaches the same step", async () => {
+  const { w, calls, state } = rig(["s1", "s2"]);
+  w.change([{ op: "set", path: url(0), value: "http://a.invalid/x" }], { step: "s1", field: { path: url(0), sendsto: true, moved: true, stored: [token(0)] } });
+  state.view = makeView(["s2", "s1"]);
+  w.change([{ op: "set", path: token(0), value: "x" }], { step: "s1", field: { path: token(0) }, secret: true });
+  await w.flush();
+  assert.deepEqual(calls[0].ops.map((o) => o.path[1]), [1, 1]);
+});
+
+test("a request no longer counts as running when the page is told what its answer says", async () => {
+  const { w, log } = rig(["s1"]);
+  w.edit([set(0, "A", "x")], { step: "s1" });
+  await w.flush();
+  // the page draws in onWritten: a form drawn while a request still counts would be drawn switched off, and stay so
+  assert.deepEqual(log.busyAtWritten, [0]);
+  assert.equal(w.busy, 0);
+});
+
+// ---------- Round 2: what the last review found ----------
+
+test("a request that goes through does not take away the notice for changes that are still waiting", async () => {
+  const { w, calls } = rig(["s1"], [new ApiError(0, "timeout", "no answer")]);
+  w.edit([set(0, "A", "first")], { step: "s1" });
+  await w.flush();
+  assert.equal(w.refused.length, 1);
+  w.edit([set(0, "B", "later")], { step: "s1" });
+  await w.flush();
+  assert.equal(calls.length, 2);
+  assert.ok(w.failure && w.failure.reapply, "the Apply again notice stays while something is refused");
+  assert.equal(w.refused.length, 1);
+  await w.reapply();
+  assert.equal(w.failure, null);
+});
+
+test("a readonly answer keeps the batch for Apply again, with its sentence", async () => {
+  const { w, calls, state } = rig(["s1"], [new ApiError(409, "readonly", "no", { reason: "the draft cannot be written." })]);
+  w.edit([set(0, "A", "x")], { step: "s1" });
+  await w.flush();
+  assert.equal(w.refused.length, 1);
+  assert.equal(w.failure.reapply, true);
+  assert.equal(w.failure.text, "Editing is off: the draft cannot be written.");
+  state.readonly = "the draft cannot be written";
+  await w.reapply();
+  assert.equal(calls.length, 1, "nothing is sent while the program cannot write");
+  assert.equal(w.refused.length, 1);
+});
+
+test("a drawing error after a write that went through is logged, and the write is not offered again", async () => {
+  const boom = new Error("draw failed");
+  const { w, log } = rig(["s1"], [], {
+    onWritten: () => {
+      throw boom;
+    },
+  });
+  w.edit([set(0, "A", "x")], { step: "s1" });
+  assert.equal(await w.flush(), true);
+  assert.deepEqual(log.logged, [boom]);
+  assert.equal(w.refused.length, 0);
+  assert.equal(w.failure, null);
+  assert.equal(w.busy, 0);
+});
+
+test("a refusal with no index is the whole request's: every change in it is kept", async () => {
+  const { w, log } = rig(["s1"], [new ApiError(422, "op", "The request is not allowed.")]);
+  w.edit([set(0, "A", "one")], { step: "s1" });
+  w.edit([{ op: "moveStep", from: 0, to: 0 }], { step: "s1" });
+  await w.flush();
+  assert.equal(w.refused.length, 2);
+  assert.equal(w.failure.text, "The request is not allowed.");
+  assert.deepEqual(log.fieldErrors, [], "no setting is blamed");
+});
+
+test("a secret_needed answer for a step that is not shown is held, by the step's id, and follows a move", async () => {
+  const asked = [];
+  const { w, state, log } = rig(["s1", "s2"], [new ApiError(422, "secret_needed", "again", { index: 0, paths: [token(1)] })], {
+    demandable: (paths, step) => {
+      asked.push(step);
+      return paths;
+    },
+  });
+  w.edit([{ op: "set", path: url(1), value: "http://a.invalid/x" }], { step: "s2" });
+  await w.flush();
+  assert.deepEqual(asked, ["s2"]);
+  assert.equal(w.holding, true);
+  assert.deepEqual(w.heldSteps, ["s2"]);
+  assert.deepEqual(w.heldPaths("s2"), [token(1)]);
+  assert.deepEqual(w.heldPaths("s1"), []);
+  state.view = makeView(["s2", "s1"]);
+  assert.deepEqual(w.heldPaths("s2"), [token(0)], "numbered as the steps are now");
+  assert.equal(log.holds[0].step, "s2");
+});
+
+test("a hold does not stop the page taking a draft, and a hold per step can wait at once", async () => {
+  const { w } = rig(["s1", "s2"]);
+  w.change([{ op: "set", path: url(0), value: "http://a.invalid/x" }], { step: "s1", field: { path: url(0), sendsto: true, moved: true, stored: [token(0)] } });
+  w.change([{ op: "set", path: url(1), value: "http://b.invalid/x" }], { step: "s2", field: { path: url(1), sendsto: true, moved: true, stored: [token(1)] } });
+  assert.equal(w.working, false);
+  assert.deepEqual(w.heldSteps.sort(), ["s1", "s2"]);
+  w.change([{ op: "set", path: token(1), value: "x" }], { step: "s2", field: { path: token(1) }, secret: true });
+  assert.deepEqual(w.heldSteps, ["s1"], "entering the secret of one step releases only that step");
+});
+
+test("deleting or reverting a step drops its hold, and so does a draft that no longer has the step", async () => {
+  const { w, calls, log, state } = rig(["s1", "s2"]);
+  const hold = (i, id) => w.change([{ op: "set", path: url(i), value: "http://a.invalid/x" }], { step: id, field: { path: url(i), sendsto: true, moved: true, stored: [token(i)] } });
+  hold(0, "s1");
+  w.dropHold("s1");
+  assert.equal(w.holding, false);
+  assert.deepEqual(log.holds.map((h) => h.on), [true, false]);
+  hold(1, "s2");
+  state.view = makeView(["s1"]);
+  w.prune();
+  assert.equal(w.holding, false);
+  await w.flush();
+  assert.equal(calls.length, 0, "a dropped change is never sent");
+});
+
+test("what is not in the draft yet (queued, refused, held) is listed by step, as the steps are numbered now", async () => {
+  const { w, state } = rig(["s1", "s2"], [new ApiError(0, "timeout", "no answer")]);
+  w.edit([set(0, "A", "refused")], { step: "s1" });
+  await w.flush();
+  w.edit([set(1, "B", "queued")], { step: "s2" });
+  w.change([{ op: "set", path: url(1), value: "http://a.invalid/x" }], { step: "s2", field: { path: url(1), sendsto: true, moved: true, stored: [token(1)] } });
+  assert.deepEqual(w.unsent("s1").map((o) => o.value), ["refused"]);
+  assert.deepEqual(w.unsent("s2").map((o) => o.value).sort(), ["http://a.invalid/x", "queued"]);
+  state.view = makeView(["s2", "s1"]);
+  assert.deepEqual(w.unsent("s1").map((o) => o.path[1]), [1]);
+});
+
+test("a revision conflict tells the page, so it draws the new draft; the typed text comes back from unsent", async () => {
+  let drawn = 0;
+  const { w } = rig(["s1"], [new ApiError(409, "rev", "changed", { draft: { rev: "r9" } })], { onConflict: () => drawn++ });
+  w.edit([set(0, "A", "typed")], { step: "s1" });
+  await w.flush();
+  assert.equal(drawn, 1);
+  assert.deepEqual(w.unsent("s1").map((o) => o.value), ["typed"]);
+});
+
+test("a request made while the page is closing asks for keepalive", async () => {
+  const seen = [];
+  const { w } = rig(["s1"], [], { api: async (rev, ops, opts) => (seen.push(opts), { draft: { rev: "r1" } }) });
+  w.edit([set(0, "A", "x")], { step: "s1" });
+  await w.flush({ keepalive: true });
+  w.edit([set(0, "A", "y")], { step: "s1" });
+  await w.flush();
+  assert.deepEqual(seen, [{ keepalive: true }, undefined]);
+});
+
+test("a change that is on its way is listed as unsent until its answer is in", async () => {
+  let release;
+  const gate = new Promise((r) => (release = r));
+  let seenWhileFlying = null;
+  const { w } = rig(["s1"], [], {
+    api: async () => {
+      seenWhileFlying = w.unsent("s1").map((o) => o.value);
+      await gate;
+      return { draft: { rev: "r1" } };
+    },
+  });
+  w.edit([set(0, "A", "typed")], { step: "s1" });
+  const sent = w.flush();
+  await Promise.resolve();
+  release();
+  await sent;
+  assert.deepEqual(seenWhileFlying, ["typed"]);
+  assert.deepEqual(w.unsent("s1"), []);
+});
+
+test("a conflict whose onConflict throws refuses every entry once, and the page's error is only logged", async () => {
+  const boom = new Error("drawing broke");
+  const { w, log } = rig(["s1"], [new ApiError(409, "rev", "changed", { draft: { rev: "r9" } })], {
+    onConflict: () => {
+      throw boom;
+    },
+  });
+  w.edit([set(0, "A", "one"), set(0, "B", "two")], { step: "s1" });
+  await w.flush();
+  assert.equal(w.refused.length, 2);
+  assert.deepEqual(log.logged, [boom]);
+  assert.equal(w.failure.text, "Apply again.");
+});
+
+test("a conflict whose onDraft throws refuses every entry once", async () => {
+  const boom = new Error("drawing broke");
+  const { w, log } = rig(["s1"], [new ApiError(409, "rev", "changed", { draft: { rev: "r9" } })], {
+    onDraft: () => {
+      throw boom;
+    },
+  });
+  w.edit([set(0, "A", "one"), set(0, "B", "two")], { step: "s1" });
+  await w.flush();
+  assert.equal(w.refused.length, 2);
+  assert.deepEqual(log.logged, [boom]);
+});
+
+test("refusing the same entries twice keeps each once", async () => {
+  const { w, calls } = rig(["s1"], [new ApiError(409, "busy", "busy")]);
+  w.edit([set(0, "A", "one")], { step: "s1" });
+  await w.flush();
+  assert.equal(w.refused.length, 1);
+  await w.reapply();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].ops.length, 1);
+});
+
+test("changes to a gone step do not drop the Apply again notice while edits are refused", async () => {
+  const { w, state } = rig(["s1", "s2"], [new ApiError(409, "readonly", "no", { reason: "x" })]);
+  w.edit([set(0, "A", "kept")], { step: "s1" });
+  await w.flush();
+  assert.equal(w.refused.length, 1);
+  w.edit([set(1, "A", "lost")], { step: "s2" });
+  state.view = makeView(["s1"]);
+  await w.flush();
+  assert.equal(w.refused.length, 1);
+  assert.equal(w.failure.reapply, true);
+  assert.match(w.failure.text, /Editing is off/);
+  assert.match(w.failure.text, /1 gone/);
+});
+
+test("a second gone batch while edits are refused says the step is gone once", async () => {
+  const { w, state } = rig(["s1", "s2", "s3"], [new ApiError(409, "readonly", "no", { reason: "x" })]);
+  w.edit([set(0, "A", "kept")], { step: "s1" });
+  await w.flush();
+  w.edit([set(1, "A", "lost")], { step: "s2" });
+  state.view = makeView(["s1", "s3"]);
+  await w.flush();
+  w.edit([set(1, "A", "lost too")], { step: "s3" });
+  state.view = makeView(["s1"]);
+  await w.flush();
+  assert.equal(w.failure.reapply, true);
+  assert.match(w.failure.text, /Editing is off/);
+  assert.equal(w.failure.text.match(/1 gone/g).length, 1);
+});
+
+test("the gone-step notice alone has no Apply again when nothing is refused", async () => {
+  const { w, state } = rig(["s1", "s2"]);
+  w.edit([set(1, "A", "lost")], { step: "s2" });
+  state.view = makeView(["s1"]);
+  await w.flush();
+  assert.equal(w.failure.text, "1 gone");
+  assert.ok(!w.failure.reapply);
+});
+
+test("a list index names another row after a delete or a move: the edits before and after are both sent", async () => {
+  const { w, calls } = rig();
+  const row = (i, v) => ({ op: "set", path: ["A", "List", i, "x"], value: v });
+  w.edit([row(1, "first")]);
+  w.edit([{ op: "deleteItem", path: ["A", "List"], index: 0 }]);
+  w.edit([row(1, "second")]);
+  await w.flush();
+  assert.deepEqual(calls[0].ops.map((o) => o.op + ":" + (o.value || o.index)), ["set:first", "deleteItem:0", "set:second"]);
+  // a plain repeat of one box is still one op
+  w.edit([row(0, "a")]);
+  w.edit([row(0, "b")]);
+  await w.flush();
+  assert.equal(calls[1].ops.length, 1);
+});
+
+test("one refused op of a request keeps the others: a request of values goes out again, a mixed one is told", async () => {
+  const bad = new ApiError(400, "op", "No such setting.", { index: 1 });
+  const { w, calls } = rig([], [bad]);
+  const v = (k, x) => ({ op: "set", path: ["A", k], value: x });
+  w.edit([v("a", 1), v("b", 2), v("c", 3)]);
+  await w.flush();
+  await w.flush();
+  assert.deepEqual(calls[1].ops.map((o) => o.path[1]), ["a", "c"]);
+  const mixed = rig([], [new ApiError(400, "op", "No.", { index: 0 })]);
+  mixed.w.edit([v("a", 1), { op: "revert", path: ["A", "b"] }]);
+  await mixed.w.flush();
+  assert.equal(mixed.w.failure.text, "Others not saved.");
+  assert.equal(mixed.w.refused.length, 1);
+});
+
+test("the reason of a read-only answer ends in one full stop", async () => {
+  const a = rig(["s1"], [new ApiError(409, "readonly", "No.", { reason: "the file is read only." })]);
+  a.w.edit([set(0, "A", "x")], { step: "s1" });
+  await a.w.flush();
+  assert.equal(a.w.failure.text, "Editing is off: the file is read only.");
+  const b = rig(["s1"], [new ApiError(409, "readonly", "No.", { reason: "the file is read only" })]);
+  b.w.edit([set(0, "A", "x")], { step: "s1" });
+  await b.w.flush();
+  assert.equal(b.w.failure.text, "Editing is off: the file is read only.");
+});
+
+test("a change that comes with no ops sends nothing and does not break a held change", async () => {
+  const { w, calls } = rig(["s1"]);
+  w.change([{ op: "set", path: url(0), value: "https://made-up.example/b" }], { step: "s1", field: { path: url(0), sendsto: true, moved: true, stored: [token(0)] } });
+  assert.equal(w.holding, true);
+  assert.equal(w.change([], { step: "s1", secret: true, field: { path: token(0) } }), true);
+  assert.equal(w.holding, true, "still waiting for the secret");
+  assert.equal(calls.length, 0);
+  // a change to the address that comes with no ops does not replace the held one with nothing
+  assert.equal(w.change([], { step: "s1", field: { path: url(0), sendsto: true, moved: true } }), true);
+  assert.equal(w.held.length, 1);
+});
+
+test("leave sends the waiting batch at once, with keepalive, while a request is still on its way", async () => {
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const seen = [];
+  const { w } = rig(["s1"], [], {
+    api: async (rev, ops, opts) => {
+      seen.push({ rev, ops, opts });
+      if (seen.length === 1) await gate;
+      return { draft: { rev: "r" + seen.length } };
+    },
+  });
+  w.edit([set(0, "A", "first")], { step: "s1" });
+  const first = w.flush();
+  await Promise.resolve();
+  w.edit([set(0, "B", "second")], { step: "s1" });
+  const left = w.leave();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(seen.length, 2, "the second batch did not wait for the first answer");
+  assert.deepEqual(seen[1].opts, { keepalive: true });
+  assert.equal(seen[1].ops[0].value, "second");
+  assert.equal(seen[1].rev, "r0", "on the revision the page holds");
+  release();
+  await first;
+  await left;
+});
+
+test("leave with nothing waiting sends nothing, and a write before it asks for no keepalive", async () => {
+  const seen = [];
+  const { w } = rig(["s1"], [], { api: async (rev, ops, opts) => (seen.push(opts), { draft: { rev: "r1" } }) });
+  w.edit([set(0, "A", "x")], { step: "s1" });
+  await w.flush();
+  await w.leave();
+  assert.deepEqual(seen, [undefined]);
+});

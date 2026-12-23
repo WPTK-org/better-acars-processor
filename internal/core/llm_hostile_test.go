@@ -383,13 +383,15 @@ func TestLLMSavedMessagesAndTheWait(t *testing.T) {
 	}
 }
 
-// A model is sent the label and the text and nothing that was looked up, so its
+// A model is sent the label, the text and what they mean, and nothing that was
+// looked up, so its
 // reply cannot carry a route or anything else kept from a public receiver.
-func TestLLMIsSentOnlyLabelAndText(t *testing.T) {
+func TestLLMIsSentOnlyWhatTheMessageSays(t *testing.T) {
 	s := testutil.LLMEnv(t, core.LLMSettings{})
 	server := testutil.FakeModel(t, testutil.Annotation("x"))
 	m := testutil.ReceivedMessage()
-	m[core.ACARSProcessorPrefix+"Label"] = "H1"
+	m[core.ACARSProcessorPrefix+"Label"] = "RA"
+	m[core.ACARSProcessorPrefix+"TranslatedText"] = "MADE UP MEANING"
 	for _, field := range []string{
 		"AirframesAnnotator.Origin", "AirframesAnnotator.Destination", "ADSBdbAnnotator.Route.Destination.ICAOCode",
 		"FAAAnnotator.OwnerName", "WeatherAnnotator.METAR", core.ACARSProcessorPrefix + "DestinationAirport",
@@ -405,7 +407,8 @@ func TestLLMIsSentOnlyLabelAndText(t *testing.T) {
 	}
 	for _, request := range server.All() {
 		_, data, _ := strings.Cut(testutil.SentChat(t, request).Messages[1].Content, "\n")
-		if data != `{"label":"H1","message_text":"MADE UP MESSAGE"}` || strings.Contains(request.Body, "LOOKEDUP") {
+		want := `{"decoded":"MADE UP MEANING","label":"RA","label_meaning":"` + core.LabelDescription("RA") + `","message_text":"MADE UP MESSAGE"}`
+		if data != want || strings.Contains(request.Body, "LOOKEDUP") {
 			t.Errorf("sent %s", request.Body)
 		}
 	}

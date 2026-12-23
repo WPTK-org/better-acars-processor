@@ -78,12 +78,15 @@
               "ACARSMessage.WheelsOn",
               "ACARSProcessor.ACARSDramaTailNumberLink",
               "ACARSProcessor.ARINC622",
+              "ACARSProcessor.AlternateAirport",
+              "ACARSProcessor.ArrivalRunway",
               "ACARSProcessor.BlockID",
               "ACARSProcessor.DecodedAltitudeFeet",
               "ACARSProcessor.DecodedLatitude",
               "ACARSProcessor.DecodedLongitude",
               "ACARSProcessor.DecodedPositionSource",
               "ACARSProcessor.DepartureAirport",
+              "ACARSProcessor.DepartureRunway",
               "ACARSProcessor.DestinationAirport",
               "ACARSProcessor.ETA",
               "ACARSProcessor.FlightNumber",
@@ -101,9 +104,11 @@
               "ACARSProcessor.MessageNumber",
               "ACARSProcessor.MessageText",
               "ACARSProcessor.Mode",
+              "ACARSProcessor.OutsideAirTemperatureC",
               "ACARSProcessor.Partial",
               "ACARSProcessor.PhotosLink",
               "ACARSProcessor.ReceivedAtISO8601",
+              "ACARSProcessor.ReportType",
               "ACARSProcessor.SignalLeveldB",
               "ACARSProcessor.SourceTag",
               "ACARSProcessor.StationId",
@@ -117,7 +122,9 @@
               "ACARSProcessor.UnixTimestamp",
               "ACARSProcessor.UnixTimestampMs",
               "ACARSProcessor.WheelsOffTime",
-              "ACARSProcessor.WheelsOnTime"
+              "ACARSProcessor.WheelsOnTime",
+              "ACARSProcessor.WindDirectionDegrees",
+              "ACARSProcessor.WindSpeedKnots"
             ]
           ]
         }
@@ -287,6 +294,10 @@
           "$ref": "#/$defs/HTTPServerConfig",
           "description": "Health check, metrics and recent messages over HTTP."
         },
+        "Recording": {
+          "$ref": "#/$defs/RecordingSettings",
+          "description": "Keep the raw lines the program receives, for replay."
+        },
         "BlockPrivateAddresses": {
           "type": "boolean",
           "description": "Refuse HTTP calls to private, loopback and link-local addresses, except those in AllowedPrivateAddresses. Off by default, so webhooks and tar1090 on your own network work.",
@@ -416,7 +427,8 @@
         "URL": {
           "type": "string",
           "description": "Base URL. Required for tar1090; the others have their public address.",
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "PublicURL": {
           "type": "string",
@@ -552,7 +564,8 @@
         "URL": {
           "type": "string",
           "description": "Base URL, if not adsbdb's own.",
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "SelectedFields": {
           "items": {
@@ -657,7 +670,8 @@
         "URL": {
           "type": "string",
           "description": "Another address of the file, such as a copy of yours, over https.",
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "SelectedFields": {
           "items": {
@@ -706,7 +720,8 @@
         "URL": {
           "type": "string",
           "description": "Base URL, if not Airframes' own.",
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "SelectedFields": {
           "items": {
@@ -912,7 +927,8 @@
           "examples": [
             "http://apprise:8000"
           ],
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "ConfigKey": {
           "type": "string",
@@ -925,7 +941,8 @@
         "URLs": {
           "items": {
             "type": "string",
-            "x-secret": true
+            "x-secret": true,
+            "x-sendsto": true
           },
           "type": "array",
           "description": "Apprise URLs to notify, when the server holds no configuration for them. See https://appriseit.com"
@@ -1062,7 +1079,7 @@
             "type": "string"
           },
           "type": "array",
-          "description": "Only process messages that have one of these labels. group:link, group:oooi, group:atc and group:freetext stand for sets of them."
+          "description": "Only process messages that have one of these labels. group:link, group:oooi, group:atc, group:position, group:weather and group:freetext stand for sets of them."
         },
         "Kinds": {
           "items": {
@@ -1260,7 +1277,9 @@
         "PreviousMessageSimilarity": {
           "properties": {
             "Similarity": {
-              "type": "number"
+              "type": "number",
+              "maximum": 1,
+              "exclusiveMinimum": 0
             },
             "MaximumLookBehind": {
               "type": "integer"
@@ -1515,12 +1534,14 @@
         "MapURL": {
           "type": "string",
           "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.",
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "URL": {
           "type": "string",
           "description": "Full URL to the Discord webhook for a channel (edit a channel in the Discord UI for the option to create a webhook).",
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "Embed": {
           "type": "boolean",
@@ -1598,12 +1619,15 @@
               "ACARSProcessor.AircraftLatitude",
               "ACARSProcessor.AircraftLongitude",
               "ACARSProcessor.AirlineName",
+              "ACARSProcessor.AlternateAirport",
+              "ACARSProcessor.ArrivalRunway",
               "ACARSProcessor.BlockID",
               "ACARSProcessor.DecodedAltitudeFeet",
               "ACARSProcessor.DecodedLatitude",
               "ACARSProcessor.DecodedLongitude",
               "ACARSProcessor.DecodedPositionSource",
               "ACARSProcessor.DepartureAirport",
+              "ACARSProcessor.DepartureRunway",
               "ACARSProcessor.DestinationAirport",
               "ACARSProcessor.ETA",
               "ACARSProcessor.FlightNumber",
@@ -1640,9 +1664,11 @@
               "ACARSProcessor.Mode",
               "ACARSProcessor.NoiseLevel",
               "ACARSProcessor.OSMLink",
+              "ACARSProcessor.OutsideAirTemperatureC",
               "ACARSProcessor.Partial",
               "ACARSProcessor.PhotosLink",
               "ACARSProcessor.ReceivedAtISO8601",
+              "ACARSProcessor.ReportType",
               "ACARSProcessor.SignalLeveldB",
               "ACARSProcessor.SourceTag",
               "ACARSProcessor.StationId",
@@ -1658,6 +1684,8 @@
               "ACARSProcessor.UnixTimestampMs",
               "ACARSProcessor.WheelsOffTime",
               "ACARSProcessor.WheelsOnTime",
+              "ACARSProcessor.WindDirectionDegrees",
+              "ACARSProcessor.WindSpeedKnots",
               "ACARSProcessor.X25",
               "ACARSProcessor.XID",
               "ADSBExchangeAnnotator.ADSBExchangeLink",
@@ -2029,12 +2057,15 @@
             "ACARSProcessor.AircraftLatitude",
             "ACARSProcessor.AircraftLongitude",
             "ACARSProcessor.AirlineName",
+            "ACARSProcessor.AlternateAirport",
+            "ACARSProcessor.ArrivalRunway",
             "ACARSProcessor.BlockID",
             "ACARSProcessor.DecodedAltitudeFeet",
             "ACARSProcessor.DecodedLatitude",
             "ACARSProcessor.DecodedLongitude",
             "ACARSProcessor.DecodedPositionSource",
             "ACARSProcessor.DepartureAirport",
+            "ACARSProcessor.DepartureRunway",
             "ACARSProcessor.DestinationAirport",
             "ACARSProcessor.ETA",
             "ACARSProcessor.FlightNumber",
@@ -2071,9 +2102,11 @@
             "ACARSProcessor.Mode",
             "ACARSProcessor.NoiseLevel",
             "ACARSProcessor.OSMLink",
+            "ACARSProcessor.OutsideAirTemperatureC",
             "ACARSProcessor.Partial",
             "ACARSProcessor.PhotosLink",
             "ACARSProcessor.ReceivedAtISO8601",
+            "ACARSProcessor.ReportType",
             "ACARSProcessor.SignalLeveldB",
             "ACARSProcessor.SourceTag",
             "ACARSProcessor.StationId",
@@ -2089,6 +2122,8 @@
             "ACARSProcessor.UnixTimestampMs",
             "ACARSProcessor.WheelsOffTime",
             "ACARSProcessor.WheelsOnTime",
+            "ACARSProcessor.WindDirectionDegrees",
+            "ACARSProcessor.WindSpeedKnots",
             "ACARSProcessor.X25",
             "ACARSProcessor.XID",
             "ADSBExchangeAnnotator.ADSBExchangeLink",
@@ -2461,7 +2496,8 @@
         "URL": {
           "type": "string",
           "description": "Another address of the file, over https.",
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "SelectedFields": {
           "items": {
@@ -2600,7 +2636,8 @@
           "description": "Where to send each message as the decoder wrote it, as host:port. The whole line is sent: SelectedFields and annotations do not apply to it. The line is saved with each message in the database, for one that is sent later; a message saved without it is not forwarded and counts as a failed send. Feeding a community service such as Airframes (https://airframes.io) needs your own station ident, set in your decoder.",
           "examples": [
             "feed.example.com:5550"
-          ]
+          ],
+          "x-sendsto": true
         },
         "Protocol": {
           "type": "string",
@@ -2834,11 +2871,13 @@
       "properties": {
         "Region": {
           "type": "string",
-          "description": "The AWS Region, such as us-east-1. Unset means the one in a Model that is an ARN, AWS_REGION, AWS_DEFAULT_REGION or the profile's."
+          "description": "The AWS Region, such as us-east-1. Unset means the one in a Model that is an ARN, AWS_REGION, AWS_DEFAULT_REGION or the profile's.",
+          "x-sendsto": true
         },
         "Profile": {
           "type": "string",
-          "description": "A profile of the shared AWS config and credentials files, SSO profiles included. Unset means the SDK's own choice."
+          "description": "A profile of the shared AWS config and credentials files, SSO profiles included. Unset means the SDK's own choice.",
+          "x-sendsto": true
         },
         "AccessKeyID": {
           "type": "string",
@@ -2886,7 +2925,8 @@
             "deepseek",
             "openclaw"
           ],
-          "description": "Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta, deepseek and openclaw need no URL. openclaw is not recommended: radio messages are untrusted and anyone can transmit one, so a message can be written to trick an agent that has tools, and OpenClaw's endpoint gives its caller operator-level control of the gateway. If the agent's model is hosted elsewhere, message text leaves this machine, and the program cannot see that. Point URL at the model server itself instead, with Provider unset: see docs/ai-openclaw.md."
+          "description": "Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta, deepseek and openclaw need no URL. openclaw is not recommended: radio messages are untrusted and anyone can transmit one, so a message can be written to trick an agent that has tools, and OpenClaw's endpoint gives its caller operator-level control of the gateway. If the agent's model is hosted elsewhere, message text leaves this machine, and the program cannot see that. Point URL at the model server itself instead, with Provider unset: see docs/ai-openclaw.md.",
+          "x-sendsto": true
         },
         "URL": {
           "type": "string",
@@ -2894,11 +2934,12 @@
           "examples": [
             "http://127.0.0.1:11434/v1"
           ],
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "Model": {
           "type": "string",
-          "description": "Model to use, by the service's name for it.",
+          "description": "Model to use, by the service's name for it. A small, fast model such as Claude Haiku or its equivalent from other providers is enough to filter and annotate: docs/llm.md has accuracy and cost measured with Claude and one local model; other providers' equivalents are expected to do as well, not measured.",
           "examples": [
             "qwen3:8b"
           ]
@@ -2922,7 +2963,8 @@
             "signin",
             "sigv4"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini. For bedrock, unset also takes AWS_BEARER_TOKEN_BEDROCK, else signs with AWS credentials (sigv4)."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini. For bedrock, unset also takes AWS_BEARER_TOKEN_BEDROCK, else signs with AWS credentials (sigv4).",
+          "x-sendsto": true
         },
         "API": {
           "type": "string",
@@ -2996,7 +3038,7 @@
         "MaxInputChars": {
           "type": "integer",
           "minimum": 0,
-          "description": "Message text is cut to this many characters. Unset means 4000.",
+          "description": "Message text, and what the decoders read in it, is cut to this many characters. Unset means 4000.",
           "default": 4000
         },
         "MaxOutputTokens": {
@@ -3096,7 +3138,8 @@
           "description": "The resource's name, in place of URL: the address is made from it and Cloud.",
           "examples": [
             "my-resource"
-          ]
+          ],
+          "x-sendsto": true
         },
         "TenantID": {
           "type": "string",
@@ -3145,7 +3188,8 @@
             "usgovernment",
             "china"
           ],
-          "description": "Which Azure the resource and the sign-in are in. Unset means public, except that azure-workload-identity and azure-default sign in where AZURE_AUTHORITY_HOST says, if it is set."
+          "description": "Which Azure the resource and the sign-in are in. Unset means public, except that azure-workload-identity and azure-default sign in where AZURE_AUTHORITY_HOST says, if it is set.",
+          "x-sendsto": true
         }
       },
       "additionalProperties": false,
@@ -3170,7 +3214,8 @@
             "deepseek",
             "openclaw"
           ],
-          "description": "Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta, deepseek and openclaw need no URL. openclaw is not recommended: radio messages are untrusted and anyone can transmit one, so a message can be written to trick an agent that has tools, and OpenClaw's endpoint gives its caller operator-level control of the gateway. If the agent's model is hosted elsewhere, message text leaves this machine, and the program cannot see that. Point URL at the model server itself instead, with Provider unset: see docs/ai-openclaw.md."
+          "description": "Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta, deepseek and openclaw need no URL. openclaw is not recommended: radio messages are untrusted and anyone can transmit one, so a message can be written to trick an agent that has tools, and OpenClaw's endpoint gives its caller operator-level control of the gateway. If the agent's model is hosted elsewhere, message text leaves this machine, and the program cannot see that. Point URL at the model server itself instead, with Provider unset: see docs/ai-openclaw.md.",
+          "x-sendsto": true
         },
         "URL": {
           "type": "string",
@@ -3178,11 +3223,12 @@
           "examples": [
             "http://127.0.0.1:11434/v1"
           ],
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "Model": {
           "type": "string",
-          "description": "Model to use, by the service's name for it.",
+          "description": "Model to use, by the service's name for it. A small, fast model such as Claude Haiku or its equivalent from other providers is enough to filter and annotate: docs/llm.md has accuracy and cost measured with Claude and one local model; other providers' equivalents are expected to do as well, not measured.",
           "examples": [
             "qwen3:8b"
           ]
@@ -3206,7 +3252,8 @@
             "signin",
             "sigv4"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini. For bedrock, unset also takes AWS_BEARER_TOKEN_BEDROCK, else signs with AWS credentials (sigv4)."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini. For bedrock, unset also takes AWS_BEARER_TOKEN_BEDROCK, else signs with AWS credentials (sigv4).",
+          "x-sendsto": true
         },
         "API": {
           "type": "string",
@@ -3280,7 +3327,7 @@
         "MaxInputChars": {
           "type": "integer",
           "minimum": 0,
-          "description": "Message text is cut to this many characters. Unset means 4000.",
+          "description": "Message text, and what the decoders read in it, is cut to this many characters. Unset means 4000.",
           "default": 4000
         },
         "MaxOutputTokens": {
@@ -3333,7 +3380,8 @@
           "examples": [
             "global",
             "us-central1"
-          ]
+          ],
+          "x-sendsto": true
         },
         "CredentialsFile": {
           "type": "string",
@@ -3478,7 +3526,8 @@
           "examples": [
             "mqtt://broker:1883"
           ],
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "Username": {
           "type": "string",
@@ -3540,7 +3589,8 @@
         "MapURL": {
           "type": "string",
           "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.",
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "Server": {
           "type": "string",
@@ -3548,7 +3598,8 @@
           "default": "https://mastodon.social",
           "examples": [
             "https://mastodon.social"
-          ]
+          ],
+          "x-sendsto": true
         },
         "ClientID": {
           "type": "string",
@@ -3628,7 +3679,8 @@
           "description": "Address of your homeserver.",
           "examples": [
             "https://matrix.org"
-          ]
+          ],
+          "x-sendsto": true
         },
         "AccessToken": {
           "type": "string",
@@ -3774,6 +3826,20 @@
         "Mastodon"
       ]
     },
+    "RecordingSettings": {
+      "properties": {
+        "KeepMegabytes": {
+          "type": "integer",
+          "maximum": 2000,
+          "minimum": 0,
+          "description": "How many megabytes of raw lines to keep in the recording folder, beside the config file, for replay. The oldest are deleted above this. 0 is off, and nothing is recorded. Lines are real radio traffic, readable by the account that runs the program only. Recording pauses while the disk has less than 1 GiB free.",
+          "default": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "RecordingSettings is the recording of raw lines."
+    },
     "RedactStep": {
       "properties": {
         "Enabled": {
@@ -3825,7 +3891,8 @@
           "examples": [
             "http://tar1090/"
           ],
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "PublicURL": {
           "type": "string",
@@ -4019,15 +4086,23 @@
             [
               "ACARSProcessor.ACARSDramaTailNumberLink",
               "ACARSProcessor.ARINC622",
+              "ACARSProcessor.AlternateAirport",
+              "ACARSProcessor.ArrivalRunway",
               "ACARSProcessor.BlockID",
               "ACARSProcessor.DecodedAltitudeFeet",
               "ACARSProcessor.DecodedLatitude",
               "ACARSProcessor.DecodedLongitude",
               "ACARSProcessor.DecodedPositionSource",
+              "ACARSProcessor.DepartureAirport",
+              "ACARSProcessor.DepartureRunway",
+              "ACARSProcessor.DestinationAirport",
+              "ACARSProcessor.ETA",
               "ACARSProcessor.FlightNumber",
               "ACARSProcessor.FrequencyHz",
               "ACARSProcessor.FrequencyMHz",
               "ACARSProcessor.From",
+              "ACARSProcessor.GateInTime",
+              "ACARSProcessor.GateOutTime",
               "ACARSProcessor.ICAO",
               "ACARSProcessor.ImageLink",
               "ACARSProcessor.Kind",
@@ -4037,9 +4112,11 @@
               "ACARSProcessor.MessageText",
               "ACARSProcessor.Mode",
               "ACARSProcessor.NoiseLevel",
+              "ACARSProcessor.OutsideAirTemperatureC",
               "ACARSProcessor.Partial",
               "ACARSProcessor.PhotosLink",
               "ACARSProcessor.ReceivedAtISO8601",
+              "ACARSProcessor.ReportType",
               "ACARSProcessor.SignalLeveldB",
               "ACARSProcessor.StationId",
               "ACARSProcessor.Sublabel",
@@ -4051,6 +4128,10 @@
               "ACARSProcessor.Translation",
               "ACARSProcessor.UnixTimestamp",
               "ACARSProcessor.UnixTimestampMs",
+              "ACARSProcessor.WheelsOffTime",
+              "ACARSProcessor.WheelsOnTime",
+              "ACARSProcessor.WindDirectionDegrees",
+              "ACARSProcessor.WindSpeedKnots",
               "ACARSProcessor.X25",
               "ACARSProcessor.XID",
               "VDLM2Message.From",
@@ -4126,7 +4207,8 @@
         "URL": {
           "type": "string",
           "description": "Address to download the list from, such as https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv. The list is under its own licence: see docs/THIRD_PARTY_DATA.md.",
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "CacheFile": {
           "type": "string",
@@ -4179,7 +4261,8 @@
         "URL": {
           "type": "string",
           "description": "Base URL, if not aviationweather.gov's.",
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "SelectedFields": {
           "items": {
@@ -4230,7 +4313,8 @@
           "examples": [
             "https://webhook:8443/webhook/?enable_feature=yes"
           ],
-          "x-secret": true
+          "x-secret": true,
+          "x-sendsto": true
         },
         "Method": {
           "type": "string",

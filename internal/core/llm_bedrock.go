@@ -26,9 +26,9 @@ import (
 // LLMAWS is the AWS settings of an endpoint whose Provider is bedrock.
 type LLMAWS struct {
 	// The AWS Region, such as us-east-1. Unset means the one in a Model that is an ARN, AWS_REGION, AWS_DEFAULT_REGION or the profile's.
-	Region string `json:",omitempty" default:""`
+	Region string `json:",omitempty" default:"" sendsto:"true"`
 	// A profile of the shared AWS config and credentials files, SSO profiles included. Unset means the SDK's own choice.
-	Profile string `json:",omitempty" default:""`
+	Profile string `json:",omitempty" default:"" sendsto:"true"`
 	// An access key to sign with, with SecretAccessKey. Unset uses the SDK's default chain.
 	AccessKeyID string `json:",omitempty" secret:"true" default:""`
 	// The secret of AccessKeyID.

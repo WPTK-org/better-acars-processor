@@ -228,6 +228,13 @@ type route struct {
 // ruleFor in edge.go is closed to anyone without a session.
 var routeRules = []route{
 	{"GET /healthz", "open"},
+	{"GET /{$}", "open"},
+	{"GET /pipeline", "open"},
+	{"GET /replay", "open"},
+	{"GET /messages", "open"},
+	{"GET /settings", "open"},
+	{"GET /login", "open"},
+	{"GET /assets/{path...}", "open"},
 	{"GET /metrics", "metrics"},
 	{"GET /api/messages", "session"},
 	{"GET /api/messages/{id}", "session"},
@@ -237,6 +244,16 @@ var routeRules = []route{
 	{"GET /api/tracks", "session"},
 	{"GET /api/tracks/{aircraft}", "session"},
 	{"GET /api/config", "session"},
+	{"POST /api/draft/ops", "session"},
+	{"DELETE /api/draft", "session"},
+	{"POST /api/draft/check", "session"},
+	{"POST /api/apply", "session"},
+	{"POST /api/restore", "session"},
+	{"POST /api/reload", "session"},
+	{"POST /api/replay", "session"},
+	{"GET /api/replay", "session"},
+	{"DELETE /api/replay", "session"},
+	{"GET /api/replay/rows", "session"},
 	{"GET /api/session", "open"},
 	{"POST /api/setup", "open"},
 	{"POST /api/login", "open"},
@@ -244,6 +261,12 @@ var routeRules = []route{
 	{"POST /api/password", "session"},
 	{"GET /api/access", "session"},
 	{"POST /api/access", "session"},
+	{"POST /api/llm/test", "session"},
+	{"GET /api/llm/signin", "session"},
+	{"GET /api/llm/signin/models", "session"},
+	{"POST /api/llm/signin/start", "session"},
+	{"POST /api/llm/signin/finish", "session"},
+	{"POST /api/llm/signout", "session"},
 }
 
 // registeredRoutes reads the patterns the program registers on its mux from
@@ -296,7 +319,7 @@ func registeredRoutes(t *testing.T) []string {
 
 func requestFor(pattern string) (method, path string) {
 	method, path, _ = strings.Cut(pattern, " ")
-	path = strings.NewReplacer("{aircraft}", "N00001", "{id}", "m1", "{path...}", "x/y").Replace(path)
+	path = strings.NewReplacer("{aircraft}", "N00001", "{id}", "m1", "{path...}", "x/y", "/{$}", "/").Replace(path)
 	return method, path
 }
 
@@ -324,7 +347,11 @@ func TestEveryRouteIsDecided(t *testing.T) {
 }
 
 func TestDataRoutesNeedSession(t *testing.T) {
+	// The job routes start a run when they are asked to.
+	useProgramGlobals(t)
 	e, _ := signedInEnv(t)
+	useConfigFile(t, e, "")
+	t.Cleanup(e.host.Settle)
 	// /api/events is the only stream in the table; authEnv.do cancels its
 	// request, or the stream would hold the test open.
 	for _, r := range routeRules {
@@ -353,6 +380,19 @@ func TestDataRoutesNeedSession(t *testing.T) {
 		case "open":
 			if loginRefusal(t, anon) || anon.Code == 421 {
 				t.Errorf("%s is open but answered %d %s", r.pattern, anon.Code, anon.Body)
+			}
+			// An open page or asset answers as itself: the pages 200, the root 302, an asset that is not there 404.
+			if !strings.HasPrefix(path, "/api/") {
+				want := http.StatusOK
+				switch {
+				case r.pattern == "GET /{$}":
+					want = http.StatusFound
+				case strings.HasPrefix(r.pattern, "GET /assets/"):
+					want = http.StatusNotFound // the stand-in path "x/y" names no file
+				}
+				if anon.Code != want {
+					t.Errorf("%s answered %d, want %d", r.pattern, anon.Code, want)
+				}
 			}
 		case "metrics":
 			if anon.Code != 401 {
@@ -521,7 +561,11 @@ func TestHealthzFailedRunLinesAreDetail(t *testing.T) {
 }
 
 func TestHeadersOnEveryRoute(t *testing.T) {
+	// The job routes start a run when they are asked to.
+	useProgramGlobals(t)
 	e, cookie := signedInEnv(t)
+	useConfigFile(t, e, "")
+	t.Cleanup(e.host.Settle)
 	const policy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'"
 	check := func(what string, w *httptest.ResponseRecorder, secure bool) {
 		t.Helper()
