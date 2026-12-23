@@ -84,7 +84,7 @@ func RunProgram(parent context.Context, interactive bool, replayFile string) int
 		return config.ExitConfig
 	}
 	// Only the flag and the variable (asked) may stop the start over their port.
-	host := NewHost(HostOptions{Listen: listen, ProfilePort: profilePort, ProfilePortRequired: asked, Interactive: interactive})
+	host := NewHost(HostOptions{Listen: listen, ProfilePort: profilePort, ProfilePortRequired: asked, Interactive: interactive, FileListen: fileListen, FileProfilePort: fileProfilePort})
 	// Before Serve, which may have started the profiler when the bind fails.
 	defer host.Close()
 	if err := host.Serve(); err != nil {
