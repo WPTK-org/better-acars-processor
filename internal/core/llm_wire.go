@@ -49,6 +49,12 @@ func (e LLMEndpoint) wire() wireFormat {
 	if e.Provider == "bedrock" && e.API == "" && e.bedrockAPI() == apiConverse {
 		return converse{}
 	}
+	if e.cloudClaude() {
+		if e.Provider == "vertex" {
+			return messagesWire{address: vertexClaudeURL, bodyVersion: vertexAnthropicVersion}
+		}
+		return messagesWire{}
+	}
 	if wire, ok := llmAPIs[cmp.Or(e.API, llmProviders[e.Provider].api)]; ok {
 		return wire
 	}

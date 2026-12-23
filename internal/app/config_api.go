@@ -3,7 +3,10 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"io"
+	"io/fs"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -11,12 +14,34 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
+// configReadLimit is the most of the config file that is read: the draft may
+// not pass 1 MiB (the body limit), so a bigger file is not one this program
+// made.
+const configReadLimit = 4 << 20
+
 // registerConfigAPI adds the routes for the config views and the draft.
 func (h *Host) registerConfigAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/config", h.serveConfig)
 	mux.HandleFunc("POST /api/draft/ops", h.serveDraftOps)
 	mux.HandleFunc("DELETE /api/draft", h.serveDraftDelete)
 	mux.HandleFunc("POST /api/draft/check", h.serveDraftCheck)
+}
+
+// savedConfig is the text of the config file as it is now, empty when there is
+// none.
+func savedConfig() ([]byte, error) {
+	f, err := os.Open(core.ConfigFilePath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, configReadLimit+1))
+	if err == nil && len(data) > configReadLimit {
+		err = errors.New("too large")
+	}
+	return data, err
 }
 
 // serveConfig answers GET /api/config: the config as written, as it loads and

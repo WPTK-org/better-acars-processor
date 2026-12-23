@@ -38,7 +38,7 @@ Whatever signs in needs the **Vertex AI User** role
 ```
 
 - `Model` is `publisher/model`. A name that starts `gemini-` gets `google/`
-  added. Claude models on Vertex AI are not supported yet.
+  added. For [Claude models](#claude-models), it is the model's id.
 - `Location` is `global` when unset. `us` and `eu` keep processing in the United
   States or the European Union. Not every model is in every location.
 - `Project` can be left out if `GOOGLE_CLOUD_PROJECT` is set, the credentials
@@ -47,6 +47,47 @@ Whatever signs in needs the **Vertex AI User** role
   uses application default credentials.
 
 Then choose how to sign in.
+
+### Claude models
+
+Claude on Vertex AI is asked with Anthropic's Messages API, at the model's
+[`rawPredict` address](https://platform.claude.com/docs/en/build-with-claude/claude-on-vertex-ai),
+with the same Google sign-ins.
+
+```yaml
+      LLM:
+        Provider: vertex
+        Model: claude-sonnet-5-6     # or anthropic/claude-sonnet-5-6
+        MaxOutputTokens: 4000        # thinking counts against it
+        Timeout: 30
+        MessageTextLeavesThisMachine: true
+        UserPrompt: Is a person writing about a problem on board?
+        Google:
+          Project: PROJECT_ID
+          Location: global           # or us or eu
+```
+
+Before the first request:
+
+1. Enable the model in
+   [Model Garden](https://console.cloud.google.com/vertex-ai/model-garden).
+2. Allow structured outputs. Every request uses them, and Google's
+   [organization policy](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/partner-models/claude/structured-outputs)
+   `constraints/vertexai.allowedPartnerModelFeatures` blocks them until it
+   allows `structured_outputs`.
+3. Some models want more, such as data sharing turned on for Claude Opus 5.6.
+   The model's card says so.
+
+Then:
+
+- Use a model of version 4.5 or later: older ones have no structured outputs.
+  Older ids carry their date after `@`, such as `claude-haiku-4-5@20251001`.
+- Regional locations such as `us-east5` serve Claude Sonnet 4.6 and earlier
+  only. Use `global`, `us` or `eu` for newer models.
+- `Temperature` is not sent. `ReasoningEffort`, when set to more than `none`, is
+  sent as the effort; not every model takes one.
+- A `URL`, if you set one, stands for the part of the address before
+  `/publishers`.
 
 ## Signing in
 

@@ -82,3 +82,11 @@ func UseUsersCanRead(look func(dir string) bool) (restore func()) {
 
 // ConfigBlock is configBlock, for tests in app_test.
 var ConfigBlock = configBlock
+
+// SetLLMTestCap sets the longest a connection test from the web page may take,
+// and returns what puts it back.
+func SetLLMTestCap(d time.Duration) (restore func()) {
+	old := llmTestCap
+	llmTestCap = d
+	return func() { llmTestCap = old }
+}
