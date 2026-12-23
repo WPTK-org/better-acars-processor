@@ -143,3 +143,40 @@ test("a field says whether the running config writes it", () => {
   assert.equal(name.runningWritten, true);
   assert.equal(other.runningWritten, false);
 });
+
+test("a refused Revert leaves the field written, so clearing the box still sends an unset", () => {
+  const path = ["Steps", 0, "Send", "Webhook", "Name"];
+  const t = trackWrites(textField({ written: true, runningWritten: false }), labels);
+  const settle = t.revert(false);
+  assert.equal(t.written, true, "nothing changes while the request is on its way");
+  settle(false);
+  assert.equal(t.written, true);
+  assert.deepEqual(t.change("").ops, [{ op: "unset", path }]);
+});
+
+test("an acknowledged Revert makes the field written only when the running config writes it", () => {
+  const t = trackWrites(textField({ written: true, runningWritten: false }), labels);
+  t.revert(false)(true);
+  assert.equal(t.written, false);
+  assert.deepEqual(t.change("").ops, []);
+});
+
+test("a value shown again from the queue is not written, yet clearing the box takes it back", () => {
+  const path = ["Steps", 0, "Send", "Webhook", "Name"];
+  const t = trackWrites(textField({ written: false }), labels);
+  t.pending();
+  assert.equal(t.written, false, "the draft does not have the value");
+  assert.deepEqual(t.change("").ops, [{ op: "unset", path }]);
+  assert.deepEqual(t.change("").ops, [], "the mark is used once");
+});
+
+test("a number in a summary shows every digit that was typed", () => {
+  const show = (v) => valueText(labels, "BuiltinFilter", "Share", { type: "number" }, v);
+  assert.equal(show(0.0004), "0.0004");
+  assert.equal(show(0.12345), "0.12345");
+  assert.equal(show(136.9625), "136.9625");
+  assert.equal(show(100000), "100,000");
+  assert.equal(show(1234567.5), "1,234,567.5");
+  assert.equal(show(-1234.0625), "-1,234.0625");
+  assert.equal(show(0.0000001), "0.0000001");
+});

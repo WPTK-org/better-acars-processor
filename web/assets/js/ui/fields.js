@@ -157,8 +157,7 @@ function simpleField(f, o) {
   }
   // The setting is not written any more unless the running config writes it: the next change must not unset what is not there.
   function revert(btn) {
-    tracker.reverted(f.runningWritten);
-    emit(btn, "bap:revert", { field: f });
+    emit(btn, "bap:revert", { field: f, settled: tracker.revert(f.runningWritten) });
   }
   function reset() {
     setControl(f.default);
@@ -314,7 +313,7 @@ function simpleField(f, o) {
     wrap.preset = (v) => {
       setControl(v);
       current = v;
-      tracker.wrote([{ op: "set", path: f.path, value: v }]);
+      tracker.pending();
       refreshNote();
       setLines();
     };
@@ -389,7 +388,7 @@ function checksField(f, o) {
     fs.toggleAttribute("data-off", !!off);
   };
   if (f.changed && f.hasRunning && !o.readonly && !o.disabled) {
-    fs.append(h("p", { class: "ui-running" }, h("span", null, h("span", { class: "muted" }, say(o.labels, "running") + " "), showValue(f, f.running)), h("button", { type: "button", class: "btn btn-quiet ui-keep-on", onclick: (e) => (tracker.reverted(f.runningWritten), emit(e.currentTarget, "bap:revert", { field: f })) }, icon("undo"), say(o.labels, "revert"), vh(" " + f.label))));
+    fs.append(h("p", { class: "ui-running" }, h("span", null, h("span", { class: "muted" }, say(o.labels, "running") + " "), showValue(f, f.running)), h("button", { type: "button", class: "btn btn-quiet ui-keep-on", onclick: (e) => emit(e.currentTarget, "bap:revert", { field: f, settled: tracker.revert(f.runningWritten) }) }, icon("undo"), say(o.labels, "revert"), vh(" " + f.label))));
   }
   if (o.register) o.register(fs, f);
   return fs;

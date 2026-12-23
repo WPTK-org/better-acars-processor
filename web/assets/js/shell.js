@@ -184,7 +184,7 @@ function notice(critical, title, lines, action) {
 
 /**
  * What the page's banner says, as plain data, or null when there is nothing to say. The banner is drawn once for each
- * distinct answer, so it is not rebuilt (and "Try now" does not lose focus) every time the store notifies.
+ * distinct answer, so it is not rebuilt (and its button does not lose focus) every time the store notifies.
  */
 export function bannerModel(c, state, words = null) {
   if (c.offline) {
@@ -192,14 +192,16 @@ export function bannerModel(c, state, words = null) {
     // The last good status is what the page is showing: say when it was.
     const known = state.status && state.knownAt ? bapTime(state.knownAt, state.status.timezone, "full") : "";
     if (known) lines.push("Showing what was known at " + known + ".");
-    return { kind: "offline", title: "The program is not answering", lines };
+    // The page tries again by itself, so the button asks at once: "Try now".
+    return { kind: "offline", title: "The program is not answering", lines, action: (((words && words.errors) || {}).tryNow) || "Try now" };
   }
   if (c.refused) {
     // The words are labels.json's. Without them (that fetch can be refused too) the program's own sentence stands in.
     const e = (words && words.errors) || {};
     const blocked = state.error.status === 421;
     const line = (blocked ? e.host : e.refused) || state.error.message;
-    return { kind: "refused", title: e.refusedTitle || "The page cannot start", lines: [line] };
+    // The sentence says "Try again", and nothing tries by itself: the button reads the same.
+    return { kind: "refused", title: e.refusedTitle || "The page cannot start", lines: [line], action: e.tryAgain || "Try again" };
   }
   if (c.norestart && state.status) {
     const run = state.status.run || {};
@@ -217,7 +219,7 @@ export function bannerModel(c, state, words = null) {
 function renderBanner(model, tryNow) {
   if (!model) return null;
   if (model.kind === "offline" || model.kind === "refused") {
-    return notice(true, model.title, model.lines, h("button", { type: "button", class: "btn", onclick: tryNow }, "Try now"));
+    return notice(true, model.title, model.lines, h("button", { type: "button", class: "btn", onclick: tryNow }, model.action));
   }
   const log = model.log.length ? [h("div", null, model.log.map((line) => h("p", { class: "ui-key" }, line)))] : model.lines;
   return notice(true, model.title, log);

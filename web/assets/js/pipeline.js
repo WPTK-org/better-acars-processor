@@ -11,6 +11,7 @@ import { heldProblems } from "./draftmodel.js";
 import { becauseOf } from "./format.js";
 import { newStepValue, same, stepsView } from "./model.js";
 import { createWriter } from "./opqueue.js";
+import { createPress } from "./press.js";
 import { ready } from "./shell.js";
 import { conditions, fill, loadLabels } from "./store.js";
 import { announce, backButton, empty, h, isPhone, notice, plural, setParams, skeletonRows, skeletonText } from "./ui/core.js";
@@ -214,8 +215,17 @@ function onRevert(e) {
   unmark(fieldErrors, step, f.path);
   unmark(held, step, f.path);
   bar.refresh();
-  writer.edit([{ op: "revert", path: f.path }], { step, immediate: true });
-  writer.flush().then(redrawEditor);
+  // The field counts as reverted once the program has taken the request; a refused one leaves it as it was.
+  const settled = typeof e.detail.settled === "function" ? e.detail.settled : () => {};
+  if (!writer.edit([{ op: "revert", path: f.path }], { step, immediate: true })) {
+    settled(false);
+    writer.flush().then(redrawEditor);
+    return;
+  }
+  writer.flush().then((ok) => {
+    settled(ok);
+    redrawEditor();
+  });
 }
 
 function onSecret(e) {
@@ -304,25 +314,14 @@ function selected() {
   return view.byId[sel] || null;
 }
 
-let pressing = false; // a pointer is down: a button drawn again now would be gone before the click lands
-let drawAfterPress = false;
-function endPress() {
-  pressing = false;
-  if (drawAfterPress) {
-    drawAfterPress = false;
-    setTimeout(() => !pressing && ui && redrawEditor(), 0); // after the click that the press makes
-  }
-}
-globalThis.addEventListener("pointerdown", () => (pressing = true), true);
-// The press also ends when the pointer is released outside the window, or the person goes on with the keyboard or leaves.
-for (const name of ["pointerup", "pointercancel", "keydown"]) globalThis.addEventListener(name, endPress, true);
-globalThis.addEventListener("blur", endPress);
-document.addEventListener("visibilitychange", endPress);
+// A pointer is down: a button drawn again now would be gone before the click lands (rules and tests in press.js).
+const press = createPress();
+press.attach(globalThis, document);
 
 function redrawEditor() {
   if (!ui) return;
-  if (pressing) {
-    drawAfterPress = true;
+  if (press.active) {
+    press.whenIdle(() => ui && redrawEditor());
     return;
   }
   stale = false;

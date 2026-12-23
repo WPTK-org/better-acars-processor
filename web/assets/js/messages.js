@@ -4,12 +4,12 @@
 // Radio text, tails and flights reach the page only through textContent.
 
 import { api } from "./api.js";
-import { matches, messagesView, outcomeOptions, recordRow, stepTables, upsert, RECENT_CAP, differs } from "./model.js";
+import { matches, messagesView, outcomeOptions, recordRow, sameTables, stepTables, upsert, RECENT_CAP, differs } from "./model.js";
 import { createLoader } from "./messagesload.js";
 import { ready } from "./shell.js";
 import { loadLabels, sourcesSentence } from "./store.js";
 import { announce, backButton, empty, filterCount, h, isPhone, notice, num, pager, removeKeepingFocus, selectRow, setParams, setZone, skeletonRows, skeletonText, table, timeEl, word, mk } from "./ui/core.js";
-import { aircraft, changeMark, firstLine, messageHead, outcomeMark, setStepTables, strip, traces } from "./ui/message.js";
+import { aircraft, changeMark, firstLine, messageHead, outcomeMark, setStepTables, stepTablesNow, strip, traces } from "./ui/message.js";
 
 const PAGE_SIZE = 50;
 const WAIT_MS = 1000;
@@ -479,9 +479,12 @@ store.on("draft", (data) => {
     const mine = ++draftRead;
     const tables = await readTables();
     if (mine !== draftRead || !ui) return;
+    const changed = !sameTables(stepTablesNow(), tables);
     setStepTables(tables);
     renderList();
-    renderDetail();
+    // The open panel is drawn again only when a title or a place it shows changed: a person reading a trace keeps the
+    // scroll, the selection and the focus while the draft changes in another tab.
+    if (changed) renderDetail();
   }, DRAFT_WAIT_MS);
 });
 
