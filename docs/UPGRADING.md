@@ -236,7 +236,7 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
   each message carries its trace.
 - Apply restarts the pipeline. The counters, the duplicate and cooldown memory
   start again, and lines that arrive by UDP during the restart are lost. Apply,
-  Restore and Reload in the interface refuse while delayed sends wait, unless
+  Restore and Load the file on disk in the interface refuse while delayed sends wait, unless
   you confirm: the waiting sends are dropped and logged. `SIGHUP` (Linux and
   macOS) reloads the file and drops them without asking.
 - With the server on, a config that fails its check no longer exits 78. The
@@ -270,12 +270,11 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
 - Recording is off unless `Recording.KeepMegabytes` is above 0. When on, the
   `recording` folder beside the config file holds the unredacted lines. See
   [legal.md](legal.md).
-- A setting that names a file may not name one of the program's own files: the
-  config file, `config.draft.yaml`, `config.previous.yaml`, `auth.json`,
-  `setup-code.txt`, the `recording` folder and what is in it, or the sign-in
-  token file and its lock. A config that does stops loading, with a line that
-  names the setting: choose another file. A watchlist whose `CacheFile` and
-  `URL` together give the name of one of them is refused the same way.
+- A setting that names a file may not name one of the program's own files (the
+  list is in [Secrets and files](configuration.md#secrets-and-files)). A config
+  that does stops loading, with a line that names the setting: choose another
+  file. A watchlist whose `CacheFile` and `URL` together give the name of one
+  of them is refused the same way.
 - Going back to an older program: it ignores the new files (`auth.json`,
   `config.draft.yaml`, `config.previous.yaml`, `setup-code.txt` and
   `recording/`), and its `/api/messages` has no login on loopback.

@@ -55,10 +55,13 @@ There are four pages:
   settings that can only be changed at start, and [Login and
   access](#login-and-access).
 
-### Drafts, Apply, Restore and Reload
+### Drafts, Apply and Restore
 
 Your edits are not live. Each one goes into a **draft**, kept beside the config
-as `config.draft.yaml`, and the draft bar counts them. Every edit is checked
+file and named after it: `config.draft.yaml` for `config.yaml`, or
+`prod.draft.yaml` for `-c prod.yaml`. The previous config (see Apply) is named
+the same way, `config.previous.yaml` or `prod.previous.yaml`; these docs use
+the first names. The draft bar counts the edits. Every edit is checked
 before it is kept, with the same check as `-check`; one that would leave the
 draft invalid is refused and changes nothing. **Review changes** lists what
 differs from the running config. A secret that changed shows only that it did.
@@ -88,17 +91,18 @@ start, and nothing starts the old config by itself. **Restore previous** swaps
 be undone. Like Apply, it refuses while delayed sends wait, and offers **Restore
 anyway**.
 
-**Reload** reads `config.yaml` from disk and restarts the pipeline with it,
-without writing a file. Use it after editing the file by hand. Like Apply, it
-refuses while delayed sends wait, and **Reload anyway** drops them and says so in
-the log. On Linux and macOS, `SIGHUP` does the same, but there is nobody to ask:
-it drops the waiting sends and logs how many. Windows has no `SIGHUP`, so there
-Reload is the button.
+**Load the file on disk** reads `config.yaml` again and restarts the pipeline
+with it, without writing a file. Use it after editing the file by hand. The draft
+bar offers it when the file changed since the program read it, and after a start
+that failed. Like Apply, it refuses while delayed sends wait, and **Reload
+anyway** drops them and says so in the log. On Linux and macOS, `SIGHUP` does the
+same, but there is nobody to ask: it drops the waiting sends and logs how many.
+Windows has no `SIGHUP`, so there the button is the way.
 
 The interface cannot edit when the config is read from standard input (`-i`),
 when `config.yaml` is a symbolic link or a mount of its own, or when the
-config's folder cannot be written. The page says which, and Reload still works
-where it writes nothing. If your config folder is a read-only mount, keep the
+config's folder cannot be written. The page says which, and loading the file on
+disk still works, since it writes nothing. If your config folder is a read-only mount, keep the
 config where the program may write beside it, or edit the file by hand.
 
 ### Secrets and files
@@ -110,11 +114,13 @@ such as a new webhook URL or host, the interface asks for the secret again
 instead of sending the old one there, and does not save the change until you
 have.
 
-A setting that names a file cannot name one of the program's own files: the
-config file with its draft and previous copy, `auth.json`, `setup-code.txt`, the
-`recording` folder and what is in it, and the sign-in token file and its lock.
-This holds whether the program reads the file or writes it, so a setting cannot
-be aimed at the login. A config that does it is an error when you check it with
+A setting that names a file cannot name one of the program's
+own files: the config file, its draft and its previous copy, `auth.json`,
+`setup-code.txt`, the `recording` folder and everything in it, the sign-in token
+file (`signin.json`) and its lock, and the temporary files the program writes
+beside these while it saves them and the probe files (`.bap-probe-...`) it uses to
+test that a folder can be written. This holds whether the program reads the file
+or writes it, so a setting cannot be aimed at the login. A config that does it is an error when you check it with
 `-check` or when the program loads it, and the interface refuses the edit. A
 watchlist's `CacheFile` and `URL` together make the name of the list it
 downloads, and that name is held to the same rule.
@@ -128,16 +134,17 @@ that file the same way, or the edit comes with the password.
 
 `Recording.KeepMegabytes` ("Recording size (MB)" in the interface) is how much of
 the raw lines received the program may keep on disk, in megabytes. It is `0`,
-which is off, unless you raise it; the most is `2000`. Recording is off by default because it keeps the **unredacted**
-text of every message: see [legal.md](legal.md) before turning it on. Redaction
-does not apply to it.
+which is off, unless you raise it; the most is `2000`. Recording is off by
+default because it keeps the **unredacted** text of every message: see
+[legal.md](legal.md) before turning it on. Redaction does not apply to it.
 
 The lines are kept in the `recording` folder beside the config file, in pairs of
 files that close at 8 MiB (or a quarter of the cap, when that is smaller). When
 the cap is reached the oldest pair is deleted. The folder is private to the
-program's account (mode `0700`, or an access list on Windows). Recording stops, and the page says why, when the folder or
-the disk cannot be written or less than 1 GiB is free, and it tries again every
-10 seconds. A dry run and standard input are not recorded.
+program's account (mode `0700`, or an access list on Windows). Recording stops,
+and the page says why, when the folder or the disk cannot be written or less than
+1 GiB is free, and it tries again every 10 seconds. A dry run and standard input
+are not recorded.
 
 A replay runs the lines of the recording through the running config and the
 draft and compares the two. Each runs in a sandboxed child process of the
@@ -202,7 +209,7 @@ The config file is the one `-c` names, or else `$ACARS_PROCESSOR_CONFIG`, or els
 | `-version` | Print the version |
 
 On Linux and macOS a `SIGHUP` makes the program read the config file again and
-restart on it, as the web interface's Reload does; it no longer ends the
+restart on it, as **Load the file on disk** does; it no longer ends the
 program. Messages that are waiting out a send delay are dropped by that restart,
 since nobody is there to be asked.
 

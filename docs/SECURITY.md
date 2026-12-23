@@ -72,18 +72,16 @@ device path (`\\server\share`, `\\?\`) is refused, because opening one makes
 Windows sign in to that server. A secret is not sent to another address when the
 address it goes to changes: the interface asks for the secret again.
 
-**The program's own files** are never a path setting. No setting that names a
-file may name, or lie under, the config file, its draft and previous copy,
-`auth.json`, `setup-code.txt`, the `recording` folder and what is in it, the
-sign-in token file and its lock, or the temporary and probe files the program
-makes beside them. Otherwise whoever can edit the config could aim a setting at
-the login and replace it. The check follows links and a hard link to one of these
-files, and on Windows and macOS ignores case. A config that breaks this is an
-error when it is checked or loaded, and the interface refuses the edit. A setting
-that would make the program write to a file that exists already (a JSON Lines
-file, the database file, a watchlist's downloaded list) is refused too, unless
-the running config already writes to that file in the same way or the request
-carries the password.
+**The program's own files** are never a path setting: no setting that names a file
+may name the config file, its draft, `auth.json`, the recording and the other files
+that [Secrets and files](configuration.md#secrets-and-files) lists, or lie under
+them. Otherwise whoever can edit the config could aim a setting at the login and
+replace it. The check follows links and hard links, and on Windows and macOS
+ignores case. A config that breaks this is an error when it is checked or
+loaded, and the interface refuses the edit. A setting that would make the
+program write to a file that exists already (a JSON Lines file, the database
+file, a watchlist's downloaded list) is refused too, unless the running config
+already writes to that file in the same way or the request carries the password.
 
 **Where things are kept.** The password is a salted PBKDF2-SHA-256 hash in
 `auth.json` beside the config, with the allowed host names, the trusted proxies

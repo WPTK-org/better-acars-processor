@@ -74,9 +74,10 @@ A client that gives five wrong setup codes is refused at the setup page for
 about six hours. The program keeps that in memory, so stopping and starting it
 clears the refusal, and makes a new setup code too. A request from the machine
 itself (a loopback address, with no proxy header) is not refused this way, but
-wrong tries from it are still slowed down. In Docker the program sees the bridge
-gateway, not the machine, so no request counts as the machine itself: restart
-the container if you are refused.
+wrong tries from it are still slowed down. With a published port, as in the
+examples, Docker makes the program see its own gateway address instead, so no
+request counts as the machine itself: restart the container if you are refused.
+With host networking a request from the machine does come from loopback.
 
 **Plain `http` on a LAN sends your password in the clear**, and anyone on the
 network can read the session cookie. Use it only where you trust the network, or

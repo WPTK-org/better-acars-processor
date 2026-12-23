@@ -129,20 +129,25 @@ interface keeps `config.draft.yaml`, `config.previous.yaml`, `auth.json`,
 interface](#the-web-interface)).
 
 The order matters. `icacls` fails on a folder that does not exist yet, so make
-`config` and move `config.yaml` into it before the `grant` on it. The first
-`grant` on `$dir` passes down to the folders in it, new and old, so the other
-two lines add the right to write on top of the right to read. The service's
-`-c` has to name the moved file, and `sc.exe config` can change that in the
-same command that changes the account (it replaces the whole `binPath`):
+`config` and move `config.yaml` into it before the `grant` on it. After step 3
+(which ran `icacls /reset /T`, so every folder in it inherits from `$dir`), the
+first `grant` on `$dir` passes down to the folders in it, new and old, so the
+other two lines add the right to write on top of the right to read. The service's
+`-c` has to name the moved file. `sc.exe` is quoting-sensitive for that, so set
+the command line in the registry instead, with the service stopped, as one
+single-quoted string (this keeps the inner quotes in Windows PowerShell 5.1 and in
+PowerShell 7, and paths with spaces):
 
 ```powershell
+Stop-Service better-acars-processor
 New-Item -ItemType Directory "$dir\config"
 Move-Item "$dir\config.yaml" "$dir\config\config.yaml"
 icacls $dir /grant "*S-1-5-19:(OI)(CI)RX"
 icacls "$dir\data" /grant "*S-1-5-19:(OI)(CI)M"
 icacls "$dir\config" /grant "*S-1-5-19:(OI)(CI)M"
-sc.exe config better-acars-processor obj= "NT AUTHORITY\LocalService" binPath= '"C:\better-acars-processor\better-acars-processor.exe" -c "C:\better-acars-processor\config\config.yaml" -log "C:\better-acars-processor\data\better-acars-processor.log"'
-Restart-Service better-acars-processor
+sc.exe config better-acars-processor obj= "NT AUTHORITY\LocalService"
+Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\better-acars-processor' -Name ImagePath -Value '"C:\better-acars-processor\better-acars-processor.exe" -c "C:\better-acars-processor\config\config.yaml" -log "C:\better-acars-processor\data\better-acars-processor.log"'
+Start-Service better-acars-processor
 ```
 
 Everything else, including the program, stays read only for the service. An

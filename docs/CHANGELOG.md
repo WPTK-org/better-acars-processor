@@ -126,8 +126,8 @@ All notable changes to this project are recorded here. The format follows
   and all-or-nothing, and the interface shows what changed from the running
   config. An edit changes only the lines it must: comments, blank lines,
   `${NAME}` and `file:` values stay.
-- A draft bar with Review changes, Apply draft, Restore previous and Reload. They
-  restart the pipeline in place and keep the program answering. The old config is
+- A draft bar with Review changes, Apply draft, Restore previous and Load the
+  file on disk. They restart the pipeline in place and keep the program answering. The old config is
   kept as `config.previous.yaml`. While delayed sends wait they ask before
   dropping them, and the bar says in words when a draft cannot be applied. On
   Linux and macOS, `SIGHUP` reloads the config file and drops waiting sends.
@@ -164,11 +164,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
-- A setting that names a file can no longer name one of the program's own files
-  (the config file and its copies, `auth.json`, `setup-code.txt`, the recording
-  folder and the sign-in token files). A config that does is an error when it is
-  checked or loaded. See [UPGRADING.md](UPGRADING.md).
-- `-replay` includes blocks held for their longest copy.
+- A setting that names a file can no longer name one of the program's own files.
+  A config that does is an error when it is checked or loaded. See
+  [UPGRADING.md](UPGRADING.md).
 - `schema.json` states the limit of `PreviousMessageSimilarity.Similarity`:
   above 0, at most 1.
 - A message sent by a ground station now has `From` set to `Ground station`
