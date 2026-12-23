@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"path/filepath"
@@ -31,6 +32,33 @@ var SignInEndpoints = signin.Public()
 // geminiSignInWire speaks Gemini's native API, the only one Google documents for
 // OAuth. Until a build sets it, gemini cannot be asked with a sign-in.
 var geminiSignInWire wireFormat
+
+// The one host each sign-in's key or token is sent to, over https.
+var signInHosts = map[string]string{
+	"openrouter": "openrouter.ai",
+	"openai":     "api.openai.com",
+	"gemini":     "generativelanguage.googleapis.com",
+}
+
+// signInTestHost is a mock service a test may send a made-up token to instead.
+// Only tests set it.
+var signInTestHost string
+
+// boundSignIn signs only what goes to the sign-in's own service, whatever
+// address the request was built from.
+type boundSignIn struct {
+	llmauth.Authorizer
+	host string
+}
+
+func (b boundSignIn) Authorize(ctx context.Context, req *http.Request, body []byte) error {
+	to := req.URL
+	own := to.Scheme == "https" && to.Hostname() == b.host && (to.Port() == "" || to.Port() == "443")
+	if !own && (signInTestHost == "" || to.Host != signInTestHost) {
+		return errors.New("a browser sign-in is only sent to its own service: remove URL")
+	}
+	return b.Authorizer.Authorize(ctx, req, body)
+}
 
 // SignInName is the name -llm-signin takes for the Provider, empty when it has
 // no sign-in.
@@ -89,7 +117,7 @@ func init() {
 				return nil, checkSignIn(e)
 			}
 			source := signInManager(client).Source(name, e.SignIn.ClientID, e.SignIn.ClientSecret)
-			return llmauth.New(llmauth.Bearer, source), nil
+			return boundSignIn{llmauth.New(llmauth.Bearer, source), signInHosts[e.Provider]}, nil
 		},
 	}
 }

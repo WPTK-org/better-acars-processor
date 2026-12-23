@@ -182,3 +182,41 @@ func TestOpenRouterSignInKeyIsSent(t *testing.T) {
 		t.Errorf("sent %q", got)
 	}
 }
+
+// A sign-in's key or token goes to its own service over https and nowhere else,
+// a URL left over from the default config included.
+func TestSignInTokenStaysWithItsService(t *testing.T) {
+	testutil.LLMEnv(t, core.LLMSettings{})
+	signedIn(t, `{"openrouter":{"key":"made-up-key"},`+chatGPTSignedIn[1:])
+	other := testutil.FakeModel(t, `{"ok": true}`)
+	for provider, own := range map[string]string{"openrouter": "openrouter.ai", "openai": "api.openai.com"} {
+		e := chatGPTEndpoint()
+		e.Provider = provider
+		for _, url := range []string{"http://127.0.0.1:11434/v1", other.URL, "https://" + own + "/v1"} {
+			e.URL = url
+			err := core.TestLLMEndpoint(context.Background(), e)
+			if err == nil || !strings.Contains(err.Error(), "remove URL") {
+				t.Errorf("%s %s: %v", provider, url, err)
+			}
+			if _, err := core.SignInSends(e, url); err == nil {
+				t.Errorf("%s %s: signed", provider, url)
+			}
+		}
+		// Even if a request were built for another address.
+		e.URL = ""
+		for _, address := range []string{
+			"http://127.0.0.1:11434/v1", other.URL, "http://" + own + "/v1", "https://" + own + ".example.com/v1",
+			"https://" + own + ":8443/v1", "https://example.com/" + own,
+		} {
+			if header, err := core.SignInSends(e, address); err == nil || header.Get("Authorization") != "" {
+				t.Errorf("%s: signed for %s", provider, address)
+			}
+		}
+		if header, err := core.SignInSends(e, "https://"+own+"/v1"); err != nil || header.Get("Authorization") == "" {
+			t.Errorf("%s: not signed for its own service: %v", provider, err)
+		}
+	}
+	if len(other.All()) != 0 {
+		t.Errorf("%d requests reached another service", len(other.All()))
+	}
+}

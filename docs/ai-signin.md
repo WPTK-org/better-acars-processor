@@ -14,7 +14,9 @@ The set-up is the same for each:
 
 1. Sign in once: `better-acars-processor -c config.yaml -llm-signin openrouter`.
    Open the address it prints and allow the program.
-2. Set `Auth: signin` in the LLM block, and leave `URL` and `APIKey` out.
+2. Set `Auth: signin` in the LLM block, and leave `URL` and `APIKey` out. A
+   sign-in is only sent to the service's own `https` address: a config with any
+   `URL` is refused.
 3. Check it: `better-acars-processor -c config.yaml -llm-test` asks every
    configured model one made-up question and says which answer as asked. These
    are real requests, which may cost money or use up a plan's limit. They do not
