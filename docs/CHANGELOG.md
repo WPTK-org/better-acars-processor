@@ -23,6 +23,10 @@ All notable changes to this project are recorded here. The format follows
   OpenRouter, xAI, Meta and DeepSeek, with each one's address and parameters;
   `APIKeyFile`, a key or token read for every request; and `Auth`.
 - A busy or unreachable model service is tried again within `Timeout`.
+- Google Cloud for the LLM modules: `Provider: vertex` and `gemini` sign in with
+  application default credentials, a service account key or workload identity
+  federation (`Auth: adc` and a `Google` block), with Vertex AI's address built
+  from the project and location. See [docs/ai-google.md](ai-google.md).
 - Every message is marked plain language, translated or untranslated
   (`Translation`), with the translation in `TranslatedText`, from the Airframes
   decoder run inside the program.
