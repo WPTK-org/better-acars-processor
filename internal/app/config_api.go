@@ -31,7 +31,11 @@ func (h *Host) registerConfigAPI(mux *http.ServeMux) {
 // shortcut: this reads the file again, so it differs from what runs when the
 // file was changed after the start. The draft's pull request makes the Host
 // keep the bytes it started with and replaces this.
-func runningConfig() ([]byte, error) {
+func runningConfig() ([]byte, error) { return savedConfig() }
+
+// savedConfig is the text of the config file as it is now, empty when there is
+// none.
+func savedConfig() ([]byte, error) {
 	f, err := os.Open(core.ConfigFilePath)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil

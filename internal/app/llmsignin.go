@@ -39,9 +39,9 @@ func signInConfig(out io.Writer) {
 	}
 }
 
-// geminiClient is the OAuth client the config's gemini blocks name.
-func geminiClient() (id, secret string, err error) {
-	for _, block := range config.LLMBlocks(config.Active) {
+// geminiClient is the OAuth client the gemini blocks of c name.
+func geminiClient(c config.Config) (id, secret string, err error) {
+	for _, block := range config.LLMBlocks(c) {
 		e := block.Endpoint
 		if e.Provider != "gemini" || e.SignIn.ClientID == "" {
 			continue
@@ -79,7 +79,7 @@ func RunLLMSignIn(ctx context.Context, out io.Writer, in io.Reader, provider str
 		say("%s", chatGPTTerms)
 	case signin.Gemini:
 		var err error
-		if request.ClientID, request.ClientSecret, err = geminiClient(); err != nil {
+		if request.ClientID, request.ClientSecret, err = geminiClient(config.Active); err != nil {
 			return fail(err)
 		}
 	}
