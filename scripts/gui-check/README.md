@@ -76,6 +76,42 @@ writes `config.draft.yaml`, a typed address reaches the draft by itself, a missp
 with the program's own check lines, and a draft file the program cannot decode shows the draft banner with its lines.
 The form is audited in both themes and both sizes, where no option name may appear in the text.
 
+Check of the language model controls in the step form (`--only llm`): a program of its own over [testdata/gui/llm.yaml](../../testdata/gui/llm.yaml),
+whose first step is a filter that points at a small web server the check starts on 127.0.0.1. Which part is real and which is
+answered by the check:
+
+- Real: Test connection (a round trip from the program to that server; it answers `Connected.`, and with the server stopped the
+  program's own failure sentence), the program's limit of one test every 10 seconds (the wait is read from its 429), the draft
+  that turns the button off, and `GET /api/llm/signin`, from which the page learns which steps need a sign-in row.
+- Answered by the check, through Playwright routes, in the form `internal/app/llm_api_test.go` shows: `POST /api/llm/signin/start`,
+  `/finish`, `/api/llm/signout`, `GET /api/llm/signin/models`, and the `signedIn` and `pending` fields of the status. No real
+  provider can be reached from a check.
+
+It walks the dialog with the keyboard (focus in, Tab goes round the link, the box, Finish and Close and stays in, Escape closes
+and returns focus), each error beside the box, Start again (focus lands on the link in the new body), a ChatGPT sign-in that
+returns models as choices for the model field, an editor drawn again by a draft written in another tab while the dialog is open
+(the answer is still seen and focus lands on the row's button), a reload, Sign out (also one the service did not confirm), a model
+list that could not be read, a pending sign-in that reopens at step 2, one that has run out (a new one is started), and one that
+runs out while the dialog is open (Start again beside the line, Finish off). A failed test shows plain words with the program's own
+line as muted detail. The ChatGPT notice is a fixed sentence that names the setting by the label the form shows, never its key;
+the open ChatGPT dialog gets the same shared checks as the page, option names included. It proves that what is pasted is on no
+page, address, storage or console and left the page only in the finish requests. It also checks a Gemini step with no client
+(Sign in off, with the words), the refusals 409, 422 and 500 of the test route, a sign-in state that cannot be read (Try again,
+one request), a missing style file being caught, and editing being off: Test connection stays on, Sign in and Sign out stay
+off after the controls were drawn again (as every second of a test's wait does), and the bar's words are their description.
+The form's order is checked (Provider, Service address, Model, Sign in with, API key, Key file, Test connection, Protocol), and
+which groups of a language model step are drawn: none for the OpenAI-compatible step, Azure's after Azure was chosen (focus
+stays on the control that was changed), and one set through the YAML view stays drawn whatever the provider is. The OpenAI-compatible
+step is under 3,000 px tall on a phone, and no control loses its label or its description.
+
+The browser logs every answer of 400 and over to a request as a console error. Only the ones the check provokes on purpose are
+left out, by status and route (`PROVOKED` in `check.py`: 409, 422, 429 and 500 of `/api/llm/test`, 404 and 422 of
+`/api/llm/signin/finish`); any other, and any 404 under `/assets`, fails.
+
+Covered by the node tests only (`web/test/llmmodel.test.mjs`): the program not answering (button off), the readings of a failed
+test's line, a result that must not outlive an apply, two overlapping reads of the sign-in state, and the routes' timeouts. The program's side of the routes is covered by the Go tests only
+(`internal/app/llm_api_test.go`), not by this check.
+
 Check of the Settings page (`--only settings`): every group in order (This device, the program settings, Set at start,
 Login and access) in both themes and sizes; the owner's texts (owner names, partial messages, CPDLC acknowledgments,
 recording); the digest off with one reason while the database is off; the theme acting at once and staying out of the draft;
