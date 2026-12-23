@@ -108,7 +108,7 @@ func (e *authEnv) state(opts ...reqOpt) string {
 func sessionCookie(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
 	t.Helper()
 	for _, c := range w.Result().Cookies() {
-		if strings.HasSuffix(c.Name, "bap_session") && c.MaxAge >= 0 {
+		if strings.Contains(c.Name, "bap_session") && c.MaxAge >= 0 {
 			return c
 		}
 	}
@@ -466,7 +466,7 @@ func TestLogoutDeletesServerSide(t *testing.T) {
 	wantStatus(t, w, http.StatusNoContent)
 	cleared := false
 	for _, c := range w.Result().Cookies() {
-		cleared = cleared || strings.HasSuffix(c.Name, "bap_session") && c.MaxAge < 0
+		cleared = cleared || strings.Contains(c.Name, "bap_session") && c.MaxAge < 0
 	}
 	if !cleared {
 		t.Error("the cookie was not cleared")

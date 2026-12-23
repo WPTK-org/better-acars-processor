@@ -55,7 +55,7 @@ func signedGet(t *testing.T, host *app.Host, path string) *http.Request {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.AddCookie(host.TestSession())
+	req.AddCookie(host.TestSessionAt(host.Addr()))
 	return req
 }
 

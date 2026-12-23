@@ -232,7 +232,7 @@ func TestDraftChangedOnDiskIsNoticed(t *testing.T) {
 	t.Cleanup(func() { core.ConfigFilePath = old })
 	core.ConfigFilePath = filepath.Join(dir, "config.yaml")
 	host.SetRunning([]byte(draftConfig))
-	cookie := host.TestSession()
+	cookie := host.TestSessionAt(host.Addr())
 	events := openStream(t, host, cookie)
 	do := func(method, path, body string) string {
 		req, err := http.NewRequest(method, "http://"+host.Addr()+path, strings.NewReader(body))
@@ -323,7 +323,7 @@ func TestDraftRoutesAtOnce(t *testing.T) {
 	session := func() *http.Cookie {
 		sessions.Lock()
 		defer sessions.Unlock()
-		return host.TestSession()
+		return host.TestSessionAt(host.Addr())
 	}
 	do := func(cookie *http.Cookie, method, path, body, ifMatch string) (int, string) {
 		req, err := http.NewRequest(method, "http://"+host.Addr()+path, strings.NewReader(body))
