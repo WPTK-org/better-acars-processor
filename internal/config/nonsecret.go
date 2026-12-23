@@ -63,6 +63,7 @@ var nonSecret = lines(`
 	core.LLMGoogle.Project
 	core.LLMOpenAI.IdentityProviderID
 	core.LLMOpenAI.ServiceAccountID
+	core.LLMSignIn.ClientID
 	core.PublicationDelay.Delay
 	core.VDLM2ConnectionConfig.SelectedFields
 	filters.BuiltinFilter.ASSStatus

@@ -3353,7 +3353,8 @@
         },
         "ClientSecret": {
           "type": "string",
-          "description": "gemini only: that client's secret."
+          "description": "gemini only: that client's secret.",
+          "x-secret": true
         },
         "BackgroundUse": {
           "type": "boolean",
