@@ -23,6 +23,10 @@ All notable changes to this project are recorded here. The format follows
   OpenRouter, xAI, Meta and DeepSeek, with each one's address and parameters;
   `APIKeyFile`, a key or token read for every request; and `Auth`.
 - A busy or unreachable model service is tried again within `Timeout`.
+- Azure OpenAI and Microsoft Foundry: the `Azure` settings and Microsoft Entra
+  ID sign-in (client secret, certificate, managed identity, workload identity
+  and the default chain), government and China clouds, and clearer errors. See
+  [docs/ai-azure.md](ai-azure.md).
 - Every message is marked plain language, translated or untranslated
   (`Translation`), with the translation in `TranslatedText`, from the Airframes
   decoder run inside the program.

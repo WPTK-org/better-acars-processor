@@ -198,7 +198,7 @@ request is logged with a hint.
 | --- | --- | --- | --- |
 | (unset) | Ollama and other compatible services | required | Nothing |
 | `openai` | [OpenAI](https://developers.openai.com/api/docs/guides/reasoning) | `https://api.openai.com/v1` | Reasoning models need `Temperature: -1`, and `ReasoningEffort: low` if `none` is refused |
-| `azure` | Azure OpenAI | required, ending in `/openai/v1` | `Model` is the deployment's name. The key goes in the `api-key` header. Reasoning models as for `openai` |
+| `azure` | [Azure OpenAI and Foundry](ai-azure.md) | `URL` or `Azure.ResourceName` | `Model` is the deployment's name. The key goes in the `api-key` header, or sign in with Entra ID. Reasoning models as for `openai` |
 | `vertex` | Google Vertex AI | required | The key or token is sent as a bearer token |
 | `gemini` | [Gemini API](https://ai.google.dev/gemini-api/docs/openai) | `https://generativelanguage.googleapis.com/v1beta/openai` | `none` switches thinking off on 2.5 models; later ones need `ReasoningEffort: low` |
 | `bedrock` | Amazon Bedrock | required, ending in `/openai/v1` | Takes a Bedrock API key, for the models its OpenAI API serves |
@@ -208,7 +208,8 @@ request is logged with a hint.
 | `meta` | Meta | `https://api.meta.ai/v1` | No `reasoning_effort` unless you set it, and `none` is never sent |
 | `deepseek` | DeepSeek | `https://api.deepseek.com` | It takes no schema, so the schema is put in the instructions. `max_tokens` is sent |
 
-`azure`, `vertex` and `bedrock` sign in here with a key or a token file only.
+`vertex` and `bedrock` sign in here with a key or a token file only. For
+`azure`, see [Azure OpenAI and Microsoft Foundry](ai-azure.md).
 
 ## Keys and token files
 
@@ -227,7 +228,7 @@ relative path starts at the config file's folder. If the service refuses a key
 `Auth` says how to sign in. Unset sends the key if there is one. `apikey`
 requires one, `tokenfile` sends what `APIKeyFile` holds as a bearer token (this
 differs only for `azure`, whose keys go in their own header), and `none` sends
-nothing.
+nothing. The `azure-` values sign in to [Microsoft Entra ID](ai-azure.md).
 
 ## Reasoning models
 
