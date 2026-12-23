@@ -90,6 +90,16 @@ at step 2; it proves that what is pasted is on no page, address, storage or cons
 light and dark at 1280 and 390 px. The browser logs every 404, 422 and 429 answer to a request the page made on purpose as a
 console error; the check leaves those out and fails on any other.
 
+The editing checks (also `--only pipeline`) use programs of their own: the picker opens on Enter and Space and closes on
+Escape with focus back on its button; Move up keeps focus and says "Moved to step N of M"; Delete step puts focus on the
+next step, then on Add step; a row typed in keeps its text when a row is added; a reference typed into a box is answered
+with a refusal made by a route of the check (the made-up program does not make that answer) and shown in the page's
+words; a program stopped while a value is typed gives "Apply again" and keeps the value; a changed address on a step
+with a stored secret writes nothing until the secret is entered again; every module is added in turn (and every
+condition of the Conditions step) and its form is read for option names, a name and a described-by for each control and
+fieldsets for groups. The phone checks include 320 and 640 px with a form open, the phone Back round trip, deleting the
+only step, and no animation under `prefers-reduced-motion`.
+
 ### Adding a page
 
 Write `check_<page>(h)` in check.py, add it to `PAGE_CHECKS`, and describe it here. Inside it:

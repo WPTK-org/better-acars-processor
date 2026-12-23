@@ -32,6 +32,11 @@ type schemaFile struct {
 type moduleWords struct {
 	Label string `json:"label"`
 	About string `json:"about"`
+	Short string `json:"short"`
+}
+
+type dependsOn struct {
+	Key string `json:"key"`
 }
 
 type valueNote struct {
@@ -47,6 +52,14 @@ type labelsFile struct {
 	Reasons    map[string]string               `json:"reasons"`
 	Modules    map[string]moduleWords          `json:"modules"`
 	ValueNotes map[string]map[string]valueNote `json:"valueNotes"`
+	Hide       map[string][]string             `json:"hide"`
+	Order      map[string][]string             `json:"order"`
+	Last       []string                        `json:"last"`
+	DependsOn  map[string]dependsOn            `json:"dependsOn"`
+	Warnings   map[string]string               `json:"warnings"`
+	Nouns      map[string]string               `json:"nouns"`
+	MapLabels  map[string][]string             `json:"mapLabels"`
+	Aliases    map[string]map[string]string    `json:"aliases"`
 }
 
 func loadSchema(t *testing.T) schemaFile {
@@ -246,6 +259,117 @@ func TestOpenClawModelPatternAgreesWithTheProgram(t *testing.T) {
 		// With a Provider set, the program does not warn about the model name.
 		if warn := (core.LLMEndpoint{Provider: "openai", Model: "openclaw"}).EndpointWarning(); warn != "" {
 			t.Errorf("the program warns about a model name with a Provider set; the note's when-condition no longer matches")
+		}
+	}
+}
+
+// moduleDef is the definition a module of the step list is made of: "Send.Webhook", or "Redact" (its options sit in the step).
+func moduleDef(s schemaFile, key string) (schemaNode, bool) {
+	kind, module, found := strings.Cut(key, ".")
+	prop, ok := s.Defs["ProcessingStep"].Properties[kind]
+	if !ok {
+		return schemaNode{}, false
+	}
+	kd := s.Defs[strings.TrimPrefix(prop.Ref, "#/$defs/")]
+	if !found {
+		return kd, true
+	}
+	mp, ok := kd.Properties[module]
+	if !ok {
+		return schemaNode{}, false
+	}
+	return s.Defs[strings.TrimPrefix(mp.Ref, "#/$defs/")], true
+}
+
+// The tables of labels.json that are keyed by a setting or a module name a setting or a module that exists, so a rename
+// in the schema is a failing test and not a page that quietly loses its words.
+func TestLabelTablesNameWhatTheSchemaHas(t *testing.T) {
+	s, l := loadSchema(t), loadLabels(t)
+	all := settings(s)
+	for name, table := range map[string][]string{"warnings": keys(l.Warnings), "nouns": keys(l.Nouns), "mapLabels": keys(l.MapLabels), "valueNotes": keys(l.ValueNotes), "aliases": keys(l.Aliases), "dependsOn": keys(l.DependsOn)} {
+		for _, key := range table {
+			if _, ok := all[key]; !ok {
+				t.Errorf("labels.json %s names %s, which the schema does not have", name, key)
+			}
+		}
+	}
+	for table, byModule := range map[string]map[string][]string{"hide": l.Hide, "order": l.Order} {
+		for key, props := range byModule {
+			def, ok := moduleDef(s, key)
+			if !ok {
+				t.Errorf("labels.json %s names the module %s, which the schema does not have", table, key)
+				continue
+			}
+			for _, p := range props {
+				if _, ok := def.Properties[p]; !ok {
+					t.Errorf("labels.json %s of %s names %s, which the module does not have", table, key, p)
+				}
+			}
+		}
+	}
+	// "last" is for the Send modules: a name must belong to at least one of them.
+	for _, name := range l.Last {
+		found := false
+		for _, m := range s.Defs["ReceiverStep"].Modules {
+			if def, ok := moduleDef(s, "Send."+m); ok {
+				if _, has := def.Properties[name]; has {
+					found = true
+				}
+			}
+		}
+		if !found {
+			t.Errorf("labels.json last names %s, which no Send module has", name)
+		}
+	}
+	// A dependency is on a setting of the same definition, and every receiver with the unredacted switch has one.
+	for key, dep := range l.DependsOn {
+		def, _, _ := strings.Cut(key, ".")
+		if _, ok := s.Defs[def].Properties[dep.Key]; !ok {
+			t.Errorf("labels.json dependsOn %s depends on %s, which %s does not have", key, dep.Key, def)
+		}
+	}
+	for name, d := range s.Defs {
+		if _, ok := d.Properties["AllowUnredactedPublic"]; ok && l.DependsOn[name+".AllowUnredactedPublic"].Key == "" {
+			t.Errorf("labels.json dependsOn has nothing for %s.AllowUnredactedPublic", name)
+		}
+	}
+}
+
+func keys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+var placeholder = regexp.MustCompile(`\{(\w+)\}`)
+
+// A summary names the module's own settings, and every module has a short name for the trace.
+func TestSummaryPlaceholdersAndShortNames(t *testing.T) {
+	s, l := loadSchema(t), loadLabels(t)
+	for key, tpl := range l.Summary {
+		if !strings.Contains(key, ".") && key != "Redact" {
+			continue // a condition: its one placeholder is {value}
+		}
+		def, ok := moduleDef(s, key)
+		if !ok {
+			t.Errorf("labels.json has a summary for %s, which is not a module", key)
+			continue
+		}
+		for _, m := range placeholder.FindAllStringSubmatch(tpl, -1) {
+			if _, ok := def.Properties[m[1]]; !ok {
+				t.Errorf("the summary of %s uses {%s}, which the module does not have", key, m[1])
+			}
+		}
+	}
+	for key, w := range l.Modules {
+		if _, ok := moduleDef(s, key); !ok {
+			t.Errorf("labels.json has words for %s, which is not a module", key)
+		}
+		if w.Short == "" && key != "Redact" {
+			t.Errorf("labels.json has no short name for the module %s", key)
 		}
 	}
 }

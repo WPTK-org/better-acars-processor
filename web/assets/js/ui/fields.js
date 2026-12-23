@@ -9,11 +9,14 @@
 // Every sentence a person reads comes from labels.json or from the field's own words. Text goes in through
 // textContent only. A control carries its label, its hint, its note and its error in aria-describedby.
 
-import { isReference, isSecret, lines, opsForChange, rowFields, same, valueNote } from "../model.js";
+import { applyOpIn, isReference, isSecret, lines, mapDiff, pluralOf, rowFields, same, secretBox, trackWrites, valueNote } from "../model.js";
 import { emit, h, icon, uid, vh } from "./core.js";
+import { fill } from "../store.js";
 
 const cap = (t) => String(t).charAt(0).toUpperCase() + String(t).slice(1);
 const pathKey = (path) => JSON.stringify(path);
+/** A sentence of the form from labels.json (words). */
+const say = (labels, key, vars) => fill((labels && labels.words && labels.words[key]) || key, vars || {});
 
 /** A value as the "Running:" and "Default:" lines say it. */
 export function showValue(f, v) {
@@ -61,7 +64,7 @@ function describedBy(...ids) {
 
 function simpleField(f, o) {
   const id = uid("f");
-  const ids = { hint: id + "-h", err: id + "-e", warn: id + "-w", note: id + "-n" };
+  const ids = { hint: id + "-h", err: id + "-e", warn: id + "-w", note: id + "-n", demand: id + "-d" };
   const disabled = !!(o.disabled || o.readonly);
   const wrap = h("div", { class: "field ui-field", "data-key": f.key, "data-type": f.control, "data-path": pathKey(f.path) });
   let control = null;
@@ -70,10 +73,11 @@ function simpleField(f, o) {
   let lastInvalid = null;
   let current = f.value;
   let demanded = false;
+  const tracker = trackWrites(f, o.labels);
   let lines_ = { defaultEl: null, runningEl: null };
 
   const hint = h("p", { class: "hint", id: ids.hint, hidden: f.hint ? null : true }, f.hint || "");
-  const describe = (err) => describedBy(err ? ids.err : null, f.hint ? ids.hint : null, f.warning ? ids.warn : null, ids.note);
+  const describe = (err) => describedBy(err ? ids.err : null, f.hint ? ids.hint : null, f.warning ? ids.warn : null, demanded ? ids.demand : null, ids.note);
 
   function showError(msg) {
     if (!errEl) {
@@ -115,8 +119,8 @@ function simpleField(f, o) {
       lines_.defaultEl = h(
         "p",
         { class: "ui-running ui-default" },
-        h("span", null, h("span", { class: "muted" }, "Default: "), showValue(f, f.default)),
-        h("button", { type: "button", class: "btn btn-quiet ui-keep-on", onclick: reset }, icon("undo"), "Reset", vh(" " + f.label)),
+        h("span", null, h("span", { class: "muted" }, say(o.labels, "default") + " "), showValue(f, f.default)),
+        h("button", { type: "button", class: "btn btn-quiet ui-keep-on", onclick: reset }, icon("undo"), say(o.labels, "reset"), vh(" " + f.label)),
       );
       (lines_.runningEl ? lines_.runningEl.before(lines_.defaultEl) : wrap.append(lines_.defaultEl));
     } else if (!showDefault && lines_.defaultEl) {
@@ -139,8 +143,7 @@ function simpleField(f, o) {
   }
 
   // A typed value is checked, and only a valid one goes out as an op.
-  function typed(raw) {
-    const r = opsForChange(f, raw, o.labels);
+  function apply(r, raw, shown) {
     if (r.error) {
       lastInvalid = r.error;
       emit(wrap, "bap:invalid", { field: f, raw, error: r.error });
@@ -149,21 +152,20 @@ function simpleField(f, o) {
     }
     lastInvalid = null;
     if (showing) clearError();
-    current = r.value === undefined ? (f.control === "list" ? [] : f.control === "bool" ? false : "") : r.value;
+    current = shown;
     refreshNote();
     setLines();
-    emit(wrap, "bap:ops", { field: f, ops: r.ops, value: r.value });
+    emit(wrap, "bap:ops", { field: f, ops: r.ops, value: r.value, secret: demanded || undefined });
+  }
+  function typed(raw) {
+    // An address changed: what was stored is entered again, and a box not yet filled sends nothing.
+    if (demanded && (raw === "" || raw == null)) return;
+    const r = tracker.change(raw);
+    apply(r, raw, r.value === undefined ? (f.control === "list" ? [] : f.control === "bool" ? false : "") : r.value);
   }
   function reset() {
     setControl(f.default);
-    if (f.written) {
-      current = f.default;
-      lastInvalid = null;
-      if (showing) clearError();
-      refreshNote();
-      setLines();
-      emit(wrap, "bap:ops", { field: f, ops: [{ op: "unset", path: f.path }], value: undefined });
-    } else typed(f.default);
+    apply(tracker.reset(), f.default, f.default);
     if (control && !control.hidden) control.focus();
   }
 
@@ -212,36 +214,44 @@ function simpleField(f, o) {
 
   // A secret is typed here and never shown. Stored: "Set" (or its reference), with Replace; none stored: the empty
   // input at once. An empty input keeps what is stored. "Enter this again" replaces "Set" when the address changed.
+  // What is typed goes out once, when the box is left, and never while it is only part of a secret; emptying the box
+  // or Cancel takes back what went out: the stored value returns when there was one, else the setting is taken out.
   function secretControl() {
     const had = isSecret(f.value) || (typeof f.value === "string" && f.value !== "");
     const input = h("input", { class: "input mono", type: "password", value: "", autocomplete: "new-password", spellcheck: "false", ...common });
-    input.addEventListener("input", () => {
+    const box = secretBox(had, f.path);
+    function takeBack() {
+      const r = box.clear();
+      if (!r.takeBack) return;
+      current = f.value;
+      emit(wrap, "bap:secret", { field: f, filled: false, ops: r.ops });
+    }
+    input.addEventListener("change", () => {
       if (input.value === "") {
-        if (had && !demanded) {
-          lastInvalid = null;
-          emit(wrap, "bap:secret", { field: f, filled: false });
-        }
+        takeBack();
         return;
       }
       current = input.value;
-      emit(wrap, "bap:ops", { field: f, ops: [{ op: "set", path: f.path, value: input.value }], value: input.value, secret: true });
-      emit(wrap, "bap:secret", { field: f, filled: true });
+      const r = box.leave(input.value);
+      emit(wrap, "bap:ops", { field: f, ops: r.ops, value: r.value, secret: true });
     });
+    wrap.stored = () => had && !demanded && input.value === "";
     if (had) {
-      const stateText = h("span", { class: isReference(f.value) ? "ui-key" : null }, isSecret(f.value) ? "Set" : String(f.value));
-      const replace = disabled ? null : h("button", { type: "button", class: "btn btn-quiet", "aria-expanded": "false" }, "Replace", vh(" " + f.label));
-      const state = h("p", { class: "ui-secret-state" }, h("span", { class: "muted" }, "Stored: "), stateText, replace);
+      const stateText = h("span", { class: isReference(f.value) ? "ui-key" : null }, isSecret(f.value) ? say(o.labels, "set") : String(f.value));
+      const replace = disabled ? null : h("button", { type: "button", class: "btn btn-quiet", "aria-expanded": "false" }, say(o.labels, "replace"), vh(" " + f.label));
+      const stored = () => [h("span", { class: "muted" }, say(o.labels, "stored") + " "), stateText, replace];
+      const state = h("p", { class: "ui-secret-state" }, stored());
       input.hidden = true;
       if (replace) {
         replace.addEventListener("click", () => {
           const open = input.hidden;
           input.hidden = !open;
           replace.setAttribute("aria-expanded", String(open));
-          replace.replaceChildren(open ? "Cancel" : "Replace", vh(" " + f.label));
+          replace.replaceChildren(open ? say(o.labels, "cancel") : say(o.labels, "replace"), vh(" " + f.label));
           if (open) input.focus();
-          else if (input.value) {
+          else {
             input.value = "";
-            emit(wrap, "bap:secret", { field: f, filled: false });
+            takeBack();
           }
         });
       }
@@ -249,16 +259,19 @@ function simpleField(f, o) {
       wrap.demand = () => {
         // The address this secret goes to changed: the stored one stays out of it until it is entered again.
         demanded = true;
-        state.replaceChildren(h("span", { class: "ui-warn-line" }, icon("alert"), "Enter this again: the address changed."));
+        state.replaceChildren(h("span", { class: "ui-warn-line", id: ids.demand }, icon("alert"), say(o.labels, "enterAgain")));
         input.hidden = false;
+        input.setAttribute("aria-describedby", describe(false));
         wrap.setAttribute("data-demanded", "");
       };
       wrap.undemand = () => {
         demanded = false;
+        box.forget();
         wrap.removeAttribute("data-demanded");
-        state.replaceChildren(h("span", { class: "muted" }, "Stored: "), stateText, replace);
+        state.replaceChildren(...stored().filter(Boolean));
         input.hidden = true;
         input.value = "";
+        input.setAttribute("aria-describedby", describe(false));
       };
     }
     return input;
@@ -282,8 +295,8 @@ function simpleField(f, o) {
     lines_.runningEl = h(
       "p",
       { class: "ui-running" },
-      h("span", null, h("span", { class: "muted" }, "Running: "), showValue(f, f.running)),
-      o.disabled ? null : h("button", { type: "button", class: "btn btn-quiet ui-keep-on", onclick: (e) => emit(e.currentTarget, "bap:revert", { field: f }) }, icon("undo"), "Revert", vh(" " + f.label)),
+      h("span", null, h("span", { class: "muted" }, say(o.labels, "running") + " "), showValue(f, f.running)),
+      o.disabled ? null : h("button", { type: "button", class: "btn btn-quiet ui-keep-on", onclick: (e) => emit(e.currentTarget, "bap:revert", { field: f }) }, icon("undo"), say(o.labels, "revert"), vh(" " + f.label)),
     );
     wrap.append(lines_.runningEl);
   }
@@ -310,6 +323,28 @@ function simpleField(f, o) {
     for (const c of wrap.querySelectorAll("input, select, textarea, button:not(.ui-keep-on)")) c.disabled = !!(off || disabled);
     wrap.toggleAttribute("data-off", !!off);
   };
+  // A value read from an environment variable or a file is shown as it is written and can be replaced by a plain value.
+  // When the address it goes to changes, it has to be entered again, like a secret.
+  if ((f.control === "text" || f.control === "longtext") && isReference(f.value)) {
+    const warn = h("p", { class: "ui-warn-line", id: ids.demand }, icon("alert"), say(o.labels, "enterAgain"));
+    wrap.stored = () => !demanded && isReference(current);
+    wrap.demand = () => {
+      demanded = true;
+      control.value = "";
+      current = "";
+      control.before(warn);
+      control.setAttribute("aria-describedby", describe(showing));
+      wrap.setAttribute("data-demanded", "");
+    };
+    wrap.undemand = () => {
+      demanded = false;
+      control.value = String(f.value);
+      current = f.value;
+      warn.remove();
+      control.setAttribute("aria-describedby", describe(showing));
+      wrap.removeAttribute("data-demanded");
+    };
+  }
   if (o.register) o.register(wrap, f);
   return wrap;
 }
@@ -319,6 +354,7 @@ function checksField(f, o) {
   const hintId = id + "-h";
   const disabled = !!(o.disabled || o.readonly);
   const chosen = new Set(f.value || []);
+  const tracker = trackWrites(f, o.labels);
   const fs = h("fieldset", { class: "ui-fs field ui-field ui-checks", "data-key": f.key, "data-type": "checks", "data-path": pathKey(f.path), disabled: disabled || null, "aria-describedby": f.hint ? hintId : null }, h("legend", { class: "label" }, f.label));
   const boxes = h("div", { class: "ui-checks-list" });
   for (const opt of f.options) {
@@ -326,7 +362,7 @@ function checksField(f, o) {
     const input = h("input", { type: "checkbox", id: cid, value: opt.value, checked: chosen.has(opt.value) ? true : null });
     input.addEventListener("change", () => {
       const v = f.options.filter((x) => boxes.querySelector('input[value="' + CSS.escape(String(x.value)) + '"]').checked).map((x) => x.value);
-      const r = opsForChange(f, v, o.labels);
+      const r = tracker.change(v);
       emit(fs, "bap:ops", { field: f, ops: r.ops, value: r.value });
     });
     boxes.append(h("label", { class: "ui-check", for: cid }, input, h("span", null, opt.label)));
@@ -340,7 +376,7 @@ function checksField(f, o) {
     fs.toggleAttribute("data-off", !!off);
   };
   if (f.changed && f.hasRunning && !o.readonly && !o.disabled) {
-    fs.append(h("p", { class: "ui-running" }, h("span", null, h("span", { class: "muted" }, "Running: "), showValue(f, f.running)), h("button", { type: "button", class: "btn btn-quiet ui-keep-on", onclick: (e) => emit(e.currentTarget, "bap:revert", { field: f }) }, icon("undo"), "Revert", vh(" " + f.label))));
+    fs.append(h("p", { class: "ui-running" }, h("span", null, h("span", { class: "muted" }, say(o.labels, "running") + " "), showValue(f, f.running)), h("button", { type: "button", class: "btn btn-quiet ui-keep-on", onclick: (e) => emit(e.currentTarget, "bap:revert", { field: f }) }, icon("undo"), say(o.labels, "revert"), vh(" " + f.label))));
   }
   if (o.register) o.register(fs, f);
   return fs;
@@ -365,7 +401,8 @@ function groupField(f, o) {
 /**
  * A list of objects (rows of small forms) or a map of names to text (rows of two inputs). Each row has Delete and, in
  * a list, Move up and Move down: the single-pointer alternative to dragging. Every edit goes out as the ops that make
- * it: set on one setting of a row, insertItem, deleteItem, moveItem.
+ * it: set on one setting of a row, insertItem, deleteItem, moveItem. The rows are kept as the draft has them: an edit
+ * inside a row is written back to it, so a row drawn again shows what was typed.
  */
 function rowsField(f, o) {
   const id = uid("rows");
@@ -377,28 +414,61 @@ function rowsField(f, o) {
   if (f.hint) fs.append(h("p", { class: "hint", id: hintId }, f.hint));
   const list = h("div", { class: "ui-set-rows" });
   // A map keeps its rows here, so a row whose name is not typed yet can stay on the page without being in the draft.
-  let rows = isMap ? Object.entries(f.value && typeof f.value === "object" ? f.value : {}).map(([k, v]) => ({ k, v })) : (f.rows || []).map((r) => r);
-  const add = disabled ? null : h("button", { type: "button", class: "btn ui-set-add" }, icon("plus"), "Add " + noun);
+  const start = f.value && typeof f.value === "object" ? f.value : {};
+  let rows = isMap ? Object.entries(start).map(([k, v]) => ({ k, v })) : (f.rows || []).map((r) => JSON.parse(JSON.stringify(r)));
+  let sent = isMap ? Object.fromEntries(Object.entries(start).map(([k, v]) => [k, v == null ? "" : v])) : {};
+  let duplicates = [];
+  const add = disabled ? null : h("button", { type: "button", class: "btn ui-set-add" }, icon("plus"), say(o.labels, "addRow", { noun }));
 
-  const send = (ops) => emit(fs, "bap:ops", { field: f, ops });
+  const send = (ops) => {
+    if (ops.length) emit(fs, "bap:ops", { field: f, ops });
+  };
+  /** A map: the ops that make the draft hold what the rows say, and the error on a row that repeats a name. */
+  function reconcile() {
+    const r = mapDiff(f.path, sent, rows);
+    sent = r.sent;
+    duplicates = r.duplicates;
+    list.querySelectorAll(".ui-set-row").forEach((el, i) => markDuplicate(el, duplicates.includes(i)));
+    send(r.ops);
+  }
+  function markDuplicate(el, dup) {
+    const input = el.querySelector("input");
+    let err = el.querySelector(".field-error");
+    if (dup && input) {
+      if (!err) {
+        err = h("p", { class: "field-error", id: uid("dup") });
+        input.after(err);
+      }
+      err.replaceChildren(icon("alert"), say(o.labels, "duplicateName"));
+      input.setAttribute("aria-invalid", "true");
+      input.setAttribute("aria-describedby", err.id);
+    } else {
+      if (err) err.remove();
+      if (input) {
+        input.removeAttribute("aria-invalid");
+        input.removeAttribute("aria-describedby");
+      }
+    }
+  }
   function draw(focus) {
     list.replaceChildren(
       ...(rows.length
         ? rows.map((row, i) => {
             const rid = uid("row");
             const title = cap(noun) + " " + (i + 1);
-            const body = isMap ? mapRow(row, i) : listRow(row, i);
+            const body = isMap ? mapRow(row) : listRow(row, i);
             const tools = disabled
               ? []
               : [
                   !isMap ? h("button", { type: "button", class: "btn btn-quiet", disabled: i === 0 || null, onclick: () => move(i, i - 1) }, icon("up"), "Move up", vh(" " + (i + 1))) : null,
                   !isMap ? h("button", { type: "button", class: "btn btn-quiet", disabled: i === rows.length - 1 || null, onclick: () => move(i, i + 1) }, icon("down"), "Move down", vh(" " + (i + 1))) : null,
-                  h("button", { type: "button", class: "btn btn-quiet ui-set-del", onclick: () => remove(i) }, icon("x"), "Delete " + noun, vh(" " + (i + 1))),
+                  h("button", { type: "button", class: "btn btn-quiet ui-set-del", onclick: () => remove(i) }, icon("x"), say(o.labels, "deleteRow", { noun }), vh(" " + (i + 1))),
                 ];
             return h("fieldset", { class: "ui-fs ui-set-row", "aria-labelledby": rid }, h("legend", { class: "visually-hidden" }, title), h("p", { class: "ui-set-row-head", id: rid, "aria-hidden": "true" }, title), body, h("div", { class: "ui-toolbar" }, tools));
           })
-        : [h("p", { class: "muted ui-none" }, "No " + (noun.endsWith("y") ? noun.slice(0, -1) + "ie" : noun) + "s yet.")]),
+        : [h("p", { class: "muted ui-none" }, say(o.labels, "noRows", { plural: pluralOf(o.labels, noun) }))]),
     );
+    if (isMap) list.querySelectorAll(".ui-set-row").forEach((el, i) => markDuplicate(el, duplicates.includes(i)));
     if (focus != null) {
       const c = list.children[focus] && list.children[focus].querySelector("input, select, textarea");
       if (c) c.focus();
@@ -408,36 +478,39 @@ function rowsField(f, o) {
     const sub = rowFields(o, f, row, i);
     return sub.map((s) => fieldEl(s, { ...o, error: null }));
   }
-  function mapRow(row, i) {
+  function mapRow(row) {
     const [kl, vl] = f.mapLabels;
     const key = h("input", { class: "input mono", type: "text", spellcheck: "false", autocomplete: "off", id: uid("k") });
     const val = h("input", { class: "input mono", type: "text", spellcheck: "false", autocomplete: "off", id: uid("v") });
     key.value = row.k;
     val.value = row.v == null ? "" : String(row.v);
-    let was = row.k;
     key.addEventListener("input", () => {
-      const next = key.value;
-      if (next === was) return;
-      const ops = [];
-      if (was !== "") ops.push({ op: "unset", path: [...f.path, was] });
-      if (next !== "" && !rows.some((r, j) => j !== i && r.k === next)) ops.push({ op: "set", path: [...f.path, next], value: row.v || "" });
-      row.k = next;
-      was = next;
-      if (ops.length) send(ops);
+      row.k = key.value;
+      reconcile();
     });
     val.addEventListener("input", () => {
       row.v = val.value;
-      if (row.k !== "") send([{ op: "set", path: [...f.path, row.k], value: val.value }]);
+      reconcile();
     });
     return [h("div", { class: "field" }, h("label", { for: key.id }, kl), key), h("div", { class: "field" }, h("label", { for: val.id }, vl), val)];
   }
-  // A row edit is a set on one setting of the row: its field already says the path (the row's index is in it).
+  // A change inside a row is written back to it, so the row drawn again (after Add, Delete or Move) shows it.
+  list.addEventListener("bap:ops", (e) => {
+    if (isMap) return;
+    const { ops } = e.detail;
+    const base = f.path.length;
+    for (const op of ops) {
+      if (!op.path || op.path.length <= base + 1 || !same(op.path.slice(0, base), f.path) || typeof op.path[base] !== "number") continue;
+      const i = op.path[base];
+      if (rows[i] === undefined) continue;
+      if (op.op === "set" || op.op === "unset" || op.op === "insertItem" || op.op === "deleteItem" || op.op === "moveItem") rows[i] = applyOpIn(rows[i], op.path.slice(base + 1), op);
+    }
+  });
   function remove(i) {
-    const [gone] = rows.splice(i, 1);
+    rows.splice(i, 1);
     draw();
-    if (isMap) {
-      if (gone.k !== "") send([{ op: "unset", path: [...f.path, gone.k] }]);
-    } else send([{ op: "deleteItem", path: f.path, index: i }]);
+    if (isMap) reconcile();
+    else send([{ op: "deleteItem", path: f.path, index: i }]);
     if (add) add.focus();
     emit(fs, "bap:rows", { field: f });
   }
@@ -473,7 +546,7 @@ function rowsField(f, o) {
     fs.toggleAttribute("data-off", !!off);
   };
   if (f.changed && f.hasRunning && !o.readonly && !o.disabled) {
-    fs.append(h("p", { class: "ui-running" }, h("span", null, h("span", { class: "muted" }, "Running: "), showValue(f, f.running)), h("button", { type: "button", class: "btn btn-quiet ui-keep-on", onclick: (e) => emit(e.currentTarget, "bap:revert", { field: f }) }, icon("undo"), "Revert", vh(" " + f.label))));
+    fs.append(h("p", { class: "ui-running" }, h("span", null, h("span", { class: "muted" }, say(o.labels, "running") + " "), showValue(f, f.running)), h("button", { type: "button", class: "btn btn-quiet ui-keep-on", onclick: (e) => emit(e.currentTarget, "bap:revert", { field: f }) }, icon("undo"), say(o.labels, "revert"), vh(" " + f.label))));
   }
   if (o.register) o.register(fs, f);
   return fs;
