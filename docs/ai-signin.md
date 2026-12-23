@@ -50,7 +50,8 @@ and sign out. It opens nothing on your machine: you open the address it gives.
 OpenRouter shows a code. ChatGPT and Google send the browser to an address at
 `127.0.0.1` where nothing listens, so the page does not load: copy the whole
 address from the address bar and paste it back. A sign-in waits 15 minutes and
-only the login that started it can finish it. For Gemini, save `SignIn:
+only the login that started it can finish it. The models a ChatGPT sign-in may
+use are listed there too. For Gemini, save `SignIn:
 {ClientID, ClientSecret}` in the config first.
 
 ## A headless machine or Docker

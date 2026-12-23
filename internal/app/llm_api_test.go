@@ -15,6 +15,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -165,6 +167,21 @@ type signInService struct {
 	*httptest.Server
 	key   *rsa.PrivateKey
 	nonce string
+	// The path whose requests are held, each sending on entered and waiting
+	// for release. held is read and written under mu.
+	mu               sync.Mutex
+	held             string
+	entered, release chan struct{}
+	modelsStatus     atomic.Int64
+}
+
+// hold makes the requests to path wait until let is called.
+func (s *signInService) hold(path string) (let func()) {
+	release := make(chan struct{})
+	s.mu.Lock()
+	s.held, s.release = path, release
+	s.mu.Unlock()
+	return sync.OnceFunc(func() { close(release) })
 }
 
 func newSignInService(t *testing.T) *signInService {
@@ -173,11 +190,18 @@ func newSignInService(t *testing.T) *signInService {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &signInService{key: key}
+	s := &signInService{key: key, entered: make(chan struct{}, 32)}
 	b64 := base64.RawURLEncoding.EncodeToString
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		reply := func(a any) { _ = json.NewEncoder(w).Encode(a) }
+		s.mu.Lock()
+		held, release := s.held == r.URL.Path, s.release
+		s.mu.Unlock()
+		if held {
+			s.entered <- struct{}{}
+			<-release
+		}
 		switch r.URL.Path {
 		case "/keys":
 			reply(map[string]string{"key": "canary-key"})
@@ -209,6 +233,10 @@ func newSignInService(t *testing.T) *signInService {
 				"kty": "RSA", "kid": "1", "n": b64(key.N.Bytes()), "e": b64(big.NewInt(int64(key.E)).Bytes()),
 			}}})
 		case "/models":
+			if status := s.modelsStatus.Load(); status != 0 {
+				w.WriteHeader(int(status))
+				return
+			}
 			reply(map[string]any{"models": []any{
 				map[string]string{"slug": "shown", "display_name": "Shown", "visibility": "list"},
 				map[string]string{"slug": "hidden", "visibility": "hide"},
@@ -408,4 +436,183 @@ func TestLLMSignInLimits(t *testing.T) {
 			t.Errorf("%s from another site: %d", path, w.Code)
 		}
 	}
+}
+
+// finishing posts a finish in the background and returns once the service has
+// its exchange.
+func (e *llmWeb) finishing(s *signInService, id string, cookie *http.Cookie) <-chan *httptest.ResponseRecorder {
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		body := finishBody(id, "made-up-code")
+		done <- e.do("POST", "/api/llm/signin/finish", &body, withCookie(cookie))
+	}()
+	select {
+	case <-s.entered:
+	case w := <-done:
+		e.t.Fatalf("not exchanged: %d %s", w.Code, w.Body)
+	}
+	return done
+}
+
+const openrouterBody = `{"provider":"openrouter"}`
+
+func TestLLMSignInDuringAnExchange(t *testing.T) {
+	service := newSignInService(t)
+	e := newLLMWeb(t, "")
+	id, _ := e.start("openrouter")
+	let := service.hold("/keys")
+	t.Cleanup(let)
+	done := e.finishing(service, id, e.cookie)
+
+	e.want("POST", "/api/llm/signin/start", openrouterBody, 409, "busy")
+	e.want("POST", "/api/llm/signout", openrouterBody, 409, "busy")
+	// Its time runs out, and it is still there.
+	e.now = e.now.Add(time.Hour)
+	if p := e.providerStatus("openrouter", e.cookie); p["pending"] == nil {
+		t.Errorf("%v", p)
+	}
+	e.want("POST", "/api/llm/signin/finish", finishBody(id, "made-up-code"), 409, "busy")
+	e.want("POST", "/api/llm/signin/start", openrouterBody, 409, "busy")
+
+	let()
+	if w := <-done; w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	e.want("POST", "/api/llm/signin/finish", finishBody(id, "made-up-code"), 404, "no_signin")
+	if p := e.providerStatus("openrouter", e.cookie); p["signedIn"] != true || p["pending"] != nil {
+		t.Errorf("%v", p)
+	}
+}
+
+func TestLLMSignInNeverEvictsAnExchange(t *testing.T) {
+	service := newSignInService(t)
+	e := newLLMWeb(t, "")
+	start := func() (string, *http.Cookie, int) {
+		e.now = e.now.Add(time.Second)
+		cookie := e.fresh()
+		code, reply, _ := e.call("POST", "/api/llm/signin/start", openrouterBody, cookie)
+		id, _ := reply["id"].(string)
+		return id, cookie, code
+	}
+	var ids []string
+	var cookies []*http.Cookie
+	for range 8 {
+		id, cookie, _ := start()
+		ids, cookies = append(ids, id), append(cookies, cookie)
+	}
+	let := service.hold("/keys")
+	t.Cleanup(let)
+	var done []<-chan *httptest.ResponseRecorder
+	for i := range 7 {
+		done = append(done, e.finishing(service, ids[i], cookies[i]))
+	}
+	// The one that only waits goes, though it is the newest.
+	ninth, cookie, code := start()
+	if code != 200 {
+		t.Fatalf("with one idle: %d", code)
+	}
+	if code, _, w := e.call("POST", "/api/llm/signin/finish", finishBody(ids[7], "made-up-code"), cookies[7]); code != 404 {
+		t.Errorf("the idle one: %d %s", code, w.Body)
+	}
+	done = append(done, e.finishing(service, ninth, cookie))
+	if _, _, code := start(); code != 409 {
+		t.Errorf("with all being finished: %d", code)
+	}
+	let()
+	for _, d := range done {
+		if w := <-d; w.Code != 200 {
+			t.Errorf("%d %s", w.Code, w.Body)
+		}
+	}
+}
+
+func TestLLMSignInWhileSigningOut(t *testing.T) {
+	service := newSignInService(t)
+	e := newLLMWeb(t, geminiYAML)
+	id, _ := e.start("gemini")
+	e.want("POST", "/api/llm/signin/finish", finishBody(id, "made-up-code"), 200, "")
+	waiting, _ := e.start("gemini")
+
+	let := service.hold("/revoke")
+	t.Cleanup(let)
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		body := `{"provider":"gemini"}`
+		done <- e.do("POST", "/api/llm/signout", &body, withCookie(e.cookie))
+	}()
+	<-service.entered
+	e.want("POST", "/api/llm/signin/start", `{"provider":"gemini"}`, 409, "busy")
+	e.want("POST", "/api/llm/signin/finish", finishBody(waiting, "made-up-code"), 409, "busy")
+	e.want("POST", "/api/llm/signout", `{"provider":"gemini"}`, 409, "busy")
+	// Another provider is not held.
+	e.start("openrouter")
+	let()
+	if w := <-done; w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	e.want("POST", "/api/llm/signin/finish", finishBody(waiting, "made-up-code"), 404, "no_signin")
+	e.start("gemini")
+}
+
+func TestLLMCloseWaitsForAnExchange(t *testing.T) {
+	service := newSignInService(t)
+	e := newLLMWeb(t, "")
+	id, _ := e.start("openrouter")
+	let := service.hold("/keys")
+	t.Cleanup(let)
+	done := e.finishing(service, id, e.cookie)
+
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		e.host.Close()
+	}()
+	select {
+	case <-closed:
+		t.Fatal("Close did not wait for the exchange")
+	case <-time.After(300 * time.Millisecond):
+	}
+	e.want("POST", "/api/llm/signin/start", openrouterBody, 503, "stopping")
+	let()
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close did not return")
+	}
+	if data, err := os.ReadFile(filepath.Join(e.dir, core.SignInFile)); err != nil || !strings.Contains(string(data), "canary-key") {
+		t.Errorf("the key was not kept: %v", err)
+	}
+	if w := <-done; w.Code != 200 {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+}
+
+func TestLLMSignInModelsRoute(t *testing.T) {
+	service := newSignInService(t)
+	e := newLLMWeb(t, "")
+	const path = "/api/llm/signin/models?provider=chatgpt"
+	e.want("GET", path, "", 404, "not_signed_in")
+	e.want("GET", "/api/llm/signin/models?provider=gemini", "", 400, "bad_provider")
+	for provider, named := range map[string]string{"openrouter": "openrouter", "chatgpt": "openai", "gemini": "gemini"} {
+		if p := e.providerStatus(provider, e.cookie); p["auth"] != "signin" || p["configProvider"] != named {
+			t.Errorf("%v", p)
+		}
+	}
+	reply := e.want("POST", "/api/llm/signin/start", `{"provider":"chatgpt"}`, 200, "")
+	u, err := url.Parse(reply["url"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.nonce = u.Query().Get("nonce")
+	callback := u.Query().Get("redirect_uri") + "?code=made-up-code&client_id=oaiapp_made-up&state=" + u.Query().Get("state")
+	e.want("POST", "/api/llm/signin/finish", finishBody(reply["id"].(string), callback), 200, "")
+
+	models, _ := json.Marshal(e.want("GET", path, "", 200, "")["models"])
+	if string(models) != `[{"name":"Shown","slug":"shown"}]` {
+		t.Errorf("%s", models)
+	}
+	e.want("GET", path, "", 429, "slow_down")
+	e.now = e.now.Add(10 * time.Second)
+	service.modelsStatus.Store(http.StatusInternalServerError)
+	e.want("GET", path, "", 502, "list_failed")
 }

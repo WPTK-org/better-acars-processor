@@ -246,6 +246,7 @@ var routeRules = []route{
 	{"POST /api/access", "session"},
 	{"POST /api/llm/test", "session"},
 	{"GET /api/llm/signin", "session"},
+	{"GET /api/llm/signin/models", "session"},
 	{"POST /api/llm/signin/start", "session"},
 	{"POST /api/llm/signin/finish", "session"},
 	{"POST /api/llm/signout", "session"},

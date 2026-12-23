@@ -46,9 +46,11 @@ type llmAPI struct {
 	testing sync.Mutex
 
 	mu sync.Mutex
-	// When each web session last started a test.
-	tested  map[[sha256.Size]byte]time.Time
-	pending map[string]*pendingSignIn
+	// When each web session last started a test, and last listed models.
+	tested, listed map[[sha256.Size]byte]time.Time
+	pending        map[string]*pendingSignIn
+	// The providers being signed out of.
+	signingOut map[string]bool
 }
 
 // pendingSignIn is a sign-in that waits for its code.
@@ -61,12 +63,58 @@ type pendingSignIn struct {
 }
 
 func (h *Host) registerLLMAPI(mux *http.ServeMux) {
-	a := &llmAPI{host: h, tested: map[[sha256.Size]byte]time.Time{}, pending: map[string]*pendingSignIn{}}
-	mux.HandleFunc("POST /api/llm/test", a.serveTest)
-	mux.HandleFunc("GET /api/llm/signin", a.serveStatus)
-	mux.HandleFunc("POST /api/llm/signin/start", a.serveStart)
-	mux.HandleFunc("POST /api/llm/signin/finish", a.serveFinish)
-	mux.HandleFunc("POST /api/llm/signout", a.serveSignOut)
+	a := &llmAPI{
+		host: h, pending: map[string]*pendingSignIn{}, signingOut: map[string]bool{},
+		tested: map[[sha256.Size]byte]time.Time{}, listed: map[[sha256.Size]byte]time.Time{},
+	}
+	// Each of these may renew or be given a token, which a stop has to wait for.
+	mux.HandleFunc("POST /api/llm/test", a.waitedFor(a.serveTest))
+	mux.HandleFunc("GET /api/llm/signin", a.waitedFor(a.serveStatus))
+	mux.HandleFunc("GET /api/llm/signin/models", a.waitedFor(a.serveModels))
+	mux.HandleFunc("POST /api/llm/signin/start", a.waitedFor(a.serveStart))
+	mux.HandleFunc("POST /api/llm/signin/finish", a.waitedFor(a.serveFinish))
+	mux.HandleFunc("POST /api/llm/signout", a.waitedFor(a.serveSignOut))
+}
+
+// The longest Close waits for the requests that hold a token: an exchange, and
+// a renewal it may set off.
+const tokenWait = signInExchange + signin.RenewalTime
+
+// waitedFor makes Close wait for serve, and refuses it once Close has begun.
+func (a *llmAPI) waitedFor(serve http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		h := a.host
+		h.mu.Lock()
+		closing := h.closing
+		if !closing {
+			h.tokens.Add(1)
+		}
+		h.mu.Unlock()
+		if closing {
+			llmError(w, http.StatusServiceUnavailable, "stopping", "the program is stopping")
+			return
+		}
+		defer h.tokens.Done()
+		serve(w, r)
+	}
+}
+
+// waitForTokens returns when the requests that hold a token have ended, so that
+// a token that replaced a spent one is on disk before the program ends.
+func (h *Host) waitForTokens() {
+	h.mu.Lock()
+	h.closing = true
+	h.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.tokens.Wait()
+	}()
+	select {
+	case <-done:
+	case <-time.After(tokenWait):
+		log.Warn(core.Attention("stopping before a sign-in request has ended: sign in again if it is no longer accepted"))
+	}
 }
 
 // llmError answers a refusal with its code and a sentence.
@@ -136,12 +184,7 @@ func (a *llmAPI) serveTest(w http.ResponseWriter, r *http.Request) {
 		llmError(w, http.StatusNotFound, "no_block", "the saved config has no model at "+where)
 		return
 	}
-	if wait := a.reserveTest(a.webSession(r)); wait > 0 {
-		seconds := int(math.Ceil(wait.Seconds()))
-		w.Header().Set("Retry-After", strconv.Itoa(seconds))
-		authError(w, http.StatusTooManyRequests, "slow_down", map[string]any{
-			"retryAfter": seconds, "message": "wait " + strconv.Itoa(seconds) + " seconds before the next test",
-		})
+	if !a.allow(w, r, a.tested, "test") {
 		return
 	}
 	writeWithin(w, llmTestCap)
@@ -156,57 +199,81 @@ func (a *llmAPI) serveTest(w http.ResponseWriter, r *http.Request) {
 	authReply(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-// reserveTest takes the session's next test, or says how long it has to wait.
-func (a *llmAPI) reserveTest(owner [sha256.Size]byte) time.Duration {
+// reserve takes the web session's next turn in last, or says how long it has
+// to wait.
+func (a *llmAPI) reserve(last map[[sha256.Size]byte]time.Time, owner [sha256.Size]byte) time.Duration {
 	now := a.host.Auth().now()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for key, at := range a.tested {
+	for key, at := range last {
 		if now.Sub(at) >= llmTestEvery {
-			delete(a.tested, key)
+			delete(last, key)
 		}
 	}
-	if at, ok := a.tested[owner]; ok {
+	if at, ok := last[owner]; ok {
 		return llmTestEvery - now.Sub(at)
 	}
-	a.tested[owner] = now
+	last[owner] = now
 	return 0
 }
 
-// expireLocked drops the sign-ins whose time is up.
-func (a *llmAPI) expireLocked(now time.Time) {
-	for id, p := range a.pending {
-		if !now.Before(p.expires) {
-			delete(a.pending, id)
-		}
+// allow is reserve for a request, which it answers if it has to wait.
+func (a *llmAPI) allow(w http.ResponseWriter, r *http.Request, last map[[sha256.Size]byte]time.Time, what string) bool {
+	wait := a.reserve(last, a.webSession(r))
+	if wait <= 0 {
+		return true
 	}
+	seconds := int(math.Ceil(wait.Seconds()))
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	authError(w, http.StatusTooManyRequests, "slow_down", map[string]any{
+		"retryAfter": seconds, "message": "wait " + strconv.Itoa(seconds) + " seconds before the next " + what,
+	})
+	return false
 }
 
+// expireLocked drops the sign-ins whose time is up. One whose code is being
+// exchanged stays until that has ended.
+func (a *llmAPI) expireLocked(now time.Time) {
+	maps.DeleteFunc(a.pending, func(_ string, p *pendingSignIn) bool { return !p.busy && !now.Before(p.expires) })
+}
+
+const signingOutMessage = "that provider is being signed out of: try again when it has ended"
+
 // add keeps p and returns its id. A web session has one sign-in for each
-// provider, and when there are signInsMax the oldest goes.
-func (a *llmAPI) add(p *pendingSignIn) string {
+// provider, and when there are signInsMax the oldest goes. One whose code is
+// being exchanged is never dropped: refused then says why p was not kept.
+func (a *llmAPI) add(p *pendingSignIn) (id, refused string) {
 	raw := make([]byte, 16)
 	_, _ = rand.Read(raw) // never fails
-	id := base64.RawURLEncoding.EncodeToString(raw)
+	id = base64.RawURLEncoding.EncodeToString(raw)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.expireLocked(a.host.Auth().now())
+	if a.signingOut[p.provider] {
+		return "", signingOutMessage
+	}
 	for old, other := range a.pending {
 		if other.owner == p.owner && other.provider == p.provider {
+			if other.busy {
+				return "", "your sign-in to that provider is being finished"
+			}
 			delete(a.pending, old)
 		}
 	}
 	for len(a.pending) >= signInsMax {
 		oldest := ""
 		for old, other := range a.pending {
-			if oldest == "" || other.expires.Before(a.pending[oldest].expires) {
+			if !other.busy && (oldest == "" || other.expires.Before(a.pending[oldest].expires)) {
 				oldest = old
 			}
+		}
+		if oldest == "" {
+			return "", "too many sign-ins are being finished: try again shortly"
 		}
 		delete(a.pending, oldest)
 	}
 	a.pending[id] = p
-	return id
+	return id, ""
 }
 
 // pendingView is what the page is told of a sign-in that waits.
@@ -219,6 +286,55 @@ func pendingView(id string, p *pendingSignIn) map[string]any {
 		view["notice"] = chatGPTTerms
 	}
 	return view
+}
+
+// configProviders is the Provider a config block names for each sign-in.
+var configProviders = map[string]string{signin.OpenRouter: "openrouter", signin.ChatGPT: "openai", signin.Gemini: "gemini"}
+
+// modelList is the models as the page is given them.
+func modelList(models []signin.Model) []map[string]string {
+	list := make([]map[string]string, len(models))
+	for i, model := range models {
+		list[i] = map[string]string{"slug": core.CleanReply(model.Slug, 100, false), "name": core.CleanReply(model.Name, 100, false)}
+	}
+	return list
+}
+
+// serveModels answers GET /api/llm/signin/models: the models the signed-in
+// account may use. Only ChatGPT lists them.
+func (a *llmAPI) serveModels(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("provider") != signin.ChatGPT {
+		llmError(w, http.StatusBadRequest, "bad_provider", "only chatgpt lists models")
+		return
+	}
+	manager := core.NewSignInManager()
+	signedOut := func() bool {
+		in, err := manager.SignedIn(r.Context())
+		if err != nil {
+			llmError(w, http.StatusInternalServerError, "signin_unreadable", err.Error())
+			return true
+		}
+		if !in[signin.ChatGPT] {
+			llmError(w, http.StatusNotFound, "not_signed_in", "sign in to ChatGPT first")
+			return true
+		}
+		return false
+	}
+	if signedOut() || !a.allow(w, r, a.listed, "list of models") {
+		return
+	}
+	writeWithin(w, signInExchange+signin.RenewalTime)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInExchange)
+	defer cancel()
+	models, err := manager.Models(ctx)
+	if err != nil {
+		// A renewal may have found the sign-in ended.
+		if !signedOut() {
+			llmError(w, http.StatusBadGateway, "list_failed", err.Error())
+		}
+		return
+	}
+	authReply(w, http.StatusOK, map[string]any{"models": modelList(models)})
 }
 
 // serveStatus answers GET /api/llm/signin: which providers are signed in, and
@@ -240,7 +356,11 @@ func (a *llmAPI) serveStatus(w http.ResponseWriter, r *http.Request) {
 	a.expireLocked(a.host.Auth().now())
 	providers := make([]map[string]any, len(signin.Providers))
 	for i, provider := range signin.Providers {
-		providers[i] = map[string]any{"provider": provider, "signedIn": in[provider], "pending": nil}
+		providers[i] = map[string]any{
+			"provider": provider, "signedIn": in[provider], "pending": nil,
+			// What a config block that uses this sign-in says.
+			"auth": "signin", "configProvider": configProviders[provider],
+		}
 		for id, p := range a.pending {
 			if p.owner == owner && p.provider == provider {
 				providers[i]["pending"] = pendingView(id, p)
@@ -313,25 +433,31 @@ func (a *llmAPI) serveStart(w http.ResponseWriter, r *http.Request) {
 		owner: a.webSession(r), provider: provider, session: session,
 		expires: a.host.Auth().now().Add(signInTimeout),
 	}
-	id := a.add(p)
+	id, refused := a.add(p)
+	if refused != "" {
+		llmError(w, http.StatusConflict, "busy", refused)
+		return
+	}
 	authReply(w, http.StatusOK, pendingView(id, p))
 }
 
 // claim takes the sign-in id of owner for its exchange. It returns nil if there
-// is none, and busy if its code is being exchanged already.
-func (a *llmAPI) claim(id string, owner [sha256.Size]byte) (p *pendingSignIn, busy bool) {
+// is none, and why if it cannot be finished now.
+func (a *llmAPI) claim(id string, owner [sha256.Size]byte) (p *pendingSignIn, refused string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.expireLocked(a.host.Auth().now())
 	p = a.pending[id]
 	switch {
 	case p == nil || p.owner != owner:
-		return nil, false
+		return nil, ""
 	case p.busy:
-		return nil, true
+		return nil, "that sign-in is being finished"
+	case a.signingOut[p.provider]:
+		return nil, signingOutMessage
 	}
 	p.busy = true
-	return p, false
+	return p, ""
 }
 
 // release gives the sign-in id back, or with done drops it.
@@ -339,7 +465,7 @@ func (a *llmAPI) release(id string, p *pendingSignIn, done bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	p.busy = false
-	if done {
+	if done || !a.host.Auth().now().Before(p.expires) {
 		delete(a.pending, id)
 	}
 }
@@ -349,10 +475,10 @@ func (a *llmAPI) serveFinish(w http.ResponseWriter, r *http.Request) {
 	if !readBodyUpTo(w, r, signInBodyMax, &body) {
 		return
 	}
-	p, busy := a.claim(body.ID, a.webSession(r))
+	p, refused := a.claim(body.ID, a.webSession(r))
 	switch {
-	case busy:
-		llmError(w, http.StatusConflict, "busy", "that sign-in is being finished")
+	case refused != "":
+		llmError(w, http.StatusConflict, "busy", refused)
 		return
 	case p == nil:
 		llmError(w, http.StatusNotFound, "no_signin", "that sign-in has ended: start again")
@@ -381,19 +507,16 @@ func (a *llmAPI) serveFinish(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			reply["message"] = "signed in, but the account's models could not be listed: " + err.Error()
 		} else {
-			list := make([]map[string]string, len(models))
-			for i, model := range models {
-				list[i] = map[string]string{"slug": core.CleanReply(model.Slug, 100, false), "name": core.CleanReply(model.Name, 100, false)}
-			}
-			reply["models"] = list
+			reply["models"] = modelList(models)
 		}
 	}
 	authReply(w, http.StatusOK, reply)
 }
 
-// drop ends the sign-ins to provider that wait, so that none undoes a sign-out.
-// It reports false, and drops nothing, while a code is being exchanged.
-func (a *llmAPI) drop(provider string) bool {
+// beginSignOut holds off the sign-ins to provider until endSignOut, so that
+// none undoes the sign-out. It reports false while a code for it is being
+// exchanged, or it is being signed out of already.
+func (a *llmAPI) beginSignOut(provider string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, p := range a.pending {
@@ -401,8 +524,19 @@ func (a *llmAPI) drop(provider string) bool {
 			return false
 		}
 	}
-	maps.DeleteFunc(a.pending, func(_ string, p *pendingSignIn) bool { return p.provider == provider })
+	if a.signingOut[provider] {
+		return false
+	}
+	a.signingOut[provider] = true
 	return true
+}
+
+// endSignOut drops the sign-ins to provider that waited.
+func (a *llmAPI) endSignOut(provider string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	maps.DeleteFunc(a.pending, func(_ string, p *pendingSignIn) bool { return p.provider == provider })
+	delete(a.signingOut, provider)
 }
 
 func (a *llmAPI) serveSignOut(w http.ResponseWriter, r *http.Request) {
@@ -410,10 +544,11 @@ func (a *llmAPI) serveSignOut(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !a.drop(provider) {
-		llmError(w, http.StatusConflict, "busy", "a sign-in to that provider is being finished: sign out when it has ended")
+	if !a.beginSignOut(provider) {
+		llmError(w, http.StatusConflict, "busy", "a sign-in to or out of that provider is under way: try again when it has ended")
 		return
 	}
+	defer a.endSignOut(provider)
 	writeWithin(w, signInExchange)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInExchange)
 	defer cancel()
