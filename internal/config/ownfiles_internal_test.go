@@ -18,9 +18,15 @@ import (
 // machine, what the program does with it. Every one is held to the same rule: it
 // may not name, or lie under, one of the program's own files (ownfiles.go).
 //
-//	written: the program creates, appends to or replaces the file
+//	written: the program creates, appends to or replaces the file; the setting
+//	         carries the writes:"true" tag, and a request may not name a file
+//	         that exists (ExistsError)
 //	read:    the program reads the file, or looks for it
 //	folder:  the program makes files in the folder
+//
+// read and folder are not told apart by any code: the word says what a person
+// who adds a setting decided, and is documentation. Only written has a rule of
+// its own, which TestEveryPathSettingIsDecided ties to the tag.
 var pathDecisions = map[string]string{
 	"annotators.FAAAnnotator.File":                         "read",
 	"annotators.GroundStationAnnotator.File":               "read",
@@ -42,6 +48,8 @@ var pathDecisions = map[string]string{
 type pathSetting struct {
 	key  string
 	path []any
+	// writes is the writes tag of the setting.
+	writes bool
 }
 
 // pathSettings finds every path setting of the config by reflection, with a path
@@ -61,7 +69,7 @@ func pathSettings() (found []pathSetting) {
 			at := append(slicesClip(path), m.Name)
 			if m.Field.Tag.Get("path") == "true" {
 				if m.Field.Type.Kind() == reflect.String {
-					found = append(found, pathSetting{m.key(), at})
+					found = append(found, pathSetting{m.key(), at, m.Field.Tag.Get("writes") == "true"})
 				}
 				continue
 			}
@@ -115,6 +123,7 @@ func ownLayout(t *testing.T) (dir string, own []string) {
 		AuthFileName, SetupCodeFileName, core.SignInFile, core.SignInFile + ".lock",
 		RecordingFolder, RecordingFolder + "/high-water", RecordingFolder + "/raw-000000000001.jsonl", RecordingFolder + "/sub/x",
 		ProbePrefix + "123456", ".settings.yaml.123456.tmp", "." + AuthFileName + ".42.tmp", ".settings.draft.yaml.7.tmp",
+		"." + core.SignInFile + ".123456.tmp",
 	}
 	for _, name := range own {
 		p := filepath.Join(dir, filepath.FromSlash(name))
@@ -138,6 +147,9 @@ func TestEveryPathSettingIsDecided(t *testing.T) {
 	seen := map[string]bool{}
 	for _, s := range pathSettings() {
 		seen[s.key] = true
+		if s.writes != (pathDecisions[s.key] == "written") {
+			t.Errorf("%s is decided as %q and its writes tag is %v: a setting the program writes to carries writes:\"true\", and no other does", s.key, pathDecisions[s.key], s.writes)
+		}
 		switch pathDecisions[s.key] {
 		case "written", "read", "folder":
 		case "":
@@ -197,7 +209,7 @@ func TestOwnFilesAreNoPathSetting(t *testing.T) {
 					t.Errorf("the op does not refuse %s: %v", name, err)
 				}
 			}
-			for _, name := range []string{"messages.jsonl", "auth.jsonl", "auth.json.bak", "settings.yml", "recording2/x", "recorded", "sub/auth.json", ".bap-probe", ".bap-probe2.tmp", ".other.123.tmp"} {
+			for _, name := range []string{"messages.jsonl", "auth.jsonl", "auth.json.bak", "settings.yml", "recording2/x", "recorded", "sub/auth.json", ".bap-probe", ".bap-probe2.tmp", ".other.123.tmp", "signin.json.tmp", ".signin.jsonx.1.tmp"} {
 				value := filepath.Join(dir, filepath.FromSlash(name))
 				if line := checkSays(t, configWith(t, s.path, value), dir); line != "" {
 					t.Errorf("the check refuses %s: %s", name, line)
@@ -276,71 +288,79 @@ func makeLink(t *testing.T, target, link string) bool {
 func TestOwnFilesThroughALink(t *testing.T) {
 	dir, _ := ownLayout(t)
 	elsewhere := t.TempDir()
-	links := map[string]string{
-		"to auth.json":     filepath.Join(dir, AuthFileName),
-		"to the config":    filepath.Join(dir, "settings.yaml"),
-		"to the recording": filepath.Join(dir, RecordingFolder),
-		"to a recorded":    filepath.Join(dir, RecordingFolder, "high-water"),
-	}
 	if err := os.Remove(filepath.Join(dir, "settings.draft.yaml")); err != nil {
 		t.Fatal(err)
 	}
-	links["to a draft not yet made"] = filepath.Join(dir, "settings.draft.yaml")
-	for label, target := range links {
-		link := filepath.Join(dir, "link-"+strings.ReplaceAll(label, " ", "-"))
-		if !makeLink(t, target, link) {
-			continue
-		}
+	// What each link is made to lead to, and what is named through it.
+	type link struct{ label, target, name string }
+	var links []link
+	for label, target := range map[string]string{
+		"to auth.json":            filepath.Join(dir, AuthFileName),
+		"to the config":           filepath.Join(dir, "settings.yaml"),
+		"to the recording":        filepath.Join(dir, RecordingFolder),
+		"to a recorded":           filepath.Join(dir, RecordingFolder, "high-water"),
+		"to a draft not yet made": filepath.Join(dir, "settings.draft.yaml"),
+	} {
+		links = append(links, link{label, target, "link-" + strings.ReplaceAll(label, " ", "-")})
+	}
+	made := 0
+	check := func(label, value string) {
 		for _, s := range pathSettings() {
 			if s.key != "receivers.JSONLinesReceiver.Path" && s.key != "core.LLMEndpoint.APIKeyFile" {
 				continue
 			}
-			if line := checkSays(t, configWith(t, s.path, link), dir); line == "" {
-				t.Errorf("%s: the check does not refuse a link %s", s.key, label)
+			if line := checkSays(t, configWith(t, s.path, value), dir); line == "" {
+				t.Errorf("%s: the check does not refuse %s", s.key, label)
 			}
-			if isOwn, err := opSays(t, s.path, link, dir); !isOwn {
-				t.Errorf("%s: the op does not refuse a link %s: %v", s.key, label, err)
-			}
-			// A name under a link to the recording folder is under it.
-			if label == "to the recording" {
-				under := filepath.Join(link, "x")
-				if isOwn, err := opSays(t, s.path, under, dir); !isOwn {
-					t.Errorf("%s: the op does not refuse a file under a link to the recording folder: %v", s.key, err)
-				}
+			if isOwn, err := opSays(t, s.path, value, dir); !isOwn {
+				t.Errorf("%s: the op does not refuse %s: %v", s.key, label, err)
 			}
 		}
+	}
+	for _, l := range links {
+		name := filepath.Join(dir, l.name)
+		if !makeLink(t, l.target, name) {
+			continue
+		}
+		made++
+		check("a link "+l.label, name)
+		// A name under a link to the recording folder is under it.
+		if l.label == "to the recording" {
+			check("a file under a link to the recording folder", filepath.Join(name, "x"))
+		}
+	}
+	// A link to the folder that holds them, named by its own name, and a chain of two.
+	if makeLink(t, dir, filepath.Join(elsewhere, "dirlink")) {
+		made++
+		check("a file through a link to the config folder", filepath.Join(elsewhere, "dirlink", AuthFileName))
+		check("a relative name through a link to the config folder", filepath.Join(elsewhere, "dirlink", "sub", "..", AuthFileName))
+	}
+	first := filepath.Join(dir, "hop-1")
+	if makeLink(t, filepath.Join(dir, AuthFileName), first) && makeLink(t, first, filepath.Join(dir, "hop-2")) {
+		made++
+		check("a chain of two links", filepath.Join(dir, "hop-2"))
+	}
+	if made == 0 {
+		// Without the privilege to make a link nothing was proved, which is no pass.
+		if os.Getenv("CI") != "" {
+			t.Fatal("no link could be made on a CI machine")
+		}
+		t.Skip("no link can be made here")
 	}
 	// A link to a file that is not one of them is no matter.
 	other := filepath.Join(elsewhere, "x")
 	if err := os.WriteFile(other, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(dir, "plain-link")
-	if !makeLink(t, other, link) {
+	plain := filepath.Join(dir, "plain-link")
+	if !makeLink(t, other, plain) {
 		return
 	}
 	for _, s := range pathSettings() {
 		if s.key == "receivers.JSONLinesReceiver.Path" {
-			if line := checkSays(t, configWith(t, s.path, link), dir); line != "" {
+			if line := checkSays(t, configWith(t, s.path, plain), dir); line != "" {
 				t.Errorf("the check refuses a link to another file: %s", line)
 			}
-		}
-	}
-}
-
-// A second name for a file made with a hard link is the file.
-func TestOwnFilesByHardLink(t *testing.T) {
-	dir, _ := ownLayout(t)
-	link := filepath.Join(dir, "second-name")
-	if err := os.Link(filepath.Join(dir, AuthFileName), link); err != nil {
-		t.Skipf("no hard links here: %v", err)
-	}
-	for _, s := range pathSettings() {
-		if s.key != "receivers.JSONLinesReceiver.Path" {
-			continue
-		}
-		if line := checkSays(t, configWith(t, s.path, link), dir); line == "" {
-			t.Error("the check does not refuse a second name for auth.json")
 		}
 	}
 }

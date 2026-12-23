@@ -8,9 +8,10 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
-// ownLayoutExternal is a config folder with auth.json in it, as the config file
-// the program was started with is in it.
-func ownLayoutExternal(t *testing.T) (dir string, config string) {
+// ownLayoutBeside is a config folder with auth.json in it and the config file the
+// program was started with, config.yaml, beside it. (ownLayout in the internal
+// tests has another name for the config file, and one in another folder.)
+func ownLayoutBeside(t *testing.T) (dir string, config string) {
 	t.Helper()
 	dir = t.TempDir()
 	old := core.ConfigFilePath

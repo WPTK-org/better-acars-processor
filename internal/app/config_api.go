@@ -149,6 +149,8 @@ func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
 	confirmed := false
 	if body.Password != "" {
 		confirmed = h.Auth().confirm(w, r, body.Password)
+		// The field is emptied so that nothing below can read it; the bytes the
+		// decoder read stay in memory until they are overwritten.
 		body.Password = ""
 		if !confirmed {
 			return
@@ -230,6 +232,7 @@ func answerOpError(w http.ResponseWriter, err error) {
 		op      *config.OpError
 		yamlErr *config.YAMLError
 		outside *config.OutsideError
+		exists  *config.ExistsError
 		limit   *config.LimitError
 		needed  *config.SecretNeededError
 		ref     *config.ReferenceError
@@ -241,6 +244,8 @@ func answerOpError(w http.ResponseWriter, err error) {
 		authError(w, http.StatusUnprocessableEntity, "yaml", map[string]any{"index": yamlErr.Index, "line": yamlErr.Line, "message": yamlErr.Message})
 	case errors.As(err, &outside):
 		authError(w, http.StatusUnprocessableEntity, "outside_folder", map[string]any{"index": outside.Index, "path": outside.Path, "message": outside.Error()})
+	case errors.As(err, &exists):
+		authError(w, http.StatusUnprocessableEntity, "exists", map[string]any{"index": exists.Index, "path": exists.Path, "message": exists.Error()})
 	case errors.As(err, &needed):
 		authError(w, http.StatusUnprocessableEntity, "secret_needed", map[string]any{"index": needed.Index, "paths": needed.Paths, "message": needed.Error()})
 	case errors.As(err, &ref):

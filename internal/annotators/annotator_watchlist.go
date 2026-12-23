@@ -40,7 +40,7 @@ type WatchlistAnnotator struct {
 	// Address to download the list from, such as https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv. The list is under its own licence: see docs/THIRD_PARTY_DATA.md.
 	URL string `json:",omitempty" default:"https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv" secret:"true" sendsto:"true"`
 	// Where a downloaded list is kept, so that it is there after a restart and when the service is not. Unset means plane-alert-db.csv beside the config file. A mark of the URL is added to the name, as in plane-alert-db-1a2b3c4d.csv.
-	CacheFile string `json:",omitempty" default:"plane-alert-db.csv" path:"true"`
+	CacheFile string `json:",omitempty" default:"plane-alert-db.csv" path:"true" writes:"true"`
 	// How often to look for a new list, in hours. Unset means 168, a week.
 	RefreshHours int `json:",omitempty" jsonschema:"default=168,minimum=0" default:"168"`
 	// Only provide these fields to future steps.

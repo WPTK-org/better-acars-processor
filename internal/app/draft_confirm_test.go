@@ -439,3 +439,32 @@ func TestDraftOpsPasswordBeforeSetup(t *testing.T) {
 		t.Error("a draft was written")
 	}
 }
+
+// A path the program writes to may not name a file that exists unless the sender
+// gives the password: the answer is 422 exists, with the place and the words.
+func TestDraftOpsAnExistingFileAskForThePassword(t *testing.T) {
+	d := confirmEnv(t)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(core.ConfigFilePath), "other-file.txt"), []byte("made up"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ops := func(name string) string {
+		return `[{"op":"insertStep","index":4,"step":{"Send":{"JSONLines":{"Path":"` + name + `"}}}}]`
+	}
+	w := d.withPassword("", ops("other-file.txt"))
+	wantStatus(t, w, http.StatusUnprocessableEntity)
+	body := answerOf(t, w)
+	if body["error"] != "exists" || body["index"] != float64(0) || body["message"] != "That file exists already. Enter your password to write to it, or choose a new name." ||
+		!strings.Contains(w.Body.String(), `"path":["Steps",4,"Send","JSONLines","Path"]`) {
+		t.Fatalf("without the password: %s", w.Body)
+	}
+	if d.draftText() != "" {
+		t.Fatal("a draft was written")
+	}
+	wantStatus(t, d.withPassword(wrongPassword, ops("other-file.txt")), http.StatusForbidden)
+	wantStatus(t, d.withPassword("", ops("a-new-name.jsonl")), http.StatusOK)
+	wantStatus(t, d.do("DELETE", "/api/draft", "{}", withHeader("If-Match", `"`+revText(d.draftText())+`"`)), http.StatusNoContent)
+	wantStatus(t, d.withPassword(goodPassword, ops("other-file.txt")), http.StatusOK)
+	if !strings.Contains(d.draftText(), "other-file.txt") {
+		t.Errorf("the draft:\n%s", d.draftText())
+	}
+}

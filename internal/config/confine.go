@@ -25,6 +25,13 @@ type Confinement struct {
 	Dir string
 	// Held is the values the running file has already, which are left alone.
 	Held map[string]bool
+	// Written is the files the running config already has the program write, in
+	// a setting of the written kind: such a file is no news to it. They are as
+	// placesOf gives them.
+	Written map[string]bool
+	// Confirmed says the sender proved who they are for this request, so that a
+	// written-kind path setting may name a file that exists.
+	Confirmed bool
 	// own is the program's own files, which no path may name; worked out from Dir
 	// when it is nil.
 	own *ownFiles
@@ -54,6 +61,18 @@ func (e *OutsideError) Error() string {
 	}
 	return fmt.Sprintf("%s must name a file inside the config folder", pathText(e.Path))
 }
+
+// ExistsError is a value of a setting the program writes to that names a file
+// that exists already, which the request did not prove it may write to.
+type ExistsError struct {
+	Index int
+	Path  []any
+}
+
+// ExistsMessage is what a person is told of such a value.
+const ExistsMessage = "That file exists already. Enter your password to write to it, or choose a new name."
+
+func (e *ExistsError) Error() string { return ExistsMessage }
 
 // pathText writes a config path as Steps[1].Send.Webhook.URL.
 func pathText(path []any) string {
@@ -220,17 +239,25 @@ const (
 	valueOutside
 	// valueOwn names one of the program's own files.
 	valueOwn
+	// valueExists names a file that exists, where the program writes.
+	valueExists
 )
 
 // checkValue says whether a value the API writes at path, into a place of this
-// kind, may stand. A file: secret is in the config folder or in /run/secrets; a
-// path setting is in the config folder and names none of the program's own files,
-// whatever the running file holds. A reference is judged by what it stands
-// for, as the loader would read it.
-func (c Confinement) checkValue(value string, secret, path bool, at []any) valueProblem {
+// kind, may stand. A file: secret is in the config folder or in /run/secrets and
+// is none of the program's own files; a path setting is in the config folder and
+// names none of the program's own files, whatever the running file holds; and
+// one the program writes to names no file that exists, unless the running file
+// writes there already or the sender proved who they are. A reference is judged
+// by what it stands for, as the loader would read it.
+func (c Confinement) checkValue(value string, pl place, at []any) valueProblem {
 	text, ok := expanded(value)
 	file, isFile := strings.CutPrefix(text, secretFilePrefix)
-	if ok && path && text != "" && c.ownFiles().names(c.Dir, text) {
+	secret, path := pl.secret, pl.path
+	switch {
+	case ok && path && text != "" && c.ownFiles().names(c.Dir, text):
+		return valueOwn
+	case ok && secret && isFile && file != "" && c.ownFiles().names(c.Dir, file):
 		return valueOwn
 	}
 	if c.Held[heldKey(at, value)] {
@@ -250,10 +277,32 @@ func (c Confinement) checkValue(value string, secret, path bool, at []any) value
 	default:
 		inside = true
 	}
-	if inside {
-		return valueFine
+	switch {
+	case !inside:
+		return valueOutside
+	case ok && pl.writes && text != "" && !c.Confirmed && c.existing(text):
+		return valueExists
 	}
-	return valueOutside
+	return valueFine
+}
+
+// existing tells whether the file a written-kind value names is there, in any of
+// the places the program looks for it, and the running config does not already
+// have the program write to it.
+func (c Confinement) existing(p string) bool {
+	if !plainLocalPath(p) {
+		return false
+	}
+	found := false
+	for _, place := range placesOf(c.Dir, p) {
+		if c.Written[foldCase(place)] {
+			return false
+		}
+		if _, err := os.Stat(place); err == nil {
+			found = true
+		}
+	}
+	return found
 }
 
 // place is what the config says of one spot in it.
@@ -262,6 +311,8 @@ type place struct {
 	where  string
 	secret bool
 	path   bool
+	// writes says the program writes to the file the setting names.
+	writes bool
 	// known is false for a key no setting has.
 	known bool
 }
@@ -286,7 +337,7 @@ func placeIn(t reflect.Type, where string, path []any) (pl place, err error) {
 				if !ok {
 					return place{}, fmt.Errorf("there is no setting named %q at %s", key, pathText(path[:i]))
 				}
-				pl = place{t: m.Field.Type, where: m.child(), secret: m.secret(), path: m.Field.Tag.Get("path") == "true", known: true}
+				pl = place{t: m.Field.Type, where: m.child(), secret: m.secret(), path: m.Field.Tag.Get("path") == "true", writes: m.Field.Tag.Get("writes") == "true", known: true}
 			case reflect.Map:
 				pl.t = pl.t.Elem()
 			default:
@@ -329,7 +380,7 @@ func walkPlaces(n *yaml.Node, pl place, pos []any, visit func(n *yaml.Node, pl p
 				next = place{}
 			} else if pl.t.Kind() == reflect.Map {
 				// Map values inherit what the map is.
-				next.secret, next.path = pl.secret, pl.path
+				next.secret, next.path, next.writes = pl.secret, pl.path, pl.writes
 			}
 			if err := walkPlaces(value, next, append(slicesClip(pos), key), visit); err != nil {
 				return err
@@ -339,7 +390,7 @@ func walkPlaces(n *yaml.Node, pl place, pos []any, visit func(n *yaml.Node, pl p
 		for i, child := range n.Content {
 			next := place{}
 			if pl.t != nil && (pl.t.Kind() == reflect.Slice || pl.t.Kind() == reflect.Array) {
-				next = place{t: pl.t.Elem(), where: pl.where, secret: pl.secret, path: pl.path, known: true}
+				next = place{t: pl.t.Elem(), where: pl.where, secret: pl.secret, path: pl.path, writes: pl.writes, known: true}
 			}
 			if err := walkPlaces(child, next, append(slicesClip(pos), i), visit); err != nil {
 				return err
@@ -370,7 +421,11 @@ func (c Confinement) checkNode(n *yaml.Node, pl place, pos []any, index int) err
 				return &OpError{Index: index, Message: fmt.Sprintf("%s is not a secret, so there is nothing to keep", pathText(where))}
 			}
 		case s.ShortTag() == "!!str" && at.known:
-			if problem := c.checkValue(s.Value, at.secret, at.path, where); problem != valueFine {
+			switch problem := c.checkValue(s.Value, at, where); problem {
+			case valueFine:
+			case valueExists:
+				return &ExistsError{Index: index, Path: where}
+			default:
 				return &OutsideError{Index: index, Path: where, Own: problem == valueOwn}
 			}
 		}

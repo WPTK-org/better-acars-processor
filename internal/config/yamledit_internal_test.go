@@ -118,3 +118,25 @@ func TestPruneEmptyStopsAtAnItemThatIsNoStep(t *testing.T) {
 		t.Errorf("an emptied container the running file has none of was kept:\n%s", out)
 	}
 }
+
+// The stop is by design, and pinned: an emptied container inside an item of a
+// list that is no step is left in the draft even where the running config has
+// nothing like it, because the item cannot be found there. The draft then holds
+// an empty container, which is harmless and is dropped when the item goes.
+func TestPruneEmptyLeavesAnEmptyContainerInsideAnItem(t *testing.T) {
+	load := func(text string) *yaml.Node {
+		doc, err := parseForEdit([]byte(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+	e := &editor{
+		doc:    load("ACARSProcessorSettings:\n  Additional:\n    - Tag: new\n      Extra: {}\n"),
+		runDoc: load("{}\n"), run: load("{}\n").Content[0], table: NewStepTable(0),
+	}
+	e.pruneEmpty([]any{"ACARSProcessorSettings", "Additional", 0, "Extra"})
+	if out, err := marshalDoc(e.doc, false); err != nil || !strings.Contains(string(out), "Extra: {}") {
+		t.Errorf("pruning went through an item that is no step (%v):\n%s", err, out)
+	}
+}

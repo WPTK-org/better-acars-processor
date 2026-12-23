@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -53,6 +54,10 @@ func ConfigSibling(path, kind string) string {
 // file the program was started with.
 type ownFiles struct {
 	// files are the files, and folders the folders whose every file is one.
+	// shortcut: a folder is matched by its name, as written and with links
+	// followed, and is not in info, so an 8.3 short name of it (RECORD~1 on
+	// Windows) is not found; upgrade by comparing a folder's name with
+	// os.SameFile when 8.3 names matter.
 	files, folders []string
 	// dirs are the folders that hold files by pattern: a probe file, or the
 	// temporary file an atomic write makes beside one of the files.
@@ -79,6 +84,7 @@ func ownFilesOf(dir string) ownFiles {
 		for _, p := range paths {
 			if folder {
 				o.folders = append(o.folders, p)
+				o.infoUnder(p)
 				continue
 			}
 			o.files = append(o.files, p)
@@ -109,6 +115,25 @@ func ownFilesOf(dir string) ownFiles {
 	return o
 }
 
+// infoUnder adds the files that are in the folder dir now to the list of files
+// that exist, so that a hard link to one of them is found. A folder holds as many
+// files as the recording of a few gigabytes, and the walk stops at a limit.
+func (o *ownFiles) infoUnder(dir string) {
+	const limit = 20000
+	seen := 0
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || seen >= limit {
+			return filepath.SkipAll
+		}
+		if seen++; d.Type().IsRegular() {
+			if info, err := d.Info(); err == nil {
+				o.info = append(o.info, info)
+			}
+		}
+		return nil
+	})
+}
+
 // foldCase is p as the file system compares it: without regard to case where
 // the system keeps none (Windows and macOS).
 func foldCase(p string) string {
@@ -120,32 +145,53 @@ func foldCase(p string) string {
 
 func sameName(a, b string) bool { return foldCase(a) == foldCase(b) }
 
+// placesOf is every place the program may open the file the path p names, each
+// as it is written and with every link in it followed: beside the config folder
+// dir, where the loader and the secrets resolve a relative name, and, for a
+// relative name, in the working folder, where the file of a setting that is
+// opened with core.BesideConfig is looked for first.
+func placesOf(dir, p string) (places []string) {
+	add := func(abs string) {
+		places = append(places, abs)
+		if real, ok := resolved(abs); ok && real != abs {
+			places = append(places, real)
+		}
+	}
+	abs, ok := absolute(dir, p)
+	if !ok {
+		return nil
+	}
+	add(abs)
+	if p[0] != '/' && p[0] != '\\' && !filepath.IsAbs(p) {
+		if cwd, err := filepath.Abs(p); err == nil && cwd != abs {
+			add(cwd)
+		}
+	}
+	return places
+}
+
 // names tells whether the value p of a path setting names one of the own files,
 // or lies under one: its path cleaned and absolute, with every link in it
-// followed, so that a link to one of them is refused too. A name that is a share
-// or a device is not looked at (see plainLocalPath).
+// followed, so that a link to one of them is refused too. A relative name is
+// judged in both the places the program looks for it (see placesOf). A name that
+// is a share or a device is not looked at (see plainLocalPath).
 func (o ownFiles) names(dir, p string) bool {
 	if !plainLocalPath(p) {
 		return false
 	}
-	abs, ok := absolute(dir, p)
-	if !ok {
-		return false
-	}
-	candidates := []string{abs}
-	if real, ok := resolved(abs); ok && real != abs {
-		candidates = append(candidates, real)
-	}
-	for _, c := range candidates {
+	places := placesOf(dir, p)
+	for _, c := range places {
 		if o.holds(c) {
 			return true
 		}
 	}
 	// A second name for a file (a hard link) is the file.
-	if info, err := os.Stat(abs); err == nil {
-		for _, own := range o.info {
-			if os.SameFile(info, own) {
-				return true
+	for _, c := range places {
+		if info, err := os.Stat(c); err == nil {
+			for _, own := range o.info {
+				if os.SameFile(info, own) {
+					return true
+				}
 			}
 		}
 	}

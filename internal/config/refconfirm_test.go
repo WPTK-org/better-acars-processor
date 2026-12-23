@@ -118,21 +118,18 @@ func TestConfirmedRequestStillAsksForALiteralSecret(t *testing.T) {
 // What the password does not touch: the confinement of a value, and the program's
 // own files.
 func TestConfirmedRequestStaysConfined(t *testing.T) {
-	dir, _ := ownLayoutExternal(t)
+	dir, _ := ownLayoutBeside(t)
+	const lines = "  - Send:\n      JSONLines: {Path: lines.jsonl}\n"
 	cases := map[string]string{
-		"outside":  `[{"op":"set","path":["Steps",0,"Send","JSONLines","Path"],"value":"../elsewhere.jsonl"}]`,
-		"share":    `[{"op":"set","path":["Steps",0,"Send","JSONLines","Path"],"value":"\\\\server\\share\\x"}]`,
-		"own":      `[{"op":"set","path":["Steps",0,"Send","JSONLines","Path"],"value":"auth.json"}]`,
-		"ownByRef": `[{"op":"set","path":["Steps",0,"Send","JSONLines","Path"],"value":"${AUTH_NAME:-auth.json}"}]`,
-		"fileOut":  `[{"op":"set","path":["Steps",0,"Send","Webhook","Headers",0,"Value"],"value":"file:/etc/passwd"}]`,
+		"outside":  `[{"op":"set","path":["Steps",2,"Send","JSONLines","Path"],"value":"../elsewhere.jsonl"}]`,
+		"share":    `[{"op":"set","path":["Steps",2,"Send","JSONLines","Path"],"value":"\\\\server\\share\\x"}]`,
+		"own":      `[{"op":"set","path":["Steps",2,"Send","JSONLines","Path"],"value":"auth.json"}]`,
+		"ownByRef": `[{"op":"set","path":["Steps",2,"Send","JSONLines","Path"],"value":"${AUTH_NAME:-auth.json}"}]`,
 	}
 	for name, op := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err := config.ApplyOpsConfirmed([]byte(holdsRefs+"  - Send:\n      JSONLines: {Path: lines.jsonl}\n"), nil, nil, ops(t, strings.Replace(op, `"Steps",0`, `"Steps",2`, 1)), dir, true)
+			_, err := config.ApplyOpsConfirmed([]byte(holdsRefs+lines), nil, nil, ops(t, op), dir, true)
 			var outside *config.OutsideError
-			if name == "fileOut" {
-				_, err = config.ApplyOpsConfirmed([]byte(holdsRefs), nil, nil, ops(t, op), dir, true)
-			}
 			if !errors.As(err, &outside) {
 				t.Fatalf("not refused: %v", err)
 			}
@@ -141,6 +138,14 @@ func TestConfirmedRequestStaysConfined(t *testing.T) {
 			}
 		})
 	}
+	t.Run("fileOut", func(t *testing.T) {
+		const op = `[{"op":"set","path":["Steps",0,"Send","Webhook","Headers",0,"Value"],"value":"file:/etc/passwd"}]`
+		_, err := config.ApplyOpsConfirmed([]byte(holdsRefs), nil, nil, ops(t, op), dir, true)
+		var outside *config.OutsideError
+		if !errors.As(err, &outside) || outside.Own {
+			t.Fatalf("not refused as outside: %v", err)
+		}
+	})
 }
 
 // A request whose ops are too many is refused with the password as without it.

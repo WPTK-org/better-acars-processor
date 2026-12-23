@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 )
@@ -687,4 +688,4 @@ func (h *Host) configDir() string {
 
 // recordingDir is the recording's folder. It is beside the config, and no
 // setting can point it anywhere else.
-func (h *Host) recordingDir() string { return filepath.Join(h.configDir(), "recording") }
+func (h *Host) recordingDir() string { return filepath.Join(h.configDir(), config.RecordingFolder) }

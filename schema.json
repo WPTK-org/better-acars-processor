@@ -2853,7 +2853,8 @@
         },
         "Profile": {
           "type": "string",
-          "description": "A profile of the shared AWS config and credentials files, SSO profiles included. Unset means the SDK's own choice."
+          "description": "A profile of the shared AWS config and credentials files, SSO profiles included. Unset means the SDK's own choice.",
+          "x-sendsto": true
         },
         "AccessKeyID": {
           "type": "string",

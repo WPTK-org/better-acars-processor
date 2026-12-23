@@ -131,7 +131,7 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 	text := string(bytes.ReplaceAll(base, []byte("\r\n"), []byte("\n")))
 	e := &editor{confirmed: confirmed, budget: treeBudget, fresh: map[*yaml.Node]bool{}, kept: map[*yaml.Node]bool{}, fromRunning: map[*yaml.Node]int{}, moved: map[string]int{}}
 	own := ownFilesOf(dir)
-	e.conf = Confinement{Dir: dir, Held: heldValues(running), own: &own}
+	e.conf = Confinement{Dir: dir, Held: heldValues(running), Written: writtenFiles(running, dir), Confirmed: confirmed, own: &own}
 	var err error
 	if e.doc, err = parseForEdit([]byte(text)); err != nil {
 		return nil, &OpError{Message: err.Error()}
@@ -237,7 +237,8 @@ func (e *editor) noteDestinations() {
 // holds a secret that the request did not write, or holds a secret put back from
 // the running config and does not send where the running config does: the secret
 // is entered again. A reference is a secret here, in any setting, and is never
-// written by a request, so it is always entered again, as the value.
+// written by a request, so it is always entered again, as the value, unless the
+// request carries the right password (confirmed).
 func (e *editor) checkDestinations() error {
 	var paths [][]any
 	index := -1
@@ -315,6 +316,31 @@ func heldValues(running []byte) map[string]bool {
 	}
 	collect(expandedRoot(running, false), nil)
 	return held
+}
+
+// writtenFiles are the files the running config has the program write to, in a
+// setting of the written kind, as placesOf gives them and in the case the file
+// system compares them.
+func writtenFiles(running []byte, dir string) map[string]bool {
+	files := map[string]bool{}
+	root, err := placeOf(nil)
+	if err != nil {
+		return files
+	}
+	doc := expandedRoot(running, false)
+	if doc == nil {
+		return files
+	}
+	_ = walkPlaces(doc, root, nil, func(n *yaml.Node, pl place, _ []any) error {
+		text, ok := expanded(n.Value)
+		if pl.writes && ok && n.ShortTag() == "!!str" && text != "" && plainLocalPath(text) {
+			for _, p := range placesOf(dir, text) {
+				files[foldCase(p)] = true
+			}
+		}
+		return nil
+	})
+	return files
 }
 
 // parseForEdit reads data as a document with a mapping at its root. Nothing is
