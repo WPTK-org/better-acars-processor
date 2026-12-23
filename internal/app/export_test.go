@@ -84,18 +84,18 @@ func UseUsersCanRead(look func(dir string) bool) (restore func()) {
 // ConfigBlock is configBlock, for tests in app_test.
 var ConfigBlock = configBlock
 
-// SetLLMTestCap sets the longest a connection test from the web page may take,
-// and returns what puts it back.
-func SetLLMTestCap(d time.Duration) (restore func()) {
-	old := llmTestCap
-	llmTestCap = d
-	return func() { llmTestCap = old }
-}
-
 // UseProbeEvery sets how long the status goes on with the answer of the last
 // look at the config folder, and returns what puts it back.
 func UseProbeEvery(d time.Duration) (restore func()) {
 	old := probeEvery
 	probeEvery = d
 	return func() { probeEvery = old }
+}
+
+// SetLLMTestCap sets the longest a connection test from the web page may take,
+// and returns what puts it back.
+func SetLLMTestCap(d time.Duration) (restore func()) {
+	old := llmTestCap
+	llmTestCap = d
+	return func() { llmTestCap = old }
 }

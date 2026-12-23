@@ -210,3 +210,34 @@ func TestStepYAMLRefusesWhatHidesAValue(t *testing.T) {
 		t.Errorf("a key called <<: %T %v", err, err)
 	}
 }
+
+// The loader expands the whole text at once, so a ${ that one value opens is
+// closed by a } in a later value. A request that makes the file read other than
+// each value says is refused.
+func TestConfineValuesThatRunTogether(t *testing.T) {
+	const running = "Steps:\n  - Send:\n      Discord: {URL: \"http://discord.invalid/\"}\n  - Send:\n      Discord: {URL: \"http://discord.invalid/2\"}\n"
+	for name, text := range map[string]string{
+		"twoOps": `[{"op":"set","path":["Steps",0,"Send","Discord","URL"],"value":"x${NOPE:-"},` +
+			`{"op":"set","path":["Steps",1,"Send","Discord","URL"],"value":"file:}\\\\attacker\\share\\x"}]`,
+		"pathOps": `[{"op":"set","path":["Steps",0,"Send","Discord","URL"],"value":"x${NOPE:-"},` +
+			`{"op":"set","path":["Steps",1,"Send","JSONLines","Path"],"value":"}/etc/cron.d/x"}]`,
+		"commentOpener": `[{"op":"setStepYAML","index":0,"yaml":"# ${NOPE:-\nSend:\n  Discord:\n    URL: file:}\\\\attacker\\share\\x\n"}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := opsIn(t, t.TempDir(), running, text)
+			var bad *config.OpError
+			if !errors.As(err, &bad) || !strings.Contains(bad.Message, "${") {
+				t.Fatalf("error %T: %v", err, err)
+			}
+		})
+	}
+	// A reference that closes in its own value is fine, and so is a } of a value.
+	for _, text := range []string{
+		`[{"op":"set","path":["Steps",0,"Send","Discord","URL"],"value":"x${NOPE:-y}"},{"op":"set","path":["Steps",1,"Send","Discord","URL"],"value":"a}b"}]`,
+		`[{"op":"set","path":["Steps",0,"Send","Discord","URL"],"value":"${HOOK}"}]`,
+	} {
+		if err := opsIn(t, t.TempDir(), running, text); err != nil {
+			t.Errorf("%s: %v", text, err)
+		}
+	}
+}

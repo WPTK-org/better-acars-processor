@@ -3166,7 +3166,8 @@
             "usgovernment",
             "china"
           ],
-          "description": "Which Azure the resource and the sign-in are in. Unset means public, except that azure-workload-identity and azure-default sign in where AZURE_AUTHORITY_HOST says, if it is set."
+          "description": "Which Azure the resource and the sign-in are in. Unset means public, except that azure-workload-identity and azure-default sign in where AZURE_AUTHORITY_HOST says, if it is set.",
+          "x-sendsto": true
         }
       },
       "additionalProperties": false,

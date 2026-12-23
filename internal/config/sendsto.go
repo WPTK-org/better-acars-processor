@@ -118,8 +118,8 @@ func pairsOf(m *yaml.Node, depth int) (keys, values []*yaml.Node) {
 // name. A step is named by its id, so that it is found again where it moved to.
 func sendObjects(root *yaml.Node, stepIDs []string) map[string]*sentObject {
 	out := map[string]*sentObject{}
-	var walk func(n *yaml.Node, t reflect.Type, where string, pos []any, name string, cur *sentObject, secret bool, depth int)
-	walk = func(n *yaml.Node, t reflect.Type, where string, pos []any, name string, cur *sentObject, secret bool, depth int) {
+	var walk func(n *yaml.Node, t reflect.Type, where string, pos []any, name string, cur *sentObject, rel string, nested, secret bool, depth int)
+	walk = func(n *yaml.Node, t reflect.Type, where string, pos []any, name string, cur *sentObject, rel string, nested, secret bool, depth int) {
 		for n.Kind == yaml.AliasNode && n.Alias != nil {
 			n = n.Alias
 		}
@@ -132,7 +132,7 @@ func sendObjects(root *yaml.Node, stepIDs []string) map[string]*sentObject {
 		switch n.Kind {
 		case yaml.DocumentNode:
 			for _, c := range n.Content {
-				walk(c, t, where, pos, name, cur, secret, depth+1)
+				walk(c, t, where, pos, name, cur, rel, nested, secret, depth+1)
 			}
 		case yaml.MappingNode:
 			keys, values := pairsOf(n, 0)
@@ -140,8 +140,10 @@ func sendObjects(root *yaml.Node, stepIDs []string) map[string]*sentObject {
 			case reflect.Struct:
 				ms := members(t, typeKey(t, where))
 				for _, m := range ms {
-					if m.sendsTo() {
-						cur = &sentObject{dest: map[string]string{}}
+					// A struct inside an object that has a destination is part of that
+					// object: the key it holds goes with what its fields name too.
+					if m.sendsTo() && !(nested && cur != nil) {
+						cur, rel = &sentObject{dest: map[string]string{}}, ""
 						out[name] = cur
 						break
 					}
@@ -156,13 +158,13 @@ func sendObjects(root *yaml.Node, stepIDs []string) map[string]*sentObject {
 						v = v.Alias
 					}
 					if m.sendsTo() && cur != nil && v.Kind == yaml.ScalarNode {
-						cur.dest[strings.ToLower(m.Name)] = v.Value
+						cur.dest[rel+strings.ToLower(m.Name)] = v.Value
 					}
-					walk(v, m.Field.Type, m.child(), append(slicesClip(pos), k.Value), name+"."+strings.ToLower(m.Name), cur, m.secret(), depth+1)
+					walk(v, m.Field.Type, m.child(), append(slicesClip(pos), k.Value), name+"."+strings.ToLower(m.Name), cur, rel+strings.ToLower(m.Name)+".", v.Kind == yaml.MappingNode && m.Field.Type.Kind() == reflect.Struct, m.secret(), depth+1)
 				}
 			case reflect.Map:
 				for i, k := range keys {
-					walk(values[i], t.Elem(), where, append(slicesClip(pos), k.Value), name+"."+k.Value, cur, secret, depth+1)
+					walk(values[i], t.Elem(), where, append(slicesClip(pos), k.Value), name+"."+k.Value, cur, rel, false, secret, depth+1)
 				}
 			}
 		case yaml.SequenceNode:
@@ -174,7 +176,7 @@ func sendObjects(root *yaml.Node, stepIDs []string) map[string]*sentObject {
 				if len(pos) == 1 && isSteps(pos[0]) && i < len(stepIDs) {
 					label = name + "[" + stepIDs[i] + "]"
 				}
-				walk(c, t.Elem(), where, append(slicesClip(pos), i), label, cur, secret, depth+1)
+				walk(c, t.Elem(), where, append(slicesClip(pos), i), label, cur, rel, false, secret, depth+1)
 			}
 		case yaml.ScalarNode:
 			if cur != nil && secret && literal(n) {
@@ -182,6 +184,6 @@ func sendObjects(root *yaml.Node, stepIDs []string) map[string]*sentObject {
 			}
 		}
 	}
-	walk(root, reflect.TypeFor[Config](), "", nil, "", nil, false, 0)
+	walk(root, reflect.TypeFor[Config](), "", nil, "", nil, "", false, false, 0)
 	return out
 }
