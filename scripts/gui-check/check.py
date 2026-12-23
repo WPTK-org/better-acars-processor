@@ -800,15 +800,6 @@ def check_pipeline(h):
     check_pipeline_writes(h)
 
 
-def made_up_line(text, label="H1", tail=".N00001"):
-    """One made-up ACARS line, as a decoder would send it over UDP."""
-    return json.dumps({
-        "timestamp": time.time(), "station_id": "TEST-STATION", "channel": 1, "freq": 131.55, "level": -12.5, "error": 0,
-        "mode": "2", "label": label, "block_id": "3", "ack": False, "tail": tail, "flight": "XX0001", "msgno": "M01A",
-        "text": text, "assstat": "made up", "app": {"name": "made-up-decoder", "ver": "0.0"},
-    })
-
-
 EMPTY_CONFIG = """ACARSProcessorSettings:
   ACARSHub:
     ACARS:
