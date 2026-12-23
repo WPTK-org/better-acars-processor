@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ApiError, api, events, loginUrl, request, safeNext } from "../assets/js/api.js";
-import { destination, errorText } from "../assets/js/login.js";
+import { buttonText, destination, errorText } from "../assets/js/login.js";
 
 // A fetch that answers from a script, and remembers what it was asked.
 function fakeFetch(...answers) {
@@ -79,7 +79,11 @@ test("every route of the contract has its function, with the right method and pa
     await call();
     assert.equal(calls[0].init.method, method, url);
     assert.equal(calls[0].url, url);
-    if (body) assert.deepEqual(JSON.parse(calls[0].init.body), body, url);
+    // A write with no payload of its own sends {} (the edge refuses a write that does not say it is JSON); a read sends none.
+    const expected = body !== undefined ? body : method === "GET" ? undefined : {};
+    const sent = calls[0].init.body === undefined ? undefined : JSON.parse(calls[0].init.body);
+    assert.deepEqual(sent, expected, method + " " + url);
+    if (method !== "GET") assert.equal(calls[0].init.headers["Content-Type"], "application/json", url);
   }
   const calls = fakeFetch({ status: 204 });
   await api.draftDelete("rev-1");
@@ -132,6 +136,42 @@ test("a request really gives up: the signal carries a timeout", async () => {
   assert.equal(signal.aborted, true);
 });
 
+test("the default limit is 10 seconds, and a caller can ask for less", async () => {
+  const seen = [];
+  const real = AbortSignal.timeout;
+  AbortSignal.timeout = (ms) => (seen.push(ms), real.call(AbortSignal, ms));
+  try {
+    fakeFetch({ status: 204 }, { status: 204 });
+    await api.status();
+    await api.status({ timeoutMs: 4000 });
+  } finally {
+    AbortSignal.timeout = real;
+  }
+  assert.deepEqual(seen, [10000, 4000]);
+});
+
+test("a timeout while the body is being read is no answer, not an empty one", async () => {
+  const timeout = new Error("The operation was aborted due to timeout");
+  timeout.name = "TimeoutError";
+  globalThis.fetch = async () => ({ status: 200, ok: true, text: async () => { throw timeout; } });
+  await assert.rejects(api.status(), (err) => err instanceof ApiError && err.status === 0 && err.code === "timeout" && err.unreachable);
+});
+
+test("a good status with a body that is not JSON is an error, not null", async () => {
+  fakeFetch({ status: 200, raw: "<html>proxy</html>" });
+  await assert.rejects(api.status(), (err) => err instanceof ApiError && err.status === 200 && err.code === "bad_body");
+  fakeFetch({ status: 200, raw: "" });
+  assert.equal(await api.status(), null, "an empty body is still null");
+});
+
+test("a 401 whose code is not login does not leave the page", async () => {
+  const where = fakeLocation("/settings", "");
+  fakeFetch({ status: 401, body: { error: "wrong" } }, { status: 401, raw: "denied" });
+  await assert.rejects(api.password("a", "b"), { code: "wrong" });
+  await assert.rejects(api.status(), { status: 401, code: "http_401" });
+  assert.deepEqual(where.assigned, []);
+});
+
 test("a 401 login sends the page to /login with where it was", async () => {
   const where = fakeLocation("/messages", "?q=N00001&outcome=failed");
   fakeFetch({ status: 401, body: { error: "login" } });
@@ -153,17 +193,14 @@ test("loginUrl keeps the path and query, encoded", () => {
 });
 
 test("safeNext keeps a path of this site and nothing else", () => {
-  for (const ok of ["/pipeline", "/messages?msg=m12&q=a b", "/settings#top", "/a/b/c", "/"]) assert.equal(safeNext(ok), ok);
+  // "/%2f/evil.example/.." is one path of this site (the browser does not decode %2f into a host): it is kept as it is.
+  for (const ok of ["/pipeline", "/messages?msg=m12&q=a b", "/settings#top", "/a/b/c", "/", "/%2f/evil.example/.."]) assert.equal(safeNext(ok), ok);
   const bad = [
     "//evil.example", "//evil.example/pipeline", "/\\evil.example", "/\\/evil.example", "https://evil.example", "http://evil.example/x",
     "javascript:alert(1)", "evil.example", "pipeline", "", null, undefined, 42, {}, "\\\\evil.example", "/\t/evil.example", "/\n/evil.example",
-    "/\r/evil.example", "/%2f/evil.example/..", " /pipeline", "data:text/html,x", "/" + "a".repeat(3000),
+    "/\r/evil.example", " /pipeline", "data:text/html,x", "/" + "a".repeat(3000),
   ];
-  for (const b of bad) {
-    // "/%2f/..." stays a path on this site (it does not make a host), so it may pass; the rest must not.
-    if (b === "/%2f/evil.example/..") assert.match(safeNext(b), /^\//);
-    else assert.equal(safeNext(b), "/pipeline", JSON.stringify(b));
-  }
+  for (const b of bad) assert.equal(safeNext(b), "/pipeline", JSON.stringify(b));
 });
 
 test("after a login, next goes to /pipeline unless it is a path of this site", () => {
@@ -272,4 +309,37 @@ test("after close, a late error opens nothing", () => {
   stream.close();
   FakeSource.all[0].onerror();
   assert.equal(t.queue.length, 0);
+});
+
+test("a stream the program refused asks for the status once, so a 401 sends the page to login", async () => {
+  FakeSource.all = [];
+  const where = fakeLocation("/pipeline", "");
+  const calls = fakeFetch({ status: 401, body: { error: "login" } });
+  const t = fakeTimers();
+  events({}, { EventSource: FakeSource, ...t });
+  FakeSource.all[0].readyState = 2;
+  FakeSource.all[0].onerror();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "/api/status");
+  assert.deepEqual(where.assigned, ["/login?next=%2Fpipeline"]);
+  assert.equal(t.queue.length, 1, "and the retry is still scheduled");
+});
+
+test("a stream the browser retries by itself makes no status call", async () => {
+  FakeSource.all = [];
+  const calls = fakeFetch();
+  events({}, { EventSource: FakeSource, ...fakeTimers() });
+  FakeSource.all[0].readyState = 0;
+  FakeSource.all[0].onerror();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.length, 0);
+});
+
+test("the login button always says something: its action, or 'Please wait' while a request is out", () => {
+  const words = { buttons: { setup: "Set password", login: "Log in", busy: "Please wait" } };
+  assert.equal(buttonText(words, "setup", false), "Set password");
+  assert.equal(buttonText(words, "login", false), "Log in");
+  assert.equal(buttonText(words, "login", true), "Please wait");
+  assert.equal(buttonText(words, "setup", true), "Please wait");
 });

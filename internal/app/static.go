@@ -69,7 +69,8 @@ var staticFiles = sync.OnceValue(func() map[string]staticFile {
 
 // serveStatic answers one embedded file: the type, the ETag, no-cache so a
 // browser asks again each time and gets 304 while the bytes are the same.
-// A Cache-Control the edge has already set (no-store for the login page) stays.
+// A Cache-Control the edge has already set (no-store for the login page) stays,
+// and then there is no ETag.
 func serveStatic(w http.ResponseWriter, r *http.Request, name string) {
 	file, ok := staticFiles()[name]
 	if !ok {
@@ -78,13 +79,28 @@ func serveStatic(w http.ResponseWriter, r *http.Request, name string) {
 	}
 	header := w.Header()
 	header.Set("Content-Type", file.kind)
-	header.Set("ETag", file.etag)
 	if header.Get("Cache-Control") == "" {
 		header.Set("Cache-Control", "no-cache")
+	}
+	// A page the edge marked no-store carries no ETag, so a browser cannot
+	// revalidate it: ServeContent answers 304 only to an ETag it was given.
+	if !hasDirective(header.Get("Cache-Control"), "no-store") {
+		header.Set("ETag", file.etag)
 	}
 	// ServeContent answers If-None-Match with 304 and HEAD with no body. With no
 	// modification time it adds no Last-Modified.
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(file.body))
+}
+
+// hasDirective reports whether a Cache-Control value holds the directive,
+// whatever its case, spacing or company.
+func hasDirective(value, directive string) bool {
+	for _, part := range strings.Split(value, ",") {
+		if strings.EqualFold(strings.TrimSpace(part), directive) {
+			return true
+		}
+	}
+	return false
 }
 
 // registerStatic adds the routes for the pages and assets. They are written
