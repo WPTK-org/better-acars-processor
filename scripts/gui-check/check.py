@@ -333,7 +333,7 @@ TARGETS_JS = r"""
 # as the region's whole content: an empty stretch under the last thing on the page.
 ESCAPED_JS = r"""
 () => {
-  const scrolls = (el) => { const cs = getComputedStyle(el); return /auto|scroll/.test(cs.overflowX + ' ' + cs.overflowY); };
+  const scrolls = (el) => { const cs = getComputedStyle(el); return /auto|scroll|clip/.test(cs.overflowX + ' ' + cs.overflowY); };
   const name = (el) => el.tagName.toLowerCase() + (el.classList.length ? '.' + [...el.classList].join('.') : '');
   const found = new Set();
   for (const el of document.querySelectorAll('body *')) {
@@ -1563,6 +1563,19 @@ KEYS_CONFIG = EMPTY_CONFIG + """Steps:
 """
 
 
+POSITION_CONFIG = EMPTY_CONFIG + """Steps:
+  - Filter:
+      Builtin:
+        BelowDistanceNm: 50
+  - Annotate:
+      Tar1090:
+        URL: http://127.0.0.1:9
+  - Filter:
+      Builtin:
+        BelowDistanceNm: 60
+"""
+
+
 def open_step(page, n):
     """Selects the n-th step of the list with the keyboard (Enter on its row); on a phone that shows its editor."""
     row = page.locator(".ui-step-btn").nth(n)
@@ -1810,6 +1823,29 @@ def check_pipeline_forms(h):
             h.check(area, "every control has a name, points at what exists, and groups are fieldsets", not problems, "; ".join(problems[:5]))
     finally:
         every.program.stop()
+    # A distance condition warns that it needs a position only while no step above it adds one: here the first distance step
+    # has none above it (the annotator is below), the third has one above.
+    positions = second_harness(h, "position-pipeline", POSITION_CONFIG)
+    try:
+        with positions.context() as (ctx, watch):
+            page = ctx.new_page()
+            page.goto(positions.base + "/pipeline")
+            page.locator(".ui-step-btn").nth(2).wait_for()
+            note = "Needs a position from an Annotate step above."
+            for n, expect in ((0, True), (2, False)):
+                open_step(page, n)
+                page.wait_for_timeout(150)
+                shown = page.locator(".ui-editor .ui-warn", has_text=note).count() == 1
+                h.check(area, f"step {n + 1}: a distance condition {'warns of a missing' if expect else 'does not warn of a'} position", shown == expect, page.locator(".ui-editor").inner_text()[:160])
+                page.locator(".ui-editor .ui-addcond:not(.ui-addexc)").first.click()
+                picker = page.get_by_role("dialog")
+                picker.wait_for()
+                pick = picker.locator("button.ui-pick", has_text="Closer than").first
+                noted = pick.count() == 1 and note in pick.inner_text()
+                h.check(area, f"step {n + 1}: the condition picker {'notes' if expect else 'does not note'} the missing position", noted == expect, pick.inner_text() if pick.count() else "no Closer than choice")
+                page.keyboard.press("Escape")
+    finally:
+        positions.program.stop()
     # No motion under prefers-reduced-motion, and no sideways scrolling at 320 px with a form open.
     with h.context(reduced_motion="reduce") as (ctx, watch):
         page = ctx.new_page()
@@ -2130,7 +2166,7 @@ def check_replay(h):
                     by[last] = r.inner_text()
             text_of = lambda key: next((v for k, v in by.items() if key in k), "")
             h.check(area, "the distance step shows Not checked and says why", "1 not checked" in text_of("Closer than") and "Not checked: the recording holds no lookup result" in text_of("Closer than"), text_of("Closer than"))
-            h.check(area, "the annotator step shows Skipped and says why", "Skipped" in text_of("Position from tar1090") and "Skipped: the recording holds no result" in text_of("Position from tar1090"), text_of("Position from tar1090"))
+            h.check(area, "the annotator step shows Skipped for some and says why", "Skipped for some" in text_of("Position from tar1090") and "No recorded result matches this lookup" in text_of("Position from tar1090"), text_of("Position from tar1090"))
             h.check(area, "the text length step shows the change in words and a sign", "\u22121 fewer" in text_of("Text length at least") or "-1 fewer" in text_of("Text length at least"), text_of("Text length at least"))
             h.check(area, "the distance step shows the change in words and a sign", "+1 more" in text_of("Closer than"), text_of("Closer than"))
             h.check(area, "a step with no change says so", "No change" in text_of("Webhook"), text_of("Webhook"))
@@ -2834,6 +2870,28 @@ MESSAGES_FIT_JS = """() => {
 }"""
 
 
+# True when the open row of the Messages list lies in its region's view, below the sticky header.
+ROW_IN_VIEW_JS = """() => {
+  const region = document.querySelector('.m-results'), row = region.querySelector('tbody tr[data-id][aria-current=true]');
+  if (!row) return false;
+  const r = row.getBoundingClientRect(), g = region.getBoundingClientRect(), head = region.querySelector('thead').getBoundingClientRect();
+  return r.top >= head.bottom - 1 && r.bottom <= g.bottom + 1;
+}"""
+
+MESSAGES_DRAFT_MARK_JS = """() => {
+  // The first Draft cell that says Would filter: its text, the boxes of the word and of "at step N", and the arrow's box against the list's region.
+  const wrap = document.querySelector('.m-table td[data-col="draft"] .ui-mark-wrap');
+  const range = document.createRange();
+  range.selectNodeContents([...wrap.childNodes].find((n) => n.nodeType === 3));
+  const at = wrap.querySelector('.ui-mark-at').getBoundingClientRect(), word = range.getBoundingClientRect();
+  const chev = wrap.closest('tr').querySelector('td.ui-col-chev').getBoundingClientRect(), region = document.querySelector('.m-results').getBoundingClientRect();
+  const hidden = wrap.querySelector('.visually-hidden');
+  const text = (wrap.textContent.replace(hidden ? hidden.textContent : '', '')).replace(/\\s+/g, ' ').trim();
+  return { text, wordLines: range.getClientRects().length, wordRight: word.right, wordBottom: word.bottom, atLeft: at.left, atTop: at.top,
+           chevLeft: chev.left, chevRight: chev.right, regionLeft: region.left, regionRight: region.right };
+}"""
+
+
 def check_messages(h):
     """Every outcome the page can show, fed through a program of its own with made-up messages: sent, filtered with its
     reason, a failed send with the reply status, a failed lookup, a message with links, one from a ground station and
@@ -2841,7 +2899,7 @@ def check_messages(h):
     and dark at 1280 and 390 px. A second program with a database, whose webhook is not there, holds a message back."""
     area = "messages"
     services = FakeServices()
-    main = other = zoned = empty_h = refuser = None
+    main = other = zoned = drafted = empty_h = refuser = None
     try:
         # The program of this check, and its made-up traffic. The first message meets the failing lookup.
         main = second_harness(h, "messages-a", services.config())
@@ -3052,7 +3110,9 @@ def check_messages(h):
             last = page.locator(".m-table tbody tr[data-id]").last
             last.locator(".ui-rowbtn").focus()
             page.keyboard.press("Enter")
-            page.wait_for_timeout(400)
+            # The row is open once it is the current one and the region has brought it under the header (it stops moving).
+            until(page, "document.querySelector('.m-results tbody tr[data-id][aria-current=true]') !== null")
+            until(page, ROW_IN_VIEW_JS)
             box = page.evaluate("""() => {
               const region = document.querySelector('.m-results'), head = region.querySelector('thead').getBoundingClientRect();
               const row = region.querySelector('tbody tr[data-id][aria-current=true]');
@@ -3063,6 +3123,32 @@ def check_messages(h):
             h.check(area, "a row opened by keyboard past the first screen lies in the region's view, below the sticky header",
                     box["top"] >= box["head"] - 1 and box["bottom"] <= box["regionBottom"] + 1, str(box))
             page.close()
+        # A draft that filters one message: the Draft cell reads "Would filter at step N" in that order, on screen as in the
+        # page's text, and the row's arrow lies inside the list's region at every width (the columns scroll beside it).
+        drafted = second_harness(h, "messages-d", services.config())
+        for tail, flight, text in ((".N00061", "XX0061", "MADE UP POSITION REPORT SENT"), (".N00062", "XX0062", "MADE UP UPLINK TEXT LONGER"),
+                                   (".N00063", "XX0063", "MADE UP A MUCH LONGER REPORT TEXT THAT RUNS ON FOR A GOOD WHILE")):
+            drafted.program.send_udp(acars_line(tail, flight, text))
+        wait_for_messages(drafted, 3)
+        with drafted.context() as (ctx, _):
+            h.check(area, "a draft that filters one message is accepted",
+                    draft_ops(drafted, ctx, [{"op": "set", "path": ["Steps", 0, "Filter", "Builtin", "MinTextLength"], "value": 27}]) == 200)
+            # The draft's preview of the kept messages is made a moment after the draft: the page is opened once it is there.
+            h.check(area, "the draft's preview covers the kept messages",
+                    poll(lambda: any(m.get("draft") for m in drafted.api(ctx, "/api/messages")[1]["messages"]), 30))
+        for width, height in ((1280, 800), (1024, 600)):
+            with drafted.context(size=(width, height)) as (ctx, _):
+                page = ctx.new_page()
+                page.goto(drafted.base + "/messages")
+                page.locator('.m-table td[data-col="draft"] .ui-mark-wrap').first.wait_for(timeout=20000)
+                page.wait_for_timeout(300)
+                mark = page.evaluate(MESSAGES_DRAFT_MARK_JS)
+                h.check(area, f"at {width} px the Draft cell reads Would filter, then at step N, in the page's text", mark["text"] == "Would filter at step 1", mark["text"])
+                h.check(area, f"at {width} px the word Would filter stays on one line", mark["wordLines"] == 1, str(mark))
+                h.check(area, f"at {width} px at step N is not beside the end of Would filter on the same line", mark["atTop"] >= mark["wordBottom"] - 1 or mark["atLeft"] >= mark["wordRight"] - 1, str(mark))
+                h.check(area, f"at {width} px the row's arrow lies inside the list's region", mark["chevLeft"] >= mark["regionLeft"] - 1 and mark["chevRight"] <= mark["regionRight"] + 1, str(mark))
+                page.close()
+        drafted.program.stop()
         # No message at all: the empty state, with its cause and one action.
         empty_h = second_harness(h, "messages-c", services.config())
         with empty_h.visit(area, "/messages", "messages-empty", themes=["light"], sizes=("desktop",)) as opened:
@@ -3072,7 +3158,7 @@ def check_messages(h):
                 o.check("no messages: the cause and one action", "Nothing has reached step 1" in o.page.locator(".empty").inner_text() and o.page.locator(".empty button").count() == 1)
         empty_h.program.stop()
     finally:
-        for hh in (main, other, zoned, empty_h):
+        for hh in (main, other, zoned, drafted, empty_h):
             if hh:
                 hh.program.stop()
         if refuser:
@@ -4135,7 +4221,7 @@ def check_settings(h):
                 held_count = len(held)
                 release()
                 page.wait_for_timeout(1000)  # one short settle, then wait for the page to end where it should (a loaded machine is slow)
-                poll(lambda: running_line.count() == 0 and queued.input_value() == "777", 15)
+                settled = poll(lambda: running_line.count() == 0 and queued.input_value() == "777", 15)
                 marks = running_line.count()
             finally:
                 release()
@@ -4147,7 +4233,7 @@ def check_settings(h):
             h.check(
                 area, "a late answer from before the new run is not the page's last word",
                 was != "777" and new_run and held_count >= 1 and queued.input_value() == "777" and marks == 0 and not (draft_changes(other, ctx) or []),
-                f"new run {new_run}, held {held_count}, the box shows {queued.input_value()!r} (was {was!r}), draft marks {marks}",
+                f"new run {new_run}, held {held_count}, settled {settled}, the box shows {queued.input_value()!r} (was {was!r}), draft marks {marks}",
             )
             h.check(area, "after it the draft bar shows no draft either", "Draft" not in bar, bar[:80])
         with other.context() as (ctx, watch):
