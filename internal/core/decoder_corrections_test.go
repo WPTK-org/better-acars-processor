@@ -1,7 +1,9 @@
 package core_test
 
 import (
+	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -96,10 +98,46 @@ func TestBlankTime(t *testing.T) {
 	const start = "00POS01,N30300W081450,350,KAAA,KBBB,0101,0102,"
 	common(t, said("44", start+"0130,005.0"), map[string]any{"ETA": "0130"})
 	common(t, said("44", start+"0000,005.0"), map[string]any{"ETA": "0000"})
-	for _, blank := range []string{"", "9999"} {
-		if eta, ok := said("44", start+blank+",005.0")[core.ACARSProcessorPrefix+"ETA"]; ok {
-			t.Errorf("%q: ETA %v", blank, eta)
+	for _, blank := range []string{"", "    ", "9999", "0175"} {
+		hasNoTime(t, "44", start+blank+",005.0", "ETA", "Arrival")
+	}
+	hasNoTime(t, "44", "00ETA01,N30300W081450,350,KAAA,KBBB,0101,010203,,005.0", "ETA", "Arrival")
+	// Zeros elsewhere do not make a midnight.
+	hasNoTime(t, "44", "00POS01,N30300W081450,350,KAAA,KBBB,0101,0102,,000000", "ETA", "Arrival")
+	hasNoTime(t, "44", "00POS01,N30300W081450,350,KAAA,KBBB,0101,,0130,005.0", "", "Message Timestamp")
+}
+
+// hasNoTime checks that neither the field nor the words say the time.
+func hasNoTime(t *testing.T, label, text, field, words string) {
+	t.Helper()
+	m := said(label, text)
+	if at, ok := m[core.ACARSProcessorPrefix+field]; ok {
+		t.Errorf("%q: %s %v", text, field, at)
+	}
+	if said := core.GetAPMessageCommonFieldAsString(m, "TranslatedText"); said == "" || strings.Contains(said, words) || strings.Contains(said, "00:00:00") {
+		t.Errorf("%q: %s", text, said)
+	}
+}
+
+// A position the fields do not take is not in the words either.
+func TestNoPosition(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	for _, position := range []string{"N00000W000000", "N95300W081450"} {
+		m := said("44", "00POS01,"+position+",350,KAAA,KBBB,0101,0102,0130,005.0")
+		if text := core.GetAPMessageCommonFieldAsString(m, "TranslatedText"); m[core.ACARSProcessorPrefix+"DecodedLatitude"] != nil || strings.Contains(text, "Position:") || !strings.Contains(text, "Arrival: 01:30") {
+			t.Errorf("%s: %v", position, m)
 		}
+	}
+}
+
+// The weather in a landing data request is that at the airport.
+func TestLandingWeather(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	m := said("10", "LDR01,001,D,XXX-0000-000,0,N 30.500,W 81.750,35000, 10.0,KAAA,KBBB,KBBB,27L/,/,/,1,0,270,10,,15,,,,0,0,00,,100.0,10.0,110.0,,,")
+	text := core.GetAPMessageCommonFieldAsString(m, "TranslatedText")
+	if m[core.ACARSProcessorPrefix+"OutsideAirTemperatureC"] != nil || strings.Contains(text, "Outside") || strings.Contains(text, "\nWind") ||
+		!strings.Contains(text, "Landing Airport Temperature (C): 15") || !strings.Contains(text, "Landing Airport Wind: 270") {
+		t.Errorf("%v\n%s", m, text)
 	}
 }
 
@@ -134,5 +172,73 @@ func TestLabelDescription(t *testing.T) {
 		if !core.HasLabel([]string{c[0]}, c[1]) {
 			t.Errorf("%s is not in %s", c[1], c[0])
 		}
+	}
+}
+
+// Each correction is for something the Airframes decoder still reads wrong. A
+// failure here means that a new version reads it right: remove the correction,
+// or it takes away or changes a value that is good. The checksum is made by
+// "<crc>".
+func TestCorrectionsAreNeeded(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	needed := map[string]bool{}
+	for _, c := range []struct {
+		decoder, issue, label, text string
+		// What it says that is wrong.
+		wrong []string
+	}{
+		{"label-20-pos", "628", "20", "POSN30300W081450,AAAAA,010203,330,BBBBB", []string{"Aircraft Position: 30.300 N, 81.450 W"}},
+		{"label-4a", "691", "4A", "S30300E081450AAAAA ,010203330BBBBB ,011500,M50,250100,1234", []string{"Aircraft Position: 30.300 S, 81.450 E"}},
+		{"label-80", "627", "80", "3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ\r\n/POS N30300W081450/ALT +35000", []string{"Aircraft Position: 30.300 N, 81.450 W"}},
+		{"label-80", "689", "80", "3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ\r\n/POS N30.500W081.750/ALT +35000", []string{"Aircraft Position: 0.508 N, 1.363 W"}},
+		{"label-4a-01", "692", "4A", "01CLER ABC1/010203KAAAKBBB\r\n+35000250.0- 20.0", []string{"Message Timestamp: 01:02:03", "Outside Air Temperature (C): -20 degrees"}},
+		{"label-16-autpos", "631", "16", "010001/AUTPOS/LLD N303000 W0814500 \r\n/ALT 112048/SAT -050\r\n/WND 270100/TAT -025/TAS 0450/CRZ 0780\r\n/FOB 012345\r\n/DAT 010126/TIM 010203", []string{"Altitude: 112048 feet"}},
+		{"label-hx", "694", "HX", "RA FMT 43 AAA B12", []string{"Origin: AAA"}},
+		{"label-5z-slash", "695", "5Z", "/B3 TO DATA REQ    / KAAA KBBB 01 010203 R27L/X", []string{"Arrival Runway: 27L"}},
+		// Not faults, but not what our fields mean.
+		{"arinc-702", "", "H1", "PWI/RW27L,,,,9,P0015,1000,,P15.09R,,,,9,P0015,1000,,P15:KAAA<crc>", []string{"Departure Runway: 27L"}},
+		{"label-10-ldr", "", "10", "LDR01,001,D,XXX-0000-000,0,N 30.500,W 81.750,35000, 10.0,KAAA,KBBB,KBBB,27L/,/,/,1,0,270,10,,15,,,,0,0,00,,100.0,10.0,110.0,,,", []string{"Wind: 270 degrees at 10 knots", "Outside Air Temperature (C): 15 degrees"}},
+	} {
+		needed[c.decoder] = true
+		text := c.text
+		if start, ok := strings.CutSuffix(text, "<crc>"); ok {
+			text = start + fmt.Sprintf("%04X", core.CRCGenibus(start))
+		}
+		decoder, lines, err := core.AirframesSays(c.label, text)
+		if err != nil || decoder != c.decoder {
+			t.Errorf("%q is read by %q (%v), not %q", text, decoder, err, c.decoder)
+			continue
+		}
+		for _, wrong := range c.wrong {
+			if !slices.Contains(lines, wrong) {
+				t.Errorf("%s no longer says %q (issue %s): is its correction still needed? It says:\n%s", c.decoder, wrong, c.issue, strings.Join(lines, "\n"))
+			}
+		}
+	}
+	for _, decoder := range core.AirframesCorrected() {
+		if !needed[decoder] {
+			t.Errorf("no message here shows that the correction of %s is needed", decoder)
+		}
+	}
+}
+
+func TestSeveralTakeoffRunways(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	for data, want := range map[string]string{"RW27L,,,,9,P0015,1000,,P15": "27L", "RW27L,,,,9,P0015,1000,,P15.09R,,,,9,P0015,1000,,P15": ""} {
+		text := "PWI/" + data + ":KAAA"
+		m := said("H1", text+fmt.Sprintf("%04X", core.CRCGenibus(text)))
+		common(t, m, map[string]any{"DepartureAirport": "KAAA"})
+		if runway := core.GetAPMessageCommonFieldAsString(m, "DepartureRunway"); runway != want {
+			t.Errorf("%s: runway %q, want %q", data, runway, want)
+		}
+	}
+}
+
+// A report of nothing but zeros has nothing to say.
+func TestZeroReport(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	const zeros = "A38/A32001,1,1/C1TRP,000000,000000,0000000,000,00000/C2000,0000000,0000000,0000,00000/C300000,00000,00000,00000,00,00,00,00/C4000,0,0000000/"
+	if m := said("H1", zeros); m[core.ACARSProcessorPrefix+"Translation"] != core.TranslationNone {
+		t.Errorf("%v", m)
 	}
 }
