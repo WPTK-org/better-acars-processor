@@ -10,7 +10,7 @@ class Node {
     this.listeners = {};
     this.className = "";
     this.style = { setProperty: (k, v) => this.attrs.set("style:" + k, v) };
-    this.classList = { add: (c) => (this.className = (this.className + " " + c).trim()) };
+    this.classList = { add: (c) => (this.className = (this.className + " " + c).trim()), contains: (c) => this.className.split(/\s+/).includes(c) };
   }
   get childNodes() {
     return this.children;
@@ -39,9 +39,6 @@ class Node {
   }
   get dataset() {
     return (this._dataset ||= new Proxy({}, { set: (o, k, v) => (this.attrs.set("data-" + k, String(v)), (o[k] = String(v)), true) }));
-  }
-  get classList() {
-    return { add: (c) => (this.className = (this.className + " " + c).trim()), contains: (c) => this.className.split(/\s+/).includes(c) };
   }
   contains(other) {
     for (let n = other; n; n = n.parent) if (n === this) return true;
