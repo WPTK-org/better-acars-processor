@@ -831,7 +831,7 @@ def check_pipeline_steps(h):
             deadline = time.time() + 6
             while time.time() < deadline and not draft.exists():
                 time.sleep(0.1)
-            text = draft.read_text(encoding="utf-8") if draft.exists() else ""
+            text = read_settled(draft)
             h.check(area, "adding a Webhook step writes config.draft.yaml", draft.exists() and "Webhook" in text and "Send" in text, text)
             h.check(area, "the list shows the new step as New, with no counts", page.locator(".ui-step .ui-changed", has_text="New").count() == 1 and page.locator(".ui-step-counts").count() == 0)
             box = page.get_by_label("Webhook address", exact=True)
@@ -1168,8 +1168,9 @@ def check_apply(h):
                 dialog = page.locator("dialog.ui-review")
                 dialog.wait_for()
                 dialog.get_by_role("button", name="Revert").first.click()
-                again = until(page, "!!document.activeElement.closest('dialog.ui-review') && document.activeElement.textContent.includes('Revert')", 5000)
-                h.check(area, "after Revert the dialog shows the rest, with focus on the next Revert", again and dialog.get_by_role("button", name="Revert").count() == 1, dialog.inner_text())
+                # The dialog is drawn again with the rest: one Revert left, and focus on it.
+                again = until(page, "document.querySelectorAll('dialog.ui-review[open] .ui-change-list button').length === 1 && !!document.activeElement.closest('dialog.ui-review') && document.activeElement.textContent.includes('Revert')", 8000)
+                h.check(area, "after Revert the dialog shows the rest, with focus on the next Revert", again, dialog.inner_text())
                 dialog.get_by_role("button", name="Revert").first.click()
                 kept = until(page, "document.activeElement !== document.body && !document.querySelector('dialog.ui-review[open]')", 5000)
                 h.check(area, "after the last Revert focus is not lost", kept, page.evaluate("document.activeElement.tagName + ' ' + document.activeElement.className"))
@@ -1236,12 +1237,25 @@ def check_apply(h):
         locked.program.stop()
 
 
+def read_settled(path):
+    """The text of a file the program may be replacing at this moment (Windows refuses a read then), or "" when there is none."""
+    for _ in range(50):
+        try:
+            return path.read_text(encoding="utf-8") if path.exists() else ""
+        except PermissionError:
+            time.sleep(0.1)
+    return ""
+
+
 def file_has(path, needle, seconds=6):
     """True when the file holds the text within the time: the page writes a moment after the box is left."""
     deadline = time.time() + seconds
     while time.time() < deadline:
-        if path.exists() and needle in path.read_text(encoding="utf-8"):
-            return True
+        try:
+            if path.exists() and needle in path.read_text(encoding="utf-8"):
+                return True
+        except PermissionError:
+            pass  # the program is replacing it at this moment
         time.sleep(0.1)
     return False
 
@@ -1926,6 +1940,10 @@ PAGE_CHECKS = {
 
 
 def main():
+    # A made-up message or a heading with an arrow in it must not stop the report on a console that is not UTF-8.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", action="append", choices=list(PAGE_CHECKS), help="run only this check (login always runs, as the others need its session)")
     parser.add_argument("--binary", help="a program you built; otherwise one is built into a temporary folder")

@@ -261,7 +261,10 @@ function drawList() {
     ui.count.textContent = "";
     return;
   }
+  // Every status the program sends draws the list again: a row that had focus keeps it.
+  const focused = ui.list.contains(document.activeElement) ? document.activeElement.getAttribute("data-step") : "";
   ui.list.replaceChildren(stepList(view, { selected: sel, problems, offline: offline() }));
+  if (focused) focusRow(focused);
   ui.count.textContent = pword("stepsInOrder", { count: plural(total, "step") });
 }
 
@@ -578,6 +581,21 @@ async function saveYaml({ stepId, text }) {
 
 // ---------- Loading ----------
 
+/** Where focus is on the page, so that drawing it again does not lose it: "list", "panel" or "". */
+function focusWhere() {
+  if (!ui) return "";
+  return ui.list.contains(document.activeElement) ? "list" : ui.panel.contains(document.activeElement) ? "panel" : "";
+}
+
+/** After the page was drawn again: focus goes back to the selected step's row, or to the heading of its editor. */
+function restoreFocus(where) {
+  if (!ui) return;
+  if (where === "panel" && ui.ed) {
+    const title = ui.panel.querySelector("h2");
+    if (title) title.focus({ preventScroll: true });
+  } else if (where === "list") focusRow(sel);
+}
+
 /**
  * Reads the config again. reloaded: a job finished (this tab's or another's), so what the editor holds from before it is
  * stale. Typed text that was not sent, or is held because it is not valid, is not thrown away: the editor is then not drawn
@@ -585,8 +603,7 @@ async function saveYaml({ stepId, text }) {
  */
 async function load(reloaded = false) {
   const unsent = reloaded && loaded && (writer.working || held.size > 0);
-  const inList = !!ui && ui.list.contains(document.activeElement);
-  const inPanel = !!ui && ui.panel.contains(document.activeElement);
+  const where = focusWhere();
   try {
     if (!labels) labels = await loadLabels();
     if (!schema) schema = await api.schema();
@@ -625,12 +642,7 @@ async function load(reloaded = false) {
     yamlErrors.clear();
   }
   draw();
-  if (reloaded) {
-    if (inPanel && ui.ed) {
-      const title = ui.panel.querySelector("h2");
-      if (title) title.focus({ preventScroll: true });
-    } else if (inList) focusRow(sel);
-  }
+  if (reloaded) restoreFocus(where);
   if (isPhone() && params.get("step") && view.byId[params.get("step")]) ui.split.setAttribute("data-view", "detail");
   return true;
 }
@@ -643,9 +655,11 @@ store.on("draft", (data) => {
   const have = cfg.draft || null;
   if ((next && have && next.rev === have.rev) || (!next && !have)) return;
   if (writer.working) return;
+  const where = focusWhere();
   noteDraft(next);
   if (!writer.refused.length) writer.clearFailure();
   draw();
+  restoreFocus(where);
 });
 store.on("resync", () => {
   if (loaded && !writer.working) load();
