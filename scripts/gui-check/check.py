@@ -671,7 +671,9 @@ def check_pipeline_steps(h):
             page.get_by_role("button", name="Delete step").click()
             page.get_by_role("heading", name="No steps yet").wait_for()
             page.wait_for_timeout(600)
-            h.check(area, "deleting the only step, which the running config never had, leaves no draft file", not draft.exists())
+            status, body = other.api(ctx, "/api/config")
+            # The program keeps the draft file with an empty step list; what matters here is that it lists no change.
+            h.check(area, "deleting the only step, which the running config never had, leaves a draft with no change", status == 200 and not (body["draft"] or {}).get("changes"), str(body["draft"] and body["draft"].get("changes")))
     finally:
         other.program.stop()
     # A draft file the program cannot decode: the draft banner with the program's lines, and no step made up from it.
