@@ -35,7 +35,7 @@ func (h *Host) OnChildStart(before func(cmd *exec.Cmd), started func(cmd *exec.C
 // AddRingLine puts a line in the raw-line ring as a source would, with what the
 // annotators added to it, and returns its number.
 func (h *Host) AddRingLine(line string, ann Annotations) int64 {
-	seq := h.rawLines.Add("test", []byte(line))
+	seq := h.rawLines.Add([]byte(line))
 	h.rawLines.Annotated(seq, ann)
 	return seq
 }

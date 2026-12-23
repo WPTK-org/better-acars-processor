@@ -313,7 +313,7 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 	}
 	if err != nil {
 		log.Error(core.Attention("%s", err))
-		h.fail(hideEnvironment(data, checkErrorLines(err)))
+		h.failStart(hideEnvironment(data, checkErrorLines(err)))
 		return configError{err}
 	}
 	if core.DryRun {
@@ -328,7 +328,7 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 	runner, err := startRunner(parent, h.opts.Interactive, h.records, h.rawLines, id)
 	if err != nil {
 		log.Error(core.Attention("unable to start: %s", err))
-		h.fail(hideEnvironment(data, checkErrorLines(err)))
+		h.failStart(hideEnvironment(data, checkErrorLines(err)))
 		return err
 	}
 	h.mu.Lock()
@@ -342,6 +342,15 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 
 // Fail records that no Run could be started, for State.
 func (h *Host) Fail(err error) { h.fail(checkErrorLines(err)) }
+
+// failStart is Fail for a start that did not get as far as running. Nothing
+// runs after it, so nothing is recorded: the recording is closed first, the one
+// a run before this left open as well as the one this start set, so that the
+// status it publishes already says it is off. What was recorded stays.
+func (h *Host) failStart(lines []string) {
+	h.rawLines.Configure(h.recordingDir(), 0)
+	h.fail(lines)
+}
 
 func (h *Host) fail(lines []string) {
 	h.mu.Lock()

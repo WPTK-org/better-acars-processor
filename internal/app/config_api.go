@@ -19,14 +19,6 @@ import (
 // made.
 const configReadLimit = 4 << 20
 
-// registerConfigAPI adds the routes for the config views and the draft.
-func (h *Host) registerConfigAPI(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/config", h.serveConfig)
-	mux.HandleFunc("POST /api/draft/ops", h.serveDraftOps)
-	mux.HandleFunc("DELETE /api/draft", h.serveDraftDelete)
-	mux.HandleFunc("POST /api/draft/check", h.serveDraftCheck)
-}
-
 // savedConfig is the text of the config file as it is now, empty when there is
 // none.
 func savedConfig() ([]byte, error) {
@@ -44,6 +36,14 @@ func savedConfig() ([]byte, error) {
 		err = errors.New("too large")
 	}
 	return data, err
+}
+
+// registerConfigAPI adds the routes for the config views and the draft.
+func (h *Host) registerConfigAPI(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/config", h.serveConfig)
+	mux.HandleFunc("POST /api/draft/ops", h.serveDraftOps)
+	mux.HandleFunc("DELETE /api/draft", h.serveDraftDelete)
+	mux.HandleFunc("POST /api/draft/check", h.serveDraftCheck)
 }
 
 // serveConfig answers GET /api/config: the config as written, as it loads and

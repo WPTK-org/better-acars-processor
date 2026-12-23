@@ -424,7 +424,7 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 			}
 			q.Hold.ReleaseDue(holdNow)
 		}
-		ingest(raw.Seq, "replay", "", text, q, process)
+		ingestAt(raw.Seq, "replay", "", text, q, process)
 	}
 
 	read := 0

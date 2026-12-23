@@ -179,7 +179,11 @@ func (h *Host) Status() Status {
 	runner := h.runner
 	h.mu.Unlock()
 	// These look at files, so they are not asked while the Host's lock is held.
-	for _, warning := range []string{h.folderWarning(), h.draftWarning()} {
+	recordingWarning := ""
+	if reason := h.rawLines.Status().Paused; reason != nil {
+		recordingWarning = "Recording is paused: " + *reason + "."
+	}
+	for _, warning := range []string{h.folderWarning(), h.draftWarning(), recordingWarning} {
 		if warning != "" {
 			warnings = append(warnings, warning)
 		}
