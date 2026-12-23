@@ -72,6 +72,26 @@ type SourceState struct {
 	LastMessageAt time.Time
 	// The connection in progress has delivered a line.
 	delivered bool
+	// An attempt to connect has ended in this run, by a failed dial or by a
+	// connection that ended: until then the source is still connecting.
+	tried bool
+}
+
+// word is what the status says of a source of a run that is up: listening,
+// connecting (the first attempt is under way), connected or disconnected.
+// listens is whether the source waits for senders.
+func (s SourceState) word(listens bool) string {
+	switch {
+	case s.Listening:
+		return "listening"
+	case listens:
+		return "disconnected"
+	case !s.ConnectedAt.IsZero():
+		return "connected"
+	case !s.tried:
+		return "connecting"
+	}
+	return "disconnected"
 }
 
 // up says whether there is a connection that counts.
@@ -94,8 +114,18 @@ func updateSource(name string, change func(*SourceState)) {
 	if ok {
 		state = old.(SourceState)
 	}
+	before := state.word(state.Listener)
 	change(&state)
 	Sources.Store(name, state)
+	if state.word(state.Listener) != before {
+		notifySourceChange()
+	}
+}
+
+// SourceAttemptEnded notes that an attempt to connect has ended, which is what
+// a source that has been connecting is no longer doing.
+func SourceAttemptEnded(name string) {
+	updateSource(name, func(s *SourceState) { s.tried = true })
 }
 
 func SourceConnected(name string) {
@@ -121,6 +151,8 @@ func SourceDisconnected(name string) {
 		if s.up() {
 			s.Since = time.Now()
 		}
+		// A connection that was made and ended is an attempt that has ended.
+		s.tried = s.tried || !s.ConnectedAt.IsZero()
 		s.ConnectedAt, s.delivered = time.Time{}, false
 	})
 }
