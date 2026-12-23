@@ -656,7 +656,7 @@ func TestDraftEvent(t *testing.T) {
 	t.Cleanup(func() { core.ConfigFilePath = old })
 	core.ConfigFilePath = filepath.Join(dir, "config.yaml")
 	host.SetRunning([]byte(draftConfig))
-	cookie := host.TestSession()
+	cookie := host.TestSessionAt(host.Addr())
 	events := openStream(t, host, cookie)
 	post := func(method, path, body, ifMatch string) int {
 		req, err := http.NewRequest(method, "http://"+host.Addr()+path, strings.NewReader(body))
