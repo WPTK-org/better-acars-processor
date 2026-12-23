@@ -98,6 +98,8 @@ func RunProgram(parent context.Context, interactive bool, replayFile string) int
 	// Cancelled on the first signal from the OS, which stops the intake.
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// What a job's run lasts for, whether or not the first start succeeds.
+	host.jobs.setParent(ctx)
 	// After the first signal the OS default applies again, so a second one ends
 	// the program even while the start is still blocked.
 	go func() {
