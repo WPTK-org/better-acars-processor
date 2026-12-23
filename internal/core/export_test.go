@@ -26,3 +26,6 @@ func NewIdentityClient() *http.Client { return newIdentityClient() }
 
 // BaseURL is the address an endpoint is asked at.
 func (e LLMEndpoint) BaseURL() string { return e.baseURL() }
+
+// Settle counts a reservation whose request failed with err.
+func Settle(r *reservation, err error) { r.settle(0, err) }

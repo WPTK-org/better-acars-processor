@@ -39,17 +39,20 @@ func (f File) Token(context.Context) (string, error) {
 	if len(contents) > maxTokenFile {
 		return "", fmt.Errorf("the key file is larger than %d bytes", maxTokenFile)
 	}
-	token := strings.TrimSpace(string(contents))
+	// Some editors start a file with a byte order mark.
+	token := strings.TrimSpace(strings.TrimPrefix(string(contents), "\ufeff"))
 	switch {
 	case token == "":
 		return "", errors.New("the key file is empty")
+	case strings.ContainsFunc(token, func(r rune) bool { return r > unicode.MaxASCII }):
+		return "", errors.New("the key file holds a character that is not ASCII: save it as plain text, not UTF-16")
 	case strings.ContainsFunc(token, unicode.IsControl):
 		return "", errors.New("the key file holds more than one line or a control character")
 	}
 	return token, nil
 }
 
-func (File) Invalidate() {}
+func (File) Invalidate(string) {}
 
 // fileError says why without the path.
 func fileError(err error) error {

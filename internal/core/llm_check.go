@@ -51,7 +51,7 @@ func TestLLMEndpoint(ctx context.Context, e LLMEndpoint) error {
 	}
 	reply, err := exchange(ctx, client, auth, e, body, func() (func(int64, error), error) {
 		return func(int64, error) {}, nil
-	})
+	}, func() bool { return true })
 	if err != nil {
 		return err
 	}

@@ -10,10 +10,14 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth"
+	"go.uber.org/goleak"
 )
+
+func TestMain(m *testing.M) { goleak.VerifyTestMain(m) }
 
 func authorize(t *testing.T, a llmauth.Authorizer) (http.Header, error) {
 	t.Helper()
@@ -132,16 +136,76 @@ func want(t *testing.T, c *llmauth.Cached, token string) {
 }
 
 func TestCachedRefreshesEarly(t *testing.T) {
-	tokens, f, c := cached(time.Hour)
-	want(t, tokens, "token1")
-	c.add(50 * time.Minute)
-	want(t, tokens, "token1")
-	// Within the margin, before it runs out.
-	c.add(6 * time.Minute)
-	want(t, tokens, "token2")
-	if f.calls.Load() != 2 {
-		t.Errorf("%d calls", f.calls.Load())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		tokens, f, c := cached(time.Hour)
+		want(t, tokens, "token1")
+		c.add(50 * time.Minute)
+		want(t, tokens, "token1")
+		// Within the margin, before it runs out.
+		c.add(6 * time.Minute)
+		want(t, tokens, "token1")
+		synctest.Wait()
+		want(t, tokens, "token2")
+		if f.calls.Load() != 2 {
+			t.Errorf("%d calls", f.calls.Load())
+		}
+	})
+}
+
+// A token that is still good is not held back by the fetch of its successor,
+// which one fetch serves whoever asks, and which the caller's context does not
+// end.
+func TestCachedRefreshesInTheBackground(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		release := make(chan struct{})
+		tokens := llmauth.NewCached(func(ctx context.Context) (string, time.Duration, error) {
+			if calls.Add(1) == 1 {
+				return "first", time.Minute, nil
+			}
+			select {
+			case <-release:
+				return "second", time.Hour, nil
+			case <-ctx.Done():
+				return "", 0, ctx.Err()
+			}
+		})
+		want(t, tokens, "first")
+		time.Sleep(40 * time.Second)
+		ctx, cancel := context.WithCancel(context.Background())
+		for range 3 {
+			if got, err := tokens.Token(ctx); err != nil || got != "first" {
+				t.Errorf("token %q %v", got, err)
+			}
+		}
+		cancel()
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+		want(t, tokens, "second")
+		if calls.Load() != 2 {
+			t.Errorf("%d calls", calls.Load())
+		}
+	})
+}
+
+// A fetch that never answers is given up on.
+func TestCachedBoundsABackgroundFetch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		tokens := llmauth.NewCached(func(ctx context.Context) (string, time.Duration, error) {
+			if calls.Add(1) == 1 {
+				return "first", time.Minute, nil
+			}
+			<-ctx.Done()
+			return "", 0, ctx.Err()
+		})
+		want(t, tokens, "first")
+		time.Sleep(40 * time.Second)
+		want(t, tokens, "first")
+		// synctest fails the test if the fetch is still there at its end.
+		time.Sleep(time.Minute)
+	})
 }
 
 func TestCachedShortLifeIsStillCached(t *testing.T) {
@@ -152,20 +216,24 @@ func TestCachedShortLifeIsStillCached(t *testing.T) {
 }
 
 func TestCachedKeepsAValidTokenWhenRefreshFails(t *testing.T) {
-	tokens, f, c := cached(time.Hour)
-	want(t, tokens, "token1")
-	f.broken.Store(true)
-	c.add(56 * time.Minute)
-	want(t, tokens, "token1")
-	// Backing off: not asked again at once.
-	want(t, tokens, "token1")
-	if f.calls.Load() != 2 {
-		t.Errorf("%d calls", f.calls.Load())
-	}
-	c.add(10 * time.Minute)
-	if got, err := tokens.Token(context.Background()); err == nil {
-		t.Errorf("an expired token %q", got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		tokens, f, c := cached(time.Hour)
+		want(t, tokens, "token1")
+		f.broken.Store(true)
+		c.add(56 * time.Minute)
+		want(t, tokens, "token1")
+		synctest.Wait()
+		// Backing off: not asked again at once.
+		want(t, tokens, "token1")
+		synctest.Wait()
+		if f.calls.Load() != 2 {
+			t.Errorf("%d calls", f.calls.Load())
+		}
+		c.add(10 * time.Minute)
+		if got, err := tokens.Token(context.Background()); err == nil {
+			t.Errorf("an expired token %q", got)
+		}
+	})
 }
 
 func TestCachedBacksOffAfterAFailure(t *testing.T) {
@@ -184,11 +252,68 @@ func TestCachedBacksOffAfterAFailure(t *testing.T) {
 	want(t, tokens, "token2")
 }
 
+// Only the refused token is dropped, and a service that refuses every token
+// does not have one fetched for every call.
 func TestCachedInvalidate(t *testing.T) {
-	tokens, _, _ := cached(time.Hour)
+	tokens, f, c := cached(time.Hour)
 	want(t, tokens, "token1")
-	tokens.Invalidate()
+	tokens.Invalidate("token1")
 	want(t, tokens, "token2")
+	// Another call that was refused with the old one.
+	tokens.Invalidate("token1")
+	want(t, tokens, "token2")
+	for range 3 {
+		tokens.Invalidate("token2")
+		want(t, tokens, "token2")
+	}
+	c.add(time.Minute)
+	tokens.Invalidate("token2")
+	want(t, tokens, "token3")
+	if f.calls.Load() != 3 {
+		t.Errorf("%d calls", f.calls.Load())
+	}
+}
+
+// The header's own refused token is what is dropped.
+func TestHeaderInvalidatesWhatItSent(t *testing.T) {
+	for _, name := range []llmauth.Header{llmauth.Bearer, llmauth.APIKey} {
+		tokens, _, _ := cached(time.Hour)
+		a := llmauth.New(name, tokens)
+		sent, err := authorize(t, a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.Invalidate(sent)
+		want(t, tokens, "token2")
+	}
+}
+
+func TestKeyWithControlCharacter(t *testing.T) {
+	for _, key := range []llmauth.Key{"CANARY\n", "CANARY\nKEY", "CANARY\x00"} {
+		h, err := authorize(t, llmauth.New(llmauth.Bearer, key))
+		if err == nil || !strings.Contains(err.Error(), "control character") || strings.Contains(err.Error(), "CANARY") || len(h) != 0 {
+			t.Errorf("%v %v", h, err)
+		}
+	}
+}
+
+// Some editors start a file with a byte order mark.
+func TestFileTokenEncoding(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "token")
+	for contents, token := range map[string]string{
+		"\ufeffmade-up\r\n":       "made-up",
+		"made-\u00fcp":            "",
+		"made\u200bup":            "",
+		"\xff\xfeC\x00A\x00N\x00": "",
+	} {
+		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := llmauth.File(path).Token(context.Background())
+		if token != "" && (err != nil || got != token) || token == "" && (err == nil || !strings.Contains(err.Error(), "ASCII")) {
+			t.Errorf("%q: %q %v", contents, got, err)
+		}
+	}
 }
 
 // Callers share one fetch, and each stops waiting when its context ends
