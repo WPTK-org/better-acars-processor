@@ -1124,7 +1124,7 @@ func (e *editor) pruneEmpty(path []any) {
 // throughItem tells whether path goes through an item of a list that is not a step.
 func throughItem(path []any) bool {
 	for i, part := range path {
-		if _, ok := part.(int); ok && !(i == 1 && isSteps(path[0])) {
+		if _, ok := part.(int); ok && (i != 1 || !isSteps(path[0])) {
 			return true
 		}
 	}
