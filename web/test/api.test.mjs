@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ApiError, api, events, loginUrl, request, safeNext } from "../assets/js/api.js";
-import { buttonText, destination, errorText } from "../assets/js/login.js";
+import { buttonText, destination, errorText, pageTitle } from "../assets/js/login.js";
 
 // A fetch that answers from a script, and remembers what it was asked.
 function fakeFetch(...answers) {
@@ -353,4 +353,10 @@ test("a request can ask the browser to finish it after the page is gone", async 
   await api.draftOps("r1", []);
   assert.equal(calls[0].init.keepalive, true);
   assert.equal(calls[1].init.keepalive, undefined);
+});
+
+test("the tab's name follows the heading of the login page", () => {
+  assert.equal(pageTitle("Log in · better-acars-processor", "Set a password"), "Set a password · better-acars-processor");
+  assert.equal(pageTitle("Log in · better-acars-processor", "Log in"), "Log in · better-acars-processor");
+  assert.equal(pageTitle("Log in", "Set a password"), "Set a password");
 });

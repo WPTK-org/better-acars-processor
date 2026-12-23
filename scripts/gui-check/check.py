@@ -578,6 +578,7 @@ def check_login(h):
         if not need(h, area, "no password yet: the setup form is drawn", page.get_by_role("heading", name="Set a password")):
             return
         h.check(area, "no password yet: the setup form", page.get_by_label("Setup code").is_visible())
+        h.check(area, "no password yet: the tab is named for what the form does", page.title().startswith("Set a password"), page.title())
         h.audit(area, page, watch, "setup form", False)
         h.shot(page, "login-setup-form")
         # 2. Mistakes are said in words, next to the field, and nothing is sent for what can be seen at once.
