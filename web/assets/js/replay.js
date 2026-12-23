@@ -573,7 +573,6 @@ async function load() {
     config = c;
     replay = r;
     loaded = true;
-    rows.resultKey = "";
     signature = "";
     clearTimeout(slow);
     render(true);
