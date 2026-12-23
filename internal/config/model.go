@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/url"
 	"reflect"
 	"regexp"
 	"slices"
@@ -20,6 +21,31 @@ import (
 const keptTag = "!kept"
 
 var secretSet = map[string]any{"$secret": "set"}
+
+// secretOf is what a view shows in place of the literal secret text. When the
+// text is an http or https address it also says where it points, as host: the
+// scheme and the host name with its port, never the user part, the path, the
+// query or the fragment, which may be the secret. The text of a reference or
+// of a file name is shown as written and does not come here.
+func secretOf(text string) map[string]any {
+	u, err := url.Parse(text)
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" {
+		return secretSet
+	}
+	return map[string]any{"$secret": "set", "host": u.Scheme + "://" + u.Host}
+}
+
+// isKeptValue tells whether a JSON value is a kept secret, with or without the
+// host a view adds to it.
+func isKeptValue(v map[string]any) bool {
+	for k := range v {
+		if k != "$secret" && k != "host" {
+			return false
+		}
+	}
+	_, hasHost := v["host"].(string)
+	return v["$secret"] == "set" && (len(v) == 1 || hasHost)
+}
 
 // member is one key a struct type takes in the file.
 type member struct {
@@ -309,30 +335,41 @@ func plainKind(t reflect.Type, tag string) bool {
 }
 
 // jsonOf is the JSON value of a tree that maskTree has been through and that has
-// no aliases or merges left.
-func jsonOf(n *yaml.Node) any {
+// no aliases or merges left. unmasked is the same tree before it was masked, or
+// nil: with it a kept secret that is an address also says where it points.
+func jsonOf(n, unmasked *yaml.Node) any {
+	// maskTree changes no node's place, so the two trees have one shape.
+	same := func(i int) *yaml.Node {
+		if unmasked != nil && unmasked.Kind == n.Kind && i < len(unmasked.Content) {
+			return unmasked.Content[i]
+		}
+		return nil
+	}
 	switch n.Kind {
 	case yaml.DocumentNode:
 		if len(n.Content) == 0 {
 			return nil
 		}
-		return jsonOf(n.Content[0])
+		return jsonOf(n.Content[0], same(0))
 	case yaml.MappingNode:
 		out := map[string]any{}
 		for i := 0; i+1 < len(n.Content); i += 2 {
-			out[n.Content[i].Value] = jsonOf(n.Content[i+1])
+			out[n.Content[i].Value] = jsonOf(n.Content[i+1], same(i+1))
 		}
 		return out
 	case yaml.SequenceNode:
 		out := make([]any, len(n.Content))
 		for i, child := range n.Content {
-			out[i] = jsonOf(child)
+			out[i] = jsonOf(child, same(i))
 		}
 		return out
 	case yaml.ScalarNode:
 		var value any
 		switch {
 		case keptTagged(n):
+			if unmasked != nil && unmasked.Kind == yaml.ScalarNode && unmasked.Tag != keptTag && !keepsText(unmasked.Value) {
+				return secretOf(unmasked.Value)
+			}
 			return secretSet
 		case n.ShortTag() == "!!null":
 			return nil
@@ -393,7 +430,7 @@ func View(data []byte, dir string) (view FileView) {
 		view.Effective = effectiveView(data, dir)
 		return view
 	}
-	view.File = jsonOf(root)
+	view.File = jsonOf(root, expandedRoot(data, false))
 	view.Steps = stepTexts(root)
 	view.Effective = effectiveView(data, dir)
 	return view
@@ -631,6 +668,9 @@ func effectiveOf(v, def reflect.Value, source *yaml.Node, where string, secret, 
 			return ""
 		case !secret && hidden && unwrap(def).IsValid() && unwrap(def).Kind() == reflect.String && unwrap(def).String() == text:
 			return maskUserinfo(text)
+		case secret && !hidden:
+			// Typed in the file, so where it points is shown.
+			return secretOf(text)
 		case secret || hidden:
 			return secretSet
 		}
@@ -736,7 +776,7 @@ func maskedAt(n *yaml.Node, path []any) any {
 	} else {
 		maskTree(copied, nil, "", true)
 	}
-	return jsonOf(copied)
+	return jsonOf(copied, nil)
 }
 
 // differ collects the differences between two trees.
