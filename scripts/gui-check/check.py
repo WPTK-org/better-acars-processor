@@ -3909,7 +3909,7 @@ def check_settings(h):
             o.check("recording says it holds the message text as received, and has its size in megabytes", "nothing taken out" in text and o.page.get_by_label("Recording size (MB)").count() == 1)
             digest = o.page.locator("#set-digest")
             o.check("with the database off the digest is off, with one reason", digest.locator(".ui-set-why").is_visible() and "database" in digest.locator(".ui-set-why").inner_text() and o.page.get_by_label("How often").is_disabled() and digest.locator(".ui-set-why:visible").count() == 1, digest.inner_text()[:200])
-            hint = o.page.locator("#set-sources .hint", has_text="connects out to the source").first
+            hint = o.page.locator("#set-sources .hint", has_text="The name or address to connect to").first
             o.check("the Address hint of a source says what a person does with it, not the word for the transport", hint.count() == 1 and "transport" not in o.page.locator("#set-sources").inner_text().lower(), o.page.locator("#set-sources .hint").first.inner_text())
             o.check("the sources say what each is doing now", "Listening" in o.page.locator("#set-sources").inner_text() and "Not connected" in o.page.locator("#set-sources").inner_text())
             o.check("every setting shows its default where the value differs, and Reset with it", o.page.locator("#set-sources").get_by_text("Default: ").count() >= 1)
