@@ -8,8 +8,8 @@ import { api } from "./api.js";
 import { timeParts } from "./format.js";
 import { recordRow } from "./model.js";
 import {
-  CHANGES, ROWS_PAGE, byStep, changeCounts, failedWords, initialChange, isRowId, jobState, opRev, progressDone, progressWords, recordingView,
-  recordingWaitsForApply, rowsQuery, sentenceParts, signed, staleness, startError, turnOnError, turnOnOp,
+  CAPPED_WORDS, CHANGES, ROWS_PAGE, byStep, changeCounts, failedWords, initialChange, isRowId, jobState, opRev, progressDone, progressWords, ranSeconds,
+  recordingOffNote, recordingView, recordingWaitsForApply, rowsQuery, sentenceParts, signed, sourceOf, staleness, startError, turnOnError, turnOnOp,
 } from "./replaymodel.js";
 import { ready } from "./shell.js";
 import { loadLabels } from "./store.js";
@@ -17,6 +17,7 @@ import { announce, empty, filterCount, h, icon, mk, notice, num, plural, setPara
 import { aircraft, changeMark, firstLine, messageHead, outcomeMark, strip, traces } from "./ui/message.js";
 
 const WAIT_MS = 1000;
+const STOP_UNSURE = "The replay may have stopped; the program did not answer.";
 
 const shell = await ready;
 const { store } = shell;
@@ -29,11 +30,13 @@ let replay = null; // the answer of /api/replay: { job, result }
 let loaded = false;
 let runError = ""; // the sentence for a refused Run replay or Turn on recording, until the next try
 let turnOnBusy = false;
+let runBusy = false; // Run replay was sent and the program has not answered yet
+let replaySeq = 0; // the newest read of /api/replay; an older answer that arrives after it is dropped
 let ui = null; // the pieces of the page, once drawn
 let signature = "";
 let gen = 0; // the newest load; an older answer that arrives after it is dropped
 
-const rows = { change: "all", list: [], total: 0, loading: false, error: "", gen: 0, open: null, resultKey: "" };
+const rows = { change: "all", list: [], total: 0, loading: false, error: "", moreError: "", gen: 0, open: null, resultKey: "" };
 let askedShow = params.get("show"); // ?show= and ?msg=, used once, when the first result is drawn
 let askedMsg = isRowId(params.get("msg")) ? params.get("msg") : "";
 
@@ -52,9 +55,10 @@ function liveMark(key, text) {
 /** The progress block: a native progress element with the count in words, and Stop. */
 function progressBlock(job) {
   const textId = uid("prog");
-  const text = h("p", { id: textId, class: "ui-progress-text", role: "status" });
+  // No live region here: the count moves every second. The start and the end are announced once each.
+  const text = h("p", { id: textId, class: "ui-progress-text" });
   const bar = h("progress", { "aria-labelledby": textId });
-  const stop = h("button", { type: "button", class: "btn", onclick: stopReplay }, icon("x"), "Stop replay");
+  const stop = h("button", { type: "button", class: "btn", "data-fk": "stop", onclick: stopReplay }, icon("x"), "Stop replay");
   const el = h("div", { class: "ui-progress r-progress" });
   const set = (j) => {
     if (!answering()) {
@@ -214,13 +218,18 @@ function paintOpen() {
     if (open) tr.setAttribute("aria-current", "true");
     else tr.removeAttribute("aria-current");
     const b = tr.querySelector(".ui-rowbtn");
-    if (b) b.setAttribute("aria-expanded", String(open));
+    if (b) {
+      b.setAttribute("aria-expanded", String(open));
+      b.dataset.fk = "row-" + tr.dataset.id;
+      b.removeAttribute("aria-controls");
+    }
     if (open) {
       const m = rows.list.find((r) => r.id === tr.dataset.id);
       if (!m) continue;
       const cols = columns(result).length + 1;
-      const td = h("td", { colspan: String(cols), role: "cell" }, detailOf(m, result));
+      const td = h("td", { colspan: String(cols), role: "cell", id: "r-detail-" + tr.dataset.id }, detailOf(m, result));
       const detail = h("tr", { class: "ui-table-detail", role: "row" }, td);
+      if (b) b.setAttribute("aria-controls", td.id);
       tr.after(detail);
       tr.scrollIntoView({ block: "nearest" });
     }
@@ -235,7 +244,14 @@ async function loadRows(more) {
   }
   rows.loading = true;
   rows.error = "";
-  drawRows();
+  rows.moreError = "";
+  if (more && ui && ui.more) {
+    // Only the button changes while more rows load: the table stays, and so does the focus.
+    ui.more.disabled = true;
+    ui.more.textContent = "Loading more rows";
+    const old = ui.rowsHost.querySelector(".r-moreerr");
+    if (old) old.remove();
+  } else drawRows();
   try {
     const answer = await api.replayRows(rowsQuery(rows.change, more ? rows.list.length : 0, ROWS_PAGE));
     if (mine !== rows.gen) return;
@@ -255,9 +271,28 @@ async function loadRows(more) {
   } catch (err) {
     if (mine !== rows.gen) return;
     rows.loading = false;
-    rows.error = err && err.message ? err.message : "The rows could not be read.";
+    const why = err && err.message ? err.message : "The rows could not be read.";
+    if (more && rows.list.length && ui && ui.more) {
+      // The rows already loaded stay in view; the notice goes below them.
+      rows.moreError = why;
+      ui.more.disabled = !answering();
+      ui.more.textContent = moreLabel();
+      ui.rowsHost.append(moreNotice());
+      return;
+    }
+    rows.error = why;
     drawRows();
   }
+}
+
+const moreLabel = () => "Show " + num(Math.min(ROWS_PAGE, rows.total - rows.list.length)) + " more";
+
+/** The notice under the table for rows that could not be added; Try again asks for the same rows. */
+function moreNotice() {
+  const n = notice({ kind: "critical", text: rows.moreError, action: "Try again" });
+  n.classList.add("r-moreerr");
+  n.addEventListener("bap:action", () => loadRows(true));
+  return n;
 }
 
 function drawRows() {
@@ -270,33 +305,36 @@ function drawRows() {
     n.addEventListener("bap:action", () => loadRows(false));
     ui.rowsHost.replaceChildren(n);
     ui.table = null;
+    ui.more = null;
     return;
   }
   if (rows.loading && !rows.list.length) {
     ui.rowsHost.replaceChildren(h("div", { class: "a-wait" }, skeletonRows(4)));
     ui.table = null;
+    ui.more = null;
     return;
   }
   if (!rows.list.length) {
     ui.rowsHost.replaceChildren(h("p", { class: "muted r-none" }, "No messages are " + word(rows.change).toLowerCase() + " in this replay."));
     ui.table = null;
+    ui.more = null;
     return;
   }
   const t = table({ caption: "Replay rows, newest first", columns: columns(result), rows: rows.list.map((m) => rowOf(m, result)) });
   t.classList.add("r-table");
   ui.table = t;
   const foot = h("div", { class: "a-more" });
+  ui.more = null;
   if (rows.list.length < rows.total) {
-    foot.append(
-      h("p", { class: "caption" }, num(rows.list.length) + " of " + num(rows.total) + " shown"),
-      h("button", { type: "button", class: "btn", disabled: rows.loading || !answering() ? true : null, onclick: () => loadRows(true) }, "Show " + num(Math.min(ROWS_PAGE, rows.total - rows.list.length)) + " more"),
-    );
+    ui.more = h("button", { type: "button", class: "btn", "data-fk": "more", disabled: rows.loading || !answering() ? true : null, onclick: () => loadRows(true) }, rows.loading ? "Loading more rows" : moreLabel());
+    foot.append(h("p", { class: "caption" }, num(rows.list.length) + " of " + num(rows.total) + " shown"), ui.more);
   }
   // The program keeps some of the rows that did not change, not all of them.
   const wanted = rows.change === "all" ? counts.all : counts[rows.change];
   if (rows.total < wanted) foot.append(h("p", { class: "caption" }, "The program keeps " + num(rows.total) + " of these " + num(wanted) + " rows."));
   ui.rowsHost.replaceChildren(t, foot);
-  if (rows.open) paintOpen();
+  if (rows.moreError) ui.rowsHost.append(moreNotice());
+  paintOpen();
 }
 
 function setChange(change, push) {
@@ -312,7 +350,7 @@ function filterControl(counts) {
   const name = uid("r-show");
   const seg = h("div", { class: "seg r-seg", role: "radiogroup", "aria-label": "Show rows" });
   for (const k of CHANGES) {
-    const input = h("input", { type: "radio", name, value: k, checked: k === rows.change ? true : null, disabled: answering() ? null : true });
+    const input = h("input", { type: "radio", name, value: k, "data-fk": "seg-" + k, checked: k === rows.change ? true : null, disabled: answering() ? null : true });
     input.addEventListener("change", () => {
       setChange(k);
       announce(word(k) + ". " + ui.fc.textContent);
@@ -342,7 +380,7 @@ function resultBox(result) {
     h(
       "div",
       { class: "r-cols" },
-      h("section", { class: "r-col-steps", "aria-labelledby": "r-steps-h" }, h("h2", { id: "r-steps-h" }, "By step"), byStepTable(result)),
+      h("section", { class: "r-col-steps", "aria-labelledby": "r-steps-h" }, h("h2", { id: "r-steps-h" }, "By step"), h("div", { class: "r-scroll", role: "region", "aria-label": "Totals by step", tabindex: "0" }, byStepTable(result))),
       h("section", { class: "r-col-rows", "aria-labelledby": "r-rows-h" }, h("h2", { id: "r-rows-h" }, "Messages"), h("div", { class: "r-filter" }, seg || "", hasDraft ? fc : ""), rowsHost),
     ),
   );
@@ -352,14 +390,17 @@ function resultBox(result) {
 // ---------- The page ----------
 
 function sourceLine(rec, result) {
-  const src = result && result.source ? { lines: result.source.lines, from: result.source.from, to: result.source.to } : { lines: rec.lines, from: rec.from, to: rec.to };
+  const src = sourceOf(rec, result);
   const p = h("p", { class: "r-source" }, h("span", { class: "ui-key" }, "Recording"), h("span", null, " \u00b7 " + plural(src.lines, "line")));
+  // The span is the program's own (the status's or the result's), never worked out here.
   if (src.from && src.to) p.append(" \u00b7 from ", timeEl(src.from, { form: "full" }), " to ", timeEl(src.to, { form: "full" }));
+  if (src.capped) p.append(h("span", { class: "r-capped" }, " \u00b7 " + CAPPED_WORDS));
   return p;
 }
 
 function runDisabledWhy(rec, js) {
   if (!answering()) return "The program is not answering.";
+  if (runBusy) return "A replay is starting.";
   if (js.state === "running") return "A replay is running.";
   if (rec.traffic !== "ok") return "There is no recorded traffic to replay.";
   return "";
@@ -370,16 +411,28 @@ async function turnOnRecording() {
   turnOnBusy = true;
   runError = "";
   render(true);
+  let done = false;
   try {
     const answer = await api.draftOps(opRev(config), [turnOnOp()]);
     config = { ...config, draft: answer && answer.draft ? answer.draft : null };
+    done = true;
     announce("Recording is turned on in the draft. It takes effect when the draft is applied.");
   } catch (err) {
     runError = turnOnError(err);
-    if (err && err.code === "rev") await refreshConfig();
+    if (err && err.code === "rev") {
+      try {
+        await refreshConfig();
+      } catch {
+        runError += " The draft could not be read again either.";
+      }
+    }
+  } finally {
+    turnOnBusy = false;
+    render(true);
   }
-  turnOnBusy = false;
-  render(true);
+  // The button that was pressed is gone after the redraw: focus its successor.
+  const next = done ? ui.body.querySelector('a[href="/pipeline"]') : ui.body.querySelector("button.btn-primary");
+  if (next) next.focus();
 }
 
 function drawNoTraffic(rec) {
@@ -391,6 +444,7 @@ function drawNoTraffic(rec) {
   } else if (rec.traffic === "off") {
     e = empty({ title: "Recording is off", line: "A replay reads recorded decoder lines, and nothing is recorded while recording is off.", action: "Turn on recording", primary: true });
     const b = e.querySelector("button");
+    b.dataset.fk = "turnon";
     b.disabled = turnOnBusy || !answering();
     b.addEventListener("bap:action", turnOnRecording);
     if (!answering()) b.setAttribute("aria-describedby", ui.offlineWhy.id);
@@ -412,13 +466,15 @@ function drawMain(rec, js, stale) {
   const primary = !done && !running;
   const why = runDisabledWhy(rec, js);
   const whyEl = h("span", { id: uid("why"), class: "visually-hidden" }, why);
-  const runBtn = h("button", { type: "button", class: "btn" + (primary ? " btn-primary" : ""), disabled: why ? true : null, "aria-describedby": why ? whyEl.id : null, onclick: run }, icon("play"), "Run replay");
+  const runBtn = h("button", { type: "button", class: "btn" + (primary ? " btn-primary" : ""), disabled: why ? true : null, "aria-describedby": why ? whyEl.id : null, "data-fk": "run", onclick: run }, icon("play"), "Run replay");
   const ran = h("p", { class: "caption r-ran" });
-  if (result && !running) ran.append("Replayed ", timeEl(result.ranAt, { form: "full" }), " in " + Math.max(0.1, Number(result.running.seconds)).toFixed(1) + " s");
+  if (result && !running) ran.append("Replayed ", timeEl(result.ranAt, { form: "full" }), ranSeconds(result.running && result.running.seconds));
   const controls = h("div", { class: "r-controls" }, runBtn, whyEl, ran);
   ui.runBtn = runBtn;
 
   const notes = [];
+  const offNote = recordingOffNote(rec, recordingWaitsForApply(config), num);
+  if (offNote) notes.push(h("p", { class: "r-note r-recoff" }, offNote));
   if (runError) notes.push(notice({ kind: "critical", text: runError }));
   if (failed) notes.push(notice({ kind: "critical", text: failedWords(js.job) + (result ? " The previous result is shown." : "") }));
   if (js.state === "stopped") notes.push(h("p", { class: "r-note" }, result ? "Stopped. The previous result is shown." : "Stopped before it finished, so there is no result yet."));
@@ -478,7 +534,10 @@ function drawMain(rec, js, stale) {
 function signatureOf(js, rec, stale) {
   const result = replay && replay.result;
   return JSON.stringify([
-    answering(), zone(), rec.traffic, rec.paused, rec.lines, js.state, js.job && js.job.id, js.job && js.job.error, js.previous, result && result.ranAt, stale.words, !!(config && config.draft), recordingWaitsForApply(config), turnOnBusy, runError,
+    answering(), zone(), rec.traffic, rec.paused,
+    // The count of recorded lines ticks while recording is on; it is drawn only where no result or progress is, so a
+    // tick must not rebuild a page the person is working in.
+    result || js.state === "running" ? null : rec.lines, js.state, js.job && js.job.id, js.job && js.job.error, js.previous, result && result.ranAt, stale.words, !!(config && config.draft), recordingWaitsForApply(config), turnOnBusy, runBusy, runError, rec.enabled,
   ]);
 }
 
@@ -497,11 +556,23 @@ function render(force) {
   }
   signature = sig;
   const hadFocus = ui.body.contains(document.activeElement) ? document.activeElement : null;
-  const focusWas = hadFocus && hadFocus.matches(".r-progress button") ? "stop" : null;
+  const focusWas = hadFocus && hadFocus.dataset ? hadFocus.dataset.fk || null : null;
   ui.offlineWhy.textContent = answering() ? "" : "The program is not answering.";
   if (rec.traffic !== "ok" && !(replay && replay.result) && js.state !== "running") drawNoTraffic(rec);
   else drawMain(rec, js, stale);
-  if (focusWas === "stop" && js.state !== "running" && ui.runBtn && !ui.runBtn.disabled) ui.runBtn.focus();
+  restoreFocus(focusWas, js);
+}
+
+/** Puts the focus back on the part that had it before a redraw, found by its stable key. */
+function restoreFocus(key, js) {
+  if (!key) return;
+  const found = ui.body.querySelector('[data-fk="' + key + '"]');
+  if (found && !found.disabled) {
+    found.focus();
+    return;
+  }
+  // Stop is gone when the run ended: the focus goes to Run replay.
+  if (key === "stop" && js.state !== "running" && ui.runBtn && !ui.runBtn.disabled) ui.runBtn.focus();
 }
 
 function build() {
@@ -509,15 +580,18 @@ function build() {
   const body = h("div", { class: "r-body" });
   root.removeAttribute("aria-busy");
   root.replaceChildren(body, offlineWhy);
-  ui = { body, offlineWhy, progress: null, rowsHost: null, table: null, fc: null, seg: null, runBtn: null, sentence: null };
+  ui = { body, offlineWhy, progress: null, rowsHost: null, table: null, more: null, fc: null, seg: null, runBtn: null, sentence: null };
   body.addEventListener("bap:open-row", (e) => setOpen(e.detail.id));
 }
 
 // ---------- Actions ----------
 
 async function run() {
-  if (!answering()) return;
+  if (!answering() || runBusy) return;
+  runBusy = true;
   runError = "";
+  // At once, so a second click cannot send a second request; the redraw below replaces the button.
+  if (ui && ui.runBtn) ui.runBtn.disabled = true;
   try {
     const answer = await api.replayStart("all");
     replay = { ...(replay || {}), job: answer.replay };
@@ -525,9 +599,14 @@ async function run() {
   } catch (err) {
     runError = startError(err);
     if (err && err.code === "no_recording") store.refreshStatus();
+  } finally {
+    runBusy = false;
   }
   render(true);
-  if (ui.progress) ui.progress.stop.focus();
+  if (ui.progress) {
+    ui.progress.stop.focus();
+    announce("Replay started.");
+  }
 }
 
 async function stopReplay() {
@@ -538,7 +617,12 @@ async function stopReplay() {
       runError = err && err.message ? err.message : "The replay could not be stopped.";
     }
   }
-  await refreshReplay();
+  try {
+    await refreshReplay();
+  } catch {
+    // The progress block must not stay up with Stop on when nothing answered: say so and draw what is known.
+    runError = STOP_UNSURE;
+  }
   const js = jobState(replay);
   if (js.state === "stopped") announce("Replay stopped. The previous result is shown.");
   render(true);
@@ -548,7 +632,9 @@ async function stopReplay() {
 // ---------- Loading ----------
 
 async function refreshReplay() {
-  replay = await api.replay();
+  const mine = ++replaySeq;
+  const answer = await api.replay();
+  if (mine === replaySeq) replay = answer;
 }
 
 async function refreshConfig() {
@@ -568,10 +654,11 @@ async function load() {
   }, WAIT_MS);
   try {
     if (!labels) labels = await loadLabels().catch(() => null);
+    const seq = ++replaySeq;
     const [c, r] = await Promise.all([api.config(), api.replay()]);
     if (mine !== gen) return;
     config = c;
-    replay = r;
+    if (seq === replaySeq) replay = r;
     loaded = true;
     signature = "";
     clearTimeout(slow);
@@ -580,7 +667,12 @@ async function load() {
     clearTimeout(slow);
     if (mine !== gen || (err && err.status === 401)) return;
     if (loaded && ui) {
-      ui.body.prepend(notice({ kind: "critical", text: "The replay could not be read again." }));
+      // One notice, however often it fails: the one already there is replaced.
+      const old = ui.body.querySelector(".r-reloaderr");
+      if (old) old.remove();
+      const again = notice({ kind: "critical", text: "The replay could not be read again." });
+      again.classList.add("r-reloaderr");
+      ui.body.prepend(again);
       announce("The replay could not be read again.");
       return;
     }
@@ -606,6 +698,8 @@ async function onJob(job) {
   const finished = was && was.state === "running";
   try {
     await refreshReplay();
+    // What the program says now settles an earlier "may have stopped".
+    if (runError === STOP_UNSURE) runError = "";
   } catch {
     // The next status or resync reads it again.
   }

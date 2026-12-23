@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  CHANGES, RECORDING_PATH, byStep, changeCounts, failedWords, initialChange, isRowId, jobState, opRev, progressDone, progressWords, recordingView,
-  recordingSetting, recordingWaitsForApply, rowsQuery, sentenceParts, signed, staleness, startError, stepInfo, turnOnError, turnOnOp,
+  CAPPED_WORDS, CHANGES, RECORDING_PATH, byStep, changeCounts, failedWords, initialChange, isRowId, jobState, opRev, progressDone, progressWords, recordingView,
+  ranSeconds, recordingOffNote, recordingSetting, recordingWaitsForApply, rowsQuery, sentenceParts, signed, sourceOf, staleness, startError, stepInfo, turnOnError, turnOnOp,
 } from "../assets/js/replaymodel.js";
 
 // All made up, in the shapes the API sends.
@@ -212,4 +212,47 @@ test("a step's title is the one the Messages page gives its trace row, and a fil
   assert.deepEqual(stepInfo(running.file.Steps[3]).checks, [], "only a filter lists what it checks");
   const labels = { labels: { MinTextLength: "Shortest text" } };
   assert.deepEqual(stepInfo(running.file.Steps[0], labels).checks, ["Shortest text 15"]);
+});
+
+test("no config read yet is not a change: a current result is not out of date", () => {
+  assert.equal(staleness(result(), null).stale, false);
+  assert.equal(staleness(result(), undefined).words, "");
+});
+
+test("the recording has three states: off with nothing kept, off with lines kept, and on", () => {
+  const nothing = recordingView({ recording: { enabled: false, lines: 0 } });
+  assert.deepEqual([nothing.traffic, nothing.enabled], ["off", false]);
+  assert.equal(recordingOffNote(nothing, false), "", "Turn on recording is the page's action there, with no note");
+  const kept = recordingView({ recording: { enabled: false, paused: null, lines: 9, bytes: 4000, from: "a", to: "b" } });
+  assert.deepEqual([kept.traffic, kept.enabled, kept.lines], ["ok", false, 9]);
+  assert.equal(recordingOffNote(kept, false, (n) => String(n)), "Recording is off, so no new lines are recorded. 9 lines are kept from before, and Run replay reads them.");
+  assert.match(recordingOffNote(kept, true), /Recording is turned on in the draft and takes effect when the draft is applied\.$/);
+  assert.match(recordingOffNote(recordingView({ recording: { enabled: false, lines: 1 } })), /1 line is kept/);
+  const on = recordingView({ recording: { enabled: true, lines: 9 } });
+  assert.deepEqual([on.traffic, on.enabled], ["ok", true]);
+  assert.equal(recordingOffNote(on, false), "", "recording on has no off note");
+  assert.equal(recordingView({ recording: { enabled: true, lines: 0 } }).enabled, true);
+});
+
+test("the source line is the result's own source, and says when the replay was capped", () => {
+  const rec = { lines: 20, from: "x", to: "y" };
+  assert.deepEqual(sourceOf(rec, null), { lines: 20, from: "x", to: "y", capped: false });
+  assert.deepEqual(sourceOf(rec, result()), { lines: 9, from: "2025-12-22T13:00:00Z", to: "2025-12-22T13:06:16Z", capped: false });
+  const capped = sourceOf(rec, result({ source: { name: "Recording", lines: 100000, from: null, to: null, capped: true } }));
+  assert.equal(capped.capped, true);
+  assert.equal(CAPPED_WORDS, "Capped: only the newest 100,000 lines were replayed");
+});
+
+test("the time a replay took is left out when the program sent none", () => {
+  assert.equal(ranSeconds(0.2), " in 0.2 s");
+  assert.equal(ranSeconds(0), " in 0.1 s");
+  assert.equal(ranSeconds(undefined), "");
+  assert.equal(ranSeconds(null), "");
+  assert.equal(ranSeconds("garbage"), "");
+});
+
+test("steps the config no longer has are listed in step order: s2 before s10", () => {
+  const r = result({ running: totals({ filtered: { s10: 1, s2: 1, s9: 1 } }), draft: null });
+  const t = byStep(r, { running: { ...running, steps: [], file: { Steps: [] } }, draft: null });
+  assert.deepEqual(t.rows.map((x) => x.id), ["s2", "s9", "s10"]);
 });

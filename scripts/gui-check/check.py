@@ -818,11 +818,13 @@ def check_replay(h):
     on but empty, and the program not answering. Light and dark at 1280 and 390 px."""
     area = "replay"
     text = REPLAY_CONFIG.read_text(encoding="utf-8")
-    rep = off = empty_h = None
+    rep = off = empty_h = kept = None
     try:
         rep = replay_program(h, "replay", text)
         off = replay_program(h, "replayoff", text.replace("KeepMegabytes: 20", "KeepMegabytes: 0"), recording=False)
         empty_h = replay_program(h, "replayempty", text, recording=False)
+        # Recording off, with the made-up lines still kept from before.
+        kept = replay_program(h, "replaykept", text.replace("KeepMegabytes: 20", "KeepMegabytes: 0"))
         with rep.context() as (ctx, _):
             ok = poll(lambda: rep.api(ctx, "/api/status")[1]["recording"]["lines"] == 9, 20)
             h.check(area, "the program counts the nine made-up lines of the recording", ok)
@@ -954,27 +956,66 @@ def check_replay(h):
                 o.check("the replay's time is in the set zone with UTC in brackets", "UTC)" in o.page.locator(".r-ran").inner_text(), o.page.locator(".r-ran").inner_text())
                 if o.phone:
                     o.check("on a phone the draft trace is behind 'Show draft trace'", o.page.get_by_text("Show draft trace").count() == 1)
+                # The row's disclosure: a button that says what it opens, by keyboard, with the focus kept.
+                btn = o.page.locator(".r-table tr[data-id] .ui-rowbtn[aria-expanded=true]")
+                controls = btn.get_attribute("aria-controls")
+                o.check("an open row's button says it is expanded and names what it controls",
+                        btn.count() == 1 and bool(controls) and o.page.locator(f"[id='{controls}']").count() == 1, str(controls))
+                closed = o.page.locator(".r-table tr[data-id] .ui-rowbtn[aria-expanded=false]")
+                o.check("a closed row's button says it is not expanded, and controls nothing yet",
+                        closed.count() == 0 or closed.first.get_attribute("aria-controls") is None)
+                btn.focus()
+                o.page.keyboard.press("Space")
+                o.check("Space closes the open row and keeps the focus on its button",
+                        o.page.locator(".ui-table-detail").count() == 0 and o.page.evaluate("document.activeElement.classList.contains('ui-rowbtn')"))
+                o.page.keyboard.press("Enter")
+                o.page.locator(".ui-table-detail").wait_for()
+                o.check("Enter opens it again with the focus kept", o.page.evaluate("document.activeElement.classList.contains('ui-rowbtn')") and o.page.locator(".r-table tr[data-id] .ui-rowbtn[aria-expanded=true]").count() == 1)
+                region = o.page.get_by_role("region", name="Totals by step")
+                o.check("the comparison table is in its own labelled region, which the keyboard reaches",
+                        region.count() == 1 and region.get_attribute("tabindex") == "0" and region.locator("table").count() == 1)
+                totals = o.page.locator(".r-bystep").inner_text()
+                o.check("the change is in signed words, and no change says so", re.search(r"[+\u2212-]\d+ (more|fewer)", totals) is not None and "No change" in totals, totals)
                 o.audit()
 
         # ---- Progress, Stop, and the previous result kept ----
-        bulk_segment(rep.program.folder, 10, 6000)
+        bulk_segment(rep.program.folder, 10, 20000)
         with rep.context("light", "desktop") as (ctx, watch):
             page = ctx.new_page()
             before = len(watch.console)
             page.goto(rep.base + "/replay")
             page.locator(".r-sentence").wait_for(timeout=30000)
             previous_text = replay_text(page, ".r-sentence")
+            # If the read after Stop fails, the page says so and does not keep a progress block it cannot trust.
             page.get_by_role("button", name="Run replay").click()
             page.locator("progress").wait_for(timeout=10000)
+            page.route("**/api/replay", lambda route: route.abort() if route.request.method == "GET" else route.continue_())
+            page.get_by_role("button", name="Stop replay").click()
+            page.get_by_text("The replay may have stopped; the program did not answer.").wait_for(timeout=15000)
+            said = page.get_by_text("The replay may have stopped; the program did not answer.").count() == 1
+            page.unroute("**/api/replay")
+            page.locator(".r-note", has_text="Stopped. The previous result is shown.").wait_for(timeout=15000)
+            h.check(area, "when the read after Stop fails the page says the replay may have stopped, once, and then catches up", said and page.locator("progress").count() == 0)
+            before = len(watch.console)  # the refused read above is a made-up failure the browser logs
+            posted = []
+            page.on("request", lambda r: posted.append(r.url) if r.method == "POST" and r.url.endswith("/api/replay") else None)
+            page.get_by_role("button", name="Run replay").dblclick()
+            page.locator("progress").wait_for(timeout=10000)
+            page.wait_for_timeout(300)
+            h.check(area, "a double click sends one replay, not two", len(posted) == 1, str(len(posted)))
             poll(lambda: re.search(r"Replaying [\d,]+ of [\d,]+ lines", replay_text(page, ".ui-progress-text")) is not None, 15)
             h.check(area, "a run shows a native progress element with the count in words", page.locator("progress").count() == 1 and bool(re.search(r"Replaying [\d,]+ of [\d,]+ lines", replay_text(page, ".ui-progress-text"))), replay_text(page, ".ui-progress-text"))
             h.check(area, "the progress element has a maximum", (page.locator("progress").get_attribute("max") or "0") not in ("", "0", "1"), str(page.locator("progress").get_attribute("max")))
+            label_id = page.locator("progress").get_attribute("aria-labelledby")
+            h.check(area, "the progress element is labelled by the visible count", bool(label_id) and page.locator(f"[id='{label_id}']").inner_text() == replay_text(page, ".ui-progress-text") and "lines" in replay_text(page, ".ui-progress-text"))
+            h.check(area, "the count is not a live region (it moves every second); only the start and the end are said", page.locator(".r-progress [aria-live], .r-progress [role=status]").count() == 0)
             h.check(area, "while it runs Run replay is off and Stop is on", page.get_by_role("button", name="Run replay").is_disabled() and page.get_by_role("button", name="Stop replay").is_enabled())
             h.check(area, "while it runs the previous result is kept, dimmed and called the previous result", page.locator(".ui-previous .ui-previous-label").inner_text() == "Previous result" and previous_text in page.locator(".ui-previous-body").inner_text())
-            h.audit(area, page, watch, "replay running desktop light", False, before)
             h.shot(page, "replay-running")
+            # Stop first, then the audit: a short replay could end while the audit runs, and Stop would be gone.
             page.get_by_role("button", name="Stop replay").click()
             page.locator(".r-note", has_text="Stopped. The previous result is shown.").wait_for(timeout=15000)
+            h.audit(area, page, watch, "replay stopped desktop light", False, before)
             h.check(area, "Stop keeps the previous result, and says it is the previous one", replay_text(page, ".r-sentence") == previous_text and page.locator("progress").count() == 0)
             h.check(area, "after Stop the focus is on Run replay", page.evaluate("document.activeElement.textContent.trim()") == "Run replay")
             h.check(area, "after Stop the rows of the kept result are still there", page.locator(".r-table tbody tr[data-id]").count() >= 1)
@@ -1012,12 +1053,21 @@ def check_replay(h):
             page.route("**/api/draft/ops", lambda route: route.fulfill(status=409, content_type="application/json", body=json.dumps({"error": "busy", "message": "no"})))
             page.get_by_role("button", name="Turn on recording").click()
             page.get_by_text("The program is busy with another job").wait_for()
-            h.check(area, "a busy program refuses Turn on recording in words", True)
+            h.check(area, "a busy program refuses Turn on recording in words, and the button is usable again",
+                    page.get_by_text("The program is busy with another job").count() == 1 and page.get_by_role("button", name="Turn on recording").is_enabled())
+            # A draft changed elsewhere, and the page cannot read it again either: still words, and the button works.
+            page.route("**/api/draft/ops", lambda route: route.fulfill(status=409, content_type="application/json", body=json.dumps({"error": "rev", "message": "no"})))
+            page.route("**/api/config", lambda route: route.abort())
+            page.get_by_role("button", name="Turn on recording").click()
+            page.get_by_text("The draft could not be read again either.").wait_for()
+            h.check(area, "when the draft cannot be read again after a refusal the button is not left disabled", page.get_by_role("button", name="Turn on recording").is_enabled())
+            page.unroute("**/api/config")
             page.unroute("**/api/draft/ops")
             before = len(watch.console)  # the two refusals above are made-up answers the browser logs
             page.get_by_role("button", name="Turn on recording").click()
             page.get_by_text("Recording is turned on in the draft and takes effect when the draft is applied.").wait_for()
             link = page.get_by_role("link", name="Open Pipeline")
+            h.check(area, "after Turn on recording the focus goes to the Open Pipeline link", page.evaluate("document.activeElement.textContent.trim()") == "Open Pipeline")
             h.check(area, "it says recording is on in the draft, takes effect at Apply, and links to Pipeline", link.get_attribute("href") == "/pipeline")
             _, config = off.api(ctx, "/api/config")
             sent = config["draft"] and config["draft"]["effective"]["ACARSProcessorSettings"]["Recording"]["KeepMegabytes"]
@@ -1029,6 +1079,45 @@ def check_replay(h):
                 o.page.get_by_role("heading", name="No recorded traffic yet").wait_for()
                 o.check("recording on but empty says so, with one action", o.page.locator(".btn-primary, .empty .btn").count() == 1 and "nothing has been recorded yet" in o.page.locator(".empty").inner_text())
                 o.audit()
+
+        # ---- Recording off, with lines kept: Run replay is the action, and the page says how things stand ----
+        # The program does not yet report the lines it keeps while recording is off (see the pull request's contract
+        # changes), so the answer of /api/status is given the fields it would carry. The event stream is cut for this
+        # page, since the program sends the unpatched status down it; for that reason there is no audit here.
+        def kept_status(route):
+            response = route.fetch()
+            body = response.json()
+            body["recording"] = {**body["recording"], "enabled": False, "lines": 9, "bytes": 4000, "from": "2025-12-22T13:00:00Z", "to": "2025-12-22T13:06:16Z"}
+            route.fulfill(response=response, body=json.dumps(body), content_type="application/json")
+
+        for theme in THEMES:
+            for size in ("desktop", "phone"):
+                with kept.context(theme, size) as (ctx, watch):
+                    ctx.route("**/api/status", kept_status)
+                    ctx.route("**/api/events", lambda route: route.abort())
+                    page = ctx.new_page()
+                    page.goto(kept.base + "/replay")
+                    label = f"replay-kept {theme} {size}"
+                    page.get_by_role("button", name="Run replay").wait_for()
+                    note = page.locator(".r-recoff").inner_text()
+                    h.check(area, f"{label}: recording off with lines kept says so and says how much is kept", "Recording is off" in note and "9 lines are kept" in note, note)
+                    h.check(area, f"{label}: Run replay is the action and Turn on recording is not offered",
+                            page.get_by_role("button", name="Run replay").is_enabled() and page.get_by_role("button", name="Turn on recording").count() == 0)
+                    h.check(area, f"{label}: the source line has the span from the program's own fields", "9 lines" in page.locator(".r-source").inner_text() and "UTC)" in page.locator(".r-source").inner_text(), page.locator(".r-source").inner_text())
+                    over = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+                    h.check(area, f"{label}: no sideways scrolling", over <= 1, f"{over}px")
+        # ---- 320 px, and no motion when it is asked for ----
+        with rep.context("light", (320, 700), reduced_motion="reduce") as (ctx, watch):
+            page = ctx.new_page()
+            before = len(watch.console)
+            page.goto(rep.base + "/replay")
+            page.locator(".r-sentence").wait_for(timeout=30000)
+            page.wait_for_selector(".r-table tbody tr[data-id]")
+            over = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+            h.check(area, "at 320 px the page does not scroll sideways", over <= 1, f"{over}px")
+            moving = page.evaluate("[...document.querySelectorAll('*')].filter(e => getComputedStyle(e).animationName !== 'none').length")
+            h.check(area, "with reduced motion nothing on the page is animated", moving == 0, str(moving))
+            h.audit(area, page, watch, "replay finished 320 px reduced motion", True, before)
 
         # ---- The program stops answering ----
         with rep.context("light", "desktop") as (ctx, watch):
@@ -1045,7 +1134,7 @@ def check_replay(h):
             h.check(area, "no state mark is drawn while the program is not answering", drawn == 0, str(drawn))
             h.shot(page, "replay-offline")
     finally:
-        for other in (rep, off, empty_h):
+        for other in (rep, off, empty_h, kept):
             if other:
                 other.program.stop()
 
@@ -1146,8 +1235,7 @@ def second_harness(h, name, config_text):
             answer = ctx.request.post(program.base + "/api/setup", data={"code": program.setup_code(), "password": PASSWORD})
             if answer.status not in (200, 204):
                 raise RuntimeError(f"setup of {name} answered {answer.status}")
-            other = Harness(h.report, program, h.browser, h.out)
-            other.binary, other.tmp = h.binary, h.tmp
+            other = Harness(h.report, program, h.browser, h.out, h.binary, h.tmp)
             other.storage = ctx.storage_state()
         finally:
             ctx.close()
@@ -1485,6 +1573,9 @@ PAGE_CHECKS = {
     "login": check_login,
     "api": check_api,
     "pipeline": check_pipeline,
+    "replay": check_replay,
+    "messages": check_messages,
+    "settings": check_settings,
     "refused": check_refused,
     "offline": check_offline,
 }

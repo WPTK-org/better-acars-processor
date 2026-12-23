@@ -56,20 +56,45 @@ export function recordingWaitsForApply(config) {
 }
 
 /**
- * What the recording is, for the page. traffic is "off" (the setting is 0), "empty" (on, but nothing is kept yet) or
- * "ok". paused is the program's reason when it cannot write.
+ * What the recording is, for the page, in three states: off with nothing kept (traffic "off": Turn on recording), off
+ * with lines kept (traffic "ok", enabled false: Run replay is the action) and on (traffic "empty" until a line is kept,
+ * then "ok"). paused is the program's reason when it cannot write.
  */
 export function recordingView(status) {
   const r = status && status.recording;
-  if (!r || !r.enabled) return { traffic: "off", paused: null, lines: 0, bytes: 0, from: null, to: null };
+  if (!r || (!r.enabled && !(r.lines > 0))) return { traffic: "off", enabled: false, paused: null, lines: 0, bytes: 0, from: null, to: null };
   return {
+    // Recording off with lines kept is "ok" too: Run replay reads them. enabled says whether new lines are recorded.
     traffic: r.lines > 0 ? "ok" : "empty",
+    enabled: !!r.enabled,
     paused: typeof r.paused === "string" && r.paused ? r.paused : null,
     lines: asNumber(r.lines),
     bytes: asNumber(r.bytes),
     from: r.from || null,
     to: r.to || null,
   };
+}
+
+/** The line under the source when recording is off but lines are kept, with how much is kept; "" in every other state. */
+export function recordingOffNote(rec, waits, num = (n) => String(n)) {
+  if (!rec || rec.enabled || rec.traffic !== "ok") return "";
+  const kept = num(rec.lines) + (rec.lines === 1 ? " line is" : " lines are");
+  return "Recording is off, so no new lines are recorded. " + kept + " kept from before, and Run replay reads them." + (waits ? " Recording is turned on in the draft and takes effect when the draft is applied." : "");
+}
+
+/** What the source line says: the lines, the span and whether the replay was capped (a result says what it replayed). */
+export function sourceOf(rec, result) {
+  const s = result && result.source ? result.source : rec;
+  return { lines: asNumber(s && s.lines), from: (s && s.from) || null, to: (s && s.to) || null, capped: !!(result && result.source && result.source.capped) };
+}
+
+/** The caption a capped replay carries on its source line. */
+export const CAPPED_WORDS = "Capped: only the newest 100,000 lines were replayed";
+
+/** " in 0.2 s" for the line under Run replay; "" when the program sent no usable time. */
+export function ranSeconds(seconds) {
+  const n = seconds == null ? NaN : Number(seconds);
+  return Number.isFinite(n) ? " in " + Math.max(0.1, n).toFixed(1) + " s" : "";
 }
 
 // ---------- Out of date ----------
@@ -80,7 +105,8 @@ export function recordingView(status) {
  * running and draft say what changed; words is the sentence for the page ("" when the result is current).
  */
 export function staleness(result, config) {
-  if (!result) return { stale: false, running: false, draft: false, words: "" };
+  // No config read yet is not a change: nothing to compare the result with.
+  if (!result || !config) return { stale: false, running: false, draft: false, words: "" };
   const runningRev = config && config.running ? config.running.rev : "";
   const draftRev = config && config.draft ? config.draft.rev : "";
   const running = !!runningRev && !!result.runningRev && runningRev !== result.runningRev;
@@ -108,7 +134,11 @@ export function jobState(replay) {
   return { state: job.state, job, previous: (job.state === "stopped" || job.state === "failed" || job.state === "running") && older };
 }
 
-/** The lines the progress element counts: the slower side's, when there is a draft side. */
+/**
+ * The lines the progress element counts: the slower side's, when there is a draft side.
+ * shortcut: while the draft's count is still 0 the running count stands in for it, so the bar can run ahead of the
+ * draft for a moment; the program sends no "has a draft" flag in the job, add one there if that ever shows.
+ */
 export function progressDone(job) {
   if (!job || !job.done) return 0;
   const run = asNumber(job.done.running);
@@ -190,6 +220,8 @@ function cell(info, totals, ids, runningSide) {
   const id = run ? ids.running : ids.draft;
   if (!id) return { kind: "absent" };
   if (info.kind === "send") {
+    // shortcut: a Send step's count is per receiver, so two steps that name the same receiver both show the receiver's
+    // whole count; upgrade when the program counts sends by step id.
     const n = info.modules.reduce((sum, receiver) => sum + asNumber(totals.wouldSend ? totals.wouldSend[receiver] : 0), 0);
     return { kind: "count", n, unit: "wouldsend", notChecked: 0 };
   }
@@ -239,7 +271,8 @@ export function byStep(result, config, labels) {
     if (!side) continue;
     for (const id of [...Object.keys(side.filtered || {}), ...Object.keys(side.notChecked || {}), ...(side.annotatorSkipped || [])]) if (!seen.has(id)) extra.add(id);
   }
-  for (const id of [...extra].sort()) {
+  // Step ids sort by their number ("s2" before "s10"), not as plain strings.
+  for (const id of [...extra].sort((a, b) => a.localeCompare(b, "en", { numeric: true }))) {
     const info = { kind: "filter", modules: [], title: "A step that has since changed", checks: [] };
     add(info, { running: id, draft: hasDraft ? id : null }, 0);
   }

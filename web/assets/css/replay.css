@@ -31,6 +31,8 @@
 .r-change { font-weight: var(--w-strong); color: var(--text); }
 .r-bystep tbody th { font-size: var(--fs-dense); line-height: var(--lh-dense); font-weight: var(--w-regular); color: var(--text); white-space: normal; padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); vertical-align: top; }
 .r-bystep td.num { white-space: nowrap; }
+/* The totals scroll sideways in their own labelled region when a width cannot hold them, not the page. */
+.r-scroll { overflow-x: auto; max-width: 100%; }
 .r-cellbox { display: inline-grid; gap: var(--s1); justify-items: end; }
 .r-n { font-variant-numeric: tabular-nums; }
 .r-bystep td.num .mark { justify-content: flex-end; }
