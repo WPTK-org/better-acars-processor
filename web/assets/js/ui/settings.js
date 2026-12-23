@@ -274,7 +274,9 @@ export function programGroups(model, o) {
           lastSection = item.section;
           const hid = uid("src");
           const live = (o.status && o.status.sources ? o.status.sources : []).find((s) => s.key === item.section.last);
-          box = h("section", { class: "ui-set-sub", "aria-labelledby": hid }, h("div", { class: "ui-set-subhead" }, h("h3", { id: hid }, item.section.label), live ? sourceState(live, { offline: o.offline, lastKnown: o.lastKnown }) : null));
+          // A source the program does not use says so, and what would turn it on. Not from old news while it does not answer.
+          const off = !live && g.id === "sources" && o.status && o.status.sources && !o.offline ? h("p", { class: "ui-set-live" }, icon("minus"), o.labels.settings.sources.off) : null;
+          box = h("section", { class: "ui-set-sub", "aria-labelledby": hid }, h("div", { class: "ui-set-subhead" }, h("h3", { id: hid }, item.section.label), live ? sourceState(live, { offline: o.offline, lastKnown: o.lastKnown }) : off));
           kids.push(box);
         }
         box.append(el);

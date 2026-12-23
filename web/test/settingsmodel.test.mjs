@@ -499,3 +499,20 @@ test("a later answer of /api/access: an untouched box takes it, a focused or cha
   assert.equal(boxOutcome({ text: next.join("\n"), saved, next, focused: true }), "agree", "the box holds the new list already");
   assert.equal(boxOutcome({ text: " " + next.join(" \n\n") + "\n", saved, next, focused: false }), "agree", "spaces and blank lines aside");
 });
+
+test("a source that is not set shows no address and no port: the schema's examples are not values", () => {
+  // A first start: nothing is written, and the program has no host and no port for the source.
+  const none = { [S]: { ...effective[S], ACARSHub: { ...effective[S].ACARSHub, ACARS: { Transport: "", Host: "", Port: 0, SelectedFields: [] } } }, Digest: effective.Digest };
+  const empty = { rev: "r0", file: {}, effective: none, yaml: { steps: [] }, steps: [] };
+  const model = build({ running: empty, draft: null, defaults: { settings: {}, modules: {} } });
+  const host = find(model, S + ".ACARSHub.ACARS.Host").field;
+  const port = find(model, S + ".ACARSHub.ACARS.Port").field;
+  assert.equal(host.value, "", "not the example acars_router");
+  assert.equal(host.written, false);
+  assert.equal(port.value, "", "not the example 15550");
+  // Once a host is written the program gives the port its value, and the page shows that one.
+  const set = { rev: "r1", file: { [S]: { ACARSHub: { ACARS: { Host: "feeder.example.test" } } } }, effective: { ...none, [S]: { ...none[S], ACARSHub: { ...none[S].ACARSHub, ACARS: { Transport: "tcp", Host: "feeder.example.test", Port: 15550, SelectedFields: [] } } } }, yaml: { steps: [] }, steps: [] };
+  const on = build({ running: set, draft: null, defaults: { settings: {}, modules: {} } });
+  assert.equal(find(on, S + ".ACARSHub.ACARS.Host").field.value, "feeder.example.test");
+  assert.equal(find(on, S + ".ACARSHub.ACARS.Port").field.value, 15550);
+});

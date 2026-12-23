@@ -823,6 +823,45 @@ def check_pipeline(h):
         h.check(area, "/ goes to /pipeline", goes_to(page, r"/pipeline$") and page.url.endswith("/pipeline"), page.url)
     check_pipeline_steps(h)
     check_pipeline_writes(h)
+    check_first_start(h)
+
+
+def check_first_start(h):
+    """A first start: a config with nothing in it. The pages say what is missing and where it is set, and show no
+    example as if it were a value."""
+    area = "pipeline"
+    other = second_harness(h, "first-start", "", listening=False)
+    try:
+        for size in ("desktop", "phone"):
+            with other.context("light", size) as (ctx, watch):
+                page = ctx.new_page()
+                page.goto(other.base + "/pipeline")
+                said = page.get_by_role("heading", name="No steps yet")
+                said.wait_for()
+                none = page.locator(".ui-sources-none")
+                h.check(
+                    area, f"first start {size}: the page says that no source is set and links to where one is",
+                    none.count() == 1 and "No source is set" in none.inner_text() and none.locator("a").get_attribute("href") == "/settings#set-sources",
+                )
+                add = page.get_by_role("button", name="Add step").first
+                at, under = add.bounding_box(), said.bounding_box()
+                h.check(
+                    area, f"first start {size}: Add step stands under its sentence at the same edge, and is the one filled button",
+                    at["y"] > under["y"] and abs(at["x"] - under["x"]) <= 2 and "btn-primary" in (add.get_attribute("class") or "") and page.locator("main .btn-primary:visible").count() == 1,
+                    f"button {at}, heading {under}",
+                )
+                h.audit(area, page, watch, f"first start {size}", size == "phone")
+                h.shot(page, f"first-start-pipeline-light-{size}")
+                none.locator("a").click()
+                page.wait_for_selector("#set-sources .ui-set-live")
+                host = page.locator('#set-sources .ui-field[data-key="Host"] input').first
+                port = page.locator('#set-sources .ui-field[data-key="Port"] input').first
+                h.check(area, f"first start {size}: the address and the port of a source that is not set are empty, not an example", host.input_value() == "" and port.input_value() == "", f"{host.input_value()!r} {port.input_value()!r}")
+                lines = page.locator("#set-sources .ui-set-live").all_inner_texts()
+                h.check(area, f"first start {size}: each source says that it is off and what turns it on", len(lines) == 2 and all(line.strip().startswith("Off. ") for line in lines), str(lines))
+                h.shot(page, f"first-start-settings-light-{size}")
+    finally:
+        other.program.stop()
 
 
 EMPTY_CONFIG = """ACARSProcessorSettings:
