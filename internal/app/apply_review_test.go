@@ -370,14 +370,15 @@ func TestConfigReplaceFailureWords(t *testing.T) {
 		name string
 		err  error
 		want string
+		not  string
 	}{
-		{"a single file mounted", &os.LinkError{Op: "rename", Old: "a", New: "b", Err: syscall.EBUSY}, "mount the folder"},
-		{"another filesystem", &os.LinkError{Op: "rename", Old: "a", New: "b", Err: syscall.EXDEV}, "mount the folder"},
-		{"a read-only folder", &os.PathError{Op: "rename", Path: "a", Err: syscall.EROFS}, "read-only"},
-		{"no right to write", &os.PathError{Op: "rename", Path: "a", Err: os.ErrPermission}, "cannot be written"},
-		{"no right to write, folder can be written", &os.PathError{Op: "rename", Path: "a", Err: os.ErrPermission}, "config.yaml cannot be replaced: the folder cannot be written by this program; nothing was changed"},
-		{"a symbolic link", errors.Join(errors.New("x"), core.ErrSymbolicLink), "symbolic link"},
-		{"another program", errors.New("The process cannot access the file because it is being used by another process."), "another program has it open"},
+		{"a single file mounted", &os.LinkError{Op: "rename", Old: "a", New: "b", Err: syscall.EBUSY}, "mount the folder", ""},
+		{"another filesystem", &os.LinkError{Op: "rename", Old: "a", New: "b", Err: syscall.EXDEV}, "mount the folder", ""},
+		{"a read-only folder", &os.PathError{Op: "rename", Path: "a", Err: syscall.EROFS}, "read-only", ""},
+		{"no right to write", &os.PathError{Op: "rename", Path: "a", Err: os.ErrPermission}, "cannot be written", ""},
+		{"no right to write, off Windows it is never an open file", &os.PathError{Op: "rename", Path: "a", Err: os.ErrPermission}, "", "another program has it open"},
+		{"a symbolic link", errors.Join(errors.New("x"), core.ErrSymbolicLink), "symbolic link", ""},
+		{"another program", errors.New("The process cannot access the file because it is being used by another process."), "another program has it open", ""},
 	} {
 		for _, kind := range []string{"apply", "restore"} {
 			t.Run(tc.name+" "+kind, func(t *testing.T) {
@@ -406,7 +407,7 @@ func TestConfigReplaceFailureWords(t *testing.T) {
 				}
 				job := a.job()
 				lines := strings.Join(toStrings(job["lines"].([]any)), "\n")
-				if job["state"] != "failed" || job["stage"] != float64(3) || !strings.Contains(lines, tc.want) || !strings.Contains(lines, "nothing was changed") {
+				if job["state"] != "failed" || job["stage"] != float64(3) || !strings.Contains(lines, tc.want) || (tc.not != "" && strings.Contains(lines, tc.not)) || !strings.Contains(lines, "nothing was changed") {
 					t.Fatalf("job = %v", job)
 				}
 				if strings.Contains(lines, a.e.dir) || a.config() != applyConfig {
