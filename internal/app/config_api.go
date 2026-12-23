@@ -50,6 +50,12 @@ func (h *Host) serveConfig(w http.ResponseWriter, _ *http.Request) {
 
 // publishDraft sends the draft event: the draft, or null when there is none.
 func (h *Host) publishDraft(d *DraftView) {
+	// What the draft did to the records is out of date, and the preview runs again.
+	rev := ""
+	if d != nil {
+		rev = d.Rev
+	}
+	h.draftChanged(rev)
 	if d == nil {
 		h.PublishEvent(EventDraft, map[string]any{"draft": nil})
 		return

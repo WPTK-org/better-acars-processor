@@ -102,6 +102,11 @@ type Host struct {
 	// The raw lines of every run, in memory and, when it is on, in the recording.
 	rawLines *Lines
 
+	// The replay of the recording and the preview of the draft, which run in
+	// children of this program.
+	replay  replayState
+	preview previewState
+
 	listener  net.Listener
 	closeHTTP context.CancelFunc
 	served    chan struct{}
@@ -193,6 +198,8 @@ func (h *Host) Serve() error {
 // Close ends the web server and the profiler, and returns when the requests
 // have ended. Stop the Runner first.
 func (h *Host) Close() {
+	// Before the server, so that nothing is left running that it started.
+	h.stopJobs()
 	if h.stopSignal != nil {
 		h.stopSignal()
 	}

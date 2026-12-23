@@ -1,8 +1,10 @@
 package app_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -124,6 +126,50 @@ func TestReplayFlushesHold(t *testing.T) {
 	for _, want := range []string{"lines read: 3", "finished all steps: 2", "shorter copy of a block: 1"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
+// The names of the replay's answers are fixed by the contract: the Replay page
+// is built on them.
+func TestReplayShape(t *testing.T) {
+	wantNames(t, "ReplayJob", jsonNames(reflect.TypeFor[app.ReplayJob](), ""), []string{
+		"id", "state", "done", "done.running", "done.draft", "total", "startedAt", "error",
+	})
+	totals := []string{
+		"read", "skipped", "intake", "intake[].reason", "intake[].count", "intakeTotal", "filtered", "notChecked",
+		"annotatorSkipped", "filteredTotal", "finished", "wouldSend", "wouldSendTotal", "seconds",
+	}
+	want := []string{
+		"source", "source.name", "source.lines", "source.from", "source.to", "source.capped",
+		"ranAt", "runningRev", "draftRev", "stale", "running", "draft", "newly", "nolonger", "same",
+	}
+	for _, name := range totals {
+		want = append(want, "running."+name, "draft."+name)
+	}
+	wantNames(t, "ReplayResult", jsonNames(reflect.TypeFor[app.ReplayResult](), ""), want)
+	wantNames(t, "PreviewStatus", jsonNames(reflect.TypeFor[app.PreviewStatus](), ""), []string{
+		"draftRev", "ranAt", "state", "reason",
+	})
+}
+
+// A record that a preview covers carries the draft's side and the change, and
+// one that it does not carries neither.
+func TestRecordDraftJSON(t *testing.T) {
+	plain, err := json.Marshal(app.Record{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(plain), `"draft"`) || strings.Contains(string(plain), `"change"`) {
+		t.Errorf("a record with no preview: %s", plain)
+	}
+	covered, err := json.Marshal(app.Record{Change: app.ChangeNewly, Draft: &app.DraftSide{Outcome: core.Outcome{State: core.StateWouldSend, Unchecked: []string{"n1"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"change":"newly"`, `"draft":{"outcome":{"state":"wouldsend","unchecked":["n1"]},"trace":null}`} {
+		if !strings.Contains(string(covered), want) {
+			t.Errorf("record lacks %s: %s", want, covered)
 		}
 	}
 }
