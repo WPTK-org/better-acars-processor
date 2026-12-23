@@ -27,6 +27,47 @@ func resolvePaths(c *Config, dir string) {
 	}
 }
 
+// eachSecret calls visit with every secret setting of c that can hold a file:
+// value, with its name for the check lines.
+func eachSecret(c *Config, visit func(setting string, value *string)) {
+	visit("Database: ConnectionString", &c.ACARSProcessorSettings.Database.ConnectionString)
+	for _, group := range c.moduleGroups() {
+		for _, m := range group.modules {
+			if module, ok := m.(interface{ Secrets() []core.SecretSetting }); ok {
+				for _, secret := range module.Secrets() {
+					visit(fmt.Sprintf("%s: %s: %s", group.name, m.Info().Block, secret.Name), secret.Value)
+				}
+			}
+		}
+	}
+}
+
+// refuseOwnSecretFiles is an error line for every secret setting of c that is
+// read from one of the program's own files, such as file:auth.json, whose content
+// would go to the destination of the setting. With blank the value is emptied, so
+// that the file is not read. dir is the config folder, which a relative name
+// starts at.
+func refuseOwnSecretFiles(c *Config, dir string, blank bool) (errs []error) {
+	var own *ownFiles
+	eachSecret(c, func(setting string, value *string) {
+		path, ok := strings.CutPrefix(*value, secretFilePrefix)
+		if !ok || path == "" {
+			return
+		}
+		if own == nil {
+			o := ownFilesOf(dir)
+			own = &o
+		}
+		if own.names(dir, path) {
+			errs = append(errs, fmt.Errorf("%s: %s", setting, OwnFileMessage))
+			if blank {
+				*value = ""
+			}
+		}
+	})
+	return errs
+}
+
 // readSecretFiles replaces every secret setting of the form file:PATH with the
 // trimmed contents of that file. A relative PATH starts at dir. Errors name the setting and never the value.
 func readSecretFiles(c *Config, dir string) (errs error) {
@@ -57,15 +98,6 @@ func readSecretFiles(c *Config, dir string) (errs error) {
 			errs = errors.Join(errs, fmt.Errorf("%s: the secret file is empty", setting))
 		}
 	}
-	read("Database: ConnectionString", &c.ACARSProcessorSettings.Database.ConnectionString)
-	for _, group := range c.moduleGroups() {
-		for _, m := range group.modules {
-			if module, ok := m.(interface{ Secrets() []core.SecretSetting }); ok {
-				for _, secret := range module.Secrets() {
-					read(fmt.Sprintf("%s: %s: %s", group.name, m.Info().Block, secret.Name), secret.Value)
-				}
-			}
-		}
-	}
+	eachSecret(c, read)
 	return errs
 }

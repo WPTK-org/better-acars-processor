@@ -9,12 +9,14 @@
 import { api } from "./api.js";
 import { heldProblems } from "./draftmodel.js";
 import { becauseOf } from "./format.js";
+import { choosesGroups, savedPosition, testRev } from "./llmmodel.js";
 import { newStepValue, same, stepsView } from "./model.js";
 import { createWriter } from "./opqueue.js";
 import { createPress } from "./press.js";
 import { ready } from "./shell.js";
 import { conditions, fill, loadLabels } from "./store.js";
 import { announce, backButton, empty, h, isPhone, notice, plural, setParams, skeletonRows, skeletonText } from "./ui/core.js";
+import { createLLM } from "./ui/llm.js";
 import { addStepButton, deletedList, editor, stepList } from "./ui/steps.js";
 
 const shell = await ready;
@@ -36,6 +38,7 @@ const yamlErrors = new Map(); // step id -> { line, message }
 // id and the setting's place inside the step, so a move, a delete or a revert of another step does not shift them.
 const held = new Map();
 const fieldErrors = new Map();
+let touched = []; // the settings changed in the editor since it was drawn: a group that holds one of them stays shown
 const showEnabled = new Set(); // step ids whose Enabled switch was shown: it stays while the editor of that step is open
 let pageFailure = null; // a sentence for a read that failed while the page was already drawn
 let staleConfig = false; // another tab's job changed the config while typed values were held or not yet sent: the editor is not drawn again
@@ -201,7 +204,11 @@ function onOps(e) {
     // Only a secret or reference that is kept has to be entered again, and not the one being typed now.
     const stored = moved ? blockSecrets(field).filter((p) => pathKey(p) !== pathKey(field.path)) : [];
     writer.change(ops, { step, secret, field: { path: field.path, sendsto: !!field.sendsto, moved, stored } });
+    if (step === sel) touched.push(field.path);
   }
+  // The groups of a language model step follow what Provider and Sign in with show, also while the change waits (for a
+  // secret, or its turn). They are shown or hidden in place: the editor is not drawn again, so no typed text is lost.
+  if (choosesGroups(field.path) && step === sel && ui && ui.ed && selected()) ui.ed.arrange(heldPathsOf(selected()));
   // After the value is queued: a redraw for another tab's job then waits until the value has been written.
   settleStale();
 }
@@ -320,9 +327,58 @@ function selected() {
   return view.byId[sel] || null;
 }
 
+// The language model controls of the step form (Test connection, sign-in, which groups are drawn). They ask the page what it
+// knows of the step.
+let llm = null;
+function llmHook() {
+  if (!llm) {
+    llm = createLLM({
+      words: labels.llm,
+      labelOf: (key) => (labels.labels && labels.labels[key]) || "",
+      order: (key) => (labels.order && labels.order[key]) || [],
+      subscribe: (fn) => store.subscribe(fn),
+      context(index) {
+        const step = view && view.steps[index];
+        if (!step) return null;
+        const reason = readonlyReason();
+        return {
+          id: step.id,
+          isNew: step.isNew,
+          state: step.state,
+          position: savedPosition(cfg.running.steps, step.runningId),
+          answering: !offline(),
+          model: (module) => savedModel(step, module),
+          rev: testRev(cfg.running.rev, cfg.draft ? cfg.draft.rev : null),
+          // Sign in and Sign out write the token file: they stay off while the config folder cannot be written.
+          readOnly: reason ? "Editing is off" + becauseOf(reason) : "",
+        };
+      },
+    });
+  }
+  return llm;
+}
+
 // A pointer is down: a button drawn again now would be gone before the click lands (rules and tests in press.js).
 const press = createPress();
 press.attach(globalThis, document);
+
+/** The model a step names in the saved config, for the block of that module ("filter" or "annotate"). */
+function savedModel(step, module) {
+  const part = step.runningFile ? step.runningFile[module === "annotate" ? "Annotate" : "Filter"] : null;
+  const block = part ? part.LLM : null;
+  return block && typeof block.Model === "string" ? block.Model : "";
+}
+
+/**
+ * The places of the settings of a step that hold a value the draft did not hold when its editor was drawn: typed and
+ * waiting, held invalid, refused, held for a secret, or changed in the editor since (touched).
+ */
+function heldPathsOf(step) {
+  const paths = [...writer.unsent(step.id).map((op) => op.path), ...writer.heldPaths(step.id)];
+  for (const v of [...held.values(), ...fieldErrors.values()]) if (v.step === step.id) paths.push(["Steps", step.index, ...v.rel]);
+  if (step.id === sel) paths.push(...touched);
+  return paths;
+}
 
 function redrawEditor() {
   if (!ui) return;
@@ -331,6 +387,7 @@ function redrawEditor() {
     return;
   }
   stale = false;
+  touched = []; // the editor is drawn from the draft: what it holds is in the fields again
   // Focus inside a setting is put back on the same setting once the editor is drawn again.
   const active = document.activeElement;
   const holder = active && ui.panel.contains(active) && active.closest ? active.closest("[data-path]") : null;
@@ -354,6 +411,9 @@ function redrawEditor() {
     readonly: ro || null,
     keepEnabled: showEnabled.has(step.id),
     yamlError: yamlErrors.get(step.id) || null,
+    extra: llmHook().extra,
+    arrange: llmHook().arrange,
+    heldPaths: heldPathsOf(step),
   });
   ui.ed = ed;
   ui.panel.replaceChildren(ed);
@@ -363,6 +423,7 @@ function redrawEditor() {
     const w = ed.fieldFor(op.path);
     if (w && w.preset) w.preset(op.value);
   }
+  ed.arrange(heldPathsOf(step)); // a Provider or Sign in with that was put back in its box chooses the groups
   const asked = writer.heldPaths(step.id);
   const demanded = asked.filter((p) => ed.fieldFor(p) && ed.fieldFor(p).demand);
   demanded.forEach((p) => ed.fieldFor(p).demand());

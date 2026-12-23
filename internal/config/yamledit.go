@@ -98,6 +98,9 @@ type editor struct {
 	moved  map[string]int
 	// guard is the references there were before the request.
 	guard *refGuard
+	// confirmed says the sender proved who they are for this request: references
+	// may be written and are not asked for again with a changed destination.
+	confirmed bool
 }
 
 // ApplyOps does ops on the draft, or on the running config when there is no
@@ -105,6 +108,17 @@ type editor struct {
 // which one failed and nothing is changed. table is the draft's steps (nil when
 // there is no draft). dir is the config folder, which values are confined to.
 func ApplyOps(running, draft []byte, table *StepTable, ops []Op, dir string) (*Edit, error) {
+	return ApplyOpsConfirmed(running, draft, table, ops, dir, false)
+}
+
+// ApplyOpsConfirmed is ApplyOps for a request whose sender has proved who they
+// are for this one request, as the caller has checked (confirmed). Such a request
+// may write a reference (a value read from the environment or a file, and a
+// value of a setting that names a file whose content is sent), and may keep the
+// references of an object whose destination it changes. Nothing else is let
+// through: a literal secret is still entered again when its destination changes,
+// and the confinement of every value and the program's own files hold as ever.
+func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir string, confirmed bool) (*Edit, error) {
 	if len(ops) > MaxOps {
 		return nil, &OpError{Index: MaxOps, Message: fmt.Sprintf("at most %d ops in a request", MaxOps)}
 	}
@@ -115,8 +129,9 @@ func ApplyOps(running, draft []byte, table *StepTable, ops []Op, dir string) (*E
 	// The text is worked on with plain line ends, and written with the file's own.
 	crlf := bytes.Contains(base, []byte("\r\n"))
 	text := string(bytes.ReplaceAll(base, []byte("\r\n"), []byte("\n")))
-	e := &editor{budget: treeBudget, fresh: map[*yaml.Node]bool{}, kept: map[*yaml.Node]bool{}, fromRunning: map[*yaml.Node]int{}, moved: map[string]int{}}
-	e.conf = Confinement{Dir: dir, Held: heldValues(running)}
+	e := &editor{confirmed: confirmed, budget: treeBudget, fresh: map[*yaml.Node]bool{}, kept: map[*yaml.Node]bool{}, fromRunning: map[*yaml.Node]int{}, moved: map[string]int{}}
+	own := ownFilesOf(dir)
+	e.conf = Confinement{Dir: dir, Held: heldValues(running), own: &own}
 	var err error
 	if e.doc, err = parseForEdit([]byte(text)); err != nil {
 		return nil, &OpError{Message: err.Error()}
@@ -162,6 +177,9 @@ func ApplyOps(running, draft []byte, table *StepTable, ops []Op, dir string) (*E
 	}
 	if len(data) > MaxDraft {
 		return nil, &LimitError{Message: "the draft would be larger than 1 MiB"}
+	}
+	if err := checkWrites(running, data, dir, ops, own, confirmed); err != nil {
+		return nil, err
 	}
 	// shortcut: a running file that already reads differently turns this check off,
 	// since its own text cannot be told from what the request wrote.
@@ -222,7 +240,8 @@ func (e *editor) noteDestinations() {
 // holds a secret that the request did not write, or holds a secret put back from
 // the running config and does not send where the running config does: the secret
 // is entered again. A reference is a secret here, in any setting, and is never
-// written by a request, so it is always entered again, as the value.
+// written by a request, so it is always entered again, as the value, unless the
+// request carries the right password (confirmed).
 func (e *editor) checkDestinations() error {
 	var paths [][]any
 	index := -1
@@ -231,6 +250,9 @@ func (e *editor) checkDestinations() error {
 		moved := seen && e.objectChanged(name, o)
 		home := e.before[1][name]
 		for _, s := range o.secrets {
+			if e.confirmed && s.ref {
+				continue
+			}
 			if src, put := e.guard.placed[s.node]; put && !e.sameAsSource(name, o, src) {
 				if index < 0 || e.index < index {
 					index = e.index
@@ -1074,8 +1096,14 @@ func (e *editor) inRunning(path []any) bool {
 // undoing an addition leaves the draft as the running config was. One that the
 // running config holds empty is kept as it is. path is where an op took the last
 // of something away; every node on it is already this draft's own.
+//
+// A step is found in the running config by its identity; an item of any other
+// list has none, and its place in the draft is not its place in the running
+// config once an item was inserted or moved before it. So pruning stops at a
+// path that goes through such an item: what is left is kept, never taken away
+// by mistake.
 func (e *editor) pruneEmpty(path []any) {
-	for len(path) > 0 {
+	for len(path) > 0 && !throughItem(path) {
 		n := e.lookup(path)
 		if n == nil || (n.Kind != yaml.SequenceNode && n.Kind != yaml.MappingNode) || len(n.Content) != 0 || e.inRunning(path) {
 			return
@@ -1095,6 +1123,16 @@ func (e *editor) pruneEmpty(path []any) {
 		parent.Content = slices.Delete(parent.Content, k, k+2)
 		path = path[:len(path)-1]
 	}
+}
+
+// throughItem tells whether path goes through an item of a list that is not a step.
+func throughItem(path []any) bool {
+	for i, part := range path {
+		if _, ok := part.(int); ok && (i != 1 || !isSteps(path[0])) {
+			return true
+		}
+	}
+	return false
 }
 
 // runningNode is the node of the running config that a draft path stands for,

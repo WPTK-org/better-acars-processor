@@ -1,0 +1,39 @@
+/* The language model controls of the step form: Test connection, the sign-in row and the sign-in dialog. Tokens only. */
+
+.ui-llm { display: grid; gap: var(--s1); margin-top: var(--s2); font-size: var(--fs-dense); line-height: var(--lh-dense); }
+.ui-llm[hidden] { display: none; }
+.ui-llm .hint:empty, .ui-llm .hint[hidden] { display: none; }
+.ui-llm-testbox .btn { justify-self: start; }
+.ui-llm-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); }
+.ui-llm-state { display: inline-flex; align-items: center; gap: var(--s2); min-height: var(--control-h); font-weight: var(--w-strong); }
+.ui-llm-result, .ui-llm-note { display: flex; align-items: flex-start; gap: var(--s2); }
+.ui-llm-result:empty, .ui-llm-note:empty { display: none; }
+.ui-llm-result > .i, .ui-llm-note > .i { margin-top: 2px; flex: none; }
+.ui-llm-said { display: grid; gap: var(--s1); min-width: 0; }
+.ui-llm-detail { margin: 0; font-size: var(--fs-caption); line-height: var(--lh-caption); overflow-wrap: anywhere; }
+.ui-llm-result[data-state="failed"] { color: var(--critical); }
+@media (max-width: 767px) { .ui-llm-state { min-height: var(--touch-h); } }
+
+dialog.ui-llm-dialog {
+  position: fixed; inset: 0; margin: auto; padding: 0;
+  width: min(calc(var(--s12) * 12), calc(100vw - var(--s8))); max-width: none;
+  max-height: calc(100vh - var(--s12)); overflow-y: auto; color: var(--text);
+}
+.ui-llm-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); padding: var(--s3) var(--s2) 0 var(--s6); }
+.ui-llm-dialog-body { display: grid; gap: var(--s4); padding: var(--s3) var(--s6) var(--s6); }
+.ui-llm-notice { display: flex; align-items: flex-start; gap: var(--s2); white-space: pre-line; font-size: var(--fs-dense); line-height: var(--lh-dense); }
+.ui-llm-notice > .i { margin-top: 2px; flex: none; }
+.ui-llm-steps { display: grid; gap: var(--s4); margin: 0; padding-left: var(--s6); }
+.ui-llm-step { display: grid; gap: var(--s2); align-content: start; }
+.ui-llm-step[tabindex]:focus-visible { outline-offset: var(--s1); }
+.ui-llm-link { display: inline-flex; align-items: center; gap: var(--s1); min-height: var(--control-h); }
+.ui-llm-form { display: grid; gap: var(--s3); }
+.ui-llm-err { display: grid; gap: var(--s2); justify-items: start; color: var(--critical); }
+.ui-llm-err:empty { display: none; }
+.ui-llm-err > .i { margin-top: 2px; }
+.ui-llm-actions { display: flex; justify-content: flex-end; }
+.ui-llm-expires { display: flex; align-items: center; gap: var(--s2); font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--muted); }
+@media (max-width: 767px) {
+  dialog.ui-llm-dialog:modal { inset: 0; width: 100%; max-width: none; height: 100%; max-height: none; border: 0; border-radius: 0; }
+  .ui-llm-link { min-height: var(--touch-h); }
+}

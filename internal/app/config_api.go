@@ -118,6 +118,9 @@ func (h *Host) writeFailed(w http.ResponseWriter, what string) {
 type draftBody struct {
 	Rev string      `json:"rev"`
 	Ops []config.Op `json:"ops"`
+	// Password is the login password, given to prove who is asking for this one
+	// request. It is checked and dropped; it is never kept, logged or answered.
+	Password string `json:"password,omitempty"`
 }
 
 // readOps reads a body of at most bodyMax into v, with its numbers kept as
@@ -163,6 +166,17 @@ func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
 	if !readOps(w, r, &body) {
 		return
 	}
+	// Before the lock: the check hashes the password, which takes a while.
+	confirmed := false
+	if body.Password != "" {
+		confirmed = h.Auth().confirm(w, r, body.Password)
+		// The field is emptied so that nothing below can read it; the bytes the
+		// decoder read stay in memory until they are overwritten.
+		body.Password = ""
+		if !confirmed {
+			return
+		}
+	}
 	f := &h.files
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -182,7 +196,7 @@ func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
 		h.revConflict(w, running, gen)
 		return
 	}
-	edit, err := config.ApplyOps(running, f.data, f.table, body.Ops, filepath.Dir(core.ConfigFilePath))
+	edit, err := config.ApplyOpsConfirmed(running, f.data, f.table, body.Ops, filepath.Dir(core.ConfigFilePath), confirmed)
 	if err != nil {
 		answerOpError(w, err)
 		return
@@ -242,6 +256,7 @@ func answerOpError(w http.ResponseWriter, err error) {
 		op      *config.OpError
 		yamlErr *config.YAMLError
 		outside *config.OutsideError
+		exists  *config.ExistsError
 		limit   *config.LimitError
 		needed  *config.SecretNeededError
 		ref     *config.ReferenceError
@@ -253,6 +268,8 @@ func answerOpError(w http.ResponseWriter, err error) {
 		authError(w, http.StatusUnprocessableEntity, "yaml", map[string]any{"index": yamlErr.Index, "line": yamlErr.Line, "message": yamlErr.Message})
 	case errors.As(err, &outside):
 		authError(w, http.StatusUnprocessableEntity, "outside_folder", map[string]any{"index": outside.Index, "path": outside.Path, "message": outside.Error()})
+	case errors.As(err, &exists):
+		authError(w, http.StatusUnprocessableEntity, "exists", map[string]any{"index": exists.Index, "path": exists.Path, "message": exists.Error()})
 	case errors.As(err, &needed):
 		authError(w, http.StatusUnprocessableEntity, "secret_needed", map[string]any{"index": needed.Index, "paths": needed.Paths, "message": needed.Error()})
 	case errors.As(err, &ref):

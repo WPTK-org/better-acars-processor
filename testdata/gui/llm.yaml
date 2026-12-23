@@ -1,0 +1,43 @@
+# A made-up config for the language model check in scripts/gui-check/check.py. Everything in it is invented.
+# check.py swaps the ports and starts a small web server of its own for __MODEL__, which answers a chat request as a model
+# would, so that Test connection makes a real round trip over 127.0.0.1. The other steps use a browser sign-in, which
+# nothing here can reach: the check answers the sign-in routes itself. The last step uses Gemini, with a made-up client; the check
+# makes the program's answer say clientConfigured false for it, for the case of no client.
+ACARSProcessorSettings:
+  ACARSHub:
+    ACARS:
+      Transport: udp-listen
+      Host: 127.0.0.1
+      Port: 5550 # swapped by check.py
+Steps:
+  - Filter:
+      LLM:
+        URL: http://127.0.0.1:__MODEL__/v1
+        Model: made-up-model
+        UserPrompt: Is the message about a made-up topic?
+  - Annotate:
+      LLM:
+        Provider: openrouter
+        Auth: signin
+        Model: made-up/model
+        UserPrompt: Summarise the made-up message.
+        MessageTextLeavesThisMachine: true
+  - Filter:
+      LLM:
+        Provider: openai
+        Auth: signin
+        Model: made-up-chat
+        SignIn:
+          BackgroundUse: true
+        UserPrompt: Is the message about a made-up topic?
+        MessageTextLeavesThisMachine: true
+  - Filter:
+      LLM:
+        Provider: gemini
+        Auth: signin
+        Model: made-up-gemini
+        SignIn:
+          ClientID: made-up-client-id
+          ClientSecret: made-up-client-secret
+        UserPrompt: Is the message about a made-up topic?
+        MessageTextLeavesThisMachine: true
