@@ -26,6 +26,10 @@ All notable changes to this project are recorded here. The format follows
   in with ChatGPT to use your own ChatGPT plan, and Google sign-in for Gemini
   through its native API (`Auth: signin`). `-llm-signout` ends a sign-in, and
   `-llm-test` checks every configured model.
+- The web interface's server can test a model of the saved config and sign in
+  to and out of OpenRouter, ChatGPT and Gemini. See
+  [docs/llm.md](llm.md#testing-from-the-web-page) and
+  [docs/ai-providers.md](ai-providers.md).
 - A busy or unreachable model service is tried again within `Timeout`.
 - Azure OpenAI and Microsoft Foundry: the `Azure` settings and Microsoft Entra
   ID sign-in (client secret, certificate, managed identity, workload identity
