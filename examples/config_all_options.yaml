@@ -535,7 +535,7 @@ Steps:
                 Project: ""
                 # Where Vertex AI runs the model: global, us, eu or a region such as us-central1. Unset means global.
                 Location: ""
-                # A service account key, gcloud credentials or workload identity federation file, used with Auth: adc. Unset means application default credentials: GOOGLE_APPLICATION_CREDENTIALS, then gcloud's file, then the Google Cloud machine's service account. A relative path starts at the config file's folder.
+                # A service account key, gcloud credentials or workload identity federation file, used with Auth: adc. Unset means application default credentials: GOOGLE_APPLICATION_CREDENTIALS, then gcloud's file, then the Google Cloud machine's service account. A relative path starts at the config file's folder. A network share or device path is refused.
                 CredentialsFile: ""
                 # Email address of a service account to act as, which the credentials must be allowed to.
                 ImpersonateServiceAccount: ""
@@ -1047,7 +1047,7 @@ Steps:
                 Project: ""
                 # Where Vertex AI runs the model: global, us, eu or a region such as us-central1. Unset means global.
                 Location: ""
-                # A service account key, gcloud credentials or workload identity federation file, used with Auth: adc. Unset means application default credentials: GOOGLE_APPLICATION_CREDENTIALS, then gcloud's file, then the Google Cloud machine's service account. A relative path starts at the config file's folder.
+                # A service account key, gcloud credentials or workload identity federation file, used with Auth: adc. Unset means application default credentials: GOOGLE_APPLICATION_CREDENTIALS, then gcloud's file, then the Google Cloud machine's service account. A relative path starts at the config file's folder. A network share or device path is refused.
                 CredentialsFile: ""
                 # Email address of a service account to act as, which the credentials must be allowed to.
                 ImpersonateServiceAccount: ""

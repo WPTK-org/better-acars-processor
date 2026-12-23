@@ -58,7 +58,8 @@ looked for in this order:
 3. the service account of the Google Cloud machine this runs on.
 
 A file is read again for every new token, so a rotated key needs no restart.
-Tokens last about an hour and are renewed shortly before they run out.
+It must be a local file: a network share (`\\server\share`) or device path is
+refused. Tokens last about an hour and are renewed shortly before they run out.
 
 ### On your own computer
 
@@ -111,12 +112,32 @@ gcloud iam workload-identity-pools create-cred-config \
 ```
 
 Name it in `Google.CredentialsFile`. It holds no secret. The token may come from
-a file, a URL or the AWS metadata service. For your safety a file is **refused**
-if it gets its token by running a program, uses a certificate source, or names a
-token address that is not Google's. With `BlockPrivateAddresses` on, a token URL
-on a private address must be in `AllowedPrivateAddresses`.
+a file, a URL or the AWS metadata service.
+
+For your safety a file is **refused** if:
+
+- it gets its token by running a program or uses a certificate source;
+- one of its addresses (`token_uri`, `token_url`, `token_info_url`,
+  `revoke_url`, `service_account_impersonation_url`) is not exactly the one
+  Google's tools write, host and path;
+- `credential_source.url` is plain `http` to another machine, or asks a
+  link-local address for anything but Azure's
+  `/metadata/identity/oauth2/token`;
+- `credential_source.file` is on a network share or device path (it must also be
+  an ordinary file of at most 64 KiB);
+- it has a setting twice, or an AWS address that is not AWS's own.
+
+With `BlockPrivateAddresses` on, a token URL on a private address must be in
+`AllowedPrivateAddresses`.
 
 ### On Compute Engine, GKE or Cloud Run
+
+With no credentials file (none set, none in `GOOGLE_APPLICATION_CREDENTIALS`,
+none from `gcloud`), the program signs in **as the machine**: it takes a token
+and, if `Project` is unset, the project from the metadata server, or from the
+address in `GCE_METADATA_HOST`. Nothing else has to be set for that, so whoever
+can edit the config can spend the machine's service account. Give it no more
+roles than it needs.
 
 Attach a service account with Vertex AI User to the machine, the Kubernetes
 service account

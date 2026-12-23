@@ -26,7 +26,7 @@ type LLMGoogle struct {
 	Project string `json:",omitempty" default:""`
 	// Where Vertex AI runs the model: global, us, eu or a region such as us-central1. Unset means global.
 	Location string `json:",omitempty" jsonschema:"example=global,example=us-central1" default:""`
-	// A service account key, gcloud credentials or workload identity federation file, used with Auth: adc. Unset means application default credentials: GOOGLE_APPLICATION_CREDENTIALS, then gcloud's file, then the Google Cloud machine's service account. A relative path starts at the config file's folder.
+	// A service account key, gcloud credentials or workload identity federation file, used with Auth: adc. Unset means application default credentials: GOOGLE_APPLICATION_CREDENTIALS, then gcloud's file, then the Google Cloud machine's service account. A relative path starts at the config file's folder. A network share or device path is refused.
 	CredentialsFile string `json:",omitempty" default:"" path:"true"`
 	// Email address of a service account to act as, which the credentials must be allowed to.
 	ImpersonateServiceAccount string `json:",omitempty" default:""`
@@ -45,16 +45,23 @@ var (
 	geminiVersion  = regexp.MustCompile(`^gemini-(\d+)(?:\.(\d+))?(?:-|$)`)
 )
 
-// vertexProject is the project in the address, looked up over the network only
-// if network is set.
-func vertexProject(e LLMEndpoint, network bool) string {
+// Stands for the project of the credentials or the machine while a config is
+// checked: the check opens no credentials file and asks nobody.
+const unreadProject = "project-of-the-credentials"
+
+// vertexProject is the project in the address. It is read from the credentials
+// or asked of the metadata server only for a request, when send is set.
+func vertexProject(e LLMEndpoint, send bool) string {
 	project := cmp.Or(e.Google.Project, os.Getenv("GOOGLE_CLOUD_PROJECT"))
 	if project == "" {
+		if !send {
+			return unreadProject
+		}
 		fromFile, quota := llmauth.GoogleProjects(e.Google.CredentialsFile)
 		project = cmp.Or(fromFile, quota)
-	}
-	if project == "" && network {
-		project = llmauth.GoogleMetadataProject(context.Background(), e.Google.CredentialsFile)
+		if project == "" {
+			project = llmauth.GoogleMetadataProject(context.Background(), e.Google.CredentialsFile)
+		}
 	}
 	// Anything else could change where the request goes.
 	if !googleProject.MatchString(project) {
@@ -64,7 +71,7 @@ func vertexProject(e LLMEndpoint, network bool) string {
 }
 
 // vertexURL is the base of Vertex AI's OpenAI-compatible API.
-func vertexURL(e LLMEndpoint, network bool) string {
+func vertexURL(e LLMEndpoint, send bool) string {
 	location := e.Google.Location
 	if !googleLocation.MatchString(location) {
 		location = "global"
@@ -76,7 +83,7 @@ func vertexURL(e LLMEndpoint, network bool) string {
 	case "us", "eu":
 		host = "aiplatform." + location + ".rep.googleapis.com"
 	}
-	return "https://" + host + "/v1/projects/" + url.PathEscape(vertexProject(e, network)) +
+	return "https://" + host + "/v1/projects/" + url.PathEscape(vertexProject(e, send)) +
 		"/locations/" + location + "/endpoints/openapi"
 }
 
@@ -91,6 +98,8 @@ func checkGoogle(e LLMEndpoint) error {
 		return errors.New("Google.Location is not global, us, eu or a region such as us-central1")
 	case g.ImpersonateServiceAccount != "" && !serviceAccount.MatchString(g.ImpersonateServiceAccount):
 		return errors.New("Google.ImpersonateServiceAccount is not a service account's email address")
+	case llmauth.NetworkOrDevicePath(g.CredentialsFile):
+		return errors.New("Google.CredentialsFile is on a network share or device path: use a local file")
 	}
 	return nil
 }

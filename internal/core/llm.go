@@ -459,7 +459,12 @@ func (st *llmState) Call(e LLMEndpoint, body []byte, maxTokens int) (string, err
 	ctx, cancel := context.WithTimeout(Shutdown(), timeout)
 	defer cancel()
 
-	breaker := st.Breaker(e.baseURL() + "\n" + e.Model)
+	key := e.baseURL() + "\n" + e.Model
+	// The address of Vertex AI does not yet hold the file's project.
+	if e.Google.CredentialsFile != "" {
+		key += "\n" + e.Google.CredentialsFile
+	}
+	breaker := st.Breaker(key)
 	// Before the wait for a turn, which would be for nothing. allow, which
 	// claims the trial call, comes after it.
 	if breaker.Open() {

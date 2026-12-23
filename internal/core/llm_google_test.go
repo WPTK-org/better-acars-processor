@@ -277,7 +277,7 @@ func TestVertexProject(t *testing.T) {
 		}
 	}
 	// Nothing is asked over the network for a config to be checked.
-	project("")
+	project("project-of-the-credentials")
 	if len(server.All()) != 0 {
 		t.Error("asked the metadata server")
 	}
@@ -289,7 +289,13 @@ func TestVertexProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.Google.CredentialsFile = path
-	project("file-project")
+	// A config check does not open the file.
+	if got := core.BaseURL(e); strings.Contains(got, "file-project") || strings.Contains(got, "/projects//") {
+		t.Error(got)
+	}
+	if got := core.WireURL(e); !strings.Contains(got, "/projects/file-project/") {
+		t.Error(got)
+	}
 	t.Setenv("GOOGLE_CLOUD_PROJECT", "env-project")
 	project("env-project")
 	e.Google.Project = "set-project"
@@ -311,6 +317,7 @@ func TestGoogleSettingProblems(t *testing.T) {
 		"project":         {core.LLMEndpoint{Provider: "vertex", Google: core.LLMGoogle{Project: "CANARY/x"}}, "Google.Project"},
 		"location":        {core.LLMEndpoint{Provider: "vertex", Google: core.LLMGoogle{Location: "CANARY.example/"}}, "Google.Location"},
 		"service account": {core.LLMEndpoint{Provider: "gemini", Auth: "adc", Google: core.LLMGoogle{ImpersonateServiceAccount: "CANARY"}}, "ImpersonateServiceAccount"},
+		"file on a share": {core.LLMEndpoint{Provider: "vertex", Google: core.LLMGoogle{CredentialsFile: `\\CANARY.invalid\key.json`}}, "Google.CredentialsFile"},
 		"good": {core.LLMEndpoint{Provider: "vertex", Google: core.LLMGoogle{
 			Project: "example.com:my-project", Location: "us-central1", ImpersonateServiceAccount: "a@b.iam.gserviceaccount.com",
 		}}, ""},

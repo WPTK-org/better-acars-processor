@@ -22,7 +22,7 @@ type llmProvider struct {
 	// The service has no reasoning_effort none, so it is left out even when set.
 	refusesNone bool
 	// Builds the address of a service that has one for each account.
-	derive func(e LLMEndpoint, network bool) string
+	derive func(e LLMEndpoint, send bool) string
 	// Reports settings of the provider's that cannot be right.
 	check func(e LLMEndpoint) error
 	// Reads how long to wait from the body of a 429.

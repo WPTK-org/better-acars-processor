@@ -61,7 +61,7 @@ func newFakeGoogle(t *testing.T) *fakeGoogle {
 	t.Cleanup(g.Close)
 	trusted, iam := llmauth.GoogleEndpointTrusted, llmauth.GoogleIAMURL
 	t.Cleanup(func() { llmauth.GoogleEndpointTrusted, llmauth.GoogleIAMURL = trusted, iam })
-	llmauth.GoogleEndpointTrusted = func(u *url.URL) bool { return "http://"+u.Host == g.URL }
+	llmauth.GoogleEndpointTrusted = func(_ string, u *url.URL) bool { return "http://"+u.Host == g.URL }
 	llmauth.GoogleIAMURL = g.URL + "/v1"
 	return g
 }
@@ -220,6 +220,12 @@ func TestGoogleImpersonate(t *testing.T) {
 	}))
 	t.Cleanup(iam.Close)
 	llmauth.GoogleIAMURL = iam.URL
+	// The sign-in's token goes to no other address than a trusted one.
+	_, err = googleHeader(t, cfg)
+	if err == nil || !strings.Contains(err.Error(), "not a Google address") {
+		t.Error(err)
+	}
+	llmauth.GoogleEndpointTrusted = func(string, *url.URL) bool { return true }
 	_, err = googleHeader(t, cfg)
 	if err == nil || !strings.Contains(err.Error(), "roles/iam.serviceAccountTokenCreator") || strings.Contains(err.Error(), "CANARY") {
 		t.Error(err)
@@ -277,6 +283,13 @@ func TestGoogleRefusedCredentials(t *testing.T) {
 		return c
 	}
 	const elsewhere = "https://CANARY.example/token"
+	source := func(name, value string) map[string]any {
+		return map[string]any{"credential_source": map[string]any{name: value}}
+	}
+	large := filepath.Join(t.TempDir(), "large")
+	if err := os.WriteFile(large, make([]byte, 65<<10), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for name, tc := range map[string]struct {
 		credentials any
 		want        string
@@ -293,6 +306,29 @@ func TestGoogleRefusedCredentials(t *testing.T) {
 		"oauth client":  {map[string]any{"installed": map[string]any{"client_id": "CANARY"}}, "supported type"},
 		"gdch":          {map[string]any{"type": "gdch_service_account"}, "supported type"},
 		"not JSON":      {"CANARY", "JSON"},
+		// The check read the last of two, the library merges them.
+		"source twice": {raw(`{"type":"impersonated_service_account","source_credentials":` +
+			marshal(t, userCredentials(elsewhere)) + `,"source_credentials":{"type":"authorized_user"}}`), "more than once"},
+		// The check saw no source, the library kept the program to run.
+		"source null": {raw(`{"type":"external_account","audience":"a","subject_token_type":"t",` +
+			`"credential_source":{"executable":{"command":"CANARY"}},"credential_source":null}`), "more than once"},
+		"other case":        {raw(`{"type":"authorized_user","token_uri":"` + elsewhere + `","Token_URI":""}`), "more than once"},
+		"long s":            {raw(`{"type":"authorized_user","scope":1,"\u017fcope":2}`), "more than once"},
+		"no source":         {raw(`{"type":"external_account","audience":"a","subject_token_type":"t"}`), "credential_source"},
+		"empty source":      {external(map[string]any{"credential_source": map[string]any{}}), "credential_source"},
+		"other environment": {external(map[string]any{"credential_source": map[string]any{"environment_id": "CANARY", "file": "x"}}), "AWS"},
+		"aws verification": {external(map[string]any{"credential_source": map[string]any{
+			"environment_id": "aws1", "regional_cred_verification_url": elsewhere,
+		}}), "AWS"},
+		"url over http":  {external(source("url", "http://CANARY.example/token")), "credential_source.url"},
+		"url on the LAN": {external(source("url", "http://192.168.1.2/CANARY")), "credential_source.url"},
+		"url link-local": {external(source("url", "http://169.254.169.254/CANARY")), "credential_source.url"},
+		"url mapped":     {external(source("url", "https://[::ffff:169.254.169.254]/CANARY")), "credential_source.url"},
+		"share":          {external(source("file", `\\canary.invalid\CANARY`)), "network share"},
+		"device":         {external(source("file", `//./pipe/CANARY`)), "network share"},
+		"subject folder": {external(source("file", t.TempDir())), "regular file"},
+		"subject large":  {external(source("file", large)), "regular file"},
+		"subject absent": {external(source("file", filepath.Join(t.TempDir(), "CANARY"))), "subject token file"},
 	} {
 		path := writeJSON(t, filepath.Join(t.TempDir(), "credentials.json"), tc.credentials)
 		_, err := googleHeader(t, llmauth.GoogleConfig{CredentialsFile: path})
@@ -306,6 +342,38 @@ func TestGoogleRefusedCredentials(t *testing.T) {
 	_, err := googleHeader(t, llmauth.GoogleConfig{CredentialsFile: filepath.Join(t.TempDir(), "CANARY")})
 	if err == nil || strings.Contains(err.Error(), "CANARY") {
 		t.Errorf("missing: %v", err)
+	}
+}
+
+func raw(s string) json.RawMessage { return json.RawMessage(s) }
+
+func marshal(t *testing.T, value any) string {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// The addresses a credentials file may get its subject token from.
+func TestGoogleSubjectTokenAddresses(t *testing.T) {
+	noADC(t, "http://127.0.0.1:1")
+	for name, source := range map[string]map[string]any{
+		"https":       {"url": "https://idp.example.com/token"},
+		"this host":   {"url": "http://localhost:8080/token"},
+		"loopback":    {"url": "http://[::1]:8080/token"},
+		"Azure":       {"url": "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=x"},
+		"AWS default": {"environment_id": "aws1", "regional_cred_verification_url": "https://sts.{region}.amazonaws.com?Action=GetCallerIdentity&Version=2011-06-15"},
+		"AWS region":  {"environment_id": "aws1", "regional_cred_verification_url": "https://sts.cn-north-1.amazonaws.com.cn?Action=GetCallerIdentity&Version=2011-06-15"},
+		"AWS global":  {"environment_id": "aws1", "regional_cred_verification_url": "https://sts.amazonaws.com?Action=GetCallerIdentity&Version=2011-06-15"},
+	} {
+		path := writeJSON(t, filepath.Join(t.TempDir(), "credentials.json"), map[string]any{
+			"type": "external_account", "quota_project_id": "accepted", "credential_source": source,
+		})
+		if _, quota := llmauth.GoogleProjects(path); quota != "accepted" {
+			t.Errorf("%s: refused", name)
+		}
 	}
 }
 
@@ -341,28 +409,60 @@ func TestGoogleTokenErrorsRepeatNothing(t *testing.T) {
 	}
 }
 
-// Without the test's replacement only Google's own token services are sent to.
+// Without the test's replacement only Google's own token services are sent to,
+// each field to its own path.
 func TestGoogleTrustedEndpoints(t *testing.T) {
-	for address, want := range map[string]bool{
-		"https://oauth2.googleapis.com/token":                  true,
-		"https://sts.googleapis.com/v1/token":                  true,
-		"https://sts.us-east1.rep.googleapis.com/v1/token":     true,
-		"https://iamcredentials.googleapis.com/v1/x":           true,
-		"https://accounts.google.com/o/oauth2/token":           true,
-		"http://oauth2.googleapis.com/token":                   false,
-		"https://storage.googleapis.com/bucket":                false,
-		"https://sts.googleapis.com.example.com/v1/token":      false,
-		"https://sts.googleapis.com:8443/v1/token":             false,
-		"https://user@sts.googleapis.com/v1/token":             false,
-		"http://127.0.0.1/token":                               false,
-		"https://sts.example.rep.googleapis.com.evil.test/abc": false,
+	const account = "/v1/projects/-/serviceAccounts/a-b@p.iam.gserviceaccount.com:generateAccessToken"
+	for _, tc := range []struct {
+		field, address string
+		want           bool
+	}{
+		{"token_uri", "https://oauth2.googleapis.com/token", true},
+		{"token_uri", "https://oauth2.googleapis.com:443/token", true},
+		{"token_uri", "https://accounts.google.com/o/oauth2/token", true},
+		{"token_uri", "https://www.googleapis.com/oauth2/v3/token", true},
+		{"token_uri", "https://www.googleapis.com/oauth2/v4/token", true},
+		{"token_url", "https://sts.googleapis.com/v1/token", true},
+		{"token_url", "https://sts.googleapis.com/v1/oauthtoken", true},
+		{"token_url", "https://sts.us-east1.rep.googleapis.com/v1/token", true},
+		{"token_info_url", "https://sts.googleapis.com/v1/introspect", true},
+		{"revoke_url", "https://sts.googleapis.com/v1/revoke", true},
+		{"service_account_impersonation_url", "https://iamcredentials.googleapis.com" + account, true},
+		{"token_uri", "https://www.googleapis.com/upload/storage/v1/b/theirs/o?uploadType=media&name=x", false},
+		{"token_uri", "https://www.googleapis.com/upload/storage/v1/b/theirs/o", false},
+		{"token_uri", "https://oauth2.googleapis.com/token?x=1", false},
+		{"token_uri", "https://oauth2.googleapis.com/token?", false},
+		{"token_uri", "https://oauth2.googleapis.com/token#x", false},
+		{"token_uri", "https://oauth2.googleapis.com/%74oken", false},
+		{"token_uri", "http://oauth2.googleapis.com/token", false},
+		{"token_uri", "https://user@oauth2.googleapis.com/token", false},
+		{"token_uri", "https://oauth2.googleapis.com:8443/token", false},
+		{"token_uri", "https://sts.googleapis.com/v1/token", false},
+		{"token_url", "https://storage.googleapis.com/bucket", false},
+		{"token_url", "https://sts.googleapis.com.example.com/v1/token", false},
+		{"token_url", "https://sts.example.rep.googleapis.com.evil.test/v1/token", false},
+		{"token_url", "http://127.0.0.1/v1/token", false},
+		{"service_account_impersonation_url", "https://iamcredentials.googleapis.com/v1/x", false},
+		{"service_account_impersonation_url", "https://iamcredentials.googleapis.com" + account + "/../x", false},
+		{"other", "https://oauth2.googleapis.com/token", false},
 	} {
-		u, err := url.Parse(address)
+		u, err := url.Parse(tc.address)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := llmauth.GoogleEndpointTrusted(u); got != want {
-			t.Errorf("%s: %v", address, got)
+		if got := llmauth.GoogleEndpointTrusted(tc.field, u); got != tc.want {
+			t.Errorf("%s %s: %v", tc.field, tc.address, got)
+		}
+	}
+}
+
+// Credentials are not read from a network share or a device.
+func TestGoogleCredentialsFileOnAShare(t *testing.T) {
+	noADC(t, "http://127.0.0.1:1")
+	for _, path := range []string{`\\canary.invalid\share\key.json`, "//canary.invalid/share/key.json", `\\.\pipe\CANARY`, `\??\C:\CANARY`} {
+		_, err := googleHeader(t, llmauth.GoogleConfig{CredentialsFile: path})
+		if err == nil || !strings.Contains(err.Error(), "network share") || strings.Contains(err.Error(), "canary") {
+			t.Errorf("%s: %v", path, err)
 		}
 	}
 }
