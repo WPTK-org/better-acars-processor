@@ -20,6 +20,7 @@ func (h *Host) Handler() http.Handler {
 	h.registerConfigAPI(mux)
 	h.registerApplyAPI(mux)
 	h.registerReplayAPI(mux)
+	h.registerLLMAPI(mux)
 	h.registerAuthRoutes(mux)
 	h.registerAccess(mux)
 	return h.edge(mux)

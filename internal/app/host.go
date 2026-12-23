@@ -110,6 +110,11 @@ type Host struct {
 	replay  replayState
 	preview previewState
 
+	// The requests that may hold a token, which Close waits for. closing, under
+	// mu, refuses more.
+	tokens  sync.WaitGroup
+	closing bool
+
 	listener  net.Listener
 	closeHTTP context.CancelFunc
 	served    chan struct{}
@@ -199,7 +204,8 @@ func (h *Host) Serve() error {
 }
 
 // Close ends the web server and the profiler, and returns when the requests
-// have ended. Stop the Runner first.
+// have ended, those that renew or exchange a sign-in's token included. Stop the
+// Runner first.
 func (h *Host) Close() {
 	// Before the server, so that nothing is left running that it started.
 	h.stopJobs()
@@ -210,6 +216,7 @@ func (h *Host) Close() {
 		h.closeHTTP()
 		<-h.served
 	}
+	h.waitForTokens()
 	if h.profiler != nil {
 		_ = h.profiler.Close()
 	}

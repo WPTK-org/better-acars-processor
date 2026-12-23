@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth"
 )
 
 // Sign in with ChatGPT for open-source apps that run locally:
@@ -94,7 +96,17 @@ type Model struct {
 func (m *Manager) Models(ctx context.Context) ([]Model, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	token, err := m.Source(ChatGPT, "", "").Token(ctx)
+	source := m.Source(ChatGPT, "", "")
+	// A renewal goes on when the caller gives up: it has to reach the file
+	// before the caller says it is done.
+	defer func() {
+		if w, ok := source.(llmauth.Waiter); ok {
+			wait, cancel := context.WithTimeout(context.WithoutCancel(ctx), RenewalTime)
+			defer cancel()
+			w.Wait(wait)
+		}
+	}()
+	token, err := source.Token(ctx)
 	if err != nil {
 		return nil, err
 	}
