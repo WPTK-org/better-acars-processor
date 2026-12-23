@@ -68,10 +68,13 @@ func TestRecorderBeforeIntake(t *testing.T) {
 		Seq int64
 		By  app.Annotations
 	}
-	if n := strings.Count(string(sidecar), "\n"); n != 1 {
-		t.Fatalf("the sidecar has %d entries:\n%s", n, sidecar)
+	// The first line of the segment has a marker of where it came from, which is
+	// not an annotation; the dropped line has no entry of its own.
+	entries := strings.Split(strings.TrimSpace(string(sidecar)), "\n")
+	if len(entries) != 2 || entries[0] != `{"seq":1,"src":"test","tag":""}` {
+		t.Fatalf("the sidecar holds:\n%s", sidecar)
 	}
-	if err := json.Unmarshal(sidecar, &entry); err != nil {
+	if err := json.Unmarshal([]byte(entries[1]), &entry); err != nil {
 		t.Fatal(err)
 	}
 	got := entry.By["LabelAnnotator"]

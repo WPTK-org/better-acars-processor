@@ -172,16 +172,31 @@ func parseDocument(config []byte) (document yaml.Node, extra, err error) {
 // yamlLine is the line number and the words of an error of the YAML reader.
 var yamlLine = regexp.MustCompile(`^yaml: (?:line (\d+): )?(.*)`)
 
+// shapeChanging finds a reference that its value can change the shape of the
+// text with: one with an operator (${X:5}, ${X:-d}), and one in an alias or an
+// anchor, whose name must be that of one the text has. The words of SyntaxProblem
+// are left out for a text that holds one, and the check's own are shown.
+var shapeChanging = regexp.MustCompile(`\$\{\w*[^\w}]|[*&]\S*\$`)
+
 // SyntaxProblem says in plain words why a config's text is not YAML that can be
 // read, with the line it fails at, and is empty when it is. The text is tested as
 // the program reads it, after the variables in it are replaced (here by the
 // references that name them, so nothing of the environment is in the words). name
 // is what the words call the config. They hold nothing of the machine.
 func SyntaxProblem(data []byte, name string) string {
-	// A set variable stands for its name alone: a reference with braces is not a
-	// plain word in a flow mapping, which a value usually is.
+	// The name stands for the value only where the text keeps its shape.
+	if shapeChanging.Match(data) {
+		return ""
+	}
+	// A variable that holds a value stands for its name alone: a reference with
+	// braces is not a plain word in a flow mapping, which a value usually is. One
+	// that is unset or empty leaves nothing, as it does when the config is loaded.
+	//
+	// shortcut: names stand in for values, so a value that holds YAML syntax (a
+	// bracket, a colon and a space, a hash) can still change the shape; test the
+	// shape of the real value when that turns up.
 	text, err := envsubst.Eval(string(data), func(name string) string {
-		if _, set := os.LookupEnv(name); set {
+		if value, set := os.LookupEnv(name); set && value != "" {
 			return name
 		}
 		return ""

@@ -65,6 +65,8 @@ func allowedIP(ip netip.Addr, allowed []string) bool {
 type dialRules struct {
 	block   bool
 	allowed []string
+	// deny refuses every dial, whatever the address.
+	deny bool
 }
 
 // net/http dials on goroutines of its own, which may still be running when the
@@ -75,12 +77,21 @@ var rules atomic.Pointer[dialRules]
 // SetDialRules puts BlockPrivateAddresses and AllowedPrivateAddresses into
 // effect. It is called whenever the settings are loaded.
 func SetDialRules(s ACARSProcessorSettings) {
-	rules.Store(&dialRules{s.BlockPrivateAddresses, slices.Clone(s.AllowedPrivateAddresses)})
+	rules.Store(&dialRules{block: s.BlockPrivateAddresses, allowed: slices.Clone(s.AllowedPrivateAddresses)})
+}
+
+// DenyDials makes every connection through GuardedDialer, GuardedDial and
+// DialContext fail until the settings are loaded again: for a process that must
+// reach nothing. A connection made by other means is not covered.
+func DenyDials() {
+	r := currentDialRules()
+	r.deny = true
+	rules.Store(&r)
 }
 
 // allows tells whether a dial may go to ip, to which host led.
 func (r dialRules) allows(host string, ip netip.Addr) bool {
-	return !r.block || AllowedHost(host, r.allowed) || PublicAddress(ip) || allowedIP(ip, r.allowed)
+	return !r.deny && (!r.block || AllowedHost(host, r.allowed) || PublicAddress(ip) || allowedIP(ip, r.allowed))
 }
 
 func currentDialRules() dialRules {
@@ -97,7 +108,7 @@ func currentDialRules() dialRules {
 // each connection.
 func GuardedDialer(d net.Dialer, host string) net.Dialer {
 	rules := currentDialRules()
-	if !rules.block || AllowedHost(host, rules.allowed) {
+	if !rules.deny && (!rules.block || AllowedHost(host, rules.allowed)) {
 		return d
 	}
 	d.Control = func(_, resolved string, _ syscall.RawConn) error {

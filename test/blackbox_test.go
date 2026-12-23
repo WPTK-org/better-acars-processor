@@ -310,14 +310,24 @@ func TestBadConfigWithAndWithoutServer(t *testing.T) {
 		t.Errorf("-listen off: exit %d\n%s", cmd.ProcessState.ExitCode(), out)
 	}
 	address, logs := startServer(t, dir, program, "-c", path)
-	resp, err := http.Get("http://" + address + "/healthz")
-	if err != nil {
-		t.Fatalf("%v\n%s", err, logs)
+	// The server answers before the config is read, so the first answer may
+	// still be a healthy one; wait for the failure to be recorded.
+	var code int
+	var body []byte
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		resp, err := http.Get("http://" + address + "/healthz")
+		if err != nil {
+			t.Fatalf("%v\n%s", err, logs)
+		}
+		body, _ = io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		code = resp.StatusCode
+		if code != http.StatusOK || time.Now().After(deadline) {
+			break
+		}
 	}
-	body, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusServiceUnavailable || strings.TrimSpace(string(body)) != "not running" {
-		t.Errorf("%d %s", resp.StatusCode, body)
+	if code != http.StatusServiceUnavailable || strings.TrimSpace(string(body)) != "not running" {
+		t.Errorf("%d %s\n%s", code, body, logs)
 	}
 }
 

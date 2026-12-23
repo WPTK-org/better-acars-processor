@@ -27,6 +27,23 @@ func madeUp(n int) string {
 
 // testRecorder opens a recorder in a folder of its own, with plenty of disk and a
 // clock the test moves.
+// markerSize is what the marker of the first line of a segment, with no source and
+// no tag, adds to the segment: it counts towards the size of the segment and the
+// cap like the rest.
+const markerSize = int64(len(`{"seq":1,"src":"","tag":""}`)) + 1
+
+// annotationLines are the lines of a sidecar that hold annotations: the markers of
+// where lines came from are left out.
+func annotationLines(data []byte) []string {
+	var out []string
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if strings.Contains(line, `"by"`) {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
 func testRecorder(t *testing.T, capBytes, segBytes int64) (r *recorder, dir string, clock *time.Time) {
 	t.Helper()
 	dir = filepath.Join(t.TempDir(), "recording")
@@ -78,7 +95,7 @@ func folderBytes(t *testing.T, dir string) (total int64) {
 // folder holds no more than the cap.
 func TestRecorderRotatesAndCaps(t *testing.T) {
 	size := int64(len(madeUp(1)) + 1)
-	seg := 3 * size
+	seg := 3*size + markerSize
 	r, dir, _ := testRecorder(t, 2*seg, seg)
 	for i := 1; i <= 9; i++ {
 		if !r.record(int64(i), time.Now(), []byte(madeUp(i))) {
@@ -114,11 +131,29 @@ func TestRecorderRotatesAndCaps(t *testing.T) {
 	}
 }
 
+// The marker that is written before a line counts toward the size of its
+// segment: a line that fits only without its marker starts the next segment.
+func TestRecorderCountsTheMarkerInTheSegmentSize(t *testing.T) {
+	size := int64(len(madeUp(1)) + 1)
+	marker := int64(len(markerOf(1, "a", "")))
+	// Room for two lines and the first marker, and one byte short of the second.
+	seg := 2*size + 2*marker - 1
+	r, dir, _ := testRecorder(t, 100*seg, seg)
+	for i, source := range []string{"a", "b"} {
+		if !r.recordFrom(int64(i+1), time.Now(), []byte(madeUp(i+1)), source, "") {
+			t.Fatalf("line %d was not recorded", i+1)
+		}
+	}
+	if raw, _ := names(t, dir); !slices.Equal(raw, []string{rawName(1), rawName(2)}) {
+		t.Errorf("segments %v, want one each", raw)
+	}
+}
+
 // A line whose annotations arrive after its segment was closed still gets its
 // entry, in its own segment's sidecar.
 func TestRecorderSidecarOfClosedSegment(t *testing.T) {
 	size := int64(len(madeUp(1)) + 1)
-	r, dir, _ := testRecorder(t, 100*size, 2*size)
+	r, dir, _ := testRecorder(t, 100*size, 2*size+markerSize)
 	for i := 1; i <= 3; i++ {
 		r.record(int64(i), time.Now(), []byte(madeUp(i)))
 	}
@@ -134,7 +169,11 @@ func TestRecorderSidecarOfClosedSegment(t *testing.T) {
 			Seq int64
 			By  Annotations
 		}
-		if err := json.Unmarshal(data, &got); err != nil || got.Seq != seq || got.By["LabelAnnotator"].Hash != "h" {
+		entries := annotationLines(data)
+		if len(entries) != 1 {
+			t.Fatalf("sidecar %d: %q", start, data)
+		}
+		if err := json.Unmarshal([]byte(entries[0]), &got); err != nil || got.Seq != seq || got.By["LabelAnnotator"].Hash != "h" {
 			t.Errorf("sidecar %d: %q %v", start, data, err)
 		}
 	}
@@ -185,7 +224,7 @@ func TestSeqContinuesAfterRestart(t *testing.T) {
 	first := NewLines()
 	first.Configure(dir, 1)
 	for i := 0; i < 5; i++ {
-		if seq := first.Add([]byte(madeUp(i))); seq != int64(i+1) {
+		if seq := first.Add("", "", []byte(madeUp(i))); seq != int64(i+1) {
 			t.Fatalf("line %d is numbered %d", i, seq)
 		}
 	}
@@ -193,7 +232,7 @@ func TestSeqContinuesAfterRestart(t *testing.T) {
 	again := NewLines()
 	again.Configure(dir, 1)
 	defer again.Close()
-	if seq := again.Add([]byte(madeUp(5))); seq != 6 {
+	if seq := again.Add("", "", []byte(madeUp(5))); seq != 6 {
 		t.Errorf("the first line after a restart is numbered %d, want 6", seq)
 	}
 	if got := again.Status(); got.Lines != 6 || got.Bytes < int(6*size) {
@@ -234,7 +273,7 @@ func TestRecorderPausesLowDisk(t *testing.T) {
 	l := NewLines()
 	l.Configure(filepath.Join(t.TempDir(), "recording"), 1)
 	defer l.Close()
-	l.Add([]byte(madeUp(1)))
+	l.Add("", "", []byte(madeUp(1)))
 	if s := l.Status(); !s.Enabled || s.Paused == nil || *s.Paused != pausedLowDisk || s.Lines != 0 {
 		t.Errorf("status %+v", s)
 	}
@@ -243,7 +282,7 @@ func TestRecorderPausesLowDisk(t *testing.T) {
 // What is recorded is private to the account: the folder and each file.
 func TestRecordingFilesPrivate(t *testing.T) {
 	size := int64(len(madeUp(1)) + 1)
-	r, dir, _ := testRecorder(t, 100*size, 2*size)
+	r, dir, _ := testRecorder(t, 100*size, 2*size+markerSize)
 	for i := 1; i <= 5; i++ {
 		r.record(int64(i), time.Now(), []byte(madeUp(i)))
 	}
@@ -338,7 +377,7 @@ func TestRecorderSegmentsAreContiguous(t *testing.T) {
 	r.annotate(8, by)
 	for start, entries := range map[int64]int{1: 0, 5: 0, 7: 1} {
 		data, _ := os.ReadFile(filepath.Join(dir, annName(start)))
-		if n := strings.Count(string(data), "\n"); n != entries {
+		if n := len(annotationLines(data)); n != entries {
 			t.Errorf("sidecar %d has %d entries, want %d", start, n, entries)
 		}
 	}
@@ -371,15 +410,15 @@ func TestSeqContinuesAfterUnrecordedLines(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "recording")
 	first := NewLines()
 	first.Configure(dir, 1)
-	first.Add([]byte(madeUp(1)))
-	first.Add([]byte(madeUp(2)))
-	first.AddUnrecorded([]byte(madeUp(3)))
-	first.AddUnrecorded([]byte(madeUp(4)))
+	first.Add("", "", []byte(madeUp(1)))
+	first.Add("", "", []byte(madeUp(2)))
+	first.AddUnrecorded("", "", []byte(madeUp(3)))
+	first.AddUnrecorded("", "", []byte(madeUp(4)))
 	first.Close()
 	again := NewLines()
 	again.Configure(dir, 1)
 	defer again.Close()
-	if seq := again.Add([]byte(madeUp(5))); seq != 5 {
+	if seq := again.Add("", "", []byte(madeUp(5))); seq != 5 {
 		t.Errorf("the first line after a restart is numbered %d, want 5", seq)
 	}
 	if raw, _ := names(t, dir); !slices.Equal(raw, []string{rawName(1), rawName(5)}) {

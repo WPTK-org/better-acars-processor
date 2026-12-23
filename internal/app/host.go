@@ -109,6 +109,11 @@ type Host struct {
 	// The raw lines of every run, in memory and, when it is on, in the recording.
 	rawLines *Lines
 
+	// The replay of the recording and the preview of the draft, which run in
+	// children of this program.
+	replay  replayState
+	preview previewState
+
 	// The requests that may hold a token, which Close waits for. closing, under
 	// mu, refuses more.
 	tokens  sync.WaitGroup
@@ -206,6 +211,8 @@ func (h *Host) Serve() error {
 // job that runs, if any, has ended: it starts no Run once Close has begun. Stop
 // the Runner first.
 func (h *Host) Close() {
+	// Before the server, so that nothing is left running that it started.
+	h.stopJobs()
 	h.stopSignal()
 	h.jobs.close()
 	if h.closeHTTP != nil {
@@ -236,8 +243,9 @@ func ExitCode(err error) int {
 // Start checks the config in data, makes it the config of the program and
 // starts a Runner on it, which lasts until parent is done or Stop. dir is where
 // the config's files are and name is what its messages call it. notices are
-// logged first. A failure is kept for State and also returned, and nothing is
-// running after it. No Runner may be up: Stop it first.
+// logged first, as they are; the status tells them as statusNotices does. A
+// failure is kept for State and also returned, and nothing is running after it.
+// No Runner may be up: Stop it first.
 func (h *Host) Start(parent context.Context, data []byte, dir, name string, notices ...string) error {
 	h.life.Lock()
 	defer h.life.Unlock()
@@ -304,7 +312,7 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 	h.mu.Lock()
 	// What the routes show of the config, read here, while nothing else writes it.
 	h.last.feeds, h.last.timezone = core.FeedsOf(core.Settings.ACARSHub), core.ZoneName()
-	h.warnings = append(slices.Clone(notices), warningLines(checked)...)
+	h.warnings = append(statusNotices(name, notices), warningLines(checked)...)
 	h.mu.Unlock()
 	// A quiet LogLevel must not hide why the program will not start.
 	if err != nil {
@@ -348,16 +356,22 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 	return nil
 }
 
-// Fail records that no Run could be started, for State.
-func (h *Host) Fail(err error) { h.fail(checkErrorLines(err)) }
+// checkAtStart is the check whose lines the status shows; a test replaces it.
+var checkAtStart = CheckDraftBytes
+
+// Fail records that no Run could be started because the config at path could
+// not be read, for State. notices are those of the reading, told as at a start.
+func (h *Host) Fail(path string, notices []string, err error) {
+	h.mu.Lock()
+	h.warnings = statusNotices(path, notices)
+	h.mu.Unlock()
+	h.fail([]string{readFailure(path, err)})
+}
 
 // failStart is Fail for a start that did not get as far as running. Nothing
 // runs after it, so nothing is recorded: the recording is closed first, the one
 // a run before this left open as well as the one this start set, so that the
 // status Fail publishes already says it is off. What was recorded stays.
-// checkAtStart is the check whose lines the status shows; a test replaces it.
-var checkAtStart = CheckDraftBytes
-
 func (h *Host) failStart(lines []string) {
 	h.rawLines.Configure(h.recordingDir(), 0)
 	h.fail(lines)
