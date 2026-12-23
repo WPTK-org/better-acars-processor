@@ -613,7 +613,9 @@ func refersOn(v reflect.Value) bool {
 // type's zero value. The text is not the value printed, as fmt follows a map
 // that holds itself until the stack is gone.
 func tooDeep(v reflect.Value) reflect.Value {
-	if v.Kind() != reflect.Interface {
+	// A place typed as error, or as any other interface with methods, cannot
+	// hold a text either.
+	if v.Kind() != reflect.Interface || !reflect.TypeFor[string]().AssignableTo(v.Type()) {
 		return reflect.Zero(v.Type())
 	}
 	out := reflect.New(v.Type()).Elem()

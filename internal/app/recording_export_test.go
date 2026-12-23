@@ -1,6 +1,9 @@
 package app
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // WithLines is withLines, for tests in app_test.
 func (p *pipeline) WithLines(lines *Lines) { p.withLines(lines) }
@@ -59,4 +62,32 @@ func (h *Host) RecordingClockAhead(d time.Duration) {
 	h.rawLines.rec.mu.Lock()
 	defer h.rawLines.rec.mu.Unlock()
 	h.rawLines.rec.now = func() time.Time { return time.Now().Add(d) }
+}
+
+// HearStatus opens a stream on the Host's hub, as a page does, and returns what
+// gives the status events published since the last call, oldest first, and
+// what closes the stream.
+func (h *Host) HearStatus() (heard func() []Status, stop func()) {
+	c, ok := h.hub.add()
+	if !ok {
+		panic("no room for another stream")
+	}
+	return func() []Status {
+		var out []Status
+		for {
+			select {
+			case ev := <-c.c:
+				if ev.name != EventStatus {
+					continue
+				}
+				var s Status
+				if err := json.Unmarshal(ev.data, &s); err != nil {
+					panic(err)
+				}
+				out = append(out, s)
+			default:
+				return out
+			}
+		}
+	}, func() { h.hub.remove(c) }
 }

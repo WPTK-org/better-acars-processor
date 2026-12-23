@@ -192,6 +192,8 @@ func (l *Lines) Ring() []RawLine { return l.ring.Snapshot() }
 
 // keptFiles is what the folder holds while nothing is recording into it.
 type keptFiles struct {
+	// dir is the folder these are the totals of.
+	dir      string
 	lines    int
 	size     int64
 	from, to time.Time
@@ -209,16 +211,27 @@ func (l *Lines) Configure(dir string, megabytes int) {
 		l.mu.Unlock()
 		return
 	}
-	had := l.rec != nil
 	l.release()
 	if capBytes == 0 {
+		// What is kept is known when the recording just closed was of this
+		// folder, or the folder was read before. Until another folder is read,
+		// the status shows nothing of it rather than the totals of the last one.
+		known := l.kept.dir == dir
+		if !known {
+			l.kept = keptFiles{dir: dir}
+		}
 		l.mu.Unlock()
-		if !had {
+		if !known {
 			l.keepScanned(dir)
 		}
 		return
 	}
 	defer l.mu.Unlock()
+	if l.kept.dir != dir {
+		// Not this folder's: if it cannot be opened, the status shows nothing
+		// kept, and a later turning off reads the folder.
+		l.kept = keptFiles{}
+	}
 	rec, next, err := openRecorder(dir, capBytes, min(segmentBytes, capBytes/4))
 	if err != nil {
 		log.Error(core.Attention("recording is off: %v", err))
@@ -244,7 +257,7 @@ func (l *Lines) keepScanned(dir string) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.rec == nil && !l.wanted {
+	if l.rec == nil && !l.wanted && l.kept.dir == dir {
 		l.kept.lines, l.kept.size, l.kept.from, l.kept.to = totalsOf(segs)
 	}
 }
@@ -252,11 +265,11 @@ func (l *Lines) keepScanned(dir string) {
 // release closes the recording, if there is one, and remembers what it holds.
 // Callers hold the lock.
 func (l *Lines) release() {
-	l.kept = keptFiles{}
 	if l.rec == nil {
 		return
 	}
 	l.rec.close(l.ring.lastSeq())
+	l.kept = keptFiles{dir: l.rec.dir}
 	l.kept.lines, l.kept.size, l.kept.from, l.kept.to = l.rec.totals()
 	l.rec = nil
 }

@@ -761,3 +761,63 @@ func TestKeepScannedRefusesALink(t *testing.T) {
 		t.Errorf("read %d lines through a link", got.Lines)
 	}
 }
+
+// loopErrs is a value that holds itself in places typed as error.
+type loopErrs []error
+
+func (loopErrs) Error() string { return "loop" }
+
+// Below the depth that is copied, a place typed as error cannot hold the text
+// that stands for the value: it is left empty, and nothing panics. The two
+// values put the depth limit on a place of either kind.
+func TestDeepCopyStopsAtATypedPlace(t *testing.T) {
+	e := make(loopErrs, 1)
+	e[0] = e
+	for name, v := range map[string]any{"itself": e, "one deeper": []any{e}} {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("%s: the copy panicked: %v", name, r)
+				}
+			}()
+			deepCopy(v)
+		}()
+	}
+}
+
+// What one folder keeps is not shown for another: turning the recording off for
+// a second folder says what that folder holds, also when a recording of the
+// first was open until then.
+func TestKeptTotalsAreOfTheirFolder(t *testing.T) {
+	defer SetDiskFree(func(string) (uint64, error) { return 100 << 30, nil })()
+	a, b := t.TempDir(), t.TempDir()
+	two := stamped(1, 1760000000) + "\n" + stamped(2, 1760000001) + "\n"
+	if err := os.WriteFile(filepath.Join(a, rawName(1)), []byte(two), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(b, rawName(1)), []byte(stamped(1, 1760000000)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var l Lines
+	defer l.Close()
+	l.Configure(a, 0)
+	if got := l.Status().Lines; got != 2 {
+		t.Fatalf("the first folder keeps %d lines, want 2", got)
+	}
+	l.Configure(b, 0)
+	if got := l.Status().Lines; got != 1 {
+		t.Errorf("the second folder keeps %d lines, want 1", got)
+	}
+	l.Configure(a, 1)
+	if st := l.Status(); !st.Enabled || st.Paused != nil {
+		t.Fatalf("the recording did not open: %+v", st)
+	}
+	l.Configure(b, 0)
+	if got := l.Status().Lines; got != 1 {
+		t.Errorf("after a recording of the first folder closed, the second keeps %d lines, want 1", got)
+	}
+	l.Configure(b, 0)
+	if got := l.Status().Lines; got != 1 {
+		t.Errorf("asked again, the second folder keeps %d lines, want 1", got)
+	}
+}

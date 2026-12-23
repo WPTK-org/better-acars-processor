@@ -311,11 +311,34 @@ func TestFailedStartRecordingReadsOff(t *testing.T) {
 	cfg := strings.Replace(string(brokenDBConfig(t, dir)), "LogLevel: warn,", "LogLevel: warn, Recording: {KeepMegabytes: 1},", 1)
 	host := app.NewHost(app.HostOptions{Listen: app.ListenOff, ConfigDir: dir})
 	t.Cleanup(host.Close)
+	heard, stop := host.HearStatus()
+	defer stop()
 	if err := host.Start(context.Background(), []byte(cfg), dir, "broken.yaml"); err == nil {
 		t.Fatal("the broken config started")
 	}
 	if s := host.Status(); s.Recording.Enabled || host.RecordingOpen() || s.Recording.Paused != nil || s.Run.State != app.RunFailed || len(s.Run.Lines) == 0 {
 		t.Errorf("recording %+v, run %+v", s.Recording, s.Run)
+	}
+	failedStatusSaysRecordingOff(t, heard())
+}
+
+// failedStatusSaysRecordingOff checks what an open page was sent: the status
+// that says the run failed must itself say the recording is off, as nothing
+// publishes again after it.
+func failedStatusSaysRecordingOff(t *testing.T, published []app.Status) {
+	t.Helper()
+	failed := 0
+	for _, s := range published {
+		if s.Run.State != app.RunFailed {
+			continue
+		}
+		failed++
+		if s.Recording.Enabled {
+			t.Errorf("the status published for the failed start says the recording is on: %+v", s.Recording)
+		}
+	}
+	if failed == 0 {
+		t.Errorf("no status of a failed run was published among %d", len(published))
 	}
 }
 
@@ -334,12 +357,15 @@ func TestUnparsableConfigStartClosesRecording(t *testing.T) {
 	}
 	host.AddRawLine([]byte(recordedLine(1)))
 	host.Stop()
+	heard, stop := host.HearStatus()
+	defer stop()
 	if err := host.Start(context.Background(), []byte("ACARSProcessorSettings: [unclosed"), dir, "bad.yaml"); err == nil {
 		t.Fatal("the broken file started")
 	}
 	if s := host.Status(); s.Recording.Enabled || host.RecordingOpen() || s.Recording.Paused != nil || s.Run.State != app.RunFailed {
 		t.Errorf("recording %+v, run %+v, open %v", s.Recording, s.Run, host.RecordingOpen())
 	}
+	failedStatusSaysRecordingOff(t, heard())
 }
 
 // A write that fails pauses the recording, and the status and the warnings say

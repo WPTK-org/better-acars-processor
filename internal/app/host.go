@@ -221,7 +221,7 @@ func ExitCode(err error) int {
 // the config's files are and name is what its messages call it. notices are
 // logged first. A failure is kept for State and also returned, and nothing is
 // running after it. No Runner may be up: Stop it first.
-func (h *Host) Start(parent context.Context, data []byte, dir, name string, notices ...string) (startErr error) {
+func (h *Host) Start(parent context.Context, data []byte, dir, name string, notices ...string) error {
 	h.life.Lock()
 	defer h.life.Unlock()
 	if h.run() != nil {
@@ -235,14 +235,6 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 	if refused {
 		return ErrStdinRestart
 	}
-	// A start that fails leaves nothing running, so nothing is recorded, and the
-	// status must not say it is on. What was recorded stays. This covers the
-	// recording a run before this one left open as well as the one set below.
-	defer func() {
-		if startErr != nil {
-			h.rawLines.Configure(h.recordingDir(), 0)
-		}
-	}()
 	// This start is a run of its own, with the next number, whether or not it
 	// gets as far as running.
 	h.mu.Lock()
@@ -271,7 +263,7 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 	}
 	if err != nil {
 		log.Error(core.Attention("%s", err))
-		h.Fail(err)
+		h.failStart(err)
 		return configError{err}
 	}
 	if core.DryRun {
@@ -286,7 +278,7 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 	runner, err := startRunner(parent, h.opts.Interactive, h.records, h.rawLines, id)
 	if err != nil {
 		log.Error(core.Attention("unable to start: %s", err))
-		h.Fail(err)
+		h.failStart(err)
 		return err
 	}
 	h.mu.Lock()
@@ -299,6 +291,15 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 }
 
 // Fail records that no Run could be started, for State.
+// failStart is Fail for a start that did not get as far as running. Nothing
+// runs after it, so nothing is recorded: the recording is closed first, the one
+// a run before this left open as well as the one this start set, so that the
+// status Fail publishes already says it is off. What was recorded stays.
+func (h *Host) failStart(err error) {
+	h.rawLines.Configure(h.recordingDir(), 0)
+	h.Fail(err)
+}
+
 func (h *Host) Fail(err error) {
 	h.mu.Lock()
 	h.state, h.lines = RunFailed, checkErrorLines(err)
