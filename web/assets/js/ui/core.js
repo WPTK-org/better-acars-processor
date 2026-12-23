@@ -148,7 +148,7 @@ export function timeEl(iso, o = {}) {
 /** The "Time" column head: the zone, linked to the Settings page. */
 export function timeHead(o = {}) {
   const t = timeParts(new Date().toISOString(), o.zone || zoneName);
-  const link = h("a", { class: "ui-zone-link", href: o.href || "/settings" }, t.isUtc ? "UTC" : t.zone, vh(", time zone setting"));
+  const link = h("a", { class: "ui-zone-link", href: o.href || "/settings#set-time" }, t.isUtc ? "UTC" : t.zone, vh(", time zone setting"));
   return h("span", { class: "ui-timehead" }, "Time ", link, t.isUtc ? null : " (UTC)");
 }
 

@@ -14,7 +14,7 @@ import { newStepValue, same, stepsView } from "./model.js";
 import { createWriter } from "./opqueue.js";
 import { createPress } from "./press.js";
 import { ready } from "./shell.js";
-import { conditions, fill, loadLabels } from "./store.js";
+import { conditions, configHasSource, fill, loadLabels } from "./store.js";
 import { announce, backButton, empty, h, isPhone, notice, plural, setParams, skeletonRows, skeletonText } from "./ui/core.js";
 import { createLLM } from "./ui/llm.js";
 import { addStepButton, deletedList, editor, stepList } from "./ui/steps.js";
@@ -78,6 +78,7 @@ const writesOff = () => offline();
 
 function rebuildView() {
   view = stepsView(cfg, { schema, labels, counts: counts() });
+  shell.setDraftSources(!!cfg.draft && configHasSource(cfg.draft.effective));
 }
 
 // ---------- Writing ----------
@@ -300,6 +301,8 @@ function drawList() {
   for (const v of held.values()) problems[v.step] = (problems[v.step] || 0) + 1;
   const total = view.steps.length;
   ui.split.toggleAttribute("data-single", !total);
+  // With no step and no draft, Add step is the one thing to do on the page.
+  ui.add.classList.toggle("btn-primary", !total && !cfg.draft);
   if (!total) {
     const none = (labels.pipeline || {}).noSteps || {};
     const e = empty({ title: none.title, line: readonlyReason() ? none.lineReadonly : none.line });
@@ -347,7 +350,6 @@ function llmHook() {
           state: step.state,
           position: savedPosition(cfg.running.steps, step.runningId),
           answering: !offline(),
-          model: (module) => savedModel(step, module),
           rev: testRev(cfg.running.rev, cfg.draft ? cfg.draft.rev : null),
           // Sign in and Sign out write the token file: they stay off while the config folder cannot be written.
           readOnly: reason ? "Editing is off" + becauseOf(reason) : "",
@@ -361,13 +363,6 @@ function llmHook() {
 // A pointer is down: a button drawn again now would be gone before the click lands (rules and tests in press.js).
 const press = createPress();
 press.attach(globalThis, document);
-
-/** The model a step names in the saved config, for the block of that module ("filter" or "annotate"). */
-function savedModel(step, module) {
-  const part = step.runningFile ? step.runningFile[module === "annotate" ? "Annotate" : "Filter"] : null;
-  const block = part ? part.LLM : null;
-  return block && typeof block.Model === "string" ? block.Model : "";
-}
 
 /**
  * The places of the settings of a step that hold a value the draft did not hold when its editor was drawn: typed and

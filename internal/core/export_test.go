@@ -1,6 +1,8 @@
 package core
 
 import (
+	"fmt"
+	"maps"
 	"net/http"
 	neturl "net/url"
 	"slices"
@@ -120,3 +122,16 @@ func OwnFields(label, text string) (APMessage, bool) {
 	AddDecoding(m, d)
 	return m, ok
 }
+
+// AirframesSays is what the Airframes decoder makes of a message, before any
+// correction, as lines of a name and value.
+func AirframesSays(label, text string) (decoder string, lines []string, err error) {
+	r, err := decodeAirframes(label, text)
+	for _, i := range r.Formatted.Items {
+		lines = append(lines, fmt.Sprintf("%s: %v", i.Label, i.Value))
+	}
+	return r.Decoder.Name, lines, err
+}
+
+// AirframesCorrected are the parts of the Airframes decoder with a correction.
+func AirframesCorrected() []string { return slices.Sorted(maps.Keys(airframesCorrections)) }

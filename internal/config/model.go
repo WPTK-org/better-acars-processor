@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/url"
 	"reflect"
 	"regexp"
 	"slices"
@@ -20,6 +21,38 @@ import (
 const keptTag = "!kept"
 
 var secretSet = map[string]any{"$secret": "set"}
+
+// secretOf is what a view shows in place of the literal secret text. When the
+// text is an http or https address it also says where it points, as host: the
+// scheme and the host name with its port, never the user part, the path, the
+// query or the fragment, which may be the secret. The text of a reference or
+// of a file name is shown as written and does not come here.
+func secretOf(text string) map[string]any {
+	u, err := url.Parse(text)
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" {
+		return secretSet
+	}
+	// An '@' after the end of the authority sits in the path, query or fragment, and
+	// then u.Host is cut short inside what the person typed, whether or not a user
+	// part was taken before it.
+	_, rest, _ := strings.Cut(text, "://")
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 && strings.Contains(rest[end:], "@") {
+		return secretSet
+	}
+	return map[string]any{"$secret": "set", "host": u.Scheme + "://" + u.Host}
+}
+
+// isKeptValue tells whether a JSON value is a kept secret, with or without the
+// host a view adds to it. On input the host is ignored: the stored value is kept whatever host comes back.
+func isKeptValue(v map[string]any) bool {
+	for k := range v {
+		if k != "$secret" && k != "host" {
+			return false
+		}
+	}
+	_, hasHost := v["host"].(string)
+	return v["$secret"] == "set" && (len(v) == 1 || hasHost)
+}
 
 // member is one key a struct type takes in the file.
 type member struct {
@@ -113,6 +146,10 @@ func (m member) secret() bool {
 	}
 	return !nonSecret[m.key()]
 }
+
+// address tells whether the field is a secret that names where something is
+// sent: only then do the views show the host of its text.
+func (m member) address() bool { return m.secret() && m.sendsTo() }
 
 // decided tells whether the field has been chosen as secret, a path or neither.
 func (m member) decided() bool {
@@ -232,14 +269,14 @@ var plainTags = map[string]bool{"!!str": true, "!!int": true, "!!float": true, "
 // nothing is known of it). Whatever is not known is hidden: a key no setting
 // has can be a secret that is misspelt. A value that is an alias is hidden where
 // it is written.
-func maskTree(n *yaml.Node, t reflect.Type, where string, secret bool) {
+func maskTree(n *yaml.Node, t reflect.Type, where string, secret, address bool, marks map[*yaml.Node]bool) {
 	for t != nil && t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	switch n.Kind {
 	case yaml.DocumentNode:
 		for _, child := range n.Content {
-			maskTree(child, t, where, secret)
+			maskTree(child, t, where, secret, address, marks)
 		}
 	case yaml.MappingNode:
 		switch {
@@ -247,30 +284,33 @@ func maskTree(n *yaml.Node, t reflect.Type, where string, secret bool) {
 			ms := members(t, typeKey(t, where))
 			for i := 0; i+1 < len(n.Content); i += 2 {
 				if m, ok := find(ms, n.Content[i].Value); ok {
-					maskTree(n.Content[i+1], m.Field.Type, m.child(), m.secret())
+					maskTree(n.Content[i+1], m.Field.Type, m.child(), m.secret(), m.address(), marks)
 				} else {
-					maskTree(n.Content[i+1], nil, "", true)
+					maskTree(n.Content[i+1], nil, "", true, false, marks)
 				}
 			}
 		case t != nil && t.Kind() == reflect.Map:
 			for i := 1; i < len(n.Content); i += 2 {
-				maskTree(n.Content[i], t.Elem(), where, secret)
+				maskTree(n.Content[i], t.Elem(), where, secret, address, marks)
 			}
 		default:
 			for i := 1; i < len(n.Content); i += 2 {
-				maskTree(n.Content[i], nil, "", true)
+				maskTree(n.Content[i], nil, "", true, false, marks)
 			}
 		}
 	case yaml.SequenceNode:
 		for _, child := range n.Content {
 			if t != nil && (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) {
-				maskTree(child, t.Elem(), where, secret)
+				maskTree(child, t.Elem(), where, secret, address, marks)
 			} else {
-				maskTree(child, nil, "", true)
+				maskTree(child, nil, "", true, false, marks)
 			}
 		}
 	case yaml.ScalarNode:
 		maskScalar(n, t, secret)
+		if address && keptTagged(n) && marks != nil {
+			marks[n] = true
+		}
 	}
 }
 
@@ -309,30 +349,41 @@ func plainKind(t reflect.Type, tag string) bool {
 }
 
 // jsonOf is the JSON value of a tree that maskTree has been through and that has
-// no aliases or merges left.
-func jsonOf(n *yaml.Node) any {
+// no aliases or merges left. unmasked is the same tree before it was masked, or
+// nil: with it a kept secret that is an address also says where it points.
+func jsonOf(n, unmasked *yaml.Node, marks map[*yaml.Node]bool) any {
+	// maskTree changes no node's place, so the two trees have one shape.
+	same := func(i int) *yaml.Node {
+		if unmasked != nil && unmasked.Kind == n.Kind && i < len(unmasked.Content) {
+			return unmasked.Content[i]
+		}
+		return nil
+	}
 	switch n.Kind {
 	case yaml.DocumentNode:
 		if len(n.Content) == 0 {
 			return nil
 		}
-		return jsonOf(n.Content[0])
+		return jsonOf(n.Content[0], same(0), marks)
 	case yaml.MappingNode:
 		out := map[string]any{}
 		for i := 0; i+1 < len(n.Content); i += 2 {
-			out[n.Content[i].Value] = jsonOf(n.Content[i+1])
+			out[n.Content[i].Value] = jsonOf(n.Content[i+1], same(i+1), marks)
 		}
 		return out
 	case yaml.SequenceNode:
 		out := make([]any, len(n.Content))
 		for i, child := range n.Content {
-			out[i] = jsonOf(child)
+			out[i] = jsonOf(child, same(i), marks)
 		}
 		return out
 	case yaml.ScalarNode:
 		var value any
 		switch {
 		case keptTagged(n):
+			if marks[n] && unmasked != nil && unmasked.Kind == yaml.ScalarNode && unmasked.Tag != keptTag && !keepsText(unmasked.Value) {
+				return secretOf(unmasked.Value)
+			}
 			return secretSet
 		case n.ShortTag() == "!!null":
 			return nil
@@ -386,27 +437,29 @@ func View(data []byte, dir string) (view FileView) {
 	if _, _, err := parseDocument(data); err != nil {
 		return view
 	}
-	root := maskedRoot(data)
+	marks := map[*yaml.Node]bool{}
+	root := maskedRoot(data, marks)
 	if root == nil {
 		// A config with nothing in it loads, and has every setting at its default;
 		// one that expands to too much has no effective view.
 		view.Effective = effectiveView(data, dir)
 		return view
 	}
-	view.File = jsonOf(root)
+	view.File = jsonOf(root, expandedRoot(data, false), marks)
 	view.Steps = stepTexts(root)
 	view.Effective = effectiveView(data, dir)
 	return view
 }
 
 // maskedRoot is the tree of data as a page is shown it: aliases and merges worked
-// out, secrets and what comments say of them hidden. nil as for expandedRoot.
-func maskedRoot(data []byte) *yaml.Node {
+// out, secrets and what comments say of them hidden. nil as for expandedRoot. marks,
+// when not nil, collects the hidden values of settings that name an address.
+func maskedRoot(data []byte, marks map[*yaml.Node]bool) *yaml.Node {
 	root := expandedRoot(data, true)
 	if root == nil {
 		return nil
 	}
-	maskTree(root, reflect.TypeFor[Config](), "", false)
+	maskTree(root, reflect.TypeFor[Config](), "", false, false, marks)
 	maskComments(root)
 	return root
 }
@@ -414,7 +467,7 @@ func maskedRoot(data []byte) *yaml.Node {
 // MaskedText is the whole of data as YAML, in the form a page is shown it: secrets
 // and what comments say of them hidden. Empty when data cannot be shown.
 func MaskedText(data []byte) string {
-	root := maskedRoot(data)
+	root := maskedRoot(data, nil)
 	if root == nil {
 		return ""
 	}
@@ -499,7 +552,7 @@ func effectiveView(data []byte, dir string) any {
 	defaults := loaded.Config
 	clearUnnamed(reflect.ValueOf(&defaults).Elem(), root, "")
 	ApplyDefaults(&defaults)
-	return effectiveOf(reflect.ValueOf(loaded.Config), reflect.ValueOf(defaults), root, "", false, false, isReference(string(data)))
+	return effectiveOf(reflect.ValueOf(loaded.Config), reflect.ValueOf(defaults), root, "", false, false, false, isReference(string(data)))
 }
 
 // clearUnnamed makes v a deep copy in which every text the file (source) does
@@ -574,7 +627,7 @@ func clearUnnamed(v reflect.Value, source *yaml.Node, where string) {
 // name is hidden, unless it is the compile-time default of that setting, which
 // def holds (invalid where there is none): that reveals nothing from the
 // environment.
-func effectiveOf(v, def reflect.Value, source *yaml.Node, where string, secret, hidden, expands bool) any {
+func effectiveOf(v, def reflect.Value, source *yaml.Node, where string, secret, address, hidden, expands bool) any {
 	if source != nil && source.Kind == yaml.ScalarNode && keepsText(source.Value) {
 		return maskUserinfo(source.Value)
 	}
@@ -583,7 +636,7 @@ func effectiveOf(v, def reflect.Value, source *yaml.Node, where string, secret, 
 		if v.IsNil() {
 			return nil
 		}
-		return effectiveOf(v.Elem(), unwrap(def), source, where, secret, hidden, expands)
+		return effectiveOf(v.Elem(), unwrap(def), source, where, secret, address, hidden, expands)
 	case reflect.Struct:
 		out := map[string]any{}
 		for _, m := range members(v.Type(), typeKey(v.Type(), where)) {
@@ -596,7 +649,7 @@ func effectiveOf(v, def reflect.Value, source *yaml.Node, where string, secret, 
 			if def = unwrap(def); def.IsValid() && def.Kind() == reflect.Struct {
 				defField, _ = def.FieldByIndexErr(m.Index)
 			}
-			out[m.Name] = effectiveOf(field, defField, named, m.child(), m.secret(), hidden || (named == nil && expands), expands)
+			out[m.Name] = effectiveOf(field, defField, named, m.child(), m.secret(), m.address(), hidden || (named == nil && expands), expands)
 		}
 		return out
 	case reflect.Slice, reflect.Array:
@@ -613,7 +666,7 @@ func effectiveOf(v, def reflect.Value, source *yaml.Node, where string, secret, 
 			if def = unwrap(def); def.IsValid() && (def.Kind() == reflect.Slice || def.Kind() == reflect.Array) && i < def.Len() {
 				defItem = def.Index(i)
 			}
-			out[i] = effectiveOf(v.Index(i), defItem, itemSource, where, secret, hidden || moved, expands)
+			out[i] = effectiveOf(v.Index(i), defItem, itemSource, where, secret, address, hidden || moved, expands)
 		}
 		return out
 	case reflect.Map:
@@ -621,7 +674,7 @@ func effectiveOf(v, def reflect.Value, source *yaml.Node, where string, secret, 
 		for _, key := range v.MapKeys() {
 			name := fmt.Sprint(key.Interface())
 			named := child(source, name)
-			out[name] = effectiveOf(v.MapIndex(key), reflect.Value{}, named, where, secret, hidden || (named == nil && expands), expands)
+			out[name] = effectiveOf(v.MapIndex(key), reflect.Value{}, named, where, secret, address, hidden || (named == nil && expands), expands)
 		}
 		return out
 	case reflect.String:
@@ -631,6 +684,12 @@ func effectiveOf(v, def reflect.Value, source *yaml.Node, where string, secret, 
 			return ""
 		case !secret && hidden && unwrap(def).IsValid() && unwrap(def).Kind() == reflect.String && unwrap(def).String() == text:
 			return maskUserinfo(text)
+		case secret && !hidden:
+			// Typed in the file, so where it points is shown, for a setting that is an address.
+			if address {
+				return secretOf(text)
+			}
+			return secretSet
 		case secret || hidden:
 			return secretSet
 		}
@@ -670,7 +729,7 @@ func Defaults() (settings any, modules map[string]any) {
 	ApplyDefaults(&c)
 	// Whether the output is a terminal is about where the program runs.
 	c.ACARSProcessorSettings.ColorOutput = nil
-	settings = effectiveOf(reflect.ValueOf(c.ACARSProcessorSettings), reflect.Value{}, nil, "", false, false, false)
+	settings = effectiveOf(reflect.ValueOf(c.ACARSProcessorSettings), reflect.Value{}, nil, "", false, false, false, false)
 	modules = map[string]any{}
 	var step ProcessingStep
 	add := func(part string, m core.Module) {
@@ -678,7 +737,7 @@ func Defaults() (settings any, modules map[string]any) {
 		if m.Info().Block == part {
 			key = part
 		}
-		modules[key] = effectiveOf(reflect.ValueOf(m).Elem(), reflect.Value{}, nil, "", false, false, false)
+		modules[key] = effectiveOf(reflect.ValueOf(m).Elem(), reflect.Value{}, nil, "", false, false, false, false)
 	}
 	for _, m := range step.Filter.Modules() {
 		add("Filter", m)
@@ -732,11 +791,11 @@ func maskedAt(n *yaml.Node, path []any) any {
 		copied = x
 	}
 	if pl, err := placeOf(path); err == nil {
-		maskTree(copied, pl.t, pl.where, pl.secret)
+		maskTree(copied, pl.t, pl.where, pl.secret, false, nil)
 	} else {
-		maskTree(copied, nil, "", true)
+		maskTree(copied, nil, "", true, false, nil)
 	}
-	return jsonOf(copied)
+	return jsonOf(copied, nil, nil)
 }
 
 // differ collects the differences between two trees.

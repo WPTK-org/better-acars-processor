@@ -1,7 +1,7 @@
 // How one message is drawn: the aircraft, the first line of its text, its head, its text strip and its trace.
 // It draws what model.js made (a record row), and puts every piece of radio text in through textContent.
 
-import { fmtMs } from "../format.js";
+import { fmtMs, tenths } from "../format.js";
 import { differs, filteredAt, positionOf, titleIn, uncheckedWords } from "../model.js";
 import { h, icon, mk, num, plural, tableRoles, timeEl, timeHead, uid, vh } from "./core.js";
 
@@ -71,10 +71,11 @@ export function messageHead(m, o = {}) {
   if (m.station) facts.push("Station " + m.station);
   if (m.link) facts.push(m.link);
   if (m.freq != null) facts.push(m.freq + " MHz");
-  if (m.level != null) facts.push(m.level + " dB");
+  if (m.level != null) facts.push(tenths(m.level) + " dB");
   if (m.type) facts.push(m.type);
   if (m.operator) facts.push(m.operator);
-  facts.push(m.dist == null ? "No position" : m.dist.toFixed(1) + " nm");
+  // No distance is not "no position": an aircraft with a position has none either until the step is told where the receiver is.
+  facts.push(m.dist == null ? "Distance not known" : tenths(m.dist) + " nm");
   return h(
     "header",
     { class: "ui-msghead" },
@@ -125,6 +126,8 @@ function triesTable(r) {
   const reply = (a) => {
     if (a.ok) return a.status != null ? String(a.status) : "Sent";
     const what = [a.status != null ? String(a.status) : "", a.error].filter(Boolean).join(" · ");
+    // With a cause: the sentence is the main text and the program's line is muted detail under it.
+    if (a.cause) return h("span", null, icon("alert"), a.cause, what ? h("span", { class: "ui-trace-detail ui-try-line" }, what) : null);
     return h("span", null, icon("alert"), what || "No reply");
   };
   const t = h(
@@ -213,7 +216,6 @@ export function trace(rows, o = {}) {
         const links = r.links.map(linkEl).filter(Boolean);
         if (links.length) body.append(h("ul", { class: "ui-trace-links" }, links.map((a) => h("li", null, a))));
       } else if (r.kind === "send") {
-        if (r.receiver) body.append(h("p", { class: "ui-trace-detail" }, "To " + r.receiver));
         if (r.tries.length) body.append(triesTable(r));
       }
     }

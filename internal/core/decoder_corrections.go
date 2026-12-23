@@ -56,6 +56,9 @@ var airframesCorrections = map[string]func(text string, r *AirframesResult){
 	},
 	// The weather at the airport, for landing there.
 	"label-10-ldr": func(_ string, r *AirframesResult) {
+		r.relabel("Outside Air Temperature (C)", "Landing Airport Temperature (C)")
+		r.relabel("Wind", "Landing Airport Wind")
+		r.relabel("Wind Gust", "Landing Airport Wind Gust")
 		delete(r.Raw, "outside_air_temperature")
 		delete(r.Raw, "wind_direction")
 	},
@@ -128,6 +131,33 @@ func positionText(latitude, longitude float64) string {
 func (r *AirframesResult) remove(name, label string) {
 	delete(r.Raw, name)
 	r.Formatted.Items = slices.DeleteFunc(r.Formatted.Items, func(i AirframesItem) bool { return i.Label == label })
+}
+
+// removePosition takes out a position that is none, and what else a report of
+// nothing but zeros says (497).
+func (r *AirframesResult) removePosition() {
+	at, _ := r.Raw["position"].(map[string]any)
+	r.remove("position", "Aircraft Position")
+	r.Formatted.Items = slices.DeleteFunc(r.Formatted.Items, func(i AirframesItem) bool {
+		value, _ := i.Value.(string)
+		return strings.HasPrefix(value, positionText(0, 0))
+	})
+	if at["latitude"] != 0.0 || at["longitude"] != 0.0 {
+		return
+	}
+	for name, label := range map[string]string{"altitude": "Altitude", "message_timestamp": "Message Timestamp"} {
+		if r.Raw[name] == 0.0 {
+			r.remove(name, label)
+		}
+	}
+}
+
+// removeADSC takes out what a damaged ADS-C report says, as it is not to be
+// trusted. The line that calls it damaged comes first and stays.
+func (r *AirframesResult) removeADSC() {
+	if at := slices.IndexFunc(r.Formatted.Items, func(i AirframesItem) bool { return i.Label == "ADS-C" }); at >= 0 {
+		r.Formatted.Items = r.Formatted.Items[:at+1]
+	}
 }
 
 func (r *AirframesResult) relabel(from, to string) {

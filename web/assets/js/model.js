@@ -183,7 +183,6 @@ export function traceRow(row, labels) {
     reason: "",
     fields: [],
     links: [],
-    receiver: row.receiver || "",
     tries: [],
   };
   if (row.kind === "filter") {
@@ -208,6 +207,8 @@ export function traceRow(row, labels) {
       ok: !!t.ok,
       status: t.status == null ? null : t.status,
       error: t.error || "",
+      // The plain sentence for the cause the program named, from labels.causes, or "".
+      cause: (labels && labels.causes && t.cause && labels.causes[t.cause]) || "",
       retryAfter: t.retryAfter || 0,
     }));
   }
@@ -352,6 +353,9 @@ const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 
 /** A secret the program keeps: the API shows it as { "$secret": "set" }. */
 export const isSecret = (v) => isObject(v) && v.$secret === "set";
+
+/** What a stored secret is shown as: its scheme and host with a slash and an ellipsis for an address the program says the host of, else the word for Set. */
+export const storedText = (v, set) => (isSecret(v) && typeof v.host === "string" && v.host ? v.host + "/…" : set);
 /** A value written as a reference ("${NAME}" or "file:PATH") is text, not a literal secret. */
 export const isReference = (v) => typeof v === "string" && (/\$\{[^}]*\}/.test(v) || /^file:/.test(v));
 

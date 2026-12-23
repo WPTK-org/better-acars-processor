@@ -193,7 +193,11 @@ func (a *llmAPI) serveTest(w http.ResponseWriter, r *http.Request) {
 	// No error of a model call or a sign-in repeats a key, a token, a reply's
 	// body or its headers, so it can be shown.
 	if err := core.TestLLMEndpoint(ctx, blocks[at].Endpoint); err != nil {
-		authReply(w, http.StatusOK, map[string]any{"ok": false, "message": err.Error()})
+		reply := map[string]any{"ok": false, "message": err.Error()}
+		if cause := core.CauseOf(err); cause != "" {
+			reply["cause"] = cause
+		}
+		authReply(w, http.StatusOK, reply)
 		return
 	}
 	authReply(w, http.StatusOK, map[string]any{"ok": true})

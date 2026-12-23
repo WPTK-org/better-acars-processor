@@ -313,7 +313,7 @@ func TestDraftOpsPasswordIsNeverShown(t *testing.T) {
 	t.Cleanup(host.Close)
 	host.Auth().SetIterations(1000)
 	host.Auth().SetMinFailure(0)
-	cookie := host.TestSession()
+	cookie := host.TestSessionAt(host.Addr())
 	setPassword(t, host, dir, goodPassword)
 	host.SetRunning([]byte(confirmConfig))
 	events := openStream(t, host, cookie)

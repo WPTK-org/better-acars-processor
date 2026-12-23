@@ -31,9 +31,8 @@ func SubscribeToACARSHub(ctx context.Context, q *MessageQueue) {
 		q.Running.Go(func() { read(ctx, f.Name, address, handle) })
 		launched = true
 	}
-	if !launched {
-		log.Warn(core.Attention("no acarshub subscribers set, please check configuration (%s)", core.ConfigFilePath))
-	} else {
+	// The check of the config warns when there are none.
+	if launched {
 		log.Debug(core.Aside("launched acarshub subscribers"))
 	}
 }

@@ -160,6 +160,9 @@ func TestAirframesADSC(t *testing.T) {
 			t.Errorf("bad checksum: %s = %v", name, v)
 		}
 	}
+	if text := core.GetAPMessageCommonFieldAsString(m, "TranslatedText"); !strings.Contains(text, "CRC failed") || strings.Contains(text, "45.000") || strings.Contains(text, "35000") {
+		t.Errorf("bad checksum: %s", text)
+	}
 }
 
 // The decimal position may also end its line or the text.
