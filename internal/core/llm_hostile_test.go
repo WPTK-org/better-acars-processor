@@ -138,11 +138,15 @@ func TestLLMSlowModelDoesNotStall(t *testing.T) {
 		})
 	}
 	running.Wait()
-	if waited := time.Since(start); waited > 5*time.Second {
+	// The wait for a turn is part of the Timeout, so every message is let go
+	// after about a second. Were it not, the third pair would be held for three.
+	if waited := time.Since(start); waited > 2500*time.Millisecond {
 		t.Errorf("waited %s", waited)
 	}
-	// Those that got a turn late made a call with the time left, if any.
-	if n := len(server.All()); n < 2 || n > 4 || dropped.Load() != 0 {
+	// Those that got a turn late made a call with the time left, if any. A
+	// sliver of time left is still a call, so how many made one is a matter of
+	// timing: the first two for certain, and no message more than once.
+	if n := len(server.All()); n < 2 || n > 6 || dropped.Load() != 0 {
 		t.Errorf("%d requests, %d dropped", n, dropped.Load())
 	}
 }
