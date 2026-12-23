@@ -88,6 +88,10 @@ type editor struct {
 	// file had; kept is the secrets restored from the file for a marker.
 	fresh map[*yaml.Node]bool
 	kept  map[*yaml.Node]bool
+	// fromRunning is the scalars that were put back from the running config, with
+	// the op that did it. A secret among them goes with the running config's
+	// destination, not the draft's.
+	fromRunning map[*yaml.Node]int
 	// before are the objects that have a destination, as the draft and the running
 	// config had them; moved is where each object's destination first changed.
 	before [2]map[string]*sentObject
@@ -109,7 +113,7 @@ func ApplyOps(running, draft []byte, table *StepTable, ops []Op, dir string) (*E
 	// The text is worked on with plain line ends, and written with the file's own.
 	crlf := bytes.Contains(base, []byte("\r\n"))
 	text := string(bytes.ReplaceAll(base, []byte("\r\n"), []byte("\n")))
-	e := &editor{budget: treeBudget, fresh: map[*yaml.Node]bool{}, kept: map[*yaml.Node]bool{}, moved: map[string]int{}}
+	e := &editor{budget: treeBudget, fresh: map[*yaml.Node]bool{}, kept: map[*yaml.Node]bool{}, fromRunning: map[*yaml.Node]int{}, moved: map[string]int{}}
 	e.conf = Confinement{Dir: dir, Held: heldValues(running)}
 	var err error
 	if e.doc, err = parseForEdit([]byte(text)); err != nil {
@@ -152,6 +156,11 @@ func ApplyOps(running, draft []byte, table *StepTable, ops []Op, dir string) (*E
 	}
 	if len(data) > MaxDraft {
 		return nil, &LimitError{Message: "the draft would be larger than 1 MiB"}
+	}
+	// shortcut: a running file that already reads differently turns this check off,
+	// since its own text cannot be told from what the request wrote.
+	if readsDifferently(data) && !readsDifferently(running) {
+		return nil, &OpError{Index: max(len(ops)-1, 0), Message: "a ${ that is not closed in the same value runs on into other text, so the file would be read as something else: close each reference in the value that opens it"}
 	}
 	return &Edit{Data: data, Table: e.table, SameAsRunning: Equivalent(running, data)}, nil
 }
@@ -204,21 +213,30 @@ func (e *editor) noteDestinations() {
 }
 
 // checkDestinations refuses the request when an object sends somewhere new and
-// holds a secret that the request did not write: the secret is entered again.
+// holds a secret that the request did not write, or holds a secret put back from
+// the running config and does not send where the running config does: the secret
+// is entered again.
 func (e *editor) checkDestinations() error {
 	var paths [][]any
 	index := -1
 	for name, o := range sendObjects(e.doc, tableIDs(e.table)) {
 		at, seen := e.moved[name]
-		if !seen || !e.objectChanged(name, o) {
-			continue
-		}
+		moved := seen && e.objectChanged(name, o)
+		home := e.before[1][name]
 		for _, s := range o.secrets {
 			if e.fresh[s.node] {
 				continue
 			}
-			if index < 0 || at < index {
-				index = at
+			when := at
+			from, restored := e.fromRunning[s.node]
+			switch {
+			case restored && (home == nil || !sameDest(home, o)):
+				when = from
+			case !moved:
+				continue
+			}
+			if index < 0 || when < index {
+				index = when
 			}
 			paths = append(paths, s.path)
 		}
@@ -771,6 +789,16 @@ func (e *editor) checkNode(val *yaml.Node, pl place, path []any, old *yaml.Node)
 	return nil
 }
 
+// markRunning notes that the scalars under n were put back from the running config.
+func (e *editor) markRunning(n *yaml.Node) {
+	if n.Kind == yaml.ScalarNode {
+		e.fromRunning[n] = e.index
+	}
+	for _, child := range n.Content {
+		e.markRunning(child)
+	}
+}
+
 // markFresh notes that the scalars under n were written by the client.
 func (e *editor) markFresh(n *yaml.Node) {
 	if n.Kind == yaml.ScalarNode && !e.kept[n] {
@@ -799,6 +827,9 @@ func (e *editor) restoreKept(n, old *yaml.Node, path []any) error {
 		n.Anchor = ""
 		n.HeadComment, n.LineComment, n.FootComment = comments.HeadComment, comments.LineComment, comments.FootComment
 		e.kept[n] = true
+		if at, ok := e.fromRunning[old]; ok {
+			e.fromRunning[n] = at
+		}
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			if err := e.restoreKept(n.Content[i+1], child(old, n.Content[i].Value), append(slicesClip(path), n.Content[i].Value)); err != nil {
@@ -825,6 +856,9 @@ func (e *editor) restoreKept(n, old *yaml.Node, path []any) error {
 // client's, as one put back from the running config.
 func (e *editor) put(at **yaml.Node, val *yaml.Node, written bool) {
 	old := *at
+	if !written {
+		e.markRunning(val)
+	}
 	if old == nil {
 		*at = val
 		return
@@ -836,8 +870,16 @@ func (e *editor) put(at **yaml.Node, val *yaml.Node, written bool) {
 		switch {
 		case !written:
 			delete(e.fresh, old)
+			e.fromRunning[old] = e.index
 		case !e.kept[val]:
 			e.fresh[old] = true
+			delete(e.fromRunning, old)
+		default:
+			if from, ok := e.fromRunning[val]; ok {
+				e.fromRunning[old] = from
+			} else {
+				delete(e.fromRunning, old)
+			}
 		}
 		return
 	}
