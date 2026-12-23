@@ -186,11 +186,11 @@ func (a *tally) totals(read int) Totals {
 	defer a.mu.Unlock()
 	t := a.t
 	t.Read = read
-	t.Skipped = int(BadLines.Load())
+	t.Skipped = int(BadLines.Load()) // #nosec G115 -- a count of lines, far below the int range
 	dropped := DroppedMessages.Snapshot()
 	for _, reason := range slices.Sorted(maps.Keys(dropped)) {
 		t.Intake = append(t.Intake, IntakeCount{reason, dropped[reason]})
-		t.IntakeTotal += int(dropped[reason])
+		t.IntakeTotal += int(dropped[reason]) // #nosec G115 -- a count of messages, far below the int range
 	}
 	t.AnnotatorSkipped = slices.Sorted(maps.Keys(a.skipped))
 	if t.AnnotatorSkipped == nil {

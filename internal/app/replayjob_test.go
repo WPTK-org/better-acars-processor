@@ -484,14 +484,14 @@ func TestReplayChildTimeout(t *testing.T) {
 	r := newReplayEnv(t, replayConfig, replayLines())
 	r.e.host.SetChildArgs("-replay-child-hang")
 	r.e.host.SetReplayLimits(300*time.Millisecond, time.Minute)
-	var exited <-chan struct{}
-	r.e.host.OnChildStart(nil, func(_ *exec.Cmd, c <-chan struct{}) { exited = c })
+	started := make(chan (<-chan struct{}), 1)
+	r.e.host.OnChildStart(nil, func(_ *exec.Cmd, c <-chan struct{}) { started <- c })
 	job, result := r.replay(`{"range":"all"}`)
 	if job["state"] != "failed" || job["error"] == nil || result != nil {
 		t.Errorf("job %v result %v", job, result)
 	}
 	select {
-	case <-exited:
+	case <-<-started:
 	case <-time.After(time.Second):
 		t.Error("the child outlived the limit")
 	}
@@ -524,11 +524,17 @@ func TestReplayStatusAndClose(t *testing.T) {
 	if r.e.host.Status().Replay != nil || r.e.host.Status().Preview != nil {
 		t.Error("a status with no job shows one")
 	}
-	var exited <-chan struct{}
-	r.e.host.OnChildStart(nil, func(_ *exec.Cmd, c <-chan struct{}) { exited = c })
+	started := make(chan (<-chan struct{}), 1)
+	r.e.host.OnChildStart(nil, func(_ *exec.Cmd, c <-chan struct{}) { started <- c })
 	r.e.host.SetChildArgs("-replay-child-hang")
 	r.do("POST", "/api/replay", `{"range":"all"}`)
-	waitFor(t, "the child", func() bool { return r.e.host.Status().Replay != nil && exited != nil })
+	var exited <-chan struct{}
+	select {
+	case exited = <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the child did not start")
+	}
+	waitFor(t, "the job", func() bool { return r.e.host.Status().Replay != nil })
 	job, _ := json.Marshal(r.e.host.Status().Replay)
 	if !strings.Contains(string(job), `"state":"running"`) {
 		t.Errorf("status replay: %s", job)
