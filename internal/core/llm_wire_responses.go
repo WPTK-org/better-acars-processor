@@ -204,7 +204,7 @@ func chatGPTFailure(code string) error {
 
 // refused says what a status outside 2xx means with a sign-in.
 func (chatGPTResponses) refused(status *StatusError) error {
-	hint := statusHint("openai", status.Code)
+	hint := statusHint(LLMEndpoint{Provider: "openai"}, status.Code)
 	switch status.Code {
 	case http.StatusBadRequest:
 		hint = "check that the account may use Model and that it takes structured replies, and ReasoningEffort"
