@@ -12,3 +12,5 @@ Dockerfile text eol=lf
 # The bundle is compared with what build.mjs replaced, so a checkout must not
 # turn its line endings into CRLF.
 /decoder/** text eol=lf
+/web/** text eol=lf
+*.woff2 binary

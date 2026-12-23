@@ -1,0 +1,368 @@
+// What the page knows about the program, and the real condition behind every state it can show.
+// No DOM in here: a page subscribes and draws. The conditions are plain functions of the data, so a test can feed
+// them any status and check which state comes out.
+
+import { api as realApi, events as realEvents } from "./api.js";
+import { num } from "./format.js";
+
+// Timings from the plan's table of states, in milliseconds.
+export const LOADING_AFTER_MS = 1000; // a first request still pending after this shows loading
+export const STREAM_LOST_MS = 10000; // the event stream lost for longer than this means offline
+export const NO_RESTART_MS = 30000; // no answer this long after the Restarting stage began means it did not come back
+const PROBE_TIMEOUT_MS = 4000;
+const TICK_MS = 2000;
+
+// ---------- Sources ----------
+
+/** The words for one source's state. Listening and connected both count as up. */
+export function sourceWords(source) {
+  const n = num(source.received || 0);
+  switch (source.state) {
+    case "connected":
+      return "Connected · " + n + " received";
+    case "listening":
+      return "Listening · " + n + " received";
+    case "disconnected":
+      return "Not connected";
+    default:
+      return "Off";
+  }
+}
+
+/**
+ * The name of a source as people say it. The status's `name` is the log's name ("acars", "vdlm2", or the tag of an
+ * additional source), so the two main sources get their usual names from their `key` and the rest keep `name`.
+ */
+export function sourceLabel(source) {
+  if (source.key === "ACARS") return "ACARS";
+  if (source.key === "VDLM2") return "VDL2";
+  return source.name;
+}
+
+/** A source that is up: connected, or listening for a sender to connect. */
+export const sourceUp = (s) => s.state === "connected" || s.state === "listening";
+/** A source that should be up and is not. A source that is off is neither. */
+export const sourceDown = (s) => s.state === "disconnected";
+
+/**
+ * The sources as one sentence, in the top bar's words: "ACARS connected.", "ACARS, VDL2 connected. Feed 2 not
+ * connected." or "No source is on.". Sources that are off are left out.
+ */
+export function sourcesSentence(status) {
+  const sources = (status && status.sources) || [];
+  const up = sources.filter(sourceUp).map(sourceLabel);
+  const down = sources.filter(sourceDown).map(sourceLabel);
+  const parts = [];
+  if (up.length) parts.push(up.join(", ") + " connected");
+  if (down.length) parts.push(down.join(", ") + " not connected");
+  return parts.length ? parts.join(". ") + "." : "No source is on.";
+}
+
+/**
+ * What the top bar's status line says, as data: { kind, up:[names], down:[names] }. kind is, strongest first:
+ * "offline" (the program gave no answer), "notrunning" (it answers but its pipeline failed to start),
+ * "restarting", "loading" (no status yet), "nosources" (every source is off) or "sources".
+ */
+export function topStatus(state) {
+  const c = conditions(state);
+  const status = state.status;
+  if (c.offline) return { kind: "offline", up: [], down: [] };
+  if (!status) return { kind: "loading", up: [], down: [] };
+  const run = status.run && status.run.state;
+  if (c.applying && state.status.apply.stage === 4) return { kind: "restarting", up: [], down: [] };
+  if (run === "starting" || run === "stopping") return { kind: "restarting", up: [], down: [] };
+  if (run === "failed") return { kind: "notrunning", up: [], down: [] };
+  const sources = status.sources || [];
+  const up = sources.filter(sourceUp).map(sourceLabel);
+  const down = sources.filter(sourceDown).map(sourceLabel);
+  if (!up.length && !down.length) return { kind: "nosources", up, down };
+  return { kind: "sources", up, down };
+}
+
+// ---------- Conditions ----------
+
+/**
+ * Every state of the plan's table that the data decides, as booleans. state is the store's state; config is the
+ * answer of /api/config when the page has it (the draft states need it); replay is /api/replay's answer.
+ * Conditions that only the page can know (a field held invalid, a 409 it just got) are the page's own.
+ */
+export function conditions(state, config = null, replay = null) {
+  const status = state.status || null;
+  const apply = status && status.apply ? status.apply : null;
+  const sources = status ? status.sources || [] : [];
+  const draft = config && config.draft ? config.draft : null;
+  const result = replay && replay.result ? replay.result : null;
+  const stageStarted = apply && apply.stageStartedAt ? Date.parse(apply.stageStartedAt) : NaN;
+  const c = {
+    offline: !state.answering,
+    loading: state.answering && !status && state.slow,
+    login: state.session === "login",
+    setup: state.session === "setup",
+    setup_blocked: state.session === "setup_blocked",
+    // Sources: all off (or none configured) is the empty state.
+    empty: !!status && sources.every((s) => s.state === "off"),
+    readonly: !!(status && status.readOnly),
+    filechanged: !!(status && status.files && status.files.changedOnDisk),
+    applying: !!apply && apply.state === "running",
+    applied: !!apply && apply.state === "done",
+    checkfailed: !!apply && apply.state === "checkfailed",
+    notraffic: !!status && (!status.recording || !status.recording.enabled || status.recording.lines === 0),
+    replayRunning: !!status && !!status.replay && status.replay.state === "running",
+  };
+  // The program did not come back: the Restarting stage failed, the Run is down, or nothing has answered for 30 s
+  // since the stage began.
+  c.norestart =
+    (!!apply && apply.state === "failed" && apply.stage === 4) ||
+    (!!status && !!status.run && status.run.state === "failed") ||
+    (c.offline && c.applying && Number.isFinite(stageStarted) && state.now() - stageStarted > NO_RESTART_MS);
+  if (config) {
+    c.draft = !!draft;
+    c.nodraft = !draft;
+    c.draftChanges = draft && Array.isArray(draft.changes) ? draft.changes.length : 0;
+    c.draftunparsed = !!draft && draft.effective == null;
+    if (draft && draft.check && draft.check.exit === 78) c.checkfailed = true;
+  }
+  if (replay) {
+    // No result, or a result made for other configs.
+    c.notreplayed = !result;
+    c.stale = !!result && (!!result.stale || (!!draft && result.draftRev !== draft.rev));
+  }
+  return c;
+}
+
+// ---------- The store ----------
+
+/**
+ * Keeps the session, the status and whether the program answers. Options (all for tests): api, events, and clock
+ * { now, setTimeout, clearTimeout }.
+ *
+ * state: { session, status, answering, slow, streamLostAt, error, now() }
+ *   session: null until /api/session answered, then "setup", "setup_blocked", "login" or "in"
+ *   answering: false when a status fetch failed or timed out, or the event stream has been lost for 10 s
+ *   slow: the first request has been pending for a second
+ */
+export function createStore(options = {}) {
+  const api = options.api || realApi;
+  const openEvents = options.events || realEvents;
+  const clock = options.clock || {
+    now: () => Date.now(),
+    setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
+    clearTimeout: (id) => globalThis.clearTimeout(id),
+  };
+  const state = {
+    session: null,
+    status: null,
+    answering: true,
+    slow: false,
+    streamLostAt: null,
+    error: null,
+    now: () => clock.now(),
+  };
+  const subscribers = new Set();
+  const listeners = new Map(); // event name -> Set of functions
+  let stream = null;
+  let tick = null;
+  let slowTimer = null;
+  let lostTimer = null;
+  let started = false;
+  let stopped = false;
+  let probing = false;
+
+  const notify = () => {
+    for (const fn of [...subscribers]) fn(state);
+  };
+  const emit = (name, data) => {
+    for (const fn of [...(listeners.get(name) || [])]) fn(data);
+  };
+
+  function setAnswering(value) {
+    if (state.answering === value) return;
+    state.answering = value;
+    notify();
+  }
+
+  function applyStatus(status) {
+    state.status = status;
+    state.error = null;
+    state.slow = false;
+    if (slowTimer !== null) {
+      clock.clearTimeout(slowTimer);
+      slowTimer = null;
+    }
+    notify();
+  }
+
+  // The stream's loss counts from when it began; a loss longer than 10 s means offline even if a fetch works.
+  function checkStream() {
+    if (state.streamLostAt !== null && clock.now() - state.streamLostAt > STREAM_LOST_MS) setAnswering(false);
+  }
+
+  function clearLost() {
+    state.streamLostAt = null;
+    if (lostTimer !== null) {
+      clock.clearTimeout(lostTimer);
+      lostTimer = null;
+    }
+  }
+
+  /** Asks the program for its status. Returns true when it answered. */
+  async function refreshStatus(opts) {
+    try {
+      const status = await api.status(opts);
+      if (stopped) return false;
+      applyStatus(status);
+      // A good answer clears "no answer" unless the stream is still lost beyond the limit.
+      if (state.streamLostAt === null || clock.now() - state.streamLostAt <= STREAM_LOST_MS) setAnswering(true);
+      return true;
+    } catch (err) {
+      if (stopped) return false;
+      state.error = err;
+      // Only "no answer" is offline. A refusal (401, 421) is an answer, and 401 already sent the page to log in.
+      if (err && err.unreachable) setAnswering(false);
+      else notify();
+      return false;
+    }
+  }
+
+  async function probe() {
+    if (probing || stopped) return;
+    probing = true;
+    try {
+      await refreshStatus({ timeoutMs: PROBE_TIMEOUT_MS });
+    } finally {
+      probing = false;
+    }
+  }
+
+  function schedule() {
+    tick = clock.setTimeout(async () => {
+      tick = null;
+      if (stopped) return;
+      checkStream();
+      // While the program is not answering or the stream is down, keep asking, so a return is noticed.
+      if (!state.answering || state.streamLostAt !== null) await probe();
+      if (!stopped) schedule();
+    }, TICK_MS);
+  }
+
+  function connect() {
+    stream = openEvents({
+      open() {
+        clearLost();
+        setAnswering(true);
+      },
+      error() {
+        if (state.streamLostAt === null) {
+          state.streamLostAt = clock.now();
+          // Exactly when the loss passes the limit, not at the next tick.
+          lostTimer = clock.setTimeout(checkStream, STREAM_LOST_MS + 1);
+        }
+        // Do not wait for the limit: if the program is gone, a status fetch fails at once.
+        probe();
+      },
+      async resync() {
+        await refreshStatus();
+        emit("resync", null);
+      },
+      status(data) {
+        if (data) {
+          // An event arrived, so the stream is alive.
+          clearLost();
+          applyStatus(data);
+          setAnswering(true);
+        }
+      },
+      message: (d) => emit("message", d),
+      draft: (d) => emit("draft", d),
+      apply: (d) => emit("apply", d),
+      replay: (d) => emit("replay", d),
+      preview: (d) => emit("preview", d),
+    });
+  }
+
+  return {
+    state,
+    getState: () => state,
+    conditions: (config, replay) => conditions(state, config, replay),
+    /** Calls fn(state) on every change. Returns a function that stops it. */
+    subscribe(fn) {
+      subscribers.add(fn);
+      return () => subscribers.delete(fn);
+    },
+    /** Calls fn(data) for an event the pages handle themselves: message, draft, apply, replay, preview, resync. */
+    on(name, fn) {
+      if (!listeners.has(name)) listeners.set(name, new Set());
+      listeners.get(name).add(fn);
+      return () => listeners.get(name).delete(fn);
+    },
+    refreshStatus,
+    /** Asks who is logged in, then (when someone is) loads the status and opens the stream. */
+    async start() {
+      if (started) return state;
+      started = true;
+      slowTimer = clock.setTimeout(() => {
+        slowTimer = null;
+        if (!state.status) {
+          state.slow = true;
+          notify();
+        }
+      }, LOADING_AFTER_MS);
+      schedule();
+      // The session first: without one, nothing else is asked.
+      for (;;) {
+        try {
+          const session = await api.session();
+          state.session = session && session.state;
+          setAnswering(true);
+          notify();
+          break;
+        } catch (err) {
+          if (stopped) return state;
+          state.error = err;
+          setAnswering(false);
+          // The tick below keeps the page honest; ask again in a moment.
+          await new Promise((resolve) => clock.setTimeout(resolve, TICK_MS));
+          if (stopped) return state;
+        }
+      }
+      if (state.session !== "in") return state;
+      await refreshStatus();
+      if (!stopped) connect();
+      return state;
+    },
+    stop() {
+      stopped = true;
+      if (tick !== null) clock.clearTimeout(tick);
+      if (slowTimer !== null) clock.clearTimeout(slowTimer);
+      if (lostTimer !== null) clock.clearTimeout(lostTimer);
+      if (stream) stream.close();
+    },
+  };
+}
+
+// ---------- Words ----------
+
+let labelsPromise = null;
+/**
+ * The words of the interface (/assets/labels.json), fetched once. Every sentence a page shows that is not made of
+ * data lives there, so one place holds the wording. A failed fetch is tried again at the next call.
+ */
+export function loadLabels(fetchFn = globalThis.fetch) {
+  if (!labelsPromise) {
+    labelsPromise = fetchFn("/assets/labels.json", { credentials: "same-origin" })
+      .then((res) => {
+        if (!res.ok) throw new Error("labels " + res.status);
+        return res.json();
+      })
+      .catch((err) => {
+        labelsPromise = null;
+        throw err;
+      });
+  }
+  return labelsPromise;
+}
+
+/** Fills "{name}" holes in a sentence from labels.json: fill("Try again in {wait}.", { wait: "5 minutes" }). */
+export function fill(template, values) {
+  return String(template).replace(/\{(\w+)\}/g, (hole, key) => (key in values ? String(values[key]) : hole));
+}

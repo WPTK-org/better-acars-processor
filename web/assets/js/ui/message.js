@@ -1,0 +1,262 @@
+// How one message is drawn: the aircraft, the first line of its text, its head, its text strip and its trace.
+// It draws what model.js made (a record row), and puts every piece of radio text in through textContent.
+
+import { fmtMs } from "../format.js";
+import { differs, filteredAt, uncheckedWords } from "../model.js";
+import { h, icon, mk, num, plural, tableRoles, timeEl, timeHead, uid, vh } from "./core.js";
+
+/** The tail and the flight, or "No tail". */
+export function aircraft(m) {
+  return h(
+    "span",
+    { class: "ui-aircraft" },
+    m.tail ? h("span", { class: "ui-tail" }, m.tail) : h("span", { class: "ui-notail" }, "No tail"),
+    m.flight ? h("span", { class: "ui-flight" }, m.flight) : null,
+  );
+}
+
+/** The first line of the text, and how many more lines there are. */
+export function firstLine(m) {
+  if (!m.text) return h("span", { class: "ui-firstline" }, h("span", { class: "ui-notext" }, "No text"));
+  const lines = m.text.split("\n");
+  return h(
+    "span",
+    { class: "ui-firstline" },
+    h("span", { class: "ui-firstline-text" }, lines[0]),
+    lines.length > 1 ? h("span", { class: "caption" }, "+" + plural(lines.length - 1, "line")) : null,
+  );
+}
+
+/**
+ * The mark for a record's outcome. which is "running" or "draft"; o.at false leaves out "at step N" for a filtered
+ * outcome. A filtered outcome names the step it was filtered at, and checks that were not made are said in brackets.
+ */
+export function outcomeMark(m, which = "running", o = {}) {
+  const out = which === "draft" ? (m.draft ? m.draft.outcome : null) : m.outcome;
+  if (!out) return mk("notpreviewed");
+  const el = mk(out.key);
+  const pos = filteredAt(out, which);
+  if (pos && o.at !== false) {
+    el.classList.add("ui-mark-wrap");
+    el.append(h("span", { class: "ui-mark-at" }, "at step " + pos));
+  }
+  const words = uncheckedWords(out.unchecked);
+  if (words) el.append(" ", words);
+  return el;
+}
+
+/** The "Newly sent" or "No longer sent" mark of a draft that changes this record's outcome. */
+export function changeMark(m) {
+  return m.change === "newly" || m.change === "nolonger" ? mk(m.change) : document.createDocumentFragment();
+}
+
+/** The direction in words, as it reads after "From". */
+const direction = (m) => (m.from === "Ground station" ? "ground station" : "aircraft");
+
+/** The head of the message panel: the aircraft as the heading, when it was received, and the facts. */
+export function messageHead(m, o = {}) {
+  const facts = [];
+  if (m.label) facts.push(["Label ", h("span", { class: "ui-key" }, m.label), m.sublabel ? [" ", h("span", { class: "ui-key" }, m.sublabel)] : null]);
+  if (m.from) facts.push("From " + direction(m));
+  if (m.station) facts.push("Station " + m.station);
+  if (m.link) facts.push(m.link);
+  if (m.freq != null) facts.push(m.freq + " MHz");
+  if (m.level != null) facts.push(m.level + " dB");
+  if (m.type) facts.push(m.type);
+  if (m.operator) facts.push(m.operator);
+  facts.push(m.dist == null ? "No position" : m.dist.toFixed(1) + " nm");
+  return h(
+    "header",
+    { class: "ui-msghead" },
+    h("h" + (o.level || 2), null, aircraft(m)),
+    h("p", { class: "ui-facts-time" }, h("span", { class: "muted" }, "Received "), timeEl(m.at, { form: "full" })),
+    h("p", { class: "caption ui-facts" }, facts.map((f) => h("span", { class: "ui-fact" }, f))),
+  );
+}
+
+/** The message text in a block, with "Show all n lines" when it is long. */
+export function strip(m, o) {
+  const clamp = (o && o.clamp) || 8;
+  const wrap = h("div", { class: "ui-strip" });
+  if (!m.text) {
+    wrap.append(h("p", { class: "ui-strip-empty" }, "No text"));
+    return wrap;
+  }
+  const id = uid("strip");
+  const pre = h("pre", { class: "strip", id });
+  pre.textContent = m.text;
+  wrap.append(pre);
+  const n = m.text.split("\n").length;
+  if (n > clamp) {
+    pre.setAttribute("data-clamped", "");
+    const label = h("span", null, "Show all " + num(n) + " lines");
+    const b = h("button", { type: "button", class: "btn btn-quiet", "aria-expanded": "false", "aria-controls": id }, icon("chev-down"), label);
+    b.addEventListener("click", () => {
+      const open = b.getAttribute("aria-expanded") !== "true";
+      b.setAttribute("aria-expanded", String(open));
+      pre.toggleAttribute("data-clamped", !open);
+      label.textContent = open ? "Show fewer lines" : "Show all " + num(n) + " lines";
+    });
+    wrap.append(b);
+  }
+  return wrap;
+}
+
+/** The send tries of a send row: number, time, reply and how long it took. */
+function triesTable(r) {
+  const head = ["Try", null, "Reply", "Took"];
+  const reply = (a) => {
+    if (a.ok) return a.status != null ? String(a.status) : "Sent";
+    const what = [a.status != null ? String(a.status) : "", a.error].filter(Boolean).join(" · ");
+    return h("span", null, icon("alert"), what || "No reply");
+  };
+  const t = h(
+    "table",
+    { class: "table ui-stack ui-tries" },
+    h("caption", { class: "visually-hidden" }, "Send tries, " + r.title),
+    h(
+      "thead",
+      null,
+      h(
+        "tr",
+        null,
+        head.map((c, i) => h("th", { scope: "col", class: i === 1 ? "ui-col-time" : i === 3 ? "num" : i === 0 ? "num ui-col-try" : null }, c || timeHead())),
+      ),
+    ),
+    h(
+      "tbody",
+      null,
+      r.tries.map((a, i) =>
+        h(
+          "tr",
+          null,
+          h("td", { "data-label": "Try", class: "num ui-col-try" }, String(i + 1)),
+          h("td", { "data-label": "Time", class: "ui-col-time" }, timeEl(a.at, { form: "cell" })),
+          h("td", { "data-label": "Reply", class: a.ok ? null : "ui-fail" }, reply(a)),
+          h("td", { "data-label": "Took", class: "num" }, fmtMs(a.ms)),
+        ),
+      ),
+    ),
+  );
+  return tableRoles(t);
+}
+
+/** A link from an annotator: only web addresses become links. */
+function linkEl(url) {
+  let host = "";
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    host = u.host;
+  } catch {
+    return null;
+  }
+  return h("a", { href: url, target: "_blank", rel: "noopener noreferrer", class: "ui-trace-link" }, icon("external"), "Open on " + host, vh(" (opens in a new tab)"));
+}
+
+/** The "Annotate" result: "Added 3 fields", otherwise the plain mark. */
+function resultMark(r) {
+  if (r.markKey === "added") return mk("added", "Added " + plural(r.fields.length, "field"));
+  return mk(r.markKey);
+}
+
+/**
+ * The trace of a message: one list item per row (per block of each step). rows come from model.js. which is
+ * "running" or "draft".
+ */
+export function trace(rows, o = {}) {
+  const ol = h("ol", { class: "ui-trace", "data-which": o.which === "draft" ? "draft" : "running" });
+  for (const r of rows) {
+    const nameEl = h("a", { class: "ui-trace-name", href: "/pipeline?step=" + encodeURIComponent(r.stepId), "data-step": r.stepId }, r.title);
+    const body = h("div", { class: "ui-trace-body" });
+    if (r.result !== "notreached") {
+      if (r.kind === "filter") {
+        if (r.label || r.reason) {
+          body.append(h("p", { class: "ui-trace-detail" }, r.label ? [h("span", { class: "ui-trace-cond" }, r.label), r.reason ? " · " : null] : null, r.reason));
+        }
+        for (const note of r.notes) body.append(h("p", { class: "ui-trace-detail" }, note));
+      } else if (r.kind === "annotate") {
+        if (r.result === "failed") {
+          body.append(h("p", { class: "ui-trace-detail" }, r.reason || "The lookup failed."));
+        } else if (r.reason) {
+          body.append(h("p", { class: "ui-trace-detail" }, r.reason));
+        }
+        if (r.result === "added" && r.fields.length) {
+          body.append(
+            h(
+              "details",
+              { class: "ui-trace-fields" },
+              h("summary", null, "Show fields"),
+              h("dl", { class: "ui-fields" }, r.fields.map(([k, v]) => [h("dt", null, k), h("dd", null, String(v))])),
+            ),
+          );
+        }
+        const links = r.links.map(linkEl).filter(Boolean);
+        if (links.length) body.append(h("ul", { class: "ui-trace-links" }, links.map((a) => h("li", null, a))));
+      } else if (r.kind === "send") {
+        if (r.receiver) body.append(h("p", { class: "ui-trace-detail" }, "To " + r.receiver));
+        if (r.tries.length) body.append(triesTable(r));
+      }
+    }
+    ol.append(
+      h(
+        "li",
+        { "data-step": r.stepId, "data-result": r.result },
+        h("span", { class: "ui-trace-pos" }, r.pos ? [vh("Step "), String(r.pos)] : null),
+        h("div", { class: "ui-trace-head" }, nameEl, resultMark(r)),
+        h("span", { class: "ui-trace-ms" }, fmtMs(r.ms)),
+        body.childNodes.length ? body : null,
+      ),
+    );
+  }
+  return ol;
+}
+
+/**
+ * The trace of one message. With a draft whose outcome differs, both traces, Running first: side by side from
+ * 1100 px, and on a phone the running trace with the draft one behind "Show draft trace".
+ */
+export function traces(m, o = {}) {
+  const both = !!o.draft && differs(m);
+  const head = (title, which, cls) =>
+    h(
+      "div",
+      { class: "a-tracehead" + (cls ? " " + cls : "") },
+      h("h3", null, title),
+      outcomeMark(m, which, { at: false }),
+      which === "draft" ? changeMark(m) : null,
+      which === "running" && m.tookMs != null ? h("span", { class: "caption" }, "Took " + fmtMs(m.tookMs)) : null,
+    );
+  const list = (which, rows, cls) => {
+    const t = trace(rows, { which });
+    t.setAttribute("role", "list");
+    if (cls) t.classList.add(cls);
+    return t;
+  };
+  if (!both) return h("div", { class: "a-traces" }, head("Trace", "running"), list("running", m.rows));
+  return h(
+    "div",
+    { class: "a-traces" },
+    h(
+      "div",
+      { class: "ui-desktop-only a-traces-both" },
+      head("Running trace", "running", "a-col-run"),
+      list("running", m.rows, "a-col-run"),
+      head("Draft trace", "draft", "a-col-draft"),
+      list("draft", m.draft.rows, "a-col-draft"),
+    ),
+    h(
+      "div",
+      { class: "ui-phone-only a-traces-phone" },
+      head("Running trace", "running"),
+      list("running", m.rows),
+      h(
+        "details",
+        { class: "a-other" },
+        h("summary", null, h("span", { class: "a-other-label" }, "Show draft trace"), outcomeMark(m, "draft"), changeMark(m)),
+        head("Draft trace", "draft"),
+        list("draft", m.draft.rows),
+      ),
+    ),
+  );
+}

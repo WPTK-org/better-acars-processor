@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "login": {
+    "title": { "setup": "Set a password", "login": "Log in", "blocked": "Setup is blocked", "checking": "Checking the program" },
+    "intro": {
+      "setup": "No password is set yet. Enter the setup code from the program's log, or from setup-code.txt beside the config, then choose a password.",
+      "login": "Enter the password for this program.",
+      "blocked": "The program could not read its login file, so it will not set a password. The program's log says how to recover."
+    },
+    "fields": {
+      "code": { "label": "Setup code", "hint": "It looks like XXXX-XXXX-XXXX-XXXX. Capitals and dashes do not matter." },
+      "new": { "label": "New password", "hint": "12 to 256 characters." },
+      "repeat": { "label": "Repeat password", "hint": "" },
+      "password": { "label": "Password", "hint": "" }
+    },
+    "buttons": { "setup": "Set password", "login": "Log in", "retry": "Try again", "busy": "Please wait" },
+    "errors": {
+      "bad_code": "That code is not right. Check it against the log or setup-code.txt.",
+      "code_missing": "Enter the setup code.",
+      "password_short": "The password must be at least 12 characters.",
+      "password_long": "The password must be at most 256 characters.",
+      "mismatch": "The two passwords are not the same.",
+      "password_missing": "Enter the password.",
+      "wrong": "That password is not right.",
+      "already_set": "A password is already set. Log in with it.",
+      "setup_first": "No password is set yet. Set one first.",
+      "slow_down": "Too many tries. Try again in {wait}.",
+      "offline": "The program is not answering. Check that it is running, then try again.",
+      "timeout": "The program did not answer in time. Try again.",
+      "readonly": "The program could not save the password. Check that its config folder can be written to.",
+      "other": "Something went wrong ({status}). Try again."
+    }
+  },
+  "errors": {
+    "offline": "The program is not answering.",
+    "timeout": "The program did not answer in time."
+  },
+  "labels": {},
+  "hints": {},
+  "groups": {},
+  "whenEmpty": {},
+  "summary": {},
+  "reasons": {},
+  "validation": {},
+  "warnings": {}
+}

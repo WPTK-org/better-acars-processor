@@ -1,0 +1,63 @@
+/* Direction A, "Three pages" (four: Pipeline, Replay, Messages, Settings): the shell shared by every page in a/.
+   Layout only. Every colour comes from a token in tokens.css, so both themes work without a rule here.
+
+   - body.a-body: a column, so the docked draft bar rests on the bottom edge of a short page.
+   - .a-main: the page column (24 px padding, 16 px under 768 px, at most 1440 px wide).
+   - .a-head: the page title and its one caption.
+   - .a-draftbar: UI.draftBar docked at the page foot from 768 px. Under 768 px UI.phoneBar carries the draft row.
+   - .a-split[data-view="list"|"detail"] with .a-list and .a-detail: both from 768 px, one at a time under it.
+   - .a-panel: the surface panel that holds an editor or a detail (no border, no shadow: it is not layered).
+   - .a-back: the phone Back button. */
+
+:root { --a-pad: var(--s6); --a-max: 1440px; }
+@media (max-width: 767px) { :root { --a-pad: var(--s4); } }
+
+body.a-body { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
+.a-main { flex: 1 0 auto; width: 100%; max-width: var(--a-max); margin-inline: auto; padding: var(--a-pad); }
+.a-main:focus { outline: none; }
+.a-head { display: grid; gap: var(--s1); margin-bottom: var(--s4); }
+.a-head .caption { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s1); }
+.a-head .caption .ui-time { font-size: var(--fs-caption); line-height: var(--lh-caption); }
+
+/* Docked draft bar: full width, its content lined up with the page column. */
+.a-draftbar {
+  position: sticky; bottom: 0; z-index: 9;
+  padding-inline: max(var(--a-pad), calc((100% - var(--a-max)) / 2 + var(--a-pad))) !important;
+}
+@media (max-width: 767px) {
+  .a-draftbar { display: none; }
+  /* The phone bar is fixed: the page keeps its height free at the foot. */
+  body.a-body { padding-bottom: var(--ui-bottom-h); }
+}
+
+/* List and detail */
+.a-list, .a-detail { min-width: 0; }
+.a-back { display: none; }
+@media (max-width: 767px) {
+  .a-split[data-view] { display: block; }
+  .a-split[data-view="list"] > .a-detail,
+  .a-split[data-view="detail"] > .a-list { display: none; }
+  .a-back { display: inline-flex; margin: 0 0 var(--s2) calc(var(--s3) * -1); }
+}
+
+.a-panel { min-width: 0; background: var(--surface); padding: var(--s6); }
+.a-panel h2:focus { outline: none; }
+.a-panel h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 767px) {
+  .a-panel { margin-inline: calc(var(--a-pad) * -1); padding: var(--s4); }
+}
+
+/* A quiet line of plain text that carries a link (no banner). */
+.a-line { display: flex; align-items: flex-start; gap: var(--s2); font-size: var(--fs-dense); line-height: var(--lh-dense); }
+.a-line > .i { flex: none; margin-top: 2px; color: var(--muted); }
+.a-line a { display: inline-flex; align-items: center; min-height: var(--s6); vertical-align: middle; }
+
+/* Where the draft bar mounts (its pull request fills it). The mount adds no box of its own, so a docked bar still
+   sticks to the foot of the page. */
+.a-draftmount, .ui-draftmount { display: contents; }
+
+/* The skeleton host keeps its place while it waits out the first second. */
+.a-wait { min-height: calc(var(--s12) * 4); }
+
+/* The page-wide banner (program not answering, not running) keeps a gap under it only while it holds something. */
+.a-banner:not(:empty) { margin-bottom: var(--s4); }

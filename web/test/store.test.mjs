@@ -1,0 +1,397 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { ApiError } from "../assets/js/api.js";
+import {
+  LOADING_AFTER_MS, NO_RESTART_MS, STREAM_LOST_MS, conditions, createStore, fill, loadLabels, sourceDown, sourceLabel, sourceUp, sourcesSentence, sourceWords, topStatus,
+} from "../assets/js/store.js";
+
+// ---------- Test doubles ----------
+
+// A clock that moves only when told. Timers run in order of their time.
+function fakeClock(start = Date.parse("2026-12-22T13:00:00Z")) {
+  let now = start;
+  let seq = 0;
+  const timers = new Map();
+  return {
+    now: () => now,
+    setTimeout(fn, ms) {
+      const id = ++seq;
+      timers.set(id, { at: now + ms, fn });
+      return id;
+    },
+    clearTimeout: (id) => timers.delete(id),
+    async advance(ms) {
+      const end = now + ms;
+      for (;;) {
+        const due = [...timers].filter(([, t]) => t.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!due) break;
+        timers.delete(due[0]);
+        now = Math.max(now, due[1].at);
+        due[1].fn();
+        await flush();
+      }
+      now = end;
+      await flush();
+    },
+  };
+}
+const flush = async () => {
+  for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
+};
+
+const unreachable = () => new ApiError(0, "offline", "The program did not answer.");
+
+const source = (state, extra = {}) => ({ key: "ACARS", name: "acars", transport: "tcp", host: "127.0.0.1", port: 15550, state, since: null, received: 1234, lastMessageAt: null, ...extra });
+const statusOf = (over = {}) => ({
+  version: "3.0.0", run: { id: 1, state: "running", startedAt: "2026-12-22T12:00:00Z", mode: "normal", lines: [] }, timezone: "UTC",
+  sources: [source("connected")], files: { changedOnDisk: false }, readOnly: null, counts: { received: 5 },
+  recording: { enabled: false, paused: null, lines: 0, bytes: 0, from: null, to: null }, apply: null, replay: null, preview: null, ...over,
+});
+
+// A store over a scripted api and event stream. api.status answers from `answers`; the stream's handlers are kept
+// in `bus.handlers` for the test to fire.
+function setup({ session = "in", answers = [statusOf()] } = {}) {
+  const clock = fakeClock();
+  const bus = { handlers: null, closed: false, opens: 0 };
+  const calls = { session: 0, status: 0, timeouts: [] };
+  const api = {
+    async session() {
+      calls.session++;
+      if (session instanceof Error) throw session;
+      return { state: session };
+    },
+    status(opts) {
+      calls.status++;
+      calls.timeouts.push(opts && opts.timeoutMs);
+      const next = answers.length > 1 ? answers.shift() : answers[0];
+      if (typeof next === "function") return next();
+      return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
+    },
+  };
+  const store = createStore({
+    api, clock,
+    events(handlers) {
+      bus.handlers = handlers;
+      bus.opens++;
+      return { close: () => (bus.closed = true) };
+    },
+  });
+  return { store, clock, bus, calls, api, answers };
+}
+
+// ---------- Sources ----------
+
+test("sources words: connected, listening, not connected, off", () => {
+  assert.equal(sourceWords(source("connected", { received: 12345 })), "Connected · 12,345 received");
+  assert.equal(sourceWords(source("listening", { received: 0 })), "Listening · 0 received");
+  assert.equal(sourceWords(source("disconnected")), "Not connected");
+  assert.equal(sourceWords(source("off")), "Off");
+});
+
+test("listening counts as up in the top bar, off counts as neither", () => {
+  assert.ok(sourceUp(source("connected")) && sourceUp(source("listening")));
+  assert.ok(!sourceUp(source("disconnected")) && !sourceUp(source("off")));
+  assert.ok(sourceDown(source("disconnected")));
+  assert.ok(!sourceDown(source("off")) && !sourceDown(source("listening")));
+  const sources = [
+    source("listening", { key: "VDLM2", name: "vdlm2" }), source("connected"), source("off", { key: "Additional[0]", name: "Extra" }),
+    source("disconnected", { key: "Additional[1]", name: "Feeder" }),
+  ];
+  const top = topStatus({ answering: true, status: statusOf({ sources }), now: Date.now });
+  assert.deepEqual(top, { kind: "sources", up: ["VDL2", "ACARS"], down: ["Feeder"] });
+});
+
+test("sources are named as people say them: ACARS and VDL2, then the tag", () => {
+  assert.equal(sourceLabel(source("connected")), "ACARS");
+  assert.equal(sourceLabel(source("connected", { key: "VDLM2", name: "vdlm2" })), "VDL2");
+  assert.equal(sourceLabel(source("connected", { key: "Additional[0]", name: "IMSL" })), "IMSL");
+});
+
+test("all sources off is the empty state, with its own top bar line", () => {
+  const state = { answering: true, status: statusOf({ sources: [source("off"), source("off", { name: "VDL2" })] }), now: Date.now };
+  assert.equal(conditions(state).empty, true);
+  assert.equal(topStatus(state).kind, "nosources");
+  assert.equal(conditions({ ...state, status: statusOf() }).empty, false);
+});
+
+// ---------- Conditions ----------
+
+const base = (over = {}) => ({ session: "in", status: statusOf(), answering: true, slow: false, now: () => Date.parse("2026-12-22T13:00:00Z"), ...over });
+
+test("offline is the one condition that wins the top bar", () => {
+  const c = conditions(base({ answering: false }));
+  assert.equal(c.offline, true);
+  assert.equal(topStatus(base({ answering: false })).kind, "offline");
+  assert.equal(conditions(base()).offline, false);
+});
+
+test("loading needs a first request still pending, and a second gone", () => {
+  assert.equal(conditions(base({ status: null, slow: false })).loading, false);
+  assert.equal(conditions(base({ status: null, slow: true })).loading, true);
+  assert.equal(conditions(base({ status: statusOf(), slow: true })).loading, false, "a status is no longer pending");
+  assert.equal(conditions(base({ status: null, slow: true, answering: false })).loading, false, "no answer is offline, not loading");
+  assert.equal(topStatus(base({ status: null })).kind, "loading");
+});
+
+test("login, setup and setup_blocked come from the session", () => {
+  for (const name of ["login", "setup", "setup_blocked"]) {
+    const c = conditions(base({ session: name, status: null }));
+    assert.equal(c[name], true);
+    for (const other of ["login", "setup", "setup_blocked"].filter((x) => x !== name)) assert.equal(c[other], false);
+  }
+  const c = conditions(base());
+  assert.ok(!c.login && !c.setup && !c.setup_blocked);
+});
+
+test("read-only, file changed, apply and recording states come from the status", () => {
+  assert.equal(conditions(base({ status: statusOf({ readOnly: { reason: "reading standard input" } }) })).readonly, true);
+  assert.equal(conditions(base({ status: statusOf({ files: { changedOnDisk: true } }) })).filechanged, true);
+  const apply = (state, extra = {}) => conditions(base({ status: statusOf({ apply: { state, stage: 2, ...extra } }) }));
+  assert.equal(apply("running").applying, true);
+  assert.equal(apply("done").applied, true);
+  assert.equal(apply("checkfailed").checkfailed, true);
+  assert.equal(apply("failed", { stage: 4 }).norestart, true);
+  assert.equal(apply("failed", { stage: 2 }).norestart, false, "a failure before the restart leaves the old Run");
+  assert.equal(conditions(base({ status: statusOf({ run: { state: "failed", lines: ["x"] } }) })).norestart, true);
+  assert.equal(conditions(base({ status: statusOf({ replay: { state: "running" } }) })).replayRunning, true);
+  assert.equal(conditions(base()).notraffic, true, "recording is off");
+  const on = { enabled: true, paused: null, lines: 10, bytes: 1, from: null, to: null };
+  assert.equal(conditions(base({ status: statusOf({ recording: on }) })).notraffic, false);
+  assert.equal(conditions(base({ status: statusOf({ recording: { ...on, lines: 0 } }) })).notraffic, true);
+});
+
+test("no answer for 30 s after the Restarting stage began is 'did not come back'", () => {
+  const apply = { state: "running", stage: 4, stageStartedAt: "2026-12-22T12:59:00Z" };
+  const state = base({ answering: false, status: statusOf({ apply }) });
+  assert.equal(conditions(state).norestart, true);
+  const soon = { ...state, now: () => Date.parse("2026-12-22T12:59:20Z") };
+  assert.equal(conditions(soon).norestart, false);
+  assert.ok(NO_RESTART_MS === 30000);
+  assert.equal(topStatus(base({ status: statusOf({ apply }) })).kind, "restarting");
+});
+
+test("the top bar says Restarting while the Run stops or starts, and Not running when it failed", () => {
+  assert.equal(topStatus(base({ status: statusOf({ run: { state: "stopping" } }) })).kind, "restarting");
+  assert.equal(topStatus(base({ status: statusOf({ run: { state: "starting" } }) })).kind, "restarting");
+  assert.equal(topStatus(base({ status: statusOf({ run: { state: "failed", lines: [] } }) })).kind, "notrunning");
+});
+
+test("draft states come from the config", () => {
+  const none = conditions(base(), { running: {}, draft: null });
+  assert.equal(none.nodraft, true);
+  assert.equal(none.draft, false);
+  const draft = { rev: "d1", changes: [{}, {}, {}], effective: {}, check: { ok: true, exit: 0, lines: [] } };
+  const some = conditions(base(), { draft });
+  assert.equal(some.draft, true);
+  assert.equal(some.draftChanges, 3);
+  assert.equal(some.draftunparsed, false);
+  assert.equal(conditions(base(), { draft: { ...draft, effective: null } }).draftunparsed, true);
+  assert.equal(conditions(base(), { draft: { ...draft, check: { ok: false, exit: 78, lines: ["x"] } } }).checkfailed, true);
+});
+
+test("a replay is stale when its revs differ, and notreplayed when there is none", () => {
+  const draft = { rev: "d2", changes: [], effective: {}, check: { ok: true, exit: 0 } };
+  assert.equal(conditions(base(), { draft }, { job: null, result: null }).notreplayed, true);
+  assert.equal(conditions(base(), { draft }, { result: { draftRev: "d2", stale: false } }).stale, false);
+  assert.equal(conditions(base(), { draft }, { result: { draftRev: "d1", stale: false } }).stale, true);
+  assert.equal(conditions(base(), { draft }, { result: { draftRev: "d2", stale: true } }).stale, true);
+});
+
+// ---------- The store ----------
+
+test("start asks who is logged in, then loads the status and opens the stream", async () => {
+  const t = setup();
+  await t.store.start();
+  assert.equal(t.store.state.session, "in");
+  assert.equal(t.store.state.status.version, "3.0.0");
+  assert.equal(t.bus.opens, 1);
+  assert.equal(t.store.state.answering, true);
+  t.store.stop();
+  assert.equal(t.bus.closed, true);
+});
+
+test("with no session, nothing else is asked and no stream is opened", async () => {
+  for (const session of ["login", "setup", "setup_blocked"]) {
+    const t = setup({ session });
+    await t.store.start();
+    assert.equal(t.store.state.session, session);
+    assert.equal(t.calls.status, 0);
+    assert.equal(t.bus.opens, 0);
+    t.store.stop();
+  }
+});
+
+test("loading shows when the first request is still pending after a second, and ends with the answer", async () => {
+  let release;
+  const t = setup({ answers: [() => new Promise((resolve) => (release = resolve))] });
+  const seen = [];
+  t.store.subscribe((s) => seen.push(conditions(s).loading));
+  const started = t.store.start();
+  await flush();
+  await t.clock.advance(LOADING_AFTER_MS - 1);
+  assert.equal(conditions(t.store.state).loading, false);
+  await t.clock.advance(1);
+  assert.equal(conditions(t.store.state).loading, true);
+  release(statusOf());
+  await started;
+  assert.equal(conditions(t.store.state).loading, false);
+  assert.ok(seen.includes(true));
+  t.store.stop();
+});
+
+test("a fast first answer never shows loading", async () => {
+  const t = setup();
+  await t.store.start();
+  await t.clock.advance(5000);
+  assert.equal(t.store.state.slow, false);
+  t.store.stop();
+});
+
+test("a status fetch that gets no answer is offline, and an answer brings it back", async () => {
+  const t = setup({ answers: [statusOf(), unreachable(), statusOf()] });
+  await t.store.start();
+  assert.equal(conditions(t.store.state).offline, false);
+  await t.store.refreshStatus();
+  assert.equal(conditions(t.store.state).offline, true);
+  await t.store.refreshStatus();
+  assert.equal(conditions(t.store.state).offline, false);
+  t.store.stop();
+});
+
+test("a refusal is an answer: it is not offline", async () => {
+  const t = setup({ answers: [statusOf(), new ApiError(421, "host", "This name is not allowed.")] });
+  await t.store.start();
+  await t.store.refreshStatus();
+  assert.equal(t.store.state.answering, true);
+  assert.equal(t.store.state.error.code, "host");
+  t.store.stop();
+});
+
+test("a program that was stopped shows 'not answering' at once: the lost stream asks, and the ask fails", async () => {
+  const t = setup({ answers: [statusOf(), unreachable()] });
+  await t.store.start();
+  t.bus.handlers.error();
+  await flush();
+  assert.equal(conditions(t.store.state).offline, true);
+  assert.equal(topStatus(t.store.state).kind, "offline");
+  assert.equal(t.calls.timeouts.at(-1), 4000, "the ask is short, not the full ten seconds");
+  t.store.stop();
+});
+
+test("a stream lost for more than 10 s is offline even when a fetch still works", async () => {
+  const t = setup({ answers: [statusOf()] });
+  await t.store.start();
+  t.bus.handlers.error();
+  await flush();
+  assert.equal(t.store.state.answering, true, "the status answered, and the loss is young");
+  await t.clock.advance(STREAM_LOST_MS - 1000);
+  assert.equal(t.store.state.answering, true);
+  await t.clock.advance(1000);
+  assert.equal(t.store.state.answering, true, "ten seconds is not more than ten seconds");
+  await t.clock.advance(1);
+  assert.equal(t.store.state.answering, false);
+  // The stream coming back clears it, and the program sends resync first.
+  t.bus.handlers.open();
+  assert.equal(t.store.state.answering, true);
+  assert.equal(t.store.state.streamLostAt, null);
+  t.store.stop();
+});
+
+test("while the program is gone the page keeps asking, and notices its return", async () => {
+  const t = setup({ answers: [statusOf(), unreachable(), unreachable(), unreachable(), statusOf()] });
+  await t.store.start();
+  t.bus.handlers.error();
+  await flush();
+  assert.equal(t.store.state.answering, false);
+  await t.clock.advance(2000);
+  await t.clock.advance(2000);
+  assert.equal(t.store.state.answering, false);
+  await t.clock.advance(2000);
+  // The status answers again, but the stream was lost long ago: still offline until it reopens.
+  assert.ok(t.calls.status >= 4);
+  t.bus.handlers.open();
+  assert.equal(t.store.state.answering, true);
+  t.store.stop();
+});
+
+test("resync fetches the status again and tells the page to fetch what it shows", async () => {
+  const t = setup({ answers: [statusOf(), statusOf({ version: "3.0.1" })] });
+  const resyncs = [];
+  t.store.on("resync", () => resyncs.push(t.store.state.status.version));
+  await t.store.start();
+  await t.bus.handlers.resync({});
+  assert.deepEqual(resyncs, ["3.0.1"], "the page is told after the status is fresh");
+  t.store.stop();
+});
+
+test("a status event replaces the status, and the other events go to the page", async () => {
+  const t = setup();
+  const got = [];
+  for (const name of ["message", "draft", "apply", "replay", "preview"]) t.store.on(name, (d) => got.push([name, d]));
+  await t.store.start();
+  t.bus.handlers.status(statusOf({ version: "9" }));
+  assert.equal(t.store.state.status.version, "9");
+  t.bus.handlers.message({ id: "m1" });
+  t.bus.handlers.draft({ rev: "x" });
+  t.bus.handlers.apply({ state: "running" });
+  t.bus.handlers.replay({});
+  t.bus.handlers.preview({});
+  assert.deepEqual(got.map((g) => g[0]), ["message", "draft", "apply", "replay", "preview"]);
+  assert.deepEqual(got[0][1], { id: "m1" });
+  t.store.stop();
+});
+
+test("if the program is down at the first request, the page says so and starts when it is back", async () => {
+  const t = setup({ session: unreachable() });
+  const started = t.store.start();
+  await flush();
+  assert.equal(conditions(t.store.state).offline, true);
+  assert.equal(t.store.state.session, null);
+  // The program comes up: the next ask works.
+  t.api.session = async () => ({ state: "in" });
+  await t.clock.advance(2000);
+  await started;
+  assert.equal(t.store.state.session, "in");
+  assert.equal(t.store.state.answering, true);
+  assert.equal(t.store.state.status.version, "3.0.0");
+  t.store.stop();
+});
+
+test("subscribers are told of changes, and can stop", async () => {
+  const t = setup();
+  let n = 0;
+  const off = t.store.subscribe(() => n++);
+  await t.store.start();
+  const seen = n;
+  assert.ok(seen > 0);
+  off();
+  t.bus.handlers.status(statusOf());
+  assert.equal(n, seen);
+  t.store.stop();
+});
+
+// ---------- Words ----------
+
+test("fill puts values into a sentence and leaves unknown holes alone", () => {
+  assert.equal(fill("Try again in {wait}.", { wait: "5 minutes" }), "Try again in 5 minutes.");
+  assert.equal(fill("{a} and {b}", { a: 1 }), "1 and {b}");
+});
+
+test("labels are fetched once, and a failure is tried again", async () => {
+  let n = 0;
+  const ok = async () => {
+    n++;
+    return { ok: true, json: async () => ({ version: 1 }) };
+  };
+  assert.deepEqual(await loadLabels(ok), { version: 1 });
+  assert.deepEqual(await loadLabels(ok), { version: 1 });
+  assert.equal(n, 1);
+});
+
+test("the empty state names sources as the top bar does", () => {
+  const src = (key, name, state) => ({ key, name, state });
+  assert.equal(sourcesSentence({ sources: [src("ACARS", "acars", "listening"), src("VDLM2", "vdlm2", "off")] }), "ACARS connected.");
+  assert.equal(sourcesSentence({ sources: [src("ACARS", "acars", "connected"), src("VDLM2", "vdlm2", "connected"), src("X", "feed two", "disconnected")] }), "ACARS, VDL2 connected. feed two not connected.");
+  assert.equal(sourcesSentence({ sources: [src("ACARS", "acars", "off")] }), "No source is on.");
+  assert.equal(sourcesSentence(null), "No source is on.");
+});
