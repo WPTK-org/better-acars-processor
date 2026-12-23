@@ -528,6 +528,12 @@ func TestApplyStagesEmitted(t *testing.T) {
 	events := a.e.host.ApplyEvents(t)
 	wantStatus(t, a.apply(""), http.StatusAccepted)
 	a.job()
+	// The job reads as ended just before its last event goes out, and the
+	// collector reads the stream on its own goroutine: wait for that event.
+	waitFor(t, "the last apply event", func() bool {
+		got := events()
+		return len(got) > 0 && got[len(got)-1].State != "running"
+	})
 	last := 0
 	for _, job := range events() {
 		if job.Stage != last {
