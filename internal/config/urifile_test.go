@@ -61,8 +61,10 @@ func TestURIFileIsTheFileTheProgramOpens(t *testing.T) {
 	old := core.ConfigFilePath
 	t.Cleanup(func() { core.ConfigFilePath = old })
 	core.ConfigFilePath = filepath.Join(work, "settings.yaml")
-	if err := os.MkdirAll(filepath.Join(work, "sub"), 0o700); err != nil {
-		t.Fatal(err)
+	for _, folder := range []string{"sub", RecordingFolder} {
+		if err := os.MkdirAll(filepath.Join(work, folder), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Chdir(work)
 	slash := filepath.ToSlash(other)
@@ -101,6 +103,13 @@ func TestURIFileIsTheFileTheProgramOpens(t *testing.T) {
 		"NUL, then a slash":        "file:sub/%00/x.db",
 		"escape of a question":     "file:esc7%3Fx.db",
 		"escape of a hash":         "file:esc8%23x.db",
+		"own file, escaped":        "file:%73ettings.yaml",
+		"own file, escaped, NUL":   "file:%73ettings.yaml%00.x",
+		"own file, bad escape":     "file:%2ebap-probe-x%zz",
+		"own file, escape, query":  "file:.bap-probe-%31?mode=rwc",
+		"own file in a folder":     "file:recording/x%2Edb",
+		"own file, three slashes":  "file:///" + filepath.ToSlash(filepath.Join(work, "settings.draft.yaml")),
+		"own file, slashes":        "file:////" + strings.TrimPrefix(filepath.ToSlash(filepath.Join(work, "settings.previous.yaml")), "/"),
 		"upper case host":          "file://LOCALHOST/" + rooted + "/abs8.db",
 		"cut escape":               "file:cut%4",
 		"query":                    "file:query.db?cache=shared",
@@ -144,9 +153,17 @@ func TestURIFileIsTheFileTheProgramOpens(t *testing.T) {
 				places = placesOf(work, named)
 			}
 			t.Logf("%q: opens %v (error %v); uriFile says %q, which is %v", value, relativeTo(work, other, made), openErr, named, relativeTo(work, other, places))
+			own := ownFilesOf(work)
 			for _, file := range made {
-				if !slices.ContainsFunc(places, func(p string) bool { return sameName(p, file) }) {
+				// A name that is not judged (a drive on a system without drives)
+				// is no file of the folder the test looks in; the others are the file.
+				if plainLocalPath(named) && !slices.ContainsFunc(places, func(p string) bool { return sameName(p, file) }) {
 					t.Errorf("%q opens %s, and uriFile says %q", value, file, named)
+				}
+				// And whatever is opened, if it is one of the program's own files
+				// the check says so.
+				if own.holds(file) && !own.names(work, named) {
+					t.Errorf("%q opens the own file %s, and the check does not refuse it", value, file)
 				}
 			}
 		})
