@@ -202,7 +202,7 @@ func (h *Host) startJob(req jobRequest) (ApplyJob, *jobRefusal) {
 			return refuse(http.StatusConflict, "readonly", map[string]any{"reason": reason})
 		}
 	}
-	running, _ := h.runningConfig()
+	running, _, gen := h.runningConfig()
 	f := &h.files
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -213,12 +213,12 @@ func (h *Host) startJob(req jobRequest) (ApplyJob, *jobRefusal) {
 	changes := 0
 	switch req.kind {
 	case JobApply:
-		h.load(running)
+		h.load(running, gen)
 		if f.data == nil {
 			return refuse(http.StatusNotFound, "no_draft", nil)
 		}
 		if req.rev != revOf(f.data) {
-			return refuse(http.StatusConflict, "rev", map[string]any{"draft": h.draftView(running)})
+			return refuse(http.StatusConflict, "rev", map[string]any{"draft": h.draftView(running, gen)})
 		}
 		if !req.overwrite && changedOnDisk(core.ConfigFilePath, running) {
 			disk, _ := os.ReadFile(core.ConfigFilePath)

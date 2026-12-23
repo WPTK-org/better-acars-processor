@@ -2,12 +2,17 @@ package config
 
 import (
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"unicode"
 
+	"gomodules.xyz/envsubst"
 	"gopkg.in/yaml.v3"
 )
 
@@ -51,13 +56,27 @@ func pathText(path []any) string {
 	return b.String()
 }
 
-// windowsRooted tells whether p starts at a drive or a share, which is outside
-// any folder on a machine that has none.
-func windowsRooted(p string) bool {
-	if len(p) >= 2 && p[1] == ':' && unicode.IsLetter(rune(p[0])) {
-		return true
+// plainLocalPath tells whether p can name a file on one of this machine's own
+// disks: it names no share, device or other volume. Such a name is refused on
+// every system and before any call that touches the file system, because opening
+// a share makes Windows sign in to the server it names.
+func plainLocalPath(p string) bool {
+	sep := func(c byte) bool { return c == '/' || c == '\\' }
+	switch {
+	case p == "" || strings.ContainsRune(p, 0):
+		return false
+	case len(p) >= 2 && sep(p[0]) && (sep(p[1]) || p[1] == '?' || p[1] == '.'):
+		// \\server\share, //server/share, \\?\, \\.\ and \??\.
+		return false
+	case len(p) >= 2 && p[1] == ':':
+		// A drive is a place on Windows only, and only with a path after it.
+		if runtime.GOOS != "windows" || !unicode.IsLetter(rune(p[0])) || len(p) < 3 || !sep(p[2]) {
+			return false
+		}
+		p = p[2:]
 	}
-	return strings.HasPrefix(p, `\\`)
+	// A colon anywhere else names a stream or a device on Windows.
+	return runtime.GOOS != "windows" || !strings.Contains(p, ":")
 }
 
 // absolute is where p is, relative to dir. ok is false for a path that cannot be
@@ -65,8 +84,6 @@ func windowsRooted(p string) bool {
 func absolute(dir, p string) (string, bool) {
 	switch {
 	case p == "" || strings.ContainsRune(p, 0):
-		return "", false
-	case windowsRooted(p) && runtime.GOOS != "windows":
 		return "", false
 	case filepath.IsAbs(p):
 	case p[0] == '/' || p[0] == '\\':
@@ -81,23 +98,41 @@ func absolute(dir, p string) (string, bool) {
 // resolved is p with every symbolic link in it followed, as far as it exists. What
 // does not exist yet is added back as written, so a file that is about to be
 // made is placed by where its folder really is.
-func resolved(p string) string {
+//
+// ok is false for a link that leads to a share or a device.
+func resolved(p string) (path string, ok bool) {
 	var rest []string
-	for {
-		if real, err := filepath.EvalSymlinks(p); err == nil {
+	for hops := 0; ; {
+		if real, err := evalSymlinks(p); err == nil {
 			for i := len(rest) - 1; i >= 0; i-- {
 				real = filepath.Join(real, rest[i])
 			}
-			return real
+			return real, true
+		}
+		if info, err := os.Lstat(p); err == nil && info.Mode()&fs.ModeSymlink != 0 && hops < 40 {
+			// A link that leads nowhere yet: the file is made where it points.
+			to, err := os.Readlink(p)
+			if err != nil || !plainLocalPath(to) {
+				return "", false
+			}
+			if !filepath.IsAbs(to) {
+				to = filepath.Join(filepath.Dir(p), to)
+			}
+			p, hops = to, hops+1
+			continue
 		}
 		parent := filepath.Dir(p)
 		if parent == p {
-			return p
+			return p, true
 		}
 		rest = append(rest, filepath.Base(p))
 		p = parent
 	}
 }
+
+// evalSymlinks is what follows links; a test replaces it to see that a name that
+// is refused never reaches it.
+var evalSymlinks = filepath.EvalSymlinks
 
 func within(root, p string) bool {
 	rel, err := filepath.Rel(root, p)
@@ -106,31 +141,80 @@ func within(root, p string) bool {
 
 // inside tells whether the file p names is in one of the folders.
 func (c Confinement) inside(p string, folders ...string) bool {
+	if !plainLocalPath(p) {
+		return false
+	}
 	abs, ok := absolute(c.Dir, p)
 	if !ok {
 		return false
 	}
-	target := resolved(abs)
+	target, ok := resolved(abs)
+	if !ok {
+		return false
+	}
 	for _, folder := range folders {
-		if root, ok := absolute(c.Dir, folder); ok && within(resolved(root), target) {
+		root, ok := absolute(c.Dir, folder)
+		if !ok {
+			continue
+		}
+		if real, ok := resolved(root); ok && within(real, target) {
 			return true
 		}
 	}
 	return false
 }
 
-// checkValue says whether a value the API writes into a place of this kind may
-// stand. A file: secret is in the config folder or in /run/secrets; a path
-// setting is in the config folder.
-func (c Confinement) checkValue(value string, secret, path bool) bool {
-	if c.Held[value] || strings.Contains(value, "${") {
+// settingOf names the setting a config path leads to, whatever list item it is
+// in and in whatever case it is written: Steps[].Send.JSONLines.Path.
+func settingOf(path []any) string {
+	var b strings.Builder
+	for _, part := range path {
+		if _, ok := part.(int); ok {
+			b.WriteString("[]")
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteByte('.')
+		}
+		b.WriteString(strings.ToLower(fmt.Sprint(part)))
+	}
+	return b.String()
+}
+
+// heldKey is how Held names a value of a setting: the running file may repeat
+// the value it has where it has it, and nowhere else.
+func heldKey(path []any, value string) string { return settingOf(path) + "=" + value }
+
+// expanded is what the loader reads value as: with the environment variables in
+// it worked out, as the whole file is before it is read. ok is false for a
+// reference that cannot be worked out.
+func expanded(value string) (text string, ok bool) {
+	if !strings.Contains(value, "$") {
+		return value, true
+	}
+	text, err := envsubst.EvalEnv(value)
+	return text, err == nil
+}
+
+// checkValue says whether a value the API writes at path, into a place of this
+// kind, may stand. A file: secret is in the config folder or in /run/secrets; a
+// path setting is in the config folder. A reference is judged by what it stands
+// for, as the loader would read it.
+func (c Confinement) checkValue(value string, secret, path bool, at []any) bool {
+	if c.Held[heldKey(at, value)] {
 		return true
 	}
-	if file, ok := strings.CutPrefix(value, secretFilePrefix); ok && secret && file != "" {
-		return c.inside(file, c.Dir, secretsFolder)
-	}
-	if path && value != "" {
-		return c.inside(value, c.Dir)
+	text, ok := expanded(value)
+	switch file, isFile := strings.CutPrefix(text, secretFilePrefix); {
+	case secret && !ok:
+		// A reference that cannot be worked out is read as a file or not at all.
+		return !strings.HasPrefix(value, secretFilePrefix)
+	case secret && isFile:
+		return file == "" || c.inside(file, c.Dir, secretsFolder)
+	case path && !ok:
+		return value == ""
+	case path:
+		return text == "" || c.inside(text, c.Dir)
 	}
 	return true
 }
@@ -248,9 +332,41 @@ func (c Confinement) checkNode(n *yaml.Node, pl place, pos []any, index int) err
 			if !at.secret {
 				return &OpError{Index: index, Message: fmt.Sprintf("%s is not a secret, so there is nothing to keep", pathText(where))}
 			}
-		case s.ShortTag() == "!!str" && at.known && !c.checkValue(s.Value, at.secret, at.path):
+		case s.ShortTag() == "!!str" && at.known && !c.checkValue(s.Value, at.secret, at.path, where):
 			return &OutsideError{Index: index, Path: where}
 		}
 		return nil
 	})
+}
+
+// envReference matches the name of an environment variable a text refers to.
+var envReference = regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)`)
+
+// HideExpanded writes what an environment variable stands for, in lines that
+// quote the config data, as the reference that names it. The check of a draft
+// quotes what it was given, and a session is not to read the environment
+// through it.
+func HideExpanded(data []byte, lines []string) []string {
+	type pair struct{ value, ref string }
+	var pairs []pair
+	seen := map[string]bool{}
+	for _, m := range envReference.FindAllSubmatch(data, -1) {
+		name := string(m[1])
+		if value := os.Getenv(name); value != "" && !seen[name] {
+			seen[name] = true
+			pairs = append(pairs, pair{value, "${" + name + "}"})
+		}
+	}
+	if len(pairs) == 0 {
+		return lines
+	}
+	slices.SortFunc(pairs, func(a, b pair) int { return len(b.value) - len(a.value) })
+	out := make([]string, len(lines))
+	for i, line := range lines {
+		for _, p := range pairs {
+			line = strings.ReplaceAll(line, p.value, p.ref)
+		}
+		out[i] = line
+	}
+	return out
 }

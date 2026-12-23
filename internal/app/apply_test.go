@@ -145,13 +145,6 @@ func TestApplyCheckFailedTouchesNothing(t *testing.T) {
 	}
 }
 
-func toStrings(v []any) (out []string) {
-	for _, s := range v {
-		out = append(out, s.(string))
-	}
-	return out
-}
-
 // Apply keeps what it replaces in config.previous.yaml, puts the draft in its
 // place, removes the draft and restarts the run on it.
 func TestApplyKeepsPrevious(t *testing.T) {

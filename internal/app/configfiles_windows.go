@@ -35,7 +35,7 @@ func windowsUsersCanRead(dir string) bool {
 		if windows.GetAce(dacl, i, &ace) != nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
 			continue
 		}
-		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart)) //nolint:gosec // G103: the SID is the bytes after the ACE header, and the windows package has no accessor for it
 		for _, other := range others {
 			if sid.Equals(other) && uint32(ace.Mask)&reads != 0 {
 				return true

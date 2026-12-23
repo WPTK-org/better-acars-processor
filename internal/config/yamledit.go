@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"reflect"
 	"regexp"
 	"slices"
@@ -83,6 +84,14 @@ type editor struct {
 	index  int
 	// budget is what copying nodes may still use.
 	budget int
+	// fresh is the scalars a client wrote in this request, as against those the
+	// file had; kept is the secrets restored from the file for a marker.
+	fresh map[*yaml.Node]bool
+	kept  map[*yaml.Node]bool
+	// before are the objects that have a destination, as the draft and the running
+	// config had them; moved is where each object's destination first changed.
+	before [2]map[string]*sentObject
+	moved  map[string]int
 }
 
 // ApplyOps does ops on the draft, or on the running config when there is no
@@ -97,9 +106,13 @@ func ApplyOps(running, draft []byte, table *StepTable, ops []Op, dir string) (*E
 	if draft != nil {
 		base = draft
 	}
-	e := &editor{budget: treeBudget, conf: Confinement{Dir: dir, Held: heldValues(running)}}
+	// The text is worked on with plain line ends, and written with the file's own.
+	crlf := bytes.Contains(base, []byte("\r\n"))
+	text := string(bytes.ReplaceAll(base, []byte("\r\n"), []byte("\n")))
+	e := &editor{budget: treeBudget, fresh: map[*yaml.Node]bool{}, kept: map[*yaml.Node]bool{}, moved: map[string]int{}}
+	e.conf = Confinement{Dir: dir, Held: heldValues(running)}
 	var err error
-	if e.doc, err = parseForEdit(base); err != nil {
+	if e.doc, err = parseForEdit([]byte(text)); err != nil {
 		return nil, &OpError{Message: err.Error()}
 	}
 	runDoc, err := parseForEdit(running)
@@ -117,16 +130,23 @@ func ApplyOps(running, draft []byte, table *StepTable, ops []Op, dir string) (*E
 		table = RebuildStepTable(runSteps, steps)
 	}
 	e.table = table.Clone()
+	orig := map[*yaml.Node]*yaml.Node{}
+	was := pristine(e.doc, orig)
+	e.before = [2]map[string]*sentObject{sendObjects(was, tableIDs(table)), sendObjects(runDoc, tableIDs(NewStepTable(len(runSteps))))}
 	for i, op := range ops {
 		e.index = i
 		if err := e.apply(op); err != nil {
 			return nil, err
 		}
+		e.noteDestinations()
 	}
 	if err := e.fixAliasOrder(); err != nil {
 		return nil, err
 	}
-	data, err := marshalDoc(e.doc, bytes.Contains(base, []byte("\r\n")))
+	if err := e.checkDestinations(); err != nil {
+		return nil, err
+	}
+	data, err := e.write(text, was, orig, crlf)
 	if err != nil {
 		return nil, &OpError{Index: len(ops), Message: "the draft cannot be written"}
 	}
@@ -136,23 +156,103 @@ func ApplyOps(running, draft []byte, table *StepTable, ops []Op, dir string) (*E
 	return &Edit{Data: data, Table: e.table, SameAsRunning: Equivalent(running, data)}, nil
 }
 
+// write is the text of the edited tree: the text it was read from, changed where
+// the edit is. When that text cannot be followed, or does not mean what the
+// tree does, the tree is written out whole.
+func (e *editor) write(text string, was *yaml.Node, orig map[*yaml.Node]*yaml.Node, crlf bool) ([]byte, error) {
+	whole, err := marshalDoc(e.doc, false)
+	if err != nil {
+		return nil, err
+	}
+	out := whole
+	if spliced, ok := splice(text, was, e.doc, orig); ok && sameMeaning([]byte(spliced), whole) {
+		out = []byte(spliced)
+	}
+	if crlf {
+		out = bytes.ReplaceAll(out, []byte("\n"), []byte("\r\n"))
+	}
+	return out, nil
+}
+
+// tableIDs are the ids of the steps of a table, in order.
+func tableIDs(t *StepTable) []string {
+	ids := make([]string, len(t.Steps))
+	for i, s := range t.Steps {
+		ids[i] = s.ID
+	}
+	return ids
+}
+
+// objectChanged tells whether o sends somewhere that neither the draft nor the
+// running config had it send to.
+func (e *editor) objectChanged(name string, o *sentObject) bool {
+	for _, before := range e.before {
+		if was, ok := before[name]; ok && sameDest(was, o) {
+			return false
+		}
+	}
+	return e.before[0][name] != nil || e.before[1][name] != nil
+}
+
+// noteDestinations remembers the op at which an object's destination changed.
+func (e *editor) noteDestinations() {
+	for name, o := range sendObjects(e.doc, tableIDs(e.table)) {
+		if _, seen := e.moved[name]; !seen && e.objectChanged(name, o) {
+			e.moved[name] = e.index
+		}
+	}
+}
+
+// checkDestinations refuses the request when an object sends somewhere new and
+// holds a secret that the request did not write: the secret is entered again.
+func (e *editor) checkDestinations() error {
+	var paths [][]any
+	index := -1
+	for name, o := range sendObjects(e.doc, tableIDs(e.table)) {
+		at, seen := e.moved[name]
+		if !seen || !e.objectChanged(name, o) {
+			continue
+		}
+		for _, s := range o.secrets {
+			if e.fresh[s.node] {
+				continue
+			}
+			if index < 0 || at < index {
+				index = at
+			}
+			paths = append(paths, s.path)
+		}
+	}
+	if index < 0 {
+		return nil
+	}
+	slices.SortFunc(paths, func(a, b []any) int { return strings.Compare(pathText(a), pathText(b)) })
+	return &SecretNeededError{Index: index, Paths: paths}
+}
+
 // heldValues are the values of the running config that a write is checked
-// against: a value the file already has is left alone.
+// against: a value the file already has is left alone, in the setting it is in.
 func heldValues(running []byte) map[string]bool {
 	held := map[string]bool{}
-	var collect func(n *yaml.Node)
-	collect = func(n *yaml.Node) {
+	var collect func(n *yaml.Node, path []any)
+	collect = func(n *yaml.Node, path []any) {
 		if n == nil {
 			return
 		}
-		if n.Kind == yaml.ScalarNode {
-			held[n.Value] = true
-		}
-		for _, child := range n.Content {
-			collect(child)
+		switch n.Kind {
+		case yaml.ScalarNode:
+			held[heldKey(path, n.Value)] = true
+		case yaml.MappingNode:
+			for i := 0; i+1 < len(n.Content); i += 2 {
+				collect(n.Content[i+1], append(slicesClip(path), n.Content[i].Value))
+			}
+		case yaml.SequenceNode:
+			for i, child := range n.Content {
+				collect(child, append(slicesClip(path), i))
+			}
 		}
 	}
-	collect(expandedRoot(running, false))
+	collect(expandedRoot(running, false), nil)
 	return held
 }
 
@@ -204,12 +304,9 @@ func errorLine(err error) int {
 	return 0
 }
 
-// marshalDoc writes the tree with two spaces of indent, and the line ends the
-// file had.
-//
-// shortcut: the encoder keeps comments but not blank lines, and writes block
-// lists with the dash indented; upgrade if a layout-preserving YAML library is
-// ever wanted.
+// marshalDoc writes the whole tree with two spaces of indent. It is what the
+// edit falls back to when the text it came from cannot be followed; the usual
+// way to write an edit is splice, which keeps what was not edited as it was.
 func marshalDoc(doc *yaml.Node, crlf bool) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
@@ -227,14 +324,40 @@ func marshalDoc(doc *yaml.Node, crlf bool) ([]byte, error) {
 	return out, nil
 }
 
-// Equivalent tells whether two config texts mean the same: comments, layout
+// sameMeaning tells whether two config texts mean the same: comments, layout
 // and the order of keys do not count.
-func Equivalent(a, b []byte) bool {
+func sameMeaning(a, b []byte) bool {
 	var x, y any
 	if yaml.Unmarshal(a, &x) != nil || yaml.Unmarshal(b, &y) != nil {
 		return bytes.Equal(a, b)
 	}
 	return reflect.DeepEqual(x, y)
+}
+
+// Equivalent tells whether two config texts are the same file apart from its
+// layout: the same values and the same comments. A change of a comment alone is
+// a change.
+func Equivalent(a, b []byte) bool {
+	unix := func(text []byte) []byte { return bytes.ReplaceAll(text, []byte("\r\n"), []byte("\n")) }
+	x, errX := parseForEdit(unix(a))
+	y, errY := parseForEdit(unix(b))
+	if errX != nil || errY != nil {
+		return bytes.Equal(a, b)
+	}
+	return sameNodes(x, y)
+}
+
+func sameNodes(a, b *yaml.Node) bool {
+	if a.Kind != b.Kind || a.Value != b.Value || a.ShortTag() != b.ShortTag() || a.Anchor != b.Anchor ||
+		a.HeadComment != b.HeadComment || a.LineComment != b.LineComment || a.FootComment != b.FootComment || len(a.Content) != len(b.Content) {
+		return false
+	}
+	for i := range a.Content {
+		if !sameNodes(a.Content[i], b.Content[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // StepNodes are the steps of the config in data, as written. A file that does
@@ -388,6 +511,9 @@ func (e *editor) copyNode(n *yaml.Node) (*yaml.Node, error) {
 	}
 	c := *n
 	c.Anchor = ""
+	if e.fresh[n] {
+		e.fresh[&c] = true
+	}
 	c.Content = make([]*yaml.Node, len(n.Content))
 	for i, child := range n.Content {
 		var err error
@@ -500,6 +626,10 @@ func (e *editor) slot(path []any, create bool) (**yaml.Node, error) {
 				return nil, err
 			}
 		}
+		if node.Kind == yaml.ScalarNode && node.ShortTag() == "!!null" && !create {
+			// Nothing is there, so nothing is below it either.
+			return nil, nil
+		}
 		if node.Kind == yaml.ScalarNode && node.ShortTag() == "!!null" && create {
 			// Nothing there yet: it becomes what the path needs.
 			if _, isKey := part.(string); isKey {
@@ -568,6 +698,10 @@ func jsonNode(v any) (*yaml.Node, error) {
 		}
 		slices.Sort(keys)
 		for _, k := range keys {
+			if k == "<<" {
+				// The encoder would write it as a merge, which brings in keys the checks do not see.
+				return nil, errors.New("a key cannot be called <<")
+			}
 			value, err := jsonNode(v[k])
 			if err != nil {
 				return nil, err
@@ -586,14 +720,22 @@ func jsonNode(v any) (*yaml.Node, error) {
 		}
 		return n, nil
 	case json.Number:
-		if i, err := v.Int64(); err == nil {
-			return jsonNode(i)
+		// The number is written as it was sent, so that none of its digits are lost.
+		text := v.String()
+		if _, err := strconv.ParseInt(text, 10, 64); err == nil {
+			return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: text}, nil
 		}
-		f, err := v.Float64()
-		if err != nil {
-			return nil, errors.New("a number is not a number")
+		if _, err := strconv.ParseUint(text, 10, 64); err == nil {
+			return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: text}, nil
 		}
-		return jsonNode(f)
+		f, err := strconv.ParseFloat(text, 64)
+		if err != nil || math.IsInf(f, 0) || math.IsNaN(f) {
+			return nil, errors.New("a number is not a number the config can hold")
+		}
+		if strings.ContainsAny(text, ".eE") {
+			return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!float", Value: text}, nil
+		}
+		return nil, errors.New("a whole number is too large for the config")
 	case nil, bool, string, int, int64, float64:
 		var n yaml.Node
 		if err := n.Encode(v); err != nil {
@@ -605,7 +747,8 @@ func jsonNode(v any) (*yaml.Node, error) {
 }
 
 // checkWrite checks a value an op is about to write at path, and makes the
-// secrets it keeps. old is what is there now.
+// secrets it keeps. old is what is there now. What the value holds is marked as
+// written by the client, but the secrets it keeps.
 func (e *editor) checkWrite(val *yaml.Node, path []any, old *yaml.Node) error {
 	pl, err := placeOf(path)
 	if err != nil {
@@ -621,7 +764,21 @@ func (e *editor) checkNode(val *yaml.Node, pl place, path []any, old *yaml.Node)
 	if err := e.conf.checkNode(val, pl, path, e.index); err != nil {
 		return err
 	}
-	return e.restoreKept(val, old, path)
+	if err := e.restoreKept(val, old, path); err != nil {
+		return err
+	}
+	e.markFresh(val)
+	return nil
+}
+
+// markFresh notes that the scalars under n were written by the client.
+func (e *editor) markFresh(n *yaml.Node) {
+	if n.Kind == yaml.ScalarNode && !e.kept[n] {
+		e.fresh[n] = true
+	}
+	for _, child := range n.Content {
+		e.markFresh(child)
+	}
 }
 
 // restoreKept puts the secret that is in old in place of every kept marker in n.
@@ -634,13 +791,14 @@ func (e *editor) restoreKept(n, old *yaml.Node, path []any) error {
 		if n.Tag != keptTag {
 			return nil
 		}
-		if old == nil || old.Kind != yaml.ScalarNode || old.Tag == keptTag {
-			return e.fail("%s has no secret to keep", pathText(path))
+		if old == nil || old.Kind != yaml.ScalarNode || !literal(old) {
+			return &SecretNeededError{Index: e.index, Paths: [][]any{slicesClip(path)}}
 		}
 		comments := *n
 		*n = *old
 		n.Anchor = ""
 		n.HeadComment, n.LineComment, n.FootComment = comments.HeadComment, comments.LineComment, comments.FootComment
+		e.kept[n] = true
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			if err := e.restoreKept(n.Content[i+1], child(old, n.Content[i].Value), append(slicesClip(path), n.Content[i].Value)); err != nil {
@@ -662,15 +820,25 @@ func (e *editor) restoreKept(n, old *yaml.Node, path []any) error {
 }
 
 // put makes val the node in the slot. A scalar over a scalar is changed where
-// it stands, so that its comments stay.
-func put(at **yaml.Node, val *yaml.Node) {
+// it stands, so that its comments and the way it is written stay; one that is
+// not changed is left alone. written is false for a value that is not the
+// client's, as one put back from the running config.
+func (e *editor) put(at **yaml.Node, val *yaml.Node, written bool) {
 	old := *at
 	if old == nil {
 		*at = val
 		return
 	}
 	if old.Kind == yaml.ScalarNode && val.Kind == yaml.ScalarNode {
-		old.Tag, old.Value, old.Style = val.Tag, val.Value, val.Style
+		if old.Value != val.Value || old.ShortTag() != val.ShortTag() {
+			old.Tag, old.Value, old.Style = val.Tag, val.Value, val.Style
+		}
+		switch {
+		case !written:
+			delete(e.fresh, old)
+		case !e.kept[val]:
+			e.fresh[old] = true
+		}
 		return
 	}
 	if val.HeadComment == "" {
@@ -707,7 +875,7 @@ func (e *editor) set(op Op) error {
 	if err := e.checkWrite(val, path, *at); err != nil {
 		return err
 	}
-	put(at, val)
+	e.put(at, val, true)
 	return nil
 }
 
@@ -793,6 +961,9 @@ func (e *editor) revert(op Op) error {
 		return err
 	}
 	if want == nil {
+		if _, isItem := path[len(path)-1].(int); isItem {
+			return e.fail("%s is not in the running config, so there is nothing to put back", pathText(path))
+		}
 		return e.unset(Op{Op: "unset", Path: path})
 	}
 	val, err := e.copyNode(want)
@@ -803,7 +974,7 @@ func (e *editor) revert(op Op) error {
 	if err != nil {
 		return err
 	}
-	put(at, val)
+	e.put(at, val, false)
 	return nil
 }
 
@@ -1025,6 +1196,7 @@ func (e *editor) setStepYAML(index int, text string) error {
 	if index < 0 || index >= len(list.Content) {
 		return e.fail("there are %d steps, so there is no step %d", len(list.Content), index)
 	}
+	text = strings.ReplaceAll(text, "\r\n", "\n")
 	var doc yaml.Node
 	dec := yaml.NewDecoder(strings.NewReader(text))
 	if err := dec.Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
@@ -1038,7 +1210,7 @@ func (e *editor) setStepYAML(index int, text string) error {
 		step = doc.Content[0]
 		step.HeadComment = doc.HeadComment + step.HeadComment
 	}
-	if err := refuseAnchors(step, e.index); err != nil {
+	if err := refuseUnsafe(step, e.index); err != nil {
 		return err
 	}
 	if step.Kind != yaml.MappingNode {
@@ -1048,36 +1220,145 @@ func (e *editor) setStepYAML(index int, text string) error {
 	if err := dec.Decode(&next); !errors.Is(err, io.EOF) {
 		return &YAMLError{Index: e.index, Line: next.Line, Message: "a step is one YAML document"}
 	}
+	// What a page was served of the step is not the file's text, so saving it
+	// unchanged writes nothing.
+	if served, ok := e.servedStep(index); ok && strings.TrimSpace(served) == strings.TrimSpace(text) {
+		return nil
+	}
 	at := &list.Content[index]
+	old := *at
+	for old.Kind == yaml.AliasNode {
+		old = old.Alias
+	}
+	e.restoreComments(step, old)
 	if (*at).Anchor != "" {
 		if err := e.freeAnchor(*at); err != nil {
 			return err
 		}
-	}
-	old := *at
-	for old.Kind == yaml.AliasNode {
-		old = old.Alias
 	}
 	path := []any{"Steps", index}
 	if err := e.checkNode(step, place{t: reflect.TypeFor[ProcessingStep](), known: true}, path, old); err != nil {
 		return err
 	}
 	step.Anchor = ""
-	put(at, step)
+	e.put(at, step, true)
 	return nil
 }
 
-// refuseAnchors says what is wrong with an anchor or an alias in client YAML,
-// which has nothing to refer to.
-func refuseAnchors(n *yaml.Node, index int) error {
+// servedStep is the YAML a page is shown for the step at index as it is now.
+func (e *editor) servedStep(index int) (string, bool) {
+	data, err := marshalDoc(e.doc, false)
+	if err != nil {
+		return "", false
+	}
+	root := maskedRoot(data)
+	if root == nil {
+		return "", false
+	}
+	texts := stepTexts(root)
+	if index >= len(texts) {
+		return "", false
+	}
+	return strings.ReplaceAll(texts[index], "\r\n", "\n"), true
+}
+
+// secretGroup is a comment line that names a secret setting with a value, and
+// the lines under it that belong to the value.
+type secretGroup struct {
+	name  string
+	lines []string
+}
+
+// secretLine says the name of the secret setting a comment line holds a value
+// of, and the value.
+func secretLine(line string) (name, value string, ok bool) {
+	m := secretNames().FindStringSubmatchIndex(line)
+	if m == nil {
+		return "", "", false
+	}
+	name = strings.Trim(strings.TrimRight(strings.TrimSpace(line[m[4]:m[5]]), ":"), `"' `)
+	return strings.ToLower(name), strings.TrimSpace(line[m[6]:m[7]]), true
+}
+
+// eachComment calls visit with every comment under n, in the order they are written.
+func eachComment(n *yaml.Node, visit func(text *string)) {
+	visit(&n.HeadComment)
+	visit(&n.LineComment)
+	for _, child := range n.Content {
+		eachComment(child, visit)
+	}
+	visit(&n.FootComment)
+}
+
+// restoreComments puts back what the file says in the comment lines of step
+// that the page was served as !kept, each from the line of the same setting, in
+// the same order, in the old step. One that has no line to come from is left as
+// given.
+func (e *editor) restoreComments(step, old *yaml.Node) {
+	budget := treeBudget
+	expanded := expandAliases(old, &budget, true)
+	if expanded == nil {
+		return
+	}
+	(&keyCheck{misplaced: map[*yaml.Node]misplacedKey{}}).resolve(expanded)
+	queue := map[string][]secretGroup{}
+	eachComment(expanded, func(text *string) {
+		lines := strings.Split(*text, "\n")
+		for i := 0; i < len(lines); i++ {
+			name, _, ok := secretLine(lines[i])
+			if !ok {
+				continue
+			}
+			group := secretGroup{name: name, lines: []string{lines[i]}}
+			for i+1 < len(lines) && commentIndent(lines[i+1]) > commentIndent(lines[i]) && strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(lines[i+1]), "#")) != "" {
+				i++
+				group.lines = append(group.lines, lines[i])
+			}
+			queue[name] = append(queue[name], group)
+		}
+	})
+	eachComment(step, func(text *string) {
+		if *text == "" {
+			return
+		}
+		lines := strings.Split(*text, "\n")
+		var out []string
+		for i := 0; i < len(lines); i++ {
+			name, value, ok := secretLine(lines[i])
+			if !ok || value != keptTag || len(queue[name]) == 0 {
+				out = append(out, lines[i])
+				continue
+			}
+			out = append(out, queue[name][0].lines...)
+			queue[name] = queue[name][1:]
+			for i+1 < len(lines) && strings.TrimSpace(lines[i+1]) == "#"+keptTag {
+				i++
+			}
+		}
+		*text = strings.Join(out, "\n")
+	})
+}
+
+// refuseUnsafe says what is wrong with YAML a client wrote that has an anchor,
+// an alias, a merge key or a tag of a kind that is not text, a number or a list
+// or map: the first has nothing to refer to, the others make a value that is
+// not what the check of it reads (a !!binary that decodes to a path, a merge
+// that brings in a path from elsewhere).
+func refuseUnsafe(n *yaml.Node, index int) error {
 	switch {
 	case n.Kind == yaml.AliasNode:
 		return &YAMLError{Index: index, Line: n.Line, Message: "an alias is not accepted: write the value out"}
 	case n.Anchor != "":
 		return &YAMLError{Index: index, Line: n.Line, Message: "an anchor is not accepted"}
+	case n.Kind == yaml.ScalarNode && n.Value == "<<" && n.ShortTag() == "!!merge":
+		return &YAMLError{Index: index, Line: n.Line, Message: "a merge key is not accepted: write the keys out"}
+	case n.Kind == yaml.ScalarNode && n.Tag != keptTag && !plainTags[n.ShortTag()]:
+		return &YAMLError{Index: index, Line: n.Line, Message: "the tag " + n.Tag + " is not accepted: a value is text, a number or yes or no"}
+	case n.Kind == yaml.MappingNode && n.ShortTag() != "!!map", n.Kind == yaml.SequenceNode && n.ShortTag() != "!!seq":
+		return &YAMLError{Index: index, Line: n.Line, Message: "the tag " + n.Tag + " is not accepted"}
 	}
 	for _, c := range n.Content {
-		if err := refuseAnchors(c, index); err != nil {
+		if err := refuseUnsafe(c, index); err != nil {
 			return err
 		}
 	}

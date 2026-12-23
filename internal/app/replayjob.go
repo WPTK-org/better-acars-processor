@@ -203,8 +203,8 @@ func stepCount(data []byte) int { return len(config.StepNodes(data)) }
 
 // inputsLocked reads the configs, the running one being running with revision
 // rev. The caller holds the draft's lock.
-func (h *Host) inputsLocked(running []byte, rev string) replayInputs {
-	h.load(running)
+func (h *Host) inputsLocked(running []byte, rev string, gen uint64) replayInputs {
+	h.load(running, gen)
 	in := replayInputs{dir: filepath.Dir(core.ConfigFilePath), running: running, runningRev: rev, runningIDs: StepIDs(stepCount(running))}
 	if f := &h.files; f.data != nil {
 		in.draft, in.draftRev = slices.Clone(f.data), revOf(f.data)
@@ -223,11 +223,11 @@ func (h *Host) inputsLocked(running []byte, rev string) replayInputs {
 // currentRevs are the revisions of the running config and the draft now: the
 // draft's is empty when there is none.
 func (h *Host) currentRevs() (running, draft string) {
-	data, rev := h.runningConfig()
+	data, rev, gen := h.runningConfig()
 	f := &h.files
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	in := h.inputsLocked(data, rev)
+	in := h.inputsLocked(data, rev, gen)
 	return in.runningRev, in.draftRev
 }
 
@@ -239,10 +239,10 @@ func (h *Host) startReplay(rng recRange) (ReplayJob, *jobRefusal) {
 	if !hasRecording(dir) {
 		return h.replayRefuse(http.StatusNotFound, "no_recording", nil)
 	}
-	data, rev := h.runningConfig()
+	data, rev, gen := h.runningConfig()
 	f := &h.files
 	f.mu.Lock()
-	in := h.inputsLocked(data, rev)
+	in := h.inputsLocked(data, rev, gen)
 	s := &h.jobs
 	s.mu.Lock()
 	if s.busy {
@@ -898,10 +898,10 @@ func (h *Host) previewResult(gen int, state, reason string, sides map[int64]Draf
 // the preview was asked for.
 func (h *Host) runPreview(gen int) {
 	p := &h.preview
-	data, rev := h.runningConfig()
+	data, rev, cfgGen := h.runningConfig()
 	f := &h.files
 	f.mu.Lock()
-	in := h.inputsLocked(data, rev)
+	in := h.inputsLocked(data, rev, cfgGen)
 	f.mu.Unlock()
 	p.mu.Lock()
 	if p.gen != gen || p.status == nil || in.draft == nil || in.draftRev != p.status.DraftRev {
