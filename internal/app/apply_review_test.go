@@ -37,12 +37,14 @@ func (a *applyEnv) noCanary(what string, job map[string]any) {
 // start that fails.
 func TestJobLinesHideEnvironmentValues(t *testing.T) {
 	t.Setenv("BAP_TEST_ZONE", "Canary/From-The-Environment")
-	const zone = `[{"op":"set","path":["ACARSProcessorSettings","Timezone"],"value":"${BAP_TEST_ZONE}"}]`
 	withZone := strings.Replace(applyConfig, "LogLevel: warn # kept", "LogLevel: warn\n  Timezone: ${BAP_TEST_ZONE}", 1)
 
 	t.Run("apply", func(t *testing.T) {
 		a := newApplyEnv(t, applyConfig)
-		a.ok(zone)
+		// A session may not write a reference through the draft, so the draft is a file that holds one.
+		if err := os.WriteFile(a.file(), []byte(withZone), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		wantStatus(t, a.apply(""), http.StatusAccepted)
 		job := a.job()
 		if job["state"] != "checkfailed" {
@@ -89,7 +91,10 @@ func TestJobLinesHideEnvironmentValues(t *testing.T) {
 		t.Setenv("BAP_TEST_DB", filepath.ToSlash(folder))
 		logs := testutil.CaptureLogs(t)
 		a := startApply(t, dir, applyConfig)
-		a.ok(`[{"op":"set","path":["ACARSProcessorSettings","Database"],"value":{"Enabled":true,"Type":"sqlite","SQLiteDatabasePath":"${BAP_TEST_DB}"}}]`)
+		withDB := strings.Replace(applyConfig, "LogLevel: warn # kept", "LogLevel: warn\n  Database:\n    Enabled: true\n    Type: sqlite\n    SQLiteDatabasePath: ${BAP_TEST_DB}", 1)
+		if err := os.WriteFile(a.file(), []byte(withDB), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		wantStatus(t, a.apply(""), http.StatusAccepted)
 		job := a.job()
 		if job["state"] != "failed" || job["stage"] != float64(4) || len(job["lines"].([]any)) == 0 {
