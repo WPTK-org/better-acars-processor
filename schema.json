@@ -2870,9 +2870,29 @@
             "",
             "apikey",
             "tokenfile",
-            "none"
+            "none",
+            "anthropicfederation",
+            "antcli",
+            "openaifederation"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI."
+        },
+        "API": {
+          "type": "string",
+          "enum": [
+            "",
+            "chat",
+            "messages"
+          ],
+          "description": "The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, else chat."
+        },
+        "Anthropic": {
+          "$ref": "#/$defs/LLMAnthropic",
+          "description": "Sign-in settings for Anthropic."
+        },
+        "OpenAI": {
+          "$ref": "#/$defs/LLMOpenAI",
+          "description": "Sign-in settings for OpenAI."
         },
         "APIKey": {
           "type": "string",
@@ -2905,7 +2925,7 @@
         },
         "ReasoningEffort": {
           "type": "string",
-          "description": "Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta.",
+          "description": "Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta. The Messages API takes it as the effort, and none sends nothing there.",
           "default": "none",
           "examples": [
             "none",
@@ -2915,7 +2935,7 @@
         },
         "Temperature": {
           "type": "number",
-          "description": "Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic."
+          "description": "Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and the Messages API takes none at all."
         },
         "MaxInputChars": {
           "type": "integer",
@@ -2973,6 +2993,37 @@
       ],
       "description": "LLMAnnotator adds what a model says about a message. Its fields are the ones\nbelow and no others."
     },
+    "LLMAnthropic": {
+      "properties": {
+        "FederationRuleID": {
+          "type": "string",
+          "description": "For anthropicfederation: the federation rule, fdrl_..."
+        },
+        "OrganizationID": {
+          "type": "string",
+          "description": "For anthropicfederation: your organization's ID."
+        },
+        "ServiceAccountID": {
+          "type": "string",
+          "description": "Optional: the rule's service account, svac_..."
+        },
+        "WorkspaceID": {
+          "type": "string",
+          "description": "The workspace, wrkspc_..., needed when the rule covers more than one."
+        },
+        "IdentityTokenFile": {
+          "type": "string",
+          "description": "For anthropicfederation: a file that holds the JWT of your identity provider. It is read for every exchange. A relative path starts at the config file's folder."
+        },
+        "Profile": {
+          "type": "string",
+          "description": "For antcli: the ant profile. Unset means ant's active one."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "LLMAnthropic is how to sign in to Anthropic with Auth anthropicfederation or\nantcli."
+    },
     "LLMFilter": {
       "properties": {
         "Provider": {
@@ -3013,9 +3064,29 @@
             "",
             "apikey",
             "tokenfile",
-            "none"
+            "none",
+            "anthropicfederation",
+            "antcli",
+            "openaifederation"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI."
+        },
+        "API": {
+          "type": "string",
+          "enum": [
+            "",
+            "chat",
+            "messages"
+          ],
+          "description": "The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, else chat."
+        },
+        "Anthropic": {
+          "$ref": "#/$defs/LLMAnthropic",
+          "description": "Sign-in settings for Anthropic."
+        },
+        "OpenAI": {
+          "$ref": "#/$defs/LLMOpenAI",
+          "description": "Sign-in settings for OpenAI."
         },
         "APIKey": {
           "type": "string",
@@ -3048,7 +3119,7 @@
         },
         "ReasoningEffort": {
           "type": "string",
-          "description": "Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta.",
+          "description": "Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta. The Messages API takes it as the effort, and none sends nothing there.",
           "default": "none",
           "examples": [
             "none",
@@ -3058,7 +3129,7 @@
         },
         "Temperature": {
           "type": "number",
-          "description": "Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic."
+          "description": "Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and the Messages API takes none at all."
         },
         "MaxInputChars": {
           "type": "integer",
@@ -3095,6 +3166,25 @@
         "UserPrompt"
       ],
       "description": "LLMFilter keeps the messages a model says match the user's criteria."
+    },
+    "LLMOpenAI": {
+      "properties": {
+        "IdentityProviderID": {
+          "type": "string",
+          "description": "The workload identity provider's ID."
+        },
+        "ServiceAccountID": {
+          "type": "string",
+          "description": "The service account's ID."
+        },
+        "SubjectTokenFile": {
+          "type": "string",
+          "description": "A file that holds the JWT of your identity provider. It is read for every exchange. A relative path starts at the config file's folder."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "LLMOpenAI is how to sign in to OpenAI with Auth openaifederation."
     },
     "LLMSettings": {
       "properties": {

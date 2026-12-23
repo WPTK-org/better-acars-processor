@@ -30,8 +30,16 @@ type llmReply struct {
 	refused bool
 }
 
+// The APIs by the name API takes.
+var llmAPIs = map[string]wireFormat{"chat": chatCompletions{}, "messages": messagesWire{}}
+
 // wire is the API the endpoint speaks.
-func (e LLMEndpoint) wire() wireFormat { return chatCompletions{} }
+func (e LLMEndpoint) wire() wireFormat {
+	if wire, ok := llmAPIs[cmp.Or(e.API, llmProviders[e.Provider].api)]; ok {
+		return wire
+	}
+	return chatCompletions{}
+}
 
 // userMessage is the radio message as the model gets it: data, in one JSON
 // object that its text cannot end.
