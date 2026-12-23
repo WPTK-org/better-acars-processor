@@ -59,12 +59,17 @@ run", a colour the contrast measure cannot read fails it (it reports the element
 is a recorded check, not an exception that ends the function.
 
 Check of the Messages page (`--only messages`): it starts programs of its own over [testdata/gui/messages.yaml](../../testdata/gui/messages.yaml),
-with two small web servers of its own (an ADS-B list that knows one aircraft, and a webhook that refuses a message
-whose text holds FAILME), and feeds them made-up ACARS lines so that the page has one message of every outcome it can show:
-sent, filtered with its reason, failed with the reply status of the send, a failed lookup, a message with links, one from a
-ground station, and the two markup fixtures. A second program with a database and no webhook holds a message back; a
-third has no message at all. It opens messages, walks a trace with the keyboard, uses the search and each outcome
-filter, follows `?msg=` (and a message that is not kept), and audits light and dark at 1280 and 390 px.
+each fed only once its sources are listening, with two small web servers of its own (an ADS-B list that knows one aircraft,
+and a webhook that refuses a message whose text holds FAILME), and feeds them made-up ACARS lines so that the page has one
+message of every outcome it can show: sent, filtered with its reason, failed with the reply status of the send, a failed
+lookup, a message with links, one from a ground station, and the two markup fixtures. It opens messages (the audit runs
+again on the open message), walks a trace with the keyboard, uses the search and each outcome filter, follows `?msg=` (and
+a message that is not kept, and an id that is not an id), sends a message while the page is open and waits for the caption's
+total to count it (the table shows at most 50 rows, so rows are not counted), and checks that `Tower` is never the word for
+a ground station, in light and dark at 1280 and 390 px. A second program with a database and a webhook address that refuses
+every connection holds a message back; the check waits for the program to say `held`, and fails with what it found. A
+third has a time zone set: times show in that zone with UTC in brackets, and one from an earlier day has its date. A
+fourth has no message at all and shows the empty state.
 
 Check of the Replay page (`--only replay`): it starts programs of its own over [testdata/gui/replay.yaml](../../testdata/gui/replay.yaml)
 and the made-up recording in [testdata/gui/recording](../../testdata/gui/recording) (nine lines: one newly sent by the draft, one no
