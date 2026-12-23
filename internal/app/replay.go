@@ -63,6 +63,8 @@ func Replay(path string, out io.Writer) int {
 		MarkProcessed(item)
 	}
 	err = ReadLines("replay", input, func(line []byte) { Ingest("replay", "", line, q, process) })
+	// A block that waits for its longest copy has no clock to wait for here.
+	q.Hold.Flush()
 	writeTotals(out)
 	if err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, "error: unable to read all of the input:", err)

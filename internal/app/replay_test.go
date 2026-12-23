@@ -92,3 +92,31 @@ func TestDryRunSendsNothing(t *testing.T) {
 		t.Errorf("made %d requests, would send %v", len(got), app.WouldSend.Snapshot())
 	}
 }
+
+// A feed that says nothing of a block's status holds it for its longest copy.
+// A replay has no clock to wait for, so it lets what is held go at the end:
+// before, it printed its totals first and read none of them.
+func TestReplayFlushesHold(t *testing.T) {
+	testutil.UseConfig(t, config.Config{ACARSProcessorSettings: core.ACARSProcessorSettings{
+		ACARSHub: core.ACARSHubConfig{Intake: core.IntakeConfig{WaitForLongestSeconds: 30}},
+	}})
+	testutil.ResetStats(t)
+	input := filepath.Join(t.TempDir(), "saved.jsonl")
+	lines := []string{
+		`{"timestamp":1600000000,"tail":"N00001","label":"81","msgno":"M01A","text":"MADE UP"}`,
+		`{"timestamp":1600000001,"tail":"N00001","label":"81","msgno":"M01A","text":"MADE UP MESSAGE"}`,
+		`{"timestamp":1600000002,"tail":"N00002","label":"81","msgno":"M02A","text":"ANOTHER"}`,
+	}
+	if err := os.WriteFile(input, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if code := app.Replay(input, &out); code != 0 {
+		t.Fatalf("exit %d\n%s", code, out.String())
+	}
+	for _, want := range []string{"lines read: 2", "finished all steps: 2", "shorter copy of a block: 1"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+}
