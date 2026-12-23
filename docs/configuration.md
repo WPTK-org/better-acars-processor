@@ -53,7 +53,39 @@ There are four pages:
 - **Settings** has the theme of this browser, the program's settings that are
   not steps (the time zone is one; it is saved in the draft like a step), the
   settings that can only be changed at start, and [Login and
-  access](#login-and-access).
+  access](#login-and-access). Each group has an address: `/settings#set-sources`
+  opens the page at Sources, also after the log-in. The others are `set-intake`,
+  `set-time`, `set-digest`, `set-database`, `set-recording`, `set-safety`,
+  `set-log`, `set-llm` and `set-general`.
+
+![The Pipeline page: the sources with their state and counts, then the steps in order with what each did, and the draft bar at the foot.](img/gui/pipeline.png)
+
+![The Messages page: a list of recent messages beside the open one, with its text, its fields and the trace of what each step did to it.](img/gui/messages.png)
+
+![The Replay page: the totals by step for the draft and the running config, and the messages that would newly be sent or no longer be sent.](img/gui/replay.png)
+
+![The Settings page: the groups of settings, with Sources first and its live state beside each source.](img/gui/settings.png)
+
+### Sources and their state
+
+The Pipeline page and Settings show each source with its state. **Listening** and
+**Connected** come with the number of messages received. **Connecting** is shown
+while the first attempt to connect is under way. **Not connected** is shown
+after an attempt has ended and no connection is up, and the top bar says so in
+red. **Off** is a source that is not set: it needs an address to connect to, or a
+port to listen on, and an empty **Address** turns a connecting source off. The
+top bar says it in one line, such as "ACARS, VDL2 connecting", and follows a
+source that connects or drops at once. For
+[health](#health-metrics-and-logs), a source that is connecting counts as
+disconnected.
+
+On a first start no source is set. The Pipeline page says "No source is set, so
+no messages arrive." with a link, **Set a source**, to Settings. Once the draft
+sets one it says that **Apply draft** starts it. The boxes of a source that is
+not set are empty: `acars_router` and `15550` in the schema are examples, not
+values the program applies.
+
+![The Pipeline page on a first start: no source is set, with the link to Settings, and no steps yet.](img/gui/first-start.png)
 
 ### Drafts, Apply and Restore
 
@@ -66,6 +98,10 @@ before it is kept, with the same check as `-check`; one that would leave the
 draft invalid is refused and changes nothing. **Review changes** lists what
 differs from the running config. A secret that changed shows only that it did.
 The draft survives a restart. **Discard draft** deletes it.
+
+![The Pipeline page with a draft: the draft bar counts the edits and offers Review changes and Apply draft.](img/gui/pipeline-draft.png)
+
+![Review changes: each setting that differs between the draft and the running config.](img/gui/review.png)
 
 An edit changes only the lines it must. Comments, blank lines, the indent, `${NAME}`
 and `file:` values stay as you wrote them. A step opened as YAML is shown with
@@ -109,7 +145,9 @@ config where the program may write beside it, or edit the file by hand.
 
 The interface never shows a secret it holds. A secret setting shows **Set**, or
 the `${NAME}` or `file:` text that stands for it, and a password inside an
-address is hidden. When a change would make a secret go to a different address,
+address is hidden. For a setting that is an address, such as a webhook URL, it
+also says where the secret points: "Stored: https://host/…", the scheme and host
+and nothing else of it. When a change would make a secret go to a different address,
 such as a new webhook URL or host, the interface asks for the secret again
 instead of sending the old one there, and does not save the change until you
 have.
@@ -129,6 +167,18 @@ A setting that would make the program write to a file that exists already (a
 [JSON Lines](#receivers) file, the database file, a watchlist's downloaded list)
 is refused when you edit the draft, unless the running config already writes to
 that file the same way, or the edit comes with the password.
+
+The same goes for a value read from an environment variable or a file (`${NAME}`
+or `file:`) and for the path of a key file: the interface saves them only with
+your password. When you change one, a dialog asks "Enter your password", and
+**Save** sends the change again with it. **Cancel** leaves that change unsaved
+and shows the program's sentence under the setting. A wrong password is asked
+for again. A file you have confirmed this way stays confirmed in its draft.
+
+Each change is made against the config that is running. If another tab applied a
+new config before you made yours, the change is not saved, and the page says
+which setting it was and in which step, so it never lands in another step that
+took its number.
 
 ### Recording and replay
 
@@ -231,7 +281,8 @@ Messages are the JSON the decoders write, under
 
 - Set `Host`, for example to your
   [acars_router](https://github.com/sdr-enthusiasts/acars_router). Without it the
-  program does not connect. `Port` is 15550 for ACARS and 15555 for VDLM2.
+  program does not connect, and the interface shows the source as off. With
+  `Host` set, `Port` is 15550 for ACARS and 15555 for VDLM2 unless you set it.
 - `Transport: tcp-listen` or `udp-listen` waits on `Port`, which must be set, for
   a decoder to send instead.
 - `Additional` lists more ACARS-format connections, such as Inmarsat or Iridium,

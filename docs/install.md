@@ -57,8 +57,19 @@ Open <http://127.0.0.1:15580> in a browser on the same machine.
    (`/data/setup-code.txt` for the image on its own). It looks like
    `XXXX-XXXX-XXXX-XXXX`.
 2. Enter it and choose a password of 12 to 256 characters.
-3. Add your sources and steps, then Apply. See [The
+3. No source is set yet, so the Pipeline page says "No source is set, so no
+   messages arrive." Follow its **Set a source** link to Settings and enter the
+   address, or the port to listen on, of each decoder or router. An empty
+   **Address** leaves a source off.
+4. Add your steps, then **Apply draft**. A source says "Connecting" until its
+   first attempt to connect has ended. See [The
    interface](configuration.md#the-interface).
+
+![The Pipeline page on a first start: no source is set, with a link to Settings.](img/gui/first-start.png)
+
+After that, the interface asks for the password at the log-in page.
+
+![The log-in page of the interface, with the password box.](img/gui/login.png)
 
 The code is made at each start while no password is set. Setting a password
 deletes `setup-code.txt`. If you lose the password, stop the program and run it once with
@@ -111,9 +122,13 @@ Before the proxy is trusted, every visitor that comes through a tunnel on the sa
 machine looks like the machine. Someone attacking the tunnel can use up the tries
 at the setup code, so do the setup from the machine or the LAN when you can.
 
-Over HTTPS the session cookie is named `__Host-bap_session` and is `Secure`:
+Over HTTPS the session cookie is named `__Host-bap_session_<port>` and is `Secure`:
 the browser sends it to that name only. Over plain `http` the cookie is
-`bap_session`, without `Secure`. Sessions end after 12 hours idle or 7 days.
+`bap_session_<port>`, without `Secure`. The port is the one in the `Host` the
+program receives, so two programs on one machine do not sign each other out. A
+proxy on port 80 or 443 sends a `Host` with no port, and then the names are
+`__Host-bap_session` and `bap_session`. A proxy rule that names the cookie must
+use the name that applies. Sessions end after 12 hours idle or 7 days.
 
 The program makes `auth.json` private to its own account and stops the
 start if it cannot. The database file on a file system that cannot hold
