@@ -179,12 +179,22 @@ func TestLLMExtractedValuesAreWords(t *testing.T) {
 		{text: "DIVERTING TO KZZB", destination: "KZZB", kept: "KZZB"},
 		{text: "DEPARTED FROM KZZA", origin: "KZZA", kept: "KZZA"},
 		// Headers, addresses and ground stations are neither.
-		{text: "151245 KZZA KZZB6", origin: "KZZA", destination: "KZZB"},
+		{text: "151245 KZZA KZZB6", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
 		{text: "OS KZZA /FTM", destination: "KZZA"},
 		{text: "/FB 0112/AD KZZB/N30.1", destination: "KZZB"},
 		{text: "ZZAZZB", origin: "ZZA", destination: "ZZB"},
 		{text: "151245 KZZA KZZB6", destination: "KZZB"},
-		{text: "3J01 DSPTCH 0535/20 KZZA/KZZB", origin: "KZZA", destination: "KZZB"},
+		{text: "3J01 DSPTCH 0535/20 KZZA/KZZB", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
+		{text: "REP291,00,4/\r\nTRP KZZA KZZB  8 8", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
+		{text: "151245 KZZA KZZB6", origin: "KZZB", destination: "KZZA"},
+		// Spaced apart only on a header line, which has digits, and no other talk.
+		{text: "METAR KZZA KZZB", origin: "KZZA", destination: "KZZB"},
+		{text: "1830 MAY DIVERT KZZA/KZZB", origin: "KZZA", destination: "KZZB"},
+		{text: "REQ WX 1830 KZZA KZZB", origin: "KZZA", destination: "KZZB"},
+		{text: "1830 ONE\r\nTWO\r\nTHREE\r\n1830 KZZA KZZB", origin: "KZZA", destination: "KZZB"},
+		// Letters and a number run into the pair.
+		{text: "CRZN39463KZZAKZZB1712", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
+		{text: "HYDN76528171226KZZAKZZB3880", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
 		// A route pair in an automatic report counts.
 		{text: "ABS001  KZZAKZZB215", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
 		{text: "KZZAKZZB", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},

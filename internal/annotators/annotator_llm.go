@@ -104,6 +104,8 @@ var (
 	llmDestinationMarks = []string{"AA", "DEST", "DESTINATION", "DSTN"}
 	llmNotAnEnd         = []string{"ALTERNATE", "ALTN", "ALT", "DIVERTING", "DIVERTED"}
 	llmPossibly         = []string{"IF", "MAY", "MIGHT", "COULD", "POSSIBLE", "POSSIBLY"}
+	// A line with one of these and two airports is talk about them.
+	llmNotARoute = []string{"IF", "MAY", "MIGHT", "COULD", "POSSIBLE", "POSSIBLY", "ALTERNATE", "ALTN", "DIVERT", "DIVERTING", "DIVERTED", "WX"}
 )
 
 // The two automatic reports whose fields are known. Each holds an arrival time
@@ -155,9 +157,9 @@ func markedAirport(value string, message, marks, others []string) string {
 
 // routePair tells whether the message holds the two codes as a flight's route,
 // the way automatic reports head their lines: written together, with any digits
-// around them, or as two fields side by side. Headers that only space or slash
-// them apart do not count, as either may be a ground station. Only the first
-// three lines head a report.
+// around them, as two fields side by side, or spaced or slashed apart on a line
+// with a number in it, as a header has and a request for weather does not. Only
+// the first three lines head a report.
 func routePair(from, to, text string) bool {
 	if len(from) != 4 || len(to) != 4 || !llmAirport.MatchString(from) || !llmAirport.MatchString(to) {
 		return false
@@ -169,9 +171,14 @@ func routePair(from, to, text string) bool {
 		}
 	}
 	head := strings.Join(lines, "")
-	together := regexp.MustCompile("^(?:[0-9]+[A-Z])?[0-9]*" + from + to + "[0-9]*$")
+	together := regexp.MustCompile("^(?:[A-Z]{0,4}[0-9]+[A-Z]?)?[0-9]*" + from + to + "[0-9]*$")
 	fields := regexp.MustCompile("(?m)(?:^|,)[ \t]*" + from + "[ \t]*,[ \t]*" + to + "[ \t]*(?:,|\r?$)")
-	return slices.ContainsFunc(wordsOf(head), together.MatchString) || fields.MatchString(head)
+	apart := regexp.MustCompile("(?:^|[ \t])" + from + "(?:[ \t]+|[ \t]*/[ \t]*)" + to + "[0-9]*(?:\\s|$)")
+	heads := func(line string) bool {
+		return strings.ContainsAny(line, "0123456789") && apart.MatchString(line) &&
+			!slices.ContainsFunc(wordsOf(line), func(w string) bool { return slices.Contains(llmNotARoute, w) })
+	}
+	return slices.ContainsFunc(wordsOf(head), together.MatchString) || fields.MatchString(head) || slices.ContainsFunc(lines, heads)
 }
 
 // divertingTo tells whether the message says the flight is diverting to value,
