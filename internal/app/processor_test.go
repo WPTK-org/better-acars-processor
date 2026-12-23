@@ -192,6 +192,7 @@ func TestIngestedAgo(t *testing.T) {
 	}{
 		"milliseconds": {core.APMessage{core.ACARSProcessorPrefix + "UnixTimestampMs": int64(1750000000250)}, " and was ingested 2.50 seconds ago"},
 		"seconds only": {core.APMessage{core.ACARSProcessorPrefix + "UnixTimestamp": int64(1750000000)}, " and was ingested 2.75 seconds ago"},
+		"clock ahead":  {core.APMessage{core.ACARSProcessorPrefix + "UnixTimestampMs": int64(1750000003310)}, " and was ingested 0.00 seconds ago (its time is 0.56 seconds ahead of this clock)"},
 		"no time":      {core.APMessage{core.ACARSProcessorPrefix + "UnixTimestamp": int64(0)}, ""},
 	} {
 		if got := core.IngestedAgo(tc.m, now); got != tc.want {
