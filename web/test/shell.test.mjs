@@ -86,7 +86,7 @@ test("the dropped-at-intake total is shown when there are reasons or a total", (
 });
 
 test("a refused session question has its own banner: 421 says the name is not allowed, anything else says the program answered with an error", () => {
-  const words = { errors: { refusedTitle: "The page cannot start", host: "This name is not allowed. Add it in Settings, Login and access.", refused: "The program answered with an error." } };
+  const words = { errors: { refusedTitle: "The page cannot start", host: "This name is not allowed. Open the program by an address it allows (its IP, or 127.0.0.1 on the machine), then add this name under Settings, Login and access.", refused: "The program answered with an error." } };
   const refusal = (status) => stateOf({ session: null, status: null, error: Object.assign(new Error("from the program"), { status, unreachable: false }) });
   for (const [status, sentence] of [[421, words.errors.host], [500, words.errors.refused]]) {
     const state = refusal(status);
@@ -109,4 +109,44 @@ test("the login page and the shell take the 421 sentence from the same place", a
   const labels = JSON.parse(readFileSync(new URL("../assets/labels.json", import.meta.url), "utf8"));
   assert.ok(labels.errors.host && labels.errors.refused && labels.errors.refusedTitle);
   assert.equal(labels.login.errors.host, undefined, "worded once");
+});
+
+test("a page script is released for a session that is in and for a program that did not answer, never for a login or a setup", async () => {
+  const { releases, whenReleased } = await import("../assets/js/shell.js");
+  const offline = Object.assign(new Error("no answer"), { unreachable: true });
+  const refused = Object.assign(new Error("421"), { status: 421, unreachable: false });
+  assert.equal(releases({ session: "in", error: null }), true);
+  assert.equal(releases({ session: null, error: offline }), true, "not answering: the page shows its own offline view");
+  assert.equal(releases({ session: null, error: refused }), true, "refused: the page shows its own view too");
+  assert.equal(releases({ session: null, error: null }), false, "the question is still on its way");
+  for (const session of ["login", "setup", "setup_blocked"]) assert.equal(releases({ session, error: null }), false, session + ": the page is about to go to the login");
+  const subs = new Set();
+  let state = { session: null, error: null };
+  const store = { getState: () => state, subscribe: (fn) => (subs.add(fn), () => subs.delete(fn)) };
+  const set = (next) => {
+    state = next;
+    for (const fn of [...subs]) fn(state);
+  };
+  let got = null;
+  const p = whenReleased(store, "shell").then((v) => (got = v));
+  await Promise.resolve();
+  set({ session: "login", error: null });
+  await Promise.resolve();
+  assert.equal(got, null, "a login state does not release the page");
+  set({ session: null, error: offline });
+  await p;
+  assert.equal(got, "shell");
+  assert.equal(subs.size, 0, "the wait stops listening once it is released");
+  assert.equal(await whenReleased({ getState: () => ({ session: "in" }), subscribe: () => () => {} }, "again"), "again");
+});
+
+test("the shell has one gate for every page script, and Pipeline, Messages and Settings take it through ready", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../assets/js/shell.js", import.meta.url), "utf8");
+  assert.match(src, /whenReleased\(store, shell\)\.then\(resolveReady\)/);
+  for (const page of ["pipeline", "messages", "settings"]) {
+    const text = readFileSync(new URL("../assets/js/" + page + ".js", import.meta.url), "utf8");
+    assert.match(text, /await ready;/, page + " waits for ready");
+    assert.doesNotMatch(text, /signedIn|whenReleased/, page + " has no gate of its own");
+  }
 });

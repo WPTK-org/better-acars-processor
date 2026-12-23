@@ -11,7 +11,7 @@
 // Every sentence comes from labels.json (settings, labels, hints); text goes in through textContent only.
 
 import { sourceDown, sourceUp, sourceWords, fill } from "../store.js";
-import { zoneChoices, zoneMatches, zoneText } from "../settingsmodel.js";
+import { accessErrorText, labelsFor, removesCurrentHost, zoneChoices, zoneMatches, zoneOps, zoneResetOps, zoneText } from "../settingsmodel.js";
 import { announce, emit, h, icon, timeEl, uid, vh } from "./core.js";
 import { fieldEl } from "./fields.js";
 
@@ -69,10 +69,12 @@ export function themeChoice(labels) {
 /**
  * The time zone: a list of the zones the browser knows, by city, each with its offset now. Choosing one is a draft change;
  * it takes effect at Apply, and then every time on every page follows it. o: { labels, zone (the model's), now, readonly, supported }.
+ * The element has refreshState(zone): the lines that say draft and running are made again and the list, its filter and its
+ * place in the list stay, so a person who is using the list with the keyboard is not moved.
  */
 export function zoneField(o) {
   const w = o.labels.settings.zone;
-  const z = o.zone;
+  let z = o.zone;
   const desc = { key: "Timezone", path: z.path, label: w.name, labelKey: z.labelKey, written: z.written, sendsto: false };
   const choices = zoneChoices(o.supported, o.now, z.value);
   const fid = uid("zf");
@@ -82,11 +84,14 @@ export function zoneField(o) {
   const name = uid("zone");
   const list = h("ul", { class: "ui-zones", id: lid });
   const items = new Map();
+  const radios = new Map();
+  const offsetOf = (c) => (c && c.offset ? " \u00b7 " + c.offset : "");
   for (const c of choices) {
     const id = uid("z");
     const input = h("input", { type: "radio", name, id, value: c.zone, checked: c.zone === z.value ? true : null, disabled: ro || null });
-    input.addEventListener("change", () => emit(fs, "bap:ops", { field: desc, ops: [{ op: "set", path: z.path, value: c.zone }], value: c.zone }));
-    const li = h("li", null, h("label", { for: id }, input, h("span", { class: "ui-zone-name" }, c.name), h("span", { class: "ui-zone-off" }, " \u00b7 " + c.offset)));
+    input.addEventListener("change", () => emit(fs, "bap:ops", { field: desc, ops: zoneOps(z, c.zone), value: c.zone }));
+    radios.set(c.zone, input);
+    const li = h("li", null, h("label", { for: id }, input, h("span", { class: "ui-zone-name" }, c.name), c.offset ? h("span", { class: "ui-zone-off" }, offsetOf(c)) : null));
     items.set(c.zone, li);
     list.append(li);
   }
@@ -97,47 +102,56 @@ export function zoneField(o) {
     none.hidden = shown.size > 0;
     none.textContent = shown.size ? "" : fill(w.none, { q: filter.value.trim() });
   });
-  const chosen = choices.find((c) => c.zone === z.value);
   const nowEl = h("p", { class: "ui-zone-now" });
-  const fs = h(
-    "fieldset",
-    { class: "ui-fs field ui-zonefield", "data-key": z.path.join(".") },
-    h("legend", { class: "label" }, w.legend),
-    h("p", { class: "ui-zone-current" }, h("span", { class: "muted" }, z.changed ? w.draft : w.current), chosen ? chosen.name + " \u00b7 " + chosen.offset : zoneText(z.value)),
-    nowEl,
-    h("div", { class: "field" }, h("label", { for: fid }, w.filter), filter),
-    none,
-    list,
-    h("p", { class: "hint" }, w.hint),
-  );
+  const top = h("div", { class: "ui-zone-top" });
+  const foot = h("div", { class: "ui-zone-foot" });
+  const fs = h("fieldset", { class: "ui-fs field ui-zonefield", "data-key": z.path.join(".") }, h("legend", { class: "label" }, w.legend), top, h("div", { class: "field" }, h("label", { for: fid }, w.filter), filter), none, list, h("p", { class: "hint" }, w.hint), foot);
   // Away from the program's own zone (UTC): one quiet line with Reset, as every other setting has. Changed in the draft:
   // the running zone, with Revert.
-  if (!ro && z.value !== z.default) {
-    fs.append(
-      h(
-        "p",
-        { class: "ui-running ui-default" },
-        h("span", null, h("span", { class: "muted" }, w.default), zoneText(z.default)),
-        h("button", { type: "button", class: "btn btn-quiet ui-keep-on", onclick: () => emit(fs, "bap:ops", { field: desc, ops: z.written ? [{ op: "unset", path: z.path }] : [{ op: "set", path: z.path, value: z.default }], value: z.default }) }, icon("undo"), w.reset, vh(" " + w.name)),
-      ),
-    );
-  }
-  if (!ro && z.changed) {
-    fs.append(
-      h(
-        "p",
-        { class: "ui-running" },
-        h("span", null, h("span", { class: "muted" }, w.running), zoneText(z.running)),
-        h("button", { type: "button", class: "btn btn-quiet ui-keep-on", onclick: (e) => emit(e.currentTarget, "bap:revert", { field: desc }) }, icon("undo"), w.revert, vh(" " + w.name)),
-      ),
-    );
-  }
+  const drawLines = () => {
+    const chosen = choices.find((c) => c.zone === z.value);
+    top.replaceChildren(h("p", { class: "ui-zone-current" }, h("span", { class: "muted" }, z.changed ? w.draft : w.current), chosen ? chosen.name + offsetOf(chosen) : zoneText(z.value)), nowEl);
+    const rows = [];
+    if (!ro && z.value !== z.default) {
+      rows.push(
+        h(
+          "p",
+          { class: "ui-running ui-default" },
+          h("span", null, h("span", { class: "muted" }, w.default), zoneText(z.default)),
+          h("button", { type: "button", class: "btn btn-quiet ui-keep-on", onclick: () => emit(fs, "bap:ops", { field: desc, ops: zoneResetOps(z), value: z.default }) }, icon("undo"), w.reset, vh(" " + w.name)),
+        ),
+      );
+    }
+    if (!ro && z.changed) {
+      rows.push(
+        h(
+          "p",
+          { class: "ui-running" },
+          h("span", null, h("span", { class: "muted" }, w.running), zoneText(z.running)),
+          h("button", { type: "button", class: "btn btn-quiet ui-keep-on", onclick: (e) => emit(e.currentTarget, "bap:revert", { field: desc }) }, icon("undo"), w.revert, vh(" " + w.name)),
+        ),
+      );
+    }
+    foot.replaceChildren(...rows);
+  };
   // The time in the running zone, so a person sees what the zone does. The page calls setNow as the program's clock moves.
   fs.setNow = (iso) => nowEl.replaceChildren(h("span", { class: "muted" }, w.now), timeEl(iso, { form: "full" }));
   fs.setNow(o.now);
+  drawLines();
   fs.focusControl = () => {
+    // The chosen zone, or the filter when the filter has hidden it.
     const c = list.querySelector("input:checked");
-    if (c) c.focus();
+    if (c && c.closest("li") && !c.closest("li").hidden) c.focus();
+    else filter.focus();
+  };
+  fs.refreshState = (next) => {
+    const had = foot.contains(document.activeElement);
+    z = next;
+    desc.written = z.written;
+    for (const [zone, input] of radios) input.checked = zone === z.value;
+    drawLines();
+    // The button that was pressed is gone: focus goes to the zone that is chosen now.
+    if (had) fs.focusControl();
   };
   fs.setOff = (off) => {
     for (const c of fs.querySelectorAll("input, button:not(.ui-keep-on)")) c.disabled = !!(off || ro);
@@ -203,8 +217,8 @@ function receiversBlock(item, o) {
         h(
           "p",
           { class: "ui-running" },
-          h("span", null, h("span", { class: "muted" }, "Running: "), r.running.length ? r.running.join(", ") : "None"),
-          h("button", { type: "button", class: "btn btn-quiet ui-keep-on", onclick: (e) => emit(e.currentTarget, "bap:revert", { field }) }, icon("undo"), "Revert", vh(" " + w.receivers)),
+          h("span", null, h("span", { class: "muted" }, o.labels.settings.running), r.running.length ? r.running.join(", ") : o.labels.settings.nothing),
+          h("button", { type: "button", class: "btn btn-quiet ui-keep-on", onclick: (e) => emit(e.currentTarget, "bap:revert", { field }) }, icon("undo"), o.labels.settings.revert, vh(" " + w.receivers)),
         ),
       );
     }
@@ -228,11 +242,8 @@ export function programGroups(model, o) {
   const out = [];
   let zone = null;
   const fieldOptions = (f) => {
-    // A setting can have its own sentence for a typed value that is not valid (a time of day).
-    const words = o.labels.settings.validation;
-    const labels = f.path.join(".") === "Digest.Time" ? { ...o.labels, validation: { ...o.labels.validation, pattern: words.time } } : o.labels;
     return {
-      labels,
+      labels: labelsFor(f, o.labels),
       readonly: o.readonly,
       sibling: () => undefined,
       register: (wrap, field) => o.register(field.path.join("."), wrap),
@@ -306,15 +317,15 @@ export function startGroup(rows, labels) {
 
 // ---------- Login and access ----------
 
+/** A line under a form that says what happened. It stays in the page, empty, so a screen reader hears what is put in it. */
 function say(el, text, kind) {
   const mark = kind === "ok" ? "check" : "alert";
   el.replaceChildren(...(text ? [icon(mark), h("span", null, text)] : []));
-  el.hidden = !text;
-  el.className = kind === "ok" ? "ui-set-said" : "field-error";
+  el.className = "ui-set-msg " + (!text ? "" : kind === "ok" ? "ui-set-said" : "field-error");
 }
 
-/** Runs an action with the button saying Saving while it works. */
-async function working(button, saving, action) {
+/** Runs an action with the button saying Saving while it works; the button says `after()` (else what it said) when it is done. */
+async function working(button, saving, action, after) {
   const label = button.textContent;
   button.disabled = true;
   button.setAttribute("aria-busy", "true");
@@ -322,35 +333,39 @@ async function working(button, saving, action) {
   try {
     return await action();
   } finally {
-    button.textContent = label;
+    button.textContent = after ? after() : label;
     button.removeAttribute("aria-busy");
     button.disabled = false;
   }
 }
 
-/** Words for an error: this page's sentence for its code, else the program's own. */
-function errorText(words, err, extra) {
-  const table = words.errors || {};
-  const t = table[err.code];
-  if (t) return fill(t, { ...extra, host: err.host || "", value: err.value || "", reason: err.reason || "" });
-  return err.unreachable ? words.offline : err.message || words.failed;
-}
-
 /**
  * Login and access: sign out, change the password, the allowed host names, the trusted proxies and the metrics token.
- * None of it goes through the draft: each takes effect at once, through /api/password and /api/access.
- * o: { labels, api, view (the answer of GET /api/access), disabled, readonly, onSignedOut() }.
+ * None of it goes through the draft: each takes effect at once, through /api/password and /api/access. It is on whenever
+ * the program answers: a config file that cannot be written does not stop it, and the program says so when it cannot
+ * write its login file (a 409 readonly answer, shown in words under the form).
+ * o: { labels, api, view (the answer of GET /api/access), disabled, onView(view) (each answer, for the page), onSignedOut(), host }.
+ * The element has setOff(off).
  */
 export function accessGroup(o) {
   const w = o.labels.settings.access;
-  const words = (name) => ({ ...w[name], offline: w.errors.offline, failed: w.errors.failed });
-  const off = !!(o.disabled || o.readonly);
   let view = o.view;
+  const host = o.host !== undefined ? o.host : globalThis.location ? globalThis.location.hostname : "";
+  const take = (answer) => {
+    view = answer;
+    if (o.onView) o.onView(view);
+  };
+  const controls = []; // every control that is off while the program does not answer
+  const reg = (el) => {
+    controls.push(el);
+    return el;
+  };
   const kids = [h("p", { class: "caption" }, w.caption)];
+  const off = !!o.disabled;
 
   // Sign out
-  const out = h("button", { type: "button", class: "btn", disabled: o.disabled || null }, w.signOut);
-  const outSaid = h("p", { hidden: true, "aria-live": "polite" });
+  const out = reg(h("button", { type: "button", class: "btn", disabled: off || null }, w.signOut));
+  const outSaid = h("p", { "aria-live": "polite", class: "ui-set-msg" });
   out.addEventListener("click", () =>
     working(out, o.labels.settings.saving, async () => {
       try {
@@ -358,7 +373,7 @@ export function accessGroup(o) {
         say(outSaid, w.signedOut, "ok");
         o.onSignedOut();
       } catch (err) {
-        say(outSaid, errorText(words("password"), err), "error");
+        say(outSaid, accessErrorText(w, "signOut", err), "error");
       }
     }),
   );
@@ -366,23 +381,30 @@ export function accessGroup(o) {
 
   // Change password
   const pw = w.password;
-  const ids = { cur: uid("pw"), next: uid("pw"), again: uid("pw"), rule: uid("pw") };
-  const input = (id, autocomplete, describe) => h("input", { class: "input", id, type: "password", autocomplete, spellcheck: "false", "aria-describedby": describe || null, disabled: off || null });
+  const ids = { cur: uid("pw"), next: uid("pw"), again: uid("pw"), rule: uid("pw"), head: uid("pwh") };
+  const input = (id, autocomplete, describe) => reg(h("input", { class: "input", id, type: "password", autocomplete, spellcheck: "false", "aria-describedby": describe || null, disabled: off || null }));
   const cur = input(ids.cur, "current-password");
   const next = input(ids.next, "new-password", ids.rule);
   const again = input(ids.again, "new-password", ids.rule);
-  const pwSaid = h("p", { hidden: true, role: "status" });
-  const pwBtn = h("button", { type: "submit", class: "btn btn-primary", disabled: off || null }, pw.button);
+  const pwSaid = h("p", { role: "status", class: "ui-set-msg" });
+  const pwBtn = reg(h("button", { type: "submit", class: "btn btn-primary", disabled: off || null }, pw.button));
+  // The account the password belongs to, for a password manager and a screen reader. There is one account and no name to type.
+  const account = h("input", { type: "text", hidden: true, name: "username", autocomplete: "username", readonly: true, value: pw.account });
   const form = h(
     "form",
-    { class: "ui-fs field ui-set-form", novalidate: true },
-    h("h3", { class: "label" }, pw.legend),
+    { class: "ui-fs field ui-set-form", novalidate: true, "aria-labelledby": ids.head },
+    h("h3", { class: "label", id: ids.head }, pw.legend),
+    account,
     h("div", { class: "field" }, h("label", { for: ids.cur }, pw.current), cur),
     h("div", { class: "field" }, h("label", { for: ids.next }, pw.new), next, h("p", { class: "hint", id: ids.rule }, pw.rule)),
     h("div", { class: "field" }, h("label", { for: ids.again }, pw.repeat), again),
     pwBtn,
     pwSaid,
   );
+  // The boxes are emptied after a change and after a refusal alike: a password is not left on the page.
+  const clearPasswords = () => {
+    cur.value = next.value = again.value = "";
+  };
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     if (!cur.value || !next.value) return say(pwSaid, pw.errors.empty, "error");
@@ -391,11 +413,12 @@ export function accessGroup(o) {
     return working(pwBtn, o.labels.settings.saving, async () => {
       try {
         await o.api.password(cur.value, next.value);
-        cur.value = next.value = again.value = "";
+        clearPasswords();
         say(pwSaid, pw.done, "ok");
         announce(pw.done);
       } catch (err) {
-        say(pwSaid, errorText(pw, err), "error");
+        clearPasswords();
+        say(pwSaid, accessErrorText(w, "password", err), "error");
       }
     });
   });
@@ -405,9 +428,9 @@ export function accessGroup(o) {
   const linesForm = (name, fieldKey, always) => {
     const t = w[name];
     const id = uid(name);
-    const area = h("textarea", { class: "textarea", id, rows: "3", spellcheck: "false", "aria-describedby": id + "-h", disabled: off || null });
-    const said = h("p", { hidden: true, role: "status" });
-    const btn = h("button", { type: "submit", class: "btn", disabled: off || null }, t.button);
+    const area = reg(h("textarea", { class: "textarea", id, rows: "3", spellcheck: "false", "aria-describedby": id + "-h " + id + "-s", disabled: off || null }));
+    const said = h("p", { role: "status", class: "ui-set-msg", id: id + "-s" });
+    const btn = reg(h("button", { type: "submit", class: "btn", disabled: off || null }, t.button));
     const fill_ = () => {
       area.value = (view[fieldKey] || []).join("\n");
       area.rows = Math.max(3, (view[fieldKey] || []).length + 1);
@@ -424,13 +447,16 @@ export function accessGroup(o) {
       e.preventDefault();
       say(said, "", "ok");
       const lines = area.value.split("\n").map((x) => x.trim()).filter(Boolean);
+      // The name this page is open at has to stay: the program would refuse, and the page can say so before it asks.
+      const gone = fieldKey === "allowedHosts" ? removesCurrentHost(view, lines, host) : "";
+      if (gone) return say(said, fill(t.errors.removes_current_host, { host: gone }), "error");
       return working(btn, o.labels.settings.saving, async () => {
         try {
-          view = await o.api.setAccess({ [fieldKey]: lines });
+          take(await o.api.setAccess({ [fieldKey]: lines }));
           fill_();
           say(said, t.saved, "ok");
         } catch (err) {
-          say(said, errorText(t, err), "error");
+          say(said, accessErrorText(w, name, err), "error");
         }
       });
     });
@@ -443,38 +469,49 @@ export function accessGroup(o) {
   const tk = w.token;
   const state = h("p", { class: "ui-secret-state" });
   const shown = h("div", { class: "field", hidden: true });
-  const tokSaid = h("p", { hidden: true, role: "status" });
-  const make = h("button", { type: "button", class: "btn", disabled: off || null });
-  const remove = h("button", { type: "button", class: "btn btn-quiet", disabled: off || null }, tk.remove);
+  const tokSaid = h("p", { role: "status", class: "ui-set-msg" });
+  const make = reg(h("button", { type: "button", class: "btn", disabled: off || null }));
+  const remove = reg(h("button", { type: "button", class: "btn btn-quiet", disabled: off || null }, tk.remove));
+  const makeLabel = () => (view.metricsToken === "set" ? tk.replace : tk.make);
   const drawToken = () => {
     const set = view.metricsToken === "set";
     state.replaceChildren(h("span", { class: "muted" }, tk.state), set ? tk.set : tk.unset);
-    make.textContent = set ? tk.replace : tk.make;
+    make.textContent = makeLabel();
     remove.hidden = !set;
   };
   const change = (value, done) =>
-    working(value === "new" ? make : remove, o.labels.settings.saving, async () => {
-      try {
-        const answer = await o.api.setAccess({ metricsToken: value });
-        view = answer;
-        drawToken();
-        shown.replaceChildren();
-        shown.hidden = true;
-        if (answer && answer.token) {
-          const tid = uid("tok");
-          shown.replaceChildren(h("label", { for: tid }, tk.tokenLabel), h("input", { class: "input mono", id: tid, type: "text", readonly: true, value: answer.token, spellcheck: "false", autocomplete: "off" }), h("p", { class: "hint" }, tk.shown));
-          shown.hidden = false;
-          shown.querySelector("input").select();
+    working(
+      value === "new" ? make : remove,
+      o.labels.settings.saving,
+      async () => {
+        try {
+          const answer = await o.api.setAccess({ metricsToken: value });
+          take(answer);
+          drawToken();
+          shown.replaceChildren();
+          shown.hidden = true;
+          if (answer && answer.token) {
+            const tid = uid("tok");
+            shown.replaceChildren(h("label", { for: tid }, tk.tokenLabel), h("input", { class: "input mono", id: tid, type: "text", readonly: true, value: answer.token, spellcheck: "false", autocomplete: "off" }), h("p", { class: "hint" }, tk.shown));
+            shown.hidden = false;
+            shown.querySelector("input").select();
+          } else if (value === "remove") make.focus(); // the button that was pressed is gone
+          say(tokSaid, done, "ok");
+        } catch (err) {
+          say(tokSaid, accessErrorText(w, "token", err), "error");
         }
-        say(tokSaid, done, "ok");
-      } catch (err) {
-        say(tokSaid, errorText(tk, err), "error");
-      }
-    });
+      },
+      // The button says what the token is now, not what it said when it was pressed.
+      () => (value === "new" ? makeLabel() : tk.remove),
+    );
   make.addEventListener("click", () => change("new", ""));
   remove.addEventListener("click", () => change("remove", tk.removed));
   drawToken();
   kids.push(h("div", { class: "field ui-set-form" }, h("h3", { class: "label" }, tk.label), h("p", { class: "hint" }, tk.hint), state, h("div", { class: "ui-toolbar" }, make, remove), shown, tokSaid));
 
-  return group("access", w.title, kids);
+  const el = group("access", w.title, kids);
+  el.setOff = (value) => {
+    for (const c of controls) c.disabled = !!value;
+  };
+  return el;
 }

@@ -18,15 +18,15 @@ const WORDS = {
 };
 
 /** A writer over a fake program. answers: a list of what the next requests do (a draft, or an ApiError to throw). */
-function rig(ids = ["s1", "s2", "s3"], answers = []) {
+function rig(ids = ["s1", "s2", "s3"], answers = [], over = {}) {
   const calls = [];
   const log = { drafts: [], fieldErrors: [], yamlErrors: [], holds: [], written: [], busyAtWritten: [], reloads: 0 };
   const state = { rev: "r0", offline: false, readonly: "", view: makeView(ids) };
   const timers = { set: (f) => ({ f }), clear: () => {} };
   const w = createWriter({
     timers,
-    api: async (rev, ops) => {
-      calls.push({ rev, ops });
+    api: async (rev, ops, opts) => {
+      calls.push({ rev, ops, opts });
       const next = answers.shift();
       if (next instanceof Error) throw next;
       const draft = next || { rev: "r" + calls.length };
@@ -54,6 +54,7 @@ function rig(ids = ["s1", "s2", "s3"], answers = []) {
     demandable: (paths) => paths,
     say: (key, vars) => (WORDS[key] || key).replace(/\{(\w+)\}/g, (_, n) => (vars && vars[n] != null ? vars[n] : "")),
     revconflict: () => ({ title: "Changed elsewhere", text: "Apply again." }),
+    ...over,
   });
   return { w, calls, log, state };
 }
@@ -326,4 +327,91 @@ test("a request no longer counts as running when the page is told what its answe
   // the page draws in onWritten: a form drawn while a request still counts would be drawn switched off, and stay so
   assert.deepEqual(log.busyAtWritten, [0]);
   assert.equal(w.busy, 0);
+});
+
+test("a list index names another row after a delete or a move: the edits before and after are both sent", async () => {
+  const { w, calls } = rig();
+  const row = (i, v) => ({ op: "set", path: ["A", "List", i, "x"], value: v });
+  w.edit([row(1, "first")]);
+  w.edit([{ op: "deleteItem", path: ["A", "List"], index: 0 }]);
+  w.edit([row(1, "second")]);
+  await w.flush();
+  assert.deepEqual(calls[0].ops.map((o) => o.op + ":" + (o.value || o.index)), ["set:first", "deleteItem:0", "set:second"]);
+  // a plain repeat of one box is still one op
+  w.edit([row(0, "a")]);
+  w.edit([row(0, "b")]);
+  await w.flush();
+  assert.equal(calls[1].ops.length, 1);
+});
+
+test("a page that throws while it draws an answer does not stop the next write, and the saved ops are not sent again", async () => {
+  let boom = true;
+  const { w, calls } = rig(["s1"], [], {
+    onWritten: () => {
+      if (boom) {
+        boom = false;
+        throw new TypeError("cannot draw");
+      }
+    },
+  });
+  w.edit([set(0, "A", "x")], { step: "s1" });
+  assert.equal(await w.flush(), true);
+  assert.equal(w.failure.text, "cannot draw");
+  assert.equal(w.refused.length, 0, "it was saved: nothing waits for Apply again");
+  w.edit([set(0, "A", "y")], { step: "s1" });
+  assert.equal(await w.flush(), true);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].ops[0].value, "y");
+});
+
+test("one refused op of a request keeps the others: a request of values goes out again, a mixed one is told", async () => {
+  const bad = new ApiError(400, "op", "No such setting.", { index: 1 });
+  const { w, calls } = rig([], [bad]);
+  const v = (k, x) => ({ op: "set", path: ["A", k], value: x });
+  w.edit([v("a", 1), v("b", 2), v("c", 3)]);
+  await w.flush();
+  await w.flush();
+  assert.deepEqual(calls[1].ops.map((o) => o.path[1]), ["a", "c"]);
+  const mixed = rig([], [new ApiError(400, "op", "No.", { index: 0 })]);
+  mixed.w.edit([v("a", 1), { op: "revert", path: ["A", "b"] }]);
+  await mixed.w.flush();
+  assert.equal(mixed.w.failure.text, "Others not saved.");
+  assert.equal(mixed.w.refused.length, 1);
+});
+
+test("a write sent as the page closes asks for keepalive, and one sent before does not", async () => {
+  const { w, calls } = rig();
+  w.edit([set(0, "A", "x")], { step: "s1" });
+  await w.flush();
+  w.edit([set(0, "A", "y")], { step: "s1" });
+  await w.leave();
+  assert.equal(calls[0].opts, undefined);
+  assert.deepEqual(calls[1].opts, { keepalive: true });
+  w.stay();
+  w.edit([set(0, "A", "z")], { step: "s1" });
+  await w.flush();
+  assert.equal(calls[2].opts, undefined);
+});
+
+test("the reason of a read-only answer ends in one full stop", async () => {
+  const a = rig(["s1"], [new ApiError(409, "readonly", "No.", { reason: "the file is read only." })]);
+  a.w.edit([set(0, "A", "x")], { step: "s1" });
+  await a.w.flush();
+  assert.equal(a.w.failure.text, "Editing is off: the file is read only.");
+  const b = rig(["s1"], [new ApiError(409, "readonly", "No.", { reason: "the file is read only" })]);
+  b.w.edit([set(0, "A", "x")], { step: "s1" });
+  await b.w.flush();
+  assert.equal(b.w.failure.text, "Editing is off: the file is read only.");
+});
+
+test("a change that comes with no ops sends nothing and does not break a held change", async () => {
+  const { w, calls } = rig(["s1"]);
+  w.change([{ op: "set", path: url(0), value: "https://made-up.example/b" }], { step: "s1", field: { path: url(0), sendsto: true, moved: true, stored: [token(0)] } });
+  assert.equal(w.holding, true);
+  assert.equal(w.change([], { step: "s1", secret: true, field: { path: token(0) } }), true);
+  assert.equal(w.holding, true, "still waiting for the secret");
+  assert.equal(calls.length, 0);
+  // a change to the address that comes with no ops does not replace the held one with nothing
+  assert.equal(w.change([], { step: "s1", field: { path: url(0), sendsto: true, moved: true } }), true);
+  assert.equal(w.held.length, 1);
 });

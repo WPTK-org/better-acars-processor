@@ -51,9 +51,9 @@ export const uid = (prefix) => `${prefix || "ui"}-${++idCount}`;
 export const emit = (el, name, detail) => el.dispatchEvent(new CustomEvent(name, { bubbles: true, detail: detail || {} }));
 
 let liveRegion = null;
+let liveTimer = null;
 const LIVE_SAY_MS = 60; // the region is emptied first, so the same sentence said twice is read twice
 const LIVE_CLEAR_MS = 4000; // a sentence is not left in the region once it has been read
-let liveTimer = null;
 
 /**
  * Says something to a screen reader without moving focus, then empties the region, so a sentence is never left behind

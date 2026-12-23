@@ -86,6 +86,16 @@ export function choiceValue(f, word) {
   if (f.choice === "boolean") return word === "on" ? true : word === "off" ? false : undefined;
   return word === "none" ? undefined : word;
 }
+/**
+ * The value a setting has in force, as the rest of the page reads it: a choice's word is mapped back to what it writes
+ * (a "none" choice reads "" for nothing, a boolean choice true, false or undefined for automatic). One function for the
+ * model that is built and for a change the person makes, so the two never differ.
+ */
+export function valueInForce(f, word = f.value) {
+  if (!f.choice) return word;
+  const v = choiceValue(f, word);
+  return f.choice === "none" && v === undefined ? "" : v;
+}
 const boolWord = (v) => (v === true ? "on" : v === false ? "off" : "auto");
 const noneWord = (v) => (v === "" || v == null ? "none" : v);
 
@@ -139,6 +149,13 @@ function leafField(o, dot) {
   return emptyChoice(f, o.labels, fileObj, runObj);
 }
 
+/** The receivers a Send block holds: the ones that are not null, or null when there are none (an empty block is none). */
+function kept(send) {
+  if (!isObject(send)) return null;
+  const left = Object.entries(send).filter(([, v]) => v !== null && v !== undefined);
+  return left.length ? Object.fromEntries(left) : null;
+}
+
 /** The receivers written under the digest: one per module, with the fields of that module. */
 function receiversOf(o) {
   const { view, running } = o.state;
@@ -166,7 +183,7 @@ function receiversOf(o) {
   const present = new Set(rows.map((r) => r.module));
   const choices = modules.filter((m) => !present.has(m)).map((m) => ({ value: m, label: ((o.labels.modules || {})["Send." + m] || {}).label || m }));
   const runModules = modules.filter((m) => isObject(runSend) && has(runSend, m) && runSend[m] !== null);
-  return { rows, choices, running: runModules.map((m) => ((o.labels.modules || {})["Send." + m] || {}).label || m), changed: !same(fileSend === undefined ? null : fileSend, runSend === undefined ? null : runSend) };
+  return { rows, choices, running: runModules.map((m) => ((o.labels.modules || {})["Send." + m] || {}).label || m), changed: !same(kept(fileSend), kept(runSend)) };
 }
 
 /** The value of a new receiver, as Add receiver writes it. */
@@ -210,33 +227,50 @@ export function buildSettings(o) {
   const ctx = { schema: o.schema, labels: o.labels, state, status: o.status };
   const values = new Map();
   const seen = new Set();
-  const groups = groupList(o.labels).map((g) => {
-    const items = [];
-    for (const dot of g.paths) {
-      seen.add(dot);
-      if (dot === TIMEZONE) {
-        const zone = zoneOf(ctx);
-        values.set(dot, zone.value);
-        items.push({ path: dot, kind: "zone", zone });
-      } else if (dot === RECEIVERS) {
-        const receivers = receiversOf(ctx);
-        values.set(dot, receivers.rows.map((r) => r.module));
-        items.push({ path: dot, kind: "receivers", receivers });
-      } else {
-        const field = leafField(ctx, dot);
-        if (!field) continue;
-        values.set(dot, field.choice === "none" ? choiceValue(field, field.value) ?? "" : field.value);
-        items.push({ path: dot, kind: "field", field, section: g.sub ? sectionOf(ctx, field.path.slice(0, -1)) : null });
-      }
+  // One way to make an item, for the named groups and for Other settings: the time zone and the receivers keep their kinds.
+  const itemFor = (dot, g) => {
+    seen.add(dot);
+    if (dot === TIMEZONE) {
+      const zone = zoneOf(ctx);
+      values.set(dot, zone.value);
+      return { path: dot, kind: "zone", zone };
     }
-    return { id: g.id, title: g.title, sub: g.sub, items };
-  });
+    if (dot === RECEIVERS) {
+      const receivers = receiversOf(ctx);
+      values.set(dot, receivers.rows.map((r) => r.module));
+      return { path: dot, kind: "receivers", receivers };
+    }
+    const field = leafField(ctx, dot);
+    if (!field) return null;
+    values.set(dot, valueInForce(field));
+    return { path: dot, kind: "field", field, section: g.sub ? sectionOf(ctx, field.path.slice(0, -1)) : null };
+  };
+  const groups = groupList(o.labels).map((g) => ({ id: g.id, title: g.title, sub: g.sub, items: g.paths.map((dot) => itemFor(dot, g)).filter(Boolean) }));
   const other = settingLeaves(o.schema).filter((p) => !seen.has(p));
   if (other.length) {
-    groups.push({ id: "other", title: "Other settings", sub: false, items: other.map((dot) => ({ path: dot, kind: "field", field: leafField(ctx, dot), section: null })).filter((i) => i.field) });
-    for (const i of groups[groups.length - 1].items) values.set(i.path, i.field.value);
+    const rest = { sub: false };
+    groups.push({ id: "other", title: o.labels.settings.other, sub: false, items: other.map((dot) => itemFor(dot, rest)).filter(Boolean) });
   }
   return { groups, values, other };
+}
+
+/**
+ * The labels a field is checked with. A setting can have its own sentence for a typed value that is not valid: the time
+ * of a digest says HH:MM where every other pattern says the general one.
+ */
+export function labelsFor(field, labels) {
+  const words = labels.settings.validation;
+  return field.path.join(".") === "Digest.Time" ? { ...labels, validation: { ...labels.validation, pattern: words.time } } : labels;
+}
+
+/**
+ * Is the setting at `path` being edited, so that the page does not draw it again under the person? When focus is in it, a typed
+ * value in it is not valid (`held`: dotted paths), or a change to it waits to go out or was refused (`ops`).
+ */
+export function itemEdited(path, { focused = false, held = [], ops = [] }) {
+  if (focused) return true;
+  const under = (p) => p === path || p.startsWith(path + ".");
+  return held.some(under) || ops.some((op) => !!op.path && under(op.path.join(".")));
 }
 
 // ---------- What is off, and why ----------
@@ -252,7 +286,9 @@ function active(rule, v) {
 /**
  * The settings that matter only when another is set are off, with their reason. valueOf(dottedPath) is the value in force
  * (the draft's). Returns { off: Map(path -> { why, group, id }), groups: Map(group id -> the group's one reason) }. The first
- * rule that switches a setting off decides its reason; a rule with a group says its reason once for the whole group.
+ * rule that switches a setting off decides its reason. A rule carries a `group` when it switches off the whole of that
+ * group (the digest without a database): its reason is said once, under the group's heading, and not under every setting.
+ * A rule with no group says its reason under the one setting it switches off.
  */
 export function dependencies(labels, valueOf) {
   const rules = (labels && labels.settings && labels.settings.rules) || [];
@@ -290,7 +326,12 @@ export function crossChecks(labels, valueOf) {
 
 // ---------- The time zone list ----------
 
-/** "UTC+01:00", "UTC\u221205:00": the offset a zone has at the moment `at` (a Date or an ISO time). */
+/** The ops that choose a zone: exactly one set of the Timezone setting. */
+export const zoneOps = (z, zone) => [{ op: "set", path: z.path, value: zone }];
+/** The ops of Reset on the zone: the setting is left out of the file when the file writes it, else set to the default. */
+export const zoneResetOps = (z) => (z.written ? [{ op: "unset", path: z.path }] : [{ op: "set", path: z.path, value: z.default }]);
+
+/** "UTC+01:00", "UTC\u221205:00": the offset a zone has at the moment `at` (a Date or an ISO time), or "" for a zone that is not known. */
 export function zoneOffset(zone, at_) {
   if (zone === "UTC") return "UTC+00:00";
   const when = at_ instanceof Date ? at_ : new Date(at_ || Date.now());
@@ -299,7 +340,7 @@ export function zoneOffset(zone, at_) {
     const v = p ? p.value.replace("GMT", "") : "";
     return "UTC" + (v ? v.replace("-", "\u2212") : "+00:00");
   } catch {
-    return "UTC+00:00";
+    return ""; // a zone the browser does not know has no offset to show
   }
 }
 
@@ -308,7 +349,7 @@ export function zoneOffset(zone, at_) {
  * offset it has now. `current` is kept in the list even when the browser does not list it, so the choice in force shows.
  */
 export function zoneChoices(supported, at_, current) {
-  const names = (Array.isArray(supported) ? supported : []).filter((z) => z.includes("/"));
+  const names = (Array.isArray(supported) ? supported : []).filter((z) => z.includes("/")).sort((a, b) => a.localeCompare(b, "en"));
   const all = ["UTC", ...names];
   if (current && !all.includes(current)) all.push(current);
   return all.map((zone) => ({ zone, name: zoneText(zone), offset: zoneOffset(zone, at_), q: (zone + " " + zoneText(zone)).toLowerCase() }));
@@ -334,4 +375,33 @@ export function startRows(labels, status) {
     setBy: (words.setBy && words.setBy[x.setBy]) || "",
     about: x.about || "",
   }));
+}
+
+// ---------- Login and access ----------
+
+/** The reason of a refusal as a clause: no full stop at its end, so a sentence that adds one does not say two. */
+const plain = (reason) => String(reason || "").replace(/[.\s]+$/, "");
+
+/**
+ * The words for an error of Login and access (w is labels.settings.access, `name` the form it came from): the sentence of that
+ * form for the program's code, else the shared one (readonly, failed, offline), else the program's own message.
+ */
+export function accessErrorText(w, name, err, extra) {
+  const own = w[name] && typeof w[name] === "object" && w[name].errors ? w[name].errors : {};
+  const shared = w.errors || {};
+  const t = own[err.code] || shared[err.code];
+  if (t) return fill(t, { ...extra, host: err.host || "", value: err.value || "", reason: plain(err.reason) });
+  return err.unreachable ? shared.offline : err.message || shared.failed;
+}
+
+/**
+ * The name this page is open at, when saving `lines` would take it off the list of allowed names (the program refuses that,
+ * and the page says so before it asks). "" when the list keeps it, or when it was never on the list (a name that is always allowed).
+ */
+export function removesCurrentHost(view, lines, host) {
+  const mine = String(host || "").toLowerCase();
+  if (!mine) return "";
+  const had = (view.allowedHosts || []).some((x) => String(x).toLowerCase() === mine);
+  const keeps = lines.some((x) => String(x).toLowerCase() === mine) || (view.alwaysAllowed || []).some((x) => String(x).toLowerCase() === mine);
+  return had && !keeps ? host : "";
 }

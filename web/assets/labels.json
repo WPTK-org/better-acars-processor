@@ -41,7 +41,7 @@
     "offline": "The program is not answering.",
     "timeout": "The program did not answer in time.",
     "refusedTitle": "The page cannot start",
-    "host": "This name is not allowed. Add it in Settings, Login and access.",
+    "host": "This name is not allowed. Open the program by an address it allows (its IP, or 127.0.0.1 on the machine), then add this name under Settings, Login and access.",
     "refused": "The program answered with an error. Try now, or check the program's log."
   },
   "labels": {
@@ -1920,12 +1920,18 @@
       "hint": "This browser only. Not part of the draft."
     },
     "nav": "Settings groups",
+    "legend": "Settings",
+    "other": "Other settings",
+    "running": "Running: ",
+    "nothing": "None",
+    "revert": "Revert",
+    "reverted": "{name} back to the running value.",
+    "holdNotice": "Enter the secret again: the address changed. The change is saved when you have.",
     "zone": {
       "legend": "Time zone",
       "filter": "Filter zones",
       "current": "Current: ",
       "draft": "Draft: ",
-      "utc": "UTC",
       "now": "Time now: ",
       "hint": "Times on every page and in sent messages use this zone once the draft is applied.",
       "none": "No zone matches “{q}”.",
@@ -1937,7 +1943,6 @@
       "announceDraft": "Draft time zone {zone}. It takes effect at Apply.",
       "announceBack": "Time zone back to the running one."
     },
-    "loading": "Reading the settings",
     "loadFailed": {
       "title": "The settings could not be read",
       "action": "Try again"
@@ -2001,7 +2006,7 @@
         "why": "Turn on Save messages to use the fields below."
       },
       {
-        "id": "db-outside",
+        "id": "db-server",
         "off": [
           "ACARSProcessorSettings.Database.ConnectionString"
         ],
@@ -2053,7 +2058,8 @@
       "delete": "Delete receiver",
       "none": "No receivers yet.",
       "all": "Every kind of receiver is already here.",
-      "title": "Receiver {n} · {name}"
+      "title": "Receiver {n} · {name}",
+      "deleted": "Receiver deleted. Revert puts it back."
     },
     "sources": {
       "title": "Live state",
@@ -2087,9 +2093,11 @@
       "caption": "These take effect at once and are not part of the draft.",
       "signOut": "Sign out",
       "signOutHint": "Ends the session of this browser.",
+      "readFailed": "Login and access could not be read",
       "signedOut": "Signed out.",
       "password": {
         "legend": "Change password",
+        "account": "Owner",
         "current": "Current password",
         "new": "New password",
         "repeat": "Repeat new password",

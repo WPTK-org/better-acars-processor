@@ -343,3 +343,20 @@ test("the login button always says something: its action, or 'Please wait' while
   assert.equal(buttonText(words, "login", true), "Please wait");
   assert.equal(buttonText(words, "setup", true), "Please wait");
 });
+
+test("a write sent as the page closes carries keepalive, an ordinary one does not", async () => {
+  const seen = [];
+  const old = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    seen.push(init);
+    return { status: 200, ok: true, text: async () => "{}" };
+  };
+  try {
+    await api.draftOps("r1", [], { keepalive: true });
+    await api.draftOps("r1", []);
+  } finally {
+    globalThis.fetch = old;
+  }
+  assert.equal(seen[0].keepalive, true);
+  assert.equal(seen[1].keepalive, undefined);
+});

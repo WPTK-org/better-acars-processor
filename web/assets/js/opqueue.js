@@ -24,6 +24,8 @@ export const FLUSH_MS = 400;
 const pathKey = (p) => JSON.stringify(p);
 const isValueOp = (op) => (op.op === "set" || op.op === "unset") && Array.isArray(op.path);
 const isStepPath = (op) => Array.isArray(op.path) && op.path[0] === "Steps" && typeof op.path[1] === "number";
+/** ": the reason." for the {reason} of a sentence: one full stop, whether or not the program's reason ends in one. */
+const because = (reason) => ": " + String(reason).replace(/[.\s]+$/, "") + ".";
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 
 /** Does the op address a step by its number in the list? Then it carries the step's id. */
@@ -81,7 +83,7 @@ export function resolveBatch(entries, view) {
 
 /**
  * The writer. d:
- *   api(rev, ops)            sends the request, answers { draft } or throws ApiError
+ *   api(rev, ops, opts)      sends the request, answers { draft } or throws ApiError; opts is { keepalive: true } as the page closes
  *   rev()                    the draft's rev (the running config's when there is no draft)
  *   view()                   the steps as the page has them (model.stepsView)
  *   offline(), readonly()    the program is not answering; the reason it cannot write ("" when it can)
@@ -105,6 +107,7 @@ export function createWriter(d) {
   let chain = Promise.resolve(true);
   let timer = null;
   let busy = 0;
+  let leaving = false; // the page is closing: its requests are sent so that the browser finishes them
   let refused = []; // entries that did not go out and can go out again
   let failure = null; // { title?, text, reapply? }
   let hold = null; // { entries: Map(key -> entry), needed: Set(key) }
@@ -145,7 +148,7 @@ export function createWriter(d) {
     const entries = entriesFor(ops, o.step);
     const reason = d.readonly();
     if (reason) {
-      setFailure({ text: d.say("readonly", { reason: ": " + reason + "." }) });
+      setFailure({ text: d.say("readonly", { reason: because(reason) }) });
       return false;
     }
     if (d.offline()) {
@@ -195,11 +198,17 @@ export function createWriter(d) {
       changed();
     };
     try {
-      const answer = await d.api(d.rev(), ops);
+      const answer = await d.api(d.rev(), ops, leaving ? { keepalive: true } : undefined);
       done();
-      d.onDraft(answer ? answer.draft : null);
-      d.onWritten(ops);
       failure = skipped ? { text: d.say("stepGone", { n: skipped }) } : null;
+      // The change is saved. A page that fails to draw it is not a failed write: its ops are not sent again, and the
+      // next write is not stopped.
+      try {
+        d.onDraft(answer ? answer.draft : null);
+        d.onWritten(ops);
+      } catch (inner) {
+        setFailure({ text: inner && inner.message ? inner.message : d.say("saveFailed") });
+      }
       return true;
     } catch (err) {
       done();
@@ -259,7 +268,7 @@ export function createWriter(d) {
         return;
       }
       case "readonly":
-        setFailure({ text: d.say("readonly", { reason: err.reason ? ": " + err.reason + "." : "." }) });
+        setFailure({ text: d.say("readonly", { reason: err.reason ? because(err.reason) : "." }) });
         if (d.refreshStatus) await d.refreshStatus();
         return;
       default:
@@ -295,6 +304,8 @@ export function createWriter(d) {
    * and references of its object that are kept and not entered now), secret (this is a secret entered again) }.
    */
   function change(ops, o = {}) {
+    // Nothing to send is nothing to hold: a secret with no ops is a secret not filled.
+    if (!ops.length) return true;
     const f = o.field || {};
     const key = pathKey(f.path || []);
     const entry = entriesFor(ops, o.step)[0];
@@ -340,16 +351,26 @@ export function createWriter(d) {
     if (!entries.length) return Promise.resolve(true);
     const reason = d.readonly();
     if (reason || d.offline()) {
-      refuse(entries, reason ? { text: d.say("readonly", { reason: ": " + reason + "." }) } : { text: d.say("notAnswering") });
+      refuse(entries, reason ? { text: d.say("readonly", { reason: because(reason) }) } : { text: d.say("notAnswering") });
       return Promise.resolve(false);
     }
     queue(entries, true);
     return flush();
   }
 
+  /** The page is closing: what waits is sent now, with keepalive, so the browser does not cancel it with the page. */
+  function leave() {
+    leaving = true;
+    return flush();
+  }
+
   return {
     edit,
     change,
+    leave,
+    stay() {
+      leaving = false;
+    },
     run,
     flush,
     reapply,

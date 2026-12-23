@@ -18,7 +18,6 @@
 
 /* The fields sit in one fieldset so that the whole form can be switched off at once (the program is not answering). */
 .s-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
-.s-fields > legend { display: none; }
 .s-state:not(:empty) { margin-bottom: var(--s4); display: grid; gap: var(--s2); }
 .p-banner:empty, .p-notes:empty { display: none; }
 .p-banner, .p-notes { display: grid; gap: var(--s3); margin-bottom: var(--s3); }
@@ -27,7 +26,8 @@
 .ui-field-slot { display: flex; align-items: flex-start; gap: var(--s2); font-size: var(--fs-dense); line-height: var(--lh-dense); }
 .ui-field-slot:empty { display: none; }
 .ui-field-slot > .i { margin-top: 2px; flex: none; }
-.ui-field[data-off] { opacity: .7; }
+/* A setting that is off is dimmed with the muted token (5.8:1 or better on the canvas), not with opacity, which has no contrast to check. */
+.ui-field[data-off], .ui-field[data-off] .label, .ui-field[data-off] label, .ui-field[data-off] .hint { color: var(--muted); }
 
 /* Login and access: each part is a small form with its own button and its own line for what happened. */
 .ui-set-form { display: grid; gap: var(--s3); justify-items: start; }
@@ -35,6 +35,9 @@
 .ui-set-line { display: grid; gap: var(--s2); justify-items: start; }
 .ui-set-said, .ui-set-form .field-error { display: flex; align-items: flex-start; gap: var(--s1); font-size: var(--fs-dense); line-height: var(--lh-dense); }
 .ui-set-said > .i, .ui-set-form .field-error > .i { flex: none; margin-top: 2px; }
+/* The line that says what happened stays in the page, empty, so a screen reader hears what is put in it. It takes no room while empty. */
+.ui-set-msg:empty { margin: 0; padding: 0; }
+.ui-set-form > .ui-set-msg:empty { margin-top: calc(var(--s3) * -1); }
 .ui-set-said[hidden], .ui-set-form [hidden] { display: none; }
 .ui-set-livelist { display: grid; gap: var(--s1); }
 .ui-set-livelist li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s2); }

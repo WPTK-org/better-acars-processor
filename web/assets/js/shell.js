@@ -238,10 +238,36 @@ export function regionKeys(state, words = null) {
 
 export const shell = { store: null, top: null, main: null, content: null, draftDocked: null, draftPhone: null, page: null };
 let resolveReady;
-/** Resolves with the shell once the page is drawn. A page script waits for it, then draws into shell.content. */
+/** Resolves with the shell once the page is drawn and the program has said a session is in, or has not answered (see releases). A page script waits for it, then draws into shell.content. */
 export const ready = new Promise((resolve) => {
   resolveReady = resolve;
 });
+
+/**
+ * Does a page script start now? Yes when a session is in, and also when the program gave no answer to the session question
+ * (it is not answering, or it refused): the page then shows its own offline and refused views. Not while the question is
+ * still on its way, and not when the program says a login or a setup is needed: the page is about to go there, and a request
+ * it made first would only be refused and leave an error in the console.
+ */
+export function releases(state) {
+  return !!state && (state.session === "in" || (state.session === null && !!state.error));
+}
+
+/** Resolves with `value` once the state releases a page script (see releases). Returns the promise and stops listening after. */
+export function whenReleased(store, value) {
+  return new Promise((resolve) => {
+    let off = null;
+    let done = false;
+    const check = (state) => {
+      if (done || !releases(state)) return;
+      done = true;
+      if (off) off();
+      resolve(value);
+    };
+    off = store.subscribe(check);
+    check(store.getState());
+  });
+}
 
 const TITLES = { pipeline: "Pipeline", replay: "Replay", messages: "Messages", settings: "Settings" };
 
@@ -302,15 +328,8 @@ export function mount(page, options = {}) {
     words = loaded;
     draw(store.getState());
   }, () => {});
-  // A page script runs once a session is known: without one it would ask for its data, be refused, and leave an error in
-  // the console of a page that is about to go to the login.
-  let released = false;
-  store.subscribe((state) => {
-    if (!released && state.session === "in") {
-      released = true;
-      resolveReady(shell);
-    }
-  });
+  // One gate for every page script (the contract of `ready`): see releases.
+  whenReleased(store, shell).then(resolveReady);
   const result = store.start();
   return result;
 }

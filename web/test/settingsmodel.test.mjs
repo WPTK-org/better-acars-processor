@@ -2,9 +2,22 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { opsForChange } from "../assets/js/model.js";
+import { isReference, isSecret } from "../assets/js/model.js";
 import {
-  ROOTS, buildSettings, choiceValue, crossChecks, dependencies, groupList, newReceiver, resolve, settingLeaves, startRows, zoneChoices, zoneMatches, zoneOffset,
+  ROOTS, accessErrorText, buildSettings, choiceValue, crossChecks, dependencies, groupList, itemEdited, labelsFor, newReceiver, removesCurrentHost, resolve, settingLeaves, startRows,
+  valueInForce, zoneChoices, zoneMatches, zoneOffset, zoneOps, zoneResetOps,
 } from "../assets/js/settingsmodel.js";
+
+// The zone offsets need a Node with full ICU (Node 22, the stated minimum for these tests, has it). Without it the offset
+// assertions are skipped, not failed.
+const ICU = (() => {
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", timeZoneName: "longOffset" }).formatToParts(new Date(0)).some((p) => p.value === "GMT-05:00");
+  } catch {
+    return false;
+  }
+})();
+const needsICU = { skip: ICU ? false : "this Node has no full ICU, so zone offsets are not known" };
 
 const schema = JSON.parse(readFileSync(new URL("../../schema.json", import.meta.url), "utf8"));
 const labels = JSON.parse(readFileSync(new URL("../assets/labels.json", import.meta.url), "utf8"));
@@ -233,11 +246,14 @@ test("every rule names real settings, and has one reason", () => {
 
 // ---------- Validation sentences ----------
 
-test("a time of day is HH:MM, in the sentence of this page", () => {
+test("a time of day is HH:MM, in the sentence of this page, whatever is typed that is not one", () => {
   const time = find(build(), "Digest.Time").field;
-  assert.deepEqual(opsForChange(time, "07:30", labels).ops, [{ op: "set", path: ["Digest", "Time"], value: "07:30" }]);
-  assert.equal(opsForChange(time, "7pm", { ...labels, validation: { ...labels.validation, pattern: labels.settings.validation.time } }).error, "Enter a time as HH:MM, such as 07:30.");
-  assert.equal(opsForChange(time, "24:00", labels).error, labels.validation.pattern);
+  assert.deepEqual(opsForChange(time, "07:30", labelsFor(time, labels)).ops, [{ op: "set", path: ["Digest", "Time"], value: "07:30" }]);
+  // The page checks with labelsFor, so a page that stops calling it fails here.
+  for (const typed of ["7pm", "24:00", "7:30"]) assert.equal(opsForChange(time, typed, labelsFor(time, labels)).error, "Enter a time as HH:MM, such as 07:30.", typed);
+  // Another setting keeps the general sentence.
+  const port = find(build(), S + ".ACARSHub.ACARS.Port").field;
+  assert.equal(labelsFor(port, labels), labels);
 });
 
 test("a port and a size are held to the schema's limits, in words", () => {
@@ -262,7 +278,7 @@ test("a digest that counts more days than the database keeps is told so under bo
 
 // ---------- Time zones ----------
 
-test("the zone list is UTC first, then the city zones, each with its offset", () => {
+test("the zone list is UTC first, then the city zones, each with its offset", needsICU, () => {
   const list = zoneChoices(["America/New_York", "Asia/Kolkata", "Europe/London", "EST", "UTC"], "2026-12-23T12:00:00Z", "UTC");
   assert.deepEqual(list.map((z) => z.zone), ["UTC", "America/New_York", "Asia/Kolkata", "Europe/London"]);
   assert.equal(list[0].offset, "UTC+00:00");
@@ -326,4 +342,138 @@ test("Set at start says what each was set by and shows an empty one in words", (
   assert.equal(rows[1].empty, true);
   assert.equal(rows[1].emptyText, "Standard error (no file)");
   assert.deepEqual(startRows(labels, null), []);
+});
+
+// ---------- Words and values the page reads ----------
+
+test("a boolean choice and a word choice give the same value when built as when changed", () => {
+  const colour = find(build(), S + ".ColorOutput").field;
+  assert.equal(valueInForce(colour), undefined);
+  assert.equal(valueInForce(colour, "on"), true);
+  assert.equal(valueInForce(colour, "off"), false);
+  const sched = find(build(), "Digest.Schedule").field;
+  assert.equal(valueInForce(sched, "none"), "");
+  assert.equal(valueInForce(sched, "weekly"), "weekly");
+  const draft = clone(runningFile);
+  draft[S].ColorOutput = true;
+  const model = build(config(draft));
+  assert.equal(model.values.get(S + ".ColorOutput"), true, "built as the edit path says it, not as its word");
+  assert.equal(model.values.get("Digest.Schedule"), "daily");
+  assert.equal(build().values.get(S + ".ColorOutput"), undefined);
+  // A plain setting is its value.
+  assert.equal(valueInForce(find(build(), S + ".LogLevel").field), "debug");
+});
+
+test("Time zone and the receivers keep their kinds when no group names them", () => {
+  const trimmed = clone(labels);
+  trimmed.groups.settings = trimmed.groups.settings.map((g) => ({ ...g, paths: g.paths.filter((p) => p !== S + ".Timezone" && p !== "Digest.Send") }));
+  const model = buildSettings({ schema, labels: trimmed, config: config(), status });
+  const other = model.groups.at(-1);
+  assert.equal(other.id, "other");
+  assert.equal(other.title, labels.settings.other);
+  assert.equal(other.items.find((i) => i.path === S + ".Timezone").kind, "zone");
+  assert.equal(other.items.find((i) => i.path === "Digest.Send").kind, "receivers");
+});
+
+test("an empty Send block is the same as none, and a receiver put in is a change", () => {
+  const empty = clone(runningFile);
+  delete empty.Digest.Send;
+  const same = clone(empty);
+  same.Digest.Send = {};
+  const run = { ...config(empty), running: { ...running, file: empty } };
+  const noChange = build({ ...run, draft: { ...running, rev: "d1", file: same, effective, changes: [], check: { ok: true, exit: 0, lines: [] } } });
+  assert.equal(find(noChange, "Digest.Send").receivers.changed, false);
+  const added = clone(empty);
+  added.Digest.Send = { Discord: {} };
+  const changed = build({ ...run, draft: { ...running, rev: "d1", file: added, effective, changes: [], check: { ok: true, exit: 0, lines: [] } } });
+  assert.equal(find(changed, "Digest.Send").receivers.changed, true);
+});
+
+test("a zone the browser does not know has no offset to show, and a change of zone is exactly one set", () => {
+  assert.equal(zoneOffset("Mars/Olympus", "2026-12-23T12:00:00Z"), "");
+  const zone = find(build(), S + ".Timezone").zone;
+  assert.deepEqual(zoneOps(zone, "Europe/London"), [{ op: "set", path: [S, "Timezone"], value: "Europe/London" }]);
+  assert.deepEqual(zoneResetOps(zone), [{ op: "unset", path: [S, "Timezone"] }]);
+  assert.deepEqual(zoneResetOps({ ...zone, written: false }), [{ op: "set", path: [S, "Timezone"], value: "UTC" }]);
+});
+
+test("a zone's offset follows daylight time", needsICU, () => {
+  assert.equal(zoneOffset("America/Chicago", "2026-01-15T12:00:00Z"), "UTC\u221206:00");
+  assert.equal(zoneOffset("America/Chicago", "2026-07-15T12:00:00Z"), "UTC\u221205:00");
+  const list = zoneChoices(["America/Chicago", "Asia/Kolkata", "Europe/London", "America/New_York"], "2026-07-15T12:00:00Z", "UTC");
+  assert.equal(list.find((z) => z.zone === "Europe/London").offset, "UTC+01:00");
+  assert.equal(list.find((z) => z.zone === "America/New_York").offset, "UTC\u221204:00");
+});
+
+test("no secret value is in the built model: a secret is its marker, a reference is its own text", () => {
+  const draft = clone(runningFile);
+  draft.Digest.Send = { Webhook: { URL: "${MADE_UP_URL}", Token: { $secret: "set" } } };
+  const model = build(config(draft));
+  let secrets = 0;
+  const fields = [...model.groups.flatMap((g) => g.items.filter((i) => i.field).map((i) => i.field)), ...find(model, "Digest.Send").receivers.rows.flatMap((r) => r.fields)];
+  for (const f of fields) {
+    if (f.control !== "secret") continue;
+    secrets++;
+    assert.ok(f.value == null || f.value === "" || isSecret(f.value) || isReference(f.value), f.path.join(".") + " holds " + JSON.stringify(f.value));
+  }
+  assert.ok(secrets > 0);
+  assert.doesNotMatch(JSON.stringify(model), /made-up-secret/);
+});
+
+test("every field of every group has a value, and no sentence on the page says Unset", () => {
+  for (const cfg of [config(), config(clone(runningFile))]) {
+    for (const g of build(cfg).groups) {
+      for (const i of g.items) if (i.field) assert.notEqual(i.field.value, undefined, i.path + " has no value to show");
+    }
+  }
+  const text = JSON.stringify([labels.settings, labels.writes, labels.groups.settings.map((g) => g.title)]);
+  assert.doesNotMatch(text, /\bUnset\b/);
+});
+
+// ---------- Login and access ----------
+
+test("an error of Login and access has its form's sentence, then the shared one, then the program's own", () => {
+  const w = labels.settings.access;
+  const err = (code, extra = {}) => Object.assign(new Error("the program's words"), { code, ...extra });
+  assert.equal(accessErrorText(w, "hosts", err("bad_host", { value: "a b" })), "a b is not a host name.");
+  // readonly is in the shared table: hosts, proxies, token and sign out have no sentence of their own for it
+  for (const name of ["hosts", "proxies", "token", "signOut"]) assert.equal(accessErrorText(w, name, err("readonly", { reason: "the login file is read only." })), "The program cannot change this now: the login file is read only.", name);
+  assert.equal(accessErrorText(w, "password", err("readonly", { reason: "locked" })), "The program cannot change its password now: locked.");
+  assert.equal(accessErrorText(w, "token", err("something_else")), "the program's words");
+  assert.equal(accessErrorText(w, "token", Object.assign(err("offline"), { unreachable: true })), w.errors.offline);
+  assert.equal(accessErrorText(w, "token", { code: "x" }), w.errors.failed);
+});
+
+test("saving a list of names that leaves out the name this page is open at is refused before it is sent", () => {
+  const view = { allowedHosts: ["bap.example.test", "other.example.test"], alwaysAllowed: ["127.0.0.1", "localhost"] };
+  assert.equal(removesCurrentHost(view, ["other.example.test"], "bap.example.test"), "bap.example.test");
+  assert.equal(removesCurrentHost(view, ["BAP.example.test"], "bap.example.test"), "");
+  // 127.0.0.1 is always allowed: nothing to remove
+  assert.equal(removesCurrentHost(view, [], "127.0.0.1"), "");
+  // a name that was never on the list is not removed by saving it
+  assert.equal(removesCurrentHost({ allowedHosts: [] , alwaysAllowed: []}, [], "bap.example.test"), "");
+  assert.equal(removesCurrentHost(view, [], ""), "");
+});
+
+test("the Login and access words say the whole of the 421 advice, and every access form has its sentences", () => {
+  assert.match(labels.errors.host, /127\.0\.0\.1/);
+  const w = labels.settings.access;
+  for (const k of ["readonly", "failed", "offline"]) assert.ok(w.errors[k], k);
+  assert.ok(w.password.account && w.readFailed);
+});
+
+test("a setting is not drawn again under the person: focus in it, a typed value that is not valid, or a change that waits", () => {
+  const path = "Digest.Send";
+  assert.equal(itemEdited(path, {}), false);
+  assert.equal(itemEdited(path, { focused: true }), true);
+  assert.equal(itemEdited(path, { held: ["Digest.Send.Webhook.URL"] }), true);
+  assert.equal(itemEdited(path, { ops: [{ op: "set", path: ["Digest", "Send", "Webhook", "URL"], value: "x" }] }), true);
+  assert.equal(itemEdited(path, { ops: [{ op: "revert", path: ["Digest", "Send"] }] }), true);
+  // another setting, and a name that only starts the same way, are not it
+  assert.equal(itemEdited(path, { held: ["Digest.Schedule"], ops: [{ op: "set", path: ["Digest", "SendX"], value: 1 }, { op: "moveStep", from: 0, to: 1 }] }), false);
+});
+
+test("the zones are listed by name whatever order the browser gives them", () => {
+  const list = zoneChoices(["Europe/London", "Asia/Kolkata", "America/Chicago", "America/New_York"], "2026-12-23T12:00:00Z", "UTC");
+  assert.deepEqual(list.map((z) => z.zone), ["UTC", "America/Chicago", "America/New_York", "Asia/Kolkata", "Europe/London"]);
 });

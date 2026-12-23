@@ -74,28 +74,36 @@ func loadSettingWords(t *testing.T) settingWords {
 	return w
 }
 
+// settingLeaf is a setting with the name of the definition that holds it, which is what the words of a setting hang on
+// (the JS side reads them as <definition>.<key>).
+type settingLeaf struct {
+	settingNode
+	Parent string
+}
+
 // settingLeaves lists the dotted path of every setting under the program settings and the digest. A leaf is a plain
 // value, a list, or an object made of modules (the digest's receivers). Deprecated names are left out.
-func settingLeaves(s settingSchema) map[string]settingNode {
-	out := map[string]settingNode{}
-	var walk func(path string, n settingNode)
-	walk = func(path string, n settingNode) {
-		d := n
+func settingLeaves(s settingSchema) map[string]settingLeaf {
+	out := map[string]settingLeaf{}
+	var walk func(path, parent string, n settingNode)
+	walk = func(path, parent string, n settingNode) {
+		d, name := n, parent
 		if n.Ref != "" {
-			d = s.Defs[strings.TrimPrefix(n.Ref, "#/$defs/")]
+			name = strings.TrimPrefix(n.Ref, "#/$defs/")
+			d = s.Defs[name]
 		}
 		if len(d.Properties) == 0 || len(d.Modules) > 0 {
-			out[path] = n
+			out[path] = settingLeaf{n, parent}
 			return
 		}
-		for name, p := range d.Properties {
+		for key, p := range d.Properties {
 			if !p.Deprecated {
-				walk(path+"."+name, p)
+				walk(path+"."+key, name, p)
 			}
 		}
 	}
 	for _, root := range []string{"ACARSProcessorSettings", "Digest"} {
-		walk(root, s.Defs["Config"].Properties[root])
+		walk(root, "Config", s.Defs["Config"].Properties[root])
 	}
 	return out
 }
@@ -160,21 +168,16 @@ func TestSettingsGroupsCoverDigestAndRecording(t *testing.T) {
 		}
 	}
 	// A fixed list with no default of its own needs a word for "none", or the page could not put it back.
+	// The word hangs on <definition>.<key>, exactly as the page reads it, not on any name that ends in the key.
 	for p, n := range leaves {
-		def := n
+		def := n.settingNode
 		if n.Ref != "" {
 			def = s.Defs[strings.TrimPrefix(n.Ref, "#/$defs/")]
 		}
 		if len(def.Enum) > 0 && def.Default == nil {
 			key := p[strings.LastIndex(p, ".")+1:]
-			found := false
-			for k := range w.Settings.NoneWord {
-				if strings.HasSuffix(k, "."+key) {
-					found = true
-				}
-			}
-			if !found {
-				t.Errorf("%s is a choice with no default, and labels.json has no word for none", p)
+			if w.Settings.NoneWord[n.Parent+"."+key] == "" {
+				t.Errorf("%s is a choice with no default, and labels.json has no word for none under %s.%s", p, n.Parent, key)
 			}
 		}
 	}
@@ -186,7 +189,7 @@ func TestOwnerSettingTexts(t *testing.T) {
 	leaves := settingLeaves(s)
 
 	// Hiding owner names is an on or off setting, explained with the schema's own description.
-	hide := leaves["ACARSProcessorSettings.HideOwnerNamesFromPublic"]
+	hide := leaves["ACARSProcessorSettings.HideOwnerNamesFromPublic"].settingNode
 	if hide.Type != "boolean" {
 		t.Errorf("HideOwnerNamesFromPublic is %q, want a boolean", hide.Type)
 	}
@@ -201,9 +204,9 @@ func TestOwnerSettingTexts(t *testing.T) {
 	}
 
 	// Keeping CPDLC acknowledgements explains on and off, and recommends off.
-	why := strings.ToLower(w.Settings.Why["IntakeConfig.KeepCPDLCAcknowledgments"])
+	why := w.Settings.Why["IntakeConfig.KeepCPDLCAcknowledgments"]
 	for _, want := range []string{"turn it on", "off is recommended", "dropped"} {
-		if !strings.Contains(why, want) {
+		if !strings.Contains(strings.ToLower(why), want) {
 			t.Errorf("the explanation of CPDLC acknowledgements lacks %q: %q", want, why)
 		}
 	}
@@ -213,8 +216,11 @@ func TestOwnerSettingTexts(t *testing.T) {
 		t.Errorf("recording has the warning %q, want one that says the text is not redacted", rec)
 	}
 
-	// No sentence of the page names an option of the config: a name with a second capital and six letters.
-	for key, text := range map[string]string{"why": why, "warn": warn} {
+	// No sentence of the page names an option of the config: a name with a second capital and six letters. Every owner text
+	// is scanned as written (a capital is what gives a name away), not a lowercased copy.
+	for key, text := range map[string]string{
+		"hide why": w.Settings.Why["ACARSProcessorSettings.HideOwnerNamesFromPublic"], "CPDLC why": why, "partial blocks warning": warn, "recording warning": w.Warnings["RecordingSettings.KeepMegabytes"],
+	} {
 		for _, word := range strings.Fields(text) {
 			word = strings.Trim(word, ".,:;()")
 			if len(word) >= 6 && strings.ToUpper(word[:1]) == word[:1] && strings.ContainsAny(word[1:], "ABCDEFGHIJKLMNOPQRSTUVWXYZ") && !strings.EqualFold(word, "WILCO") && !strings.EqualFold(word, "ROGER") {
