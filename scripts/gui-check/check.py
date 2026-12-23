@@ -3241,6 +3241,27 @@ def check_messages(h):
                 h.check(area, f"at {width} px at step N is not beside the end of Would filter on the same line", mark["atTop"] >= mark["wordBottom"] - 1 or mark["atLeft"] >= mark["wordRight"] - 1, str(mark))
                 h.check(area, f"at {width} px the row's arrow lies inside the list's region", mark["chevLeft"] >= mark["regionLeft"] - 1 and mark["chevRight"] <= mark["regionRight"] + 1, str(mark))
                 page.close()
+        # The draft's preview is made a moment after the draft, and a page may be open by then (another tab made the
+        # draft, or this page was opened in between): the Draft column comes by itself, and goes with the draft.
+        with drafted.context() as (ctx, _):
+            draft_cells = '.m-table td[data-col="draft"]'
+
+            def discard():
+                _, cfg_now = drafted.api(ctx, "/api/config")
+                return ctx.request.delete(drafted.base + "/api/draft", headers={"If-Match": cfg_now["draft"]["rev"]}, data={}).status
+
+            h.check(area, "the draft is discarded", discard() in (200, 204))
+            page = ctx.new_page()
+            page.goto(drafted.base + "/messages")
+            if need(h, area, "the list is drawn with no draft", page.locator(".m-table tbody tr").first, 20000):
+                h.check(area, "with no draft the list has no Draft column", page.locator(draft_cells).count() == 0)
+                h.check(area, "a draft made while the page is open is accepted",
+                        draft_ops(drafted, ctx, [{"op": "set", "path": ["Steps", 0, "Filter", "Builtin", "MinTextLength"], "value": 27}]) == 200)
+                h.check(area, "the Draft column comes by itself when the draft's preview is made",
+                        appears(page.locator(draft_cells + " .ui-mark-wrap").first, 30000))
+                h.check(area, "the draft is discarded while the page is open", discard() in (200, 204))
+                h.check(area, "the Draft column goes by itself when the draft is discarded", poll(lambda: page.locator(draft_cells).count() == 0, 15))
+            page.close()
         drafted.program.stop()
         # No message at all: the empty state, with its cause and one action.
         empty_h = second_harness(h, "messages-c", services.config())

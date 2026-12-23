@@ -477,6 +477,14 @@ store.on("resync", () => {
   if (feed.loaded) load();
 });
 
+// The draft's preview was made, failed, or went with the draft. What the draft would do with each message comes with
+// the messages, so they are read again: a page that was open before the preview was made gets its Draft column, and
+// loses it with the draft. While a preview runs the list keeps what it shows.
+store.on("preview", (data) => {
+  const p = data && data.preview;
+  if (feed.loaded && (!p || p.state !== "running")) load();
+});
+
 // The draft changed (another tab, or this one): its steps may have moved or been renamed, so the places and titles are
 // read again, not the messages. A burst of changes is one read, and only the newest answer is used.
 const DRAFT_WAIT_MS = 300;
