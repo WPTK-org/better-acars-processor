@@ -190,6 +190,9 @@ test("a wrong password is a 401 too, and does not leave the login page", async (
 test("loginUrl keeps the path and query, encoded", () => {
   assert.equal(loginUrl({ pathname: "/settings", search: "" }), "/login?next=%2Fsettings");
   assert.equal(loginUrl({ pathname: "/pipeline", search: "?step=s2" }), "/login?next=" + encodeURIComponent("/pipeline?step=s2"));
+  // The part of the page comes back too: a link to one group of settings still lands on it after the login.
+  assert.equal(loginUrl({ pathname: "/settings", search: "", hash: "#set-sources" }), "/login?next=" + encodeURIComponent("/settings#set-sources"));
+  assert.equal(safeNext("/settings#set-sources"), "/settings#set-sources");
 });
 
 test("safeNext keeps a path of this site and nothing else", () => {
