@@ -77,8 +77,10 @@ var restrictFile = func(path string) error { return restrictToOwner(path, false)
 // CreatePrivateFile creates the folders of path, and the file, readable by its
 // owner only, if it does not exist. Its callers are the database file when it is opened
 // and the partial file of a database backup (db_backup.go). A file system that
-// cannot hold permissions at all (permissionsUnsupported: FAT, exFAT, some
-// network shares) leaves the file as it is, with a warning, because the
+// cannot hold permissions at all (permissionsUnsupported: on Windows only the
+// errors ERROR_NOT_SUPPORTED and ERROR_INVALID_FUNCTION, as FAT and exFAT give;
+// a share that answers access denied is not one) leaves the file as it is, with
+// a warning, because the
 // database opened there before permissions were set at all. Any other failure to
 // restrict the file, such as a refused access-list change on NTFS, removes the
 // file again and is returned: a database or backup that may be readable by every

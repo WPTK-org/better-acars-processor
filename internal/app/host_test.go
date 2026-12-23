@@ -231,8 +231,17 @@ func TestBadConfigKeepsServer(t *testing.T) {
 	if len(config.Active.Steps) != 1 || host.Run() != nil {
 		t.Errorf("%d steps committed of a config that failed, run %v", len(config.Active.Steps), host.Run())
 	}
-	if code, body, err := healthz(host); err != nil || code != http.StatusServiceUnavailable || !strings.Contains(body, "error: ") {
+	if code, body, err := healthz(host); err != nil || code != http.StatusServiceUnavailable || strings.TrimSpace(body) != "not running" {
 		t.Errorf("/healthz: %d %q %v", code, body, err)
+	}
+	if resp, err := http.DefaultClient.Do(signedGet(t, host, "/healthz")); err != nil || resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("/healthz with a session: %v", err)
+	} else {
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if !strings.Contains(string(body), "error: ") {
+			t.Errorf("/healthz with a session: %q", body)
+		}
 	}
 	for _, path := range []string{"/api/messages", "/metrics"} {
 		resp, err := http.DefaultClient.Do(signedGet(t, host, path))

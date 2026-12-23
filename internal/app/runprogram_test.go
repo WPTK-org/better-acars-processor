@@ -137,7 +137,7 @@ func TestBrokenFileKeepsItsAddress(t *testing.T) {
 		code = resp.StatusCode
 		return code != http.StatusOK
 	})
-	if code != http.StatusServiceUnavailable || !strings.Contains(string(text), "error: ") {
+	if code != http.StatusServiceUnavailable || strings.TrimSpace(string(text)) != "not running" {
 		t.Errorf("/healthz: %d %q", code, text)
 	}
 	stop()

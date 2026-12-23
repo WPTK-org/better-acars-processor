@@ -53,7 +53,8 @@ func (f *MessageFeed) Publish(m core.APMessage, step int, filter string) {
 	if f == nil {
 		return
 	}
-	// The server has no login: no looked-up route or CPDLC instruction goes there.
+	// The feed is read behind a login, but no looked-up route or CPDLC instruction
+	// goes into it: a session may be open on a screen others see.
 	event := MessageEvent{Time: time.Now(), Outcome: "finished", Message: annotators.WithoutRoute(m)}
 	if filter != "" {
 		event.Outcome, event.Step, event.Filter = "filtered", step, filter
@@ -175,8 +176,8 @@ func serveEvents(w http.ResponseWriter, r *http.Request, run *Runner) {
 }
 
 // serveHealth fails while a source has been disconnected too long. No messages
-// is not a failure: nights are quiet. A request that is neither a session nor
-// local is not told which source.
+// is not a failure: nights are quiet. A request without a session is not told
+// which source.
 func serveHealth(w http.ResponseWriter, r *http.Request) {
 	var down []string
 	for name, state := range sourceStates() {

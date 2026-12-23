@@ -311,7 +311,7 @@ func TestBadConfigWithAndWithoutServer(t *testing.T) {
 	}
 	body, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), "error: ") {
+	if resp.StatusCode != http.StatusServiceUnavailable || strings.TrimSpace(string(body)) != "not running" {
 		t.Errorf("%d %s", resp.StatusCode, body)
 	}
 }

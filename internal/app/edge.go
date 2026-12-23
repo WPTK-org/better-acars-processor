@@ -48,7 +48,7 @@ const (
 	ruleSession rule = iota
 	// ruleOpen answers without a session: the pages, the login routes and /healthz.
 	ruleOpen
-	// ruleMetrics answers to a session, the metrics token or a local request; the
+	// ruleMetrics answers to a session or the metrics token; the
 	// route itself checks which.
 	ruleMetrics
 )
@@ -70,17 +70,22 @@ func isShell(r *http.Request) bool {
 	return strings.HasPrefix(p, "/assets/") && !strings.Contains(p, "..") && !strings.Contains(p, "//")
 }
 
+// isGet is true for GET and HEAD: the mux serves a GET route to both.
+func isGet(r *http.Request) bool {
+	return r.Method == http.MethodGet || r.Method == http.MethodHead
+}
+
 // ruleFor decides who may use the route r asks for. Everything not named here
 // needs a session, so a route added without a decision is closed.
 func ruleFor(r *http.Request) rule {
 	switch {
 	case isShell(r):
 		return ruleOpen
-	case r.Method == http.MethodGet && r.URL.Path == "/api/session",
+	case isGet(r) && r.URL.Path == "/api/session",
 		r.Method == http.MethodPost && (r.URL.Path == "/api/setup" || r.URL.Path == "/api/login"),
-		r.Method == http.MethodGet && r.URL.Path == "/healthz":
+		isGet(r) && r.URL.Path == "/healthz":
 		return ruleOpen
-	case r.Method == http.MethodGet && r.URL.Path == "/metrics":
+	case isGet(r) && r.URL.Path == "/metrics":
 		return ruleMetrics
 	}
 	return ruleSession
@@ -168,7 +173,7 @@ func (e *edge) crossOrigin(a *Auth) *http.CrossOriginProtection {
 // writesPerSecond.
 func (e *edge) allowWrite(token string) bool {
 	key := hashToken(token)
-	now := time.Now()
+	now := e.host.Auth().now()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	w := e.writes[key]
@@ -296,15 +301,12 @@ func forwarded(r *http.Request) bool {
 }
 
 // isLocal reports whether r comes from a program on this machine: a loopback
-// peer that is not a proxy passing someone on, and not a page of another site.
-// A tunnel running here shows itself by the headers it adds.
+// peer that carries no header a proxy or tunnel adds, so it was not relayed for
+// someone else. It only tells the owner at the machine from the clients of a
+// tunnel running here; it grants no access (see detailAllowed).
 func isLocal(r *http.Request) bool {
 	peer, err := netip.ParseAddrPort(r.RemoteAddr)
-	if err != nil || !peer.Addr().Unmap().IsLoopback() || forwarded(r) {
-		return false
-	}
-	site := r.Header.Get("Sec-Fetch-Site")
-	return site == "" || site == "same-origin" || site == "none"
+	return err == nil && peer.Addr().Unmap().IsLoopback() && !forwarded(r)
 }
 
 // bearer is the token of an Authorization: Bearer header, empty when there is none.
@@ -317,12 +319,13 @@ func bearer(r *http.Request) string {
 }
 
 // detailAllowed reports whether r may be told which sources are down and why a
-// run failed: a session, or a request from this machine.
-func detailAllowed(r *http.Request) bool { return hasSession(r) || isLocal(r) }
+// run failed: only a session. A request that looks local proves nothing, since
+// a reverse proxy on this machine that adds no header makes every visitor one.
+func detailAllowed(r *http.Request) bool { return hasSession(r) }
 
-// metricsAllowed reports whether r may read /metrics.
+// metricsAllowed reports whether r may read /metrics: a session or the token.
 func (h *Host) metricsAllowed(r *http.Request) bool {
-	if detailAllowed(r) {
+	if hasSession(r) {
 		return true
 	}
 	token := bearer(r)

@@ -44,8 +44,9 @@ services:
       DISCORD_WEBHOOK: ${DISCORD_WEBHOOK:-}
       REFERENCE_GEOLOCATION: ${LAT:?set LAT in .env},${LONG:?set LONG in .env}
     volumes:
-      # A new named volume belongs to user 10001, which the container runs as,
-      # so the database can be written without a chown.
+      # The database is /data/messages.db (see config.yaml). A new named volume
+      # belongs to user 10001, which the container runs as, so it can be written
+      # without a chown.
       - data:/data
       # Copy examples/config.yaml to ./config/config.yaml. The folder must be
       # writable by user 10001: chown -R 10001:10001 config
