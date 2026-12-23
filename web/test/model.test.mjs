@@ -5,7 +5,7 @@ import { MARKS, word } from "../assets/js/ui/core.js";
 import {
   OUTCOME_STATES, filteredAt, ROW_RESULTS, differs, filterReason, humanize, matches, messagesView, outcomeOptions, opStepNumber, recordRow, stepPosition, traceRow, traceTitle, uncheckedWords, upsert,
   KINDS, CONDITION_SETTINGS, conditionSummary, countsView, fieldsFor, modulesOf, moduleDef, newStepValue, opsForChange, positionOf, stepBlocks, stepSummary, stepTables, stepsView, valueNote, validators,
-  applyOpIn, mapDiff, secretBox, stepTitle, titleIn, valueParts, valueText, moduleWords,
+  applyOpIn, mapDiff, secretBox, storedText, stepTitle, titleIn, valueParts, valueText, moduleWords,
 } from "../assets/js/model.js";
 
 const schema = JSON.parse(readFileSync(new URL("../../schema.json", import.meta.url), "utf8"));
@@ -76,13 +76,33 @@ test("a trace row of each kind, with notreached and unchecked", () => {
   assert.equal(added.links.length, 1);
 
   const send = traceRow({
-    stepId: "s5", kind: "send", module: "WebHookReceiver", result: "failed", ms: 120, receiver: "made-up",
+    stepId: "s5", kind: "send", module: "WebHookReceiver", result: "failed", ms: 120,
     tries: [{ at: "2026-12-22T13:14:19Z", ms: 90, ok: false, status: 503, error: "service unavailable" }, { at: "2026-12-22T13:14:25Z", ms: 20, ok: true }],
   }, labels);
   assert.equal(send.title, "Send to webhook");
   assert.equal(send.tries.length, 2);
   assert.equal(send.tries[0].status, 503);
   assert.equal(send.tries[1].status, null);
+});
+
+test("a send try carries the sentence of the cause the program named, and none for a cause it did not name or this page does not know", () => {
+  const words = { causes: { unreachable: "The program cannot reach the address. Check it." } };
+  const send = (tries) => traceRow({ stepId: "s5", kind: "send", module: "WebHookReceiver", result: "failed", tries }, words).tries.map((t) => t.cause);
+  const at = "2026-12-22T13:14:19Z";
+  assert.deepEqual(
+    send([{ at, ok: false, error: "a made-up line, dial tcp", cause: "unreachable" }, { at, ok: false, error: "dial tcp: made up" }, { at, ok: false, cause: "made-up" }, { at, ok: true }]),
+    ["The program cannot reach the address. Check it.", "", "", ""],
+  );
+  assert.deepEqual(traceRow({ stepId: "s5", kind: "send", module: "WebHookReceiver", result: "failed", tries: [{ at, ok: false, cause: "unreachable" }] }, null).tries.map((t) => t.cause), [""]);
+});
+
+test("a stored address shows where it points, and any other secret or a reference shows Set", () => {
+  assert.equal(storedText({ $secret: "set", host: "https://hooks.example.test" }, "Set"), "https://hooks.example.test/…");
+  assert.equal(storedText({ $secret: "set", host: "http://hooks.example.test:8443" }, "Set"), "http://hooks.example.test:8443/…");
+  assert.equal(storedText({ $secret: "set" }, "Set"), "Set");
+  assert.equal(storedText({ $secret: "set", host: "" }, "Set"), "Set");
+  assert.equal(storedText({ host: "https://hooks.example.test" }, "Set"), "Set");
+  assert.equal(storedText("${HOOK}", "Set"), "Set");
 });
 
 test("a reason uses the labels.json template, then the condition's label, and never the option's key", () => {

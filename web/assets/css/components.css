@@ -356,6 +356,7 @@ dialog.ui-review[open] { display: flex; }
 .ui-trace-body { grid-column: 2 / -1; display: grid; gap: var(--s2); justify-items: start; min-width: 0; }
 .ui-trace-body > * { max-width: 100%; }
 .ui-trace-detail { font-size: var(--fs-dense); line-height: var(--lh-dense); color: var(--muted); overflow-wrap: anywhere; }
+.ui-try-line { display: block; }
 .ui-trace-cond { color: var(--text); font-weight: var(--w-strong); }
 .ui-trace-body > .table { justify-self: stretch; width: auto; min-width: min(100%, calc(var(--s12) * 9)); }
 .ui-trace-fields { font-size: var(--fs-dense); line-height: var(--lh-dense); }
