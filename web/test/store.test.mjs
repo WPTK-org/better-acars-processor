@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ApiError, onLogin } from "../assets/js/api.js";
 import {
-  LOADING_AFTER_MS, NO_RESTART_MS, REFUSED_RETRY_MS, STREAM_LOST_MS, conditions, createStore, fill, loadLabels, sourceDown, sourceLabel, sourceUp, sourcesSentence, sourceWords, topStatus,
+  LOADING_AFTER_MS, NO_RESTART_MS, REFUSED_RETRY_MS, STREAM_LOST_MS, conditions, createStore, fill, loadLabels, sourceConnecting, sourceDown, sourceLabel, sourceUp, sourcesSentence, sourceWords, topStatus,
 } from "../assets/js/store.js";
 
 // ---------- Test doubles ----------
@@ -99,7 +99,25 @@ test("listening counts as up in the top bar, off counts as neither", () => {
     source("disconnected", { key: "Additional[1]", name: "Feeder" }),
   ];
   const top = topStatus({ answering: true, status: statusOf({ sources }), now: Date.now });
-  assert.deepEqual(top, { kind: "sources", up: ["VDL2", "ACARS"], down: ["Feeder"] });
+  assert.deepEqual(top, { kind: "sources", up: ["VDL2", "ACARS"], connecting: [], down: ["Feeder"] });
+});
+
+test("a connecting source is neither up nor down: its words, the bar's data and the sentence", () => {
+  assert.equal(sourceWords(source("connecting", { received: 0 })), "Connecting");
+  assert.ok(sourceConnecting(source("connecting")) && !sourceConnecting(source("disconnected")));
+  assert.ok(!sourceUp(source("connecting")) && !sourceDown(source("connecting")));
+  const vdl2 = (state) => source(state, { key: "VDLM2", name: "vdlm2" });
+  const top = (sources) => topStatus({ answering: true, status: statusOf({ sources }), now: Date.now });
+  // All connecting: one kind, no one down, so the bar draws no alert.
+  assert.deepEqual(top([source("connecting"), vdl2("connecting")]), { kind: "sources", up: [], connecting: ["ACARS", "VDL2"], down: [] });
+  // Mixed: connected ones, then connecting ones; a source that is down is still listed apart.
+  assert.deepEqual(top([source("connected"), vdl2("connecting")]), { kind: "sources", up: ["ACARS"], connecting: ["VDL2"], down: [] });
+  assert.deepEqual(top([source("disconnected"), vdl2("connecting")]), { kind: "sources", up: [], connecting: ["VDL2"], down: ["ACARS"] });
+  // Connecting is a source that is on: not the "no sources" kind.
+  assert.equal(top([source("connecting"), vdl2("off")]).kind, "sources");
+  const src = (key, name, state) => ({ key, name, state });
+  assert.equal(sourcesSentence({ sources: [src("ACARS", "acars", "connecting"), src("VDLM2", "vdlm2", "connecting")] }), "ACARS, VDL2 connecting.");
+  assert.equal(sourcesSentence({ sources: [src("ACARS", "acars", "connected"), src("VDLM2", "vdlm2", "connecting"), src("X", "feed two", "disconnected")] }), "ACARS connected. VDL2 connecting. feed two not connected.");
 });
 
 test("sources are named as people say them: ACARS and VDL2, then the tag", () => {

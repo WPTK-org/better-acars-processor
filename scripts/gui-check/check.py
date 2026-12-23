@@ -4048,6 +4048,55 @@ def check_api(h):
             got = body["counts"]["received"]
             time.sleep(0.2)
         h.check(area, "the made-up messages with markup in their text were received", got >= len(XSS_TEXTS), str(got))
+    check_source_connecting(h)
+
+
+def check_source_connecting(h):
+    """A source that connects says "connecting" until its first attempt has ended, and the top bar follows the status at
+    once. A second program reads ACARS from a port that nothing listens on yet; the check opens it once the page is up."""
+    area = "api"
+    port = free_port()
+    text = CONFIG.read_text(encoding="utf-8")
+    text = re.sub(r"(ACARS:\n\s+Transport: )udp-listen(\n\s+Host: 127.0.0.1\n\s+Port: )5550", rf"\g<1>tcp\g<2>{port}", text, count=1)
+    other = second_harness(h, "source-connecting", text, listening=False)
+    server = None
+    try:
+        with other.context() as (ctx, _):
+            page = ctx.new_page()
+            page.goto(other.base + "/pipeline")
+            bar = page.locator(".ui-topbar-status")
+            bar.wait_for()
+            states, wrong = [], []
+
+            def state_now():
+                _, body = other.api(ctx, "/api/status")
+                return next(s["state"] for s in body["sources"] if s["key"] == "ACARS")
+
+            # While the source fails to connect it is "not connected"; it is never "connecting" with an alert beside it.
+            def look():
+                before = state_now()
+                said = bar.inner_text()
+                if before == "connecting" and state_now() == "connecting" and "ACARS not connected" in said:
+                    wrong.append(said)
+                states.append(before)
+                return before
+
+            poll(lambda: look() == "disconnected", 10)
+            server = socket.socket()
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            server.bind(("127.0.0.1", port))
+            server.listen(1)
+            server.settimeout(30)
+            poll(lambda: look() == "connected", 30)
+            api_said = time.time()
+            bar_said = poll(lambda: "ACARS connected" in bar.inner_text(), 3)
+            h.check(area, "the program's source connected once its listener was there", states and states[-1] == "connected", str(states[-5:]))
+            h.check(area, "the top bar says 'ACARS connected' within 3 s of the status saying so", bar_said, f"{bar.inner_text()!r} after {time.time() - api_said:.1f} s")
+            h.check(area, "the top bar never said 'not connected' while the status said 'connecting'", not wrong, str(wrong))
+    finally:
+        if server is not None:
+            server.close()
+        other.program.stop()
 
 
 def refusal(status, code):

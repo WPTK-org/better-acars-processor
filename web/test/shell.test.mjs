@@ -172,3 +172,8 @@ test("a page sends at once only when it closes; a hidden tab sends in turn", asy
     assert.match(text, /addEventListener\("pagehide"[\s\S]{0,60}leave\(\)/, page + " sends at once when it closes");
   }
 });
+
+test("a connecting source has the neutral mark and is not down in the sources row", () => {
+  const model = sourcesModel(statusOf({ sources: [source("connecting", { received: 0 })] }), false);
+  assert.deepEqual(model.sources.map((s) => [s.mark, s.down, s.words]), [["minus", false, "Connecting"]]);
+});

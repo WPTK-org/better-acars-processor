@@ -56,6 +56,8 @@ type HostOptions struct {
 // starts and stops a Runner, so a new config can be applied while the server
 // goes on answering.
 type Host struct {
+	// news is what the Host has not yet published of its sources.
+	news sourceNews
 	opts HostOptions
 
 	// life is held by Start and Stop from beginning to end, so a Stop waits
@@ -128,7 +130,9 @@ type Host struct {
 // NewHost makes a Host that serves nothing yet.
 func NewHost(opts HostOptions) *Host {
 	life, stop := context.WithCancel(context.Background())
-	return &Host{opts: opts, state: RunStopped, records: NewRecordStore(time.Now()), hub: newEventHub(), rawLines: NewLines(), lifeCtx: life, stopSignal: stop}
+	h := &Host{opts: opts, state: RunStopped, records: NewRecordStore(time.Now()), hub: newEventHub(), rawLines: NewLines(), lifeCtx: life, stopSignal: stop}
+	h.watchSources()
+	return h
 }
 
 // run is the current Runner, nil while none is up.
@@ -214,6 +218,7 @@ func (h *Host) Close() {
 	// Before the server, so that nothing is left running that it started.
 	h.stopJobs()
 	h.stopSignal()
+	h.unwatchSources()
 	h.jobs.close()
 	if h.closeHTTP != nil {
 		h.closeHTTP()

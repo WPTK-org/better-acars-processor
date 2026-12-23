@@ -15,7 +15,7 @@ export const REFUSED_RETRY_MS = 15000; // a refusal of the session question is a
 
 // ---------- Sources ----------
 
-/** The words for one source's state. Listening and connected both count as up. */
+/** The words for one source's state. Listening and connected both count as up; connecting is neither up nor down. */
 export function sourceWords(source) {
   const n = num(source.received || 0);
   switch (source.state) {
@@ -23,6 +23,8 @@ export function sourceWords(source) {
       return "Connected · " + n + " received";
     case "listening":
       return "Listening · " + n + " received";
+    case "connecting":
+      return "Connecting";
     case "disconnected":
       return "Not connected";
     default:
@@ -42,7 +44,9 @@ export function sourceLabel(source) {
 
 /** A source that is up: connected, or listening for a sender to connect. */
 export const sourceUp = (s) => s.state === "connected" || s.state === "listening";
-/** A source that should be up and is not. A source that is off is neither. */
+/** A source whose first attempt to connect is under way: it has not failed yet, so it is not down. */
+export const sourceConnecting = (s) => s.state === "connecting";
+/** A source that should be up and is not. A source that is off or connecting is neither. */
 export const sourceDown = (s) => s.state === "disconnected";
 
 /**
@@ -52,15 +56,17 @@ export const sourceDown = (s) => s.state === "disconnected";
 export function sourcesSentence(status) {
   const sources = (status && status.sources) || [];
   const up = sources.filter(sourceUp).map(sourceLabel);
+  const connecting = sources.filter(sourceConnecting).map(sourceLabel);
   const down = sources.filter(sourceDown).map(sourceLabel);
   const parts = [];
   if (up.length) parts.push(up.join(", ") + " connected");
+  if (connecting.length) parts.push(connecting.join(", ") + " connecting");
   if (down.length) parts.push(down.join(", ") + " not connected");
   return parts.length ? parts.join(". ") + "." : "No source is on.";
 }
 
 /**
- * What the top bar's status line says, as data: { kind, up:[names], down:[names] }. kind is, strongest first:
+ * What the top bar's status line says, as data: { kind, up:[names], connecting:[names], down:[names] }. kind is, strongest first:
  * "offline" (the program gave no answer), "refused" (it refused the session question; the banner says why),
  * "notrunning" (it answers but its pipeline failed to start),
  * "restarting", "loading" (no status yet), "nosources" (every source is off) or "sources".
@@ -68,18 +74,19 @@ export function sourcesSentence(status) {
 export function topStatus(state) {
   const c = conditions(state);
   const status = state.status;
-  if (c.offline) return { kind: "offline", up: [], down: [] };
-  if (c.refused) return { kind: "refused", up: [], down: [] };
-  if (!status) return { kind: "loading", up: [], down: [] };
+  if (c.offline) return { kind: "offline", up: [], connecting: [], down: [] };
+  if (c.refused) return { kind: "refused", up: [], connecting: [], down: [] };
+  if (!status) return { kind: "loading", up: [], connecting: [], down: [] };
   const run = status.run && status.run.state;
-  if (c.applying && state.status.apply.stage === 4) return { kind: "restarting", up: [], down: [] };
-  if (run === "starting" || run === "stopping") return { kind: "restarting", up: [], down: [] };
-  if (run === "failed") return { kind: "notrunning", up: [], down: [] };
+  if (c.applying && state.status.apply.stage === 4) return { kind: "restarting", up: [], connecting: [], down: [] };
+  if (run === "starting" || run === "stopping") return { kind: "restarting", up: [], connecting: [], down: [] };
+  if (run === "failed") return { kind: "notrunning", up: [], connecting: [], down: [] };
   const sources = status.sources || [];
   const up = sources.filter(sourceUp).map(sourceLabel);
+  const connecting = sources.filter(sourceConnecting).map(sourceLabel);
   const down = sources.filter(sourceDown).map(sourceLabel);
-  if (!up.length && !down.length) return { kind: "nosources", up, down };
-  return { kind: "sources", up, down };
+  if (!up.length && !connecting.length && !down.length) return { kind: "nosources", up, connecting, down };
+  return { kind: "sources", up, connecting, down };
 }
 
 // ---------- Conditions ----------

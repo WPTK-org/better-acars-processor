@@ -354,13 +354,9 @@ func (h *Host) sources(feeds []core.Feed, up bool) []SourceStatus {
 		if up {
 			st := states[f.Name]
 			s.LastMessageAt = utc(st.LastMessageAt)
-			switch {
-			case st.Listening:
-				s.State, s.Since = "listening", utc(st.Since)
-			case !f.Listens() && !st.ConnectedAt.IsZero():
-				s.State, s.Since = "connected", utc(st.ConnectedAt)
-			default:
-				s.State, s.Since = "disconnected", utc(st.Since)
+			s.State, s.Since = st.word(f.Listens()), utc(st.Since)
+			if s.State == "connected" {
+				s.Since = utc(st.ConnectedAt)
 			}
 		}
 		list = append(list, s)
