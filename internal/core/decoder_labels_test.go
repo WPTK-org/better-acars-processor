@@ -136,6 +136,9 @@ var formTests = []struct {
 
 	// On any label.
 	{"27", "/12 APU SHUTDOWN AL/ KAAA KBBB 01 020304 123B", map[string]any{"DepartureAirport": "KAAA", "DestinationAirport": "KBBB"}, []string{"Report: APU SHUTDOWN AL", "Time: 02:03 UTC"}},
+	{"25", "DA KAAA/DS KBBB\r\nPLEASE CALL MAINTENANCE ON ARRIVAL", map[string]any{"DestinationAirport": "KBBB"}, []string{"Text:\nPLEASE CALL MAINTENANCE ON ARRIVAL"}},
+	{"19", "DA KAAA/DS KBBB/FB 12.5", map[string]any{"DestinationAirport": "KBBB"}, []string{"Destination: KBBB"}},
+	{"26", "ETA01XXX0001 /01010102KAAAKBBB\r\nFUEL   12\r\nLATN **.***", map[string]any{"DestinationAirport": "KBBB"}, []string{"Destination: KBBB"}},
 	{"25", "SNS01X00001/01010203KAAAKBBBX12345", map[string]any{"DepartureAirport": "KAAA", "DestinationAirport": "KBBB"}, []string{"Time: 02:03 UTC"}},
 	{"2N", "XX0001/01010203KAAAKBBB\r\n01020203", map[string]any{"DepartureAirport": "KAAA", "DestinationAirport": "KBBB"}, []string{"Flight: XX0001"}},
 	{"1G", "KAAA,KBBB,01JAN26,42;0100;,;    ;,0120,XX0001", map[string]any{"DepartureAirport": "KAAA", "DestinationAirport": "KBBB"}, []string{"Origin: KAAA"}},
@@ -211,6 +214,15 @@ func TestNotLabelForms(t *testing.T) {
 		{"1P", "020304,N 30.500,E  8.250,99999,270,"},
 		{"3V", "T/O PERF REQ ACCEPTED"},
 		{"82", "V01CA001/LSCONF/XX0001/KAAA/KBB/12345/--/"},
+		{"H2", "  N99300W181450999P999270999G"},
+		{"H2", "PLEASE CALL DISPATCH NOW N30300W081450123P005270000G"},
+		{"H1", "70001,0001,B737-700,260101,XX0001,KAAA,KBBB,0123,SW0001\r\n99.99.04,CR,1000,35012,250.1,.780,-50.5,-23.1,N3030.0,W08145.0,120000"},
+		{"H1", "70001,0001,B737-700,260101,XX0001,KAAA,KBBB,0123,SW0001\r\n02.03.04,CR,1000,-99999,250.1,.780,-50.5,-23.1,N3030.0,W08145.0,120000"},
+		{"11", "POS\r\nCAS 250,LAT N 30.500,LON E108.250,ALT 99999999999999999999,FOB 12345,UTC 020304,PD"},
+		{"11", "POS\r\nCAS 250,LAT N 30.500,LON E108.250,ALT 35012,FOB 12345,UTC 02039999,PD"},
+		{"25", "ABC01XX0001/01010203KAAAKBBBB"},
+		{"27", "XXX0001 POSRPT 0001/01/01 KAAA/KBBB XX-AB1\r\n/POS N30300E0081505"},
+		{"5U", "OS KAAA /WXKATIS"},
 		{"H2", "  N30600W081450123P005270000G"},
 		{"24", "KAAA,KBBB,01ABC26,42"},
 		// Another label's header, and none of the airports.
@@ -222,6 +234,11 @@ func TestNotLabelForms(t *testing.T) {
 	} {
 		if m, ok := core.OwnFields(c[0], c[1]); ok {
 			t.Errorf("label %s %q was decoded: %v", c[0], c[1], m)
+		}
+	}
+	for _, c := range [][2]string{{"26", "ETA01XXX0001 /01010102KAAAKBBB\r\nFUEL   12\r\nLATN **.***"}, {"19", "DA KAAA/DS KBBB/FB 12.5"}} {
+		if m, _ := core.OwnFields(c[0], c[1]); strings.Contains(core.GetAPMessageCommonFieldAsString(m, "TranslatedText"), "Time") || strings.Contains(core.GetAPMessageCommonFieldAsString(m, "TranslatedText"), "Fuel") {
+			t.Errorf("label %s %q: %v", c[0], c[1], m)
 		}
 	}
 	// A line after the header that is no runway or time leaves the header.

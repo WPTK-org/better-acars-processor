@@ -28,6 +28,8 @@ const (
 	line       = ` *\r?\n`
 	// The words of a person, to the end of the text.
 	wordsForm = `(?P<words>(?s:.+))$`
+	// What follows, which is shown if someone wrote it to be read.
+	restForm = `(?P<rest>(?s:.*))$`
 
 	// Positions: degrees and minutes with a point, or without one as tenths, or
 	// decimal degrees.
@@ -88,7 +90,7 @@ var labelForms = slices.Concat([]labelForm{
 	form("39", "Arrival Estimate", headerForm+etaForm+`N?\s`),
 	form("30", "Crew Message", headerForm+`[A-Z]`+line+wordsForm),
 	form("4G", "Crew Message", headerForm+`[A-Z]{4}`+line+wordsForm),
-	form("", "Flight Information", headerForm+`(?P<rest>(?s:.*))$`),
+	form("", "Flight Information", headerForm+restForm),
 
 	// Fields with commas between them.
 	form("32", "Weather Observation", `^\d\d,I,\d*,\d,(?P<airport>[A-Z]{3}),(?P<lat21>\d{1,6}),(?P<lon21>-\d{1,7}),-?\d+,-?\d+,(?P<thousands>\d{1,2}),`+windForm+`,(?P<temp>[-+]?\d\d?),`),
@@ -139,7 +141,7 @@ var otherForms = []labelForm{
 	form("1P", "Position Report", `^`+timeForm+`[0-5]\d,`+degreesForm+`,(?P<feet>\d{4,5}),`),
 	form("18", "Position Report", `^`+degreesForm+`,(?P<feet>\d{4,5}),`),
 	form("18", "Position Report", `^(?:[A-Z]\d\dA[A-Z0-9]{6})?POX, *(?P<flight>[A-Z0-9]+) *,\d\d[A-Z]{3}\d\d,`+timeForm+`[0-5]\d,(?P<orig>[A-Z]{4}),(?P<dest>[A-Z]{4}),(?P<lat>[- ]?\d{1,2}\.\d+), *(?P<lon>-?\d{1,3}\.\d+), *(?P<feet>\d{1,5}),`),
-	form("11", "Position Report", `^POS\s+CAS *\d+,LAT (?P<ns>[NS]) *(?P<lat>\d{1,2}\.\d{3}),LON (?P<ew>[EW]) *(?P<lon>\d{1,3}\.\d{3}),ALT *(?P<feet>\d+),FOB *(?P<fuel>\d+),UTC `+timeForm),
+	form("11", "Position Report", `^POS\s+CAS *\d+,LAT (?P<ns>[NS]) *(?P<lat>\d{1,2}\.\d{3}),LON (?P<ew>[EW]) *(?P<lon>\d{1,3}\.\d{3}),ALT *(?P<feet>\d{1,5}),FOB *(?P<fuel>\d+),UTC `+timeForm+`[0-5]\d\b`),
 	form("19", "Arrival Estimate", `^DEP (?P<orig>[A-Z]{4}),DES (?P<dest>[A-Z]{4}),ETA `+etaForm+`,FOB *(?P<fuel>\d+),`),
 	form("20", "Flight Information", `^RST\d\d[A-Z0-9 ]{17}(?P<orig>[A-Z]{4})(?P<dest>[A-Z]{4})\b`),
 	form("23", "Brakes", `^BRAKE/BRAKE (?:SET|RLSD) +`+timeForm+`\s*$`),
@@ -150,26 +152,28 @@ var otherForms = []labelForm{
 	form("3V", "Crew Message", `^[A-Z]{3}\d\d,(?P<flight>[A-Z0-9]+) *,(?P<orig>[A-Z]{4}),(?P<dest>[A-Z]{4}),\d\d[A-Z]{3}\d\d\s+`+wordsForm),
 	form("3C 3G 3I 3K 3M", "Flight Information", `^\d\d`+timeForm+` \d\d(?P<orig>[A-Z]{3}) (?P<dest>[A-Z]{3})(?:\s|$)`),
 	form("3N", "Departure Clearance", `^PDC (?P<flight>[A-Z0-9]+)/\d\d (?P<orig>[A-Z]{3})-(?P<dest>[A-Z]{3})`+line+wordsForm),
-	form("5U", "Weather Request", `^OS +[A-Z]{3,4} +/WXR?(?P<airport>K?[A-Z]{4}\b)`),
+	form("5U", "Weather Request", `^OS +[A-Z]{3,4} +/WXR?(?P<airport>[A-Z]{4})\b`),
 	form("82", "Load Sheet Confirmation", `^[A-Z0-9]+/LSCONF/(?P<flight>[A-Z0-9]+)/(?P<orig>[A-Z]{4})/(?P<dest>[A-Z]{4})/`),
 	form("H1", "Flight Report", `^\d{5},\d{4},B7\d\d-\w{3,4},\d{6},(?P<flight>[A-Z0-9]{2}\d{1,4}),(?P<orig>[A-Z]{4}),(?P<dest>[A-Z]{4}),\d{4},\w+`+line+
-		`(?P<hour>\d\d)\.(?P<minute>\d\d)\.\d\d,[A-Z]{2},\d+,(?P<feet>-?\d+),[\d.]+,[\d.]+,(?P<temp>-?\d+\.\d),-?\d+\.\d,`+minutesForm+`,`),
+		`(?P<hour>[01]\d|2[0-3])\.(?P<minute>[0-5]\d)\.\d\d,[A-Z]{2},\d+,(?P<feet>-?\d{1,5}),[\d.]+,[\d.]+,(?P<temp>-?\d+\.\d),-?\d+\.\d,`+minutesForm+`,`),
 	form("H2", "Weather Observation", `^02A\d\d`+timeForm+`(?P<orig>[A-Z]{4})(?P<dest>[A-Z]{4})[NS]\d{5}[EW]\d{12}(?P<observations>(?s:.*))$`),
-	form("H2", "Weather Observation", `(?P<observations>[NS]\d\d[0-5]\d\d[EW]\d{3}[0-5]\d{4,6}[PM]\d{9}G(?s:.*))$`),
+	form("H2", "Weather Observation", `^[\s\dNSEWPMG/-]*?(?P<observations>[NS]\d\d[0-5]\d\d[EW]\d{3}[0-5]\d{4,6}[PM]\d{9}G(?s:.*))$`),
 
 	// In this one the time after the flight is not when it was sent.
 	form("26 27", "Position Report", `^(?:ETA|ALT|POS)\d\d(?P<flight>[A-Z0-9]+) */\d{8}(?P<orig>[A-Z]{4})(?P<dest>[A-Z]{4})\s+FUEL *(?P<fuel>\d+)\s+TEMP *(?P<temp>-? *\d+|-+)\s+WDIR *\d+\s+WSPD *\d+\s+LAT(?P<ns>[NS]) *(?P<lat>\d{1,2}\.\d{3})\s+LON(?P<ew>[EW]) *(?P<lon>\d{1,3}\.\d{3})\s+ETA *`+etaForm+`\b`),
 
+	form("26 27", "Flight Information", `^(?:ETA|ALT|POS)\d\d(?P<flight>[A-Z0-9]+) */\d{8}(?P<orig>[A-Z]{4})(?P<dest>[A-Z]{4})\b`),
+
 	// On any label.
-	form("", "Flight Information", `^/[A-Z0-9]{2} (?P<title>[^/\r\n]{1,20})/ (?P<orig>[A-Z]{4}) (?P<dest>[A-Z]{4}) \d\d `+timeForm+`[0-5]\d`),
-	form("", "Flight Information", `^[A-Z]{3}\d\d *(?P<flight>[A-Z0-9]{3,7}) */\d{4}`+timeForm+`(?P<orig>[A-Z]{4})(?P<dest>[A-Z]{4})`),
-	form("", "Flight Information", `^(?P<flight>[A-Z]{2}\d{4})/\d{4}`+timeForm+`(?P<orig>[A-Z]{4})(?P<dest>[A-Z]{4})\b`),
-	form("", "Flight Information", `^(?P<orig>[A-Z]{4}),(?P<dest>[A-Z]{4}),\d\d(?:`+months+`)\d\d,`),
-	form("", "Flight Information", `^/(?P<flight>[A-Z]{2}\d{4})/[A-Z]{3}\d\d/\d{6}/(?P<orig>[A-Z]{4})/(?P<dest>[A-Z]{4})/`),
-	form("", "Position Report", `^ *(?P<flight>[A-Z0-9]{4,7}) POSRPT +\d{4}/\d\d(?:/\d\d)? +(?P<orig>[A-Z]{4})/(?P<dest>[A-Z]{4}) [^\r\n]*\r?\n/POS `+tenthsForm+`(?:/ALT (?P<level>\d{3})\b)?`),
-	form("", "Flight Information", `^ *[A-Z0-9]{2,5} [A-Z]{3,6} +\d{4}/\d\d(?:/\d\d)? +(?P<orig>[A-Z]{4})/(?P<dest>[A-Z]{4}) \.[A-Z0-9-]+`),
-	form("", "Takeoff", `^DA (?P<orig>[A-Z]{4})/DS (?P<dest>[A-Z]{4})/OFF `+offForm+`/(?:(?s:.{0,120}?)OUT `+outForm+`/ETA `+etaForm+`\b)?`),
-	form("", "Flight Information", `^(?:FI (?P<flight>[A-Z0-9]+))?/?DA (?P<orig>[A-Z]{4})/DS (?P<dest>[A-Z]{4})\b(?:/OT `+outForm+`\b)?(?:/OF `+offForm+`\b)?(?:/FB (?P<fuel>\d+))?(?:/ETA `+etaForm+`\b)?`),
+	form("", "Flight Information", `^/[A-Z0-9]{2} (?P<title>[^/\r\n]{1,20})/ (?P<orig>[A-Z]{4}) (?P<dest>[A-Z]{4}) \d\d `+timeForm+`[0-5]\d`+restForm),
+	form("", "Flight Information", `^[A-Z]{3}\d\d *(?P<flight>[A-Z0-9]{3,7}) */\d{4}`+timeForm+`(?P<orig>[A-Z]{4})(?P<dest>[A-Z]{4})(?:\b|[A-Z]\d)`+restForm),
+	form("", "Flight Information", `^(?P<flight>[A-Z]{2}\d{4})/\d{4}`+timeForm+`(?P<orig>[A-Z]{4})(?P<dest>[A-Z]{4})\b`+restForm),
+	form("", "Flight Information", `^(?P<orig>[A-Z]{4}),(?P<dest>[A-Z]{4}),\d\d(?:`+months+`)\d\d,`+restForm),
+	form("", "Flight Information", `^/(?P<flight>[A-Z]{2}\d{4})/[A-Z]{3}\d\d/\d{6}/(?P<orig>[A-Z]{4})/(?P<dest>[A-Z]{4})/`+restForm),
+	form("", "Position Report", `^ *(?P<flight>[A-Z0-9]{4,7}) POSRPT +\d{4}/\d\d(?:/\d\d)? +(?P<orig>[A-Z]{4})/(?P<dest>[A-Z]{4}) [^\r\n]*\r?\n/POS `+tenthsForm+`(?:/ALT (?P<level>\d{3})\b|[/\s]|$)`+restForm),
+	form("", "Flight Information", `^ *[A-Z0-9]{2,5} [A-Z]{3,6} +\d{4}/\d\d(?:/\d\d)? +(?P<orig>[A-Z]{4})/(?P<dest>[A-Z]{4}) \.[A-Z0-9-]+`+restForm),
+	form("", "Takeoff", `^DA (?P<orig>[A-Z]{4})/DS (?P<dest>[A-Z]{4})/OFF `+offForm+`/(?:(?s:.{0,120}?)OUT `+outForm+`/ETA `+etaForm+`\b)?`+restForm),
+	form("", "Flight Information", `^(?:FI (?P<flight>[A-Z0-9]+))?/?DA (?P<orig>[A-Z]{4})/DS (?P<dest>[A-Z]{4})\b(?:/OT `+outForm+`\b)?(?:/OF `+offForm+`\b)?(?:/FB (?P<fuel>\d+)(?:/ETA `+etaForm+`\b|[/\s]|$))?`+restForm),
 	form("", "Weather Report", `(?s)^(?P<words>.{0,200}?\b(?:METAR|SPECI|TAF)(?: AMD| COR)?\s+[A-Z]{4} \d{6}Z\s.*)$`),
 }
 
@@ -217,8 +221,11 @@ func ownDecoding(label, text string) (decoding, bool) {
 	return decoding{}, false
 }
 
-// Above what any aircraft with ACARS flies at.
-const maxAltitudeFeet = 60000
+// Beyond what an altimeter shows in any aircraft with ACARS.
+const (
+	minAltitudeFeet = -2000
+	maxAltitudeFeet = 60000
+)
 
 // formDecoding makes fields and words of a form's parts. It reports false when
 // a part cannot be what it is named.
@@ -280,7 +287,7 @@ func formDecoding(label, report string, parts map[string]string) (decoding, bool
 		say("Altitude", feet+" feet")
 	}
 	if altitude, err := strconv.Atoi(feet); err == nil {
-		if altitude > maxAltitudeFeet {
+		if altitude > maxAltitudeFeet || altitude < minAltitudeFeet {
 			return decoding{}, false
 		}
 		if d.position != nil {
@@ -313,20 +320,30 @@ func formDecoding(label, report string, parts map[string]string) (decoding, bool
 			return decoding{}, false
 		}
 	}
-	// What follows a header is shown when someone wrote it to be read.
 	if rest := strings.TrimSpace(parts["rest"]); isPlainLanguage(label, rest) {
 		lines = append(lines, "Text:", rest)
 	}
+	observed := false
 	for _, o := range amdarRow.FindAllStringSubmatch(parts["observations"], maxObservations) {
 		row := map[string]string{}
 		for i, name := range amdarRow.SubexpNames() {
 			row[name] = o[i]
 		}
+		row["sign"] = map[string]string{"M": "-"}[row["sign"]]
 		latitude, longitude, _, ok := formPosition(row)
-		if tenths, _ := strconv.Atoi(row["temp"]); ok {
-			lines = append(lines, fmt.Sprintf("Observation: %s, %s0 feet, %s%.1f C, wind %s degrees at %s knots",
-				positionText(latitude, longitude), row["tens"], map[string]string{"M": "-"}[row["sign"]], float64(tenths)/10, row["dir"], strings.TrimLeft(row["knots"][:2], "0")+row["knots"][2:]))
+		tenths, _ := strconv.ParseFloat(row["sign"]+row["temp"], 64)
+		from, _ := strconv.ParseFloat(row["dir"], 64)
+		knots, _ := strconv.ParseFloat(row["knots"], 64)
+		tens, _ := strconv.Atoi(row["tens"])
+		if !ok || NewPosition(latitude, longitude, "") == nil || temperature(tenths/10) == nil || newWind(from, knots) == nil || tens*10 > maxAltitudeFeet {
+			continue
 		}
+		observed = true
+		lines = append(lines, fmt.Sprintf("Observation: %s, %d feet, %.1f C, wind %s degrees at %g knots",
+			positionText(latitude, longitude), tens*10, tenths/10, row["dir"], knots))
+	}
+	if _, ok := parts["observations"]; ok && !observed && len(lines) == 1 {
+		return decoding{}, false
 	}
 	d.Text = strings.Join(lines, "\n")
 	return d, true
