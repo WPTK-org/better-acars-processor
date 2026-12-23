@@ -98,8 +98,10 @@ made-up message and does not count against the daily limits.
 
 A failed test says why in one plain sentence: the program cannot reach the
 address, the service refused the key or the sign-in, it does not know the model,
-it did not answer in time, or the program is not signed in. The program's own
-line is shown under it.
+it did not answer in time, the program is not signed in, the program does not
+send to that address (a private address that is not allowed), or message text
+may not leave this machine until the step allows it. The program's own line is
+shown under it.
 
 [Signing in](ai-signin.md#from-the-web-page) works from there too.
 
