@@ -255,7 +255,7 @@ func (c Confinement) checkValue(value string, pl place, at []any) valueProblem {
 	file, isFile := strings.CutPrefix(text, secretFilePrefix)
 	secret, path := pl.secret, pl.path
 	switch {
-	case ok && path && text != "" && c.ownFiles().names(c.Dir, text):
+	case ok && path && text != "" && c.ownFiles().names(c.Dir, uriFile(text)):
 		return valueOwn
 	case ok && secret && isFile && file != "" && c.ownFiles().names(c.Dir, file):
 		return valueOwn
@@ -273,7 +273,9 @@ func (c Confinement) checkValue(value string, pl place, at []any) valueProblem {
 	case path && !ok:
 		inside = value == ""
 	case path:
-		inside = text == "" || c.inside(text, c.Dir)
+		// A "file:" value is a URI that SQLite opens from the working folder; no
+		// path setting is written so through the API.
+		inside = text == "" || !strings.HasPrefix(text, "file:") && c.inside(text, c.Dir)
 	default:
 		inside = true
 	}

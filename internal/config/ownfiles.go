@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -170,6 +171,37 @@ func placesOf(dir, p string) (places []string) {
 	return places
 }
 
+// uriFile is the file a path setting's value opens. SQLite reads a value that
+// starts with "file:" as a URI (see core.BesideConfig and core.SqliteDSN): the
+// query and fragment are not part of the name, an empty or "localhost" host is
+// skipped, a %XX is the character it stands for, and a relative name is taken
+// from the working folder. Any other value is the file it names. A URI with
+// another host is returned as written, as SQLite cannot open it.
+func uriFile(value string) string {
+	rest, ok := strings.CutPrefix(value, "file:")
+	if !ok {
+		return value
+	}
+	if i := strings.IndexAny(rest, "?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	if after, ok := strings.CutPrefix(rest, "//"); ok {
+		host, path, _ := strings.Cut(after, "/")
+		if host != "" && host != "localhost" {
+			return value
+		}
+		rest = "/" + path
+	}
+	if decoded, err := url.PathUnescape(rest); err == nil {
+		rest = decoded
+	}
+	// A drive path in a URI is /C:/dir/file.
+	if runtime.GOOS == "windows" && len(rest) >= 3 && rest[0] == '/' && rest[2] == ':' {
+		rest = rest[1:]
+	}
+	return rest
+}
+
 // names tells whether the value p of a path setting names one of the own files,
 // or lies under one: its path cleaned and absolute, with every link in it
 // followed, so that a link to one of them is refused too. A relative name is
@@ -299,7 +331,7 @@ func checkOwnFiles(c *Config, dir string) (errs []error) {
 			o := ownFilesOf(dir)
 			own = &o
 		}
-		if own.names(dir, value) {
+		if own.names(dir, uriFile(value)) {
 			errs = append(errs, &ownFileError{setting: settingWords(path)})
 		}
 	})

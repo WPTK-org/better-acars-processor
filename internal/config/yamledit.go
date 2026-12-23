@@ -320,25 +320,37 @@ func heldValues(running []byte) map[string]bool {
 
 // writtenFiles are the files the running config has the program write to, in a
 // setting of the written kind, as placesOf gives them and in the case the file
-// system compares them.
+// system compares them. It holds the defaults the program fills in too.
 func writtenFiles(running []byte, dir string) map[string]bool {
 	files := map[string]bool{}
-	root, err := placeOf(nil)
-	if err != nil {
-		return files
-	}
-	doc := expandedRoot(running, false)
-	if doc == nil {
-		return files
-	}
-	_ = walkPlaces(doc, root, nil, func(n *yaml.Node, pl place, _ []any) error {
-		text, ok := expanded(n.Value)
-		if pl.writes && ok && n.ShortTag() == "!!str" && text != "" && plainLocalPath(text) {
+	add := func(text string) {
+		if text != "" && plainLocalPath(text) {
 			for _, p := range placesOf(dir, text) {
 				files[foldCase(p)] = true
 			}
 		}
-		return nil
+	}
+	if root, err := placeOf(nil); err == nil {
+		if doc := expandedRoot(running, false); doc != nil {
+			_ = walkPlaces(doc, root, nil, func(n *yaml.Node, pl place, _ []any) error {
+				if text, ok := expanded(n.Value); pl.writes && ok && n.ShortTag() == "!!str" {
+					add(text)
+				}
+				return nil
+			})
+		}
+	}
+	// What the program writes without the file saying so: the settings it fills in
+	// itself, such as the database file of a Database block that names none.
+	loaded, _, _ := viewParse(running, dir)
+	cfg := &loaded.Config
+	pathSettingValues(cfg, func(path []any, value string) {
+		if settingOf(path) == "acarsprocessorsettings.database.sqlitedatabasepath" && !cfg.ACARSProcessorSettings.Database.Enabled {
+			return
+		}
+		if pl, err := placeOf(path); err == nil && pl.writes {
+			add(value)
+		}
 	})
 	return files
 }

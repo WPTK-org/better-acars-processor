@@ -28,10 +28,13 @@ import (
 // who adds a setting decided, and is documentation. Only written has a rule of
 // its own, which TestEveryPathSettingIsDecided ties to the tag.
 var pathDecisions = map[string]string{
-	"annotators.FAAAnnotator.File":                         "read",
-	"annotators.GroundStationAnnotator.File":               "read",
-	"annotators.WatchlistAnnotator.Path":                   "read",
-	"annotators.WatchlistAnnotator.CacheFile":              "written",
+	"annotators.FAAAnnotator.File":           "read",
+	"annotators.GroundStationAnnotator.File": "read",
+	"annotators.WatchlistAnnotator.Path":     "read",
+	// CacheFile is no "written" file: the program writes <stem>-<hash of the URL><ext>
+	// (WatchlistAnnotator.File), never the name given, so an exists rule on the name
+	// would judge a file it does not write. Own files are still refused by the name.
+	"annotators.WatchlistAnnotator.CacheFile":              "folder",
 	"core.ACARSProcessorSettings.PublicKillSwitchFile":     "read",
 	"core.ACARSProcessorSettings.ReferenceDataDirectory":   "folder",
 	"core.ACARSProcessorDatabaseConfig.SQLiteDatabasePath": "written",
