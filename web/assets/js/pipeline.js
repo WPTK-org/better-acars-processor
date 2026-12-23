@@ -60,8 +60,11 @@ const counts = () => {
   return s && s.counts && s.counts.steps ? s.counts.steps : {};
 };
 const currentRev = () => (cfg.draft ? cfg.draft.rev : cfg.running.rev);
-/** Every button that writes is off while the program does not answer or a write runs. */
-const writesOff = () => offline() || writer.busy > 0;
+/**
+ * Every button that writes is off while the program does not answer. Not while a request runs: a button switched off
+ * between the press and the release of a click never gets the click, and the writer sends one request at a time anyway.
+ */
+const writesOff = () => offline();
 
 function rebuildView() {
   view = stepsView(cfg, { schema, labels, counts: counts() });
@@ -122,7 +125,9 @@ function markFieldError(path, message) {
 /** After a write, the editor is drawn again only when its shape changed; a typed box is never redrawn under the cursor. */
 function afterWrite(ops) {
   if (!ui) return;
-  const structural = ops.some((op) => !(op.op === "set" || op.op === "unset" || op.op === "revert") || (op.path && op.path.length < 4));
+  // A list draws its own rows (Add, Delete, Move), so a change to its items does not draw the editor again.
+  const ITEM = ["insertItem", "deleteItem", "moveItem"];
+  const structural = ops.some((op) => !(op.op === "set" || op.op === "unset" || op.op === "revert" || ITEM.includes(op.op)) || (op.path && op.path.length < 4));
   const ids = view.steps.map((s) => s.id);
   if (!view.byId[sel] && sel) {
     sel = ids[0] || "";
@@ -264,8 +269,29 @@ function selected() {
   return view.byId[sel] || null;
 }
 
+let pressing = false; // a pointer is down: a button drawn again now would be gone before the click lands
+let drawAfterPress = false;
+globalThis.addEventListener("pointerdown", () => (pressing = true), true);
+for (const name of ["pointerup", "pointercancel"]) {
+  globalThis.addEventListener(
+    name,
+    () => {
+      pressing = false;
+      if (drawAfterPress) {
+        drawAfterPress = false;
+        setTimeout(() => !pressing && ui && redrawEditor(), 0); // after the click that the press makes
+      }
+    },
+    true,
+  );
+}
+
 function redrawEditor() {
   if (!ui) return;
+  if (pressing) {
+    drawAfterPress = true;
+    return;
+  }
   stale = false;
   // Focus inside a setting is put back on the same setting once the editor is drawn again.
   const active = document.activeElement;
