@@ -2022,13 +2022,21 @@ def check_replay(h):
                     last = r.locator("th").inner_text()
                     by[last] = r.inner_text()
             text_of = lambda key: next((v for k, v in by.items() if key in k), "")
-            h.check(area, "the distance step shows Not checked and says why", "1 not checked" in text_of("Below distance") and "Not checked: the recording holds no lookup result" in text_of("Below distance"), text_of("Below distance"))
-            h.check(area, "the annotator step shows Skipped and says why", "Skipped" in text_of("Annotate tar1090") and "Skipped: the recording holds no result" in text_of("Annotate tar1090"), text_of("Annotate tar1090"))
-            h.check(area, "the text length step shows the change in words and a sign", "\u22121 fewer" in text_of("Min text length") or "-1 fewer" in text_of("Min text length"), text_of("Min text length"))
-            h.check(area, "the distance step shows the change in words and a sign", "+1 more" in text_of("Below distance"), text_of("Below distance"))
-            h.check(area, "a step with no change says so", "No change" in text_of("Send to webhook"), text_of("Send to webhook"))
+            h.check(area, "the distance step shows Not checked and says why", "1 not checked" in text_of("Closer than") and "Not checked: the recording holds no lookup result" in text_of("Closer than"), text_of("Closer than"))
+            h.check(area, "the annotator step shows Skipped and says why", "Skipped" in text_of("Position from tar1090") and "Skipped: the recording holds no result" in text_of("Position from tar1090"), text_of("Position from tar1090"))
+            h.check(area, "the text length step shows the change in words and a sign", "\u22121 fewer" in text_of("Text length at least") or "-1 fewer" in text_of("Text length at least"), text_of("Text length at least"))
+            h.check(area, "the distance step shows the change in words and a sign", "+1 more" in text_of("Closer than"), text_of("Closer than"))
+            h.check(area, "a step with no change says so", "No change" in text_of("Webhook"), text_of("Webhook"))
             ids = [t.get_attribute("data-step") for t in page.locator(".r-bystep tbody th[data-step]").all()]
             h.check(area, "the by-step rows are the steps, matched by their ids, in the draft's order", ids == ["s1", "s2", "s3", "s4"], str(ids))
+            # The by-step names are the Pipeline page's, which names the same steps in its list.
+            named = [t.inner_text() for t in page.locator(".r-bystep tbody th[data-step] .r-title").all()]
+            page.goto(rep.base + "/pipeline")
+            page.wait_for_selector(".ui-steps .ui-step")
+            listed = page.locator(".ui-step-title").all_inner_texts()
+            h.check(area, "the by-step names equal the Pipeline list's names for the same steps", bool(named) and named == listed, f"{named} against {listed}")
+            page.go_back()
+            page.locator(".r-bystep thead th", has_text="Draft").wait_for(timeout=30000)
 
             # The filters, with counts, by keyboard.
             counts = {r.get_attribute("value"): page.locator(f'.r-seg label:has(input[value="{r.get_attribute("value")}"]) .r-segn').inner_text() for r in page.locator(".r-seg input").all()}
