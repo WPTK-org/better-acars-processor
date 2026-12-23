@@ -151,6 +151,10 @@ export function sourcesRow(model) {
         // The total shares the heading's row at every width.
         h("div", { class: "ui-sources-head" }, h("span", { class: "ui-sources-title" }, "Sources"), h("span", { class: "ui-sources-count" }, model.received + " received")),
         model.offline ? h("p", { class: "caption ui-sources-known" }, "Last known") : null,
+        // No source at all (a first start): the page says why nothing arrives and where to change that.
+        !model.sources.length && !model.offline
+          ? h("p", { class: "ui-sources-none" }, "No source is set, so no messages arrive. ", h("a", { href: "/settings#set-sources" }, "Set a source"))
+          : null,
         list,
         model.hasDropped ? dropped : null,
       ),

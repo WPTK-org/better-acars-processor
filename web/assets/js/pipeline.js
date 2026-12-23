@@ -300,6 +300,8 @@ function drawList() {
   for (const v of held.values()) problems[v.step] = (problems[v.step] || 0) + 1;
   const total = view.steps.length;
   ui.split.toggleAttribute("data-single", !total);
+  // With no step and no draft, Add step is the one thing to do on the page.
+  ui.add.classList.toggle("btn-primary", !total && !cfg.draft);
   if (!total) {
     const none = (labels.pipeline || {}).noSteps || {};
     const e = empty({ title: none.title, line: readonlyReason() ? none.lineReadonly : none.line });

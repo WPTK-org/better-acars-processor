@@ -9,6 +9,10 @@
 /* No step: the list takes the width; there is no editor. */
 .p-layout[data-single] { grid-template-columns: minmax(0, 560px); }
 .p-layout[data-single] > .a-detail { display: none; }
+/* The one thing to do stands under the sentence that asks for it, not across the page from it. */
+.p-layout[data-single] > .a-list { display: flex; flex-direction: column; }
+.p-layout[data-single] .p-listhead { order: 1; justify-content: flex-start; margin: 0; }
+.p-layout[data-single] .p-list > .empty { padding-block: var(--s6) var(--s4); }
 
 /* Step rows in two lines where they fit: the title with its Changed / problem flag, then the description (it wraps,
    never truncates). */
