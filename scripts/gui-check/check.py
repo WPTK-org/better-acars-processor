@@ -1218,8 +1218,8 @@ def processed_total(page):
     return int(found.group(1).replace(",", "")) if found else 0
 
 
-def second_harness(h, name, config_text, files=None):
-    """Another program on its own config folder, set up and signed in, with a harness of its own, once it listens."""
+def second_harness(h, name, config_text, files=None, listening=True):
+    """Another program on its own config folder, set up and signed in, with a harness of its own, once it listens (listening=False when no message is sent)."""
     program = Program(h.binary, h.tmp / name, h.tmp / f"{name}.log", config_text=config_text, files=files)
     try:
         program.wait_ready()
@@ -1232,7 +1232,8 @@ def second_harness(h, name, config_text, files=None):
             other.storage = ctx.storage_state()
         finally:
             ctx.close()
-        wait_for_sources(other)
+        if listening:
+            wait_for_sources(other)
     except BaseException:
         program.stop()
         raise
@@ -1496,6 +1497,7 @@ class FakeSignIn:
         self.lifetime = 15 * 60  # seconds a started sign-in lasts
         self.signout_message = "Signed out."
         self.unexpected = 0  # finish requests that no answer was prepared for
+        self.clients = {}  # provider -> clientConfigured, to say what the program does not say for the made-up config
 
     def install(self, page):
         def expires():
@@ -1510,6 +1512,8 @@ class FakeSignIn:
             real = route.fetch().json()
             for entry in real["providers"]:
                 entry["signedIn"] = self.signed.get(entry["provider"], entry["signedIn"])
+                if entry["provider"] in self.clients:
+                    entry["clientConfigured"] = self.clients[entry["provider"]]
                 if entry["provider"] in self.pending:
                     entry["pending"] = self.pending[entry["provider"]]
             reply(route, 200, real)
@@ -1581,6 +1585,11 @@ def open_step(page, phone, position):
     page.locator(".ui-editor").wait_for()
 
 
+def refuse_test(status, code):
+    """A route handler that answers with this refusal, whose message is a line the page must not show."""
+    return lambda route: route.fulfill(status=status, json={"error": code, "message": "a made-up line that names a path"})
+
+
 def check_llm(h):
     """The language model controls of the step form. A program of its own has one filter step that points at a small web
     server of this check (so Test connection makes a real round trip), and two steps that sign in through a browser, which
@@ -1596,7 +1605,7 @@ def check_llm(h):
     model = FakeModel()
     other = None
     try:
-        other = second_harness(h, "llm", model.config())
+        other = second_harness(h, "llm", model.config(), listening=False)  # no message is sent here, so it does not wait for the sources
         fake = FakeSignIn()
         # 1. The form and the dialog in every theme and size (no test is run here: one a session every 10 seconds).
         with other.visit(area, "/pipeline", "llm") as opened:
@@ -1849,6 +1858,7 @@ def check_llm(h):
             page = ctx.new_page()
             fake.signed.clear()
             fake.pending.clear()
+            fake.clients["gemini"] = False  # the made-up config has a client; the program is made to say it has none
             fake.install(page)
             page.goto(other.base + "/pipeline")
             page.locator(".ui-steps .ui-step").first.wait_for()
@@ -1856,7 +1866,7 @@ def check_llm(h):
             row = page.locator(".ui-llm-row:visible")
             row.wait_for()
             sign = row.get_by_role("button", name="Sign in")
-            h.check(area, "Gemini with no client set up: Sign in is off, with the words beside it", sign.is_disabled() and "Needs a client ID and a client secret first" in row.inner_text() and "SignIn" not in row.inner_text(), row.inner_text())
+            h.check(area, "Gemini with no client: Sign in is off, with the words beside it", sign.is_disabled() and "Needs a client ID and a client secret first" in row.inner_text() and "SignIn" not in row.inner_text(), row.inner_text())
             h.check(area, "and the words are part of the button's description", sign.get_attribute("aria-describedby").count(" ") == 1)
             # Each refusal of POST /api/llm/test, in the words of labels.json (the program's own 409, 422 and 500 are answered here).
             open_step(page, False, 2)
@@ -1869,7 +1879,7 @@ def check_llm(h):
                     (422, "config_invalid", "The saved config has problems. Fix them, then test."),
                     (500, "config_unreadable", "The program cannot read its config file."),
                 ]:
-                    page.route("**/api/llm/test", lambda route, status=status, code=code: route.fulfill(status=status, json={"error": code, "message": "a made-up line that names a path"}))
+                    page.route("**/api/llm/test", refuse_test(status, code))
                     button.click()
                     page.locator(".ui-llm-result[data-state='failed']").wait_for(timeout=8000)
                     h.check(area, f"{status} {code} is said in plain words", result.inner_text().strip() == sentence and "path" not in result.inner_text(), result.inner_text())
@@ -1907,6 +1917,7 @@ def check_llm(h):
                 route.fulfill(json=body)
 
             page.route("**/api/status", read_only)
+            page.route("**/api/events*", lambda route: route.abort())  # a status that comes by the stream would replace the made-up one (the stream may be lost for 10 s)
             page.goto(other.base + "/pipeline")
             page.locator(".ui-steps .ui-step").first.wait_for()
             open_step(page, False, 2)
@@ -1914,6 +1925,16 @@ def check_llm(h):
             button.wait_for()
             h.check(area, "the page says editing is off", poll(lambda: "Editing is off" in page.locator(".ui-editor").inner_text(), 6))
             h.check(area, "and Test connection is still on, because a test writes nothing", poll(lambda: not button.is_disabled(), 5) and page.get_by_label("Model", exact=True).is_disabled())
+        # A page that is on its way to the login page asks the API for nothing but the session (a 401 for the schema is a console error).
+        with other.context(signed_in=False) as (ctx, watch):
+            page = ctx.new_page()
+            asked = []
+            page.on("request", lambda r: asked.append(urlparse(r.url).path))
+            page.goto(other.base + "/pipeline")
+            page.wait_for_url(re.compile(r"/login"), timeout=10000)
+            page.wait_for_timeout(1000)
+            h.check(area, "signed out, the Pipeline page asks for no schema and no config", not [p for p in asked if p in ("/api/schema", "/api/config")], str(asked))
+            h.check(area, "and the login page has no console error", not own_errors(watch.console), "; ".join(own_errors(watch.console)[:3]))
         # A file of the page that is missing is an error of the page, found from the address of the failed load.
         with other.context() as (ctx, watch):
             page = ctx.new_page()

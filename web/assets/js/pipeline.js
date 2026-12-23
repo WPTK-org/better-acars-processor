@@ -668,4 +668,12 @@ globalThis.addEventListener("pagehide", () => {
 
 root.setAttribute("aria-busy", "true");
 root.replaceChildren(h("div", { class: "a-split p-layout" }, h("div", { class: "a-wait a-list" }, skeletonRows(4)), h("div", { class: "a-wait a-detail" }, h("div", { class: "a-panel" }, skeletonText(6)))));
-load();
+// Not before the session is known: a page that is on its way to the login page asks the API for nothing.
+if (store.getState().session === "in") load();
+else {
+  const off = store.subscribe((state) => {
+    if (state.session !== "in") return;
+    off();
+    load();
+  });
+}
