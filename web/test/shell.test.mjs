@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bannerModel, regionKeys, sourcesModel } from "../assets/js/shell.js";
+import { bannerModel, regionKeys, sourcesModel, sourcesRow } from "../assets/js/shell.js";
+import { installFakeDom, visibleText } from "./fakedom.mjs";
 import { conditions } from "../assets/js/store.js";
 
 const source = (state, extra = {}) => ({ key: "ACARS", name: "acars", transport: "tcp", host: "127.0.0.1", port: 15550, state, since: null, received: 12, lastMessageAt: null, ...extra });
@@ -171,4 +172,25 @@ test("a page sends at once only when it closes; a hidden tab sends in turn", asy
     assert.doesNotMatch(hidden[0], /leave\(/, page + " does not send beside a request on its way when only hidden");
     assert.match(text, /addEventListener\("pagehide"[\s\S]{0,60}leave\(\)/, page + " sends at once when it closes");
   }
+});
+
+test("with no source set the Pipeline page says why nothing arrives and links to where one is set", () => {
+  installFakeDom();
+  const none = sourcesRow(sourcesModel(statusOf({ sources: [], counts: { received: 0 } }), false));
+  assert.match(visibleText(none), /No source is set, so no messages arrive\. Set a source/);
+  assert.equal(none.querySelector("a").getAttribute("href"), "/settings#set-sources");
+  const some = sourcesRow(sourcesModel(statusOf(), false));
+  assert.doesNotMatch(visibleText(some), /No source is set/);
+  // The draft sets a source: the thing to do next is Apply draft, so the line says that and has no link.
+  const drafted = sourcesRow(sourcesModel(statusOf({ sources: [], counts: { received: 0 } }), false, true));
+  assert.match(visibleText(drafted), /No source is on yet\. The draft sets one: Apply draft starts it\./);
+  assert.doesNotMatch(visibleText(drafted), /Set a source/);
+  assert.notEqual(regionKeys(stateOf({ status: statusOf({ sources: [] }) }), null, true).sources, regionKeys(stateOf({ status: statusOf({ sources: [] }) }), null, false).sources, "the line is drawn again when the draft starts to set one");
+  // Before the page that holds the draft has said (the config is not read yet), neither sentence is drawn.
+  const unknown = sourcesRow(sourcesModel(statusOf({ sources: [], counts: { received: 0 } }), false, null));
+  assert.doesNotMatch(visibleText(unknown), /No source is/);
+  assert.equal(unknown.querySelector(".ui-sources-none"), null);
+  assert.notEqual(regionKeys(stateOf({ status: statusOf({ sources: [] }) }), null, null).sources, regionKeys(stateOf({ status: statusOf({ sources: [] }) }), null, false).sources, "the line is drawn when the page says");
+  // While the program does not answer, what is shown is what was known: no advice from old news.
+  assert.doesNotMatch(visibleText(sourcesRow(sourcesModel(statusOf({ sources: [], counts: { received: 0 } }), true))), /No source is set/);
 });

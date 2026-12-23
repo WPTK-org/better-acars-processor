@@ -81,6 +81,9 @@ strong, b { font-weight: var(--w-strong); }
 .caption { font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--muted); }
 .mono { font-family: var(--font-mono); font-size: var(--fs-dense); }
 .num { font-variant-numeric: tabular-nums; text-align: right; }
+/* Out of the flow, so it is placed against the nearest positioned box. A region that scrolls is therefore positioned
+   (position: relative), or the label is placed against the page: it stays behind when its row scrolls, and the page
+   grows as tall as the region's whole content. The browser check holds every page to this. */
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius); }
@@ -163,7 +166,7 @@ strong, b { font-weight: var(--w-strong); }
 .strip[data-clamped] { max-height: calc(var(--lh-dense) * var(--strip-lines) + var(--s3) * 2); padding-bottom: 0; border-bottom: var(--s3) solid transparent; overflow: hidden; }
 
 /* Config and code */
-.code { margin: 0; padding: var(--s3) var(--s4); background: var(--surface); font: var(--w-regular) var(--fs-dense)/var(--lh-dense) var(--font-mono); white-space: pre; overflow-x: auto; }
+.code { margin: 0; padding: var(--s3) var(--s4); background: var(--surface); font: var(--w-regular) var(--fs-dense)/var(--lh-dense) var(--font-mono); white-space: pre; overflow-x: auto; position: relative; }
 .code .k { font-weight: var(--w-strong); }
 .code .c { color: var(--muted); }
 .code:has(ins, del) { padding-left: calc(var(--s4) + 2ch); }

@@ -328,6 +328,26 @@ TARGETS_JS = r"""
 }
 """
 
+# Scroll regions: something placed out of the flow inside a region that scrolls (a .visually-hidden label of a row) must
+# be placed against that region. Placed against the page it does not scroll with its row, and it makes the page as tall
+# as the region's whole content: an empty stretch under the last thing on the page.
+ESCAPED_JS = r"""
+() => {
+  const scrolls = (el) => { const cs = getComputedStyle(el); return /auto|scroll/.test(cs.overflowX + ' ' + cs.overflowY); };
+  const name = (el) => el.tagName.toLowerCase() + (el.classList.length ? '.' + [...el.classList].join('.') : '');
+  const found = new Set();
+  for (const el of document.querySelectorAll('body *')) {
+    if (getComputedStyle(el).position !== 'absolute') continue;
+    const against = el.offsetParent; // null: not drawn
+    if (!against) continue;
+    for (let up = el.parentElement; up && up !== against; up = up.parentElement) {
+      if (scrolls(up)) { found.add(name(up) + ' does not hold its ' + name(el)); break; }
+    }
+  }
+  return [...found].slice(0, 8);
+}
+"""
+
 
 def schema_words():
     """Option names that a page must not show: the CamelCase keys of the schema, which no sentence contains."""
@@ -406,6 +426,10 @@ class Harness:
         self.check(area, f"{label}: made-up markup in data is text, not elements", injected == 0, f"{injected} injected")
         overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
         self.check(area, f"{label}: no sideways scrolling", overflow <= 1, f"{overflow}px too wide")
+        escaped = page.evaluate(ESCAPED_JS)
+        self.check(area, f"{label}: a scroll region holds what is in it", not escaped, "; ".join(escaped))
+        below = page.evaluate("document.documentElement.scrollHeight - Math.max(window.innerHeight, Math.ceil(document.body.getBoundingClientRect().bottom + window.scrollY))")
+        self.check(area, f"{label}: the page ends where its content ends", below <= 1, f"{below}px of nothing below")
         contrast = page.evaluate(CONTRAST_JS)
         self.check(
             area, f"{label}: contrast ({contrast['checked']} texts, {contrast['skippedImages']} over images)",
@@ -554,6 +578,7 @@ def check_login(h):
         if not need(h, area, "no password yet: the setup form is drawn", page.get_by_role("heading", name="Set a password")):
             return
         h.check(area, "no password yet: the setup form", page.get_by_label("Setup code").is_visible())
+        h.check(area, "no password yet: the tab is named for what the form does", page.title().startswith("Set a password"), page.title())
         h.audit(area, page, watch, "setup form", False)
         h.shot(page, "login-setup-form")
         # 2. Mistakes are said in words, next to the field, and nothing is sent for what can be seen at once.
@@ -800,6 +825,60 @@ def check_pipeline(h):
         h.check(area, "/ goes to /pipeline", goes_to(page, r"/pipeline$") and page.url.endswith("/pipeline"), page.url)
     check_pipeline_steps(h)
     check_pipeline_writes(h)
+    check_first_start(h)
+
+
+def check_first_start(h):
+    """A first start: a config with nothing in it. The pages say what is missing and where it is set, and show no
+    example as if it were a value."""
+    area = "pipeline"
+    other = second_harness(h, "first-start", "", listening=False)
+    try:
+        for size in ("desktop", "phone"):
+            with other.context("light", size) as (ctx, watch):
+                page = ctx.new_page()
+                page.goto(other.base + "/pipeline")
+                said = page.get_by_role("heading", name="No steps yet")
+                said.wait_for()
+                none = page.locator(".ui-sources-none")
+                h.check(
+                    area, f"first start {size}: the page says that no source is set and links to where one is",
+                    none.count() == 1 and "No source is set" in none.inner_text() and none.locator("a").get_attribute("href") == "/settings#set-sources",
+                )
+                add = page.get_by_role("button", name="Add step").first
+                at, under = add.bounding_box(), said.bounding_box()
+                h.check(
+                    area, f"first start {size}: Add step stands under its sentence at the same edge, and is the one filled button",
+                    at["y"] > under["y"] and abs(at["x"] - under["x"]) <= 2 and "btn-primary" in (add.get_attribute("class") or "") and page.locator("main .btn-primary:visible").count() == 1,
+                    f"button {at}, heading {under}",
+                )
+                h.audit(area, page, watch, f"first start {size}", size == "phone")
+                h.shot(page, f"first-start-pipeline-light-{size}")
+                none.locator("a").click()
+                page.wait_for_selector("#set-sources .ui-set-live")
+                # The link names one group of settings, and the page is there when it is drawn: its heading has focus.
+                at_sources = poll(lambda: page.evaluate("document.activeElement && document.activeElement.id") == "set-sources-h", 5)
+                top = page.evaluate("document.getElementById('set-sources').getBoundingClientRect().top")
+                h.check(area, f"first start {size}: the link lands on the Sources group, not on the top of Settings", at_sources and 0 <= top < page.viewport_size["height"] * 0.6, f"focus on the heading {at_sources}, the group's top at {top:.0f}px")
+                # From another page, so the whole of Settings loads with the group in its address (from Settings
+                # itself only the fragment changes, and the browser jumps to a group that is already drawn).
+                page.goto(other.base + "/pipeline")
+                page.get_by_role("heading", name="No steps yet").wait_for()
+                page.goto(other.base + "/settings#set-log")
+                page.wait_for_selector("#set-log")
+                log_top = "document.getElementById('set-log').getBoundingClientRect().top"
+                landed = poll(lambda: 0 <= page.evaluate(log_top) < page.viewport_size["height"] * 0.6, 5)
+                h.check(area, f"first start {size}: an address that names a group opens Settings at that group", landed, f"the Log group's top at {page.evaluate(log_top):.0f}px")
+                page.goto(other.base + "/settings#set-sources")
+                page.wait_for_selector("#set-sources .ui-set-live")
+                host = page.locator('#set-sources .ui-field[data-key="Host"] input').first
+                port = page.locator('#set-sources .ui-field[data-key="Port"] input').first
+                h.check(area, f"first start {size}: the address and the port of a source that is not set are empty, not an example", host.input_value() == "" and port.input_value() == "", f"{host.input_value()!r} {port.input_value()!r}")
+                lines = page.locator("#set-sources .ui-set-live").all_inner_texts()
+                h.check(area, f"first start {size}: each source says that it is off and what turns it on", len(lines) == 2 and all(line.strip().startswith("Off. ") for line in lines), str(lines))
+                h.shot(page, f"first-start-settings-light-{size}")
+    finally:
+        other.program.stop()
 
 
 EMPTY_CONFIG = """ACARSProcessorSettings:
@@ -3860,13 +3939,19 @@ def check_settings(h):
             drafted = page.locator(".ui-zone-now").inner_text()
             h.check(area, "until Apply every time still follows the running zone", old_abbr in drafted and new_abbr not in drafted, drafted)
             # The Messages page keeps to the running zone too: one made-up message gives it a time to show.
+            source_line = page.locator("#set-sources .ui-set-live").first
+            before_line = source_line.inner_text()
             other.program.send_udp(made_up_line("MADE UP SETTINGS ZONE MESSAGE"))
             poll(lambda: other.api(ctx, "/api/messages")[1].get("messages"), 20)
+            # What a source is doing is live: the count on the Settings page follows the message, with no reload.
+            poll(lambda: "1 received" in source_line.inner_text(), 15)
+            h.check(area, "the line of a source follows the traffic without a reload", "0 received" in before_line and "1 received" in source_line.inner_text(), f"{before_line!r} then {source_line.inner_text()!r}")
             msgs = ctx.new_page()
             msgs.goto(other.base + "/messages")
             msgs.wait_for_selector("main time.ui-time", timeout=20000)
             seen = msgs.locator("main time.ui-time").all_inner_texts()
             head = msgs.locator(".ui-zone-link").first.inner_text()
+            h.check(area, "the zone beside a time links to the Time zone group of Settings", msgs.locator(".ui-zone-link").first.get_attribute("href") == "/settings#set-time", str(msgs.locator(".ui-zone-link").first.get_attribute("href")))
             h.check(area, "before Apply the times of the Messages page are in the running zone", len(seen) >= 1 and old_abbr in head and new_abbr not in head and not any("(" in t for t in seen), f"{head} {seen[:3]}")
             applied = page.evaluate("""async () => { const m = await import('/assets/js/api.js'); const c = await m.api.config(); return await m.api.apply(c.draft.rev); }""")
             h.check(area, "Apply takes the draft", bool(applied and applied.get("apply")), str(applied))
@@ -3883,7 +3968,72 @@ def check_settings(h):
             msgs.close()
             every = times_on_page()
             h.check(area, "after Apply every time on the Settings page is in the new zone, and none in the old one", len(every) >= 1 and all(new_abbr in t and "(" in t for t in every), str(every))
-            h.check(area, "after Apply the page has no draft left and the zone is the running one", draft_changes(other, ctx) == [] and "Current:" in page.locator("#set-time").inner_text())
+            # The page draws the zone again when the news of the new run reaches it: on a busy machine that is not at once.
+            settled = poll(lambda: "Current:" in page.locator("#set-time").inner_text(), 15)
+            h.check(area, "after Apply the page has no draft left and the zone is the running one", draft_changes(other, ctx) == [] and settled, page.locator("#set-time").inner_text()[:80])
+            # A read of the config that is answered late, with what was true before the new run started, is not the
+            # page's last word. The Apply button makes the page ask at once; every such read is held here until the new
+            # run is up, as a busy machine holds it, and is then given the answer from before Apply (the draft still there,
+            # the old value running). The page must end on what runs now, with no draft left on it.
+            queued = page.get_by_label("Messages queued")
+            was = queued.input_value()
+            queued.fill("777")
+            page.keyboard.press("Tab")
+            poll(lambda: draft_changes(other, ctx), 10)
+            page.locator("main h1").first.click()  # focus out of the boxes: the changed setting is drawn with its Running line
+            running_line = page.locator('.ui-field[data-key="MessageQueueSize"] .ui-running:not(.ui-default)')
+            running_line.first.wait_for()
+            stale = ctx.request.get(other.base + "/api/config")
+            run_before = other.api(ctx, "/api/status")[1]["run"]["id"]
+            holding, held = [True], []
+
+            def hold(route):
+                if holding[0] and route.request.method == "GET":
+                    held.append(route)
+                else:
+                    route.continue_()
+
+            new_run = False
+            marks = -1
+
+            def release():
+                # Every held read is answered (once) with the answer from before Apply, and later ones go through.
+                holding[0] = False
+                while held:
+                    route = held.pop(0)
+                    try:
+                        route.fulfill(response=stale)
+                    except Exception:
+                        pass
+
+            page.route("**/api/config", hold)
+            try:
+                page.locator("button:visible", has_text="Apply draft").first.click()
+                for _ in range(200):
+                    now = other.api(ctx, "/api/status")[1]
+                    if now["run"]["id"] != run_before and now["run"]["state"] == "running":
+                        new_run = True
+                        break
+                    page.wait_for_timeout(200)
+                page.wait_for_timeout(1500)  # the news of the new run has reached the page
+                held_count = len(held)
+                release()
+                page.wait_for_timeout(1000)  # one short settle, then wait for the page to end where it should (a loaded machine is slow)
+                poll(lambda: running_line.count() == 0 and queued.input_value() == "777", 15)
+                marks = running_line.count()
+            finally:
+                release()
+                try:
+                    page.unroute("**/api/config", hold)
+                except Exception:
+                    pass
+            bar = " ".join(page.locator(".ui-draftbar:visible").all_inner_texts())
+            h.check(
+                area, "a late answer from before the new run is not the page's last word",
+                was != "777" and new_run and held_count >= 1 and queued.input_value() == "777" and marks == 0 and not (draft_changes(other, ctx) or []),
+                f"new run {new_run}, held {held_count}, the box shows {queued.input_value()!r} (was {was!r}), draft marks {marks}",
+            )
+            h.check(area, "after it the draft bar shows no draft either", "Draft" not in bar, bar[:80])
         with other.context() as (ctx, watch):
             page = ctx.new_page()
             page.goto(other.base + "/settings")

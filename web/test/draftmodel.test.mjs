@@ -471,3 +471,12 @@ test("a secret shows only a reference to an environment variable, nothing else",
   assert.equal(rowFor("${MADE_UP_KEY}", "${OTHER_KEY}").draft, "${OTHER_KEY}");
   assert.equal(rowFor("${MADE_UP_KEY}", null).draft, d.notSet);
 });
+
+test("Review changes names a time zone as the Settings page's list does", () => {
+  const path = ["ACARSProcessorSettings", "Timezone"];
+  const draft = draftOf({ changes: [{ path, from: null, to: "America/New_York", kind: "set" }] });
+  const rows = changeRows(configOf(draft), { schema, labels }).flatMap((g) => g.rows);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].draft, "America/New York");
+  assert.equal(valueWords("Made_Up", pathInfo(schema, labels, ["ACARSProcessorSettings", "LogFormat"]), labels), "Made_Up", "only a zone is read this way");
+});

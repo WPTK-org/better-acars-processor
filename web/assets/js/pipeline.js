@@ -14,7 +14,7 @@ import { newStepValue, same, stepsView } from "./model.js";
 import { createWriter } from "./opqueue.js";
 import { createPress } from "./press.js";
 import { ready } from "./shell.js";
-import { conditions, fill, loadLabels } from "./store.js";
+import { conditions, configHasSource, fill, loadLabels } from "./store.js";
 import { announce, backButton, empty, h, isPhone, notice, plural, setParams, skeletonRows, skeletonText } from "./ui/core.js";
 import { createLLM } from "./ui/llm.js";
 import { addStepButton, deletedList, editor, stepList } from "./ui/steps.js";
@@ -78,6 +78,7 @@ const writesOff = () => offline();
 
 function rebuildView() {
   view = stepsView(cfg, { schema, labels, counts: counts() });
+  shell.setDraftSources(!!cfg.draft && configHasSource(cfg.draft.effective));
 }
 
 // ---------- Writing ----------
@@ -300,6 +301,8 @@ function drawList() {
   for (const v of held.values()) problems[v.step] = (problems[v.step] || 0) + 1;
   const total = view.steps.length;
   ui.split.toggleAttribute("data-single", !total);
+  // With no step and no draft, Add step is the one thing to do on the page.
+  ui.add.classList.toggle("btn-primary", !total && !cfg.draft);
   if (!total) {
     const none = (labels.pipeline || {}).noSteps || {};
     const e = empty({ title: none.title, line: readonlyReason() ? none.lineReadonly : none.line });
