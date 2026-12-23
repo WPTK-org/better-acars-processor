@@ -156,7 +156,7 @@ func TestSourceChangeIsPublished(t *testing.T) {
 	listener := listen(t, "127.0.0.1:0")
 	host.SetFeeds([]core.Feed{tcpFeed("acars", listener.Addr().String())})
 	host.Attach(&app.Runner{})
-	events := openStream(t, host, host.TestSession())
+	events := openStream(t, host, host.TestSessionAt(host.Addr()))
 	next(t, events, "status")
 
 	ctx, stop := context.WithCancel(context.Background())
@@ -184,7 +184,7 @@ func TestListenerConnectionsPublishNothing(t *testing.T) {
 	host := servedHost(t, false)
 	host.SetFeeds([]core.Feed{{Name: "acars", Setting: "ACARS", ACARSJSONConnection: core.ACARSJSONConnection{Host: "127.0.0.1", Transport: core.TransportTCPListen}, Port: 1}})
 	host.Attach(&app.Runner{})
-	events := openStream(t, host, host.TestSession())
+	events := openStream(t, host, host.TestSessionAt(host.Addr()))
 	next(t, events, "status")
 
 	listener := listen(t, "127.0.0.1:0")
@@ -270,7 +270,7 @@ func TestStatusEventsNeverGoBack(t *testing.T) {
 	host := servedHost(t, false)
 	host.SetFeeds([]core.Feed{{Name: "acars", Setting: "ACARS", ACARSJSONConnection: core.ACARSJSONConnection{Host: "h"}, Port: 1}})
 	host.Attach(&app.Runner{})
-	events := openStream(t, host, host.TestSession())
+	events := openStream(t, host, host.TestSessionAt(host.Addr()))
 	next(t, events, "status")
 
 	const rounds = 300
