@@ -7,7 +7,7 @@ import { api } from "./api.js";
 import { timeParts } from "./format.js";
 import { matches, messagesView, outcomeOptions, recordRow, upsert, RECENT_CAP, differs } from "./model.js";
 import { ready } from "./shell.js";
-import { loadLabels } from "./store.js";
+import { loadLabels, sourcesSentence } from "./store.js";
 import { announce, backButton, empty, filterCount, h, isPhone, notice, num, pager, selectRow, setParams, setZone, skeletonRows, skeletonText, table, timeEl, word, mk } from "./ui/core.js";
 import { aircraft, changeMark, firstLine, messageHead, outcomeMark, strip, traces } from "./ui/message.js";
 
@@ -40,7 +40,7 @@ function setHeadCaption() {
     cap = h("p", { class: "caption a-caption" });
     head.append(cap);
   }
-  cap.textContent = view.rows.length ? "Last " + num(view.rows.length) + " of " + num(view.total) + " processed since start" : "";
+  cap.textContent = view.rows.length ? "Showing " + num(view.rows.length) + " kept of " + num(view.total) + " processed since start" : "";
 }
 
 // ---------- States ----------
@@ -52,29 +52,35 @@ function drawLoading() {
   root.replaceChildren(h("div", { class: "a-split m-layout", "data-view": "list" }, l, r));
 }
 
-function sourcesLine(status) {
-  const sources = (status && status.sources) || [];
-  const on = sources.filter((s) => s.state !== "off");
-  if (!on.length) return "No source is on.";
-  return on.map((s) => (s.name || s.key) + (s.state === "connected" || s.state === "listening" ? (s.state === "listening" ? " listening" : " connected") : " not connected")).join(", ") + ".";
-}
-
-function drawEmpty() {
+function drawEmpty(note) {
   const status = store.getState().status;
   const down = status && status.run && status.run.state === "failed";
   const e = down
     ? empty({ title: "The program is not running", line: "It started with a config it could not use, so no messages arrive.", action: "Open Pipeline" })
-    : empty({ title: "No messages yet", line: sourcesLine(status) + " Nothing has reached step 1 since start.", action: "Open Pipeline" });
+    : empty({ title: "No messages yet", line: sourcesSentence(status) + " Nothing has reached step 1 since start.", action: "Open Pipeline" });
   e.addEventListener("bap:action", () => globalThis.location.assign("/pipeline"));
-  root.replaceChildren(e);
+  root.removeAttribute("aria-busy");
+  root.replaceChildren(...(note ? [notice({ text: note })] : []), e);
   ui = null;
 }
 
-function drawFailed(err) {
+function failedNotice(err) {
   const n = notice({ kind: "critical", text: err && err.message ? err.message : "The messages could not be read.", action: "Try again" });
   n.addEventListener("bap:action", () => load());
-  root.replaceChildren(n);
+  return n;
+}
+
+// The first read failed: the page is the notice.
+function drawFailed(err) {
+  root.removeAttribute("aria-busy");
+  root.replaceChildren(failedNotice(err));
   ui = null;
+}
+
+// A later read failed: the page keeps what it shows, with the notice above the list.
+function refreshFailed(err) {
+  ui.missingBox.replaceChildren(failedNotice(err));
+  announce("The messages could not be read again.");
 }
 
 // ---------- The list and the message ----------
@@ -126,6 +132,12 @@ function build() {
   });
   fc.addEventListener("bap:clear-filter", clearFilter);
   results.addEventListener("bap:open-row", (e) => open(e.detail.id));
+  // A redraw that waited for focus to leave the pager is done once it has.
+  results.addEventListener("focusout", () => {
+    setTimeout(() => {
+      if (stale && ui && !inPager()) renderList();
+    }, 0);
+  });
   split.setAttribute("data-view", startDetail && isPhone() ? "detail" : "list");
 }
 
@@ -133,7 +145,16 @@ function build() {
 function fillOutcomes(choice) {
   const opts = outcomeOptions(view.rows);
   const keep = opts.some((o) => o.key === choice) ? choice : "all";
-  ui.outcome.replaceChildren(...opts.map((o) => h("option", { value: o.key }, word(o.key) + " (" + num(o.count) + ")")));
+  const text = (o) => word(o.key) + " (" + num(o.count) + ")";
+  const have = [...ui.outcome.options].map((o) => o.value);
+  if (have.join() === opts.map((o) => o.key).join()) {
+    // The same states: only the counts change, in place, so an open list is not closed.
+    opts.forEach((o, i) => {
+      if (ui.outcome.options[i].textContent !== text(o)) ui.outcome.options[i].textContent = text(o);
+    });
+  } else {
+    ui.outcome.replaceChildren(...opts.map((o) => h("option", { value: o.key }, text(o))));
+  }
   ui.outcome.value = keep;
 }
 
@@ -181,7 +202,20 @@ const shellZone = () => {
   return (s && s.timezone) || "UTC";
 };
 
+/** Whether keyboard focus is on the pager's buttons, which a redraw of the list would destroy. */
+const inPager = () => !!ui && !!ui.results.contains(document.activeElement) && !!document.activeElement.closest(".a-more");
+let stale = false; // a redraw of the list waits for focus to leave the pager
+
 function renderList() {
+  if (inPager()) {
+    // The count and the caption still move; the buttons stay until the user is done with them.
+    stale = true;
+    const shownNow = view.rows.filter((m) => matches(m, ui.search.value, ui.outcome.value)).length;
+    ui.fc.update({ shown: shownNow, total: view.rows.length, on: !!ui.search.value.trim() || ui.outcome.value !== "all" });
+    keptLine();
+    return;
+  }
+  stale = false;
   const q = ui.search.value;
   const want = ui.outcome.value;
   const shown = view.rows.filter((m) => matches(m, q, want));
@@ -197,6 +231,12 @@ function renderList() {
     ui.results.replaceChildren(e);
     ui.table = null;
     ui.split.setAttribute("data-single", "");
+    // Nothing is listed, so no message is selected and the panel says so.
+    if (sel) {
+      sel = null;
+      setParams({ msg: null });
+      renderDetail();
+    }
     return;
   }
   ui.split.removeAttribute("data-single");
@@ -210,8 +250,11 @@ function renderList() {
     ui.table.classList.add("m-table");
     ui.results.replaceChildren(top, ui.table, foot);
   });
-  if (!drawn.some((m) => m.id === sel) && !isPhone()) {
+  // A selection that the filter or the cap took out of the list moves to the first row; one that is only on another
+  // page stays, so a message arriving while the user pages does not change what they are reading.
+  if (!shown.some((m) => m.id === sel) && !isPhone()) {
     sel = drawn[0].id;
+    setParams({ msg: sel });
     renderDetail();
     selectRow(ui.table, sel);
   }
@@ -221,7 +264,9 @@ function renderList() {
 function renderDetail() {
   const m = view.rows.find((x) => x.id === sel);
   if (!m) {
-    ui.panel.replaceChildren();
+    ui.panel.removeAttribute("aria-labelledby");
+    ui.panel.setAttribute("aria-label", "Message");
+    ui.panel.replaceChildren(h("p", { class: "muted" }, "Select a message."));
     return;
   }
   const mh = messageHead(m);
@@ -237,6 +282,8 @@ function renderDetail() {
 }
 
 function clearFilter() {
+  missing = null;
+  ui.missingBox.replaceChildren();
   ui.search.value = "";
   ui.outcome.value = "all";
   ui.pages.reset();
@@ -251,6 +298,8 @@ function clearFilter() {
 
 function open(id) {
   sel = id;
+  missing = null;
+  ui.missingBox.replaceChildren();
   renderDetail();
   if (ui.table) selectRow(ui.table, id);
   if (isPhone()) {
@@ -325,44 +374,69 @@ async function resolveAsked() {
   }
 }
 
+let gen = 0; // the newest load; an older answer that arrives after it is dropped
+let loading = false;
+let queue = []; // records that arrived while a load was in flight, applied once it is done
+let topN = 0; // the highest record number seen, so only a newer record adds to the total
+
 async function load() {
+  const mine = ++gen;
+  loading = true;
+  queue = [];
   const slow = setTimeout(() => {
     if (!loaded) drawLoading();
   }, WAIT_MS);
   try {
     if (!labels) labels = await loadLabels().catch(() => null);
     const answer = await api.messages();
+    if (mine !== gen) return;
     view = messagesView(answer, labels);
+    topN = view.rows.reduce((a, r) => Math.max(a, r.n), 0);
     await resolveAsked();
+    if (mine !== gen) return;
   } catch (err) {
-    clearTimeout(slow);
-    if (!(err && err.status === 401)) drawFailed(err);
+    if (mine !== gen) return;
+    loading = false;
+    if (err && err.status === 401) return;
+    if (loaded && ui) {
+      drain(true);
+      refreshFailed(err);
+    } else drawFailed(err);
     return;
+  } finally {
+    clearTimeout(slow);
   }
-  clearTimeout(slow);
+  loading = false;
   loaded = true;
+  drain(false);
   draw();
 }
 
 function draw() {
   setHeadCaption();
+  // A notice for ?msg= is shown once; the address then drops it.
+  // The notice for ?msg= stays until another message is selected or the filter is cleared; the address drops the id now.
+  const note = missing;
+  if (note) setParams({ msg: null });
   if (!view.rows.length) {
-    drawEmpty();
+    drawEmpty(note);
     return;
   }
   if (!ui || !root.contains(ui.split)) build();
   fillOutcomes(ui.outcome.value || "all");
-  ui.missingBox.replaceChildren(...(missing ? [notice({ text: missing })] : []));
+  ui.missingBox.replaceChildren(...(note ? [notice({ text: note })] : []));
   renderList();
   renderDetail();
 }
 
-// An upsert of one record: it replaces its row, or comes in at the top.
-store.on("message", (rec) => {
-  if (!rec || !isId(rec.id) || !loaded) return;
+/** One record into the list. */
+function apply(rec, redraw) {
+  const row = recordRow(rec, labels);
   const had = view.rows.some((r) => r.id === rec.id);
-  view.rows = upsert(view.rows, recordRow(rec, labels));
-  if (!had) view.total += 1;
+  view.rows = upsert(view.rows, row);
+  if (!had && row.n > topN) view.total += 1;
+  topN = Math.max(topN, row.n);
+  if (!redraw) return;
   if (ui) {
     fillOutcomes(ui.outcome.value);
     setHeadCaption();
@@ -371,6 +445,19 @@ store.on("message", (rec) => {
   } else {
     draw();
   }
+}
+
+function drain(redraw) {
+  const q = queue;
+  queue = [];
+  for (const rec of q) apply(rec, redraw);
+}
+
+// An upsert of one record: it replaces its row, or comes in at the top. One that arrives during a load waits for it.
+store.on("message", (rec) => {
+  if (!rec || !isId(rec.id)) return;
+  if (loading) queue.push(rec);
+  else if (loaded) apply(rec, true);
 });
 // "Fetch everything again": sent on every connection and when the program dropped updates for this page.
 store.on("resync", () => {

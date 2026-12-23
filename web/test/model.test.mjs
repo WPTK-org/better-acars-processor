@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { MARKS, word } from "../assets/js/ui/core.js";
 import {
-  OUTCOME_STATES, ROW_RESULTS, differs, filterReason, humanize, matches, messagesView, outcomeOptions, recordRow, stepPosition, traceRow, traceTitle, uncheckedWords, upsert,
+  OUTCOME_STATES, filteredAt, ROW_RESULTS, differs, filterReason, humanize, matches, messagesView, outcomeOptions, recordRow, stepPosition, traceRow, traceTitle, uncheckedWords, upsert,
 } from "../assets/js/model.js";
 
 // All made up, in the shapes the API sends.
@@ -95,7 +95,9 @@ test("a reason uses the labels.json template, then the condition's label, and ne
 test("every API state has a word and an icon", () => {
   const sprite = readFileSync(new URL("../assets/icons.svg", import.meta.url), "utf8");
   const icons = new Set([...sprite.matchAll(/<symbol id="i-([a-z0-9-]+)"/g)].map((m) => m[1]));
-  const keys = new Set([...OUTCOME_STATES, "wouldsend", "wouldfilter", "newly", "nolonger", "same", "notpreviewed", "notchecked", "skipped"]);
+  // the states written out from the plan's API contract, not taken from model.js
+  const contract = ["sent", "filtered", "failed", "held", "waiting", "finished", "wouldsend", "passed", "added", "nothing", "skipped", "applied", "killed", "refused", "notreached"];
+  const keys = new Set([...contract, ...OUTCOME_STATES, "wouldsend", "wouldfilter", "newly", "nolonger", "same", "notpreviewed", "notchecked", "skipped"]);
   for (const list of Object.values(ROW_RESULTS)) for (const k of list) keys.add(k);
   for (const k of keys) {
     const m = MARKS[k];
@@ -147,4 +149,26 @@ test("an old held message stays listed after 300 newer ones", () => {
 
 test("no outcome word says Tower", () => {
   assert.ok(!/tower/i.test(JSON.stringify(MARKS)));
+});
+
+test("a template that fills to nothing falls back to the condition's label", () => {
+  const row = { option: "MinTextLength", detail: "" };
+  assert.deepEqual(filterReason(row, { reasons: { MinTextLength: "{detail}" } }), { label: "Min text length", reason: "" });
+});
+
+test("the filter has an option for every state a row can carry", () => {
+  // the states of the API's Outcome, from the plan's contract
+  const api = ["sent", "filtered", "failed", "held", "waiting", "finished", "wouldsend"];
+  const rows = api.map((state, i) => recordRow(rec({ id: "m" + (i + 1), outcome: { state } })));
+  assert.deepEqual(outcomeOptions(rows).map((o) => o.key), ["all", ...api]);
+  // a state this page does not know still gets an option
+  assert.ok(outcomeOptions([recordRow(rec({ outcome: { state: "paused" } }))]).some((o) => o.key === "paused"));
+});
+
+test("a filtered mark names the step of the running outcome only", () => {
+  const run = (state, stepId) => ({ key: state, stepId });
+  assert.equal(filteredAt(run("filtered", "s3"), "running"), 3);
+  assert.equal(filteredAt(run("filtered", "n1"), "running"), 0);
+  assert.equal(filteredAt(run("wouldfilter", "s2"), "draft"), 0);
+  assert.equal(filteredAt(run("sent", "s2"), "running"), 0);
 });

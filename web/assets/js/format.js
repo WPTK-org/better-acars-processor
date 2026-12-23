@@ -77,6 +77,18 @@ export function timeParts(iso, zoneName) {
   return o;
 }
 
+/**
+ * What goes before a time that is not from today in the zone: "22 Dec " for this year, "22 Dec 2025 " for another
+ * year; "" for a time from today. `now` is an ISO string (the present when left out).
+ */
+export function dateLead(iso, zoneName, now) {
+  const t = timeParts(iso, zoneName);
+  const n = timeParts(now || new Date().toISOString(), zoneName);
+  if (!t || !n) return "";
+  if (t.localDate === n.localDate && t.year === n.year) return "";
+  return t.localDate + (t.year !== n.year ? " " + t.year : "") + " ";
+}
+
 /** The short zone name for a column header, such as "EST", worked out at the time `iso`. */
 export function zoneLabel(iso, zoneName) {
   const t = timeParts(iso, zoneName);

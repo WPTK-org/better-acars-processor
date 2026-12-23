@@ -393,9 +393,9 @@ class Opened:
         self.h, self.area, self.page, self.watch, self.label, self.phone = h, area, page, watch, label, phone
         self.before, self.theme, self.size, self.name, self.audit_args = before, theme, size, name, audit_args
 
-    def audit(self):
-        self.h.audit(self.area, self.page, self.watch, self.label, self.phone, self.before, **self.audit_args)
-        self.h.shot(self.page, f"{self.name}-{self.theme}-{self.size}")
+    def audit(self, suffix=""):
+        self.h.audit(self.area, self.page, self.watch, self.label + suffix, self.phone, self.before, **self.audit_args)
+        self.h.shot(self.page, f"{self.name}{suffix}-{self.theme}-{self.size}")
 
     def check(self, name, ok, detail=""):
         self.h.check(self.area, f"{self.label}: {name}", ok, detail)
@@ -613,12 +613,13 @@ class FakeServices:
             server.shutdown()
             server.server_close()
 
-    def config(self, database=None, hook=None):
+    def config(self, database=None, hook=None, timezone=None):
         """The made-up config. hook is a port to send to instead of the webhook: one nothing listens on makes a send that
         is worth trying again, which a program with a database holds back for its next start."""
         text = MESSAGES_CONFIG.read_text(encoding="utf-8")
         db = "" if database is None else f"  Database:\n    Enabled: true\n    SQLiteDatabasePath: '{database}'"
-        for key, value in {"__DATABASE__": db, "__TAR__": self.tar, "__HOOK__": hook or self.hook}.items():
+        zone = "" if timezone is None else f"  Timezone: {timezone}"
+        for key, value in {"__TIMEZONE__": zone, "__DATABASE__": db, "__TAR__": self.tar, "__HOOK__": hook or self.hook}.items():
             text = text.replace(key, str(value))
         return "\n".join(line for line in text.split("\n") if line != "") + "\n"
 
@@ -640,10 +641,11 @@ def poll(condition, seconds=8):
     return False
 
 
-def acars_line(tail, flight, text, block="3"):
-    """One made-up ACARS message in the decoder's JSON. A block id that starts with a letter is from a ground station."""
+def acars_line(tail, flight, text, block="3", ago=0):
+    """One made-up ACARS message in the decoder's JSON. A block id that starts with a letter is from a ground station.
+    ago is how many seconds before now it was received."""
     return json.dumps({
-        "timestamp": time.time(), "station_id": "TEST-STATION", "channel": 1, "freq": 131.55, "level": -12.5, "error": 0,
+        "timestamp": time.time() - ago, "station_id": "TEST-STATION", "channel": 1, "freq": 131.55, "level": -12.5, "error": 0,
         "mode": "2", "label": "H1", "block_id": block, "ack": False, "tail": tail, "flight": flight, "msgno": "M01A",
         "text": text, "assstat": "made up", "app": {"name": "made-up-decoder", "ver": "0.0"},
     })
@@ -652,29 +654,35 @@ def acars_line(tail, flight, text, block="3"):
 def second_harness(h, name, config_text):
     """Another program on its own config folder, set up and signed in, with a harness of its own."""
     program = Program(h.binary, h.tmp / name, h.tmp / f"{name}.log", config_text=config_text)
-    program.wait_ready()
-    ctx = h.browser.new_context()
     try:
-        answer = ctx.request.post(program.base + "/api/setup", data={"code": program.setup_code(), "password": PASSWORD})
-        if answer.status not in (200, 204):
-            raise RuntimeError(f"setup of {name} answered {answer.status}")
-        other = Harness(h.report, program, h.browser, h.out)
-        other.binary, other.tmp = h.binary, h.tmp
-        other.storage = ctx.storage_state()
-    finally:
-        ctx.close()
+        program.wait_ready()
+        ctx = h.browser.new_context()
+        try:
+            answer = ctx.request.post(program.base + "/api/setup", data={"code": program.setup_code(), "password": PASSWORD})
+            if answer.status not in (200, 204):
+                raise RuntimeError(f"setup of {name} answered {answer.status}")
+            other = Harness(h.report, program, h.browser, h.out)
+            other.binary, other.tmp = h.binary, h.tmp
+            other.storage = ctx.storage_state()
+        finally:
+            ctx.close()
+    except BaseException:
+        program.stop()
+        raise
     return other
 
 
-def wait_for_messages(h, count, timeout=45):
-    """Waits until the program keeps `count` messages and none is still being sent."""
+def wait_for_messages(h, count, timeout=45, state=None):
+    """Waits until the program keeps `count` messages and none is still being sent (none has the state waiting); with
+    state, until one of them has that state."""
     with h.context() as (ctx, _):
         deadline = time.time() + timeout
         got = []
         while time.time() < deadline:
             _, body = h.api(ctx, "/api/messages")
             got = body["messages"]
-            if len(got) >= count:
+            states = [r["outcome"]["state"] for r in got]
+            if len(got) >= count and "waiting" not in states and (state is None or state in states):
                 return got
             time.sleep(0.3)
         return got
@@ -687,7 +695,7 @@ def check_messages(h):
     and dark at 1280 and 390 px. A second program with a database, whose webhook is not there, holds a message back."""
     area = "messages"
     services = FakeServices()
-    other = None
+    main = other = zoned = empty_h = None
     try:
         # The program of this check, and its made-up traffic. The first message meets the failing lookup.
         main = second_harness(h, "messages-a", services.config())
@@ -711,6 +719,7 @@ def check_messages(h):
         h.check(area, "a message has links", any(row.get("links") for r in records for row in r["trace"]))
         h.check(area, "one is from a ground station", any(r["from"] == "Ground station" for r in records))
 
+        live = 0
         with main.visit(area, "/messages", "messages") as opened:
             for o in opened:
                 o.page.locator(".m-table tbody tr").nth(6).wait_for()
@@ -730,6 +739,7 @@ def check_messages(h):
                 o.check("the failed send shows a try with its reply status", panel.locator(".ui-tries").inner_text().count("400") >= 1, panel.locator(".ui-tries").inner_text())
                 o.check("a failed send is marked in words with an icon", panel.locator('li[data-result="failed"] .mark svg').count() >= 1 and "Failed" in panel.inner_text())
                 o.check("the filter's reason is a sentence with no option name", "MinTextLength" not in o.page.inner_text("body"))
+                o.audit("-open")  # the open message: head, marks, tries table and links, in this theme and size
                 # Keyboard: Tab goes through the links of the trace in order.
                 panel.locator(".ui-trace-name").first.focus()
                 seen = []
@@ -756,8 +766,8 @@ def check_messages(h):
                     o.page.get_by_role("button", name="Messages").click()
                 # Search.
                 o.page.get_by_label("Search").fill("N00002")
-                poll(lambda: o.page.locator(".ui-filtercount-n").inner_text().startswith("1 of "))
-                o.check("search finds one message and counts it", o.page.locator(".ui-filtercount-n").inner_text().startswith("1 of "), o.page.locator(".ui-filtercount-n").inner_text())
+                found = poll(lambda: o.page.locator(".ui-filtercount-n").inner_text().startswith("1 of "))
+                o.check("search finds one message and counts it", found, o.page.locator(".ui-filtercount-n").inner_text())
                 o.page.get_by_label("Search").fill("QZXQZX")
                 o.page.get_by_role("heading", name="No messages match").wait_for()
                 o.check("a search with no match says so and offers one action", o.page.get_by_role("button", name="Clear filter").count() == 1)
@@ -782,6 +792,13 @@ def check_messages(h):
                 o.page.goto(main.base + "/messages?msg=m999999")
                 o.page.get_by_text("no longer kept").wait_for()
                 o.check("a message that is not kept is said so", o.page.get_by_text("no longer kept").is_visible())
+                # A message that arrives while the page is open joins the list without a reload.
+                o.page.locator(".m-table tbody tr").nth(0).wait_for()
+                rows_before = o.page.locator(".m-table tbody tr").count()
+                send(acars_line(f".N0004{live}", f"XX004{live}", "MADE UP LIVE MESSAGE"))
+                live += 1
+                o.check("a message sent while the page is open appears without a reload", poll(lambda: o.page.locator(".m-table tbody tr").count() > rows_before), str(rows_before))
+                o.check("Ground station is never worded Tower on this page", "Tower" not in o.page.inner_text("body"))
         # A message nothing has kept yet, and no message at all, are states of their own.
         with main.context() as (ctx, watch):
             page = ctx.new_page()
@@ -792,7 +809,7 @@ def check_messages(h):
         # The second program has a database, so a message that cannot be sent is held for the next start.
         other = second_harness(h, "messages-b", services.config(database=str(h.tmp / "messages-b" / "messages.db").replace("\\", "/"), hook=free_port()))
         other.program.send_udp(acars_line(".N00021", "XX0021", "MADE UP HELD REPORT"))
-        records = wait_for_messages(other, 1, timeout=90)
+        records = wait_for_messages(other, 1, timeout=90, state="held")
         h.check(area, "with a database a refused send is held", bool(records) and records[0]["outcome"]["state"] == "held", str([r["outcome"] for r in records]))
         with other.visit(area, "/messages", "messages-held") as opened:
             for o in opened:
@@ -800,7 +817,26 @@ def check_messages(h):
                 o.audit()
                 o.check("the list says Held in words", "Held" in o.page.locator(".m-results").inner_text())
                 open_row(o, "N00021")
+                o.audit("-open")
                 o.check("its trace shows the send row as held with its try", o.page.locator('.m-panel li[data-result="held"]').count() == 1 and o.page.locator(".m-panel .ui-tries tbody tr").count() >= 1 and o.page.locator(".m-panel .ui-tries .ui-fail").count() >= 1)
+        # A program with a time zone set: a time is in that zone with UTC in brackets, and one from an earlier day has its date.
+        zoned = second_harness(h, "messages-z", services.config(timezone="America/New_York"))
+        zoned.program.send_udp(acars_line(".N00031", "XX0031", "MADE UP ZONE REPORT"))
+        zoned.program.send_udp(acars_line(".N00032", "XX0032", "MADE UP OLDER REPORT", ago=30 * 3600))
+        wait_for_messages(zoned, 2)
+        with zoned.visit(area, "/messages", "messages-zone", themes=["light"], sizes=("desktop",)) as opened:
+            for o in opened:
+                o.page.locator(".m-table tbody tr").nth(1).wait_for()
+                in_zone = r"\d\d:\d\d:\d\d E[SD]T\s+\((\d{1,2} [A-Za-z]{3}, )?\d\d:\d\d:\d\d UTC\)"
+                open_row(o, "N00031")
+                head = o.page.locator(".m-panel .ui-facts-time time").inner_text()
+                o.check("the head shows the time in the set zone with UTC in brackets", re.search(in_zone, head) is not None and "UTC" in head, head)
+                o.check("a message from today has no date", re.match(r"\d\d:", head) is not None, head)
+                cell = o.page.locator(".m-table tbody tr", has_text="N00031").locator("time").first.inner_text()
+                o.check("the list shows the time in the set zone with UTC in brackets", re.search(r"^\d\d:\d\d:\d\d\s+\((\d{1,2} [A-Za-z]{3}, )?\d\d:\d\d:\d\d", cell) is not None, cell)
+                open_row(o, "N00032")
+                old = o.page.locator(".m-panel .ui-facts-time time").inner_text()
+                o.check("a message from an earlier day has its date in the head", re.match(r"\d{1,2} [A-Za-z]{3} (\d{4} )?\d\d:", old) is not None and re.search(in_zone, old) is not None, old)
         # No message at all: the empty state, with its cause and one action.
         empty_h = second_harness(h, "messages-c", services.config())
         with empty_h.visit(area, "/messages", "messages-empty", themes=["light"], sizes=("desktop",)) as opened:
@@ -810,7 +846,7 @@ def check_messages(h):
                 o.check("no messages: the cause and one action", "Nothing has reached step 1" in o.page.locator(".empty").inner_text() and o.page.locator(".empty button").count() == 1)
         empty_h.program.stop()
     finally:
-        for hh in (locals().get("main"), other, locals().get("empty_h")):
+        for hh in (main, other, zoned, empty_h):
             if hh:
                 hh.program.stop()
         services.stop()
