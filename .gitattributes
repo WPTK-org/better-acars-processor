@@ -15,3 +15,6 @@ Dockerfile text eol=lf
 /web/** text eol=lf
 # This line comes after /web/** and wins for the fonts, which are binary.
 *.woff2 binary
+
+# The recorder writes LF; the made-up recording of the GUI check is compared with what it writes.
+/testdata/gui/recording/** text eol=lf
