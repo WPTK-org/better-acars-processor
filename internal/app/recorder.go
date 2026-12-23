@@ -164,15 +164,16 @@ func countLines(path string) (int, error) {
 	defer func() { _ = f.Close() }()
 	buf := make([]byte, 1<<20)
 	var n int
-	var last byte = '\n'
+	endsNL := true
 	for {
 		k, err := f.Read(buf)
-		n += bytes.Count(buf[:k], []byte{'\n'})
+		chunk := buf[:k]
+		n += bytes.Count(chunk, []byte{'\n'})
 		if k > 0 {
-			last = buf[k-1]
+			endsNL = bytes.HasSuffix(chunk, []byte{'\n'})
 		}
 		if errors.Is(err, io.EOF) {
-			if last != '\n' {
+			if !endsNL {
 				n++
 			}
 			return n, nil
