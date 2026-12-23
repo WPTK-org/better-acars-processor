@@ -181,7 +181,8 @@
           "description": "Connection string (if using an external database)",
           "examples": [
             "user:pass@tcp(127.0.0.1:3306)/dbname?charset=utf8mb4\u0026parseTime=True\u0026loc=Local"
-          ]
+          ],
+          "x-secret": true
         },
         "RetentionDays": {
           "type": "integer",
@@ -192,7 +193,8 @@
         "SQLiteDatabasePath": {
           "type": "string",
           "description": "Path to the database file (if using SQLITE). Unset or \"\" means ./messages.db; \":memory:\" keeps the database in memory.",
-          "default": "./messages.db"
+          "default": "./messages.db",
+          "x-path": true
         }
       },
       "additionalProperties": false,
@@ -249,7 +251,8 @@
           "description": "A kill switch for public posts: while a file exists at this path, nothing is sent to any receiver marked Public. Create it to stop posting and delete it to go on. Messages skipped meanwhile are not sent later. A relative path starts at the config file's folder.",
           "examples": [
             "./stop-public-posts"
-          ]
+          ],
+          "x-path": true
         },
         "HideOwnerNamesFromPublic": {
           "type": "boolean",
@@ -310,7 +313,8 @@
       "properties": {
         "APIKey": {
           "type": "string",
-          "description": "APIKey provided by signing up at ADSB-Exchange."
+          "description": "APIKey provided by signing up at ADSB-Exchange.",
+          "x-secret": true
         },
         "ReferenceGeolocation": {
           "type": "string",
@@ -410,7 +414,8 @@
         },
         "URL": {
           "type": "string",
-          "description": "Base URL. Required for tar1090; the others have their public address."
+          "description": "Base URL. Required for tar1090; the others have their public address.",
+          "x-secret": true
         },
         "PublicURL": {
           "type": "string",
@@ -418,7 +423,8 @@
         },
         "APIKey": {
           "type": "string",
-          "description": "Key to send, if you have one. An adsb.lol feeder key raises its daily limit from 500 to 7,200."
+          "description": "Key to send, if you have one. An adsb.lol feeder key raises its daily limit from 500 to 7,200.",
+          "x-secret": true
         },
         "APIKeyHeader": {
           "type": "string",
@@ -544,7 +550,8 @@
         },
         "URL": {
           "type": "string",
-          "description": "Base URL, if not adsbdb's own."
+          "description": "Base URL, if not adsbdb's own.",
+          "x-secret": true
         },
         "SelectedFields": {
           "items": {
@@ -648,7 +655,8 @@
         },
         "URL": {
           "type": "string",
-          "description": "Another address of the file, such as a copy of yours, over https."
+          "description": "Another address of the file, such as a copy of yours, over https.",
+          "x-secret": true
         },
         "SelectedFields": {
           "items": {
@@ -686,7 +694,8 @@
         },
         "APIKey": {
           "type": "string",
-          "description": "API key of your Airframes account."
+          "description": "API key of your Airframes account.",
+          "x-secret": true
         },
         "AllowPublicRepost": {
           "type": "boolean",
@@ -695,7 +704,8 @@
         },
         "URL": {
           "type": "string",
-          "description": "Base URL, if not Airframes' own."
+          "description": "Base URL, if not Airframes' own.",
+          "x-secret": true
         },
         "SelectedFields": {
           "items": {
@@ -857,7 +867,23 @@
         }
       },
       "additionalProperties": false,
-      "type": "object"
+      "type": "object",
+      "x-modules": [
+        "ADSB",
+        "Tar1090",
+        "ADSBProviders",
+        "Airline",
+        "ADSBdb",
+        "Airframes",
+        "AircraftDB",
+        "FAA",
+        "Airports",
+        "Weather",
+        "GroundStation",
+        "Label",
+        "Watchlist",
+        "LLM"
+      ]
     },
     "AppriseReceiver": {
       "properties": {
@@ -884,18 +910,21 @@
           "description": "Address of your Apprise API server (https://github.com/caronc/apprise-api). It asks for no password unless you set one up, so keep it on an internal network.",
           "examples": [
             "http://apprise:8000"
-          ]
+          ],
+          "x-secret": true
         },
         "ConfigKey": {
           "type": "string",
           "description": "Name of a configuration saved on the server. Set this or URLs, not both.",
           "examples": [
             "acars"
-          ]
+          ],
+          "x-secret": true
         },
         "URLs": {
           "items": {
-            "type": "string"
+            "type": "string",
+            "x-secret": true
           },
           "type": "array",
           "description": "Apprise URLs to notify, when the server holds no configuration for them. See https://appriseit.com"
@@ -931,7 +960,8 @@
         },
         "Password": {
           "type": "string",
-          "description": "Password that goes with Username."
+          "description": "Password that goes with Username.",
+          "x-secret": true
         },
         "TitleGoTemplate": {
           "type": "string",
@@ -979,7 +1009,8 @@
         },
         "AppPassword": {
           "type": "string",
-          "description": "An app password, made in the account's settings. Not the account's password."
+          "description": "An app password, made in the account's settings. Not the account's password.",
+          "x-secret": true
         },
         "PostGoTemplate": {
           "type": "string",
@@ -1131,11 +1162,13 @@
         },
         "AboveSignaldBm": {
           "type": "number",
-          "description": "Deprecated: the old name of AboveSignaldB, removed in the release after v3.0."
+          "description": "Deprecated: the old name of AboveSignaldB, removed in the release after v3.0.",
+          "x-deprecated": true
         },
         "BelowSignaldBm": {
           "type": "number",
-          "description": "Deprecated: the old name of BelowSignaldB, removed in the release after v3.0."
+          "description": "Deprecated: the old name of BelowSignaldB, removed in the release after v3.0.",
+          "x-deprecated": true
         },
         "Frequency": {
           "type": "number",
@@ -1151,7 +1184,8 @@
         },
         "FromTower": {
           "type": "boolean",
-          "description": "Deprecated: the old name of FromGroundStation, removed in the release after v3.0."
+          "description": "Deprecated: the old name of FromGroundStation, removed in the release after v3.0.",
+          "x-deprecated": true
         },
         "FromAircraft": {
           "type": "boolean",
@@ -1479,11 +1513,13 @@
         },
         "MapURL": {
           "type": "string",
-          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded."
+          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.",
+          "x-secret": true
         },
         "URL": {
           "type": "string",
-          "description": "Full URL to the Discord webhook for a channel (edit a channel in the Discord UI for the option to create a webhook)."
+          "description": "Full URL to the Discord webhook for a channel (edit a channel in the Discord UI for the option to create a webhook).",
+          "x-secret": true
         },
         "Embed": {
           "type": "boolean",
@@ -2418,11 +2454,13 @@
         },
         "File": {
           "type": "string",
-          "description": "A ReleasableAircraft.zip that you keep up to date yourself, read instead of downloading. In December 2026 the FAA's server refused this program's download (403), so set this to a file you fetch in a browser. A relative path starts at the config file's folder."
+          "description": "A ReleasableAircraft.zip that you keep up to date yourself, read instead of downloading. In December 2026 the FAA's server refused this program's download (403), so set this to a file you fetch in a browser. A relative path starts at the config file's folder.",
+          "x-path": true
         },
         "URL": {
           "type": "string",
-          "description": "Another address of the file, over https."
+          "description": "Another address of the file, over https.",
+          "x-secret": true
         },
         "SelectedFields": {
           "items": {
@@ -2528,7 +2566,13 @@
         }
       },
       "additionalProperties": false,
-      "type": "object"
+      "type": "object",
+      "x-modules": [
+        "Builtin",
+        "Geofence",
+        "LLM",
+        "Cooldown"
+      ]
     },
     "ForwardReceiver": {
       "properties": {
@@ -2645,7 +2689,8 @@
       "properties": {
         "File": {
           "type": "string",
-          "description": "A file of yours that names VDL2 ground stations: lines of ADDRESS,NAME, such as 10A1B2,Newark. The annotator adds the name of the station a message was sent to. It reads the VDLM2Message.VDL2.AVLC.Destination fields, so keep those if VDLM2 has SelectedFields. A relative path starts at the config file's folder."
+          "description": "A file of yours that names VDL2 ground stations: lines of ADDRESS,NAME, such as 10A1B2,Newark. The annotator adds the name of the station a message was sent to. It reads the VDLM2Message.VDL2.AVLC.Destination fields, so keep those if VDLM2 has SelectedFields. A relative path starts at the config file's folder.",
+          "x-path": true
         },
         "SelectedFields": {
           "items": {
@@ -2672,7 +2717,7 @@
       "properties": {
         "Address": {
           "type": "string",
-          "description": "Deprecated: start the program with -listen or ACARS_PROCESSOR_LISTEN instead; this is used only when neither is given, and it warns. The address to serve /healthz, /metrics, /api/messages (the last 200 messages) and /events (the same as they happen) on. Unset means 127.0.0.1:15580. There is no login: anyone who can reach an address that is not loopback can read message text and positions. Such an address also has no Host check, so a web page can reach it through DNS rebinding even if it is published only to localhost, as with a container port.",
+          "description": "Deprecated: the address is set with -listen or ACARS_PROCESSOR_LISTEN instead.",
           "examples": [
             "127.0.0.1:8080"
           ],
@@ -2774,7 +2819,8 @@
         },
         "Path": {
           "type": "string",
-          "description": "File each message is appended to, as one JSON object per line. It is made if it does not exist. A relative path to a new file starts at the config file's folder. The file is not rotated, and it is held open: restart after moving or deleting it."
+          "description": "File each message is appended to, as one JSON object per line. It is made if it does not exist. A relative path to a new file starts at the config file's folder. The file is not rotated, and it is held open: restart after moving or deleting it.",
+          "x-path": true
         }
       },
       "additionalProperties": false,
@@ -2807,7 +2853,8 @@
           "description": "Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1. Unset means the Provider's own, where it has one.",
           "examples": [
             "http://127.0.0.1:11434/v1"
-          ]
+          ],
+          "x-secret": true
         },
         "Model": {
           "type": "string",
@@ -2828,11 +2875,13 @@
         },
         "APIKey": {
           "type": "string",
-          "description": "API key, if the service wants one."
+          "description": "API key, if the service wants one.",
+          "x-secret": true
         },
         "APIKeyFile": {
           "type": "string",
-          "description": "A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder."
+          "description": "A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.",
+          "x-path": true
         },
         "UserPrompt": {
           "type": "string",
@@ -2947,7 +2996,8 @@
           "description": "Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1. Unset means the Provider's own, where it has one.",
           "examples": [
             "http://127.0.0.1:11434/v1"
-          ]
+          ],
+          "x-secret": true
         },
         "Model": {
           "type": "string",
@@ -2968,11 +3018,13 @@
         },
         "APIKey": {
           "type": "string",
-          "description": "API key, if the service wants one."
+          "description": "API key, if the service wants one.",
+          "x-secret": true
         },
         "APIKeyFile": {
           "type": "string",
-          "description": "A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder."
+          "description": "A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.",
+          "x-path": true
         },
         "UserPrompt": {
           "type": "string",
@@ -3130,7 +3182,8 @@
           "description": "The broker, which must speak MQTT 3.1.1. Use mqtt:// or, for TLS, mqtts://, with the port.",
           "examples": [
             "mqtt://broker:1883"
-          ]
+          ],
+          "x-secret": true
         },
         "Username": {
           "type": "string",
@@ -3138,7 +3191,8 @@
         },
         "Password": {
           "type": "string",
-          "description": "Password that goes with Username. MQTT 3.1.1 has no password without one."
+          "description": "Password that goes with Username. MQTT 3.1.1 has no password without one.",
+          "x-secret": true
         },
         "ClientID": {
           "type": "string",
@@ -3190,7 +3244,8 @@
         },
         "MapURL": {
           "type": "string",
-          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded."
+          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.",
+          "x-secret": true
         },
         "Server": {
           "type": "string",
@@ -3203,17 +3258,20 @@
         "ClientID": {
           "type": "string",
           "description": "Get this from your Mastodon server",
-          "default": "Get this from your Mastodon server"
+          "default": "Get this from your Mastodon server",
+          "x-secret": true
         },
         "ClientSecret": {
           "type": "string",
           "description": "Get this from your Mastodon server",
-          "default": "Get this from your Mastodon server"
+          "default": "Get this from your Mastodon server",
+          "x-secret": true
         },
         "AccessToken": {
           "type": "string",
           "description": "Get this from your Mastodon server",
-          "default": "Get this from your Mastodon server"
+          "default": "Get this from your Mastodon server",
+          "x-secret": true
         },
         "Visibility": {
           "type": "string",
@@ -3279,7 +3337,8 @@
         },
         "AccessToken": {
           "type": "string",
-          "description": "An access token of the account that posts."
+          "description": "An access token of the account that posts.",
+          "x-secret": true
         },
         "RoomID": {
           "type": "string",
@@ -3320,7 +3379,8 @@
         },
         "APIKey": {
           "type": "string",
-          "description": "API License key to use New Relic."
+          "description": "API License key to use New Relic.",
+          "x-secret": true
         },
         "CustomEventType": {
           "type": "string",
@@ -3404,7 +3464,20 @@
         }
       },
       "additionalProperties": false,
-      "type": "object"
+      "type": "object",
+      "x-modules": [
+        "Apprise",
+        "Bluesky",
+        "Discord",
+        "Forward",
+        "JSONLines",
+        "Matrix",
+        "MQTT",
+        "NewRelic",
+        "Telegram",
+        "Webhook",
+        "Mastodon"
+      ]
     },
     "RedactStep": {
       "properties": {
@@ -3424,7 +3497,8 @@
         },
         "Salt": {
           "type": "string",
-          "description": "Secret for hash, at least 16 characters, so that the values cannot be worked out from the list of aircraft. May be file:PATH."
+          "description": "Secret for hash, at least 16 characters, so that the values cannot be worked out from the list of aircraft. May be file:PATH.",
+          "x-secret": true
         },
         "Text": {
           "type": "string",
@@ -3445,7 +3519,8 @@
       },
       "additionalProperties": false,
       "type": "object",
-      "description": "RedactStep takes out of a message what could name a person or an aircraft.\nOnly a short list of fields is left, so everything else is gone, whatever\nadded it: the source, an annotator or a decoder. It applies to what this and\nlater steps send."
+      "description": "RedactStep takes out of a message what could name a person or an aircraft.\nOnly a short list of fields is left, so everything else is gone, whatever\nadded it: the source, an annotator or a decoder. It applies to what this and\nlater steps send.",
+      "x-options-only": true
     },
     "Tar1090Annotator": {
       "properties": {
@@ -3454,7 +3529,8 @@
           "description": "URL to your tar1090 instance",
           "examples": [
             "http://tar1090/"
-          ]
+          ],
+          "x-secret": true
         },
         "PublicURL": {
           "type": "string",
@@ -3575,7 +3651,8 @@
         },
         "BotToken": {
           "type": "string",
-          "description": "The token @BotFather gave your bot."
+          "description": "The token @BotFather gave your bot.",
+          "x-secret": true
         },
         "ChatID": {
           "type": "string",
@@ -3748,15 +3825,18 @@
       "properties": {
         "Path": {
           "type": "string",
-          "description": "Path of the list, a CSV file. A relative path that is not in the working folder is taken from the config file's folder. Set this or URL."
+          "description": "Path of the list, a CSV file. A relative path that is not in the working folder is taken from the config file's folder. Set this or URL.",
+          "x-path": true
         },
         "URL": {
           "type": "string",
-          "description": "Address to download the list from, such as https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv. The list is under its own licence: see docs/THIRD_PARTY_DATA.md."
+          "description": "Address to download the list from, such as https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv. The list is under its own licence: see docs/THIRD_PARTY_DATA.md.",
+          "x-secret": true
         },
         "CacheFile": {
           "type": "string",
-          "description": "Where a downloaded list is kept, so that it is there after a restart and when the service is not. Unset means plane-alert-db.csv beside the config file. A mark of the URL is added to the name, as in plane-alert-db-1a2b3c4d.csv."
+          "description": "Where a downloaded list is kept, so that it is there after a restart and when the service is not. Unset means plane-alert-db.csv beside the config file. A mark of the URL is added to the name, as in plane-alert-db-1a2b3c4d.csv.",
+          "x-path": true
         },
         "RefreshHours": {
           "type": "integer",
@@ -3803,7 +3883,8 @@
         },
         "URL": {
           "type": "string",
-          "description": "Base URL, if not aviationweather.gov's."
+          "description": "Base URL, if not aviationweather.gov's.",
+          "x-secret": true
         },
         "SelectedFields": {
           "items": {
@@ -3853,7 +3934,8 @@
           "description": "URL, including port and params, to the desired webhook.",
           "examples": [
             "https://webhook:8443/webhook/?enable_feature=yes"
-          ]
+          ],
+          "x-secret": true
         },
         "Method": {
           "type": "string",
@@ -3890,7 +3972,8 @@
         },
         "Value": {
           "type": "string",
-          "description": "Header value."
+          "description": "Header value.",
+          "x-secret": true
         }
       },
       "additionalProperties": false,

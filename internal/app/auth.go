@@ -653,7 +653,7 @@ func parseProxies(proxies []string) ([]netip.Prefix, error) {
 // for anything that is not an address or a plain name.
 func NormalizeHost(host string) string {
 	host = strings.ToLower(strings.TrimSpace(host))
-	if name, _, err := net.SplitHostPort(host); err == nil {
+	if name, port, err := net.SplitHostPort(host); err == nil && port != "" && strings.Trim(port, "0123456789") == "" {
 		host = name
 	}
 	host = strings.TrimSuffix(strings.Trim(host, "[]"), ".")

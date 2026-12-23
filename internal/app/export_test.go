@@ -1,7 +1,84 @@
 package app
 
+import (
+	"flag"
+	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+)
+
 // Run is the Host's current Runner, for tests in app_test.
 func (h *Host) Run() *Runner { return h.run() }
 
 // StartOnlyKeys is startOnlyKeys, for tests in app_test.
 var StartOnlyKeys = startOnlyKeys
+
+// Records is the Host's store of records, for tests in app_test.
+func (h *Host) Records() *RecordStore { return h.records }
+
+// SetEventTimes sets how often a stream is pinged and given the status, and
+// returns what puts them back.
+func SetEventTimes(ping, status time.Duration) (restore func()) {
+	oldPing, oldStatus := eventPingEvery, eventStatusEvery
+	eventPingEvery, eventStatusEvery = ping, status
+	return func() { eventPingEvery, eventStatusEvery = oldPing, oldStatus }
+}
+
+// SetFeeds sets the sources the status lists, which a start takes from the
+// config.
+func (h *Host) SetFeeds(feeds []core.Feed) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.last.feeds = feeds
+}
+
+// DatagramSession is datagramSession, for tests in app_test.
+var DatagramSession = datagramSession
+
+// EventClients is how many event streams are open, for tests in app_test.
+func (h *Host) EventClients() int {
+	h.hub.mu.Lock()
+	defer h.hub.mu.Unlock()
+	return len(h.hub.clients)
+}
+
+// UseCommandLine makes fs the flags the status reads, and returns what puts the
+// real ones back.
+func UseCommandLine(fs *flag.FlagSet) (restore func()) {
+	old := commandLine
+	commandLine = fs
+	return func() { commandLine = old }
+}
+
+// SetRunning makes data the config the Host says runs, without starting a run.
+func (h *Host) SetRunning(data []byte) {
+	h.mu.Lock()
+	h.running, h.ranOnce = data, true
+	h.mu.Unlock()
+	h.files.forget()
+}
+
+// UseWriteProbe replaces the probe that tries to write in the config folder,
+// and returns what puts the real one back.
+func UseWriteProbe(probe func(dir string) error) (restore func()) {
+	old := writeProbe
+	writeProbe = probe
+	return func() { writeProbe = old }
+}
+
+// UseDeviceOf replaces the lookup of the number of the file system of a path.
+func UseDeviceOf(lookup func(path string) (uint64, bool)) (restore func()) {
+	old := deviceOf
+	deviceOf = lookup
+	return func() { deviceOf = old }
+}
+
+// UseUsersCanRead replaces the look at the folder's access list.
+func UseUsersCanRead(look func(dir string) bool) (restore func()) {
+	old := usersCanRead
+	usersCanRead = look
+	return func() { usersCanRead = old }
+}
+
+// ConfigBlock is configBlock, for tests in app_test.
+var ConfigBlock = configBlock

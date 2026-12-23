@@ -315,3 +315,38 @@ func TestBadConfigWithAndWithoutServer(t *testing.T) {
 		t.Errorf("%d %s", resp.StatusCode, body)
 	}
 }
+
+// The server answers a stranger only what is not data, and only to names it
+// allows.
+func TestServerEdge(t *testing.T) {
+	dir := t.TempDir()
+	program := buildProgram(t, dir)
+	empty := t.TempDir()
+	address, logs := startServer(t, empty, program, "-c", filepath.Join(empty, "config.yaml"))
+	ask := func(path, host string) (int, http.Header, string) {
+		req, _ := http.NewRequest("GET", "http://"+address+path, nil)
+		if host != "" {
+			req.Host = host
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, logs)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return resp.StatusCode, resp.Header, string(body)
+	}
+	if status, _, body := ask("/api/messages", ""); status != http.StatusUnauthorized || strings.Contains(body, "[") {
+		t.Errorf("/api/messages without a login: %d %s", status, body)
+	}
+	if status, _, body := ask("/healthz", ""); status != http.StatusOK || body != "ok\n" {
+		t.Errorf("/healthz: %d %q", status, body)
+	}
+	if status, _, _ := ask("/healthz", "evil.example"); status != http.StatusMisdirectedRequest {
+		t.Errorf("a foreign Host: %d", status)
+	}
+	_, header, _ := ask("/api/session", "")
+	if !strings.Contains(header.Get("Content-Security-Policy"), "require-trusted-types-for 'script'") || header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("headers %v", header)
+	}
+}

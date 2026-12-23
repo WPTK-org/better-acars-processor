@@ -22,7 +22,7 @@ type TelegramReceiver struct {
 	core.PublicPosting
 	core.PublicationDelay
 	// The token @BotFather gave your bot.
-	BotToken string `jsonschema:"required" default:"123456:made-up-token"`
+	BotToken string `jsonschema:"required" default:"123456:made-up-token" secret:"true"`
 	// The chat to post in: its number, or @channelname. The bot must be a member.
 	ChatID string `jsonschema:"required" default:"@yourchannel"`
 	// The topic to post in, in a group with topics.

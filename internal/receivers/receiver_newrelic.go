@@ -38,7 +38,7 @@ type NewRelicReceiver struct {
 	core.PublicPosting
 	core.PublicationDelay
 	// API License key to use New Relic.
-	APIKey string `jsonschema:"required" default:"api_key"`
+	APIKey string `jsonschema:"required" default:"api_key" secret:"true"`
 	// Name for the custom event type to create (example if set to "MyCustomACARSEvents": `FROM MyCustomACARSEvents SELECT count(timestamp)`). If not provided, it will be `CustomACARS`.
 	CustomEventType string `default:"CustomACARS"`
 }

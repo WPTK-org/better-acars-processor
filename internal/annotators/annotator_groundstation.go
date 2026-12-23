@@ -20,7 +20,7 @@ const groundStationFileLimit = 4 << 20
 
 type GroundStationAnnotator struct {
 	// A file of yours that names VDL2 ground stations: lines of ADDRESS,NAME, such as 10A1B2,Newark. The annotator adds the name of the station a message was sent to. It reads the VDLM2Message.VDL2.AVLC.Destination fields, so keep those if VDLM2 has SelectedFields. A relative path starts at the config file's folder.
-	File string `json:",omitempty" jsonschema:"required" default:"ground-stations.csv"`
+	File string `json:",omitempty" jsonschema:"required" default:"ground-stations.csv" path:"true"`
 	// Only provide these fields to future steps.
 	SelectedFields []string
 }
