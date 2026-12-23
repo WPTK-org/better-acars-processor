@@ -161,7 +161,7 @@ func (a googleAuth) Authorize(ctx context.Context, req *http.Request, body []byt
 	return nil
 }
 
-func (a googleAuth) Invalidate() { a.token.Invalidate() }
+func (a googleAuth) Invalidate(sent http.Header) { a.token.Invalidate(sent) }
 
 // gemini is what a Gemini model takes, by its name.
 type gemini struct {
