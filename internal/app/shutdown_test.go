@@ -32,7 +32,7 @@ func startSending(t *testing.T) (q *app.MessageQueue, stop, cancelWork context.C
 	testutil.OpenDB(t, path) // restores the globals startQueue replaces
 	core.Settings.Database = core.ACARSProcessorDatabaseConfig{Enabled: true, SQLiteDatabasePath: path}
 	ctx, stop := context.WithCancel(context.Background())
-	q, err := app.StartQueue(ctx)
+	q, err := app.StartQueue(ctx, app.QueueOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,11 +11,22 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+// QueueOptions is what a Run takes from the Host that starts it.
+type QueueOptions struct {
+	// Records is where the finished traces go, nil to keep none, and RunID is
+	// the number of the run, which each record shows.
+	Records *RecordStore
+	RunID   int
+	// StepIDs are the ids of the config's steps, made when the run starts. Nil
+	// means s1 to sN.
+	StepIDs []string
+}
+
 // StartQueue opens the database, starts the workers and begins feeding them the
 // messages left over from the last run. Nothing is queued before the workers
 // run, so a backlog of any size cannot block the start. All of it stops when
 // ctx is cancelled; shutdown then waits for it.
-func StartQueue(ctx context.Context) (queue *MessageQueue, err error) {
+func StartQueue(ctx context.Context, opts QueueOptions) (queue *MessageQueue, err error) {
 	if err := core.InitDatabase(); err != nil {
 		return nil, fmt.Errorf("unable to open the database: %w", err)
 	}
@@ -42,11 +53,14 @@ func StartQueue(ctx context.Context) (queue *MessageQueue, err error) {
 		log.Info(core.Content("Loaded %d unprocessed messages from the db", len(refs)))
 	}
 	q.Stopping = ctx.Done()
-	p := NewPipeline(config.Active.Steps, q.State)
+	ids := opts.StepIDs
+	if ids == nil {
+		ids = StepIDs(len(config.Active.Steps))
+	}
+	p := newPipeline(config.Active.Steps, q.State, ids)
+	p.Records, p.RunID = opts.Records, opts.RunID
 	p.NoSend = core.DryRun
 	StartModules(q.State)
-	q.Events = &MessageFeed{}
-	p.Feed = q.Events
 	p.Tracks = core.Settings.HTTPServer.Tracks
 	StartWorkers(ctx, &q.Running, q.Messages, p.Process)
 	q.Running.Go(func() { pruneLoop(ctx) })
@@ -57,8 +71,8 @@ func StartQueue(ctx context.Context) (queue *MessageQueue, err error) {
 }
 
 // LoadSavedMessages starts processing and then the sources.
-func LoadSavedMessages(ctx context.Context, interactive bool) (*MessageQueue, error) {
-	q, err := StartQueue(ctx)
+func LoadSavedMessages(ctx context.Context, interactive bool, opts QueueOptions) (*MessageQueue, error) {
+	q, err := StartQueue(ctx, opts)
 	if err != nil {
 		return nil, err
 	}

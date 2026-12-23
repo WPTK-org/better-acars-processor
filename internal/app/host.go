@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
@@ -16,9 +17,11 @@ import (
 
 // What the Host says of its Run.
 const (
-	RunStopped = "stopped" // none was started, or it was stopped
-	RunRunning = "running"
-	RunFailed  = "failed" // the config cannot be used, or the run did not start
+	RunStarting = "starting"
+	RunStopped  = "stopped" // none was started, or it was stopped
+	RunRunning  = "running"
+	RunStopping = "stopping"
+	RunFailed   = "failed" // the config cannot be used, or the run did not start
 )
 
 // ErrStdinRestart is why a second start is refused with -i: standard input
@@ -37,6 +40,11 @@ type HostOptions struct {
 	ProfilePortRequired bool
 	// Interactive is -i.
 	Interactive bool
+	// FileListen and FileProfilePort are what the config file asks for with its
+	// deprecated keys, which the status says set the value when no flag or
+	// variable did.
+	FileListen      string
+	FileProfilePort int
 	// ConfigDir is the folder of auth.json, which is the config file's folder
 	// when empty.
 	ConfigDir string
@@ -57,6 +65,28 @@ type Host struct {
 	state   string
 	lines   []string
 	started bool
+	// What the status shows of the latest start, which it goes on showing after
+	// the run has stopped.
+	last struct {
+		id        int
+		startedAt time.Time
+		ids       []string
+		shapes    []StepShape
+		// The sources and the zone of the config that was committed, so that the
+		// routes never read the settings that Start replaces.
+		feeds    []core.Feed
+		timezone string
+	}
+	warnings []string
+	// The bytes the run started with, and whether any start has been made.
+	running []byte
+	ranOnce bool
+	// The number of the latest start.
+	runSeq int
+
+	// The records of every run, and the streams that follow the Host.
+	records *RecordStore
+	hub     *eventHub
 
 	authOnce sync.Once
 	auth     *Auth
@@ -69,7 +99,7 @@ type Host struct {
 
 // NewHost makes a Host that serves nothing yet.
 func NewHost(opts HostOptions) *Host {
-	return &Host{opts: opts, state: RunStopped}
+	return &Host{opts: opts, state: RunStopped, records: NewRecordStore(time.Now()), hub: newEventHub()}
 }
 
 // run is the current Runner, nil while none is up.
@@ -85,6 +115,7 @@ func (h *Host) Attach(r *Runner) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.runner, h.state = r, RunRunning
+	h.last.id, h.last.startedAt, h.last.ids, h.last.shapes = r.ID, r.StartedAt, r.StepIDs, r.Shapes
 }
 
 // State is RunStopped, RunRunning or RunFailed, and for a failure the lines
@@ -131,7 +162,7 @@ func (h *Host) Serve() error {
 	if !ok || !at.IP.IsLoopback() {
 		log.Warn(core.Attention("the HTTP server on %s can be reached from other machines: it asks for a login and answers only to the host names you allow, but its traffic is not encrypted, so put HTTPS in front of it (a tunnel or a reverse proxy) before you open it beyond your own network", listener.Addr()))
 	}
-	log.Info(core.Content("serving health, metrics and recent messages on http://%s", listener.Addr()))
+	log.Info(core.Content("web interface on http://%s", listener.Addr()))
 	ctx, cancel := context.WithCancel(context.Background())
 	h.closeHTTP = cancel
 	h.served = make(chan struct{})
@@ -187,9 +218,24 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 	if refused {
 		return ErrStdinRestart
 	}
+	// This start is a run of its own, with the next number, whether or not it
+	// gets as far as running.
+	h.mu.Lock()
+	h.state, h.lines = RunStarting, nil
+	h.runSeq++
+	id := h.runSeq
+	h.last.id, h.last.startedAt = id, time.Time{}
+	h.running, h.ranOnce = slices.Clone(data), true
+	h.mu.Unlock()
+	h.publishStatus()
 	loaded, warnings, err := config.Parse(data, dir, config.Options{Name: name})
 	adjustLoaded(&loaded, err == nil && core.DryRun)
 	config.Commit(loaded)
+	h.mu.Lock()
+	// What the routes show of the config, read here, while nothing else writes it.
+	h.last.feeds, h.last.timezone = core.FeedsOf(core.Settings.ACARSHub), core.ZoneName()
+	h.warnings = append(slices.Clone(notices), warnings...)
+	h.mu.Unlock()
 	// A quiet LogLevel must not hide why the program will not start.
 	if err != nil {
 		log.SetLevel(max(log.GetLevel(), log.WarnLevel))
@@ -209,7 +255,7 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 	log.Info(core.Content("%s", StartupSummary(h.opts.Interactive)))
 	// What the run before counted is not this run's.
 	resetRunCounters()
-	runner, err := startRunner(parent, h.opts.Interactive)
+	runner, err := startRunner(parent, h.opts.Interactive, h.records, id)
 	if err != nil {
 		log.Error(core.Attention("unable to start: %s", err))
 		h.Fail(err)
@@ -218,15 +264,18 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 	h.mu.Lock()
 	// Only now is there a reader of standard input, if there is to be one.
 	h.runner, h.state, h.lines, h.started = runner, RunRunning, nil, true
+	h.last.startedAt, h.last.ids, h.last.shapes = runner.StartedAt, runner.StepIDs, runner.Shapes
 	h.mu.Unlock()
+	h.publishStatus()
 	return nil
 }
 
 // Fail records that no Run could be started, for State.
 func (h *Host) Fail(err error) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	h.state, h.lines = RunFailed, checkErrorLines(err)
+	h.mu.Unlock()
+	h.publishStatus()
 }
 
 // Stop ends the Runner, if one is up, and returns when it has finished.
@@ -236,13 +285,19 @@ func (h *Host) Stop() {
 	h.mu.Lock()
 	runner := h.runner
 	h.runner = nil
-	if h.state == RunRunning {
-		h.state = RunStopped
+	if runner != nil {
+		h.state = RunStopping
 	}
 	h.mu.Unlock()
-	if runner != nil {
-		runner.Stop()
+	if runner == nil {
+		return
 	}
+	h.publishStatus()
+	runner.Stop()
+	h.mu.Lock()
+	h.state = RunStopped
+	h.mu.Unlock()
+	h.publishStatus()
 }
 
 // adjustLoaded applies what the command line asks of the config of this
@@ -263,4 +318,11 @@ func adjustLoaded(loaded *config.Loaded, dryRun bool) {
 func checkErrorLines(err error) []string {
 	lines, _ := checkLines(nil, err, "")
 	return lines
+}
+
+// runStartedAt is when the latest run began, zero before one has.
+func (h *Host) runStartedAt() time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.last.startedAt
 }

@@ -431,11 +431,13 @@ Steps:
 The web server listens on `127.0.0.1:15580` by default. Start the program with
 `-listen` or `ACARS_PROCESSOR_LISTEN` to change the address, for example
 `-listen 127.0.0.1:8080`. It serves `/healthz` (503 while a source has been
-disconnected for over 2 minutes), `/metrics` for Prometheus, and recent messages
-at `/api/messages` and `/events`, without a route or CPDLC instruction looked up
-at Airframes, a route looked up at adsbdb, or the weather at the destination of
-an adsbdb route. With `ADSBdb` on, keep `WeatherAnnotator.Source` in any
-`SelectedFields`, or no weather is shown there. `LogFormat: json` writes one JSON
+disconnected for over 2 minutes), `/metrics` for Prometheus, and the web
+interface, whose messages at `/api/messages` and `/api/events` leave out a route
+or CPDLC instruction looked up at Airframes, a route looked up at adsbdb, and the
+weather at the destination of an adsbdb route. With `ADSBdb` on, keep
+`WeatherAnnotator.Source` in any `SelectedFields`, or no weather is shown there.
+Only `/healthz` answers without a login (and only the status, not the detail);
+`/metrics` takes a login or the metrics token. `LogFormat: json` writes one JSON
 object per log line.
 
 Every route needs a login except `/healthz`, the pages and the login itself. The

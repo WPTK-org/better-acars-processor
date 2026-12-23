@@ -266,7 +266,7 @@ marked `Public`, and the flight, its airline, origin, destination and CPDLC
 instruction are not sent to one even then. For a CPDLC reply from an aircraft,
 its ICAO address is also sent to ask for that aircraft's CPDLC messages of the
 last hour, to find the ground instruction the reply answers. That instruction
-may hold a route clearance, and it is in neither `/api/messages` nor `/events`.
+may hold a route clearance, and it is in neither `/api/messages` nor `/api/events`.
 Only the aircraft, flight, airline, route and CPDLC messages are read from the
 replies, none of the station or user data.
 
@@ -285,8 +285,8 @@ not be copied, published, or incorporated into other databases without David J
 Taylor's permission.
 
 The program removes the `ADSBdbAnnotator.Route` fields from what it sends to a
-receiver marked `Public: true`, and from the `/api/messages` and `/events` pages
-of `HTTPServer`, and no setting changes that. The rest is up to
+receiver marked `Public: true`, and from the `/api/messages` and `/api/events`
+routes of `HTTPServer`, and no setting changes that. The rest is up to
 you, unless you have that permission:
 
 - Mark every receiver that anyone can read `Public: true`. One that is not marked
@@ -295,7 +295,7 @@ you, unless you have that permission:
   them from a receiver with the annotator's `SelectedFields`, which applies to
   every receiver after it, or with a template that does not name them.
 - With no receiver marked `Public`, `Weather` can name the route's destination
-  in its `WeatherAnnotator` fields. `/api/messages` and `/events` leave those
+  in its `WeatherAnnotator` fields. `/api/messages` and `/api/events` leave those
   fields out when `WeatherAnnotator.Source` is `ADSBdb route`. If a
   `SelectedFields` removes `Source` and `ADSBdb` is on, they leave out all
   weather, as it cannot be told where the airport came from.
