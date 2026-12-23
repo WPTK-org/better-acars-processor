@@ -15,7 +15,7 @@ type JSONLinesReceiver struct {
 	core.PublicPosting
 	core.PublicationDelay
 	// File each message is appended to, as one JSON object per line. It is made if it does not exist. A relative path to a new file starts at the config file's folder. The file is not rotated, and it is held open: restart after moving or deleting it.
-	Path string `jsonschema:"required" default:"./messages.jsonl"`
+	Path string `jsonschema:"required" default:"./messages.jsonl" path:"true"`
 }
 
 func (j JSONLinesReceiver) Name() string {
