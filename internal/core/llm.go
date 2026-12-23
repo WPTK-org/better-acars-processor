@@ -42,8 +42,8 @@ type LLMEndpoint struct {
 	URL string `json:",omitempty" jsonschema:"example=http://127.0.0.1:11434/v1" default:"http://127.0.0.1:11434/v1" secret:"true"`
 	// Model to use, by the service's name for it.
 	Model string `json:",omitempty" jsonschema:"required,example=qwen3:8b" default:"qwen3:8b"`
-	// How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI.
-	Auth string `json:",omitempty" jsonschema:"enum=,enum=apikey,enum=tokenfile,enum=none,enum=adc,enum=anthropicfederation,enum=antcli,enum=openaifederation" default:""`
+	// How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini.
+	Auth string `json:",omitempty" jsonschema:"enum=,enum=apikey,enum=tokenfile,enum=none,enum=adc,enum=anthropicfederation,enum=antcli,enum=openaifederation,enum=signin" default:""`
 	// The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, generateContent for gemini with Auth: adc, else chat.
 	API string `json:",omitempty" jsonschema:"enum=,enum=chat,enum=messages" default:""`
 	// Sign-in settings for Anthropic.
@@ -54,6 +54,8 @@ type LLMEndpoint struct {
 	APIKey string `json:",omitempty" default:"" secret:"true"`
 	// A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
 	APIKeyFile string `json:",omitempty" default:"" path:"true"`
+	// What Auth: signin needs.
+	SignIn LLMSignIn `json:",omitzero"`
 	// Your criteria or instructions for the model. More detail is better.
 	UserPrompt string `json:",omitempty" jsonschema:"required" default:"Does this message talk about coffee makers or lavatories (shorthand LAV is sometimes used)?"`
 	// Replaces the built-in opening instructions, which are in the prompts folder of the source. The rules about the reply and about not trusting the message are always added.
@@ -258,6 +260,10 @@ func LLMStateOf(s *Store) *llmState {
 }
 
 func (st *llmState) Close() error {
+	st.lock.Lock()
+	auths := slices.Collect(maps.Values(st.auths))
+	st.lock.Unlock()
+	waitForSignIns(auths...)
 	for _, c := range st.clients {
 		c.CloseIdleConnections()
 	}

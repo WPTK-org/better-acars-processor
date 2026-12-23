@@ -22,6 +22,10 @@ All notable changes to this project are recorded here. The format follows
 - LLM `Provider` for OpenAI, Azure, Vertex AI, Gemini, Bedrock, Anthropic,
   OpenRouter, xAI, Meta and DeepSeek, with each one's address and parameters;
   `APIKeyFile`, a key or token read for every request; and `Auth`.
+- [Sign-in in a browser](ai-signin.md) with `-llm-signin`: OpenRouter, and Sign
+  in with ChatGPT to use your own ChatGPT plan, and Google sign-in for Gemini
+  through its native API (`Auth: signin`). `-llm-signout` ends a sign-in, and
+  `-llm-test` checks every configured model.
 - A busy or unreachable model service is tried again within `Timeout`.
 - Google Cloud for the LLM modules: `Provider: vertex` and `gemini` sign in with
   application default credentials, a service account key or workload identity
