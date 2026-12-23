@@ -277,6 +277,44 @@ Steps:
 	}
 }
 
+// A variable can add keys through a value or a merge, not only through a key.
+func TestExpandedValueAddsKeysNotShown(t *testing.T) {
+	t.Setenv("BAP_TEST_V", `x", "FlightNumber": "canary`)
+	t.Setenv("BAP_TEST_M", `{FlightNumber: canary}`)
+	for name, data := range map[string]string{
+		"value": "Steps:\n  - Filter:\n      Builtin: {TailCode: \"${BAP_TEST_V}\"}\n",
+		"merge": "Steps:\n  - Filter:\n      Builtin:\n        <<: ${BAP_TEST_M}\n",
+	} {
+		view := config.View([]byte(data), t.TempDir())
+		if view.Effective == nil {
+			t.Errorf("%s: the config does not load", name)
+			continue
+		}
+		if body := everything(t, view); strings.Contains(body, "canary") {
+			t.Errorf("%s: a view holds a canary: %s", name, body)
+		}
+	}
+}
+
+// A secret in a comment is hidden when its value is on the lines under it.
+func TestNoSecretOnNextCommentLine(t *testing.T) {
+	data := []byte(`Steps:
+  - Send:
+      # URL: |
+      #   https://discord.com/api/webhooks/1/canary-block
+      # APIKey: >
+      #   canary-folded
+      # Webhook:
+      #   URL: canary-nested
+      Webhook:
+        URL: https://set.invalid/y # keep this note
+`)
+	view := config.View(data, t.TempDir())
+	if body := everything(t, view); strings.Contains(body, "canary") {
+		t.Errorf("a view holds a canary: %s", body)
+	}
+}
+
 // No secret setting is filled in by a default, so the views have no secret that
 // the file did not write.
 func TestNoSecretFromDefaults(t *testing.T) {

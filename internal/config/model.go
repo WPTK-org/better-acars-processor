@@ -178,7 +178,31 @@ func maskComment(text string) string {
 	if text == "" {
 		return text
 	}
-	return maskUserinfo(secretNames().ReplaceAllString(text, "${1}${2}"+keptTag))
+	lines := strings.Split(text, "\n")
+	// The indent of the line that names a secret, while the lines under it,
+	// indented more, may hold its value: a block scalar or a nested value.
+	under := -1
+	for i, line := range lines {
+		indent := commentIndent(line)
+		if under >= 0 && indent > under && strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#")) != "" {
+			lines[i] = "#" + keptTag
+			continue
+		}
+		under = -1
+		if masked := secretNames().ReplaceAllString(line, "${1}${2}"+keptTag); masked != line {
+			under = indent
+			line = masked
+		}
+		lines[i] = maskUserinfo(line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// commentIndent is how far a comment line's text is indented after its #.
+func commentIndent(line string) int {
+	rest := strings.TrimLeft(line, " \t")
+	rest = strings.TrimPrefix(rest, "#")
+	return len(rest) - len(strings.TrimLeft(rest, " \t"))
 }
 
 // maskComments does so for the comments of n and every node under it.
@@ -425,21 +449,7 @@ func effectiveView(data []byte, dir string) any {
 			return nil
 		}
 	}
-	return effectiveOf(reflect.ValueOf(loaded.Config), root, "", false, false)
-}
-
-// hasReferenceKey tells whether a mapping has a key that is a reference, so that
-// the entries it holds may not be the ones the file wrote.
-func hasReferenceKey(n *yaml.Node) bool {
-	if n == nil || n.Kind != yaml.MappingNode {
-		return false
-	}
-	for i := 0; i < len(n.Content); i += 2 {
-		if isReference(n.Content[i].Value) {
-			return true
-		}
-	}
-	return false
+	return effectiveOf(reflect.ValueOf(loaded.Config), root, "", false, false, isReference(string(data)))
 }
 
 // effectiveOf is the JSON value of v, with every field, zeros included, so that
@@ -448,8 +458,11 @@ func hasReferenceKey(n *yaml.Node) bool {
 // wrote a reference, the reference is what is shown. hidden is set where a
 // value came from a variable that the file's text cannot be matched to, such as
 // the entries a variable adds to a mapping: every text under it is hidden,
-// since it may be a secret.
-func effectiveOf(v reflect.Value, source *yaml.Node, where string, secret, hidden bool) any {
+// since it may be a secret. expands is set when the file has a reference
+// anywhere, since the text of a variable is spliced in before the file is read
+// and may add keys, as a value or a merge: then every text the file does not
+// name is hidden.
+func effectiveOf(v reflect.Value, source *yaml.Node, where string, secret, hidden, expands bool) any {
 	if source != nil && source.Kind == yaml.ScalarNode && keepsText(source.Value) {
 		return maskUserinfo(source.Value)
 	}
@@ -458,18 +471,16 @@ func effectiveOf(v reflect.Value, source *yaml.Node, where string, secret, hidde
 		if v.IsNil() {
 			return nil
 		}
-		return effectiveOf(v.Elem(), source, where, secret, hidden)
+		return effectiveOf(v.Elem(), source, where, secret, hidden, expands)
 	case reflect.Struct:
 		out := map[string]any{}
-		// A key that is a reference may bring in settings the file does not name.
-		unnamed := hasReferenceKey(source)
 		for _, m := range members(v.Type(), typeKey(v.Type(), where)) {
 			field, err := v.FieldByIndexErr(m.Index)
 			if err != nil {
 				continue
 			}
 			named := child(source, m.Name)
-			out[m.Name] = effectiveOf(field, named, m.child(), m.secret(), hidden || (named == nil && unnamed))
+			out[m.Name] = effectiveOf(field, named, m.child(), m.secret(), hidden || (named == nil && expands), expands)
 		}
 		return out
 	case reflect.Slice, reflect.Array:
@@ -482,16 +493,15 @@ func effectiveOf(v reflect.Value, source *yaml.Node, where string, secret, hidde
 			if source != nil && source.Kind == yaml.SequenceNode && i < len(source.Content) {
 				itemSource = source.Content[i]
 			}
-			out[i] = effectiveOf(v.Index(i), itemSource, where, secret, hidden || moved)
+			out[i] = effectiveOf(v.Index(i), itemSource, where, secret, hidden || moved, expands)
 		}
 		return out
 	case reflect.Map:
 		out := map[string]any{}
-		unnamed := hasReferenceKey(source)
 		for _, key := range v.MapKeys() {
 			name := fmt.Sprint(key.Interface())
 			named := child(source, name)
-			out[name] = effectiveOf(v.MapIndex(key), named, where, secret, hidden || (named == nil && unnamed))
+			out[name] = effectiveOf(v.MapIndex(key), named, where, secret, hidden || (named == nil && expands), expands)
 		}
 		return out
 	case reflect.String:
@@ -530,7 +540,7 @@ func Defaults() (settings any, modules map[string]any) {
 	ApplyDefaults(&c)
 	// Whether the output is a terminal is about where the program runs.
 	c.ACARSProcessorSettings.ColorOutput = nil
-	settings = effectiveOf(reflect.ValueOf(c.ACARSProcessorSettings), nil, "", false, false)
+	settings = effectiveOf(reflect.ValueOf(c.ACARSProcessorSettings), nil, "", false, false, false)
 	modules = map[string]any{}
 	var step ProcessingStep
 	add := func(part string, m core.Module) {
@@ -538,7 +548,7 @@ func Defaults() (settings any, modules map[string]any) {
 		if m.Info().Block == part {
 			key = part
 		}
-		modules[key] = effectiveOf(reflect.ValueOf(m).Elem(), nil, "", false, false)
+		modules[key] = effectiveOf(reflect.ValueOf(m).Elem(), nil, "", false, false, false)
 	}
 	for _, m := range step.Filter.Modules() {
 		add("Filter", m)

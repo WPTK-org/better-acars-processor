@@ -14,6 +14,18 @@ import (
 // A secret setting with this prefix names a file that holds the value.
 const secretFilePrefix = "file:"
 
+// plainLocalPath tells whether path is a relative path or a drive path, and so
+// nothing that reaches another machine or a device namespace: not //host, not
+// \\host, and not the \\?\, \\.\ and \??\ forms, which can name a share.
+func plainLocalPath(path string) bool {
+	slashed := filepath.ToSlash(path)
+	if strings.HasPrefix(slashed, "//") || strings.HasPrefix(slashed, "/??/") {
+		return false
+	}
+	volume := filepath.VolumeName(path)
+	return volume == "" || (len(volume) == 2 && volume[1] == ':')
+}
+
 // readSecretFiles replaces every secret setting of the form file:PATH with the
 // trimmed contents of that file. A relative PATH starts at dir, as do the paths
 // modules resolve here. Errors name the setting and never the value.
@@ -26,7 +38,7 @@ func readSecretFiles(c *Config, dir string, local bool) (errs error) {
 		if local {
 			// Before any call that would reach the file: a path on another machine
 			// makes Windows sign in to it.
-			if slashed := filepath.ToSlash(path); strings.HasPrefix(slashed, "//") {
+			if !plainLocalPath(path) {
 				errs = errors.Join(errs, fmt.Errorf("%s: the secret file is on another machine", setting))
 				return
 			}
