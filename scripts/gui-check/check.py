@@ -1288,9 +1288,25 @@ def check_apply(h):
                 page.locator(bar + '[data-state="applied"]').wait_for(timeout=40000)
                 told = appears(page.locator(".p-notes .notice"), 8000)
                 typed = str(int(original_text or "0") + 3)
+                # What the box shows at the moment its value is sent: the final state is the same either way, so this is
+                # what tells a value queued first from an editor drawn again first.
+                page.evaluate("""() => {
+                    const send = window.fetch;
+                    window.__boxAtSend = [];
+                    window.fetch = function (url) {
+                        if (String(url).includes('/api/draft/ops')) {
+                            const label = [...document.querySelectorAll('.ui-editor label')].find((l) => l.textContent.trim() === 'Text at least (characters)');
+                            const box = label && document.getElementById(label.htmlFor);
+                            window.__boxAtSend.push(box ? box.value : null);
+                        }
+                        return send.apply(this, arguments);
+                    };
+                }""")
                 box.fill(typed)
                 box.blur()
                 until(page, "document.querySelectorAll('.p-notes .notice').length === 0", 8000)
+                at_send = page.evaluate("window.__boxAtSend")
+                h.check(area, "the corrected value is still in its box when it is sent: the editor is not drawn again first", at_send == [typed], str(at_send))
                 written = poll(lambda: ('"MinTextLength": %s' % typed) in json.dumps((ctx.request.get(other.base + "/api/config").json().get("draft") or {}).get("file", {})), 8)
                 h.check(area, "a held value corrected to another valid one after another tab's Apply is written, and the editor shows what was typed",
                         status in (200, 202) and told and written and page.get_by_label("Text at least (characters)", exact=True).input_value() == typed and page.locator(".p-notes .notice").count() == 0,
