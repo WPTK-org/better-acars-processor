@@ -72,7 +72,7 @@ func TestAccessCannotRemoveCurrentHost(t *testing.T) {
 		t.Errorf("removing the tunnel's name from the tunnel: %d %s", w.Code, w.Body)
 	}
 	// A name that is allowed anyway is not on the list, so there is nothing to remove.
-	wantStatus(t, set(`{"allowedHosts":["bap.test","tunnel.example"]}`, onHost("127.0.0.1:1")), 200)
+	wantStatus(t, set(`{"allowedHosts":["bap.test","tunnel.example"]}`, onHost("127.0.0.1:1"), withCookie(onPort(cookie, "1"))), 200)
 }
 
 func TestAccessValidates(t *testing.T) {

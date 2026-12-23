@@ -120,11 +120,11 @@ func TestNoSecretValueInAnythingASessionIsToldEver(t *testing.T) {
 	old := core.ConfigFilePath
 	t.Cleanup(func() { core.ConfigFilePath = old })
 	core.ConfigFilePath = filepath.Join(dir, "config.yaml")
-	cookie := host.TestSession()
+	cookie := host.TestSessionAt(host.Addr())
 	sent := 0
 	call := func(method, path, body, ifMatch string) (int, string) {
 		if sent++; sent%8 == 0 {
-			cookie = host.TestSession()
+			cookie = host.TestSessionAt(host.Addr())
 		}
 		req, err := http.NewRequest(method, "http://"+host.Addr()+path, strings.NewReader(body))
 		if err != nil {

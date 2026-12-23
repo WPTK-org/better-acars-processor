@@ -42,6 +42,17 @@ export function sourceLabel(source) {
   return source.name;
 }
 
+/**
+ * Whether a config, as the program sees it (the effective view), turns a source on: a port, and either a listening
+ * transport or an address to connect to. The same rule the program uses for a source.
+ */
+export function configHasSource(effective) {
+  const hub = effective && effective.ACARSProcessorSettings ? effective.ACARSProcessorSettings.ACARSHub : null;
+  if (!hub) return false;
+  const used = (f) => !!f && Number(f.Port) > 0 && (f.Transport === "tcp-listen" || f.Transport === "udp-listen" || (typeof f.Host === "string" && f.Host !== ""));
+  return used(hub.ACARS) || used(hub.VDLM2) || (Array.isArray(hub.Additional) && hub.Additional.some(used));
+}
+
 /** A source that is up: connected, or listening for a sender to connect. */
 export const sourceUp = (s) => s.state === "connected" || s.state === "listening";
 /** A source whose first attempt to connect is under way: it has not failed yet, so it is not down. */
