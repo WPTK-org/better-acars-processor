@@ -110,6 +110,9 @@ func (h *Host) writeFailed(w http.ResponseWriter, what string) {
 type draftBody struct {
 	Rev string      `json:"rev"`
 	Ops []config.Op `json:"ops"`
+	// Password is the login password, given to prove who is asking for this one
+	// request. It is checked and dropped; it is never kept, logged or answered.
+	Password string `json:"password,omitempty"`
 }
 
 // readOps reads a body of at most bodyMax into v, with its numbers kept as
@@ -142,6 +145,15 @@ func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
 	if !readOps(w, r, &body) {
 		return
 	}
+	// Before the lock: the check hashes the password, which takes a while.
+	confirmed := false
+	if body.Password != "" {
+		confirmed = h.Auth().confirm(w, r, body.Password)
+		body.Password = ""
+		if !confirmed {
+			return
+		}
+	}
 	f := &h.files
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -158,7 +170,7 @@ func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
 		h.revConflict(w, running, gen)
 		return
 	}
-	edit, err := config.ApplyOps(running, f.data, f.table, body.Ops, filepath.Dir(core.ConfigFilePath))
+	edit, err := config.ApplyOpsConfirmed(running, f.data, f.table, body.Ops, filepath.Dir(core.ConfigFilePath), confirmed)
 	if err != nil {
 		answerOpError(w, err)
 		return

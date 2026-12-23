@@ -1,0 +1,284 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strconv"
+	"strings"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+)
+
+// The program's own files are the ones it keeps in the config folder to run:
+// the config file with its draft and previous copy, the login, the sign-in
+// tokens, the recording and the files the write probe makes. No path setting may
+// name one of them, or lie under one, whether the program reads the path or
+// writes it: a setting that writes would let whoever sets it replace the login
+// or the config, and one that reads would send it somewhere. This file is the
+// one place that lists them; the config check at load and the confinement of
+// values written through the API both ask it.
+
+// The names of the files the program keeps beside its config. The program uses
+// these constants for the files, so a name cannot be changed there alone.
+const (
+	AuthFileName      = "auth.json"
+	SetupCodeFileName = "setup-code.txt"
+	// RecordingFolder holds the recording of messages, with its high-water file.
+	RecordingFolder = "recording"
+	// ProbePrefix starts the name of a file the write probe makes.
+	ProbePrefix = ".bap-probe-"
+)
+
+// OwnFileMessage is what a person is told of a path that names one of the
+// program's own files. Nothing of the path is in it.
+const OwnFileMessage = "This is one of the program's own files. Choose another file."
+
+// ConfigSibling is the path of the file beside the config that is named after
+// it: kind "draft" gives config.draft.yaml for config.yaml.
+func ConfigSibling(path, kind string) string {
+	if path == "" {
+		return ""
+	}
+	dot := strings.LastIndex(path, ".")
+	if dot <= strings.LastIndexAny(path, `/\`) {
+		return path + "." + kind
+	}
+	return path[:dot] + "." + kind + path[dot:]
+}
+
+// ownFiles are the program's own files for the config folder dir and the config
+// file the program was started with.
+type ownFiles struct {
+	// files are the files, and folders the folders whose every file is one.
+	files, folders []string
+	// dirs are the folders that hold files by pattern: a probe file, or the
+	// temporary file an atomic write makes beside one of the files.
+	dirs []string
+	// bases are the names of the files, for the temporary files of writes.
+	bases []string
+	// info are the files that exist, so that a second name for one is found.
+	info []os.FileInfo
+}
+
+// ownFilesOf lists the own files for the folder dir. The config file is the one
+// the program was started with, wherever it is.
+func ownFilesOf(dir string) ownFiles {
+	var o ownFiles
+	add := func(p string, folder bool) {
+		abs, ok := absolute(dir, p)
+		if !ok {
+			return
+		}
+		paths := []string{abs}
+		if real, ok := resolved(abs); ok && real != abs {
+			paths = append(paths, real)
+		}
+		for _, p := range paths {
+			if folder {
+				o.folders = append(o.folders, p)
+				continue
+			}
+			o.files = append(o.files, p)
+			o.bases = append(o.bases, filepath.Base(p))
+			if info, err := os.Stat(p); err == nil {
+				o.info = append(o.info, info)
+			}
+		}
+	}
+	for _, name := range [...]string{AuthFileName, SetupCodeFileName, core.SignInFile, core.SignInFile + ".lock"} {
+		add(filepath.Join(dir, name), false)
+	}
+	add(filepath.Join(dir, RecordingFolder), true)
+	if config := core.ConfigFilePath; config != "" {
+		for _, p := range [...]string{config, ConfigSibling(config, "draft"), ConfigSibling(config, "previous")} {
+			add(p, false)
+		}
+	}
+	o.dirs = []string{dir}
+	if config := core.ConfigFilePath; config != "" {
+		o.dirs = append(o.dirs, filepath.Dir(config))
+	}
+	for i, d := range o.dirs {
+		if abs, ok := absolute(dir, d); ok {
+			o.dirs[i] = abs
+		}
+	}
+	return o
+}
+
+// foldCase is p as the file system compares it: without regard to case where
+// the system keeps none (Windows and macOS).
+func foldCase(p string) string {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return strings.ToLower(p)
+	}
+	return p
+}
+
+func sameName(a, b string) bool { return foldCase(a) == foldCase(b) }
+
+// names tells whether the value p of a path setting names one of the own files,
+// or lies under one: its path cleaned and absolute, with every link in it
+// followed, so that a link to one of them is refused too. A name that is a share
+// or a device is not looked at (see plainLocalPath).
+func (o ownFiles) names(dir, p string) bool {
+	if !plainLocalPath(p) {
+		return false
+	}
+	abs, ok := absolute(dir, p)
+	if !ok {
+		return false
+	}
+	candidates := []string{abs}
+	if real, ok := resolved(abs); ok && real != abs {
+		candidates = append(candidates, real)
+	}
+	for _, c := range candidates {
+		if o.holds(c) {
+			return true
+		}
+	}
+	// A second name for a file (a hard link) is the file.
+	if info, err := os.Stat(abs); err == nil {
+		for _, own := range o.info {
+			if os.SameFile(info, own) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// holds tells whether the cleaned absolute path c is an own file, lies under
+// one, or is a file that a probe or an atomic write of one of them makes.
+func (o ownFiles) holds(c string) bool {
+	for _, f := range o.files {
+		if sameName(c, f) {
+			return true
+		}
+	}
+	for _, f := range o.folders {
+		if within(foldCase(f), foldCase(c)) {
+			return true
+		}
+	}
+	name, parent := filepath.Base(c), filepath.Dir(c)
+	for _, d := range o.dirs {
+		if !sameName(parent, d) {
+			continue
+		}
+		if strings.HasPrefix(foldCase(name), ProbePrefix) {
+			return true
+		}
+		for _, base := range o.bases {
+			// What core.WriteAtomic makes beside a file while it writes it.
+			if strings.HasPrefix(foldCase(name), foldCase("."+base+".")) && strings.HasSuffix(foldCase(name), ".tmp") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// pathSettingValues calls visit with the config path and the value of every
+// non-empty path setting of c: a setting tagged path:"true", of any kind, in any
+// list item. The path is the setting's keys and list positions from 0.
+func pathSettingValues(c *Config, visit func(path []any, value string)) {
+	var walk func(v reflect.Value, where string, path []any)
+	walk = func(v reflect.Value, where string, path []any) {
+		for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+			if v.IsNil() {
+				return
+			}
+			v = v.Elem()
+		}
+		switch v.Kind() {
+		case reflect.Struct:
+			t := v.Type()
+			where = typeKey(t, where)
+			for _, m := range members(t, where) {
+				field := v.FieldByIndex(m.Index)
+				at := append(slicesClip(path), m.Name)
+				if m.Field.Tag.Get("path") == "true" {
+					walkText(field, at, visit)
+					continue
+				}
+				walk(field, m.child(), at)
+			}
+		case reflect.Slice, reflect.Array:
+			for i := range v.Len() {
+				walk(v.Index(i), where, append(slicesClip(path), i))
+			}
+		case reflect.Map:
+			for _, k := range v.MapKeys() {
+				walk(v.MapIndex(k), where, append(slicesClip(path), k.String()))
+			}
+		}
+	}
+	walk(reflect.ValueOf(c).Elem(), "", nil)
+}
+
+// walkText calls visit for the text a path setting holds: one value, or each of a
+// list or map of them.
+func walkText(v reflect.Value, path []any, visit func(path []any, value string)) {
+	switch v.Kind() {
+	case reflect.String:
+		if v.String() != "" {
+			visit(path, v.String())
+		}
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			walkText(v.Index(i), append(slicesClip(path), i), visit)
+		}
+	case reflect.Map:
+		for _, k := range v.MapKeys() {
+			walkText(v.MapIndex(k), append(slicesClip(path), k.String()), visit)
+		}
+	case reflect.Pointer:
+		if !v.IsNil() {
+			walkText(v.Elem(), path, visit)
+		}
+	}
+}
+
+// checkOwnFiles is an error line for every path setting of c that names one of
+// the program's own files. dir is the config folder.
+func checkOwnFiles(c *Config, dir string) (errs []error) {
+	var own *ownFiles
+	pathSettingValues(c, func(path []any, value string) {
+		if own == nil {
+			o := ownFilesOf(dir)
+			own = &o
+		}
+		if own.names(dir, value) {
+			errs = append(errs, &ownFileError{setting: settingWords(path)})
+		}
+	})
+	return errs
+}
+
+// ownFileError is a path setting that names one of the program's own files.
+type ownFileError struct{ setting string }
+
+func (e *ownFileError) Error() string { return e.setting + ": " + OwnFileMessage }
+
+// settingWords names a setting by its path, with the list positions counted from
+// 1 as the other check lines count: "Steps 2 Send JSONLines Path".
+func settingWords(path []any) string {
+	var parts []string
+	for i, part := range path {
+		switch p := part.(type) {
+		case int:
+			parts = append(parts, strconv.Itoa(p+1))
+		default:
+			if i == 0 && strings.EqualFold(fmt.Sprint(p), "ACARSProcessorSettings") {
+				continue
+			}
+			parts = append(parts, fmt.Sprint(p))
+		}
+	}
+	return strings.Join(parts, " ")
+}

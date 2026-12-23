@@ -25,6 +25,17 @@ type Confinement struct {
 	Dir string
 	// Held is the values the running file has already, which are left alone.
 	Held map[string]bool
+	// own is the program's own files, which no path may name; worked out from Dir
+	// when it is nil.
+	own *ownFiles
+}
+
+// ownFiles is the program's own files for the folder.
+func (c Confinement) ownFiles() ownFiles {
+	if c.own != nil {
+		return *c.own
+	}
+	return ownFilesOf(c.Dir)
 }
 
 // OutsideError is a value that names a file outside the folder it may be in.
@@ -32,9 +43,15 @@ type Confinement struct {
 type OutsideError struct {
 	Index int
 	Path  []any
+	// Own says the value names one of the program's own files, not a file outside
+	// the folder.
+	Own bool
 }
 
 func (e *OutsideError) Error() string {
+	if e.Own {
+		return OwnFileMessage
+	}
 	return fmt.Sprintf("%s must name a file inside the config folder", pathText(e.Path))
 }
 
@@ -194,27 +211,49 @@ func expanded(value string) (text string, ok bool) {
 	return text, err == nil
 }
 
+// What is wrong with a value a request writes.
+type valueProblem int
+
+const (
+	valueFine valueProblem = iota
+	// valueOutside names a file where it may not be.
+	valueOutside
+	// valueOwn names one of the program's own files.
+	valueOwn
+)
+
 // checkValue says whether a value the API writes at path, into a place of this
 // kind, may stand. A file: secret is in the config folder or in /run/secrets; a
-// path setting is in the config folder. A reference is judged by what it stands
+// path setting is in the config folder and names none of the program's own files,
+// whatever the running file holds. A reference is judged by what it stands
 // for, as the loader would read it.
-func (c Confinement) checkValue(value string, secret, path bool, at []any) bool {
-	if c.Held[heldKey(at, value)] {
-		return true
-	}
+func (c Confinement) checkValue(value string, secret, path bool, at []any) valueProblem {
 	text, ok := expanded(value)
-	switch file, isFile := strings.CutPrefix(text, secretFilePrefix); {
+	file, isFile := strings.CutPrefix(text, secretFilePrefix)
+	if ok && path && text != "" && c.ownFiles().names(c.Dir, text) {
+		return valueOwn
+	}
+	if c.Held[heldKey(at, value)] {
+		return valueFine
+	}
+	var inside bool
+	switch {
 	case secret && !ok:
 		// A reference that cannot be worked out is read as a file or not at all.
-		return !strings.HasPrefix(value, secretFilePrefix)
+		inside = !strings.HasPrefix(value, secretFilePrefix)
 	case secret && isFile:
-		return file == "" || c.inside(file, c.Dir, secretsFolder)
+		inside = file == "" || c.inside(file, c.Dir, secretsFolder)
 	case path && !ok:
-		return value == ""
+		inside = value == ""
 	case path:
-		return text == "" || c.inside(text, c.Dir)
+		inside = text == "" || c.inside(text, c.Dir)
+	default:
+		inside = true
 	}
-	return true
+	if inside {
+		return valueFine
+	}
+	return valueOutside
 }
 
 // place is what the config says of one spot in it.
@@ -330,8 +369,10 @@ func (c Confinement) checkNode(n *yaml.Node, pl place, pos []any, index int) err
 			if !at.secret {
 				return &OpError{Index: index, Message: fmt.Sprintf("%s is not a secret, so there is nothing to keep", pathText(where))}
 			}
-		case s.ShortTag() == "!!str" && at.known && !c.checkValue(s.Value, at.secret, at.path, where):
-			return &OutsideError{Index: index, Path: where}
+		case s.ShortTag() == "!!str" && at.known:
+			if problem := c.checkValue(s.Value, at.secret, at.path, where); problem != valueFine {
+				return &OutsideError{Index: index, Path: where, Own: problem == valueOwn}
+			}
 		}
 		return nil
 	})

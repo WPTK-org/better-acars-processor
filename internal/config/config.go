@@ -170,7 +170,7 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 		unreadable = readSecretFiles(cfg, dir)
 	}
 	// Every problem is reported, not only the first.
-	invalid := errors.Join(keyErr, renameErr, unreadable, CheckOptions(*cfg))
+	invalid := errors.Join(keyErr, renameErr, unreadable, errors.Join(checkOwnFiles(cfg, dir)...), CheckOptions(*cfg))
 	if invalid != nil {
 		invalid = fmt.Errorf("bad option in %s:\n%w", name, invalid)
 	}
