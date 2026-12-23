@@ -47,7 +47,7 @@ func (k keySource) Token(ctx context.Context) (string, error) {
 	return key, err
 }
 
-func (keySource) Invalidate() {}
+func (keySource) Invalidate(string) {}
 
 type source struct {
 	m                      *Manager
@@ -56,27 +56,19 @@ type source struct {
 	cached                 *llmauth.Cached
 
 	lock sync.Mutex
-	// The last token given, and one the service refused.
-	given, refused string
+	// A token the service refused.
+	refused string
 }
 
-func (s *source) Token(ctx context.Context) (string, error) {
-	token, err := s.cached.Token(ctx)
-	if err == nil {
-		s.lock.Lock()
-		s.given = token
-		s.lock.Unlock()
-	}
-	return token, err
-}
+func (s *source) Token(ctx context.Context) (string, error) { return s.cached.Token(ctx) }
 
 // Invalidate makes the next call renew the token the service refused, unless
 // another program has already.
-func (s *source) Invalidate() {
+func (s *source) Invalidate(refused string) {
 	s.lock.Lock()
-	s.refused = s.given
+	s.refused = refused
 	s.lock.Unlock()
-	s.cached.Invalidate()
+	s.cached.Invalidate(refused)
 }
 
 // The refresh errors of OpenAI and Google after which only a new sign-in helps.

@@ -26,3 +26,6 @@ func ResponsesReply(stream string) (text string, tokens int64, cutOff, refused b
 	reply, err := chatGPTResponses{}.parse([]byte(stream))
 	return reply.text, reply.tokens, reply.cutOff, reply.refused, err
 }
+
+// Settle counts a reservation whose request failed with err.
+func Settle(r *reservation, err error) { r.settle(0, err) }

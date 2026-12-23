@@ -33,10 +33,10 @@ func (e connectionError) Error() string { return e.err.Error() }
 func (e connectionError) Unwrap() error { return e.err }
 
 // exchange asks the service and returns the text of its reply, trying again
-// where that can help. count is called before each request is sent, and what it
-// returns with the outcome.
+// where that can help and again allows it. count is called before each request
+// is sent, and what it returns with the outcome.
 func exchange(ctx context.Context, client *http.Client, auth llmauth.Authorizer, e LLMEndpoint, body []byte,
-	count func() (func(tokens int64, err error), error),
+	count func() (func(tokens int64, err error), error), again func() bool,
 ) (string, error) {
 	var (
 		last error
@@ -74,16 +74,16 @@ func exchange(ctx context.Context, client *http.Client, auth llmauth.Authorizer,
 		}
 		last = err
 		var status *StatusError
-		if _, once := wire.(streamingWire); once {
-			if errors.As(err, &status) && (status.Code == http.StatusUnauthorized || status.Code == http.StatusForbidden) {
-				// For the next call: this one is not sent again.
-				auth.Invalidate()
-			}
+		renew := !renewed && errors.As(err, &status) && (status.Code == http.StatusUnauthorized || status.Code == http.StatusForbidden)
+		if renew {
+			auth.Invalidate(sent)
+		}
+		// A streamed request is sent once: a renewed token is for the next call.
+		if _, once := wire.(streamingWire); once || !again() {
 			return "", err
 		}
-		if !renewed && errors.As(err, &status) && (status.Code == http.StatusUnauthorized || status.Code == http.StatusForbidden) {
+		if renew {
 			renewed, refused = true, sent
-			auth.Invalidate()
 			continue
 		}
 		wait, ok := retryWait(ctx, err, retries)

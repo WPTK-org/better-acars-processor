@@ -371,7 +371,7 @@ func TestRefreshIsSharedAndKept(t *testing.T) {
 		if token, err := source.Token(t.Context()); token != want || err != nil {
 			t.Errorf("%q %v, want %q", token, err, want)
 		}
-		source.Invalidate()
+		source.Invalidate(want)
 	}
 	if last := f.sent("/token")[2]; last.Get("refresh_token") != "refresh-1" {
 		t.Errorf("refresh: %v", last)

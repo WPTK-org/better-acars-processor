@@ -2,7 +2,9 @@ package core_test
 
 import (
 	"errors"
+	"net"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -136,6 +138,23 @@ func TestLLMTokensOfAFailedCall(t *testing.T) {
 				t.Errorf("usage %+v", usage)
 			}
 		})
+	}
+}
+
+// Nothing reaches the service when the proxy cannot be connected to.
+func TestLLMProxyFailureIsNotCounted(t *testing.T) {
+	testutil.LLMEnv(t, core.LLMSettings{})
+	r, err := core.ReserveLLM(100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	core.Settle(r, &url.Error{Op: "Post", URL: "http://192.0.2.1", Err: &net.OpError{Op: "proxyconnect", Err: errors.New("refused")}})
+	var usage core.LLMUsage
+	if err := core.DB.First(&usage).Error; err != nil {
+		t.Fatal(err)
+	}
+	if usage.Requests != 0 || usage.Tokens != 0 {
+		t.Errorf("usage %+v", usage)
 	}
 }
 
