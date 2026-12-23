@@ -9,7 +9,8 @@ follow Microsoft's documentation and have not been tried against Azure.
 Message text leaves your machine, so every setup needs
 `MessageTextLeavesThisMachine: true`. It can name people.
 
-Claude models in Foundry use Anthropic's API, which is not supported yet.
+[Claude models in Foundry](#claude-models) are asked with Anthropic's Messages
+API instead.
 
 ## Before you start
 
@@ -203,6 +204,37 @@ nothing else.
 If your resource's endpoint differs, set `URL`. If Azure refuses the token
 (401), some resources want `Azure.Scope:
 https://cognitiveservices.azure.com/.default` (or its government or China form).
+
+## Claude models
+
+A Claude model deployed in Foundry is asked at
+`https://my-resource.services.ai.azure.com/anthropic/v1/messages`, with
+[Anthropic's Messages API](https://platform.claude.com/docs/en/build-with-claude/claude-in-microsoft-foundry),
+and signs in as above: an API key, or any of the Entra ID ways.
+
+```yaml
+      LLM:
+        Provider: azure
+        Model: claude-sonnet-5-6       # the deployment's name
+        Azure:
+          ResourceName: my-resource
+        APIKey: ${AZURE_FOUNDRY_API_KEY}
+        MaxOutputTokens: 4000          # thinking counts against it
+        Timeout: 30
+        MessageTextLeavesThisMachine: true
+        UserPrompt: Is a person writing about a problem on board?
+```
+
+- A deployment whose name starts `claude-` is taken to be Claude. For another
+  name, set `API: messages`.
+- `URL`, in place of `ResourceName`, may be the resource's endpoint, the base
+  ending in `/anthropic`, or the deployment's target URI.
+- `Temperature` is not sent. `ReasoningEffort`, when set to more than `none`, is
+  sent as the effort; not every model takes one.
+- With Entra ID, the role is **Foundry User** or **Cognitive Services User**,
+  and the scope is the default, `https://ai.azure.com/.default`.
+- Microsoft documents Claude in the public cloud only, so `ResourceName` with a
+  government or China `Cloud` is refused.
 
 ## Reasoning models
 

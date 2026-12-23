@@ -2936,7 +2936,7 @@
             "messages",
             "converse"
           ],
-          "description": "The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages, converse Amazon Bedrock's Converse. Unset means messages for Provider anthropic, generateContent for gemini with Auth: adc, whichever the Model takes for bedrock, else chat."
+          "description": "The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages, converse Amazon Bedrock's Converse. Unset means messages for Provider anthropic and for a Model named claude-... on azure or vertex, generateContent for gemini with Auth: adc, whichever the Model takes for bedrock, else chat."
         },
         "Anthropic": {
           "$ref": "#/$defs/LLMAnthropic",
@@ -3220,7 +3220,7 @@
             "messages",
             "converse"
           ],
-          "description": "The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages, converse Amazon Bedrock's Converse. Unset means messages for Provider anthropic, generateContent for gemini with Auth: adc, whichever the Model takes for bedrock, else chat."
+          "description": "The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages, converse Amazon Bedrock's Converse. Unset means messages for Provider anthropic and for a Model named claude-... on azure or vertex, generateContent for gemini with Auth: adc, whichever the Model takes for bedrock, else chat."
         },
         "Anthropic": {
           "$ref": "#/$defs/LLMAnthropic",
