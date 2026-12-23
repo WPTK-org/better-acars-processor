@@ -271,6 +271,19 @@ func TestLLMBacklogGoesOnWithoutTheModel(t *testing.T) {
 	}
 }
 
+// A safety filter answers 200 with no content, which must not read as bad JSON.
+func TestLLMContentFilterIsNamed(t *testing.T) {
+	s := testutil.LLMEnv(t, core.LLMSettings{})
+	server := testutil.NewFakeServer(t)
+	server.Respond = func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, testutil.ChatReply("", "content_filter", 10))
+	}
+	_, _, err := testutil.LLMFilter(server.URL).Filter(s, testutil.ReceivedMessage())
+	if err == nil || !strings.Contains(err.Error(), "content filter") {
+		t.Errorf("error %v", err)
+	}
+}
+
 // A message's own content can get a reply cut off or a request refused, so
 // neither counts against the service. Every other failure does.
 func TestLLMBreakerIgnoresWhatContentCauses(t *testing.T) {
@@ -279,6 +292,7 @@ func TestLLMBreakerIgnoresWhatContentCauses(t *testing.T) {
 		finish           string
 	}{
 		"cut off": {200, 8, "length"},
+		"refused": {200, 8, "content_filter"},
 		"400":     {400, 8, "stop"},
 		"413":     {413, 8, "stop"},
 		"422":     {422, 8, "stop"},
