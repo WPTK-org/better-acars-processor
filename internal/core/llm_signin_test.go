@@ -148,9 +148,10 @@ func TestSignInProblems(t *testing.T) {
 		"a temperature":    {func(e *core.LLMEndpoint) { e.Temperature = &warm }, "Temperature"},
 		"another service":  {func(e *core.LLMEndpoint) { e.Provider = "xai" }, "openrouter, openai"},
 		"gemini no client": {func(e *core.LLMEndpoint) { e.Provider = "gemini" }, "ClientID"},
-		"gemini no wire": {func(e *core.LLMEndpoint) {
-			e.Provider, e.SignIn = "gemini", core.LLMSignIn{ClientID: "a", ClientSecret: "b"}
-		}, "native Gemini API"},
+		"an API":           {func(e *core.LLMEndpoint) { e.API = "chat" }, "remove API"},
+		"gemini chat": {func(e *core.LLMEndpoint) {
+			e.Provider, e.API, e.SignIn = "gemini", "chat", core.LLMSignIn{ClientID: "a", ClientSecret: "b"}
+		}, "remove API"},
 	} {
 		e := chatGPTEndpoint()
 		e.UserPrompt = "made-up"
@@ -166,6 +167,40 @@ func TestSignInProblems(t *testing.T) {
 		if problems := e.EndpointInfo("LLM").Problems; problems != nil {
 			t.Errorf("%s: %v", provider, problems)
 		}
+	}
+}
+
+// Google documents OAuth for the native API alone.
+func TestGeminiSignInAsksTheNativeAPI(t *testing.T) {
+	testutil.LLMEnv(t, core.LLMSettings{})
+	signedIn(t, `{"gemini":{"client_id":"made-up-client","access_token":"made-up-access",
+"refresh_token":"made-up-refresh","expiry":"2100-01-01T00:00:00Z"}}`)
+	server := testutil.NewFakeServer(t)
+	server.Respond = func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"{\"ok\": true}"}]}}]}`))
+	}
+	t.Cleanup(core.SetProviderURL("gemini", server.URL+"/v1beta/openai"))
+	e := core.LLMEndpoint{
+		Provider: "gemini", Auth: "signin", Model: "gemini-flash-latest", MessageTextLeavesThisMachine: true,
+		SignIn: core.LLMSignIn{ClientID: "made-up-client", ClientSecret: "made-up-secret"},
+		Google: core.LLMGoogle{Project: "made-up-project"}, UserPrompt: "made-up",
+	}
+	if problems := e.EndpointInfo("LLM").Problems; problems != nil {
+		t.Fatal(problems)
+	}
+	if err := core.TestLLMEndpoint(context.Background(), e); err != nil {
+		t.Fatal(err)
+	}
+	got := server.All()[0]
+	if got.Path != "/v1beta/models/gemini-flash-latest:generateContent" ||
+		got.Header.Get("Authorization") != "Bearer made-up-access" || got.Header.Get("X-Goog-User-Project") != "made-up-project" ||
+		!strings.Contains(got.Body, "systemInstruction") {
+		t.Errorf("sent %s %v %s", got.Path, got.Header, got.Body)
+	}
+	// The token goes nowhere else.
+	e.URL = server.URL
+	if err := core.TestLLMEndpoint(context.Background(), e); err == nil || len(server.All()) != 1 {
+		t.Errorf("%d requests, %v", len(server.All()), err)
 	}
 }
 

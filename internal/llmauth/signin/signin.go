@@ -71,6 +71,12 @@ type Manager struct {
 	Restrict func(path string) error
 	// SaveRetry is how long a failed write is tried again, 0 for 5 seconds.
 	SaveRetry time.Duration
+	// ResaveEvery is how often a token that could not be written is tried
+	// again, 0 for 30 seconds.
+	ResaveEvery time.Duration
+	// Warn tells the person something to act on. It holds no secret. It may be
+	// nil.
+	Warn func(message string)
 	// HTTP calls the services. It must not follow redirects.
 	HTTP      *http.Client
 	Endpoints Endpoints

@@ -8,7 +8,7 @@ tried against the services themselves: it follows their documentation.
 | --- | --- | --- | --- |
 | `openrouter` | `openrouter` | An API key of your own, billed to your credits | An OpenRouter account |
 | `chatgpt` | `openai` | Requests on your ChatGPT plan (a preview) | An eligible ChatGPT plan |
-| `gemini` | `gemini` | A refresh token for your own Google OAuth client | Your own Google Cloud project. **Not usable yet**, see [Gemini](#gemini) |
+| `gemini` | `gemini` | A refresh token for your own Google OAuth client | Your own Google Cloud project, see [Gemini](#gemini) |
 
 The set-up is the same for each:
 
@@ -39,8 +39,9 @@ and out of version control.
 Only one account for each service is kept. Stop copying the file around once it
 works: ChatGPT's refresh token changes each time it is used, and a second copy
 that uses an old one ends the sign-in. If a renewed token cannot be written, the
-program keeps it in memory and goes on, so make the folder writable again before
-you stop it.
+program logs a warning, keeps it in memory and goes on. It tries to write it
+again while it runs and once when it stops, so make the folder writable again
+before you stop it.
 
 ## A headless machine or Docker
 
@@ -118,9 +119,10 @@ the copy then carries your computer's host ID, so pasting is better.
 
 ## Gemini
 
-The sign-in works, but the program cannot yet ask Gemini with it: Google
-documents OAuth only for Gemini's native API, which this version does not speak.
-A config with `Provider: gemini` and `Auth: signin` is refused until it does.
+With a sign-in the program asks Gemini through its native `generateContent`
+API, the one Google documents OAuth for, so `API` cannot be set. `Google:
+{Project}` names the project the use is counted against (unset means
+`GOOGLE_CLOUD_QUOTA_PROJECT`, else `GOOGLE_CLOUD_PROJECT`).
 
 You sign in with your own OAuth client, as
 [Google's guide](https://ai.google.dev/gemini-api/docs/oauth) says:
@@ -136,13 +138,20 @@ You sign in with your own OAuth client, as
         SignIn:
           ClientID: ${GOOGLE_CLIENT_ID}
           ClientSecret: ${GOOGLE_CLIENT_SECRET} # or file:secrets/google-client
+        Google: {Project: PROJECT-ID}
+        Auth: signin
+        Model: gemini-flash-latest
+        MessageTextLeavesThisMachine: true
+        UserPrompt: Is a person writing about a problem on board?
 ```
 
 While the consent screen's publishing status is "Testing", Google ends the
 sign-in after
 [7 days](https://developers.google.com/identity/protocols/oauth2#expiration).
 `-llm-signout gemini` revokes the token, which Google applies to every client of
-the project.
+the project, other installations included. A sign-in that fails after Google has
+given tokens revokes nothing for that reason: to end them, disconnect the app at
+<https://myaccount.google.com/connections>.
 
 ## Not offered
 

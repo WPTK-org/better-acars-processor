@@ -304,6 +304,6 @@ var vertexHints = map[int]string{
 }
 
 var geminiHints = map[int]string{
-	http.StatusForbidden: "check the key; with Auth: adc, grant the identity roles/serviceusage.serviceUsageConsumer on the project " +
+	http.StatusForbidden: "check the key; with Auth: adc or signin, grant the identity roles/serviceusage.serviceUsageConsumer on the project " +
 		"and enable generativelanguage.googleapis.com; " + googleDocs,
 }

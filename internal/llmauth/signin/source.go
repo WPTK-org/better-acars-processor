@@ -1,6 +1,7 @@
 package signin
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,8 +22,13 @@ const renewBefore = 5 * time.Minute
 // The longest a renewal's request may take, from when the lock is held.
 const refreshTimeout = 15 * time.Second
 
-// RenewalTime is the longest a renewal under way takes to reach the file.
-const RenewalTime = refreshTimeout + saveFor
+// RenewalTime is the longest a renewal under way takes to reach the file: the
+// save made before the refresh token is spent, the request, and the save after.
+const RenewalTime = saveFor + refreshTimeout + saveFor
+
+// How often a token that could not be written is tried again when it is asked
+// for.
+const resaveEvery = 30 * time.Second
 
 var errNoPlan = errors.New("the use of your ChatGPT plan is no longer granted")
 
@@ -71,11 +77,14 @@ type source struct {
 	refused string
 	// The account as the file had it when last looked at.
 	seen string
+	// When a token that could not be written was last tried again.
+	resaved time.Time
 }
 
 // Token looks at the file first, so that a sign-out or a new sign-in by another
 // program counts at once.
 func (s *source) Token(ctx context.Context) (string, error) {
+	s.resave(ctx, cmp.Or(s.m.ResaveEvery, resaveEvery))
 	if now, ok := s.onDisk(); ok {
 		s.lock.Lock()
 		changed := now != s.seen
@@ -88,8 +97,29 @@ func (s *source) Token(ctx context.Context) (string, error) {
 	return s.cached.Token(ctx)
 }
 
-// Wait waits for a renewal under way.
-func (s *source) Wait(ctx context.Context) { s.cached.Wait(ctx) }
+// Wait waits for a renewal under way, and writes what could not be written
+// before: a stop loses what is only in memory.
+func (s *source) Wait(ctx context.Context) {
+	s.cached.Wait(ctx)
+	s.resave(ctx, 0)
+}
+
+// resave writes a renewed token that is only in memory, at most once in every.
+func (s *source) resave(ctx context.Context, every time.Duration) {
+	if !s.m.isUnsaved(s.provider) {
+		return
+	}
+	s.lock.Lock()
+	due := time.Since(s.resaved) >= every
+	if due {
+		s.resaved = time.Now()
+	}
+	s.lock.Unlock()
+	if due {
+		// update writes what is kept. A failure was warned of already.
+		_ = s.m.update(ctx, func(*file) (bool, error) { return false, nil })
+	}
+}
 
 // onDisk is what tells one sign-in and its tokens from another. It is not ok
 // when the file cannot be read for now. No lock is needed: the file is replaced
@@ -190,8 +220,12 @@ func (s *source) fetch(ctx context.Context) (token string, life time.Duration, e
 		}
 		// The token works though it cannot be written, so it is used and kept;
 		// the next renewal finds the file out before spending anything.
-		if s.m.save(f) != nil {
+		if err := s.m.save(f); err != nil {
 			s.m.keepUnsaved(s.provider, spent, *a)
+			if s.m.Warn != nil {
+				s.m.Warn(fmt.Sprintf("The renewed %s sign-in is only in memory (%v): make the config's folder writable "+
+					"before this program stops, or you will have to sign in again.", s.provider, err))
+			}
 		}
 		if s.provider == ChatGPT && !hasPlanScope(a.Scope) {
 			return false, errNoPlan

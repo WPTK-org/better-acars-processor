@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -165,16 +166,14 @@ func (m *Manager) restoreUnsaved(f *file) {
 	}
 }
 
-func (m *Manager) hasUnsaved() bool {
+func (m *Manager) isUnsaved(provider string) bool {
 	unsaved.Lock()
 	defer unsaved.Unlock()
-	for _, provider := range Providers {
-		if _, ok := unsaved.m[unsavedKey{m.Path, provider}]; ok {
-			return true
-		}
-	}
-	return false
+	_, ok := unsaved.m[unsavedKey{m.Path, provider}]
+	return ok
 }
+
+func (m *Manager) hasUnsaved() bool { return slices.ContainsFunc(Providers, m.isUnsaved) }
 
 // cause is an error of the file system without its path.
 func cause(err error) error {

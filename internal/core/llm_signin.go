@@ -8,6 +8,7 @@ import (
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth/signin"
+	log "github.com/sirupsen/logrus"
 )
 
 // Auth: signin, a sign-in made in a browser with -llm-signin. The flows and the
@@ -28,10 +29,6 @@ const SignInFile = "signin.json"
 
 // SignInEndpoints are where the sign-ins go. Tests replace them.
 var SignInEndpoints = signin.Public()
-
-// geminiSignInWire speaks Gemini's native API, the only one Google documents for
-// OAuth. Until a build sets it, gemini cannot be asked with a sign-in.
-var geminiSignInWire wireFormat
 
 // The one host each sign-in's key or token is sent to, over https.
 var signInHosts = map[string]string{
@@ -103,6 +100,7 @@ func signInManager(client *http.Client) *signin.Manager {
 		HTTP:      client,
 		Endpoints: SignInEndpoints,
 		Name:      "better-acars-processor",
+		Warn:      func(message string) { log.Warn(message) },
 	}
 }
 
@@ -110,6 +108,8 @@ func checkSignIn(e LLMEndpoint) error {
 	switch {
 	case SignInName(e.Provider) == "":
 		return errors.New("with Auth: signin, Provider is openrouter, openai (ChatGPT) or gemini")
+	case e.API != "":
+		return errors.New("with Auth: signin, remove API: each sign-in has the one API it is used with")
 	case e.URL != "":
 		return errors.New("with Auth: signin, remove URL: the sign-in is only sent to the Provider's own")
 	case e.APIKey != "" || e.APIKeyFile != "":
@@ -120,8 +120,6 @@ func checkSignIn(e LLMEndpoint) error {
 		return errors.New("a ChatGPT sign-in takes no Temperature or MaxOutputTokens: remove them")
 	case e.Provider == "gemini" && (e.SignIn.ClientID == "" || e.SignIn.ClientSecret == ""):
 		return errors.New("with Auth: signin, Provider gemini needs SignIn's ClientID and ClientSecret")
-	case e.Provider == "gemini" && geminiSignInWire == nil:
-		return errors.New("with Auth: signin, Provider gemini cannot be used yet: the native Gemini API is not spoken by this build")
 	}
 	return nil
 }
@@ -132,7 +130,7 @@ func init() {
 		new: func(e LLMEndpoint, client *http.Client) (llmauth.Authorizer, error) {
 			name := SignInName(e.Provider)
 			// Checked again: the token must not go anywhere else.
-			if name == "" || e.URL != "" || e.Provider == "openai" && !e.SignIn.BackgroundUse {
+			if name == "" || e.API != "" || e.URL != "" || e.Provider == "openai" && !e.SignIn.BackgroundUse {
 				return nil, checkSignIn(e)
 			}
 			source := signInManager(client).Source(name, e.SignIn.ClientID, e.SignIn.ClientSecret)
@@ -148,7 +146,8 @@ func signInWire(e LLMEndpoint) wireFormat {
 	case "openai":
 		return chatGPTResponses{}
 	case "gemini":
-		return geminiSignInWire
+		// The only API Google documents OAuth for.
+		return geminiNative{}
 	}
 	return nil
 }

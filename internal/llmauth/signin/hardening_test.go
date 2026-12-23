@@ -3,6 +3,7 @@ package signin_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -78,6 +79,60 @@ func TestRotatedTokenIsKeptInMemory(t *testing.T) {
 	}
 	if sent := f.sent("/token"); len(sent) != 3 || sent[2].Get("refresh_token") != "refresh-1" {
 		t.Errorf("refreshes: %v", sent)
+	}
+}
+
+// A token kept only in memory is lost with the program, so it is written as soon
+// as the folder allows: when next asked for, and when the program stops.
+func TestUnsavedTokenIsWrittenLater(t *testing.T) {
+	for name, later := range map[string]func(*testing.T, llmauth.TokenSource){
+		"asked for": func(t *testing.T, source llmauth.TokenSource) {
+			if token, err := source.Token(t.Context()); token != "access-1" || err != nil {
+				t.Errorf("%q %v", token, err)
+			}
+		},
+		"stopping": func(t *testing.T, source llmauth.TokenSource) {
+			source.(llmauth.Waiter).Wait(t.Context())
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			path := signedInFile(t, f)
+			m := f.manager(path)
+			var warnings []string
+			m.Warn = func(s string) { warnings = append(warnings, s) }
+			// Negative: no wait, however coarse the clock.
+			m.ResaveEvery, m.SaveRetry = -1, time.Millisecond
+			writable, writes := false, 0
+			m.Write = func(path string, data []byte) error {
+				writes++
+				// The first is the check before renewing.
+				if writes > 1 && !writable {
+					return &fs.PathError{Op: "open", Path: path, Err: fs.ErrPermission}
+				}
+				return core.WriteAtomic(path, data)
+			}
+			source := m.Source(signin.ChatGPT, "", "")
+			for range 3 {
+				if token, err := source.Token(t.Context()); token != "access-1" || err != nil {
+					t.Fatalf("%q %v", token, err)
+				}
+			}
+			if len(warnings) != 1 || strings.Contains(warnings[0], "access-1") || strings.Contains(warnings[0], "refresh-") ||
+				strings.Contains(warnings[0], path) {
+				t.Fatalf("%q", warnings)
+			}
+			writable = true
+			later(t, source)
+			if !strings.Contains(stored(t, path), "refresh-1") {
+				t.Error("the renewed token is not in the file")
+			}
+			before := writes
+			later(t, source)
+			if writes != before {
+				t.Error("written again with nothing to write")
+			}
+		})
 	}
 }
 
@@ -194,8 +249,8 @@ func TestFailedFinishRevokes(t *testing.T) {
 		"chatgpt without the plan":    {request: chatGPT, scope: "openid", revoked: 1, says: "revoked"},
 		"chatgpt not saved":           {request: chatGPT, scope: planScope, unwritable: true, revoked: 1, says: "revoked"},
 		"chatgpt revocation refused":  {request: chatGPT, scope: "openid", refuse: true, revoked: 1, says: "ChatGPT's settings"},
-		"gemini without a permission": {request: gemini, scope: "openid", revoked: 1, says: "revoked"},
-		"gemini not saved":            {request: gemini, scope: all, unwritable: true, revoked: 1, says: "revoked"},
+		"gemini without a permission": {request: gemini, scope: "openid", says: "myaccount.google.com/connections"},
+		"gemini not saved":            {request: gemini, scope: all, unwritable: true, says: "myaccount.google.com/connections"},
 		"openrouter not saved":        {request: signin.Request{Provider: signin.OpenRouter}, unwritable: true, says: "openrouter.ai/settings/keys"},
 	} {
 		f := newFake(t)

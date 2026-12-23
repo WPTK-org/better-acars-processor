@@ -75,7 +75,7 @@ func (m *Manager) end(ctx context.Context, provider, clientID, token, kind strin
 }
 
 // discard ends the tokens of a sign-in that failed with why and was not kept,
-// or else says where the person can.
+// or else says where the person can. Google's are never ended here.
 func (s *Session) discard(ctx context.Context, why error, clientID string, reply tokenReply) error {
 	token, kind := reply.RefreshToken, "refresh_token"
 	if token == "" {
@@ -85,21 +85,15 @@ func (s *Session) discard(ctx context.Context, why error, clientID string, reply
 		return why
 	}
 	provider := s.request.Provider
+	// Google's revocation ends every token of the project, those of other
+	// installations too, which cannot be seen from here.
+	if provider == Gemini {
+		return fmt.Errorf("%w. The tokens just given were not revoked, as that would end the sign-in of every "+
+			"installation that uses your OAuth client: to end them all, disconnect the app at %s", why, connections(provider))
+	}
 	// The caller's time may be what ran out.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	// Google's revocation ends every token of the project, a kept one too.
-	if provider == Gemini {
-		keeps := false
-		err := s.m.update(ctx, func(f *file) (bool, error) {
-			keeps = f.Gemini != nil && f.Gemini.RefreshToken != ""
-			return false, nil
-		})
-		if err != nil || keeps {
-			return fmt.Errorf("%w. The tokens just given were not revoked, as that could end the sign-in already kept: "+
-				"to end both, disconnect the app at %s", why, connections(provider))
-		}
-	}
 	if err := s.m.end(ctx, provider, clientID, token, kind); err != nil {
 		return fmt.Errorf("%w. The tokens given could not be revoked: disconnect the app in %s", why, connections(provider))
 	}
