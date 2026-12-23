@@ -141,7 +141,7 @@ func llmRetryAfter(h http.Header) time.Duration {
 }
 
 // post sends req and reads the reply. No error repeats the reply's body, which
-// is not read at all for a status outside 2xx.
+// for a status outside 2xx is read only by a provider's failure.
 func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint) (llmReply, error) {
 	resp, err := client.Do(req)
 	if err != nil {
@@ -158,6 +158,12 @@ func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint
 		if delay := llmProviders[e.Provider].retryDelay; delay != nil && resp.StatusCode == http.StatusTooManyRequests && status.RetryAfter == 0 {
 			if raw, err := io.ReadAll(io.LimitReader(resp.Body, LLMReplyLimit)); err == nil {
 				status.RetryAfter = delay(raw)
+			}
+		}
+		if failure := llmProviders[e.Provider].failure; failure != nil {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, LLMReplyLimit))
+			if why := failure(resp.StatusCode, body); why != nil {
+				return llmReply{}, fmt.Errorf("%w: %w", status, why)
 			}
 		}
 		if hint := statusHint(e, resp.StatusCode); hint != "" {

@@ -42,8 +42,8 @@ type LLMEndpoint struct {
 	URL string `json:",omitempty" jsonschema:"example=http://127.0.0.1:11434/v1" default:"http://127.0.0.1:11434/v1" secret:"true"`
 	// Model to use, by the service's name for it.
 	Model string `json:",omitempty" jsonschema:"required,example=qwen3:8b" default:"qwen3:8b"`
-	// How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini.
-	Auth string `json:",omitempty" jsonschema:"enum=,enum=apikey,enum=tokenfile,enum=none,enum=adc,enum=anthropicfederation,enum=antcli,enum=openaifederation,enum=signin" default:""`
+	// How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini.
+	Auth string `json:",omitempty" jsonschema:"enum=,enum=apikey,enum=tokenfile,enum=none,enum=adc,enum=anthropicfederation,enum=antcli,enum=openaifederation,enum=azure-secret,enum=azure-certificate,enum=azure-managed-identity,enum=azure-workload-identity,enum=azure-default,enum=signin" default:""`
 	// The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, generateContent for gemini with Auth: adc, else chat.
 	API string `json:",omitempty" jsonschema:"enum=,enum=chat,enum=messages" default:""`
 	// Sign-in settings for Anthropic.
@@ -54,6 +54,8 @@ type LLMEndpoint struct {
 	APIKey string `json:",omitempty" default:"" secret:"true"`
 	// A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
 	APIKeyFile string `json:",omitempty" default:"" path:"true"`
+	// Settings of Provider azure.
+	Azure LLMAzure `json:",omitzero"`
 	// What Auth: signin needs.
 	SignIn LLMSignIn `json:",omitzero"`
 	// Your criteria or instructions for the model. More detail is better.
@@ -90,6 +92,9 @@ const (
 // baseURL is URL, or else the Provider's own.
 func (e LLMEndpoint) baseURL() string {
 	p := llmProviders[e.Provider]
+	if p.base != nil {
+		return p.base(e)
+	}
 	if e.URL == "" && p.derive != nil {
 		return p.derive(e, false)
 	}
@@ -107,6 +112,7 @@ func (e *LLMEndpoint) ResolvePaths(dir string) {
 			*path = filepath.Join(dir, *path)
 		}
 	}
+	e.Azure.resolvePaths(dir)
 }
 
 // EndpointInfo describes the endpoint settings of the module block.
@@ -116,7 +122,8 @@ func (e LLMEndpoint) EndpointInfo(block string) ModuleInfo {
 		Required:  []string{"URL", "Model", "UserPrompt"},
 		Addresses: []TextSetting{{"URL", e.URL}},
 	}
-	if p := llmProviders[e.Provider]; p.url != "" || p.derive != nil {
+	// The Provider or its settings may give the address.
+	if p := llmProviders[e.Provider]; p.url != "" || p.derive != nil || e.URL == "" && e.baseURL() != "" {
 		info.Required = info.Required[1:]
 	}
 	problem := func(format string, args ...any) {
@@ -148,6 +155,9 @@ func (e LLMEndpoint) EndpointInfo(block string) ModuleInfo {
 		if err := method.check(e); err != nil {
 			problem("%w", err)
 		}
+	}
+	for _, err := range e.azureProblems() {
+		problem("%w", err)
 	}
 	if e.Set() && !e.MessageTextLeavesThisMachine && leavesMachine(e.baseURL(), e.Model) {
 		problem("this model is not on this machine or network: set MessageTextLeavesThisMachine: true to accept that message text is sent to it")
@@ -182,7 +192,10 @@ func leavesMachine(address, model string) bool {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return !localAddress(ip)
 	}
-	return slices.Contains(cloudHosts, host) || strings.HasSuffix(host, ".googleapis.com")
+	return slices.Contains(cloudHosts, host) || isAzureHost(host) || strings.HasSuffix(host, azureGatewayDomain) ||
+		strings.HasSuffix(host, ".googleapis.com") ||
+		// OpenAI's regional hosts, such as eu.api.openai.com.
+		strings.HasSuffix(host, ".api.openai.com")
 }
 
 // localAddress is this machine or a private network.

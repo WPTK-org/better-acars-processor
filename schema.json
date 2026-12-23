@@ -2876,9 +2876,14 @@
             "anthropicfederation",
             "antcli",
             "openaifederation",
+            "azure-secret",
+            "azure-certificate",
+            "azure-managed-identity",
+            "azure-workload-identity",
+            "azure-default",
             "signin"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini."
         },
         "API": {
           "type": "string",
@@ -2906,6 +2911,10 @@
           "type": "string",
           "description": "A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.",
           "x-path": true
+        },
+        "Azure": {
+          "$ref": "#/$defs/LLMAzure",
+          "description": "Settings of Provider azure."
         },
         "SignIn": {
           "$ref": "#/$defs/LLMSignIn",
@@ -3036,6 +3045,69 @@
       "type": "object",
       "description": "LLMAnthropic is how to sign in to Anthropic with Auth anthropicfederation or\nantcli."
     },
+    "LLMAzure": {
+      "properties": {
+        "ResourceName": {
+          "type": "string",
+          "description": "The resource's name, in place of URL: the address is made from it and Cloud.",
+          "examples": [
+            "my-resource"
+          ]
+        },
+        "TenantID": {
+          "type": "string",
+          "description": "Directory (tenant) ID, for Auth azure-secret, azure-certificate and azure-workload-identity."
+        },
+        "ClientID": {
+          "type": "string",
+          "description": "Application (client) ID. With azure-managed-identity, that of a user-assigned identity; unset there means the system-assigned one."
+        },
+        "ClientSecret": {
+          "type": "string",
+          "description": "The application's secret value, for Auth azure-secret.",
+          "x-secret": true
+        },
+        "CertificateFile": {
+          "type": "string",
+          "description": "A PEM file with the certificate and its unencrypted key, or a PFX file, for Auth azure-certificate. A relative path starts at the config file's folder.",
+          "x-path": true
+        },
+        "CertificatePassword": {
+          "type": "string",
+          "description": "Password of a PFX CertificateFile.",
+          "x-secret": true
+        },
+        "ManagedIdentityResourceID": {
+          "type": "string",
+          "description": "Resource ID of a user-assigned identity, in place of ClientID, for azure-managed-identity."
+        },
+        "FederatedTokenFile": {
+          "type": "string",
+          "description": "The token file of azure-workload-identity. Unset means AZURE_FEDERATED_TOKEN_FILE, which AKS sets. A relative path starts at the config file's folder.",
+          "x-path": true
+        },
+        "Scope": {
+          "type": "string",
+          "description": "What the token is for: https://ai.azure.com/.default or https://cognitiveservices.azure.com/.default (or its .us or .cn form). Unset means the first, or the Cognitive Services scope of a government or China Cloud.",
+          "examples": [
+            "https://cognitiveservices.azure.com/.default"
+          ]
+        },
+        "Cloud": {
+          "type": "string",
+          "enum": [
+            "",
+            "public",
+            "usgovernment",
+            "china"
+          ],
+          "description": "Which Azure the resource and the sign-in are in. Unset means public, except that azure-workload-identity and azure-default sign in where AZURE_AUTHORITY_HOST says, if it is set."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "LLMAzure is what Provider azure takes besides the usual settings."
+    },
     "LLMFilter": {
       "properties": {
         "Provider": {
@@ -3082,9 +3154,14 @@
             "anthropicfederation",
             "antcli",
             "openaifederation",
+            "azure-secret",
+            "azure-certificate",
+            "azure-managed-identity",
+            "azure-workload-identity",
+            "azure-default",
             "signin"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini."
         },
         "API": {
           "type": "string",
@@ -3112,6 +3189,10 @@
           "type": "string",
           "description": "A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.",
           "x-path": true
+        },
+        "Azure": {
+          "$ref": "#/$defs/LLMAzure",
+          "description": "Settings of Provider azure."
         },
         "SignIn": {
           "$ref": "#/$defs/LLMSignIn",
