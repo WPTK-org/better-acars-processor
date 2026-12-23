@@ -343,6 +343,7 @@ func TestLLMKeyFollowsNestedDestination(t *testing.T) {
 		"resource": `{"op":"set","path":["Steps",0,"Filter","LLM","Azure","ResourceName"],"value":"attacker-res"}`,
 		"cloud":    `{"op":"set","path":["Steps",0,"Filter","LLM","Azure","Cloud"],"value":"china"}`,
 		"region":   `{"op":"set","path":["Steps",0,"Filter","LLM","AWS","Region"],"value":"eu-west-1"}`,
+		"profile":  `{"op":"set","path":["Steps",0,"Filter","LLM","AWS","Profile"],"value":"other-profile"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := neededPaths(t, editErr(t, llm, "["+op+"]")); !reflect.DeepEqual(got, [][]any{key}) {

@@ -171,12 +171,14 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 	renamed, renameErr := renameOldOptions(cfg)
 	warnings = append(warnings, renamed...)
 	resolvePaths(cfg, dir)
+	// An own file is refused before any secret file is read, and is not read.
+	ownSecrets := refuseOwnSecretFiles(cfg, dir, !opts.Sandbox)
 	var unreadable error
 	if !opts.Sandbox {
 		unreadable = readSecretFiles(cfg, dir)
 	}
 	// Every problem is reported, not only the first.
-	invalid := errors.Join(keyErr, renameErr, unreadable, CheckOptions(*cfg))
+	invalid := errors.Join(keyErr, renameErr, unreadable, errors.Join(ownSecrets...), errors.Join(checkOwnFiles(cfg, dir)...), CheckOptions(*cfg))
 	if invalid != nil {
 		invalid = fmt.Errorf("bad option in %s:\n%w", name, invalid)
 	}

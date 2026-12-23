@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"sync"
 	"time"
 
@@ -25,16 +24,7 @@ import (
 
 // configSibling is the path of the file beside the config that is named after
 // it: kind "draft" gives config.draft.yaml for config.yaml.
-func configSibling(path, kind string) string {
-	if path == "" {
-		return ""
-	}
-	dot := strings.LastIndex(path, ".")
-	if dot <= strings.LastIndexAny(path, `/\`) {
-		return path + "." + kind
-	}
-	return path[:dot] + "." + kind + path[dot:]
-}
+func configSibling(path, kind string) string { return config.ConfigSibling(path, kind) }
 
 // revOf is the revision of a config text: its SHA-256 as hex.
 func revOf(data []byte) string {
@@ -274,7 +264,7 @@ func (h *Host) watchDraft() {
 
 // probeName is the name of a file the write probe makes: .bap-probe- and the
 // digits CreateTemp puts in place of the star.
-var probeName = regexp.MustCompile(`^\.bap-probe-[0-9]+$`)
+var probeName = regexp.MustCompile(`^` + regexp.QuoteMeta(config.ProbePrefix) + `[0-9]+$`)
 
 // probeStale is how old a probe file is before another probe takes it away: a
 // probe lasts a moment, so a file that is older was left by a crash.
@@ -303,7 +293,7 @@ func sweepProbes(dir string, olderThan time.Duration) {
 // written. It first takes away what an earlier probe left. A test replaces it.
 var writeProbe = func(dir string) error {
 	sweepProbes(dir, probeStale)
-	f, err := os.CreateTemp(dir, ".bap-probe-*")
+	f, err := os.CreateTemp(dir, config.ProbePrefix+"*")
 	if err != nil {
 		return err
 	}

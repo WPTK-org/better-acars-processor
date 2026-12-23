@@ -99,9 +99,9 @@ func readBodyUpTo(w http.ResponseWriter, r *http.Request, limit int64, v any) bo
 	return true
 }
 
-// failed answers a wrong guess no sooner than minFailure after it was made, so
-// a fast machine does not make guessing faster.
-func (a *Auth) failed(ctx context.Context, start time.Time, w http.ResponseWriter, status int, code string) {
+// pause waits until minFailure has passed since start, so a fast machine does
+// not make guessing faster.
+func (a *Auth) pause(ctx context.Context, start time.Time) {
 	if wait := a.minFailure - a.now().Sub(start); wait > 0 {
 		timer := time.NewTimer(wait)
 		select {
@@ -110,6 +110,11 @@ func (a *Auth) failed(ctx context.Context, start time.Time, w http.ResponseWrite
 			timer.Stop()
 		}
 	}
+}
+
+// failed answers a wrong guess no sooner than minFailure after it was made.
+func (a *Auth) failed(ctx context.Context, start time.Time, w http.ResponseWriter, status int, code string) {
+	a.pause(ctx, start)
 	authError(w, status, code, nil)
 }
 

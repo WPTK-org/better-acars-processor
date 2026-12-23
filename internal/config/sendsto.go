@@ -28,13 +28,13 @@ var notDestination = map[string]string{ //nolint:gosec // G101 false positive: s
 	"receivers.ForwardReceiver.InstanceID":                "the name of this instance",
 
 	// The language model blocks. Provider, Auth, URL, Azure.ResourceName,
-	// Azure.Cloud, AWS.Region and Google.Location are tagged: they decide which
+	// Azure.Cloud, AWS.Region, AWS.Profile (its region makes the Bedrock host name when Region is unset) and Google.Location are tagged: they decide which
 	// service a key is sent to. The rest are decided here, one by one, so that a
 	// new setting of a block has to be decided too.
 	"core.LLMEndpoint.API":                     "which of the service's request formats is used, on the same address",
 	"core.LLMEndpoint.APIKey":                  "the key itself, a secret that goes to the destination",
 	"core.LLMEndpoint.APIKeyFile":              "where the key is read from, a secret that goes to the destination",
-	"core.LLMEndpoint.Model":                   "a model of the service at the address; openclaw with Provider unset names the gateway at the same URL",
+	"core.LLMEndpoint.Model":                   "a model of the service at the address; openclaw with Provider unset names the gateway at the same URL. It does change the host in two cases (an ARN with AWS.Region unset names the region; on Azure with a resource name, a claude- model or the messages API uses another of Microsoft's host names), but both stay on the provider's own domains under the same region or resource name, and tagging it would ask for the secrets again at every change of model",
 	"core.LLMEndpoint.ReasoningEffort":         "a setting of the request",
 	"core.LLMEndpoint.SystemPrompt":            "message text, not an address",
 	"core.LLMEndpoint.UserPrompt":              "message text, not an address",
@@ -42,7 +42,6 @@ var notDestination = map[string]string{ //nolint:gosec // G101 false positive: s
 	"core.LLMAWS.AccessKeyID":                  "a credential that goes to the destination",
 	"core.LLMAWS.SecretAccessKey":              "a secret that goes to the destination",
 	"core.LLMAWS.SessionToken":                 "a secret that goes to the destination",
-	"core.LLMAWS.Profile":                      "which profile of this machine signs the request, which goes to the same region",
 	"core.LLMAWS.RoleARN":                      "the role that is assumed, signed for the same region",
 	"core.LLMAWS.ExternalID":                   "proof sent with the role, to the same region",
 	"core.LLMAnthropic.FederationRuleID":       "which rule exchanges the identity token, at Anthropic's own sign-in",
