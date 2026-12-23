@@ -130,6 +130,9 @@ func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
 	f := &h.files
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if h.jobBusy(w) {
+		return
+	}
 	running, runningRev, gen := h.runningConfig()
 	h.load(running, gen)
 	if h.refuseUnusableDraft(w) {
@@ -231,6 +234,9 @@ func (h *Host) serveDraftDelete(w http.ResponseWriter, r *http.Request) {
 	f := &h.files
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if h.jobBusy(w) {
+		return
+	}
 	running, _, gen := h.runningConfig()
 	h.load(running, gen)
 	unusable, _ := f.refusal()
