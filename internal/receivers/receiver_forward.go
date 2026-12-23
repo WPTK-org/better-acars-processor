@@ -143,7 +143,7 @@ func (c *ForwardConn) write(key ForwardKey, line []byte) error {
 	default:
 	}
 	if c.conn == nil {
-		conn, err := core.Dialer.DialContext(core.Shutdown(), key.Protocol, key.Address)
+		conn, err := core.DialContext(core.Shutdown(), key.Protocol, key.Address)
 		if err != nil {
 			return err
 		}

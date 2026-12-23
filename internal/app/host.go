@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -94,6 +96,13 @@ type Host struct {
 	// The draft, the probe of the config folder and what goes with them.
 	files configFiles
 
+	// The apply, restore or reload job that runs, or the last that did. lifeCtx
+	// is the Host's own lifetime, which Close ends: the watch for SIGHUP and every
+	// job last no longer than it, and a job starts no Run after it.
+	jobs       jobState
+	lifeCtx    context.Context
+	stopSignal context.CancelFunc
+
 	authOnce sync.Once
 	auth     *Auth
 
@@ -113,7 +122,8 @@ type Host struct {
 
 // NewHost makes a Host that serves nothing yet.
 func NewHost(opts HostOptions) *Host {
-	return &Host{opts: opts, state: RunStopped, records: NewRecordStore(time.Now()), hub: newEventHub(), rawLines: NewLines()}
+	life, stop := context.WithCancel(context.Background())
+	return &Host{opts: opts, state: RunStopped, records: NewRecordStore(time.Now()), hub: newEventHub(), rawLines: NewLines(), lifeCtx: life, stopSignal: stop}
 }
 
 // run is the current Runner, nil while none is up.
@@ -162,11 +172,15 @@ func (h *Host) Serve() error {
 		}
 		h.profiler = profiler
 	}
+	h.watchReload(h.lifeCtx)
 	if h.opts.Listen == "" || h.opts.Listen == ListenOff {
 		return nil
 	}
 	listener, err := net.Listen("tcp", h.opts.Listen)
 	if err != nil {
+		// Nobody will call Close for a Host that did not start, and its watch
+		// for SIGHUP would go on reloading the config beside the next Host.
+		h.stopSignal()
 		return fmt.Errorf("unable to start the HTTP server: %w", err)
 	}
 	// Opened now so that a setup code is logged at the start, not at the first visit.
@@ -188,9 +202,12 @@ func (h *Host) Serve() error {
 }
 
 // Close ends the web server and the profiler, and returns when the requests
-// have ended, those that renew or exchange a sign-in's token included. Stop the
-// Runner first.
+// have ended, those that renew or exchange a sign-in's token included, and the
+// job that runs, if any, has ended: it starts no Run once Close has begun. Stop
+// the Runner first.
 func (h *Host) Close() {
+	h.stopSignal()
+	h.jobs.close()
 	if h.closeHTTP != nil {
 		h.closeHTTP()
 		<-h.served
@@ -224,6 +241,28 @@ func ExitCode(err error) int {
 func (h *Host) Start(parent context.Context, data []byte, dir, name string, notices ...string) error {
 	h.life.Lock()
 	defer h.life.Unlock()
+	return h.startLocked(parent, data, dir, name, notices...)
+}
+
+// Restart stops the Run, if one is up, and starts another on data, with life
+// held throughout: a Stop of the program cannot come between the two and find a
+// Run started after it. parent that is done, or a Host that is closing, refuses
+// the start and stops nothing. It returns how many delayed sends the stop dropped.
+func (h *Host) Restart(parent context.Context, data []byte, dir, name string, notices ...string) (dropped int, err error) {
+	h.life.Lock()
+	defer h.life.Unlock()
+	if err := errors.Join(parent.Err(), h.lifeCtx.Err()); err != nil {
+		return 0, err
+	}
+	dropped = h.stopLocked()
+	return dropped, h.startLocked(parent, data, dir, name, notices...)
+}
+
+func (h *Host) startLocked(parent context.Context, data []byte, dir, name string, notices ...string) error {
+	// A program that is stopping gets no Run, and none is built for it.
+	if err := parent.Err(); err != nil {
+		return err
+	}
 	if h.run() != nil {
 		return errors.New("a run is already up")
 	}
@@ -245,6 +284,10 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 	h.running, h.ranOnce = slices.Clone(data), true
 	h.configGen++
 	h.mu.Unlock()
+	// What a job starts its run under.
+	h.jobs.mu.Lock()
+	h.jobs.parent = parent
+	h.jobs.mu.Unlock()
 	h.publishStatus()
 	// A crash may have left probe files of the write check in the config folder;
 	// a probe that is being made now is younger than probeStale and stays.
@@ -252,10 +295,16 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 	loaded, warnings, err := config.Parse(data, dir, config.Options{Name: name})
 	adjustLoaded(&loaded, err == nil && core.DryRun)
 	config.Commit(loaded)
+	// What the status shows holds no value of the environment, and is what the
+	// draft's check says of the same config; the log, which is the operator's,
+	// keeps the lines as they are.
+	// shortcut: the config is parsed three times at a start (here, and twice in
+	// the check); pass the first result to the check when a start becomes slow.
+	checked, _ := checkAtStart(data, dir, filepath.Base(name))
 	h.mu.Lock()
 	// What the routes show of the config, read here, while nothing else writes it.
 	h.last.feeds, h.last.timezone = core.FeedsOf(core.Settings.ACARSHub), core.ZoneName()
-	h.warnings = append(slices.Clone(notices), warnings...)
+	h.warnings = append(slices.Clone(notices), warningLines(checked)...)
 	h.mu.Unlock()
 	// A quiet LogLevel must not hide why the program will not start.
 	if err != nil {
@@ -266,7 +315,13 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 	}
 	if err != nil {
 		log.Error(core.Attention("%s", err))
-		h.failStart(err)
+		reasons := errorLines(checked)
+		if len(reasons) == 0 {
+			// The check read the config another way than the start did (a file
+			// that changed between the parses): say so, with no value.
+			reasons = []string{"error: " + filepath.Base(name) + " could not be loaded. The program's log has the reason."}
+		}
+		h.failStart(reasons)
 		return configError{err}
 	}
 	if core.DryRun {
@@ -281,7 +336,7 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 	runner, err := startRunner(parent, h.opts.Interactive, h.records, h.rawLines, id)
 	if err != nil {
 		log.Error(core.Attention("unable to start: %s", err))
-		h.failStart(err)
+		h.failStart(hideEnvironment(data, checkErrorLines(err)))
 		return err
 	}
 	h.mu.Lock()
@@ -294,18 +349,23 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 }
 
 // Fail records that no Run could be started, for State.
+func (h *Host) Fail(err error) { h.fail(checkErrorLines(err)) }
+
 // failStart is Fail for a start that did not get as far as running. Nothing
 // runs after it, so nothing is recorded: the recording is closed first, the one
 // a run before this left open as well as the one this start set, so that the
 // status Fail publishes already says it is off. What was recorded stays.
-func (h *Host) failStart(err error) {
+// checkAtStart is the check whose lines the status shows; a test replaces it.
+var checkAtStart = CheckDraftBytes
+
+func (h *Host) failStart(lines []string) {
 	h.rawLines.Configure(h.recordingDir(), 0)
-	h.Fail(err)
+	h.fail(lines)
 }
 
-func (h *Host) Fail(err error) {
+func (h *Host) fail(lines []string) {
 	h.mu.Lock()
-	h.state, h.lines = RunFailed, checkErrorLines(err)
+	h.state, h.lines = RunFailed, lines
 	h.mu.Unlock()
 	h.publishStatus()
 }
@@ -314,6 +374,11 @@ func (h *Host) Fail(err error) {
 func (h *Host) Stop() {
 	h.life.Lock()
 	defer h.life.Unlock()
+	h.stopLocked()
+}
+
+// stopLocked stops the Run and returns how many delayed sends it dropped.
+func (h *Host) stopLocked() int {
 	h.mu.Lock()
 	runner := h.runner
 	h.runner = nil
@@ -322,14 +387,15 @@ func (h *Host) Stop() {
 	}
 	h.mu.Unlock()
 	if runner == nil {
-		return
+		return 0
 	}
 	h.publishStatus()
-	runner.Stop()
+	dropped := runner.Stop()
 	h.mu.Lock()
 	h.state = RunStopped
 	h.mu.Unlock()
 	h.publishStatus()
+	return dropped
 }
 
 // adjustLoaded applies what the command line asks of the config of this
@@ -359,4 +425,26 @@ func (h *Host) runStartedAt() time.Time {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.last.startedAt
+}
+
+// warningLines are the warnings among the lines of a check, without their prefix.
+func warningLines(lines []string) []string {
+	out := []string{}
+	for _, line := range lines {
+		if text, ok := strings.CutPrefix(line, "warning: "); ok {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+// errorLines are the error lines among the lines of a check, as they are.
+func errorLines(lines []string) []string {
+	out := []string{}
+	for _, line := range lines {
+		if strings.HasPrefix(line, "error: ") {
+			out = append(out, line)
+		}
+	}
+	return out
 }
