@@ -5,16 +5,21 @@
   .s-layout { grid-template-columns: calc(var(--s12) * 4) minmax(0, 1fr); }
   .s-nav { position: sticky; top: calc(var(--ui-topbar-h) + var(--s4)); max-height: calc(100vh - var(--ui-topbar-h) - var(--ui-bottom-h) - var(--s8)); overflow-y: auto; }
 }
-.s-nav ul { display: grid; gap: 0; }
-.s-nav a {
+.s-nav ul, .s-sections ul { display: grid; gap: 0; }
+.s-nav a, .s-sections a {
   display: flex; align-items: center; min-height: var(--control-h); padding: 0 var(--s3);
   color: var(--text); text-decoration: none; font-size: var(--fs-body); line-height: var(--lh-body); border-radius: var(--radius);
 }
-.s-nav a:hover { background: var(--select-tint); text-decoration: underline; text-underline-offset: 2px; }
-.s-nav a:focus-visible { outline-offset: -2px; }
+.s-nav a:hover, .s-sections a:hover { background: var(--select-tint); text-decoration: underline; text-underline-offset: 2px; }
+.s-nav a:focus-visible, .s-sections a:focus-visible { outline-offset: -2px; }
 /* The group in view: the selected-row look (S5), never colour alone: weight and a 2 px edge in the text colour. */
 .s-nav a[aria-current="true"] { background: var(--select-tint); box-shadow: inset 2px 0 0 var(--text); font-weight: var(--w-strong); }
 .s-host h2[tabindex="-1"]:focus { outline: none; }
+/* Under 768 px: the list of groups is a closed details above the form. */
+.s-sections { margin-bottom: var(--s4); border: 1px solid var(--border); border-radius: var(--radius); }
+.s-sections > summary { display: flex; align-items: center; min-height: var(--control-h); padding: 0 var(--s3); cursor: pointer; font-weight: var(--w-strong); }
+.s-sections > summary:focus-visible { outline-offset: -2px; }
+.s-sections > nav { padding: 0 var(--s1) var(--s2); }
 
 /* The fields sit in one fieldset so that the whole form can be switched off at once (the program is not answering). */
 .s-fields { border: 0; margin: 0; padding: 0; min-width: 0; }

@@ -11,8 +11,8 @@
 // Every sentence comes from labels.json (settings, labels, hints); text goes in through textContent only.
 
 import { sourceDown, sourceUp, sourceWords, fill } from "../store.js";
-import { accessErrorText, labelsFor, removesCurrentHost, zoneChoices, zoneMatches, zoneOps, zoneResetOps, zoneText } from "../settingsmodel.js";
-import { announce, emit, h, icon, timeEl, uid, vh } from "./core.js";
+import { accessErrorText, boxOutcome, labelsFor, removesCurrentHost, zoneChoices, zoneMatches, zoneOps, zoneResetOps, zoneText } from "../settingsmodel.js";
+import { accountAttrs, announce, emit, h, icon, timeEl, uid, vh } from "./core.js";
 import { fieldEl } from "./fields.js";
 
 const pathKey = (path) => JSON.stringify(path);
@@ -325,7 +325,7 @@ function say(el, text, kind) {
 }
 
 /** Runs an action with the button saying Saving while it works; the button says `after()` (else what it said) when it is done. */
-async function working(button, saving, action, after) {
+export async function working(button, saving, action, after, stillOff) {
   const label = button.textContent;
   button.disabled = true;
   button.setAttribute("aria-busy", "true");
@@ -335,8 +335,14 @@ async function working(button, saving, action, after) {
   } finally {
     button.textContent = after ? after() : label;
     button.removeAttribute("aria-busy");
-    button.disabled = false;
+    // The group may have been switched off while the action ran: the button follows the group, not the end of the action.
+    button.disabled = !!(stillOff && stillOff());
   }
+}
+
+/** Switches a group's controls off or on. A busy button is off for its own reason: `working` sets it when its action ends. */
+export function setControlsOff(controls, off) {
+  for (const c of controls) if (off || c.getAttribute("aria-busy") !== "true") c.disabled = !!off;
 }
 
 /**
@@ -345,15 +351,19 @@ async function working(button, saving, action, after) {
  * the program answers: a config file that cannot be written does not stop it, and the program says so when it cannot
  * write its login file (a 409 readonly answer, shown in words under the form).
  * o: { labels, api, view (the answer of GET /api/access), disabled, onView(view) (each answer, for the page), onSignedOut(), host }.
- * The element has setOff(off).
+ * The element has setOff(off) and update(view): a later answer of GET /api/access. A list box that is not the person's takes
+ * the new list; one that is focused or was changed since its last save is kept and marked "changed elsewhere", with Load.
  */
 export function accessGroup(o) {
   const w = o.labels.settings.access;
   let view = o.view;
   const host = o.host !== undefined ? o.host : globalThis.location ? globalThis.location.hostname : "";
+  const syncs = []; // what each part of the group does when the answer it shows has changed
+  const syncAll = () => syncs.forEach((s) => s());
   const take = (answer) => {
     view = answer;
     if (o.onView) o.onView(view);
+    syncAll();
   };
   const controls = []; // every control that is off while the program does not answer
   const reg = (el) => {
@@ -362,12 +372,14 @@ export function accessGroup(o) {
   };
   const kids = [h("p", { class: "caption" }, w.caption)];
   const off = !!o.disabled;
+  let isOff = off; // the group's own state, which a button that was busy goes back to
+  const work = (button, saving, action, after) => working(button, saving, action, after, () => isOff);
 
   // Sign out
   const out = reg(h("button", { type: "button", class: "btn", disabled: off || null }, w.signOut));
   const outSaid = h("p", { "aria-live": "polite", class: "ui-set-msg" });
   out.addEventListener("click", () =>
-    working(out, o.labels.settings.saving, async () => {
+    work(out, o.labels.settings.saving, async () => {
       try {
         await o.api.logout();
         say(outSaid, w.signedOut, "ok");
@@ -388,8 +400,8 @@ export function accessGroup(o) {
   const again = input(ids.again, "new-password", ids.rule);
   const pwSaid = h("p", { role: "status", class: "ui-set-msg" });
   const pwBtn = reg(h("button", { type: "submit", class: "btn btn-primary", disabled: off || null }, pw.button));
-  // The account the password belongs to, for a password manager and a screen reader. There is one account and no name to type.
-  const account = h("input", { type: "text", hidden: true, name: "username", autocomplete: "username", readonly: true, value: pw.account });
+  // The account the password belongs to, for a password manager: the same field, with the same name, as the login page's.
+  const account = h("input", accountAttrs());
   const form = h(
     "form",
     { class: "ui-fs field ui-set-form", novalidate: true, "aria-labelledby": ids.head },
@@ -410,7 +422,7 @@ export function accessGroup(o) {
     if (!cur.value || !next.value) return say(pwSaid, pw.errors.empty, "error");
     if (next.value !== again.value) return say(pwSaid, pw.errors.mismatch, "error");
     say(pwSaid, "", "ok");
-    return working(pwBtn, o.labels.settings.saving, async () => {
+    return work(pwBtn, o.labels.settings.saving, async () => {
       try {
         await o.api.password(cur.value, next.value);
         clearPasswords();
@@ -431,15 +443,41 @@ export function accessGroup(o) {
     const area = reg(h("textarea", { class: "textarea", id, rows: "3", spellcheck: "false", "aria-describedby": id + "-h " + id + "-s", disabled: off || null }));
     const said = h("p", { role: "status", class: "ui-set-msg", id: id + "-s" });
     const btn = reg(h("button", { type: "submit", class: "btn", disabled: off || null }, t.button));
+    let saved = [];
     const fill_ = () => {
-      area.value = (view[fieldKey] || []).join("\n");
-      area.rows = Math.max(3, (view[fieldKey] || []).length + 1);
+      saved = (view[fieldKey] || []).map(String);
+      area.value = saved.join("\n");
+      area.rows = Math.max(3, saved.length + 1);
     };
     fill_();
+    const hintEl = h("p", { class: "hint", id: id + "-h" });
+    const drawHint = () => hintEl.replaceChildren(t.hint + (always ? " " + fill(t.always, { list: (view.alwaysAllowed || []).join(", ") }) : ""));
+    drawHint();
+    // Another tab or another person changed the list while this box was open: the box keeps what the person has, and says so.
+    const marked = h("span");
+    const load = reg(h("button", { type: "button", class: "btn btn-quiet", disabled: off || null }, w.load));
+    const mark = h("div", { class: "ui-set-msg", role: "status", hidden: true }, marked, " ", load);
+    load.addEventListener("click", () => {
+      fill_();
+      mark.hidden = true;
+      area.focus();
+    });
+    syncs.push(() => {
+      drawHint();
+      const next = (view[fieldKey] || []).map(String);
+      const what = boxOutcome({ text: area.value, saved, next, focused: !!globalThis.document && globalThis.document.activeElement === area });
+      if (what === "update") fill_();
+      else if (what === "mark") {
+        marked.textContent = t.changedElsewhere;
+        mark.hidden = false;
+        announce(t.changedElsewhere);
+      }
+    });
     const f = h(
       "form",
       { class: "ui-fs field ui-set-form", novalidate: true },
-      h("div", { class: "field" }, h("label", { for: id }, t.label), area, h("p", { class: "hint", id: id + "-h" }, t.hint, always ? " " + fill(t.always, { list: (view.alwaysAllowed || []).join(", ") }) : "")),
+      h("div", { class: "field" }, h("label", { for: id }, t.label), area, hintEl),
+      mark,
       btn,
       said,
     );
@@ -450,10 +488,13 @@ export function accessGroup(o) {
       // The name this page is open at has to stay: the program would refuse, and the page can say so before it asks.
       const gone = fieldKey === "allowedHosts" ? removesCurrentHost(view, lines, host) : "";
       if (gone) return say(said, fill(t.errors.removes_current_host, { host: gone }), "error");
-      return working(btn, o.labels.settings.saving, async () => {
+      return work(btn, o.labels.settings.saving, async () => {
         try {
-          take(await o.api.setAccess({ [fieldKey]: lines }));
+          const answer = await o.api.setAccess({ [fieldKey]: lines });
+          view = answer;
           fill_();
+          mark.hidden = true;
+          take(answer);
           say(said, t.saved, "ok");
         } catch (err) {
           say(said, accessErrorText(w, name, err), "error");
@@ -480,7 +521,7 @@ export function accessGroup(o) {
     remove.hidden = !set;
   };
   const change = (value, done) =>
-    working(
+    work(
       value === "new" ? make : remove,
       o.labels.settings.saving,
       async () => {
@@ -507,11 +548,18 @@ export function accessGroup(o) {
   make.addEventListener("click", () => change("new", ""));
   remove.addEventListener("click", () => change("remove", tk.removed));
   drawToken();
+  syncs.push(drawToken);
   kids.push(h("div", { class: "field ui-set-form" }, h("h3", { class: "label" }, tk.label), h("p", { class: "hint" }, tk.hint), state, h("div", { class: "ui-toolbar" }, make, remove), shown, tokSaid));
 
   const el = group("access", w.title, kids);
   el.setOff = (value) => {
-    for (const c of controls) c.disabled = !!value;
+    isOff = !!value;
+    setControlsOff(controls, isOff);
+  };
+  el.update = (next) => {
+    if (JSON.stringify(next) === JSON.stringify(view)) return;
+    view = next;
+    syncAll();
   };
   return el;
 }

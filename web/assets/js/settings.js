@@ -413,16 +413,19 @@ function settle() {
 function build() {
   const w = W();
   const nav = h("nav", { class: "s-nav ui-desktop-only", "aria-label": w.nav });
+  // On a phone the same list of groups is one closed details, at the head of the page.
+  const sectionList = h("ul");
+  const sections = h("details", { class: "s-sections ui-phone-only" }, h("summary", null, w.sections), h("nav", { "aria-label": w.nav }, sectionList));
   const host = h("div", { class: "s-host" });
   const banner = h("div", { class: "p-banner" });
   const notes = h("div", { class: "p-notes", "aria-live": "polite" });
   const state = h("div", { class: "s-state" });
   const fields = h("fieldset", { class: "ui-fs s-fields" }, h("legend", { class: "visually-hidden" }, w.legend));
-  host.append(banner, notes, state, fields);
+  host.append(sections, banner, notes, state, fields);
   root.removeAttribute("aria-busy");
   root.replaceChildren(h("div", { class: "s-layout" }, nav, host));
   notesKey = "";
-  ui = { nav, host, banner, notes, state, fields, groups: [], links: [], body: null, access: null };
+  ui = { nav, sections, sectionList, host, banner, notes, state, fields, groups: [], links: [], body: null, access: null };
   host.addEventListener("bap:ops", onOps);
   host.addEventListener("bap:invalid", onInvalid);
   host.addEventListener("bap:revert", onRevert);
@@ -434,12 +437,13 @@ function build() {
     // "Apply again" is the only action a write notice has; the notice of a failed read has its own.
     if (e.detail && e.detail.action === say("reapply")) writer.reapply();
   });
-  nav.addEventListener("click", (e) => {
+  const jump = (e) => {
     const a = e.target.closest("a");
     if (!a) return;
     const t = document.getElementById(a.dataset.target);
     if (!t) return;
     e.preventDefault();
+    sections.open = false; // the list gives way before the page moves, so the heading is where it was scrolled to
     t.scrollIntoView({ block: "start", behavior: globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     const head = t.querySelector("h2");
     if (head) {
@@ -447,8 +451,11 @@ function build() {
       head.focus({ preventScroll: true });
     }
     for (const x of ui.links) x.removeAttribute("aria-current");
-    a.setAttribute("aria-current", "true");
-  });
+    const mine = ui.links.find((x) => x.dataset.target === a.dataset.target);
+    if (mine) mine.setAttribute("aria-current", "true");
+  };
+  nav.addEventListener("click", jump);
+  sections.addEventListener("click", jump);
 }
 
 /** The group of Login and access: made once, so what is typed in it and the answers it has are not lost to a redraw of the others. */
@@ -491,8 +498,11 @@ function draw() {
   const acc = accessEl();
   if (acc) parts.push({ id: "access", title: W().access.title, el: acc });
   ui.fields.replaceChildren(h("div", { class: "ui-settings" }, parts.map((p) => p.el)));
-  ui.links = parts.map((p) => h("a", { href: "#set-" + p.id, "data-target": "set-" + p.id }, p.title));
+  // One list of groups, made twice: beside the form from 768 px, in "Sections" below it.
+  const groupLinks = () => parts.map((p) => h("a", { href: "#set-" + p.id, "data-target": "set-" + p.id }, p.title));
+  ui.links = groupLinks();
   ui.nav.replaceChildren(h("ul", null, ui.links.map((a) => h("li", null, a))));
+  ui.sectionList.replaceChildren(...groupLinks().map((a) => h("li", null, a)));
   ui.zone = program.zone;
   drawnWith = { status: !!status(), readonly: readonlyReason() };
   drawStatusLines();
@@ -581,6 +591,7 @@ async function read() {
   cfg = next;
   access = nextAccess;
   accessProblem = access ? "" : problem;
+  if (ui && ui.access && access) ui.access.update(access);
   if (!loaded) {
     loaded = true;
     draw();

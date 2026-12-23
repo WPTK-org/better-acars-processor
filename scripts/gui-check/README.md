@@ -86,7 +86,11 @@ recording); the digest off with one reason while the database is off; the theme 
 the keyboard walking every control with focus visible; a read-only config and a program that stops answering. A program of
 its own, with a database and a made-up connection string, shows the secret as Set and in no file the page loaded; changing
 the time zone adds one draft change, and after Apply every time follows it; removing the host the page is open on is
-refused with a sentence; the password and the metrics token.
+refused with a sentence; the password and the metrics token. On a phone a closed Sections list at the head of the page
+lists the same groups and a link moves focus to a heading that is in view. The change-password form and the login page carry
+the same hidden user name. A host list changed in another tab shows after a resync in a box nobody touched, and a box with
+unsaved text keeps it and is marked "changed elsewhere", with Load. A 409 readonly answer of the access routes is said in
+words under the form.
 
 The editing checks (also `--only pipeline`) use programs of their own, once at 1280 and once at 390 px: the picker opens on
 Enter and Space and closes on Escape with focus back on its button; the Enabled switch of a step the file turned off stays

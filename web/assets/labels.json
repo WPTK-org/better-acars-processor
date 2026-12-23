@@ -1922,6 +1922,7 @@
       "hint": "This browser only. Not part of the draft."
     },
     "nav": "Settings groups",
+    "sections": "Sections",
     "legend": "Settings",
     "other": "Other settings",
     "running": "Running: ",
@@ -2096,10 +2097,10 @@
       "signOut": "Sign out",
       "signOutHint": "Ends the session of this browser.",
       "readFailed": "Login and access could not be read",
+      "load": "Load",
       "signedOut": "Signed out.",
       "password": {
         "legend": "Change password",
-        "account": "Owner",
         "current": "Current password",
         "new": "New password",
         "repeat": "Repeat new password",
@@ -2121,6 +2122,7 @@
         "always": "Always allowed: {list}.",
         "button": "Save names",
         "saved": "Host names saved.",
+        "changedElsewhere": "This list was changed elsewhere. What is in the box is yours; Load shows the saved list.",
         "errors": {
           "removes_current_host": "This page is open at {host}, so that name has to stay in the list. Open the page at another name first.",
           "bad_host": "{value} is not a host name."
@@ -2130,6 +2132,7 @@
         "label": "Trusted proxies",
         "hint": "One address per line. A proxy on this list may say who is really calling. For a tunnel on this machine add 127.0.0.1.",
         "button": "Save proxies",
+        "changedElsewhere": "This list was changed elsewhere. What is in the box is yours; Load shows the saved list.",
         "saved": "Proxies saved.",
         "errors": {
           "bad_proxy": "One of the proxies is not an address or a range."

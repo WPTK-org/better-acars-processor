@@ -395,6 +395,19 @@ export function accessErrorText(w, name, err, extra) {
 }
 
 /**
+ * What a new answer of GET /api/access does to a list box of Login and access (the allowed host names, the trusted proxies).
+ * text: what the box holds; saved: the list it was filled from or last saved; next: the list the program has now; focused:
+ * the person is in the box. "same": the program has what the box was filled from. "update": the box takes the new list.
+ * "mark": the box is the person's (focused, or changed since its last save), so it is kept and marked "changed elsewhere".
+ */
+export function boxOutcome({ text, saved, next, focused }) {
+  const a = (saved || []).map(String).join("\n");
+  if (a === (next || []).map(String).join("\n")) return "same";
+  const typed = String(text).split("\n").map((x) => x.trim()).filter(Boolean).join("\n");
+  return focused || typed !== a ? "mark" : "update";
+}
+
+/**
  * The name this page is open at, when saving `lines` would take it off the list of allowed names (the program refuses that,
  * and the page says so before it asks). "" when the list keeps it, or when it was never on the list (a name that is always allowed).
  */

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { opsForChange } from "../assets/js/model.js";
 import { isReference, isSecret } from "../assets/js/model.js";
 import {
-  ROOTS, accessErrorText, buildSettings, choiceValue, crossChecks, dependencies, groupList, itemEdited, labelsFor, newReceiver, removesCurrentHost, resolve, settingLeaves, startRows,
+  ROOTS, accessErrorText, boxOutcome, buildSettings, choiceValue, crossChecks, dependencies, groupList, itemEdited, labelsFor, newReceiver, removesCurrentHost, resolve, settingLeaves, startRows,
   valueInForce, zoneChoices, zoneMatches, zoneOffset, zoneOps, zoneResetOps,
 } from "../assets/js/settingsmodel.js";
 
@@ -408,7 +408,14 @@ test("a zone's offset follows daylight time", needsICU, () => {
 test("no secret value is in the built model: a secret is its marker, a reference is its own text", () => {
   const draft = clone(runningFile);
   draft.Digest.Send = { Webhook: { URL: "${MADE_UP_URL}", Token: { $secret: "set" } } };
-  const model = build(config(draft));
+  // A plain secret in a field of the draft and in a field of the running config: the program never sends one, and the page
+  // never copies one into what it shows if it ever did.
+  draft[S].Database.ConnectionString = "made-up-secret-in-the-draft";
+  const cfg = config(draft);
+  cfg.running = { ...running, file: clone(runningFile), effective: clone(effective) };
+  cfg.running.file[S].Database.ConnectionString = "made-up-secret-running-file";
+  cfg.running.effective[S].Database.ConnectionString = "made-up-secret-running-effective";
+  const model = build(cfg);
   let secrets = 0;
   const fields = [...model.groups.flatMap((g) => g.items.filter((i) => i.field).map((i) => i.field)), ...find(model, "Digest.Send").receivers.rows.flatMap((r) => r.fields)];
   for (const f of fields) {
@@ -418,6 +425,7 @@ test("no secret value is in the built model: a secret is its marker, a reference
   }
   assert.ok(secrets > 0);
   assert.doesNotMatch(JSON.stringify(model), /made-up-secret/);
+  assert.ok(find(model, S + ".Database.ConnectionString"), "the field itself is in the model");
 });
 
 test("every field of every group has a value, and no sentence on the page says Unset", () => {
@@ -459,7 +467,7 @@ test("the Login and access words say the whole of the 421 advice, and every acce
   assert.match(labels.errors.host, /127\.0\.0\.1/);
   const w = labels.settings.access;
   for (const k of ["readonly", "failed", "offline"]) assert.ok(w.errors[k], k);
-  assert.ok(w.password.account && w.readFailed);
+  assert.ok(w.readFailed);
 });
 
 test("a setting is not drawn again under the person: focus in it, a typed value that is not valid, or a change that waits", () => {
@@ -476,4 +484,16 @@ test("a setting is not drawn again under the person: focus in it, a typed value 
 test("the zones are listed by name whatever order the browser gives them", () => {
   const list = zoneChoices(["Europe/London", "Asia/Kolkata", "America/Chicago", "America/New_York"], "2026-12-23T12:00:00Z", "UTC");
   assert.deepEqual(list.map((z) => z.zone), ["UTC", "America/Chicago", "America/New_York", "Asia/Kolkata", "Europe/London"]);
+});
+
+test("a later answer of /api/access: an untouched box takes it, a focused or changed one is kept and marked", () => {
+  const saved = ["a.example", "b.example"];
+  const next = ["a.example", "b.example", "c.example"];
+  const text = saved.join("\n");
+  assert.equal(boxOutcome({ text, saved, next: saved, focused: false }), "same");
+  assert.equal(boxOutcome({ text, saved, next, focused: false }), "update");
+  assert.equal(boxOutcome({ text, saved, next, focused: true }), "mark", "the person is in the box");
+  assert.equal(boxOutcome({ text: text + "\nd.example", saved, next, focused: false }), "mark", "typed since the last save");
+  assert.equal(boxOutcome({ text: text + "\n  \n", saved, next, focused: false }), "update", "blank lines are not a change");
+  assert.equal(boxOutcome({ text: text + "\nd.example", saved, next: saved, focused: true }), "same", "nothing new from the program");
 });

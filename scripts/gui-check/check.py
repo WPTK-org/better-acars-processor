@@ -1658,6 +1658,25 @@ def check_settings(h):
                 o.check("on a desktop a list of the groups stands beside the form, with the group in view marked", o.page.locator(".s-nav a").all_inner_texts() == expected and o.page.locator('.s-nav a[aria-current="true"]').count() == 1)
             else:
                 o.check("on a phone the groups are headings in one column", not o.page.locator(".s-nav").is_visible())
+                sections = o.page.locator("details.s-sections")
+                first = o.page.evaluate("document.querySelector('.s-host').firstElementChild.classList.contains('s-sections')")
+                o.check("on a phone the page starts with a closed Sections list of the same groups as the desktop list", sections.count() == 1 and first and sections.get_attribute("open") is None and sections.locator("a").all_text_contents() == expected, str(sections.locator("a").all_text_contents()))
+                sections.locator("summary").click()
+                sections.get_by_role("link", name="Login and access").click()
+                landed = poll(lambda: o.page.evaluate("(() => { const a = document.activeElement; return !!a && a.tagName === 'H2' && a.textContent === 'Login and access'; })()"), 5)
+                o.check("a link of the list moves focus to the heading of the group", landed, o.page.evaluate("document.activeElement && document.activeElement.outerHTML.slice(0, 80)"))
+                # The page may still be scrolling smoothly: the heading is read when it has stopped.
+                def heading_clear():
+                    return o.page.evaluate("""(() => {
+                      const hd = document.getElementById('set-access-h').getBoundingClientRect();
+                      const bar = document.querySelector('.ui-topbar');
+                      const under = bar && getComputedStyle(bar).position !== 'static' ? bar.getBoundingClientRect().bottom : 0;
+                      const tabs = document.querySelector('.ui-tabbar, .ui-bottom');
+                      const above = tabs && getComputedStyle(tabs).position === 'fixed' ? tabs.getBoundingClientRect().top : innerHeight;
+                      return hd.top >= under - 1 && hd.bottom <= above + 1;
+                    })()""")
+                o.check("after the jump the heading is in view, not under the top bar or the tab bar", poll(heading_clear, 5))
+                o.check("the list is closed again after the jump", o.page.locator("details.s-sections").get_attribute("open") is None)
             o.check("no setting is shown as Unset, Empty, null or undefined", not NO_VALUE.search(text), str(NO_VALUE.findall(text)[:3]))
             o.check("hiding owner names is an on or off switch with the schema's explanation", o.page.get_by_role("switch", name="Hide owner names from public receivers").count() == 1 and "Hide the names of aircraft owners and operators from receivers marked Public" in text)
             o.check("keeping partial messages carries a warning that names filters", "Partial messages can change what filters decide" in text)
@@ -1714,6 +1733,20 @@ def check_settings(h):
         h.shot(page, "settings-readonly")
         page.unroute("**/api/status")
         page.unroute("**/api/events")
+        # The program cannot write its login file: the access routes answer 409 readonly, and the form says why in words.
+        def refuse_write(route):
+            if route.request.method == "POST":
+                route.fulfill(status=409, content_type="application/json", body=json.dumps({"error": "readonly", "reason": "auth.json cannot be written."}))
+            else:
+                route.continue_()
+
+        page.route("**/api/access", refuse_write)
+        page.reload()
+        page.wait_for_selector("#set-access")
+        page.get_by_role("button", name="Save names").click()
+        said = page.locator("#set-access .ui-set-msg", has_text="cannot change this now")
+        h.check(area, "a read-only answer of the access routes is said under the form, with one full stop", appears(said.first, 5000) and said.first.inner_text() == "The program cannot change this now: auth.json cannot be written.", said.first.inner_text() if said.count() else "(nothing said)")
+        page.unroute("**/api/access")
     # A phone: the keyboard never lands under the tab bar, nothing scrolls sideways at 320 px, and motion is left out when asked.
     with h.context("light", "phone", reduced_motion="reduce") as (ctx, watch):
         page = ctx.new_page()
@@ -1820,6 +1853,15 @@ def check_settings(h):
                 p2.go_back()
                 p2.wait_for_timeout(600)
                 h.check(area, "Back after Sign out does not show the Settings page", "Change password" not in p2.content() and not p2.url.endswith("/settings"), p2.url)
+            # The login page and the change-password form carry the same hidden user name, so a password manager keeps one entry.
+            probe_js = "(() => { const i = document.querySelector('input[name=username]'); return i ? [i.value, i.autocomplete, i.classList.contains('visually-hidden'), i.hidden, i.readOnly] : null; })()"
+            with other.context(signed_in=False) as (c3, w3):
+                p3 = c3.new_page()
+                p3.goto(other.base + "/login")
+                p3.wait_for_selector("input[name=username]", state="attached")
+                on_login = p3.evaluate(probe_js)
+            on_settings = page.evaluate(probe_js)
+            h.check(area, "the change-password form carries the same user name as the login page, hidden the same way", on_login is not None and on_login == on_settings and bool(on_login[0]) and on_login[1] == "username" and on_login[2] and not on_login[3], f"{on_login} {on_settings}")
             # Login and access.
             area_box = page.get_by_label("Allowed host names")
             h.check(area, "the allowed host names list holds the name the page was set up on", other.base.split("//")[1].split(":")[0] in area_box.input_value(), area_box.input_value())
@@ -1847,6 +1889,38 @@ def check_settings(h):
             poll(lambda: "second.example.test" in (other.api(ctx, "/api/access")[1].get("allowedHosts") or []), 8)
             saved_hosts = other.api(ctx, "/api/access")[1].get("allowedHosts") or []
             h.check(area, "saving a second name keeps the first", "extra.example.test" in saved_hosts and "second.example.test" in saved_hosts, str(saved_hosts))
+            # Another tab changes the list. This page takes it at the next resync, unless the box is the person's.
+            other_tab = ctx.new_page()
+            other_tab.goto(other.base + "/settings")
+            other_tab.wait_for_selector("#set-access")
+
+            def hosts_elsewhere(extra):
+                names = other.api(ctx, "/api/access")[1].get("allowedHosts") or []
+                return other_tab.evaluate("async (names) => { const m = await import('/assets/js/api.js'); return (await m.api.setAccess({ allowedHosts: names })).allowedHosts; }", names + [extra])
+
+            # The program sends a resync event first on every connection and whenever it dropped updates for a client. The page
+            # keeps its event stream where the check can reach it, and the check sends that event through it.
+            page.add_init_script("(() => { const Native = window.EventSource; window.__sources = []; window.EventSource = class extends Native { constructor(...a) { super(...a); window.__sources.push(this); } }; })()")
+            page.reload()
+            page.wait_for_selector("#set-access")
+
+            def resync():
+                with page.expect_request(lambda r: r.method == "GET" and r.url.endswith("/api/access"), timeout=15000):
+                    page.evaluate("window.__sources[window.__sources.length - 1].dispatchEvent(new MessageEvent('resync', { data: 'null' }))")
+
+            changed_mark = page.locator("#set-access .ui-set-msg:visible", has_text="changed elsewhere")
+            page.evaluate("document.activeElement && document.activeElement.blur()")
+            hosts_elsewhere("outside-one.example.test")
+            resync()
+            h.check(area, "a host name added elsewhere shows in a box nobody has touched, after a resync", poll(lambda: "outside-one.example.test" in area_box.input_value(), 10), area_box.input_value())
+            h.check(area, "a box that took the new list is not marked", changed_mark.count() == 0)
+            area_box.fill(area_box.input_value() + "\nmine-typed.example.test")
+            hosts_elsewhere("outside-two.example.test")
+            resync()
+            h.check(area, "a box with unsaved text keeps the text and is marked as changed elsewhere, with Load", appears(changed_mark.first, 10000) and "mine-typed.example.test" in area_box.input_value() and "outside-two.example.test" not in area_box.input_value(), area_box.input_value())
+            page.get_by_role("button", name="Load", exact=True).click()
+            h.check(area, "Load shows the saved list, and the mark goes", "outside-two.example.test" in area_box.input_value() and "mine-typed.example.test" not in area_box.input_value() and changed_mark.count() == 0, area_box.input_value())
+            other_tab.close()
             page.get_by_role("button", name="Make token").click()
             page.get_by_label("New metrics token").wait_for()
             h.check(area, "a new metrics token is shown once, and the state says Set", len(page.get_by_label("New metrics token").input_value()) > 16 and "Set" in page.locator("#set-access .ui-secret-state").inner_text())
