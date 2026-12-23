@@ -285,7 +285,12 @@ func TestStartsWithoutConfig(t *testing.T) {
 		t.Fatalf("%v\n%s", err, logs)
 	}
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !strings.Contains(logs.String(), "starting with an empty config") {
+	// The server answers before the config is read, so its notice comes a
+	// moment after the first answer.
+	const notice = "starting with an empty config"
+	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(logs.String(), notice) && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	}
+	if resp.StatusCode != http.StatusOK || !strings.Contains(logs.String(), notice) {
 		t.Errorf("%d\n%s", resp.StatusCode, logs)
 	}
 }
