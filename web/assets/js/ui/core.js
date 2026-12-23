@@ -199,6 +199,14 @@ export function tableRoles(t) {
   return t;
 }
 
+/**
+ * The button in a row's first cell. Its accessible name is the visible content, then the extra words in a visually
+ * hidden span, so the name starts with what the cell shows (WCAG 2.5.3, Label in Name).
+ */
+export function rowButton(content, extra) {
+  return h("button", { type: "button", class: "ui-rowbtn" }, content, extra ? vh(" " + extra) : null);
+}
+
 const chevron = () => h("td", { class: "ui-col-chev", "data-col": "chev", "aria-hidden": "true" }, icon("chev-right"));
 
 /**
@@ -230,7 +238,7 @@ export function table(o) {
       if (v == null) v = "";
       const td = h("td", { "data-col": c.key, "data-label": c.label || (c.time ? "Time" : c.key), class: cellClass(c) });
       if (i === 0) {
-        const b = h("button", { type: "button", class: "ui-rowbtn", "aria-label": r.label || null }, v);
+        const b = rowButton(v, r.label);
         b.addEventListener("click", (e) => {
           e.stopPropagation();
           emit(b, "bap:open-row", { id: r.id });
@@ -346,6 +354,13 @@ export function pager(size) {
 }
 
 // ---------- States ----------
+
+/** Removes an element; when keyboard focus was inside it, focus goes to `fallback` so the person keeps their place. */
+export function removeKeepingFocus(el, fallback) {
+  const had = el.contains(document.activeElement);
+  el.remove();
+  if (had && fallback) fallback.focus();
+}
 
 /** An empty state: a title, one line saying why, and at most one action (a button that sends "bap:action"). */
 export function empty(o) {
