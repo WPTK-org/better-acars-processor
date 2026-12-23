@@ -4261,7 +4261,7 @@ def check_password(h):
                 switch.click()
             if need(h, "password", "turning the database on again opens the dialog", password_dialog(page)):
                 text = password_dialog(page).inner_text()
-                h.check(area, "with the program's sentence and the setting in the form's words", EXISTS_SENTENCE in text and "Save messages" in text, text)
+                h.check(area, "with the program's sentence and the setting the program names, in the form's words", EXISTS_SENTENCE in text and "Database file" in text, text)
                 password_dialog(page).get_by_label("Password", exact=True).fill(PASSWORD)
                 page.keyboard.press("Enter")
                 h.check(area, "with the password the database is turned on in the draft", file_has(draft, "Enabled: true"))
@@ -4269,19 +4269,20 @@ def check_password(h):
     finally:
         if settings:
             settings.program.stop()
-    # 6. A value typed before another tab applied a changed config is not written to the step that took its number: once
-    # with Apply again pressed on the notice, once without.
-    check_password_base(h, area, False)
-    check_password_base(h, area, True)
+    # 6. A value typed before another tab applied a changed config is not written to the step that took its number, and
+    # the page says so by itself: "Apply again" is not left on screen for a change that will never be sent.
+    check_password_base(h, area)
     check_stale_forms(h, area)
 
 
-def check_password_base(h, area, press_again):
-    """A value typed in a tab that is behind: nothing carrying it is sent, the page says so once, with and without Apply again."""
-    how = "with Apply again" if press_again else "without Apply again"
+def check_password_base(h, area):
+    """A value typed in a tab that is behind: nothing carrying it is sent, and the page says so once, by itself. The path
+    behind a press of Apply again before the page has learned of the new config is the write queue's, and is tested there
+    (web/test/opqueue.test.mjs): the program refuses that request for its revision."""
+    how = "a tab that is behind"
     base = None
     try:
-        base = second_harness(h, "password-base-" + ("again" if press_again else "left"), BASE_CONFIG, listening=False)
+        base = second_harness(h, "password-base", BASE_CONFIG, listening=False)
         draft = base.program.folder / "config.draft.yaml"
         typed = "http://127.0.0.1:9/typed-in-a-tab-that-is-behind"
         with base.context("light", "desktop") as (ctx_a, watch_a), base.context("light", "desktop") as (ctx_b, _):
@@ -4310,15 +4311,12 @@ def check_password_base(h, area, press_again):
             h.check(area, "the other tab applies a draft that moves the webhook to the front", moved.status == 200 and status in (200, 202), f"{moved.status} {status}")
             changed = poll(lambda: base.api(ctx_b, "/api/config")[1]["running"]["rev"] != running, 20)
             h.check(area, "the running config changed", changed)
-            page.wait_for_timeout(1500)  # the event reaches the first tab
-            again = page.get_by_role("button", name="Apply again")
-            offered = appears(again, 3000)
-            if press_again and offered:
-                again.click()
             notice = in_main(page, "The running config changed, so this was not saved: Webhook address in step 3.")
-            h.check(area, f"{how}: the first tab says the change was not saved, with the setting and the step", appears(notice, 8000), f"Apply again offered: {offered}")
+            h.check(area, f"{how}: the first tab says the change was not saved, with the setting and the step", appears(notice, 10000))
             page.wait_for_timeout(800)
             h.check(area, f"{how}: the notice is on the page once", notice.count() == 1, str(notice.count()))
+            again = page.get_by_role("button", name="Apply again")
+            h.check(area, f"{how}: Apply again is not left on screen for a change that will never be sent", not any(b.is_visible() for b in again.all()), f"{again.count()} buttons")
             h.check(area, f"{how}: no request of the first tab carried the typed address", not any(typed in body for body in sent), f"{len(sent)} requests")
             h.check(area, f"{how}: the typed address is in no draft and in no step of the running config", typed not in read_settled(draft) and typed not in read_settled(base.program.folder / "config.yaml"))
     finally:
