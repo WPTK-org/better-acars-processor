@@ -129,7 +129,7 @@ var openAIFederation = llmAuthMethod{
 				Client: client, URL: openAITokenURL,
 				Header:            map[string]string{"User-Agent": WebhookUserAgent},
 				IdentityTokenFile: o.SubjectTokenFile, JWTField: "subject_token",
-				Body: map[string]string{
+				Body: map[string]string{ //nolint:gosec // names of token types, not credentials
 					"grant_type":           "urn:ietf:params:oauth:grant-type:token-exchange",
 					"subject_token_type":   "urn:ietf:params:oauth:token-type:jwt",
 					"identity_provider_id": o.IdentityProviderID,
