@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -308,6 +309,38 @@ func TestLLMRetriesCountOnceForTheBreaker(t *testing.T) {
 	}
 	if n := len(server.All()); n != 3*core.BreakerFailures {
 		t.Errorf("%d requests", n)
+	}
+}
+
+// The one call a minute to a service that keeps failing is one request.
+func TestLLMTrialCallIsNotRetried(t *testing.T) {
+	fastRetries(t)
+	s := testutil.LLMEnv(t, core.LLMSettings{})
+	server := testutil.NewFakeServer(t)
+	server.Respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(503) }
+	f := testutil.LLMFilter(server.URL)
+	ask := func(i int) {
+		m := testutil.ReceivedMessage()
+		m[core.ACARSProcessorPrefix+"MessageText"] = strings.Repeat("t", i+1)
+		_, _, _ = f.Filter(s, m)
+	}
+	for i := range core.BreakerFailures {
+		ask(i)
+	}
+	before := len(server.All())
+	b := core.LLMStateOf(s).Breaker(f.URL + "\n" + f.Model)
+	b.Now = func() time.Time { return time.Now().Add(core.BreakerPause) }
+	ask(core.BreakerFailures)
+	if n := len(server.All()) - before; n != 1 {
+		t.Errorf("%d requests", n)
+	}
+}
+
+// The GUI treats a setting marked so as a path on this machine.
+func TestLLMKeyFileIsMarkedAsAPath(t *testing.T) {
+	field, _ := reflect.TypeFor[core.LLMEndpoint]().FieldByName("APIKeyFile")
+	if field.Tag.Get("path") != "true" {
+		t.Errorf("tag %q", field.Tag)
 	}
 }
 
