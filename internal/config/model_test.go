@@ -80,19 +80,19 @@ func TestNoSecretInAnyView(t *testing.T) {
 // values nothing says the type of.
 func TestNoSecretInUntypedKeys(t *testing.T) {
 	data := []byte(`
-x-hook: &hook {URL: https://canary-anchor.invalid/x, Method: POST}
+x-hook: &hook {URL: https://hooks.example.invalid/canary-anchor, Method: POST}
 ACARSProcessorSettings:
   Pasword: canary-misspelt
 Steps:
   - Send:
       Webhook: {<<: *hook}
   - Send:
-      Webhook: {URL: https://canary-alias.invalid/y, Headers: [{Name: a, Value: canary-header}]}
-      Discord: {URL: https://canary.invalid/hook}
+      Webhook: {URL: https://hooks.example.invalid/canary-alias, Headers: [{Name: a, Value: canary-header}]}
+      Discord: {URL: https://hooks.example.invalid/canary-hook}
 `)
 	view := config.View(data, t.TempDir())
 	body := everything(t, view)
-	for _, secret := range []string{"canary-anchor", "canary-misspelt", "canary-alias", "canary-header", "canary.invalid"} {
+	for _, secret := range []string{"canary-anchor", "canary-misspelt", "canary-alias", "canary-header", "canary-hook"} {
 		if strings.Contains(body, secret) {
 			t.Errorf("a view holds %s: %s", secret, body)
 		}
@@ -199,7 +199,7 @@ Steps:
 // A config with a wrong option still has its effective view, as far as it was
 // read, and its file view is as it was written. A secret in it stays hidden.
 func TestEffectiveOfConfigWithWrongOption(t *testing.T) {
-	view := config.View([]byte("ACARSProcessorSettings: {LogLevel: nope}\nSteps:\n  - Send: {Discord: {URL: https://canary.invalid/h}}\n  - {}\n"), t.TempDir())
+	view := config.View([]byte("ACARSProcessorSettings: {LogLevel: nope}\nSteps:\n  - Send: {Discord: {URL: https://hooks.example.invalid/canary-hook}}\n  - {}\n"), t.TempDir())
 	if view.Effective == nil {
 		t.Errorf("no effective view")
 	}
@@ -207,7 +207,7 @@ func TestEffectiveOfConfigWithWrongOption(t *testing.T) {
 	if settings["LogLevel"] != "nope" {
 		t.Errorf("file = %v", view.File)
 	}
-	if len(view.Steps) != 2 || strings.Contains(everything(t, view), "canary.invalid") {
+	if len(view.Steps) != 2 || strings.Contains(everything(t, view), "canary-hook") {
 		t.Errorf("steps = %q", view.Steps)
 	}
 	// Text that is not YAML shows nothing of itself.

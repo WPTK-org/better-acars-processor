@@ -781,7 +781,7 @@ def check_pipeline(h):
             page.locator(".ui-editor h2").wait_for()
             over = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
             h.check(area, f"at {width} px the editor has no sideways scrolling", over <= 1, f"{over}px")
-            stored = page.locator(".ui-secret-state").first.inner_text()
+            stored = " ".join(page.locator(".ui-secret-state").first.inner_text().split())
             h.check(area, f"at {width} px a stored address says where it points, and nothing of its path", "Stored: http://127.0.0.1:9/…" in stored and "/hook" not in stored and SECRET_MARKER not in stored, stored)
     # One made-up message, sent before the other names are audited, so /messages holds a message with a send row and the
     # check for a config name in the text can see its trace (a whole run did, a run of this page alone did not).
