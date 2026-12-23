@@ -127,7 +127,10 @@ func TestWaitingDelayedAfterStop(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	state.Close()
+	// What the stop says it dropped is what was waiting, the one held included.
+	if n := state.CloseDropped(); n != 2 {
+		t.Errorf("dropped = %d, want 2", n)
+	}
 	if n := state.WaitingDelayed(); n != 0 {
 		t.Errorf("waiting after the stop = %d, want 0", n)
 	}

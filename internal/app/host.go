@@ -240,22 +240,16 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 
 // Restart stops the Run, if one is up, and starts another on data, with life
 // held throughout: a Stop of the program cannot come between the two and find a
-// Run started after it. before is asked once the lock is held and, when it
-// answers an error, nothing is stopped and the error is returned. parent that is
-// done, or a Host that is closing, refuses the start.
-func (h *Host) Restart(parent context.Context, before func() error, data []byte, dir, name string, notices ...string) error {
+// Run started after it. parent that is done, or a Host that is closing, refuses
+// the start and stops nothing. It returns how many delayed sends the stop dropped.
+func (h *Host) Restart(parent context.Context, data []byte, dir, name string, notices ...string) (dropped int, err error) {
 	h.life.Lock()
 	defer h.life.Unlock()
 	if err := errors.Join(parent.Err(), h.lifeCtx.Err()); err != nil {
-		return err
+		return 0, err
 	}
-	if before != nil {
-		if err := before(); err != nil {
-			return err
-		}
-	}
-	h.stopLocked()
-	return h.startLocked(parent, data, dir, name, notices...)
+	dropped = h.stopLocked()
+	return dropped, h.startLocked(parent, data, dir, name, notices...)
 }
 
 func (h *Host) startLocked(parent context.Context, data []byte, dir, name string, notices ...string) error {
@@ -295,7 +289,9 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 	h.mu.Lock()
 	// What the routes show of the config, read here, while nothing else writes it.
 	h.last.feeds, h.last.timezone = core.FeedsOf(core.Settings.ACARSHub), core.ZoneName()
-	h.warnings = append(slices.Clone(notices), warnings...)
+	// What the status shows holds no value of the environment; the log, which is
+	// the operator's, keeps the lines as they are.
+	h.warnings = hideEnvironment(data, append(slices.Clone(notices), warnings...))
 	h.mu.Unlock()
 	// A quiet LogLevel must not hide why the program will not start.
 	if err != nil {
@@ -306,7 +302,7 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 	}
 	if err != nil {
 		log.Error(core.Attention("%s", err))
-		h.Fail(err)
+		h.fail(hideEnvironment(data, checkErrorLines(err)))
 		return configError{err}
 	}
 	if core.DryRun {
@@ -319,7 +315,7 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 	runner, err := startRunner(parent, h.opts.Interactive, h.records, id)
 	if err != nil {
 		log.Error(core.Attention("unable to start: %s", err))
-		h.Fail(err)
+		h.fail(hideEnvironment(data, checkErrorLines(err)))
 		return err
 	}
 	h.mu.Lock()
@@ -332,9 +328,11 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 }
 
 // Fail records that no Run could be started, for State.
-func (h *Host) Fail(err error) {
+func (h *Host) Fail(err error) { h.fail(checkErrorLines(err)) }
+
+func (h *Host) fail(lines []string) {
 	h.mu.Lock()
-	h.state, h.lines = RunFailed, checkErrorLines(err)
+	h.state, h.lines = RunFailed, lines
 	h.mu.Unlock()
 	h.publishStatus()
 }
@@ -346,7 +344,8 @@ func (h *Host) Stop() {
 	h.stopLocked()
 }
 
-func (h *Host) stopLocked() {
+// stopLocked stops the Run and returns how many delayed sends it dropped.
+func (h *Host) stopLocked() int {
 	h.mu.Lock()
 	runner := h.runner
 	h.runner = nil
@@ -355,14 +354,15 @@ func (h *Host) stopLocked() {
 	}
 	h.mu.Unlock()
 	if runner == nil {
-		return
+		return 0
 	}
 	h.publishStatus()
-	runner.Stop()
+	dropped := runner.Stop()
 	h.mu.Lock()
 	h.state = RunStopped
 	h.mu.Unlock()
 	h.publishStatus()
+	return dropped
 }
 
 // adjustLoaded applies what the command line asks of the config of this

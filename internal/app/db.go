@@ -111,7 +111,7 @@ func (q *MessageQueue) Shutdown(cancelWork context.CancelFunc, grace time.Durati
 			log.Error(core.Attention("some work did not stop"))
 		}
 	}
-	q.State.Close()
+	q.Dropped = q.State.CloseDropped()
 	// Standard input cannot be interrupted, so it may still hand in a line.
 	// Closing the gate waits for a save in progress, which may hang.
 	closed := make(chan struct{})
