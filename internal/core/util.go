@@ -64,11 +64,11 @@ func IngestedAgo(m APMessage, now time.Time) string {
 		return ""
 	}
 	age := now.Sub(time.UnixMilli(millis)).Seconds()
-	if age < 0 {
+	if age <= -0.005 {
 		// The receiver's clock and this one differ, by at least this much.
 		return fmt.Sprintf(" and was ingested 0.00 seconds ago (its time is %.2f seconds ahead of this clock)", -age)
 	}
-	return fmt.Sprintf(" and was ingested %.2f seconds ago", age)
+	return fmt.Sprintf(" and was ingested %.2f seconds ago", max(age, 0))
 }
 
 // Characters of a message put in the translation link, which would otherwise be
