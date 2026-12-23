@@ -16,7 +16,7 @@ import (
 
 type Tar1090Annotator struct {
 	// URL to your tar1090 instance
-	URL string `jsonschema:"required,example=http://tar1090/" default:"http://tar1090/" secret:"true"`
+	URL string `jsonschema:"required,example=http://tar1090/" default:"http://tar1090/" secret:"true" sendsto:"true"`
 	// Address of your tar1090 that people reading your messages can open. Set it to add Tar1090Link; URL is never linked.
 	PublicURL string `json:",omitempty"`
 	// Geolocation to use for distance calculations (LAT,LON).

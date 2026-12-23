@@ -56,6 +56,9 @@ type Options struct {
 	Sandbox bool
 	// Name is the config as the messages call it, usually its path.
 	Name string
+	// HideEnvironment reads every variable that is set as the reference that
+	// names it, so no value of the environment reaches a message.
+	HideEnvironment bool
 }
 
 // Loaded is a config Parse has read and checked, with what goes with it.
@@ -136,7 +139,11 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 
 	// Replace environment variables, if present
 	warnings = append(warnings, core.UnsetVariables(string(data))...)
-	envEvalYaml, err := envsubst.EvalEnv(string(data))
+	expand := envsubst.EvalEnv
+	if opts.HideEnvironment {
+		expand = func(text string) (string, error) { return envsubst.Eval(text, namedVariable) }
+	}
+	envEvalYaml, err := expand(string(data))
 	if err != nil {
 		return loaded, warnings, undecodedError{fmt.Errorf("unable to replace environment variables: %w", err)}
 	}
@@ -179,6 +186,18 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 		invalid = errors.Join(invalid, fmt.Errorf("bad regex or expression in %s:\n%w", name, err))
 	}
 	return loaded, warnings, errors.Join(decodeErr, invalid)
+}
+
+// namedVariable is what a variable stands for when the environment is hidden:
+// the reference that names it, or nothing for one that is not set, which the
+// warnings say already. A number from a variable reads as text then, so the
+// check of a draft shows a line of this run only when the run with the
+// environment says the same.
+func namedVariable(name string) string {
+	if _, set := os.LookupEnv(name); !set {
+		return ""
+	}
+	return "${" + name + "}"
 }
 
 // CheckOptions reports options with values that make no sense.

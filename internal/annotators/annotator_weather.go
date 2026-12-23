@@ -25,7 +25,7 @@ type WeatherAnnotator struct {
 	// Also add the forecast (TAF).
 	TAF bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Base URL, if not aviationweather.gov's.
-	URL string `json:",omitempty" secret:"true"`
+	URL string `json:",omitempty" secret:"true" sendsto:"true"`
 	// Only provide these fields to future steps.
 	SelectedFields []string
 }

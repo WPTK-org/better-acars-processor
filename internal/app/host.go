@@ -80,13 +80,19 @@ type Host struct {
 	warnings []string
 	// The bytes the run started with, and whether any start has been made.
 	running []byte
-	ranOnce bool
+	// configGen counts the configs the Host has had as running, so that what is
+	// kept of the draft is known to belong to this one.
+	configGen uint64
+	ranOnce   bool
 	// The number of the latest start.
 	runSeq int
 
 	// The records of every run, and the streams that follow the Host.
 	records *RecordStore
 	hub     *eventHub
+
+	// The draft, the probe of the config folder and what goes with them.
+	files configFiles
 
 	authOnce sync.Once
 	auth     *Auth
@@ -233,8 +239,12 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 	id := h.runSeq
 	h.last.id, h.last.startedAt = id, time.Time{}
 	h.running, h.ranOnce = slices.Clone(data), true
+	h.configGen++
 	h.mu.Unlock()
 	h.publishStatus()
+	// A crash may have left probe files of the write check in the config folder;
+	// a probe that is being made now is younger than probeStale and stays.
+	sweepProbes(dir, probeStale)
 	loaded, warnings, err := config.Parse(data, dir, config.Options{Name: name})
 	adjustLoaded(&loaded, err == nil && core.DryRun)
 	config.Commit(loaded)

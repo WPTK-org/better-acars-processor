@@ -1,0 +1,35 @@
+# Made-up config for the edit tests.
+ACARSProcessorSettings:
+  # How much the log says.
+  LogLevel: debug # quiet enough
+
+  Database:
+    Enabled: false
+
+# Shared by two steps.
+Steps:
+  # Step one: only one station.
+  - Filter:
+      Builtin:
+        StationID: TEST-1 # the test station
+        MinTextLength: 10
+
+  - Filter:
+      Builtin:
+        StationID: TEST-2
+
+  # Step three: a file of secrets.
+  - Send:
+      Discord:
+        URL: file:/run/secrets/x
+
+  # Step two: tell a channel.
+  - Send:
+      Webhook:
+        URL: ${WEBHOOK}
+        Headers:
+          - Name: X-Zero
+            Value: zero-secret-value
+          # first header
+          - Name: X-First
+            Value: first-secret-value
