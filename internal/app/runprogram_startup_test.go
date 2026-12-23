@@ -1,11 +1,15 @@
 package app_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -13,6 +17,7 @@ import (
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -89,8 +94,35 @@ func TestBadFileAddressStillServesFailedPage(t *testing.T) {
 	if code != http.StatusServiceUnavailable {
 		t.Errorf("/healthz: %d %q", code, text)
 	}
-	if !strings.Contains(string(text), "not an address") {
-		t.Errorf("/healthz does not name the refused address: %q", text)
+	// The lines that name the refused address are for a session; the check
+	// above names it for the owner.
+	if strings.Contains(string(text), "not an address") {
+		t.Errorf("/healthz tells a visitor with no session what is wrong: %q", text)
+	}
+	// A session sees the line.
+	codeText, err := os.ReadFile(filepath.Join(filepath.Dir(core.ConfigFilePath), "setup-code.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup, _ := json.Marshal(map[string]string{"code": strings.TrimSpace(string(codeText)), "password": "a made-up password 123"})
+	resp, err := http.Post("http://"+address+"/api/setup", "application/json", bytes.NewReader(setup))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent || len(resp.Cookies()) == 0 {
+		t.Fatalf("setup: %d, %d cookies", resp.StatusCode, len(resp.Cookies()))
+	}
+	req, _ := http.NewRequest("GET", "http://"+address+"/healthz", nil)
+	req.AddCookie(resp.Cookies()[0])
+	seen, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withSession, _ := io.ReadAll(seen.Body)
+	_ = seen.Body.Close()
+	if seen.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(withSession), "not an address") {
+		t.Errorf("/healthz with a session: %d %q, want the line that names the bad address", seen.StatusCode, withSession)
 	}
 	if got := stop(); got != 0 {
 		t.Errorf("exit %d", got)

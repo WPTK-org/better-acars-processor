@@ -285,7 +285,12 @@ func TestStartsWithoutConfig(t *testing.T) {
 		t.Fatalf("%v\n%s", err, logs)
 	}
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !strings.Contains(logs.String(), "starting with an empty config") {
+	// The server answers before the config is read, so its notice comes a
+	// moment after the first answer.
+	const notice = "starting with an empty config"
+	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(logs.String(), notice) && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	}
+	if resp.StatusCode != http.StatusOK || !strings.Contains(logs.String(), notice) {
 		t.Errorf("%d\n%s", resp.StatusCode, logs)
 	}
 }
@@ -311,7 +316,42 @@ func TestBadConfigWithAndWithoutServer(t *testing.T) {
 	}
 	body, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), "error: ") {
+	if resp.StatusCode != http.StatusServiceUnavailable || strings.TrimSpace(string(body)) != "not running" {
 		t.Errorf("%d %s", resp.StatusCode, body)
+	}
+}
+
+// The server answers a stranger only what is not data, and only to names it
+// allows.
+func TestServerEdge(t *testing.T) {
+	dir := t.TempDir()
+	program := buildProgram(t, dir)
+	empty := t.TempDir()
+	address, logs := startServer(t, empty, program, "-c", filepath.Join(empty, "config.yaml"))
+	ask := func(path, host string) (int, http.Header, string) {
+		req, _ := http.NewRequest("GET", "http://"+address+path, nil)
+		if host != "" {
+			req.Host = host
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, logs)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return resp.StatusCode, resp.Header, string(body)
+	}
+	if status, _, body := ask("/api/messages", ""); status != http.StatusUnauthorized || strings.Contains(body, "[") {
+		t.Errorf("/api/messages without a login: %d %s", status, body)
+	}
+	if status, _, body := ask("/healthz", ""); status != http.StatusOK || body != "ok\n" {
+		t.Errorf("/healthz: %d %q", status, body)
+	}
+	if status, _, _ := ask("/healthz", "evil.example"); status != http.StatusMisdirectedRequest {
+		t.Errorf("a foreign Host: %d", status)
+	}
+	_, header, _ := ask("/api/session", "")
+	if !strings.Contains(header.Get("Content-Security-Policy"), "require-trusted-types-for 'script'") || header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("headers %v", header)
 	}
 }

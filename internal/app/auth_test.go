@@ -130,6 +130,8 @@ func (e *authEnv) login(password string, opts ...reqOpt) *httptest.ResponseRecor
 
 func TestAuthFileFailsClosed(t *testing.T) {
 	good := `{"version":1,"pbkdf2":{"hash":"sha256","iterations":1000,"salt":"AAAAAAAAAAAAAAAAAAAAAA==","key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},"allowedHosts":[],"trustedProxies":[],"metricsToken":null}`
+	// The name is not on a list the damaged file cannot give, so ask by address.
+	here := onHost("127.0.0.1")
 	file := func(contents string) func(dir string) error {
 		return func(dir string) error { return os.WriteFile(filepath.Join(dir, "auth.json"), []byte(contents), 0o600) }
 	}
@@ -149,15 +151,15 @@ func TestAuthFileFailsClosed(t *testing.T) {
 				t.Fatal(err)
 			}
 			e := openAuthEnv(t, dir)
-			if got := e.state(); got != "setup_blocked" {
+			if got := e.state(here); got != "setup_blocked" {
 				t.Fatalf("state %q, want setup_blocked", got)
 			}
-			w := e.do("POST", "/api/setup", asJSON(map[string]string{"code": "AAAA-AAAA-AAAA-AAAA", "password": goodPassword}))
+			w := e.do("POST", "/api/setup", asJSON(map[string]string{"code": "AAAA-AAAA-AAAA-AAAA", "password": goodPassword}), here)
 			wantStatus(t, w, http.StatusConflict)
 			if !strings.Contains(w.Body.String(), "setup_blocked") {
 				t.Errorf("setup answer %s", w.Body.String())
 			}
-			wantStatus(t, e.login(goodPassword), http.StatusConflict)
+			wantStatus(t, e.login(goodPassword, here), http.StatusConflict)
 			if _, err := os.Stat(filepath.Join(dir, "setup-code.txt")); err == nil {
 				t.Error("a setup code was made for a blocked file")
 			}
@@ -173,7 +175,7 @@ func TestAuthFileFailsClosed(t *testing.T) {
 		if err := file(good)(dir); err != nil {
 			t.Fatal(err)
 		}
-		if got := openAuthEnv(t, dir).state(); got != "login" {
+		if got := openAuthEnv(t, dir).state(here); got != "login" {
 			t.Errorf("state %q, want login", got)
 		}
 	})
@@ -688,6 +690,58 @@ func TestOwnerAtTheMachineGetsInDuringAnAttack(t *testing.T) {
 	wantStatus(t, e.login(goodPassword, from("127.0.0.1:4000")), http.StatusNoContent)
 	// A request relayed for someone else is not local, even from loopback.
 	wantStatus(t, e.login(goodPassword, from("127.0.0.1:4000"), withHeader("X-Forwarded-For", "203.0.113.99")), http.StatusTooManyRequests)
+	// Any header a proxy adds says so, not only the common ones.
+	for name, value := range map[string]string{"X-Real-IP": "203.0.113.99", "Via": "1.1 proxy", "True-Client-IP": "203.0.113.99", "CF-Ray": "abc", "X-Forwarded-Host": "example.org"} {
+		wantStatus(t, e.login(goodPassword, from("127.0.0.1:4000"), withHeader(name, value)), http.StatusTooManyRequests)
+	}
+}
+
+// A local request is held to its own bucket: app.ClientFreeTries wrong passwords,
+// then one try per app.ClientRetryAfter. A proxy on this machine that adds no
+// header makes every visitor local, so this is the bound they share.
+func TestLocalWrongPasswordsAreLimitedByTheirOwnBucket(t *testing.T) {
+	e := newAuthEnv(t)
+	now := time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
+	e.a.SetClock(func() time.Time { return now })
+	e.setUp()
+	local := from("127.0.0.1:4000")
+	for range app.ClientFreeTries {
+		wantStatus(t, e.login("wrong password!", local), http.StatusUnauthorized)
+	}
+	wantStatus(t, e.login("wrong password!", local), http.StatusTooManyRequests)
+	wantStatus(t, e.login(goodPassword, local), http.StatusTooManyRequests) // even the right one waits
+	now = now.Add(app.ClientRetryAfter - time.Second)
+	wantStatus(t, e.login("wrong password!", local), http.StatusTooManyRequests)
+	now = now.Add(time.Second)
+	wantStatus(t, e.login("wrong password!", local), http.StatusUnauthorized) // one try
+	wantStatus(t, e.login("wrong password!", local), http.StatusTooManyRequests)
+	now = now.Add(app.ClientRetryAfter)
+	wantStatus(t, e.login("wrong password!", local), http.StatusUnauthorized)
+	wantStatus(t, e.login("wrong password!", local), http.StatusTooManyRequests)
+	// The bucket is its own: a remote client is not held by it.
+	wantStatus(t, e.login("wrong password!", from("203.0.113.7:1")), http.StatusUnauthorized)
+}
+
+// Wrong setup codes from a local request are never a lockout, but the bucket's
+// limit holds: app.ClientFreeTries, then one try per app.ClientRetryAfter.
+func TestLocalWrongSetupCodesAreLimitedByTheirOwnBucket(t *testing.T) {
+	e := newAuthEnv(t)
+	now := time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
+	e.a.SetClock(func() time.Time { return now })
+	code := e.code()
+	local := from("127.0.0.1:4000")
+	wrong := asJSON(map[string]string{"code": "AAAA-AAAA-AAAA-AAAA", "password": goodPassword})
+	for range app.ClientFreeTries {
+		wantStatus(t, e.do("POST", "/api/setup", wrong, local), http.StatusForbidden)
+	}
+	wantStatus(t, e.do("POST", "/api/setup", wrong, local), http.StatusTooManyRequests)
+	wantStatus(t, e.do("POST", "/api/setup", asJSON(map[string]string{"code": code, "password": goodPassword}), local), http.StatusTooManyRequests)
+	now = now.Add(app.ClientRetryAfter)
+	wantStatus(t, e.do("POST", "/api/setup", wrong, local), http.StatusForbidden) // one try
+	wantStatus(t, e.do("POST", "/api/setup", wrong, local), http.StatusTooManyRequests)
+	// No lockout of hours: after one wait the right code gets in.
+	now = now.Add(app.ClientRetryAfter)
+	wantStatus(t, e.do("POST", "/api/setup", asJSON(map[string]string{"code": code, "password": goodPassword}), local), http.StatusNoContent)
 }
 
 func TestWrongCodesFromOneClientDoNotReplaceTheCodeForOthers(t *testing.T) {
