@@ -20,7 +20,7 @@
 //   readonly       status.readOnly
 
 import { conditions } from "./store.js";
-import { plural } from "./format.js";
+import { plural, zoneText } from "./format.js";
 import { deref, humanize, isSecret, listText, stepsView } from "./model.js";
 
 export const BAR_STATES = Object.freeze([
@@ -277,6 +277,8 @@ function leaves(v, out = []) {
   return out;
 }
 
+const TIMEZONE = "ACARSProcessorSettings.Timezone";
+
 /** One value as people read it. The words for a setting's own values (labels.json values) are used when it has them. */
 export function valueWords(v, info, labels) {
   const d = (labels && labels.draftbar && labels.draftbar.dialog) || {};
@@ -285,7 +287,9 @@ export function valueWords(v, info, labels) {
   if (typeof v === "string") {
     if (v === "") return d.empty || "Empty";
     const words = labels && labels.values ? labels.values[info.lk] : null;
-    return words && words[v] != null ? words[v] : v;
+    if (words && words[v] != null) return words[v];
+    // A zone reads here as it reads in the Settings page's list.
+    return info.lk === TIMEZONE ? zoneText(v) : v;
   }
   if (typeof v === "number") return String(v);
   if (Array.isArray(v)) {

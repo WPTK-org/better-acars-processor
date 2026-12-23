@@ -9,6 +9,7 @@
 
 import { deref, fieldsFor, humanize, moduleDef, moduleKey, modulesOf, newStepValue, same } from "./model.js";
 import { fill } from "./store.js";
+import { zoneText } from "./format.js";
 
 const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 const has = (o, k) => isObject(o) && Object.prototype.hasOwnProperty.call(o, k);
@@ -64,8 +65,7 @@ export function settingLeaves(schema) {
 
 // ---------- Value in force ----------
 
-/** The text of the zone as a person reads it: "America/New_York" as "America/New York". */
-export const zoneText = (z) => String(z || "UTC").replace(/_/g, " ");
+export { zoneText };
 
 const TIMEZONE = "ACARSProcessorSettings.Timezone";
 const RECEIVERS = "Digest.Send";
@@ -420,4 +420,39 @@ export function removesCurrentHost(view, lines, host) {
   const had = (view.allowedHosts || []).some((x) => String(x).toLowerCase() === mine);
   const keeps = lines.some((x) => String(x).toLowerCase() === mine) || (view.alwaysAllowed || []).some((x) => String(x).toLowerCase() === mine);
   return had && !keeps ? host : "";
+}
+
+/** The group a page address names (#set-sources), or "". The address is not decoded: a group id has no escape in it. */
+export function addressedGroup(hash) {
+  const id = String(hash || "").slice(1);
+  return /^set-[a-z-]+$/.test(id) ? id : "";
+}
+
+/**
+ * One read at a time. A read asked for while one is out is not the last word of the one on its way (it may have been
+ * asked before whatever calls for this one), so one more follows it; every caller that asked meanwhile gets the
+ * answer of that follow-up, not of the read that was out.
+ */
+export function serialReads(read) {
+  let loading = null;
+  let queued = null;
+  function load() {
+    if (!loading) {
+      loading = read().finally(() => {
+        loading = null;
+      });
+      return loading;
+    }
+    if (!queued) {
+      queued = loading
+        .catch(() => {})
+        .then(() => {
+          queued = null;
+          return load();
+        });
+    }
+    return queued;
+  }
+  load.busy = () => !!loading || !!queued;
+  return load;
 }

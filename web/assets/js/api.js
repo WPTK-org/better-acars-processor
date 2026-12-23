@@ -48,9 +48,9 @@ export function safeNext(next) {
   return next;
 }
 
-/** The login page's address with the current path to come back to. */
+/** The login page's address with the place to come back to: the path, its query and the part of the page (#set-sources). */
 export function loginUrl(loc) {
-  const here = (loc && loc.pathname ? loc.pathname : "/pipeline") + (loc && loc.search ? loc.search : "");
+  const here = (loc && loc.pathname ? loc.pathname : "/pipeline") + (loc && loc.search ? loc.search : "") + (loc && loc.hash ? loc.hash : "");
   return "/login?next=" + encodeURIComponent(safeNext(here));
 }
 

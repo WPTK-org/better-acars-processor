@@ -101,7 +101,7 @@ func TestEventsTypesAndIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer host.Stop()
-	events := openStream(t, host, host.TestSession())
+	events := openStream(t, host, host.TestSessionAt(host.Addr()))
 
 	first := <-events
 	if first.name != "retry" || first.data != "3000" {
@@ -176,7 +176,7 @@ func TestEventsSurviveRunRestart(t *testing.T) {
 	defer host.Stop()
 	var before app.Status
 	getJSON(t, host, "/api/status", &before)
-	events := openStream(t, host, host.TestSession())
+	events := openStream(t, host, host.TestSessionAt(host.Addr()))
 	next(t, events, "status")
 
 	host.Stop()
@@ -217,7 +217,7 @@ func TestEventsSurviveRunRestart(t *testing.T) {
 func TestEventsLimitsAndEnds(t *testing.T) {
 	defer app.SetEventTimes(20*time.Millisecond, time.Hour)()
 	host := servedHost(t, false)
-	cookie := host.TestSession()
+	cookie := host.TestSessionAt(host.Addr())
 	var streams []<-chan sseEvent
 	for range app.MaxEventClients {
 		events := openStream(t, host, cookie)
@@ -268,7 +268,7 @@ func TestEventsLimitsAndEnds(t *testing.T) {
 	// A server that stops closes every stream.
 	var open []<-chan sseEvent
 	for range 3 {
-		events := openStream(t, host, host.TestSession())
+		events := openStream(t, host, host.TestSessionAt(host.Addr()))
 		next(t, events, "status")
 		open = append(open, events)
 	}
@@ -317,7 +317,7 @@ func TestEventsEndWithTheirSession(t *testing.T) {
 	defer host.Stop()
 
 	// A message sent after the logout does not reach the stream.
-	cookie := host.TestSession()
+	cookie := host.TestSessionAt(host.Addr())
 	events := openStream(t, host, cookie)
 	next(t, events, "status")
 	logout(t, host, cookie)
@@ -337,7 +337,7 @@ func TestEventsEndWithTheirSession(t *testing.T) {
 	}
 
 	// With nothing to send, the status tick ends it.
-	cookie = host.TestSession()
+	cookie = host.TestSessionAt(host.Addr())
 	events = openStream(t, host, cookie)
 	next(t, events, "status")
 	logout(t, host, cookie)
@@ -362,7 +362,7 @@ func TestEventsStatusTick(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer host.Stop()
-	events := openStream(t, host, host.TestSession())
+	events := openStream(t, host, host.TestSessionAt(host.Addr()))
 	first, _ := next(t, events, "status")
 	var base app.Status
 	if err := json.Unmarshal([]byte(first.data), &base); err != nil {
@@ -461,7 +461,7 @@ func slowStream(t *testing.T) (host *app.Host, w *slowWriter, stop func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := httptest.NewRequest(http.MethodGet, "/api/events", nil).WithContext(ctx)
 	r.Host = "x"
-	r.AddCookie(host.TestSession())
+	r.AddCookie(host.TestSessionAt(host.Addr()))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

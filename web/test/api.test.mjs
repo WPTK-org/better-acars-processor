@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ApiError, api, events, loginUrl, request, safeNext } from "../assets/js/api.js";
-import { buttonText, destination, errorText } from "../assets/js/login.js";
+import { buttonText, destination, errorText, pageTitle } from "../assets/js/login.js";
 
 // A fetch that answers from a script, and remembers what it was asked.
 function fakeFetch(...answers) {
@@ -190,6 +190,9 @@ test("a wrong password is a 401 too, and does not leave the login page", async (
 test("loginUrl keeps the path and query, encoded", () => {
   assert.equal(loginUrl({ pathname: "/settings", search: "" }), "/login?next=%2Fsettings");
   assert.equal(loginUrl({ pathname: "/pipeline", search: "?step=s2" }), "/login?next=" + encodeURIComponent("/pipeline?step=s2"));
+  // The part of the page comes back too: a link to one group of settings still lands on it after the login.
+  assert.equal(loginUrl({ pathname: "/settings", search: "", hash: "#set-sources" }), "/login?next=" + encodeURIComponent("/settings#set-sources"));
+  assert.equal(safeNext("/settings#set-sources"), "/settings#set-sources");
 });
 
 test("safeNext keeps a path of this site and nothing else", () => {
@@ -359,4 +362,10 @@ test("the password goes in the body of a draft write only when given, and is not
   assert.deepEqual(JSON.parse(calls[0].init.body), { rev: "r1", ops: [], password: "made-up-word" });
   assert.equal(calls[0].init.keepalive, true);
   assert.deepEqual(JSON.parse(calls[1].init.body), { rev: "r1", ops: [] });
+});
+
+test("the tab's name follows the heading of the login page", () => {
+  assert.equal(pageTitle("Log in · better-acars-processor", "Set a password"), "Set a password · better-acars-processor");
+  assert.equal(pageTitle("Log in · better-acars-processor", "Log in"), "Log in · better-acars-processor");
+  assert.equal(pageTitle("Log in", "Set a password"), "Set a password");
 });

@@ -463,16 +463,16 @@
     "Color.B": "Blue"
   },
   "hints": {
-    "ACARSConnectionConfig.Host": "With a connecting transport, the name or address that serves the messages. With a listening one, the local address to listen on.",
+    "ACARSConnectionConfig.Host": "The name or address to connect to, such as acars_router. Empty turns this source off. When listening, the local address to listen on: empty for every address.",
     "ACARSConnectionConfig.Transport": "Connect to a sender, or wait for a decoder or router to send.",
-    "ACARSConnectionConfig.Port": "The port of the ACARS messages.",
+    "ACARSConnectionConfig.Port": "The port of the ACARS messages. Empty means 15550 when connecting.",
     "ACARSConnectionConfig.SelectedFields": "Only these fields go to the steps. Empty passes every field.",
-    "VDLM2ConnectionConfig.Host": "With a connecting transport, the name or address that serves the messages. With a listening one, the local address to listen on.",
+    "VDLM2ConnectionConfig.Host": "The name or address to connect to, such as acars_router. Empty turns this source off. When listening, the local address to listen on: empty for every address.",
     "VDLM2ConnectionConfig.Transport": "Connect to a sender, or wait for a decoder or router to send.",
-    "VDLM2ConnectionConfig.Port": "The port of the VDL2 messages.",
+    "VDLM2ConnectionConfig.Port": "The port of the VDL2 messages. Empty means 15555 when connecting.",
     "VDLM2ConnectionConfig.SelectedFields": "Only these fields go to the steps. Empty passes every field.",
     "AdditionalConnectionConfig.Tag": "Put on every message from this connection, to tell the sources apart.",
-    "AdditionalConnectionConfig.Host": "With a connecting transport, the name or address that serves the messages. With a listening one, the local address to listen on.",
+    "AdditionalConnectionConfig.Host": "The name or address to connect to. When listening, the local address to listen on: empty for every address.",
     "AdditionalConnectionConfig.Transport": "Connect to a sender, or wait for a decoder or router to send.",
     "AdditionalConnectionConfig.Port": "The port of the messages.",
     "ACARSHubConfig.ACARS": "Where ACARS messages come from.",
@@ -896,7 +896,7 @@
         ]
       ],
       [
-        "Position",
+        "Distance",
         [
           "BelowDistanceMi",
           "AboveDistanceMi",
@@ -2283,6 +2283,7 @@
     "sources": {
       "title": "Live state",
       "none": "No source is on.",
+      "off": "Off. Enter an address to connect to, or a port to listen on.",
       "lastKnown": "Last known:"
     },
     "start": {

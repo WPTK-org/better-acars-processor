@@ -10,12 +10,12 @@
 import { api } from "./api.js";
 import { pathInfo } from "./draftmodel.js";
 import { createWriter } from "./opqueue.js";
-import { buildSettings, choiceValue, crossChecks, dependencies, itemEdited, newReceiver, startRows, valueInForce, zoneText } from "./settingsmodel.js";
+import { addressedGroup, buildSettings, choiceValue, crossChecks, dependencies, itemEdited, newReceiver, serialReads, startRows, valueInForce, zoneText } from "./settingsmodel.js";
 import { ready } from "./shell.js";
 import { conditions, fill, loadLabels } from "./store.js";
 import { announce, h, icon, notice, setZone, skeletonRows, skeletonText, timeEl } from "./ui/core.js";
 import { askPassword } from "./ui/password.js";
-import { accessGroup, group, programGroups, startGroup, themeChoice } from "./ui/settings.js";
+import { accessGroup, group, programGroups, refreshSources, startGroup, themeChoice } from "./ui/settings.js";
 
 const shell = await ready;
 const { store } = shell;
@@ -35,7 +35,6 @@ let accessProblem = ""; // the sentence for a read of /api/access that failed
 let model = null;
 let ui = null; // the page's pieces, once drawn
 let loaded = false;
-let loading = null; // the read that is on its way
 let firstFailed = false; // the first read failed: it is tried again when the program answers
 let retry = false; // a read after the page was drawn failed: it is tried again with the next status
 let pageFailure = ""; // a sentence for a read that failed while the page was drawn
@@ -293,6 +292,9 @@ function drawStatusLines() {
   );
   // Nothing is written while the program does not answer: the boxes stay as typed, and are off.
   ui.fields.disabled = offline();
+  // What each source is doing is news of every status, not of the last read of the config.
+  const s = status();
+  if (s) refreshSources(ui.fields, s.sources, { offline: offline(), lastKnown: W().sources.lastKnown });
 }
 
 /** The one place that makes the element of a setting. It also tells the page about the fields it holds. */
@@ -463,23 +465,42 @@ function build() {
   const jump = (e) => {
     const a = e.target.closest("a");
     if (!a) return;
-    const t = document.getElementById(a.dataset.target);
-    if (!t) return;
+    if (!document.getElementById(a.dataset.target)) return;
     e.preventDefault();
     sections.open = false; // the list gives way before the page moves, so the heading is where it was scrolled to
-    t.scrollIntoView({ block: "start", behavior: globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-    const head = t.querySelector("h2");
-    if (head) {
-      head.setAttribute("tabindex", "-1");
-      head.focus({ preventScroll: true });
-    }
-    for (const x of ui.links) x.removeAttribute("aria-current");
-    const mine = ui.links.find((x) => x.dataset.target === a.dataset.target);
-    if (mine) mine.setAttribute("aria-current", "true");
+    goTo(a.dataset.target, true);
   };
   nav.addEventListener("click", jump);
   sections.addEventListener("click", jump);
 }
+
+/** Moves the page to one group of settings: its heading takes focus and its link in the list is the current one. */
+function goTo(id, gently) {
+  const t = document.getElementById(id);
+  if (!t || !ui) return false;
+  const smooth = gently && !globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  t.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
+  const head = t.querySelector("h2");
+  if (head) {
+    head.setAttribute("tabindex", "-1");
+    head.focus({ preventScroll: true });
+  }
+  for (const x of ui.links) x.removeAttribute("aria-current");
+  const mine = ui.links.find((x) => x.dataset.target === id);
+  if (mine) mine.setAttribute("aria-current", "true");
+  return true;
+}
+
+/**
+ * The group the address names (/settings#set-sources), from a link on another page or in the docs. The page is drawn by
+ * this script after it has loaded, so the browser's own jump found nothing to go to: it is done here, once the groups
+ * are there, and again when the address changes while the page is open.
+ */
+function goToAddressed() {
+  const id = addressedGroup(globalThis.location.hash);
+  if (id) goTo(id, false);
+}
+globalThis.addEventListener("hashchange", goToAddressed);
 
 /** The group of Login and access: made once, so what is typed in it and the answers it has are not lost to a redraw of the others. */
 function accessEl() {
@@ -573,12 +594,10 @@ globalThis.addEventListener(
 /**
  * Reads the config (and the access list) from the program. The first read draws the page; a later one (after a resync,
  * an apply, a new run or a conflict) updates what is not being edited and never takes the page away: a read that fails
- * is a notice, and it is tried again with the next status.
+ * is a notice, and it is tried again with the next status. One read is on its way at a time, so answers come in the
+ * order they were asked for.
  */
-function load() {
-  if (!loading) loading = read().finally(() => (loading = null));
-  return loading;
-}
+const load = serialReads(() => read());
 
 async function read() {
   let next;
@@ -623,6 +642,7 @@ async function read() {
   if (!loaded) {
     loaded = true;
     draw();
+    goToAddressed();
     return;
   }
   if (!ui) {
@@ -657,7 +677,7 @@ function onStatus() {
     // Every time on the page is made again in the new zone, where it stands: nothing is rebuilt under a person who is typing.
     if (loaded && ui) redrawTimes();
   }
-  if (!loaded && firstFailed && !loading && store.getState().answering) {
+  if (!loaded && firstFailed && !load.busy() && store.getState().answering) {
     firstFailed = false;
     load();
   }
