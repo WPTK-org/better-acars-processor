@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -28,7 +29,7 @@ func TestDatabaseKeepsACARSMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	got.Model, got.ProcessingStartedAt, got.ProcessingFinishedAt = gorm.Model{}, time.Time{}, time.Time{}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("read back\n%+v\nwant\n%+v", got, want)
 	}
 }
@@ -51,7 +52,7 @@ func TestDatabaseKeepsVDLM2Message(t *testing.T) {
 		t.Fatal(err)
 	}
 	got.Model, got.ProcessingStartedAt, got.ProcessingFinishedAt = gorm.Model{}, time.Time{}, time.Time{}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("read back\n%+v\nwant\n%+v", got, want)
 	}
 }

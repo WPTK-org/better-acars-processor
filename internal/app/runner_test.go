@@ -57,14 +57,14 @@ func TestFailedStartCleansUp(t *testing.T) {
 	dir := t.TempDir()
 	broken := brokenDBConfig(t, dir)
 	host := servedHost(t, false)
-	shutdown := core.ShutdownContext
+	shutdown := core.Shutdown()
 	if err := host.Start(context.Background(), broken, dir, "broken.yaml"); err == nil {
 		t.Fatal("the broken config started")
 	}
 	if sqlDB, err := core.DB.DB(); err != nil || sqlDB.Ping() == nil {
 		t.Error("the database is still open")
 	}
-	if core.ShutdownContext != shutdown {
+	if core.Shutdown() != shutdown {
 		t.Error("the shutdown context of the failed start is still in place")
 	}
 	if host.Run() != nil {

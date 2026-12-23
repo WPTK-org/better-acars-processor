@@ -147,7 +147,7 @@ func (a AppriseReceiver) Send(_ *core.Store, d core.Delivery) (string, error) {
 	}
 	// The server's paths end in a slash.
 	address = address.JoinPath("notify", a.ConfigKey, "/") // #nosec G125 -- loading the config checks ConfigKey against appriseKey
-	req, err := core.NewRequest("POST", address.String(), &body)
+	req, err := core.NewRequestFor(d.Ref, "POST", address.String(), &body)
 	if err != nil {
 		return "", err
 	}
@@ -157,7 +157,6 @@ func (a AppriseReceiver) Send(_ *core.Store, d core.Delivery) (string, error) {
 	}
 	log.Debug(core.Content("%s: calling receiver", a.Name()))
 	_, _, status, err := core.DoRequestStatus(req, core.ReplyLimit)
-	d.Ref.NoteStatus(status)
 	// What Apprise API before 2.4 says when nothing was notified.
 	if err == nil && status == http.StatusNoContent {
 		err = errors.New("the Apprise server notified nothing (status 204): check ConfigKey, Tag and URLs")

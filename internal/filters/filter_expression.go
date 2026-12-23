@@ -21,13 +21,13 @@ type expressionEnv struct {
 func expressionValues(m core.APMessage) expressionEnv {
 	text := func(name string) string { return core.GetAPMessageCommonFieldAsString(m, name) }
 	number := func(name string) float64 {
-		if f, ok := core.ToFloat(m[core.ACARSProcessorPrefix+name]); ok && !unreported(name, f) {
+		if f, ok := core.ToFloat(m[core.ACARSProcessorPrefix+name]); ok {
 			return f
 		}
 		return math.NaN()
 	}
 	emergency, _ := EmergencyStatus(m)
-	frequency := frequencyMHz(m)
+	frequency := core.FrequencyMHz(m)
 	if frequency == 0 {
 		frequency = math.NaN()
 	}

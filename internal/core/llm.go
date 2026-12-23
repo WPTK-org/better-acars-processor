@@ -440,7 +440,7 @@ func (st *llmState) Call(e LLMEndpoint, body []byte, maxTokens int) (string, err
 		return "", fmt.Errorf("%w: the message has waited more than %s since it arrived", ErrNotAsked, timeout)
 	}
 	// Covers the wait for a turn too.
-	ctx, cancel := context.WithTimeout(ShutdownContext, timeout)
+	ctx, cancel := context.WithTimeout(Shutdown(), timeout)
 	defer cancel()
 
 	breaker := st.Breaker(e.baseURL() + "\n" + e.Model)
@@ -499,7 +499,7 @@ func (st *llmState) Call(e LLMEndpoint, body []byte, maxTokens int) (string, err
 	// A message can bring these on by itself, so hostile ones must not stop
 	// the calls for the others.
 	case contentCaused(err):
-	case ShutdownContext.Err() == nil:
+	case Shutdown().Err() == nil:
 		breaker.Failed(retryAfter)
 	}
 	return reply, err

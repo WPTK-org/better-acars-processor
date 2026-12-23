@@ -90,7 +90,7 @@ func (d *dataset[T]) Read(path string) (*T, error) {
 // StartDataset loads the copy on disk, if there is one, and keeps it fresh until
 // Close. It returns at once.
 func StartDataset[T any](source DatasetSource, parse func(string) (*T, error)) *dataset[T] {
-	ctx, cancel := context.WithCancel(core.ShutdownContext) //nolint:gosec // Close calls it
+	ctx, cancel := context.WithCancel(core.Shutdown()) //nolint:gosec // Close calls it
 	d := &dataset[T]{DatasetSource: source, parse: parse, cancel: cancel, Done: make(chan struct{})}
 	if source.File == "" {
 		// Another address is other data, which must not be taken for this.
