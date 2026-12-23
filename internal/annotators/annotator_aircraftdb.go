@@ -32,7 +32,7 @@ type AircraftDBAnnotator struct {
 	// Also add the owner or operator, which can be a person's name.
 	IncludeOwner bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Another address of the file, such as a copy of yours, over https.
-	URL string `json:",omitempty"`
+	URL string `json:",omitempty" secret:"true"`
 	// Only provide these fields to future steps.
 	SelectedFields []string
 }

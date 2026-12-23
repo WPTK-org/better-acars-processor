@@ -27,7 +27,7 @@ type BlueskyReceiver struct {
 	// The account's handle.
 	Identifier string `jsonschema:"required" default:"yourname.bsky.social"`
 	// An app password, made in the account's settings. Not the account's password.
-	AppPassword string `jsonschema:"required" default:"abcd-efgh-ijkl-mnop"`
+	AppPassword string `jsonschema:"required" default:"abcd-efgh-ijkl-mnop" secret:"true"`
 	// Go template for the post, which is cut at 300 characters. Links in it are not made clickable. Unset sends the tail code and the text.
 	PostGoTemplate string `json:",omitempty" default:"New message from aircraft! Message is: {{ index . \"ACARSProcessor.MessageText\" }}"`
 }
