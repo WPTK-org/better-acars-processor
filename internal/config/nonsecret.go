@@ -42,7 +42,6 @@ var nonSecret = lines(`
 	core.ACARSProcessorSettings.AllowedPrivateAddresses
 	core.ACARSProcessorSettings.LogFormat
 	core.ACARSProcessorSettings.LogLevel
-	core.ACARSProcessorSettings.ReferenceDataDirectory
 	core.ACARSProcessorSettings.Timezone
 	core.AdditionalConnectionConfig.Tag
 	core.HTTPServerConfig.Address

@@ -262,7 +262,8 @@
         "ReferenceDataDirectory": {
           "type": "string",
           "description": "The folder where reference data that is downloaded is kept, such as the aircraft database. A relative path starts at the config file's folder, so in the container it is on the data volume. Unset means reference-data.",
-          "default": "reference-data"
+          "default": "reference-data",
+          "x-path": true
         },
         "LogFormat": {
           "type": "string",
@@ -2721,7 +2722,7 @@
       "properties": {
         "Address": {
           "type": "string",
-          "description": "Deprecated: the address is set with -listen or ACARS_PROCESSOR_LISTEN instead.",
+          "description": "Deprecated: start the program with -listen or ACARS_PROCESSOR_LISTEN instead; this is used only when neither is given, and it warns. Unset means 127.0.0.1:15580.",
           "examples": [
             "127.0.0.1:8080"
           ],

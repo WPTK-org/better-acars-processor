@@ -40,7 +40,7 @@ func (h *Host) serveConfig(w http.ResponseWriter, _ *http.Request) {
 			"rev":       rev,
 			"file":      view.File,
 			"effective": view.Effective,
-			"yaml":      map[string]any{"document": view.Document, "steps": view.Steps},
+			"yaml":      map[string]any{"steps": view.Steps},
 			"steps":     steps,
 		},
 		"draft":    draft,

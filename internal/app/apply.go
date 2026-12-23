@@ -16,6 +16,7 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
+	"gopkg.in/yaml.v3"
 )
 
 // The jobs that replace the running config: Apply puts the draft in its place,
@@ -474,17 +475,19 @@ const maxDiffLines = 200
 
 // maskedDiff lists what differs between two texts of a config, line by line,
 // each with "- " (only in the first) or "+ " (only in the second). It is made
-// of the masked texts the views show, so it holds no secret.
+// of the masked settings the views show, so it holds no secret.
 func maskedDiff(before, after []byte, dir string) []string {
 	shown := func(data []byte) string {
 		if len(strings.TrimSpace(string(data))) == 0 {
 			return ""
 		}
-		text := config.View(data, dir).Document
-		if text == "" {
+		// The view has no whole-file text, so the masked settings are written out
+		// in a fixed order: the same file always gives the same lines.
+		text, err := yaml.Marshal(config.View(data, dir).File)
+		if err != nil || len(text) == 0 {
 			return "(this text cannot be shown)"
 		}
-		return text
+		return string(text)
 	}
 	return lineDiff(strings.Split(strings.TrimRight(shown(before), "\n"), "\n"), strings.Split(strings.TrimRight(shown(after), "\n"), "\n"), maxDiffLines)
 }
