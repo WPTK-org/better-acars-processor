@@ -27,6 +27,10 @@ All notable changes to this project are recorded here. The format follows
   for Gemini stores the tokens, for a later version to use. `-llm-signout` ends
   a sign-in, and `-llm-test` checks every configured model.
 - A busy or unreachable model service is tried again within `Timeout`.
+- Google Cloud for the LLM modules: `Provider: vertex` and `gemini` sign in with
+  application default credentials, a service account key or workload identity
+  federation (`Auth: adc` and a `Google` block), with Vertex AI's address built
+  from the project and location. See [docs/ai-google.md](ai-google.md).
 - LLM `Provider: anthropic` speaks Anthropic's Messages API, and `API` chooses
   it or chat completions elsewhere. Sign in without a lasting key with `Auth:
   anthropicfederation`, `antcli` (the `ant` CLI's sign-in) or
