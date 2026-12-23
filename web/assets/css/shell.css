@@ -61,3 +61,16 @@ body.a-body { display: flex; flex-direction: column; min-height: 100vh; min-heig
 
 /* The page-wide banner (program not answering, not running) keeps a gap under it only while it holds something. */
 .a-banner:not(:empty) { margin-bottom: var(--s4); }
+
+/* The draft bar's extra lines: why a button is off, what changed on disk, the program's lines after a failed restart. */
+.ui-draftbar-why { flex: 1 1 100%; margin: 0; }
+.ui-draftbar[data-form="desktop"] .ui-draftbar-actions + .ui-draftbar-why { text-align: right; }
+.ui-diff, .ui-draftbar-lines { flex: 1 1 100%; min-width: 0; }
+.ui-diff > summary { display: flex; align-items: center; min-height: var(--s6); cursor: pointer; font-size: var(--fs-dense); line-height: var(--lh-dense); }
+.ui-diff > pre, .ui-draftbar-lines { max-height: calc(var(--s12) * 3); overflow: auto; }
+.ui-review-body h3.ui-bad { display: flex; align-items: center; gap: var(--s1); }
+@media (max-width: 767px) {
+  .ui-draftbar-row { flex-wrap: wrap; }
+  .ui-draftbar-row .ui-draftbar-actions { margin-left: auto; }
+  .ui-draftbar-row .btn, .ui-draftbar-row .ui-problem-link { min-height: var(--touch-h); }
+}

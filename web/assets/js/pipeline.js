@@ -7,6 +7,7 @@
 // rev is the next request's rev. Step ids come from the program: running steps s<k>, steps added in the draft n<k>.
 
 import { ApiError, api } from "./api.js";
+import { heldProblems } from "./draftmodel.js";
 import { newStepValue, same, stepsView } from "./model.js";
 import { ready } from "./shell.js";
 import { loadLabels, conditions } from "./store.js";
@@ -17,6 +18,7 @@ const FLUSH_MS = 400;
 
 const shell = await ready;
 const { store } = shell;
+const bar = shell.draftbar; // the draft bar the shell draws: this page hands it the draft (see attach below)
 const root = shell.content;
 const params = new URLSearchParams(globalThis.location.search);
 
@@ -91,6 +93,7 @@ function flush() {
 function noteDraft(draft) {
   cfg.draft = draft;
   rebuildView();
+  bar.setDraft(draft);
 }
 
 async function post(ops) {
@@ -241,6 +244,7 @@ function onOps(e) {
   const key = pathKey(field.path);
   held.delete(key);
   fieldErrors.delete(key);
+  bar.refresh();
   if (hold) {
     // A secret entered again joins the held change; a new change to the address replaces the held one.
     if (secret) {
@@ -272,6 +276,7 @@ function onInvalid(e) {
   const { field, error } = e.detail;
   e.stopPropagation();
   held.set(pathKey(field.path), error);
+  bar.refresh();
 }
 
 function onRevert(e) {
@@ -279,6 +284,7 @@ function onRevert(e) {
   const f = e.detail.field;
   fieldErrors.delete(pathKey(f.path));
   held.delete(pathKey(f.path));
+  bar.refresh();
   enqueue([{ op: "revert", path: f.path }], { immediate: true });
   flush().then(redrawEditor);
 }
@@ -622,6 +628,7 @@ async function load() {
     if (!schema) schema = await api.schema();
     cfg = await api.config();
     rebuildView();
+    bar.setConfig(cfg);
   } catch (err) {
     if (err && err.status === 401) return;
     const n = notice({ kind: "critical", text: err && err.message ? err.message : "The config could not be read.", action: "Try again" });
@@ -672,7 +679,35 @@ globalThis.addEventListener("pagehide", () => {
   if (pending.size) flush();
 });
 
+/** A problem the bar lists: show its step and put focus in its box, keeping what was typed. */
+function focusProblem(p) {
+  if (!loaded || !p.stepId || !view.byId[p.stepId]) return;
+  if (sel !== p.stepId || (isPhone() && ui.split.getAttribute("data-view") !== "detail")) select(p.stepId, true);
+  if (ui && ui.ed) ui.ed.focusField(p.key);
+}
+
+// The bar sends what is typed before it applies, writes Revert through this page's queue, lists the typed values that are
+// not valid, and has the page read everything again after an Apply, Restore or Reload.
+bar.attach({
+  settle: () => flush(),
+  ops: async (ops) => {
+    await structural(ops);
+    draw();
+  },
+  problems: () => (loaded ? heldProblems(held, view, schema, labels) : []),
+  focus: focusProblem,
+  reload: () => load(),
+});
+
 root.setAttribute("aria-busy", "true");
 root.replaceChildren(h("div", { class: "a-split p-layout" }, h("div", { class: "a-wait a-list" }, skeletonRows(4)), h("div", { class: "a-wait a-detail" }, h("div", { class: "a-panel" }, skeletonText(6)))));
-load();
+// Not before the session is known: a page that is on its way to the login page asks the API for nothing.
+if (store.getState().session === "in") load();
+else {
+  const off = store.subscribe((state) => {
+    if (state.session !== "in") return;
+    off();
+    load();
+  });
+}
 

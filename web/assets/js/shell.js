@@ -6,6 +6,7 @@
 import { loginUrl } from "./api.js";
 import { num } from "./format.js";
 import { announce, h, icon, skeletonRows } from "./ui/core.js";
+import { mountDraftBar } from "./ui/draftbar.js";
 import { conditions, createStore, sourceDown, sourceLabel, sourceUp, sourceWords, topStatus } from "./store.js";
 
 // ---------- Pages ----------
@@ -162,7 +163,7 @@ function pageBanner(c, state, tryNow) {
 
 // ---------- Mounting ----------
 
-export const shell = { store: null, top: null, main: null, content: null, draftDocked: null, draftPhone: null, page: null };
+export const shell = { store: null, top: null, main: null, content: null, draftDocked: null, draftPhone: null, draftbar: null, page: null };
 let resolveReady;
 /** Resolves with the shell once the page is drawn. A page script waits for it, then draws into shell.content. */
 export const ready = new Promise((resolve) => {
@@ -186,7 +187,9 @@ export function mount(page, options = {}) {
   const phone = phoneBar(page);
   const docked = h("div", { class: "a-draftmount", id: "draftbar-docked" });
   document.body.append(docked, phone.bar);
-  Object.assign(shell, { store, top, main, content, draftDocked: docked, draftPhone: phone.draft, page });
+  // The draft bar is drawn on every page; a page that edits the draft attaches to shell.draftbar (ui/draftbar.js).
+  const draftbar = mountDraftBar({ store, docked, phone: phone.draft });
+  Object.assign(shell, { store, top, main, content, draftDocked: docked, draftPhone: phone.draft, draftbar, page });
 
   let wasOffline = false;
   let loginSent = false;
