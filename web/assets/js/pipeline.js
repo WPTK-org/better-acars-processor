@@ -38,7 +38,7 @@ const yamlErrors = new Map(); // step id -> { line, message }
 // id and the setting's place inside the step, so a move, a delete or a revert of another step does not shift them.
 const held = new Map();
 const fieldErrors = new Map();
-const chosen = new Map(); // the Provider or Sign in with of a language model step that a person picked and the draft does not hold yet
+let touched = []; // the settings changed in the editor since it was drawn: a group that holds one of them stays shown
 const showEnabled = new Set(); // step ids whose Enabled switch was shown: it stays while the editor of that step is open
 let pageFailure = null; // a sentence for a read that failed while the page was already drawn
 let staleConfig = false; // another tab's job changed the config while typed values were held or not yet sent: the editor is not drawn again
@@ -49,7 +49,7 @@ const markKey = (step, path) => step + "|" + pathKey(path.slice(2));
 const mark = (map, step, path, text) => map.set(markKey(step, path), { step, rel: path.slice(2), text });
 const unmark = (map, step, path) => map.delete(markKey(step, path));
 const clearStep = (id) => {
-  for (const map of [held, fieldErrors, chosen]) for (const [k, v] of map) if (v.step === id) map.delete(k);
+  for (const map of [held, fieldErrors]) for (const [k, v] of map) if (v.step === id) map.delete(k);
   yamlErrors.delete(id);
   showEnabled.delete(id);
 };
@@ -135,7 +135,6 @@ function noteDraft(draft) {
 /** The draft changed somewhere else: the list and the editor show the new draft, and what was typed is put back in its box. */
 function onConflict() {
   if (!ui) return;
-  for (const [k, v] of chosen) if (v.step === sel) chosen.delete(k); // the new draft is the truth; what was typed comes back from the unsent changes
   if (sel && !view.byId[sel]) {
     sel = view.steps[0] ? view.steps[0].id : "";
     setParams({ step: sel || null });
@@ -159,13 +158,7 @@ function afterWrite(ops) {
   if (!ui) return;
   // The editor is drawn again only for an op that changes which steps there are or what a step is made of. A change to a
   // value (a setting of a step or of its module, an item of a list) never draws it under the cursor.
-  // A change of Provider or Sign in with changes which groups of a language model step are drawn: the editor is drawn again,
-  // with focus kept on the setting that was changed (redrawEditor).
-  const structural = ops.some((op) => STRUCTURAL.includes(op.op) || (Array.isArray(op.path) && choosesGroups(op.path)));
-  for (const op of ops) {
-    const written = Array.isArray(op.path) ? view.steps[op.path[1]] : null;
-    if (written) unmark(chosen, written.id, op.path); // the draft holds it now
-  }
+  const structural = ops.some((op) => STRUCTURAL.includes(op.op));
   const ids = view.steps.map((s) => s.id);
   if (!view.byId[sel] && sel) {
     sel = ids[0] || "";
@@ -211,12 +204,11 @@ function onOps(e) {
     // Only a secret or reference that is kept has to be entered again, and not the one being typed now.
     const stored = moved ? blockSecrets(field).filter((p) => pathKey(p) !== pathKey(field.path)) : [];
     writer.change(ops, { step, secret, field: { path: field.path, sendsto: !!field.sendsto, moved, stored } });
-    if (choosesGroups(field.path)) {
-      // The groups follow what the control shows, also while the change waits (for a secret, or its turn).
-      mark(chosen, step, field.path, ops[0].op === "set" ? ops[0].value : "");
-      redrawEditor();
-    }
+    if (step === sel) touched.push(field.path);
   }
+  // The groups of a language model step follow what Provider and Sign in with show, also while the change waits (for a
+  // secret, or its turn). They are shown or hidden in place: the editor is not drawn again, so no typed text is lost.
+  if (choosesGroups(field.path) && step === sel && ui && ui.ed && selected()) ui.ed.arrange(heldPathsOf(selected()));
   // After the value is queued: a redraw for another tab's job then waits until the value has been written.
   settleStale();
 }
@@ -234,7 +226,6 @@ function onRevert(e) {
   const step = stepOfEvent(e);
   unmark(fieldErrors, step, f.path);
   unmark(held, step, f.path);
-  unmark(chosen, step, f.path);
   bar.refresh();
   // The field counts as reverted once the program has taken the request; a refused one leaves it as it was.
   const settled = typeof e.detail.settled === "function" ? e.detail.settled : () => {};
@@ -378,18 +369,15 @@ function savedModel(step, module) {
   return block && typeof block.Model === "string" ? block.Model : "";
 }
 
-/** The places of the settings of a step that hold a value the draft does not (typed and waiting, held invalid, refused, held for a secret). */
+/**
+ * The places of the settings of a step that hold a value the draft did not hold when its editor was drawn: typed and
+ * waiting, held invalid, refused, held for a secret, or changed in the editor since (touched).
+ */
 function heldPathsOf(step) {
   const paths = [...writer.unsent(step.id).map((op) => op.path), ...writer.heldPaths(step.id)];
   for (const v of [...held.values(), ...fieldErrors.values()]) if (v.step === step.id) paths.push(["Steps", step.index, ...v.rel]);
+  if (step.id === sel) paths.push(...touched);
   return paths;
-}
-
-/** What was picked for Provider and Sign in with on a step and is not in the draft yet: config path as JSON -> value. */
-function chosenOf(step) {
-  const out = {};
-  for (const v of chosen.values()) if (v.step === step.id) out[pathKey(["Steps", step.index, ...v.rel])] = v.text;
-  return out;
 }
 
 function redrawEditor() {
@@ -399,6 +387,7 @@ function redrawEditor() {
     return;
   }
   stale = false;
+  touched = []; // the editor is drawn from the draft: what it holds is in the fields again
   // Focus inside a setting is put back on the same setting once the editor is drawn again.
   const active = document.activeElement;
   const holder = active && ui.panel.contains(active) && active.closest ? active.closest("[data-path]") : null;
@@ -425,7 +414,6 @@ function redrawEditor() {
     extra: llmHook().extra,
     arrange: llmHook().arrange,
     heldPaths: heldPathsOf(step),
-    chosen: chosenOf(step),
   });
   ui.ed = ed;
   ui.panel.replaceChildren(ed);
@@ -435,6 +423,7 @@ function redrawEditor() {
     const w = ed.fieldFor(op.path);
     if (w && w.preset) w.preset(op.value);
   }
+  ed.arrange(heldPathsOf(step)); // a Provider or Sign in with that was put back in its box chooses the groups
   const asked = writer.heldPaths(step.id);
   const demanded = asked.filter((p) => ed.fieldFor(p) && ed.fieldFor(p).demand);
   demanded.forEach((p) => ed.fieldFor(p).demand());

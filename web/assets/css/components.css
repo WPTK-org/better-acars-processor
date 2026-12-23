@@ -480,6 +480,7 @@ dialog.ui-review[open] { display: flex; }
 .ui-settings :is(.input, .select, .textarea):disabled { color: var(--text); border-style: dashed; border-color: var(--muted); }
 /* A field's hint is always in the DOM (a dependent field can change it) and hidden while it has no text. */
 .ui-field > .hint[hidden] { display: none; }
+.ui-field[hidden] { display: none; }
 /* Sub-sections of a group (ACARS, VDL2, More sources, Receivers): a heading, then fields. No card, no box. */
 .ui-set-sub { display: grid; gap: var(--s4); min-width: 0; }
 .ui-set-sub + .ui-set-sub, .ui-set-sub + .ui-field, .ui-field + .ui-set-sub { padding-top: var(--s4); border-top: 1px solid var(--border); }

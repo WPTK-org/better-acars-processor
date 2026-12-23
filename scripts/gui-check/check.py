@@ -3425,6 +3425,38 @@ def check_llm(h):
             page.wait_for_timeout(300)
             h.check(area, "a press on the off Sign in starts no sign-in", not [k for k, _ in fake.sent if k == "start"] and page.locator("dialog.ui-llm-dialog").count() == 0)
             h.shot(page, "llm-read-only")
+        # Editing goes off while the sign-in dialog is open: a sign-in writes the token file, so Finish sends nothing and the
+        # dialog says why, in the bar's words.
+        with other.context() as (ctx, watch):
+            page = ctx.new_page()
+            fake.signed.clear()
+            fake.pending.clear()
+            fake.install(page)
+            fake.sent.clear()
+            page.route("**/api/events*", lambda route: route.abort())  # the status is then read in turns, so the made-up one arrives
+            page.goto(other.base + "/pipeline")
+            page.locator(".ui-steps .ui-step").first.wait_for()
+            open_llm_step(page, False, 2)
+            sign_in = page.locator(".ui-llm-row:visible").get_by_role("button", name="Sign in")
+            sign_in.wait_for()
+            poll(lambda: not sign_in.is_disabled(), 8)
+            sign_in.click()
+            dlg = page.locator("dialog.ui-llm-dialog")
+            dlg.wait_for()
+
+            def turned_off(route):
+                body = route.fetch().json()
+                body["readOnly"] = {"reason": "made up for this check"}
+                route.fulfill(json=body)
+
+            page.route("**/api/status", turned_off)
+            h.check(area, "editing went off while the sign-in dialog was open", poll(lambda: "Editing is off" in page.locator(".ui-editor").inner_text(), 40))
+            dlg.locator("input").fill("made-up-code")
+            dlg.get_by_role("button", name="Finish").click()
+            page.wait_for_timeout(400)
+            told = dlg.locator(".ui-llm-err").inner_text().strip()
+            h.check(area, "Finish then sends nothing and the dialog says editing is off, in the bar's words", told == "Editing is off: made up for this check." and not [k for k, _ in fake.sent if k == "finish"], told + " | " + str([k for k, _ in fake.sent]))
+            h.shot(page, "llm-dialog-read-only")
         # The form's order and which groups are drawn: a program of its own, because the draft changes here.
         forms = second_harness(h, "llm-form", model.config(), listening=False)
         try:
@@ -3477,7 +3509,8 @@ def provider_box(page):
 
 
 def groups_drawn(page):
-    return sorted(page.evaluate("[...document.querySelectorAll('.ui-editor fieldset.ui-group')].map((g) => g.getAttribute('data-key'))"))
+    # A group that does not apply is in the page and hidden: it takes no room and no focus, and is shown without a new draw.
+    return sorted(page.evaluate("[...document.querySelectorAll('.ui-editor fieldset.ui-group:not([hidden])')].map((g) => g.getAttribute('data-key'))"))
 
 
 def check_llm_form(h, forms, area):
@@ -3518,9 +3551,20 @@ def check_llm_form(h, forms, area):
         h.check(area, "the line about the other providers is under the last drawn group", page.evaluate("(() => { const n = document.querySelector('.ui-others'); const g = document.querySelector('.ui-editor fieldset.ui-group[data-key=Azure]'); return !!n && !!g && g.nextElementSibling === n; })()"))
         h.check(area, "no control loses its label or its description with the Azure group drawn", page.evaluate(UNNAMED_JS) == [], str(page.evaluate(UNNAMED_JS)))
         h.audit(area, page, watch, "language model form with the Azure group", False)
+        # Text that is not valid is held in its box with its sentence. A change of Provider shows and hides groups in place,
+        # so the text and the sentence are still there afterwards: the form is not drawn again.
+        temperature = page.get_by_label("Temperature", exact=True)
+        temperature.fill("abc")
+        temperature.blur()
+        said_under = "(el) => { const f = el.closest('.ui-field'); const e = f && f.querySelector('.field-error'); return e ? e.textContent.trim() : ''; }"
+        before = temperature.evaluate(said_under)
+        h.check(area, "text that is no number is held in its box with a sentence", temperature.input_value() == "abc" and before != "", before)
         box.select_option("")
         poll(lambda: groups_drawn(page) == [], 8)
         h.check(area, "choosing no Provider again takes the group away", groups_drawn(page) == [], str(groups_drawn(page)))
+        h.check(area, "the text that is no number, and its sentence, are still there after the Provider changed", temperature.input_value() == "abc" and temperature.evaluate(said_under) == before, f"{temperature.input_value()!r}, {temperature.evaluate(said_under)!r}")
+        temperature.fill("")
+        temperature.blur()
         # A setting made through the YAML view is never hidden: the AWS group stays while Azure is chosen. This is the annotator
         # step, which has no stored address that a change of its provider would ask to enter again.
         open_llm_step(page, False, 2)
@@ -3539,9 +3583,41 @@ def check_llm_form(h, forms, area):
         poll(lambda: groups_drawn(page) == ["AWS", "SignIn"], 8)
         banner = page.locator(".p-banner").inner_text() if page.locator(".p-banner").count() else ""
         h.check(area, "a group that holds a value is drawn although its provider is not chosen", groups_drawn(page) == ["AWS", "SignIn"], f"{groups_drawn(page)} {banner!r} {written!r}")
+        # The Provider change is held on its way to the program, to see what the page does until it lands and when it lands.
+        # (On this step the change goes out at once: the first step has an address that would be asked for again.)
+        waiting = []
+
+        def hold_first(route):
+            if not waiting:
+                waiting.append(route)
+            else:
+                route.continue_()
+
+        page.route("**/api/draft/ops", hold_first)
         provider_box(page).select_option("azure")
         page.locator(".ui-editor fieldset.ui-group[data-key='Azure']").wait_for(timeout=8000)
         h.check(area, "choosing Azure then draws Azure and the AWS group stays", groups_drawn(page) == ["AWS", "Azure", "SignIn"], str(groups_drawn(page)))
+        for _ in range(80):
+            if waiting:
+                break
+            page.wait_for_timeout(100)
+        h.check(area, "the groups were shown before the Provider change was saved", len(waiting) == 1)
+        # What is typed while the change is on its way stays in its box, with the cursor, when the change lands: a Provider
+        # change is a value like any other and does not draw the form again.
+        temperature = page.get_by_label("Temperature", exact=True)
+        temperature.focus()
+        temperature.type("0.5")
+        if waiting:
+            with page.expect_response(lambda r: "/api/draft/ops" in r.url) as landed:
+                waiting[0].continue_()
+            h.check(area, "the Provider change was saved", landed.value.status == 200, str(landed.value.status))
+        page.unroute("**/api/draft/ops", hold_first)
+        page.wait_for_timeout(500)
+        at = page.evaluate("(document.activeElement.closest('[data-path]') || {getAttribute: () => ''}).getAttribute('data-path')")
+        h.check(area, "what was typed while the Provider change was on its way is still in its box, with the cursor", temperature.input_value() == "0.5" and at == '["Steps",1,"Annotate","LLM","Temperature"]', f"{temperature.input_value()!r} at {at}")
+        h.check(area, "and the groups are as they were", groups_drawn(page) == ["AWS", "Azure", "SignIn"], str(groups_drawn(page)))
+        temperature.fill("")
+        temperature.blur()
         h.check(area, "no control loses its label or its description with both groups drawn", page.evaluate(UNNAMED_JS) == [], str(page.evaluate(UNNAMED_JS)))
         h.check(area, "no console error", not own_errors(watch.console), "; ".join(own_errors(watch.console)[:3]))
     # What the draft holds now (Azure chosen, an AWS setting) is drawn on a phone too.

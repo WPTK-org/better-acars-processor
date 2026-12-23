@@ -274,9 +274,9 @@ export function holdsValue(f, heldPaths) {
  * The fields of a language model block that the form draws, and where the line about the other providers goes.
  * fields are the block's fields in the form's order, groups the table of labels.llm.groups. A group is drawn when it applies
  * to the chosen Provider and Sign in with, or when anything in it holds a value (nothing that is set is ever hidden). A
- * group the table has no rule for is drawn: what is not known is not hidden. chosen holds the Provider or Sign in with a person
- * picked that the draft does not hold yet, by config path as JSON ({ '["Steps",0,"Filter","LLM","Provider"]': "azure" }): the
- * groups follow what the person sees in the control. Returns { fields, note } where note is
+ * group the table has no rule for is drawn: what is not known is not hidden. chosen holds what the controls of Provider and
+ * Sign in with show, by config path as JSON ({ '["Steps",0,"Filter","LLM","Provider"]': "azure" }), which may not be in the
+ * draft yet: the groups follow what the person sees in the control. Returns { fields, note } where note is
  * { at } (the index in `fields` to put the line at, after the last drawn group) or null when no group was left out.
  */
 export function drawnFields(fields, groups, heldPaths, chosen) {

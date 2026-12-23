@@ -304,7 +304,7 @@ export function createLLM(o) {
       }
       const pending = reopenable(entry, Date.now());
       if (pending) {
-        dialog(entry.provider, pending, btn, { reopened: true, done: afterFinish, module: opts.module });
+        dialog(entry.provider, pending, btn, { reopened: true, done: afterFinish, module: opts.module, readOnly });
         return;
       }
       busy = "in"; // a pending sign-in that has run out is not reopened: a new one is started
@@ -313,7 +313,7 @@ export function createLLM(o) {
         const reply = await api.llmSigninStart(entry.provider);
         busy = "";
         render();
-        dialog(entry.provider, reply, btn, { done: afterFinish, module: opts.module });
+        dialog(entry.provider, reply, btn, { done: afterFinish, module: opts.module, readOnly });
       } catch (err) {
         busy = "";
         render();
@@ -415,8 +415,16 @@ export function createLLM(o) {
     /** What takes the focus after the dialog is drawn: the link to the sign-in page, or the box when there is none. */
     const firstTarget = (parts) => (parts.link ? parts.stepOne.querySelector("a") : input);
 
+    // Editing can go off while the dialog is open. A sign-in writes the token file, so nothing is sent then: the dialog
+    // says why, in the bar's words.
+    const off = () => (opts.readOnly ? opts.readOnly() : "");
+
     async function restart(btn) {
       if (restarting) return;
+      if (off()) {
+        showFail({ text: off(), again: false });
+        return;
+      }
       restarting = true;
       btn.disabled = true;
       btn.setAttribute("aria-busy", "true");
@@ -487,6 +495,10 @@ export function createLLM(o) {
         const text = input.value.trim();
         err.replaceChildren();
         input.removeAttribute("aria-invalid");
+        if (off()) {
+          fail({ text: off() });
+          return;
+        }
         if (!text) {
           fail({ text: s.errors.bad_input });
           input.focus();
@@ -536,12 +548,12 @@ export function createLLM(o) {
     },
     /**
      * The form's choice of what to draw for a language model block: { fields, note } (see drawnFields in llmmodel.js), where
-     * note is { at, text }. Other blocks are drawn whole. heldPaths are the settings of the step that hold a typed value, chosen the
-     * Provider and Sign in with a person picked that the draft does not hold yet.
+     * note is { at, text }. Other blocks are drawn whole. heldPaths are the settings of the step that hold a typed value, showing
+     * what the block's controls show now (config path as JSON -> value): the groups follow what the person sees, saved or not.
      */
-    arrange(block, fields, heldPaths, chosen) {
+    arrange(block, fields, heldPaths, showing) {
       if (block.module !== "LLM") return { fields, note: null };
-      const drawn = drawnFields(fields, words.groups, heldPaths, chosen);
+      const drawn = drawnFields(fields, words.groups, heldPaths, showing);
       return { fields: drawn.fields, note: drawn.note ? { at: drawn.note.at, text: words.otherGroups } : null };
     },
   };

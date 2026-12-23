@@ -127,10 +127,10 @@ export function yamlDiff(a, b) {
 
 /**
  * The editor of one step. o: { schema, labels, mode, total, disabled (a write cannot be made now), readonly (reason),
- * held(f) (a typed value not yet valid), extra(f, el, opts) and arrange(block, fields, heldPaths) (the language model controls of
- * ui/llm.js), heldPaths (the places of typed settings the draft does not hold), chosen (what was picked for them: path as JSON -> value), keepEnabled (the Enabled switch is shown although the file does not turn it off),
- * yamlError {line, message} }.
- * The element has fieldFor(path), demand(path) and focusField(key), for the page.
+ * held(f) (a typed value not yet valid), extra(f, el, opts) and arrange(block, fields, heldPaths, showing) (the language model
+ * controls of ui/llm.js), heldPaths (the places of typed settings the draft does not hold), keepEnabled (the Enabled switch is shown
+ * although the file does not turn it off), yamlError {line, message} }.
+ * The element has fieldFor(path), demand(path), focusField(key) and arrange(heldPaths), for the page.
  */
 export function editor(step, o) {
   const { schema, labels } = o;
@@ -142,6 +142,7 @@ export function editor(step, o) {
   const disabled = !!(o.disabled || o.readonly);
   const stepPath = ["Steps", step.index];
 
+  const arranged = []; // the blocks whose fields the page chooses from: { block, fields, els, note }
   const register = (wrap, f) => wraps.set(pathKey(f.path), wrap);
   const sibling = (f) => (name_) => {
     const w = wraps.get(pathKey([...f.path.slice(0, -1), name_]));
@@ -273,10 +274,11 @@ export function editor(step, o) {
     // Once shown it stays while this editor is drawn again (o.keepEnabled): the person's focus may be on it.
     const unhide = (obj && obj.Enabled === false) || o.keepEnabled ? ["Enabled"] : [];
     const fields = fieldsFor({ schema, labels, def: block.def, prefix: block.defName, path: [...stepPath, ...block.path], file: obj, effective: eff || def, running, hasRunning: !!step.runningFile, only: null, hide: [], unhide, moduleKey: block.key });
-    // The page may leave out groups of settings that do nothing for what was chosen (arrange), and says so in one line.
-    const shown = o.arrange ? o.arrange(block, fields, o.heldPaths || [], o.chosen || {}) : { fields, note: null };
-    const out = shown.fields.map(draw);
-    if (shown.note) out.splice(shown.note.at, 0, h("p", { class: "muted ui-others" }, shown.note.text));
+    // Every field is drawn. The page may leave out groups of settings that do nothing for what was chosen (o.arrange): those
+    // are hidden, not left undrawn, so another choice shows them without the form being drawn again (arrangeAll).
+    const els = fields.map(draw);
+    const out = [...els];
+    if (o.arrange) arranged.push({ block, fields, els, note: null });
     if (block.kind === "Filter") {
       const extra = filterStepFields([...stepPath, "Filter"], step.file.Filter || {}, ["SkipRemainingFilters", "SelectedFields"]);
       if (extra.length && !step.blocks.some((b) => b.key === "Filter.Builtin") && step.blocks.filter((b) => b.kind === "Filter")[0] === block) {
@@ -344,9 +346,39 @@ export function editor(step, o) {
     return box;
   }
 
+  /**
+   * Shows the fields the page chooses for what the controls show now, and hides the rest, with the page's one line about
+   * what was left out. Nothing is drawn again: a box keeps what was typed in it, and focus stays where it is. heldPaths are
+   * the places of the settings that hold a value the draft did not hold when this editor was drawn.
+   */
+  function arrangeAll(heldPaths) {
+    for (const a of arranged) {
+      const showing = {}; // config path as JSON -> what its control shows, saved or not
+      for (const f of a.fields) {
+        const w = wraps.get(pathKey(f.path));
+        const v = w && w.current ? w.current() : undefined;
+        if (typeof v === "string") showing[pathKey(f.path)] = v;
+      }
+      const shown = o.arrange(a.block, a.fields, heldPaths || [], showing);
+      a.fields.forEach((f, i) => {
+        a.els[i].hidden = !shown.fields.includes(f);
+      });
+      if (a.note) a.note.remove();
+      a.note = null;
+      if (!shown.note || !a.els.length) continue;
+      a.note = h("p", { class: "muted ui-others" }, shown.note.text);
+      // The line goes after the field it follows in the page's list, or before the first field.
+      const before = shown.fields[shown.note.at - 1];
+      if (before) a.els[a.fields.indexOf(before)].after(a.note);
+      else a.els[0].before(a.note);
+    }
+  }
+
   body.replaceChildren(o.mode === "yaml" ? yamlView() : formView());
   runSyncs();
+  arrangeAll(o.heldPaths);
 
+  sec.arrange = arrangeAll;
   sec.fieldFor = (path) => wraps.get(pathKey(path)) || null;
   sec.wraps = wraps;
   sec.focusField = (path) => {
