@@ -1275,9 +1275,12 @@ def check_apply(h):
                 h.check(area, "the held value is still in its box, marked, while the notice shows", until(page, "document.querySelectorAll('.ui-editor').length === 1 && !!document.querySelector('.ui-editor input[aria-invalid=true]')", 5000))
                 box.fill(original_text)
                 box.blur()
-                until(page, "document.querySelectorAll('.p-notes .notice').length === 0", 6000)
-                h.check(area, "clearing the held value takes the notice away by itself and draws the editor from the new config",
-                        page.locator(".p-notes .notice").count() == 0 and page.get_by_label("Text at least (characters)", exact=True).input_value() == original_text and page.locator(".ui-step").count() == wanted + 2,
+                # The value was made in an editor drawn before the other tab's Apply: it is not sent (its step may be another
+                # step now), the page says so, and the editor is drawn from the new config.
+                said = appears(in_main(page, "The running config changed, so this was not saved: Text at least (characters) in step 1."), 8000)
+                until(page, "document.querySelectorAll('.ui-step').length === %d" % (wanted + 2), 6000)
+                h.check(area, "clearing the held value after another tab's Apply is not sent: the page says the running config changed and draws the editor from the new config",
+                        said and page.get_by_label("Text at least (characters)", exact=True).input_value() == original_text and page.locator(".ui-step").count() == wanted + 2,
                         page.locator(".p-notes").inner_text() + " | " + str(page.locator(".ui-step").count()))
 
                 # The same, and the held value is corrected to another valid one: it is queued before the editor is drawn
@@ -1306,13 +1309,13 @@ def check_apply(h):
                 }""")
                 box.fill(typed)
                 box.blur()
-                until(page, "document.querySelectorAll('.p-notes .notice').length === 0", 8000)
+                said = appears(in_main(page, "The running config changed, so this was not saved: Text at least (characters) in step 1."), 8000)
                 at_send = page.evaluate("window.__boxAtSend")
-                h.check(area, "the corrected value is still in its box when it is sent: the editor is not drawn again first", at_send == [typed], str(at_send))
-                written = poll(lambda: ('"MinTextLength": %s' % typed) in json.dumps((ctx.request.get(other.base + "/api/config").json().get("draft") or {}).get("file", {})), 8)
-                h.check(area, "a held value corrected to another valid one after another tab's Apply is written, and the editor shows what was typed",
-                        status in (200, 202) and told and written and page.get_by_label("Text at least (characters)", exact=True).input_value() == typed and page.locator(".p-notes .notice").count() == 0,
-                        "apply %s, notice %s, written %s, box %s" % (status, told, written, page.get_by_label("Text at least (characters)", exact=True).input_value()))
+                h.check(area, "a value corrected after another tab's Apply is not sent at all: it was made under the config that was running before", at_send == [], str(at_send))
+                written = poll(lambda: ('"MinTextLength": %s' % typed) in json.dumps((ctx.request.get(other.base + "/api/config").json().get("draft") or {}).get("file", {})), 3)
+                h.check(area, "and it is in no draft, the page says so, and the editor shows the new config",
+                        status in (200, 202) and told and said and not written and page.get_by_label("Text at least (characters)", exact=True).input_value() == original_text,
+                        "apply %s, notice %s, said %s, written %s, box %s" % (status, told, said, written, page.get_by_label("Text at least (characters)", exact=True).input_value()))
 
                 # Focus in a field stays there when another tab's draft arrives.
                 page.get_by_label("Text at least (characters)", exact=True).focus()
@@ -1591,6 +1594,8 @@ def pipeline_keys(h, size):
             box = page.get_by_label("Webhook address", exact=True)
             box.fill("${MADE_UP_VAR}")
             box.blur()
+            # The refusal asks for the password (the dialog's own check is check_password); cancelled, it stands under the box.
+            ok("a refused reference opens the password dialog, and Escape cancels it", appears(page.locator("dialog.ui-password"), 6000) and page.keyboard.press("Escape") is None)
             error = page.locator(".ui-editor .field-error")
             shown = appears(error, 6000)
             text = error.first.inner_text() if shown else ""
