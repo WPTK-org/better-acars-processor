@@ -88,7 +88,7 @@ const config = {
   draft: { rev: "d1", file: { Steps: [{ Filter: { Builtin: { MinTextLength: 20 } } }, { Send: { Webhook: { URL: "http://x.test" } } }] }, effective: null, yaml: { steps: ["a", "b"] }, steps: [{ id: "s1", runningId: "s1", state: "changed" }, { id: "s2", runningId: "s2", state: "same" }], deletedSteps: [] },
   defaults: {},
 };
-const row = (stepId, title) => ({ stepId, kind: "filter", module: "BuiltinFilter", title, result: "passed", markKey: "passed", ms: 1, notes: [], label: "", reason: "", fields: [], links: [], receiver: "", tries: [] });
+const row = (stepId, title) => ({ stepId, kind: "filter", module: "BuiltinFilter", title, result: "passed", markKey: "passed", ms: 1, notes: [], label: "", reason: "", fields: [], links: [], tries: [] });
 
 test("a trace row is named as the Pipeline list names its step, on the running and the draft side", () => {
   setStepTables(stepTables(config, { schema, labels }));
@@ -215,6 +215,21 @@ test("a button whose action ends while the group is on is on again", async () =>
   await working(b, "Saving", async () => {}, null, () => false);
   assert.equal(b.disabled, false);
   assert.equal(b.getAttribute("aria-busy"), null);
+});
+
+test("a failed send try reads as the cause's sentence with the program's line under it, and without a cause as before", () => {
+  const send = (tries) => ({ ...row("s2", "Send to webhook"), kind: "send", module: "WebHookReceiver", result: "failed", tries });
+  const at = "2026-12-22T13:14:19Z";
+  const cells = (tries) => {
+    const ol = trace([send(tries)], { which: "running" });
+    return visibleText(ol);
+  };
+  const withCause = cells([{ at, ms: 5, ok: false, status: null, error: "Post: dial tcp 192.0.2.1:9: refused", cause: "The program cannot reach the address. Check it.", retryAfter: 0 }]);
+  assert.ok(withCause.includes("The program cannot reach the address. Check it."), withCause);
+  assert.ok(withCause.indexOf("The program cannot reach the address") < withCause.indexOf("dial tcp"), "the sentence first, the line under it");
+  const without = cells([{ at, ms: 5, ok: false, status: 503, error: "service unavailable", cause: "", retryAfter: 0 }]);
+  assert.ok(without.includes("503 · service unavailable"), without);
+  assert.ok(!without.includes("The program cannot reach"), without);
 });
 
 test("the head of a message gives the signal level to one place, and says the distance is not known when it is not", () => {

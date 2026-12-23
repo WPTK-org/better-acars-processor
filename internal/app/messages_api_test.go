@@ -52,7 +52,7 @@ func TestMessagesShape(t *testing.T) {
 		"messages[].trace[].inverted", "messages[].trace[].unchecked", "messages[].trace[].rescued", "messages[].trace[].skipped",
 		"messages[].trace[].fields", "messages[].trace[].links", "messages[].trace[].receiver",
 		"messages[].trace[].tries", "messages[].trace[].tries[].at", "messages[].trace[].tries[].ms", "messages[].trace[].tries[].ok",
-		"messages[].trace[].tries[].status", "messages[].trace[].tries[].error", "messages[].trace[].tries[].retryAfter",
+		"messages[].trace[].tries[].status", "messages[].trace[].tries[].error", "messages[].trace[].tries[].cause", "messages[].trace[].tries[].retryAfter",
 		// What the draft does with the message, from the preview.
 		"messages[].change", "messages[].draft", "messages[].draft.outcome", "messages[].draft.outcome.state",
 		"messages[].draft.outcome.stepId", "messages[].draft.outcome.option", "messages[].draft.outcome.detail",
@@ -63,7 +63,7 @@ func TestMessagesShape(t *testing.T) {
 		"messages[].draft.trace[].skipped", "messages[].draft.trace[].fields", "messages[].draft.trace[].links",
 		"messages[].draft.trace[].receiver", "messages[].draft.trace[].tries", "messages[].draft.trace[].tries[].at",
 		"messages[].draft.trace[].tries[].ms", "messages[].draft.trace[].tries[].ok", "messages[].draft.trace[].tries[].status",
-		"messages[].draft.trace[].tries[].error", "messages[].draft.trace[].tries[].retryAfter",
+		"messages[].draft.trace[].tries[].error", "messages[].draft.trace[].tries[].cause", "messages[].draft.trace[].tries[].retryAfter",
 	})
 }
 

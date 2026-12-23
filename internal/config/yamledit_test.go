@@ -299,6 +299,19 @@ func TestItemOpsKeepSecrets(t *testing.T) {
 	}
 }
 
+// A page sends back what it was shown, which for an address holds its host: that is the kept marker too, and any other
+// key beside it is not.
+func TestKeptMarkerWithAHostRestoresSecret(t *testing.T) {
+	url := `["Steps",0,"Send","Webhook","URL"]`
+	got := edit(t, twoHeaders, "", nil, `[{"op":"set","path":`+url+`,"value":{"$secret":"set","host":"https://hooks.invalid"}}]`)
+	if !strings.Contains(string(got.Data), "https://hooks.invalid/a") || strings.Contains(string(got.Data), "!kept") || strings.Contains(string(got.Data), "host") {
+		t.Errorf("the address was not kept:\n%s", got.Data)
+	}
+	if err := editErr(t, twoHeaders, `[{"op":"set","path":`+url+`,"value":{"$secret":"set","host":"https://hooks.invalid","path":"/b"}}]`); err == nil {
+		t.Error("a marker with another key was taken as the kept one")
+	}
+}
+
 // {"$secret":"set"} and !kept put back the secret that is there, and only that.
 func TestKeptTagRestoresSecret(t *testing.T) {
 	got := edit(t, twoHeaders, "", nil, `[{"op":"set","path":["Steps",0,"Send","Webhook","Headers",1,"Value"],"value":{"$secret":"set"}}]`)

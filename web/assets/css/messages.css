@@ -26,6 +26,21 @@
 .m-draft { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s2); }
 .m-same { color: var(--muted); font-size: var(--fs-dense); line-height: var(--lh-dense); }
 .m-table td[data-col="label"], .m-table td[data-col="aircraft"] .ui-aircraft > * { white-space: nowrap; }
+/* From 768 px the list sits beside the 440 px panel, so the table has little room. It scrolls in a region of its own, as
+   the Replay rows do, and its columns follow the room that region has, not the window: a message's text and outcome are
+   never cut. The phone has cards and the page scrolls. */
+@media (min-width: 768px) {
+  .m-results { position: relative; container-type: inline-size; --ui-sticky-top: 0px; min-width: 0; max-width: 100%; overflow: auto; max-height: max(24rem, calc(100vh - var(--ui-topbar-h) - var(--ui-bottom-h) - var(--s8))); scroll-padding-top: var(--row-h); }
+  .m-results .ui-table > tbody > tr { scroll-margin-top: 0; }
+  .m-table td[data-col="text"] { min-width: 16ch; }
+  .m-table td[data-col="running"], .m-table td[data-col="draft"] { min-width: 14ch; }
+  /* A long outcome wraps as a sentence with its icon on the first line; "at step 3" stays whole. */
+  .m-table td .mark { white-space: normal; align-items: start; }
+  .m-table td .ui-mark-at { white-space: nowrap; }
+}
+@container (max-width: 759px) {
+  .m-table > thead > tr > th, .m-table > tbody > tr[data-id] > td { padding-inline: var(--s2); }
+}
 @media (max-width: 767px) {
   /* A phone card shows the draft outcome only when it differs from the running one (S10). */
   .ui-cards.m-table td[data-col="draft"]:has(> .m-unchanged) { display: none; }

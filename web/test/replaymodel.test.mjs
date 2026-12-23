@@ -1,10 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { stepsView } from "../assets/js/model.js";
 import {
   CAPPED_WORDS, CHANGES, RECORDING_PATH, byStep, changeCounts, failedWords, initialChange, isRowId, jobState, opRev, progressDone, progressWords, recordingView,
   ranSeconds, recordingOffNote, recordingSetting, recordingWaitsForApply, rowsQuery, sentenceParts, signed, sourceOf, sourceSpan, staleness, startError, stepInfo, turnOnError, turnOnOp,
 } from "../assets/js/replaymodel.js";
+
+const schema = JSON.parse(readFileSync(new URL("../../schema.json", import.meta.url), "utf8"));
+const wordsOf = JSON.parse(readFileSync(new URL("../assets/labels.json", import.meta.url), "utf8"));
 
 // All made up, in the shapes the API sends.
 const totals = (over) => ({
@@ -23,18 +27,28 @@ const draftView = (over) => ({ rev: "D1", file: running.file, steps: running.ste
 const config = (draft) => ({ running, draft: draft === undefined ? draftView() : draft });
 
 test("the totals go to the by-step table by step id, running beside draft, with the change", () => {
-  const labels = JSON.parse(readFileSync(new URL("../assets/labels.json", import.meta.url), "utf8"));
-  const t = byStep(result(), config(), labels);
+  const t = byStep(result(), config(), wordsOf, schema);
   assert.equal(t.hasDraft, true);
   assert.deepEqual(t.rows.map((r) => r.id), ["s1", "s2", "s3", "s4"]);
   const s1 = t.rows[0];
-  assert.equal(s1.title, "Filter conditions");
-  assert.deepEqual(s1.checks, ["Min text length 15"]);
+  assert.equal(s1.title, "Text length at least 15");
+  assert.deepEqual(s1.checks, ["Text at least (characters): 15"]);
   assert.deepEqual([s1.running.n, s1.draft.n, s1.change], [2, 1, -1]);
   assert.equal(t.rows[2].change, 1);
   assert.equal(signed(-1), "\u22121");
   assert.equal(signed(2), "+2");
   assert.equal(signed(0), "0");
+});
+
+test("a step is named as the Pipeline page's list names it, and a check in the form's words", () => {
+  const list = stepsView(config(), { schema, labels: wordsOf, counts: {} });
+  const t = byStep(result(), config(), wordsOf, schema);
+  assert.deepEqual(t.rows.map((r) => r.title), ["s1", "s2", "s3", "s4"].map((id) => list.byId[id].title));
+  assert.deepEqual(t.rows.map((r) => r.title), ["Text length at least 15", "Position from tar1090", "Closer than 50 nm", "Webhook"]);
+  // A boolean is its label, or the label and off; a number is the label and the value as the form writes it.
+  const entry = { Filter: { Builtin: { HasText: true, Invert: false, MinTextLength: 100000 } } };
+  assert.deepEqual(stepInfo(entry, wordsOf, schema).checks, ["Has text", "Invert each condition: off", "Text at least (characters): 100,000"]);
+  assert.equal(stepInfo(entry, wordsOf, schema).checks.some((c) => /Min text length/.test(c)), false);
 });
 
 test("a moved step lines up by its id, and a new or deleted step has one side only", () => {
@@ -44,7 +58,7 @@ test("a moved step lines up by its id, and a new or deleted step has one side on
     deletedSteps: ["s2"],
   });
   const r = result({ draft: totals({ filtered: { s3: 3, s1: 2, n1: 1 }, wouldSend: { Webhook: 4 }, wouldSendTotal: 4 }) });
-  const t = byStep(r, config(moved));
+  const t = byStep(r, config(moved), wordsOf, schema);
   assert.deepEqual(t.rows.map((x) => x.id), ["s3", "s1", "n1", "s4", "s2"]);
   const [s3, s1, n1, , s2] = t.rows;
   assert.deepEqual([s3.running.n, s3.draft.n, s3.change], [1, 3, 2]);
@@ -206,14 +220,13 @@ test("a refused Turn on recording or Run replay is told in plain words", () => {
   assert.equal(startError({ code: "x", message: "A sentence." }), "A sentence.");
 });
 
-test("a step's title is the one the Messages page gives its trace row, and a filter says what it checks", () => {
-  assert.equal(stepInfo(running.file.Steps[1]).title, "Annotate tar1090");
-  assert.equal(stepInfo(running.file.Steps[3]).title, "Send to webhook");
-  assert.equal(stepInfo({ Redact: { Enabled: true } }).title, "Redact");
-  assert.deepEqual(stepInfo(running.file.Steps[2]).checks, ["Below distance nm 50"]);
-  assert.deepEqual(stepInfo(running.file.Steps[3]).checks, [], "only a filter lists what it checks");
-  const labels = { labels: { MinTextLength: "Shortest text" } };
-  assert.deepEqual(stepInfo(running.file.Steps[0], labels).checks, ["Shortest text 15"]);
+test("a step's title is the Pipeline page's, and a filter says what it checks in the form's words; without the schema the kind's title", () => {
+  assert.equal(stepInfo(running.file.Steps[1], wordsOf, schema).title, "Position from tar1090");
+  assert.equal(stepInfo(running.file.Steps[3], wordsOf, schema).title, "Webhook");
+  assert.deepEqual(stepInfo(running.file.Steps[2], wordsOf, schema).checks, ["Closer than (nm): 50"]);
+  assert.deepEqual(stepInfo(running.file.Steps[3], wordsOf, schema).checks, [], "only a filter lists what it checks");
+  assert.equal(stepInfo(running.file.Steps[1], wordsOf).title, "Annotate tar1090");
+  assert.deepEqual(stepInfo(running.file.Steps[0], wordsOf).checks, [], "without the schema nothing is guessed from an option's name");
 });
 
 test("no config read yet is not a change: a current result is not out of date", () => {

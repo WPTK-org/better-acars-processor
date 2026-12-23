@@ -46,6 +46,15 @@
     "tryAgain": "Try again",
     "tryNow": "Try now"
   },
+  "causes": {
+    "unreachable": "The program cannot reach the address. Check the address, and that the service is running.",
+    "refused": "The service refused the key or the sign-in. Enter the key again, or sign in again.",
+    "model": "The service does not know this model. Choose another model.",
+    "timeout": "The service did not answer in time. Try again, or raise the wait.",
+    "signin": "The program is not signed in to this service. Sign in first.",
+    "private": "The program does not send to this address. Choose another address, or allow this one in Settings.",
+    "leaves": "The program does not send message text to this address. Turn on \"Message text may leave this machine\" in this step."
+  },
   "labels": {
     "ACARSConnectionConfig.Host": "Address",
     "ACARSConnectionConfig.Transport": "How messages arrive",
@@ -1917,13 +1926,6 @@
       "busy": "Testing",
       "connected": "Connected.",
       "failed": "The test failed.",
-      "causes": {
-        "unreachable": "The program cannot reach the address of the model. Check the address, and that the service is running.",
-        "refused": "The service refused the key or the sign-in. Enter the key again, or sign in again.",
-        "model": "The service does not know this model. Choose another model.",
-        "timeout": "The service did not answer in time. Try again, or raise the wait.",
-        "notSignedIn": "The program is not signed in to this service. Sign in first."
-      },
       "apply": "Apply first: the test uses the saved config.",
       "offline": "The program is not answering.",
       "wait": "Wait {wait} before testing again.",

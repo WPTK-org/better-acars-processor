@@ -803,7 +803,7 @@ func (e *editor) slot(path []any, create bool) (**yaml.Node, error) {
 func jsonNode(v any) (*yaml.Node, error) {
 	switch v := v.(type) {
 	case map[string]any:
-		if len(v) == 1 && v["$secret"] == "set" {
+		if isKeptValue(v) {
 			return &yaml.Node{Kind: yaml.ScalarNode, Tag: keptTag}, nil
 		}
 		n := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
@@ -1477,7 +1477,7 @@ func (e *editor) servedStep(index int) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	root := maskedRoot(data)
+	root := maskedRoot(data, nil)
 	if root == nil {
 		return "", false
 	}

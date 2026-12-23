@@ -9,7 +9,7 @@
 // Every sentence a person reads comes from labels.json or from the field's own words. Text goes in through
 // textContent only. A control carries its label, its hint, its note and its error in aria-describedby.
 
-import { applyOpIn, isReference, isSecret, lines, mapDiff, pluralOf, rowFields, same, secretBox, trackWrites, valueNote } from "../model.js";
+import { applyOpIn, isReference, isSecret, lines, mapDiff, pluralOf, rowFields, same, secretBox, storedText, trackWrites, valueNote } from "../model.js";
 import { emit, h, icon, uid, vh } from "./core.js";
 import { fill } from "../store.js";
 
@@ -247,7 +247,7 @@ function simpleField(f, o) {
     });
     wrap.stored = () => had && !demanded && input.value === "";
     if (had) {
-      const stateText = h("span", { class: isReference(f.value) ? "ui-key" : null }, isSecret(f.value) ? say(o.labels, "set") : String(f.value));
+      const stateText = h("span", { class: isReference(f.value) ? "ui-key" : null }, isSecret(f.value) ? storedText(f.value, say(o.labels, "set")) : String(f.value));
       const replace = disabled ? null : h("button", { type: "button", class: "btn btn-quiet", "aria-expanded": "false" }, say(o.labels, "replace"), vh(" " + f.label));
       const stored = () => [h("span", { class: "muted" }, say(o.labels, "stored") + " "), stateText, replace];
       const state = h("p", { class: "ui-secret-state" }, stored());

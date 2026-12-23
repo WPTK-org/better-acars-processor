@@ -10,13 +10,13 @@
 import { ApiError, api } from "../api.js";
 import { waitWords } from "../format.js";
 import { DEFAULT_WAIT_SECONDS, SIGNIN_AUTH, blockOf, drawnFields, entryFor, expired, finishNote, modelChoices, modelsRetry, newestOnly, reopenable, safeLink, signinError, signoutNote, splitTime, testAnchor, testError, testGate, testResult } from "../llmmodel.js";
-import { fill } from "../store.js";
+import { fill, loadLabels } from "../store.js";
 import { announce, h, icon, timeEl, uid } from "./core.js";
 
 /**
  * Makes the hook for one page. o: { words (labels.llm), context(index) -> what the page knows about the step drawn at
  * that place: { id, isNew, state, position, answering, rev, readOnly (the bar's sentence while the config cannot be
- * written, else ""), model(module) (the saved model of the step's block) } or null, subscribe(fn) (the page tells fn when
+ * written, else "") } or null, subscribe(fn) (the page tells fn when
  * the program's state changed), labelOf(key) (the label the form shows for a setting, by its schema key), order(blockKey)
  * (labels.order of a block) }. Returns { extra, arrange }, which go in the form's options under those names.
  */
@@ -170,7 +170,8 @@ export function createLLM(o) {
       changed();
       let next = null;
       try {
-        next = testResult(await api.llmTest(c.position, b.module), words, c.model ? c.model(b.module) : "");
+        const [reply, labels] = await Promise.all([api.llmTest(c.position, b.module), loadLabels().catch(() => null)]);
+        next = testResult(reply, words, labels && labels.causes);
         startWait(DEFAULT_WAIT_SECONDS); // the program lets one test through every 10 seconds: say so before it has to refuse
       } catch (err) {
         const e = err instanceof ApiError ? testError(err, words) : { text: t.errors.unreachable, detail: "" };

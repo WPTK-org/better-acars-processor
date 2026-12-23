@@ -125,6 +125,26 @@ func TestLLMTestShowsNoSecret(t *testing.T) {
 	if w.Code != 200 || reply["ok"] != false || !strings.Contains(message, "401") || strings.Contains(w.Body.String(), "canary") {
 		t.Errorf("%d %s", w.Code, w.Body)
 	}
+	if reply["cause"] != core.CauseRefused {
+		t.Errorf("cause %v, want %s: %s", reply["cause"], core.CauseRefused, w.Body)
+	}
+}
+
+// A model that cannot be reached says so in a code, and a model that answers has none.
+func TestLLMTestSaysTheCause(t *testing.T) {
+	dead := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	address := dead.URL
+	dead.Close()
+	e := newLLMWeb(t, llmFilterYAML(address, ""))
+	_, reply, w := e.call("POST", "/api/llm/test", testBlock, e.cookie)
+	if w.Code != 200 || reply["ok"] != false || reply["cause"] != core.CauseUnreachable {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+	good := testutil.FakeModel(t, `{"ok": true}`)
+	e = newLLMWeb(t, llmFilterYAML(good.URL, ""))
+	if _, reply, w := e.call("POST", "/api/llm/test", testBlock, e.cookie); reply["ok"] != true || reply["cause"] != nil {
+		t.Errorf("%s", w.Body)
+	}
 }
 
 func TestLLMTestOneAtATimeAndCapped(t *testing.T) {
