@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
 // plenty is the free space of a disk with room to spare.
@@ -35,7 +36,7 @@ func testRecorder(t *testing.T, capBytes, segBytes int64) (r *recorder, dir stri
 	r.free = plenty
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	r.now = func() time.Time { return now }
-	t.Cleanup(r.close)
+	t.Cleanup(func() { r.close(0) })
 	return r, dir, &now
 }
 
@@ -51,6 +52,7 @@ func names(t *testing.T, dir string) (raw, ann []string) {
 			raw = append(raw, e.Name())
 		case annNameRE.MatchString(e.Name()):
 			ann = append(ann, e.Name())
+		case e.Name() == highWaterName:
 		default:
 			t.Errorf("an unexpected file in the recording folder: %s", e.Name())
 		}
@@ -178,10 +180,11 @@ func TestSidecarHashStable(t *testing.T) {
 func TestSeqContinuesAfterRestart(t *testing.T) {
 	size := int64(len(madeUp(1)) + 1)
 	dir := filepath.Join(t.TempDir(), "recording")
+	defer useDiskFree(plenty)()
 	first := NewLines()
 	first.Configure(dir, 1)
 	for i := 0; i < 5; i++ {
-		if seq := first.Add("test", []byte(madeUp(i))); seq != int64(i+1) {
+		if seq := first.Add([]byte(madeUp(i))); seq != int64(i+1) {
 			t.Fatalf("line %d is numbered %d", i, seq)
 		}
 	}
@@ -189,7 +192,7 @@ func TestSeqContinuesAfterRestart(t *testing.T) {
 	again := NewLines()
 	again.Configure(dir, 1)
 	defer again.Close()
-	if seq := again.Add("test", []byte(madeUp(5))); seq != 6 {
+	if seq := again.Add([]byte(madeUp(5))); seq != 6 {
 		t.Errorf("the first line after a restart is numbered %d, want 6", seq)
 	}
 	if got := again.Status(); got.Lines != 6 || got.Bytes < int(6*size) {
@@ -226,11 +229,11 @@ func TestRecorderPausesLowDisk(t *testing.T) {
 		t.Errorf("not resumed: %q", r.paused())
 	}
 	// Through the Lines the status carries it.
+	defer useDiskFree(func(string) (uint64, error) { return 1, nil })()
 	l := NewLines()
 	l.Configure(filepath.Join(t.TempDir(), "recording"), 1)
 	defer l.Close()
-	l.rec.free = func(string) (uint64, error) { return 1, nil }
-	l.Add("test", []byte(madeUp(1)))
+	l.Add([]byte(madeUp(1)))
 	if s := l.Status(); !s.Enabled || s.Paused == nil || *s.Paused != pausedLowDisk || s.Lines != 0 {
 		t.Errorf("status %+v", s)
 	}
@@ -267,5 +270,243 @@ func TestRecordingFolderSymlinkRefused(t *testing.T) {
 	}
 	if _, _, err := openRecorder(link, 1<<20, 1<<18); err == nil || !strings.Contains(err.Error(), "symbolic link") {
 		t.Errorf("opened a link: %v", err)
+	}
+}
+
+// useDiskFree replaces the reading of the free space, and returns what puts it
+// back, so that a test does not depend on the disk it runs on.
+func useDiskFree(f func(string) (uint64, error)) (restore func()) {
+	old := diskFree
+	diskFree = f
+	return func() { diskFree = old }
+}
+
+// rawLinesOf is the lines of a segment file.
+func rawLinesOf(t *testing.T, dir, name string) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+}
+
+// A segment holds numbers that follow one another: a line that was not recorded
+// (a pause, a failed write, standard input) ends it, and the next line starts
+// another, named by its own number.
+func TestRecorderSegmentsAreContiguous(t *testing.T) {
+	r, dir, clock := testRecorder(t, 10<<20, 1<<20)
+	free := uint64(100 << 30)
+	r.free = func(string) (uint64, error) { return free, nil }
+	for _, seq := range []int64{1, 2} {
+		if !r.record(seq, *clock, []byte(madeUp(int(seq)))) {
+			t.Fatalf("line %d was not recorded", seq)
+		}
+	}
+	// The disk fills with a segment open: lines 3 and 4 are skipped.
+	free = 1 << 20
+	*clock = clock.Add(freeCheckEvery)
+	for _, seq := range []int64{3, 4} {
+		if r.record(seq, *clock, []byte(madeUp(int(seq)))) {
+			t.Fatalf("line %d was recorded on a full disk", seq)
+		}
+	}
+	free = 100 << 30
+	*clock = clock.Add(freeCheckEvery)
+	r.record(5, *clock, []byte(madeUp(5)))
+	// A line that did not come to the recorder (standard input): 6 is missing.
+	r.record(7, *clock, []byte(madeUp(7)))
+	r.record(8, *clock, []byte(madeUp(8)))
+	raw, _ := names(t, dir)
+	if want := []string{rawName(1), rawName(5), rawName(7)}; !slices.Equal(raw, want) {
+		t.Fatalf("segments %v, want %v", raw, want)
+	}
+	for start, want := range map[int64][]string{1: {madeUp(1), madeUp(2)}, 5: {madeUp(5)}, 7: {madeUp(7), madeUp(8)}} {
+		if got := rawLinesOf(t, dir, rawName(start)); !slices.Equal(got, want) {
+			t.Errorf("segment %d: %q", start, got)
+		}
+	}
+	// A line not recorded gets no entry, one that was does.
+	by := Annotations{"M": {Hash: "h", Fields: map[string]any{}}}
+	r.annotate(3, by)
+	r.annotate(6, by)
+	r.annotate(8, by)
+	for start, entries := range map[int64]int{1: 0, 5: 0, 7: 1} {
+		data, _ := os.ReadFile(filepath.Join(dir, annName(start)))
+		if n := strings.Count(string(data), "\n"); n != entries {
+			t.Errorf("sidecar %d has %d entries, want %d", start, n, entries)
+		}
+	}
+}
+
+// A failed write waiting to be retried ends the open segment too.
+func TestRecorderRetryWaitClosesSegment(t *testing.T) {
+	r, dir, clock := testRecorder(t, 10<<20, 1<<20)
+	r.record(1, *clock, []byte(madeUp(1)))
+	r.fail(os.ErrClosed)
+	if r.record(2, *clock, []byte(madeUp(2))) {
+		t.Fatal("recorded while waiting to retry")
+	}
+	*clock = clock.Add(retryEvery)
+	if !r.record(3, *clock, []byte(madeUp(3))) {
+		t.Fatal("not recorded after the wait")
+	}
+	if raw, _ := names(t, dir); !slices.Equal(raw, []string{rawName(1), rawName(3)}) {
+		t.Errorf("segments %v", raw)
+	}
+}
+
+// The numbers go on after lines that were never recorded, across a restart: the
+// ones skipped while paused and the ones from standard input.
+func TestSeqContinuesAfterUnrecordedLines(t *testing.T) {
+	defer useDiskFree(plenty)()
+	dir := filepath.Join(t.TempDir(), "recording")
+	first := NewLines()
+	first.Configure(dir, 1)
+	first.Add([]byte(madeUp(1)))
+	first.Add([]byte(madeUp(2)))
+	first.AddUnrecorded([]byte(madeUp(3)))
+	first.AddUnrecorded([]byte(madeUp(4)))
+	first.Close()
+	again := NewLines()
+	again.Configure(dir, 1)
+	defer again.Close()
+	if seq := again.Add([]byte(madeUp(5))); seq != 5 {
+		t.Errorf("the first line after a restart is numbered %d, want 5", seq)
+	}
+	if raw, _ := names(t, dir); !slices.Equal(raw, []string{rawName(1), rawName(5)}) {
+		t.Errorf("segments %v", raw)
+	}
+}
+
+// A last pair of files with no line in it, left by a process that stopped before
+// writing, is not a segment: the next line makes its own pair under that number,
+// and nothing deletes what is being written.
+func TestRestartWithEmptyLastPair(t *testing.T) {
+	size := int64(len(madeUp(1)) + 1)
+	dir := filepath.Join(t.TempDir(), "recording")
+	first, _, err := openRecorder(dir, 100*size, 10*size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.free = plenty
+	first.record(1, time.Now(), []byte(madeUp(1)))
+	first.record(2, time.Now(), []byte(madeUp(2)))
+	first.close(0)
+	for _, name := range []string{rawName(3), annName(3)} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, next, err := openRecorder(dir, 4*size, 10*size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.free = plenty
+	defer r.close(0)
+	if next != 3 || len(r.segs) != 1 {
+		t.Fatalf("next %d, %d segments", next, len(r.segs))
+	}
+	if raw, ann := names(t, dir); len(raw) != 1 || len(ann) != 1 {
+		t.Errorf("the empty pair is still there: %v %v", raw, ann)
+	}
+	for seq := int64(3); seq <= 6; seq++ {
+		if !r.record(seq, time.Now(), []byte(madeUp(int(seq)))) {
+			t.Fatalf("line %d was not recorded", seq)
+		}
+	}
+	starts := map[int64]int{}
+	for _, s := range r.segs {
+		starts[s.start]++
+	}
+	for start, n := range starts {
+		if n != 1 {
+			t.Errorf("%d segments start at %d", n, start)
+		}
+	}
+	// The open segment is the one that holds the newest lines, on disk too.
+	if got := rawLinesOf(t, dir, rawName(3)); !slices.Equal(got, []string{madeUp(3), madeUp(4), madeUp(5), madeUp(6)}) {
+		t.Errorf("segment 3: %q", got)
+	}
+}
+
+// A segment's name is never reused: a file that is there is not appended to.
+func TestOpenSegmentRefusesExistingFile(t *testing.T) {
+	r, dir, clock := testRecorder(t, 10<<20, 1<<20)
+	if err := os.WriteFile(filepath.Join(dir, rawName(1)), []byte("OTHER\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r.record(1, *clock, []byte(madeUp(1))) {
+		t.Error("recorded into a file that was there")
+	}
+	if got := rawLinesOf(t, dir, rawName(1)); !slices.Equal(got, []string{"OTHER"}) {
+		t.Errorf("the file was changed: %q", got)
+	}
+}
+
+// Pruning removes the recording's own files and nothing else: a folder or a
+// link with a segment's name is left where it is.
+func TestPruneLeavesWhatIsNotAFile(t *testing.T) {
+	size := int64(len(madeUp(1)) + 1)
+	r, dir, clock := testRecorder(t, 3*size, size)
+	for i := 1; i <= 2; i++ {
+		r.record(int64(i), *clock, []byte(madeUp(i)))
+	}
+	r.closeCurrent()
+	// Segment 1 is replaced by a folder, and segment 2 by a link to a file elsewhere.
+	outside := filepath.Join(t.TempDir(), "outside.jsonl")
+	if err := os.WriteFile(outside, []byte("KEEP\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{rawName(1), rawName(2)} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, rawName(1)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linked := os.Symlink(outside, filepath.Join(dir, rawName(2))) == nil
+	for i := 3; i <= 6; i++ {
+		r.record(int64(i), *clock, []byte(madeUp(i)))
+	}
+	if info, err := os.Lstat(filepath.Join(dir, rawName(1))); err != nil || !info.IsDir() {
+		t.Errorf("the folder was removed: %v", err)
+	}
+	if linked {
+		if _, err := os.Lstat(filepath.Join(dir, rawName(2))); err != nil {
+			t.Errorf("the link was removed: %v", err)
+		}
+	}
+	if data, err := os.ReadFile(outside); err != nil || string(data) != "KEEP\n" {
+		t.Errorf("the file outside: %q %v", data, err)
+	}
+	if raw, _ := names(t, dir); len(raw) == 0 {
+		t.Error("nothing recorded")
+	}
+}
+
+// The mark of the numbers is private too.
+func TestHighWaterPrivate(t *testing.T) {
+	r, dir, _ := testRecorder(t, 10<<20, 1<<20)
+	r.close(9)
+	assertPrivate(t, filepath.Join(dir, highWaterName), false)
+	if got := readHighWater(dir); got != 9 {
+		t.Errorf("high-water %d", got)
+	}
+}
+
+// A line that fails or is skipped by an annotator added nothing, and no entry
+// says it did.
+func TestNoteAddedSkipsFailedModules(t *testing.T) {
+	p := &pipeline{ids: []string{"s1"}, hashes: []map[string]string{{"Good": "h1", "Down": "h2", "Off": "h3"}}}
+	rows := []core.TraceRow{
+		{Module: "Good", Result: core.ResultAdded, Fields: [][2]string{{"x", "1"}}},
+		{Module: "Down", Result: core.ResultFailed},
+		{Module: "Off", Result: core.ResultSkipped, Skipped: true},
+	}
+	got := p.noteAdded(nil, 1, rows, core.APMessage{"x": "1"})
+	if len(got) != 1 || got["Good"].Hash != "h1" || got["Good"].Fields["x"] != "1" {
+		t.Errorf("entries %+v", got)
 	}
 }

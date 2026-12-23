@@ -23,4 +23,7 @@ func (h *Host) RawLines() []RawLine { return h.rawLines.Ring() }
 
 // AddRawLine puts a line in the Host's ring as a source would, and returns its
 // number.
-func (h *Host) AddRawLine(source string, line []byte) int64 { return h.rawLines.Add(source, line) }
+func (h *Host) AddRawLine(line []byte) int64 { return h.rawLines.Add(line) }
+
+// AddUnrecordedRawLine puts a line in the Host's ring as standard input does.
+func (h *Host) AddUnrecordedRawLine(line []byte) int64 { return h.rawLines.AddUnrecorded(line) }
