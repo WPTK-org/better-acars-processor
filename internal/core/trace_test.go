@@ -89,6 +89,19 @@ func TestTraceStateFollowsTheRows(t *testing.T) {
 	}
 }
 
+// A lookup that failed does not make a message that was sent Failed; its row keeps the failure.
+func TestFailedAnnotatorDoesNotFailASentMessage(t *testing.T) {
+	trace := core.NewTrace()
+	rows := append([]core.TraceRow{{StepID: "s1", Kind: core.KindAnnotate, Module: "Tar1090Annotator", Result: core.ResultFailed, Detail: "timed out"}}, sendRows()[:1]...)
+	trace.Begin(core.TraceHead{}, rows)
+	(&core.SendRef{T: trace, I: 1}).Result(core.ResultSent, false)
+	trace.EndProcess(time.Millisecond, false)
+	got := trace.Snapshot()
+	if got.State != core.StateSent || got.Rows[0].Result != core.ResultFailed {
+		t.Fatalf("state %q, annotate row %q", got.State, got.Rows[0].Result)
+	}
+}
+
 // What is claimed is the copy that was settled, and an unsettled trace is not claimed.
 func TestSnapshotClaimIsOfTheSettledCopy(t *testing.T) {
 	trace := core.NewTrace()

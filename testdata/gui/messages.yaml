@@ -1,8 +1,9 @@
 # A made-up config for the Messages check in scripts/gui-check/check.py. Everything in it is invented.
-# check.py swaps the ports (and the database lines) before it starts the program, and runs three small web servers of
+# check.py swaps the ports (and the database lines) before it starts the program, and runs two small web servers of
 # its own for the addresses below: an ADS-B list that knows one aircraft, and a webhook that refuses any message whose text
 # holds FAILME. The ADS-B list answers 500 under /second while check.py has that switched on.
 ACARSProcessorSettings:
+__TIMEZONE__
   ACARSHub:
     ACARS:
       Transport: udp-listen

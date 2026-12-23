@@ -11,7 +11,7 @@
 import { fill } from "./store.js";
 
 /** The outcome states the API sends for a record on the Messages page, in the order the filter lists them. */
-export const OUTCOME_STATES = Object.freeze(["sent", "filtered", "failed", "held", "waiting", "finished"]);
+export const OUTCOME_STATES = Object.freeze(["sent", "filtered", "failed", "held", "waiting", "finished", "wouldsend"]);
 
 /** Every state of a trace row the API sends, by kind. The page needs a word and an icon for each (MARKS). */
 export const ROW_RESULTS = Object.freeze({
@@ -80,6 +80,15 @@ export function stepPosition(stepId) {
   return m ? Number(m[1]) : 0;
 }
 
+/**
+ * The step a mark says a record was filtered at, "at step N": the running outcome's own step, and none for a draft
+ * outcome (its step ids are the draft's, and a step that moved no longer sits at that position) or an "n<k>" id.
+ */
+export function filteredAt(out, which) {
+  if (which === "draft" || !out || (out.key !== "filtered" && out.key !== "wouldfilter")) return 0;
+  return stepPosition(out.stepId);
+}
+
 const upperFirst = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
 /** The words of a built-in condition, from labels.json ("BuiltinFilter.<option>"). */
@@ -98,7 +107,7 @@ export function filterReason(row, labels) {
   const tpl = labels && labels.reasons && row.option ? labels.reasons[row.option] : null;
   if (typeof tpl === "string" && tpl) {
     const text = fill(tpl, { detail });
-    if (!/\{\w+\}/.test(text)) return { label: "", reason: upperFirst(text.trim()) };
+    if (!/\{\w+\}/.test(text) && text.trim()) return { label: "", reason: upperFirst(text.trim()) };
   }
   const label = row.option ? labelOf(labels, row.option) || humanize(row.option) : "";
   return { label, reason: upperFirst(detail) };
@@ -266,15 +275,13 @@ export function matches(row, q, outcome) {
   return !needle || [row.tail, row.flight, row.text].some((v) => v && v.toLowerCase().includes(needle));
 }
 
-/** The outcome filter's options: "all" and every state that some row has, in MARKS order, with counts. */
+/** The outcome filter's options: "all" and every state that some row has, with counts. */
 export function outcomeOptions(rows) {
   const count = (k) => (k === "all" ? rows.length : rows.filter((r) => r.outcome.key === k).length);
-  return ["all", ...OUTCOME_STATES].map((key) => ({ key, count: count(key) })).filter((o) => o.key === "all" || o.count > 0);
-}
-
-/** "Last 100 failed or held kept, since <host start>": the count and cap come from the answer. */
-export function keptLine(view) {
-  return "Last " + view.attentionCap + " failed or held kept";
+  const present = rows.map((r) => r.outcome.key);
+  const known = new Set(OUTCOME_STATES);
+  const extra = [...new Set(present)].filter((k) => k && !known.has(k));
+  return ["all", ...OUTCOME_STATES, ...extra].map((key) => ({ key, count: count(key) })).filter((o) => o.key === "all" || o.count > 0);
 }
 
 // =====================================================================================================================

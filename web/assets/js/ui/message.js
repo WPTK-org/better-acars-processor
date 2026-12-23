@@ -2,7 +2,7 @@
 // It draws what model.js made (a record row), and puts every piece of radio text in through textContent.
 
 import { fmtMs } from "../format.js";
-import { differs, uncheckedWords } from "../model.js";
+import { differs, filteredAt, uncheckedWords } from "../model.js";
 import { h, icon, mk, num, plural, tableRoles, timeEl, timeHead, uid, vh } from "./core.js";
 
 /** The tail and the flight, or "No tail". */
@@ -35,8 +35,8 @@ export function outcomeMark(m, which = "running", o = {}) {
   const out = which === "draft" ? (m.draft ? m.draft.outcome : null) : m.outcome;
   if (!out) return mk("notpreviewed");
   const el = mk(out.key);
-  const pos = out.stepId ? Number(/^[sn](\d+)$/.exec(out.stepId)?.[1] || 0) : 0;
-  if ((out.key === "filtered" || out.key === "wouldfilter") && pos && o.at !== false) {
+  const pos = filteredAt(out, which);
+  if (pos && o.at !== false) {
     el.classList.add("ui-mark-wrap");
     el.append(h("span", { class: "ui-mark-at" }, "at step " + pos));
   }

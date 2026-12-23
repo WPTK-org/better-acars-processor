@@ -2,7 +2,7 @@
 // and the skeleton. No HTML sinks anywhere: text goes in through textContent or append(string), icons are built node
 // by node from the sprite. Nothing here touches the document until a function is called, so a test can import it.
 
-import { isoZ, num, plural, timeParts } from "../format.js";
+import { dateLead, isoZ, num, plural, timeParts } from "../format.js";
 
 export { num, plural };
 
@@ -98,16 +98,18 @@ export function timeEl(iso, o = {}) {
   const form = o.form || "cell";
   const t = timeParts(iso, o.zone || zoneName);
   if (!t) return h("span", { class: "muted" }, "Unknown time");
-  const now = timeParts(new Date().toISOString(), o.zone || zoneName);
   const el = h("time", { class: "ui-time", datetime: isoZ(iso), "data-form": form });
   const zs = (text) => h("span", { class: "ui-time-z" }, text);
+  // Every form but "long" carries the date when the time is not from today in the zone; "long" always does.
+  const lead = dateLead(iso, o.zone || zoneName);
   if (t.isUtc) {
-    const date = form === "long" ? t.utcDate + " " + t.year + ", " : t.utcDate !== now.utcDate ? t.utcDate + " " : "";
+    const date = form === "long" ? t.utcDate + " " + t.year + ", " : lead;
     el.append(h("span", { class: "ui-time-a" }, date + t.utc, zs(" UTC")));
     return el;
   }
-  if (t.zone !== now.zone) el.setAttribute("data-zone-differs", "");
-  const date = form === "long" ? t.localDate + " " + t.year + ", " : t.localDate !== now.localDate ? t.localDate + " " : "";
+  const nowZone = timeParts(new Date().toISOString(), o.zone || zoneName).zone;
+  if (t.zone !== nowZone) el.setAttribute("data-zone-differs", "");
+  const date = form === "long" ? t.localDate + " " + t.year + ", " : lead;
   el.append(
     h("span", { class: "ui-time-a" }, date + t.local, zs(" " + t.zone)),
     " ",
@@ -308,7 +310,8 @@ export function pager(size) {
     }
     draw(rows, top, foot);
     if (focusAt != null) {
-      const b = document.querySelectorAll("tbody > tr[data-id] .ui-rowbtn")[focusAt];
+      // Only the table this pager just drew, not another one on the page.
+      const b = (top.parentNode || document).querySelectorAll("tbody > tr[data-id] .ui-rowbtn")[focusAt];
       if (b) b.focus();
       announce(num(rows.length) + " of " + num(list.length) + " shown.");
     }
