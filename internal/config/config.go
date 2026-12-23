@@ -69,6 +69,12 @@ type Loaded struct {
 	Regexes core.PrecompiledRegex
 }
 
+// MissingNotice is the notice ReadFile gives for a config that is not there and
+// is to be taken as empty.
+func MissingNotice(path string) string {
+	return fmt.Sprintf("config file %q not found: starting with an empty config", path)
+}
+
 // ReadFile reads the config at path. A path that is not there is an error
 // naming it, unless emptyIfMissing says to go on with no config, which the
 // notice among the warnings says.
@@ -83,7 +89,7 @@ func ReadFile(path string, emptyIfMissing bool) (data []byte, warnings []string,
 	data, err = os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		if emptyIfMissing {
-			return nil, append(warnings, fmt.Sprintf("config file %q not found: starting with an empty config", path)), nil
+			return nil, append(warnings, MissingNotice(path)), nil
 		}
 		return nil, warnings, fmt.Errorf("config file %q not found: copy examples/config_example.yaml or pass -c: %w", path, err)
 	}

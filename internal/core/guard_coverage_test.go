@@ -176,6 +176,7 @@ var connectionSites = map[string]struct {
 	"internal/receivers/receiver_forward.go|.DialContext(": {1, "core.DialContext", false, "Forward"},
 	"internal/receivers/receiver_mqtt.go|.DialContext(":    {2, "core.GuardedDialer", false, "mqtt.DialContext with a guarded dialer, and the websocket dial"},
 	"internal/app/source_acarshub.go|.DialContext(":        {1, "", false, "a source: it connects to the person's own decoder or hub, which is usually on the same network, and BlockPrivateAddresses is about what the program sends out"},
+	"internal/app/replaychild.go|http.DefaultTransport":    {1, "", false, "the replay helper replaces the transport of every outside call with one that refuses it: it has no network"},
 	"internal/app/healthcheck.go|http.Client{":             {1, "", false, "-healthcheck asks this program's own server on loopback"},
 	"internal/app/healthcheck.go|http.Transport{":          {1, "", false, "as above"},
 }
