@@ -52,6 +52,14 @@ no steps shows the empty state; Add step opens the picker (its filter narrows th
 program's own check lines, and a draft file the program cannot decode shows the draft banner with its lines. The form is
 audited in both themes and both sizes, where no option name may appear in the text.
 
+Check of the Settings page (`--only settings`): every group in order (This device, the program settings, Set at start,
+Login and access) in both themes and sizes; the owner's texts (owner names, partial messages, CPDLC acknowledgments,
+recording); the digest off with one reason while the database is off; the theme acting at once and staying out of the draft;
+the keyboard walking every control with focus visible; a read-only config and a program that stops answering. A program of
+its own, with a database and a made-up connection string, shows the secret as Set and in no file the page loaded; changing
+the time zone adds one draft change, and after Apply every time follows it; removing the host the page is open on is
+refused with a sentence; the password and the metrics token.
+
 ### Adding a page
 
 Write `check_<page>(h)` in check.py, add it to `PAGE_CHECKS`, and describe it here. Inside it:

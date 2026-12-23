@@ -981,8 +981,198 @@ def check_messages(h):
         services.stop()
 
 
+DB_MARKER = "MADE-UP-DB-SECRET"  # in the connection string of the config below
+SETTINGS_CONFIG = """ACARSProcessorSettings:
+  Database:
+    Enabled: true
+    SQLiteDatabasePath: ./messages.db
+    ConnectionString: user:MADE-UP-DB-SECRET@tcp(127.0.0.1:1)/made_up
+  ACARSHub:
+    ACARS:
+      Transport: udp-listen
+      Host: 127.0.0.1
+      Port: 5550 # swapped by check.py
+Digest:
+  Schedule: daily
+  Send:
+    Webhook:
+      URL: http://127.0.0.1:9/digest
+Steps:
+  - Filter:
+      Builtin:
+        HasText: true
+"""
+
+
+def draft_changes(h, ctx):
+    status, body = h.api(ctx, "/api/config")
+    return ((body.get("draft") or {}).get("changes") or []) if status == 200 else None
+
+
+def tab_stops(page, limit=160):
+    """Presses Tab through the page and lists what takes focus, as (control, visible focus). Stops when focus leaves."""
+    js = """() => {
+      const el = document.activeElement;
+      if (!el || el === document.body) return null;
+      const box = el.closest('label') || el;
+      const looks = (e) => { const s = getComputedStyle(e); return s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0; };
+      const name = (el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].textContent) || el.textContent || el.id || el.tagName).trim().slice(0, 40);
+      return { tag: el.tagName.toLowerCase(), name, visible: looks(el) || looks(box), inMain: !!el.closest('main, header, nav'), off: !!el.closest(':disabled') };
+    }"""
+    stops = []
+    for _ in range(limit):
+        page.keyboard.press("Tab")
+        info = page.evaluate(js)
+        if info is None:
+            break
+        stops.append(info)
+    return stops
+
+
 def check_settings(h):
-    """Nothing but the shell yet: its own page pull request fills this in."""
+    """The Settings page: This device, every group of program settings, Set at start, Login and access, the keyboard, the
+    states (read only, not answering), and on programs of their own the time zone through Apply, a secret, the refusal to
+    remove the host the page is open on, and the password."""
+    area = "settings"
+    with h.visit(area, "/settings", "settings") as opened:
+        for o in opened:
+            o.page.get_by_role("heading", name="Settings", exact=True).wait_for()
+            o.page.wait_for_selector("#set-access")
+            o.audit()
+            text = o.page.locator("main").inner_text()
+            groups = o.page.locator(".ui-settings-group > h2").all_inner_texts()
+            expected = ["This device", "Sources", "Messages kept", "Time zone", "Digest", "Database", "Recording", "Privacy and safety", "Log", "Language models", "General", "Set at start", "Login and access"]
+            o.check("the groups are This device, then every group of program settings, Set at start and Login and access", groups == expected, str(groups))
+            if not o.phone:
+                o.check("on a desktop a list of the groups stands beside the form, with the group in view marked", o.page.locator(".s-nav a").all_inner_texts() == expected and o.page.locator('.s-nav a[aria-current="true"]').count() == 1)
+            else:
+                o.check("on a phone the groups are headings in one column", not o.page.locator(".s-nav").is_visible())
+            o.check("a setting is never shown as Unset", not re.search(r"\bUnset\b", text))
+            o.check("hiding owner names is an on or off switch with the schema's explanation", o.page.get_by_role("switch", name="Hide owner names from public receivers").count() == 1 and "Hide the names of aircraft owners and operators from receivers marked Public" in text)
+            o.check("keeping partial messages carries a warning that names filters", "Partial messages can change what filters decide" in text)
+            o.check("keeping CPDLC acknowledgments explains on and off and recommends off", "Off is recommended" in text and "Turn it on to see which ground instruction" in text)
+            o.check("recording says it holds the message text as received, and has its size in megabytes", "nothing taken out" in text and o.page.get_by_label("Recording size (MB)").count() == 1)
+            digest = o.page.locator("#set-digest")
+            o.check("with the database off the digest is off, with one reason", digest.locator(".ui-set-why").is_visible() and "database" in digest.locator(".ui-set-why").inner_text() and o.page.get_by_label("How often").is_disabled() and digest.locator(".ui-set-why:visible").count() == 1, digest.inner_text()[:200])
+            o.check("the sources say what each is doing now", "Listening" in o.page.locator("#set-sources").inner_text() and "Not connected" in o.page.locator("#set-sources").inner_text())
+            o.check("every setting shows its default where the value differs, and Reset with it", o.page.locator("#set-sources").get_by_text("Default: ").count() >= 1)
+            start = o.page.locator("#set-start").inner_text()
+            o.check("Set at start shows the web address and how it was set, in words", "Web address" in start and "127.0.0.1" in start and "The program's own choice" in start or "Set by a flag" in start, start[:200])
+            o.check("the time zone is a list built from the browser, with offsets", o.page.locator(".ui-zones li").count() > 100 and re.search(r"UTC[+\u2212]\d\d:\d\d", o.page.locator(".ui-zones").inner_text()) is not None)
+            o.check("a changed setting is not written anywhere before it is changed", draft_changes(h, o.page.context) in ([], None))
+    # The theme acts at once, is kept in the browser only, and is not part of the draft.
+    with h.context("light", "desktop") as (ctx, watch):
+        page = ctx.new_page()
+        page.goto(h.base + "/settings")
+        page.get_by_role("radio", name=re.compile(r"^Dark")).wait_for(state="attached")
+        page.get_by_role("radio", name="Dark").check()
+        meta = page.evaluate("document.querySelector('meta[name=color-scheme]').content")
+        stored = page.evaluate("localStorage.getItem('bap-theme')")
+        h.check(area, "choosing Dark acts at once and is kept in this browser", meta == "dark" and stored == "dark", f"{meta} {stored}")
+        h.check(area, "the theme choice is not a draft change", draft_changes(h, ctx) == [])
+        page.get_by_role("radio", name=re.compile(r"^System")).check()
+        h.check(area, "System follows the device again", page.evaluate("localStorage.getItem('bap-theme')") is None)
+        # The keyboard walks every control of the page, in order, with focus always visible.
+        page.reload()
+        page.wait_for_selector("#set-access")
+        stops = tab_stops(page)
+        names = [s["name"] for s in stops]
+        h.check(area, "the keyboard reaches the first and the last group", any("System" in n for n in names) and any("Make token" in n for n in names), str(names[:6]) + " ... " + str(names[-4:]))
+        h.check(area, "every stop of the keyboard has a visible focus", all(s["visible"] for s in stops if not s["off"]), str([s["name"] for s in stops if not s["visible"] and not s["off"]][:5]))
+        # A phone-sized read-only page and a page whose program stops answering.
+        def read_only(route):
+            real = route.fetch()
+            route.fulfill(response=real, json={**real.json(), "readOnly": {"reason": "the config folder cannot be written"}})
+
+        page.route("**/api/status", read_only)
+        page.reload()
+        page.wait_for_selector("#set-access")
+        h.check(area, "a config that cannot be changed says why and turns the fields off", "the config folder cannot be written" in page.locator(".s-state").inner_text() and page.get_by_label("Messages queued").is_disabled())
+        h.shot(page, "settings-readonly")
+        page.unroute("**/api/status")
+    # A program of its own: a secret setting, the time zone through Apply, the refusal to remove this host, the password.
+    other = second_harness(h, "settings-db", SETTINGS_CONFIG)
+    try:
+        with other.visit(area, "/settings", "settings-db", themes=["light", "dark"], sizes=("desktop", "phone")) as opened:
+            for o in opened:
+                o.page.wait_for_selector("#set-access")
+                o.audit()
+                db = o.page.locator("#set-database")
+                o.check("a secret setting shows Set and no box with its value", "Set" in db.inner_text() and db.locator('input[type="password"]:visible').count() == 0 and DB_MARKER not in o.page.content())
+                o.check("with the database on the digest is on and shows its receiver", o.page.get_by_label("How often").is_enabled() and o.page.locator("#set-digest").get_by_text("Webhook").count() >= 1)
+        leaked = [u for w in other.watches for u, body in w.bodies if DB_MARKER in body]
+        h.check(area, "no answer or file the page loaded holds the secret setting's value", not leaked, ", ".join(leaked[:3]))
+        with other.context() as (ctx, watch):
+            page = ctx.new_page()
+            page.goto(other.base + "/settings")
+            page.wait_for_selector("#set-time")
+            before = page.locator(".ui-zone-now").inner_text()
+            page.get_by_label("Filter zones").fill("chicago")
+            page.get_by_role("radio", name=re.compile(r"Chicago")).check()
+            changes = []
+            for _ in range(40):
+                changes = draft_changes(other, ctx) or []
+                if changes:
+                    break
+                time.sleep(0.2)
+            h.check(area, "changing the time zone adds one draft change", len(changes) == 1 and changes[0]["path"] == ["ACARSProcessorSettings", "Timezone"], str(changes))
+            page.locator("#set-time .ui-running").first.wait_for()
+            h.check(area, "the page marks it as changed in the draft, with the running zone and Revert", "Draft:" in page.locator("#set-time").inner_text() and page.get_by_role("button", name="Revert").count() >= 1)
+            h.check(area, "until Apply every time still follows the running zone", page.locator(".ui-zone-now").inner_text() == before or "UTC" in page.locator(".ui-zone-now").inner_text(), before)
+            applied = page.evaluate("""async () => { const m = await import('/assets/js/api.js'); const c = await m.api.config(); return await m.api.apply(c.draft.rev); }""")
+            h.check(area, "Apply takes the draft", bool(applied and applied.get("apply")), str(applied))
+            ok = poll(lambda: other.api(ctx, "/api/status")[1].get("timezone") == "America/Chicago", 40)
+            h.check(area, "after Apply the program runs in the new zone", ok)
+            page.wait_for_function("document.querySelector('.ui-zone-now') && /CST/.test(document.querySelector('.ui-zone-now').textContent)", timeout=15000)
+            now = page.locator(".ui-zone-now").inner_text()
+            h.check(area, "after Apply every time on the page follows it, with UTC in brackets", "CST" in now and re.search(r"\([^)]*\d\d:\d\d:\d\d UTC\)", now) is not None, now)
+            h.check(area, "after Apply the page has no draft left and the zone is the running one", draft_changes(other, ctx) == [] and "Current:" in page.locator("#set-time").inner_text())
+        with other.context() as (ctx, watch):
+            page = ctx.new_page()
+            page.goto(other.base + "/settings")
+            page.wait_for_selector("#set-access")
+            # Login and access.
+            area_box = page.get_by_label("Allowed host names")
+            h.check(area, "the allowed host names list holds the name the page was set up on", other.base.split("//")[1].split(":")[0] in area_box.input_value(), area_box.input_value())
+            area_box.fill("")
+            page.get_by_role("button", name="Save names").click()
+            err = page.locator("#set-access .field-error")
+            err.first.wait_for()
+            h.check(area, "removing the host the page is open on is refused with a sentence", "This page is open at " + other.base.split("//")[1].split(":")[0] in err.first.inner_text(), err.first.inner_text())
+            status, view = other.api(ctx, "/api/access")
+            h.check(area, "the refused change is not saved", other.base.split("//")[1].split(":")[0] in view["allowedHosts"], str(view))
+            page.get_by_role("button", name="Make token").click()
+            page.get_by_label("New metrics token").wait_for()
+            h.check(area, "a new metrics token is shown once, and the state says Set", len(page.get_by_label("New metrics token").input_value()) > 16 and "Set" in page.locator("#set-access .ui-secret-state").inner_text())
+            h.shot(page, "settings-access")
+            page.get_by_label("Current password").fill("not the password at all")
+            page.get_by_label("New password", exact=True).fill("a different made up password 7")
+            page.get_by_label("Repeat new password").fill("a different made up password 7")
+            page.get_by_role("button", name="Change password").click()
+            page.get_by_text("The current password is not right.").wait_for()
+            h.check(area, "a wrong current password is said in words", True)
+            page.get_by_label("Current password").fill(PASSWORD)
+            page.get_by_label("Repeat new password").fill("something else entirely 99")
+            page.get_by_role("button", name="Change password").click()
+            h.check(area, "two different new passwords are said in words", page.get_by_text("The two new passwords are not the same.").count() == 1)
+            page.get_by_label("Repeat new password").fill("a different made up password 7")
+            h.check(area, "the password boxes carry the right autocomplete values", page.get_by_label("Current password").get_attribute("autocomplete") == "current-password" and page.get_by_label("New password", exact=True).get_attribute("autocomplete") == "new-password")
+            page.get_by_role("button", name="Change password").click()
+            page.get_by_text("Password changed.").first.wait_for()
+            h.check(area, "a changed password is said in the live region too", poll(lambda: "Password changed." in page.locator("#ui-live").inner_text(), 3))
+            # The program stops answering: the fields are off and what was typed is kept. This is last, as it stops the program.
+            page = ctx.new_page()
+            page.goto(other.base + "/settings")
+            page.wait_for_selector("#set-access")
+            box = page.get_by_label("Messages queued")
+            box.fill("1234")
+            other.program.stop()
+            page.locator(".ui-topbar-status", has_text="Program not answering").wait_for(timeout=20000)
+            page.wait_for_function("document.querySelector('.s-fields').disabled", timeout=5000)
+            h.check(area, "when the program stops answering the fields are off and what was typed is kept", box.is_disabled() and box.input_value() == "1234" and "not answering" in page.locator(".s-state").inner_text())
+            h.shot(page, "settings-offline")
+    finally:
+        other.program.stop()
 
 
 def check_api(h):
