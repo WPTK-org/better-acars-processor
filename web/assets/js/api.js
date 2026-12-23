@@ -23,7 +23,7 @@ export class ApiError extends Error {
 function fallbackMessage(status, code) {
   if (status === 0) return code === "timeout" ? "The program did not answer in time." : "The program did not answer.";
   if (status === 401) return "You are not logged in.";
-  if (status === 421) return "This name is not allowed. Add it in Settings, Login and access.";
+  if (status === 421) return "This name is not allowed. Open the program by an address it allows (its IP, or 127.0.0.1 on the machine), then add this name under Settings, Login and access.";
   if (status === 429) return "Too many tries. Wait a little and try again.";
   return "The program refused the request (" + status + ").";
 }

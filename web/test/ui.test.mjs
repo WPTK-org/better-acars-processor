@@ -162,3 +162,57 @@ test("the open panel is drawn again only when a step's title or place changed", 
   assert.equal(stepTablesNow(), a);
   setStepTables(null);
 });
+
+test("the login page and the change-password form carry the same hidden user name field", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { ACCOUNT_NAME, accountAttrs } = await import("../assets/js/ui/core.js");
+  const a = accountAttrs();
+  assert.equal(a.value, ACCOUNT_NAME);
+  assert.equal(a.autocomplete, "username");
+  assert.equal(a.name, "username");
+  assert.match(a.class, /visually-hidden/);
+  assert.equal(a.hidden, undefined, "hidden by the class, as on the login page, so a password manager still finds it");
+  for (const f of ["../assets/js/login.js", "../assets/js/ui/settings.js"]) {
+    const text = readFileSync(new URL(f, import.meta.url), "utf8");
+    assert.match(text, /h\("input", accountAttrs\(\)\)/, f + " builds its field from the one source");
+    assert.doesNotMatch(text, /name: "username"/, f + " has no field of its own");
+  }
+});
+
+// A stand-in for a button: what working() and setControlsOff() touch.
+function fakeButton(text) {
+  const attrs = new Map();
+  return { textContent: text, disabled: false, setAttribute: (k, v) => attrs.set(k, v), getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null), removeAttribute: (k) => attrs.delete(k) };
+}
+
+test("a button that was busy when its group was switched off stays off, and one that was switched on meanwhile is not turned on early", async () => {
+  const { working, setControlsOff } = await import("../assets/js/ui/settings.js");
+  let off = false;
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const b = fakeButton("Save");
+  const run = working(b, "Saving", () => gate, null, () => off);
+  assert.equal(b.disabled, true);
+  off = true;
+  setControlsOff([b], true);
+  off = false;
+  setControlsOff([b], false);
+  assert.equal(b.disabled, true, "still busy: switching the group on does not turn the button on");
+  off = true;
+  setControlsOff([b], true);
+  release();
+  await run;
+  assert.equal(b.disabled, true, "the program does not answer: the button ends off");
+  assert.equal(b.textContent, "Save");
+  off = false;
+  setControlsOff([b], false);
+  assert.equal(b.disabled, false);
+});
+
+test("a button whose action ends while the group is on is on again", async () => {
+  const { working } = await import("../assets/js/ui/settings.js");
+  const b = fakeButton("Save");
+  await working(b, "Saving", async () => {}, null, () => false);
+  assert.equal(b.disabled, false);
+  assert.equal(b.getAttribute("aria-busy"), null);
+});

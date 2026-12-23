@@ -627,6 +627,8 @@ function fieldFor(o) {
   const now = inForce(prop, file, eff, key);
   const before = o.running === undefined && !o.hasRunning ? null : inForce(prop, run, null, key);
   if (alias) for (const x of [now, before]) if (x && has(alias, x.value)) x.value = alias[x.value];
+  // The program sends a secret as its marker, never as text. If a plain one ever came, it is shown as set and kept nowhere.
+  if (prop["x-secret"]) for (const x of [now, before]) if (x && typeof x.value === "string" && x.value !== "" && !isReference(x.value)) x.value = { $secret: "set" };
   const f = {
     key,
     path: fpath,
