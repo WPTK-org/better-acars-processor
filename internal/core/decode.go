@@ -60,7 +60,7 @@ func Translate(label, text, from, arinc622 string) decoding {
 				correct(text, &r)
 			}
 			result = &r
-			d, decoded = airframesDecoding(label, text, r)
+			d, decoded = airframesDecoding(label, r)
 		}
 	}
 	if ats, ok := ReadATS(from, result, arinc622); ok {
@@ -115,14 +115,23 @@ func isPlainLanguage(label, text string) bool {
 
 // airframesDecoding reports false unless the decoder says it decoded the
 // message and returns at least one field.
-func airframesDecoding(label, text string, result AirframesResult) (decoding, bool) {
+func airframesDecoding(label string, result AirframesResult) (decoding, bool) {
 	if !result.Decoded || result.Decoder.Level == "none" {
 		return decoding{}, false
+	}
+	position := airframesPosition(label, result)
+	if position == nil {
+		result.removePosition()
+	}
+	adsc, isADSC := result.Raw["adsc"].(map[string]any)
+	damaged := isADSC && adsc["crc_ok"] != true
+	if damaged {
+		result.removeADSC()
 	}
 	var lines []string
 	for _, item := range result.Formatted.Items {
 		// A checksum says nothing about the flight.
-		if item.Value == nil || strings.Contains(item.Type, "checksum") {
+		if item.Value == nil || item.Value == "" || strings.Contains(item.Type, "checksum") {
 			continue
 		}
 		lines = append(lines, fmt.Sprintf("%s: %v", item.Label, item.Value))
@@ -138,24 +147,21 @@ func airframesDecoding(label, text string, result AirframesResult) (decoding, bo
 		destination: airportCode(result.Raw["arrival_icao"], result.Raw["arrival_iata"]),
 		alternate:   airportCode(result.Raw["alternate_icao"], result.Raw["alternate_iata"]),
 		times:       map[string]string{},
-		position:    airframesPosition(label, result),
+		position:    position,
 		temperature: temperature(result.Raw["outside_air_temperature"]),
 		wind:        newWind(result.Raw["wind_direction"], result.Raw["wind_speed"]),
 	}
 	d.departureRunway, _ = result.Raw["departure_runway"].(string)
 	d.arrivalRunway, _ = result.Raw["arrival_runway"].(string)
 	for name, field := range map[string]string{"eta_time": "ETA", "out_time": "GateOutTime", "off_time": "WheelsOffTime", "on_time": "WheelsOnTime", "in_time": "GateInTime"} {
-		if at := clock(result.Raw[name], text); at != "" {
+		if at := clock(result.Raw[name]); at != "" {
 			d.times[field] = at
 		}
 	}
-	if adsc, ok := result.Raw["adsc"].(map[string]any); ok {
-		if adsc["crc_ok"] == true {
-			d.kind = KindADSC
-		} else {
-			// The report is damaged, so what it says is not to be trusted.
-			d.position, d.temperature, d.wind = nil, nil, nil
-		}
+	if damaged {
+		d.position, d.temperature, d.wind = nil, nil, nil
+	} else if isADSC {
+		d.kind = KindADSC
 	}
 	return d, true
 }
@@ -193,18 +199,13 @@ func reportType(description string) string {
 const secondsPerDay = 24 * 60 * 60
 
 // clock is a time as HHMM, or "" for none. The decoder gives seconds from
-// midnight, or from 1970. It makes midnight of a time left blank (693), so
-// midnight is taken only where the text has it.
-func clock(v any, text string) string {
+// midnight, or from 1970.
+func clock(v any) string {
 	seconds, ok := v.(float64)
 	if !ok || seconds < 0 || seconds >= secondsPerDay && seconds < 365*secondsPerDay {
 		return ""
 	}
-	at := time.Unix(int64(seconds), 0).UTC().Format("1504")
-	if at == "0000" && !strings.Contains(text, "0000") && !strings.Contains(text, "00:00") {
-		return ""
-	}
-	return at
+	return time.Unix(int64(seconds), 0).UTC().Format("1504")
 }
 
 // temperature is nil for one the air outside does not have.

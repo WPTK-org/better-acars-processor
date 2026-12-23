@@ -4455,6 +4455,7 @@
      * @returns seconds since midnight
      */
     static convertHHMMSSToTod(time) {
+      if (!/^(?:[01]\d|2[0-3])[0-5]\d/.test(time)) return NaN;
       if (time.length === 4) {
         time += "00";
       }
@@ -4465,6 +4466,7 @@
       return tod2;
     }
     static convertDayTimeToTod(time) {
+      if (!/^\d\d(?:[01]\d|2[0-3])[0-5]\d/.test(time)) return NaN;
       const d = Number(time.substring(0, 2));
       const h = Number(time.substring(2, 4));
       const m = Number(time.substring(4, 6));
