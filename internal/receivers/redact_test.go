@@ -204,3 +204,15 @@ func TestRedactKeepsGroundStationDirection(t *testing.T) {
 		}
 	}
 }
+
+// Two decimals already say where the aircraft is to a kilometre.
+func TestRedactPositionWithTwoDecimals(t *testing.T) {
+	m := testutil.SensitiveMessage()
+	m[core.ACARSProcessorPrefix+"MessageText"] = "12,M,0203,1,1,KAAA,30.50,-81.75,30.48,-81.72,35"
+	got := receivers.RedactStep{Enabled: true}.Apply(m)[core.ACARSProcessorPrefix+"MessageText"].(string)
+	for _, secret := range []string{"30.50", "81.75", "30.48", "81.72"} {
+		if strings.Contains(got, secret) {
+			t.Errorf("kept %s: %s", secret, got)
+		}
+	}
+}
