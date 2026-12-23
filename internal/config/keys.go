@@ -464,11 +464,14 @@ func StepWarnings(c Config) (warnings []string) {
 	if c.ACARSProcessorSettings.ProfilingPort != 0 { //nolint:staticcheck // the deprecated key is still reported as set
 		warnings = append(warnings, "ProfilingPort is deprecated: start the program with -profile-port or ACARS_PROCESSOR_PROFILE_PORT instead, which win over it")
 	}
-	if !sends {
-		warnings = append(warnings, "no receiver is configured, so messages go nowhere")
-	}
-	if !slices.ContainsFunc(core.FeedsOf(c.ACARSProcessorSettings.ACARSHub), core.Feed.Used) {
+	receives := slices.ContainsFunc(core.FeedsOf(c.ACARSProcessorSettings.ACARSHub), core.Feed.Used)
+	switch {
+	case !receives && !sends:
+		warnings = append(warnings, "no ACARSHub host or listener is set and no receiver is configured, so only -i receives messages, which go nowhere")
+	case !receives:
 		warnings = append(warnings, "no ACARSHub host or listener is set, so only -i receives messages")
+	case !sends:
+		warnings = append(warnings, "no receiver is configured, so messages go nowhere")
 	}
 	return warnings
 }

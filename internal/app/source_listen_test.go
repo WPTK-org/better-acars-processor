@@ -464,3 +464,13 @@ func TestFeedTagsAreUnique(t *testing.T) {
 		}
 	}
 }
+
+// The check of the config already says that no source is set.
+func TestNoSourceIsNotReportedAgain(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	logs := testutil.CaptureLogs(t)
+	app.SubscribeToACARSHub(t.Context(), nil)
+	if strings.Contains(logs.String(), "level=warning") {
+		t.Error(logs.String())
+	}
+}
