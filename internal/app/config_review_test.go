@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -408,5 +409,124 @@ func TestDraftRoutesAtOnce(t *testing.T) {
 	case <-done:
 	case <-time.After(90 * time.Second):
 		t.Fatal("the routes did not finish: one waits on another")
+	}
+}
+
+// A session is not told where the config folder is on the machine, whatever is
+// wrong with the draft; and one cause is one line.
+func TestSessionIsNotToldThePathOfTheFolder(t *testing.T) {
+	ops := `[{"op":"set","path":["ACARSProcessorSettings","LogLevel"],"value":"debug"}]`
+	// told is every answer a session gets while the draft is as set up.
+	told := func(t *testing.T, d *draftEnv) string {
+		var all strings.Builder
+		for _, w := range []*httptest.ResponseRecorder{
+			d.do("GET", "/api/config", ""),
+			d.do("POST", "/api/draft/check", "{}"),
+			d.opsAt(revText(draftConfig), ops),
+		} {
+			all.WriteString(w.Body.String() + "\n")
+		}
+		return all.String()
+	}
+	noPath := func(t *testing.T, d *draftEnv, text string) {
+		t.Helper()
+		lower := strings.ToLower(text)
+		for _, dir := range []string{d.e.dir, filepath.ToSlash(d.e.dir), strings.ReplaceAll(d.e.dir, `\`, `\\`)} {
+			if strings.Contains(lower, strings.ToLower(dir)) {
+				t.Errorf("a session is told the folder %q:\n%s", dir, text)
+			}
+		}
+	}
+	t.Run("a draft that does not parse", func(t *testing.T) {
+		d := newDraftEnv(t, draftConfig)
+		if err := os.WriteFile(d.file(), []byte("Steps:\n  - Send: [\n    a: b\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		noPath(t, d, told(t, d))
+		w := d.do("POST", "/api/draft/check", "{}")
+		wantStatus(t, w, http.StatusOK)
+		check := jsonBody(t, w)["check"].(map[string]any)
+		lines := check["lines"].([]any)
+		if len(lines) != 1 || !strings.HasPrefix(lines[0].(string), "error: The draft is not valid YAML at line ") || !strings.HasSuffix(lines[0].(string), ".") {
+			t.Errorf("lines %q", lines)
+		}
+	})
+	t.Run("a draft that fails the check", func(t *testing.T) {
+		d := newDraftEnv(t, draftConfig)
+		// A reference to a file that is not there, written as a person would in the file.
+		text := strings.Replace(draftConfig, "file:/run/secrets/hook", "file:not-here", 1)
+		text = strings.Replace(text, "LogLevel: warn", "LogLevel: loud", 1)
+		if err := os.WriteFile(d.file(), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		w := d.do("POST", "/api/draft/check", "{}")
+		wantStatus(t, w, http.StatusOK)
+		if jsonBody(t, w)["check"].(map[string]any)["ok"] != false {
+			t.Fatalf("check %s", w.Body)
+		}
+		noPath(t, d, told(t, d))
+	})
+	t.Run("a draft file that cannot be read", func(t *testing.T) {
+		d := newDraftEnv(t, draftConfig)
+		if err := os.Mkdir(d.file(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		noPath(t, d, told(t, d))
+		noPath(t, d, strings.Join(d.e.host.Status().Warnings, "\n"))
+	})
+}
+
+// Draft ops go by the reason the status holds: they make no probe file, however
+// many there are.
+func TestDraftOpsMakeNoProbeFile(t *testing.T) {
+	probes := 0
+	defer app.UseWriteProbe(func(string) error { probes++; return nil })()
+	d := newDraftEnv(t, draftConfig)
+	for i := range 50 {
+		level := []string{"debug", "info"}[i%2]
+		d.ok(`[{"op":"set","path":["ACARSProcessorSettings","LogLevel"],"value":"` + level + `"}]`)
+	}
+	if probes > 1 {
+		t.Errorf("%d probes for 50 ops", probes)
+	}
+}
+
+// A draft write that fails because the folder went read-only is told so, from
+// the write's own error, and the held reason is looked at again.
+func TestDraftWriteFailingMeansReadOnly(t *testing.T) {
+	failing := false
+	defer app.UseWriteProbe(func(string) error {
+		if failing {
+			return os.ErrPermission
+		}
+		return nil
+	})()
+	d := newDraftEnv(t, draftConfig)
+	d.ok(`[{"op":"set","path":["ACARSProcessorSettings","LogLevel"],"value":"debug"}]`)
+	// The folder goes away after the last probe, so the write itself fails.
+	failing = true
+	if err := os.RemoveAll(d.e.dir); err != nil {
+		t.Fatal(err)
+	}
+	w := d.opsAt(revText(draftConfig), `[{"op":"set","path":["ACARSProcessorSettings","LogLevel"],"value":"info"}]`)
+	wantStatus(t, w, http.StatusConflict)
+	if body := jsonBody(t, w); body["error"] != "readonly" || !strings.Contains(w.Body.String(), "cannot be written") {
+		t.Errorf("answer %s", w.Body)
+	}
+	if reason := d.e.host.Status().ReadOnly; reason == nil {
+		t.Error("the status does not say read-only after the failed write")
+	}
+}
+
+// A step added and taken out again leaves no draft: no file, and draft null.
+func TestAddedStepTakenOutLeavesNoDraft(t *testing.T) {
+	d := newDraftEnv(t, "ACARSProcessorSettings:\n  LogLevel: warn\n")
+	if d.ok(`[{"op":"insertStep","index":0,"step":{"Send":{"Webhook":{"URL":"https://example.invalid/hook"}}}}]`) == nil || d.draftText() == "" {
+		t.Fatal("the step was not added")
+	}
+	w := d.ops(`[{"op":"deleteStep","index":0}]`)
+	wantStatus(t, w, http.StatusOK)
+	if body := jsonBody(t, w); body["draft"] != nil || d.draftText() != "" {
+		t.Errorf("a draft is left: %s\n%s", w.Body, d.draftText())
 	}
 }

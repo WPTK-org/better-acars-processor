@@ -184,6 +184,11 @@ func CheckBytes(data []byte, dir, name string) (lines []string, exit int) {
 // says that a value read from the environment or a file was refused or warned of,
 // and names the settings that read one.
 func CheckDraftBytes(data []byte, dir, name string) (lines []string, exit int) {
+	// Text that is not YAML fails every step of the check with the same cause: it
+	// is said once, in plain words.
+	if problem := config.SyntaxProblem(data); problem != "" {
+		return []string{"error: " + problem}, config.ExitConfig
+	}
 	real, exit := checkBytes(data, dir, config.Options{Name: name})
 	hidden, _ := checkBytes(data, dir, config.Options{Name: name, HideEnvironment: true})
 	same := map[string]int{}

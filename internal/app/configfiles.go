@@ -204,7 +204,8 @@ type DraftView struct {
 // What an environment variable stands for is shown as the reference that names
 // it: a session is not to read the environment through the check.
 func (h *Host) checkDraft(data []byte) CheckView {
-	lines, exit := CheckDraftBytes(data, filepath.Dir(core.ConfigFilePath), h.draftPath())
+	// The draft is called by its name: a session is not told where the folder is.
+	lines, exit := CheckDraftBytes(data, filepath.Dir(core.ConfigFilePath), filepath.Base(h.draftPath()))
 	return CheckView{OK: exit == 0, Exit: exit, Lines: lines}
 }
 

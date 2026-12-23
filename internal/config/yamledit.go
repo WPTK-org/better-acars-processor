@@ -1032,8 +1032,69 @@ func (e *editor) unset(op Op) error {
 	}
 	if k := pairIndex(m, last); k >= 0 {
 		m.Content = slices.Delete(m.Content, k, k+2)
+		e.pruneEmpty(path[:len(path)-1])
 	}
 	return nil
+}
+
+// inRunning says whether the running config holds something at the draft path.
+// A step is found by its identity: one added in the draft is not in it.
+func (e *editor) inRunning(path []any) bool {
+	if len(path) >= 2 && isSteps(path[0]) {
+		i, ok := path[1].(int)
+		if !ok || i >= len(e.table.Steps) {
+			return false
+		}
+		k, ok := runningIndex(e.table.Steps[i].RunningID)
+		if !ok {
+			return false
+		}
+		path = append([]any{path[0], k}, path[2:]...)
+	}
+	n := e.run
+	for _, part := range path {
+		switch key := part.(type) {
+		case string:
+			n = child(n, key)
+		case int:
+			if n == nil || n.Kind != yaml.SequenceNode || key >= len(n.Content) {
+				return false
+			}
+			n = n.Content[key]
+		}
+		if n == nil {
+			return false
+		}
+	}
+	return true
+}
+
+// pruneEmpty takes away what an op has left empty at path and above it: a list
+// or a mapping with nothing in it that the running config does not have, so that
+// undoing an addition leaves the draft as the running config was. One that the
+// running config holds empty is kept as it is. path is where an op took the last
+// of something away; every node on it is already this draft's own.
+func (e *editor) pruneEmpty(path []any) {
+	for len(path) > 0 {
+		n := e.lookup(path)
+		if n == nil || (n.Kind != yaml.SequenceNode && n.Kind != yaml.MappingNode) || len(n.Content) != 0 || e.inRunning(path) {
+			return
+		}
+		key, ok := path[len(path)-1].(string)
+		if !ok {
+			return
+		}
+		parent := e.lookup(path[:len(path)-1])
+		if parent == nil || parent.Kind != yaml.MappingNode {
+			return
+		}
+		k := pairIndex(parent, key)
+		if k < 0 {
+			return
+		}
+		parent.Content = slices.Delete(parent.Content, k, k+2)
+		path = path[:len(path)-1]
+	}
 }
 
 // runningNode is the node of the running config that a draft path stands for,
@@ -1170,6 +1231,7 @@ func (e *editor) deleteItem(op Op, index int) error {
 		return e.fail("%s has %d items, so there is no item %d", pathText(path), len(list.Content), index)
 	}
 	list.Content = slices.Delete(list.Content, index, index+1)
+	e.pruneEmpty(path)
 	return nil
 }
 
@@ -1252,6 +1314,7 @@ func (e *editor) deleteStep(index int) error {
 	}
 	list.Content = slices.Delete(list.Content, index, index+1)
 	e.table.remove(index)
+	e.pruneEmpty([]any{"Steps"})
 	return nil
 }
 
@@ -1267,6 +1330,7 @@ func (e *editor) revertStep(id string) error {
 		}
 		list.Content = slices.Delete(list.Content, at, at+1)
 		e.table.Steps = slices.Delete(e.table.Steps, at, at+1)
+		e.pruneEmpty([]any{"Steps"})
 		return nil
 	}
 	k, ok := runningIndex(id)

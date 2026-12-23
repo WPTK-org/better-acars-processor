@@ -586,7 +586,9 @@ func TestDraftCheckMatchesCLI(t *testing.T) {
 		var out strings.Builder
 		exit := app.CheckConfig(&out)
 		core.ConfigFilePath = old
-		want := strings.Split(strings.TrimRight(strings.ReplaceAll(out.String(), "\r\n", "\n"), "\n"), "\n")
+		// A session is told the draft by its name, not by where it is.
+		text := strings.ReplaceAll(out.String(), d.file(), "config.draft.yaml")
+		want := strings.Split(strings.TrimRight(strings.ReplaceAll(text, "\r\n", "\n"), "\n"), "\n")
 		if !reflect.DeepEqual(got, want) || check["exit"] != float64(exit) || check["ok"] != (exit == 0) {
 			t.Errorf("check %v (exit %v), the CLI says %q (exit %d)", got, check["exit"], want, exit)
 		}

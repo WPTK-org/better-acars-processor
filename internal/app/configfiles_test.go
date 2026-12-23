@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -171,5 +172,34 @@ func TestStaleProbeFilesAreSwept(t *testing.T) {
 	}
 	if linked && !exists(link) {
 		t.Error("a link was removed at start")
+	}
+}
+
+// A start takes away the probe files a crash left, and keeps one that was made a
+// moment ago: the status may be between making it and removing it.
+func TestStartKeepsAProbeBeingMade(t *testing.T) {
+	useProgramGlobals(t)
+	host := servedHost(t, false)
+	dir := t.TempDir()
+	stale := filepath.Join(dir, ".bap-probe-111")
+	fresh := filepath.Join(dir, ".bap-probe-222")
+	for _, p := range []string{stale, fresh} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(stale, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Start(context.Background(), []byte("Steps: []\n"), dir, "config.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	defer host.Stop()
+	if _, err := os.Stat(stale); err == nil {
+		t.Error("the old probe file is still there")
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Error("a probe file made a moment ago was removed")
 	}
 }
