@@ -77,11 +77,16 @@ func (s SourceState) up() bool {
 	return s.delivered || !s.ConnectedAt.IsZero() && time.Since(s.ConnectedAt) >= StableConnection
 }
 
-// Sources holds the sourceState of each configured TCP source, by name. Each
-// has one writer, its reader.
+// Sources holds the sourceState of each configured TCP source, by name. A
+// listener source has several writers (its accept loop and one goroutine per
+// connection), so updateSource changes a state under sourcesMu.
 var Sources sync.Map
 
+var sourcesMu sync.Mutex
+
 func updateSource(name string, change func(*SourceState)) {
+	sourcesMu.Lock()
+	defer sourcesMu.Unlock()
 	old, ok := Sources.Load(name)
 	state := SourceState{Since: time.Now()}
 	if ok {

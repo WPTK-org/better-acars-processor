@@ -264,7 +264,7 @@ func startServer(t *testing.T, dir, program string, args ...string) (address str
 		_ = cmd.Wait()
 	})
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		if _, rest, found := strings.Cut(logs.String(), "serving health, metrics and recent messages on http://"); found {
+		if _, rest, found := strings.Cut(logs.String(), "web interface on http://"); found {
 			if address, _, found := strings.Cut(rest, "\""); found {
 				return address, logs
 			}

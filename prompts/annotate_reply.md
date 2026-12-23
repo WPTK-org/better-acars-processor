@@ -14,6 +14,11 @@ a text you have nothing for, and never guess a fact the message does not state.
 - "extracted": an object with exactly the keys "origin", "destination",
   "runway", "gate" and "estimated_arrival". Leave each "" unless the message
   states it, and never guess. Write an airport as its 3 or 4 letter code, a
-  runway as its number with L, R or C, and a time as HHMM.
+  runway as its number with L, R or C, and a time as HHMM, without seconds.
+  Give "origin" and "destination" only when the message says which end of this
+  flight the airport is, or when an automatic report gives the two as its route
+  (KATLKDAB, or two airport fields side by side: origin, then destination). A
+  code in another header or address, a ground station or an airport only being
+  considered, such as a possible diversion, is neither.
 Much traffic is routine machine data. It needs no invented meaning: say that it
 is machine data and leave what you cannot read empty.

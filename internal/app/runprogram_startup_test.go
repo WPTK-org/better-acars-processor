@@ -24,7 +24,7 @@ func runUntilServing(t *testing.T, logs *capturedLog) (address string, stop func
 	t.Cleanup(cancel)
 	exit := make(chan int, 1)
 	go func() { exit <- app.RunProgram(ctx, false, "") }()
-	serving := regexp.MustCompile(`serving health, metrics and recent messages on http://(\S+)`)
+	serving := regexp.MustCompile(`web interface on http://(\S+)`)
 	waitFor(t, "the web server", func() bool {
 		logs.mu.Lock()
 		defer logs.mu.Unlock()
