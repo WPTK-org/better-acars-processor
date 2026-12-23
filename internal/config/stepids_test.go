@@ -86,7 +86,7 @@ func TestRevertStep(t *testing.T) {
 		t.Errorf("after revertStep n1:\n%s", back.Data)
 	}
 	for _, id := range []string{"n9", "s9", "x"} {
-		editErr(t, threeSteps, `[{"op":"revertStep","id":"`+id+`"}]`)
+		_ = editErr(t, threeSteps, `[{"op":"revertStep","id":"`+id+`"}]`)
 	}
 	// The same, for a leaf: revert puts the running value back, or takes the key out.
 	leaf := edit(t, threeSteps, "", nil, `[{"op":"set","path":["Steps",0,"Filter","Builtin","StationID"],"value":"X"},{"op":"set","path":["Steps",0,"Filter","Builtin","MinTextLength"],"value":5},{"op":"revert","path":["Steps",0,"Filter","Builtin","StationID"]},{"op":"revert","path":["Steps",0,"Filter","Builtin","MinTextLength"]}]`)

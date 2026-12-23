@@ -47,6 +47,8 @@ var nonSecret = lines(`
 	core.AdditionalConnectionConfig.Tag
 	core.HTTPServerConfig.Address
 	core.IntakeConfig.DropLabels
+	core.LLMEndpoint.Provider
+	core.LLMEndpoint.Auth
 	core.LLMEndpoint.Model
 	core.LLMEndpoint.ReasoningEffort
 	core.LLMEndpoint.SystemPrompt

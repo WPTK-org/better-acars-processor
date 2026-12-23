@@ -1,0 +1,123 @@
+package core
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+)
+
+// wireFormat is one API's shape: where a question goes, what is sent and how the
+// answer is read.
+type wireFormat interface {
+	url(e LLMEndpoint) string
+	// headers adds what the API or the provider wants besides the key.
+	headers(e LLMEndpoint, h http.Header)
+	body(q LLMRequest) ([]byte, error)
+	// parse reads a 2xx reply. Its errors do not repeat it.
+	parse(raw []byte) (llmReply, error)
+}
+
+// llmReply is what a reply says, whatever its shape.
+type llmReply struct {
+	text string
+	// The tokens the service says it used, 0 if it does not say.
+	tokens int64
+	// The reply reached its token limit.
+	cutOff bool
+	// The model or a content filter would not answer.
+	refused bool
+}
+
+// wire is the API the endpoint speaks.
+func (e LLMEndpoint) wire() wireFormat { return chatCompletions{} }
+
+// userMessage is the radio message as the model gets it: data, in one JSON
+// object that its text cannot end.
+func (q LLMRequest) userMessage() (string, error) {
+	data, err := json.Marshal(map[string]string{
+		"label":        clipText(q.Label, 8),
+		"message_text": clipText(q.Text, cmp.Or(q.Endpoint.MaxInputChars, LLMMaxInputChars)),
+	})
+	return "The radio message, as data:\n" + string(data), err
+}
+
+// chatCompletions is the OpenAI /chat/completions API, which Ollama and most
+// services serve.
+type chatCompletions struct{}
+
+func (chatCompletions) url(e LLMEndpoint) string {
+	return strings.TrimRight(e.baseURL(), "/") + "/chat/completions"
+}
+
+func (chatCompletions) headers(e LLMEndpoint, h http.Header) {
+	for name, value := range llmProviders[e.Provider].headers {
+		h.Set(name, value)
+	}
+}
+
+func (chatCompletions) body(q LLMRequest) ([]byte, error) {
+	user, err := q.userMessage()
+	if err != nil {
+		return nil, err
+	}
+	provider := llmProviders[q.Endpoint.Provider]
+	body := map[string]any{
+		"model": q.Endpoint.Model,
+		"messages": []any{
+			map[string]string{"role": "system", "content": q.System},
+			map[string]string{"role": "user", "content": user},
+		},
+		"max_completion_tokens": cmp.Or(q.Endpoint.MaxOutputTokens, q.MaxTokens),
+		"response_format": map[string]any{
+			"type":        "json_schema",
+			"json_schema": map[string]any{"name": q.Name, "strict": true, "schema": q.Schema.json()},
+		},
+	}
+	effort := q.Endpoint.ReasoningEffort
+	if effort == "" && !provider.noEffort {
+		effort = "none"
+	}
+	if effort != "" && effort != "omit" && (effort != "none" || !provider.refusesNone) {
+		body["reasoning_effort"] = effort
+	}
+	temperature := q.Endpoint.Temperature
+	if temperature == nil && !provider.noTemperature {
+		temperature = new(float64)
+	}
+	if temperature != nil && *temperature >= 0 {
+		body["temperature"] = *temperature
+	}
+	if provider.adjust != nil {
+		if err := provider.adjust(q, body); err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(body)
+}
+
+func (chatCompletions) parse(raw []byte) (llmReply, error) {
+	var reply struct {
+		Choices []struct {
+			FinishReason string `json:"finish_reason"`
+			Message      struct {
+				Content string `json:"content"`
+				Refusal string `json:"refusal"`
+			} `json:"message"`
+		} `json:"choices"`
+		Usage struct {
+			TotalTokens int64 `json:"total_tokens"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal(raw, &reply) != nil || len(reply.Choices) == 0 {
+		return llmReply{tokens: reply.Usage.TotalTokens}, errors.New("the reply is not a chat completion")
+	}
+	choice := reply.Choices[0]
+	return llmReply{
+		text:    choice.Message.Content,
+		tokens:  reply.Usage.TotalTokens,
+		cutOff:  choice.FinishReason == "length",
+		refused: choice.FinishReason == "content_filter" || choice.Message.Refusal != "",
+	}, nil
+}

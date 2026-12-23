@@ -82,7 +82,7 @@ func TestConfineDrivePathEverywhere(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("a drive is a place on Windows")
 	}
-	err := opsIn(t, t.TempDir(), "", `[{"op":"set","path":["ACARSProcessorSettings","SQLiteDatabasePath"],"value":"D:\\data\\x.db"}]`)
+	err := opsIn(t, t.TempDir(), "", `[{"op":"set","path":["ACARSProcessorSettings","Database","SQLiteDatabasePath"],"value":"D:\\data\\x.db"}]`)
 	var out *config.OutsideError
 	if !errors.As(err, &out) {
 		t.Errorf("error %T: %v", err, err)

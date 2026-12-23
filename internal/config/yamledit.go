@@ -486,7 +486,7 @@ func pairIndex(m *yaml.Node, key string) int {
 // spot only. A secret in a node on the way is untouched.
 func (e *editor) slot(path []any, create bool) (**yaml.Node, error) {
 	node := e.doc.Content[0]
-	var at **yaml.Node = &e.doc.Content[0]
+	at := &e.doc.Content[0]
 	for i, part := range path {
 		if node.Kind == yaml.AliasNode {
 			c, err := e.copyNode(node)

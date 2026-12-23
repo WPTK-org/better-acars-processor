@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"os"
 	"strings"
@@ -218,7 +219,8 @@ func TestItemOpsKeepSecrets(t *testing.T) {
 	}
 	// A kept secret in a new item has nothing to keep.
 	err := editErr(t, twoHeaders, `[{"op":"insertItem","path":`+string(path)+`,"index":0,"value":{"Name":"X","Value":{"$secret":"set"}}}]`)
-	if _, ok := err.(*config.OpError); !ok {
+	var opErr *config.OpError
+	if !errors.As(err, &opErr) {
 		t.Errorf("error %T %v", err, err)
 	}
 }
