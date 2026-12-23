@@ -107,7 +107,7 @@ func ApplyOps(running, draft []byte, table *StepTable, ops []Op, dir string) (*E
 		return nil, &OpError{Message: "the running config cannot be read: " + err.Error()}
 	}
 	e.runDoc = runDoc
-	e.run = expandedRoot(running)
+	e.run = expandedRoot(running, false)
 	runSteps := stepsOf(runDoc.Content[0])
 	steps := stepsOf(e.doc.Content[0])
 	switch {
@@ -152,7 +152,7 @@ func heldValues(running []byte) map[string]bool {
 			collect(child)
 		}
 	}
-	collect(expandedRoot(running))
+	collect(expandedRoot(running, false))
 	return held
 }
 

@@ -60,8 +60,8 @@ func loopbackHost(host string) bool {
 }
 
 // serveHealth fails while a source has been disconnected too long. No messages
-// is not a failure: nights are quiet. A request that is neither a session nor
-// local is not told which source.
+// is not a failure: nights are quiet. A request without a session is not told
+// which source.
 func serveHealth(w http.ResponseWriter, r *http.Request) {
 	var down []string
 	for name, state := range sourceStates() {

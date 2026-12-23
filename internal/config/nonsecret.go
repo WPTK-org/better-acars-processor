@@ -42,17 +42,24 @@ var nonSecret = lines(`
 	core.ACARSProcessorSettings.AllowedPrivateAddresses
 	core.ACARSProcessorSettings.LogFormat
 	core.ACARSProcessorSettings.LogLevel
-	core.ACARSProcessorSettings.ReferenceDataDirectory
 	core.ACARSProcessorSettings.Timezone
 	core.AdditionalConnectionConfig.Tag
 	core.HTTPServerConfig.Address
 	core.IntakeConfig.DropLabels
-	core.LLMEndpoint.Provider
+	core.LLMAnthropic.FederationRuleID
+	core.LLMAnthropic.OrganizationID
+	core.LLMAnthropic.Profile
+	core.LLMAnthropic.ServiceAccountID
+	core.LLMAnthropic.WorkspaceID
+	core.LLMEndpoint.API
 	core.LLMEndpoint.Auth
 	core.LLMEndpoint.Model
+	core.LLMEndpoint.Provider
 	core.LLMEndpoint.ReasoningEffort
 	core.LLMEndpoint.SystemPrompt
 	core.LLMEndpoint.UserPrompt
+	core.LLMOpenAI.IdentityProviderID
+	core.LLMOpenAI.ServiceAccountID
 	core.PublicationDelay.Delay
 	core.VDLM2ConnectionConfig.SelectedFields
 	filters.BuiltinFilter.ASSStatus

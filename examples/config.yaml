@@ -4,7 +4,7 @@
 ACARSProcessorSettings:
   Database:
     Enabled: true
-    SQLiteDatabasePath: ./messages.db # in /data, beside this file
+    SQLiteDatabasePath: /data/messages.db # the named volume of docker-compose.yml
   ACARSHub:
     ACARS:
       Host: acars_router

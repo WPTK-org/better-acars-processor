@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -137,11 +139,52 @@ func TestStatusShape(t *testing.T) {
 			t.Errorf("%s %q is not UTC", name, text)
 		}
 	}
+	// A list is [] and a map is {}, never null, for the page to loop over.
+	lists := map[string]any{
+		"warnings": got["warnings"], "sources": got["sources"], "startOnly": got["startOnly"],
+		"run.lines":     run["lines"],
+		"counts.intake": got["counts"].(map[string]any)["intake"],
+	}
+	for name, v := range lists {
+		if list, ok := v.([]any); !ok || list == nil {
+			t.Errorf("%s is %#v, want a list", name, v)
+		}
+	}
+	counts := got["counts"].(map[string]any)
+	for name, v := range map[string]any{"counts.steps": counts["steps"], "counts.receivers": counts["receivers"], "files": got["files"], "recording": got["recording"]} {
+		if m, ok := v.(map[string]any); !ok || m == nil {
+			t.Errorf("%s is %#v, want an object", name, v)
+		}
+	}
+	// Another start is another run.
+	host.Stop()
+	if err := host.Start(context.Background(), []byte(cfg), t.TempDir(), "shape.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	var again map[string]any
+	getJSON(t, host, "/api/status", &again)
+	if next := again["run"].(map[string]any); next["id"] != float64(2) || next["startedAt"] == nil {
+		t.Errorf("after a restart: %v", next)
+	}
 	// An unused section is null, never missing.
 	for _, name := range []string{"apply", "replay", "preview", "readOnly"} {
 		if got[name] != nil {
 			t.Errorf("%s is %v", name, got[name])
 		}
+	}
+}
+
+// A start that fails takes the next run number, and has no start time.
+func TestStatusOfFailedStart(t *testing.T) {
+	useProgramGlobals(t)
+	host := servedHost(t, false)
+	if err := host.Start(context.Background(), []byte("Steps: [not a step\n"), t.TempDir(), "bad.yaml"); err == nil {
+		t.Fatal("the config was accepted")
+	}
+	var got app.Status
+	getJSON(t, host, "/api/status", &got)
+	if got.Run.State != "failed" || got.Run.ID != 1 || got.Run.StartedAt != nil {
+		t.Errorf("run after a failed start: %+v", got.Run)
 	}
 }
 
@@ -167,8 +210,12 @@ func getJSON(t *testing.T, host *app.Host, path string, v any) {
 func TestStatusTimezoneMatchesFormatTime(t *testing.T) {
 	const layout = "2006-01-02T15:04:05 -0700 MST"
 	for name, tc := range map[string]struct{ setting, want string }{
+		// An unset Timezone means UTC by design (core.DisplayZone), whether the
+		// key is missing or empty; the America/New_York of the schema is only
+		// the example a form offers.
 		"unset":    {"", "UTC"},
-		"default":  {"Timezone: America/New_York", "America/New_York"},
+		"empty":    {"Timezone: ''", "UTC"},
+		"named":    {"Timezone: America/New_York", "America/New_York"},
 		"explicit": {"Timezone: Europe/Berlin", "Europe/Berlin"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -264,7 +311,15 @@ func TestStartOnlyList(t *testing.T) {
 	// -c is a flag of main, so this test has one of its own.
 	flags := flag.NewFlagSet("test", flag.ContinueOnError)
 	flags.String("c", "", "the config")
+	flags.String("log", "", "the log file")
 	defer app.UseCommandLine(flags)()
+	// A log file the flag did not give (the Windows service fills it in) is the default.
+	if got := setting(by(), "-log"); got.SetBy != "default" || got.Value != "/var/log/bap.log" {
+		t.Errorf("-log not given: %+v", got)
+	}
+	if err := flags.Set("log", "/var/log/bap.log"); err != nil {
+		t.Fatal(err)
+	}
 	if err := flags.Set("c", "/srv/other.yaml"); err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +344,7 @@ func TestStartOnlyList(t *testing.T) {
 // message and received count.
 func TestListenSourceState(t *testing.T) {
 	testutil.ResetStats(t)
-	host := app.NewHost(app.HostOptions{ConfigDir: t.TempDir()})
+	host := servedHost(t, false)
 	host.SetFeeds([]core.Feed{
 		{Name: "acars", Setting: "ACARS", ACARSJSONConnection: core.ACARSJSONConnection{Host: "127.0.0.1", Transport: core.TransportTCPListen}, Port: 15550},
 		{Name: "vdlm2", Setting: "VDLM2", ACARSJSONConnection: core.ACARSJSONConnection{Host: "feeder", Transport: core.TransportUDPListen}, Port: 15555},
@@ -346,16 +401,16 @@ func TestListenSourceState(t *testing.T) {
 	<-lines
 	waitFor(t, "a message", func() bool { return source("acars").LastMessageAt != nil })
 	// A listener that is not up is not unhealthy.
-	if code, body := get(t, handlerFor(t, 0), "x", "/healthz"); code != 200 {
-		t.Errorf("healthz while listening: %d %s", code, body)
+	if code, body, err := healthz(host); err != nil || code != 200 {
+		t.Errorf("healthz while listening: %d %s %v", code, body, err)
 	}
 	stop()
 	<-done
 	if s := source("acars"); s.State != "disconnected" {
 		t.Errorf("after the listener stopped: %+v", s)
 	}
-	if code, body := get(t, handlerFor(t, 0), "x", "/healthz"); code != 200 {
-		t.Errorf("healthz after a listener stopped: %d %s", code, body)
+	if code, body, err := healthz(host); err != nil || code != 200 {
+		t.Errorf("healthz after a listener stopped: %d %s %v", code, body, err)
 	}
 
 	// The same for a datagram listener.
@@ -369,8 +424,7 @@ func TestListenSourceState(t *testing.T) {
 	datagrams := make(chan struct{}, 1)
 	go func() {
 		defer close(udpDone)
-		_ = packet.Close()
-		_, _ = app.DatagramSession(ctx, "vdlm2", packet.LocalAddr().String(), func([]byte) { datagrams <- struct{}{} })
+		_, _ = app.ServeDatagrams(ctx, "vdlm2", packet, func([]byte) { datagrams <- struct{}{} })
 	}()
 	waitFor(t, "udp listening", func() bool { return source("vdlm2").State == "listening" })
 	out, err := net.Dial("udp", packet.LocalAddr().String())
@@ -390,6 +444,100 @@ func TestListenSourceState(t *testing.T) {
 	waitFor(t, "a datagram", func() bool { return source("vdlm2").LastMessageAt != nil })
 	stop()
 	<-udpDone
+}
+
+// Writers that each change a different part of one source's state at once must
+// all be kept: updateSource loads the state, changes it and stores it, so
+// without sourcesMu one writer's store overwrites another's change. The state is
+// held by value in a sync.Map, so the race detector does not report that.
+func TestSourceStateKeepsConcurrentChanges(t *testing.T) {
+	testutil.ResetStats(t)
+	const rounds, perKind = 3000, 4
+	for round := range rounds {
+		name := fmt.Sprintf("src%d", round)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for range perKind {
+			for _, change := range []func(string){app.SourceConnected, app.SourceDelivered, app.SourceListening} {
+				wg.Go(func() {
+					<-start
+					change(name)
+				})
+			}
+		}
+		close(start)
+		wg.Wait()
+		v, ok := app.Sources.Load(name)
+		if !ok {
+			t.Fatalf("%s: no state", name)
+		}
+		s := v.(app.SourceState)
+		if s.ConnectedAt.IsZero() || s.LastMessageAt.IsZero() || !s.Listening || !s.Listener {
+			t.Fatalf("%s lost a change: %+v", name, s)
+		}
+	}
+}
+
+// A listener's state is cleared only after its senders are done: while senders
+// are connected and still writing, stopping it must leave no handler running
+// against a source that already reads as not listening.
+func TestListenSourceNotListeningOnlyAfterSenders(t *testing.T) {
+	testutil.ResetStats(t)
+	host := app.NewHost(app.HostOptions{ConfigDir: t.TempDir()})
+	host.SetFeeds([]core.Feed{{Name: "acars", Setting: "ACARS", ACARSJSONConnection: core.ACARSJSONConnection{Host: "127.0.0.1", Transport: core.TransportTCPListen}, Port: 15550}})
+	host.Attach(&app.Runner{})
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	var handling, notListeningWhileHandling atomic.Int64
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = app.ServeSenders(ctx, "acars", listener, func([]byte) {
+			handling.Add(1)
+			// The first line of each sender is held until the stop has begun,
+			// and then looked at once the stop has had time to reach the state.
+			<-ctx.Done()
+			time.Sleep(100 * time.Millisecond)
+			if v, ok := app.Sources.Load("acars"); !ok || !v.(app.SourceState).Listening {
+				notListeningWhileHandling.Add(1)
+			}
+		})
+	}()
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			conn, err := net.Dial("tcp", listener.Addr().String())
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			for {
+				if _, err := conn.Write([]byte(`{"tail":"N00001"}` + "\n")); err != nil {
+					return
+				}
+				time.Sleep(time.Millisecond)
+			}
+		})
+	}
+	waitFor(t, "a sender being handled", func() bool { return handling.Load() >= 1 })
+	stop()
+	<-done
+	wg.Wait()
+	if n := notListeningWhileHandling.Load(); n != 0 {
+		t.Errorf("%d lines were handled after the source read as not listening", n)
+	}
+	v, _ := app.Sources.Load("acars")
+	if v.(app.SourceState).Listening {
+		t.Errorf("still listening after ServeSenders returned: %+v", v)
+	}
+	if s := host.Status().Sources[0]; s.State != "disconnected" || s.LastMessageAt == nil {
+		t.Errorf("after the stop: %+v", s)
+	}
 }
 
 // The files and whether the file on disk is the one the run started with.

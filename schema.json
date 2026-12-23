@@ -262,7 +262,8 @@
         "ReferenceDataDirectory": {
           "type": "string",
           "description": "The folder where reference data that is downloaded is kept, such as the aircraft database. A relative path starts at the config file's folder, so in the container it is on the data volume. Unset means reference-data.",
-          "default": "reference-data"
+          "default": "reference-data",
+          "x-path": true
         },
         "LogFormat": {
           "type": "string",
@@ -2717,7 +2718,7 @@
       "properties": {
         "Address": {
           "type": "string",
-          "description": "Deprecated: the address is set with -listen or ACARS_PROCESSOR_LISTEN instead.",
+          "description": "Deprecated: start the program with -listen or ACARS_PROCESSOR_LISTEN instead; this is used only when neither is given, and it warns. Unset means 127.0.0.1:15580.",
           "examples": [
             "127.0.0.1:8080"
           ],
@@ -2844,9 +2845,10 @@
             "openrouter",
             "xai",
             "meta",
-            "deepseek"
+            "deepseek",
+            "openclaw"
           ],
-          "description": "Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta and deepseek need no URL."
+          "description": "Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta, deepseek and openclaw need no URL. openclaw is not recommended: radio messages are untrusted and anyone can transmit one, so a message can be written to trick an agent that has tools, and OpenClaw's endpoint gives its caller operator-level control of the gateway. If the agent's model is hosted elsewhere, message text leaves this machine, and the program cannot see that. Point URL at the model server itself instead, with Provider unset: see docs/ai-openclaw.md."
         },
         "URL": {
           "type": "string",
@@ -2869,9 +2871,29 @@
             "",
             "apikey",
             "tokenfile",
-            "none"
+            "none",
+            "anthropicfederation",
+            "antcli",
+            "openaifederation"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI."
+        },
+        "API": {
+          "type": "string",
+          "enum": [
+            "",
+            "chat",
+            "messages"
+          ],
+          "description": "The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, else chat."
+        },
+        "Anthropic": {
+          "$ref": "#/$defs/LLMAnthropic",
+          "description": "Sign-in settings for Anthropic."
+        },
+        "OpenAI": {
+          "$ref": "#/$defs/LLMOpenAI",
+          "description": "Sign-in settings for OpenAI."
         },
         "APIKey": {
           "type": "string",
@@ -2904,7 +2926,7 @@
         },
         "ReasoningEffort": {
           "type": "string",
-          "description": "Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta.",
+          "description": "Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta. The Messages API takes it as the effort, and none sends nothing there.",
           "default": "none",
           "examples": [
             "none",
@@ -2914,7 +2936,7 @@
         },
         "Temperature": {
           "type": "number",
-          "description": "Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic."
+          "description": "Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and the Messages API takes none at all."
         },
         "MaxInputChars": {
           "type": "integer",
@@ -2972,6 +2994,38 @@
       ],
       "description": "LLMAnnotator adds what a model says about a message. Its fields are the ones\nbelow and no others."
     },
+    "LLMAnthropic": {
+      "properties": {
+        "FederationRuleID": {
+          "type": "string",
+          "description": "For anthropicfederation: the federation rule, fdrl_..."
+        },
+        "OrganizationID": {
+          "type": "string",
+          "description": "For anthropicfederation: your organization's ID."
+        },
+        "ServiceAccountID": {
+          "type": "string",
+          "description": "Optional: the rule's service account, svac_..."
+        },
+        "WorkspaceID": {
+          "type": "string",
+          "description": "The workspace, wrkspc_..., needed when the rule covers more than one."
+        },
+        "IdentityTokenFile": {
+          "type": "string",
+          "description": "For anthropicfederation: a file that holds the JWT of your identity provider. It is read for every exchange. A relative path starts at the config file's folder.",
+          "x-path": true
+        },
+        "Profile": {
+          "type": "string",
+          "description": "For antcli: the ant profile. Unset means ant's active one."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "LLMAnthropic is how to sign in to Anthropic with Auth anthropicfederation or\nantcli."
+    },
     "LLMFilter": {
       "properties": {
         "Provider": {
@@ -2987,9 +3041,10 @@
             "openrouter",
             "xai",
             "meta",
-            "deepseek"
+            "deepseek",
+            "openclaw"
           ],
-          "description": "Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta and deepseek need no URL."
+          "description": "Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta, deepseek and openclaw need no URL. openclaw is not recommended: radio messages are untrusted and anyone can transmit one, so a message can be written to trick an agent that has tools, and OpenClaw's endpoint gives its caller operator-level control of the gateway. If the agent's model is hosted elsewhere, message text leaves this machine, and the program cannot see that. Point URL at the model server itself instead, with Provider unset: see docs/ai-openclaw.md."
         },
         "URL": {
           "type": "string",
@@ -3012,9 +3067,29 @@
             "",
             "apikey",
             "tokenfile",
-            "none"
+            "none",
+            "anthropicfederation",
+            "antcli",
+            "openaifederation"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI."
+        },
+        "API": {
+          "type": "string",
+          "enum": [
+            "",
+            "chat",
+            "messages"
+          ],
+          "description": "The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, else chat."
+        },
+        "Anthropic": {
+          "$ref": "#/$defs/LLMAnthropic",
+          "description": "Sign-in settings for Anthropic."
+        },
+        "OpenAI": {
+          "$ref": "#/$defs/LLMOpenAI",
+          "description": "Sign-in settings for OpenAI."
         },
         "APIKey": {
           "type": "string",
@@ -3047,7 +3122,7 @@
         },
         "ReasoningEffort": {
           "type": "string",
-          "description": "Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta.",
+          "description": "Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta. The Messages API takes it as the effort, and none sends nothing there.",
           "default": "none",
           "examples": [
             "none",
@@ -3057,7 +3132,7 @@
         },
         "Temperature": {
           "type": "number",
-          "description": "Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic."
+          "description": "Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and the Messages API takes none at all."
         },
         "MaxInputChars": {
           "type": "integer",
@@ -3095,6 +3170,26 @@
       ],
       "description": "LLMFilter keeps the messages a model says match the user's criteria."
     },
+    "LLMOpenAI": {
+      "properties": {
+        "IdentityProviderID": {
+          "type": "string",
+          "description": "The workload identity provider's ID."
+        },
+        "ServiceAccountID": {
+          "type": "string",
+          "description": "The service account's ID."
+        },
+        "SubjectTokenFile": {
+          "type": "string",
+          "description": "A file that holds the JWT of your identity provider. It is read for every exchange. A relative path starts at the config file's folder.",
+          "x-path": true
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "LLMOpenAI is how to sign in to OpenAI with Auth openaifederation."
+    },
     "LLMSettings": {
       "properties": {
         "MaxConcurrentCalls": {
@@ -3106,14 +3201,14 @@
         "DailyRequestLimit": {
           "type": "integer",
           "minimum": 0,
-          "description": "Requests a day, over all steps. Unset means 1000. The count is kept in the database, so it survives a restart only with Database.Enabled.",
-          "default": 1000
+          "description": "Requests a day, over all steps. Unset means 5000. The count is kept in the database, so it survives a restart only with Database.Enabled.",
+          "default": 5000
         },
         "DailyTokenLimit": {
           "type": "integer",
           "minimum": 0,
-          "description": "Tokens a day, over all steps, prompt and reply together. Unset means 500000.",
-          "default": 500000
+          "description": "Tokens a day, over all steps, prompt and reply together. Unset means 2000000: about 750 messages with both an LLM filter and an annotator, or 2,500 with a filter alone, as measured with Claude models in December 2026. 1,000 messages with both then cost about $0.50 on Claude Haiku 5.5 and $11 on Claude Sonnet 5.6; a local model costs nothing. DailyRequestLimit counts each call, two a message with both.",
+          "default": 2000000
         },
         "LogPrompts": {
           "type": "boolean",

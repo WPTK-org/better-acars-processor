@@ -10,8 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 // addRecord puts a made-up message that ended in state into the Host's records.
@@ -167,8 +170,20 @@ func TestMessageIDStrict(t *testing.T) {
 	if code, name := status("/api/messages/m2"); code != 404 || name != "not_kept" {
 		t.Errorf("m2: %d %q", code, name)
 	}
-	for _, id := range []string{"x1", "m", "M1", "m-1", "m+1", "m1x", "1", "m1234567890123456789", "m%2e", "m1%00", "m1;x", "m 1", "m1/", "m1/x", ".."} {
-		if code, name := status("/api/messages/" + id); code != 404 {
+	for _, id := range []string{"x1", "m", "M1", "m-1", "m+1", "m1x", "1", "m1234567890123456789", "m%2e", "m1%00", "m1;x", "m 1"} {
+		if code, name := status("/api/messages/" + id); code != 404 || name != "not_found" {
+			t.Errorf("%q: %d %q", id, code, name)
+		}
+	}
+	// Not the route at all, so the mux answers.
+	for _, id := range []string{"m1/", "m1/x", ".."} {
+		if code, _ := status("/api/messages/" + id); code != 404 {
+			t.Errorf("%q: %d", id, code)
+		}
+	}
+	// A spelling that a loose parser would read as m1 is not m1.
+	for _, id := range []string{"m01", "m001", "m0"} {
+		if code, name := status("/api/messages/" + id); code != 404 || name != "not_kept" {
 			t.Errorf("%q: %d %q", id, code, name)
 		}
 	}
@@ -223,5 +238,36 @@ func TestRecordHasNoRoute(t *testing.T) {
 	rec, ok := host.Records().Get("m2")
 	if !ok || len(rec.Trace[0].Fields) != 2 {
 		t.Errorf("the weather of the message: %v %+v", ok, rec.Trace)
+	}
+	// A link that a removed field held is removed with it, and another stays.
+	linked := core.NewTrace()
+	linked.Begin(core.TraceHead{Tail: "N00004"}, []core.TraceRow{{StepID: "s1", Kind: core.KindAnnotate, Module: "AirframesAnnotator", Result: core.ResultAdded,
+		Fields: [][2]string{{"AirframesAnnotator.Instruction", "https://route.example/clearance"}, {"AirframesAnnotator.TypeCode", "https://type.example/c680"}},
+		Links:  []string{"https://route.example/clearance", "https://type.example/c680"}}})
+	linked.OnChange(host.Records().Hook(1))
+	linked.EndProcess(time.Millisecond, false)
+	if rec, ok := host.Records().Get("m3"); !ok || !reflect.DeepEqual(rec.Trace[0].Links, []string{"https://type.example/c680"}) {
+		t.Errorf("links of a record: %v %+v", ok, rec.Trace)
+	}
+	// A trace whose weather fields lack the Source field (a SelectedFields took
+	// it out) is taken to be from the route when an adsbdb step could have made it.
+	testutil.UseConfig(t, config.Config{Steps: []config.ProcessingStep{{Annotate: annotators.AnnotateStep{ADSBdb: annotators.ADSBdbAnnotator{Enabled: true}}}}})
+	nosource := core.NewTrace()
+	nosource.Begin(core.TraceHead{Tail: "N00003"}, []core.TraceRow{{StepID: "s1", Kind: core.KindAnnotate, Module: "WeatherAnnotator", Result: core.ResultAdded,
+		Fields: [][2]string{{"WeatherAnnotator.Station", "KEEE"}, {"WeatherAnnotator.METAR", "KEEE 1"}}}})
+	nosource.OnChange(host.Records().Hook(1))
+	nosource.EndProcess(time.Millisecond, false)
+	if rec, ok := host.Records().Get("m4"); !ok || len(rec.Trace[0].Fields) != 0 {
+		t.Errorf("weather with no source: %v %+v", ok, rec.Trace)
+	}
+	// A link that a removed field held stays when a kept field holds the same value.
+	same := core.NewTrace()
+	same.Begin(core.TraceHead{Tail: "N00005"}, []core.TraceRow{{StepID: "s1", Kind: core.KindAnnotate, Module: "AirframesAnnotator", Result: core.ResultAdded,
+		Fields: [][2]string{{"AirframesAnnotator.Instruction", "https://shared.example/x"}, {"AirframesAnnotator.TypeCode", "https://shared.example/x"}},
+		Links:  []string{"https://shared.example/x"}}})
+	same.OnChange(host.Records().Hook(1))
+	same.EndProcess(time.Millisecond, false)
+	if rec, ok := host.Records().Get("m5"); !ok || !reflect.DeepEqual(rec.Trace[0].Links, []string{"https://shared.example/x"}) {
+		t.Errorf("a link a kept field also holds: %v %+v", ok, rec.Trace)
 	}
 }

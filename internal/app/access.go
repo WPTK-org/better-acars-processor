@@ -16,6 +16,9 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+// errRemovesCurrentHost refuses a change that drops the name its own page uses.
+var errRemovesCurrentHost = errors.New("removes the current host")
+
 // accessBodyMax is the largest body of /api/access.
 const accessBodyMax = 64 << 10
 
@@ -77,22 +80,10 @@ func (a *Auth) serveAccess(w http.ResponseWriter, r *http.Request) {
 	// half made.
 	var hosts []string
 	if change.AllowedHosts != nil {
-		for _, given := range *change.AllowedHosts {
-			host := NormalizeHost(given)
-			if host == "" {
-				authError(w, http.StatusUnprocessableEntity, "bad_host", map[string]any{"value": given, "message": "that is not a host name"})
-				return
-			}
-			if !slices.Contains(hosts, host) {
-				hosts = append(hosts, host)
-			}
-		}
-		// The page that sends this came in by a name. Dropping it from the list
-		// would lock that page out at once when it is the name that is allowed only
-		// by the list.
-		current := NormalizeHost(r.Host)
-		if current != "" && slices.Contains(a.AllowedHosts(), current) && !slices.Contains(hosts, current) {
-			authError(w, http.StatusUnprocessableEntity, "removes_current_host", map[string]any{"host": current, "message": "this page is open on that name"})
+		var bad string
+		var ok bool
+		if hosts, bad, ok = cleanHosts(*change.AllowedHosts); !ok {
+			authError(w, http.StatusUnprocessableEntity, "bad_host", map[string]any{"value": bad, "message": "that is not a host name"})
 			return
 		}
 	}
@@ -113,15 +104,20 @@ func (a *Auth) serveAccess(w http.ResponseWriter, r *http.Request) {
 		tokenHash = sum[:]
 	}
 
-	err = a.update(func(f *authFile) {
+	// The page that sends this came in by a name. Dropping it from the list
+	// would lock that page out at once when it is the name that is allowed only
+	// by the list. The check reads the list inside the update, so two changes
+	// at once cannot both pass it.
+	current := NormalizeHost(r.Host)
+	err = a.updateChecked(func(f *authFile) error {
 		if change.AllowedHosts != nil {
+			if current != "" && slices.Contains(f.AllowedHosts, current) && !slices.Contains(hosts, current) {
+				return errRemovesCurrentHost
+			}
 			f.AllowedHosts = hosts
 		}
 		if change.TrustedProxies != nil {
-			f.TrustedProxies = make([]string, len(proxies))
-			for i, p := range proxies {
-				f.TrustedProxies[i] = p.String()
-			}
+			f.TrustedProxies = proxyStrings(proxies)
 		}
 		if change.MetricsToken != nil {
 			f.MetricsToken = nil
@@ -129,16 +125,16 @@ func (a *Auth) serveAccess(w http.ResponseWriter, r *http.Request) {
 				f.MetricsToken = &metricsDigest{Hash: tokenHash}
 			}
 		}
+		return nil
 	})
+	if errors.Is(err, errRemovesCurrentHost) {
+		authError(w, http.StatusUnprocessableEntity, "removes_current_host", map[string]any{"host": current, "message": "this page is open on that name"})
+		return
+	}
 	if err != nil {
 		log.Error(core.Attention("unable to store the access settings in %s: %v", a.path, err))
 		authError(w, http.StatusConflict, "readonly", map[string]any{"reason": "auth.json cannot be written"})
 		return
-	}
-	if change.TrustedProxies != nil {
-		a.mu.Lock()
-		a.proxies = proxies
-		a.mu.Unlock()
 	}
 	view := a.accessView()
 	if token != "" {

@@ -11,7 +11,8 @@ them.
   after the other annotators.
 
 Any service with the OpenAI `/chat/completions` API and structured replies
-(`response_format` with `json_schema`) works, and [`Provider`](#providers) names
+(`response_format` with `json_schema`) works, as does Anthropic's Messages API,
+and [`Provider`](#providers) names
 the services that need something of their own. A model can be wrong, can invent
 facts and can be talked round by the text of a message. Read its answers next to
 the message, and do not rely on them for anything that matters.
@@ -73,13 +74,22 @@ The annotator adds these fields, each also under `ACARSProcessor.`:
 | `LLMExtracted.Origin`, `.Destination`, `.Runway`, `.Gate`, `.EstimatedArrival` | Present only when the model reports one that passes the check below |
 
 A model can put machine data in the extracted fields, so each value is kept
-only if it is a word of the message and has the right shape: a 3 or 4 letter airport
-code, a runway from 01 to 36 with an optional L, R or C, a short gate name such
-as `B12`, or a time as `HHMM` or `HH:MM`. A part of a longer word does not
-count. The usual prefixes do (`RW27L`, `GTB7`, `ETA1830Z`), digits against a
-four-letter airport code do (`KATL6`), and two airport codes written together
-(`KATLKDAB`) count when the model gives both, in that order.
-Anything else is left out. The check cannot tell whether the value means what the
+only if it has the right shape and the message states it: a runway from 01 to 36
+with an optional L, R or C, a short gate name such as `B12`, or a time as `HHMM`
+or `HH:MM`. A part of a longer word does not count. The usual prefixes do
+(`RW27L`, `GTB7`, `ETA1830Z`, `EON1201`).
+
+An origin or destination is kept only where the message says which end it is:
+after `DA` or `AA` in a flight plan, after words such as `ORIGIN`, `FROM` or
+`DEST`, after `DIVERTING TO`, in the destination field of a `POSN` position
+report or a `PRG/.../DT` progress report, or as the route pair of an automatic
+report, in its first three lines (`KATLKDAB`, `KATLKDAB215` or `,KATL,KDAB,`,
+both codes, in that order).
+A lone airport in a message header or address, a ground station, a header that
+only spaces or slashes two codes apart, or a possible diversion is left out: it
+need not be an end of this flight. A time with seconds counts only in the arrival
+field of those two reports, since elsewhere it looks like a day and time.
+The check cannot tell whether the value means what the
 field says.
 
 A later step can filter on the number with `Filter.Builtin`'s
@@ -132,9 +142,15 @@ ACARSProcessorSettings:
   Database:
     Enabled: true
   LLM:
-    DailyRequestLimit: 1000
-    DailyTokenLimit: 500000
+    DailyRequestLimit: 5000
+    DailyTokenLimit: 2000000
 ```
+
+2,000,000 tokens, the default, is about 750 messages with both a filter and an
+annotator, or 2,500 with a filter alone. With both, 1,000 messages cost about
+$0.50 on Claude Haiku 5.5 and $11 on Claude Sonnet 5.6 (measured on real traffic
+in December 2026, at the prices then); a model on your own machine costs nothing.
+The default of 5,000 requests a day is high enough that the tokens run out first.
 
 Both limits cover all LLM filters and annotators together, per day in your
 `Timezone`. The count is kept in the database (SQLite or MariaDB). **With
@@ -190,10 +206,16 @@ address in `URL`.
         UserPrompt: Is a person writing about a problem on board?
 ```
 
+**Do not use `openclaw` if you can ask the model server behind it.** Radio text
+is untrusted and anyone can transmit it, it could trick an agent that has tools,
+and OpenClaw's endpoint gives operator-level control.
+[docs/ai-openclaw.md](ai-openclaw.md) shows how to find the model server in
+OpenClaw's config and point the program at it.
+
 A hosted service needs `MessageTextLeavesThisMachine: true` and a key. A `URL`
 you set is used in place of the provider's own. These notes come from the
-services' documentation and have not been tried against the services; a refused
-request is logged with a hint.
+services' documentation and, except `openclaw`, have not been tried against the
+services; a refused request is logged with a hint.
 
 | `Provider` | Service | `URL` when unset | What differs |
 | --- | --- | --- | --- |
@@ -203,11 +225,12 @@ request is logged with a hint.
 | `vertex` | Google Vertex AI | required | The key or token is sent as a bearer token |
 | `gemini` | [Gemini API](https://ai.google.dev/gemini-api/docs/openai) | `https://generativelanguage.googleapis.com/v1beta/openai` | `none` switches thinking off on 2.5 models; later ones need `ReasoningEffort: low` |
 | `bedrock` | Amazon Bedrock | required, ending in `/openai/v1` | Takes a Bedrock API key, for the models its OpenAI API serves |
-| `anthropic` | [Anthropic](https://platform.claude.com/docs/en/api/openai-sdk) | `https://api.anthropic.com/v1` | No `temperature` or `reasoning_effort` unless you set them; newer models refuse a `Temperature` below 1. Allow for thinking with a larger `MaxOutputTokens` and `Timeout` |
+| `anthropic` | [Anthropic](ai-anthropic-openai.md#anthropics-api) | `https://api.anthropic.com/v1` | Speaks the Messages API. No `temperature` is sent. Allow for thinking with a larger `MaxOutputTokens` and `Timeout` |
 | `openrouter` | OpenRouter | `https://openrouter.ai/api/v1` | Asks only hosts that take everything sent. If none does, try `ReasoningEffort: omit` |
 | `xai` | [xAI](https://docs.grok.com/developers/quickstart) | `https://api.grok.com/v1` | No `reasoning_effort` unless you set it |
 | `meta` | [Meta](https://dev.meta.ai/docs) | `https://api.meta.ai/v1` | No `reasoning_effort` unless you set it, and `none` is never sent |
 | `deepseek` | DeepSeek | `https://api.deepseek.com` | It takes no schema, so the schema is put in the instructions. `max_tokens` is sent |
+| `openclaw` | [OpenClaw](ai-openclaw.md) (**not recommended**) | `http://127.0.0.1:18789/v1` | `Model` is an agent. The schema is also put in the instructions. No `reasoning_effort` |
 
 `azure`, `vertex` and `bedrock` sign in here with a key or a token file only.
 
@@ -230,6 +253,10 @@ the file has changed, the request is sent once more.
 requires one, `tokenfile` sends what `APIKeyFile` holds as a bearer token (this
 differs only for `azure`, whose keys go in their own header), and `none` sends
 nothing.
+
+Anthropic and OpenAI also take sign-ins without a lasting key: workload identity
+federation, and for Anthropic the `ant` CLI. See [Signing in to Anthropic and
+OpenAI](ai-anthropic-openai.md).
 
 ## Reasoning models
 

@@ -40,15 +40,15 @@ ACARSProcessorSettings:
     LLM:
         # Calls to a model at once, over all steps. Unset means 1. A message waits for its turn within its module's Timeout.
         MaxConcurrentCalls: 1
-        # Requests a day, over all steps. Unset means 1000. The count is kept in the database, so it survives a restart only with Database.Enabled.
-        DailyRequestLimit: 1000
-        # Tokens a day, over all steps, prompt and reply together. Unset means 500000.
-        DailyTokenLimit: 500000
+        # Requests a day, over all steps. Unset means 5000. The count is kept in the database, so it survives a restart only with Database.Enabled.
+        DailyRequestLimit: 5000
+        # Tokens a day, over all steps, prompt and reply together. Unset means 2000000: about 750 messages with both an LLM filter and an annotator, or 2,500 with a filter alone, as measured with Claude models in December 2026. 1,000 messages with both then cost about $0.50 on Claude Haiku 5.5 and $11 on Claude Sonnet 5.6; a local model costs nothing. DailyRequestLimit counts each call, two a message with both.
+        DailyTokenLimit: 2000000
         # Write each request to a model and its reply to the log. They hold message text.
         LogPrompts: false
     # Health check, metrics and recent messages over HTTP.
     HTTPServer:
-        # Deprecated: the address is set with -listen or ACARS_PROCESSOR_LISTEN instead.
+        # Deprecated: start the program with -listen or ACARS_PROCESSOR_LISTEN instead; this is used only when neither is given, and it warns. Unset means 127.0.0.1:15580.
         Address: ""
         # Keep every position a message or an ADS-B annotator gives, in the database, and serve them: /api/tracks lists the aircraft, and /api/tracks/{tail or ICAO} gives one as GeoJSON. None are kept while any step redacts. Positions are deleted with messages (Database.RetentionDays; without a database, after a day and at a stop).
         Tracks: false
@@ -501,14 +501,38 @@ Steps:
             FilterOnFailure: false
         # Ask a language model whether a message matches what you describe. It runs after the built-in filters. It drops a message with no text without asking, unless Shadow is set.
         LLM:
-            # Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta and deepseek need no URL.
+            # Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta, deepseek and openclaw need no URL. openclaw is not recommended: radio messages are untrusted and anyone can transmit one, so a message can be written to trick an agent that has tools, and OpenClaw's endpoint gives its caller operator-level control of the gateway. If the agent's model is hosted elsewhere, message text leaves this machine, and the program cannot see that. Point URL at the model server itself instead, with Provider unset: see docs/ai-openclaw.md.
             Provider: ""
             # Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1. Unset means the Provider's own, where it has one.
             URL: http://127.0.0.1:11434/v1
             # Model to use, by the service's name for it.
             Model: qwen3:8b
-            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing.
+            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI.
             Auth: ""
+            # The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, else chat.
+            API: ""
+            # Sign-in settings for Anthropic.
+            Anthropic:
+                # For anthropicfederation: the federation rule, fdrl_...
+                FederationRuleID: ""
+                # For anthropicfederation: your organization's ID.
+                OrganizationID: ""
+                # Optional: the rule's service account, svac_...
+                ServiceAccountID: ""
+                # The workspace, wrkspc_..., needed when the rule covers more than one.
+                WorkspaceID: ""
+                # For anthropicfederation: a file that holds the JWT of your identity provider. It is read for every exchange. A relative path starts at the config file's folder.
+                IdentityTokenFile: ""
+                # For antcli: the ant profile. Unset means ant's active one.
+                Profile: ""
+            # Sign-in settings for OpenAI.
+            OpenAI:
+                # The workload identity provider's ID.
+                IdentityProviderID: ""
+                # The service account's ID.
+                ServiceAccountID: ""
+                # A file that holds the JWT of your identity provider. It is read for every exchange. A relative path starts at the config file's folder.
+                SubjectTokenFile: ""
             # API key, if the service wants one.
             APIKey: ""
             # A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
@@ -521,9 +545,9 @@ Steps:
             Timeout: 10
             # Needed for a model that is not on this machine or a private network: accept that message text is sent there.
             MessageTextLeavesThisMachine: false
-            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta.
+            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta. The Messages API takes it as the effort, and none sends nothing there.
             ReasoningEffort: none
-            # Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic.
+            # Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and the Messages API takes none at all.
             Temperature: 0
             # Message text is cut to this many characters. Unset means 4000.
             MaxInputChars: 4000
@@ -1003,14 +1027,38 @@ Steps:
                 - WatchlistAnnotator.Type
         # Ask a language model to explain, translate, extract from or score the message. It runs after the other annotators.
         LLM:
-            # Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta and deepseek need no URL.
+            # Who serves the model, so that what it needs is sent. Unset is any OpenAI-compatible service, such as Ollama. openai, anthropic, gemini, openrouter, xai, meta, deepseek and openclaw need no URL. openclaw is not recommended: radio messages are untrusted and anyone can transmit one, so a message can be written to trick an agent that has tools, and OpenClaw's endpoint gives its caller operator-level control of the gateway. If the agent's model is hosted elsewhere, message text leaves this machine, and the program cannot see that. Point URL at the model server itself instead, with Provider unset: see docs/ai-openclaw.md.
             Provider: ""
             # Base address of an OpenAI-compatible API, ending before /chat/completions. For Ollama on this machine, http://127.0.0.1:11434/v1. Unset means the Provider's own, where it has one.
             URL: http://127.0.0.1:11434/v1
             # Model to use, by the service's name for it.
             Model: qwen3:8b
-            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing.
+            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI.
             Auth: ""
+            # The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, else chat.
+            API: ""
+            # Sign-in settings for Anthropic.
+            Anthropic:
+                # For anthropicfederation: the federation rule, fdrl_...
+                FederationRuleID: ""
+                # For anthropicfederation: your organization's ID.
+                OrganizationID: ""
+                # Optional: the rule's service account, svac_...
+                ServiceAccountID: ""
+                # The workspace, wrkspc_..., needed when the rule covers more than one.
+                WorkspaceID: ""
+                # For anthropicfederation: a file that holds the JWT of your identity provider. It is read for every exchange. A relative path starts at the config file's folder.
+                IdentityTokenFile: ""
+                # For antcli: the ant profile. Unset means ant's active one.
+                Profile: ""
+            # Sign-in settings for OpenAI.
+            OpenAI:
+                # The workload identity provider's ID.
+                IdentityProviderID: ""
+                # The service account's ID.
+                ServiceAccountID: ""
+                # A file that holds the JWT of your identity provider. It is read for every exchange. A relative path starts at the config file's folder.
+                SubjectTokenFile: ""
             # API key, if the service wants one.
             APIKey: ""
             # A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
@@ -1023,9 +1071,9 @@ Steps:
             Timeout: 10
             # Needed for a model that is not on this machine or a private network: accept that message text is sent there.
             MessageTextLeavesThisMachine: false
-            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta.
+            # Sent as reasoning_effort. Unset means none, which switches thinking off where the service allows it. Use low for a model that cannot switch it off, or omit to send nothing. Unset sends nothing to anthropic, xai and meta. The Messages API takes it as the effort, and none sends nothing there.
             ReasoningEffort: none
-            # Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic.
+            # Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and the Messages API takes none at all.
             Temperature: 0
             # Message text is cut to this many characters. Unset means 4000.
             MaxInputChars: 4000

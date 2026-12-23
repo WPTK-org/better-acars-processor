@@ -118,7 +118,8 @@ func TestConfigAnswer(t *testing.T) {
 	if len(steps) != 2 || steps[0].(map[string]any)["id"] != "s1" || steps[1].(map[string]any)["id"] != "s2" {
 		t.Errorf("steps = %v", steps)
 	}
-	if yamlView := running["yaml"].(map[string]any); len(yamlView["steps"].([]any)) != 2 || !strings.Contains(yamlView["document"].(string), "StationID: A1") || !strings.Contains(yamlView["document"].(string), "!kept") {
+	yamlView := running["yaml"].(map[string]any)
+	if _, document := yamlView["document"]; document || len(yamlView["steps"].([]any)) != 2 || !strings.Contains(yamlView["steps"].([]any)[0].(string), "StationID: A1") || !strings.Contains(yamlView["steps"].([]any)[1].(string), "!kept") {
 		t.Errorf("yaml = %v", yamlView)
 	}
 	if running["effective"] == nil {
@@ -140,6 +141,9 @@ func TestConfigAnswerWithoutAFile(t *testing.T) {
 	running := view["running"].(map[string]any)
 	if len(running["steps"].([]any)) != 0 || len(running["file"].(map[string]any)) != 0 {
 		t.Errorf("running = %v", running)
+	}
+	if running["effective"] == nil {
+		t.Errorf("effective is null for a config with no file, which loads")
 	}
 }
 

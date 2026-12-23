@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,11 +20,20 @@ import (
 	logtest "github.com/sirupsen/logrus/hooks/test"
 )
 
+// verdictReply is a verdict in the shape of the API asked.
+func verdictReply(path string) string {
+	if strings.HasSuffix(path, "/messages") {
+		return messagesReply(testutil.Yes, "end_turn")
+	}
+	return testutil.ChatReply(testutil.Yes, "stop", 100)
+}
+
 // sentBody asks the fake server as provider and returns what it was sent.
 func sentBody(t *testing.T, change func(f *filters.LLMFilter)) (testutil.FakeRequest, map[string]any) {
 	t.Helper()
 	s := testutil.LLMEnv(t, core.LLMSettings{})
-	server := testutil.FakeModel(t, testutil.Yes)
+	server := testutil.NewFakeServer(t)
+	server.Respond = func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, verdictReply(r.URL.Path)) }
 	f := testutil.LLMFilter(server.URL)
 	f.APIKey = "made-up-key"
 	change(&f)
@@ -50,15 +58,20 @@ func TestLLMProviderRequests(t *testing.T) {
 		"vertex":     {"Authorization", "Bearer made-up-key", usual},
 		"gemini":     {"Authorization", "Bearer made-up-key", usual},
 		"bedrock":    {"Authorization", "Bearer made-up-key", usual},
-		"anthropic":  {"Authorization", "Bearer made-up-key", "max_completion_tokens"},
+		"anthropic":  {"X-Api-Key", "made-up-key", "max_tokens"},
 		"openrouter": {"Authorization", "Bearer made-up-key", usual + " provider"},
 		"xai":        {"Authorization", "Bearer made-up-key", "temperature max_completion_tokens"},
 		"meta":       {"Authorization", "Bearer made-up-key", "temperature max_completion_tokens"},
 		"deepseek":   {"Authorization", "Bearer made-up-key", "reasoning_effort temperature max_tokens"},
+		"openclaw":   {"Authorization", "Bearer made-up-key", "temperature max_completion_tokens"},
 	} {
 		t.Run(provider, func(t *testing.T) {
 			got, body := sentBody(t, func(f *filters.LLMFilter) { f.Provider = provider })
-			if got.Path != "/v1/chat/completions" || got.Header.Get(want.header) != want.value {
+			path := "/v1/chat/completions"
+			if provider == "anthropic" {
+				path = "/v1/messages"
+			}
+			if got.Path != path || got.Header.Get(want.header) != want.value {
 				t.Errorf("path %s, headers %v", got.Path, got.Header)
 			}
 			if want.header != "Authorization" && got.Header.Get("Authorization") != "" {
@@ -76,11 +89,18 @@ func TestLLMProviderRequests(t *testing.T) {
 					break
 				}
 			}
+			if provider == "anthropic" {
+				return // TestMessagesRequest checks its body.
+			}
 			format, _ := body["response_format"].(map[string]any)
 			system := body["messages"].([]any)[0].(map[string]any)["content"].(string)
 			switch provider {
 			case "deepseek":
 				if format["type"] != "json_object" || !strings.Contains(system, `"additionalProperties":false`) {
+					t.Errorf("format %v, system %s", format, system)
+				}
+			case "openclaw":
+				if format["type"] != "json_schema" || !strings.Contains(system, `"additionalProperties":false`) {
 					t.Errorf("format %v, system %s", format, system)
 				}
 			case "openrouter":
@@ -104,7 +124,7 @@ func TestLLMExplicitSettingsWin(t *testing.T) {
 		provider, effort string
 		sent             any
 	}{
-		{"anthropic", "low", "low"}, {"xai", "none", "none"}, {"meta", "low", "low"},
+		{"xai", "none", "none"}, {"meta", "low", "low"},
 		// Meta has no none.
 		{"meta", "none", nil},
 	} {
@@ -197,7 +217,7 @@ func fakeAnswers(t *testing.T, header http.Header, statuses ...int) *testutil.Fa
 	t.Helper()
 	server := testutil.NewFakeServer(t)
 	var calls atomic.Int32
-	server.Respond = func(w http.ResponseWriter, _ *http.Request) {
+	server.Respond = func(w http.ResponseWriter, r *http.Request) {
 		if n := int(calls.Add(1)); n <= len(statuses) {
 			for key, values := range header {
 				w.Header()[key] = values
@@ -206,7 +226,7 @@ func fakeAnswers(t *testing.T, header http.Header, statuses ...int) *testutil.Fa
 			_, _ = io.WriteString(w, `[{"error":{"message":"CANARY-BODY"}}]`)
 			return
 		}
-		_, _ = io.WriteString(w, testutil.ChatReply(testutil.Yes, "stop", 100))
+		_, _ = io.WriteString(w, verdictReply(r.URL.Path))
 	}
 	return server
 }
@@ -320,14 +340,6 @@ func TestLLMTrialCallIsNotRetried(t *testing.T) {
 	}
 }
 
-// The GUI treats a setting marked so as a path on this machine.
-func TestLLMKeyFileIsMarkedAsAPath(t *testing.T) {
-	field, _ := reflect.TypeFor[core.LLMEndpoint]().FieldByName("APIKeyFile")
-	if field.Tag.Get("path") != "true" {
-		t.Errorf("tag %q", field.Tag)
-	}
-}
-
 func TestLLMRetryAfter(t *testing.T) {
 	for name, tc := range map[string]struct {
 		header   http.Header
@@ -427,9 +439,13 @@ func TestLLMErrorHints(t *testing.T) {
 		{"openai", 400, "Temperature: -1"},
 		{"azure", 400, "Temperature: -1"},
 		{"azure", 404, "deployment"},
-		{"anthropic", 400, "Temperature"},
+		{"anthropic", 400, "ReasoningEffort"},
 		{"openrouter", 404, "ReasoningEffort: omit"},
 		{"openrouter", 402, "credit"},
+		{"openclaw", 400, "openclaw/"},
+		{"openclaw", 401, "token"},
+		{"openclaw", 404, "chatCompletions.enabled"},
+		{"openclaw", 500, "OpenClaw's log"},
 		{"", 401, "APIKey"},
 		{"", 403, "APIKey"},
 		{"", 404, "URL"},
@@ -558,5 +574,50 @@ func TestTestLLMEndpoint(t *testing.T) {
 		if err := core.TestLLMEndpoint(ctx, tc.e); err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "CANARY") {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+func TestOpenClawDefaultURL(t *testing.T) {
+	e := core.LLMEndpoint{Provider: "openclaw", Model: "openclaw/acars", UserPrompt: "x"}
+	info := e.EndpointInfo("LLM")
+	// On this machine unless URL says otherwise, so nothing is to be accepted.
+	if !e.Set() || len(info.Problems) != 0 || strings.Join(info.Required, " ") != "Model UserPrompt" {
+		t.Errorf("set %v, %v, required %v", e.Set(), info.Problems, info.Required)
+	}
+}
+
+func TestOpenClawWarningIsInTheSchema(t *testing.T) {
+	raw, err := os.ReadFile("../../schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema any
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	var walk func(any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			if p, ok := v["Provider"].(map[string]any); ok {
+				d, _ := p["description"].(string)
+				if !strings.Contains(d, core.OpenClawWarning) {
+					t.Errorf("Provider's description lacks core.OpenClawWarning: %q", d)
+				}
+				found++
+			}
+			for _, c := range v {
+				walk(c)
+			}
+		case []any:
+			for _, c := range v {
+				walk(c)
+			}
+		}
+	}
+	walk(schema)
+	if found == 0 {
+		t.Error("no Provider field in the schema")
 	}
 }

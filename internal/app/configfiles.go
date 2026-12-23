@@ -114,10 +114,9 @@ func (h *Host) load(running []byte) {
 	}
 }
 
-// ViewYAML is the YAML of a config: all of it and each step.
+// ViewYAML is the YAML of each step of a config.
 type ViewYAML struct {
-	Document string   `json:"document"`
-	Steps    []string `json:"steps"`
+	Steps []string `json:"steps"`
 }
 
 // CheckView is what the check says of a config.
@@ -156,7 +155,7 @@ func (h *Host) draftView(running []byte) *DraftView {
 		Rev:          revOf(f.data),
 		File:         view.File,
 		Effective:    view.Effective,
-		YAML:         ViewYAML{Document: view.Document, Steps: view.Steps},
+		YAML:         ViewYAML{Steps: view.Steps},
 		Steps:        f.table.Views(config.StepNodes(running), config.StepNodes(f.data)),
 		SavedAt:      f.savedAt.UTC(),
 		DeletedSteps: deleted,
