@@ -24,6 +24,7 @@ import (
 // A reply that is not exactly what was asked for is refused, and the message
 // goes on, or not with FilterOnFailure.
 func TestLLMBadRepliesAreRefused(t *testing.T) {
+	fastRetries(t)
 	answer := func(status int, body string) http.HandlerFunc {
 		return func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(status)
@@ -64,8 +65,12 @@ func TestLLMBadRepliesAreRefused(t *testing.T) {
 			if filtered, _, _ := f.Filter(s, testutil.ReceivedMessage()); !filtered {
 				t.Error("kept with FilterOnFailure")
 			}
-			// A refused reply is not cached.
-			if len(server.All()) != 2 {
+			// A refused reply is not cached. A 429 is tried three times a call.
+			want := 2
+			if name == "429" {
+				want = 6
+			}
+			if len(server.All()) != want {
 				t.Errorf("%d requests", len(server.All()))
 			}
 		})
@@ -292,6 +297,7 @@ func TestLLMContentFilterIsNamed(t *testing.T) {
 // A message's own content can get a reply cut off or a request refused, so
 // neither counts against the service. Every other failure does.
 func TestLLMBreakerIgnoresWhatContentCauses(t *testing.T) {
+	fastRetries(t)
 	for name, tc := range map[string]struct {
 		status, requests int
 		finish           string
@@ -304,7 +310,8 @@ func TestLLMBreakerIgnoresWhatContentCauses(t *testing.T) {
 		"401":     {401, core.BreakerFailures, "stop"},
 		"403":     {403, core.BreakerFailures, "stop"},
 		"404":     {404, core.BreakerFailures, "stop"},
-		"429":     {429, core.BreakerFailures, "stop"},
+		// Each call is tried three times, and counts once.
+		"429": {429, 3 * core.BreakerFailures, "stop"},
 	} {
 		s := testutil.LLMEnv(t, core.LLMSettings{})
 		server := testutil.NewFakeServer(t)
