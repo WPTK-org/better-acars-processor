@@ -135,7 +135,7 @@ func TestBedrockUnsupportedRegions(t *testing.T) {
 			if got := bedrockURL(e); got != "" {
 				t.Errorf("%s: address %s", region, got)
 			}
-			if _, err := bedrockSigV4(e, newLLMClient(true)); err != errUnsupportedRegion {
+			if _, err := bedrockSigV4(e, newLLMClient(true)); !errors.Is(err, errUnsupportedRegion) {
 				t.Errorf("%s: %v", region, err)
 			}
 			for _, err := range []error{TestLLMEndpoint(context.Background(), e), errorsOf(e)} {
