@@ -786,6 +786,7 @@ def check_pipeline(h):
             page.goto(h.base + path)
             if not need(h, area, f"{path} draws its heading", page.get_by_role("heading", name=title, exact=True)):
                 continue
+
             h.check(area, f"{path} draws the shell with its title", page.locator(".ui-topbar").count() == 1 and page.title().startswith(title), page.title())
             # The shared checks too, so a word that must never be drawn (a stray "null") is caught on a page that is
             # not the Pipeline: the sources line exists on Pipeline only, and a page without it is where it went wrong.
@@ -1196,8 +1197,29 @@ def acars_line(tail, flight, text, block="3", ago=0):
     })
 
 
+def wait_for_sources(h, timeout=30):
+    """Waits until every source the program reads is listening. A datagram sent before that is lost without a trace, and
+    the check would wait for a message that was never received."""
+    with h.context() as (ctx, _):
+        deadline = time.time() + timeout
+        states = []
+        while time.time() < deadline:
+            _, body = h.api(ctx, "/api/status")
+            states = [s["state"] for s in body["sources"]]
+            if states and all(state == "listening" for state in states):
+                return
+            time.sleep(0.2)
+        raise RuntimeError(f"the program's sources are not listening: {states}")
+
+
+def processed_total(page):
+    """The number the head's caption gives after "kept of": every message processed since the program started."""
+    found = re.search(r"kept of ([\d,]+) processed", page.locator(".a-head .a-caption").inner_text())
+    return int(found.group(1).replace(",", "")) if found else 0
+
+
 def second_harness(h, name, config_text, files=None):
-    """Another program on its own config folder, set up and signed in, with a harness of its own."""
+    """Another program on its own config folder, set up and signed in, with a harness of its own, once it listens."""
     program = Program(h.binary, h.tmp / name, h.tmp / f"{name}.log", config_text=config_text, files=files)
     try:
         program.wait_ready()
@@ -1210,6 +1232,7 @@ def second_harness(h, name, config_text, files=None):
             other.storage = ctx.storage_state()
         finally:
             ctx.close()
+        wait_for_sources(other)
     except BaseException:
         program.stop()
         raise
@@ -1239,7 +1262,7 @@ def check_messages(h):
     and dark at 1280 and 390 px. A second program with a database, whose webhook is not there, holds a message back."""
     area = "messages"
     services = FakeServices()
-    main = other = zoned = empty_h = None
+    main = other = zoned = empty_h = refuser = None
     try:
         # The program of this check, and its made-up traffic. The first message meets the failing lookup.
         main = second_harness(h, "messages-a", services.config())
@@ -1337,11 +1360,22 @@ def check_messages(h):
                 o.page.get_by_text("no longer kept").wait_for()
                 o.check("a message that is not kept is said so", o.page.get_by_text("no longer kept").is_visible())
                 # A message that arrives while the page is open joins the list without a reload.
+                # The caption's total counts every message the program has processed, so it holds however many are kept
+                # and however many the page shows at once.
                 o.page.locator(".m-table tbody tr").nth(0).wait_for()
-                rows_before = o.page.locator(".m-table tbody tr").count()
+                total_before = processed_total(o.page)
                 send(acars_line(f".N0004{live}", f"XX004{live}", "MADE UP LIVE MESSAGE"))
                 live += 1
-                o.check("a message sent while the page is open appears without a reload", poll(lambda: o.page.locator(".m-table tbody tr").count() > rows_before), str(rows_before))
+                tail = f"N0004{live - 1}"
+                counted = poll(lambda: processed_total(o.page) > total_before, 20)
+
+                def first_row():
+                    # Read through evaluate so a list that is empty for a moment gives "" at once and not a wait
+                    # that ends in an exception.
+                    return o.page.evaluate("() => document.querySelector('.m-table tbody tr')?.innerText ?? ''")
+
+                in_list = poll(lambda: tail in first_row(), 20)
+                o.check("a message sent while the page is open appears without a reload", counted and in_list, f"total {total_before}, counted {counted}, first row {first_row()[:80]!r}")
                 o.check("Ground station is never worded Tower on this page", "Tower" not in o.page.inner_text("body"))
         # A message nothing has kept yet, and no message at all, are states of their own.
         with main.context() as (ctx, watch):
@@ -1351,10 +1385,13 @@ def check_messages(h):
             h.check(area, "an id that is not an id is refused in words", page.get_by_text("not a message id").count() == 1)
 
         # The second program has a database, so a message that cannot be sent is held for the next start.
-        other = second_harness(h, "messages-b", services.config(database=str(h.tmp / "messages-b" / "messages.db").replace("\\", "/"), hook=free_port()))
+        # A port that is taken but not listening refuses every connection, and no other program can be given it meanwhile.
+        refuser = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        refuser.bind(("127.0.0.1", 0))
+        other = second_harness(h, "messages-b", services.config(database=str(h.tmp / "messages-b" / "messages.db").replace("\\", "/"), hook=refuser.getsockname()[1]))
         other.program.send_udp(acars_line(".N00021", "XX0021", "MADE UP HELD REPORT"))
         records = wait_for_messages(other, 1, timeout=90, state="held")
-        h.check(area, "with a database a refused send is held", bool(records) and records[0]["outcome"]["state"] == "held", str([r["outcome"] for r in records]))
+        h.check(area, "with a database a refused send is held", bool(records) and records[0]["outcome"]["state"] == "held", f"{len(records)} kept: {[r['outcome'] for r in records]}")
         with other.visit(area, "/messages", "messages-held") as opened:
             for o in opened:
                 o.page.locator(".m-table tbody tr").first.wait_for()
@@ -1393,6 +1430,8 @@ def check_messages(h):
         for hh in (main, other, zoned, empty_h):
             if hh:
                 hh.program.stop()
+        if refuser:
+            refuser.close()
         services.stop()
 
 
