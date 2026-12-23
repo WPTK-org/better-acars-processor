@@ -17,7 +17,10 @@ import (
 	"go.uber.org/goleak"
 )
 
-func TestMain(m *testing.M) { goleak.VerifyTestMain(m) }
+func TestMain(m *testing.M) {
+	standInForAnt()
+	goleak.VerifyTestMain(m)
+}
 
 func authorize(t *testing.T, a llmauth.Authorizer) (http.Header, error) {
 	t.Helper()

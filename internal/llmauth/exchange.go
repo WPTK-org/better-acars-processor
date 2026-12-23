@@ -53,13 +53,13 @@ func (f *federated) Token(ctx context.Context) (string, error) { return f.cached
 // Invalidate keeps the access token while the file holds the identity token it
 // came from: an identity token with a jti is exchanged only once, so there would
 // be nothing to replace it with.
-func (f *federated) Invalidate() {
+func (f *federated) Invalidate(refused string) {
 	jwt, err := File(f.IdentityTokenFile).Token(context.Background())
 	f.lock.Lock()
 	same := err == nil && jwt == f.used
 	f.lock.Unlock()
 	if !same {
-		f.cached.Invalidate()
+		f.cached.Invalidate(refused)
 	}
 }
 

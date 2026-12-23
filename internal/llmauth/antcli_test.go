@@ -13,8 +13,9 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth"
 )
 
-// The test program stands in for ant when copied under that name.
-func TestMain(m *testing.M) {
+// The test program stands in for ant when copied under that name and FAKE_ANT
+// is set.
+func standInForAnt() {
 	if reply, ok := os.LookupEnv("FAKE_ANT"); ok {
 		switch reply {
 		case "args":
@@ -30,7 +31,6 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
 }
 
 // fakeAnt puts a copy of the test program in dir under the name.
