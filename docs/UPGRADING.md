@@ -201,6 +201,74 @@ Filtering, watchlists and privacy, also off unless you set it:
   working in a later release. Setting both to different values stops the
   program.
 
+The web interface (see [configuration.md](configuration.md#the-interface)).
+Check these before you restart:
+
+- The web server is on by default, at `127.0.0.1:15580`; the image listens on
+  `:15580`. If that port is taken the program stops: set `-listen` or
+  `ACARS_PROCESSOR_LISTEN`. `off` turns the server off.
+- `HTTPServer.Address` becomes `-listen` or `ACARS_PROCESSOR_LISTEN`, and
+  `ProfilingPort` becomes `-profile-port` or `ACARS_PROCESSOR_PROFILE_PORT`. The
+  old keys still work when no flag or variable is set, and the check warns.
+  `-profile-port` on a port that cannot be bound stops the start with an error
+  that names the port; `ProfilingPort` in the file still only warns.
+  `HTTPServer.Tracks` no longer needs `HTTPServer.Address`.
+- `/api/*` needs a login. The first start logs a setup code and saves it in
+  `setup-code.txt` beside the config file; open the interface, enter the code
+  and choose a password. Anything that read `/api/messages`, `/events` or
+  `/api/tracks` needs a session now.
+- `/metrics` needs a session or the metrics token (`Authorization: Bearer`),
+  also from the same machine. Make the token in Settings, Login and access.
+  `/healthz` still answers 200 or 503 to any allowed host name, but the lines
+  that say which source is down or why a start failed need a session. A
+  container's health output shows only `down` or `not running`.
+- The server answers only to allowed host names, with 421 otherwise. Behind a
+  tunnel or reverse proxy, set the interface up through its public name, or add
+  it under Login and access, and list the proxy's address as a trusted proxy
+  (`127.0.0.1` for one on the same machine). See [install.md](install.md#behind-a-reverse-proxy-or-a-tunnel).
+- `/events` is gone. Use `/api/events`, which needs a login and sends typed
+  events. `/api/messages` is no longer an array: it answers
+  `{kept, keptAttention, attentionCap, total, since, preview, messages}`, and
+  each message carries its trace.
+- Apply restarts the pipeline. The counters, the duplicate and cooldown memory
+  start again, and lines that arrive by UDP during the restart are lost. Apply,
+  Restore and Reload refuse while delayed sends wait, unless you confirm: the
+  waiting sends are dropped and logged.
+- With the server on, a config that fails its check no longer exits 78. The
+  program keeps running with no pipeline until a config that passes is applied
+  or restored. A check that must stop the program, such as one in a script,
+  should use `-check` or `-listen off`.
+- A config that fails to start after Apply stays in place. Nothing starts the
+  old one by itself: use Restore previous. `config.previous.yaml` holds the
+  config that Apply replaced.
+- The image sets `ACARS_PROCESSOR_LISTEN=:15580`, which wins over
+  `HTTPServer.Address` in the file (the start warns) and over `off` in it. An
+  upgraded container that published 8080 must publish 15580, and the server
+  cannot be turned off from the file there. Use `-listen off` or set the
+  variable. A container started with `-listen` must also set the variable, as the
+  health check does not see flags.
+- The compose example keeps the config in `./config/config.yaml`, mounted at
+  `/config`, instead of `./config.yaml`. The folder must be writable by user
+  10001, because the interface keeps the password (`auth.json`), the draft and
+  the previous config beside the config file. The database stays in the `data`
+  volume as `/data/messages.db`: set `SQLiteDatabasePath: /data/messages.db`, as
+  `examples/config.yaml` does.
+- `BlockPrivateAddresses` and `AllowedPrivateAddresses` now apply to `Forward`
+  and `MQTT` receivers. If `BlockPrivateAddresses` is on and one of them points
+  at a broker or server on your own network, list that host or range in
+  `AllowedPrivateAddresses`.
+- Log lines for filtered messages name only the option that filtered, and say
+  "inverted" in words where they showed `_INVERTED_`.
+- A message whose decoder JSON has no signal level no longer carries
+  `ACARSProcessor.SignalLeveldB` (it used to carry 0). Rows saved earlier keep
+  their 0.
+- Recording is off unless `Recording.KeepMegabytes` is above 0. When on, the
+  `recording` folder beside the config file holds the unredacted lines. See
+  [legal.md](legal.md).
+- Going back to an older program: it ignores the new files (`auth.json`,
+  `config.draft.yaml`, `config.previous.yaml`, `setup-code.txt` and
+  `recording/`), and its `/api/messages` has no login on loopback.
+
 
 ## 3.0.0
 

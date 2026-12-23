@@ -139,6 +139,43 @@ the simpler way to keep a secret out of the config, such as
 `URL: file:discord_webhook.txt` (relative to the config file's folder). Kept in
 the locked folder, only administrators and the service can read it.
 
+## The web interface
+
+The program listens on `127.0.0.1:15580`, so the interface is at
+<http://127.0.0.1:15580> on the computer that runs the service. To change it,
+put `-listen` (`-listen 127.0.0.1:8080`, or `-listen 0.0.0.0:15580` for the LAN)
+in the service's `-BinaryPathName`, after `-c "..."`, or set `ACARS_PROCESSOR_LISTEN`
+for the whole computer. `-profile-port` goes in the same place, and is for
+debugging only. Reaching it from the LAN sends the password over plain `http`:
+see [install.md](install.md#first-start) first.
+
+The setup code is in the log file and in `setup-code.txt` beside `config.yaml`.
+The interface keeps `auth.json`, `config.draft.yaml`, `config.previous.yaml` and a
+`recording` folder there too, and rewrites `config.yaml` when you Apply. So the
+account that runs the service must be able to **write the folder that holds
+`config.yaml`**, not only `data`. To keep the program itself read only, put the
+config in its own folder:
+
+```powershell
+New-Item -ItemType Directory "$dir\config"
+Move-Item "$dir\config.yaml" "$dir\config\config.yaml"
+icacls "$dir\config" /grant "*S-1-5-19:(OI)(CI)M"
+```
+
+Then use `-c "C:\better-acars-processor\config\config.yaml"` in the service's
+arguments. The service account can now change the config, which is what the
+interface does, but cannot replace the program. Anyone who can sign in to the
+interface can do what the config can do: see [SECURITY.md](SECURITY.md).
+
+The program gives `auth.json`, the draft, the previous config and everything
+under `recording` an access list of its own account, `SYSTEM` and Administrators,
+and no inherited entries. It warns at start when the config folder can be read by
+Users or Everyone: remove them from the folder's list, as in step 3 above.
+
+Keep the config folder on a local NTFS disk. The program stops rather than keep
+the login where it cannot be made private, and a network share that answers
+"access denied" stops the start too.
+
 ## WinSW
 
 If you already use [WinSW](https://github.com/winsw/winsw), it can run the

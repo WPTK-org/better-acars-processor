@@ -1,6 +1,9 @@
 # Configuration
 
-The program reads one YAML file. [config_example.yaml](../examples/config_example.yaml) is
+The easiest way to configure the program is its [web interface](#the-interface):
+open it in a browser, build the pipeline there and apply it. The settings live
+in one YAML file, which you can also write by hand, and the interface edits it
+without disturbing what you wrote. [config_example.yaml](../examples/config_example.yaml) is
 a place to start, [config_all_options.yaml](../examples/config_all_options.yaml) shows
 every option with a comment, and [schema.json](../schema.json) lets your editor
 check the file as you type.
@@ -24,6 +27,127 @@ Steps:
         URL: "${DISCORD_WEBHOOK}"
 ```
 
+## The interface
+
+The program serves a web interface on `127.0.0.1:15580`. The first time you open
+it, it asks for the setup code and a password: see [Login and
+access](#login-and-access). With no config file the program starts on an empty
+config, so a new install can be set up entirely there. Times in the interface
+are written in the time zone you set, with UTC in brackets, such as `14:05
+EST (19:05 UTC)`.
+
+There are four pages:
+
+- **Pipeline** shows the sources and the steps in order, with what each step did
+  to the messages since the program started. Open a step to edit it; add, move
+  and delete steps. A step can also be edited as YAML.
+- **Messages** lists recent messages with a search and an outcome filter. Open
+  one to see its text, its fields and a trace of what every step did to it:
+  which option filtered it, which annotator added what, and for each send every
+  try with its reply status. The program keeps the last 200 messages, and the
+  last 100 that failed, were held or were waiting, in memory. Nothing in this
+  list is saved to disk, and it is empty after a restart.
+- **Replay** runs the draft and the running config on lines the program has
+  recorded, and shows which messages the draft would pass or filter that the
+  running config does not. See [Recording and replay](#recording-and-replay).
+- **Settings** has the settings that are not steps, the time zone and theme of
+  this browser, the settings that can only be changed at start, and [Login and
+  access](#login-and-access).
+
+### Drafts, Apply, Restore and Reload
+
+Your edits are not live. Each one goes into a **draft**, kept beside the config
+as `config.draft.yaml`, and the draft bar counts them. Every edit is checked
+before it is kept, with the same check as `-check`; one that would leave the
+draft invalid is refused and changes nothing. **Review changes** lists what
+differs from the running config. A secret that changed shows only that it did.
+The draft survives a restart. **Discard** deletes it.
+
+An edit changes only the lines it must. Comments, blank lines, the indent, `${NAME}`
+and `file:` values stay as you wrote them. A step opened as YAML is shown with
+its aliases written out and its secrets hidden as `!kept`; saving it writes that
+step in that form and leaves anchors elsewhere alone.
+
+**Apply** takes four stages: it checks the draft, saves the running config as
+`config.previous.yaml`, replaces `config.yaml` and deletes the draft, then
+restarts the pipeline. The program keeps answering while it restarts. Because it
+is a restart, the counters and the duplicate and cooldown memory start again, and
+lines that arrive by UDP during the few seconds it takes are lost. Delayed sends
+are held in memory, so Apply refuses while any are waiting, and offers **Apply
+anyway**, which drops them and says so in the log.
+
+If the file on disk changed since the program read it, Apply stops and shows the
+difference, so a hand edit is not overwritten by mistake. You can load the file
+from disk, which keeps your draft for review, or apply anyway.
+
+If the new config fails the check, nothing is written. If it passes but the
+pipeline cannot start, it stays in place, the page says the program did not
+start, and nothing starts the old config by itself. **Restore previous** swaps
+`config.previous.yaml` and `config.yaml` and restarts, so a restore can itself
+be undone.
+
+**Reload** reads `config.yaml` from disk and restarts the pipeline with it,
+without writing a file. Use it after editing the file by hand. On Linux and
+macOS, `SIGHUP` does the same.
+
+The interface cannot edit when the config is read from standard input (`-i`),
+when `config.yaml` is a symbolic link or a mount of its own, or when the
+config's folder cannot be written. The page says which, and Reload still works
+where it writes nothing. If your config folder is a read-only mount, keep the
+config where the program may write beside it, or edit the file by hand.
+
+### Recording and replay
+
+`Recording.KeepMegabytes` is how much of the raw lines received the program may
+keep on disk, in megabytes. It is `0`, which is off, unless you raise it; the
+most is `2000`. Recording is off by default because it keeps the **unredacted**
+text of every message: see [legal.md](legal.md) before turning it on. Redaction
+does not apply to it.
+
+The lines are kept in the `recording` folder beside the config file, in pairs of
+files that close at 8 MiB (or a quarter of the cap, when that is smaller). When
+the cap is reached the oldest pair is deleted. The folder is private to the
+program's account. Recording stops, and the page says why, when the folder or
+the disk cannot be written or less than 1 GiB is free, and it tries again every
+10 seconds. A dry run and standard input are not recorded.
+
+A replay runs the lines of the recording through the running config and the
+draft, each in a separate process that sends nothing, looks nothing up and
+writes no log, and compares the two. Annotators that look things up, such as
+`Tar1090`, are skipped, so a filter that depends on them, such as a distance
+check, is shown as not checked. The Messages page shows the same comparison for
+recent messages, which carry their annotations.
+
+### Set at start
+
+These cannot be changed from the interface, because they decide how the program
+starts. Settings shows them as read only, with where each came from: `-listen`
+(`ACARS_PROCESSOR_LISTEN`), `-c`, `-log`, `-profile-port`, `-dry-run` and `-i`.
+Restart the program to change them.
+
+### Login and access
+
+On the first start the program writes a setup code to its log and to
+`setup-code.txt` beside the config file. In Docker, read it with `docker logs`.
+Open the interface, enter the code and choose a password of 12 to 256
+characters. The password is kept as a salted hash in `auth.json` beside the
+config. It is not stored anywhere else.
+
+Settings, **Login and access**, changes the password, signs out and has
+three more lists, which are kept in `auth.json` and not in the draft:
+
+- **Allowed host names.** The server answers only requests for its own addresses,
+  `localhost`, the machine's name and these. Set the interface up through the
+  name you will use, and that name is added.
+- **Trusted proxies.** The addresses of a reverse proxy or tunnel whose
+  `X-Forwarded-For` and `X-Forwarded-Proto` headers are believed.
+- **Metrics token.** For `/metrics`, sent as `Authorization: Bearer <token>`.
+
+If you lose the password, stop the program and run `-reset-password`. The next
+start logs a new setup code. See [SECURITY.md](SECURITY.md) for what a session
+can do, and [install.md](install.md#behind-a-reverse-proxy-or-a-tunnel) for
+running behind a tunnel.
+
 ## The file and the command line
 
 The config file is the one `-c` names, or else `$ACARS_PROCESSOR_CONFIG`, or else
@@ -39,6 +163,9 @@ The config file is the one `-c` names, or else `$ACARS_PROCESSOR_CONFIG`, or els
 | `-takedown REF` | Delete a post from Discord, Mastodon, Telegram, Matrix or Bluesky, by the reference the log gave when it was made |
 | `-log FILE` | Write the log to this file instead of standard error |
 | `-healthcheck` | Ask the running program's `/healthz`; exits 1 if unhealthy |
+| `-listen ADDRESS` | Where the web server listens, `HOST:PORT`, or `off`. Without it, `$ACARS_PROCESSOR_LISTEN`, or else `127.0.0.1:15580`. Set at start |
+| `-profile-port PORT` | Debugging only: serve the Go profiler on this port, on `127.0.0.1`. Also `$ACARS_PROCESSOR_PROFILE_PORT`. A port that cannot be bound stops the start |
+| `-reset-password` | Remove the interface's password from `auth.json`, then exit. The program must be stopped. The next start logs a setup code |
 | `-s` | Regenerate `schema.json` and the other generated files, from the source folder. With `-check`, only compare them |
 | `-version` | Print the version |
 
@@ -431,26 +558,30 @@ Steps:
 
 The web server listens on `127.0.0.1:15580` by default. Start the program with
 `-listen` or `ACARS_PROCESSOR_LISTEN` to change the address, for example
-`-listen 127.0.0.1:8080`. It serves `/healthz` (503 while a source has been
-disconnected for over 2 minutes), `/metrics` for Prometheus, and the web
-interface, whose messages at `/api/messages` and `/api/events` leave out a route
-or CPDLC instruction looked up at Airframes, a route looked up at adsbdb, and the
+`-listen 127.0.0.1:8080`, or `-listen off` to have no server. The old
+`HTTPServer.Address` in the file still works when neither is set, and the check
+warns. In the container image the variable is `:15580`, and it wins over the
+file. The server serves the [interface](#the-interface), `/healthz`, `/metrics`
+for Prometheus, and `/api/*`, which the interface uses. `LogFormat: json` writes
+one JSON object per log line.
+
+What needs a login (see [Login and access](#login-and-access)):
+
+| Route | Answer |
+| --- | --- |
+| The pages and their assets, `/api/session`, the login and setup routes | Anyone with an allowed `Host` |
+| `/healthz` | Anyone with an allowed `Host`: 200, or 503 while a source has been disconnected for over 2 minutes or the run failed. Which source is down and why a run failed need a session |
+| `/metrics` | A session, or the metrics token as `Authorization: Bearer <token>`. Without either, 401, from the same machine too |
+| Everything else, `/api/messages`, `/api/events`, `/api/tracks` and the rest of `/api/*` | A session |
+
+Being on the same machine is not a login. A request whose `Host` is not an
+address, `localhost`, the machine's own name or a name you added under Login and
+access gets a 421 answer. The messages the interface shows leave out a route or
+CPDLC instruction looked up at Airframes, a route looked up at adsbdb, and the
 weather at the destination of an adsbdb route. With `ADSBdb` on, keep
 `WeatherAnnotator.Source` in any `SelectedFields`, or no weather is shown there.
-Only `/healthz` answers without a login (and only the status, not the detail);
-`/metrics` takes a login or the metrics token. `LogFormat: json` writes one JSON
-object per log line.
 
-Every route needs a login except `/healthz`, the pages and the login itself. The
-first time you open the web interface it asks for the setup code that the
-program logs at start and saves in `setup-code.txt` beside the config file, and
-for a password. Being on the same machine is not a login. A request whose
-`Host` is not an address, `localhost`, the machine's own name or a name you added
-in Settings, Login and access gets a 421 answer.
-
-`/metrics` needs a login session or the metrics token, which you make in
-Settings, Login and access and send as `Authorization: Bearer <token>`. A scrape
-without either gets 401, from the same machine too. A Prometheus job:
+Make the metrics token in Settings, Login and access. A Prometheus job:
 
 ```yaml
 scrape_configs:
@@ -459,8 +590,11 @@ scrape_configs:
     static_configs: [{targets: ["127.0.0.1:15580"]}]
 ```
 
-`/healthz` answers 200 or 503 to anyone, and gives the lines that say which
-source is down and why a run failed only to a session.
+The step series are labelled with the step's id (`step="s1"`, in the order of
+the running config): `step_reached_total`, `step_filtered_total`,
+`step_added_total`, `step_sent_total`, `step_failed_total`,
+`step_held_total` and `send_tries_total`. `killed_total` counts sends the
+kill switch stopped, and `run_started_seconds` is when the current run started.
 
 A reverse proxy on the same machine must add an `X-Forwarded-For` header and be
 listed as a trusted proxy in Settings, Login and access. Without that, the

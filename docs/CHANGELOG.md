@@ -89,6 +89,38 @@ All notable changes to this project are recorded here. The format follows
 - The `Label` annotator (`LabelDescription`), and `group:NAME` in label lists.
 - The `Watchlist` annotator, for lists such as plane-alert-db, and the
   `WatchlistHit` and `WatchlistCategories` filters.
+- A web interface, at `127.0.0.1:15580` by default, with pages for the pipeline,
+  messages, replay and settings, in light and dark themes. It is the way to
+  configure the program; the YAML file still works. See
+  [The interface](configuration.md#the-interface).
+- A password for the interface, set on first use with a setup code that the
+  program logs and saves in `setup-code.txt`. `-reset-password` removes it.
+- Allowed host names, trusted proxies and a metrics token, kept with the
+  password and changed in the interface (`/api/access`).
+- `-listen` and `ACARS_PROCESSOR_LISTEN` set where the server listens, and `off`
+  turns it off. The program starts with no config file, on an empty config.
+- `-profile-port` and `ACARS_PROCESSOR_PROFILE_PORT` start the profiler on
+  `127.0.0.1`. On a port that cannot be bound, the start stops with an error
+  that names it.
+- A draft of the config, kept beside it as `config.draft.yaml`. Edits are checked
+  and all-or-nothing, and the interface shows what changed from the running
+  config. An edit changes only the lines it must: comments, blank lines,
+  `${NAME}` and `file:` values stay.
+- Apply, Restore previous and Reload restart the pipeline in place and keep the
+  program answering. The old config is kept as `config.previous.yaml`. On Linux
+  and macOS, `SIGHUP` reloads the config file.
+- Messages page: search, an outcome filter, each message's text, and a trace of
+  what every step did to it, with every send try and its reply status.
+- The trace is also kept by the program: the time each step took, which option
+  filtered a message, and for sends every try. `/metrics` gains `step_*_total`
+  series per step, `send_tries_total`, `killed_total` and `run_started_seconds`.
+- `Recording.KeepMegabytes` keeps the raw lines received, in a `recording` folder
+  beside the config file, for replay. Off by default; up to 2000.
+- Sources report `listening` and the time of their last message.
+- The config file's secrets are hidden wherever the interface shows the config.
+  `schema.json` marks secret (`x-secret`) and path (`x-path`) settings, the
+  modules of a step (`x-modules`) and old names (`x-deprecated`).
+- A warning on Windows when the config folder can be read by other users.
 
 ### Changed
 
@@ -110,6 +142,30 @@ All notable changes to this project are recorded here. The format follows
   partial messages can affect filter results.
 - Project documents moved to `docs/`, and `config_example.yaml` and
   `config_all_options.yaml` to `examples/`. `schema.json` has not moved.
+- The web server is on by default, at `127.0.0.1:15580`. `HTTPServer.Address`
+  and `ProfilingPort` in the file are deprecated: they still work when no flag
+  or variable is set, and the check warns.
+- With the server on, a config that fails its check no longer stops the program
+  (exit 78). It keeps running with no pipeline, `/healthz` answers 503 with the
+  error lines, and the interface says what is wrong. With `-listen off` it still
+  exits 78.
+- Every route that shows messages, tracks or state needs a login. The server
+  answers only to allowed host names (421 otherwise), refuses cross-site
+  requests and sends security headers. `/metrics` needs a login or a metrics
+  token (`Authorization: Bearer`), from any address, and `/healthz` shows which
+  source is down or why a run failed only to a login. See
+  [UPGRADING.md](UPGRADING.md).
+- `/events` is gone: `/api/events` sends typed events. `/api/messages` answers an
+  object with each message's trace, not an array.
+- The container image listens on port 15580. The compose example publishes it on
+  `127.0.0.1` and keeps the config in `./config`, which the program must be able
+  to write.
+- `BlockPrivateAddresses` and `AllowedPrivateAddresses` now apply to the
+  `Forward` and `MQTT` receivers too.
+- The reason a message was filtered names only the option that filtered it, and
+  shows "inverted" in words.
+- A message with no signal level in the decoder's JSON no longer carries
+  `ACARSProcessor.SignalLeveldB`. A level of exactly 0 dB is a value.
 
 ### Fixed
 
@@ -131,6 +187,10 @@ All notable changes to this project are recorded here. The format follows
   quoted `"<<"` is not a merge.
 - `/api/messages` and `/events` showed the weather for the destination of an
   adsbdb route.
+- A config file with a bad `HTTPServer.Address` is refused and the page that says
+  so is served on the default address.
+- The trace shows the reply status of a successful send for every receiver that
+  sends over HTTP.
 
 ## [3.0.0]
 
