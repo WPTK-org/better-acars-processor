@@ -222,6 +222,7 @@ func (e *LLMEndpoint) Secrets() []SecretSetting {
 		{Name: "URL", Value: &e.URL}, {Name: "APIKey", Value: &e.APIKey},
 		{Name: "Azure.ClientSecret", Value: &e.Azure.ClientSecret},
 		{Name: "Azure.CertificatePassword", Value: &e.Azure.CertificatePassword},
+		{Name: "SignIn: ClientSecret", Value: &e.SignIn.ClientSecret},
 	}
 }
 

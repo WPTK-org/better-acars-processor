@@ -507,7 +507,7 @@ Steps:
             URL: http://127.0.0.1:11434/v1
             # Model to use, by the service's name for it.
             Model: qwen3:8b
-            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure.
+            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini.
             Auth: ""
             # The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, generateContent for gemini with Auth: adc, else chat.
             API: ""
@@ -559,6 +559,14 @@ Steps:
                 Scope: ""
                 # Which Azure the resource and the sign-in are in. Unset means public, except that azure-workload-identity and azure-default sign in where AZURE_AUTHORITY_HOST says, if it is set.
                 Cloud: ""
+            # What Auth: signin needs.
+            SignIn:
+                # gemini only: the ID of your own OAuth client of type Desktop app, from the Google Cloud console.
+                ClientID: ""
+                # gemini only: that client's secret.
+                ClientSecret: ""
+                # openai only, and needed there: you consent to the program using your ChatGPT plan by itself, in the background, as messages arrive.
+                BackgroundUse: false
             # Your criteria or instructions for the model. More detail is better.
             UserPrompt: Does this message talk about coffee makers or lavatories (shorthand LAV is sometimes used)?
             # Replaces the built-in opening instructions, which are in the prompts folder of the source. The rules about the reply and about not trusting the message are always added.
@@ -1065,7 +1073,7 @@ Steps:
             URL: http://127.0.0.1:11434/v1
             # Model to use, by the service's name for it.
             Model: qwen3:8b
-            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure.
+            # How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini.
             Auth: ""
             # The API spoken: chat is OpenAI's /chat/completions, messages Anthropic's /messages. Unset means messages for Provider anthropic, generateContent for gemini with Auth: adc, else chat.
             API: ""
@@ -1117,6 +1125,14 @@ Steps:
                 Scope: ""
                 # Which Azure the resource and the sign-in are in. Unset means public, except that azure-workload-identity and azure-default sign in where AZURE_AUTHORITY_HOST says, if it is set.
                 Cloud: ""
+            # What Auth: signin needs.
+            SignIn:
+                # gemini only: the ID of your own OAuth client of type Desktop app, from the Google Cloud console.
+                ClientID: ""
+                # gemini only: that client's secret.
+                ClientSecret: ""
+                # openai only, and needed there: you consent to the program using your ChatGPT plan by itself, in the background, as messages arrive.
+                BackgroundUse: false
             # Your criteria or instructions for the model. More detail is better.
             UserPrompt: Does this message talk about coffee makers or lavatories (shorthand LAV is sometimes used)?
             # Replaces the built-in opening instructions, which are in the prompts folder of the source. The rules about the reply and about not trusting the message are always added.

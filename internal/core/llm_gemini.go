@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 )
@@ -21,7 +22,17 @@ func (geminiNative) url(e LLMEndpoint) string {
 	return base + "/models/" + url.PathEscape(model) + ":generateContent"
 }
 
-func (geminiNative) headers(LLMEndpoint, http.Header) {}
+// headers names the project a browser sign-in's use is counted against, as
+// Google's OAuth quickstart does: https://ai.google.dev/gemini-api/docs/oauth.
+// With Auth: adc the signer sends it.
+func (geminiNative) headers(e LLMEndpoint, h http.Header) {
+	if e.Auth != "signin" {
+		return
+	}
+	if project := cmp.Or(e.Google.Project, os.Getenv("GOOGLE_CLOUD_QUOTA_PROJECT"), os.Getenv("GOOGLE_CLOUD_PROJECT")); project != "" {
+		h.Set("X-Goog-User-Project", project)
+	}
+}
 
 // Thinking tokens for 2.5 models, which take a number in place of a level.
 var geminiBudgets = map[string]int{"none": 0, "minimal": 1024, "low": 1024, "medium": 8192, "high": 24576}

@@ -2832,9 +2832,10 @@
             "azure-certificate",
             "azure-managed-identity",
             "azure-workload-identity",
-            "azure-default"
+            "azure-default",
+            "signin"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini."
         },
         "API": {
           "type": "string",
@@ -2864,6 +2865,10 @@
         "Azure": {
           "$ref": "#/$defs/LLMAzure",
           "description": "Settings of Provider azure."
+        },
+        "SignIn": {
+          "$ref": "#/$defs/LLMSignIn",
+          "description": "What Auth: signin needs."
         },
         "UserPrompt": {
           "type": "string",
@@ -3097,9 +3102,10 @@
             "azure-certificate",
             "azure-managed-identity",
             "azure-workload-identity",
-            "azure-default"
+            "azure-default",
+            "signin"
           ],
-          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure."
+          "description": "How to sign in. Unset sends APIKey, or what is in APIKeyFile, if either is set. apikey needs one of them. tokenfile sends what is in APIKeyFile as a bearer token. none sends nothing. adc signs in to vertex or gemini with Google application default credentials; unset does so for vertex with no key. anthropicfederation and antcli sign in to Anthropic, openaifederation to OpenAI. The azure- ones sign in to Microsoft Entra ID with the Azure settings, for Provider azure. signin uses a sign-in made with -llm-signin, for openrouter, openai (ChatGPT) and gemini."
         },
         "API": {
           "type": "string",
@@ -3129,6 +3135,10 @@
         "Azure": {
           "$ref": "#/$defs/LLMAzure",
           "description": "Settings of Provider azure."
+        },
+        "SignIn": {
+          "$ref": "#/$defs/LLMSignIn",
+          "description": "What Auth: signin needs."
         },
         "UserPrompt": {
           "type": "string",
@@ -3278,6 +3288,26 @@
       "additionalProperties": false,
       "type": "object",
       "description": "LLMSettings are the limits shared by every LLM filter and annotator."
+    },
+    "LLMSignIn": {
+      "properties": {
+        "ClientID": {
+          "type": "string",
+          "description": "gemini only: the ID of your own OAuth client of type Desktop app, from the Google Cloud console."
+        },
+        "ClientSecret": {
+          "type": "string",
+          "description": "gemini only: that client's secret."
+        },
+        "BackgroundUse": {
+          "type": "boolean",
+          "description": "openai only, and needed there: you consent to the program using your ChatGPT plan by itself, in the background, as messages arrive.",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "LLMSignIn is what Auth: signin needs besides the Provider."
     },
     "LabelAnnotator": {
       "properties": {

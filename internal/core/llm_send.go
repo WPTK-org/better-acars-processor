@@ -78,7 +78,8 @@ func exchange(ctx context.Context, client *http.Client, auth llmauth.Authorizer,
 		if renew {
 			auth.Invalidate(sent)
 		}
-		if !again() {
+		// A streamed request is sent once: a renewed token is for the next call.
+		if _, once := wire.(streamingWire); once || !again() {
 			return "", err
 		}
 		if renew {
@@ -149,6 +150,9 @@ func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		status := &StatusError{req.Method, req.URL.Host, resp.StatusCode, llmRetryAfter(resp.Header)}
+		if stream, ok := wire.(streamingWire); ok {
+			return llmReply{}, stream.refused(status)
+		}
 		// Some services say how long to wait only in the body, of which
 		// nothing else is kept.
 		if delay := llmProviders[e.Provider].retryDelay; delay != nil && resp.StatusCode == http.StatusTooManyRequests && status.RetryAfter == 0 {
@@ -167,6 +171,13 @@ func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint
 		}
 		return llmReply{}, status
 	}
+	if stream, ok := wire.(streamingWire); ok {
+		reply, err := stream.read(resp.Body)
+		if Settings.LLM.LogPrompts {
+			log.Info(Aside("LLM reply: %s", reply.text))
+		}
+		return judged(reply, err)
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, LLMReplyLimit+1))
 	if err != nil {
 		return llmReply{}, RedactError(err)
@@ -177,7 +188,11 @@ func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint
 	if Settings.LLM.LogPrompts {
 		log.Info(Aside("LLM reply: %s", raw))
 	}
-	reply, err := wire.parse(raw)
+	return judged(wire.parse(raw))
+}
+
+// judged adds the errors for a reply that was read but cannot be used.
+func judged(reply llmReply, err error) (llmReply, error) {
 	switch {
 	case err != nil:
 	case reply.cutOff:

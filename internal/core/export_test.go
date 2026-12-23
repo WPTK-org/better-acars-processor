@@ -2,7 +2,7 @@ package core
 
 import (
 	"net/http"
-	"net/url"
+	neturl "net/url"
 )
 
 // SetRestrictFile replaces what CreatePrivateFile does to restrict the file, and
@@ -40,17 +40,52 @@ func RecordIdentityClients(record func(platform bool)) (restore func()) {
 }
 
 // AzureTakesToken is whether an Entra ID token may be sent to u.
-func AzureTakesToken(u *url.URL) bool { return azureTakesToken(u) }
+func AzureTakesToken(u *neturl.URL) bool { return azureTakesToken(u) }
 
 // SetTokenHost lets Entra ID tokens go to host too, a made-up model service.
 func SetTokenHost(host string) (restore func()) {
 	old := azureTakesToken
-	azureTakesToken = func(u *url.URL) bool { return u.Host == host || old(u) }
+	azureTakesToken = func(u *neturl.URL) bool { return u.Host == host || old(u) }
 	return func() { azureTakesToken = old }
 }
 
 // BaseURL is the address an endpoint is asked at.
 func (e LLMEndpoint) BaseURL() string { return e.baseURL() }
+
+// SetProviderURL points a provider somewhere else, and returns the function that
+// puts it back.
+func SetProviderURL(name, url string) (restore func()) {
+	old := llmProviders[name]
+	changed := old
+	changed.url = url
+	llmProviders[name] = changed
+	// A sign-in's made-up token may follow it there.
+	host := signInTestHost
+	if u, err := neturl.Parse(url); err == nil {
+		signInTestHost = u.Host
+	}
+	return func() { llmProviders[name], signInTestHost = old, host }
+}
+
+// SignInSends signs a request to address as the endpoint's sign-in would.
+func SignInSends(e LLMEndpoint, address string) (http.Header, error) {
+	auth, err := newAuthorizer(e, newLLMClient(true))
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequest(http.MethodPost, address, nil)
+	if err != nil {
+		return nil, err
+	}
+	err = auth.Authorize(req.Context(), req, nil)
+	return req.Header, err
+}
+
+// ResponsesReply reads a streamed reply of the Responses API.
+func ResponsesReply(stream string) (text string, tokens int64, cutOff, refused bool, err error) {
+	reply, err := chatGPTResponses{}.parse([]byte(stream))
+	return reply.text, reply.tokens, reply.cutOff, reply.refused, err
+}
 
 // Settle counts a reservation whose request failed with err.
 func Settle(r *reservation, err error) { r.settle(0, err) }

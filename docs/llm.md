@@ -235,6 +235,8 @@ services; a refused request is logged with a hint.
 `bedrock` signs in here with a key or a token file only. For `azure`, see
 [Azure OpenAI and Microsoft Foundry](ai-azure.md), and for `vertex` and `gemini`
 see [Google Cloud](ai-google.md).
+`openrouter`, `gemini` and `openai` (with a ChatGPT plan) can also
+[sign in through a browser](ai-signin.md).
 
 ## Keys and token files
 
@@ -251,7 +253,7 @@ relative path starts at the config file's folder. The key is plain ASCII text; a
 UTF-8 byte order mark is skipped. If the service refuses a key (401 or 403) and
 the file has changed, the request is sent once more.
 
-`Auth` says how to sign in. Unset sends the key if there is one. `apikey`
+`Auth` says how to sign in ([`signin`](ai-signin.md) is for a browser sign-in). Unset sends the key if there is one. `apikey`
 requires one, `tokenfile` sends what `APIKeyFile` holds as a bearer token (this
 differs only for `azure`, whose keys go in their own header), and `none` sends
 nothing. The `azure-` values sign in to [Microsoft Entra ID](ai-azure.md).
