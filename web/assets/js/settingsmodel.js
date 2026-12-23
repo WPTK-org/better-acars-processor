@@ -9,6 +9,7 @@
 
 import { deref, fieldsFor, humanize, moduleDef, moduleKey, modulesOf, newStepValue, same } from "./model.js";
 import { fill } from "./store.js";
+import { zoneText } from "./format.js";
 
 const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 const has = (o, k) => isObject(o) && Object.prototype.hasOwnProperty.call(o, k);
@@ -64,8 +65,7 @@ export function settingLeaves(schema) {
 
 // ---------- Value in force ----------
 
-/** The text of the zone as a person reads it: "America/New_York" as "America/New York". */
-export const zoneText = (z) => String(z || "UTC").replace(/_/g, " ");
+export { zoneText };
 
 const TIMEZONE = "ACARSProcessorSettings.Timezone";
 const RECEIVERS = "Digest.Send";

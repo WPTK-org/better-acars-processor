@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { accessibleName, installFakeDom, visibleText } from "./fakedom.mjs";
 import { h, removeKeepingFocus, rowButton } from "../assets/js/ui/core.js";
-import { STRIP_LINES, outcomeMark, setStepTables, stepTablesNow, strip, stripText, trace, traces } from "../assets/js/ui/message.js";
+import { STRIP_LINES, messageHead, outcomeMark, setStepTables, stepTablesNow, strip, stripText, trace, traces } from "../assets/js/ui/message.js";
 import { stepList, yamlDiff } from "../assets/js/ui/steps.js";
 import { sameTables, stepTables, stepsView } from "../assets/js/model.js";
 import { readFileSync } from "node:fs";
@@ -215,4 +215,14 @@ test("a button whose action ends while the group is on is on again", async () =>
   await working(b, "Saving", async () => {}, null, () => false);
   assert.equal(b.disabled, false);
   assert.equal(b.getAttribute("aria-busy"), null);
+});
+
+test("the head of a message gives the signal level to one place, and says the distance is not known when it is not", () => {
+  const m = { tail: "N00000", flight: "ZZ0000", at: "2026-12-22T13:14:19Z", label: "H1", from: "Aircraft", link: "VDL2", freq: 136.975, level: -14.900023, dist: null };
+  const far = visibleText(messageHead(m));
+  assert.match(far, /\u221214\.9 dB/);
+  assert.doesNotMatch(far, /14\.900023/);
+  assert.match(far, /Distance not known/);
+  assert.doesNotMatch(far, /No position/, "an aircraft with a position has no distance either until the receiver's position is set");
+  assert.match(visibleText(messageHead({ ...m, dist: 27.46 })), /27\.5 nm/);
 });

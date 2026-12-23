@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bapTime, dateLead, fmtMs, isoZ, num, plural, timeParts, waitWords, zoneLabel } from "../assets/js/format.js";
+import { bapTime, dateLead, fmtMs, isoZ, num, plural, tenths, timeParts, waitWords, zoneLabel, zoneText } from "../assets/js/format.js";
 
 const WINTER = "2026-12-22T13:14:19Z";
 
@@ -175,4 +175,18 @@ test("exact keeps every digit and groups the whole part only", async () => {
   assert.equal(exact(136.9625), "136.9625");
   assert.equal(exact(100000), "100,000");
   assert.equal(exact(1234567.5), "1,234,567.5");
+});
+
+test("a measured number is written to one place with a real minus sign", () => {
+  assert.equal(tenths(-14.900023), "\u221214.9");
+  assert.equal(tenths(27.46), "27.5");
+  assert.equal(tenths(3), "3.0");
+  assert.equal(tenths(-0.04), "0.0", "nothing rounds to minus nothing");
+  assert.equal(tenths(null), "");
+  assert.equal(tenths("x"), "");
+});
+
+test("a zone's name reads with spaces", () => {
+  assert.equal(zoneText("America/New_York"), "America/New York");
+  assert.equal(zoneText(""), "UTC");
 });
