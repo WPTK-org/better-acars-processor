@@ -31,6 +31,10 @@ type Runner struct {
 
 	stop       context.CancelFunc
 	cancelWork context.CancelFunc
+	// Takes this run's shutdown context back, which Stop does last.
+	restore func()
+	// Closed by Stop, which ends the requests that stream from this run.
+	ended chan struct{}
 }
 
 // StepShape says what a step does, and so which counts apply to it.
@@ -75,6 +79,8 @@ func startRunner(parent context.Context, interactive bool, records *RecordStore,
 		Queue:      q,
 		stop:       stop,
 		cancelWork: cancelWork,
+		restore:    restore,
+		ended:      make(chan struct{}),
 	}, nil
 }
 
@@ -86,4 +92,6 @@ func (r *Runner) Stop() {
 		log.Error(core.Attention("unable to close the database: %v", err))
 	}
 	r.cancelWork()
+	r.restore()
+	close(r.ended)
 }
