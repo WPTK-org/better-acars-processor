@@ -3,6 +3,7 @@ package core
 import (
 	"net/http"
 	neturl "net/url"
+	"slices"
 	"testing"
 )
 
@@ -96,4 +97,26 @@ func TrustAWSLoopback(t *testing.T) {
 	old := awsTrustsLoopback
 	awsTrustsLoopback = true
 	t.Cleanup(func() { awsTrustsLoopback = old })
+}
+
+// FormFor is which of our own decoders' forms takes a message, or -1.
+func FormFor(label, text string) int {
+	for i, f := range labelForms {
+		if len(f.labels) > 0 && !slices.Contains(f.labels, label) || !f.form.MatchString(text) {
+			continue
+		}
+		return i
+	}
+	return -1
+}
+
+// Forms is how many forms our own decoders have.
+func Forms() int { return len(labelForms) }
+
+// OwnFields is what our own decoders put in a message's fields.
+func OwnFields(label, text string) (APMessage, bool) {
+	d, ok := ownDecoding(label, text)
+	m := APMessage{}
+	AddDecoding(m, d)
+	return m, ok
 }
