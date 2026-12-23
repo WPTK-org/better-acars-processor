@@ -62,7 +62,7 @@ func signInManager(client *http.Client) *signin.Manager {
 func checkSignIn(e LLMEndpoint) error {
 	switch {
 	case SignInName(e.Provider) == "":
-		return errors.New("Auth: signin is for Provider openrouter, openai (ChatGPT) or gemini")
+		return errors.New("with Auth: signin, Provider is openrouter, openai (ChatGPT) or gemini")
 	case e.URL != "":
 		return errors.New("with Auth: signin, remove URL: the sign-in is only sent to the Provider's own")
 	case e.APIKey != "" || e.APIKeyFile != "":
@@ -72,9 +72,9 @@ func checkSignIn(e LLMEndpoint) error {
 	case e.Provider == "openai" && (e.Temperature != nil && *e.Temperature >= 0 || e.MaxOutputTokens != 0):
 		return errors.New("a ChatGPT sign-in takes no Temperature or MaxOutputTokens: remove them")
 	case e.Provider == "gemini" && (e.SignIn.ClientID == "" || e.SignIn.ClientSecret == ""):
-		return errors.New("Auth: signin with Provider gemini needs SignIn's ClientID and ClientSecret")
+		return errors.New("with Auth: signin, Provider gemini needs SignIn's ClientID and ClientSecret")
 	case e.Provider == "gemini" && geminiSignInWire == nil:
-		return errors.New("Auth: signin with Provider gemini cannot be used yet: the native Gemini API is not spoken by this build")
+		return errors.New("with Auth: signin, Provider gemini cannot be used yet: the native Gemini API is not spoken by this build")
 	}
 	return nil
 }

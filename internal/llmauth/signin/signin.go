@@ -45,16 +45,16 @@ type Endpoints struct {
 
 // Public is the services themselves.
 func Public() Endpoints {
-	return Endpoints{
+	return Endpoints{ //nolint:gosec // addresses
 		OpenRouterAuthorize: "https://openrouter.ai/auth",
 		OpenRouterKeys:      "https://openrouter.ai/api/v1/auth/keys",
 		ChatGPTAuthorize:    "https://auth.openai.com/api/accounts/authorize",
-		ChatGPTToken:        "https://auth.openai.com/api/accounts/oauth/token", //nolint:gosec // an address
+		ChatGPTToken:        "https://auth.openai.com/api/accounts/oauth/token",
 		ChatGPTIssuer:       "https://auth.openai.com",
 		ChatGPTDiscovery:    "https://auth.openai.com/.well-known/openid-configuration",
 		ChatGPTModels:       "https://api.openai.com/v1/models",
 		GoogleAuthorize:     "https://accounts.google.com/o/oauth2/v2/auth",
-		GoogleToken:         "https://oauth2.googleapis.com/token", //nolint:gosec // an address
+		GoogleToken:         "https://oauth2.googleapis.com/token",
 		GoogleRevoke:        "https://oauth2.googleapis.com/revoke",
 	}
 }
