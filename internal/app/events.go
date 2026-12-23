@@ -66,7 +66,9 @@ type eventHub struct {
 
 func newEventHub() *eventHub { return &eventHub{clients: map[*eventClient]struct{}{}} }
 
-// next is the id of the next event.
+// next is the id of the next event. Ids are unique and rise as events are
+// published; those a stream makes for itself (sendNow) are not ordered against
+// them, and nothing reads Last-Event-ID.
 func (e *eventHub) next() uint64 { return e.last.Add(1) }
 
 // add opens a stream, unless there are enough already.
@@ -105,9 +107,9 @@ func (e *eventHub) publish(name string, v any) {
 		log.Debug(core.Aside("event %s left out: %v", name, err))
 		return
 	}
-	ev := event{id: e.next(), name: name, data: data}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	ev := event{id: e.next(), name: name, data: data}
 	for c := range e.clients {
 		select {
 		case c.c <- ev:
@@ -184,30 +186,41 @@ func (h *Host) serveEvents(w http.ResponseWriter, r *http.Request) {
 		// Missed events: the page fetches again. Said once for each miss.
 		if n, m := records.Lost(), client.lost.Load(); n != lostRecords || m != lostEvents {
 			lostRecords, lostEvents = n, m
+			// What is queued is older than the fetch the resync asks for.
+		drain:
+			for {
+				select {
+				case <-records.C():
+				case <-client.c:
+				default:
+					break drain
+				}
+			}
 			if !sendNow(eventResync, struct{}{}) {
 				return
 			}
 		}
-		var ok bool
+		// What to send, decided after the session is checked: a message carries
+		// private text, so nothing goes to a session that has ended.
+		var out func() bool
 		select {
 		case <-r.Context().Done():
 			return
 		case rec := <-records.C():
-			ok = sendNow(EventMessage, rec)
+			out = func() bool { return sendNow(EventMessage, rec) }
 		case ev := <-client.c:
-			ok = send(ev)
+			out = func() bool { return send(ev) }
 		case <-status.C:
 			// While a Run is up; a change in between is published as it happens.
-			ok = true
-			if h.run() != nil {
-				ok = sendNow(EventStatus, h.Status())
-			}
+			out = func() bool { return h.run() == nil || sendNow(EventStatus, h.Status()) }
 		case <-ping.C:
-			// An open stream counts as use of the session, so only one that has
-			// ended (a logout, or the limit of its age) closes it.
-			// shortcut: a page that is left open keeps its session from idling out.
-			ok = h.Auth().SessionValid(r) && write(": ping\n\n")
+			out = func() bool { return write(": ping\n\n") }
 		}
+		// An open stream counts as use of the session, so only one that has
+		// ended (a logout, a revoke, or the limit of its age) closes it. The
+		// status tick checks too, so an idle stream ends within one status interval.
+		// shortcut: a page that is left open keeps its session from idling out.
+		ok := h.Auth().SessionValid(r) && out()
 		if !ok {
 			return
 		}
