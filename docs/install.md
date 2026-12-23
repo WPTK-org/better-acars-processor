@@ -28,15 +28,15 @@ interface is published on `127.0.0.1:15580`: see [First start](#first-start).
 
 Build it in the repository's folder. It runs as user `10001`, listens on port
 15580 and reads `/data/config.yaml`, or the file `ACARS_PROCESSOR_CONFIG` names.
-Mount a folder that this user can write, holding the config. The interface keeps
-`auth.json`, the draft, the previous config and the recording beside the config,
-so a single mounted file will not do:
+The image makes `/data` writable by that user, so keep the config there. The
+interface keeps `auth.json`, the draft, the previous config and the recording
+beside the config, so a single mounted file will not do. A new named volume
+mounted anywhere else is owned by root and the program cannot write to it:
 
 ```sh
 docker build -t better-acars-processor .
 docker run -d --restart unless-stopped \
   -p 127.0.0.1:15580:15580 \
-  -v bap-config:/config -e ACARS_PROCESSOR_CONFIG=/config/config.yaml \
   -v bap-data:/data \
   better-acars-processor
 ```
@@ -53,7 +53,7 @@ Open <http://127.0.0.1:15580> in a browser on the same machine.
 
 1. Find the setup code. It is in the log, and in `setup-code.txt` beside the
    config file. In Docker, `docker logs <container>` shows it, and so does
-   `docker exec <container> cat /config/setup-code.txt`. It looks like
+   `docker exec <container> cat /data/setup-code.txt`. It looks like
    `XXXX-XXXX-XXXX-XXXX`.
 2. Enter it and choose a password of 12 to 256 characters.
 3. Add your sources and steps, then Apply. See [The
@@ -68,7 +68,10 @@ Reaching it from another computer takes two choices. Set where it listens, with
 all addresses inside the container; the compose example publishes the port on
 `127.0.0.1` only), and set up the password while you are on the machine or on the
 LAN. A client that guesses at the setup code five times is refused for about six
-hours; a request from the machine itself never is.
+hours. When you run the program directly, a request from the machine itself
+(a loopback address, with no proxy header) is never refused. In Docker the
+program sees the bridge gateway, not the machine, so there is no such exemption:
+restart the container for a new setup code.
 
 **Plain `http` on a LAN sends your password in the clear**, and anyone on the
 network can read the session cookie. Use it only where you trust the network, or

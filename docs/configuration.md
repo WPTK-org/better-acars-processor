@@ -87,8 +87,10 @@ start, and nothing starts the old config by itself. **Restore previous** swaps
 be undone.
 
 **Reload** reads `config.yaml` from disk and restarts the pipeline with it,
-without writing a file. Use it after editing the file by hand. On Linux and
-macOS, `SIGHUP` does the same.
+without writing a file. Use it after editing the file by hand. Like Apply, it
+refuses while delayed sends wait and offers to drop them. On Linux and macOS,
+`SIGHUP` does the same, but there is nobody to ask: it drops the waiting sends
+and says so in the log.
 
 The interface cannot edit when the config is read from standard input (`-i`),
 when `config.yaml` is a symbolic link or a mount of its own, or when the
@@ -572,7 +574,8 @@ What needs a login (see [Login and access](#login-and-access)):
 | The pages and their assets, `/api/session`, the login and setup routes | Anyone with an allowed `Host` |
 | `/healthz` | Anyone with an allowed `Host`: 200, or 503 while a source has been disconnected for over 2 minutes or the run failed. Which source is down and why a run failed need a session |
 | `/metrics` | A session, or the metrics token as `Authorization: Bearer <token>`. Without either, 401, from the same machine too |
-| Everything else, `/api/messages`, `/api/events`, `/api/tracks` and the rest of `/api/*` | A session |
+| Everything else, `/api/messages`, `/api/events` and the rest of `/api/*` | A session |
+| `/api/tracks` | A session, and `HTTPServer.Tracks: true`; without the setting, 404 |
 
 Being on the same machine is not a login. A request whose `Host` is not an
 address, `localhost`, the machine's own name or a name you added under Login and

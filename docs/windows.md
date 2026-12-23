@@ -121,17 +121,26 @@ To remove it: `Stop-Service better-acars-processor`, then
 
 `New-Service` runs the program as `LocalSystem`, which can do anything on the
 computer. To give it less, run it as the built-in `LocalService` account
-(`*S-1-5-19`). After step 3, let that account read the folder and write only
-`data`, so it cannot replace the program or change the config:
+(`*S-1-5-19`). After step 3, let that account read the folder, so it cannot
+replace the program, and write only the folders it needs: `data` (the database
+and the log) and, for the web interface, the folder that holds `config.yaml`
+(see [The web interface](#the-web-interface), which moves it to `config`). The
+config folder is where the program keeps `config.yaml`, `config.draft.yaml`,
+`config.previous.yaml`, `auth.json`, `setup-code.txt` and the `recording`
+folder:
 
 ```powershell
 icacls $dir /grant "*S-1-5-19:(OI)(CI)RX"
 icacls "$dir\data" /grant "*S-1-5-19:(OI)(CI)M"
+icacls "$dir\config" /grant "*S-1-5-19:(OI)(CI)M"
 sc.exe config better-acars-processor obj= "NT AUTHORITY\LocalService"
 Restart-Service better-acars-processor
 ```
 
-The database and the log must then be in `data`, as above.
+Everything else, including the program, stays read only for the service. An
+account that can write the config can change where messages are sent, which is
+why the interface has a login. The database and the log must be in `data`, as
+above.
 
 A service does not see the variables of your terminal, so `${VAR}` in the config
 is empty unless the variable is set for the whole computer. A `file:` value is
@@ -162,9 +171,10 @@ Move-Item "$dir\config.yaml" "$dir\config\config.yaml"
 icacls "$dir\config" /grant "*S-1-5-19:(OI)(CI)M"
 ```
 
-Then use `-c "C:\better-acars-processor\config\config.yaml"` in the service's
-arguments. The service account can now change the config, which is what the
-interface does, but cannot replace the program. Anyone who can sign in to the
+Run that before the `icacls` lines in [Account and secrets](#account-and-secrets),
+or the `grant` on `$dir\config` fails. Then use
+`-c "C:\better-acars-processor\config\config.yaml"` in the service's
+arguments. Anyone who can sign in to the
 interface can do what the config can do: see [SECURITY.md](SECURITY.md).
 
 The program gives `auth.json`, the draft, the previous config and everything

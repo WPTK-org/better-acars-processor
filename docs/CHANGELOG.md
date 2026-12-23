@@ -125,6 +125,9 @@ All notable changes to this project are recorded here. The format follows
   `schema.json` marks secret (`x-secret`) and path (`x-path`) settings, the
   modules of a step (`x-modules`) and old names (`x-deprecated`).
 - A warning on Windows when the config folder can be read by other users.
+- Replay and preview jobs in the interface: saved lines, or the lines the program
+  recorded, run through a config without sending anything, and a draft can be
+  tried on them before Apply.
 
 ### Changed
 
@@ -195,6 +198,8 @@ All notable changes to this project are recorded here. The format follows
   so is served on the default address.
 - The trace shows the reply status of a successful send for every receiver that
   sends over HTTP.
+- `-replay` printed "lines read: 0" when `WaitForLongestSeconds` was set, because
+  it never flushed the longest-copy hold. It does now.
 
 ## [3.0.0]
 

@@ -201,8 +201,7 @@ Filtering, watchlists and privacy, also off unless you set it:
   working in a later release. Setting both to different values stops the
   program.
 
-The web interface (see [configuration.md](configuration.md#the-interface)).
-Check these before you restart:
+The web interface (see [configuration.md](configuration.md#the-interface)):
 
 - The web server is on by default, at `127.0.0.1:15580`; the image listens on
   `:15580`. If that port is taken the program stops: set `-listen` or
@@ -232,8 +231,9 @@ Check these before you restart:
   each message carries its trace.
 - Apply restarts the pipeline. The counters, the duplicate and cooldown memory
   start again, and lines that arrive by UDP during the restart are lost. Apply,
-  Restore and Reload refuse while delayed sends wait, unless you confirm: the
-  waiting sends are dropped and logged.
+  Restore and Reload in the interface refuse while delayed sends wait, unless
+  you confirm: the waiting sends are dropped and logged. `SIGHUP` (Linux and
+  macOS) reloads the file and drops them without asking.
 - With the server on, a config that fails its check no longer exits 78. The
   program keeps running with no pipeline until a config that passes is applied
   or restored. A check that must stop the program, such as one in a script,
@@ -268,7 +268,6 @@ Check these before you restart:
 - Going back to an older program: it ignores the new files (`auth.json`,
   `config.draft.yaml`, `config.previous.yaml`, `setup-code.txt` and
   `recording/`), and its `/api/messages` has no login on loopback.
-
 
 ## 3.0.0
 
