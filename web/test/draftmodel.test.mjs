@@ -405,6 +405,15 @@ test("a job that failed in Restarting does not hide a newer draft; a run that is
   assert.equal(barState({ state: storeState(statusOf({ apply: failed, run: down })), config: newer }).state, "norestart");
 });
 
+test("a failed Restarting stage that a newer draft outdates, with the program not answering, is the draft state with Apply off", () => {
+  const failed = job({ stage: 4, state: "failed", lines: ["error: could not start"], endedAt: iso(T0 - 5000) });
+  const newer = configOf(draftOf({ savedAt: iso(T0 - 1000) }));
+  const m = barState({ state: storeState(statusOf({ apply: failed }), { answering: false }), config: newer });
+  assert.equal(m.state, "draft");
+  assert.equal(m.off.apply, "offline");
+  assert.equal(m.offline, true);
+});
+
 test("a job the page started counts as applying before any status arrived", () => {
   const m = barState({ state: storeState(null), config: configOf(), job: job({ stage: 1 }) });
   assert.equal(m.state, "applying");

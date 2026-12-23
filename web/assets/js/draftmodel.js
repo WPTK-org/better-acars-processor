@@ -119,7 +119,6 @@ export function barState(o) {
   // A job that runs. Offline for more than 30 s after stage 4 began is the program not coming back.
   // The one rule for "did not come back" is the store's (conditions.restartLost, norestart).
   if (running) {
-    // A run that failed before this job began is not news until the job reaches the Restarting stage.
     const ms = msSince(job.stageStartedAt, st.now());
     return done(c.restartLost ? "norestart" : "applying", { seconds: Math.floor(ms / 1000), lines: job.lines || [] });
   }
@@ -130,6 +129,7 @@ export function barState(o) {
   // A job that failed in the Restarting stage is no news once a newer draft exists: the person may edit, Review and Apply
   // again. A run that is down stays news.
   const runFailed = !!(status && status.run && status.run.state === "failed");
+  // The program not answering is a separate matter: why() already turns every button that writes off with the reason "offline".
   const staleStage4 = draftAfterJob && job.state === "failed" && job.stage === 4 && !runFailed;
   if (c.norestart && !staleStage4) return done("norestart", { lines: job && job.state === "failed" ? job.lines || [] : [] });
 

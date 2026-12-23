@@ -258,3 +258,172 @@ test("a changed file shows what changed, or the one sentence that says it cannot
   m.bar.destroy();
   refused.bar.destroy();
 });
+
+// ---------- Defects found in review: the in-flight guard, a stale config, and the ends of a bar ----------
+
+const runningJob = { id: "j1", kind: "apply", state: "running", stage: 1, stages: ["Checking draft", "Keeping previous", "Replacing config", "Restarting"], stageStartedAt: iso(T0), changes: 1, lines: [] };
+
+test("a second Apply while the first one's refusal is still being dealt with sends nothing", async () => {
+  let sent = 0;
+  let release;
+  const hold = new Promise((r) => (release = r));
+  const m = await mount({ config: configOf(draftOf("d1")), api: { apply: async () => { sent++; throw new ApiError(409, "busy", "busy", {}); } } });
+  m.store.refreshStatus = () => hold; // the refusal waits for the status
+  const apply = m.button("Apply draft");
+  apply.listeners.click[0]();
+  await tick();
+  apply.listeners.click[0]();
+  await tick();
+  assert.equal(sent, 1, "the guard stays shut until the refusal is dealt with");
+  release();
+  await tick();
+  await tick();
+  m.bar.destroy();
+});
+
+test("the stand-in job is drawn only once the request goes out, not while the bar still sends what was typed", async () => {
+  let release;
+  const hold = new Promise((r) => (release = r));
+  let sent = 0;
+  const m = await mount({ config: configOf(draftOf("d1")), api: { apply: async () => { sent++; return { apply: runningJob }; } } });
+  m.bar.attach({ settle: () => hold });
+  m.button("Apply draft").listeners.click[0]();
+  await tick();
+  m.bar.refresh();
+  m.store.state.status = statusOf({ run: { id: 2, state: "running", startedAt: iso(T0 - 1000), mode: "normal", lines: [] } });
+  m.store.subs.forEach((fn) => fn(m.store.state)); // a status tick while the settle is on its way
+  assert.doesNotMatch(m.text(), /Checking draft/);
+  assert.equal(m.desktop.dataset.state, "draft");
+  assert.equal(sent, 0);
+  release();
+  await tick();
+  await tick();
+  assert.equal(sent, 1);
+  m.bar.destroy();
+});
+
+test("an older config answer stands when the newest request failed, and waits when it did not", async () => {
+  for (const order of ["newest fails first", "older answers first"]) {
+    const waits = [];
+    let calls = 0;
+    const m = await mount({
+      config: configOf(null),
+      api: { config: () => (++calls === 1 ? Promise.resolve(configOf(null)) : new Promise((resolve, reject) => waits.push({ resolve, reject }))) },
+    });
+    m.store.emit("resync");
+    m.store.emit("resync");
+    assert.equal(waits.length, 2);
+    if (order === "newest fails first") {
+      waits[1].reject(new Error("no answer"));
+      await tick();
+      waits[0].resolve(configOf(draftOf("d9")));
+    } else {
+      waits[0].resolve(configOf(draftOf("d9")));
+      await tick();
+      assert.equal(m.bar.model.draft, null, "not yet: a newer request is still on its way");
+      waits[1].reject(new Error("no answer"));
+    }
+    await tick();
+    await tick();
+    assert.equal(m.bar.model.draft && m.bar.model.draft.rev, "d9", order);
+    m.bar.destroy();
+  }
+});
+
+test("Discard answered with a rev refusal and no draft left is a discard: the draft is gone", async () => {
+  const m = await mount({
+    config: configOf(draftOf("d1")),
+    api: { draftDelete: async () => { throw new ApiError(409, "rev", "The draft changed.", { draft: null }); } },
+  });
+  await m.click("Review changes");
+  await m.click("Discard draft");
+  await m.click("Discard draft");
+  await tick();
+  assert.equal(m.bar.model.draft, null);
+  assert.doesNotMatch(m.text(), /not discarded/);
+  assert.notEqual(m.desktop.dataset.state, "draft");
+  m.bar.destroy();
+});
+
+test("a read-only refusal that the status does not confirm shows the program's sentence; one it confirms shows the status", async () => {
+  const refusal = { apply: async () => { throw new ApiError(409, "readonly", "Editing is off: made-up reason", {}); } };
+  const unconfirmed = await mount({ config: configOf(draftOf("d1")), api: refusal });
+  await unconfirmed.click("Apply draft");
+  assert.match(unconfirmed.text(), /made-up reason/);
+  unconfirmed.bar.destroy();
+  const confirmed = await mount({ config: configOf(draftOf("d1")), api: refusal });
+  confirmed.store.refreshStatus = async () => {
+    confirmed.store.state.status = statusOf({ readOnly: { reason: "the folder cannot be written" } });
+  };
+  await confirmed.click("Apply draft");
+  assert.equal(confirmed.desktop.dataset.state, "readonly");
+  assert.doesNotMatch(confirmed.text(), /That did not work/);
+  confirmed.bar.destroy();
+});
+
+test("a bar destroyed while its request is in flight draws nothing and starts no timer afterwards", async () => {
+  const live = new Set();
+  const realSet = globalThis.setInterval;
+  const realClear = globalThis.clearInterval;
+  globalThis.setInterval = (fn, ms) => {
+    const id = realSet(fn, ms);
+    live.add(id);
+    return id;
+  };
+  globalThis.clearInterval = (id) => {
+    live.delete(id);
+    realClear(id);
+  };
+  try {
+    let release;
+    const hold = new Promise((r) => (release = r));
+    const m = await mount({ config: configOf(draftOf("d1")), api: { apply: async () => { await hold; return { apply: runningJob }; } } });
+    m.button("Apply draft").listeners.click[0]();
+    await tick();
+    m.bar.destroy();
+    const kids = m.desktop.children.length;
+    release();
+    await tick();
+    await tick();
+    assert.equal(live.size, 0, "no timer is left running");
+    assert.equal(m.desktop.children.length, kids, "the destroyed bar was not drawn again");
+  } finally {
+    globalThis.setInterval = realSet;
+    globalThis.clearInterval = realClear;
+  }
+});
+
+test("a button that is off points only at a reason line that is drawn, in the problem state too", async () => {
+  const m = await mount({ config: configOf(draftOf("d1")) });
+  const held = { stepId: "s1", pos: 1, key: "MinTextLength", label: "Minimum length", text: "Enter a whole number", path: ["Steps", 0, "Filter", "Builtin", "MinTextLength"] };
+  m.bar.attach({ problems: () => [held] });
+  m.bar.refresh();
+  assert.equal(m.desktop.dataset.state, "problem");
+  assert.equal(m.button("Apply draft").getAttribute("disabled"), "", "Apply is off");
+  for (const root of [m.desktop, m.phone]) {
+    const walk = (n) => n.children.forEach((c) => c.nodeType === 1 && (c.getAttribute("aria-describedby") && assert.ok(document.getElementById(c.getAttribute("aria-describedby")), "a reason element exists"), walk(c)));
+    walk(root);
+  }
+  m.bar.destroy();
+});
+
+test("the sentences of a failed job sit in a box that scrolls and can be reached by keyboard, with a name", async () => {
+  const failed = doneJob({ state: "failed", stage: 3, lines: ["A made-up sentence of the program."] });
+  const m = await mount({ config: configOf(draftOf("d1")), status: statusOf({ apply: failed }) });
+  const box = m.desktop.querySelector(".ui-draftbar-lines");
+  assert.ok(box, "the sentences are in a capped box");
+  assert.equal(box.getAttribute("tabindex"), "0");
+  assert.ok(box.getAttribute("aria-label"));
+  m.bar.destroy();
+});
+
+test("the page's reload hook is told whether the job that finished was this tab's", async () => {
+  const m = await mount({ config: configOf(draftOf("d1")), api: { apply: async () => ({ apply: { ...runningJob, id: "j7" } }) } });
+  const seen = [];
+  m.bar.attach({ reload: (own) => seen.push(own) });
+  await m.click("Apply draft");
+  m.store.emit("apply", { apply: { ...runningJob, id: "j7", state: "done", stage: 4, endedAt: iso(T0), runningSince: iso(T0) } });
+  m.store.emit("apply", { apply: { ...runningJob, id: "j8", state: "done", stage: 4, endedAt: iso(T0), runningSince: iso(T0) } });
+  assert.deepEqual(seen, [true, false]);
+  m.bar.destroy();
+});

@@ -38,6 +38,7 @@ const held = new Map();
 const fieldErrors = new Map();
 const showEnabled = new Set(); // step ids whose Enabled switch was shown: it stays while the editor of that step is open
 let pageFailure = null; // a sentence for a read that failed while the page was already drawn
+let staleConfig = false; // another tab's job changed the config while typed values were held or not yet sent: the editor is not drawn again
 
 const isStepId = (v) => /^[sn][0-9]{1,6}$/.test(v || "");
 const pathKey = (p) => JSON.stringify(p);
@@ -94,6 +95,7 @@ const writer = createWriter({
   onWritten: afterWrite,
   onChange() {
     syncDisabled();
+    settleStale();
     if (writer.failure !== shownFailure) drawNotes();
   },
   fieldError(step, path, text) {
@@ -194,6 +196,7 @@ function onOps(e) {
   unmark(held, step, field.path);
   unmark(fieldErrors, step, field.path);
   bar.refresh();
+  settleStale();
   if (!ops.length) return;
   const moved = !!field.sendsto && !same(value, field.value);
   // Only a secret or reference that is kept has to be entered again, and not the one being typed now.
@@ -250,7 +253,7 @@ function drawBanner() {
   const states = labels.states || {};
   const lines = cfg.draft && cfg.draft.check && Array.isArray(cfg.draft.check.lines) ? cfg.draft.check.lines : [];
   const say_ = (state, kind, shown = lines) =>
-    notice({ kind, text: h("div", null, h("p", { class: "label" }, state.title), h("p", null, state.text), shown.map((l) => h("p", { class: "ui-key" }, l))) });
+    notice({ kind, text: h("div", null, h("p", { class: "label" }, state.title), h("p", null, state.text), shown.map((l) => h("p", { class: "ui-key ui-checkline" }, l))) });
   if (c.draftunparsed) nodes.push(say_(states.draftunparsed || {}, "critical"));
   else if (c.checkfailed && lines.length) nodes.push(say_(states.checkfailed || {}, "critical"));
   else if (lines.length) {
@@ -270,7 +273,8 @@ function drawNotes() {
   shownFailure = writer.failure;
   if (failure) {
     const again = failure.reapply && writer.refused.length;
-    nodes.push(notice({ kind: "critical", text: h("div", null, failure.title ? h("p", { class: "label" }, failure.title) : null, h("p", null, failure.text)), action: again ? say("reapply") : null }));
+    const action = again ? say("reapply") : staleConfig && !writer.failure ? (labels.draftbar || {}).loadNewConfig : null;
+    nodes.push(notice({ kind: "critical", text: h("div", null, failure.title ? h("p", { class: "label" }, failure.title) : null, h("p", null, failure.text)), action }));
   }
   ui.notes.replaceChildren(...nodes);
 }
@@ -289,7 +293,7 @@ function drawList() {
   ui.split.toggleAttribute("data-single", !total);
   if (!total) {
     const none = (labels.pipeline || {}).noSteps || {};
-    const e = empty({ title: none.title, line: none.line });
+    const e = empty({ title: none.title, line: readonlyReason() ? none.lineReadonly : none.line });
     ui.list.replaceChildren(e);
     ui.count.textContent = "";
     return;
@@ -433,7 +437,7 @@ function build() {
   root.replaceChildren(banner, notes, split);
   ui = { split, count, list, deleted, banner, notes, panel, add, ed: null };
 
-  notes.addEventListener("bap:action", () => reapply());
+  notes.addEventListener("bap:action", () => (staleConfig && !writer.failure ? showNewConfig() : reapply()));
   split.addEventListener("bap:select", (e) => select(e.detail.stepId, true));
   split.addEventListener("bap:ops", onOps);
   split.addEventListener("bap:invalid", onInvalid);
@@ -644,18 +648,40 @@ function focusWhere() {
 function restoreFocus(where) {
   if (!ui) return;
   if (where === "panel" && ui.ed) {
+    if (ui.panel.contains(document.activeElement)) return; // drawing put focus back on its setting
     const title = ui.panel.querySelector("h2");
     if (title) title.focus({ preventScroll: true });
   } else if (where === "list") focusRow(sel);
 }
 
+/** Typed text the page holds back: not yet sent, or not valid. */
+const keepsTyped = () => writer.working || held.size > 0;
+
+/** Draws the editor from the config the page has, dropping what is held. Focus stays where it was. */
+function showNewConfig() {
+  staleConfig = false;
+  pageFailure = null;
+  held.clear();
+  fieldErrors.clear();
+  yamlErrors.clear();
+  const where = focusWhere();
+  draw();
+  restoreFocus(where);
+}
+
+/** The notice for another tab's job goes by itself once nothing is held or unsent: the editor is then drawn again. */
+function settleStale() {
+  if (staleConfig && !keepsTyped()) showNewConfig();
+}
+
 /**
- * Reads the config again. reloaded: a job finished (this tab's or another's), so what the editor holds from before it is
- * stale. Typed text that was not sent, or is held because it is not valid, is not thrown away: the editor is then not drawn
- * again and the page says so. Otherwise the held values go, and the editor is drawn again with focus kept where it was.
+ * Reads the config again. reloaded: a job finished, so what the editor holds from before it is stale. own: it is this
+ * tab's job (Apply, Restore or Reload from the bar): held and unsent values are dropped and the editor is drawn again from
+ * the new config. For another tab's job, typed text that was not sent, or is held because it is not valid, is not thrown
+ * away: the editor is then not drawn again and the page says so, with one action to load the new config.
  */
-async function load(reloaded = false) {
-  const unsent = reloaded && loaded && (writer.working || held.size > 0);
+async function load(reloaded = false, own = true) {
+  const unsent = reloaded && !own && loaded && keepsTyped();
   const where = focusWhere();
   try {
     if (!labels) labels = await loadLabels();
@@ -684,11 +710,13 @@ async function load(reloaded = false) {
   if (!isStepId(sel) || !view.byId[sel]) sel = view.steps[0] ? view.steps[0].id : "";
   if (unsent) {
     // Not drawn again, so that nothing typed is lost; the bar and the list know the new config.
+    staleConfig = true;
     pageFailure = (labels.draftbar && labels.draftbar.configChanged) || "The running config changed while you were typing.";
     drawBanner();
     drawList();
     return true;
   }
+  staleConfig = false;
   if (reloaded) {
     held.clear();
     fieldErrors.clear();
@@ -771,7 +799,7 @@ bar.attach({
   },
   problems: () => (loaded ? heldProblems(heldByPath(), view, schema, labels) : []),
   focus: focusProblem,
-  reload: () => load(true),
+  reload: (own) => load(true, own),
 });
 
 root.setAttribute("aria-busy", "true");

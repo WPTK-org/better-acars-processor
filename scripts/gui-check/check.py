@@ -1028,9 +1028,22 @@ def check_apply(h):
             body = dialog.inner_text()
             h.check(area, "Review heads its list with the check's verdict and the program's own lines", "Check passed" in body and "can be used" in body and body.index("Check passed") < body.index("Step added"), body)
             h.check(area, "each change has its label in words, Running None for an added step, and Revert", "Step added" in body and re.search(r"Running\s+None", body) is not None and dialog.get_by_role("button", name="Revert").count() == 1, body)
-            for _ in range(14):
+            # Tab goes once through every stop of the dialog and wraps to its first: the number of presses is the number of stops + 1.
+            stops = page.evaluate("""() => {
+                const d = document.querySelector('dialog.ui-review');
+                const s = [...d.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])')].filter((e) => e.getClientRects().length);
+                window.__stops = s;
+                return s.length;
+            }""")
+            path = []
+            for _ in range(stops + 1):
                 page.keyboard.press("Tab")
-            h.check(area, "Tab keeps focus inside the open dialog", inside())
+                path.append(page.evaluate("window.__stops.indexOf(document.activeElement)"))
+            # The press after the last stop leaves the dialog for the browser itself (nothing of the page behind takes it); one more is the first stop again.
+            behind = page.evaluate("!!document.activeElement.closest('#main, .a-top, .ui-draftbar') && !document.activeElement.closest('dialog')")
+            page.keyboard.press("Tab")
+            again = page.evaluate("window.__stops.indexOf(document.activeElement)")
+            h.check(area, "Tab goes through the dialog's stops (%d), then leaves the last one for the browser and not for the page behind, and comes back to the first" % stops, stops > 1 and path[:stops] == list(range(stops)) and path[stops] in (0, -1) and not behind and again == (1 if path[stops] == 0 else 0), str([path, behind, again]))
             page.keyboard.press("Escape")
             dialog.wait_for(state="detached")
             returned = page.evaluate("document.activeElement.classList.contains('ui-review-btn')")
@@ -1050,13 +1063,13 @@ def check_apply(h):
             shown = page.locator(bar).inner_text()
             h.check(area, "the bar says Applied 1 change with the time it has run since, and offers Restore previous", re.search(r"Applied 1 change\. Running since\s+\S+ UTC", shown) is not None and page.get_by_role("button", name="Restore previous").count() >= 1, shown)
             h.check(area, "focus is on the bar when the job ends, not lost", until(page, "document.activeElement.classList.contains('ui-draftbar')", 3000))
-            h.check(area, "the new config is on disk, and the old one is kept as config.previous.yaml", "Webhook" in config.read_text(encoding="utf-8") and previous.exists() and previous.read_text(encoding="utf-8") == original and not draft.exists())
+            h.check(area, "the new config is on disk, and the old one is kept as config.previous.yaml", "Webhook" in read_settled(config) and previous.exists() and read_settled(previous) == original and not draft.exists())
             h.shot(page, "apply-applied")
 
             # Restore previous brings the earlier config back.
             page.get_by_role("button", name="Restore previous").first.click()
             page.get_by_text("Restored the previous config").first.wait_for(timeout=40000)
-            h.check(area, "Restore previous brings the earlier config back", config.read_text(encoding="utf-8") == original)
+            h.check(area, "Restore previous brings the earlier config back", read_settled(config) == original)
             page.get_by_role("heading", name="No steps yet").wait_for(timeout=10000)
             h.check(area, "after Restore the Pipeline page shows the earlier steps (none): no step row is left", page.locator(".ui-step").count() == 0, str(page.locator(".ui-step").count()))
 
@@ -1066,11 +1079,11 @@ def check_apply(h):
             page.reload()
             page.get_by_text("was changed outside the interface").first.wait_for(timeout=15000)
             h.check(area, "a config.yaml changed outside the interface is named, with Load the file on disk and no Apply", page.get_by_role("button", name="Load the file on disk").count() >= 1 and page.locator(bar).get_by_role("button", name=re.compile("^Apply")).count() == 0, page.locator(bar).inner_text())
-            kept = previous.read_bytes()
+            kept = read_settled(previous)
             page.get_by_role("button", name="Load the file on disk").first.click()
             page.get_by_text("Loaded config.yaml").first.wait_for(timeout=40000)
             h.check(area, "Load the file on disk runs the file as it is: the file is as the outside edit left it, nothing else was written",
-                    config.read_text(encoding="utf-8") == edited and not draft.exists() and previous.read_bytes() == kept, str(config.read_text(encoding="utf-8")[-60:]))
+                    read_settled(config) == edited and not draft.exists() and read_settled(previous) == kept, str(read_settled(config)[-60:]))
 
             # The same with a draft: Load the file on disk and Apply anyway, never a plain Apply.
             running = ctx.request.get(other.base + "/api/config").json()["running"]["rev"]
@@ -1083,7 +1096,7 @@ def check_apply(h):
             h.check(area, "with a draft the changed file offers Load the file on disk and Apply anyway, and not a plain Apply draft", shown[0] >= 1 and shown[1] >= 1 and shown[2] == 0, str(shown))
             page.get_by_role("button", name="Load the file on disk").first.click()
             page.get_by_text("Loaded config.yaml").first.wait_for(timeout=40000)
-            h.check(area, "Load the file on disk leaves the draft as it was and runs the file as it is", draft.exists() and config.read_text(encoding="utf-8").endswith("# edited again\n"))
+            h.check(area, "Load the file on disk leaves the draft as it was and runs the file as it is", draft.exists() and read_settled(config).endswith("# edited again\n"))
             cfg_now = ctx.request.get(other.base + "/api/config").json()
             gone = ctx.request.delete(other.base + "/api/draft", headers={"If-Match": cfg_now["draft"]["rev"]}, data={})
             h.check(area, "the draft is discarded again for the checks that follow", gone.status in (200, 204) and not draft.exists(), str(gone.status))
@@ -1173,16 +1186,16 @@ def check_apply(h):
                 again = until(page, "document.querySelectorAll('dialog.ui-review[open] .ui-change-list button').length === 1 && !!document.activeElement.closest('dialog.ui-review') && document.activeElement.textContent.includes('Revert')", 8000)
                 h.check(area, "after Revert the dialog shows the rest, with focus on the next Revert", again, dialog.inner_text())
                 dialog.get_by_role("button", name="Revert").first.click()
-                kept = until(page, "document.activeElement !== document.body && !document.querySelector('dialog.ui-review[open]')", 5000)
-                h.check(area, "after the last Revert focus is not lost", kept, page.evaluate("document.activeElement.tagName + ' ' + document.activeElement.className"))
+                kept = until(page, "!document.querySelector('dialog.ui-review[open]') && (document.activeElement.classList.contains('ui-review-btn') || document.activeElement.classList.contains('ui-draftbar'))", 5000)
+                h.check(area, "after the last Revert focus is on the Review changes button or the bar", kept, page.evaluate("document.activeElement.tagName + ' ' + document.activeElement.className"))
 
         # Another tab applies a draft while this page is open (no text of this page's own is waiting to be sent): the page
         # reads the config again and draws it, with focus kept in the list and the same step selected.
         with other.context() as (ctx, watch):
-            def draft_through_api(index, url):
+            def draft_through_api(index, url, step=None):
                 state = ctx.request.get(other.base + "/api/config").json()
                 rev = state["draft"]["rev"] if state.get("draft") else state["running"]["rev"]
-                made = ctx.request.post(other.base + "/api/draft/ops", data={"rev": rev, "ops": [{"op": "insertStep", "index": index, "step": {"Send": {"Webhook": {"URL": url}}}}]})
+                made = ctx.request.post(other.base + "/api/draft/ops", data={"rev": rev, "ops": [{"op": "insertStep", "index": index, "step": step or {"Send": {"Webhook": {"URL": url}}}}]})
                 return ctx.request.get(other.base + "/api/config").json()["draft"]["rev"] if made.status == 200 else None
 
             def apply_through_api(rev):
@@ -1204,6 +1217,73 @@ def check_apply(h):
             until(page, "document.querySelectorAll('.ui-step').length === 2", 8000)
             kept = page.evaluate("[document.querySelectorAll('.ui-step').length, !!document.activeElement.closest('.ui-steps')]")
             h.check(area, "after another tab's Apply the list is drawn again and focus is still in it", status in (200, 202) and kept == [2, True], str(kept))
+
+            # A typed value that is not valid is held (a number step's box typed with letters). The page's own Restore from the
+            # bar drops it: the editor shows the restored steps, with no notice about typing.
+            filter_step = {"Filter": {"Builtin": {"MinTextLength": 20}}}
+            wanted = page.locator(".ui-step").count()
+
+            def apply_filter_step():
+                before = ctx.request.get(other.base + "/api/config").json()["running"]["rev"]
+                rev = draft_through_api(0, address, filter_step)
+                page.locator(bar + '[data-state="draft"]').wait_for()
+                answered = apply_through_api(rev) if rev else 0
+                # The page shows the draft's steps at once, so the job's end is read from the program: the running config changed.
+                deadline = time.time() + 40
+                while time.time() < deadline and ctx.request.get(other.base + "/api/config").json()["running"]["rev"] == before:
+                    time.sleep(0.3)
+                return answered
+
+            def hold_a_value():
+                page.locator(".ui-step-btn").first.click()
+                box = page.get_by_label("Text at least (characters)", exact=True)
+                box.wait_for()
+                original_text = box.input_value()
+                box.fill("abc")
+                box.blur()
+                return box, original_text, appears(page.locator(".ui-editor .field-error"), 6000)
+
+            status = apply_filter_step()
+            until(page, "document.querySelectorAll('.ui-step').length === %d" % (wanted + 1), 40000)
+            box, _, held_shown = hold_a_value()
+            h.check(area, "a typed value that is not valid is held and marked", status in (200, 202) and held_shown, str(status))
+            page.get_by_role("button", name="Restore previous").first.click()
+            page.get_by_text("Restored the previous config").first.wait_for(timeout=40000)
+            until(page, "document.querySelectorAll('.ui-step').length === %d" % wanted, 8000)
+            h.check(area, "Restore from the bar with a value held: the editor shows the restored steps, no notice blames typing, and the held text is gone",
+                    page.locator(".ui-step").count() == wanted and page.locator(".p-notes .notice").count() == 0
+                    and page.get_by_label("Text at least (characters)", exact=True).count() == 0, page.locator(".p-notes").inner_text())
+
+            # Another tab applies while a value is held (in a step the running config has): the notice shows, with one action;
+            # clearing the value draws the editor again from the new config.
+            status = apply_filter_step()
+            until(page, "document.querySelectorAll('.ui-step').length === %d" % (wanted + 1), 40000)
+            rev = draft_through_api(wanted + 1, address + "4")
+            if not rev:
+                h.check(area, "a second draft can be made through the API for the held value", False, "apply %s, steps %d, bar %s" % (status, page.locator(".ui-step").count(), page.locator(bar).inner_text()))
+                return
+            page.locator(bar + '[data-state="draft"]').wait_for()
+            until(page, "document.querySelectorAll('.ui-step').length === %d" % (wanted + 2), 8000)
+            box, original_text, held_shown = hold_a_value()
+            status = apply_through_api(rev) if rev and held_shown else 0
+            page.locator(bar + '[data-state="applied"]').wait_for(timeout=40000)
+            note = page.locator(".p-notes .notice")
+            h.check(area, "another tab's Apply with a value held: the page says so and offers Load the new config, not 'open this page again'",
+                    status in (200, 202) and appears(note, 8000) and "while you were typing" in note.first.inner_text() and page.locator(".p-notes").get_by_role("button", name="Load the new config").count() == 1 and "Open this page again" not in note.first.inner_text(), note.first.inner_text() if note.count() else "")
+            until(page, "document.querySelectorAll('.ui-editor').length === 1 && !!document.querySelector('.ui-editor input[aria-invalid=true]')", 5000)
+            box.fill(original_text)
+            box.blur()
+            until(page, "document.querySelectorAll('.p-notes .notice').length === 0", 6000)
+            h.check(area, "clearing the held value takes the notice away by itself and draws the editor from the new config",
+                    page.locator(".p-notes .notice").count() == 0 and page.get_by_label("Text at least (characters)", exact=True).input_value() == original_text and page.locator(".ui-step").count() == wanted + 2,
+                    page.locator(".p-notes").inner_text() + " | " + str(page.locator(".ui-step").count()))
+
+            # Focus in a field stays there when another tab's draft arrives.
+            page.get_by_label("Text at least (characters)", exact=True).focus()
+            draft_through_api(1, address + "5")
+            until(page, "document.querySelectorAll('.ui-step').length === %d" % (wanted + 3), 8000)
+            where = page.evaluate("[document.activeElement.tagName, !!document.activeElement.closest('.ui-editor')]")
+            h.check(area, "a field keeps focus when another tab's draft arrives: it is not moved to the heading", where == ["INPUT", True], str(where))
     finally:
         other.program.stop()
 
@@ -1228,6 +1308,8 @@ def check_apply(h):
             add = page.get_by_role("button", name="Add step")
             h.check(area, "and the editor cannot add a step: no Add step, or one that is off", add.count() == 0 or not add.first.is_enabled())
             h.check(area, "and the bar offers no Apply", page.locator(bar + " .btn").count() == 0)
+            empty_text = page.locator("#main").inner_text()
+            h.check(area, "and the empty state does not tell the person to add a step", "Without a step the program sends nothing." in empty_text and "Add a step" not in empty_text, empty_text)
         with locked.visit(area, "/pipeline", "apply-readonly") as opened:
             for o in opened:
                 o.page.locator(".ui-draftbar-status:visible", has_text="Editing is off").wait_for()

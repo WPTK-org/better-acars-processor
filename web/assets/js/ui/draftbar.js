@@ -37,8 +37,14 @@ export function draftBar(form) {
     const mark = (name) => (live ? icon(name) : null);
     const whyId = uid("why");
     const why = (key) => (key ? (w.off || {})[key] || "" : "");
-    const btn = (cls, text, onclick, o = {}) =>
-      h("button", { type: "button", class: "btn" + (cls ? " " + cls : ""), onclick, disabled: o.off ? true : null, "aria-busy": o.busy ? "true" : null, "aria-describedby": o.off && o.describe ? whyId : null }, text);
+    // A button that is off points at the reason line, once there is one: it is set after the state is drawn, so an id
+    // that no element has is never given.
+    const described = [];
+    const btn = (cls, text, onclick, o = {}) => {
+      const b = h("button", { type: "button", class: "btn" + (cls ? " " + cls : ""), onclick, disabled: o.off ? true : null, "aria-busy": o.busy ? "true" : null }, text);
+      if (o.off && o.describe) described.push(b);
+      return b;
+    };
     // The reason a button is off: kept so the phone row, which draws only its two sides, can show it too.
     let reasonEl = null;
     const reasonLine = (key) => {
@@ -69,7 +75,7 @@ export function draftBar(form) {
         "div",
         { class: "ui-draftbar-fail", role: "alert" },
         h("p", { class: "ui-bad" }, icon("alert"), text),
-        lines && lines.length ? (sentences ? lines.map((l) => h("p", null, l)) : h("pre", { class: "code ui-checklines", tabindex: "0" }, lines.join("\n"))) : null,
+        lines && lines.length ? (sentences ? linesBox(lines, labels) : h("pre", { class: "code ui-checklines", tabindex: "0" }, lines.join("\n"))) : null,
       );
     const reviewButton = (primary) => btn("ui-review-btn" + (primary ? " btn-primary" : ""), w.review, () => on.review(model), { off: !!off.review });
     const problemsEl = () => problemList(model.problems, labels, on.focusProblem);
@@ -194,7 +200,7 @@ export function draftBar(form) {
         right = [restore, load].filter(Boolean);
         parts.push(left, h("div", { class: "ui-draftbar-actions" }, right), reasonLine(off.restore || off.reload));
         if (model.lines && model.lines.length) {
-          noteEl = h("div", { class: "ui-draftbar-lines", tabindex: "0" }, model.lines.map((l) => h("p", null, l)));
+          noteEl = linesBox(model.lines, labels);
           parts.push(noteEl);
         }
         break;
@@ -209,6 +215,8 @@ export function draftBar(form) {
         bar.hidden = true;
     }
 
+    if (reasonEl) for (const b of described) b.setAttribute("aria-describedby", whyId);
+
     // A refusal no state owns (a 400, 413, 422 or 500, a read-only answer): visible words, beside the announcement.
     const failureEl = model.failure
       ? h("div", { class: "ui-draftbar-fail", role: "alert" }, h("p", { class: "ui-bad" }, icon("alert"), model.failure), h("div", { class: "ui-draftbar-actions" }, btn("btn-quiet", w.dismiss, () => on.cancel(model))))
@@ -221,7 +229,7 @@ export function draftBar(form) {
       }
       // The program's lines of a failure sit under the row, as they do on a desktop.
       if (!noteEl && model.lines && model.lines.length && ["applyfailed", "checkfailed", "draftunparsed"].includes(model.state)) {
-        noteEl = h("div", { class: "ui-draftbar-lines", tabindex: "0" }, model.lines.map((l) => h("p", null, l)));
+        noteEl = linesBox(model.lines, labels);
       }
       const row = left || right.length ? h("div", { class: "ui-draftbar-row" }, left, h("div", { class: "ui-draftbar-actions" }, right)) : null;
       body.replaceChildren(...[row, reasonEl, noteEl, diffEl, failureEl].filter(Boolean));
@@ -231,6 +239,9 @@ export function draftBar(form) {
   };
   return bar;
 }
+
+/** The program's sentences of a failed job: a box that scrolls past a height (the style caps it) and can be reached by keyboard. */
+const linesBox = (lines, labels) => h("div", { class: "ui-draftbar-lines", role: "group", tabindex: "0", "aria-label": words(labels).programLines || null }, lines.map((l) => h("p", null, l)));
 
 /** The problems the page holds: one is a link to its field, several a list, as the mockup has them. */
 const problemText = (p, labels) => (p.pos ? fill(words(labels).problemLine, { pos: p.pos, label: p.label }) : p.label) + (p.text ? ": " + p.text : "");
@@ -355,8 +366,9 @@ export function confirmDiscard(model, labels, done) {
 /**
  * Draws the draft bar into its two mounts and keeps it right. deps: { store, docked, phone } and, for tests,
  * { api, loadLabels }. Returns what a page needs:
- *   attach({ settle, ops, problems, focus })  a page that edits the draft hands over how it writes, what it holds invalid,
- *                                             and how to focus a field; it then owns the config and pushes it with setConfig
+ *   attach({ settle, ops, problems, focus, reload })  a page that edits the draft hands over how it writes, what it holds
+ *                                             invalid, how to focus a field, and how to read everything again after a job
+ *                                             (reload(own): own is true for a job this tab started); it then owns the config and pushes it with setConfig
  *   setConfig(cfg), setDraft(draft), refresh()
  */
 export function mountDraftBar(deps) {
@@ -376,14 +388,20 @@ export function mountDraftBar(deps) {
   let job = null; // the newest job this page has seen: the POST answer, an apply event or the status's
   let refusal = null;
   let owner = null; // the page that edits the draft, when there is one
-  let submitting = null; // the kind of job whose request is in flight
+  let submitting = null; // the kind of job whose request is in flight: it draws the stand-in job, so it is set only once the request goes out
   let dialog = null;
   let reviewOpener = null; // what had focus when Review opened, so focus goes back there
   let lastKey = "";
   let lastState = "";
   let timer = null;
+  let newest = 0; // the number of the newest request for the config, and whether it failed
+  let newestFailed = false;
+  let late = null; // an answer that came after a newer request was sent: kept until that one answers or fails
   let cfgSeq = 0; // moves on with every answer the page gives and every request for the config, so a slow answer is dropped
   let started = false;
+  let gone = false; // destroy() was called: nothing draws, sends or ticks any more
+  const ownJobs = new Set(); // ids of the jobs this tab started
+  let inflight = false; // from the click of Apply, Restore or Reload until its request is answered and dealt with
   const undo = []; // what destroy() lets go of
 
   // A refusal that no state of the bar owns: visible words in the bar, and the announcement as a second channel.
@@ -423,6 +441,7 @@ export function mountDraftBar(deps) {
   // ---- Drawing ----
 
   function render() {
+    if (gone) return;
     const state = store.getState();
     if (!labels || (!state.status && !cfg)) return;
     if (state.status && state.status.timezone) setZone(state.status.timezone);
@@ -462,13 +481,34 @@ export function mountDraftBar(deps) {
 
   async function loadConfig() {
     const mine = ++cfgSeq;
+    newest = mine;
+    newestFailed = false;
     let next;
     try {
       next = await api.config();
     } catch {
-      return; // the page says the program does not answer
+      // The page says the program does not answer. An older answer that was held back for this one stands now.
+      if (mine === newest) {
+        newestFailed = true;
+        if (late && mine === cfgSeq) {
+          cfg = late;
+          late = null;
+          render();
+        }
+      }
+      return;
     }
-    if (mine !== cfgSeq) return; // something newer was said while this was on its way
+    if (mine !== cfgSeq) {
+      // Something newer was said while this was on its way. A newer request will replace this answer; when it already failed
+      // (and the page said nothing since), this one is the newest the bar has.
+      if (mine < newest && !newestFailed) late = next;
+      else if (newestFailed && newest === cfgSeq) {
+        cfg = next;
+        render();
+      }
+      return;
+    }
+    late = null;
     cfg = next;
     render();
   }
@@ -485,21 +525,24 @@ export function mountDraftBar(deps) {
   };
 
   async function run(kind, flags = {}) {
-    if (submitting) return; // a second click or Enter while the first request is on its way
-    submitting = kind;
+    if (inflight || gone) return; // a second click or Enter while the first is on its way, or until its refusal was dealt with
+    inflight = true;
     try {
       await settle();
-      if (kind === "apply" && !(cfg && cfg.draft)) return;
+      if (gone || (kind === "apply" && !(cfg && cfg.draft))) return;
       refusal = null;
+      submitting = kind;
       render();
       const answer = kind === "apply" ? await api.apply(cfg.draft.rev, flags) : kind === "restore" ? await api.restore(flags) : await api.reload(flags);
       job = newerJob(job, answer && answer.apply);
+      if (answer && answer.apply) ownJobs.add(answer.apply.id);
       announce((words(labels).say || {}).applying);
     } catch (err) {
       submitting = null;
-      await refused(kind, flags, err);
+      if (!gone) await refused(kind, flags, err);
     } finally {
       submitting = null;
+      inflight = false;
       render();
     }
   }
@@ -524,9 +567,13 @@ export function mountDraftBar(deps) {
         refusal = { kind, code: "busy", flags };
         await store.refreshStatus({ timeoutMs: 4000 });
         return;
-      case "readonly":
+      case "readonly": {
         await store.refreshStatus({ timeoutMs: 4000 });
+        // The status says why editing is off, and the bar then shows it; if it does not, the program's sentence is shown.
+        const st = store.getState().status;
+        if (!st || !st.readOnly) failed(kind, fill(w.failed, { message: err.message }));
         return;
+      }
       case "no_draft":
         await loadConfig();
         failed(kind, w.noDraft);
@@ -643,8 +690,9 @@ export function mountDraftBar(deps) {
         await api.draftDelete(cfg && cfg.draft ? cfg.draft.rev : "");
       } catch (err) {
         if (!(err instanceof ApiError)) throw err;
-        if (err.code === "rev") {
-          // The draft in the file is a newer one than the page had: show it, and discard nothing.
+        if (err.code === "rev" && err.draft !== null) {
+          // The draft in the file is a newer one than the page had: show it, and discard nothing. (None left is a draft
+          // that is gone, which is what Discard wanted: it goes on as a success.)
           if (err.draft !== undefined) setDraft(err.draft);
           else await loadConfig();
           if (dialog) dialog.close();
@@ -652,7 +700,7 @@ export function mountDraftBar(deps) {
           render();
           return;
         }
-        if (err.code !== "no_draft") {
+        if (err.code !== "no_draft" && !(err.code === "rev" && err.draft === null)) {
           failed("discard", fill(words(labels).failed, { message: err.message }));
           render();
           return;
@@ -674,6 +722,7 @@ export function mountDraftBar(deps) {
 
   function setConfig(next) {
     cfgSeq++;
+    late = null;
     // The page goes on changing its own object (noteDraft sets its draft); the bar keeps a copy, so a draft handed to
     // setDraft afterwards is seen as new.
     cfg = next ? { ...next } : next;
@@ -685,6 +734,7 @@ export function mountDraftBar(deps) {
     if (!cfg) return;
     if ((draft && cfg.draft && draft.rev === cfg.draft.rev && draft.savedAt === cfg.draft.savedAt) || (!draft && !cfg.draft)) return;
     cfgSeq++;
+    late = null;
     cfg = { ...cfg, draft: draft || null };
     // A refusal belongs to the draft it was made on.
     if (refusal && refusal.code !== "rev") refusal = null;
@@ -701,7 +751,7 @@ export function mountDraftBar(deps) {
     if (data.apply.state !== "running") {
       // The running config is another one now: the draft, its changes and the steps are read again.
       refusal = null;
-      if (owner && owner.reload) owner.reload();
+      if (owner && owner.reload) owner.reload(inflight || ownJobs.has(data.apply.id));
       else if (!owner) loadConfig();
       // The run, the sources and the files are not what they were before the job.
       store.refreshStatus({ timeoutMs: 4000 });
@@ -711,7 +761,6 @@ export function mountDraftBar(deps) {
   undo.push(store.on("resync", () => {
     if (!owner) loadConfig();
   }));
-  let gone = false;
   loadLabels().then((l) => {
     if (gone) return;
     labels = l;
@@ -743,6 +792,7 @@ export function mountDraftBar(deps) {
     destroy() {
       gone = true;
       cfgSeq++;
+      late = null;
       clearInterval(timer);
       timer = null;
       for (const fn of undo.splice(0)) fn();

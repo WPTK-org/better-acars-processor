@@ -1769,7 +1769,7 @@
     "reapply": "Apply again"
   },
   "pipeline": {
-    "noSteps": { "title": "No steps yet", "line": "Without a step the program sends nothing. Add a step to begin." },
+    "noSteps": { "title": "No steps yet", "line": "Without a step the program sends nothing. Add a step to begin.", "lineReadonly": "Without a step the program sends nothing." },
     "selectStep": { "title": "Select a step", "line": "Its options show here." },
     "stepsInOrder": "{count} in order",
     "moved": "Moved to step {pos} of {total}.",
@@ -1848,7 +1848,9 @@
     "revconflict": "The draft was changed in another tab. Review it, then apply it again.",
     "busyReplay": "A replay is running. Stop it on the Replay page, then try again.",
     "busyJob": "The program is busy with another change, or it is stopping. Try again in a moment.",
-    "configChanged": "The running config changed while you were typing. What you typed is kept here and is not saved. Open this page again to see the new config.",
+    "configChanged": "The running config changed while you were typing. What you typed is kept here and is not saved. Clear it to see the new config, or load it now and lose what you typed.",
+    "loadNewConfig": "Load the new config",
+    "programLines": "What the program said",
     "barLabel": "Draft",
     "readonly": "Editing is off: {reason}.",
     "readonlyShort": "Editing is off",

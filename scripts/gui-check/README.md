@@ -110,9 +110,13 @@ anyway and never a plain Apply draft, and what Load the file on disk leaves on d
 edited, the draft kept, `config.previous.yaml` untouched); the last control of the page, focused at its foot, is not under
 the bar at 1280 and 390 px; the bar and the dialog fit at 320 px and at 200% zoom (640 px wide); the confirmation to
 discard lists Keep draft first; after Revert the dialog shows the rest with focus on the next Revert, and after the last
-one focus is not lost; a page that did not make an Apply draws the new steps with focus still in the list. Not checked
-here: a page with text of its own waiting to be sent when another tab applies (the editor is then not drawn again and a
-notice says so), because the 400 ms before the text is sent makes the moment impossible to hit every time.
+one focus is on the Review changes button or the bar; Tab goes through every stop of the dialog (counted) and wraps to the
+first; a page that did not make an Apply draws the new steps with focus still in the list; an invalid value that is held
+is dropped by the page's own Restore, which shows the restored steps with no notice; another tab's Apply while a value is
+held gives a notice with one action, Load the new config, which goes by itself when the value is cleared; a field keeps
+focus when another tab's draft arrives. Files the program may be replacing are read with `read_settled`. Not checked
+here: a page with text of its own waiting to be sent when another tab applies, because the 400 ms before the text is sent
+makes the moment impossible to hit every time.
 
 ### Adding a page
 
