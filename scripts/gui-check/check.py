@@ -4051,35 +4051,64 @@ def check_api(h):
     check_source_connecting(h)
 
 
+# Windows: with this option set on a listening socket before bind and listen, the system does not complete a handshake
+# until the program calls accept(), so a dial waits (a probe dial with a 1 s timeout times out, a patient dial was still
+# pending after 8 s, and it connected in 0.02 s when accept() was called: measured on Windows 11). Without it, a dial to a
+# listener whose queue is full is refused after about 2 s there, which is too short to look at. Not in the socket module.
+SO_CONDITIONAL_ACCEPT = 0x3002
+
+
 def check_source_connecting(h):
     """A source whose first attempt is under way says "connecting", the top bar says so at once, and nothing is drawn as
-    down until the attempt has ended. A second program reads ACARS from a listener whose queue is full, so that the first
-    dial waits and can be looked at; the check then lets the dial through and waits for "connected"."""
+    down until the attempt has ended. The listener is set up first, so that a dial to it is held, and only then does a
+    second program start and read ACARS from it: its first dial is the held one. The check then lets the dial through
+    and waits for "connected"."""
     area = "api"
     port = free_port()
     text = CONFIG.read_text(encoding="utf-8")
     text = re.sub(r"(ACARS:\n\s+Transport: )udp-listen(\n\s+Host: 127.0.0.1\n\s+Port: )5550", rf"\g<1>tcp\g<2>{port}", text, count=1)
-    other = second_harness(h, "source-connecting", text, listening=False)
+    windows = sys.platform == "win32"
+    other = None
     held = []
     server = socket.socket()
     try:
-        # The kernel's queue alone completes a handshake, so nothing accepts. With the queue full, the next dial waits.
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if windows:
+            server.setsockopt(socket.SOL_SOCKET, SO_CONDITIONAL_ACCEPT, 1)
         server.bind(("127.0.0.1", port))
-        server.listen(1)
-        full = False
-        for _ in range(100):
-            filler = socket.socket()
-            filler.settimeout(0.3)
-            held.append(filler)
-            try:
-                filler.connect(("127.0.0.1", port))
-            except OSError:
-                full = True
-                break
-        h.check(area, "a dial to the listener can be held while its queue is full", full, f"{len(held)} connections went through")
-        if not full:
+        if windows:
+            server.listen(5)
+        else:
+            # The kernel's queue alone completes a handshake, so nothing accepts. With the queue full, the kernel drops the
+            # next SYN and the dial waits.
+            server.listen(1)
+            for _ in range(100):
+                filler = socket.socket()
+                filler.settimeout(0.3)
+                try:
+                    filler.connect(("127.0.0.1", port))
+                except OSError:
+                    filler.close()
+                    break
+                held.append(filler)
+        # One probe dial decides whether a dial can be held: only a timeout is a held dial.
+        probe = socket.socket()
+        probe.settimeout(1.0)
+        try:
+            probe.connect(("127.0.0.1", port))
+            verdict = "the dial was completed at once"
+        except (socket.timeout, TimeoutError):
+            verdict = None
+        except ConnectionRefusedError:
+            verdict = "the dial was refused"
+        except OSError as err:
+            verdict = f"the dial failed: {err!r}"
+        finally:
+            probe.close()
+        h.check(area, "a dial to the listener can be held", verdict is None, verdict or "")
+        if verdict is not None:
             return
+        other = second_harness(h, "source-connecting", text, listening=False)
         with other.context() as (ctx, _):
             page = ctx.new_page()
             page.goto(other.base + "/pipeline")
@@ -4103,11 +4132,13 @@ def check_source_connecting(h):
                 after = state_now()
                 if before == "connecting" and after == "connecting":
                     # The page may be a poll behind the status, so only a bar that says "connecting" counts as a sample.
-                    if "ACARS not connected" in said or drawn:
+                    # The alert mark is only wrong before the first attempt has ended: a retry may draw it.
+                    if "ACARS not connected" in said or (drawn and not ended):
                         wrong.append(said)
                     elif said.strip().endswith("ACARS connecting"):
                         connecting_seen.append(said)
-                elif before != "connecting":
+                # An attempt has ended once the state is connected or disconnected; a state from before the dial began is not that.
+                if before in ("connected", "disconnected"):
                     ended = True
                 if drawn and not ended:
                     alerted.append(said)
@@ -4120,7 +4151,8 @@ def check_source_connecting(h):
             h.check(area, "the top bar said 'ACARS connecting' while the status said connecting", len(connecting_seen) >= 1, f"{len(connecting_seen)} samples, bar {bar.inner_text()!r}")
             h.check(area, "the top bar never said 'not connected' nor drew the alert mark while the status said 'connecting'", not wrong and not alerted, str(wrong + alerted))
 
-            # Let the dial through: the queue is emptied, and the retried handshake completes.
+            # Let the dial through. On Windows the pending dial completes at accept(). Elsewhere the queue is emptied and the
+            # dial completes at the kernel's next SYN retransmission, which can be several seconds on (up to 15 s allowed).
             server.settimeout(0.2)
 
             def let_through():
@@ -4130,7 +4162,7 @@ def check_source_connecting(h):
                     pass
                 return look() == "connected"
 
-            poll(let_through, 30)
+            poll(let_through, 5 if windows else 15)
             api_said = time.time()
             bar_said = poll(lambda: re.search(r"\bACARS(, VDL2)? connected", bar.inner_text()) is not None, 3)
             h.check(area, "the program's source connected once its listener took the dial", bool(states) and states[-1] == "connected", str(states[-5:]))
@@ -4139,7 +4171,8 @@ def check_source_connecting(h):
         for sock in held:
             sock.close()
         server.close()
-        other.program.stop()
+        if other is not None:
+            other.program.stop()
 
 
 def refusal(status, code):
