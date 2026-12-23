@@ -19,7 +19,7 @@ const adsbapikeyheader = "x-rapidapi-key"                        //nolint:gosec 
 
 type ADSBExchangeAnnotator struct {
 	// APIKey provided by signing up at ADSB-Exchange.
-	APIKey string `jsonschema:"required" default:"example_key"`
+	APIKey string `jsonschema:"required" default:"example_key" secret:"true"`
 	// Geolocation to use for distance calculations (LAT,LON).
 	ReferenceGeolocation string `default:"35.6244416,139.7753782"`
 	// Only provide these fields to future steps.

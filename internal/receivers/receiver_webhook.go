@@ -17,7 +17,7 @@ type WebHookReceiver struct {
 	core.PublicPosting
 	core.PublicationDelay
 	// URL, including port and params, to the desired webhook.
-	URL string `jsonschema:"required,example=https://webhook:8443/webhook/?enable_feature=yes" default:"https://webhook:8443/webhook/?enable_feature=yes"`
+	URL string `jsonschema:"required,example=https://webhook:8443/webhook/?enable_feature=yes" default:"https://webhook:8443/webhook/?enable_feature=yes" secret:"true"`
 	// Method when calling webhook (GET,POST,PUT etc).
 	Method string `jsonschema:"required,default=POST" default:"POST"`
 	// Additional headers to send along with the request.
@@ -33,7 +33,7 @@ type WebHookReceiverHeaders struct {
 	// Header name.
 	Name string `jsonschema:"required"` // NOTE: defaults are set in the function in schema.go
 	// Header value.
-	Value string `jsonschema:"required"` // NOTE: defaults are set in the function in schema.go
+	Value string `jsonschema:"required" secret:"true"` // NOTE: defaults are set in the function in schema.go
 }
 
 // UnescapedJSON tells whether a template writes JSON that a quote or line break

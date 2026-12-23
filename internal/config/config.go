@@ -117,6 +117,12 @@ func Commit(loaded Loaded) {
 	core.ConfigureLogging()
 }
 
+// undecodedError is a Parse error that came before the config was read into
+// its settings, so the Loaded holds none of them.
+type undecodedError struct{ error }
+
+func (e undecodedError) Unwrap() error { return e.error }
+
 // Parse reads, checks and completes the config in data, without touching a
 // global. Secrets given as files are read from dir, unless opts.Sandbox. The
 // Loaded is as far as the reading got when err is set.
@@ -132,7 +138,7 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 	warnings = append(warnings, core.UnsetVariables(string(data))...)
 	envEvalYaml, err := envsubst.EvalEnv(string(data))
 	if err != nil {
-		return loaded, warnings, fmt.Errorf("unable to replace environment variables: %w", err)
+		return loaded, warnings, undecodedError{fmt.Errorf("unable to replace environment variables: %w", err)}
 	}
 
 	decode, keyWarnings, keyErr := CheckKeys([]byte(envEvalYaml))
@@ -145,12 +151,13 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 	if decodeErr != nil {
 		decodeErr = fmt.Errorf("unable to read %s: %w", name, decodeErr)
 		if !errors.As(decodeErr, &wrongType) {
-			return loaded, warnings, errors.Join(keyErr, decodeErr)
+			return loaded, warnings, undecodedError{errors.Join(keyErr, decodeErr)}
 		}
 	}
 
 	renamed, renameErr := renameOldOptions(cfg)
 	warnings = append(warnings, renamed...)
+	resolvePaths(cfg, dir)
 	var unreadable error
 	if !opts.Sandbox {
 		unreadable = readSecretFiles(cfg, dir)
