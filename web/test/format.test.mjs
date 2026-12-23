@@ -158,3 +158,21 @@ test("the offset changes on the day the clocks change", () => {
   assert.equal(timeParts("2026-10-25T00:59:59Z", "Europe/London").isUtc, false);
   assert.equal(timeParts("2026-10-25T01:00:00Z", "Europe/London").isUtc, true);
 });
+
+test("a reason ends the sentence once: a full stop it has is not doubled", async () => {
+  const { becauseOf } = await import("../assets/js/format.js");
+  assert.equal(becauseOf("the folder cannot be written"), ": the folder cannot be written.");
+  assert.equal(becauseOf("the folder cannot be written."), ": the folder cannot be written.");
+  assert.equal(becauseOf("it is locked. "), ": it is locked.");
+  assert.equal(becauseOf(""), ".");
+  assert.equal(becauseOf(undefined), ".");
+});
+
+test("exact keeps every digit and groups the whole part only", async () => {
+  const { exact } = await import("../assets/js/format.js");
+  assert.equal(exact(0.0004), "0.0004");
+  assert.equal(exact(0.12345), "0.12345");
+  assert.equal(exact(136.9625), "136.9625");
+  assert.equal(exact(100000), "100,000");
+  assert.equal(exact(1234567.5), "1,234,567.5");
+});

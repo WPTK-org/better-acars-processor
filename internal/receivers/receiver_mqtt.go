@@ -231,7 +231,8 @@ func dialMQTT(ctx context.Context, broker string) (*mqtt.BaseClient, net.Conn, e
 	case "wss":
 		port = "443"
 	default:
-		conn, err := mqtt.DialContext(ctx, broker)
+		dialer := core.GuardedDialer(core.Dialer, u.Hostname())
+		conn, err := mqtt.DialContext(ctx, broker, mqtt.WithDialer(&dialer))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -244,7 +245,7 @@ func dialMQTT(ctx context.Context, broker string) (*mqtt.BaseClient, net.Conn, e
 		}
 		return conn, network, nil
 	}
-	var dialer net.Dialer
+	dialer := core.GuardedDialer(core.Dialer, u.Hostname())
 	network, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(u.Hostname(), cmp.Or(u.Port(), port)))
 	if err != nil {
 		return nil, nil, err

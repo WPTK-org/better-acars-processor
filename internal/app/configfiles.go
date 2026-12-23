@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -65,6 +66,9 @@ type configFiles struct {
 	data    []byte
 	table   *config.StepTable
 	savedAt time.Time
+	// stamp is what the draft file was when the program last read or wrote it, to
+	// see that it was changed from outside.
+	stamp fileStamp
 	// view is the last view built of the draft, for the key viewKey.
 	view    *DraftView
 	viewKey string
@@ -97,22 +101,50 @@ func (f *configFiles) refusal() (reason string, tooBig bool) {
 	return f.refused, f.tooBig
 }
 
-// load reads the draft file, once for each running config, and works out which
-// step is which. The caller holds f.mu. A draft file the program does not read is
-// left alone: it is not written over, and ops are refused until it is removed.
-// A draft that is the running config, comments included, is not a draft; its
-// file is removed by the next write, not here.
-//
-// shortcut: a draft changed on disk while the program runs is not noticed: the
-// copy in memory is used, and the next write replaces the file.
-func (h *Host) load(running []byte, gen uint64) {
-	f := &h.files
-	if f.loaded && f.gen == gen {
-		return
+// fileStamp is how a file is told to have changed: whether it is there, its
+// size and when it was last written.
+type fileStamp struct {
+	exists bool
+	size   int64
+	mod    time.Time
+}
+
+func stampOf(path string) fileStamp {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fileStamp{}
 	}
+	return fileStamp{exists: true, size: info.Size(), mod: info.ModTime()}
+}
+
+// draftState is what a page would be told of the draft file: its text, or why it
+// is not used.
+func (f *configFiles) draftState() string {
+	reason, _ := f.refusal()
+	return reason + "\x00" + revOf(f.data) + fmt.Sprint(f.data == nil)
+}
+
+// load reads the draft file, once for each running config and again when the
+// file has been changed from outside (another size, or another time of writing),
+// and works out which step is which. The caller holds f.mu. A draft file the
+// program does not read is left alone: it is not written over, and ops are
+// refused until it is removed. A draft that is the running config, comments
+// included, is not a draft; its file is removed by the next write, not here.
+// It reports whether what is known of the draft is not what it was.
+func (h *Host) load(running []byte, gen uint64) (changed bool) {
+	f := &h.files
+	if f.loaded && f.gen == gen && stampOf(h.draftPath()) == f.stamp {
+		return false
+	}
+	// What is read for the first time is not a change: the page asks for it.
+	first, was := !f.loaded, f.draftState()
+	defer func() { changed = !first && f.draftState() != was }()
 	f.loaded, f.gen, f.data, f.table = true, gen, nil, nil
 	f.refuse("", false)
 	path := h.draftPath()
+	diskLock.RLock()
+	defer diskLock.RUnlock()
+	f.stamp = stampOf(path)
 	file, err := os.Open(path)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -141,6 +173,7 @@ func (h *Host) load(running []byte, gen uint64) {
 	if info, err := file.Stat(); err == nil {
 		f.savedAt = info.ModTime()
 	}
+	return false
 }
 
 // ViewYAML is the YAML of each step of a config.
@@ -173,7 +206,8 @@ type DraftView struct {
 // What an environment variable stands for is shown as the reference that names
 // it: a session is not to read the environment through the check.
 func (h *Host) checkDraft(data []byte) CheckView {
-	lines, exit := CheckDraftBytes(data, filepath.Dir(core.ConfigFilePath), h.draftPath())
+	// The draft is called by its name: a session is not told where the folder is.
+	lines, exit := CheckDraftBytes(data, filepath.Dir(core.ConfigFilePath), filepath.Base(h.draftPath()))
 	return CheckView{OK: exit == 0, Exit: exit, Lines: lines}
 }
 
@@ -205,21 +239,70 @@ func (h *Host) buildDraftView(running []byte) *DraftView {
 	}
 }
 
-// currentDraft is the view of the draft, nil when there is none.
+// currentDraft is the view of the draft, nil when there is none. A draft file
+// that was changed from outside is read again, and the pages are told.
 func (h *Host) currentDraft() *DraftView {
 	h.files.mu.Lock()
 	defer h.files.mu.Unlock()
+	return h.noticeDraft()
+}
+
+// noticeDraft reads the draft file if it was changed from outside, and sends the
+// draft event if what is known of it changed. The caller holds f.mu.
+func (h *Host) noticeDraft() *DraftView {
 	running, _, gen := h.runningConfig()
-	h.load(running, gen)
-	if h.files.data == nil {
-		return nil
+	changed := h.load(running, gen)
+	var view *DraftView
+	if h.files.data != nil {
+		view = h.draftView(running, gen)
 	}
-	return h.draftView(running, gen)
+	if changed {
+		h.publishDraft(view)
+	}
+	return view
+}
+
+// watchDraft is noticeDraft for the status, which must not wait for an op that
+// is being done.
+func (h *Host) watchDraft() {
+	if !h.files.mu.TryLock() {
+		return
+	}
+	defer h.files.mu.Unlock()
+	h.noticeDraft()
+}
+
+// probeName is the name of a file the write probe makes: .bap-probe- and the
+// digits CreateTemp puts in place of the star.
+var probeName = regexp.MustCompile(`^\.bap-probe-[0-9]+$`)
+
+// probeStale is how old a probe file is before another probe takes it away: a
+// probe lasts a moment, so a file that is older was left by a crash.
+const probeStale = time.Minute
+
+// sweepProbes removes the probe files a crash left in the config folder: regular
+// files only, named exactly as a probe names them, and untouched for olderThan.
+// Nothing in a folder below it, nothing else, and no link is followed.
+func sweepProbes(dir string, olderThan time.Duration) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !probeName.MatchString(entry.Name()) {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && time.Since(info.ModTime()) >= olderThan {
+			_ = os.Remove(path)
+		}
+	}
 }
 
 // writeProbe makes and removes a file in dir, to see whether the folder can be
-// written. A test replaces it.
+// written. It first takes away what an earlier probe left. A test replaces it.
 var writeProbe = func(dir string) error {
+	sweepProbes(dir, probeStale)
 	f, err := os.CreateTemp(dir, ".bap-probe-*")
 	if err != nil {
 		return err
@@ -305,6 +388,8 @@ func (h *Host) draftWarning() string {
 // was loaded from. A file that is not there is not a change: the program says
 // so when it starts with none.
 func changedOnDisk(path string, running []byte) bool {
+	diskLock.RLock()
+	defer diskLock.RUnlock()
 	disk, err := os.ReadFile(path)
 	if err != nil && !exists(path) {
 		return false
@@ -312,8 +397,22 @@ func changedOnDisk(path string, running []byte) bool {
 	return revOf(disk) != revOf(running)
 }
 
+// removeDraftFile and writeDraftFile change the draft with the files locked, so
+// that no reader has it open (see diskLock).
+func removeDraftFile(path string) error {
+	diskLock.Lock()
+	defer diskLock.Unlock()
+	return removeFile(path)
+}
+
+func writeDraftFile(path string, data []byte) error {
+	diskLock.Lock()
+	defer diskLock.Unlock()
+	return core.WriteAtomic(path, data)
+}
+
 // removeFile deletes a file; one that is not there is as good.
-func removeFile(path string) error {
+var removeFile = func(path string) error {
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}

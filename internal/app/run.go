@@ -98,6 +98,8 @@ func RunProgram(parent context.Context, interactive bool, replayFile string) int
 	// Cancelled on the first signal from the OS, which stops the intake.
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// What a job's run lasts for, whether or not the first start succeeds.
+	host.jobs.setParent(ctx)
 	// After the first signal the OS default applies again, so a second one ends
 	// the program even while the start is still blocked.
 	go func() {
@@ -175,11 +177,63 @@ func CheckBytes(data []byte, dir, name string) (lines []string, exit int) {
 	return checkBytes(data, dir, config.Options{Name: name})
 }
 
-// CheckDraftBytes is CheckBytes for a config a session wrote: an environment
-// variable is shown as the reference that names it, so that no message holds its
-// value.
+// CheckDraftBytes is CheckBytes for a config a session wrote, which is shown to
+// the session. The verdict is that of the check as the program loads the config,
+// with the environment as it is. The words are only those that the check says
+// the same without the environment (every variable that is set is read as the
+// reference that names it), so no value of the environment is in a line. When the
+// check with the environment says something that the other does not, one line
+// says that a value read from the environment or a file was refused or warned of,
+// and names the settings that read one.
 func CheckDraftBytes(data []byte, dir, name string) (lines []string, exit int) {
-	return checkBytes(data, dir, config.Options{Name: name, HideEnvironment: true})
+	real, exit := checkBytes(data, dir, config.Options{Name: name})
+	// Text that is not YAML once its variables are replaced fails every step of
+	// the check with the same cause: it is said once, in plain words. The verdict
+	// is the real check's; only its words change.
+	if exit != 0 {
+		if problem := config.SyntaxProblem(data, name); problem != "" {
+			return []string{"error: " + problem}, exit
+		}
+	}
+	hidden, _ := checkBytes(data, dir, config.Options{Name: name, HideEnvironment: true})
+	same := map[string]int{}
+	for _, line := range hidden {
+		same[line]++
+	}
+	usable := name + " can be used"
+	var refused, warned bool
+	for _, line := range real {
+		switch {
+		case line == usable:
+			lines = append(lines, line)
+		case same[line] > 0:
+			same[line]--
+			lines = append(lines, line)
+		case strings.HasPrefix(line, "error: "):
+			refused = true
+		default:
+			warned = true
+		}
+	}
+	if !refused && !warned {
+		return lines, exit
+	}
+	settings := config.ReferenceSettings(data)
+	const most = 20
+	list := "none that can be named"
+	if len(settings) > 0 {
+		if len(settings) > most {
+			settings = append(settings[:most:most], fmt.Sprintf("and %d more", len(settings)-most))
+		}
+		list = strings.Join(settings, ", ")
+	}
+	if refused {
+		lines = append(lines, "error: A value read from the environment or a file was refused. Settings that use one: "+list+".")
+	}
+	if warned {
+		lines = append(lines, "warning: A value read from the environment or a file gave a warning. Settings that use one: "+list+".")
+	}
+	return lines, exit
 }
 
 func checkBytes(data []byte, dir string, opts config.Options) (lines []string, exit int) {

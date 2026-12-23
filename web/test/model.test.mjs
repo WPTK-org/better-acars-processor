@@ -5,6 +5,7 @@ import { MARKS, word } from "../assets/js/ui/core.js";
 import {
   OUTCOME_STATES, filteredAt, ROW_RESULTS, differs, filterReason, humanize, matches, messagesView, outcomeOptions, recordRow, stepPosition, traceRow, traceTitle, uncheckedWords, upsert,
   KINDS, CONDITION_SETTINGS, conditionSummary, countsView, fieldsFor, modulesOf, moduleDef, newStepValue, opsForChange, positionOf, stepBlocks, stepSummary, stepTables, stepsView, valueNote, validators,
+  applyOpIn, mapDiff, secretBox, stepTitle, titleIn, valueParts, valueText, moduleWords,
 } from "../assets/js/model.js";
 
 const schema = JSON.parse(readFileSync(new URL("../../schema.json", import.meta.url), "utf8"));
@@ -185,7 +186,16 @@ test("a made-up step for every module gives a title and a summary with no key na
       const s = stepSummary(step, { schema, labels, effective: null });
       assert.ok(s.title, kind + " " + module + " has a title");
       assert.ok(s.summary, kind + " " + module + " has a summary");
-      if (tpl && key !== "Filter.Builtin") assert.notEqual(s.summary, (labels.whenEmpty || {})[key] || "", key + " falls back to its empty text although every value is filled");
+      // A module that has a template with a hole must not fall back to its empty text, nor to its about line, when every
+      // hole has a value (a kind that is skipped, or a table with no entry, would pass an equality with "" anyway).
+      if (tpl && key !== "Filter.Builtin") {
+        const holes = [...tpl.matchAll(/\{(\w+)\}/g)].length;
+        if (holes) {
+          assert.notEqual(s.summary, (labels.whenEmpty || {})[key], key + " falls back to its empty text although every value is filled");
+          assert.notEqual(s.summary, moduleWords(labels, kind, module).about, key + " falls back to its about line although every value is filled");
+          assert.ok(!/\{\w+\}/.test(s.summary));
+        }
+      }
       assert.equal(KEY_NAME.test(knownWord(s.title + " " + s.summary)), false, s.title + " | " + s.summary);
       assert.ok(!/\{\w+\}/.test(s.summary), key + " leaves a placeholder: " + s.summary);
     }
@@ -386,4 +396,138 @@ test("a draft step has a place in its own list: a moved, an added and a deleted 
   assert.equal(filteredAt({ key: "filtered", stepId: "s2" }, "running", t), 2);
   assert.equal(filteredAt({ key: "wouldfilter", stepId: "s2" }, "draft"), 0, "without the tables a draft step has no place");
   assert.equal(positionOf(null, "running", "s4"), 4, "without the tables a running id gives its number");
+});
+
+// ---------- Round 2: summaries, numbers, titles ----------
+
+const sum = (step) => stepSummary(step, { schema, labels, effective: null });
+
+test("only the words of a choice start with a small letter inside a sentence; what was typed, never", () => {
+  assert.equal(sum({ Send: { Forward: { Address: "Example.test:5550", Protocol: "tcp" } } }).summary, "Forwards to Example.test:5550 over TCP");
+  assert.equal(sum({ Send: { JSONLines: { Path: "Data/Out.jsonl" } } }).summary, "Appends to Data/Out.jsonl");
+  assert.equal(sum({ Filter: { LLM: { UserPrompt: "Is this About Cats?" } } }).summary, "Asks a language model: Is this About Cats?");
+  assert.equal(sum({ Send: { Bluesky: { Identifier: "Made.Up.test" } } }).summary, "Posts on Bluesky as Made.Up.test");
+  // a choice still does
+  assert.equal(sum({ Filter: { Cooldown: { Messages: 1, By: "tail", Seconds: 60 } } }).summary, "1 per tail code, every 60 seconds");
+  // and a list of choices
+  const parts = valueParts({ values: { "X.Y": { tail: "Tail code", flight: "Flight number" } } }, "X", "Y", {}, ["tail", "flight"]);
+  assert.deepEqual(parts, { text: "Tail code, Flight number", word: true });
+  assert.equal(valueParts({}, "X", "Y", {}, ["Tail", "Flight"]).word, false, "a list of typed values is not words");
+});
+
+test("every number a summary, a count or a title says is written with separators", () => {
+  assert.equal(sum({ Filter: { Builtin: { MaxTextLength: 100000 } } }).summary, "Text length at most 100,000");
+  assert.equal(sum({ Filter: { Builtin: { MinTextLength: 1234567 } } }).title, "Text length at least 1,234,567");
+  assert.equal(valueText({}, "X", "Y", {}, 1500), "1,500");
+  assert.equal(valueText({}, "X", "Y", {}, 0.25), "0.25");
+  assert.equal(valueText({}, "X", "Y", {}, Array.from({ length: 1200 }, (_, i) => i)), "0, 1 and 1,198 more");
+  assert.equal(sum({ Filter: { Builtin: { HasText: true, TailCodes: Array.from({ length: 2000 }, (_, i) => "N" + i), MinTextLength: 5 } } }).title, "Has text and 2 more");
+  const many = sum({ Filter: { Builtin: { HasText: true, MinTextLength: 5, MaxTextLength: 9, Frequency: 1, AboveSignaldB: 1, BelowSignaldB: 2, AboveDistanceNm: 3, BelowDistanceNm: 4, AboveDistanceMi: 5, BelowDistanceMi: 6, MaxAgeSeconds: 7, DuplicateWindowSeconds: 8, MaximumDecodeErrors: 9 } } });
+  assert.match(many.title, /and 12 more$/);
+  const big = { Filter: { Builtin: Object.fromEntries(Object.keys(schema.$defs.BuiltinFilter.properties).filter((k) => schema.$defs.BuiltinFilter.properties[k].type === "boolean" && !schema.$defs.BuiltinFilter.properties[k]["x-deprecated"] && !CONDITION_SETTINGS.includes(k)).map((k) => [k, true])) } };
+  assert.match(sum(big).title, /and \d+ more$/);
+  const step = { counts: { reached: 20000, filtered: 12345, passed: 7655 }, kinds: ["Filter"] };
+  assert.deepEqual(countsView(step).map((c) => c.text), ["12,345 filtered", "7,655 passed"]);
+  assert.deepEqual(countsView({ counts: { reached: 1, added: 2000, nothing: 3000 }, kinds: ["Annotate"] }).map((c) => c.text), ["2,000 added", "3,000 nothing added"]);
+  assert.deepEqual(countsView({ counts: { reached: 1, sent: 4000, held: 1000, failed: 2000 }, kinds: ["Send"] }).map((c) => c.text), ["4,000 sent", "1,000 held", "2,000 failed"]);
+  assert.equal(uncheckedWords(1500), "(1,500 checks not made)");
+  assert.equal(valueText({ nouns: { "X.Y": "match" }, plurals: { match: "matches" } }, "X", "Y", {}, [{}]), "1 match");
+  assert.equal(valueText({ nouns: { "X.Y": "match" }, plurals: { match: "matches" } }, "X", "Y", {}, [{}, {}]), "2 matches");
+  assert.equal(valueText({ nouns: { "X.Y": "match" }, plurals: { match: "matches" } }, "X", "Y", {}, Object.fromEntries(Array.from({ length: 1200 }, (_, i) => ["k" + i, 1]))), "1,200 matches");
+});
+
+test("a share is shown as the number the box takes, and the hint says what the number means", () => {
+  assert.equal(sum({ Filter: { Builtin: { MaximumGarbledShare: 0.25 } } }).summary, "Unreadable share at most 0.25");
+  assert.match(labels.hints["BuiltinFilter.MaximumGarbledShare"], /0\.25 is a quarter of the text/);
+  assert.equal(labels.percent, undefined, "one way only: the number as typed");
+});
+
+test("a filter row for a check that was not made gives the unchecked reason, with the condition's label", () => {
+  const r = filterReason({ option: "MinTextLength", unchecked: true, detail: "ignored" }, labels);
+  assert.equal(r.reason, labels.uncheckedReason);
+  assert.equal(r.label, labels.labels["BuiltinFilter.MinTextLength"]);
+  assert.equal(filterReason({ option: "Nothing", unchecked: true }, { uncheckedReason: "x" }).label, "Nothing");
+  assert.equal(filterReason({ option: "MinTextLength", unchecked: false, detail: "5" }, labels).reason.includes("MinTextLength"), false);
+});
+
+test("a value that is another value's second name is shown as the first", () => {
+  const f = fieldsFor({ schema, labels, def: schema.$defs.ACARSProcessorSettings, prefix: "ACARSProcessorSettings", path: ["Settings"], file: { LogLevel: "warning" }, effective: undefined, running: undefined, only: ["LogLevel"], hide: [], moduleKey: "" })[0];
+  assert.equal(f.value, "warn");
+  assert.ok(!f.options.some((o) => o.value === "warning"), "the second name is not offered");
+});
+
+test("applyOpIn changes a copy: set, unset, and the list ops, at any depth", () => {
+  const v = { A: { B: [1, 2, 3], C: "x" }, L: [{ N: 1 }, { N: 2 }] };
+  const copy = JSON.stringify(v);
+  assert.deepEqual(applyOpIn(v, ["A", "C"], { op: "set", value: "y" }).A.C, "y");
+  assert.equal(applyOpIn(v, ["A", "C"], { op: "unset" }).A.C, undefined);
+  assert.deepEqual(applyOpIn(v, ["A", "B"], { op: "insertItem", index: 1, value: 9 }).A.B, [1, 9, 2, 3]);
+  assert.deepEqual(applyOpIn(v, ["A", "B"], { op: "deleteItem", index: 0 }).A.B, [2, 3]);
+  assert.deepEqual(applyOpIn(v, ["A", "B"], { op: "moveItem", from: 0, to: 2 }).A.B, [2, 3, 1]);
+  assert.deepEqual(applyOpIn(v, ["L", 1, "N"], { op: "set", value: 7 }).L, [{ N: 1 }, { N: 7 }]);
+  assert.deepEqual(applyOpIn(v, ["A", "B", 1], { op: "unset" }).A.B, [1, 3], "an item of a list is taken out");
+  assert.deepEqual(applyOpIn(v, ["New", "Deep"], { op: "set", value: 1 }).New, { Deep: 1 });
+  assert.equal(JSON.stringify(v), copy, "the value is not changed");
+});
+
+test("mapDiff: the first row owns a name, a repeat is a duplicate and is never sent", () => {
+  const path = ["Steps", 0, "Send", "Webhook", "Headers"];
+  assert.deepEqual(mapDiff(path, {}, [{ k: "A", v: "1" }, { k: "", v: "x" }]).ops, [{ op: "set", path: [...path, "A"], value: "1" }]);
+  const dup = mapDiff(path, { A: "1" }, [{ k: "A", v: "1" }, { k: "A", v: "2" }]);
+  assert.deepEqual(dup.ops, []);
+  assert.deepEqual(dup.duplicates, [1]);
+  const renamed = mapDiff(path, { A: "1" }, [{ k: "B", v: "1" }]);
+  assert.deepEqual(renamed.ops, [{ op: "unset", path: [...path, "A"] }, { op: "set", path: [...path, "B"], value: "1" }]);
+  assert.deepEqual(mapDiff(path, { A: "1" }, [{ k: "A", v: "2" }]).ops, [{ op: "set", path: [...path, "A"], value: "2" }]);
+  assert.deepEqual(mapDiff(path, { A: "1" }, []).ops, [{ op: "unset", path: [...path, "A"] }]);
+});
+
+test("secretBox sends once when the box is left, and takes it back when it is emptied", () => {
+  const path = ["Steps", 0, "Send", "Webhook", "Token"];
+  const had = secretBox(true, path);
+  assert.deepEqual(had.clear(), { ops: [], takeBack: false }, "nothing went out, nothing to take back");
+  assert.deepEqual(had.leave("abc").ops, [{ op: "set", path, value: "abc" }]);
+  assert.equal(had.sent, true);
+  assert.deepEqual(had.leave("").ops, [{ op: "revert", path }], "a stored secret returns");
+  const none = secretBox(false, path);
+  none.leave("abc");
+  assert.deepEqual(none.clear().ops, [{ op: "unset", path }], "a secret that was not stored is taken out");
+  none.leave("abc");
+  none.forget();
+  assert.equal(none.sent, false);
+});
+
+// One step has one name: the Pipeline list, the trace rows and the marks all take it from stepTitle.
+const titleConfig = (() => {
+  const running = { rev: "r1", file: runFile, effective: null, yaml: { steps: ["a", "b", "c"] }, steps: [{ id: "s1" }, { id: "s2" }, { id: "s3" }] };
+  const changed = { Steps: [{ Filter: { Builtin: { MinTextLength: 20 } } }, runFile.Steps[1], runFile.Steps[2], { Send: { MQTT: {} } }] };
+  const draft = { rev: "d1", file: changed, effective: null, yaml: { steps: ["a", "b", "c", "d"] }, steps: [{ id: "s1", runningId: "s1", state: "changed" }, { id: "s2", runningId: "s2", state: "same" }, { id: "s3", runningId: "s3", state: "same" }, { id: "n1", runningId: null, state: "added" }], deletedSteps: [] };
+  return { running, draft, defaults: {} };
+})();
+
+test("a trace row and the Pipeline list give the same title for the same step, on each side", () => {
+  const tables = stepTables(titleConfig, { schema, labels });
+  const list = stepsView({ ...titleConfig, draft: null }, { schema, labels, counts: {} });
+  assert.deepEqual(list.steps.map((s) => titleIn(tables, "running", s.id)), list.steps.map((s) => s.title));
+  assert.equal(titleIn(tables, "running", "s1"), "Has text");
+  assert.equal(titleIn(tables, "running", "s2"), "JSON Lines file");
+  assert.equal(titleIn(tables, "running", "s3"), "Webhook");
+  const drafted = stepsView(titleConfig, { schema, labels, counts: {} });
+  assert.deepEqual(drafted.steps.map((s) => titleIn(tables, "draft", s.id)), drafted.steps.map((s) => s.title));
+  assert.equal(stepTitle(schema, labels, runFile.Steps[0]), "Has text");
+});
+
+test("a changed step has its draft title on the draft side and its running title on the running side", () => {
+  const tables = stepTables(titleConfig, { schema, labels });
+  assert.equal(titleIn(tables, "running", "s1"), "Has text");
+  assert.equal(titleIn(tables, "draft", "s1"), "Text length at least 20");
+  assert.equal(titleIn(tables, "draft", "n1"), "MQTT");
+});
+
+test("a step that is no longer in the config keeps the name the program sent", () => {
+  const tables = stepTables(titleConfig, { schema, labels });
+  assert.equal(titleIn(tables, "running", "s9", "Filter conditions"), "Filter conditions");
+  assert.equal(titleIn(tables, "draft", "s9", "Filter conditions"), "Filter conditions");
+  assert.equal(titleIn(null, "running", "s1", "Filter conditions"), "Filter conditions", "without the tables too");
+  assert.equal(titleIn(stepTables(titleConfig), "running", "s1", "Filter conditions"), "Filter conditions", "tables made without the words");
 });

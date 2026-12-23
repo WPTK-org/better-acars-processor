@@ -8,6 +8,7 @@
 //   - an outcome's "unchecked" is a list of step ids, a filter row's "unchecked" a flag
 //   - a record the draft preview did not cover has no "draft": it gets draftMark "notpreviewed"
 
+import { exact, num } from "./format.js";
 import { fill } from "./store.js";
 
 /** The outcome states the API sends for a record on the Messages page, in the order the filter lists them. */
@@ -81,13 +82,45 @@ export function stepPosition(stepId) {
 }
 
 /**
- * The place of each step in its own list, from /api/config: { running: { s1: 1, ... }, draft: { n1: 3, s2: 1, ... } }.
+ * The place and the title of each step in its own list, from /api/config:
+ * { running: { s1: 1, ... }, draft: { n1: 3, s2: 1, ... }, titles: { running: { s1: "Has text" }, draft: { ... } } }.
  * A running row is placed by the running list and a draft row by the draft list, so a step added in the draft (n1) and a
- * step that moved both have a place, and the two columns can be compared.
+ * step that moved both have a place, and the two columns can be compared. The titles are the Pipeline page's (stepTitle),
+ * from the option of each side's own file; they are left out when o has no schema and labels.
  */
-export function stepTables(config) {
-  const table = (steps) => Object.fromEntries((Array.isArray(steps) ? steps : []).map((s, i) => [s.id, i + 1]));
-  return { running: table(config && config.running && config.running.steps), draft: table(config && config.draft && config.draft.steps) };
+export function stepTables(config, o) {
+  const side = (part) => {
+    const metas = part && Array.isArray(part.steps) ? part.steps : [];
+    const files = part && part.file && Array.isArray(part.file.Steps) ? part.file.Steps : [];
+    const pos = {};
+    const title = {};
+    metas.forEach((m, i) => {
+      pos[m.id] = i + 1;
+      if (o && o.schema && o.labels && files[i]) title[m.id] = stepTitle(o.schema, o.labels, files[i]);
+    });
+    return { pos, title };
+  };
+  const run = side(config && config.running);
+  const draft = side(config && config.draft);
+  return { running: run.pos, draft: draft.pos, titles: { running: run.title, draft: draft.title } };
+}
+
+/** Do two step tables (stepTables) hold the same places and titles? Compared by value, not by key order. */
+export function sameTables(a, b) {
+  if (!a || !b) return a === b;
+  const eq = (x, y) => {
+    const kx = Object.keys(x || {});
+    return kx.length === Object.keys(y || {}).length && kx.every((k) => has(y || {}, k) && x[k] === y[k]);
+  };
+  const ta = a.titles || {};
+  const tb = b.titles || {};
+  return eq(a.running, b.running) && eq(a.draft, b.draft) && eq(ta.running, tb.running) && eq(ta.draft, tb.draft);
+}
+
+/** The title of a step in the list of `which`, or `fallback` (the name the program sent) when that list does not have it. */
+export function titleIn(tables, which, stepId, fallback = "") {
+  const t = tables && tables.titles && tables.titles[which === "draft" ? "draft" : "running"];
+  return (t && t[stepId]) || fallback;
 }
 
 /** The place of a step in the list of `which` ("running" or "draft"); 0 when that list does not have it. */
@@ -199,7 +232,7 @@ export function outcomeView(outcome, which) {
 /** The words after a mark when checks were not made: "(1 check not made)". Empty for none. */
 export function uncheckedWords(n) {
   if (!n) return "";
-  return "(" + n + (n === 1 ? " check" : " checks") + " not made)";
+  return "(" + num(n) + (n === 1 ? " check" : " checks") + " not made)";
 }
 
 // ---------- Records ----------
@@ -400,32 +433,42 @@ export const lowerFirst = (s) => (/^[A-Z][a-z]/.test(s) ? s.charAt(0).toLowerCas
 
 /** A list of plain values as people read it: "N1, N2 and 3 more". words maps a value to its label. */
 export function listText(list, words) {
-  const w = (x) => (words && words[String(x)] != null ? words[String(x)] : String(x));
+  const w = (x) => (words && words[String(x)] != null ? words[String(x)] : typeof x === "number" ? exact(x) : String(x));
   const head = list.slice(0, 2).map(w).join(", ");
-  return list.length > 2 ? head + " and " + (list.length - 2) + " more" : head;
+  return list.length > 2 ? head + " and " + num(list.length - 2) + " more" : head;
 }
 
-/** A value in words, for a summary: "" for nothing, never a secret. prop is the schema's own node for it. */
-export function valueText(labels, prefix, key, prop, value) {
-  if (value == null || value === "" || isSecret(value) || (prop && prop["x-secret"])) return "";
+/**
+ * A value in words, for a summary: { text, word }. text is "" for nothing, never a secret. word says the text is the
+ * words of a choice from labels.json (so a sentence may start it with a small letter); typed text, a path, an address, an
+ * identifier or a number is never a word. prop is the schema's own node for the setting.
+ */
+export function valueParts(labels, prefix, key, prop, value) {
+  const none = { text: "", word: false };
+  if (value == null || value === "" || isSecret(value) || (prop && prop["x-secret"])) return none;
   const words = labels && labels.values ? labels.values[labelKey(prefix, key)] : null;
+  const noun = () => (labels && labels.nouns && labels.nouns[labelKey(prefix, key)]) || "entry";
+  const count = (n) => ({ text: num(n) + " " + (n === 1 ? noun() : pluralOf(labels, noun())), word: false });
   if (Array.isArray(value)) {
-    if (!value.length) return "";
-    if (value.every((x) => typeof x === "string" || typeof x === "number")) return listText(value, words);
-    const noun = (labels && labels.nouns && labels.nouns[labelKey(prefix, key)]) || "entry";
-    return value.length + " " + (value.length === 1 ? noun : pluralOf(labels, noun));
+    if (!value.length) return none;
+    if (value.every((x) => typeof x === "string" || typeof x === "number")) {
+      const shown = value.slice(0, 2);
+      return { text: listText(value, words), word: !!words && shown.every((x) => words[String(x)] != null) };
+    }
+    return count(value.length);
   }
   if (isObject(value)) {
-    if (Array.isArray(value.Terms)) return listText(value.Terms);
+    if (Array.isArray(value.Terms)) return { text: listText(value.Terms), word: false };
     const n = Object.keys(value).length;
-    const noun = (labels && labels.nouns && labels.nouns[labelKey(prefix, key)]) || "entry";
-    return n ? n + " " + (n === 1 ? noun : pluralOf(labels, noun)) : "";
+    return n ? count(n) : none;
   }
-  if (typeof value === "boolean") return value ? "on" : "off";
-  if (typeof value === "number" && labels && Array.isArray(labels.percent) && labels.percent.includes(labelKey(prefix, key))) return Math.round(value * 1000) / 10 + "%";
-  if (words && words[String(value)] != null) return words[String(value)];
-  return String(value);
+  if (typeof value === "boolean") return { text: value ? "on" : "off", word: false };
+  if (words && words[String(value)] != null) return { text: words[String(value)], word: true };
+  return { text: typeof value === "number" ? exact(value) : String(value), word: false };
 }
+
+/** A value in words, for a summary: "" for nothing, never a secret. */
+export const valueText = (labels, prefix, key, prop, value) => valueParts(labels, prefix, key, prop, value).text;
 
 // ---------- Fields ----------
 
@@ -599,6 +642,7 @@ function fieldFor(o) {
     hasDefault: prop.default !== undefined,
     running: before ? before.value : undefined,
     hasRunning: !!before,
+    runningWritten: !!before && before.written,
     secret: !!prop["x-secret"],
     sendsto: !!prop["x-sendsto"],
     isPath: !!prop["x-path"],
@@ -678,7 +722,8 @@ export function opsForChange(field, raw, labels) {
  * setting changes with each op it sends: clearing a box unsets only what an earlier change set.
  */
 export function trackWrites(field, labels) {
-  let written = !!field.written;
+  let written = !!field.written; // the draft has the value
+  let queued = false; // a change that is not in the draft yet (waiting, refused, held) is in the box
   const note = (ops) => {
     for (const op of ops) if (op.path && same(op.path, field.path)) written = op.op === "set";
   };
@@ -688,18 +733,40 @@ export function trackWrites(field, labels) {
     },
     /** opsForChange for the value now typed. */
     change(raw) {
-      const r = opsForChange({ ...field, written }, raw, labels);
-      if (!r.error) note(r.ops);
+      const r = opsForChange({ ...field, written: written || queued }, raw, labels);
+      if (!r.error) {
+        note(r.ops);
+        queued = false; // this change goes after the waiting one
+      }
       return r;
     },
     /** Back to the default: the setting is taken out of the file when the file writes it, else the default is set. */
     reset() {
-      if (written) {
+      if (written || queued) {
+        queued = false;
         const ops = [{ op: "unset", path: field.path }];
         note(ops);
         return { ops, value: undefined };
       }
       return this.change(field.default);
+    },
+    /** The field was reverted: it is written now only when the running config writes it. */
+    reverted(runningWritten) {
+      written = !!runningWritten;
+      queued = false;
+    },
+    /** A revert was asked for. Returns settle(ok): the field counts as reverted once the program has taken the request. */
+    revert(runningWritten) {
+      return (ok) => {
+        if (ok) this.reverted(runningWritten);
+      };
+    },
+    /**
+     * A change that is not in the draft is shown in the box again: the next change must take it back (an unset), but the
+     * field does not count as written, so nothing shows a value the draft does not have. A later change clears the mark.
+     */
+    pending() {
+      queued = true;
     },
     /** The ops of an outside change (a revert) are noted without being sent. */
     wrote(ops) {
@@ -829,7 +896,7 @@ export function blockTitle(schema, labels, block, fileStep) {
     const names = writtenConditions(schema, b);
     if (!names.length) return (labels.whenEmpty && labels.whenEmpty["Filter.Builtin"]) || moduleWords(labels, "Filter", "Builtin").label;
     const first = conditionSummary(schema, labels, names[0], b[names[0]]);
-    const text = first + (names.length > 1 ? " and " + (names.length - 1) + " more" : "");
+    const text = first + (names.length > 1 ? " and " + num(names.length - 1) + " more" : "");
     return b.Invert === true ? "Inverted: " + text : text;
   }
   return moduleWords(labels, block.kind, block.module).label;
@@ -851,13 +918,25 @@ export function blockSummary(schema, labels, block, fileStep, effective) {
     const prop = props[name] || {};
     const v = inForce(prop, isObject(obj) ? obj : {}, effective, name).value;
     // 0 in a count or a limit means off, which a summary does not say.
-    const t = v === 0 ? "" : valueText(labels, block.defName, name, prop, v);
-    if (!t) missing = true;
-    // A value is written as a choice ("Take out"); inside a sentence it starts with a small letter.
-    const word = at > 0 ? lowerFirst(t) : t;
+    const p = v === 0 ? { text: "", word: false } : valueParts(labels, block.defName, name, prop, v);
+    if (!p.text) missing = true;
+    // A choice is written with a capital ("Take out"); inside a sentence it starts with a small letter. What the person
+    // typed (a prompt, a path, an address, an identifier) is shown as it is.
+    const word = at > 0 && p.word ? lowerFirst(p.text) : p.text;
     return word.length > 60 ? word.slice(0, 57) + "..." : word;
   });
   return missing ? empty || moduleWords(labels, block.kind, block.module).about : text;
+}
+
+const joinTitles = (schema, labels, blocks, fileStep) => blocks.map((b) => blockTitle(schema, labels, b, fileStep)).join(" · ");
+
+/**
+ * The title of a step: what its options say ("Has text", "Webhook"). The one place that names a step, for the Pipeline list
+ * and editor, the Messages trace and its marks, on the running and on the draft side alike.
+ */
+export function stepTitle(schema, labels, fileStep) {
+  const blocks = stepBlocks(schema, fileStep);
+  return blocks.length ? joinTitles(schema, labels, blocks, fileStep) : (labels.whenEmpty && labels.whenEmpty.step) || "";
 }
 
 /** { title, summary } of a step as the file writes it. effective is the step in the effective view, or null. */
@@ -869,7 +948,7 @@ export function stepSummary(fileStep, o) {
     return { title: none, summary: none, blocks };
   }
   const eff = isObject(o.effective) ? o.effective : {};
-  const title = blocks.map((b) => blockTitle(schema, labels, b, fileStep)).join(" · ");
+  const title = joinTitles(schema, labels, blocks, fileStep);
   const summary = blocks
     .map((b) => blockSummary(schema, labels, b, fileStep, b.kind === "Redact" ? eff.Redact : (eff[b.kind] || {})[b.module]))
     .filter(Boolean)
@@ -948,9 +1027,9 @@ export function countsView(step) {
   const kind = step.kinds[0];
   const n = (x) => x || 0;
   if (kind === "Redact") return [];
-  if (kind === "Filter") return [{ text: n(c.filtered) + " filtered" }, { text: n(c.passed != null ? c.passed : c.reached - n(c.filtered)) + " passed", quiet: true }];
-  if (kind === "Annotate") return [{ text: n(c.added) + " added" }, ...(c.nothing ? [{ text: c.nothing + " nothing added", quiet: true }] : [])];
-  return [{ text: n(c.sent) + " sent" }, ...(c.held ? [{ text: c.held + " held", mark: "held" }] : []), ...(c.failed ? [{ text: c.failed + " failed", mark: "failed" }] : [])];
+  if (kind === "Filter") return [{ text: num(n(c.filtered)) + " filtered" }, { text: num(n(c.passed != null ? c.passed : c.reached - n(c.filtered))) + " passed", quiet: true }];
+  if (kind === "Annotate") return [{ text: num(n(c.added)) + " added" }, ...(c.nothing ? [{ text: num(c.nothing) + " nothing added", quiet: true }] : [])];
+  return [{ text: num(n(c.sent)) + " sent" }, ...(c.held ? [{ text: num(c.held) + " held", mark: "held" }] : []), ...(c.failed ? [{ text: num(c.failed) + " failed", mark: "failed" }] : [])];
 }
 
 // ---------- A new step ----------

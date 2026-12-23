@@ -12,12 +12,19 @@
 //   not answering   the program does not answer: nothing is dropped, the ops wait for "Apply again"
 //   conflict (rev)  the draft changed elsewhere: the page takes the new draft, the refused ops wait for "Apply again"
 //   busy            the program is applying: the same
-//   readonly        the program cannot change its config: nothing is queued, the page says so
+//   readonly        the program cannot change its config: nothing is queued, the page says so; a batch it refuses so waits
+//                   for "Apply again" with the sentence
+//   the page breaks the request's own callbacks (onDraft, onWritten) run apart from the request: a drawing error after a
+//                   write that went through is logged and never makes the write look failed
+//   no index        a refusal that names no op is the whole request's: every change in it is kept for "Apply again"
 //   refusal         an op the program refuses (op, outside_folder, reference) is shown under its setting, the typed text
 //                   stays, and the other ops of the request go out again
-//   held            a change to where an object sends, while it keeps a secret, waits until the secret is entered again
+//   held            a change to where an object sends, while it keeps a secret, waits until the secret is entered again;
+//                   a hold belongs to its step (heldPaths), survives a redraw of the editor and a move of the step, is
+//                   dropped with its step (delete, revert, a draft that no longer has it) and stops no draft event
 
 import { ApiError } from "./api.js";
+import { becauseOf } from "./format.js";
 
 export const FLUSH_MS = 400;
 
@@ -81,7 +88,7 @@ export function resolveBatch(entries, view) {
 
 /**
  * The writer. d:
- *   api(rev, ops)            sends the request, answers { draft } or throws ApiError
+ *   api(rev, ops, opts)      sends the request, answers { draft } or throws ApiError (opts.keepalive: the page is closing)
  *   rev()                    the draft's rev (the running config's when there is no draft)
  *   view()                   the steps as the page has them (model.stepsView)
  *   offline(), readonly()    the program is not answering; the reason it cannot write ("" when it can)
@@ -91,11 +98,14 @@ export function resolveBatch(entries, view) {
  *   onChange()               busy, the notice or the held state changed
  *   fieldError(stepId, path, message)   a refused op's sentence, to show under its setting
  *   yamlError(stepId, { line, message })
- *   hold(paths, on)          show or take away "Enter this again" on the settings of a held change
+ *   hold(paths, on, stepId)  show or take away "Enter this again" on the settings of a held change (the page shows it
+ *                            when it draws that step, from heldPaths)
  *   say(key, vars)           a sentence from labels.json (notAnswering, readonly, busy, saveFailed, stepGone, reference,
  *                            secretAgain, othersNotSaved)
  *   revconflict()            { title, text } of the revision conflict notice
- *   demandable(paths)        the paths of a secret_needed answer that the page has a setting for
+ *   onConflict()             after a revision conflict: the page draws the new draft (what was typed is shown again from unsent)
+ *   demandable(paths, stepId)  the paths of a secret_needed answer that the page can demand again
+ *   log(err)                 a callback that threw (default console.error)
  *   refreshStatus()          asks the program for its status again
  *   timers { set, clear }    for a test
  */
@@ -105,11 +115,30 @@ export function createWriter(d) {
   let chain = Promise.resolve(true);
   let timer = null;
   let busy = 0;
+  let flying = []; // the entries of the request that is on its way: not in the draft until its answer is in
   let refused = []; // entries that did not go out and can go out again
   let failure = null; // { title?, text, reapply? }
-  let hold = null; // { entries: Map(key -> entry), needed: Set(key) }
+  const holds = new Map(); // step id ("" for none) -> { step, entries: Map(key -> entry), needed: Map(key -> path inside the step) }
 
-  const changed = () => d.onChange && d.onChange();
+  // Every call into the page runs apart: a drawing error is logged, and never refuses, retries or ends a request.
+  const report = (err) => (d.log || ((e) => console.error(e)))(err);
+  const call = (fn, ...args) => {
+    try {
+      return fn ? fn.apply(d, args) : undefined;
+    } catch (err) {
+      report(err);
+      return undefined;
+    }
+  };
+  const callAsync = async (fn, ...args) => {
+    try {
+      return fn ? await fn.apply(d, args) : undefined;
+    } catch (err) {
+      report(err);
+      return undefined;
+    }
+  };
+  const changed = () => call(d.onChange);
   const setFailure = (f) => {
     failure = f;
     changed();
@@ -145,7 +174,7 @@ export function createWriter(d) {
     const entries = entriesFor(ops, o.step);
     const reason = d.readonly();
     if (reason) {
-      setFailure({ text: d.say("readonly", { reason: ": " + reason + "." }) });
+      setFailure({ text: d.say("readonly", { reason: becauseOf(reason) }) });
       return false;
     }
     if (d.offline()) {
@@ -157,33 +186,45 @@ export function createWriter(d) {
   }
 
   function refuse(entries, f) {
-    refused = refused.concat(entries);
+    // An entry is in refused at most once (by identity): Apply again would send it twice.
+    refused = refused.concat(entries.filter((e) => !refused.includes(e)));
     setFailure({ ...f, reapply: true });
   }
 
-  function flush() {
+  /** Changes to a step that is gone were dropped. Refused changes still wait: their notice keeps Apply again and says both. */
+  function noteGone(n) {
+    const gone = d.say("stepGone", { n });
+    // The refusal's own words are kept apart, so a second batch that is gone does not say it twice.
+    const base = failure && (failure.base !== undefined ? failure.base : failure.text);
+    if (refused.length && base) setFailure({ ...failure, base, text: base + " " + gone, reapply: true });
+    else setFailure({ text: gone });
+  }
+
+  /** o.keepalive: the request may outlive the page (the person is leaving). */
+  function flush(o) {
     timers.clear(timer);
     timer = null;
     if (!pending.length) return chain.then(() => true);
     const entries = pending;
     pending = [];
-    chain = chain.then(() => post(entries));
+    chain = chain.then(() => post(entries, o));
     changed();
     return chain;
   }
 
   // Never rejects: a request that went wrong is a notice, not a chain that stays broken.
-  async function post(entries) {
+  async function post(entries, o) {
     if (d.offline()) {
       refuse(entries, { text: d.say("notAnswering") });
       return false;
     }
     const { ops, from, skipped } = resolveBatch(entries, d.view());
     if (!ops.length) {
-      if (skipped) setFailure({ text: d.say("stepGone", { n: skipped }) });
+      if (skipped) noteGone(skipped);
       return true;
     }
     busy++;
+    flying = entries;
     changed();
     // The request counts as running until its answer is in, and no longer while the page draws what the answer says: a
     // form drawn while a request counts would be drawn switched off, and stay so.
@@ -192,15 +233,12 @@ export function createWriter(d) {
       if (!open) return;
       open = false;
       busy--;
+      flying = [];
       changed();
     };
+    let answer;
     try {
-      const answer = await d.api(d.rev(), ops);
-      done();
-      d.onDraft(answer ? answer.draft : null);
-      d.onWritten(ops);
-      failure = skipped ? { text: d.say("stepGone", { n: skipped }) } : null;
-      return true;
+      answer = await d.api(d.rev(), ops, o && o.keepalive ? { keepalive: true } : undefined);
     } catch (err) {
       done();
       try {
@@ -212,6 +250,15 @@ export function createWriter(d) {
     } finally {
       done();
     }
+    // The write went through. What the page does with the answer is its own business: a drawing error is logged, and
+    // never makes a write that the program applied look failed (the person would apply it again).
+    call(d.onDraft, answer ? answer.draft : null);
+    call(prune);
+    call(d.onWritten, ops);
+    if (skipped) noteGone(skipped);
+    else if (!refused.length) failure = null; // changes that did not go out are still waiting: their notice stays
+    changed();
+    return true;
   }
 
   async function onError(err, entries, ops, from) {
@@ -219,14 +266,22 @@ export function createWriter(d) {
       refuse(entries, { text: err && err.message ? err.message : d.say("saveFailed") });
       return;
     }
+    // A refusal that names no op is the whole request's.
+    const named = typeof err.index === "number";
+    if (!named && ["op", "outside_folder", "reference", "yaml"].includes(err.code)) {
+      refuse(entries, { text: err.code === "reference" ? d.say("reference") : err.message || d.say("saveFailed") });
+      return;
+    }
     const at = Math.min(Math.max(err.index || 0, 0), ops.length - 1);
     const bad = entries[from[at]];
     switch (err.code) {
       case "rev":
         // The draft changed under the page. Take the new one; what was typed stays in its box and goes out again with "Apply again".
-        if (err.draft !== undefined) d.onDraft(err.draft);
-        else await d.reload();
+        if (err.draft !== undefined) call(d.onDraft, err.draft);
+        else await callAsync(d.reload);
+        call(prune);
         refuse(entries, d.revconflict());
+        call(d.onConflict);
         return;
       case "busy":
         refuse(entries, { text: err.message || d.say("busy") });
@@ -236,7 +291,7 @@ export function createWriter(d) {
       case "reference": {
         const text = err.code === "reference" ? d.say("reference") : err.message;
         const path = ops[at] && ops[at].path;
-        if (path && bad) d.fieldError(bad.step, path, text);
+        if (path && bad) call(d.fieldError, bad.step, path, text);
         else setFailure({ text });
         // The other changes of the request are not at fault: the ones that stand alone go out again.
         const rest = entries.filter((e, i) => i !== from[at] && isValueOp(e.op));
@@ -246,21 +301,23 @@ export function createWriter(d) {
         return;
       }
       case "yaml":
-        if (bad && bad.step) d.yamlError(bad.step, { line: err.line, message: err.message });
+        if (bad && bad.step) call(d.yamlError, bad.step, { line: err.line, message: err.message });
         else setFailure({ text: err.message });
         return;
       case "secret_needed": {
-        const known = d.demandable(err.paths || []);
+        const step = (named && bad && bad.step) || (entries.find((e) => e.step) || {}).step || null;
+        const known = call(d.demandable, err.paths || [], step) || [];
         if (!known.length) {
           setFailure({ text: d.say("secretAgain") });
           return;
         }
-        startHold(entries, known);
+        startHold(entries, known, step);
         return;
       }
       case "readonly":
-        setFailure({ text: d.say("readonly", { reason: err.reason ? ": " + err.reason + "." : "." }) });
-        if (d.refreshStatus) await d.refreshStatus();
+        // The batch is not lost: it waits for "Apply again", which is refused again for as long as the program cannot write.
+        refuse(entries, { text: d.say("readonly", { reason: becauseOf(err.reason) }) });
+        await callAsync(d.refreshStatus);
         return;
       default:
         refuse(entries, { text: err.unreachable ? d.say("notAnswering") : err.message });
@@ -269,25 +326,72 @@ export function createWriter(d) {
 
   // ---------- A change that waits for a secret ----------
 
-  function startHold(entries, paths) {
-    const map = new Map();
-    entries.forEach((e, i) => map.set(e.op.path ? pathKey(e.op.path) : "op" + i, e));
-    hold = { entries: map, needed: new Set(paths.map(pathKey)), step: (entries.find((e) => e.step) || {}).step || null };
-    d.hold(paths, true);
+  const stepKey = (step) => step || "";
+  /** The place of a setting inside its step (without "Steps", n), so the hold survives a move of the step. */
+  const innerPath = (step, p) => (step && p[0] === "Steps" && typeof p[1] === "number" ? p.slice(2) : p);
+  const keyOf = (step, p) => stepKey(step) + "|" + pathKey(innerPath(step, p));
+
+  function indexOf(id) {
+    const v = d.view();
+    const i = v.steps.findIndex((s) => s.id === id);
+    if (i >= 0) return i;
+    const r = v.byRunningId && v.byRunningId[id];
+    return r ? v.steps.findIndex((s) => s.id === r.id) : -1;
+  }
+
+  /** The paths a hold asks for, numbered as the steps are now. */
+  function pathsOf(h) {
+    const out = [];
+    for (const inner of h.needed.values()) {
+      if (!h.step) out.push(inner);
+      else {
+        const i = indexOf(h.step);
+        if (i >= 0) out.push(["Steps", i, ...inner]);
+      }
+    }
+    return out;
+  }
+
+  function startHold(entries, paths, step) {
+    const id = step || (entries.find((e) => e.step) || {}).step || null;
+    let h = holds.get(stepKey(id));
+    if (!h) {
+      h = { step: id, entries: new Map(), needed: new Map() };
+      holds.set(stepKey(id), h);
+    }
+    entries.forEach((e, i) => h.entries.set(e.op.path ? keyOf(e.step || id, e.op.path) : "op" + i, e));
+    for (const p of paths) h.needed.set(keyOf(id, p), innerPath(id, p));
+    call(d.hold, pathsOf(h), true, id);
     changed();
   }
 
-  function dropHold() {
-    if (!hold) return;
-    d.hold([...hold.needed].map((k) => JSON.parse(k)), false);
-    hold = null;
+  function drop(h) {
+    if (!holds.has(stepKey(h.step))) return;
+    const shown = pathsOf(h);
+    holds.delete(stepKey(h.step));
+    call(d.hold, shown, false, h.step);
     changed();
   }
 
-  function releaseHold() {
-    const { entries } = hold;
-    dropHold();
-    queue([...entries.values()], true);
+  /** Drops the hold of a step (all holds without an id): its change is not sent. */
+  function dropHold(step) {
+    if (step === undefined) {
+      for (const h of [...holds.values()]) drop(h);
+      return;
+    }
+    const h = holds.get(stepKey(step));
+    if (h) drop(h);
+  }
+
+  /** A step that is gone from the draft has nothing to wait for. */
+  function prune() {
+    for (const h of [...holds.values()]) if (h.step && indexOf(h.step) < 0) drop(h);
+  }
+
+  function releaseHold(h) {
+    const entries = [...h.entries.values()];
+    drop(h);
+    queue(entries, true);
   }
 
   /**
@@ -296,32 +400,35 @@ export function createWriter(d) {
    */
   function change(ops, o = {}) {
     const f = o.field || {};
-    const key = pathKey(f.path || []);
-    const entry = entriesFor(ops, o.step)[0];
-    if (hold) {
+    const step = o.step || null;
+    const key = keyOf(step, f.path || []);
+    const entry = entriesFor(ops, step)[0];
+    const h = holds.get(stepKey(step));
+    if (h) {
       // A secret entered again joins the held change; a new change to the address replaces the held one.
       if (o.secret) {
-        hold.entries.set(key, entry);
-        if ([...hold.needed].every((k) => hold.entries.has(k))) releaseHold();
+        h.entries.set(key, entry);
+        if ([...h.needed.keys()].every((k) => h.entries.has(k))) releaseHold(h);
         return true;
       }
       if (f.sendsto) {
-        if (!f.moved) dropHold();
-        else hold.entries.set(key, entry);
-        if (!hold) return edit(ops, { step: o.step });
+        if (!f.moved) drop(h);
+        else h.entries.set(key, entry);
+        if (!holds.has(stepKey(step))) return edit(ops, { step });
         return true;
       }
     } else if (f.sendsto && f.moved && f.stored && f.stored.length) {
-      if (d.readonly() || d.offline()) return edit(ops, { step: o.step });
-      startHold(entriesFor(ops, o.step), f.stored);
+      if (d.readonly() || d.offline()) return edit(ops, { step });
+      startHold(entriesFor(ops, step), f.stored, step);
       return true;
     }
-    return edit(ops, { step: o.step });
+    return edit(ops, { step });
   }
 
   /** A secret that was typed was taken out again. true when it was part of the held change (nothing went out). */
-  function secretCleared(path) {
-    return hold ? hold.entries.delete(pathKey(path)) : false;
+  function secretCleared(path, step) {
+    const h = holds.get(stepKey(step || null)) || (step === undefined ? [...holds.values()][0] : null);
+    return h ? h.entries.delete(keyOf(h.step, path)) : false;
   }
 
   /** Sends the ops now, after what waits, and says whether they went through. */
@@ -340,7 +447,7 @@ export function createWriter(d) {
     if (!entries.length) return Promise.resolve(true);
     const reason = d.readonly();
     if (reason || d.offline()) {
-      refuse(entries, reason ? { text: d.say("readonly", { reason: ": " + reason + "." }) } : { text: d.say("notAnswering") });
+      refuse(entries, reason ? { text: d.say("readonly", { reason: becauseOf(reason) }) } : { text: d.say("notAnswering") });
       return Promise.resolve(false);
     }
     queue(entries, true);
@@ -355,6 +462,24 @@ export function createWriter(d) {
     reapply,
     secretCleared,
     dropHold,
+    prune,
+    /** The settings of a step that wait for a secret, numbered as the steps are now. */
+    heldPaths(step) {
+      const h = holds.get(stepKey(step));
+      return h ? pathsOf(h) : [];
+    },
+    /**
+     * The changes of a step that are not in the draft (on their way, queued, refused, held), as set ops numbered as the steps are now:
+     * the page shows them in the boxes again after it draws the step.
+     */
+    unsent(step) {
+      const entries = [...flying, ...pending, ...refused, ...[...holds.values()].flatMap((h) => [...h.entries.values()])].filter((e) => e.step === step && e.op.op === "set");
+      return resolveBatch(entries, d.view()).ops;
+    },
+    /** The ids of the steps that wait for a secret. */
+    get heldSteps() {
+      return [...holds.values()].map((h) => h.step).filter(Boolean);
+    },
     clearFailure() {
       failure = null;
       changed();
@@ -375,14 +500,14 @@ export function createWriter(d) {
       return failure;
     },
     get holding() {
-      return !!hold;
+      return holds.size > 0;
     },
     get held() {
-      return hold ? [...hold.entries.values()].map((e) => e.op) : [];
+      return [...holds.values()].flatMap((h) => [...h.entries.values()].map((e) => e.op));
     },
-    /** True while a request is on its way, waiting, or held: the page does not take a draft from elsewhere. */
+    /** True while a request is on its way or waiting: the page does not take a draft from elsewhere. A hold does not count. */
     get working() {
-      return busy > 0 || pending.length > 0 || !!hold;
+      return busy > 0 || pending.length > 0;
     },
   };
 }

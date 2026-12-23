@@ -72,7 +72,7 @@ export function onLogin(fn) {
 
 /**
  * One request. method and path are as in the API contract. body is sent as JSON when given (a write with no body
- * sends {}). opts: { timeoutMs, headers }.
+ * sends {}). opts: { timeoutMs, headers, keepalive }.
  */
 export async function request(method, path, body, opts = {}) {
   const init = {
@@ -82,6 +82,7 @@ export async function request(method, path, body, opts = {}) {
     headers: { Accept: "application/json", ...(opts.headers || {}) },
     signal: AbortSignal.timeout(opts.timeoutMs || TIMEOUT_MS),
   };
+  if (opts.keepalive) init.keepalive = true; // the browser finishes it after the page is gone
   if (method !== "GET" && method !== "HEAD") {
     init.headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body === undefined ? {} : body);
@@ -143,7 +144,7 @@ export const api = {
   config: () => get("/api/config"),
   schema: () => get("/api/schema"),
   // Draft
-  draftOps: (rev, ops) => post("/api/draft/ops", { rev, ops }),
+  draftOps: (rev, ops, opts) => post("/api/draft/ops", { rev, ops }, opts),
   draftDelete: (rev) => request("DELETE", "/api/draft", undefined, { headers: { "If-Match": rev } }),
   draftCheck: () => post("/api/draft/check", {}),
   // Apply, restore and reload

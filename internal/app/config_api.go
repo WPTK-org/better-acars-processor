@@ -19,9 +19,19 @@ import (
 // made.
 const configReadLimit = 4 << 20
 
+// registerConfigAPI adds the routes for the config views and the draft.
+func (h *Host) registerConfigAPI(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/config", h.serveConfig)
+	mux.HandleFunc("POST /api/draft/ops", h.serveDraftOps)
+	mux.HandleFunc("DELETE /api/draft", h.serveDraftDelete)
+	mux.HandleFunc("POST /api/draft/check", h.serveDraftCheck)
+}
+
 // savedConfig is the text of the config file as it is now, empty when there is
 // none.
 func savedConfig() ([]byte, error) {
+	diskLock.RLock()
+	defer diskLock.RUnlock()
 	f, err := os.Open(core.ConfigFilePath)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -34,14 +44,6 @@ func savedConfig() ([]byte, error) {
 		err = errors.New("too large")
 	}
 	return data, err
-}
-
-// registerConfigAPI adds the routes for the config views and the draft.
-func (h *Host) registerConfigAPI(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/config", h.serveConfig)
-	mux.HandleFunc("POST /api/draft/ops", h.serveDraftOps)
-	mux.HandleFunc("DELETE /api/draft", h.serveDraftDelete)
-	mux.HandleFunc("POST /api/draft/check", h.serveDraftCheck)
 }
 
 // serveConfig answers GET /api/config: the config as written, as it loads and
@@ -83,12 +85,27 @@ func (h *Host) publishDraft(d *DraftView) {
 }
 
 // refuseReadOnly answers a write that cannot be made; it reports whether it did.
-func (h *Host) refuseReadOnly(w http.ResponseWriter) bool {
-	if reason := h.readOnlyReason(true); reason != "" {
+// A draft op goes by the reason the status already holds (fresh is false), so
+// that a burst of edits does not make a probe file each; only Apply and Restore
+// ask for a fresh probe.
+func (h *Host) refuseReadOnly(w http.ResponseWriter, fresh bool) bool {
+	if reason := h.readOnlyReason(fresh); reason != "" {
 		authError(w, http.StatusConflict, "readonly", map[string]any{"reason": reason})
 		return true
 	}
 	return false
+}
+
+// writeFailed answers a draft write or removal that failed: the folder may have
+// gone read-only since the last probe, so the held reason is looked at again,
+// and the answer is 409 readonly with it (or with what failed, when the folder
+// can be written after all).
+func (h *Host) writeFailed(w http.ResponseWriter, what string) {
+	reason := h.readOnlyReason(true)
+	if reason == "" {
+		reason = what
+	}
+	authError(w, http.StatusConflict, "readonly", map[string]any{"reason": reason})
 }
 
 // draftBody is the body of POST /api/draft/ops.
@@ -100,11 +117,24 @@ type draftBody struct {
 // readOps reads a body of at most bodyMax into v, with its numbers kept as
 // written, and answers for itself when it cannot.
 func readOps(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeOps(w, r, v, false)
+}
+
+// readOptionalOps is readOps for a route whose body may be left out, which is
+// then as if it were {}.
+func readOptionalOps(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeOps(w, r, v, true)
+}
+
+func decodeOps(w http.ResponseWriter, r *http.Request, v any, optional bool) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, bodyMax)
 	dec := json.NewDecoder(r.Body)
 	dec.UseNumber()
 	dec.DisallowUnknownFields()
 	err := dec.Decode(v)
+	if optional && errors.Is(err, io.EOF) {
+		return true
+	}
 	var tooBig *http.MaxBytesError
 	switch {
 	case errors.As(err, &tooBig):
@@ -120,7 +150,7 @@ func readOps(w http.ResponseWriter, r *http.Request, v any) bool {
 // serveDraftOps answers POST /api/draft/ops: the ops are done together or not
 // at all, on the draft or, when there is none, on a copy of the running config.
 func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
-	if h.refuseReadOnly(w) {
+	if h.refuseReadOnly(w, false) {
 		return
 	}
 	var body draftBody
@@ -130,6 +160,9 @@ func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
 	f := &h.files
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if h.jobBusy(w) {
+		return
+	}
 	running, runningRev, gen := h.runningConfig()
 	h.load(running, gen)
 	if h.refuseUnusableDraft(w) {
@@ -150,23 +183,23 @@ func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
 	}
 	if edit.SameAsRunning {
 		had := f.data != nil
-		if err := removeFile(h.draftPath()); err != nil {
-			authError(w, http.StatusConflict, "readonly", map[string]any{"reason": "the draft cannot be removed"})
+		if err := removeDraftFile(h.draftPath()); err != nil {
+			h.writeFailed(w, "the draft cannot be removed")
 			return
 		}
-		f.data, f.table = nil, nil
+		f.data, f.table, f.stamp = nil, nil, fileStamp{}
 		if had {
 			h.publishDraft(nil)
 		}
 		authReply(w, http.StatusOK, map[string]any{"draft": nil})
 		return
 	}
-	if err := core.WriteAtomic(h.draftPath(), edit.Data); err != nil {
+	if err := writeDraftFile(h.draftPath(), edit.Data); err != nil {
 		// Nothing of the error: it names a path.
-		authError(w, http.StatusConflict, "readonly", map[string]any{"reason": "the draft cannot be written"})
+		h.writeFailed(w, "the draft cannot be written")
 		return
 	}
-	f.data, f.table, f.savedAt = edit.Data, edit.Table, timeNow()
+	f.data, f.table, f.savedAt, f.stamp = edit.Data, edit.Table, timeNow(), stampOf(h.draftPath())
 	view := h.draftView(running, gen)
 	h.publishDraft(view)
 	authReply(w, http.StatusOK, map[string]any{"draft": view})
@@ -205,6 +238,7 @@ func answerOpError(w http.ResponseWriter, err error) {
 		outside *config.OutsideError
 		limit   *config.LimitError
 		needed  *config.SecretNeededError
+		ref     *config.ReferenceError
 	)
 	switch {
 	case errors.As(err, &op):
@@ -215,6 +249,8 @@ func answerOpError(w http.ResponseWriter, err error) {
 		authError(w, http.StatusUnprocessableEntity, "outside_folder", map[string]any{"index": outside.Index, "path": outside.Path, "message": outside.Error()})
 	case errors.As(err, &needed):
 		authError(w, http.StatusUnprocessableEntity, "secret_needed", map[string]any{"index": needed.Index, "paths": needed.Paths, "message": needed.Error()})
+	case errors.As(err, &ref):
+		authError(w, http.StatusUnprocessableEntity, "reference", map[string]any{"index": ref.Index, "path": ref.Path, "message": ref.Error()})
 	case errors.As(err, &limit):
 		authError(w, http.StatusRequestEntityTooLarge, "too_large", map[string]any{"message": limit.Message})
 	default:
@@ -225,12 +261,15 @@ func answerOpError(w http.ResponseWriter, err error) {
 // serveDraftDelete answers DELETE /api/draft: the page throws the draft away. A
 // draft file the program does not read is thrown away whatever the revision.
 func (h *Host) serveDraftDelete(w http.ResponseWriter, r *http.Request) {
-	if h.refuseReadOnly(w) {
+	if h.refuseReadOnly(w, false) {
 		return
 	}
 	f := &h.files
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if h.jobBusy(w) {
+		return
+	}
 	running, _, gen := h.runningConfig()
 	h.load(running, gen)
 	unusable, _ := f.refusal()
@@ -242,11 +281,11 @@ func (h *Host) serveDraftDelete(w http.ResponseWriter, r *http.Request) {
 		h.revConflict(w, running, gen)
 		return
 	}
-	if err := removeFile(h.draftPath()); err != nil {
-		authError(w, http.StatusConflict, "readonly", map[string]any{"reason": "the draft cannot be removed"})
+	if err := removeDraftFile(h.draftPath()); err != nil {
+		h.writeFailed(w, "the draft cannot be removed")
 		return
 	}
-	f.loaded, f.data, f.table = false, nil, nil
+	f.loaded, f.data, f.table, f.stamp = false, nil, nil, fileStamp{}
 	h.publishDraft(nil)
 	authReply(w, http.StatusNoContent, nil)
 }

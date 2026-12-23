@@ -5,12 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
+	"gomodules.xyz/envsubst"
 	"gopkg.in/yaml.v3"
 )
 
@@ -164,6 +167,41 @@ func parseDocument(config []byte) (document yaml.Node, extra, err error) {
 			extra = fmt.Errorf("line %d: a second YAML document is not read: remove the --- before it", n.Line)
 		}
 	}
+}
+
+// yamlLine is the line number and the words of an error of the YAML reader.
+var yamlLine = regexp.MustCompile(`^yaml: (?:line (\d+): )?(.*)`)
+
+// SyntaxProblem says in plain words why a config's text is not YAML that can be
+// read, with the line it fails at, and is empty when it is. The text is tested as
+// the program reads it, after the variables in it are replaced (here by the
+// references that name them, so nothing of the environment is in the words). name
+// is what the words call the config. They hold nothing of the machine.
+func SyntaxProblem(data []byte, name string) string {
+	// A set variable stands for its name alone: a reference with braces is not a
+	// plain word in a flow mapping, which a value usually is.
+	text, err := envsubst.Eval(string(data), func(name string) string {
+		if _, set := os.LookupEnv(name); set {
+			return name
+		}
+		return ""
+	})
+	if err != nil {
+		return ""
+	}
+	_, _, err = parseDocument([]byte(text))
+	if err == nil {
+		return ""
+	}
+	first, _, _ := strings.Cut(err.Error(), "\n")
+	found := yamlLine.FindStringSubmatch(first)
+	switch {
+	case found == nil:
+		return name + " is not valid YAML."
+	case found[1] == "":
+		return name + " is not valid YAML: " + found[2] + "."
+	}
+	return name + " is not valid YAML at line " + found[1] + ": " + found[2] + "."
 }
 
 // keyTags are the tags of keys that the decoder reads as they are written. It
