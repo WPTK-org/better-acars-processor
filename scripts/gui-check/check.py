@@ -4073,7 +4073,10 @@ def check_refused(h):
             page.goto(h.base + "/pipeline")
             if not need(h, area, f"{status}: the sentence is drawn", in_main(page, sentence).first, 10000):
                 continue
-            h.check(area, f"{status}: the loading skeleton is not left on screen", page.locator(".a-wait").is_hidden())
+            # Every skeleton: the shell has one, and a page that was let in draws its own.
+            seen = "[...document.querySelectorAll('.a-wait')].filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden').length"
+            gone = poll(lambda: page.evaluate(seen) == 0, 5)
+            h.check(area, f"{status}: the loading skeleton is not left on screen", gone, f"{page.evaluate(seen)} of {page.locator('.a-wait').count()} skeletons on screen")
             h.check(area, f"{status}: the page says what is wrong and offers 'Try again', the words of its sentence", page.get_by_role("button", name="Try again", exact=True).is_visible())
             h.check(area, f"{status}: nothing says the program is not answering", "not answering" not in page.locator("#page-state").inner_text())
             h.shot(page, f"refused-{status}")
