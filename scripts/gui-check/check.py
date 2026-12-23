@@ -630,13 +630,12 @@ def check_pipeline_steps(h):
             page.wait_for_timeout(1000)
             h.check(area, "a typed address reaches the draft file by itself", address in draft.read_text(encoding="utf-8"))
             page.get_by_label("Payload template").click()
-            page.get_by_role("button", name="Revert Webhook address").wait_for()
-            h.check(area, "a field that differs from running says so and offers Revert", True)
+            h.check(area, "a new step has no running value, so no field offers Revert", page.locator(".ui-running").count() == 0)
             # The YAML view: the step as the program holds it, and a misspelt option answered with the program's lines.
             page.get_by_role("radio", name="YAML").check()
             box = page.get_by_label("Step YAML")
             box.wait_for()
-            h.check(area, "the YAML view shows the step as the program holds it", "Webhook" in box.input_value() and address in box.input_value(), box.input_value())
+            h.check(area, "the YAML view shows the step as the program holds it, a stored address as !kept", "Webhook" in box.input_value() and "!kept" in box.input_value() and address not in box.input_value(), box.input_value())
             box.fill("Send:\n  Webhook:\n    URLL: " + address + "\n")
             box.blur()
             banner = page.locator(".p-banner .notice")
@@ -650,7 +649,7 @@ def check_pipeline_steps(h):
             h.shot(page, "pipeline-check-lines")
             box.fill("Send:\n  Webhook:\n    URL: " + address + "\n    Method: PUT\n")
             box.blur()
-            page.wait_for_function("document.querySelectorAll('.p-banner .notice').length === 0", timeout=6000)
+            page.locator(".p-banner .notice").wait_for(state="detached", timeout=6000)
             h.check(area, "saving the corrected step takes the banner away", True)
             page.get_by_role("radio", name="Form").check()
             method = page.get_by_label("Method", exact=True)
@@ -659,7 +658,9 @@ def check_pipeline_steps(h):
         # The form in every theme and size, with the step in the draft; no option name may show outside the YAML view.
         with other.visit(area, "/pipeline", "pipeline-draft") as opened:
             for o in opened:
-                o.page.wait_for_selector(".ui-editor h2")
+                if o.phone:
+                    o.page.locator(".ui-step-btn").first.click()
+                o.page.locator(".ui-editor h2").wait_for()
                 o.audit()
                 o.check("the step's title is its module's label", o.page.locator(".ui-editor h2").inner_text() == "Webhook")
                 o.check("Move up and Move down are buttons with words, and say why they are off", o.page.get_by_role("button", name="Move up").is_disabled() and o.page.get_by_text("Only step").count() == 1)

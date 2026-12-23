@@ -165,7 +165,7 @@ export function editor(step, o) {
   );
   const toolbar = h("div", { class: "ui-toolbar" }, seg);
   if (!o.readonly) {
-    const mv = (dir, label, ic, off) => h("button", { type: "button", class: "btn", disabled: off || o.disabled || null, onclick: (e) => emit(e.currentTarget, "bap:move", { stepId: step.id, dir }) }, icon(ic), label);
+    const mv = (dir, label, ic, off) => h("button", { type: "button", class: "btn", disabled: off || o.disabled || null, "data-fixed-off": off ? "" : null, onclick: (e) => emit(e.currentTarget, "bap:move", { stepId: step.id, dir }) }, icon(ic), label);
     const up = mv("up", "Move up", "up", index <= 1);
     const down = mv("down", "Move down", "down", index >= total);
     toolbar.append(h("span", { class: "ui-toolbar-gap" }));

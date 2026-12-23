@@ -555,10 +555,10 @@ async function deleteStep(id) {
 }
 
 async function revertStep(id) {
+  // A changed or moved step goes back to what is running, a step added in the draft (n1) is taken out, and a deleted
+  // one (listed by its running id) comes back.
   const target = view.byId[id];
-  // A step added in the draft is taken out; a changed one goes back to running; a deleted one comes back.
-  const rid = target ? target.runningId : id;
-  await structural(rid ? [{ op: "revertStep", id: rid }] : [{ op: "deleteStep", index: target.index }]);
+  await structural([{ op: "revertStep", id: target ? target.runningId || target.id : id }]);
   if (!view.byId[sel]) sel = view.steps[0] ? view.steps[0].id : "";
   draw();
 }
