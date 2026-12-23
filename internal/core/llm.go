@@ -70,7 +70,7 @@ type LLMEndpoint struct {
 	ReasoningEffort string `json:",omitempty" jsonschema:"default=none,example=none,example=low,example=omit" default:"none"`
 	// Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and to bedrock what the model takes. The Messages API takes none at all.
 	Temperature *float64 `json:",omitempty" default:"0"`
-	// Message text is cut to this many characters. Unset means 4000.
+	// Message text, and what the decoders read in it, is cut to this many characters. Unset means 4000.
 	MaxInputChars int `json:",omitempty" jsonschema:"default=4000,minimum=0" default:"4000"`
 	// Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.
 	MaxOutputTokens int `json:",omitempty" jsonschema:"default=0,minimum=0" default:"0"`

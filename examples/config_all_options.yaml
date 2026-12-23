@@ -604,7 +604,7 @@ Steps:
             ReasoningEffort: none
             # Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and to bedrock what the model takes. The Messages API takes none at all.
             Temperature: 0
-            # Message text is cut to this many characters. Unset means 4000.
+            # Message text, and what the decoders read in it, is cut to this many characters. Unset means 4000.
             MaxInputChars: 4000
             # Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.
             MaxOutputTokens: 0
@@ -1186,7 +1186,7 @@ Steps:
             ReasoningEffort: none
             # Unset means 0, the most repeatable. -1 sends none, for models that only take their own, such as reasoning models. Unset sends none to anthropic, and to bedrock what the model takes. The Messages API takes none at all.
             Temperature: 0
-            # Message text is cut to this many characters. Unset means 4000.
+            # Message text, and what the decoders read in it, is cut to this many characters. Unset means 4000.
             MaxInputChars: 4000
             # Most tokens a reply may take, thinking included. Unset means 512 for a filter and 1536 for an annotator.
             MaxOutputTokens: 0

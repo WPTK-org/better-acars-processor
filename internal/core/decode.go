@@ -274,10 +274,12 @@ func AddDecoding(m APMessage, d decoding) {
 	}
 }
 
-// TextFields are the fields that a message's label and text alone give.
+// TextFields are the fields that a message's label and text alone give. Some
+// decoders need the line endings a message is sent with, which its text no
+// longer has.
 func TextFields(label, text string) APMessage {
 	m := APMessage{}
-	AddDecoding(m, Translate(label, text, "", ""))
+	AddDecoding(m, Translate(label, strings.ReplaceAll(text, "\n", "\r\n"), "", ""))
 	return m
 }
 

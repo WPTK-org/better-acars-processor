@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 )
 
 // wireFormat is one API's shape: where a question goes, what is sent and how the
@@ -72,15 +73,18 @@ type streamingWire interface {
 // userMessage is the radio message as the model gets it: data, in one JSON
 // object that its text cannot end.
 func (q LLMRequest) userMessage() (string, error) {
+	limit := cmp.Or(q.Endpoint.MaxInputChars, LLMMaxInputChars)
+	text := clipText(q.Text, limit)
 	message := map[string]string{
 		"label":        clipText(q.Label, 8),
-		"message_text": clipText(q.Text, cmp.Or(q.Endpoint.MaxInputChars, LLMMaxInputChars)),
+		"message_text": text,
 	}
 	if meaning := LabelDescription(q.Label); meaning != "" {
 		message["label_meaning"] = meaning
 	}
-	if q.Decoded != "" {
-		message["decoded"] = clipText(q.Decoded, TranslatedTextLimit)
+	// The limit is for both, as the decoded text repeats the message's.
+	if decoded := clipText(q.Decoded, limit-utf8.RuneCountInString(text)); decoded != "" {
+		message["decoded"] = decoded
 	}
 	data, err := json.Marshal(message)
 	return "The radio message, as data:\n" + string(data), err

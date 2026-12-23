@@ -169,6 +169,9 @@ func TestLLMExtractedValuesAreWords(t *testing.T) {
 		// A runway in a report we can read, which writes it without a word for it.
 		{label: "36", text: "12,C,01,01JAN26,020304,30.50,-81.75,35012,12345,KZZA,KZZB,KZZB,09/-,,,", destination: "KZZB", runway: "09", kept: "KZZB 09"},
 		{label: "36", text: "12,C,01,01JAN26,020304,30.50,-81.75,35012,12345,KZZA,KZZB,KZZB,09/-,,,", runway: "35"},
+		{label: "36", text: "12,C,01,01JAN26,020304,30.50,-81.75,35012,12345,KZZA,KZZB,KZZB,09/-,,,", runway: "9", kept: "09"},
+		// A format whose lines end as they were sent.
+		{label: "1L", text: "MADE UP\n/DEP KZZA/DES KZZB/ETA 170642\n/ALT 350", destination: "KZZB", arrival: "1706", kept: "KZZB 1706"},
 		{text: "GATE B7", gate: "B7", kept: "B7"},
 		{text: "GATE:B7", gate: "B7", kept: "B7"},
 		{text: "GTB7", gate: "B7", kept: "B7"},

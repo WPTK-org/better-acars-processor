@@ -230,8 +230,8 @@ func (a *LLMAnswer) Clean(label, message string) {
 		}
 		e.Destination = statedDestination(e.Destination, said, destination)
 	}
-	if at := strings.ToUpper(strings.TrimSpace(e.Runway)); runway != "" && at == runway {
-		e.Runway = at
+	if at := strings.ToUpper(strings.TrimSpace(e.Runway)); runway != "" && strings.TrimPrefix(at, "0") == strings.TrimPrefix(runway, "0") {
+		e.Runway = runway
 	} else {
 		e.Runway = stated(e.Runway, llmRunway, said, runwayWord)
 	}
