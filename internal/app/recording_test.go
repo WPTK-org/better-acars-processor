@@ -319,6 +319,29 @@ func TestFailedStartRecordingReadsOff(t *testing.T) {
 	}
 }
 
+// A start that never gets as far as running, on a config that does not parse,
+// closes the recording an earlier run left set, and its segment.
+func TestUnparsableConfigStartClosesRecording(t *testing.T) {
+	useProgramGlobals(t)
+	defer app.SetDiskFree(func(string) (uint64, error) { return 100 << 30, nil })()
+	webhook := testutil.NewFakeServer(t)
+	dir := t.TempDir()
+	cfg := strings.Replace(string(webhookConfig(webhook.URL, 1)), "LogLevel: warn}", "LogLevel: warn, Recording: {KeepMegabytes: 1}}", 1)
+	host := app.NewHost(app.HostOptions{Listen: app.ListenOff, ConfigDir: dir})
+	t.Cleanup(host.Close)
+	if err := host.Start(context.Background(), []byte(cfg), dir, "ok.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	host.AddRawLine([]byte(recordedLine(1)))
+	host.Stop()
+	if err := host.Start(context.Background(), []byte("ACARSProcessorSettings: [unclosed"), dir, "bad.yaml"); err == nil {
+		t.Fatal("the broken file started")
+	}
+	if s := host.Status(); s.Recording.Enabled || host.RecordingOpen() || s.Recording.Paused != nil || s.Run.State != app.RunFailed {
+		t.Errorf("recording %+v, run %+v, open %v", s.Recording, s.Run, host.RecordingOpen())
+	}
+}
+
 // A write that fails pauses the recording, and the status and the warnings say
 // why; the next write that works clears both.
 func TestRecordingWriteFailurePausesAndClears(t *testing.T) {

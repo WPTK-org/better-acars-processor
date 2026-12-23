@@ -221,7 +221,7 @@ func ExitCode(err error) int {
 // the config's files are and name is what its messages call it. notices are
 // logged first. A failure is kept for State and also returned, and nothing is
 // running after it. No Runner may be up: Stop it first.
-func (h *Host) Start(parent context.Context, data []byte, dir, name string, notices ...string) error {
+func (h *Host) Start(parent context.Context, data []byte, dir, name string, notices ...string) (startErr error) {
 	h.life.Lock()
 	defer h.life.Unlock()
 	if h.run() != nil {
@@ -235,6 +235,14 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 	if refused {
 		return ErrStdinRestart
 	}
+	// A start that fails leaves nothing running, so nothing is recorded, and the
+	// status must not say it is on. What was recorded stays. This covers the
+	// recording a run before this one left open as well as the one set below.
+	defer func() {
+		if startErr != nil {
+			h.rawLines.Configure(h.recordingDir(), 0)
+		}
+	}()
 	// This start is a run of its own, with the next number, whether or not it
 	// gets as far as running.
 	h.mu.Lock()
@@ -277,9 +285,6 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 	h.rawLines.Configure(h.recordingDir(), core.Settings.Recording.KeepMegabytes)
 	runner, err := startRunner(parent, h.opts.Interactive, h.records, h.rawLines, id)
 	if err != nil {
-		// Nothing runs, so nothing is recorded, and the status must not say it is on.
-		// What was recorded stays.
-		h.rawLines.Configure(h.recordingDir(), 0)
 		log.Error(core.Attention("unable to start: %s", err))
 		h.Fail(err)
 		return err

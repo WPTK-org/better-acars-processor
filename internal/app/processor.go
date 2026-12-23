@@ -533,10 +533,17 @@ func deepCopy(v any) any {
 	if v == nil {
 		return nil
 	}
-	return copyValue(reflect.ValueOf(v)).Interface()
+	return copyValue(reflect.ValueOf(v), 0).Interface()
 }
 
-func copyValue(v reflect.Value) reflect.Value {
+// maxCopyDepth is how deep deepCopy goes. A value that refers to itself has no
+// end, and a stack that overflows ends the program, which cannot be recovered.
+const maxCopyDepth = 32
+
+func copyValue(v reflect.Value, depth int) reflect.Value {
+	if depth > maxCopyDepth && refersOn(v) {
+		return tooDeep(v)
+	}
 	switch v.Kind() {
 	case reflect.Map:
 		if v.IsNil() {
@@ -544,7 +551,7 @@ func copyValue(v reflect.Value) reflect.Value {
 		}
 		out := reflect.MakeMapWithSize(v.Type(), v.Len())
 		for it := v.MapRange(); it.Next(); {
-			out.SetMapIndex(it.Key(), copyValue(it.Value()))
+			out.SetMapIndex(it.Key(), copyValue(it.Value(), depth+1))
 		}
 		return out
 	case reflect.Slice:
@@ -553,13 +560,13 @@ func copyValue(v reflect.Value) reflect.Value {
 		}
 		out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
 		for i := range v.Len() {
-			out.Index(i).Set(copyValue(v.Index(i)))
+			out.Index(i).Set(copyValue(v.Index(i), depth+1))
 		}
 		return out
 	case reflect.Array:
 		out := reflect.New(v.Type()).Elem()
 		for i := range v.Len() {
-			out.Index(i).Set(copyValue(v.Index(i)))
+			out.Index(i).Set(copyValue(v.Index(i), depth+1))
 		}
 		return out
 	case reflect.Pointer:
@@ -567,24 +574,49 @@ func copyValue(v reflect.Value) reflect.Value {
 			return v
 		}
 		out := reflect.New(v.Type().Elem())
-		out.Elem().Set(copyValue(v.Elem()))
+		out.Elem().Set(copyValue(v.Elem(), depth+1))
 		return out
 	case reflect.Interface:
 		if v.IsNil() {
 			return v
 		}
 		out := reflect.New(v.Type()).Elem()
-		out.Set(copyValue(v.Elem()))
+		out.Set(copyValue(v.Elem(), depth+1))
 		return out
 	case reflect.Struct:
 		out := reflect.New(v.Type()).Elem()
 		out.Set(v)
 		for i := range v.NumField() {
 			if out.Field(i).CanSet() {
-				out.Field(i).Set(copyValue(v.Field(i)))
+				out.Field(i).Set(copyValue(v.Field(i), depth+1))
 			}
 		}
 		return out
 	}
 	return v
+}
+
+// refersOn reports whether v may lead on to more values, as a map, a slice, a
+// pointer or an interface holding one does; an array or a struct ends at its type.
+func refersOn(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.Map, reflect.Slice, reflect.Pointer:
+		return !v.IsNil()
+	case reflect.Interface:
+		return !v.IsNil() && refersOn(v.Elem())
+	}
+	return false
+}
+
+// tooDeep stands for a value below the depth that is copied: in a place that
+// holds any value, the text of what it is, and in a place of a fixed type, that
+// type's zero value. The text is not the value printed, as fmt follows a map
+// that holds itself until the stack is gone.
+func tooDeep(v reflect.Value) reflect.Value {
+	if v.Kind() != reflect.Interface {
+		return reflect.Zero(v.Type())
+	}
+	out := reflect.New(v.Type()).Elem()
+	out.Set(reflect.ValueOf("<" + v.Elem().Type().String() + ", nested too deeply to keep>"))
+	return out
 }

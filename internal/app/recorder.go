@@ -50,6 +50,7 @@ const (
 	highWaterName = "high-water"
 
 	pausedLowDisk = "less than 1 GiB is free on the disk"
+	pausedRetry   = "the last write failed; the next message will try again"
 	pausedFailed  = "the recording cannot be written (the folder or the disk is not available)"
 )
 
@@ -163,7 +164,7 @@ func readSegments(dir string, clean bool) ([]*segment, error) {
 				}
 				continue
 			}
-			from, to := lineTimes(path)
+			from, to := lineTimes(path, info.ModTime())
 			have[start] = &segment{start: start, rawBytes: info.Size(), lines: lines, from: from, to: to}
 		}
 	}
@@ -193,42 +194,56 @@ func readSegments(dir string, clean bool) ([]*segment, error) {
 const maxLineBytes = 1 << 20
 
 // lineTimes are the times of the first and of the last complete line of a
-// segment file, as the lines say them: zero when a line has none. Only those
-// two lines are read, never the whole file.
-func lineTimes(path string) (first, last time.Time) {
+// segment file that says one, as the lines say them. Lines that do not decode
+// or carry no time are stepped over, within the windows read: the start of the
+// file and its end, never the whole file. A segment in which no line has a time
+// takes fileTime, the file's own, for both.
+func lineTimes(path string, fileTime time.Time) (first, last time.Time) {
 	f, err := os.Open(path) //nolint:gosec // a file of the recording folder
 	if err != nil {
-		return first, last
+		return fileTime, fileTime
 	}
 	defer func() { _ = f.Close() }()
 	head, err := io.ReadAll(io.LimitReader(f, maxLineBytes+1))
 	if err != nil {
-		return first, last
+		return fileTime, fileTime
 	}
-	if i := bytes.IndexByte(head, '\n'); i >= 0 {
-		first = timeOf(head[:i])
+	// The piece after the last newline is a part of a line, or nothing.
+	lines := bytes.Split(head, []byte{'\n'})
+	for _, line := range lines[:len(lines)-1] {
+		if first = timeOf(line); !first.IsZero() {
+			break
+		}
 	}
-	info, err := f.Stat()
-	if err != nil {
-		return first, last
+	if info, err := f.Stat(); err == nil {
+		// shortcut: a window of 2 MiB at the end; a last line with a time that is
+		// further from the end than that counts for nothing, a larger window when
+		// lines are ever longer.
+		window := min(info.Size(), 2*maxLineBytes+2)
+		tail := make([]byte, window)
+		if _, err := f.ReadAt(tail, info.Size()-window); err == nil || errors.Is(err, io.EOF) {
+			lines := bytes.Split(tail, []byte{'\n'})
+			lines = lines[:len(lines)-1]
+			if window < info.Size() && len(lines) > 0 {
+				// The window starts inside a line.
+				lines = lines[1:]
+			}
+			for i := len(lines) - 1; i >= 0; i-- {
+				if last = timeOf(lines[i]); !last.IsZero() {
+					break
+				}
+			}
+		}
 	}
-	// The last complete line ends at the last newline and starts after the one
-	// before it. A final line without a newline is a part of one.
-	window := min(info.Size(), 2*maxLineBytes+2)
-	tail := make([]byte, window)
-	if _, err := f.ReadAt(tail, info.Size()-window); err != nil && !errors.Is(err, io.EOF) {
-		return first, last
+	switch {
+	case first.IsZero() && last.IsZero():
+		return fileTime, fileTime
+	case first.IsZero():
+		first = last
+	case last.IsZero():
+		last = first
 	}
-	end := bytes.LastIndexByte(tail, '\n')
-	if end < 0 {
-		return first, last
-	}
-	begin := bytes.LastIndexByte(tail[:end], '\n') + 1
-	if begin == 0 && window < info.Size() {
-		// The line is longer than the window.
-		return first, last
-	}
-	return first, timeOf(tail[begin:end])
+	return first, last
 }
 
 // timeOf is the time a line says it was received, zero when it says none.
@@ -543,15 +558,18 @@ func (r *recorder) close(last int64) {
 func (r *recorder) paused() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	// On a quiet feed no line comes to look at the disk again.
+	now := r.now()
+	// On a quiet feed no line comes to look again.
 	if r.lowDisk {
-		r.checkFree(r.now())
+		r.checkFree(now)
 	}
 	switch {
 	case r.lowDisk:
 		return pausedLowDisk
-	case r.failure != "":
+	case r.failure != "" && now.Before(r.retryAt):
 		return r.failure
+	case r.failure != "":
+		return pausedRetry
 	}
 	return ""
 }
@@ -572,8 +590,14 @@ func totalsOf(segs []*segment) (lines int, size int64, from, to time.Time) {
 			if from.IsZero() {
 				from = s.from
 			}
-			to = s.to
+			if !s.to.IsZero() {
+				to = s.to
+			}
 		}
+	}
+	// A segment's times may be out of order; the span never runs backwards.
+	if to.Before(from) {
+		to = from
 	}
 	return lines, size, from, to
 }

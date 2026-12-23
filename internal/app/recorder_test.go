@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -641,5 +642,122 @@ func TestNoteAddedCopiesFields(t *testing.T) {
 	}
 	if fields["plain"] != "p" {
 		t.Errorf("plain %v", fields["plain"])
+	}
+}
+
+// segmentOf is the times of a folder that holds one raw file made of lines.
+func segmentOf(t *testing.T, lines ...string) (from, to time.Time) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "recording")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, rawName(1))
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, fileTimeOfTest, fileTimeOfTest); err != nil {
+		t.Fatal(err)
+	}
+	r, _, err := openRecorder(dir, 10<<20, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.close(0)
+	_, _, from, to = r.totals()
+	return from, to
+}
+
+var fileTimeOfTest = time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// A last line that does not decode, or says no time, or a segment with a time
+// on one line only, still gives times, and never a zero or a span that runs backwards.
+func TestSegmentTimesStepOverLinesWithoutATime(t *testing.T) {
+	t1, t2 := time.Unix(1760000000, 0), time.Unix(1760000100, 0)
+	noTime := `{"label":"H1","tail":"N00001","text":"MADE UP"}`
+	cases := []struct {
+		name     string
+		lines    []string
+		from, to time.Time
+	}{
+		{"last line is junk", []string{stamped(1, 1760000000), stamped(2, 1760000100), "junk"}, t1, t2},
+		{"last line has no time", []string{stamped(1, 1760000000), stamped(2, 1760000100), noTime}, t1, t2},
+		{"first line is junk", []string{"junk", stamped(1, 1760000000), stamped(2, 1760000100)}, t1, t2},
+		{"no line has a time", []string{"junk", noTime, "more junk"}, fileTimeOfTest, fileTimeOfTest},
+		{"only a middle line has a time", []string{"junk", stamped(1, 1760000000), noTime}, t1, t1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			from, to := segmentOf(t, c.lines...)
+			if !from.Equal(c.from) || !to.Equal(c.to) {
+				t.Errorf("from %v to %v, want %v to %v", from, to, c.from, c.to)
+			}
+		})
+	}
+}
+
+// A segment with no time at all does not give a span that ends before it starts.
+func TestTotalsNeverEndBeforeTheyStart(t *testing.T) {
+	a := time.Unix(1760000000, 0)
+	_, _, from, to := totalsOf([]*segment{{lines: 1, from: a, to: a.Add(time.Minute)}, {lines: 1, from: a.Add(time.Hour)}})
+	if !from.Equal(a) || to.Before(from) {
+		t.Errorf("from %v to %v", from, to)
+	}
+}
+
+// Once the wait after a failed write is over the status no longer says the
+// write failed, with no line to try it again.
+func TestRecorderPausedAfterFailedWriteExpires(t *testing.T) {
+	r, _, clock := testRecorder(t, 10<<20, 1<<20)
+	r.fail(errors.New("made up"))
+	if got := r.paused(); got != pausedFailed {
+		t.Fatalf("paused %q", got)
+	}
+	*clock = clock.Add(retryEvery)
+	got := r.paused()
+	if got == "" || got == pausedFailed {
+		t.Errorf("paused %q after the wait", got)
+	}
+}
+
+// A value that refers to itself is cut short, not followed until the stack is gone.
+func TestDeepCopyOfAMapThatHoldsItself(t *testing.T) {
+	m := map[string]any{"a": 1}
+	m["self"] = m
+	got, ok := deepCopy(m).(map[string]any)
+	if !ok || got["a"] != 1 {
+		t.Fatalf("copy %v", got)
+	}
+	cur := got
+	for range maxCopyDepth + 2 {
+		next, ok := cur["self"].(map[string]any)
+		if !ok {
+			break
+		}
+		cur = next
+	}
+	if s, ok := cur["self"].(string); !ok || !strings.Contains(s, "too deeply") {
+		t.Errorf("the end of the copy is %v", cur["self"])
+	}
+}
+
+// What an earlier recording holds is not read through a link.
+func TestKeepScannedRefusesALink(t *testing.T) {
+	base := t.TempDir()
+	target := filepath.Join(base, "elsewhere")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, rawName(1)), []byte(stamped(1, 1760000000)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "recording")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	var l Lines
+	l.Configure(link, 0)
+	if got := l.Status(); got.Lines != 0 {
+		t.Errorf("read %d lines through a link", got.Lines)
 	}
 }

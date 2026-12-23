@@ -2,7 +2,9 @@ package app
 
 import (
 	"bytes"
+	"io/fs"
 	"maps"
+	"os"
 	"sync"
 	"time"
 
@@ -201,21 +203,22 @@ type keptFiles struct {
 // shown as the reason the recording is paused; it never stops the program.
 func (l *Lines) Configure(dir string, megabytes int) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	capBytes := int64(max(megabytes, 0)) << 20
 	l.wanted, l.openErr = capBytes > 0, ""
 	if l.rec != nil && l.rec.dir == dir && l.rec.capBytes == capBytes {
+		l.mu.Unlock()
 		return
 	}
+	had := l.rec != nil
 	l.release()
 	if capBytes == 0 {
-		// shortcut: the files of an earlier process are counted line by line, once
-		// per start; a recording of 2,000 MiB takes a second or two.
-		if segs, err := readSegments(dir, false); err == nil {
-			l.kept.lines, l.kept.size, l.kept.from, l.kept.to = totalsOf(segs)
+		l.mu.Unlock()
+		if !had {
+			l.keepScanned(dir)
 		}
 		return
 	}
+	defer l.mu.Unlock()
 	rec, next, err := openRecorder(dir, capBytes, min(segmentBytes, capBytes/4))
 	if err != nil {
 		log.Error(core.Attention("recording is off: %v", err))
@@ -224,6 +227,26 @@ func (l *Lines) Configure(dir string, megabytes int) {
 	}
 	l.rec = rec
 	l.ring.atLeast(next - 1)
+}
+
+// keepScanned remembers what the folder holds of an earlier process's
+// recording, read outside the lock, which a large folder would hold for long.
+// A link is not read through, as openRecorder does not record into one.
+// shortcut: the files are counted line by line, once per start; a recording of
+// 2,000 MiB takes a second or two.
+func (l *Lines) keepScanned(dir string) {
+	if info, err := os.Lstat(dir); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+		return
+	}
+	segs, err := readSegments(dir, false)
+	if err != nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.rec == nil && !l.wanted {
+		l.kept.lines, l.kept.size, l.kept.from, l.kept.to = totalsOf(segs)
+	}
 }
 
 // release closes the recording, if there is one, and remembers what it holds.
