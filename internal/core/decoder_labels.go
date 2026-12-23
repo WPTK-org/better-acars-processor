@@ -157,7 +157,7 @@ var otherForms = []labelForm{
 	form("3V", "Crew Message", `^[A-Z]{3}\d\d,(?P<flight>[A-Z0-9]+) *,(?P<orig>[A-Z]{4}),(?P<dest>[A-Z]{4}),\d\d[A-Z]{3}\d\d\s+`+wordsForm),
 	form("3C 3G 3I 3K 3M 3U 3W 4Z", "Flight Information", `^[AU]?\d\d`+timeForm+` \d\d(?P<orig>[A-Z]{3}) (?P<dest>[A-Z]{3})(?:\s|$)`+restForm),
 	form("3H", "Flight Report", `(?s)^(?P<words>.{0,200}?\bORG - (?P<orig>[A-Z]{4})\s+DEST - (?P<dest>[A-Z]{4})\b.*)$`),
-	form("84 86 89", "Position Report", `^V\d\dCA\d*/POSWX/(?P<ns>[NS])(?P<lat>\d\d)(?P<latmin>[0-5]\d)(?P<latsec>[0-5]\d)(?P<ew>[EW])(?P<lon>\d{3})(?P<lonmin>[0-5]\d)(?P<lonsec>[0-5]\d)/(?P<level>\d{3})/\d\.\d\d/\d{4}`+line+timeForm+`/[-+ ]?\d+ +\d+/(?P<temp>[-+ ]?\d+)/`+restForm),
+	form("86", "Position Report", `^V\d\dCA\d*/POSWX/(?P<ns>[NS])(?P<lat>\d\d)(?P<latmin>[0-5]\d)(?P<latsec>[0-5]\d)(?P<ew>[EW])(?P<lon>\d{3})(?P<lonmin>[0-5]\d)(?P<lonsec>[0-5]\d)/(?P<level>\d{3})/\d\.\d\d/\d{4}`+line+timeForm+`/[-+ ]?\d+ +\d+/(?P<temp>[-+ ]?\d+)/`+restForm),
 	form("A1", "Oceanic Clearance", `^/[A-Z0-9]{7}\.CLX [\d ]+[A-Z]{4} CLRNCE \d+\s+(?P<flight>[A-Z0-9]+) CLRD TO (?P<dest>[A-Z]{4}) VIA (?P<words>(?s:.+))$`),
 	form("3N", "Departure Clearance", `^PDC (?P<flight>[A-Z0-9]+)/\d\d (?P<orig>[A-Z]{3})-(?P<dest>[A-Z]{3})`+line+wordsForm),
 	form("5U", "Weather Request", `^OS +[A-Z]{3,4} +/WXR?(?P<airport>[A-Z]{4})\b`),
