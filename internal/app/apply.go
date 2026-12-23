@@ -564,13 +564,21 @@ func readLocked(path string) (data []byte, notices []string, err error) {
 // writes nothing.
 func (h *Host) reloadFile() (data []byte, notices []string, ok bool) {
 	dir, path := filepath.Dir(core.ConfigFilePath), core.ConfigFilePath
-	data, notices, err := readLocked(path)
+	data, found, err := readLocked(path)
+	// The notices name paths of the machine: the log, which is the operator's,
+	// keeps them, and a session is told the same in words that name none.
+	for _, notice := range found {
+		log.Warn(core.Attention("%s", notice))
+	}
+	name := filepath.Base(path)
 	if err != nil {
-		lines, _ := checkLines(notices, err, filepath.Base(path))
-		h.endJob(JobCheckFailed, lines)
+		h.endJob(JobCheckFailed, []string{"error: " + name + " cannot be read: " + fileReason(err)})
 		return nil, nil, false
 	}
-	if lines, exit := CheckDraftBytes(data, dir, filepath.Base(path)); exit != 0 {
+	if data == nil {
+		notices = []string{name + " was not found: starting with an empty config"}
+	}
+	if lines, exit := CheckDraftBytes(data, dir, name); exit != 0 {
 		h.endJob(JobCheckFailed, append(prefixed("warning: ", notices), lines...))
 		return nil, nil, false
 	}

@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"encoding/json"
 	"context"
 	"errors"
 	"net/http"
@@ -581,6 +582,64 @@ func TestJobCheckLinesNameNoPath(t *testing.T) {
 			t.Errorf("a job line holds the path of the config folder:\n%s", all)
 		}
 	})
+	t.Run("reload of a config.yaml that is a folder", func(t *testing.T) {
+		a := newApplyEnv(t, applyConfig)
+		if err := os.Remove(a.path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(a.path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		wantStatus(t, a.post("/api/reload", "{}"), http.StatusAccepted)
+		job := a.job()
+		if job["state"] != "checkfailed" {
+			t.Fatalf("job = %v", job)
+		}
+		all := strings.Join(toStrings(job["lines"].([]any)), "\n")
+		if !strings.Contains(all, "config.yaml cannot be read") || strings.Contains(all, a.e.dir) || strings.Contains(all, filepath.ToSlash(a.e.dir)) {
+			t.Errorf("job lines:\n%s", all)
+		}
+	})
+	t.Run("reload of a config.yaml that is gone", func(t *testing.T) {
+		a := newApplyEnv(t, applyConfig)
+		if err := os.Remove(a.path); err != nil {
+			t.Fatal(err)
+		}
+		wantStatus(t, a.post("/api/reload", "{}"), http.StatusAccepted)
+		// a.job reads the config file afterwards, which is not there.
+		var job map[string]any
+		waitFor(t, "the job to end", func() bool {
+			data, _ := json.Marshal(a.e.host.Status().Apply)
+			job = nil
+			_ = json.Unmarshal(data, &job)
+			return job != nil && job["state"] != "running"
+		})
+		all := strings.Join(append(toStrings(job["lines"].([]any)), a.e.host.Status().Warnings...), "\n")
+		if strings.Contains(all, a.e.dir) || strings.Contains(all, filepath.ToSlash(a.e.dir)) {
+			t.Errorf("a line holds the path of the config folder (job %v):\n%s", job["state"], all)
+		}
+		if !strings.Contains(all, "config.yaml was not found") {
+			t.Errorf("no notice that the file was not found (job %v):\n%s", job["state"], all)
+		}
+	})
+}
+
+// A reference that is not quoted in a flow mapping is not YAML until it is
+// replaced; the program replaces it first, so a Reload of it goes through.
+func TestReloadUnquotedReferenceInFlowMapping(t *testing.T) {
+	t.Setenv("BAP_TEST_LEVEL", "warn")
+	a := newApplyEnv(t, applyConfig)
+	text := strings.Replace(applyConfig, "ACARSProcessorSettings:\n  LogLevel: warn # kept", "ACARSProcessorSettings: {LogLevel: ${BAP_TEST_LEVEL}}", 1)
+	if text == applyConfig {
+		t.Fatal("the test config was not changed")
+	}
+	if err := os.WriteFile(a.path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantStatus(t, a.post("/api/reload", "{}"), http.StatusAccepted)
+	if job := a.job(); job["state"] != "done" {
+		t.Fatalf("job = %v", job)
+	}
 }
 
 // putText writes a file of a test by hand.
