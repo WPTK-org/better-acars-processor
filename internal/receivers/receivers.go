@@ -86,6 +86,9 @@ func SendTo(s *core.Store, a core.Receiver, d core.Delivery) error {
 			d.Raw = nil
 		}
 		d.Message = forPublic(d.Message)
+		if core.Settings.HideOwnerNamesFromPublic {
+			maskOwners(d.Message, d.Owners)
+		}
 	}
 	var repeatable bool
 	switch a.(type) {

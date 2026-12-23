@@ -9,8 +9,9 @@ import (
 // they found about the aircraft. It is there only while they run.
 const SeenKey = "\x00identities"
 
-// NoteIdentities notes what an annotator saw that names the aircraft or flight,
-// for redaction to hide, whether or not it adds it to m.
+// NoteIdentities notes what an annotator saw that names the aircraft, flight,
+// owner or operator, for redaction and public receivers to hide, whether or not
+// it adds it to m.
 func NoteIdentities(m APMessage, ids ...Identity) {
 	if seen, ok := m[SeenKey].(*[]Identity); ok {
 		*seen = append(*seen, ids...)
@@ -26,7 +27,7 @@ func SelectAnnotated(m, added APMessage, selected []string) {
 }
 
 // Identities is what the fields of m, the annotators' included, say names this
-// aircraft and flight.
+// aircraft, its flight, and who owns or flies it.
 func Identities(m APMessage) (found []Identity) {
 	for key, value := range m {
 		s, _ := value.(string)
@@ -37,6 +38,8 @@ func Identities(m APMessage) (found []Identity) {
 			return slices.ContainsFunc(names, func(name string) bool { return hasFieldName(key, name) })
 		}
 		switch {
+		case IsOwnerField(key):
+			found = append(found, Identity{Owner: s})
 		case named("TailCode", "AircraftTailCode", "Registration"):
 			found = append(found, Identity{Tail: s})
 		case named("Flight", "FlightNumber", "FlightNumberICAO", "FlightNumberIATA", "Callsign", "CallsignICAO", "CallsignIATA"):
@@ -46,4 +49,13 @@ func Identities(m APMessage) (found []Identity) {
 		}
 	}
 	return found
+}
+
+// IsOwnerField tells whether a field holds the name of an aircraft's owner or
+// of who operates it or the flight. A new lookup that returns one is added here.
+func IsOwnerField(key string) bool {
+	return slices.ContainsFunc([]string{
+		"Owner", "RegisteredOwner", "Operator", "AircraftOwnerOperator",
+		"Airline", "FlightAirline", "AirlineName", "Airline.Name",
+	}, func(name string) bool { return hasFieldName(key, name) })
 }

@@ -798,6 +798,18 @@ func TestWrongCodesLockOutTheClientAndKeepTheCode(t *testing.T) {
 	wantStatus(t, e.do("POST", "/api/setup", asJSON(map[string]string{"code": first, "password": goodPassword}), from("127.0.0.1:1")), http.StatusNoContent)
 }
 
+// A tunnel on this host arrives from 127.0.0.1 too; its wrong codes must not
+// lock out the owner at the machine.
+func TestTunnelWrongCodesDoNotLockOutTheOwner(t *testing.T) {
+	e := newAuthEnv(t)
+	code := e.code()
+	tunnel := from("127.0.0.1:5000")
+	for range 5 {
+		wantStatus(t, e.do("POST", "/api/setup", asJSON(map[string]string{"code": "AAAA-AAAA-AAAA-AAAA", "password": goodPassword}), tunnel, withHeader("X-Forwarded-For", "203.0.113.1")), http.StatusForbidden)
+	}
+	wantStatus(t, e.do("POST", "/api/setup", asJSON(map[string]string{"code": code, "password": goodPassword}), from("127.0.0.1:1")), http.StatusNoContent)
+}
+
 func TestSetupLockoutEnds(t *testing.T) {
 	e := newAuthEnv(t)
 	now := time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)

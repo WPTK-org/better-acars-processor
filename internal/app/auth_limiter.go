@@ -94,7 +94,10 @@ func (l *limiter) refund(t ticket) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.clients, t.key)
-	for i := len(l.globalFails) - 1; !t.local && i >= 0; i-- {
+	if t.local {
+		return
+	}
+	for i := len(l.globalFails) - 1; i >= 0; i-- {
 		if l.globalFails[i].Equal(t.at) {
 			l.globalFails = append(l.globalFails[:i], l.globalFails[i+1:]...)
 			break
