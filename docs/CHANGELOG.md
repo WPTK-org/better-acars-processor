@@ -161,6 +161,34 @@ All notable changes to this project are recorded here. The format follows
 - Replay page: the totals by step, the messages that would newly be sent or no
   longer be sent, and both traces of each message. Recording can be turned on from
   the page.
+- On a first start the Pipeline page says that no source is set and links to the
+  Sources group of Settings. A source that is not set shows empty boxes and says
+  it is off.
+- A link to one group of Settings, such as `/settings#set-sources`, opens the page
+  at that group, also after the log-in.
+- A source shows "Connecting" while its first attempt to connect is under way,
+  not "not connected" in red, and the top bar and the Sources lines follow a
+  source that connects or drops at once. The `state` of a source in
+  `/api/status` can now be `connecting`.
+- A failed send in a message's trace and a failed model test say the cause in
+  plain words (cannot reach the address, refused, unknown model, no answer in
+  time, not signed in, address not sent to), with the program's own line under
+  it. A receiver is named by its title there.
+- A stored address shows where it points ("Stored: https://host/…") and
+  nothing else of it. This holds for settings that are an address, such as a
+  webhook URL.
+- The Replay page names steps as the Pipeline page does, and the Messages list
+  no longer cuts its text column at tablet widths.
+- A value read from an environment variable or a file, a key-file path, and a
+  path that makes the program write to a file that exists already can be saved
+  from the interface: it asks for your password in a dialog. A file you have
+  confirmed that way stays confirmed in its draft.
+- A change typed before another tab applied a different config is not saved into
+  the new config. The page says which setting was not saved.
+- The session cookie is named for the port, `bap_session_<port>` (and
+  `__Host-bap_session_<port>` over HTTPS), so two programs on one machine,
+  opened on two ports in one browser, do not sign each other out. See
+  [UPGRADING.md](UPGRADING.md).
 
 ### Changed
 
@@ -169,6 +197,9 @@ All notable changes to this project are recorded here. The format follows
   [UPGRADING.md](UPGRADING.md).
 - `schema.json` states the limit of `PreviousMessageSimilarity.Similarity`:
   above 0, at most 1.
+- `schema.json` gives `Host` and `Port` of the ACARS and VDLM2 connections as
+  `examples`, not as `default`. No config changes its meaning: a source that is
+  not set was never turned on by them. See [UPGRADING.md](UPGRADING.md).
 - A message sent by a ground station now has `From` set to `Ground station`
   where it said `Tower`, in templates, logs, receivers, `-replay` and the
   database. The `FromTower` filter option is now called `FromGroundStation`; the

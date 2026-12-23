@@ -275,6 +275,17 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
   that does stops loading, with a line that names the setting: choose another
   file. A watchlist whose `CacheFile` and `URL` together give the name of one
   of them is refused the same way.
+- The interface's session cookie is named for the port in the `Host` the program
+  is reached by: `bap_session_15580`, and `__Host-bap_session_15580` over HTTPS.
+  Sign in once more after you upgrade. A reverse proxy or tunnel on port 80 or
+  443 sends a `Host` with no port, and then the names stay `bap_session` and
+  `__Host-bap_session`. A proxy rule that names the cookie, to pass it, strip it
+  or pin a session to it, must name the new one. Two programs on one machine, on
+  two ports, no longer sign each other out.
+- `schema.json` gives `Host` and `Port` of the ACARS and VDLM2 connections as
+  `examples`, where it had `default`. Nothing changes in a config: a source with
+  no `Host` was never turned on by them. A tool that read these two as defaults
+  should stop.
 - Going back to an older program: it ignores the new files (`auth.json`,
   `config.draft.yaml`, `config.previous.yaml`, `setup-code.txt` and
   `recording/`), and its `/api/messages` has no login on loopback.
