@@ -2,11 +2,14 @@ package app_test
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -466,5 +469,35 @@ func TestDraftOpsAnExistingFileAskForThePassword(t *testing.T) {
 	wantStatus(t, d.withPassword(goodPassword, ops("other-file.txt")), http.StatusOK)
 	if !strings.Contains(d.draftText(), "other-file.txt") {
 		t.Errorf("the draft:\n%s", d.draftText())
+	}
+}
+
+// The watchlist keeps its list under a name made of its CacheFile and a mark of
+// its address, so an address that makes the name of an existing file is refused
+// as that file is, at the address: 422 exists, with the address as the place.
+func TestDraftOpsAnAddressThatMakesAnExistingFileAsksForThePassword(t *testing.T) {
+	d := confirmEnv(t)
+	const address = "https://lists.example.test/made-up.csv"
+	sum := sha256.Sum256([]byte(address))
+	existing := "backup-" + hex.EncodeToString(sum[:4]) + ".csv"
+	if err := os.WriteFile(filepath.Join(filepath.Dir(core.ConfigFilePath), existing), []byte("made up"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ops := `[{"op":"insertStep","index":4,"step":{"Annotate":{"Watchlist":{"CacheFile":"backup.csv"}}}},` +
+		`{"op":"set","path":["Steps",4,"Annotate","Watchlist","URL"],"value":"` + address + `"}]`
+	w := d.withPassword("", ops)
+	wantStatus(t, w, http.StatusUnprocessableEntity)
+	want := `{"error":"exists","index":1,"message":"That file exists already. Enter your password to write to it, or choose a new name.","path":["Steps",4,"Annotate","Watchlist","URL"]}`
+	var got, expected map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || json.Unmarshal([]byte(want), &expected) != nil || !reflect.DeepEqual(got, expected) {
+		t.Fatalf("the answer is %s, want %s", w.Body, want)
+	}
+	if d.draftText() != "" {
+		t.Fatal("a draft was written")
+	}
+	wantStatus(t, d.withPassword(wrongPassword, ops), http.StatusForbidden)
+	wantStatus(t, d.withPassword(goodPassword, ops), http.StatusOK)
+	if _, err := os.Stat(filepath.Join(filepath.Dir(core.ConfigFilePath), existing)); err != nil {
+		t.Errorf("the existing file is gone: %v", err)
 	}
 }

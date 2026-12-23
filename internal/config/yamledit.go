@@ -131,7 +131,7 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 	text := string(bytes.ReplaceAll(base, []byte("\r\n"), []byte("\n")))
 	e := &editor{confirmed: confirmed, budget: treeBudget, fresh: map[*yaml.Node]bool{}, kept: map[*yaml.Node]bool{}, fromRunning: map[*yaml.Node]int{}, moved: map[string]int{}}
 	own := ownFilesOf(dir)
-	e.conf = Confinement{Dir: dir, Held: heldValues(running), Written: writtenFiles(running, dir), Confirmed: confirmed, own: &own}
+	e.conf = Confinement{Dir: dir, Held: heldValues(running), own: &own}
 	var err error
 	if e.doc, err = parseForEdit([]byte(text)); err != nil {
 		return nil, &OpError{Message: err.Error()}
@@ -177,6 +177,9 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 	}
 	if len(data) > MaxDraft {
 		return nil, &LimitError{Message: "the draft would be larger than 1 MiB"}
+	}
+	if err := checkWrites(running, data, dir, ops, own, confirmed); err != nil {
+		return nil, err
 	}
 	// shortcut: a running file that already reads differently turns this check off,
 	// since its own text cannot be told from what the request wrote.
@@ -316,43 +319,6 @@ func heldValues(running []byte) map[string]bool {
 	}
 	collect(expandedRoot(running, false), nil)
 	return held
-}
-
-// writtenFiles are the files the running config has the program write to, in a
-// setting of the written kind, as placesOf gives them and in the case the file
-// system compares them. It holds the defaults the program fills in too.
-func writtenFiles(running []byte, dir string) map[string]bool {
-	files := map[string]bool{}
-	add := func(text string) {
-		if text != "" && plainLocalPath(text) {
-			for _, p := range placesOf(dir, text) {
-				files[foldCase(p)] = true
-			}
-		}
-	}
-	if root, err := placeOf(nil); err == nil {
-		if doc := expandedRoot(running, false); doc != nil {
-			_ = walkPlaces(doc, root, nil, func(n *yaml.Node, pl place, _ []any) error {
-				if text, ok := expanded(n.Value); pl.writes && ok && n.ShortTag() == "!!str" {
-					add(text)
-				}
-				return nil
-			})
-		}
-	}
-	// What the program writes without the file saying so: the settings it fills in
-	// itself, such as the database file of a Database block that names none.
-	loaded, _, _ := viewParse(running, dir)
-	cfg := &loaded.Config
-	pathSettingValues(cfg, func(path []any, value string) {
-		if settingOf(path) == "acarsprocessorsettings.database.sqlitedatabasepath" && !cfg.ACARSProcessorSettings.Database.Enabled {
-			return
-		}
-		if pl, err := placeOf(path); err == nil && pl.writes {
-			add(value)
-		}
-	})
-	return files
 }
 
 // parseForEdit reads data as a document with a mapping at its root. Nothing is

@@ -163,6 +163,19 @@ func TestWrittenPathMayNotNameAnExistingFile(t *testing.T) {
 	for _, s := range pathSettings() {
 		written := pathDecisions[s.key] == "written"
 		t.Run(settingWords(s.path)+" "+pathDecisions[s.key], func(t *testing.T) {
+			if s.key == "annotators.WatchlistAnnotator.CacheFile" {
+				t.Skip("it writes a name made of two settings: TestWatchlistDerivedFileMayNotExist")
+			}
+			// A database file is written only while the database is on, which a
+			// request turns on after it names the file.
+			enable := []Op(nil)
+			if strings.HasSuffix(s.key, "SQLiteDatabasePath") {
+				enable = setOps(databaseEnabled, true)
+			}
+			opError := func(t *testing.T, path []any, value, running, dir string, confirmed bool) error {
+				_, err := ApplyOpsConfirmed(configWith(t, path, running), nil, nil, append([]Op{{Op: "set", Path: path, Value: value}}, enable...), dir, confirmed)
+				return err
+			}
 			err := opError(t, s.path, "credentials.txt", "beside.txt", dir, false)
 			var exists *ExistsError
 			switch {
@@ -183,7 +196,13 @@ func TestWrittenPathMayNotNameAnExistingFile(t *testing.T) {
 			if err := opError(t, s.path, "new-name.txt", "beside.txt", dir, false); err != nil && !errors.As(err, new(*ReferenceError)) {
 				t.Errorf("a new name is refused: %v", err)
 			}
-			// The value the running config has is left alone.
+			// The value the running config has is left alone, where it writes to it.
+			if enable != nil {
+				if _, err := ApplyOpsConfirmed([]byte("ACARSProcessorSettings:\n  Database: {Enabled: true, SQLiteDatabasePath: credentials.txt}\n"), nil, nil, setOps(databasePath, "credentials.txt"), dir, false); err != nil {
+					t.Errorf("the running value is refused: %v", err)
+				}
+				return
+			}
 			if err := opError(t, s.path, "credentials.txt", "credentials.txt", dir, false); err != nil && !errors.As(err, new(*ReferenceError)) {
 				t.Errorf("the running value is refused: %v", err)
 			}
@@ -219,7 +238,7 @@ func TestWrittenPathExistsByOtherNames(t *testing.T) {
 	}
 	// The running config writes to the file in another setting: no news to it.
 	step := ops2(`{"op":"insertStep","index":1,"step":{"Send":{"JSONLines":{"Path":"./credentials.txt"}}}}`)
-	running := "ACARSProcessorSettings:\n  Database:\n    SQLiteDatabasePath: credentials.txt\nSteps:\n  - Filter: {Builtin: {HasText: true}}\n"
+	running := "ACARSProcessorSettings:\n  Database:\n    Enabled: true\n    SQLiteDatabasePath: credentials.txt\nSteps:\n  - Filter: {Builtin: {HasText: true}}\n"
 	if _, err := ApplyOpsConfirmed([]byte(running), nil, nil, step, dir, false); err != nil {
 		t.Errorf("a file the running config writes to already: %v", err)
 	}

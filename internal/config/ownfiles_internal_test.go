@@ -19,8 +19,8 @@ import (
 // may not name, or lie under, one of the program's own files (ownfiles.go).
 //
 //	written: the program creates, appends to or replaces the file; the setting
-//	         carries the writes:"true" tag, and a request may not name a file
-//	         that exists (ExistsError)
+//	         carries the writes:"true" tag, and a request may not make the
+//	         program write to a file that exists (ExistsError, in checkWrites)
 //	read:    the program reads the file, or looks for it
 //	folder:  the program makes files in the folder
 //
@@ -31,10 +31,10 @@ var pathDecisions = map[string]string{
 	"annotators.FAAAnnotator.File":           "read",
 	"annotators.GroundStationAnnotator.File": "read",
 	"annotators.WatchlistAnnotator.Path":     "read",
-	// CacheFile is no "written" file: the program writes <stem>-<hash of the URL><ext>
-	// (WatchlistAnnotator.File), never the name given, so an exists rule on the name
-	// would judge a file it does not write. Own files are still refused by the name.
-	"annotators.WatchlistAnnotator.CacheFile":              "folder",
+	// CacheFile makes the program write <stem>-<mark of the URL><ext> and the ETag
+	// beside it (WatchlistAnnotator.Written), never the name given: the file that
+	// is written is the one a request is judged by (writeTargets), with the URL.
+	"annotators.WatchlistAnnotator.CacheFile":              "written",
 	"core.ACARSProcessorSettings.PublicKillSwitchFile":     "read",
 	"core.ACARSProcessorSettings.ReferenceDataDirectory":   "folder",
 	"core.ACARSProcessorDatabaseConfig.SQLiteDatabasePath": "written",

@@ -3,11 +3,11 @@ package config
 import (
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -172,11 +172,19 @@ func placesOf(dir, p string) (places []string) {
 }
 
 // uriFile is the file a path setting's value opens. SQLite reads a value that
-// starts with "file:" as a URI (see core.BesideConfig and core.SqliteDSN): the
-// query and fragment are not part of the name, an empty or "localhost" host is
-// skipped, a %XX is the character it stands for, and a relative name is taken
-// from the working folder. Any other value is the file it names. A URI with
-// another host is returned as written, as SQLite cannot open it.
+// starts with "file:" (in lower case) as a URI (see core.BesideConfig and
+// core.SqliteDSN), and this follows how it does so, as the table test
+// TestURIFileIsTheFileTheProgramOpens proves with the program's own opener: the
+// name ends at the first ? or #; an empty or "localhost" host is skipped, and
+// with any other the URI opens nothing; each %XX is the byte it stands for, a %
+// that is not followed by two hex digits is a % and a %00 ends the name; a
+// relative name is taken from the working folder. Any other value is the file it
+// names. A URI with another host is returned as written, as SQLite cannot open it.
+//
+// shortcut: on Windows, several slashes in front of a name (file:////server/share)
+// are left as they are, which names a share and is not looked at (see
+// plainLocalPath), as a plain share name is not; upgrade by refusing them at
+// load if shares ever matter to the own files.
 func uriFile(value string) string {
 	rest, ok := strings.CutPrefix(value, "file:")
 	if !ok {
@@ -190,17 +198,51 @@ func uriFile(value string) string {
 		if host != "" && host != "localhost" {
 			return value
 		}
-		// Any number of slashes lead to the same folder, and none is a share.
-		rest = "/" + strings.TrimLeft(path, "/")
+		// The name starts at the slash that ends the host. A system that reads
+		// any number of slashes as one is given one.
+		rest = "/" + path
+		if runtime.GOOS != "windows" {
+			rest = "/" + strings.TrimLeft(path, "/")
+		}
 	}
-	if decoded, err := url.PathUnescape(rest); err == nil {
-		rest = decoded
-	}
+	rest = unescapeURI(rest)
 	// A drive path in a URI is /C:/dir/file.
 	if runtime.GOOS == "windows" && len(rest) >= 3 && rest[0] == '/' && rest[2] == ':' {
 		rest = rest[1:]
 	}
 	return rest
+}
+
+// unescapeURI reads the %XX of the path of a URI as SQLite does.
+func unescapeURI(path string) string {
+	hex := func(c byte) (int, bool) {
+		switch {
+		case c >= '0' && c <= '9':
+			return int(c - '0'), true
+		case c >= 'a' && c <= 'f':
+			return int(c-'a') + 10, true
+		case c >= 'A' && c <= 'F':
+			return int(c-'A') + 10, true
+		}
+		return 0, false
+	}
+	var b strings.Builder
+	for i := 0; i < len(path); i++ {
+		if path[i] == '%' && i+2 < len(path) {
+			hi, okHi := hex(path[i+1])
+			lo, okLo := hex(path[i+2])
+			if okHi && okLo {
+				if octet := hi<<4 + lo; octet != 0 {
+					b.WriteByte(byte(octet))
+					i += 2
+					continue
+				}
+				return b.String()
+			}
+		}
+		b.WriteByte(path[i])
+	}
+	return b.String()
 }
 
 // names tells whether the value p of a path setting names one of the own files,
@@ -266,6 +308,13 @@ func (o ownFiles) holds(c string) bool {
 // non-empty path setting of c: a setting tagged path:"true", of any kind, in any
 // list item. The path is the setting's keys and list positions from 0.
 func pathSettingValues(c *Config, visit func(path []any, value string)) {
+	walkConfig(c, nil, visit)
+}
+
+// walkConfig walks the settings of c as pathSettingValues does. before, if it is
+// not nil, is called with every struct and its path first, and says by true that
+// it has dealt with the struct, which is then not walked into.
+func walkConfig(c *Config, before func(path []any, v reflect.Value) bool, visit func(path []any, value string)) {
 	var walk func(v reflect.Value, where string, path []any)
 	walk = func(v reflect.Value, where string, path []any) {
 		for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
@@ -276,6 +325,9 @@ func pathSettingValues(c *Config, visit func(path []any, value string)) {
 		}
 		switch v.Kind() {
 		case reflect.Struct:
+			if before != nil && before(path, v) {
+				return
+			}
 			t := v.Type()
 			where = typeKey(t, where)
 			for _, m := range members(t, where) {
@@ -336,6 +388,20 @@ func checkOwnFiles(c *Config, dir string) (errs []error) {
 			errs = append(errs, &ownFileError{setting: settingWords(path)})
 		}
 	})
+	// A name that is made of two settings is no setting's value: the files the
+	// program writes are judged too.
+	for _, t := range writeTargets(c) {
+		if !t.derived {
+			continue
+		}
+		if own == nil {
+			o := ownFilesOf(dir)
+			own = &o
+		}
+		if slices.ContainsFunc(t.names, func(name string) bool { return own.names(dir, name) }) {
+			errs = append(errs, &ownFileError{setting: settingWords(t.paths[0])})
+		}
+	}
 	return errs
 }
 
