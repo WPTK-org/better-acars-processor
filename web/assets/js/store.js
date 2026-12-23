@@ -11,6 +11,7 @@ export const STREAM_LOST_MS = 10000; // the event stream lost for longer than th
 export const NO_RESTART_MS = 30000; // no answer this long after the Restarting stage began means it did not come back
 const PROBE_TIMEOUT_MS = 4000;
 const TICK_MS = 2000;
+export const REFUSED_RETRY_MS = 15000; // a refusal of the session question is asked again this often
 
 // ---------- Sources ----------
 
@@ -96,11 +97,11 @@ export function conditions(state, config = null, replay = null) {
     replayRunning: !!status && !!status.replay && status.replay.state === "running",
   };
   // The program did not come back: the Restarting stage failed, the Run is down, or nothing has answered for 30 s
-  // since the stage began.
+  // since the Restarting stage (stage 4) began. A process that dies at an earlier stage never began to restart.
   c.norestart =
     (!!apply && apply.state === "failed" && apply.stage === 4) ||
     (!!status && !!status.run && status.run.state === "failed") ||
-    (c.offline && c.applying && Number.isFinite(stageStarted) && state.now() - stageStarted > NO_RESTART_MS);
+    (c.offline && c.applying && apply.stage === 4 && Number.isFinite(stageStarted) && state.now() - stageStarted > NO_RESTART_MS);
   if (config) {
     c.draft = !!draft;
     c.nodraft = !draft;
@@ -122,7 +123,8 @@ export function conditions(state, config = null, replay = null) {
  * Keeps the session, the status and whether the program answers. Options (all for tests): api, events, and clock
  * { now, setTimeout, clearTimeout }.
  *
- * state: { session, status, answering, slow, streamLostAt, error, now() }
+ * state: { session, status, knownAt, answering, slow, streamLostAt, error, now() }
+ *   knownAt: when the last good status arrived (an ISO time), for "Showing what was known at ..."
  *   session: null until /api/session answered, then "setup", "setup_blocked", "login" or "in"
  *   answering: false when a status fetch failed or timed out, or the event stream has been lost for 10 s
  *   slow: the first request has been pending for a second
@@ -138,6 +140,7 @@ export function createStore(options = {}) {
   const state = {
     session: null,
     status: null,
+    knownAt: null,
     answering: true,
     slow: false,
     streamLostAt: null,
@@ -153,6 +156,7 @@ export function createStore(options = {}) {
   let started = false;
   let stopped = false;
   let probing = false;
+  let streamStatuses = 0; // statuses that arrived by the stream: a fetch that began before one is older than it
 
   const notify = () => {
     for (const fn of [...subscribers]) fn(state);
@@ -169,6 +173,7 @@ export function createStore(options = {}) {
 
   function applyStatus(status) {
     state.status = status;
+    state.knownAt = new Date(clock.now()).toISOString();
     state.error = null;
     state.slow = false;
     if (slowTimer !== null) {
@@ -193,10 +198,12 @@ export function createStore(options = {}) {
 
   /** Asks the program for its status. Returns true when it answered. */
   async function refreshStatus(opts) {
+    const before = streamStatuses;
     try {
       const status = await api.status(opts);
       if (stopped) return false;
-      applyStatus(status);
+      // A status that came by the stream while this fetch was out is newer than the fetch's answer: keep it.
+      if (streamStatuses === before) applyStatus(status);
       // A good answer clears "no answer" unless the stream is still lost beyond the limit.
       if (state.streamLostAt === null || clock.now() - state.streamLostAt <= STREAM_LOST_MS) setAnswering(true);
       return true;
@@ -232,6 +239,7 @@ export function createStore(options = {}) {
   }
 
   function connect() {
+    if (stopped || stream) return;
     stream = openEvents({
       open() {
         clearLost();
@@ -253,6 +261,7 @@ export function createStore(options = {}) {
       status(data) {
         if (data) {
           // An event arrived, so the stream is alive.
+          streamStatuses++;
           clearLost();
           applyStatus(data);
           setAnswering(true);
@@ -298,6 +307,7 @@ export function createStore(options = {}) {
       for (;;) {
         try {
           const session = await api.session();
+          if (stopped) return state;
           state.session = session && session.state;
           setAnswering(true);
           notify();
@@ -305,9 +315,11 @@ export function createStore(options = {}) {
         } catch (err) {
           if (stopped) return state;
           state.error = err;
-          setAnswering(false);
-          // The tick below keeps the page honest; ask again in a moment.
-          await new Promise((resolve) => clock.setTimeout(resolve, TICK_MS));
+          // Only "no answer" is offline: a 421 or a 500 means the program answered. It is asked again, slowly, since
+          // asking faster will not change a refusal.
+          if (err && err.unreachable) setAnswering(false);
+          else notify();
+          await new Promise((resolve) => clock.setTimeout(resolve, err && err.unreachable ? TICK_MS : REFUSED_RETRY_MS));
           if (stopped) return state;
         }
       }

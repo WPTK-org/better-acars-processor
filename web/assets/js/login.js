@@ -16,6 +16,12 @@ export function destination(search) {
   return path === "/login" ? "/pipeline" : next;
 }
 
+/** The button's words: its action, or "Please wait" while a request is out, so a button that is off always says why. */
+export function buttonText(words, kind, busy) {
+  if (busy) return words.buttons.busy;
+  return kind === "setup" ? words.buttons.setup : words.buttons.login;
+}
+
 /** The sentence for an error, from labels.json. wait is the 429 wait in seconds. */
 export function errorText(words, err) {
   const e = words.errors;
@@ -51,6 +57,9 @@ function passwordInput(autocomplete) {
   return h("input", { type: "password", autocomplete, spellcheck: "false", autocapitalize: "none" });
 }
 
+// The program's name as the login's account name, so a password manager can save and fill the one password.
+const ACCOUNT_NAME = "better-acars-processor";
+
 async function main() {
   const root = document.getElementById("main");
   let words;
@@ -58,13 +67,23 @@ async function main() {
   try {
     words = (await loadLabels()).login;
   } catch {
+    // shortcut: the one sentence that cannot come from labels.json, because labels.json is what failed to load.
     draw(h("div", { class: "notice notice-critical", role: "alert" }, icon("alert"), h("div", null, "The page could not load its words. Reload the page.")));
     return;
   }
+  // Timers of the form being shown: a pending "ask again" and a wait's countdown. A new form or a new start cancels both.
+  let again = null;
+  let countdown = null;
+  const cancelTimers = () => {
+    if (again !== null) clearTimeout(again);
+    if (countdown !== null) clearInterval(countdown);
+    again = countdown = null;
+  };
   const next = () => destination(globalThis.location.search);
   const go = () => globalThis.location.assign(next());
 
   function showOffline(err) {
+    cancelTimers();
     const retry = h("button", { type: "button", class: "btn btn-primary", onclick: start }, words.buttons.retry);
     draw(
       h("h1", { id: "title", tabindex: "-1" }, words.title.checking),
@@ -74,12 +93,15 @@ async function main() {
   }
 
   function showBlocked() {
+    cancelTimers();
     draw(h("h1", { id: "title", tabindex: "-1" }, words.title.blocked), h("p", null, words.intro.blocked));
     document.getElementById("title").focus();
   }
 
   // The form for setup (kind "setup") or login (kind "login").
   function showForm(kind) {
+    cancelTimers();
+    announce("");
     const setup = kind === "setup";
     const code = h("input", { type: "text", autocomplete: "off", spellcheck: "false", autocapitalize: "characters", class: "mono" });
     const pw = passwordInput(setup ? "new-password" : "current-password");
@@ -90,11 +112,18 @@ async function main() {
       again: setup ? field("repeat", words.fields.repeat.label, words.fields.repeat.hint, again) : null,
     };
     const summary = h("div", { class: "login-summary", id: "summary" });
-    const button = h("button", { type: "submit", class: "btn btn-primary" }, setup ? words.buttons.setup : words.buttons.login);
-    const form = h("form", { class: "login-form", novalidate: true }, f.code, f.pw, f.again, summary, h("div", { class: "login-actions" }, button));
+    const button = h("button", { type: "submit", class: "btn btn-primary" }, buttonText(words, kind, false));
+    // Not shown and not in the tab order: it tells a password manager which account the password belongs to.
+    const account = h("input", { type: "text", class: "visually-hidden", name: "username", autocomplete: "username", value: ACCOUNT_NAME, tabindex: "-1", "aria-hidden": "true", readonly: true });
+    const form = h("form", { class: "login-form", novalidate: true }, account, f.code, f.pw, f.again, summary, h("div", { class: "login-actions" }, button));
     draw(h("h1", { id: "title", tabindex: "-1" }, setup ? words.title.setup : words.title.login), h("p", null, setup ? words.intro.setup : words.intro.login), form);
 
-    let timer = null;
+    // aria-disabled, not disabled: a disabled button drops keyboard focus to the page when it is pressed with Space.
+    const isBusy = () => button.getAttribute("aria-disabled") === "true";
+    const setBusy = (on) => {
+      if (on) button.setAttribute("aria-disabled", "true");
+      else button.removeAttribute("aria-disabled");
+    };
     const clear = () => {
       for (const box of [f.code, f.pw, f.again]) if (box) box.setError("");
       summary.replaceChildren();
@@ -117,14 +146,16 @@ async function main() {
       render();
       summary.replaceChildren(h("div", { class: "notice notice-critical" }, icon("alert"), h("div", null, line)));
       announce(text);
-      button.disabled = true;
-      timer = setInterval(() => {
+      setBusy(true);
+      if (countdown !== null) clearInterval(countdown);
+      countdown = setInterval(() => {
         left -= 1;
         if (left <= 0) {
-          clearInterval(timer);
-          timer = null;
-          button.disabled = false;
+          clearInterval(countdown);
+          countdown = null;
+          setBusy(false);
           summary.replaceChildren();
+          announce(""); // the wait is over: what was said about it is not left in the live region
           return;
         }
         render();
@@ -133,7 +164,7 @@ async function main() {
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (button.disabled) return;
+      if (isBusy()) return;
       clear();
       const password = pw.value;
       if (setup) {
@@ -144,8 +175,9 @@ async function main() {
       } else if (!password) {
         return fail(f.pw, words.errors.password_missing);
       }
-      button.disabled = true;
+      setBusy(true);
       button.setAttribute("aria-busy", "true");
+      button.textContent = buttonText(words, kind, true);
       try {
         if (setup) await api.setup(code.value.trim(), password);
         else await api.login(password);
@@ -153,7 +185,8 @@ async function main() {
         return;
       } catch (err) {
         button.removeAttribute("aria-busy");
-        button.disabled = false;
+        button.textContent = buttonText(words, kind, false);
+        setBusy(false);
         if (!(err instanceof ApiError)) return say(errorText(words, err));
         switch (err.code) {
           case "bad_code":
@@ -164,11 +197,12 @@ async function main() {
           case "wrong":
             return fail(f.pw, words.errors.wrong);
           case "already_set":
-            say(words.errors.already_set);
-            return void setTimeout(start, 2500);
           case "setup_first":
-            say(words.errors.setup_first);
-            return void setTimeout(start, 2500);
+            // The page was drawn for the other state. Say so, and draw again for the right one; no typing in between.
+            say(words.errors[err.code]);
+            setBusy(true);
+            again = setTimeout(start, 2500);
+            return;
           case "setup_blocked":
             return showBlocked();
           case "slow_down":
@@ -182,7 +216,9 @@ async function main() {
   }
 
   async function start() {
-    draw(h("h1", { id: "title", tabindex: "-1" }, words.title.checking), h("p", { class: "caption", role: "status" }, "One moment."));
+    cancelTimers();
+    announce("");
+    draw(h("h1", { id: "title", tabindex: "-1" }, words.title.checking), h("p", { class: "caption", role: "status" }, words.status.checking));
     let session;
     try {
       session = await api.session();

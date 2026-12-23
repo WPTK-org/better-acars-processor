@@ -16,8 +16,10 @@ export function plural(n, one, many) {
 export function fmtMs(ms) {
   if (ms == null) return "";
   if (ms < 1) return "<1 ms";
-  if (ms >= 1000) return (ms / 1000).toFixed(ms >= 10000 ? 0 : 1) + " s";
-  return num(Math.round(ms)) + " ms";
+  // The cut-offs sit where the rounded figure would reach the next unit: 999.5 ms is "1.0 s", 9,950 ms is "10 s".
+  if (ms < 999.5) return num(Math.round(ms)) + " ms";
+  if (ms < 9950) return (ms / 1000).toFixed(1) + " s";
+  return num(Math.round(ms / 1000)) + " s";
 }
 
 /** A span of whole seconds in plain words: "30 seconds", "5 minutes", "about 6 hours". Rounds up, never to zero. */
@@ -30,15 +32,39 @@ export function waitWords(seconds) {
   return "about " + plural(hours, "hour");
 }
 
-/** The zone name when the browser does not know it: the page falls back to UTC rather than throwing. */
+const zoneNames = new Map();
+/** The zone name when the browser does not know it: the page falls back to UTC rather than throwing. Cached per name. */
 function usableZone(zone) {
   const name = zone || "UTC";
-  try {
-    new Intl.DateTimeFormat("en-GB", { timeZone: name });
-    return name;
-  } catch {
-    return "UTC";
+  let ok = zoneNames.get(name);
+  if (ok === undefined) {
+    try {
+      new Intl.DateTimeFormat("en-GB", { timeZone: name });
+      ok = name;
+    } catch {
+      ok = "UTC";
+    }
+    zoneNames.set(name, ok);
   }
+  return ok;
+}
+
+// A table of 1,000 rows asks for 7,000 formatted parts, so each formatter is built once per zone and option set.
+const formatters = new Map();
+function formatter(kind, zone) {
+  const key = kind + "|" + zone;
+  let f = formatters.get(key);
+  if (!f) {
+    const opts = {
+      hms: { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" },
+      dm: { day: "numeric", month: "short" },
+      year: { year: "numeric" },
+      zone: { timeZoneName: "short" },
+    }[kind];
+    f = new Intl.DateTimeFormat(kind === "zone" ? "en-US" : "en-GB", { timeZone: zone, ...opts });
+    formatters.set(key, f);
+  }
+  return f;
 }
 
 /**
@@ -47,34 +73,38 @@ function usableZone(zone) {
  *   short "08:14:19 (13:14:19)"             for table cells under a header that names the zone
  *   full  "08:14:19 EST (13:14:19 UTC)"     for detail views
  *   long  "22 Dec 2026, 08:14:19 EST (13:14:19 UTC)"
- * When the zone is UTC there is one time only: "13:14:19 UTC". When the date differs between the zone and UTC the
- * UTC part carries its date: "08:14:19 (23 Dec, 01:14:19)".
+ * When the zone is UTC at that instant (UTC itself, or London in winter) there is one time only: "13:14:19 UTC".
+ * When the date differs between the zone and UTC the UTC part carries its date: "08:14:19 (23 Dec, 01:14:19)".
  */
 export function timeParts(iso, zoneName) {
   const tz = usableZone(zoneName);
-  const d = new Date(iso);
+  const d = iso == null ? new Date(NaN) : new Date(iso);
   if (Number.isNaN(d.getTime())) return null;
-  const part = (zone, opts) => new Intl.DateTimeFormat("en-GB", { timeZone: zone, ...opts }).format(d);
-  const hms = { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" };
-  const dm = { day: "numeric", month: "short" };
-  const zone = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: "short" })
-    .formatToParts(d)
-    .find((p) => p.type === "timeZoneName").value;
   const o = {
-    local: part(tz, hms),
-    zone,
-    utc: part("UTC", hms),
-    localDate: part(tz, dm),
-    utcDate: part("UTC", dm),
-    year: part(tz, { year: "numeric" }),
+    local: formatter("hms", tz).format(d),
+    zone: formatter("zone", tz).formatToParts(d).find((p) => p.type === "timeZoneName").value,
+    utc: formatter("hms", "UTC").format(d),
+    localDate: formatter("dm", tz).format(d),
+    utcDate: formatter("dm", "UTC").format(d),
+    year: formatter("year", tz).format(d),
   };
-  o.isUtc = tz === "UTC" || zone === "UTC";
+  // The zone is at offset 0 when its clock reads the same as UTC's (date and time both), whatever the label says.
+  o.isUtc = o.local === o.utc && o.localDate === o.utcDate;
   o.dateDiffers = o.localDate !== o.utcDate;
   const utcBit = (o.dateDiffers ? o.utcDate + ", " : "") + o.utc;
   o.short = o.isUtc ? o.utc : o.local + " (" + utcBit + ")";
   o.full = o.isUtc ? o.utc + " UTC" : o.local + " " + o.zone + " (" + utcBit + " UTC)";
   o.long = o.localDate + " " + o.year + ", " + o.full;
   return o;
+}
+
+/**
+ * The formatter every page uses: bapTime(iso, zone, "short" | "full" | "long"), "" for a value that is not a time.
+ * short is for table cells under a header that names the zone, full for detail views, long adds the date.
+ */
+export function bapTime(iso, zoneName, form = "full") {
+  const t = timeParts(iso, zoneName);
+  return t ? t[form] || t.full : "";
 }
 
 /** The short zone name for a column header, such as "EST", worked out at the time `iso`. */
@@ -85,5 +115,6 @@ export function zoneLabel(iso, zoneName) {
 
 /** The time as the ISO string without milliseconds, for a <time datetime> attribute. */
 export function isoZ(iso) {
-  return new Date(iso).toISOString().replace(/\.000Z$/, "Z");
+  const d = iso == null ? new Date(NaN) : new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toISOString().replace(/\.000Z$/, "Z");
 }

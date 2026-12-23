@@ -69,7 +69,8 @@ var staticFiles = sync.OnceValue(func() map[string]staticFile {
 
 // serveStatic answers one embedded file: the type, the ETag, no-cache so a
 // browser asks again each time and gets 304 while the bytes are the same.
-// A Cache-Control the edge has already set (no-store for the login page) stays.
+// A Cache-Control the edge has already set (no-store for the login page) stays,
+// and then there is no ETag.
 func serveStatic(w http.ResponseWriter, r *http.Request, name string) {
 	file, ok := staticFiles()[name]
 	if !ok {
@@ -78,9 +79,13 @@ func serveStatic(w http.ResponseWriter, r *http.Request, name string) {
 	}
 	header := w.Header()
 	header.Set("Content-Type", file.kind)
-	header.Set("ETag", file.etag)
 	if header.Get("Cache-Control") == "" {
 		header.Set("Cache-Control", "no-cache")
+	}
+	// A page the edge marked no-store carries no ETag, so a browser cannot
+	// revalidate it: ServeContent answers 304 only to an ETag it was given.
+	if header.Get("Cache-Control") != "no-store" {
+		header.Set("ETag", file.etag)
 	}
 	// ServeContent answers If-None-Match with 304 and HEAD with no body. With no
 	// modification time it adds no Last-Modified.

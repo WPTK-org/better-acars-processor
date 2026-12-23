@@ -59,9 +59,9 @@ def compare_text(copy, source, removals):
             removed.extend(a[i1:i2])
             continue
         problems.append(f"{tag} mockup lines {i1 + 1}-{i2}: {a[i1:i2]!r} -> copy {b[j1:j2]!r}")
-    for line in removals:
-        if line not in removed:
-            problems.append(f"the listed removal was not made, or was made twice: {line!r}")
+    for line in sorted(set(removals)):
+        if removed.count(line) != removals.count(line):
+            problems.append(f"the listed removal was not made, or was made twice: {line!r} ({removed.count(line)} of {removals.count(line)} made)")
     return problems, len(removed)
 
 
@@ -69,7 +69,12 @@ def sprite(kit):
     """The icon sprite as icons.svg writes it, from the first 9,000 characters of kit.js and nothing after."""
     with open(kit, encoding="utf-8") as f:
         head = f.read(9000)
-    symbols = re.findall(r"S\(\"([a-z-]+)\", ('.*?')\),\n", head)
+    matches = list(re.finditer(r"S\(\"([a-z-]+)\", ('.*?')\),\n", head))
+    symbols = [(m.group(1), m.group(2)) for m in matches]
+    # A symbol that starts after the last one read (or is cut by the 9,000-character limit) would be missing from icons.svg.
+    rest = head[matches[-1].end():] if matches else head
+    if not matches or 'S("' in rest:
+        sys.exit("kit.js: the icon sprite is not complete within the first 9,000 characters (symbols read: %d)" % len(matches))
     body = [f'  <symbol id="i-{name}" viewBox="0 0 16 16">{text[1:-1]}</symbol>' for name, text in symbols]
     return "\n".join(['<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true">', *body, "</svg>"]) + "\n", len(symbols)
 

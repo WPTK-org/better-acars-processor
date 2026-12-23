@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ApiError } from "../assets/js/api.js";
 import {
-  LOADING_AFTER_MS, NO_RESTART_MS, STREAM_LOST_MS, conditions, createStore, fill, loadLabels, sourceDown, sourceLabel, sourceUp, sourceWords, topStatus,
+  LOADING_AFTER_MS, NO_RESTART_MS, REFUSED_RETRY_MS, STREAM_LOST_MS, conditions, createStore, fill, loadLabels, sourceDown, sourceLabel, sourceUp, sourceWords, topStatus,
 } from "../assets/js/store.js";
 
 // ---------- Test doubles ----------
@@ -167,7 +167,20 @@ test("no answer for 30 s after the Restarting stage began is 'did not come back'
   const soon = { ...state, now: () => Date.parse("2026-12-22T12:59:20Z") };
   assert.equal(conditions(soon).norestart, false);
   assert.ok(NO_RESTART_MS === 30000);
+  // The boundary: more than 30 s, not 30 s.
+  const at = (ms) => conditions({ ...state, now: () => Date.parse("2026-12-22T12:59:00Z") + ms }).norestart;
+  assert.equal(at(29999), false);
+  assert.equal(at(30000), false);
+  assert.equal(at(30001), true);
   assert.equal(topStatus(base({ status: statusOf({ apply }) })).kind, "restarting");
+});
+
+test("a process that goes quiet before the Restarting stage never began to restart", () => {
+  for (const stage of [1, 2, 3]) {
+    const apply = { state: "running", stage, stageStartedAt: "2026-12-22T12:55:00Z" };
+    const state = base({ answering: false, status: statusOf({ apply }) });
+    assert.equal(conditions(state).norestart, false, "stage " + stage);
+  }
 });
 
 test("the top bar says Restarting while the Run stops or starts, and Not running when it failed", () => {
@@ -306,12 +319,118 @@ test("while the program is gone the page keeps asking, and notices its return", 
   await t.clock.advance(2000);
   await t.clock.advance(2000);
   assert.equal(t.store.state.answering, false);
+  assert.equal(t.calls.status, 4, "one at start, one when the stream broke, one each 2 s");
   await t.clock.advance(2000);
-  // The status answers again, but the stream was lost long ago: still offline until it reopens.
-  assert.ok(t.calls.status >= 4);
+  assert.equal(t.calls.status, 5);
+  // The loss is 6 s old, under the limit of 10 s: the status answering is enough.
+  assert.equal(t.store.state.answering, true);
+  assert.equal(conditions(t.store.state).offline, false);
+  t.store.stop();
+});
+
+test("a stream lost for more than 10 s keeps the page offline until the stream opens, whatever the status says", async () => {
+  const t = setup({ answers: [statusOf(), unreachable(), unreachable(), unreachable(), unreachable(), unreachable(), statusOf()] });
+  await t.store.start();
+  t.bus.handlers.error();
+  await flush();
+  await t.clock.advance(STREAM_LOST_MS + 2000);
+  assert.equal(t.store.state.answering, false);
+  assert.ok(t.calls.status >= 6, "the status answered by now");
+  await t.clock.advance(2000);
+  assert.equal(t.store.state.status.version, "3.0.0");
+  assert.equal(t.store.state.answering, false, "the stream was lost more than 10 s ago and has not opened");
   t.bus.handlers.open();
   assert.equal(t.store.state.answering, true);
   t.store.stop();
+});
+
+test("a status fetch that began before a stream status does not overwrite it", async () => {
+  let release;
+  const slow = () => new Promise((resolve) => (release = () => resolve(statusOf({ version: "old" }))));
+  const t = setup({ answers: [statusOf(), slow] });
+  await t.store.start();
+  const fetching = t.store.refreshStatus();
+  await flush();
+  t.bus.handlers.status(statusOf({ version: "new" }));
+  release();
+  await fetching;
+  assert.equal(t.store.state.status.version, "new", "the slower, older answer is dropped");
+  assert.equal(t.store.state.answering, true);
+  // A fetch that begins after the stream status is applied as usual.
+  t.answers.splice(0, 1, statusOf({ version: "later" }));
+  await t.store.refreshStatus();
+  assert.equal(t.store.state.status.version, "later");
+  t.store.stop();
+});
+
+test("the time of the last good status is kept, and does not move while the program is gone", async () => {
+  const t = setup({ answers: [statusOf(), unreachable()] });
+  assert.equal(t.store.state.knownAt, null);
+  await t.store.start();
+  assert.equal(t.store.state.knownAt, "2026-12-22T13:00:00.000Z");
+  t.bus.handlers.error();
+  await flush();
+  await t.clock.advance(6000);
+  assert.equal(t.store.state.answering, false);
+  assert.equal(t.store.state.knownAt, "2026-12-22T13:00:00.000Z");
+  t.store.stop();
+});
+
+test("stop during the wait to ask again leaves nothing running: no call, no stream", async () => {
+  const t = setup({ session: unreachable() });
+  const started = t.store.start();
+  await flush();
+  const asked = t.calls.session;
+  t.store.stop();
+  t.api.session = async () => {
+    t.calls.session++;
+    return { state: "in" };
+  };
+  await t.clock.advance(60000);
+  await started;
+  assert.equal(t.calls.session, asked);
+  assert.equal(t.calls.status, 0);
+  assert.equal(t.bus.opens, 0);
+});
+
+test("a second start opens no second stream and asks nothing more", async () => {
+  const t = setup();
+  await t.store.start();
+  await t.store.start();
+  assert.equal(t.bus.opens, 1);
+  assert.equal(t.calls.session, 1);
+  t.store.stop();
+});
+
+test("a 401 from the status is an answer: the page is not offline", async () => {
+  const t = setup({ answers: [statusOf(), new ApiError(401, "login", "You are not logged in.")] });
+  await t.store.start();
+  await t.store.refreshStatus();
+  assert.equal(t.store.state.answering, true);
+  assert.equal(t.store.state.error.status, 401);
+  t.store.stop();
+});
+
+test("an answer other than 'unreachable' from the session is not 'program not answering', and is asked again slowly", async () => {
+  const t = setup({ session: new ApiError(421, "host", "This name is not allowed.") });
+  const started = t.store.start();
+  await flush();
+  assert.equal(t.store.state.answering, true);
+  assert.equal(conditions(t.store.state).offline, false);
+  assert.equal(t.store.state.error.status, 421);
+  await t.clock.advance(2000);
+  assert.equal(t.calls.session, 1, "not every 2 s");
+  t.api.session = async () => ({ state: "in" });
+  await t.clock.advance(REFUSED_RETRY_MS);
+  await started;
+  assert.equal(t.store.state.session, "in");
+  t.store.stop();
+});
+
+test("before the first answer the top bar says Loading; with no answer it says offline", () => {
+  assert.equal(topStatus(base({ status: null })).kind, "loading");
+  assert.equal(topStatus(base({ status: null, answering: false })).kind, "offline");
+  assert.equal(topStatus(base({ status: statusOf(), answering: false })).kind, "offline");
 });
 
 test("resync fetches the status again and tells the page to fetch what it shows", async () => {
@@ -377,13 +496,17 @@ test("fill puts values into a sentence and leaves unknown holes alone", () => {
   assert.equal(fill("{a} and {b}", { a: 1 }), "1 and {b}");
 });
 
-test("labels are fetched once, and a failure is tried again", async () => {
+// The words are cached for the life of the module, so this one test goes through failure, success and the cache in order.
+test("labels: a failed fetch is tried again, then they are fetched once", async () => {
   let n = 0;
-  const ok = async () => {
+  const flaky = async () => {
     n++;
-    return { ok: true, json: async () => ({ version: 1 }) };
+    if (n === 1) return { ok: false, status: 503, json: async () => ({}) };
+    return { ok: true, json: async () => ({ version: 2 }) };
   };
-  assert.deepEqual(await loadLabels(ok), { version: 1 });
-  assert.deepEqual(await loadLabels(ok), { version: 1 });
-  assert.equal(n, 1);
+  await assert.rejects(loadLabels(flaky), /labels 503/);
+  assert.deepEqual(await loadLabels(flaky), { version: 2 });
+  assert.equal(n, 2, "the second call fetched again");
+  assert.deepEqual(await loadLabels(flaky), { version: 2 });
+  assert.equal(n, 2, "and the third came from the cache");
 });

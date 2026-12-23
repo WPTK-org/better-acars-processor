@@ -13,4 +13,5 @@ Dockerfile text eol=lf
 # turn its line endings into CRLF.
 /decoder/** text eol=lf
 /web/** text eol=lf
+# This line comes after /web/** and wins for the fonts, which are binary.
 *.woff2 binary

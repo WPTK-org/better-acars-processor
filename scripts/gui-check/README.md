@@ -28,14 +28,25 @@ Checks every page gets (`Harness.audit`):
 
 - no console error or warning, no content security policy violation, no dialog, nothing loaded from another site
 - text with markup in it (the config's source tag, the made-up messages) is shown as text, so no injected element exists
-- no sideways scrolling, enough contrast (WCAG 2.x, measured in the page), targets of 24 px (44 px on a phone)
+- no sideways scrolling, enough contrast (WCAG 2.x, measured in the page), targets of 24 px (44 px on a phone), in width and in height (the skip link is the one exception: it is off screen until it has focus)
 - no option name of the schema in the rendered text, `Ground station` and never `Tower`
 - the made-up secret of the config (`MADE-UP-SECRET-TOKEN`) in no page, script, style or answer the page loaded
 
 Checks of the login page: setup with the code, each mistake in words, `next` followed only inside the site
 (`//evil.example` and `https://evil.example` go to `/pipeline`), already signed in, the wait after too many tries, the
-blocked state. Check of the shell: top bar, navigation, sources words, the place for the draft bar, 320 px and 200% zoom,
-the keyboard. Last, the program is stopped and the page must say it is not answering within 10 seconds.
+blocked state. Check of the shell: top bar, navigation, sources words, the place for the draft bar, the total on the
+Sources heading row at every width, 320 px and 200% zoom, the keyboard. Last, the program is stopped and the page must
+say it is not answering within 10 seconds, show no state mark and the caption "Last known", keep keyboard focus on "Try
+now" and an open "Dropped at intake" open while the store tries again, and the program is started again: its sessions
+are in memory, so the page goes to the login, and after the login the marks are back.
+
+Not checked yet: Replay, Messages and Settings have only their shell, so there is no check for them, and the made-up
+messages with markup in their text (`XSS_TEXTS`) are received by the program but drawn on no page until the Messages
+page arrives. Each of those page pull requests adds its `check_<page>` and a line here.
+
+A check that cannot run is a failed check, never a silent pass: a page whose login made no session is reported as "not
+run", a colour the contrast measure cannot read fails it (it reports the element), and every wait that must succeed
+is a recorded check, not an exception that ends the function.
 
 ### Adding a page
 

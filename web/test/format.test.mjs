@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fmtMs, isoZ, num, plural, timeParts, waitWords, zoneLabel } from "../assets/js/format.js";
+import { bapTime, fmtMs, isoZ, num, plural, timeParts, waitWords, zoneLabel } from "../assets/js/format.js";
 
 const WINTER = "2026-12-22T13:14:19Z";
 
@@ -23,6 +23,15 @@ test("durations", () => {
   assert.equal(fmtMs(240.4), "240 ms");
   assert.equal(fmtMs(1500), "1.5 s");
   assert.equal(fmtMs(12000), "12 s");
+});
+
+test("a duration is rounded first, so a unit never shows its own limit", () => {
+  assert.equal(fmtMs(999.4), "999 ms");
+  assert.equal(fmtMs(999.6), "1.0 s");
+  assert.equal(fmtMs(999.5), "1.0 s");
+  assert.equal(fmtMs(9949), "9.9 s");
+  assert.equal(fmtMs(9999.96), "10 s");
+  assert.equal(fmtMs(9950), "10 s");
 });
 
 test("waits are said in plain words and never round down to nothing", () => {
@@ -93,4 +102,48 @@ test("the zone label for a column head", () => {
 test("isoZ drops zero milliseconds only", () => {
   assert.equal(isoZ("2026-12-22T13:14:19.000Z"), "2026-12-22T13:14:19Z");
   assert.equal(isoZ("2026-12-22T13:14:19.250Z"), "2026-12-22T13:14:19.250Z");
+});
+
+test("isoZ gives nothing for a value that is not a time, as timeParts does", () => {
+  assert.equal(isoZ(""), "");
+  assert.equal(isoZ(undefined), "");
+  assert.equal(isoZ(null), "");
+  assert.equal(isoZ("garbage"), "");
+  assert.equal(timeParts(null, "UTC"), null);
+});
+
+test("bapTime is the plan's formatter: short, full and long, and nothing for a bad time", () => {
+  assert.equal(bapTime(WINTER, "America/New_York", "short"), "08:14:19 (13:14:19)");
+  assert.equal(bapTime(WINTER, "America/New_York", "full"), "08:14:19 EST (13:14:19 UTC)");
+  assert.equal(bapTime(WINTER, "America/New_York", "long"), "22 Dec 2026, 08:14:19 EST (13:14:19 UTC)");
+  assert.equal(bapTime(WINTER, "America/New_York"), "08:14:19 EST (13:14:19 UTC)");
+  assert.equal(bapTime("", "UTC", "short"), "");
+  assert.equal(bapTime(undefined, "UTC"), "");
+});
+
+test("a zone at offset 0 shows one time, and a zone ahead of UTC shows both", () => {
+  // London in winter is GMT: the same clock as UTC, so the time is not written twice.
+  const london = timeParts(WINTER, "Europe/London");
+  assert.equal(london.isUtc, true);
+  assert.equal(london.full, "13:14:19 UTC");
+  // London in summer is one hour ahead.
+  const bst = timeParts("2026-07-04T16:00:00Z", "Europe/London");
+  assert.equal(bst.isUtc, false);
+  assert.equal(bst.short, "17:00:00 (16:00:00)");
+  // Berlin's label is "GMT+1": the label is kept, and the UTC time is in brackets.
+  const berlin = timeParts(WINTER, "Europe/Berlin");
+  assert.equal(berlin.isUtc, false);
+  assert.equal(berlin.full, "14:14:19 " + berlin.zone + " (13:14:19 UTC)");
+  assert.match(berlin.zone, /^(GMT\+1|CET)$/);
+});
+
+test("the offset changes on the day the clocks change", () => {
+  // New York, 2026-11-01: the clocks go back at 06:00 UTC.
+  assert.equal(timeParts("2026-11-01T05:59:59Z", "America/New_York").zone, "EDT");
+  assert.equal(timeParts("2026-11-01T06:00:00Z", "America/New_York").zone, "EST");
+  assert.equal(timeParts("2026-11-01T05:59:59Z", "America/New_York").short, "01:59:59 (05:59:59)");
+  assert.equal(timeParts("2026-11-01T06:00:00Z", "America/New_York").short, "01:00:00 (06:00:00)");
+  // London, 2026-10-25: BST ends at 01:00 UTC, and the zone is UTC from then.
+  assert.equal(timeParts("2026-10-25T00:59:59Z", "Europe/London").isUtc, false);
+  assert.equal(timeParts("2026-10-25T01:00:00Z", "Europe/London").isUtc, true);
 });
