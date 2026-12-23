@@ -123,8 +123,8 @@ after `DA` or `AA` in a flight plan, after words such as `ORIGIN`, `FROM` or
 `DEST`, after `DIVERTING TO`, in the destination field of a `POSN` position
 report or a `PRG/.../DT` progress report, or as the route pair of an automatic
 report, in its first three lines (`KATLKDAB`, `KATLKDAB215` or `,KATL,KDAB,`,
-or `KATL KDAB` and `KATL/KDAB` on a line with a number in it; both codes, in
-that order).
+or `KATL KDAB` and `KATL/KDAB` as the common headers write them, such as
+`TRP KATL KDAB 8 8` or `0535/20 KATL/KDAB .N123`; both codes, in that order).
 A lone airport in a message header or address, a ground station or a possible
 diversion is left out: it need not be an end of this flight. A time with seconds counts only in the arrival
 field of those two reports, since elsewhere it looks like a day and time.
