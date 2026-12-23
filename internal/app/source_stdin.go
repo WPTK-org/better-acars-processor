@@ -17,7 +17,7 @@ func SubscribeToStandardIn(q *MessageQueue) {
 // ReadStdin reads JSON lines until the input ends. The program keeps running
 // so queued messages are still processed.
 func ReadStdin(r io.Reader, q *MessageQueue) {
-	err := ReadLines("stdin", r, func(line []byte) { Ingest("stdin", "", line, q, q.AddWait) })
+	err := ReadLines(stdinSource, r, func(line []byte) { Ingest(stdinSource, "", line, q, q.AddWait) })
 	if err != nil {
 		log.Error(core.Attention("error reading from stdin: %v", err))
 	}

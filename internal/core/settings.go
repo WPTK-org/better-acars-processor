@@ -33,6 +33,8 @@ type ACARSProcessorSettings struct {
 	LLM LLMSettings `json:",omitempty"`
 	// Health check, metrics and recent messages over HTTP.
 	HTTPServer HTTPServerConfig `json:",omitempty"`
+	// Keep the raw lines the program receives, for replay.
+	Recording RecordingSettings `json:",omitempty"`
 	// Refuse HTTP calls to private, loopback and link-local addresses, except those in AllowedPrivateAddresses. Off by default, so webhooks and tar1090 on your own network work.
 	BlockPrivateAddresses bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Host names, IP addresses or ranges (192.168.1.0/24) that may be called when BlockPrivateAddresses is on.
@@ -118,6 +120,12 @@ func (vc VDLM2ConnectionConfig) GetDefaultFields() (s []string) {
 }
 
 var Dialer = net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+
+// RecordingSettings is the recording of raw lines.
+type RecordingSettings struct {
+	// How many megabytes of raw lines to keep in the recording folder, beside the config file, for replay. The oldest are deleted above this. 0 is off, and nothing is recorded. Lines are real radio traffic, readable by the account that runs the program only. Recording pauses while the disk has less than 1 GiB free.
+	KeepMegabytes int `json:",omitempty" jsonschema:"default=0,minimum=0,maximum=2000" default:"0"`
+}
 
 // HTTPServerConfig is the server for health, metrics and recent messages.
 type HTTPServerConfig struct {
