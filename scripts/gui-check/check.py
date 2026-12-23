@@ -4065,8 +4065,11 @@ def check_source_connecting(h):
     and waits for "connected"."""
     area = "api"
     port = free_port()
-    text = CONFIG.read_text(encoding="utf-8")
-    text = re.sub(r"(ACARS:\n\s+Transport: )udp-listen(\n\s+Host: 127.0.0.1\n\s+Port: )5550", rf"\g<1>tcp\g<2>{port}", text, count=1)
+    # One source only. The made-up config's other sources are really up or down, and the bar draws their words and
+    # marks beside this one's: a source that is really not connected would be taken for this one's alert.
+    text = EMPTY_CONFIG.replace("Transport: udp-listen", "Transport: tcp").replace("Port: 5550 # swapped by check.py", f"Port: {port}")
+    if f"Port: {port}" not in text or "Transport: tcp" not in text:
+        raise RuntimeError("the made-up empty config no longer reads as this check expects")
     windows = sys.platform == "win32"
     other = None
     held = []
