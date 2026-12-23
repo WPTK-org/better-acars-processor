@@ -64,24 +64,25 @@ func ResolveListen(flagValue, envValue, fileValue string) (string, error) {
 }
 
 // ResolveProfilePort is the port of the profiler, 0 for off: the first of the
-// flag, the variable and the file's ProfilingPort that is not 0.
-func ResolveProfilePort(flagValue int, envValue string, fileValue int) (int, error) {
+// flag, the variable and the file's ProfilingPort that is not 0. asked is true
+// when the flag or the variable gave it: only they may stop the start over it.
+func ResolveProfilePort(flagValue int, envValue string, fileValue int) (port int, asked bool, err error) {
 	if flagValue < 0 || flagValue > 65535 {
-		return 0, fmt.Errorf("-profile-port %d is not from 0 to 65535", flagValue)
+		return 0, false, fmt.Errorf("-profile-port %d is not from 0 to 65535", flagValue)
 	}
 	if flagValue != 0 {
-		return flagValue, nil
+		return flagValue, true, nil
 	}
 	if envValue = strings.TrimSpace(envValue); envValue != "" {
 		port, err := strconv.Atoi(envValue)
 		if err != nil || port < 0 || port > 65535 {
-			return 0, errors.New(ProfilePortEnv + " is not a port from 0 to 65535")
+			return 0, false, errors.New(ProfilePortEnv + " is not a port from 0 to 65535")
 		}
 		if port != 0 {
-			return port, nil
+			return port, true, nil
 		}
 	}
-	return fileValue, nil
+	return fileValue, false, nil
 }
 
 func Usage() {

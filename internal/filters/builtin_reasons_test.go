@@ -35,8 +35,9 @@ func TestBuiltinReasonNamesFilteringOption(t *testing.T) {
 }
 
 // No detail names an option or carries a marker, for any condition, and the
-// conditions are really run: the test fails on one that panics or errors, and
-// on too few that gave a detail.
+// conditions are really run: the test fails on one that panics or gives an
+// error it is not allowed, on one that no message makes filter, and on too few
+// that gave a detail.
 func TestBuiltinDetailsArePlain(t *testing.T) {
 	forbidden := []string{"BuiltinFilter", "_INVERTED_", "INVERTED"}
 	for name := range filters.BuiltinFilterFunctions {
@@ -54,6 +55,12 @@ func TestBuiltinDetailsArePlain(t *testing.T) {
 			"WatchlistAnnotator.Hit": false, "WatchlistAnnotator.Category": "Zzz",
 		},
 	}
+	// Each of these makes the conditions that drop on the opposite filter.
+	messages = append(messages, core.APMessage{
+		p + "MessageText": "\ufffd\ufffd made up", p + "Label": "x", p + "FlightNumber": "X", p + "StationId": "X", p + "TailCode": "X",
+		p + "From": "Ground station", p + "AircraftDistanceNm": 1.0, p + "AircraftDistanceMi": 1.0, p + "SignalLeveldB": 5.0,
+		p + "LLMProcessedNumber": int64(1), "ACARSMessage.ASSStatus": "y", "ACARSMessage.More": false,
+	})
 	// PreviousMessageSimilarity reads the saved messages.
 	testutil.NewTestDB(t)
 	testutil.CompiledPattern(t, "x")
@@ -61,19 +68,26 @@ func TestBuiltinDetailsArePlain(t *testing.T) {
 	for name, fn := range filters.BuiltinFilterFunctions {
 		f := filters.BuiltinFilter{}
 		set(reflect.ValueOf(&f).Elem().FieldByName(name))
+		if value, ok := setTo[name]; ok {
+			reflect.ValueOf(&f).Elem().FieldByName(name).Set(reflect.ValueOf(value))
+		}
 		var gave, checked bool
 		for i, m := range messages {
-			detail, err := call(t, name, fn, f, m)
+			filtered, detail, err := call(t, name, fn, f, m)
 			if err != nil {
 				// A message without what the condition reads is not one it can check.
-				if !expectedError(err) {
-					t.Errorf("%s, message %d: %v", name, i, err)
+				if !expectedError(name, err) {
+					t.Errorf("%s, message %d: unexpected error: %v", name, i, err)
 				}
 				continue
 			}
-			checked = true
-			if detail != "" {
-				gave = true
+			// A condition is reached when a message makes it filter: only then
+			// does its detail have its say.
+			if filtered {
+				checked = true
+				if detail != "" {
+					gave = true
+				}
 			}
 			for _, word := range forbidden {
 				if strings.Contains(detail, word) {
@@ -98,9 +112,9 @@ func TestBuiltinDetailsArePlain(t *testing.T) {
 		t.Errorf("%d conditions are set in a BuiltinFilter, %d have a function", len(conditions), len(filters.BuiltinFilterFunctions))
 	}
 	reached := len(filters.BuiltinFilterFunctions) - len(never)
-	t.Logf("%d of %d conditions reached, %d named in unreachable", reached, len(conditions), len(unreachable))
+	t.Logf("%d of %d conditions reached (some message made them filter), %d named in unreachable", reached, len(conditions), len(unreachable))
 	if want := len(conditions) - len(unreachable); reached != want {
-		t.Errorf("%d conditions reached, want %d: %v could not be run", reached, want, never)
+		t.Errorf("%d conditions reached (filtered a message), want %d: %v never filtered one", reached, want, never)
 	}
 	if want := []string{"DictionaryPhraseLengthMinimum", "Fields"}; !slices.Equal(gives, want) {
 		t.Errorf("conditions with a detail: %v", gives)
@@ -110,22 +124,52 @@ func TestBuiltinDetailsArePlain(t *testing.T) {
 	}
 }
 
-// expectedError is what a condition says when the message lacks what it reads,
-// or what the test did not set up.
-func expectedError(err error) bool {
-	if errors.Is(err, core.ErrNoData) {
-		return true
-	}
-	for _, text := range []string{"was not compiled", "was not set up", "unknown name"} {
-		if strings.Contains(err.Error(), text) {
+// allowedErrors is what each condition may say, on a message without what it
+// reads or on what the test did not set up. A condition not listed may not fail.
+var allowedErrors = map[string][]string{
+	"ASSStatus":                 {noData},
+	"AboveDistanceMi":           {noData},
+	"AboveDistanceNm":           {noData},
+	"AboveSignaldB":             {noData},
+	"BelowDistanceMi":           {noData},
+	"BelowDistanceNm":           {noData},
+	"BelowSignaldB":             {noData},
+	"EmergencyStatus":           {noData},
+	"Emergency":                 {noData},
+	"Frequency":                 {noData},
+	"FromAircraft":              {noData},
+	"FromGroundStation":         {noData},
+	"Interesting":               {noData},
+	"Kinds":                     {noData},
+	"LLMProcessedNumberAbove":   {noData},
+	"LLMProcessedNumberBelow":   {noData},
+	"MaxAgeSeconds":             {noData},
+	"MaximumDecodeErrors":       {noData},
+	"Military":                  {noData},
+	"More":                      {noData},
+	"PreviousMessageSimilarity": {noData},
+	"Squawks":                   {noData},
+	"WatchlistCategories":       {noData},
+	"WatchlistHit":              {noData},
+	"DuplicateWindowSeconds":    {noData, "was not set up"},
+	"Expression":                {"unknown name"},
+}
+
+// expectedError tells whether the condition may give err.
+func expectedError(name string, err error) bool {
+	for _, text := range allowedErrors[name] {
+		if text == noData && errors.Is(err, core.ErrNoData) || text != noData && strings.Contains(err.Error(), text) {
 			return true
 		}
 	}
 	return false
 }
 
+// noData stands in allowedErrors for core.ErrNoData.
+const noData = "<no data>"
+
 // call runs a condition. A panic fails the test; an error is returned.
-func call(t *testing.T, name string, fn func(filters.BuiltinFilter, core.APMessage) (bool, string, error), f filters.BuiltinFilter, m core.APMessage) (detail string, err error) {
+func call(t *testing.T, name string, fn func(filters.BuiltinFilter, core.APMessage) (bool, string, error), f filters.BuiltinFilter, m core.APMessage) (filtered bool, detail string, err error) {
 	t.Helper()
 	defer func() {
 		if r := recover(); r != nil {
@@ -133,8 +177,8 @@ func call(t *testing.T, name string, fn func(filters.BuiltinFilter, core.APMessa
 			err = fmt.Errorf("panic")
 		}
 	}()
-	_, detail, err = fn(f, m)
-	return detail, err
+	filtered, detail, err = fn(f, m)
+	return filtered, detail, err
 }
 
 // set gives a field some value that is not zero.
@@ -207,10 +251,15 @@ func TestInvertResultRow(t *testing.T) {
 	}
 }
 
+// setTo is the value of a condition where the one that set gives would never
+// make it filter.
+var setTo = map[string]any{"MaximumGarbledShare": 0.1, "AboveDistanceNm": 100.0, "AboveDistanceMi": 100.0}
+
 // unreachable are the conditions this test cannot run, and why.
 var unreachable = map[string]string{
-	"DuplicateWindowSeconds": "it remembers messages in memory that only a loaded filter sets up",
-	"Expression":             "its program is compiled when the config is loaded",
+	"DuplicateWindowSeconds":    "it remembers messages in memory that only a loaded filter sets up",
+	"Expression":                "its program is compiled when the config is loaded",
+	"PreviousMessageSimilarity": "it compares with saved messages, and the test saves none",
 }
 
 // builtinConditions are the names of the checks of a BuiltinFilter that are not

@@ -376,17 +376,19 @@ func TestProfilePortStartOnly(t *testing.T) {
 		env        string
 		file, want int
 		bad        bool
+		asked      bool
 	}{
-		{0, "", 0, 0, false},
-		{0, "", 7000, 7000, false},
-		{0, "7001", 7000, 7001, false},
-		{7002, "7001", 7000, 7002, false},
-		{0, "x", 0, 0, true},
-		{70000, "", 0, 0, true},
+		{0, "", 0, 0, false, false},
+		{0, "", 7000, 7000, false, false},
+		{0, "0", 7000, 7000, false, false},
+		{0, "7001", 7000, 7001, false, true},
+		{7002, "7001", 7000, 7002, false, true},
+		{0, "x", 0, 0, true, false},
+		{70000, "", 0, 0, true, false},
 	} {
-		got, err := app.ResolveProfilePort(c.flag, c.env, c.file)
-		if got != c.want || (err != nil) != c.bad {
-			t.Errorf("%+v: %d, %v", c, got, err)
+		got, asked, err := app.ResolveProfilePort(c.flag, c.env, c.file)
+		if got != c.want || (err != nil) != c.bad || asked != (c.asked && !c.bad) {
+			t.Errorf("%+v: %d, asked %t, %v", c, got, asked, err)
 		}
 	}
 
