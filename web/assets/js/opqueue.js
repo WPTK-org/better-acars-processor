@@ -1,0 +1,513 @@
+// What goes to the program, and when. No page and no document in here, so a test can run every rule.
+//
+// A change is one or more ops on the draft. The writer keeps the ops that wait, sends them one request at a time in the
+// order they were made, and merges quick changes of one setting into one op. Each op that belongs to a step carries that
+// step's id, and the step's number in the list is worked out again just before the request, so an op never lands on
+// another step after a move, a delete or a draft that changed under the page.
+//
+// The rules, each with a test in web/test/opqueue.test.mjs:
+//   order           ops are sent in the order they were made; a change to a setting is merged into an earlier change of
+//                   the same setting only when no other kind of op was queued in between
+//   one at a time   a request starts when the one before it has been answered; its answer's draft is the next request's rev
+//   not answering   the program does not answer: nothing is dropped, the ops wait for "Apply again"
+//   conflict (rev)  the draft changed elsewhere: the page takes the new draft, the refused ops wait for "Apply again"
+//   busy            the program is applying: the same
+//   readonly        the program cannot change its config: nothing is queued, the page says so; a batch it refuses so waits
+//                   for "Apply again" with the sentence
+//   the page breaks the request's own callbacks (onDraft, onWritten) run apart from the request: a drawing error after a
+//                   write that went through is logged and never makes the write look failed
+//   no index        a refusal that names no op is the whole request's: every change in it is kept for "Apply again"
+//   refusal         an op the program refuses (op, outside_folder, reference) is shown under its setting, the typed text
+//                   stays, and the other ops of the request go out again
+//   held            a change to where an object sends, while it keeps a secret, waits until the secret is entered again;
+//                   a hold belongs to its step (heldPaths), survives a redraw of the editor and a move of the step, is
+//                   dropped with its step (delete, revert, a draft that no longer has it) and stops no draft event
+
+import { ApiError } from "./api.js";
+import { becauseOf } from "./format.js";
+
+export const FLUSH_MS = 400;
+
+const pathKey = (p) => JSON.stringify(p);
+const isValueOp = (op) => (op.op === "set" || op.op === "unset") && Array.isArray(op.path);
+const isStepPath = (op) => Array.isArray(op.path) && op.path[0] === "Steps" && typeof op.path[1] === "number";
+const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+
+/** Does the op address a step by its number in the list? Then it carries the step's id. */
+export function addressesStep(op) {
+  return isStepPath(op) || op.op === "moveStep" || op.op === "deleteStep" || op.op === "setStepYAML";
+}
+
+/** The step an op is about, in the list `order` (ids, null for a step whose id is not known), or -1. */
+function placeOf(order, id, view) {
+  let i = order.indexOf(id);
+  if (i < 0 && view && view.byRunningId && view.byRunningId[id]) i = order.indexOf(view.byRunningId[id].id);
+  return i;
+}
+
+function withPlace(op, i) {
+  if (isStepPath(op)) return { ...op, path: ["Steps", i, ...op.path.slice(2)] };
+  if (op.op === "moveStep") return { ...op, from: i, to: op.to - op.from + i };
+  if (op.op === "deleteStep" || op.op === "setStepYAML") return { ...op, index: i };
+  return op;
+}
+
+/**
+ * The ops of entries ({ op, step }) as the program must get them now: every step's number is looked up in view.steps (the
+ * draft as the page has it) and followed through the moves, inserts and deletes earlier in the same request. An op whose
+ * step is gone is left out. Returns { ops, from (index in entries of each op), skipped }.
+ */
+export function resolveBatch(entries, view) {
+  let order = view.steps.map((s) => s.id);
+  let blind = false; // a revertStep may put steps anywhere: after one, the numbers the page gave are all there is
+  const ops = [];
+  const from = [];
+  let skipped = 0;
+  entries.forEach((e, n) => {
+    let op = e.op;
+    if (e.step && !blind && addressesStep(op)) {
+      const i = placeOf(order, e.step, view);
+      if (i < 0) {
+        skipped++;
+        return;
+      }
+      op = withPlace(op, i);
+    }
+    if (op.op === "moveStep") {
+      const [x] = order.splice(clamp(op.from, 0, order.length - 1), 1);
+      order.splice(clamp(op.to, 0, order.length), 0, x);
+      op = { ...op, to: clamp(op.to, 0, Math.max(0, order.length - 1)) };
+    } else if (op.op === "deleteStep") order.splice(op.index, 1);
+    else if (op.op === "insertStep") order.splice(clamp(op.index, 0, order.length), 0, null);
+    else if (op.op === "revertStep") blind = true;
+    ops.push(op);
+    from.push(n);
+  });
+  return { ops, from, skipped };
+}
+
+/**
+ * The writer. d:
+ *   api(rev, ops, opts)      sends the request, answers { draft } or throws ApiError (opts.keepalive: the page is closing)
+ *   rev()                    the draft's rev (the running config's when there is no draft)
+ *   view()                   the steps as the page has them (model.stepsView)
+ *   offline(), readonly()    the program is not answering; the reason it cannot write ("" when it can)
+ *   onDraft(draft)           the page takes this draft (null: none)
+ *   reload()                 the page reads the config again
+ *   onWritten(ops)           a request went through
+ *   onChange()               busy, the notice or the held state changed
+ *   fieldError(stepId, path, message)   a refused op's sentence, to show under its setting
+ *   yamlError(stepId, { line, message })
+ *   hold(paths, on, stepId)  show or take away "Enter this again" on the settings of a held change (the page shows it
+ *                            when it draws that step, from heldPaths)
+ *   say(key, vars)           a sentence from labels.json (notAnswering, readonly, busy, saveFailed, stepGone, reference,
+ *                            secretAgain, othersNotSaved)
+ *   revconflict()            { title, text } of the revision conflict notice
+ *   onConflict()             after a revision conflict: the page draws the new draft (what was typed is shown again from unsent)
+ *   demandable(paths, stepId)  the paths of a secret_needed answer that the page can demand again
+ *   log(err)                 a callback that threw (default console.error)
+ *   refreshStatus()          asks the program for its status again
+ *   timers { set, clear }    for a test
+ */
+export function createWriter(d) {
+  const timers = d.timers || { set: (f, ms) => setTimeout(f, ms), clear: (t) => clearTimeout(t) };
+  let pending = []; // [{ op, step }]
+  let chain = Promise.resolve(true);
+  let timer = null;
+  let busy = 0;
+  let flying = []; // the entries of the request that is on its way: not in the draft until its answer is in
+  let refused = []; // entries that did not go out and can go out again
+  let failure = null; // { title?, text, reapply? }
+  const holds = new Map(); // step id ("" for none) -> { step, entries: Map(key -> entry), needed: Map(key -> path inside the step) }
+
+  // Every call into the page runs apart: a drawing error is logged, and never refuses, retries or ends a request.
+  const report = (err) => (d.log || ((e) => console.error(e)))(err);
+  const call = (fn, ...args) => {
+    try {
+      return fn ? fn.apply(d, args) : undefined;
+    } catch (err) {
+      report(err);
+      return undefined;
+    }
+  };
+  const callAsync = async (fn, ...args) => {
+    try {
+      return fn ? await fn.apply(d, args) : undefined;
+    } catch (err) {
+      report(err);
+      return undefined;
+    }
+  };
+  const changed = () => call(d.onChange);
+  const setFailure = (f) => {
+    failure = f;
+    changed();
+  };
+
+  function queue(entries, immediate) {
+    for (const e of entries) {
+      if (isValueOp(e.op)) {
+        const key = pathKey(e.op.path) + "|" + (e.step || "");
+        // A change to a setting replaces the earlier one only when nothing else was queued after it.
+        let last = -1;
+        for (let i = pending.length - 1; i >= 0; i--) {
+          if (isValueOp(pending[i].op) && pathKey(pending[i].op.path) + "|" + (pending[i].step || "") === key) {
+            last = i;
+            break;
+          }
+        }
+        if (last >= 0 && pending.slice(last + 1).every((p) => isValueOp(p.op))) pending.splice(last, 1);
+      }
+      pending.push(e);
+    }
+    timers.clear(timer);
+    timer = timers.set(flush, immediate ? 0 : FLUSH_MS);
+    changed();
+  }
+
+  function entriesFor(ops, step) {
+    return ops.map((op) => ({ op, step: step && addressesStep(op) ? step : null }));
+  }
+
+  /** Puts ops in the queue. false when they cannot be sent now: the program cannot write, or does not answer. */
+  function edit(ops, o = {}) {
+    const entries = entriesFor(ops, o.step);
+    const reason = d.readonly();
+    if (reason) {
+      setFailure({ text: d.say("readonly", { reason: becauseOf(reason) }) });
+      return false;
+    }
+    if (d.offline()) {
+      refuse(entries, { text: d.say("notAnswering") });
+      return false;
+    }
+    queue(entries, !!o.immediate);
+    return true;
+  }
+
+  function refuse(entries, f) {
+    // An entry is in refused at most once (by identity): Apply again would send it twice.
+    refused = refused.concat(entries.filter((e) => !refused.includes(e)));
+    setFailure({ ...f, reapply: true });
+  }
+
+  /** Changes to a step that is gone were dropped. Refused changes still wait: their notice keeps Apply again and says both. */
+  function noteGone(n) {
+    const gone = d.say("stepGone", { n });
+    // The refusal's own words are kept apart, so a second batch that is gone does not say it twice.
+    const base = failure && (failure.base !== undefined ? failure.base : failure.text);
+    if (refused.length && base) setFailure({ ...failure, base, text: base + " " + gone, reapply: true });
+    else setFailure({ text: gone });
+  }
+
+  /** o.keepalive: the request may outlive the page (the person is leaving). */
+  function flush(o) {
+    timers.clear(timer);
+    timer = null;
+    if (!pending.length) return chain.then(() => true);
+    const entries = pending;
+    pending = [];
+    chain = chain.then(() => post(entries, o));
+    changed();
+    return chain;
+  }
+
+  // Never rejects: a request that went wrong is a notice, not a chain that stays broken.
+  async function post(entries, o) {
+    if (d.offline()) {
+      refuse(entries, { text: d.say("notAnswering") });
+      return false;
+    }
+    const { ops, from, skipped } = resolveBatch(entries, d.view());
+    if (!ops.length) {
+      if (skipped) noteGone(skipped);
+      return true;
+    }
+    busy++;
+    flying = entries;
+    changed();
+    // The request counts as running until its answer is in, and no longer while the page draws what the answer says: a
+    // form drawn while a request counts would be drawn switched off, and stay so.
+    let open = true;
+    const done = () => {
+      if (!open) return;
+      open = false;
+      busy--;
+      flying = [];
+      changed();
+    };
+    let answer;
+    try {
+      answer = await d.api(d.rev(), ops, o && o.keepalive ? { keepalive: true } : undefined);
+    } catch (err) {
+      done();
+      try {
+        await onError(err, entries, ops, from);
+      } catch (inner) {
+        refuse(entries, { text: inner && inner.message ? inner.message : d.say("saveFailed") });
+      }
+      return false;
+    } finally {
+      done();
+    }
+    // The write went through. What the page does with the answer is its own business: a drawing error is logged, and
+    // never makes a write that the program applied look failed (the person would apply it again).
+    call(d.onDraft, answer ? answer.draft : null);
+    call(prune);
+    call(d.onWritten, ops);
+    if (skipped) noteGone(skipped);
+    else if (!refused.length) failure = null; // changes that did not go out are still waiting: their notice stays
+    changed();
+    return true;
+  }
+
+  async function onError(err, entries, ops, from) {
+    if (!(err instanceof ApiError)) {
+      refuse(entries, { text: err && err.message ? err.message : d.say("saveFailed") });
+      return;
+    }
+    // A refusal that names no op is the whole request's.
+    const named = typeof err.index === "number";
+    if (!named && ["op", "outside_folder", "reference", "yaml"].includes(err.code)) {
+      refuse(entries, { text: err.code === "reference" ? d.say("reference") : err.message || d.say("saveFailed") });
+      return;
+    }
+    const at = Math.min(Math.max(err.index || 0, 0), ops.length - 1);
+    const bad = entries[from[at]];
+    switch (err.code) {
+      case "rev":
+        // The draft changed under the page. Take the new one; what was typed stays in its box and goes out again with "Apply again".
+        if (err.draft !== undefined) call(d.onDraft, err.draft);
+        else await callAsync(d.reload);
+        call(prune);
+        refuse(entries, d.revconflict());
+        call(d.onConflict);
+        return;
+      case "busy":
+        refuse(entries, { text: err.message || d.say("busy") });
+        return;
+      case "op":
+      case "outside_folder":
+      case "reference": {
+        const text = err.code === "reference" ? d.say("reference") : err.message;
+        const path = ops[at] && ops[at].path;
+        if (path && bad) call(d.fieldError, bad.step, path, text);
+        else setFailure({ text });
+        // The other changes of the request are not at fault: the ones that stand alone go out again.
+        const rest = entries.filter((e, i) => i !== from[at] && isValueOp(e.op));
+        if (rest.length && rest.length === entries.length - 1) queue(rest, true);
+        else if (entries.length > 1) refuse(entries.filter((e, i) => i !== from[at]), { text: d.say("othersNotSaved") });
+        else changed();
+        return;
+      }
+      case "yaml":
+        if (bad && bad.step) call(d.yamlError, bad.step, { line: err.line, message: err.message });
+        else setFailure({ text: err.message });
+        return;
+      case "secret_needed": {
+        const step = (named && bad && bad.step) || (entries.find((e) => e.step) || {}).step || null;
+        const known = call(d.demandable, err.paths || [], step) || [];
+        if (!known.length) {
+          setFailure({ text: d.say("secretAgain") });
+          return;
+        }
+        startHold(entries, known, step);
+        return;
+      }
+      case "readonly":
+        // The batch is not lost: it waits for "Apply again", which is refused again for as long as the program cannot write.
+        refuse(entries, { text: d.say("readonly", { reason: becauseOf(err.reason) }) });
+        await callAsync(d.refreshStatus);
+        return;
+      default:
+        refuse(entries, { text: err.unreachable ? d.say("notAnswering") : err.message });
+    }
+  }
+
+  // ---------- A change that waits for a secret ----------
+
+  const stepKey = (step) => step || "";
+  /** The place of a setting inside its step (without "Steps", n), so the hold survives a move of the step. */
+  const innerPath = (step, p) => (step && p[0] === "Steps" && typeof p[1] === "number" ? p.slice(2) : p);
+  const keyOf = (step, p) => stepKey(step) + "|" + pathKey(innerPath(step, p));
+
+  function indexOf(id) {
+    const v = d.view();
+    const i = v.steps.findIndex((s) => s.id === id);
+    if (i >= 0) return i;
+    const r = v.byRunningId && v.byRunningId[id];
+    return r ? v.steps.findIndex((s) => s.id === r.id) : -1;
+  }
+
+  /** The paths a hold asks for, numbered as the steps are now. */
+  function pathsOf(h) {
+    const out = [];
+    for (const inner of h.needed.values()) {
+      if (!h.step) out.push(inner);
+      else {
+        const i = indexOf(h.step);
+        if (i >= 0) out.push(["Steps", i, ...inner]);
+      }
+    }
+    return out;
+  }
+
+  function startHold(entries, paths, step) {
+    const id = step || (entries.find((e) => e.step) || {}).step || null;
+    let h = holds.get(stepKey(id));
+    if (!h) {
+      h = { step: id, entries: new Map(), needed: new Map() };
+      holds.set(stepKey(id), h);
+    }
+    entries.forEach((e, i) => h.entries.set(e.op.path ? keyOf(e.step || id, e.op.path) : "op" + i, e));
+    for (const p of paths) h.needed.set(keyOf(id, p), innerPath(id, p));
+    call(d.hold, pathsOf(h), true, id);
+    changed();
+  }
+
+  function drop(h) {
+    if (!holds.has(stepKey(h.step))) return;
+    const shown = pathsOf(h);
+    holds.delete(stepKey(h.step));
+    call(d.hold, shown, false, h.step);
+    changed();
+  }
+
+  /** Drops the hold of a step (all holds without an id): its change is not sent. */
+  function dropHold(step) {
+    if (step === undefined) {
+      for (const h of [...holds.values()]) drop(h);
+      return;
+    }
+    const h = holds.get(stepKey(step));
+    if (h) drop(h);
+  }
+
+  /** A step that is gone from the draft has nothing to wait for. */
+  function prune() {
+    for (const h of [...holds.values()]) if (h.step && indexOf(h.step) < 0) drop(h);
+  }
+
+  function releaseHold(h) {
+    const entries = [...h.entries.values()];
+    drop(h);
+    queue(entries, true);
+  }
+
+  /**
+   * A change to one setting. f: { path, sendsto, moved (the address is not what it was), stored (paths of the secrets
+   * and references of its object that are kept and not entered now), secret (this is a secret entered again) }.
+   */
+  function change(ops, o = {}) {
+    const f = o.field || {};
+    const step = o.step || null;
+    const key = keyOf(step, f.path || []);
+    const entry = entriesFor(ops, step)[0];
+    const h = holds.get(stepKey(step));
+    if (h) {
+      // A secret entered again joins the held change; a new change to the address replaces the held one.
+      if (o.secret) {
+        h.entries.set(key, entry);
+        if ([...h.needed.keys()].every((k) => h.entries.has(k))) releaseHold(h);
+        return true;
+      }
+      if (f.sendsto) {
+        if (!f.moved) drop(h);
+        else h.entries.set(key, entry);
+        if (!holds.has(stepKey(step))) return edit(ops, { step });
+        return true;
+      }
+    } else if (f.sendsto && f.moved && f.stored && f.stored.length) {
+      if (d.readonly() || d.offline()) return edit(ops, { step });
+      startHold(entriesFor(ops, step), f.stored, step);
+      return true;
+    }
+    return edit(ops, { step });
+  }
+
+  /** A secret that was typed was taken out again. true when it was part of the held change (nothing went out). */
+  function secretCleared(path, step) {
+    const h = holds.get(stepKey(step || null)) || (step === undefined ? [...holds.values()][0] : null);
+    return h ? h.entries.delete(keyOf(h.step, path)) : false;
+  }
+
+  /** Sends the ops now, after what waits, and says whether they went through. */
+  async function run(ops, o = {}) {
+    await flush();
+    if (!edit(ops, { ...o, immediate: true })) return false;
+    return flush();
+  }
+
+  /** "Apply again": the refused ops go out on top of the draft the page has now. */
+  function reapply() {
+    const entries = refused;
+    refused = [];
+    failure = null;
+    changed();
+    if (!entries.length) return Promise.resolve(true);
+    const reason = d.readonly();
+    if (reason || d.offline()) {
+      refuse(entries, reason ? { text: d.say("readonly", { reason: becauseOf(reason) }) } : { text: d.say("notAnswering") });
+      return Promise.resolve(false);
+    }
+    queue(entries, true);
+    return flush();
+  }
+
+  return {
+    edit,
+    change,
+    run,
+    flush,
+    reapply,
+    secretCleared,
+    dropHold,
+    prune,
+    /** The settings of a step that wait for a secret, numbered as the steps are now. */
+    heldPaths(step) {
+      const h = holds.get(stepKey(step));
+      return h ? pathsOf(h) : [];
+    },
+    /**
+     * The changes of a step that are not in the draft (on their way, queued, refused, held), as set ops numbered as the steps are now:
+     * the page shows them in the boxes again after it draws the step.
+     */
+    unsent(step) {
+      const entries = [...flying, ...pending, ...refused, ...[...holds.values()].flatMap((h) => [...h.entries.values()])].filter((e) => e.step === step && e.op.op === "set");
+      return resolveBatch(entries, d.view()).ops;
+    },
+    /** The ids of the steps that wait for a secret. */
+    get heldSteps() {
+      return [...holds.values()].map((h) => h.step).filter(Boolean);
+    },
+    clearFailure() {
+      failure = null;
+      changed();
+    },
+    get busy() {
+      return busy;
+    },
+    get pending() {
+      return pending.map((e) => e.op);
+    },
+    get queued() {
+      return pending.length;
+    },
+    get refused() {
+      return refused.map((e) => e.op);
+    },
+    get failure() {
+      return failure;
+    },
+    get holding() {
+      return holds.size > 0;
+    },
+    get held() {
+      return [...holds.values()].flatMap((h) => [...h.entries.values()].map((e) => e.op));
+    },
+    /** True while a request is on its way or waiting: the page does not take a draft from elsewhere. A hold does not count. */
+    get working() {
+      return busy > 0 || pending.length > 0;
+    },
+  };
+}

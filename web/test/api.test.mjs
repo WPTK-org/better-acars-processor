@@ -343,3 +343,11 @@ test("the login button always says something: its action, or 'Please wait' while
   assert.equal(buttonText(words, "login", true), "Please wait");
   assert.equal(buttonText(words, "setup", true), "Please wait");
 });
+
+test("a request can ask the browser to finish it after the page is gone", async () => {
+  const calls = fakeFetch({ body: { draft: null } }, { body: { draft: null } });
+  await api.draftOps("r1", [], { keepalive: true });
+  await api.draftOps("r1", []);
+  assert.equal(calls[0].init.keepalive, true);
+  assert.equal(calls[1].init.keepalive, undefined);
+});

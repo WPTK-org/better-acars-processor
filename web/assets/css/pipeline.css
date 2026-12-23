@@ -1,0 +1,50 @@
+/* Direction A: the Pipeline page. Steps on the left (480 px), the editor of the selected step on the right. */
+
+.p-layout {
+  display: grid; grid-template-columns: 480px minmax(0, 680px);
+  gap: var(--s6); align-items: start;
+}
+@media (max-width: 1099px) { .p-layout { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); } }
+
+/* No step: the list takes the width; there is no editor. */
+.p-layout[data-single] { grid-template-columns: minmax(0, 560px); }
+.p-layout[data-single] > .a-detail { display: none; }
+
+/* Step rows in two lines where they fit: the title with its Changed / problem flag, then the description (it wraps,
+   never truncates). */
+.p-list .ui-step-main { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--s2); }
+.p-list .ui-step-line { display: contents; }
+.p-list .ui-step-title { display: inline; white-space: normal; overflow: visible; }
+.p-list .ui-step-flags { display: inline-flex; }
+.p-list .ui-step-meta { flex-basis: 100%; }
+.p-list .ui-step-desc { display: inline; }
+.p-list .ui-step-counts { display: inline-flex; flex-wrap: wrap; gap: 0 var(--s3); }
+
+/* Why a Move button is off, beside it. */
+.p-move-why { color: var(--muted); }
+
+.p-listhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); margin-bottom: var(--s3); }
+.p-banner:empty, .p-notes:empty, .p-deleted:empty { display: none; }
+.p-banner, .p-notes { display: grid; gap: var(--s3); margin-bottom: var(--s3); }
+.p-deleted { margin-top: var(--s4); }
+.ui-deleted ul { display: grid; gap: var(--s1); padding: 0; list-style: none; }
+.ui-deleted li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); min-height: var(--row-h); }
+.ui-deleted h3 { font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: var(--w-strong); }
+
+.p-list > .empty { padding-inline: 0; }
+.p-list > .empty .btn { margin-top: 0; }
+
+/* A note a chosen value carries (a warning for one setting), under its control. */
+.ui-field-slot { display: flex; align-items: flex-start; gap: var(--s2); font-size: var(--fs-dense); line-height: var(--lh-dense); }
+.ui-field-slot:empty { display: none; }
+.ui-field-slot > .i { margin-top: 2px; flex: none; }
+
+/* The editor's own fieldset is not a box: a disabled form keeps its plain look (applying, read-only, offline). */
+.p-panel .ui-form:disabled { background: transparent; color: inherit; }
+.p-panel[data-writing] { cursor: progress; }
+
+@media (min-width: 768px) {
+  /* The editor stays in view while the step list scrolls past it. */
+  .p-detail { position: sticky; top: calc(var(--ui-topbar-h) + var(--s4)); }
+  .p-panel { max-height: calc(100vh - var(--ui-topbar-h) - var(--ui-bottom-h) - var(--s8)); overflow-y: auto; }
+}

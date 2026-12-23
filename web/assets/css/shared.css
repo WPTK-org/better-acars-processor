@@ -1,0 +1,44 @@
+/* Shared by the pages that show a message or its trace: the mark that names a step, traces (A.traces), the paged
+   list's foot and the links an annotator found. Messages and Pipeline link this file. */
+/* "Filtered at step 4" on one line wherever there is room (round 1 read faster that way); it breaks only before
+   "at step N", never inside it. */
+.a-body .ui-mark-wrap { display: inline-flex; align-items: center; column-gap: var(--s1); }
+@media (max-width: 767px) {
+  .a-body .ui-mark-wrap { flex-wrap: wrap; white-space: normal; }
+  .a-body .ui-mark-wrap > .ui-mark-at { white-space: nowrap; }
+}
+
+/* Traces (A.traces): head, list; with two traces, Running then Draft. */
+.a-traces { display: grid; gap: var(--s2); min-width: 0; }
+.a-traces-both { display: grid; gap: var(--s2); min-width: 0; }
+.a-traces-both > .a-col-draft.a-tracehead { margin-top: var(--s4); }
+.a-tracehead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); min-height: var(--row-h); }
+.a-tracehead .caption { margin-left: auto; }
+/* Side by side (a page sets .a-traces-wide; from 1100 px): one grid, Running in column 1 and Draft in
+   column 2, the trace rows placed straight into it, so the two heads share a row and step N sits at the same height
+   in both columns. "dense" packing fills column 2 from the top again. */
+@media (min-width: 1100px) {
+  .a-traces-wide .a-traces-both { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-auto-flow: row dense; column-gap: var(--s6); row-gap: 0; }
+  .a-traces-wide .a-traces-both > .a-col-draft.a-tracehead { margin-top: 0; }
+  .a-traces-wide .a-traces-both > .a-tracehead { padding-bottom: var(--s2); }
+  .a-traces-wide .a-traces-both > .ui-trace { display: contents; }
+  .a-traces-wide .a-traces-both > .a-col-run, .a-traces-wide .a-traces-both > .a-col-run > li { grid-column: 1; }
+  .a-traces-wide .a-traces-both > .a-col-draft, .a-traces-wide .a-traces-both > .a-col-draft > li { grid-column: 2; }
+}
+.a-traces-phone { display: grid; gap: var(--s2); min-width: 0; }
+.a-other > summary {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); min-height: var(--touch-h); margin-top: var(--s2);
+  cursor: pointer;
+}
+.a-other-label { color: var(--accent); font-weight: var(--w-strong); }
+.a-other[open] > summary { margin-bottom: var(--s2); }
+.a-other[open] > summary > .mark { display: none; }
+.a-other > .a-tracehead { margin-bottom: var(--s2); }
+
+/* The foot of a paged list: how many show, then "Show n more". */
+.a-more { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); padding-top: var(--s4); }
+.a-more:empty { display: none; }
+
+/* Links an annotator found: one per line under the fields. */
+.ui-trace-links { display: grid; gap: var(--s1); font-size: var(--fs-dense); line-height: var(--lh-dense); }
+.ui-trace-link { display: inline-flex; align-items: center; gap: var(--s1); min-height: var(--s6); }
