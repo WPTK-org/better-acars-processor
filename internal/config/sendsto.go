@@ -142,7 +142,7 @@ func sendObjects(root *yaml.Node, stepIDs []string) map[string]*sentObject {
 				for _, m := range ms {
 					// A struct inside an object that has a destination is part of that
 					// object: the key it holds goes with what its fields name too.
-					if m.sendsTo() && !(nested && cur != nil) {
+					if m.sendsTo() && (!nested || cur == nil) {
 						cur, rel = &sentObject{dest: map[string]string{}}, ""
 						out[name] = cur
 						break
