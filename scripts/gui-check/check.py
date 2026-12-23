@@ -3906,7 +3906,54 @@ def check_settings(h):
             msgs.close()
             every = times_on_page()
             h.check(area, "after Apply every time on the Settings page is in the new zone, and none in the old one", len(every) >= 1 and all(new_abbr in t and "(" in t for t in every), str(every))
-            h.check(area, "after Apply the page has no draft left and the zone is the running one", draft_changes(other, ctx) == [] and "Current:" in page.locator("#set-time").inner_text())
+            # The page draws the zone again when the news of the new run reaches it: on a busy machine that is not at once.
+            settled = poll(lambda: "Current:" in page.locator("#set-time").inner_text(), 15)
+            h.check(area, "after Apply the page has no draft left and the zone is the running one", draft_changes(other, ctx) == [] and settled, page.locator("#set-time").inner_text()[:80])
+            # A read of the config that is answered late, with what was true before the new run started, is not the
+            # page's last word. The Apply button makes the page ask at once; every such read is held here until the new
+            # run is up, as a busy machine holds it, and is then given the answer from before Apply (the draft still there,
+            # the old value running). The page must end on what runs now, with no draft left on it.
+            queued = page.get_by_label("Messages queued")
+            was = queued.input_value()
+            queued.fill("777")
+            page.keyboard.press("Tab")
+            poll(lambda: draft_changes(other, ctx), 10)
+            page.locator("main h1").first.click()  # focus out of the boxes: the changed setting is drawn with its Running line
+            running_line = page.locator('.ui-field[data-key="MessageQueueSize"] .ui-running:not(.ui-default)')
+            running_line.first.wait_for()
+            stale = ctx.request.get(other.base + "/api/config")
+            run_before = other.api(ctx, "/api/status")[1]["run"]["id"]
+            holding, held = [True], []
+
+            def hold(route):
+                if holding[0] and route.request.method == "GET":
+                    held.append(route)
+                else:
+                    route.continue_()
+
+            page.route("**/api/config", hold)
+            page.locator("button:visible", has_text="Apply draft").first.click()
+            new_run = False
+            for _ in range(200):
+                now = other.api(ctx, "/api/status")[1]
+                if now["run"]["id"] != run_before and now["run"]["state"] == "running":
+                    new_run = True
+                    break
+                page.wait_for_timeout(200)
+            page.wait_for_timeout(1500)  # the news of the new run has reached the page
+            holding[0] = False
+            for route in held:
+                route.fulfill(response=stale)
+            page.wait_for_timeout(3000)  # time to ask again, and for nothing older to be drawn over the answer
+            page.unroute("**/api/config", hold)
+            marks = running_line.count()
+            bar = " ".join(page.locator(".ui-draftbar:visible").all_inner_texts())
+            h.check(
+                area, "a late answer from before the new run is not the page's last word",
+                was != "777" and new_run and len(held) >= 1 and queued.input_value() == "777" and marks == 0 and not (draft_changes(other, ctx) or []),
+                f"new run {new_run}, held {len(held)}, the box shows {queued.input_value()!r} (was {was!r}), draft marks {marks}",
+            )
+            h.check(area, "after it the draft bar shows no draft either", "Draft" not in bar, bar[:80])
         with other.context() as (ctx, watch):
             page = ctx.new_page()
             page.goto(other.base + "/settings")

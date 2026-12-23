@@ -34,6 +34,7 @@ let model = null;
 let ui = null; // the page's pieces, once drawn
 let loaded = false;
 let loading = null; // the read that is on its way
+let again = false; // another read was asked for while that one was on its way
 let firstFailed = false; // the first read failed: it is tried again when the program answers
 let retry = false; // a read after the page was drawn failed: it is tried again with the next status
 let pageFailure = ""; // a sentence for a read that failed while the page was drawn
@@ -548,10 +549,23 @@ globalThis.addEventListener(
 /**
  * Reads the config (and the access list) from the program. The first read draws the page; a later one (after a resync,
  * an apply, a new run or a conflict) updates what is not being edited and never takes the page away: a read that fails
- * is a notice, and it is tried again with the next status.
+ * is a notice, and it is tried again with the next status. One read is on its way at a time, so answers come in the
+ * order they were asked for.
  */
 function load() {
-  if (!loading) loading = read().finally(() => (loading = null));
+  if (loading) {
+    // The read on its way was asked for before whatever calls for this one (a new run, an apply): its answer may be from
+    // before it, so it is not the last word. One more read follows it.
+    again = true;
+    return loading;
+  }
+  loading = read().finally(() => {
+    loading = null;
+    if (again) {
+      again = false;
+      load();
+    }
+  });
   return loading;
 }
 
