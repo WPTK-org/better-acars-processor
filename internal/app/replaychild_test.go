@@ -325,7 +325,7 @@ func TestReplayChildEndsWhenItsReaderIsGone(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		_ = cmd.Process.Kill()
 		t.Error("the helper outlived its reader")
-		<-done
+		_ = <-done
 	}
 	close(stop)
 	<-fed
@@ -356,7 +356,7 @@ func TestReplayChildWatchdog(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		_ = cmd.Process.Kill()
 		t.Error("the helper's watchdog did not end it")
-		<-done
+		_ = <-done
 	}
 	_ = stdin.Close()
 }
