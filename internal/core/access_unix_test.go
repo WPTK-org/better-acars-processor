@@ -41,7 +41,7 @@ func TestKeepAccessOwnerIsBestEffort(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer tmp.Close()
+			t.Cleanup(func() { _ = tmp.Close() })
 			calls := 0
 			saved := chown
 			chown = func(*os.File, int, int) error { calls++; return &fs.PathError{Op: "chown", Err: errno} }
