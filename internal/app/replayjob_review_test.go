@@ -3,6 +3,7 @@ package app_test
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
 )
 
 // Segments with a hole between them are numbered from their own starts, and
@@ -173,9 +176,10 @@ func TestReplayFailureStopsTheOtherChild(t *testing.T) {
 	}
 }
 
-// A line with an annotation the recording numbers differently to the line before
-// is not mixed up: lines dropped at intake by one config and kept by the other
-// are paired without waiting for the end.
+// Lines dropped at intake by one config and kept by the other are paired by their
+// numbers: the side that dropped them made no row, and is shown as having dropped
+// them. (That the helper tells such a line soon, not at the end, is
+// TestReplayChildSettlesLinesWhileBlocksAreHeld.)
 func TestReplayLinesDroppedOnOneSide(t *testing.T) {
 	r := newReplayEnv(t, replayConfig, []string{
 		replayLine(1, "ABCDEFGH"),
@@ -202,7 +206,9 @@ func TestReplayLinesDroppedOnOneSide(t *testing.T) {
 	}
 }
 
-// The newest segment has no next one to show a gap, so its sidecar does: lines
+// The recorder never leaves a gap inside a segment (TestReplayAfterRecorderPauseKeepsNumbers),
+// so this is the defence for a file that has one. The newest segment has no next
+// one to show a gap, so its sidecar does: lines
 // 10 to 12 and then 20 to 22 in one segment cannot be numbered from its start,
 // and are left out whole and counted, not shown as 10 to 15.
 func TestReplayGapInsideTheNewestSegment(t *testing.T) {
@@ -224,35 +230,61 @@ func TestReplayGapInsideTheNewestSegment(t *testing.T) {
 	}
 }
 
-// A replay that has given its slot back and is about to say how it ended does
-// not write that onto a newer replay started in between.
-func TestReplayEndDoesNotTouchANewerJob(t *testing.T) {
-	r := newReplayEnv(t, replayConfig, replayLines())
+// postsFromEnd makes the first replay's end start a second replay, with helpers
+// that do not answer, at the moment between setting how it ended and telling the
+// streams. It returns what the post answered.
+func postsFromEnd(r *replayEnv) (answered func() *httptest.ResponseRecorder) {
 	var once atomic.Bool
-	hooked := make(chan struct{})
-	r.e.host.OnReplayReleased(func() {
+	hooked := make(chan *httptest.ResponseRecorder, 1)
+	r.e.host.OnReplayFinal(func() {
 		if !once.CompareAndSwap(false, true) {
 			return
 		}
-		// The second replay's helpers do not answer.
 		r.e.host.SetChildArgs("-replay-child-hang")
-		if w := r.do("POST", "/api/replay", `{"range":"all"}`); w.Code != http.StatusAccepted {
-			t.Errorf("a replay once the slot is free: %d %s", w.Code, w.Body)
-		}
-		close(hooked)
+		hooked <- r.do("POST", "/api/replay", `{"range":"all"}`)
 	})
+	// The second replay's helpers are stopped before the Host closes.
+	r.t.Cleanup(func() { r.do("DELETE", "/api/replay", "") })
+	return func() *httptest.ResponseRecorder { return <-hooked }
+}
+
+// A replay that has ended is not busy when its end is told: the slot was given
+// back before, so a replay posted from the end is accepted.
+func TestReplayNotBusyOnceItsEndIsShown(t *testing.T) {
+	r := newReplayEnv(t, replayConfig, replayLines())
+	answered := postsFromEnd(r)
 	if w := r.do("POST", "/api/replay", `{"range":"all"}`); w.Code != http.StatusAccepted {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	<-hooked
-	// Whatever happens, the newer replay's helpers are stopped before the Host closes.
-	t.Cleanup(func() { r.do("DELETE", "/api/replay", "") })
+	if w := answered(); w.Code != http.StatusAccepted {
+		t.Errorf("a replay posted as the one before ends: %d %s", w.Code, w.Body)
+	}
+}
+
+// A replay that has set how it ended and is about to tell the streams does not
+// write that onto a newer replay started in between, nor tell the streams after
+// the newer one began.
+func TestReplayEndDoesNotTouchANewerJob(t *testing.T) {
+	r := newReplayEnv(t, replayConfig, replayLines())
+	heard := r.e.host.ReplayEvents(t)
+	answered := postsFromEnd(r)
+	if w := r.do("POST", "/api/replay", `{"range":"all"}`); w.Code != http.StatusAccepted {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if w := answered(); w.Code != http.StatusAccepted {
+		t.Fatalf("a replay once the slot is free: %d %s", w.Code, w.Body)
+	}
 	for range 30 {
 		answer := decode(t, r.do("GET", "/api/replay", "").Body)
-		if job, _ := answer["job"].(map[string]any); job["state"] != "running" || job["error"] != nil {
+		if job, _ := answer["job"].(map[string]any); job["id"] != "p2" || job["state"] != "running" || job["error"] != nil {
 			t.Fatalf("the newer replay was given the end of the older: %v", job)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	for _, job := range heard() {
+		if job.ID == "p1" && job.State != app.ReplayRunning {
+			t.Errorf("the streams were told how the older replay ended after the newer began: %+v", job)
+		}
 	}
 	if w := r.do("DELETE", "/api/replay", ""); w.Code != http.StatusNoContent {
 		t.Errorf("Stop of the newer replay: %d %s", w.Code, w.Body)

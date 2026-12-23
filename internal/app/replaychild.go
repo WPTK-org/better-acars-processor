@@ -67,6 +67,11 @@ const ChildArg = "-replay-child"
 // is at most MaxLineBytes, and the rest is its numbers and annotations.
 const maxChildLine = 4 << 20
 
+// unsettledHook is told how many lines the helper holds unsettled, each time that
+// changes, so that a test can see the list stay short. Nothing sets it in the
+// program.
+var unsettledHook func(n int)
+
 var stepIDForm = regexp.MustCompile(`^[sn][0-9]{1,4}$`)
 
 // childHeader is the first line of a child's input.
@@ -374,23 +379,35 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 	holdFor := time.Duration(core.Settings.ACARSHub.Intake.WaitForLongestSeconds) * time.Second
 	var holdNow time.Time
 	q.Hold.SetClock(func() time.Time { return holdNow })
-	// Lines that have said nothing yet: a line that made no row, because it was
-	// dropped, was not a message, or was merged into a longer copy of its block,
-	// is told to the host once nothing can still deliver it. A block that a line
-	// joined is released by the time of its first copy plus the wait, which is no
-	// later than the time of the line plus the wait, and the hold is released up to
-	// the recorded time before each line: so a line is settled once the recorded
-	// time has gone that far past its own, and a line with no hold to wait for at
-	// once. The list is then the lines of one wait of recorded time, however long
-	// a block is held.
-	type unsettledLine struct {
+	// A line that made no row (it was dropped, was not a message, or was merged
+	// into a longer copy of its block) is told to the host once nothing can still
+	// deliver it, so that the host keeps no record of it meanwhile. A line that
+	// did not go to the hold is told at once: it was delivered or lost within its
+	// own ingest. A line that did is released by the time of its block's first copy
+	// plus the wait, which is no later than the time of the line plus the wait,
+	// and the hold is released up to the recorded time before each line: so it is
+	// told once the recorded time has gone that far past its own. The list is
+	// then the lines of one wait of recorded time, however long a block is held.
+	type heldLine struct {
 		seq    int64
 		settle time.Time
 	}
-	var unsettled []unsettledLine
+	var held []heldLine
+	tell := func(seq int64) {
+		if !emitted[seq] {
+			emitted[seq] = true
+			output.write(childOut{Seen: &seq})
+		}
+		delete(annotations, seq)
+	}
+	settleNow := func(seq int64) {
+		work.Lock()
+		defer work.Unlock()
+		tell(seq)
+	}
 	settle := func(all bool) {
 		n := 0
-		for n < len(unsettled) && (all || holdFor <= 0 || !holdNow.Before(unsettled[n].settle)) {
+		for n < len(held) && (all || !holdNow.Before(held[n].settle)) {
 			n++
 		}
 		if n == 0 {
@@ -398,19 +415,19 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 		}
 		work.Lock()
 		defer work.Unlock()
-		for _, line := range unsettled[:n] {
-			if !emitted[line.seq] {
-				emitted[line.seq] = true
-				seen := line.seq
-				output.write(childOut{Seen: &seen})
-			}
-			delete(annotations, line.seq)
+		for _, line := range held[:n] {
+			tell(line.seq)
 		}
-		unsettled = unsettled[n:]
+		held = held[n:]
+	}
+	watchUnsettled := func() {
+		if unsettledHook != nil {
+			unsettledHook(len(held))
+		}
 	}
 
 	// one handles one line, and counts it skipped when it panics on it.
-	one := func(raw RawLine, text []byte) {
+	one := func(raw RawLine, text []byte) (held bool) {
 		defer func() {
 			if recover() != nil {
 				BadLines.Add(1)
@@ -424,7 +441,9 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 			}
 			q.Hold.ReleaseDue(holdNow)
 		}
-		ingestAt(raw.Seq, "replay", "", text, q, process)
+		// The source and the tag it had live: copies of a block are held by source,
+		// and a step may filter on the tag.
+		return ingestAt(raw.Seq, raw.Source, raw.Tag, text, q, process)
 	}
 
 	read := 0
@@ -444,8 +463,8 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 		lastSeq = raw.Seq
 		read++
 		if len(raw.Line) > MaxLineBytes {
-			skipLine("replay", "longer than 1 MiB")
-			unsettled = append(unsettled, unsettledLine{raw.Seq, time.Time{}})
+			skipLine(raw.Source, "longer than 1 MiB")
+			settleNow(raw.Seq)
 		} else if text := bytes.TrimSpace(raw.Line); len(text) == 0 {
 			read--
 			continue
@@ -455,10 +474,15 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 				annotations[raw.Seq] = raw.Ann
 				work.Unlock()
 			}
-			one(raw, text)
-			unsettled = append(unsettled, unsettledLine{raw.Seq, holdNow.Add(holdFor)})
+			if one(raw, text) {
+				held = append(held, heldLine{raw.Seq, holdNow.Add(holdFor)})
+			} else {
+				settleNow(raw.Seq)
+			}
 		}
+		watchUnsettled()
 		settle(false)
+		watchUnsettled()
 		if time.Since(lastProgress) > 200*time.Millisecond {
 			lastProgress = time.Now()
 			output.write(childOut{Progress: &read})

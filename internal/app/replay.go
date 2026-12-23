@@ -149,7 +149,8 @@ func usesLLM() bool {
 }
 
 // The most lines a replay of the recording runs: the newest of those asked for.
-const replayMaxLines = 100_000
+// A variable so that a test need not write a hundred thousand lines.
+var replayMaxLines = 100_000
 
 // recRange says which lines of the recording a replay runs.
 type recRange struct {
@@ -210,28 +211,48 @@ func hasRecording(dir string) bool {
 	return false
 }
 
-// segmentAnnotations reads what the annotators added to the lines of a segment.
-// A sidecar that cannot be read, or a line of it, is left out: the raw lines are
-// what a replay needs.
-func segmentAnnotations(path string) map[int64]Annotations {
+// origin is where a line came from: the name of its source and its tag. A
+// recorded line has the origin of the latest marker at or before it in its
+// segment's sidecar.
+type origin struct{ source, tag string }
+
+// sidecar is what a segment's sidecar holds: what the annotators added to lines,
+// and the markers of where lines came from.
+type sidecar struct {
+	ann     map[int64]Annotations
+	markers map[int64]origin
+}
+
+// readSidecar reads the sidecar of a segment. A sidecar that cannot be read, or
+// a line of it, is left out: the raw lines are what a replay needs. An entry may
+// hold both a marker (src) and annotations (by).
+func readSidecar(path string) sidecar {
+	side := sidecar{ann: map[int64]Annotations{}, markers: map[int64]origin{}}
 	f, err := os.Open(path) //nolint:gosec // a file of the recording folder
 	if err != nil {
-		return nil
+		return side
 	}
 	defer func() { _ = f.Close() }()
-	by := map[int64]Annotations{}
 	r := bufio.NewReaderSize(f, 64<<10)
 	for {
 		line, err := readLine(r, maxChildLine)
 		if err != nil {
-			return by
+			return side
 		}
 		var entry struct {
-			Seq int64       `json:"seq"`
-			By  Annotations `json:"by"`
+			Seq    int64       `json:"seq"`
+			By     Annotations `json:"by"`
+			Source *string     `json:"src"`
+			Tag    string      `json:"tag"`
 		}
-		if json.Unmarshal(line, &entry) == nil && entry.Seq > 0 && len(entry.By) > 0 {
-			by[entry.Seq] = entry.By
+		if json.Unmarshal(line, &entry) != nil || entry.Seq <= 0 {
+			continue
+		}
+		if len(entry.By) > 0 {
+			side.ann[entry.Seq] = entry.By
+		}
+		if entry.Source != nil {
+			side.markers[entry.Seq] = origin{*entry.Source, entry.Tag}
 		}
 	}
 }
@@ -243,10 +264,14 @@ func segmentAnnotations(path string) map[int64]Annotations {
 // skipped. Nothing of a line is kept or logged here.
 //
 // The numbers are not in the files: a line is numbered by its place in its
-// segment. A segment with more lines than the numbers before the next one starts
-// cannot be numbered so, nor one whose sidecar names a line past its last, and
-// such a segment is left out whole: left says how many lines that is.
-func scanRecording(ctx context.Context, segs []recSegment, annotations bool, fn func(seq int64, line []byte, ann Annotations) bool) (left int, err error) {
+// segment, which is right for every segment this program writes, because the
+// recorder closes a segment whenever the next number is not the one after the
+// last line's (a pause for the disk, a failed write, a line that is not
+// recorded). A file that is not so, made by hand or damaged, is not numbered:
+// one with more lines than the numbers before the next segment starts, or whose
+// sidecar names a line past its last, is left out whole, and left says how many
+// lines that is.
+func scanRecording(ctx context.Context, segs []recSegment, annotations bool, fn func(RawLine) bool) (left int, err error) {
 	for _, s := range segs {
 		f, err := os.Open(s.raw) //nolint:gosec // a file of the recording folder
 		if err != nil {
@@ -258,7 +283,7 @@ func scanRecording(ctx context.Context, segs []recSegment, annotations bool, fn 
 		}
 		// The sidecar is read before the lines are counted, so that a line it
 		// names is a line that is counted.
-		ann := segmentAnnotations(s.ann)
+		side := readSidecar(s.ann)
 		n, err := countRecorded(f)
 		if err == nil {
 			_, err = f.Seek(0, io.SeekStart)
@@ -267,15 +292,15 @@ func scanRecording(ctx context.Context, segs []recSegment, annotations bool, fn 
 			_ = f.Close()
 			return left, errors.New("the recording cannot be read")
 		}
-		if !numberable(s, n, ann) {
+		if !numberable(s, n, side.ann) {
 			_ = f.Close()
 			left += int(n) // #nosec G115 -- a count of lines in one file
 			continue
 		}
 		if !annotations {
-			ann = nil
+			side.ann = nil
 		}
-		more, err := scanSegment(ctx, f, s.start, ann, fn)
+		more, err := scanSegment(ctx, f, s.start, side, fn)
 		_ = f.Close()
 		if err != nil || !more {
 			return left, err
@@ -285,12 +310,13 @@ func scanRecording(ctx context.Context, segs []recSegment, annotations bool, fn 
 }
 
 // numberable tells whether a segment of n lines can have its lines numbered from
-// its start: it does not if it has more lines than numbers before the next
-// segment starts, or if the sidecar holds the number of a line that the
-// segment's lines do not reach, as when the recorder paused inside it. The
-// newest segment has no next one, so only the sidecar can show it.
-// shortcut: a gap with no annotation after it is not seen; the recorder should
-// close a segment at a gap (#80).
+// its start. A segment the recorder wrote can: it holds the numbers start to
+// start+n-1 and no others. This is the defence for a file that is not so: it
+// cannot if it has more lines than numbers before the next segment starts, or if
+// the sidecar holds the annotations of a line the segment's lines do not reach,
+// which is how a gap shows in the newest segment, that has no next one to show
+// it. A marker is not looked at: the recorder writes one before the line it is
+// for, and a line that then failed to be written leaves one without a line.
 func numberable(s recSegment, n int64, ann map[int64]Annotations) bool {
 	if s.span >= 0 && n > s.span {
 		return false
@@ -343,8 +369,12 @@ func readRecorded(r *bufio.Reader) ([]byte, bool) {
 	return line, true
 }
 
-func scanSegment(ctx context.Context, f *os.File, start int64, ann map[int64]Annotations, fn func(int64, []byte, Annotations) bool) (more bool, err error) {
+// scanSegment passes the lines of a segment to fn, each with the origin of the
+// latest marker at or before it: a segment with no marker gives an empty source
+// and tag.
+func scanSegment(ctx context.Context, f *os.File, start int64, side sidecar, fn func(RawLine) bool) (more bool, err error) {
 	r := bufio.NewReaderSize(f, 256<<10)
+	var from origin
 	for seq := start; ; seq++ {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
@@ -353,13 +383,16 @@ func scanSegment(ctx context.Context, f *os.File, start int64, ann map[int64]Ann
 		if !ok {
 			return true, nil
 		}
+		if m, marked := side.markers[seq]; marked {
+			from = m
+		}
 		// A blank line is numbered and left out.
 		if len(line) > MaxLineBytes {
-			if !fn(seq, line, nil) {
+			if !fn(RawLine{Seq: seq, Line: line, Source: from.source, Tag: from.tag}) {
 				return false, nil
 			}
 		} else if text := bytes.TrimSpace(line); len(text) > 0 {
-			if !fn(seq, text, ann[seq]) {
+			if !fn(RawLine{Seq: seq, Line: text, Ann: side.ann[seq], Source: from.source, Tag: from.tag}) {
 				return false, nil
 			}
 		}
@@ -403,8 +436,8 @@ func (p *recPlan) selects(line []byte) bool {
 func planRecording(ctx context.Context, dir string, rng recRange) (*recPlan, error) {
 	p := &recPlan{segs: recordingSegments(dir), rng: rng}
 	matches := 0
-	left, err := scanRecording(ctx, p.segs, false, func(_ int64, line []byte, _ Annotations) bool {
-		if p.selects(line) {
+	left, err := scanRecording(ctx, p.segs, false, func(raw RawLine) bool {
+		if p.selects(raw.Line) {
 			matches++
 		}
 		return true
@@ -433,8 +466,8 @@ func (p *recPlan) feed(ctx context.Context, w io.Writer) error {
 	out := bufio.NewWriterSize(w, 64<<10)
 	matched, written := 0, 0
 	var writeErr error
-	_, err := scanRecording(ctx, p.segs, true, func(seq int64, line []byte, ann Annotations) bool {
-		if !p.selects(line) {
+	_, err := scanRecording(ctx, p.segs, true, func(raw RawLine) bool {
+		if !p.selects(raw.Line) {
 			return true
 		}
 		matched++
@@ -442,9 +475,9 @@ func (p *recPlan) feed(ctx context.Context, w io.Writer) error {
 			return true
 		}
 		if written == 0 || written == p.want-1 {
-			p.note(line, written == 0)
+			p.note(raw.Line, written == 0)
 		}
-		data, err := json.Marshal(RawLine{Seq: seq, Line: line, Ann: ann})
+		data, err := json.Marshal(raw)
 		if err == nil {
 			_, err = out.Write(append(data, '\n'))
 		}

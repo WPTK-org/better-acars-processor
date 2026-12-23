@@ -52,10 +52,11 @@ const (
 )
 
 // The rows a result keeps: those the draft changes, and some of the others.
-const (
-	maxChangedRows = 5000
-	maxSameRows    = 200
-)
+const maxSameRows = 200
+
+// maxChangedRows is how many of the rows the draft changes are kept; the rest are
+// counted. A variable so that a test need not change five thousand.
+var maxChangedRows = 5000
 
 // How long the preview waits after the last write to the draft, and the least
 // time between two runs of it.
@@ -144,9 +145,9 @@ type replayState struct {
 	// Called with each child before it starts, and after it with a channel that
 	// closes when it has ended.
 	beforeStart func(cmd *exec.Cmd)
-	// afterRelease is called by a test between giving the slot back and saying
-	// how the run ended.
-	afterRelease func()
+	// afterFinal is called by a test between setting the end of a job and telling
+	// the streams.
+	afterFinal func()
 	started      func(cmd *exec.Cmd, exited <-chan struct{})
 }
 
@@ -259,6 +260,7 @@ func (h *Host) startReplay(rng recRange) (ReplayJob, *jobRefusal) {
 	if limit == 0 {
 		limit = replayLimit
 	}
+	parent := h.jobContext()
 	s.mu.Lock()
 	// A Host that is closing starts nothing its Close would not wait for.
 	if s.busy || s.replaying || s.closed {
@@ -267,10 +269,6 @@ func (h *Host) startReplay(rng recRange) (ReplayJob, *jobRefusal) {
 		return h.replayRefuse(http.StatusConflict, "busy", nil)
 	}
 	s.replaying = true
-	parent := s.parent
-	if parent == nil {
-		parent = context.Background()
-	}
 	ctx, cancel := context.WithTimeout(parent, limit)
 	// The job is known to stopJobs from the moment it holds the slot.
 	r.mu.Lock()
@@ -332,12 +330,17 @@ func (h *Host) setReplay(job *ReplayJob, change func(*ReplayJob), final bool) {
 	r.mu.Lock()
 	change(job)
 	snapshot := *job
-	send := r.job == job && (final || time.Since(r.lastEvent) >= replayEventEvery)
-	if send {
-		r.lastEvent = time.Now()
-	}
 	r.mu.Unlock()
-	if send {
+	if final && r.afterFinal != nil {
+		r.afterFinal()
+	}
+	// Whether the job is still the current one is settled where the event is sent:
+	// a replay that started since says what it says first, and this one's end is
+	// not sent after it. The hub never waits, so the lock is held across it.
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.job == job && (final || time.Since(r.lastEvent) >= replayEventEvery) {
+		r.lastEvent = time.Now()
 		h.PublishEvent(EventReplay, map[string]any{"replay": snapshot})
 	}
 }
@@ -692,9 +695,6 @@ func (h *Host) runReplay(ctx context.Context, cancel context.CancelFunc, job *Re
 	}()
 	end := func(state, why string) {
 		release()
-		if hook := h.replay.afterRelease; hook != nil {
-			hook()
-		}
 		h.setReplay(job, func(j *ReplayJob) {
 			j.State = state
 			if why != "" {

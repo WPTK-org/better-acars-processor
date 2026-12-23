@@ -392,11 +392,14 @@ func TestReplayChildFlushesHold(t *testing.T) {
 	}
 }
 
-// With a block always held, lines that make no row are told as the recorded time
-// passes their wait, not all at the end: the host does not keep them meanwhile.
+// With a block always held, lines that make no row are told as soon as nothing
+// can deliver them, not all at the end: the host does not keep a record of each
+// meanwhile. A line that never touched the hold is told at once, a held one when
+// the recorded time has passed its wait, so the lines the helper holds unsettled
+// are those of one wait of recorded time, not those of the recording.
 func TestReplayChildSettlesLinesWhileBlocksAreHeld(t *testing.T) {
 	text := strings.Replace(replayConfig, "LogLevel: warn", "LogLevel: warn\n  ACARSHub:\n    Intake:\n      WaitForLongestSeconds: 5\n      DropLabels: [QQ]", 1)
-	const blocks = 40
+	const blocks = 150
 	var input strings.Builder
 	header, _ := json.Marshal(map[string]any{"config": []byte(text), "dir": ".", "mode": "replay", "stepIds": []string{"s1", "s2", "s3"}, "lines": 2 * blocks})
 	input.WriteString(string(header) + "\n")
@@ -411,12 +414,22 @@ func TestReplayChildSettlesLinesWhileBlocksAreHeld(t *testing.T) {
 			input.Write(append(data, '\n'))
 		}
 	}
-	cmd := exec.Command(os.Args[0], app.ChildArg)
+	cmd := exec.Command(os.Args[0], pendingArg)
 	cmd.Env = []string{}
 	cmd.Stdin = strings.NewReader(input.String())
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
+	}
+	var most int
+	if _, err := fmt.Sscanf(stderr.String(), "unsettled=%d", &most); err != nil {
+		t.Fatalf("no count of unsettled lines: %q", stderr.String())
+	}
+	// A block is held for 5 seconds of recorded time, and one starts each second.
+	if most > 10 {
+		t.Errorf("the helper held %d lines unsettled at most, for a recording of %d lines", most, 2*blocks)
 	}
 	at := map[string]int{}
 	for i, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {

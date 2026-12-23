@@ -1,7 +1,10 @@
 package app
 
 import (
+	"encoding/json"
 	"os/exec"
+	"sync"
+	"testing"
 	"time"
 )
 
@@ -35,7 +38,7 @@ func (h *Host) OnChildStart(before func(cmd *exec.Cmd), started func(cmd *exec.C
 // AddRingLine puts a line in the raw-line ring as a source would, with what the
 // annotators added to it, and returns its number.
 func (h *Host) AddRingLine(line string, ann Annotations) int64 {
-	seq := h.rawLines.Add([]byte(line))
+	seq := h.rawLines.Add("test", "", []byte(line))
 	h.rawLines.Annotated(seq, ann)
 	return seq
 }
@@ -56,6 +59,76 @@ func (h *Host) HoldJob() (release func()) {
 	}
 }
 
-// OnReplayReleased calls hook when a replay has given its slot back and has not
-// yet said how it ended.
-func (h *Host) OnReplayReleased(hook func()) { h.replay.afterRelease = hook }
+// OnReplayFinal calls hook when a replay has set how it ended and has not yet told
+// the streams, with the slot given back.
+func (h *Host) OnReplayFinal(hook func()) { h.replay.afterFinal = hook }
+
+// ReplayEvents collects the replay events the Host sends from now on, and returns
+// what has come so far when it is called.
+func (h *Host) ReplayEvents(t *testing.T) func() []ReplayJob {
+	t.Helper()
+	client, ok := h.hub.add()
+	if !ok {
+		t.Fatal("no room for another stream")
+	}
+	var (
+		mu   sync.Mutex
+		jobs []ReplayJob
+	)
+	done := make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		for {
+			select {
+			case <-done:
+				return
+			case ev := <-client.c:
+				if ev.name != EventReplay {
+					continue
+				}
+				var body struct {
+					Replay ReplayJob `json:"replay"`
+				}
+				if err := json.Unmarshal(ev.data, &body); err == nil {
+					mu.Lock()
+					jobs = append(jobs, body.Replay)
+					mu.Unlock()
+				}
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(done)
+		<-finished
+		h.hub.remove(client)
+	})
+	return func() []ReplayJob {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]ReplayJob(nil), jobs...)
+	}
+}
+
+// ConfigureRecording sets the recording of the Host's own folder as a start does:
+// megabytes is Recording.KeepMegabytes, and 0 is off, with what is kept shown.
+func (h *Host) ConfigureRecording(megabytes int) {
+	h.rawLines.Configure(h.recordingDir(), megabytes)
+}
+
+// SetReplayMaxLines sets the most lines a replay runs.
+func SetReplayMaxLines(n int) (restore func()) {
+	old := replayMaxLines
+	replayMaxLines = n
+	return func() { replayMaxLines = old }
+}
+
+// SetMaxChangedRows sets how many rows of lines a draft changes a result keeps.
+func SetMaxChangedRows(n int) (restore func()) {
+	old := maxChangedRows
+	maxChangedRows = n
+	return func() { maxChangedRows = old }
+}
+
+// SetUnsettledHook sets what the helper tells how many lines it holds unsettled.
+func SetUnsettledHook(f func(n int)) { unsettledHook = f }

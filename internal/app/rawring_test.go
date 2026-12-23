@@ -17,7 +17,7 @@ func TestRingByteLimitEvictsOldestFirst(t *testing.T) {
 	var r rawRing
 	big := bytes.Repeat([]byte("x"), 1<<20)
 	for range 40 {
-		r.add(time.Now(), big)
+		r.add(time.Now(), big, "", "")
 	}
 	got := r.Snapshot()
 	if len(got) != 32 {
@@ -28,7 +28,7 @@ func TestRingByteLimitEvictsOldestFirst(t *testing.T) {
 	}
 	// One line over the limit is still kept.
 	var one rawRing
-	one.add(time.Now(), bytes.Repeat([]byte("y"), ringMaxBytes+1))
+	one.add(time.Now(), bytes.Repeat([]byte("y"), ringMaxBytes+1), "", "")
 	if n := len(one.Snapshot()); n != 1 {
 		t.Errorf("%d lines held after one that is over the limit", n)
 	}
@@ -38,7 +38,7 @@ func TestRingByteLimitEvictsOldestFirst(t *testing.T) {
 func TestRingAnnotateEvictedLine(t *testing.T) {
 	var r rawRing
 	for i := 1; i <= ringLines+5; i++ {
-		r.add(time.Now(), []byte(madeUp(i)))
+		r.add(time.Now(), []byte(madeUp(i)), "", "")
 	}
 	r.annotate(1, Annotations{"M": {Hash: "h"}})
 	r.annotate(99999, Annotations{"M": {Hash: "h"}})
@@ -60,7 +60,7 @@ func TestRingAnnotateEvictedLine(t *testing.T) {
 // What Snapshot returns is the caller's: changing it does not change the ring.
 func TestRingSnapshotIsACopy(t *testing.T) {
 	var r rawRing
-	seq := r.add(time.Now(), []byte(madeUp(1)))
+	seq := r.add(time.Now(), []byte(madeUp(1)), "", "")
 	r.annotate(seq, Annotations{"M": {Hash: "h"}})
 	got := r.Snapshot()
 	got[0].Ann["N"] = Annotation{Hash: "other"}
@@ -72,7 +72,7 @@ func TestRingSnapshotIsACopy(t *testing.T) {
 	}
 	// The line is the ring's own copy: the caller's slice is not kept.
 	src := []byte(madeUp(2))
-	seq = r.add(time.Now(), src)
+	seq = r.add(time.Now(), src, "", "")
 	src[0] = 'X'
 	if line := r.Snapshot()[1]; line.Seq != seq || string(line.Line) != madeUp(2) {
 		t.Errorf("the line follows the caller's slice: %q", line.Line)
@@ -89,7 +89,7 @@ func TestRecordingOutlastsRing(t *testing.T) {
 	l.Configure(dir, 50)
 	defer l.Close()
 	for i := 1; i <= 1100; i++ {
-		l.Add([]byte(madeUp(i)))
+		l.Add("", "", []byte(madeUp(i)))
 	}
 	if ring := l.Ring(); len(ring) != 1000 || ring[0].Seq != 101 {
 		t.Fatalf("%d lines in the ring", len(ring))
@@ -126,7 +126,7 @@ func TestConcurrentAddKeepsSeqOrder(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for n := range each {
-				l.Add([]byte(fmt.Sprintf(`{"w":%d,"n":%d}`, w, n)))
+				l.Add("", "", []byte(fmt.Sprintf(`{"w":%d,"n":%d}`, w, n)))
 			}
 		}()
 	}

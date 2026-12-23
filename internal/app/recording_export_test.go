@@ -28,10 +28,16 @@ func (h *Host) RawLines() []RawLine { return h.rawLines.Ring() }
 
 // AddRawLine puts a line in the Host's ring as a source would, and returns its
 // number.
-func (h *Host) AddRawLine(line []byte) int64 { return h.rawLines.Add(line) }
+func (h *Host) AddRawLine(line []byte) int64 { return h.rawLines.Add("", "", line) }
+
+// AddRawLineFrom puts a line in the Host's ring as the source called source, with
+// tag, would.
+func (h *Host) AddRawLineFrom(source, tag string, line []byte) int64 {
+	return h.rawLines.Add(source, tag, line)
+}
 
 // AddUnrecordedRawLine puts a line in the Host's ring as standard input does.
-func (h *Host) AddUnrecordedRawLine(line []byte) int64 { return h.rawLines.AddUnrecorded(line) }
+func (h *Host) AddUnrecordedRawLine(line []byte) int64 { return h.rawLines.AddUnrecorded(stdinSource, "", line) }
 
 // RecordingOpen reports whether the recording has a segment open.
 func (h *Host) RecordingOpen() bool {
@@ -90,4 +96,10 @@ func (h *Host) HearStatus() (heard func() []Status, stop func()) {
 			}
 		}
 	}, func() { h.hub.remove(c) }
+}
+
+// record is recordFrom for a line of no particular source, which most of the
+// recorder's tests are.
+func (r *recorder) record(seq int64, at time.Time, line []byte) bool {
+	return r.recordFrom(seq, at, line, "", "")
 }

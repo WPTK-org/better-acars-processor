@@ -470,21 +470,6 @@ func TestReplayRefusedWhileAnotherJobRuns(t *testing.T) {
 	}
 }
 
-// A replay that has ended is not busy when anyone is told it has: the next one
-// is accepted at once.
-func TestReplayNotBusyOnceItsEndIsShown(t *testing.T) {
-	r := newReplayEnv(t, replayConfig, replayLines())
-	for range 8 {
-		if job, _ := r.replay(`{"range":"all"}`); job["state"] != "done" {
-			t.Fatalf("job: %v", job)
-		}
-		if w := r.do("POST", "/api/replay", `{"range":"all"}`); w.Code != http.StatusAccepted {
-			t.Fatalf("a replay right after one ended: %d %s", w.Code, w.Body)
-		}
-		r.wait()
-	}
-}
-
 // A replay posted once the Host is closing is refused, and not waited for.
 func TestReplayRefusedWhileClosing(t *testing.T) {
 	r := newReplayEnv(t, replayConfig, replayLines())
