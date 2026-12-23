@@ -13,6 +13,8 @@ type llmProvider struct {
 	// Used when URL is unset. A service with an address for each account has
 	// none.
 	url string
+	// The API spoken when API is unset, chat completions when unset.
+	api string
 	// The header an API key is sent in, a bearer token when unset.
 	keyHeader llmauth.Header
 	headers   map[string]string
@@ -51,8 +53,8 @@ var llmProviders = map[string]llmProvider{
 	},
 	"bedrock": {},
 	"anthropic": {
-		url: "https://api.anthropic.com/v1", noEffort: true, noTemperature: true,
-		hints: map[int]string{http.StatusBadRequest: "check that the model takes structured replies; newer models refuse a Temperature, so remove it"},
+		url: "https://api.anthropic.com/v1", api: "messages", noEffort: true, noTemperature: true,
+		hints: map[int]string{http.StatusBadRequest: "check that the model takes structured replies and the ReasoningEffort set"},
 	},
 	"openrouter": {
 		url:     "https://openrouter.ai/api/v1",

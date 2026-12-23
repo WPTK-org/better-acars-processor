@@ -30,11 +30,18 @@ type llmReply struct {
 	refused bool
 }
 
+// The APIs by the name API takes.
+var llmAPIs = map[string]wireFormat{"chat": chatCompletions{}, "messages": messagesWire{}}
+
 // wire is the API the endpoint speaks.
 func (e LLMEndpoint) wire() wireFormat {
-	// With an OAuth token the Gemini API is asked in its own format.
-	if e.Provider == "gemini" && (e.Auth == "adc" || e.Auth == "google-oauth") {
+	// With an OAuth token the Gemini API is asked in its own format, unless API
+	// says otherwise.
+	if e.API == "" && e.Provider == "gemini" && e.Auth == "adc" {
 		return geminiNative{}
+	}
+	if wire, ok := llmAPIs[cmp.Or(e.API, llmProviders[e.Provider].api)]; ok {
+		return wire
 	}
 	return chatCompletions{}
 }

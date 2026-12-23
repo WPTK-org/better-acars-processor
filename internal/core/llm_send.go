@@ -156,7 +156,7 @@ func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint
 				status.RetryAfter = delay(raw)
 			}
 		}
-		if hint := statusHint(e.Provider, resp.StatusCode); hint != "" {
+		if hint := statusHint(e, resp.StatusCode); hint != "" {
 			return llmReply{}, fmt.Errorf("%w: %s", status, hint)
 		}
 		return llmReply{}, status
@@ -183,8 +183,8 @@ func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint
 }
 
 // statusHint says what to check after a status.
-func statusHint(provider string, code int) string {
-	if hint := llmProviders[provider].hints[code]; hint != "" {
+func statusHint(e LLMEndpoint, code int) string {
+	if hint := cmp.Or(llmProviders[e.Provider].hints[code], llmAuthMethods[e.Auth].hints[code]); hint != "" {
 		return hint
 	}
 	switch {

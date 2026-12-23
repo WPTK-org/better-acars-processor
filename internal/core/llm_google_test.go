@@ -318,6 +318,7 @@ func TestGoogleSettingProblems(t *testing.T) {
 		"location":        {core.LLMEndpoint{Provider: "vertex", Google: core.LLMGoogle{Location: "CANARY.example/"}}, "Google.Location"},
 		"service account": {core.LLMEndpoint{Provider: "gemini", Auth: "adc", Google: core.LLMGoogle{ImpersonateServiceAccount: "CANARY"}}, "ImpersonateServiceAccount"},
 		"file on a share": {core.LLMEndpoint{Provider: "vertex", Google: core.LLMGoogle{CredentialsFile: `\\CANARY.invalid\key.json`}}, "Google.CredentialsFile"},
+		"vertex messages": {core.LLMEndpoint{Provider: "vertex", API: "messages"}, "remove API"},
 		"good": {core.LLMEndpoint{Provider: "vertex", Google: core.LLMGoogle{
 			Project: "example.com:my-project", Location: "us-central1", ImpersonateServiceAccount: "a@b.iam.gserviceaccount.com",
 		}}, ""},
@@ -329,6 +330,16 @@ func TestGoogleSettingProblems(t *testing.T) {
 			t.Errorf("%s: %v", name, problems)
 		case tc.want != "" && (problems == nil || !strings.Contains(problems.Error(), tc.want) || strings.Contains(problems.Error(), "CANARY")):
 			t.Errorf("%s: %v", name, problems)
+		}
+	}
+}
+
+// API, when set, is the API spoken, with Google credentials too.
+func TestGeminiAPISetting(t *testing.T) {
+	for api, want := range map[string]string{"": ":generateContent", "chat": "/chat/completions"} {
+		e := core.LLMEndpoint{Provider: "gemini", Auth: "adc", API: api, Model: "gemini-2.5-flash"}
+		if got := core.WireURL(e); !strings.HasSuffix(got, want) {
+			t.Errorf("API %q: %s", api, got)
 		}
 	}
 }

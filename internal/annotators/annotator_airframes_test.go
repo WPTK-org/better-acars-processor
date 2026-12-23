@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
-	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
@@ -215,16 +214,46 @@ func TestAirframesNeedsAFlightForARoute(t *testing.T) {
 	}
 }
 
-// The web feed has no login, so it gets no looked-up route either.
-func TestFeedHasNoAirframesRoute(t *testing.T) {
+// Weather for the airport of an adsbdb route gives the destination away.
+func TestWithoutRouteHasNoRouteWeather(t *testing.T) {
+	adsbdb := []config.ProcessingStep{{Annotate: annotators.AnnotateStep{ADSBdb: annotators.ADSBdbAnnotator{Enabled: true}}}}
+	for name, tc := range map[string]struct {
+		steps  []config.ProcessingStep
+		source any
+		shown  bool
+	}{
+		"from the route":            {adsbdb, "ADSBdb route", false},
+		"from the message":          {adsbdb, "message", true},
+		"source removed":            {adsbdb, nil, false},
+		"source removed, no adsbdb": {nil, nil, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testutil.UseConfig(t, config.Config{Steps: tc.steps})
+			m := core.APMessage{"WeatherAnnotator.Station": "KAAA", "WeatherAnnotator.METAR": "KAAA 1", "Other": "kept"}
+			if tc.source != nil {
+				m["WeatherAnnotator.Source"] = tc.source
+			}
+			got := fmt.Sprint(annotators.WithoutRoute(m))
+			if strings.Contains(got, "KAAA") != tc.shown || !strings.Contains(got, "kept") {
+				t.Error(got)
+			}
+			// The receivers that are private still get it.
+			if m["WeatherAnnotator.METAR"] != "KAAA 1" {
+				t.Error("the message was changed")
+			}
+		})
+	}
+}
+
+// What the web interface and public receivers get has no looked-up route.
+func TestWithoutRouteHasNoAirframesRoute(t *testing.T) {
 	m := core.APMessage{"AirframesAnnotator.TypeCode": "kept-type", "AirframesAnnotator.Instruction": "route-clearance"}
 	for _, field := range annotators.AirframesRouteFields {
 		m["AirframesAnnotator."+field] = "route-" + field
 	}
-	feed := &app.MessageFeed{}
-	feed.Publish(m, 0, "")
-	if got := string(feed.Recent[0]); strings.Contains(got, "route-") || !strings.Contains(got, "kept-type") {
-		t.Error(got)
+	got := annotators.WithoutRoute(m)
+	if text := fmt.Sprint(got); strings.Contains(text, "route-") || !strings.Contains(text, "kept-type") {
+		t.Error(text)
 	}
 	if m["AirframesAnnotator.Origin"] != "route-Origin" {
 		t.Error("the message itself was changed")

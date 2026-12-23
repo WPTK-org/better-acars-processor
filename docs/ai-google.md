@@ -172,7 +172,8 @@ Make a key in [Google AI Studio](https://aistudio.google.com/apikey).
 ## The Gemini API with Google credentials
 
 `Auth: adc` uses the credentials above in place of a key, with the Gemini API's
-own request format, which is the one Google documents OAuth for.
+own request format, which is the one Google documents OAuth for. Leave `API`
+unset: setting it sends that API's format instead.
 
 ```bash
 gcloud services enable generativelanguage.googleapis.com --project PROJECT_ID

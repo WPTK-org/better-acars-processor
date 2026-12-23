@@ -92,6 +92,9 @@ func vertexURL(e LLMEndpoint, send bool) string {
 func checkGoogle(e LLMEndpoint) error {
 	g := e.Google
 	switch {
+	// Its address is for chat completions, and Claude on Vertex AI is not supported.
+	case e.Provider == "vertex" && e.API == "messages" && e.URL == "":
+		return errors.New("the address built for Vertex AI speaks chat completions: remove API")
 	case g.Project != "" && !googleProject.MatchString(g.Project):
 		return errors.New("Google.Project is not a project ID")
 	case g.Location != "" && !googleLocation.MatchString(g.Location):
