@@ -9,16 +9,17 @@
     },
     "fields": {
       "code": { "label": "Setup code", "hint": "It looks like XXXX-XXXX-XXXX-XXXX. Capitals and dashes do not matter." },
-      "new": { "label": "New password", "hint": "12 to 256 characters." },
+      "new": { "label": "New password", "hint": "12 to 256 characters. A character outside the basic Latin alphabet counts as more than one." },
       "repeat": { "label": "Repeat password", "hint": "" },
       "password": { "label": "Password", "hint": "" }
     },
+    "status": { "checking": "One moment." },
     "buttons": { "setup": "Set password", "login": "Log in", "retry": "Try again", "busy": "Please wait" },
     "errors": {
       "bad_code": "That code is not right. Check it against the log or setup-code.txt.",
       "code_missing": "Enter the setup code.",
       "password_short": "The password must be at least 12 characters.",
-      "password_long": "The password must be at most 256 characters.",
+      "password_long": "The password is too long: at most 256 characters, and a character outside the basic Latin alphabet counts as more than one.",
       "mismatch": "The two passwords are not the same.",
       "password_missing": "Enter the password.",
       "wrong": "That password is not right.",
@@ -33,7 +34,10 @@
   },
   "errors": {
     "offline": "The program is not answering.",
-    "timeout": "The program did not answer in time."
+    "timeout": "The program did not answer in time.",
+    "refusedTitle": "The page cannot start",
+    "host": "This name is not allowed. Add it in Settings, Login and access.",
+    "refused": "The program answered with an error. Try now, or check the program's log."
   },
   "labels": {},
   "hints": {},

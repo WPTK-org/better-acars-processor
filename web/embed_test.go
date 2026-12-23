@@ -115,11 +115,15 @@ func TestNoHTMLSinks(t *testing.T) {
 var (
 	cssURL    = regexp.MustCompile(`url\(\s*["']?([^"')]+)["']?\s*\)`)
 	cssImport = regexp.MustCompile(`@import\s+(?:url\()?\s*["']([^"']+)["']`)
-	htmlRef   = regexp.MustCompile(`(?i)\b(?:href|src)\s*=\s*"([^"]*)"`)
-	jsImport  = regexp.MustCompile(`(?m)(?:^|\s)(?:import|export)\b[^'"\n;]*?\bfrom\s*["']([^"']+)["']|(?m)^\s*import\s*["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)`)
-	jsAsset   = regexp.MustCompile(`["'](/assets/[^"'?#\s]*)(?:#[^"']*)?["']`)
-	jsIcon    = regexp.MustCompile(`\bicon\(([^)]*)\)`)
-	quoted    = regexp.MustCompile(`"([a-z][a-z0-9-]*)"`)
+	htmlRef   = regexp.MustCompile(`(?i)\b(?:href|src)\s*=\s*["']([^"']*)["']`)
+	// An attribute value with no quotes at all would escape htmlRef, so the pages may not have one.
+	htmlUnquoted = regexp.MustCompile(`(?i)\b(?:href|src)\s*=\s*[^\s"'>]`)
+	// jsImport reads an import written on one line, as every script here writes it: a specifier list that spans lines
+	// is not matched, and the import test below would not see it.
+	jsImport = regexp.MustCompile(`(?m)(?:^|\s)(?:import|export)\b[^'"\n;]*?\bfrom\s*["']([^"']+)["']|(?m)^\s*import\s*["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)`)
+	jsAsset  = regexp.MustCompile(`["'](/assets/[^"'?#\s]*)(?:#[^"']*)?["']`)
+	jsIcon   = regexp.MustCompile(`\bicon\(([^)]*)\)`)
+	quoted   = regexp.MustCompile(`"([a-z][a-z0-9-]*)"`)
 )
 
 func exists(name string) bool {
@@ -148,6 +152,9 @@ func resolveAddress(t *testing.T, from, ref string) (file string, ok bool) {
 // Every reference in a page, a style sheet or a script names a file that is in the binary.
 func TestAssetReferencesResolve(t *testing.T) {
 	for _, name := range files(t, ".html") {
+		if m := htmlUnquoted.FindString(read(t, name)); m != "" {
+			t.Errorf("%s: an address with no quotes: %q", name, m)
+		}
 		for _, m := range htmlRef.FindAllStringSubmatch(read(t, name), -1) {
 			// data:, is the empty icon: it stops the browser asking for /favicon.ico, which the program does not serve.
 			if m[1] == "data:," {

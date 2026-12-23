@@ -8,7 +8,7 @@ import { matches, messagesView, outcomeOptions, recordRow, upsert, RECENT_CAP, d
 import { createLoader } from "./messagesload.js";
 import { ready } from "./shell.js";
 import { loadLabels, sourcesSentence } from "./store.js";
-import { announce, backButton, empty, filterCount, h, isPhone, notice, num, pager, selectRow, setParams, setZone, skeletonRows, skeletonText, table, timeEl, word, mk } from "./ui/core.js";
+import { announce, backButton, empty, filterCount, h, isPhone, notice, num, pager, removeKeepingFocus, selectRow, setParams, setZone, skeletonRows, skeletonText, table, timeEl, word, mk } from "./ui/core.js";
 import { aircraft, changeMark, firstLine, messageHead, outcomeMark, strip, traces } from "./ui/message.js";
 
 const PAGE_SIZE = 50;
@@ -80,7 +80,7 @@ function noteBox(text) {
   const n = notice({ text, action: "Dismiss" });
   n.addEventListener("bap:action", () => {
     missing = null;
-    n.remove();
+    removeKeepingFocus(n, ui && ui.search);
   });
   return n;
 }

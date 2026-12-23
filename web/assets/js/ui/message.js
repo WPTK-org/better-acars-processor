@@ -78,7 +78,7 @@ export function messageHead(m, o = {}) {
 export const STRIP_LINES = 8;
 
 /** The text of a message without the blank lines at its end, which are not lines a person reads. */
-export const stripText = (text) => (text || "").replace(/\s+$/, "");
+export const stripText = (text) => (text || "").trimEnd();
 
 /** The message text in a block, with "Show all n lines" when it is long. */
 export function strip(m) {

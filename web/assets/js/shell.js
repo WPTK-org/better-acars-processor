@@ -4,9 +4,9 @@
 // No HTML sinks anywhere: text goes in through textContent or append(string), icons are built node by node.
 
 import { loginUrl } from "./api.js";
-import { num } from "./format.js";
+import { bapTime, num } from "./format.js";
 import { announce, h, icon, skeletonRows } from "./ui/core.js";
-import { conditions, createStore, sourceDown, sourceLabel, sourceUp, sourceWords, topStatus } from "./store.js";
+import { conditions, createStore, loadLabels, sourceDown, sourceLabel, sourceUp, sourceWords, topStatus } from "./store.js";
 
 // ---------- Pages ----------
 
@@ -25,6 +25,8 @@ function statusLine(top) {
   switch (top.kind) {
     case "offline":
       return [bad("Program not answering")];
+    case "refused":
+      return [bad("Cannot start")];
     case "notrunning":
       return [bad("Not running")];
     case "restarting":
@@ -86,31 +88,53 @@ export function phoneBar(current) {
 
 // ---------- Sources ----------
 
-/** The sources line of the Pipeline page: each source with where it listens or connects, its state and its count. */
-export function sourcesRow(status) {
-  const sources = status.sources || [];
+/**
+ * What the sources line shows, as plain data. The line is redrawn only when this changes, so a status that changes
+ * nothing visible (every event of a busy program) leaves the page, its focus and an open "Dropped at intake" alone.
+ */
+export function sourcesModel(status, offline) {
   const counts = status.counts || {};
   const intake = counts.intake || [];
+  return {
+    offline: !!offline,
+    sources: (status.sources || []).map((s) => ({
+      name: sourceLabel(s),
+      where: (s.host || "0.0.0.0") + ":" + s.port,
+      mark: sourceUp(s) ? "check" : sourceDown(s) ? "alert" : "minus",
+      down: sourceDown(s),
+      words: sourceWords(s),
+    })),
+    received: num(counts.received || 0),
+    droppedTotal: counts.intakeTotal != null ? counts.intakeTotal : intake.reduce((a, r) => a + r.count, 0),
+    intake: intake.map((r) => [r.reason, num(r.count)]),
+    hasDropped: !!(intake.length || counts.intakeTotal),
+  };
+}
+
+/**
+ * The sources line of the Pipeline page: each source with where it listens or connects, its state and its count.
+ * While the program is not answering nothing may look live: the state marks are left out, the words stay, and the
+ * caption "Last known" says what they are.
+ */
+export function sourcesRow(model) {
   const list = h(
     "ul",
     { class: "ui-sources-list" },
-    sources.map((s) => {
-      const up = sourceUp(s);
-      const down = sourceDown(s);
-      return h(
+    model.sources.map((s) =>
+      h(
         "li",
         null,
-        h("span", { class: "ui-sources-name" }, sourceLabel(s)),
-        h("span", { class: "ui-key" }, (s.host || "") + ":" + s.port),
-        h("span", { class: "ui-sources-state" + (down ? " ui-bad" : "") }, icon(up ? "check" : down ? "alert" : "minus"), sourceWords(s)),
-      );
-    }),
+        h("span", { class: "ui-sources-name" }, s.name),
+        h("span", { class: "ui-key" }, s.where),
+        h("span", { class: "ui-sources-state" + (s.down && !model.offline ? " ui-bad" : "") }, model.offline ? null : icon(s.mark), s.words),
+      ),
+    ),
   );
   const dropped = h(
     "details",
     { class: "ui-intake" },
-    h("summary", null, "Dropped at intake: " + num(counts.intakeTotal != null ? counts.intakeTotal : intake.reduce((a, r) => a + r.count, 0))),
-    h("ul", null, intake.map((r) => h("li", null, h("span", null, r.reason), h("span", { class: "num" }, num(r.count))))),
+    h("summary", null, "Dropped at intake: " + num(model.droppedTotal)),
+    h("ul", null, model.intake.map(([reason, count]) => h("li", null, h("span", null, reason), h("span", { class: "num" }, count)))),
   );
   return h(
     "div",
@@ -120,44 +144,94 @@ export function sourcesRow(status) {
       { class: "ui-sources-grid" },
       h("span"),
       h("span", { class: "ui-iconcell" }, icon("source")),
-      h("div", { class: "ui-sources-main" }, h("span", { class: "ui-sources-title" }, "Sources"), list, intake.length || counts.intakeTotal ? dropped : null),
-      h("span", { class: "ui-sources-count" }, num(counts.received || 0) + " received"),
+      h(
+        "div",
+        { class: "ui-sources-main" },
+        // The total shares the heading's row at every width.
+        h("div", { class: "ui-sources-head" }, h("span", { class: "ui-sources-title" }, "Sources"), h("span", { class: "ui-sources-count" }, model.received + " received")),
+        model.offline ? h("p", { class: "caption ui-sources-known" }, "Last known") : null,
+        list,
+        model.hasDropped ? dropped : null,
+      ),
     ),
   );
 }
 
+/** Replaces `host`'s content with `node`, keeping an open "Dropped at intake" open and focus where it was. */
+function redraw(host, node) {
+  const old = host.querySelector("details");
+  const wasOpen = !!old && old.open;
+  const hadFocus = !!old && !!old.querySelector("summary") && document.activeElement === old.querySelector("summary");
+  host.replaceChildren(node);
+  const fresh = host.querySelector("details");
+  if (fresh && wasOpen) fresh.open = true;
+  if (fresh && hadFocus) fresh.querySelector("summary").focus();
+}
+
 // ---------- The page's own states ----------
 
-function notice(kind, title, text, action) {
-  const critical = kind === "critical";
+/** A notice: a title, then each line as its own paragraph (a line may be an element), then the action. */
+function notice(critical, title, lines, action) {
   return h(
     "div",
     { class: "notice" + (critical ? " notice-critical" : ""), role: critical ? "alert" : null },
     icon(critical ? "alert" : "info"),
-    h("div", null, h("p", { class: "label" }, title), text ? h("p", null, text) : null),
+    h("div", null, h("p", { class: "label" }, title), lines.map((line) => (typeof line === "string" ? h("p", null, line) : line))),
     action,
   );
 }
 
-/** The banner for the whole page, or null when there is nothing to say. */
-function pageBanner(c, state, tryNow) {
+/**
+ * What the page's banner says, as plain data, or null when there is nothing to say. The banner is drawn once for each
+ * distinct answer, so it is not rebuilt (and "Try now" does not lose focus) every time the store notifies.
+ */
+export function bannerModel(c, state, words = null) {
   if (c.offline) {
-    return notice(
-      "critical",
-      "The program is not answering",
-      "Check that it is running. This page tries again by itself and comes back when the program does.",
-      h("button", { type: "button", class: "btn", onclick: tryNow }, "Try now"),
-    );
+    const lines = ["Check that it is running. This page tries again by itself."];
+    // The last good status is what the page is showing: say when it was.
+    const known = state.status && state.knownAt ? bapTime(state.knownAt, state.status.timezone, "full") : "";
+    if (known) lines.push("Showing what was known at " + known + ".");
+    return { kind: "offline", title: "The program is not answering", lines };
+  }
+  if (c.refused) {
+    // The words are labels.json's. Without them (that fetch can be refused too) the program's own sentence stands in.
+    const e = (words && words.errors) || {};
+    const blocked = state.error.status === 421;
+    const line = (blocked ? e.host : e.refused) || state.error.message;
+    return { kind: "refused", title: e.refusedTitle || "The page cannot start", lines: [line] };
   }
   if (c.norestart && state.status) {
-    const lines = (state.status.run && state.status.run.lines) || [];
-    return notice(
-      "critical",
-      "The program is not running",
-      lines.length ? h("div", null, lines.map((line) => h("p", { class: "ui-key" }, line))) : "It started with a config it could not use. Fix the config, then reload.",
-    );
+    const run = state.status.run || {};
+    const lines = run.lines || [];
+    return {
+      kind: "norestart",
+      title: "The program is not running",
+      lines: lines.length ? [] : [run.state === "failed" ? "It started with a config it could not use. Fix the config, then reload." : "It did not start again after the change. Check its log, then reload."],
+      log: lines,
+    };
   }
   return null;
+}
+
+function renderBanner(model, tryNow) {
+  if (!model) return null;
+  if (model.kind === "offline" || model.kind === "refused") {
+    return notice(true, model.title, model.lines, h("button", { type: "button", class: "btn", onclick: tryNow }, "Try now"));
+  }
+  const log = model.log.length ? [h("div", null, model.log.map((line) => h("p", { class: "ui-key" }, line)))] : model.lines;
+  return notice(true, model.title, log);
+}
+
+/** The keys of the three regions the store's notifications redraw: a region is redrawn only when its key changes. */
+export function regionKeys(state, words = null) {
+  const c = conditions(state);
+  const banner = bannerModel(c, state, words);
+  const hasSources = !!(state.status && state.status.sources);
+  return {
+    top: JSON.stringify(topStatus(state)),
+    banner: JSON.stringify(banner),
+    sources: hasSources ? JSON.stringify(sourcesModel(state.status, c.offline)) : null,
+  };
 }
 
 // ---------- Mounting ----------
@@ -190,6 +264,9 @@ export function mount(page, options = {}) {
 
   let wasOffline = false;
   let loginSent = false;
+  const drawn = { top: null, banner: null, sources: null };
+  const tryNow = () => store.tryNow();
+  let words = null;
   const draw = (state) => {
     if (state.session && state.session !== "in" && !loginSent) {
       // Not logged in (or no password yet): the login page asks, and brings the person back here.
@@ -198,12 +275,20 @@ export function mount(page, options = {}) {
       return;
     }
     const c = conditions(state);
-    top.setStatus(topStatus(state));
-    const note = pageBanner(c, state, () => store.refreshStatus({ timeoutMs: 4000 }));
-    banner.replaceChildren(...(note ? [note] : []));
+    const keys = regionKeys(state, words);
+    if (keys.top !== drawn.top) {
+      drawn.top = keys.top;
+      top.setStatus(topStatus(state));
+    }
+    if (keys.banner !== drawn.banner) {
+      drawn.banner = keys.banner;
+      const note = renderBanner(bannerModel(c, state, words), tryNow);
+      banner.replaceChildren(...(note ? [note] : []));
+    }
     wait.hidden = !c.loading;
-    if (sources) {
-      if (state.status && state.status.sources) sources.replaceChildren(sourcesRow(state.status));
+    if (sources && keys.sources !== null && keys.sources !== drawn.sources) {
+      drawn.sources = keys.sources;
+      redraw(sources, sourcesRow(sourcesModel(state.status, c.offline)));
     }
     if (c.offline !== wasOffline) {
       wasOffline = c.offline;
@@ -212,6 +297,11 @@ export function mount(page, options = {}) {
   };
   store.subscribe(draw);
   draw(store.getState());
+  // The words of a refusal come from labels.json; the banner is drawn again once they are here.
+  loadLabels().then((loaded) => {
+    words = loaded;
+    draw(store.getState());
+  }, () => {});
   const result = store.start();
   resolveReady(shell);
   return result;

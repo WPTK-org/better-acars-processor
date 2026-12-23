@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { accessibleName, installFakeDom, visibleText } from "./fakedom.mjs";
-import { h, rowButton } from "../assets/js/ui/core.js";
+import { h, removeKeepingFocus, rowButton } from "../assets/js/ui/core.js";
 import { STRIP_LINES, strip, stripText } from "../assets/js/ui/message.js";
 
 installFakeDom();
@@ -50,4 +50,28 @@ test("the strip's clamp reaches the stylesheet from one place", () => {
 test("a message of only blank lines says there is no text", () => {
   const wrap = strip({ text: "\n\n  \n" });
   assert.equal(wrap.children[0].textContent, "No text");
+});
+
+test("dismissing a notice moves focus to the fallback when focus was inside it, and leaves it alone otherwise", () => {
+  const log = [];
+  const box = (inside) => ({ contains: (x) => x === inside, remove: () => log.push("remove") });
+  const button = { name: "dismiss" };
+  const search = { focus: () => log.push("focus") };
+  globalThis.document.activeElement = button;
+  removeKeepingFocus(box(button), search);
+  assert.deepEqual(log, ["remove", "focus"]);
+  log.length = 0;
+  globalThis.document.activeElement = { name: "elsewhere" };
+  removeKeepingFocus(box(button), search);
+  assert.deepEqual(log, ["remove"]);
+  // no fallback (the page has no list yet): nothing to focus, and no crash
+  globalThis.document.activeElement = button;
+  removeKeepingFocus(box(button), null);
+});
+
+test("stripText is linear on a long text with many runs of spaces", () => {
+  const long = "a" + " b".repeat(50000) + " ".repeat(50000) + "x" + " ".repeat(50000);
+  const t0 = Date.now();
+  assert.equal(stripText(long).length, 1 + 100000 + 50000 + 1);
+  assert.ok(Date.now() - t0 < 500);
 });
