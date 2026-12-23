@@ -46,5 +46,5 @@
 @media (min-width: 768px) {
   /* The editor stays in view while the step list scrolls past it. */
   .p-detail { position: sticky; top: calc(var(--ui-topbar-h) + var(--s4)); }
-  .p-panel { max-height: calc(100vh - var(--ui-topbar-h) - var(--ui-bottom-h) - var(--s8)); overflow-y: auto; }
+  .p-panel { position: relative; max-height: calc(100vh - var(--ui-topbar-h) - var(--ui-bottom-h) - var(--s8)); overflow-y: auto; }
 }

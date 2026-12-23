@@ -37,9 +37,9 @@
 .r-bystep tr.r-captionrow > td { padding: 0 var(--s3) var(--s2) calc(var(--s4) + var(--s3) + var(--s2)); border-bottom: 1px solid var(--border); text-align: left; white-space: normal; }
 .r-captions { display: grid; gap: 0; max-width: 72ch; }
 /* The totals scroll sideways in their own labelled region when a width cannot hold them, not the page. */
-.r-scroll { overflow-x: auto; max-width: 100%; }
+.r-scroll { position: relative; overflow-x: auto; max-width: 100%; }
 /* A long list of rows with wide cells scrolls in its own region, not the page. */
-.r-rows { container-type: inline-size; --ui-sticky-top: 0px; min-width: 0; max-width: 100%; overflow: auto; max-height: max(24rem, calc(100vh - var(--ui-topbar-h) - var(--ui-bottom-h) - var(--s8))); scroll-padding-top: var(--r-head-h, var(--row-h)); }
+.r-rows { position: relative; container-type: inline-size; --ui-sticky-top: 0px; min-width: 0; max-width: 100%; overflow: auto; max-height: max(24rem, calc(100vh - var(--ui-topbar-h) - var(--ui-bottom-h) - var(--s8))); scroll-padding-top: var(--r-head-h, var(--row-h)); }
 /* The region's scroll padding keeps a row under the header; the shared row margin would add the same height again. */
 .r-rows .ui-table > tbody > tr { scroll-margin-top: 0; }
 /* The header sticks to the top of this region (not of the page), and a message's text and outcome are never cut. */
