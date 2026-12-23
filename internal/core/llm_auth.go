@@ -61,11 +61,18 @@ var llmAuthMethods = map[string]llmAuthMethod{
 		check: func(LLMEndpoint) error { return nil },
 		new:   func(LLMEndpoint, *http.Client) (llmauth.Authorizer, error) { return llmauth.None{}, nil },
 	},
+	"anthropicfederation": anthropicFederation,
+	"antcli":              antCLI,
+	"openaifederation":    openAIFederation,
 }
 
 // keyAuth sends the API key in the provider's header, if there is one.
 func keyAuth(e LLMEndpoint, _ *http.Client) (llmauth.Authorizer, error) {
 	header := cmp.Or(llmProviders[e.Provider].keyHeader, llmauth.Bearer)
+	// The Messages API takes a key in its own header wherever it is served.
+	if _, ok := e.wire().(messagesWire); ok {
+		header = llmauth.XAPIKey
+	}
 	switch {
 	case e.APIKeyFile != "":
 		return llmauth.New(header, llmauth.File(e.APIKeyFile)), nil
