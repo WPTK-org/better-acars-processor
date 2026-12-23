@@ -446,10 +446,42 @@ func TestListenSourceState(t *testing.T) {
 	<-udpDone
 }
 
-// Several senders deliver to one listener at once, and then it stops: the state
-// ends as not listening, with the time of the last line (run under -race, which
-// fails if the state is written without a lock).
-func TestListenSourceStateWithManySenders(t *testing.T) {
+// Writers that each change a different part of one source's state at once must
+// all be kept: updateSource loads the state, changes it and stores it, so
+// without sourcesMu one writer's store overwrites another's change. The state is
+// held by value in a sync.Map, so the race detector does not report that.
+func TestSourceStateKeepsConcurrentChanges(t *testing.T) {
+	testutil.ResetStats(t)
+	const rounds, perKind = 3000, 4
+	for round := range rounds {
+		name := fmt.Sprintf("src%d", round)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for range perKind {
+			for _, change := range []func(string){app.SourceConnected, app.SourceDelivered, app.SourceListening} {
+				wg.Go(func() {
+					<-start
+					change(name)
+				})
+			}
+		}
+		close(start)
+		wg.Wait()
+		v, ok := app.Sources.Load(name)
+		if !ok {
+			t.Fatalf("%s: no state", name)
+		}
+		s := v.(app.SourceState)
+		if s.ConnectedAt.IsZero() || s.LastMessageAt.IsZero() || !s.Listening || !s.Listener {
+			t.Fatalf("%s lost a change: %+v", name, s)
+		}
+	}
+}
+
+// A listener's state is cleared only after its senders are done: while senders
+// are connected and still writing, stopping it must leave no handler running
+// against a source that already reads as not listening.
+func TestListenSourceNotListeningOnlyAfterSenders(t *testing.T) {
 	testutil.ResetStats(t)
 	host := app.NewHost(app.HostOptions{ConfigDir: t.TempDir()})
 	host.SetFeeds([]core.Feed{{Name: "acars", Setting: "ACARS", ACARSJSONConnection: core.ACARSJSONConnection{Host: "127.0.0.1", Transport: core.TransportTCPListen}, Port: 15550}})
@@ -460,15 +492,23 @@ func TestListenSourceStateWithManySenders(t *testing.T) {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	var lines atomic.Int64
+	var handling, notListeningWhileHandling atomic.Int64
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, _ = app.ServeSenders(ctx, "acars", listener, func([]byte) { lines.Add(1) })
+		_, _ = app.ServeSenders(ctx, "acars", listener, func([]byte) {
+			handling.Add(1)
+			// The first line of each sender is held until the stop has begun,
+			// and then looked at once the stop has had time to reach the state.
+			<-ctx.Done()
+			time.Sleep(100 * time.Millisecond)
+			if v, ok := app.Sources.Load("acars"); !ok || !v.(app.SourceState).Listening {
+				notListeningWhileHandling.Add(1)
+			}
+		})
 	}()
-	const senders, each = 8, 100
 	var wg sync.WaitGroup
-	for range senders {
+	for range 4 {
 		wg.Go(func() {
 			conn, err := net.Dial("tcp", listener.Addr().String())
 			if err != nil {
@@ -476,19 +516,26 @@ func TestListenSourceStateWithManySenders(t *testing.T) {
 				return
 			}
 			defer func() { _ = conn.Close() }()
-			for range each {
+			for {
 				if _, err := conn.Write([]byte(`{"tail":"N00001"}` + "\n")); err != nil {
 					return
 				}
+				time.Sleep(time.Millisecond)
 			}
 		})
 	}
-	wg.Wait()
-	waitFor(t, "every line", func() bool { return lines.Load() == senders*each })
+	waitFor(t, "a sender being handled", func() bool { return handling.Load() >= 1 })
 	stop()
 	<-done
-	s := host.Status().Sources[0]
-	if s.State != "disconnected" || s.LastMessageAt == nil {
+	wg.Wait()
+	if n := notListeningWhileHandling.Load(); n != 0 {
+		t.Errorf("%d lines were handled after the source read as not listening", n)
+	}
+	v, _ := app.Sources.Load("acars")
+	if v.(app.SourceState).Listening {
+		t.Errorf("still listening after ServeSenders returned: %+v", v)
+	}
+	if s := host.Status().Sources[0]; s.State != "disconnected" || s.LastMessageAt == nil {
 		t.Errorf("after the stop: %+v", s)
 	}
 }

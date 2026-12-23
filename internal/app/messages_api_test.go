@@ -260,4 +260,14 @@ func TestRecordHasNoRoute(t *testing.T) {
 	if rec, ok := host.Records().Get("m4"); !ok || len(rec.Trace[0].Fields) != 0 {
 		t.Errorf("weather with no source: %v %+v", ok, rec.Trace)
 	}
+	// A link that a removed field held stays when a kept field holds the same value.
+	same := core.NewTrace()
+	same.Begin(core.TraceHead{Tail: "N00005"}, []core.TraceRow{{StepID: "s1", Kind: core.KindAnnotate, Module: "AirframesAnnotator", Result: core.ResultAdded,
+		Fields: [][2]string{{"AirframesAnnotator.Instruction", "https://shared.example/x"}, {"AirframesAnnotator.TypeCode", "https://shared.example/x"}},
+		Links:  []string{"https://shared.example/x"}}})
+	same.OnChange(host.Records().Hook(1))
+	same.EndProcess(time.Millisecond, false)
+	if rec, ok := host.Records().Get("m5"); !ok || !reflect.DeepEqual(rec.Trace[0].Links, []string{"https://shared.example/x"}) {
+		t.Errorf("a link a kept field also holds: %v %+v", ok, rec.Trace)
+	}
 }
