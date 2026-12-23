@@ -48,10 +48,11 @@ export function outcomeMark(m, which = "running", o = {}) {
     el.classList.add("ui-mark-wrap");
     // The step's title, the one the Pipeline page gives it, is read out after the place and shown where there is room.
     const title = titleIn(tables, which, out.stepId);
-    el.append(" ", h("span", { class: "ui-mark-at" }, "at step " + pos, title ? (o.stepTitle ? " \u00b7 " + title : vh(", " + title)) : null));
+    if (o.stepTitle) el.classList.add("ui-mark-titled");
+    el.append(" ", h("span", { class: "ui-mark-at" }, h("span", { class: "ui-mark-step" }, "at step " + pos), title ? (o.stepTitle ? " \u00b7 " + title : vh(", " + title)) : null));
   }
   const words = uncheckedWords(out.unchecked);
-  if (words) el.append(" ", words);
+  if (words) el.append(" ", h("span", { class: "ui-mark-unchecked" }, words));
   return el;
 }
 

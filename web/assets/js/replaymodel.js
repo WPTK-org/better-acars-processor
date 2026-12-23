@@ -216,9 +216,11 @@ export function stepInfo(entry, labels, schema) {
   const checks = [];
   if (lower === "filter" && schema) {
     for (const b of stepBlocks(schema, entry).filter((x) => x.kind === "Filter")) {
-      // A built-in filter of one condition is titled by it ("Closer than 60 mi"): a line for it would say the same twice.
-      if (b.module === "Builtin" && writtenConditions(schema, entry.Filter.Builtin).length <= 1) continue;
+      // A built-in filter of one condition is titled by it ("Closer than 60 mi", "Inverted: ..."): the condition's own line
+      // and Invert would say the same twice. The other settings (FilterOnFailure, InvertResult) the title does not say.
+      const said = b.module === "Builtin" && writtenConditions(schema, entry.Filter.Builtin).length <= 1 ? [...writtenConditions(schema, entry.Filter.Builtin), "Invert"] : [];
       for (const [k, v] of settingsOf(entry.Filter, b.module)) {
+        if (said.includes(k)) continue;
         const label = labelFor(labels, b.defName, k);
         checks.push(typeof v === "boolean" ? label + (v ? "" : ": off") : label + ": " + valueText(labels, b.defName, k, (b.def.properties || {})[k], v));
       }

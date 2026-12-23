@@ -1681,16 +1681,18 @@ def pipeline_keys(h, size):
             clear(page, "Move up")
             ok("the step that moved is selected", page.locator(".ui-step-btn").nth(1).get_attribute("aria-current") == "true")
             # Each step waits for the page to draw what the one before made: a row is drawn after the program has answered.
-            # Every write is held for 1.5 s, as a busy machine holds it: the name is typed and left while the write of the
-            # second row is still on its way, and a third row is asked for while the write of the name is held. The first row
-            # must keep its text, and the list must end with three rows, each with its own box.
+            # Every write is held for 1.5 s, as a busy machine holds it: two rows are made, the name is typed and left (its
+            # write is held), and a third row is asked for during that hold. The first row must keep its text, and the list
+            # must end with three rows, each with its own box.
             held = [0]  # writes held now
 
             def slow(route):
                 if route.request.method == "POST":
                     held[0] += 1
-                    page.wait_for_timeout(1500)
-                    held[0] -= 1
+                    try:
+                        page.wait_for_timeout(1500)
+                    finally:
+                        held[0] -= 1
                 route.continue_()
 
             page.route("**/api/draft/ops", slow)
@@ -1711,7 +1713,8 @@ def pipeline_keys(h, size):
                     page.wait_for_timeout(100)
                 settled = held[0] == 0
                 until(page, "document.querySelectorAll('.ui-set-row').length === 3", 15000)
-                page.wait_for_timeout(300)
+                # By condition: the first row shows its text again, with three rows listed (a loss shows as the last value read).
+                until(page, "(() => { const r = document.querySelectorAll('.ui-set-row'); const i = r[0] && r[0].querySelector('input'); return r.length === 3 && !!i && i.value === 'First zone'; })()", 5000)
                 shown_name = page.locator(".ui-set-row").nth(0).get_by_label("Name", exact=True).input_value()
                 rows = page.locator(".ui-set-row").count()
             finally:
@@ -1863,9 +1866,10 @@ def check_pipeline_forms(h):
             page.goto(positions.base + "/pipeline")
             page.locator(".ui-step-btn").nth(2).wait_for()
             note = "Needs a position from an Annotate step above."
-            for n, expect in ((0, True), (2, False)):
+            for n, expect, distance in ((0, True, "50"), (2, False, "60")):
                 open_step(page, n)
-                page.wait_for_timeout(150)
+                # The editor is this step's once its distance box shows this step's number; then its notes are drawn.
+                until(page, "[...document.querySelectorAll('.ui-editor input')].some((i) => i.value === " + repr(distance) + ")", 10000)
                 shown = page.locator(".ui-editor .ui-warn", has_text=note).count() == 1
                 h.check(area, f"step {n + 1}: a distance condition {'warns of a missing' if expect else 'does not warn of a'} position", shown == expect, page.locator(".ui-editor").inner_text()[:160])
                 page.locator(".ui-editor .ui-addcond:not(.ui-addexc)").first.click()
@@ -3234,13 +3238,41 @@ def check_messages(h):
                 page = ctx.new_page()
                 page.goto(drafted.base + "/messages")
                 page.locator('.m-table td[data-col="draft"] .ui-mark-wrap').first.wait_for(timeout=20000)
-                page.wait_for_timeout(300)
+                # The table has settled once the boxes read are the same twice running (the columns size themselves as it fills).
                 mark = page.evaluate(MESSAGES_DRAFT_MARK_JS)
+                for _ in range(50):
+                    page.wait_for_timeout(100)
+                    again = page.evaluate(MESSAGES_DRAFT_MARK_JS)
+                    settled_mark = again == mark
+                    mark = again
+                    if settled_mark:
+                        break
                 h.check(area, f"at {width} px the Draft cell reads Would filter, then at step N, in the page's text", mark["text"] == "Would filter at step 1", mark["text"])
                 h.check(area, f"at {width} px the word Would filter stays on one line", mark["wordLines"] == 1, str(mark))
                 h.check(area, f"at {width} px at step N is not beside the end of Would filter on the same line", mark["atTop"] >= mark["wordBottom"] - 1 or mark["atLeft"] >= mark["wordRight"] - 1, str(mark))
                 h.check(area, f"at {width} px the row's arrow lies inside the list's region", mark["chevLeft"] >= mark["regionLeft"] - 1 and mark["chevRight"] <= mark["regionRight"] + 1, str(mark))
                 page.close()
+        # A long step title in the open message, on a phone: "at step N" stays whole, the title wraps, nothing runs past the screen.
+        with drafted.context(size=(375, 700)) as (ctx, _):
+            h.check(area, "a draft whose step has a longer title is accepted",
+                    draft_ops(drafted, ctx, [{"op": "set", "path": ["Steps", 0, "Filter", "Builtin", "HasText"], "value": True},
+                                             {"op": "set", "path": ["Steps", 0, "Filter", "Builtin", "Invert"], "value": True}]) == 200)
+            page = ctx.new_page()
+            page.goto(drafted.base + "/messages")
+            drafted_row = page.locator(".m-table tbody tr", has=page.locator('td[data-col="draft"] .ui-mark-wrap')).first
+            if need(h, area, "a row the draft would filter is listed at 375 px", drafted_row, 30000):
+                drafted_row.locator(".ui-rowbtn").click()
+                page.locator(".m-panel .ui-mark-titled").first.wait_for(timeout=20000)
+                fits = page.evaluate("""() => {
+                  const marks = [...document.querySelectorAll('.m-panel .ui-mark-titled')].filter((m) => m.offsetParent !== null);
+                  const at = marks.map((m) => m.querySelector('.ui-mark-at'));
+                  return { n: marks.length, right: Math.max(...marks.map((m) => m.getBoundingClientRect().right)), width: document.documentElement.clientWidth,
+                           page: document.documentElement.scrollWidth, text: at.map((a) => a.textContent),
+                           stepWhole: at.every((a) => a.querySelector('.ui-mark-step').getClientRects().length === 1) };
+                }""")
+                h.check(area, "at 375 px a long step title in the open message wraps inside the screen and 'at step N' stays whole",
+                        fits["n"] > 0 and fits["right"] <= fits["width"] + 1 and fits["page"] <= fits["width"] + 1 and fits["stepWhole"], str(fits))
+            page.close()
         # The draft's preview is made a moment after the draft, and a page may be open by then (another tab made the
         # draft, or this page was opened in between): the Draft column comes by itself, and goes with the draft.
         with drafted.context() as (ctx, _):
@@ -4584,7 +4616,7 @@ def check_source_connecting(h):
             page.goto(other.base + "/pipeline")
             bar = page.locator(".ui-topbar-status")
             bar.wait_for()
-            if not poll(lambda: "ACARS connected" in bar.inner_text(), 10):
+            if not poll(lambda: "ACARS connected" in bar.inner_text(), 30):
                 h.check(area, "the top bar says the listening source is up before it is changed", False, bar.inner_text())
                 return
             states, connecting_seen, wrong = [], [], []

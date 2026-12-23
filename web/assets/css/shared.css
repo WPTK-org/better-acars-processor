@@ -3,8 +3,11 @@
 /* "Filtered at step 4" on one line wherever there is room (round 1 read faster that way). The word is never broken, and
    "at step N" drops to the next line as a whole, under the word (a hanging indent the width of the icon and its gap), not
    beside it. The extra class lifts it over the cells' rules for a long outcome (.m-table td .mark, .r-table td .mark). */
-.a-body .mark.ui-mark-wrap { display: inline-flex; flex-wrap: wrap; align-items: center; column-gap: var(--s1); white-space: nowrap; padding-inline-start: calc(16px + var(--s1)); }
-.a-body .mark.ui-mark-wrap > svg:first-child { margin-inline-start: calc(-16px - var(--s1)); }
+.a-body .mark.ui-mark-wrap { display: inline-flex; flex-wrap: wrap; align-items: center; column-gap: var(--s1); white-space: nowrap; padding-inline-start: calc(var(--icon-w) + var(--s1)); }
+.a-body .mark.ui-mark-wrap > svg:first-child { margin-inline-start: calc(-1 * (var(--icon-w) + var(--s1))); }
+/* Where the step's title is shown (the open message): "at step N" stays whole, the title and the unchecked words wrap, so a long title never overflows a phone or a narrow panel. */
+.a-body .mark.ui-mark-titled > .ui-mark-at, .a-body .mark.ui-mark-titled > .ui-mark-unchecked { white-space: normal; min-width: 0; overflow-wrap: anywhere; }
+.a-body .mark.ui-mark-titled .ui-mark-step { white-space: nowrap; }
 
 /* Traces (A.traces): head, list; with two traces, Running then Draft. */
 .a-traces { display: grid; gap: var(--s2); min-width: 0; }

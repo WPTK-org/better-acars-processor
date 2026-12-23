@@ -314,7 +314,7 @@ dialog.ui-review[open] { display: flex; }
 
 /* 9. Marks */
 /* Filtered / Would filter: icon and word on line 1, "at step N" under the word. Never broken inside a line. */
-.ui-mark-wrap { display: inline-grid; grid-template-columns: 16px auto; column-gap: var(--s1); align-items: center; white-space: nowrap; }
+.ui-mark-wrap { display: inline-grid; grid-template-columns: var(--icon-w) auto; column-gap: var(--s1); align-items: center; white-space: nowrap; }
 .ui-mark-at { grid-column: 2; color: var(--muted); }
 
 /* 10. Aircraft, first line, message head, strip */

@@ -11,10 +11,6 @@ import { deref, fieldsFor, humanize, moduleDef, moduleKey, modulesOf, newStepVal
 import { fill } from "./store.js";
 import { zoneText } from "./format.js";
 
-// shortcut: settings.js still imports it from here, to leave its import lines alone while another pull request edits them;
-// point that import at serialreads.js and drop this line once it is in.
-export { serialReads } from "./serialreads.js";
-
 const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 const has = (o, k) => isObject(o) && Object.prototype.hasOwnProperty.call(o, k);
 const at = (obj, path) => path.reduce((a, k) => (isObject(a) ? a[k] : undefined), obj);
