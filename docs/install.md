@@ -53,7 +53,8 @@ Open <http://127.0.0.1:15580> in a browser on the same machine.
 
 1. Find the setup code. It is in the log, and in `setup-code.txt` beside the
    config file. In Docker, `docker logs <container>` shows it, and so does
-   `docker exec <container> cat /data/setup-code.txt`. It looks like
+   `docker exec <container> cat /config/setup-code.txt` for the Compose example
+   (`/data/setup-code.txt` for the image on its own). It looks like
    `XXXX-XXXX-XXXX-XXXX`.
 2. Enter it and choose a password of 12 to 256 characters.
 3. Add your sources and steps, then Apply. See [The
@@ -67,11 +68,15 @@ Reaching it from another computer takes two choices. Set where it listens, with
 `-listen 0.0.0.0:15580` or `ACARS_PROCESSOR_LISTEN` (the image already listens on
 all addresses inside the container; the compose example publishes the port on
 `127.0.0.1` only), and set up the password while you are on the machine or on the
-LAN. A client that guesses at the setup code five times is refused for about six
-hours. When you run the program directly, a request from the machine itself
-(a loopback address, with no proxy header) is never refused. In Docker the
-program sees the bridge gateway, not the machine, so there is no such exemption:
-restart the container for a new setup code.
+LAN.
+
+A client that gives five wrong setup codes is refused at the setup page for
+about six hours. The program keeps that in memory, so stopping and starting it
+clears the refusal, and makes a new setup code too. A request from the machine
+itself (a loopback address, with no proxy header) is not refused this way, but
+wrong tries from it are still slowed down. In Docker the program sees the bridge
+gateway, not the machine, so no request counts as the machine itself: restart
+the container if you are refused.
 
 **Plain `http` on a LAN sends your password in the clear**, and anyone on the
 network can read the session cookie. Use it only where you trust the network, or
