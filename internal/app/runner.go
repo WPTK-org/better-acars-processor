@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
 )
@@ -12,8 +14,12 @@ import (
 // that ends it, and the Host's web server outlives it. A config is applied by
 // stopping the Runner and starting another.
 type Runner struct {
-	// Feed is what the run published; the Host's routes read it.
-	Feed *MessageFeed
+	// ID numbers the runs of a Host from 1, and StartedAt is when this one began.
+	ID        int
+	StartedAt time.Time
+	// StepIDs and Shapes describe the steps of the config the run started with.
+	StepIDs []string
+	Shapes  []StepShape
 	// Depth is how many messages wait for a worker. Nil means none.
 	Depth func() int
 	// Tracks is whether this run keeps positions and serves them. It is read
@@ -25,19 +31,34 @@ type Runner struct {
 
 	stop       context.CancelFunc
 	cancelWork context.CancelFunc
-	// Closed by Stop, which ends the requests that stream from this run.
-	ended chan struct{}
+}
+
+// StepShape says what a step does, and so which counts apply to it.
+type StepShape struct{ Filters, Annotates, Sends bool }
+
+// shapesOf is the shape of each step of a config.
+func shapesOf(steps []config.ProcessingStep) []StepShape {
+	shapes := make([]StepShape, len(steps))
+	for i, s := range steps {
+		k := config.StepKinds(s)
+		shapes[i] = StepShape{k.Filters, k.Annotates, k.Sends}
+	}
+	return shapes
 }
 
 // startRunner starts the pipeline of the config that is committed, until
 // parent is done or Stop is called. core.Shutdown is new for each run, and a
-// start that fails puts back the one it found.
-func startRunner(parent context.Context, interactive bool) (*Runner, error) {
+// start that fails puts back the one it found. The records of its messages go to
+// records, as run number id.
+func startRunner(parent context.Context, interactive bool, records *RecordStore, id int) (*Runner, error) {
 	ctx, stop := context.WithCancel(parent)
 	// Cancelled later, for work that does not finish in time.
 	work, cancelWork := context.WithCancel(context.Background())
 	restore := core.SetShutdown(work)
-	q, err := LoadSavedMessages(ctx, interactive)
+	// Made here, once, so that the pipeline, the records and the counts of the
+	// run all name a step the same way.
+	ids := StepIDs(len(config.Active.Steps))
+	q, err := LoadSavedMessages(ctx, interactive, QueueOptions{Records: records, RunID: id, StepIDs: ids})
 	if err != nil {
 		stop()
 		cancelWork()
@@ -45,13 +66,15 @@ func startRunner(parent context.Context, interactive bool) (*Runner, error) {
 		return nil, err
 	}
 	return &Runner{
-		Feed:       q.Events,
+		ID:         id,
+		StartedAt:  time.Now(),
+		StepIDs:    ids,
+		Shapes:     shapesOf(config.Active.Steps),
 		Depth:      q.depth,
 		Tracks:     core.Settings.HTTPServer.Tracks,
 		Queue:      q,
 		stop:       stop,
 		cancelWork: cancelWork,
-		ended:      make(chan struct{}),
 	}, nil
 }
 
@@ -63,5 +86,4 @@ func (r *Runner) Stop() {
 		log.Error(core.Attention("unable to close the database: %v", err))
 	}
 	r.cancelWork()
-	close(r.ended)
 }

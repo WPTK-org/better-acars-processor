@@ -87,9 +87,8 @@ func ruleFor(r *http.Request) rule {
 }
 
 // apiPath is a route whose answer is data for the page, to be read only from
-// the page's own origin. /events is the stream of messages that /api/events
-// replaces.
-func apiPath(p string) bool { return strings.HasPrefix(p, "/api/") || p == "/events" }
+// the page's own origin. That includes the event stream.
+func apiPath(p string) bool { return strings.HasPrefix(p, "/api/") }
 
 // edge is the state of one Handler's edge.
 type edge struct {

@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
@@ -65,7 +66,7 @@ func recordOf(t *core.Trace, runID int) Record {
 		Tail: h.Tail, Flight: h.Flight, Hex: h.Hex, Label: h.Label, Sublabel: h.Sublabel,
 		BlockID: h.BlockID, MsgNo: h.MsgNo, From: h.From, Station: h.Station,
 		Type: t.Type, Operator: t.Operator, Text: h.Text, TookMs: t.TookMs, Dist: t.Dist,
-		Outcome: t.Outcome(), Trace: t.Rows,
+		Outcome: t.Outcome(), Trace: withoutRoute(t.Rows),
 	}
 }
 
@@ -117,7 +118,7 @@ func (s *RecordStore) Update(t *core.Trace, runID int) {
 			select {
 			case sub.c <- out:
 			default:
-				// shortcut: a lost update is counted, not announced; PR-6 sends a resync event from it.
+				// Counted, and the event stream tells its client to fetch again.
 				sub.lost.Add(1)
 			}
 		}
@@ -236,4 +237,31 @@ func (s *RecordStore) Subscribe() (*Subscription, func()) {
 // of a run.
 func (s *RecordStore) Hook(runID int) func(*core.Trace) {
 	return func(t *core.Trace) { s.Update(t, runID) }
+}
+
+// withoutRoute is the rows with the looked-up route taken out of what the
+// annotators added, and the weather for its destination, as the receivers that
+// are not private never see them either. The rows are not changed.
+func withoutRoute(rows []core.TraceRow) []core.TraceRow {
+	added := core.APMessage{}
+	for _, row := range rows {
+		for _, field := range row.Fields {
+			added[field[0]] = field[1]
+		}
+	}
+	if len(added) == 0 {
+		return rows
+	}
+	kept := annotators.WithoutRoute(added)
+	if len(kept) == len(added) {
+		return rows
+	}
+	out := slices.Clone(rows)
+	for i, row := range out {
+		out[i].Fields = slices.DeleteFunc(slices.Clone(row.Fields), func(field [2]string) bool {
+			_, ok := kept[field[0]]
+			return !ok
+		})
+	}
+	return out
 }

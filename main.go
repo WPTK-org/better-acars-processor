@@ -26,6 +26,7 @@ var (
 
 func main() {
 	app.BuildVersion, app.BuildCommit, app.BuildDate = version, commit, date
+	app.SchemaJSON = schemaJSON
 	var generateSchema, interactive, showVersion, check, askHealth, resetPassword bool
 	var takedownRef string
 	var replayFile string
