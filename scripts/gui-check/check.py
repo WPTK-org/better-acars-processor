@@ -77,11 +77,14 @@ class Report:
 # ---------- The program ----------
 
 
-def free_port(kind=socket.SOCK_STREAM):
-    """A port the system hands out now. The program binds it a moment later."""
-    with socket.socket(socket.AF_INET, kind) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+def free_port(kind=socket.SOCK_STREAM, avoid=()):
+    """A port the system hands out now, other than the numbers in avoid. The program binds it a moment later."""
+    while True:
+        with socket.socket(socket.AF_INET, kind) as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        if str(port) not in avoid:
+            return port
 
 
 def go_env():
@@ -103,12 +106,14 @@ class Program:
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         self.port = free_port()
-        self.ports = {"5550": free_port(socket.SOCK_DGRAM), "5555": free_port(), "5557": free_port()}
         text = config_text if config_text is not None else CONFIG.read_text(encoding="utf-8")
-        for placeholder, port in self.ports.items():
-            text = re.sub(rf"\bPort:\s*{placeholder}\b", f"Port: {port}", text)
-            if re.search(rf"\bPort:\s*{placeholder}\b", text):
-                raise RuntimeError(f"the made-up config still holds port {placeholder}; its Port lines are not written as 'Port: {placeholder}'")
+        # Every placeholder is swapped in one pass, and no free port is one of the placeholders, so a port is never
+        # rewritten a second time.
+        kinds = {"5550": socket.SOCK_DGRAM, "5555": socket.SOCK_STREAM, "5557": socket.SOCK_STREAM}
+        self.ports = {name: free_port(kind, avoid=kinds) for name, kind in kinds.items()}
+        text = re.sub(r"\bPort:\s*(5550|5555|5557)\b", lambda m: f"Port: {self.ports[m.group(1)]}", text)
+        if re.search(r"\bPort:\s*(5550|5555|5557)\b", text):
+            raise RuntimeError("the made-up config still holds a placeholder port; its Port lines are not written as 'Port: 5550'")
         (self.folder / "config.yaml").write_text(text, encoding="utf-8")
         for name, content in (files or {}).items():
             (self.folder / name).write_text(content, encoding="utf-8")
@@ -142,12 +147,18 @@ class Program:
         raise RuntimeError("the program did not answer in time")
 
     def setup_code(self):
+        """The code in setup-code.txt, once two reads in a row agree and look like a code: the file may be half written."""
         path = self.folder / "setup-code.txt"
         deadline = time.time() + 10
+        last = None
         while time.time() < deadline:
-            # The file may exist before it is written out: wait for text in it.
-            if path.exists() and path.read_text(encoding="utf-8").strip():
-                return path.read_text(encoding="utf-8").strip()
+            try:
+                text = path.read_text(encoding="utf-8").strip()
+            except OSError:
+                text = ""
+            if text and text == last and re.fullmatch(r"[A-Z0-9]{4}(-[A-Z0-9]{4}){3}", text):
+                return text
+            last = text
             time.sleep(0.1)
         raise RuntimeError(f"{path} was not written with a setup code in 10 seconds")
 
@@ -393,6 +404,9 @@ class Harness:
         small = page.evaluate(TARGETS_JS, 44 if phone else 24)
         self.check(area, f"{label}: targets big enough", not small, "; ".join(small))
         text = page.evaluate("document.body.innerText")
+        # A value that was never set, drawn as a word: JavaScript turns null, undefined, NaN and an object into these.
+        stray = sorted({m.group(0) for m in re.finditer(r"\b(?:null|undefined|NaN)\b|\[object \w+\]", text)})
+        self.check(area, f"{label}: no stray null, undefined, NaN or [object Object] in the text", not stray, ", ".join(stray))
         found = [w for w in self.schema_words if re.search(rf"\b{re.escape(w)}\b", text)]
         self.check(area, f"{label}: no option name in the text", not found, ", ".join(found[:5]))
         self.check(area, f"{label}: 'Ground station', never 'Tower'", not re.search(r"\bTower\b", text))
@@ -421,7 +435,7 @@ class Harness:
         before = len(watch.console)
         page.goto(self.base + path)
         label = f"{name} {theme} {size}"
-        page.wait_for_selector("main#main")
+        need(self, area, f"{label}: the page is drawn", page.locator("main#main"))
         return Opened(self, area, page, watch, label, size == "phone", before, theme, size, name, audit_args)
 
     def api(self, ctx, path):
@@ -469,6 +483,21 @@ def goes_to(page, pattern, timeout=5000):
         return False
 
 
+def need(h, area, name, locator, timeout=15000):
+    """A wait that must succeed, recorded as a check: True when the locator shows. On False the caller stops what it
+    was doing (return or continue), so one slow page is a failed line in the summary and not an exception."""
+    ok = appears(locator, timeout)
+    h.check(area, name, ok)
+    return ok
+
+
+def need_url(h, area, name, page, pattern, timeout=15000):
+    """The same for an address that must come to match the pattern."""
+    ok = goes_to(page, pattern, timeout)
+    h.check(area, name, ok, page.url)
+    return ok
+
+
 def until(page, expression, timeout=8000):
     """True when the JavaScript expression comes to be true in the page within the time. It is asked with evaluate,
     not wait_for_function: the page's content security policy forbids the eval that wait_for_function uses."""
@@ -508,9 +537,11 @@ def check_login(h):
     with h.context(signed_in=False) as (ctx, watch):
         page = ctx.new_page()
         page.goto(h.base + "/pipeline?step=s1")
-        page.wait_for_url(re.compile(r"/login\?"))
+        if not need_url(h, area, "a page with no session goes to /login", page, r"/login\?"):
+            return
         h.check(area, "a page with no session goes to /login with next", "next=%2Fpipeline%3Fstep%3Ds1" in page.url, page.url)
-        page.get_by_role("heading", name="Set a password").wait_for()
+        if not need(h, area, "no password yet: the setup form is drawn", page.get_by_role("heading", name="Set a password")):
+            return
         h.check(area, "no password yet: the setup form", page.get_by_label("Setup code").is_visible())
         h.audit(area, page, watch, "setup form", False)
         h.shot(page, "login-setup-form")
@@ -539,11 +570,25 @@ def check_login(h):
     with h.context(signed_in=False) as (ctx, watch):
         page = ctx.new_page()
         page.goto(h.base + "/login?next=" + quote("/messages?q=a", safe=""))
-        page.get_by_role("heading", name="Log in").wait_for()
+        if not need(h, area, "the login form is drawn", page.get_by_role("heading", name="Log in")):
+            return
         page.get_by_label("Password", exact=True).fill(PASSWORD)
         page.get_by_role("button", name=re.compile(r"^(Log in|Please wait)$")).click()
         left = goes_to(page, r"/messages\?q=a$", 20000)
         h.check(area, "login through the form with next=/messages?q=a goes there", left and page.url.removeprefix(h.base) == "/messages?q=a", page.url)
+    # The values that must be refused go through the real form too: this is where an open redirect would show.
+    for next_value in ["//evil.example", "https://evil.example", "javascript:alert(1)", "/\\evil.example"]:
+        with h.context(signed_in=False) as (ctx, watch):
+            page = ctx.new_page()
+            page.goto(h.base + "/login?next=" + quote(next_value, safe=""))
+            if not need(h, area, f"the login form is drawn for next={next_value}", page.get_by_role("heading", name="Log in")):
+                continue
+            page.get_by_label("Password", exact=True).fill(PASSWORD)
+            page.get_by_role("button", name=re.compile(r"^(Log in|Please wait)$")).click()
+            left = until(page, "!location.pathname.startsWith('/login')", 20000)
+            where = page.url.removeprefix(h.base)
+            h.check(area, f"login through the form with next={next_value} goes to /pipeline", left and where == "/pipeline", page.url)
+            h.check(area, f"login through the form with next={next_value} stays on this site", page.url.startswith(h.base + "/"), page.url)
     for next_value, want in [
         ("//evil.example", "/pipeline"), ("https://evil.example", "/pipeline"), ("/\\evil.example", "/pipeline"),
         ("javascript:alert(1)", "/pipeline"), ("/messages?q=a", "/messages?q=a"), ("/login", "/pipeline"),
@@ -566,13 +611,15 @@ def check_login(h):
             with h.context(theme, size, signed_in=False) as (ctx, watch):
                 page = ctx.new_page()
                 page.goto(h.base + "/login")
-                page.get_by_role("heading", name="Log in").wait_for()
+                if not need(h, area, f"login {theme} {size}: the form is drawn", page.get_by_role("heading", name="Log in")):
+                    continue
                 h.audit(area, page, watch, f"login {theme} {size}", size == "phone")
                 h.shot(page, f"login-{theme}-{size}")
     with h.context(signed_in=False) as (ctx, watch):
         page = ctx.new_page()
         page.goto(h.base + "/login")
-        page.get_by_role("heading", name="Log in").wait_for()
+        if not need(h, area, "the login form is drawn for the wrong tries", page.get_by_role("heading", name="Log in")):
+            return
         submit = page.get_by_role("button", name=re.compile(r"^(Log in|Please wait)$"))
         summary = page.locator("#summary")
 
@@ -585,6 +632,12 @@ def check_login(h):
         # The first wrong try is held in flight, to see the page while it waits: on a busy machine the answer can take
         # seconds, and a button that is off with nothing said is what an earlier run of this check once caught.
         held = []
+        # Everything the live region ever holds is kept, so the sentence can be shown to have been there before it is gone.
+        page.evaluate("""() => {
+          window.__said = [];
+          new MutationObserver(() => { const el = document.getElementById('ui-live'); if (el && el.textContent) window.__said.push(el.textContent); })
+            .observe(document.body, { childList: true, subtree: true, characterData: true });
+        }""")
         page.route("**/api/login", lambda route: held.append(route))
         page.get_by_label("Password", exact=True).fill("wrong password here")
         submit.click()
@@ -612,6 +665,8 @@ def check_login(h):
         h.shot(page, "login-wait")
         h.check(area, "too many wrong tries show the wait in plain words", bool(seen and re.search(r"in \d+ seconds?\.", seen)), str(seen))
         h.check(area, "during the wait the button is off and the words stay on screen", disabled and "Too many tries" in still, f"{disabled} {still!r}")
+        said = page.evaluate("window.__said")
+        h.check(area, "the wait was announced in the live region", any("Too many tries" in t for t in said), str(said))
         emptied = until(page, "document.getElementById('ui-live').textContent === ''", 8000)
         h.check(area, "the live region does not keep the sentence it announced", emptied, page.locator("#ui-live").inner_text())
     # 6b. A setup form drawn before the password was set: the program answers already_set, the page says so and draws
@@ -625,7 +680,8 @@ def check_login(h):
 
         page.route("**/api/session", says_setup)
         page.goto(h.base + "/login")
-        page.get_by_role("heading", name="Set a password").wait_for()
+        if not need(h, area, "a setup form is drawn though a password is set", page.get_by_role("heading", name="Set a password")):
+            return
         page.unroute("**/api/session")
         fill_setup(page, code, PASSWORD)
         h.check(area, "a setup form drawn too early says a password is already set", appears(in_main(page, "A password is already set. Log in with it."), 5000))
@@ -650,8 +706,9 @@ def check_pipeline(h):
     area = "pipeline"
     with h.visit(area, "/pipeline", "pipeline") as opened:
         for o in opened:
-            o.page.get_by_role("heading", name="Pipeline").wait_for()
-            o.page.wait_for_selector(".ui-sources-list li")
+            if not (need(h, area, f"{o.label}: the heading is drawn", o.page.get_by_role("heading", name="Pipeline"))
+                    and need(h, area, f"{o.label}: the sources are drawn", o.page.locator(".ui-sources-list li").first)):
+                continue
             o.audit()
             o.check("the top bar names the program", o.page.locator(".ui-topbar-name").inner_text() == "better-acars-processor")
             status = o.page.locator(".ui-topbar-status").inner_text()
@@ -685,7 +742,8 @@ def check_pipeline(h):
         with h.context(size=(width, 700)) as (ctx, watch):
             page = ctx.new_page()
             page.goto(h.base + "/pipeline")
-            page.wait_for_selector(".ui-sources-list li")
+            if not need(h, area, f"at {width} px the sources are drawn", page.locator(".ui-sources-list li").first):
+                continue
             over = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
             h.check(area, f"at {width} px there is no sideways scrolling", over <= 1, f"{over}px")
     # The same shell for every other name the program serves. Replay, Messages and Settings have nothing else yet:
@@ -693,9 +751,14 @@ def check_pipeline(h):
     with h.context() as (ctx, watch):
         page = ctx.new_page()
         for path, title in [("/replay", "Replay"), ("/messages", "Messages"), ("/settings", "Settings")]:
+            before = len(watch.console)
             page.goto(h.base + path)
-            page.get_by_role("heading", name=title).wait_for()
+            if not need(h, area, f"{path} draws its heading", page.get_by_role("heading", name=title)):
+                continue
             h.check(area, f"{path} draws the shell with its title", page.locator(".ui-topbar").count() == 1 and page.title().startswith(title), page.title())
+            # The shared checks too, so a word that must never be drawn (a stray "null") is caught on a page that is
+            # not the Pipeline: the sources line exists on Pipeline only, and a page without it is where it went wrong.
+            h.audit(area, page, watch, f"{path} light desktop", False, before)
         page.goto(h.base + "/")
         h.check(area, "/ goes to /pipeline", goes_to(page, r"/pipeline$") and page.url.endswith("/pipeline"), page.url)
 
@@ -731,6 +794,40 @@ def check_api(h):
         h.check(area, "the made-up messages with markup in their text were received", got >= len(XSS_TEXTS), str(got))
 
 
+def refusal(status, code):
+    """A route handler that answers the session question with a refusal."""
+    return lambda route: route.fulfill(status=status, json={"error": code, "message": "made up, from the program"})
+
+
+def check_refused(h):
+    """The program answers the session question with a refusal: the page says why, in words, with one action, and
+    does not wait for ever behind a grey skeleton. A real blocked name cannot be used for this: with a password set the
+    program refuses the page itself on such a name (a JSON 421), so the interface is never drawn there. The answer is
+    put in the page's way instead, in the form the program gives it."""
+    area = "refused"
+    cases = [
+        (421, "host", "This name is not allowed. Add it in Settings, Login and access."),
+        (500, "http_500", "The program answered with an error."),
+    ]
+    for status, code, sentence in cases:
+        with h.context() as (ctx, watch):
+            page = ctx.new_page()
+            refuse = refusal(status, code)
+            page.route("**/api/session", refuse)
+            page.goto(h.base + "/pipeline")
+            if not need(h, area, f"{status}: the sentence is drawn", in_main(page, sentence).first, 10000):
+                continue
+            h.check(area, f"{status}: the loading skeleton is not left on screen", page.locator(".a-wait").is_hidden())
+            h.check(area, f"{status}: the page says what is wrong and offers 'Try now'", page.get_by_role("button", name="Try now").is_visible())
+            h.check(area, f"{status}: nothing says the program is not answering", "not answering" not in page.locator("#page-state").inner_text())
+            h.shot(page, f"refused-{status}")
+            # The refusal ends: Try now asks again at once, and the page carries on.
+            page.unroute("**/api/session", refuse)
+            page.get_by_role("button", name="Try now").click()
+            gone = until(page, "document.querySelectorAll('#page-state .notice').length === 0", 10000)
+            h.check(area, f"{status}: Try now asks again at once, and the notice goes when the program answers", gone)
+
+
 OBSERVE_JS = """
 () => {
   window.__muts = 0;
@@ -749,7 +846,8 @@ def check_offline(h):
     with h.context() as (ctx, watch):
         page = ctx.new_page()
         page.goto(h.base + "/pipeline")
-        page.wait_for_selector(".ui-sources-list li")
+        if not need(h, area, "the sources are drawn before the stop", page.locator(".ui-sources-list li").first):
+            return
         status = page.locator(".ui-topbar-status")
         marks = page.locator(".ui-sources-state svg")
         h.check(area, "before the stop the page says the program answers", "not answering" not in status.inner_text())
@@ -809,6 +907,7 @@ PAGE_CHECKS = {
     "login": check_login,
     "api": check_api,
     "pipeline": check_pipeline,
+    "refused": check_refused,
     "offline": check_offline,
 }
 
@@ -825,6 +924,12 @@ def main():
     parser.add_argument("--headed", action="store_true", help="show the browser")
     args = parser.parse_args()
 
+    # The files the check reads must be in this checkout: a file that git ignores is on one machine only.
+    for needed in (CONFIG, ROOT / "schema.json"):
+        if not needed.is_file():
+            print(f"{needed.relative_to(ROOT).as_posix()} is missing from this checkout: the check cannot run without it. "
+                  "If the file is in the repository, check that .gitignore does not hide it (git check-ignore -v <file>).", file=sys.stderr)
+            return 2
     from playwright.sync_api import sync_playwright
 
     if args.out:

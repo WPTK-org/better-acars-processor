@@ -170,7 +170,7 @@ const EVENT_NAMES = ["status", "message", "draft", "apply", "replay", "preview",
  * called with the event's parsed data. The program sends "resync" first on every connection and whenever it dropped
  * updates for this client: the page fetches what it shows again. The browser reconnects by itself after a break; when
  * it gives up (the program refused the stream) this asks the program for its status once (a 401 there sends the page
-to /login), then tries again every few seconds, slower each time. Returns
+ * to /login), then tries again every few seconds, slower each time. Returns
  * { close() }. opts.EventSource and opts.setTimeout are for tests.
  */
 export function events(handlers = {}, opts = {}) {

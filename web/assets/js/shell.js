@@ -5,7 +5,7 @@
 
 import { loginUrl } from "./api.js";
 import { bapTime, num } from "./format.js";
-import { conditions, createStore, sourceDown, sourceLabel, sourceUp, sourceWords, topStatus } from "./store.js";
+import { conditions, createStore, loadLabels, sourceDown, sourceLabel, sourceUp, sourceWords, topStatus } from "./store.js";
 
 // ---------- Small helpers (the pages' shared ones move to ui/core.js with the first page that needs more) ----------
 
@@ -263,13 +263,20 @@ function notice(critical, title, lines, action) {
  * What the page's banner says, as plain data, or null when there is nothing to say. The banner is drawn once for each
  * distinct answer, so it is not rebuilt (and "Try now" does not lose focus) every time the store notifies.
  */
-export function bannerModel(c, state) {
+export function bannerModel(c, state, words = null) {
   if (c.offline) {
     const lines = ["Check that it is running. This page tries again by itself."];
     // The last good status is what the page is showing: say when it was.
     const known = state.status && state.knownAt ? bapTime(state.knownAt, state.status.timezone, "full") : "";
     if (known) lines.push("Showing what was known at " + known + ".");
     return { kind: "offline", title: "The program is not answering", lines };
+  }
+  if (c.refused) {
+    // The words are labels.json's. Without them (that fetch can be refused too) the program's own sentence stands in.
+    const e = (words && words.errors) || {};
+    const blocked = state.error.status === 421;
+    const line = (blocked ? e.host : e.refused) || state.error.message;
+    return { kind: "refused", title: e.refusedTitle || "The page cannot start", lines: [line] };
   }
   if (c.norestart && state.status) {
     const run = state.status.run || {};
@@ -286,7 +293,7 @@ export function bannerModel(c, state) {
 
 function renderBanner(model, tryNow) {
   if (!model) return null;
-  if (model.kind === "offline") {
+  if (model.kind === "offline" || model.kind === "refused") {
     return notice(true, model.title, model.lines, h("button", { type: "button", class: "btn", onclick: tryNow }, "Try now"));
   }
   const log = model.log.length ? [h("div", null, model.log.map((line) => h("p", { class: "ui-key" }, line)))] : model.lines;
@@ -294,9 +301,9 @@ function renderBanner(model, tryNow) {
 }
 
 /** The keys of the three regions the store's notifications redraw: a region is redrawn only when its key changes. */
-export function regionKeys(state) {
+export function regionKeys(state, words = null) {
   const c = conditions(state);
-  const banner = bannerModel(c, state);
+  const banner = bannerModel(c, state, words);
   const hasSources = !!(state.status && state.status.sources);
   return {
     top: JSON.stringify(topStatus(state)),
@@ -326,7 +333,7 @@ export function mount(page, options = {}) {
   const wait = h("div", { class: "a-wait", hidden: true }, skeletonRows(4));
   const sources = page === "pipeline" ? h("div", { id: "sources" }) : null;
   const content = h("div", { id: "page" });
-  main.replaceChildren(h("div", { class: "a-head" }, h("h1", null, TITLES[page] || "")), banner, sources, wait, content);
+  main.replaceChildren(h("div", { class: "a-head" }, h("h1", null, TITLES[page] || "")), banner, ...(sources ? [sources] : []), wait, content);
   document.body.prepend(top);
   const phone = phoneBar(page);
   const docked = h("div", { class: "a-draftmount", id: "draftbar-docked" });
@@ -336,7 +343,8 @@ export function mount(page, options = {}) {
   let wasOffline = false;
   let loginSent = false;
   const drawn = { top: null, banner: null, sources: null };
-  const tryNow = () => store.refreshStatus({ timeoutMs: 4000 });
+  const tryNow = () => store.tryNow();
+  let words = null;
   const draw = (state) => {
     if (state.session && state.session !== "in" && !loginSent) {
       // Not logged in (or no password yet): the login page asks, and brings the person back here.
@@ -345,14 +353,14 @@ export function mount(page, options = {}) {
       return;
     }
     const c = conditions(state);
-    const keys = regionKeys(state);
+    const keys = regionKeys(state, words);
     if (keys.top !== drawn.top) {
       drawn.top = keys.top;
       top.setStatus(topStatus(state));
     }
     if (keys.banner !== drawn.banner) {
       drawn.banner = keys.banner;
-      const note = renderBanner(bannerModel(c, state), tryNow);
+      const note = renderBanner(bannerModel(c, state, words), tryNow);
       banner.replaceChildren(...(note ? [note] : []));
     }
     wait.hidden = !c.loading;
@@ -367,6 +375,11 @@ export function mount(page, options = {}) {
   };
   store.subscribe(draw);
   draw(store.getState());
+  // The words of a refusal come from labels.json; the banner is drawn again once they are here.
+  loadLabels().then((loaded) => {
+    words = loaded;
+    draw(store.getState());
+  }, () => {});
   const result = store.start();
   resolveReady(shell);
   return result;

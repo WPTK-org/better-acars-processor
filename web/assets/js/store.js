@@ -79,10 +79,13 @@ export function conditions(state, config = null, replay = null) {
   const sources = status ? status.sources || [] : [];
   const draft = config && config.draft ? config.draft : null;
   const result = replay && replay.result ? replay.result : null;
+  // The program answered the session question with a refusal (421, 500): it is there, and it says no.
+  const refused = state.session === null && !!state.error && !state.error.unreachable;
   const stageStarted = apply && apply.stageStartedAt ? Date.parse(apply.stageStartedAt) : NaN;
   const c = {
     offline: !state.answering,
-    loading: state.answering && !status && state.slow,
+    refused,
+    loading: state.answering && !status && state.slow && !refused,
     login: state.session === "login",
     setup: state.session === "setup",
     setup_blocked: state.session === "setup_blocked",
@@ -153,6 +156,8 @@ export function createStore(options = {}) {
   let tick = null;
   let slowTimer = null;
   let lostTimer = null;
+  let retryTimer = null; // the wait before the session question is asked again
+  let wakeRetry = null; // ends that wait now
   let started = false;
   let stopped = false;
   let probing = false;
@@ -183,9 +188,11 @@ export function createStore(options = {}) {
     notify();
   }
 
-  // The stream's loss counts from when it began; a loss longer than 10 s means offline even if a fetch works.
+  // The stream's loss counts from when it began; a loss of 10 s or more means offline even if a fetch works. The tick,
+  // the timer and a good status all ask this one question, so the boundary has one answer.
+  const streamLostLong = () => state.streamLostAt !== null && clock.now() - state.streamLostAt >= STREAM_LOST_MS;
   function checkStream() {
-    if (state.streamLostAt !== null && clock.now() - state.streamLostAt > STREAM_LOST_MS) setAnswering(false);
+    if (streamLostLong()) setAnswering(false);
   }
 
   function clearLost() {
@@ -205,7 +212,7 @@ export function createStore(options = {}) {
       // A status that came by the stream while this fetch was out is newer than the fetch's answer: keep it.
       if (streamStatuses === before) applyStatus(status);
       // A good answer clears "no answer" unless the stream is still lost beyond the limit.
-      if (state.streamLostAt === null || clock.now() - state.streamLostAt <= STREAM_LOST_MS) setAnswering(true);
+      if (!streamLostLong()) setAnswering(true);
       return true;
     } catch (err) {
       if (stopped) return false;
@@ -248,8 +255,8 @@ export function createStore(options = {}) {
       error() {
         if (state.streamLostAt === null) {
           state.streamLostAt = clock.now();
-          // Exactly when the loss passes the limit, not at the next tick.
-          lostTimer = clock.setTimeout(checkStream, STREAM_LOST_MS + 1);
+          // Exactly when the loss reaches the limit, not at the next tick.
+          lostTimer = clock.setTimeout(checkStream, STREAM_LOST_MS);
         }
         // Do not wait for the limit: if the program is gone, a status fetch fails at once.
         probe();
@@ -291,6 +298,14 @@ export function createStore(options = {}) {
       return () => listeners.get(name).delete(fn);
     },
     refreshStatus,
+    /** "Try now": asks the session question again at once when it was refused, otherwise the status. */
+    tryNow() {
+      if (wakeRetry) {
+        wakeRetry();
+        return Promise.resolve(false);
+      }
+      return refreshStatus({ timeoutMs: PROBE_TIMEOUT_MS });
+    },
     /** Asks who is logged in, then (when someone is) loads the status and opens the stream. */
     async start() {
       if (started) return state;
@@ -309,6 +324,7 @@ export function createStore(options = {}) {
           const session = await api.session();
           if (stopped) return state;
           state.session = session && session.state;
+          state.error = null;
           setAnswering(true);
           notify();
           break;
@@ -319,7 +335,14 @@ export function createStore(options = {}) {
           // asking faster will not change a refusal.
           if (err && err.unreachable) setAnswering(false);
           else notify();
-          await new Promise((resolve) => clock.setTimeout(resolve, err && err.unreachable ? TICK_MS : REFUSED_RETRY_MS));
+          await new Promise((resolve) => {
+            wakeRetry = () => {
+              if (retryTimer !== null) clock.clearTimeout(retryTimer);
+              retryTimer = wakeRetry = null;
+              resolve();
+            };
+            retryTimer = clock.setTimeout(wakeRetry, err && err.unreachable ? TICK_MS : REFUSED_RETRY_MS);
+          });
           if (stopped) return state;
         }
       }
@@ -333,6 +356,7 @@ export function createStore(options = {}) {
       if (tick !== null) clock.clearTimeout(tick);
       if (slowTimer !== null) clock.clearTimeout(slowTimer);
       if (lostTimer !== null) clock.clearTimeout(lostTimer);
+      if (wakeRetry) wakeRetry();
       if (stream) stream.close();
     },
   };

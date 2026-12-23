@@ -65,7 +65,9 @@ async function main() {
   let words;
   const draw = (...kids) => root.replaceChildren(h("div", { class: "login" }, ...kids));
   try {
-    words = (await loadLabels()).login;
+    const labels = await loadLabels();
+    // The refusal of a name the program does not allow is worded once, in labels.json's top-level errors.
+    words = { ...labels.login, errors: { host: labels.errors.host, ...labels.login.errors } };
   } catch {
     // shortcut: the one sentence that cannot come from labels.json, because labels.json is what failed to load.
     draw(h("div", { class: "notice notice-critical", role: "alert" }, icon("alert"), h("div", null, "The page could not load its words. Reload the page.")));
@@ -215,7 +217,11 @@ async function main() {
     document.getElementById("title").focus();
   }
 
+  // The newest start is the only one that may draw: a second Try again, or the redraw timer firing while a Try again is
+  // out, would otherwise draw the form twice and wipe what was typed in between.
+  let latest = 0;
   async function start() {
+    const mine = ++latest;
     cancelTimers();
     announce("");
     draw(h("h1", { id: "title", tabindex: "-1" }, words.title.checking), h("p", { class: "caption", role: "status" }, words.status.checking));
@@ -223,8 +229,10 @@ async function main() {
     try {
       session = await api.session();
     } catch (err) {
+      if (mine !== latest) return;
       return showOffline(err);
     }
+    if (mine !== latest) return;
     switch (session && session.state) {
       case "in":
         return go();

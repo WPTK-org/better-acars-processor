@@ -11,6 +11,9 @@ python scripts/gui-check/check.py --binary PATH    # use a program you built
 python scripts/gui-check/check.py --out DIR        # keep screenshots and the program's log in DIR
 ```
 
+The files it reads (`testdata/gui/config.yaml`, `schema.json`) must be in the checkout: if one is missing the check stops
+at once and names it. (`.gitignore` hides every `config.yaml` except the ones it lists.)
+
 It needs Python with Playwright and its Chromium (`pip install playwright`, `playwright install chromium`) and Go.
 
 What it does:
@@ -30,15 +33,22 @@ Checks every page gets (`Harness.audit`):
 - text with markup in it (the config's source tag, the made-up messages) is shown as text, so no injected element exists
 - no sideways scrolling, enough contrast (WCAG 2.x, measured in the page), targets of 24 px (44 px on a phone), in width and in height (the skip link is the one exception: it is off screen until it has focus)
 - no option name of the schema in the rendered text, `Ground station` and never `Tower`
+- no stand-alone `null`, `undefined`, `NaN` or `[object Object]` in the rendered text (a value that was never set); the
+  audit also runs on `/replay`, `/messages` and `/settings`, which have no sources line
 - the made-up secret of the config (`MADE-UP-SECRET-TOKEN`) in no page, script, style or answer the page loaded
 
 Checks of the login page: setup with the code, each mistake in words, `next` followed only inside the site
-(`//evil.example` and `https://evil.example` go to `/pipeline`), already signed in, the wait after too many tries, the
+(`//evil.example`, `https://evil.example`, `javascript:` and `/\evil.example` go to `/pipeline` after a login through the
+real form; more values are tried through the redirect of a browser that is already signed in), already signed in, the wait after too many tries, the
 blocked state. Check of the shell: top bar, navigation, sources words, the place for the draft bar, the total on the
 Sources heading row at every width, 320 px and 200% zoom, the keyboard. Last, the program is stopped and the page must
 say it is not answering within 10 seconds, show no state mark and the caption "Last known", keep keyboard focus on "Try
 now" and an open "Dropped at intake" open while the store tries again, and the program is started again: its sessions
 are in memory, so the page goes to the login, and after the login the marks are back.
+
+Check of a refused session question (421, 500): the page says why in words, offers Try now, shows no skeleton, and the
+notice goes when the program answers. The refusal is put in the page's way with a route, because with a password set
+the program refuses a page on a name it does not allow before the interface is drawn.
 
 Not checked yet: Replay, Messages and Settings have only their shell, so there is no check for them, and the made-up
 messages with markup in their text (`XSS_TEXTS`) are received by the program but drawn on no page until the Messages

@@ -84,3 +84,29 @@ test("the dropped-at-intake total is shown when there are reasons or a total", (
   assert.equal(sourcesModel(statusOf({ counts: { received: 1 } }), false).hasDropped, false);
   assert.equal(sourcesModel(statusOf(), false).droppedTotal, 3);
 });
+
+test("a refused session question has its own banner: 421 says the name is not allowed, anything else says the program answered with an error", () => {
+  const words = { errors: { refusedTitle: "The page cannot start", host: "This name is not allowed. Add it in Settings, Login and access.", refused: "The program answered with an error." } };
+  const refusal = (status) => stateOf({ session: null, status: null, error: Object.assign(new Error("from the program"), { status, unreachable: false }) });
+  for (const [status, sentence] of [[421, words.errors.host], [500, words.errors.refused]]) {
+    const state = refusal(status);
+    const c = conditions(state);
+    assert.equal(c.refused, true);
+    assert.equal(c.loading, false);
+    assert.equal(c.offline, false);
+    const model = bannerModel(c, state, words);
+    assert.equal(model.kind, "refused");
+    assert.equal(model.title, "The page cannot start");
+    assert.deepEqual(model.lines, [sentence]);
+  }
+  // Without the words (their fetch can be refused as well) the program's own sentence stands in.
+  const state = refusal(421);
+  assert.deepEqual(bannerModel(conditions(state), state).lines, ["from the program"]);
+});
+
+test("the login page and the shell take the 421 sentence from the same place", async () => {
+  const { readFileSync } = await import("node:fs");
+  const labels = JSON.parse(readFileSync(new URL("../assets/labels.json", import.meta.url), "utf8"));
+  assert.ok(labels.errors.host && labels.errors.refused && labels.errors.refusedTitle);
+  assert.equal(labels.login.errors.host, undefined, "worded once");
+});

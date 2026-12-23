@@ -11,6 +11,7 @@ heap*
 profile*
 dist/
 !examples/config.yaml
+!/testdata/gui/config.yaml
 decoder/node_modules/
 setup-code.txt
 auth.json

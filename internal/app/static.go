@@ -84,12 +84,23 @@ func serveStatic(w http.ResponseWriter, r *http.Request, name string) {
 	}
 	// A page the edge marked no-store carries no ETag, so a browser cannot
 	// revalidate it: ServeContent answers 304 only to an ETag it was given.
-	if header.Get("Cache-Control") != "no-store" {
+	if !hasDirective(header.Get("Cache-Control"), "no-store") {
 		header.Set("ETag", file.etag)
 	}
 	// ServeContent answers If-None-Match with 304 and HEAD with no body. With no
 	// modification time it adds no Last-Modified.
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(file.body))
+}
+
+// hasDirective reports whether a Cache-Control value holds the directive,
+// whatever its case, spacing or company.
+func hasDirective(value, directive string) bool {
+	for _, part := range strings.Split(value, ",") {
+		if strings.EqualFold(strings.TrimSpace(part), directive) {
+			return true
+		}
+	}
+	return false
 }
 
 // registerStatic adds the routes for the pages and assets. They are written

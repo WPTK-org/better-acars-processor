@@ -133,8 +133,9 @@ test("a zone at offset 0 shows one time, and a zone ahead of UTC shows both", ()
   // Berlin's label is "GMT+1": the label is kept, and the UTC time is in brackets.
   const berlin = timeParts(WINTER, "Europe/Berlin");
   assert.equal(berlin.isUtc, false);
-  assert.equal(berlin.full, "14:14:19 " + berlin.zone + " (13:14:19 UTC)");
-  assert.match(berlin.zone, /^(GMT\+1|CET)$/);
+  // The page asks for the en-US short name, which for Berlin is "GMT+1" in every ICU build (en-US has no "CET").
+  assert.equal(berlin.zone, "GMT+1");
+  assert.equal(berlin.full, "14:14:19 GMT+1 (13:14:19 UTC)");
 });
 
 test("the offset changes on the day the clocks change", () => {
