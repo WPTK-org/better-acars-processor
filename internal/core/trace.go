@@ -566,7 +566,12 @@ func HeadOf(m APMessage, summary *Summary, since time.Time) TraceHead {
 // SignalLevel is the message's signal level in dB. 0 dB is a level; ok is false
 // for a message whose decoder sent none. Every reader of the level uses this.
 func SignalLevel(m APMessage) (level float64, ok bool) {
-	return ToFloat(m[ACARSProcessorPrefix+"SignalLeveldB"])
+	switch v := m[ACARSProcessorPrefix+"SignalLeveldB"].(type) {
+	case float64, int, int64, uint64:
+		// The decoders write a float; a string is not a level.
+		return ToFloat(v)
+	}
+	return 0, false
 }
 
 // FrequencyMHz is the message's frequency, or 0 if it has none. FrequencyHz is
