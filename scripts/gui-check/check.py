@@ -1021,6 +1021,8 @@ def check_pipeline_writes(h):
             box.blur()
             h.check(area, "a plain value replaces it and is saved", file_has(draft, "127.0.0.1:9/typed") and error.count() == 0)
             # The program stops while a value is typed: the value stays, and the page offers to apply it again.
+            # The saved address is stored and shown as Set; Replace opens the box again.
+            page.get_by_role("button", name="Replace").first.click()
             box.fill("http://127.0.0.1:9/while-stopped")
             other.program.stop()
             box.blur()
