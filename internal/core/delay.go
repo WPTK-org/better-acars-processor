@@ -198,3 +198,24 @@ func (s *Store) Later(key DelayKey, name string, d DelayedSend) {
 	}
 	q.Add(d)
 }
+
+// WaitingDelayed is how many delayed sends are in memory, the one being waited
+// for included. They are lost at a stop.
+func (s *Store) WaitingDelayed() int {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	n := 0
+	for _, q := range s.Delays {
+		select {
+		case <-q.Done:
+			// Stopped: what it held is dropped, not waiting.
+			continue
+		default:
+		}
+		n += len(q.waiting)
+		if q.holding.Load() {
+			n++
+		}
+	}
+	return n
+}

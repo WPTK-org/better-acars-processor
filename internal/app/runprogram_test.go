@@ -139,7 +139,7 @@ func TestBrokenFileKeepsItsAddress(t *testing.T) {
 	defer stop()
 	exit := make(chan int, 1)
 	go func() { exit <- app.RunProgram(ctx, false, "") }()
-	serving := regexp.MustCompile(`serving health, metrics and recent messages on http://(\S+)`)
+	serving := regexp.MustCompile(`web interface on http://(\S+)`)
 	var address string
 	waitFor(t, "the web server", func() bool {
 		for _, m := range logs.Messages() {

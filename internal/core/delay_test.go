@@ -108,6 +108,31 @@ func TestDelayedSendChecksKillSwitch(t *testing.T) {
 
 // A stop ends the waits of a delayed send, on a retry and on Discord's rate
 // limit, and what was not sent is counted, the one in hand too.
+// The count of waiting sends includes the one held, and is zero once a stop has
+// dropped them.
+func TestWaitingDelayedAfterStop(t *testing.T) {
+	f := testutil.NewFakeServer(t)
+	state := core.NewStore()
+	t.Cleanup(state.Close)
+	step := testutil.DelayedWebhook(f.URL, "10s")
+	for range 2 {
+		if err := step.Send(state, core.Delivery{Message: testutil.ReceivedMessage(), Step: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for state.WaitingDelayed() != 2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("waiting = %d, want 2", state.WaitingDelayed())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	state.Close()
+	if n := state.WaitingDelayed(); n != 0 {
+		t.Errorf("waiting after the stop = %d, want 0", n)
+	}
+}
+
 func TestStopEndsDelayedSends(t *testing.T) {
 	for name, c := range map[string]struct {
 		step   receivers.ReceiverStep
