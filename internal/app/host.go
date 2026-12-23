@@ -88,6 +88,9 @@ type Host struct {
 	records *RecordStore
 	hub     *eventHub
 
+	// The draft, the probe of the config folder and what goes with them.
+	files configFiles
+
 	authOnce sync.Once
 	auth     *Auth
 
@@ -227,6 +230,8 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 	h.last.id, h.last.startedAt = id, time.Time{}
 	h.running, h.ranOnce = slices.Clone(data), true
 	h.mu.Unlock()
+	// The draft is the running config's, so it is read again for this one.
+	h.files.forget()
 	h.publishStatus()
 	loaded, warnings, err := config.Parse(data, dir, config.Options{Name: name})
 	adjustLoaded(&loaded, err == nil && core.DryRun)
