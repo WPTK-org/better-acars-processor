@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   CAPPED_WORDS, CHANGES, RECORDING_PATH, byStep, changeCounts, failedWords, initialChange, isRowId, jobState, opRev, progressDone, progressWords, recordingView,
-  ranSeconds, recordingOffNote, recordingSetting, recordingWaitsForApply, rowsQuery, sentenceParts, signed, sourceOf, staleness, startError, stepInfo, turnOnError, turnOnOp,
+  ranSeconds, recordingOffNote, recordingSetting, recordingWaitsForApply, rowsQuery, sentenceParts, signed, sourceOf, sourceSpan, staleness, startError, stepInfo, turnOnError, turnOnOp,
 } from "../assets/js/replaymodel.js";
 
 // All made up, in the shapes the API sends.
@@ -255,4 +255,28 @@ test("steps the config no longer has are listed in step order: s2 before s10", (
   const r = result({ running: totals({ filtered: { s10: 1, s2: 1, s9: 1 } }), draft: null });
   const t = byStep(r, { running: { ...running, steps: [], file: { Steps: [] } }, draft: null });
   assert.deepEqual(t.rows.map((x) => x.id), ["s2", "s9", "s10"]);
+});
+
+test("a config with no running side is read as no change, not as an error", () => {
+  for (const c of [{}, { running: null }, { running: {} }, { running: null, draft: null }, { draft: {} }]) {
+    assert.doesNotThrow(() => staleness(result({ draftRev: "" }), c));
+    assert.equal(staleness(result({ draftRev: "" }), c).running, false);
+  }
+  assert.equal(opRev({}), "");
+  assert.equal(opRev({ running: null }), "");
+});
+
+test("the seconds a run took are said only when the program sent a number", () => {
+  assert.equal(ranSeconds(2.34), " in 2.3 s");
+  assert.equal(ranSeconds("2.5"), " in 2.5 s");
+  for (const bad of ["", "  ", "x", null, undefined, NaN, {}, []]) assert.equal(ranSeconds(bad), "", String(bad));
+});
+
+test("the span of the source is one time when both are the same moment, and both otherwise", () => {
+  assert.deepEqual(sourceSpan({ from: "2025-12-22T13:00:00Z", to: "2025-12-22T13:00:00Z" }), { at: "2025-12-22T13:00:00Z" });
+  assert.deepEqual(sourceSpan({ from: "2025-12-22T13:00:00Z", to: "2025-12-22T13:00:00.000Z" }), { at: "2025-12-22T13:00:00Z" });
+  assert.deepEqual(sourceSpan({ from: "2025-12-22T13:00:00Z", to: "2025-12-22T13:06:16Z" }), { from: "2025-12-22T13:00:00Z", to: "2025-12-22T13:06:16Z" });
+  assert.equal(sourceSpan({ from: null, to: "2025-12-22T13:00:00Z" }), null);
+  assert.equal(sourceSpan({ from: "no", to: "2025-12-22T13:00:00Z" }), null);
+  assert.equal(sourceSpan(null), null);
 });

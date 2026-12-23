@@ -9,7 +9,7 @@ import { timeParts } from "./format.js";
 import { recordRow } from "./model.js";
 import {
   CAPPED_WORDS, CHANGES, ROWS_PAGE, byStep, changeCounts, failedWords, initialChange, isRowId, jobState, opRev, progressDone, progressWords, ranSeconds,
-  recordingOffNote, recordingView, recordingWaitsForApply, rowsQuery, sentenceParts, signed, sourceOf, staleness, startError, turnOnError, turnOnOp,
+  recordingOffNote, recordingView, recordingWaitsForApply, rowsQuery, sentenceParts, signed, sourceOf, sourceSpan, staleness, startError, turnOnError, turnOnOp,
 } from "./replaymodel.js";
 import { ready } from "./shell.js";
 import { loadLabels } from "./store.js";
@@ -31,6 +31,7 @@ let loaded = false;
 let runError = ""; // the sentence for a refused Run replay or Turn on recording, until the next try
 let turnOnBusy = false;
 let runBusy = false; // Run replay was sent and the program has not answered yet
+let nothingStopped = false; // Stop was pressed and the replay had already ended by itself: said until the next run
 let replaySeq = 0; // the newest read of /api/replay; an older answer that arrives after it is dropped
 let ui = null; // the pieces of the page, once drawn
 let signature = "";
@@ -236,7 +237,7 @@ function paintOpen() {
   }
 }
 
-async function loadRows(more) {
+async function loadRows(more, retry) {
   const mine = ++rows.gen;
   if (!more) {
     rows.list = [];
@@ -277,11 +278,20 @@ async function loadRows(more) {
       rows.moreError = why;
       ui.more.disabled = !answering();
       ui.more.textContent = moreLabel();
-      ui.rowsHost.append(moreNotice());
+      const note = moreNotice();
+      ui.rowsHost.append(note);
+      // The focus is on Show more, which is on again, and the reason is tied to it.
+      ui.more.setAttribute("aria-describedby", note.id);
+      ui.more.focus();
       return;
     }
     rows.error = why;
     drawRows();
+    // A failed Try again leaves the focus on the new Try again.
+    if (retry && ui && ui.rowsHost) {
+      const again = ui.rowsHost.querySelector(".r-rowserr button");
+      if (again) again.focus();
+    }
   }
 }
 
@@ -291,7 +301,8 @@ const moreLabel = () => "Show " + num(Math.min(ROWS_PAGE, rows.total - rows.list
 function moreNotice() {
   const n = notice({ kind: "critical", text: rows.moreError, action: "Try again" });
   n.classList.add("r-moreerr");
-  n.addEventListener("bap:action", () => loadRows(true));
+  n.id = uid("r-moreerr");
+  n.addEventListener("bap:action", () => loadRows(true, true));
   return n;
 }
 
@@ -302,7 +313,8 @@ function drawRows() {
   ui.fc.update({ shown: rows.change === "all" ? counts.all : counts[rows.change], total: counts.all, on: rows.change !== "all" });
   if (rows.error) {
     const n = notice({ kind: "critical", text: rows.error, action: "Try again" });
-    n.addEventListener("bap:action", () => loadRows(false));
+    n.classList.add("r-rowserr");
+    n.addEventListener("bap:action", () => loadRows(false, true));
     ui.rowsHost.replaceChildren(n);
     ui.table = null;
     ui.more = null;
@@ -333,7 +345,11 @@ function drawRows() {
   const wanted = rows.change === "all" ? counts.all : counts[rows.change];
   if (rows.total < wanted) foot.append(h("p", { class: "caption" }, "The program keeps " + num(rows.total) + " of these " + num(wanted) + " rows."));
   ui.rowsHost.replaceChildren(t, foot);
-  if (rows.moreError) ui.rowsHost.append(moreNotice());
+  if (rows.moreError) {
+    const note = moreNotice();
+    ui.rowsHost.append(note);
+    if (ui.more) ui.more.setAttribute("aria-describedby", note.id);
+  }
   paintOpen();
 }
 
@@ -370,7 +386,7 @@ function resultBox(result) {
     all.checked = true;
     all.focus();
   });
-  const rowsHost = h("div", { class: "r-rows" });
+  const rowsHost = h("div", { class: "r-rows", role: "region", "aria-label": "Replay rows", tabindex: "0" });
   const hasDraft = hasDraftSide(result);
   const seg = hasDraft ? filterControl(counts) : null;
   const box = h(
@@ -391,9 +407,12 @@ function resultBox(result) {
 
 function sourceLine(rec, result) {
   const src = sourceOf(rec, result);
-  const p = h("p", { class: "r-source" }, h("span", { class: "ui-key" }, "Recording"), h("span", null, " \u00b7 " + plural(src.lines, "line")));
-  // The span is the program's own (the status's or the result's), never worked out here.
-  if (src.from && src.to) p.append(" \u00b7 from ", timeEl(src.from, { form: "full" }), " to ", timeEl(src.to, { form: "full" }));
+  // The label is words, in the text face; the count and the times are data.
+  const p = h("p", { class: "r-source" }, h("span", { class: "r-source-label" }, "Recording"), h("span", null, " \u00b7 " + plural(src.lines, "line")));
+  // The span is the program's own (the status's or the result's), never worked out here: one time when both are the same moment.
+  const span = sourceSpan(src);
+  if (span && span.at) p.append(" \u00b7 at ", timeEl(span.at, { form: "full" }));
+  else if (span) p.append(" \u00b7 from ", timeEl(span.from, { form: "full" }), " to ", timeEl(span.to, { form: "full" }));
   if (src.capped) p.append(h("span", { class: "r-capped" }, " \u00b7 " + CAPPED_WORDS));
   return p;
 }
@@ -437,6 +456,8 @@ async function turnOnRecording() {
 
 function drawNoTraffic(rec) {
   const waits = recordingWaitsForApply(config);
+  const errEl = runError ? notice({ kind: "critical", text: runError }) : null;
+  if (errEl) errEl.id = uid("r-err");
   let e;
   if (rec.traffic === "off" && waits) {
     e = empty({ title: "Recording is off", line: "Recording is turned on in the draft and takes effect when the draft is applied." });
@@ -447,13 +468,15 @@ function drawNoTraffic(rec) {
     b.dataset.fk = "turnon";
     b.disabled = turnOnBusy || !answering();
     b.addEventListener("bap:action", turnOnRecording);
+    // The reason it is off, or the refusal it just met: tied to the button, which is on again after a refusal.
     if (!answering()) b.setAttribute("aria-describedby", ui.offlineWhy.id);
+    else if (errEl) b.setAttribute("aria-describedby", errEl.id);
   } else {
     const why = rec.paused ? "Recording is on but paused: " + rec.paused + "." : "Recording is on, and nothing has been recorded yet. Lines appear here as the program receives them.";
     e = empty({ title: "No recorded traffic yet", line: why, action: "Open Pipeline" });
     e.addEventListener("bap:action", () => globalThis.location.assign("/pipeline"));
   }
-  ui.body.replaceChildren(...(runError ? [notice({ kind: "critical", text: runError })] : []), e);
+  ui.body.replaceChildren(...(errEl ? [errEl] : []), e);
 }
 
 function drawMain(rec, js, stale) {
@@ -466,7 +489,10 @@ function drawMain(rec, js, stale) {
   const primary = !done && !running;
   const why = runDisabledWhy(rec, js);
   const whyEl = h("span", { id: uid("why"), class: "visually-hidden" }, why);
-  const runBtn = h("button", { type: "button", class: "btn" + (primary ? " btn-primary" : ""), disabled: why ? true : null, "aria-describedby": why ? whyEl.id : null, "data-fk": "run", onclick: run }, icon("play"), "Run replay");
+  // A refusal is tied to the button it came from, which is on again.
+  const errEl = runError ? notice({ kind: "critical", text: runError }) : null;
+  if (errEl) errEl.id = uid("r-err");
+  const runBtn = h("button", { type: "button", class: "btn" + (primary ? " btn-primary" : ""), disabled: why ? true : null, "aria-busy": runBusy ? "true" : null, "aria-describedby": why ? whyEl.id : errEl ? errEl.id : null, "data-fk": "run", onclick: run }, icon("play"), "Run replay");
   const ran = h("p", { class: "caption r-ran" });
   if (result && !running) ran.append("Replayed ", timeEl(result.ranAt, { form: "full" }), ranSeconds(result.running && result.running.seconds));
   const controls = h("div", { class: "r-controls" }, runBtn, whyEl, ran);
@@ -475,8 +501,9 @@ function drawMain(rec, js, stale) {
   const notes = [];
   const offNote = recordingOffNote(rec, recordingWaitsForApply(config), num);
   if (offNote) notes.push(h("p", { class: "r-note r-recoff" }, offNote));
-  if (runError) notes.push(notice({ kind: "critical", text: runError }));
+  if (errEl) notes.push(errEl);
   if (failed) notes.push(notice({ kind: "critical", text: failedWords(js.job) + (result ? " The previous result is shown." : "") }));
+  if (nothingStopped && js.state === "done") notes.push(h("p", { class: "r-note r-nostop" }, "The replay had already finished, so nothing was stopped. Its result is shown."));
   if (js.state === "stopped") notes.push(h("p", { class: "r-note" }, result ? "Stopped. The previous result is shown." : "Stopped before it finished, so there is no result yet."));
   if (!config || !config.draft) {
     notes.push(
@@ -507,7 +534,7 @@ function drawMain(rec, js, stale) {
     host.append(resultNode);
     if (stale.stale) host.classList.add("r-stale");
   } else if (nothing) {
-    host.append(h("p", { class: "r-none" }, "Nothing has been replayed yet. Run replay reads " + plural(rec.lines, "recorded line") + " through the running config and the draft."));
+    host.append(h("p", { class: "r-none" }, "Nothing has been replayed yet. Run replay reads " + plural(rec.lines, "recorded line") + (config && config.draft ? " through the running config and the draft." : " through the running config.")));
   }
   if (!answering() && resultNode) host.prepend(h("p", { class: "caption r-lastknown" }, "Last known"));
   ui.body.replaceChildren(sourceLine(rec, result), controls, ...notes, host);
@@ -537,7 +564,7 @@ function signatureOf(js, rec, stale) {
     answering(), zone(), rec.traffic, rec.paused,
     // The count of recorded lines ticks while recording is on; it is drawn only where no result or progress is, so a
     // tick must not rebuild a page the person is working in.
-    result || js.state === "running" ? null : rec.lines, js.state, js.job && js.job.id, js.job && js.job.error, js.previous, result && result.ranAt, stale.words, !!(config && config.draft), recordingWaitsForApply(config), turnOnBusy, runBusy, runError, rec.enabled,
+    result || js.state === "running" ? null : rec.lines, js.state, js.job && js.job.id, js.job && js.job.error, js.previous, result && result.ranAt, stale.words, !!(config && config.draft), recordingWaitsForApply(config), turnOnBusy, runBusy, runError, nothingStopped, rec.enabled,
   ]);
 }
 
@@ -590,8 +617,13 @@ async function run() {
   if (!answering() || runBusy) return;
   runBusy = true;
   runError = "";
-  // At once, so a second click cannot send a second request; the redraw below replaces the button.
-  if (ui && ui.runBtn) ui.runBtn.disabled = true;
+  nothingStopped = false;
+  // At once, so a second click cannot send a second request and the person sees the button is busy; the redraw
+  // below replaces the button.
+  if (ui && ui.runBtn) {
+    ui.runBtn.disabled = true;
+    ui.runBtn.setAttribute("aria-busy", "true");
+  }
   try {
     const answer = await api.replayStart("all");
     replay = { ...(replay || {}), job: answer.replay };
@@ -606,10 +638,14 @@ async function run() {
   if (ui.progress) {
     ui.progress.stop.focus();
     announce("Replay started.");
+  } else if (ui.runBtn && !ui.runBtn.disabled) {
+    // Refused: the focus is on the button that was pressed, which is on again, with the reason tied to it.
+    ui.runBtn.focus();
   }
 }
 
 async function stopReplay() {
+  nothingStopped = false;
   try {
     await api.replayStop();
   } catch (err) {
@@ -620,11 +656,18 @@ async function stopReplay() {
   try {
     await refreshReplay();
   } catch {
-    // The progress block must not stay up with Stop on when nothing answered: say so and draw what is known.
-    runError = STOP_UNSURE;
+    // The progress block must not stay up with Stop on when nothing answered: say so and draw what is known, unless
+    // the program already gave a more specific sentence.
+    if (!runError) runError = STOP_UNSURE;
   }
   const js = jobState(replay);
   if (js.state === "stopped") announce("Replay stopped. The previous result is shown.");
+  else if (js.state === "done") {
+    // The replay ended by itself before Stop reached it (the program answered not running, or the stop lost the race):
+    // the finished result is shown, and the page says nothing was stopped.
+    nothingStopped = true;
+    announce("The replay had already finished, so nothing was stopped.");
+  }
   render(true);
   if (ui.runBtn && !ui.runBtn.disabled) ui.runBtn.focus();
 }
@@ -647,7 +690,7 @@ function drawLoading() {
   ui = null;
 }
 
-async function load() {
+async function load(retry) {
   const mine = ++gen;
   const slow = setTimeout(() => {
     if (!loaded) drawLoading();
@@ -677,10 +720,12 @@ async function load() {
       return;
     }
     const n = notice({ kind: "critical", text: err && err.message ? err.message : "The replay could not be read.", action: "Try again" });
-    n.addEventListener("bap:action", () => load());
+    n.addEventListener("bap:action", () => load(true));
     root.removeAttribute("aria-busy");
     root.replaceChildren(n);
     ui = null;
+    // A failed Try again leaves the focus on the new Try again, not on the body.
+    if (retry) n.querySelector("button").focus();
   }
 }
 
@@ -691,6 +736,7 @@ async function onJob(job) {
   const was = replay && replay.job;
   replay = { ...(replay || {}), job };
   if (job.state === "running") {
+    nothingStopped = false;
     render(false);
     return;
   }

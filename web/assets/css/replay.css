@@ -33,6 +33,8 @@
 .r-bystep td.num { white-space: nowrap; }
 /* The totals scroll sideways in their own labelled region when a width cannot hold them, not the page. */
 .r-scroll { overflow-x: auto; max-width: 100%; }
+/* A long list of rows with wide cells scrolls in its own region, not the page. */
+.r-rows { min-width: 0; max-width: 100%; overflow-x: auto; }
 .r-cellbox { display: inline-grid; gap: var(--s1); justify-items: end; }
 .r-n { font-variant-numeric: tabular-nums; }
 .r-bystep td.num .mark { justify-content: flex-end; }

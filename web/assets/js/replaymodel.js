@@ -88,12 +88,25 @@ export function sourceOf(rec, result) {
   return { lines: asNumber(s && s.lines), from: (s && s.from) || null, to: (s && s.to) || null, capped: !!(result && result.source && result.source.capped) };
 }
 
+/**
+ * The span of the source line: both times, or one when they are the same moment (a single line, or lines received in
+ * the same second); null when the program gave no usable pair. The times are the program's, passed on unchanged.
+ */
+export function sourceSpan(src) {
+  if (!src || !src.from || !src.to) return null;
+  const a = Date.parse(src.from);
+  const b = Date.parse(src.to);
+  if (Number.isNaN(a) || Number.isNaN(b)) return null;
+  return a === b ? { at: src.from } : { from: src.from, to: src.to };
+}
+
 /** The caption a capped replay carries on its source line. */
 export const CAPPED_WORDS = "Capped: only the newest 100,000 lines were replayed";
 
 /** " in 0.2 s" for the line under Run replay; "" when the program sent no usable time. */
 export function ranSeconds(seconds) {
-  const n = seconds == null ? NaN : Number(seconds);
+  // Only a number counts: "" and other text are no time (Number("") is 0, which would read as 0.1 s).
+  const n = typeof seconds === "number" ? seconds : typeof seconds === "string" && seconds.trim() !== "" ? Number(seconds) : NaN;
   return Number.isFinite(n) ? " in " + Math.max(0.1, n).toFixed(1) + " s" : "";
 }
 
