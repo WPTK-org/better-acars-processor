@@ -28,6 +28,8 @@ type MessageQueue struct {
 	untagged sync.Map
 	// Blocks waiting for a longer copy.
 	Hold LongestHold
+	// Every line a source receives is kept here first, nil to keep none.
+	Lines *Lines
 
 	mu      sync.Mutex
 	pending []pendingRow

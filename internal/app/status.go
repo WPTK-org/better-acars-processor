@@ -110,8 +110,7 @@ type ReceiverCount struct {
 	Failed uint64 `json:"failed"`
 }
 
-// RecordingStatus is the recording of raw lines. Nothing records yet, so it is
-// always off.
+// RecordingStatus is the recording of raw lines.
 type RecordingStatus struct {
 	Enabled bool       `json:"enabled"`
 	Paused  *string    `json:"paused"`
@@ -205,7 +204,7 @@ func (h *Host) Status() Status {
 		Warnings:  warnings,
 		Sources:   h.sources(feeds, runner != nil),
 		Counts:    h.counts(runner, ids, shapes),
-		Recording: RecordingStatus{},
+		Recording: h.rawLines.Status(),
 	}
 }
 
