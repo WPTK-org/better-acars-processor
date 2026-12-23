@@ -1,0 +1,691 @@
+// The Settings page: This device, every program setting by group, Set at start, and Login and access. A program
+// setting is a draft change like a step edit (POST /api/draft/ops) and takes effect at Apply; Login and access is not
+// part of the draft and takes effect at once. The theme is kept in this browser only.
+//
+// Every change goes to the program as ops on the draft, through the writer of opqueue.js (the Pipeline page's writer):
+// a typed value that is not valid is kept in its box and never sent, ops go one request at a time, a field's quick
+// changes as one, and the answer's rev is the next request's rev. What the program refuses, or does not answer, is kept
+// for "Apply again".
+
+import { api } from "./api.js";
+import { createWriter } from "./opqueue.js";
+import { buildSettings, choiceValue, crossChecks, dependencies, itemEdited, newReceiver, startRows, valueInForce, zoneText } from "./settingsmodel.js";
+import { ready } from "./shell.js";
+import { conditions, fill, loadLabels } from "./store.js";
+import { announce, h, icon, notice, setZone, skeletonRows, skeletonText, timeEl } from "./ui/core.js";
+import { accessGroup, group, programGroups, startGroup, themeChoice } from "./ui/settings.js";
+
+const shell = await ready;
+const { store } = shell;
+const root = shell.content;
+
+root.setAttribute("aria-busy", "true");
+root.replaceChildren(h("div", { class: "s-layout" }, h("div", { class: "ui-desktop-only" }), h("div", { class: "a-wait s-host" }, skeletonRows(3), skeletonText(6))));
+
+const TIMEZONE = "ACARSProcessorSettings.Timezone";
+const RECEIVERS = "Digest.Send";
+
+let labels = null;
+let schema = null;
+let cfg = null; // the answer of /api/config
+let access = null; // the answer of /api/access, or null when it could not be read
+let accessProblem = ""; // the sentence for a read of /api/access that failed
+let model = null;
+let ui = null; // the page's pieces, once drawn
+let loaded = false;
+let loading = null; // the read that is on its way
+let firstFailed = false; // the first read failed: it is tried again when the program answers
+let retry = false; // a read after the page was drawn failed: it is tried again with the next status
+let pageFailure = ""; // a sentence for a read that failed while the page was drawn
+
+const values = new Map(); // dotted path -> the value in force in the draft, for what depends on it
+const written = new Map(); // dotted path -> whether the draft file writes it (a choice with no value needs it)
+const wraps = new Map(); // dotted path -> the element of a field
+const held = new Map(); // dotted path -> sentence: a typed value that is not valid, never sent
+const fromProgram = new Map(); // dotted path -> sentence from the program for the last refused change
+const shown = new Set(); // dotted paths that carry a sentence of a check across settings
+const stale = new Set(); // dotted paths of items to draw again when focus leaves them
+let owed = false; // the whole page is to be drawn again when the person is done typing
+let drawnWith = { status: false, readonly: "" }; // what the page was drawn from, for what the program says about itself
+
+const dot = (path) => path.join(".");
+const status = () => store.getState().status;
+const offline = () => !store.getState().answering;
+const readonlyReason = () => {
+  const s = status();
+  return s && s.readOnly ? s.readOnly.reason || "the program cannot change its config" : "";
+};
+const currentRev = () => (cfg.draft ? cfg.draft.rev : cfg.running.rev);
+const W = () => labels.settings;
+const say = (key, vars) => fill(((labels && labels.writes) || {})[key] || key, vars || {});
+
+const waiting = () => [...writer.pending, ...writer.refused, ...writer.held];
+/** The item is being edited (see itemEdited): it is not drawn again under the person. */
+const touched = (item) => itemEdited(item.path, { focused: !!wraps.get(item.path) && wraps.get(item.path).contains(document.activeElement), held: [...held.keys()], ops: waiting() });
+const typing = () => !!ui && (ui.fields.contains(document.activeElement) || held.size > 0 || writer.working);
+
+// ---------- Writing ----------
+
+const writer = createWriter({
+  api: (rev, ops, opts) => api.draftOps(rev, ops, opts),
+  rev: currentRev,
+  view: () => ({ steps: [], byId: {}, byRunningId: {} }), // nothing here is addressed by a step's id
+  offline,
+  readonly: readonlyReason,
+  onDraft(draft) {
+    cfg.draft = draft;
+  },
+  reload: () => load(),
+  onWritten: afterWrite,
+  onChange() {
+    drawNotes();
+    if (!writer.working && (owed || stale.size)) setTimeout(settle, 0);
+  },
+  fieldError(step, path, text) {
+    fromProgram.set(dot(path), text);
+    wraps.get(dot(path))?.setError?.(text);
+  },
+  yamlError() {},
+  hold(paths, on) {
+    for (const p of paths) {
+      const w = wraps.get(dot(p));
+      if (w && (on ? w.demand : w.undemand)) (on ? w.demand : w.undemand)();
+    }
+  },
+  demandable: (paths) => paths.filter((p) => wraps.has(dot(p)) && wraps.get(dot(p)).demand),
+  say,
+  revconflict() {
+    // The draft changed under the page: what is not being edited shows the new draft; what was typed stays in its box.
+    setTimeout(refresh, 0);
+    return (labels.states && labels.states.revconflict) || { text: say("saveFailed") };
+  },
+  refreshStatus: () => store.refreshStatus({ timeoutMs: 4000 }).catch(() => {}),
+});
+
+// ---------- Secrets that must be entered again (a destination changed) ----------
+
+/** The paths of the other settings of field f's object that hold a secret or a reference that is kept. */
+function blockSecrets(f) {
+  const prefix = dot(f.path.slice(0, -1)) + ".";
+  return [...wraps].filter(([k, w]) => k.startsWith(prefix) && !k.slice(prefix.length).includes(".") && w.stored && w.stored()).map(([k]) => k.split("."));
+}
+
+// ---------- What the fields say ----------
+
+/** The item of the model that holds a path: the longest item path that starts it. */
+function itemFor(path) {
+  const key = dot(path);
+  let best = null;
+  for (const g of model.groups) for (const i of g.items) if ((key === i.path || key.startsWith(i.path + ".")) && (!best || i.path.length > best.path.length)) best = i;
+  return best;
+}
+
+function onOps(e) {
+  const { field, value, secret } = e.detail;
+  let { ops } = e.detail;
+  e.stopPropagation();
+  const key = dot(field.path);
+  held.delete(key);
+  fromProgram.delete(key);
+  let real = value;
+  if (field.choice) {
+    // A choice with a word for "nothing": that word writes nothing, the others write their value.
+    real = valueInForce(field, value);
+    const v = choiceValue(field, value);
+    ops = v === undefined ? (written.get(key) ? [{ op: "unset", path: field.path }] : []) : [{ op: "set", path: field.path, value: v }];
+    written.set(key, v !== undefined);
+  } else if (ops.length) written.set(key, ops[0].op === "set");
+  if (real !== undefined || ops.length) values.set(key, real);
+  applyDependencies();
+  if (!ops.length) return;
+  const moved = !!field.sendsto && JSON.stringify(value) !== JSON.stringify(field.value);
+  // Only a secret that is stored (shown as "Set") has to be entered again, and not the one being typed now.
+  const stored = moved ? blockSecrets(field).filter((p) => dot(p) !== key) : [];
+  writer.change(ops, { secret, field: { path: field.path, sendsto: !!field.sendsto, moved, stored } });
+}
+
+/** Focus goes into a setting only when it was in it or nowhere: a person who moved on is not pulled back. */
+function focusIn(wrap) {
+  if (!wrap || (document.activeElement && document.activeElement !== document.body && !wrap.contains(document.activeElement))) return;
+  if (wrap.focusControl) wrap.focusControl();
+  else wrap.querySelector("input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)")?.focus();
+}
+
+function onInvalid(e) {
+  e.stopPropagation();
+  held.set(dot(e.detail.field.path), e.detail.error);
+}
+
+function onSecret(e) {
+  e.stopPropagation();
+  const { field, filled, ops } = e.detail;
+  if (filled) return;
+  // A secret that was entered again for a held change never went out; one that did is taken back.
+  if (!writer.secretCleared(field.path) && ops) writer.edit(ops, { immediate: true });
+}
+
+/**
+ * Sends the ops now. When they went through, the setting is drawn from the draft (it was, unless the cursor was in it:
+ * the button that was pressed is in it) and the words are said; when they did not, the box stays as it is and the notice speaks.
+ */
+async function runNow(ops, path, words) {
+  const ok = await writer.run(ops);
+  if (!ok || writer.failure) return;
+  const item = itemFor(path);
+  if (item && stale.has(item.path)) redrawItem(item, true);
+  else if (item) focusIn(wraps.get(item.path));
+  if (words) announce(words);
+}
+
+function onRevert(e) {
+  e.stopPropagation();
+  const f = e.detail.field;
+  held.delete(dot(f.path));
+  fromProgram.delete(dot(f.path));
+  // The time zone says its own sentence when the draft answers.
+  runNow([{ op: "revert", path: f.path }], f.path, dot(f.path) === TIMEZONE ? "" : fill(W().reverted, { name: f.label }));
+}
+
+function onReceiverAdd(e) {
+  e.stopPropagation();
+  const module = e.detail.module;
+  runNow([{ op: "set", path: ["Digest", "Send", module], value: newReceiver(schema, labels, module) }], ["Digest", "Send"], "");
+}
+
+function onReceiverDelete(e) {
+  e.stopPropagation();
+  runNow([{ op: "unset", path: ["Digest", "Send", e.detail.module] }], ["Digest", "Send"], W().digest.deleted);
+}
+
+// ---------- What the settings depend on ----------
+
+/** The settings that matter only when another is set are off, each with its one reason; the checks across settings speak. */
+function applyDependencies() {
+  const dep = dependencies(labels, (p) => values.get(p));
+  const ro = !!readonlyReason();
+  for (const g of ui.groups) {
+    const why = dep.groups.get(g.id) || "";
+    g.reason.textContent = why;
+    g.reason.hidden = !why;
+  }
+  for (const g of model.groups) {
+    for (const item of g.items) {
+      const wrap = wraps.get(item.path);
+      if (!wrap || !wrap.setOff) continue;
+      const entry = dep.off.get(item.path);
+      wrap.setOff(!!entry || ro);
+      if (item.kind === "field" && wrap.setHint) wrap.setHint(entry && !entry.group ? entry.why : item.field.hint);
+      else if (item.kind === "field") wrap.toggleAttribute("data-off", !!entry);
+    }
+  }
+  const said = crossChecks(labels, (p) => values.get(p));
+  for (const p of [...shown]) {
+    if (!(p in said)) {
+      shown.delete(p);
+      if (!held.has(p) && !fromProgram.has(p)) wraps.get(p)?.setError?.(null);
+    }
+  }
+  for (const [p, sentence] of Object.entries(said)) {
+    if (held.has(p) || fromProgram.has(p)) continue;
+    shown.add(p);
+    wraps.get(p)?.setError?.(sentence);
+  }
+}
+
+// ---------- Drawing ----------
+
+function drawBanner() {
+  if (!ui) return;
+  const nodes = [];
+  const c = conditions(store.getState(), cfg);
+  const states = labels.states || {};
+  const lines = cfg.draft && cfg.draft.check && Array.isArray(cfg.draft.check.lines) ? cfg.draft.check.lines : [];
+  const sayState = (state, kind, list) => notice({ kind, text: h("div", null, h("p", { class: "label" }, state.title), h("p", null, state.text), list.map((l) => h("p", { class: "ui-key" }, l))) });
+  if (c.draftunparsed) nodes.push(sayState(states.draftunparsed || {}, "critical", lines));
+  else if (c.checkfailed && lines.length) nodes.push(sayState(states.checkfailed || {}, "critical", lines));
+  ui.banner.replaceChildren(...nodes);
+}
+
+let notesKey = "";
+function drawNotes() {
+  if (!ui) return;
+  const failure = writer.failure;
+  const again = !!(failure && failure.reapply && writer.refused.length);
+  // The same notice is not drawn twice: a live region would read it again.
+  const key = JSON.stringify([failure && failure.title, failure && failure.text, again, writer.holding, pageFailure]);
+  if (key === notesKey) return;
+  notesKey = key;
+  const nodes = [];
+  if (failure) nodes.push(notice({ kind: "critical", text: h("div", null, failure.title ? h("p", { class: "label" }, failure.title) : null, h("p", null, failure.text)), action: again ? say("reapply") : null }));
+  if (pageFailure) {
+    const n = notice({ kind: "critical", text: h("div", null, h("p", { class: "label" }, W().loadFailed.title), h("p", null, pageFailure)), action: W().loadFailed.action });
+    n.addEventListener("bap:action", () => load());
+    nodes.push(n);
+  }
+  if (writer.holding) nodes.push(notice({ icon: "info", text: W().holdNotice }));
+  ui.notes.replaceChildren(...nodes);
+}
+
+function drawStatusLines() {
+  if (!ui) return;
+  const ro = readonlyReason();
+  ui.state.replaceChildren(
+    ...(ro ? [h("p", { class: "ui-readonly" }, icon("lock"), h("span", null, fill(W().readonly.text, { reason: ro })))] : []),
+    ...(offline() ? [h("p", { class: "ui-readonly" }, icon("alert"), h("span", null, W().offline))] : []),
+  );
+  // Nothing is written while the program does not answer: the boxes stay as typed, and are off.
+  ui.fields.disabled = offline();
+}
+
+/** The one place that makes the element of a setting. It also tells the page about the fields it holds. */
+function register(key, wrap) {
+  wraps.set(key, wrap);
+}
+
+function setModel(next) {
+  model = next;
+  values.clear();
+  written.clear();
+  for (const [k, v] of model.values) values.set(k, v);
+  for (const g of model.groups) for (const i of g.items) if (i.field) written.set(i.path, !!i.field.written);
+}
+
+/** The page takes a model built from the draft; what is being edited keeps the values it has until it is left. */
+function useModel(next) {
+  const keep = new Map(values);
+  const keepWritten = new Map(written);
+  setModel(next);
+  for (const g of next.groups) {
+    for (const item of g.items) {
+      if (!touched(item)) continue;
+      for (const [k, v] of keep) if (k === item.path || k.startsWith(item.path + ".")) values.set(k, v);
+      for (const [k, v] of keepWritten) if (k === item.path || k.startsWith(item.path + ".")) written.set(k, v);
+    }
+  }
+}
+
+const makeModel = () => buildSettings({ schema, labels, config: cfg, status: status() });
+
+function programOptions() {
+  const s = status();
+  return {
+    labels,
+    readonly: !!readonlyReason(),
+    offline: offline(),
+    lastKnown: W().sources.lastKnown,
+    status: s,
+    now: (s && s.now) || new Date().toISOString(),
+    supported: typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [],
+    hasDraft: !!cfg.draft,
+    register,
+  };
+}
+
+/**
+ * Draws one setting again from the model (after Revert, a receiver added, or a draft that changed). `next` is a model
+ * that was built from the draft just now. Focus goes to it only when focus was in the setting or nowhere.
+ */
+function redrawItem(item, focus, next) {
+  const fresh0 = next || makeModel();
+  if (!next) model = fresh0;
+  for (const [k, v] of fresh0.values) if (k === item.path || k.startsWith(item.path + ".")) values.set(k, v);
+  const fresh = fresh0.groups.flatMap((g) => g.items).find((i) => i.path === item.path);
+  const old = wraps.get(item.path);
+  if (!fresh || !old) return;
+  const had = !document.activeElement || document.activeElement === document.body || old.contains(document.activeElement);
+  for (const k of [...wraps.keys()]) if (k === item.path || k.startsWith(item.path + ".")) wraps.delete(k);
+  for (const m of [held, fromProgram]) for (const k of [...m.keys()]) if (k === item.path || k.startsWith(item.path + ".")) m.delete(k);
+  const part = programGroups({ groups: [{ id: "x", title: "", sub: false, items: [{ ...fresh, section: null }] }] }, programOptions());
+  const el = [...part.groups[0].el.children].find((x) => !x.classList.contains("ui-set-why") && x.tagName !== "H2");
+  if (!el) return;
+  if (part.zone) ui.zone = part.zone;
+  old.replaceWith(el);
+  stale.delete(item.path);
+  applyDependencies();
+  if (focus && had) focusIn(el);
+}
+
+/**
+ * After a write: the fields that changed show their Running and Default lines. A setting that is being edited (the cursor
+ * is in it, a typed value in it is not valid, a change to it waits) is not drawn under the person: it is drawn when it is left.
+ */
+function afterWrite(ops) {
+  const next = makeModel();
+  useModel(next);
+  const items = new Map();
+  for (const op of ops) {
+    if (op.path) {
+      const item = itemFor(op.path);
+      if (item) items.set(item.path, item);
+    }
+  }
+  for (const item of items.values()) {
+    const wrap = wraps.get(item.path);
+    const fresh = next.groups.flatMap((g) => g.items).find((i) => i.path === item.path);
+    if (item.kind === "zone" && wrap && wrap.refreshState && fresh) {
+      // The list keeps its place and its filter; only the lines that say draft and running are made again.
+      wrap.refreshState(fresh.zone);
+      announce(fresh.zone.changed ? fill(W().zone.announceDraft, { zone: zoneText(fresh.zone.value) }) : W().zone.announceBack);
+      continue;
+    }
+    if (touched(item)) stale.add(item.path);
+    else redrawItem(item, item.kind === "zone", next);
+  }
+  drawBanner();
+  drawNotes();
+}
+
+/** The draft changed somewhere else, or the config was read again: what is not being edited shows it, what is stays as typed. */
+function refresh() {
+  if (!ui || !loaded) return;
+  const next = makeModel();
+  useModel(next);
+  for (const g of next.groups) {
+    for (const item of g.items) {
+      const wrap = wraps.get(item.path);
+      if (item.kind === "zone" && wrap && wrap.refreshState) wrap.refreshState(item.zone); // the list keeps its place and its filter
+      else if (touched(item)) stale.add(item.path);
+      else redrawItem(item, false, next);
+    }
+  }
+  drawBanner();
+  drawNotes();
+  drawStatusLines();
+  applyDependencies();
+}
+
+/** A step of the page that has to wait until the person is done: stale items are drawn, and a whole redraw that was owed. */
+function settle() {
+  if (!ui || writer.working) return;
+  if (owed) {
+    if (typing()) return;
+    owed = false;
+    draw();
+    return;
+  }
+  for (const path of [...stale]) {
+    const item = model.groups.flatMap((g) => g.items).find((i) => i.path === path);
+    if (!item) stale.delete(path);
+    else if (!touched(item)) redrawItem(item, false);
+  }
+}
+
+function build() {
+  const w = W();
+  const nav = h("nav", { class: "s-nav ui-desktop-only", "aria-label": w.nav });
+  // On a phone the same list of groups is one closed details, at the head of the page.
+  const sectionList = h("ul");
+  const sections = h("details", { class: "s-sections ui-phone-only" }, h("summary", null, w.sections), h("nav", { "aria-label": w.nav }, sectionList));
+  const host = h("div", { class: "s-host" });
+  const banner = h("div", { class: "p-banner" });
+  const notes = h("div", { class: "p-notes", "aria-live": "polite" });
+  const state = h("div", { class: "s-state" });
+  const fields = h("fieldset", { class: "ui-fs s-fields" }, h("legend", { class: "visually-hidden" }, w.legend));
+  host.append(sections, banner, notes, state, fields);
+  root.removeAttribute("aria-busy");
+  root.replaceChildren(h("div", { class: "s-layout" }, nav, host));
+  notesKey = "";
+  ui = { nav, sections, sectionList, host, banner, notes, state, fields, groups: [], links: [], body: null, access: null };
+  host.addEventListener("bap:ops", onOps);
+  host.addEventListener("bap:invalid", onInvalid);
+  host.addEventListener("bap:revert", onRevert);
+  host.addEventListener("bap:receiver-add", onReceiverAdd);
+  host.addEventListener("bap:receiver-delete", onReceiverDelete);
+  host.addEventListener("bap:rows", (e) => e.stopPropagation());
+  host.addEventListener("bap:secret", onSecret);
+  notes.addEventListener("bap:action", (e) => {
+    // "Apply again" is the only action a write notice has; the notice of a failed read has its own.
+    if (e.detail && e.detail.action === say("reapply")) writer.reapply();
+  });
+  const jump = (e) => {
+    const a = e.target.closest("a");
+    if (!a) return;
+    const t = document.getElementById(a.dataset.target);
+    if (!t) return;
+    e.preventDefault();
+    sections.open = false; // the list gives way before the page moves, so the heading is where it was scrolled to
+    t.scrollIntoView({ block: "start", behavior: globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    const head = t.querySelector("h2");
+    if (head) {
+      head.setAttribute("tabindex", "-1");
+      head.focus({ preventScroll: true });
+    }
+    for (const x of ui.links) x.removeAttribute("aria-current");
+    const mine = ui.links.find((x) => x.dataset.target === a.dataset.target);
+    if (mine) mine.setAttribute("aria-current", "true");
+  };
+  nav.addEventListener("click", jump);
+  sections.addEventListener("click", jump);
+}
+
+/** The group of Login and access: made once, so what is typed in it and the answers it has are not lost to a redraw of the others. */
+function accessEl() {
+  if (access) {
+    if (!ui.access) {
+      ui.access = accessGroup({
+        labels,
+        api,
+        view: access,
+        disabled: offline(),
+        onView: (view) => {
+          access = view;
+        },
+        onSignedOut: () => globalThis.location.replace("/login"),
+      });
+    }
+    ui.access.setOff(offline());
+    return ui.access;
+  }
+  ui.access = null;
+  if (!accessProblem) return null;
+  const n = notice({ kind: "critical", text: h("div", null, h("p", { class: "label" }, W().access.readFailed), h("p", null, accessProblem)), action: W().loadFailed.action });
+  n.addEventListener("bap:action", () => load());
+  return group("access", W().access.title, h("p", { class: "caption" }, W().access.caption), n);
+}
+
+function draw() {
+  if (!ui || !root.contains(ui.host)) build();
+  setModel(makeModel());
+  wraps.clear();
+  stale.clear();
+  const parts = [];
+  const device = themeChoice(labels);
+  if (device) parts.push({ id: "device", title: W().device.title, el: group("device", W().device.title, device) });
+  const program = programGroups(model, programOptions());
+  ui.groups = program.groups;
+  parts.push(...program.groups);
+  parts.push({ id: "start", title: W().start.title, el: startGroup(startRows(labels, status()), labels) });
+  const acc = accessEl();
+  if (acc) parts.push({ id: "access", title: W().access.title, el: acc });
+  ui.fields.replaceChildren(h("div", { class: "ui-settings" }, parts.map((p) => p.el)));
+  // One list of groups, made twice: beside the form from 768 px, in "Sections" below it.
+  const groupLinks = () => parts.map((p) => h("a", { href: "#set-" + p.id, "data-target": "set-" + p.id }, p.title));
+  ui.links = groupLinks();
+  ui.nav.replaceChildren(h("ul", null, ui.links.map((a) => h("li", null, a))));
+  ui.sectionList.replaceChildren(...groupLinks().map((a) => h("li", null, a)));
+  ui.zone = program.zone;
+  drawnWith = { status: !!status(), readonly: readonlyReason() };
+  drawStatusLines();
+  drawBanner();
+  drawNotes();
+  applyDependencies();
+  for (const [k, msg] of [...held, ...fromProgram]) wraps.get(k)?.setError?.(msg);
+  markCurrent();
+}
+
+// The group list marks the group in view: the last one whose heading has passed under the top bar.
+function markCurrent() {
+  if (!ui || !ui.links.length) return;
+  const top = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-topbar-h")) || 48) + 24;
+  let cur = ui.links[0];
+  for (const a of ui.links) {
+    const t = document.getElementById(a.dataset.target);
+    if (t && t.getBoundingClientRect().top - top <= 1) cur = a;
+  }
+  // At the very end of the page the last group is the one in view, even when it is too short to reach the top.
+  if (globalThis.innerHeight + globalThis.scrollY >= document.documentElement.scrollHeight - 2) cur = ui.links[ui.links.length - 1];
+  for (const a of ui.links) {
+    if (a === cur) a.setAttribute("aria-current", "true");
+    else a.removeAttribute("aria-current");
+  }
+}
+let ticking = false;
+globalThis.addEventListener(
+  "scroll",
+  () => {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(() => {
+      ticking = false;
+      markCurrent();
+    });
+  },
+  { passive: true },
+);
+
+// ---------- Loading ----------
+
+/**
+ * Reads the config (and the access list) from the program. The first read draws the page; a later one (after a resync,
+ * an apply, a new run or a conflict) updates what is not being edited and never takes the page away: a read that fails
+ * is a notice, and it is tried again with the next status.
+ */
+function load() {
+  if (!loading) loading = read().finally(() => (loading = null));
+  return loading;
+}
+
+async function read() {
+  let next;
+  let nextAccess = access;
+  let problem = "";
+  try {
+    if (!labels) labels = await loadLabels();
+    if (!schema) schema = await api.schema();
+    next = await api.config();
+    try {
+      nextAccess = await api.access();
+    } catch (err) {
+      if (err && err.status === 401) return;
+      problem = err && err.message ? err.message : "";
+      if (!access) nextAccess = null;
+    }
+  } catch (err) {
+    if (err && err.status === 401) return;
+    const sentence = err && err.message ? err.message : "";
+    if (loaded && ui) {
+      pageFailure = sentence || W().loadFailed.title;
+      retry = true;
+      drawNotes();
+      return;
+    }
+    firstFailed = !!(err && err.unreachable); // a refusal is not asked again by itself
+    const n = notice({ kind: "critical", text: h("div", null, h("p", { class: "label" }, labels ? W().loadFailed.title : "The settings could not be read"), h("p", null, sentence)), action: labels ? W().loadFailed.action : "Try again" });
+    n.addEventListener("bap:action", () => load());
+    root.replaceChildren(n);
+    ui = null;
+    return;
+  }
+  pageFailure = "";
+  retry = false;
+  cfg = next;
+  access = nextAccess;
+  accessProblem = access ? "" : problem;
+  if (ui && ui.access && access) ui.access.update(access);
+  if (!loaded) {
+    loaded = true;
+    draw();
+    return;
+  }
+  if (!ui) {
+    draw();
+    return;
+  }
+  // The page is there: the settings that are not being edited take what was read, and the rest wait.
+  // Login and access could not be read and now can, or the other way round: the group is made again, when no one is typing.
+  if (!!access !== !!ui.access) {
+    owed = true;
+    settle();
+    if (!owed) return;
+  }
+  // After the writer's own bookkeeping (a conflict keeps what was refused before the page looks at what is being edited).
+  setTimeout(refresh, 0);
+}
+
+/** Every <time> on the page, made again in the zone that is set now. */
+function redrawTimes() {
+  for (const t of root.querySelectorAll("time.ui-time")) t.replaceWith(timeEl(t.getAttribute("datetime"), { form: t.dataset.form || "cell" }));
+}
+
+// The zone every time on the page is shown in is the running one; it moves when a draft that changes it is applied.
+let lastRun = null;
+let lastZone = null;
+function onStatus() {
+  const s = status();
+  if (!s) return;
+  if (s.timezone !== lastZone) {
+    lastZone = s.timezone;
+    setZone(s.timezone);
+    // Every time on the page is made again in the new zone, where it stands: nothing is rebuilt under a person who is typing.
+    if (loaded && ui) redrawTimes();
+  }
+  if (!loaded && firstFailed && !loading && store.getState().answering) {
+    firstFailed = false;
+    load();
+  }
+  if (!loaded || !ui) return;
+  // The first status, or a change in whether the config can be written, is not on the page yet (Set at start, the sources,
+  // what is off): the page is drawn again, not under a person who is typing.
+  if (!drawnWith.status || drawnWith.readonly !== readonlyReason()) {
+    owed = true;
+    settle();
+  }
+  // A new run (the draft was applied, restored or reloaded): what is running is a different config.
+  const run = s.run ? s.run.id + ":" + s.run.state : "";
+  if (run !== lastRun) {
+    const first = lastRun === null;
+    lastRun = run;
+    if (!first && s.run && s.run.state === "running" && !writer.working) load();
+  } else if (retry && !writer.working && store.getState().answering) load();
+  if (ui.zone && ui.zone.setNow && s.now) ui.zone.setNow(s.now);
+  drawStatusLines();
+}
+
+store.on("draft", (data) => {
+  if (!loaded || !data) return;
+  const next = data.draft || null;
+  const have = cfg.draft || null;
+  if ((next && have && next.rev === have.rev) || (!next && !have)) return;
+  // What this page is writing has its own answer coming; only the rest of the draft is taken in.
+  cfg.draft = next;
+  if (writer.working && writer.busy) return;
+  refresh();
+});
+store.on("resync", () => {
+  if (loaded && !writer.working) load();
+});
+store.on("apply", () => {
+  if (loaded && !writer.working) load();
+});
+store.subscribe(onStatus);
+
+// Leaving a box sends what was typed in it. When focus goes out of a setting that changed, it is drawn again once the
+// answer is in and focus has settled, so its Running and Default lines are there and a click is not lost.
+root.addEventListener("focusout", (e) => {
+  if (!ui || !ui.host.contains(e.target)) return;
+  Promise.resolve(writer.flush()).then(() => setTimeout(settle, 0));
+});
+
+// The page closes: what waits is sent at once with keepalive so the browser does not cancel it with the page. A tab that
+// is only hidden lives on, so there what waits goes out in its turn, behind a request on its way: sent beside it, it
+// would be refused as a revision conflict on a page that is still open.
+globalThis.addEventListener("pagehide", () => {
+  writer.leave();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") writer.flush({ keepalive: true });
+});
+
+setZone(status() ? status().timezone : "UTC");
+onStatus();
+load();

@@ -8,6 +8,17 @@ export { num, plural };
 
 // ---------- Small helpers ----------
 
+/**
+ * The one account name of the program, for a password manager: the login page and the change-password form of Settings
+ * both carry it, so the entry saved at sign-in is the one a changed password updates (a second name would be a second entry).
+ */
+export const ACCOUNT_NAME = "better-acars-processor";
+
+/** The attributes of the user name field both password forms carry: out of sight, out of the tab order, read only. */
+export function accountAttrs() {
+  return { type: "text", class: "visually-hidden", name: "username", autocomplete: "username", value: ACCOUNT_NAME, tabindex: "-1", "aria-hidden": "true", readonly: true };
+}
+
 /** Builds an element. attrs: class, text, on<event> functions, other names as attributes. No "style": use el.style. */
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);

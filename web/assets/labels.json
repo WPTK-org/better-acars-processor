@@ -41,7 +41,7 @@
     "offline": "The program is not answering.",
     "timeout": "The program did not answer in time.",
     "refusedTitle": "The page cannot start",
-    "host": "This name is not allowed. Add it in Settings, Login and access.",
+    "host": "This name is not allowed. Open the program by an address it allows (its IP, or 127.0.0.1 on the machine), then add this name under Settings, Login and access.",
     "refused": "The program answered with an error. Try again, or check the program's log.",
     "tryAgain": "Try again",
     "tryNow": "Try now"
@@ -929,6 +929,115 @@
           "LLMProcessedNumberBelow"
         ]
       ]
+    ],
+    "settings": [
+      {
+        "id": "sources",
+        "title": "Sources",
+        "sub": true,
+        "paths": [
+          "ACARSProcessorSettings.ACARSHub.ACARS.Transport",
+          "ACARSProcessorSettings.ACARSHub.ACARS.Host",
+          "ACARSProcessorSettings.ACARSHub.ACARS.Port",
+          "ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields",
+          "ACARSProcessorSettings.ACARSHub.VDLM2.Transport",
+          "ACARSProcessorSettings.ACARSHub.VDLM2.Host",
+          "ACARSProcessorSettings.ACARSHub.VDLM2.Port",
+          "ACARSProcessorSettings.ACARSHub.VDLM2.SelectedFields",
+          "ACARSProcessorSettings.ACARSHub.Additional",
+          "ACARSProcessorSettings.ACARSHub.MaxConcurrentRequests"
+        ]
+      },
+      {
+        "id": "intake",
+        "title": "Messages kept",
+        "paths": [
+          "ACARSProcessorSettings.ACARSHub.Intake.DropLabels",
+          "ACARSProcessorSettings.ACARSHub.Intake.DropBlankText",
+          "ACARSProcessorSettings.ACARSHub.Intake.DropOutOfSequence",
+          "ACARSProcessorSettings.ACARSHub.Intake.KeepPartialBlocks",
+          "ACARSProcessorSettings.ACARSHub.Intake.KeepDuplicateBlocks",
+          "ACARSProcessorSettings.ACARSHub.Intake.WaitForLongestSeconds",
+          "ACARSProcessorSettings.ACARSHub.Intake.KeepCPDLC",
+          "ACARSProcessorSettings.ACARSHub.Intake.KeepCPDLCAcknowledgments",
+          "ACARSProcessorSettings.ACARSHub.Intake.KeepXID",
+          "ACARSProcessorSettings.ACARSHub.Intake.KeepX25"
+        ]
+      },
+      {
+        "id": "time",
+        "title": "Time zone",
+        "paths": [
+          "ACARSProcessorSettings.Timezone"
+        ]
+      },
+      {
+        "id": "digest",
+        "title": "Digest",
+        "paths": [
+          "Digest.Schedule",
+          "Digest.Time",
+          "Digest.Weekday",
+          "Digest.Send"
+        ]
+      },
+      {
+        "id": "database",
+        "title": "Database",
+        "paths": [
+          "ACARSProcessorSettings.Database.Enabled",
+          "ACARSProcessorSettings.Database.Type",
+          "ACARSProcessorSettings.Database.ConnectionString",
+          "ACARSProcessorSettings.Database.RetentionDays",
+          "ACARSProcessorSettings.Database.SQLiteDatabasePath"
+        ]
+      },
+      {
+        "id": "recording",
+        "title": "Recording",
+        "paths": [
+          "ACARSProcessorSettings.Recording.KeepMegabytes"
+        ]
+      },
+      {
+        "id": "safety",
+        "title": "Privacy and safety",
+        "paths": [
+          "ACARSProcessorSettings.PublicKillSwitchFile",
+          "ACARSProcessorSettings.HideOwnerNamesFromPublic",
+          "ACARSProcessorSettings.BlockPrivateAddresses",
+          "ACARSProcessorSettings.AllowedPrivateAddresses"
+        ]
+      },
+      {
+        "id": "log",
+        "title": "Log",
+        "paths": [
+          "ACARSProcessorSettings.LogLevel",
+          "ACARSProcessorSettings.LogFormat",
+          "ACARSProcessorSettings.LogHideTimestamps",
+          "ACARSProcessorSettings.ColorOutput"
+        ]
+      },
+      {
+        "id": "llm",
+        "title": "Language models",
+        "paths": [
+          "ACARSProcessorSettings.LLM.MaxConcurrentCalls",
+          "ACARSProcessorSettings.LLM.DailyRequestLimit",
+          "ACARSProcessorSettings.LLM.DailyTokenLimit",
+          "ACARSProcessorSettings.LLM.LogPrompts"
+        ]
+      },
+      {
+        "id": "general",
+        "title": "General",
+        "paths": [
+          "ACARSProcessorSettings.MessageQueueSize",
+          "ACARSProcessorSettings.ReferenceDataDirectory",
+          "ACARSProcessorSettings.HTTPServer.Tracks"
+        ]
+      }
     ]
   },
   "whenEmpty": {
@@ -943,7 +1052,8 @@
     "Send.Forward": "Forwards messages",
     "Send.JSONLines": "Appends to a file",
     "Send.Webhook": "Calls a webhook",
-    "step": "A step with nothing in it yet"
+    "step": "A step with nothing in it yet",
+    "ACARSProcessorSettings.ColorOutput": "Automatic"
   },
   "summary": {
     "Filter.Geofence": "{Mode} (aircraft): {Zones}",
@@ -1119,7 +1229,9 @@
     "BuiltinFilter.WatchlistHit": "Needs a Watchlist step above.",
     "BuiltinFilter.WatchlistCategories": "Needs a Watchlist step above.",
     "BuiltinFilter.LLMProcessedNumberAbove": "Needs a Language model step above.",
-    "BuiltinFilter.LLMProcessedNumberBelow": "Needs a Language model step above."
+    "BuiltinFilter.LLMProcessedNumberBelow": "Needs a Language model step above.",
+    "IntakeConfig.KeepPartialBlocks": "Partial messages can change what filters decide: a part holds only some of the text, so a filter that looks for words can miss them.",
+    "RecordingSettings.KeepMegabytes": "A recording holds message text exactly as received, with nothing taken out. Only the account that runs the program can read it."
   },
   "kinds": {
     "Filter": "Filter",
@@ -1797,6 +1909,256 @@
     "revconflict": {
       "title": "The draft was changed in another tab",
       "text": "What you typed is kept. Apply it again on top of the new draft."
+    }
+  },
+  "settings": {
+    "device": {
+      "title": "This device",
+      "theme": "Theme",
+      "system": "System",
+      "light": "Light",
+      "dark": "Dark",
+      "currently": "(currently {theme})",
+      "hint": "This browser only. Not part of the draft."
+    },
+    "nav": "Settings groups",
+    "sections": "Sections",
+    "legend": "Settings",
+    "other": "Other settings",
+    "running": "Running: ",
+    "nothing": "None",
+    "revert": "Revert",
+    "reverted": "{name} back to the running value.",
+    "holdNotice": "Enter the secret again: the address changed. The change is saved when you have.",
+    "zone": {
+      "legend": "Time zone",
+      "filter": "Filter zones",
+      "current": "Current: ",
+      "draft": "Draft: ",
+      "now": "Time now: ",
+      "hint": "Times on every page and in sent messages use this zone once the draft is applied.",
+      "none": "No zone matches “{q}”.",
+      "name": "Time zone",
+      "default": "Default: ",
+      "running": "Running: ",
+      "reset": "Reset",
+      "revert": "Revert",
+      "announceDraft": "Draft time zone {zone}. It takes effect at Apply.",
+      "announceBack": "Time zone back to the running one."
+    },
+    "loadFailed": {
+      "title": "The settings could not be read",
+      "action": "Try again"
+    },
+    "readonly": {
+      "title": "Settings cannot be changed",
+      "text": "The config cannot be changed from this page: {reason}. The values shown are the ones in use."
+    },
+    "offline": "The program is not answering, so the fields are off. What you typed is kept.",
+    "saving": "Saving",
+    "why": {
+      "ACARSProcessorSettings.HideOwnerNamesFromPublic": "Hide the names of aircraft owners and operators from receivers marked Public. Off by default, so the names are shown. When on, a name that a lookup returns is replaced with [redacted], in its own field and wherever else the message spells it that way; other spellings are not found. Private receivers still get the names, and a Forward receiver passes on the decoder's own line unchanged.",
+      "IntakeConfig.KeepCPDLCAcknowledgments": "Replies that say only WILCO or ROGER are dropped as they arrive while this is off, and a reply that says anything more is always kept. Turn it on to see which ground instruction an aircraft accepted. Off is recommended: on its own such a reply only says that something was acknowledged."
+    },
+    "rules": [
+      {
+        "id": "digest-db",
+        "group": "digest",
+        "off": [
+          "Digest.Schedule",
+          "Digest.Time",
+          "Digest.Weekday",
+          "Digest.Send"
+        ],
+        "path": "ACARSProcessorSettings.Database.Enabled",
+        "is": false,
+        "why": "The digest counts the messages in the database. Turn on Save messages in Database first."
+      },
+      {
+        "id": "digest-schedule",
+        "group": "digest",
+        "off": [
+          "Digest.Time",
+          "Digest.Weekday",
+          "Digest.Send"
+        ],
+        "path": "Digest.Schedule",
+        "empty": true,
+        "why": "Choose how often first."
+      },
+      {
+        "id": "digest-weekday",
+        "off": [
+          "Digest.Weekday"
+        ],
+        "path": "Digest.Schedule",
+        "not": "weekly",
+        "why": "Only for a weekly digest."
+      },
+      {
+        "id": "db-off",
+        "group": "database",
+        "off": [
+          "ACARSProcessorSettings.Database.Type",
+          "ACARSProcessorSettings.Database.ConnectionString",
+          "ACARSProcessorSettings.Database.RetentionDays",
+          "ACARSProcessorSettings.Database.SQLiteDatabasePath"
+        ],
+        "path": "ACARSProcessorSettings.Database.Enabled",
+        "is": false,
+        "why": "Turn on Save messages to use the fields below."
+      },
+      {
+        "id": "db-server",
+        "off": [
+          "ACARSProcessorSettings.Database.ConnectionString"
+        ],
+        "path": "ACARSProcessorSettings.Database.Type",
+        "notIn": [
+          "mariadb",
+          "mysql"
+        ],
+        "why": "Only for MariaDB or MySQL."
+      },
+      {
+        "id": "db-file",
+        "off": [
+          "ACARSProcessorSettings.Database.SQLiteDatabasePath"
+        ],
+        "path": "ACARSProcessorSettings.Database.Type",
+        "not": "sqlite",
+        "why": "Only for SQLite."
+      },
+      {
+        "id": "private",
+        "off": [
+          "ACARSProcessorSettings.AllowedPrivateAddresses"
+        ],
+        "path": "ACARSProcessorSettings.BlockPrivateAddresses",
+        "is": false,
+        "why": "Counts only while private addresses are blocked."
+      },
+      {
+        "id": "colour",
+        "off": [
+          "ACARSProcessorSettings.ColorOutput"
+        ],
+        "path": "ACARSProcessorSettings.LogFormat",
+        "is": "json",
+        "why": "A JSON log is never coloured."
+      }
+    ],
+    "validation": {
+      "time": "Enter a time as HH:MM, such as 07:30.",
+      "retention": "A {schedule} digest needs {need} or more days kept, or 0 for all.",
+      "zone": "Choose a zone from the list."
+    },
+    "digest": {
+      "receivers": "Receivers",
+      "hint": "Where the digest goes. Set up like the receivers of a step.",
+      "add": "Add receiver",
+      "addWhich": "Receiver to add",
+      "delete": "Delete receiver",
+      "none": "No receivers yet.",
+      "all": "Every kind of receiver is already here.",
+      "title": "Receiver {n} · {name}",
+      "deleted": "Receiver deleted. Revert puts it back."
+    },
+    "sources": {
+      "title": "Live state",
+      "none": "No source is on.",
+      "lastKnown": "Last known:"
+    },
+    "start": {
+      "title": "Set at start",
+      "caption": "Read before this page can load, so they cannot be changed here.",
+      "labels": {
+        "-listen": "Web address",
+        "-c": "Config file",
+        "-log": "Log file",
+        "-profile-port": "Profiler port",
+        "-dry-run": "Dry run",
+        "-i": "Standard input"
+      },
+      "empty": {
+        "-log": "Standard error (no file)",
+        "default": "None"
+      },
+      "setBy": {
+        "flag": "Set by a flag when the program started",
+        "environment": "Set by an environment variable",
+        "default": "The program's own choice",
+        "config file": "Set in the config file"
+      }
+    },
+    "access": {
+      "title": "Login and access",
+      "caption": "These take effect at once and are not part of the draft.",
+      "signOut": "Sign out",
+      "signOutHint": "Ends the session of this browser.",
+      "readFailed": "Login and access could not be read",
+      "load": "Load",
+      "signedOut": "Signed out.",
+      "password": {
+        "legend": "Change password",
+        "current": "Current password",
+        "new": "New password",
+        "repeat": "Repeat new password",
+        "rule": "At least 12 characters and at most 256.",
+        "button": "Change password",
+        "done": "Password changed. Every other browser was signed out.",
+        "errors": {
+          "wrong": "The current password is not right.",
+          "mismatch": "The two new passwords are not the same.",
+          "password_short": "The new password needs at least 12 characters.",
+          "password_long": "The new password can be at most 256 characters.",
+          "empty": "Enter your current and new password.",
+          "readonly": "The program cannot change its password now: {reason}."
+        }
+      },
+      "hosts": {
+        "label": "Allowed host names",
+        "hint": "One per line. The names people type to reach this page, such as the name of a tunnel.",
+        "always": "Always allowed: {list}.",
+        "button": "Save names",
+        "saved": "Host names saved.",
+        "changedElsewhere": "This list was changed elsewhere. What is in the box is yours; Load shows the saved list.",
+        "errors": {
+          "removes_current_host": "This page is open at {host}, so that name has to stay in the list. Open the page at another name first.",
+          "bad_host": "{value} is not a host name."
+        }
+      },
+      "proxies": {
+        "label": "Trusted proxies",
+        "hint": "One address per line. A proxy on this list may say who is really calling. For a tunnel on this machine add 127.0.0.1.",
+        "button": "Save proxies",
+        "changedElsewhere": "This list was changed elsewhere. What is in the box is yours; Load shows the saved list.",
+        "saved": "Proxies saved.",
+        "errors": {
+          "bad_proxy": "One of the proxies is not an address or a range."
+        }
+      },
+      "token": {
+        "label": "Metrics token",
+        "hint": "Lets a monitoring tool read the program's metrics without logging in.",
+        "set": "Set",
+        "unset": "Not set",
+        "state": "Stored: ",
+        "make": "Make token",
+        "replace": "Replace token",
+        "remove": "Remove token",
+        "shown": "Copy this token now. It is not shown again.",
+        "tokenLabel": "New metrics token",
+        "removed": "Metrics token removed."
+      },
+      "errors": {
+        "readonly": "The program cannot change this now: {reason}.",
+        "failed": "That could not be saved. Try again.",
+        "offline": "The program is not answering. Try again when it is back."
+      }
+    },
+    "noneWord": {
+      "DigestConfig.Schedule": "No digest"
     }
   }
 }

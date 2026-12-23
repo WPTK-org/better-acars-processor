@@ -717,7 +717,8 @@ def check_pipeline(h):
     with h.visit(area, "/pipeline", "pipeline") as opened:
         for o in opened:
             if not (need(h, area, f"{o.label}: the heading is drawn", o.page.get_by_role("heading", name="Pipeline"))
-                    and need(h, area, f"{o.label}: the sources are drawn", o.page.locator(".ui-sources-list li").first)):
+                    and need(h, area, f"{o.label}: the sources are drawn", o.page.locator(".ui-sources-list li").first)
+                    and need(h, area, f"{o.label}: the steps are drawn", o.page.locator(".ui-steps .ui-step").first)):
                 continue
             o.page.wait_for_selector(".ui-steps .ui-step")
             o.audit()
@@ -792,6 +793,7 @@ def check_pipeline(h):
             # not the Pipeline: the sources line exists on Pipeline only, and a page without it is where it went wrong.
             h.audit(area, page, watch, f"{path} light desktop", False, before)
         page.goto(h.base + "/")
+        page.wait_for_url(re.compile(r"/pipeline$"))
         h.check(area, "/ goes to /pipeline", goes_to(page, r"/pipeline$") and page.url.endswith("/pipeline"), page.url)
     check_pipeline_steps(h)
     check_pipeline_writes(h)
@@ -1576,9 +1578,391 @@ def check_messages(h):
         services.stop()
 
 
-def check_settings(h):
-    """Nothing but the shell yet: its own page pull request fills this in."""
+DB_MARKER = "MADE-UP-DB-SECRET"  # in the connection string of the config below
+SETTINGS_CONFIG = """ACARSProcessorSettings:
+  Database:
+    Enabled: true
+    SQLiteDatabasePath: ./messages.db
+    ConnectionString: user:MADE-UP-DB-SECRET@tcp(127.0.0.1:1)/made_up
+  ACARSHub:
+    ACARS:
+      Transport: udp-listen
+      Host: 127.0.0.1
+      Port: 5550 # swapped by check.py
+Digest:
+  Schedule: daily
+  Send:
+    Webhook:
+      URL: http://127.0.0.1:9/digest
+Steps:
+  - Filter:
+      Builtin:
+        HasText: true
+"""
 
+
+def draft_changes(h, ctx):
+    status, body = h.api(ctx, "/api/config")
+    return ((body.get("draft") or {}).get("changes") or []) if status == 200 else None
+
+
+# A value that was never set, shown as a word: Unset, null and undefined anywhere, and Empty when it stands as a value on its
+# own (a line, or after "Running: " or "Default: "). A sentence that explains what an empty box does may say Empty.
+NO_VALUE = re.compile(r"(?m)\b(?:Unset|null|undefined)\b|(?:^|(?:Running|Default|Current|Draft): )Empty\s*$")
+
+
+def tab_stops(page, limit=400):
+    """Presses Tab through the page and lists what takes focus, as (control, visible focus). Stops when focus leaves, or at
+    the limit: then the last stop says so (name "(limit reached)"), so a page with more stops than the walk covers is seen."""
+    js = """() => {
+      const el = document.activeElement;
+      if (!el || el === document.body) return null;
+      const box = el.closest('label') || el;
+      const looks = (e) => { const s = getComputedStyle(e); return s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0; };
+      const name = (el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].textContent) || el.textContent || el.id || el.tagName).trim().slice(0, 40);
+      // Not under a bar that stays on the screen: what is at the middle of the control, inside the window, is the control.
+      const r = box.getBoundingClientRect();
+      const x = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1);
+      const y = Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1);
+      const at = document.elementFromPoint(x, y);
+      const covered = !!at && at !== el && !box.contains(at) && !at.contains(el);
+      return { tag: el.tagName.toLowerCase(), name, visible: looks(el) || looks(box), inMain: !!el.closest('main, header, nav'), off: !!el.closest(':disabled'), covered };
+    }"""
+    stops = []
+    for _ in range(limit):
+        page.keyboard.press("Tab")
+        info = page.evaluate(js)
+        if info is None:
+            break
+        stops.append(info)
+    else:
+        stops.append({"tag": "", "name": "(limit reached)", "visible": True, "inMain": False, "off": True})
+    return stops
+
+
+def check_settings(h):
+    """The Settings page: This device, every group of program settings, Set at start, Login and access, the keyboard, the
+    states (read only, not answering), and on programs of their own the time zone through Apply, a secret, the refusal to
+    remove the host the page is open on, and the password."""
+    area = "settings"
+    with h.visit(area, "/settings", "settings") as opened:
+        for o in opened:
+            o.page.get_by_role("heading", name="Settings", exact=True).wait_for()
+            o.page.wait_for_selector("#set-access")
+            o.audit()
+            text = o.page.locator("main").inner_text()
+            groups = o.page.locator(".ui-settings-group > h2").all_inner_texts()
+            expected = ["This device", "Sources", "Messages kept", "Time zone", "Digest", "Database", "Recording", "Privacy and safety", "Log", "Language models", "General", "Set at start", "Login and access"]
+            o.check("the groups are This device, then every group of program settings, Set at start and Login and access", groups == expected, str(groups))
+            if not o.phone:
+                o.check("on a desktop a list of the groups stands beside the form, with the group in view marked", o.page.locator(".s-nav a").all_inner_texts() == expected and o.page.locator('.s-nav a[aria-current="true"]').count() == 1)
+            else:
+                o.check("on a phone the groups are headings in one column", not o.page.locator(".s-nav").is_visible())
+                sections = o.page.locator("details.s-sections")
+                first = o.page.evaluate("document.querySelector('.s-host').firstElementChild.classList.contains('s-sections')")
+                o.check("on a phone the page starts with a closed Sections list of the same groups as the desktop list", sections.count() == 1 and first and sections.get_attribute("open") is None and sections.locator("a").all_text_contents() == expected, str(sections.locator("a").all_text_contents()))
+                sections.locator("summary").click()
+                sections.get_by_role("link", name="Login and access").click()
+                landed = poll(lambda: o.page.evaluate("(() => { const a = document.activeElement; return !!a && a.tagName === 'H2' && a.textContent === 'Login and access'; })()"), 5)
+                o.check("a link of the list moves focus to the heading of the group", landed, o.page.evaluate("document.activeElement && document.activeElement.outerHTML.slice(0, 80)"))
+                # The page may still be scrolling smoothly: the heading is read when it has stopped.
+                def heading_clear():
+                    return o.page.evaluate("""(() => {
+                      const hd = document.getElementById('set-access-h').getBoundingClientRect();
+                      const bar = document.querySelector('.ui-topbar');
+                      const under = bar && getComputedStyle(bar).position !== 'static' ? bar.getBoundingClientRect().bottom : 0;
+                      const tabs = document.querySelector('.ui-tabbar, .ui-bottom');
+                      const above = tabs && getComputedStyle(tabs).position === 'fixed' ? tabs.getBoundingClientRect().top : innerHeight;
+                      return hd.top >= under - 1 && hd.bottom <= above + 1;
+                    })()""")
+                o.check("after the jump the heading is in view, not under the top bar or the tab bar", poll(heading_clear, 5))
+                o.check("the list is closed again after the jump", o.page.locator("details.s-sections").get_attribute("open") is None)
+            o.check("no setting is shown as Unset, Empty, null or undefined", not NO_VALUE.search(text), str(NO_VALUE.findall(text)[:3]))
+            o.check("hiding owner names is an on or off switch with the schema's explanation", o.page.get_by_role("switch", name="Hide owner names from public receivers").count() == 1 and "Hide the names of aircraft owners and operators from receivers marked Public" in text)
+            o.check("keeping partial messages carries a warning that names filters", "Partial messages can change what filters decide" in text)
+            o.check("keeping CPDLC acknowledgments explains on and off and recommends off", "Off is recommended" in text and "Turn it on to see which ground instruction" in text)
+            o.check("recording says it holds the message text as received, and has its size in megabytes", "nothing taken out" in text and o.page.get_by_label("Recording size (MB)").count() == 1)
+            digest = o.page.locator("#set-digest")
+            o.check("with the database off the digest is off, with one reason", digest.locator(".ui-set-why").is_visible() and "database" in digest.locator(".ui-set-why").inner_text() and o.page.get_by_label("How often").is_disabled() and digest.locator(".ui-set-why:visible").count() == 1, digest.inner_text()[:200])
+            o.check("the sources say what each is doing now", "Listening" in o.page.locator("#set-sources").inner_text() and "Not connected" in o.page.locator("#set-sources").inner_text())
+            o.check("every setting shows its default where the value differs, and Reset with it", o.page.locator("#set-sources").get_by_text("Default: ").count() >= 1)
+            start = o.page.locator("#set-start").inner_text()
+            rows = dict(zip(o.page.locator("#set-start dt").all_inner_texts(), o.page.locator("#set-start dd").all_inner_texts()))
+            o.check("Set at start shows the web address and how it was set, in words", "Web address" in start and "127.0.0.1" in start and ("The program's own choice" in start or "Set by a flag" in start), start[:200])
+            # The program was started with -c and -listen, so both say they were set by a flag.
+            o.check("Set at start says the web address and the config file were set by a flag", "Set by a flag" in rows.get("Web address", "") and "Set by a flag" in rows.get("Config file", ""), str(rows)[:300])
+            o.check("the time zone is a list built from the browser, with offsets", o.page.locator(".ui-zones li").count() > 100 and re.search(r"UTC[+\u2212]\d\d:\d\d", o.page.locator(".ui-zones").inner_text()) is not None)
+            o.check("a changed setting is not written anywhere before it is changed", draft_changes(h, o.page.context) in ([], None))
+    # The theme acts at once, is kept in the browser only, and is not part of the draft.
+    with h.context("light", "desktop") as (ctx, watch):
+        page = ctx.new_page()
+        page.goto(h.base + "/settings")
+        page.get_by_role("radio", name=re.compile(r"^Dark")).wait_for(state="attached")
+        page.get_by_role("radio", name="Dark").check()
+        meta = page.evaluate("document.querySelector('meta[name=color-scheme]').content")
+        stored = page.evaluate("localStorage.getItem('bap-theme')")
+        h.check(area, "choosing Dark acts at once and is kept in this browser", meta == "dark" and stored == "dark", f"{meta} {stored}")
+        h.check(area, "the theme choice is not a draft change", draft_changes(h, ctx) == [])
+        page.get_by_role("radio", name=re.compile(r"^System")).focus()
+        page.keyboard.press("ArrowDown")
+        h.check(area, "the arrow keys move between System, Light and Dark and choose as they go", page.get_by_role("radio", name="Light", exact=True).is_checked() and page.evaluate("localStorage.getItem('bap-theme')") == "light")
+        page.get_by_role("radio", name=re.compile(r"^System")).check()
+        h.check(area, "System follows the device again", page.evaluate("localStorage.getItem('bap-theme')") is None)
+        # The keyboard walks every control of the page, in order, with focus always visible.
+        page.reload()
+        page.wait_for_selector("#set-access")
+        stops = tab_stops(page)
+        names = [s["name"] for s in stops]
+        h.check(area, "the keyboard walk ended on its own, not at the limit of the check", "(limit reached)" not in names, str(len(stops)))
+        h.check(area, "the keyboard reaches the first and the last group", any("System" in n for n in names) and any("Make token" in n for n in names), str(names[:6]) + " ... " + str(names[-4:]))
+        h.check(area, "no control that takes focus is under the draft bar or a fixed bar", not [s["name"] for s in stops if s.get("covered")], str([s["name"] for s in stops if s.get("covered")][:5]))
+        h.check(area, "every stop of the keyboard has a visible focus", all(s["visible"] for s in stops if not s["off"]), str([s["name"] for s in stops if not s["visible"] and not s["off"]][:5]))
+        # A phone-sized read-only page and a page whose program stops answering.
+        def read_only(route):
+            real = route.fetch()
+            route.fulfill(response=real, json={**real.json(), "readOnly": {"reason": "the config folder cannot be written"}})
+
+        page.route("**/api/status", read_only)
+        # The event stream also carries the status, and it would put the real one back: it is cut for the few seconds this takes.
+        page.route("**/api/events", lambda route: route.abort())
+        page.reload()
+        page.wait_for_selector("#set-access")
+        shown = poll(lambda: "the config folder cannot be written" in page.locator(".s-state").inner_text() and page.get_by_label("Messages queued").is_disabled(), 10)
+        h.check(area, "a config that cannot be changed says why and turns the fields off", shown, page.locator(".s-state").inner_text())
+        h.check(area, "a config that cannot be written does not switch off Login and access: the login file is its own", page.evaluate("[...document.querySelectorAll('#set-access button[type=submit]')].length >= 3 && [...document.querySelectorAll('#set-access button[type=submit]')].every((b) => !b.disabled)"))
+        h.shot(page, "settings-readonly")
+        page.unroute("**/api/status")
+        page.unroute("**/api/events")
+        # The program cannot write its login file: the access routes answer 409 readonly, and the form says why in words.
+        def refuse_write(route):
+            if route.request.method == "POST":
+                route.fulfill(status=409, content_type="application/json", body=json.dumps({"error": "readonly", "reason": "auth.json cannot be written."}))
+            else:
+                route.continue_()
+
+        page.route("**/api/access", refuse_write)
+        page.reload()
+        page.wait_for_selector("#set-access")
+        page.get_by_role("button", name="Save names").click()
+        said = page.locator("#set-access .ui-set-msg", has_text="cannot change this now")
+        h.check(area, "a read-only answer of the access routes is said under the form, with one full stop", appears(said.first, 5000) and said.first.inner_text() == "The program cannot change this now: auth.json cannot be written.", said.first.inner_text() if said.count() else "(nothing said)")
+        page.unroute("**/api/access")
+    # A phone: the keyboard never lands under the tab bar, nothing scrolls sideways at 320 px, and motion is left out when asked.
+    with h.context("light", "phone", reduced_motion="reduce") as (ctx, watch):
+        page = ctx.new_page()
+        page.goto(h.base + "/settings")
+        page.wait_for_selector("#set-access")
+        stops = tab_stops(page)
+        h.check(area, "phone: no control that takes focus is under the tab bar", not [s["name"] for s in stops if s.get("covered")], str([s["name"] for s in stops if s.get("covered")][:5]))
+        page.set_viewport_size({"width": 320, "height": 700})
+        page.wait_for_timeout(300)
+        h.check(area, "at 320 px nothing scrolls sideways", page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), str(page.evaluate("document.documentElement.scrollWidth")))
+        h.check(area, "with reduced motion the page does not scroll smoothly", page.evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches && getComputedStyle(document.documentElement).scrollBehavior !== 'smooth'"))
+    # A program of its own: a secret setting, the time zone through Apply, the refusal to remove this host, the password.
+    other = second_harness(h, "settings-db", SETTINGS_CONFIG)
+    try:
+        with other.visit(area, "/settings", "settings-db", themes=["light", "dark"], sizes=("desktop", "phone")) as opened:
+            for o in opened:
+                o.page.wait_for_selector("#set-access")
+                o.audit()
+                db = o.page.locator("#set-database")
+                o.check("with this config too, no setting is shown as Unset, Empty, null or undefined", not NO_VALUE.search(o.page.locator("main").inner_text()))
+                o.check("a secret setting shows Set and no box with its value", "Set" in db.inner_text() and db.locator('input[type="password"]:visible').count() == 0 and DB_MARKER not in o.page.content())
+                o.check("with the database on the digest is on and shows its receiver", o.page.get_by_label("How often").is_enabled() and o.page.locator("#set-digest").get_by_text("Webhook").count() >= 1)
+        with other.context() as (ctx, watch):
+            page = ctx.new_page()
+            page.goto(other.base + "/settings")
+            page.wait_for_selector("#set-time")
+            def zone_abbr(zone):
+                """The short name the browser gives a zone now (UTC, CST in winter, CDT in summer): the page uses the same one."""
+                return page.evaluate("(z) => new Intl.DateTimeFormat('en-US', { timeZone: z, timeZoneName: 'short' }).formatToParts(new Date()).find((p) => p.type === 'timeZoneName').value", zone)
+
+            def times_on_page():
+                return page.locator("main time.ui-time").all_inner_texts()
+
+            running_zone = other.api(ctx, "/api/status")[1].get("timezone") or "UTC"
+            old_abbr, new_abbr = zone_abbr(running_zone), zone_abbr("America/Chicago")
+            before = page.locator(".ui-zone-now").inner_text()
+            h.check(area, "before the change every time is in the running zone", old_abbr in before and new_abbr not in before, before)
+            page.get_by_label("Filter zones").fill("chicago")
+            page.get_by_role("radio", name=re.compile(r"Chicago")).check()
+            changes = []
+            for _ in range(40):
+                changes = draft_changes(other, ctx) or []
+                if changes:
+                    break
+                time.sleep(0.2)
+            h.check(area, "changing the time zone adds one draft change", len(changes) == 1 and changes[0]["path"] == ["ACARSProcessorSettings", "Timezone"], str(changes))
+            page.locator("#set-time .ui-running").first.wait_for()
+            h.check(area, "the page marks it as changed in the draft, with the running zone and Revert", "Draft:" in page.locator("#set-time").inner_text() and page.get_by_role("button", name="Revert").count() >= 1)
+            h.check(area, "the list keeps its filter and its place while the draft answer is drawn", page.get_by_label("Filter zones").input_value() == "chicago")
+            page.get_by_role("button", name="Revert").first.click()
+            h.check(area, "Revert takes the draft away and focus stays in the zone", poll(lambda: not (draft_changes(other, ctx) or []), 10) and poll(lambda: page.evaluate("!!document.activeElement && !!document.activeElement.closest('#set-time')"), 5))
+            page.get_by_label("Filter zones").fill("chicago")
+            page.get_by_role("radio", name=re.compile(r"Chicago")).check()
+            poll(lambda: draft_changes(other, ctx), 10)
+            page.locator("#set-time .ui-running").first.wait_for()
+            drafted = page.locator(".ui-zone-now").inner_text()
+            h.check(area, "until Apply every time still follows the running zone", old_abbr in drafted and new_abbr not in drafted, drafted)
+            # The Messages page keeps to the running zone too: one made-up message gives it a time to show.
+            other.program.send_udp(made_up_line("MADE UP SETTINGS ZONE MESSAGE"))
+            poll(lambda: other.api(ctx, "/api/messages")[1].get("messages"), 20)
+            msgs = ctx.new_page()
+            msgs.goto(other.base + "/messages")
+            msgs.wait_for_selector("main time.ui-time", timeout=20000)
+            seen = msgs.locator("main time.ui-time").all_inner_texts()
+            head = msgs.locator(".ui-zone-link").first.inner_text()
+            h.check(area, "before Apply the times of the Messages page are in the running zone", len(seen) >= 1 and old_abbr in head and new_abbr not in head and not any("(" in t for t in seen), f"{head} {seen[:3]}")
+            applied = page.evaluate("""async () => { const m = await import('/assets/js/api.js'); const c = await m.api.config(); return await m.api.apply(c.draft.rev); }""")
+            h.check(area, "Apply takes the draft", bool(applied and applied.get("apply")), str(applied))
+            ok = poll(lambda: other.api(ctx, "/api/status")[1].get("timezone") == "America/Chicago", 40)
+            h.check(area, "after Apply the program runs in the new zone", ok)
+            h.check(area, "after Apply the Time now line shows the new zone", poll(lambda: new_abbr in page.locator(".ui-zone-now").inner_text(), 15), page.locator(".ui-zone-now").inner_text())
+            now = page.locator(".ui-zone-now").inner_text()
+            h.check(area, "after Apply the Time now line is in the new zone with UTC in brackets", new_abbr in now and re.search(r"\([^)]*\d\d:\d\d:\d\d UTC\)", now) is not None, now)
+            msgs.reload()
+            msgs.wait_for_selector("main time.ui-time", timeout=20000)
+            seen = msgs.locator("main time.ui-time").all_inner_texts()
+            head = msgs.locator(".ui-zone-link").first.inner_text()
+            h.check(area, "after Apply the times of the Messages page are in the new zone, with UTC in brackets", len(seen) >= 1 and new_abbr in head and all("(" in t for t in seen), f"{head} {seen[:3]}")
+            msgs.close()
+            every = times_on_page()
+            h.check(area, "after Apply every time on the Settings page is in the new zone, and none in the old one", len(every) >= 1 and all(new_abbr in t and "(" in t for t in every), str(every))
+            h.check(area, "after Apply the page has no draft left and the zone is the running one", draft_changes(other, ctx) == [] and "Current:" in page.locator("#set-time").inner_text())
+        with other.context() as (ctx, watch):
+            page = ctx.new_page()
+            page.goto(other.base + "/settings")
+            page.wait_for_selector("#set-access")
+            # A typed value that is not valid is kept in its box with its sentence, tied to the box, and never sent.
+            box = page.get_by_label("Messages queued")
+            box.fill("abc")
+            page.keyboard.press("Tab")
+            invalid = poll(lambda: box.get_attribute("aria-invalid") == "true", 5)
+            described = box.get_attribute("aria-describedby") or ""
+            said = page.evaluate("(ids) => ids.split(' ').map((i) => (document.getElementById(i) || {}).textContent || '').join(' ')", described)
+            h.check(area, "a typed value that is not valid is marked invalid, its sentence tied to the box, and kept in it", invalid and "whole number" in said and box.input_value() == "abc", said)
+            h.check(area, "the box that is not valid is not in the draft", not (draft_changes(other, ctx) or []))
+            # Sign out ends this browser's session, and Back does not bring the page back. A session of its own is made for it.
+            with other.context(signed_in=False) as (c2, w2):
+                c2.request.post(other.base + "/api/login", data={"password": PASSWORD})
+                p2 = c2.new_page()
+                p2.goto(other.base + "/settings")
+                p2.wait_for_selector("#set-access")
+                p2.get_by_role("button", name="Sign out").click()
+                h.check(area, "Sign out goes to the login", goes_to(p2, r"/login", 10000), p2.url)
+                p2.go_back()
+                p2.wait_for_timeout(600)
+                h.check(area, "Back after Sign out does not show the Settings page", "Change password" not in p2.content() and not p2.url.endswith("/settings"), p2.url)
+            # The login page and the change-password form carry the same hidden user name, so a password manager keeps one entry.
+            probe_js = "(() => { const i = document.querySelector('input[name=username]'); return i ? [i.value, i.autocomplete, i.classList.contains('visually-hidden'), i.hidden, i.readOnly] : null; })()"
+            with other.context(signed_in=False) as (c3, w3):
+                p3 = c3.new_page()
+                p3.goto(other.base + "/login")
+                p3.wait_for_selector("input[name=username]", state="attached")
+                on_login = p3.evaluate(probe_js)
+            on_settings = page.evaluate(probe_js)
+            h.check(area, "the change-password form carries the same user name as the login page, hidden the same way", on_login is not None and on_login == on_settings and bool(on_login[0]) and on_login[1] == "username" and on_login[2] and not on_login[3], f"{on_login} {on_settings}")
+            # Login and access.
+            area_box = page.get_by_label("Allowed host names")
+            h.check(area, "the allowed host names list holds the name the page was set up on", other.base.split("//")[1].split(":")[0] in area_box.input_value(), area_box.input_value())
+            area_box.fill("")
+            sent = []
+            page.on("request", lambda r: sent.append(r.url) if r.method == "POST" and r.url.endswith("/api/access") else None)
+            page.get_by_role("button", name="Save names").click()
+            err = page.locator("#set-access .field-error")
+            err.first.wait_for()
+            h.check(area, "removing the host the page is open on is refused with a sentence", "This page is open at " + other.base.split("//")[1].split(":")[0] in err.first.inner_text(), err.first.inner_text())
+            h.check(area, "the page refuses it before it asks the program", not sent, str(sent))
+            status, view = other.api(ctx, "/api/access")
+            h.check(area, "the refused change is not saved", other.base.split("//")[1].split(":")[0] in view["allowedHosts"], str(view))
+            # A saved name is not lost to a later save: what the page holds is what the program holds, also after the page took a draft change.
+            mine = other.base.split("//")[1].split(":")[0]
+            area_box.fill(mine + "\nextra.example.test")
+            page.get_by_role("button", name="Save names").click()
+            h.check(area, "a host name is saved and said", appears(page.get_by_text("Host names saved."), 8000))
+            page.get_by_label("Messages queued").fill("1234")
+            page.keyboard.press("Tab")
+            poll(lambda: draft_changes(other, ctx), 10)
+            h.check(area, "the saved host name is still in the box after the page took a draft change", "extra.example.test" in area_box.input_value(), area_box.input_value())
+            area_box.fill(mine + "\nextra.example.test\nsecond.example.test")
+            page.get_by_role("button", name="Save names").click()
+            poll(lambda: "second.example.test" in (other.api(ctx, "/api/access")[1].get("allowedHosts") or []), 8)
+            saved_hosts = other.api(ctx, "/api/access")[1].get("allowedHosts") or []
+            h.check(area, "saving a second name keeps the first", "extra.example.test" in saved_hosts and "second.example.test" in saved_hosts, str(saved_hosts))
+            # Another tab changes the list. This page takes it at the next resync, unless the box is the person's.
+            other_tab = ctx.new_page()
+            other_tab.goto(other.base + "/settings")
+            other_tab.wait_for_selector("#set-access")
+
+            def hosts_elsewhere(extra):
+                names = other.api(ctx, "/api/access")[1].get("allowedHosts") or []
+                return other_tab.evaluate("async (names) => { const m = await import('/assets/js/api.js'); return (await m.api.setAccess({ allowedHosts: names })).allowedHosts; }", names + [extra])
+
+            # The program sends a resync event first on every connection and whenever it dropped updates for a client. The page
+            # keeps its event stream where the check can reach it, and the check sends that event through it.
+            page.add_init_script("(() => { const Native = window.EventSource; window.__sources = []; window.EventSource = class extends Native { constructor(...a) { super(...a); window.__sources.push(this); } }; })()")
+            page.reload()
+            page.wait_for_selector("#set-access")
+
+            def resync():
+                with page.expect_request(lambda r: r.method == "GET" and r.url.endswith("/api/access"), timeout=15000):
+                    page.evaluate("window.__sources[window.__sources.length - 1].dispatchEvent(new MessageEvent('resync', { data: 'null' }))")
+
+            changed_mark = page.locator("#set-access .ui-set-msg:visible", has_text="changed elsewhere")
+            page.evaluate("document.activeElement && document.activeElement.blur()")
+            hosts_elsewhere("outside-one.example.test")
+            resync()
+            h.check(area, "a host name added elsewhere shows in a box nobody has touched, after a resync", poll(lambda: "outside-one.example.test" in area_box.input_value(), 10), area_box.input_value())
+            h.check(area, "a box that took the new list is not marked", changed_mark.count() == 0)
+            area_box.fill(area_box.input_value() + "\nmine-typed.example.test")
+            # Focus goes elsewhere, so the box is kept for its unsaved text and not for being focused.
+            page.evaluate("document.activeElement && document.activeElement.blur()")
+            hosts_elsewhere("outside-two.example.test")
+            resync()
+            h.check(area, "a box with unsaved text keeps the text and is marked as changed elsewhere, with Load", appears(changed_mark.first, 10000) and "mine-typed.example.test" in area_box.input_value() and "outside-two.example.test" not in area_box.input_value(), area_box.input_value())
+            page.get_by_role("button", name="Load", exact=True).click()
+            h.check(area, "Load shows the saved list, and the mark goes", "outside-two.example.test" in area_box.input_value() and "mine-typed.example.test" not in area_box.input_value() and changed_mark.count() == 0, area_box.input_value())
+            other_tab.close()
+            page.get_by_role("button", name="Make token").click()
+            page.get_by_label("New metrics token").wait_for()
+            h.check(area, "a new metrics token is shown once, and the state says Set", len(page.get_by_label("New metrics token").input_value()) > 16 and "Set" in page.locator("#set-access .ui-secret-state").inner_text())
+            h.shot(page, "settings-access")
+            rule_ids = (page.get_by_label("New password", exact=True).get_attribute("aria-describedby") or "").split()
+            rule_text = " ".join(page.evaluate("(ids) => ids.map((i) => (document.getElementById(i) || {}).textContent || '')", rule_ids))
+            h.check(area, "the length rule is on the page and tied to the new password boxes before anything is typed", "At least 12 characters" in rule_text and page.get_by_label("Repeat new password").get_attribute("aria-describedby") == " ".join(rule_ids), rule_text)
+            page.get_by_label("Current password").fill("not the password at all")
+            page.get_by_label("New password", exact=True).fill("a different made up password 7")
+            page.get_by_label("Repeat new password").fill("a different made up password 7")
+            page.get_by_role("button", name="Change password").click()
+            h.check(area, "a wrong current password is said in words", appears(page.get_by_text("The current password is not right."), 8000))
+            h.check(area, "after a refusal the password boxes are empty again", all(page.get_by_label(name, exact=exact).input_value() == "" for name, exact in [("Current password", False), ("New password", True), ("Repeat new password", False)]))
+            page.get_by_label("Current password").fill(PASSWORD)
+            page.get_by_label("New password", exact=True).fill("a different made up password 7")
+            page.get_by_label("Repeat new password").fill("something else entirely 99")
+            page.get_by_role("button", name="Change password").click()
+            h.check(area, "two different new passwords are said in words", poll(lambda: page.get_by_text("The two new passwords are not the same.").count() == 1, 5))
+            page.get_by_label("Repeat new password").fill("a different made up password 7")
+            h.check(area, "the password boxes carry the right autocomplete values", page.get_by_label("Current password").get_attribute("autocomplete") == "current-password" and page.get_by_label("New password", exact=True).get_attribute("autocomplete") == "new-password")
+            page.get_by_role("button", name="Change password").click()
+            page.get_by_text("Password changed.").first.wait_for()
+            h.check(area, "a changed password is said in the live region too", poll(lambda: "Password changed." in page.locator("#ui-live").inner_text(), 3))
+            # The program stops answering: the fields are off and what was typed is kept. This is last, as it stops the program.
+            page = ctx.new_page()
+            page.goto(other.base + "/settings")
+            page.wait_for_selector("#set-access")
+            box = page.get_by_label("Messages queued")
+            box.fill("1234")
+            other.program.stop()
+            page.locator(".ui-topbar-status", has_text="Program not answering").wait_for(timeout=20000)
+            poll(lambda: page.locator(".s-fields").is_disabled(), 5)
+            h.check(area, "when the program stops answering the fields are off and what was typed is kept", box.is_disabled() and box.input_value() == "1234" and "not answering" in page.locator(".s-state").inner_text())
+            h.shot(page, "settings-offline")
+    finally:
+        # Every context of this program has been open by now (the zone, the access and the offline ones): none of the
+        # answers or files its pages loaded holds the secret setting's value. Read once, before the program stops.
+        leaked = [u for w in other.watches for u, body in w.bodies if DB_MARKER in body]
+        h.check(area, "no answer or file any page of this program loaded holds the secret setting's value", not leaked and any(w.bodies for w in other.watches), ", ".join(leaked[:3]))
+        other.program.stop()
 
 def made_up_line(text, label="H1", tail=".N00001"):
     """One made-up ACARS line, as a decoder would send it over UDP."""
@@ -1623,7 +2007,7 @@ def check_refused(h):
     put in the page's way instead, in the form the program gives it."""
     area = "refused"
     cases = [
-        (421, "host", "This name is not allowed. Add it in Settings, Login and access."),
+        (421, "host", "This name is not allowed. Open the program by an address it allows (its IP, or 127.0.0.1 on the machine), then add this name under Settings, Login and access."),
         (500, "http_500", "The program answered with an error."),
     ]
     for status, code, sentence in cases:

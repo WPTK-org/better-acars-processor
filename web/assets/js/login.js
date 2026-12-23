@@ -3,7 +3,7 @@
 
 import { api, ApiError, safeNext } from "./api.js";
 import { waitWords } from "./format.js";
-import { announce, h, icon } from "./ui/core.js";
+import { accountAttrs, announce, h, icon } from "./ui/core.js";
 import { fill, loadLabels } from "./store.js";
 
 const encoder = new TextEncoder();
@@ -56,9 +56,6 @@ function field(id, labelText, hintText, input) {
 function passwordInput(autocomplete) {
   return h("input", { type: "password", autocomplete, spellcheck: "false", autocapitalize: "none" });
 }
-
-// The program's name as the login's account name, so a password manager can save and fill the one password.
-const ACCOUNT_NAME = "better-acars-processor";
 
 async function main() {
   const root = document.getElementById("main");
@@ -116,7 +113,7 @@ async function main() {
     const summary = h("div", { class: "login-summary", id: "summary" });
     const button = h("button", { type: "submit", class: "btn btn-primary" }, buttonText(words, kind, false));
     // Not shown and not in the tab order: it tells a password manager which account the password belongs to.
-    const account = h("input", { type: "text", class: "visually-hidden", name: "username", autocomplete: "username", value: ACCOUNT_NAME, tabindex: "-1", "aria-hidden": "true", readonly: true });
+    const account = h("input", accountAttrs());
     const form = h("form", { class: "login-form", novalidate: true }, account, f.code, f.pw, f.again, summary, h("div", { class: "login-actions" }, button));
     draw(h("h1", { id: "title", tabindex: "-1" }, setup ? words.title.setup : words.title.login), h("p", null, setup ? words.intro.setup : words.intro.login), form);
 

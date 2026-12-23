@@ -501,12 +501,4 @@ store.subscribe((state) => {
 });
 setZone(shellZone());
 
-// Not before the session is known: a page that is on its way to the login page asks the API for nothing.
-if (store.getState().session === "in") load();
-else {
-  const off = store.subscribe((state) => {
-    if (state.session !== "in") return;
-    off();
-    load();
-  });
-}
+load();
