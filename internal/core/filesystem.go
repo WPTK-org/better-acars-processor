@@ -30,7 +30,29 @@ func UpdateFile(filePath string, contents []byte) (changed bool, err error) {
 //
 // shortcut: the folder itself is not synced after the rename, so a power cut
 // right after can bring the old file back; sync it if that ever matters.
-func WriteAtomic(path string, data []byte) (err error) {
+func WriteAtomic(path string, data []byte) error {
+	return writeAtomic(path, data, nil)
+}
+
+// ReplaceFile is WriteAtomic for a file that is somebody's: when the file is
+// there, the new one gets its permission bits and, where this process may give
+// it away, its owner and group, so replacing a config does not change who can
+// read it.
+//
+// shortcut: Windows has no mode bits to copy, and the new file there is private
+// to its owner as WriteAtomic makes it; carry the access list over if a config
+// is ever shared with a service account.
+func ReplaceFile(path string, data []byte) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		info = nil
+	}
+	return writeAtomic(path, data, info)
+}
+
+// writeAtomic is WriteAtomic; like, when set, is the file the new one is to
+// resemble.
+func writeAtomic(path string, data []byte, like fs.FileInfo) (err error) {
 	if err := refuseSymlink(path); err != nil {
 		return err
 	}
@@ -49,6 +71,11 @@ func WriteAtomic(path string, data []byte) (err error) {
 	if err = restrictToOwner(tmp.Name(), false); err != nil {
 		return err
 	}
+	if like != nil {
+		if err = keepAccess(tmp, like); err != nil {
+			return err
+		}
+	}
 	if _, err = tmp.Write(data); err != nil {
 		return err
 	}
@@ -65,6 +92,9 @@ func WriteAtomic(path string, data []byte) (err error) {
 	return os.Rename(tmp.Name(), path)
 }
 
+// ErrSymbolicLink is what a write that was refused for a link wraps.
+var ErrSymbolicLink = errors.New("a symbolic link")
+
 func refuseSymlink(path string) error {
 	info, err := os.Lstat(path)
 	switch {
@@ -73,7 +103,7 @@ func refuseSymlink(path string) error {
 	case err != nil:
 		return err
 	case info.Mode()&fs.ModeSymlink != 0:
-		return fmt.Errorf("%s is a symbolic link, which is not written through", path)
+		return fmt.Errorf("%s is a symbolic link, which is not written through: %w", path, ErrSymbolicLink)
 	}
 	return nil
 }

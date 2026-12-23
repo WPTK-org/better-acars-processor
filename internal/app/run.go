@@ -98,6 +98,8 @@ func RunProgram(parent context.Context, interactive bool, replayFile string) int
 	// Cancelled on the first signal from the OS, which stops the intake.
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// What a job's run lasts for, whether or not the first start succeeds.
+	host.jobs.setParent(ctx)
 	// After the first signal the OS default applies again, so a second one ends
 	// the program even while the start is still blocked.
 	go func() {
@@ -184,12 +186,15 @@ func CheckBytes(data []byte, dir, name string) (lines []string, exit int) {
 // says that a value read from the environment or a file was refused or warned of,
 // and names the settings that read one.
 func CheckDraftBytes(data []byte, dir, name string) (lines []string, exit int) {
-	// Text that is not YAML fails every step of the check with the same cause: it
-	// is said once, in plain words.
-	if problem := config.SyntaxProblem(data); problem != "" {
-		return []string{"error: " + problem}, config.ExitConfig
-	}
 	real, exit := checkBytes(data, dir, config.Options{Name: name})
+	// Text that is not YAML once its variables are replaced fails every step of
+	// the check with the same cause: it is said once, in plain words. The verdict
+	// is the real check's; only its words change.
+	if exit != 0 {
+		if problem := config.SyntaxProblem(data, name); problem != "" {
+			return []string{"error: " + problem}, exit
+		}
+	}
 	hidden, _ := checkBytes(data, dir, config.Options{Name: name, HideEnvironment: true})
 	same := map[string]int{}
 	for _, line := range hidden {
