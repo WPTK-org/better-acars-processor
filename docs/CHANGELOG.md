@@ -108,14 +108,15 @@ All notable changes to this project are recorded here. The format follows
 - The `Label` annotator (`LabelDescription`), and `group:NAME` in label lists.
 - The `Watchlist` annotator, for lists such as plane-alert-db, and the
   `WatchlistHit` and `WatchlistCategories` filters.
-- A web interface, at `127.0.0.1:15580` by default, with pages for the pipeline,
-  messages, replay and settings, in light and dark themes. It is the way to
+- A web interface, at `127.0.0.1:15580` by default, with the pages Pipeline,
+  Replay, Messages and Settings, in light and dark themes. It is the way to
   configure the program; the YAML file still works. See
   [The interface](configuration.md#the-interface).
-- A password for the interface, set on first use with a setup code that the
-  program logs and saves in `setup-code.txt`. `-reset-password` removes it.
+- A password for the interface. Each start before one is set makes a setup code,
+  logs it and saves it in `setup-code.txt` beside the config file; enter it in the
+  interface to choose the password. `-reset-password` removes the password.
 - Allowed host names, trusted proxies and a metrics token, kept with the
-  password and changed in the interface (`/api/access`).
+  password in `auth.json` and changed under Settings, Login and access.
 - `-listen` and `ACARS_PROCESSOR_LISTEN` set where the server listens, and `off`
   turns it off. The program starts with no config file, on an empty config.
 - `-profile-port` and `ACARS_PROCESSOR_PROFILE_PORT` start the profiler on
@@ -125,9 +126,23 @@ All notable changes to this project are recorded here. The format follows
   and all-or-nothing, and the interface shows what changed from the running
   config. An edit changes only the lines it must: comments, blank lines,
   `${NAME}` and `file:` values stay.
-- Apply, Restore previous and Reload restart the pipeline in place and keep the
-  program answering. The old config is kept as `config.previous.yaml`. On Linux
-  and macOS, `SIGHUP` reloads the config file.
+- A draft bar with Review changes, Apply draft, Restore previous and Reload. They
+  restart the pipeline in place and keep the program answering. The old config is
+  kept as `config.previous.yaml`. While delayed sends wait they ask before
+  dropping them, and the bar says in words when a draft cannot be applied. On
+  Linux and macOS, `SIGHUP` reloads the config file and drops waiting sends.
+- Pipeline page: the steps with their counts, each edited in a form or as YAML.
+  Add a step or a condition from a list, move a step up or down, revert or delete
+  it.
+- A secret has to be entered again when the address it is sent to changes.
+- Settings page: This device (theme), every program setting, the settings that
+  are set at start, and Login and access. The time zone is chosen from a list with
+  offsets and is saved with the draft.
+- The form of a language model step asks for the provider first, then the
+  address, the model and how to sign in, and shows only the settings of that
+  provider and sign-in. It has a Test connection button for the saved config, and
+  a step that signs in with ChatGPT, Gemini or OpenRouter can sign in and out
+  there; the models a ChatGPT plan offers become choices for the model.
 - Messages page: search, an outcome filter, each message's text, and a trace of
   what every step did to it, with every send try and its reply status.
 - The trace is also kept by the program: the time each step took, which option
@@ -140,12 +155,22 @@ All notable changes to this project are recorded here. The format follows
   `schema.json` marks secret (`x-secret`) and path (`x-path`) settings, the
   modules of a step (`x-modules`) and old names (`x-deprecated`).
 - A warning on Windows when the config folder can be read by other users.
-- Replay and preview jobs in the interface: saved lines, or the lines the program
-  recorded, run through a config without sending anything, and a draft can be
-  tried on them before Apply.
+- Replay and preview in the interface: the recording is run through the running
+  config and through the draft, in sandboxed child processes that send nothing,
+  and the draft can be tried on recent messages before Apply.
+- Replay page: the totals by step, the messages that would newly be sent or no
+  longer be sent, and both traces of each message. Recording can be turned on from
+  the page.
 
 ### Changed
 
+- A setting that names a file can no longer name one of the program's own files
+  (the config file and its copies, `auth.json`, `setup-code.txt`, the recording
+  folder and the sign-in token files). A config that does is an error when it is
+  checked or loaded. See [UPGRADING.md](UPGRADING.md).
+- `-replay` includes blocks held for their longest copy.
+- `schema.json` states the limit of `PreviousMessageSimilarity.Similarity`:
+  above 0, at most 1.
 - A message sent by a ground station now has `From` set to `Ground station`
   where it said `Tower`, in templates, logs, receivers, `-replay` and the
   database. The `FromTower` filter option is now called `FromGroundStation`; the
