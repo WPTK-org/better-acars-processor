@@ -2,7 +2,7 @@
 // It draws what model.js made (a record row), and puts every piece of radio text in through textContent.
 
 import { fmtMs } from "../format.js";
-import { differs, filteredAt, uncheckedWords } from "../model.js";
+import { differs, filteredAt, positionOf, uncheckedWords } from "../model.js";
 import { h, icon, mk, num, plural, tableRoles, timeEl, timeHead, uid, vh } from "./core.js";
 
 /** The tail and the flight, or "No tail". */
@@ -27,6 +27,12 @@ export function firstLine(m) {
   );
 }
 
+let tables = null; // the place of each step in the running and the draft list (model.stepTables)
+/** The page says where the steps are, for "at step N" and the trace rows. */
+export function setStepTables(t) {
+  tables = t;
+}
+
 /**
  * The mark for a record's outcome. which is "running" or "draft"; o.at false leaves out "at step N" for a filtered
  * outcome. A filtered outcome names the step it was filtered at, and checks that were not made are said in brackets.
@@ -35,7 +41,7 @@ export function outcomeMark(m, which = "running", o = {}) {
   const out = which === "draft" ? (m.draft ? m.draft.outcome : null) : m.outcome;
   if (!out) return mk("notpreviewed");
   const el = mk(out.key);
-  const pos = filteredAt(out, which);
+  const pos = filteredAt(out, which, tables);
   if (pos && o.at !== false) {
     el.classList.add("ui-mark-wrap");
     el.append(h("span", { class: "ui-mark-at" }, "at step " + pos));
@@ -174,6 +180,7 @@ function resultMark(r) {
 export function trace(rows, o = {}) {
   const ol = h("ol", { class: "ui-trace", "data-which": o.which === "draft" ? "draft" : "running" });
   for (const r of rows) {
+    const pos = positionOf(tables, o.which, r.stepId);
     const nameEl = h("a", { class: "ui-trace-name", href: "/pipeline?step=" + encodeURIComponent(r.stepId), "data-step": r.stepId }, r.title);
     const body = h("div", { class: "ui-trace-body" });
     if (r.result !== "notreached") {
@@ -209,7 +216,7 @@ export function trace(rows, o = {}) {
       h(
         "li",
         { "data-step": r.stepId, "data-result": r.result },
-        h("span", { class: "ui-trace-pos" }, r.pos ? [vh("Step "), String(r.pos)] : null),
+        h("span", { class: "ui-trace-pos" }, pos ? [vh("Step "), String(pos)] : null),
         h("div", { class: "ui-trace-head" }, nameEl, resultMark(r)),
         h("span", { class: "ui-trace-ms" }, fmtMs(r.ms)),
         body.childNodes.length ? body : null,

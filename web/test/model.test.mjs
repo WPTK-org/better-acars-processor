@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { MARKS, word } from "../assets/js/ui/core.js";
 import {
   OUTCOME_STATES, filteredAt, ROW_RESULTS, differs, filterReason, humanize, matches, messagesView, outcomeOptions, recordRow, stepPosition, traceRow, traceTitle, uncheckedWords, upsert,
-  KINDS, CONDITION_SETTINGS, conditionSummary, countsView, fieldsFor, modulesOf, moduleDef, newStepValue, opsForChange, stepBlocks, stepSummary, stepsView, valueNote, validators,
+  KINDS, CONDITION_SETTINGS, conditionSummary, countsView, fieldsFor, modulesOf, moduleDef, newStepValue, opsForChange, positionOf, stepBlocks, stepSummary, stepTables, stepsView, valueNote, validators,
 } from "../assets/js/model.js";
 
 const schema = JSON.parse(readFileSync(new URL("../../schema.json", import.meta.url), "utf8"));
@@ -172,13 +172,33 @@ function sample(prop) {
 test("a made-up step for every module gives a title and a summary with no key name", () => {
   for (const kind of KINDS) {
     for (const module of kind === "Redact" ? [null] : modulesOf(schema, kind)) {
-      const step = kind === "Redact" ? { Redact: {} } : { [kind]: { [module]: {} } };
+      const key = kind === "Redact" ? "Redact" : kind + "." + module;
+      const def = moduleDef(schema, kind, module);
+      // every {name} the module's summary uses gets a value, so a misspelt placeholder or a key name that leaks shows
+      const tpl = (labels.summary || {})[key];
+      const filled = {};
+      for (const name of tpl ? [...tpl.matchAll(/\{(\w+)\}/g)].map((m) => m[1]) : []) {
+        assert.ok(def.def.properties[name], key + " summary names " + name + ", which the schema does not have");
+        filled[name] = sample(def.def.properties[name]);
+      }
+      const step = kind === "Redact" ? { Redact: filled } : { [kind]: { [module]: filled } };
       const s = stepSummary(step, { schema, labels, effective: null });
       assert.ok(s.title, kind + " " + module + " has a title");
       assert.ok(s.summary, kind + " " + module + " has a summary");
+      if (tpl && key !== "Filter.Builtin") assert.notEqual(s.summary, (labels.whenEmpty || {})[key] || "", key + " falls back to its empty text although every value is filled");
       assert.equal(KEY_NAME.test(knownWord(s.title + " " + s.summary)), false, s.title + " | " + s.summary);
+      assert.ok(!/\{\w+\}/.test(s.summary), key + " leaves a placeholder: " + s.summary);
     }
   }
+});
+
+test("a value read inside a sentence starts with a small letter", () => {
+  const s = stepSummary({ Filter: { Cooldown: { Messages: 1, By: "tail", Seconds: 60 } } }, { schema, labels, effective: null });
+  assert.equal(s.summary, "1 per tail code, every 60 seconds");
+  const r = stepSummary({ Redact: { Identifiers: "remove", Text: "mask" } }, { schema, labels, effective: null });
+  assert.equal(r.summary, "Identifiers: take out; text: mask what looks personal");
+  const g = stepSummary({ Filter: { Geofence: { Mode: "inside", Zones: [{}, {}] } } }, { schema, labels, effective: null });
+  assert.equal(g.summary, "Inside a zone (aircraft): 2 zones");
 });
 
 test("every Builtin condition gives a summary with no key name, on and off", () => {
@@ -197,7 +217,7 @@ test("every Builtin condition gives a summary with no key name, on and off", () 
 test("a Builtin step names its first condition and how many more", () => {
   const s = stepSummary({ Filter: { Builtin: { HasText: true, MinTextLength: 20, TailCodes: ["N1"] } } }, { schema, labels, effective: null });
   assert.equal(s.title, "Has text and 2 more");
-  assert.match(s.summary, /Text at least 20 characters/);
+  assert.match(s.summary, /Text length at least 20/);
 });
 
 test("fieldsFor lists every module's settings in a made-up fragment, with the file's value over the default", () => {
@@ -348,4 +368,22 @@ test("a filtered mark names the step of the running outcome only", () => {
   assert.equal(filteredAt(run("filtered", "n1"), "running"), 0);
   assert.equal(filteredAt(run("wouldfilter", "s2"), "draft"), 0);
   assert.equal(filteredAt(run("sent", "s2"), "running"), 0);
+});
+
+test("a draft step has a place in its own list: a moved, an added and a deleted step", () => {
+  const config = {
+    running: { steps: [{ id: "s1" }, { id: "s2" }, { id: "s3" }] },
+    // s3 was deleted, s2 moved to the front, n1 was added at the end
+    draft: { steps: [{ id: "s2", runningId: "s2" }, { id: "s1", runningId: "s1" }, { id: "n1" }] },
+  };
+  const t = stepTables(config);
+  assert.equal(positionOf(t, "running", "s2"), 2);
+  assert.equal(positionOf(t, "draft", "s2"), 1, "the moved step sits first in the draft");
+  assert.equal(positionOf(t, "draft", "n1"), 3, "a step added in the draft has a place");
+  assert.equal(positionOf(t, "draft", "s3"), 0, "a deleted step has none in the draft");
+  assert.equal(positionOf(t, "running", "s3"), 3);
+  assert.equal(filteredAt({ key: "wouldfilter", stepId: "n1" }, "draft", t), 3);
+  assert.equal(filteredAt({ key: "filtered", stepId: "s2" }, "running", t), 2);
+  assert.equal(filteredAt({ key: "wouldfilter", stepId: "s2" }, "draft"), 0, "without the tables a draft step has no place");
+  assert.equal(positionOf(null, "running", "s4"), 4, "without the tables a running id gives its number");
 });

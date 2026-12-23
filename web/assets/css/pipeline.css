@@ -42,7 +42,6 @@
 /* The editor's own fieldset is not a box: a disabled form keeps its plain look (applying, read-only, offline). */
 .p-panel .ui-form:disabled { background: transparent; color: inherit; }
 .p-panel[data-writing] { cursor: progress; }
-.ui-field[data-off] { opacity: .7; }
 
 @media (min-width: 768px) {
   /* The editor stays in view while the step list scrolls past it. */
