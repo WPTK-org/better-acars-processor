@@ -92,9 +92,16 @@ const writer = createWriter({
     drawNotes();
     if (!writer.working && (owed || stale.size)) setTimeout(settle, 0);
   },
-  fieldError(step, path, text) {
+  fieldError(step, path, text, op) {
     fromProgram.set(dot(path), text);
     wraps.get(dot(path))?.setError?.(text);
+    // The sentence stands under another setting (the file a switch would write to). The control of the refused change
+    // goes back to what is saved: left as the person set it, it would read as saved, and the next click would undo
+    // a change that was never made.
+    if (op && Array.isArray(op.path) && dot(op.path) !== dot(path)) {
+      const item = itemFor(op.path);
+      if (item) redrawItem(item, true);
+    }
   },
   yamlError() {},
   hold(paths, on) {
@@ -606,7 +613,10 @@ async function read() {
   }
   pageFailure = "";
   retry = false;
+  const rebased = !!cfg && cfg.running.rev !== next.running.rev;
   cfg = next;
+  // Another running config: what waited for "Apply again" under the old one is dropped, and the page says so.
+  if (rebased) writer.rebased();
   access = nextAccess;
   accessProblem = access ? "" : problem;
   if (ui && ui.access && access) ui.access.update(access);

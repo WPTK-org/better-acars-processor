@@ -1882,6 +1882,7 @@
     "baseChanged": "The running config changed, so this was not saved: {what}.",
     "inStep": "{setting} in step {n}",
     "step": "Step {n}",
+    "aStep": "a change to a step",
     "reapply": "Apply again"
   },
   "pipeline": {

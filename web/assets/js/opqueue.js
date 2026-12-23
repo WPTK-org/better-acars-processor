@@ -21,7 +21,9 @@
 //                   stays, and the other ops of the request go out again
 //   running changed an entry remembers the running config's rev it was made under (d.base()); one made under another
 //                   rev is never sent, sent again or released: it is dropped, and the page says which setting was not
-//                   saved, once for the batch (flush, Apply again, a released hold, leave)
+//                   saved, once for the batch (flush, Apply again, a released hold, leave); what waits for "Apply again"
+//                   is dropped as soon as the page takes the new running config (rebased), so the button is not left
+//                   on screen for a change that will never be sent
 //   password        a refusal "reference" or "exists" asks for the password (d.confirm): the same batch goes out once more
 //                   with it; a wrong one asks again; "slow_down" refuses the batch (it waits for "Apply again"); no password
 //                   is the refusal as it was; the password is a local of that one retry, in no entry and in no later
@@ -111,7 +113,9 @@ export function resolveBatch(entries, view) {
  *   reload()                 the page reads the config again
  *   onWritten(ops)           a request went through
  *   onChange()               busy, the notice or the held state changed
- *   fieldError(stepId, path, message)   a refused op's sentence, to show under its setting
+ *   fieldError(stepId, path, message, op)   a refused op's sentence, to show under its setting. op is the refused change:
+ *                            its own setting is another one than path when the program names the setting at fault itself
+ *                            (a switch refused for the file it would write to)
  *   yamlError(stepId, { line, message })
  *   hold(paths, on, stepId)  show or take away "Enter this again" on the settings of a held change (the page shows it
  *                            when it draws that step, from heldPaths)
@@ -226,6 +230,18 @@ export function createWriter(d) {
     else setFailure({ text: gone });
   }
 
+  /**
+   * What waits for "Apply again" and was made under another running config will never be sent: it is dropped now, and the
+   * page says which setting was not saved. A button left on screen would promise what the page will not do.
+   */
+  function sweep() {
+    const stale = refused.filter((e) => !fresh(e));
+    if (!stale.length) return false;
+    refused = refused.filter(fresh);
+    noteGone(staleWords(stale), refused.length > 0);
+    return true;
+  }
+
   /** o.keepalive: the request may outlive the page (the person is leaving). */
   function flush(o) {
     timers.clear(timer);
@@ -327,7 +343,7 @@ export function createWriter(d) {
 
   /** An op the program refuses, shown under its setting; the other changes of the request go out again. */
   function refusal(text, entries, bad, path) {
-    if (path && bad) call(d.fieldError, bad.step, path, text);
+    if (path && bad) call(d.fieldError, bad.step, path, text, bad.op);
     else setFailure({ text });
     // The other changes of the request are not at fault: the ones that stand alone go out again.
     const rest = entries.filter((e) => e !== bad && isValueOp(e.op));
@@ -371,6 +387,8 @@ export function createWriter(d) {
         else await callAsync(d.reload);
         call(prune);
         refuse(entries, d.revconflict());
+        // The reload may have brought another running config: what was made under the old one does not wait for Apply again.
+        sweep();
         call(d.onConflict);
         return;
       case "busy":
@@ -566,6 +584,8 @@ export function createWriter(d) {
     run,
     flush,
     reapply,
+    /** The page has taken a new running config: what waits for "Apply again" from before it is dropped, and the page says so. */
+    rebased: sweep,
     secretCleared,
     dropHold,
     prune,

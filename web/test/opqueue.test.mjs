@@ -1013,3 +1013,45 @@ test("the dialog is asked about the setting the refusal names", async () => {
   await w.flush();
   assert.deepEqual(asked[0].path, named);
 });
+
+test("what waits for Apply again under another running config is dropped when the page takes the new one, and the page says so", async () => {
+  const { w, calls, state } = rig();
+  state.offline = true;
+  w.edit([set(0, "A", "typed")], { step: "s1" });
+  assert.equal(w.failure.reapply, true, "the change waits for Apply again");
+  state.offline = false;
+  // The same running config: nothing is swept.
+  assert.equal(w.rebased(), false);
+  assert.equal(w.refused.length, 1);
+  state.base = "b1"; // another tab applied, and the page has read the new config
+  assert.equal(w.rebased(), true);
+  assert.equal(w.refused.length, 0);
+  assert.equal(w.failure.text, "The running config changed, so this was not saved: A in step s1.");
+  assert.ok(!w.failure.reapply, "Apply again is not offered for a change that will never be sent");
+  await w.reapply();
+  assert.equal(calls.length, 0, "nothing of it is sent");
+});
+
+test("a change made under the running config the page has now still waits after the sweep, with its notice and the dropped one's sentence", async () => {
+  const { w, state } = rig();
+  state.offline = true;
+  w.edit([set(0, "A", "old")], { step: "s1" });
+  state.base = "b1";
+  w.edit([set(1, "B", "new")], { step: "s2" });
+  assert.equal(w.refused.length, 2);
+  assert.equal(w.rebased(), true);
+  assert.deepEqual(w.refused.map((op) => op.value), ["new"]);
+  assert.equal(w.failure.reapply, true);
+  assert.equal(w.failure.text, "The program is not answering. The running config changed, so this was not saved: A in step s1.");
+});
+
+test("a refusal that names another setting hands the page the refused change too", async () => {
+  const seen = [];
+  const named = ["ACARSProcessorSettings", "Database", "SQLiteDatabasePath"];
+  const err = new ApiError(422, "exists", "That file exists already.", { index: 0, path: named });
+  const { w } = rig(["s1"], [err], { confirm: () => null, fieldError: (step, path, message, op) => seen.push({ path, message, op }) });
+  const turnedOn = { op: "set", path: ["ACARSProcessorSettings", "Database", "Enabled"], value: true };
+  w.edit([turnedOn], {});
+  await w.flush();
+  assert.deepEqual(seen, [{ path: named, message: "That file exists already.", op: turnedOn }]);
+});

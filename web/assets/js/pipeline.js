@@ -102,7 +102,9 @@ function describeChange(op, step) {
   // The number the op was made for: the step id of an entry from an older form can name another step now.
   const n = opStepNumber(op);
   if (!Array.isArray(op.path) || op.path[0] !== "Steps") {
-    const here = view.byId[step];
+    // A change that names its step by id (Revert of a step) has no number of its own: the step as the page lists it.
+    const here = view.byId[step] || (n ? null : view.byId[op.id] || view.byRunningId[op.id]);
+    if (!n) return (here && (here.title || say("step", { n: here.index + 1 }))) || say("aStep");
     return (here && here.index + 1 === n && here.title) || say("step", { n });
   }
   return say("inStep", { setting: pathInfo(schema, labels, op.path).label, n });
@@ -778,9 +780,12 @@ async function load(reloaded = false, own = true) {
   try {
     if (!labels) labels = await loadLabels();
     if (!schema) schema = await api.schema();
+    const before = cfg ? cfg.running.rev : "";
     cfg = await api.config();
     rebuildView();
     bar.setConfig(cfg);
+    // Another running config: what waited for "Apply again" under the old one is dropped, and the page says so.
+    if (before && before !== cfg.running.rev) writer.rebased();
   } catch (err) {
     if (err && err.status === 401) return false;
     const text = err && err.message ? err.message : pword("loadFailed");
