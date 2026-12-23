@@ -126,6 +126,8 @@ function triesTable(r) {
   const reply = (a) => {
     if (a.ok) return a.status != null ? String(a.status) : "Sent";
     const what = [a.status != null ? String(a.status) : "", a.error].filter(Boolean).join(" · ");
+    // With a cause: the sentence is the main text and the program's line is muted detail under it.
+    if (a.cause) return h("span", null, icon("alert"), a.cause, what ? h("span", { class: "ui-trace-detail ui-try-line" }, what) : null);
     return h("span", null, icon("alert"), what || "No reply");
   };
   const t = h(
@@ -214,7 +216,6 @@ export function trace(rows, o = {}) {
         const links = r.links.map(linkEl).filter(Boolean);
         if (links.length) body.append(h("ul", { class: "ui-trace-links" }, links.map((a) => h("li", null, a))));
       } else if (r.kind === "send") {
-        if (r.receiver) body.append(h("p", { class: "ui-trace-detail" }, "To " + r.receiver));
         if (r.tries.length) body.append(triesTable(r));
       }
     }

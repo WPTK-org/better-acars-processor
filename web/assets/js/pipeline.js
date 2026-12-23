@@ -350,7 +350,6 @@ function llmHook() {
           state: step.state,
           position: savedPosition(cfg.running.steps, step.runningId),
           answering: !offline(),
-          model: (module) => savedModel(step, module),
           rev: testRev(cfg.running.rev, cfg.draft ? cfg.draft.rev : null),
           // Sign in and Sign out write the token file: they stay off while the config folder cannot be written.
           readOnly: reason ? "Editing is off" + becauseOf(reason) : "",
@@ -364,13 +363,6 @@ function llmHook() {
 // A pointer is down: a button drawn again now would be gone before the click lands (rules and tests in press.js).
 const press = createPress();
 press.attach(globalThis, document);
-
-/** The model a step names in the saved config, for the block of that module ("filter" or "annotate"). */
-function savedModel(step, module) {
-  const part = step.runningFile ? step.runningFile[module === "annotate" ? "Annotate" : "Filter"] : null;
-  const block = part ? part.LLM : null;
-  return block && typeof block.Model === "string" ? block.Model : "";
-}
 
 /**
  * The places of the settings of a step that hold a value the draft did not hold when its editor was drawn: typed and

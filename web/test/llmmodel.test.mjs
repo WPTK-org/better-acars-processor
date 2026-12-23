@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { ApiError, api } from "../assets/js/api.js";
 import { fill } from "../assets/js/store.js";
-import { SIGNIN_AUTH, blockOf, causeOf, choosesGroups, drawnFields, groupApplies, holdsValue, testAnchor, entryFor, expired, finishNote, modelChoices, modelsRetry, newestOnly, reopenable, safeLink, savedPosition, signinError, signoutNote, splitTime, testError, testGate, testResult, testRev } from "../assets/js/llmmodel.js";
+import { SIGNIN_AUTH, blockOf, choosesGroups, drawnFields, groupApplies, holdsValue, testAnchor, entryFor, expired, finishNote, modelChoices, modelsRetry, newestOnly, reopenable, safeLink, savedPosition, signinError, signoutNote, splitTime, testError, testGate, testResult, testRev } from "../assets/js/llmmodel.js";
 
-const words = JSON.parse(readFileSync(new URL("../assets/labels.json", import.meta.url), "utf8")).llm;
+const labels = JSON.parse(readFileSync(new URL("../assets/labels.json", import.meta.url), "utf8"));
+const words = labels.llm;
+const causes = labels.causes;
 const err = (status, code, extra = {}) => new ApiError(status, code, "the program's sentence", extra);
 
 // What GET /api/llm/signin answers, made up in the shape the Go tests show.
@@ -58,57 +60,31 @@ test("Test connection is off, with the reason, for a new step, a changed step, n
   assert.equal(testGate({ ...ok, isNew: true, waitLeft: 7 }, words).kind, "apply");
 });
 
-test("a test's answer is Connected, or plain words for the known causes with the program's line as detail", () => {
-  assert.deepEqual(testResult({ ok: true }, words), { ok: true, text: "Connected.", detail: "" });
-  const line = (message) => testResult({ ok: false, message }, words);
-  const cases = [
-    ["LLM: Post \"http://127.0.0.1:9/v1/chat/completions\": dial tcp 127.0.0.1:9: connect: connection refused", "unreachable"],
-    ["LLM: Post \"https://models.example.test/v1\": dial tcp: lookup models.example.test: no such host", "unreachable"],
-    ["LLM: the service answered 401 Unauthorized", "refused"],
-    ["LLM: the service answered 403", "refused"],
-    ["LLM: the service answered 404: model not found", "model"],
-    ["LLM: the service answered 404 for \"made-up:8b\"", "model", "made-up:8b"],
-    ["LLM: Post \"https://models.example.test/v1/chat/completions\": the program is not signed in", "notSignedIn"],
-    ["LLM: the model \"made-up\" does not exist", "model"],
-    ["LLM: Post \"https://models.example.test/v1\": context deadline exceeded", "timeout"],
-    ["LLM: request timed out", "timeout"],
-  ];
-  for (const [message, cause, model] of cases) {
-    assert.equal(causeOf(message, model), cause, message);
-    assert.deepEqual(testResult({ ok: false, message }, words, model), { ok: false, text: words.test.causes[cause], detail: message });
+test("a test's answer is Connected, or the sentence of the cause the program named, with the program's line as detail", () => {
+  assert.deepEqual(testResult({ ok: true }, words, causes), { ok: true, text: "Connected.", detail: "" });
+  // The line is the program's, whatever it says: only the code names the cause.
+  for (const cause of Object.keys(causes)) {
+    const message = "LLM: made-up line for " + cause;
+    assert.deepEqual(testResult({ ok: false, message, cause }, words, causes), { ok: false, text: causes[cause], detail: message });
   }
-  // A line that matches no cause gets the generic sentence, with the line as detail; nothing at all gets no detail.
-  assert.deepEqual(line("LLM: the reply was not JSON"), { ok: false, text: words.test.failed, detail: "LLM: the reply was not JSON" });
-  assert.deepEqual(testResult({ ok: false }, words), { ok: false, text: words.test.failed, detail: "" });
-  // The system words are never the main text.
-  for (const [message] of cases) assert.doesNotMatch(line(message).text, /dial tcp|deadline|401|403|404/);
+  // No code, or one this page does not know: the generic sentence, with the line as detail. The line is never read.
+  const refusedLine = "LLM: Post: dial tcp 127.0.0.1:9: connect: connection refused";
+  assert.deepEqual(testResult({ ok: false, message: refusedLine }, words, causes), { ok: false, text: words.test.failed, detail: refusedLine });
+  assert.deepEqual(testResult({ ok: false, message: refusedLine, cause: "made-up" }, words, causes), { ok: false, text: words.test.failed, detail: refusedLine });
+  assert.deepEqual(testResult({ ok: false, message: refusedLine, cause: "refused" }, words, null), { ok: false, text: words.test.failed, detail: refusedLine });
+  assert.deepEqual(testResult({ ok: false }, words, causes), { ok: false, text: words.test.failed, detail: "" });
 });
 
-test("a 404 names the model only when the line names it: a wrong base path is not told as an unknown model", () => {
-  const wrongPath = "POST models.example.test: 404: check the model's name and that URL ends in the API's base, such as /v1";
-  assert.equal(causeOf(wrongPath, "qwen3:8b"), "");
-  assert.equal(causeOf("LLM: 404 page not found", "qwen3:8b"), "");
-  assert.equal(causeOf("LLM: 404 page not found", ""), "");
-  assert.deepEqual(testResult({ ok: false, message: wrongPath }, words, "qwen3:8b"), { ok: false, text: words.test.failed, detail: wrongPath });
-  assert.equal(causeOf("LLM: 404: no model qwen3:8b here", "qwen3:8b"), "model");
-  assert.equal(causeOf("LLM: 404: no model qwen3:8b here", "QWEN3:8B"), "model");
-});
-
-test("a program that is not signed in is told as that, not as a refused key", () => {
-  const line = "LLM: unable to sign in: not signed in";
-  assert.equal(causeOf(line), "notSignedIn");
-  assert.equal(causeOf("LLM: the service answered 401 Unauthorized"), "refused");
-  assert.equal(testResult({ ok: false, message: line }, words).text, "The program is not signed in to this service. Sign in first.");
-});
-
-test("every cause is two short sentences, the cause and then the way out", () => {
-  for (const [cause, text] of Object.entries(words.test.causes)) assert.match(text, /^[^.]+\. [^.]+\.$/, cause);
-  assert.deepEqual(Object.keys(words.test.causes).sort(), ["model", "notSignedIn", "refused", "timeout", "unreachable"]);
+test("every cause is two short sentences, the cause and then the way out, in one place for the test and the trace", () => {
+  assert.equal(words.test.causes, undefined);
+  for (const [cause, text] of Object.entries(causes)) assert.match(text, /^[^.]+\. [^.]+\.$/, cause);
+  assert.deepEqual(Object.keys(causes).sort(), ["leaves", "model", "private", "refused", "signin", "timeout", "unreachable"]);
   assert.equal(words.test.failed, "The test failed.");
-  assert.equal(words.test.causes.unreachable, "The program cannot reach the address of the model. Check the address, and that the service is running.");
-  assert.equal(words.test.causes.refused, "The service refused the key or the sign-in. Enter the key again, or sign in again.");
-  assert.equal(words.test.causes.model, "The service does not know this model. Choose another model.");
-  assert.equal(words.test.causes.timeout, "The service did not answer in time. Try again, or raise the wait.");
+  assert.equal(causes.refused, "The service refused the key or the sign-in. Enter the key again, or sign in again.");
+  assert.equal(causes.model, "The service does not know this model. Choose another model.");
+  assert.equal(causes.timeout, "The service did not answer in time. Try again, or raise the wait.");
+  assert.match(causes.leaves, /Message text may leave this machine/);
+  assert.equal(causes.signin, "The program is not signed in to this service. Sign in first.");
 });
 
 test("every error of POST /api/llm/test has words, and a 429 carries its wait", () => {

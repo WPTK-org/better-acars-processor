@@ -830,14 +830,27 @@ def check_pipeline(h):
             page.locator(".ui-editor h2").wait_for()
             over = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
             h.check(area, f"at {width} px the editor has no sideways scrolling", over <= 1, f"{over}px")
+            stored = " ".join(page.locator(".ui-secret-state").first.inner_text().split())
+            h.check(area, f"at {width} px a stored address says where it points, and nothing of its path", "Stored: http://127.0.0.1:9/…" in stored and "/hook" not in stored and SECRET_MARKER not in stored, stored)
+    # One made-up message, sent before the other names are audited, so /messages holds a message with a send row and the
+    # check for a config name in the text can see its trace (a whole run did, a run of this page alone did not).
+    with h.context() as (ctx, _):
+        # The third source is made to be down, so only the first (the UDP one the message goes to) is waited for.
+        poll(lambda: h.api(ctx, "/api/status")[1]["sources"][0]["state"] == "listening", 30)
+    h.program.send_udp(acars_line(".N00090", "XX0090", "MADE UP SHELL REPORT"))
+    kept = wait_for_messages(h, 1)
+    h.check(area, "the program kept the made-up message for /messages", len(kept) >= 1, str(len(kept)))
+    asked = "/messages?msg=" + kept[0]["id"] if kept else "/messages"
     # The same shell for every other name the program serves.
     with h.context() as (ctx, watch):
         page = ctx.new_page()
         for path, title in [("/replay", "Replay"), ("/messages", "Messages"), ("/settings", "Settings")]:
             before = len(watch.console)
-            page.goto(h.base + path)
+            page.goto(h.base + (asked if path == "/messages" else path))
             if not need(h, area, f"{path} draws its heading", page.get_by_role("heading", name=title, exact=True)):
                 continue
+            if path == "/messages":
+                page.locator(".m-panel .ui-trace > li").first.wait_for()
 
             h.check(area, f"{path} draws the shell with its title", page.locator(".ui-topbar").count() == 1 and page.title().startswith(title), page.title())
             # The shared checks too, so a word that must never be drawn (a stray "null") is caught on a page that is
@@ -1651,15 +1664,19 @@ def pipeline_keys(h, size):
             ok("Move up keeps focus on a Move button", page.evaluate("/^Move /.test(document.activeElement.textContent)"), page.evaluate("document.activeElement.textContent"))
             clear(page, "Move up")
             ok("the step that moved is selected", page.locator(".ui-step-btn").nth(1).get_attribute("aria-current") == "true")
+            # Each step waits for the page to draw what the one before made: a row is drawn after the program has answered.
             page.get_by_role("button", name="Add zone").click()
+            until(page, "document.querySelectorAll('.ui-set-row').length === 1", 15000)
             page.get_by_role("button", name="Add zone").click()
+            until(page, "document.querySelectorAll('.ui-set-row').length === 2", 15000)
             first = page.locator(".ui-set-row").nth(0).get_by_label("Name", exact=True)
             first.fill("First zone")
             first.blur()
             page.get_by_role("button", name="Add zone").click()
+            until(page, "document.querySelectorAll('.ui-set-row').length === 3", 15000)
             shown_name = page.locator(".ui-set-row").nth(0).get_by_label("Name", exact=True).input_value()
             ok("a row typed in keeps its text when another row is added", shown_name == "First zone", shown_name)
-            ok("three rows are listed", page.locator(".ui-set-row").count() == 3)
+            ok("three rows are listed", page.locator(".ui-set-row").count() == 3, str(page.locator(".ui-set-row").count()))
             # The scroll padding clears the bars that stick to the top and the bottom.
             room = page.evaluate("""() => {
               const stuck = (el) => el && getComputedStyle(el).display !== 'none' && ['sticky', 'fixed'].includes(getComputedStyle(el).position) ? el.getBoundingClientRect().height : 0;
@@ -2112,13 +2129,22 @@ def check_replay(h):
                     last = r.locator("th").inner_text()
                     by[last] = r.inner_text()
             text_of = lambda key: next((v for k, v in by.items() if key in k), "")
-            h.check(area, "the distance step shows Not checked and says why", "1 not checked" in text_of("Below distance") and "Not checked: the recording holds no lookup result" in text_of("Below distance"), text_of("Below distance"))
-            h.check(area, "the annotator step shows Skipped and says why", "Skipped" in text_of("Annotate tar1090") and "Skipped: the recording holds no result" in text_of("Annotate tar1090"), text_of("Annotate tar1090"))
-            h.check(area, "the text length step shows the change in words and a sign", "\u22121 fewer" in text_of("Min text length") or "-1 fewer" in text_of("Min text length"), text_of("Min text length"))
-            h.check(area, "the distance step shows the change in words and a sign", "+1 more" in text_of("Below distance"), text_of("Below distance"))
-            h.check(area, "a step with no change says so", "No change" in text_of("Send to webhook"), text_of("Send to webhook"))
+            h.check(area, "the distance step shows Not checked and says why", "1 not checked" in text_of("Closer than") and "Not checked: the recording holds no lookup result" in text_of("Closer than"), text_of("Closer than"))
+            h.check(area, "the annotator step shows Skipped and says why", "Skipped" in text_of("Position from tar1090") and "Skipped: the recording holds no result" in text_of("Position from tar1090"), text_of("Position from tar1090"))
+            h.check(area, "the text length step shows the change in words and a sign", "\u22121 fewer" in text_of("Text length at least") or "-1 fewer" in text_of("Text length at least"), text_of("Text length at least"))
+            h.check(area, "the distance step shows the change in words and a sign", "+1 more" in text_of("Closer than"), text_of("Closer than"))
+            h.check(area, "a step with no change says so", "No change" in text_of("Webhook"), text_of("Webhook"))
             ids = [t.get_attribute("data-step") for t in page.locator(".r-bystep tbody th[data-step]").all()]
             h.check(area, "the by-step rows are the steps, matched by their ids, in the draft's order", ids == ["s1", "s2", "s3", "s4"], str(ids))
+            # The by-step names are the Pipeline page's, which names the same steps in its list.
+            named = [t.inner_text() for t in page.locator(".r-bystep tbody th[data-step] .r-title").all()]
+            # Read in a page of its own: the Replay results are drawn only after a Run and a reload would lose them.
+            steps_page = page.context.new_page()
+            steps_page.goto(rep.base + "/pipeline")
+            steps_page.wait_for_selector(".ui-steps .ui-step")
+            listed = steps_page.locator(".ui-step-title").all_inner_texts()
+            steps_page.close()
+            h.check(area, "the by-step names equal the Pipeline list's names for the same steps", bool(named) and named == listed, f"{named} against {listed}")
 
             # The filters, with counts, by keyboard.
             counts = {r.get_attribute("value"): page.locator(f'.r-seg label:has(input[value="{r.get_attribute("value")}"]) .r-segn').inner_text() for r in page.locator(".r-seg input").all()}
@@ -2787,6 +2813,27 @@ def wait_for_messages(h, count, timeout=45, state=None):
         return got
 
 
+MESSAGES_FIT_JS = """() => {
+  const region = document.querySelector('.m-results'), panel = document.querySelector('.m-detail');
+  const text = document.querySelector('.m-table tbody tr[data-id] td[data-col="text"]');
+  const cut = [];
+  for (const td of document.querySelectorAll('.m-table tbody tr[data-id] td')) {
+    if (td.dataset.col === 'text') continue;
+    const box = td.getBoundingClientRect();
+    for (const el of td.querySelectorAll('*')) {
+      const r = el.getBoundingClientRect();
+      if (r.width && r.right > box.right + 1) cut.push(td.dataset.col + ' ' + Math.round(r.right - box.right) + 'px');
+    }
+  }
+  return {
+    textWidth: Math.round(text.getBoundingClientRect().width), cut,
+    regionRight: Math.round(region.getBoundingClientRect().right), panelLeft: Math.round(panel.getBoundingClientRect().left),
+    scrolls: region.scrollWidth > region.clientWidth + 1, focusable: region.tabIndex === 0 && region.getAttribute('role') === 'region' && !!region.getAttribute('aria-label'),
+    pageOver: document.documentElement.scrollWidth - window.innerWidth,
+  };
+}"""
+
+
 def check_messages(h):
     """Every outcome the page can show, fed through a program of its own with made-up messages: sent, filtered with its
     reason, a failed send with the reply status, a failed lookup, a message with links, one from a ground station and
@@ -2954,11 +3001,17 @@ def check_messages(h):
                 open_row(o, "N00021")
                 o.audit("-open")
                 o.check("its trace shows the send row as held with its try", o.page.locator('.m-panel li[data-result="held"]').count() == 1 and o.page.locator(".m-panel .ui-tries tbody tr").count() >= 1 and o.page.locator(".m-panel .ui-tries .ui-fail").count() >= 1)
+                # The webhook's port refuses the connection: the Reply cell says so in a sentence, the program's line is muted under it.
+                fail = o.page.locator(".m-panel .ui-tries .ui-fail").first
+                o.check("a try that could not connect says so in a sentence, with the program's line under it in muted text",
+                        "The program cannot reach the address. Check the address, and that the service is running." in fail.inner_text()
+                        and fail.locator(".ui-try-line").count() == 1 and "Post" in fail.locator(".ui-try-line").inner_text(), fail.inner_text())
         # A program with a time zone set: a time is in that zone with UTC in brackets, and one from an earlier day has its date.
         zoned = second_harness(h, "messages-z", services.config(timezone="America/New_York"))
         zoned.program.send_udp(acars_line(".N00031", "XX0031", "MADE UP ZONE REPORT"))
         zoned.program.send_udp(acars_line(".N00032", "XX0032", "MADE UP OLDER REPORT", ago=30 * 3600))
-        wait_for_messages(zoned, 2)
+        zoned.program.send_udp(acars_line(".N00033", "XX0033", "MADE UP LONG REPORT " + "WORD " * 40 + "LONGTOKEN" * 12))
+        wait_for_messages(zoned, 3)
         with zoned.visit(area, "/messages", "messages-zone", themes=["light"], sizes=("desktop",)) as opened:
             for o in opened:
                 o.page.locator(".m-table tbody tr").nth(1).wait_for()
@@ -2972,6 +3025,44 @@ def check_messages(h):
                 open_row(o, "N00032")
                 old = o.page.locator(".m-panel .ui-facts-time time").inner_text()
                 o.check("a message from an earlier day has its date in the head", re.match(r"\d{1,2} [A-Za-z]{3} (\d{4} )?\d\d:", old) is not None and re.search(in_zone, old) is not None, old)
+        # The table beside the open message at tablet widths: its columns follow the room the table's region has, and nothing
+        # runs out of its cell (the Replay rows were cut the same way). A long text and a time in a set zone, the widest cell.
+        for width in (1024, 768):
+            with zoned.context(size=(width, 800)) as (ctx, _):
+                page = ctx.new_page()
+                page.goto(zoned.base + "/messages")
+                page.locator(".m-table tbody tr").nth(2).wait_for()
+                page.wait_for_timeout(400)
+                fit = page.evaluate(MESSAGES_FIT_JS)
+                h.check(area, f"at {width} px the text column keeps room to read", fit["textWidth"] >= 100, f"{fit['textWidth']}px")
+                h.check(area, f"at {width} px nothing runs out of its cell", not fit["cut"], "; ".join(fit["cut"]))
+                h.check(area, f"at {width} px the list does not run under the open message", fit["regionRight"] <= fit["panelLeft"] + 1, f"list ends at {fit['regionRight']}, the message starts at {fit['panelLeft']}")
+                h.check(area, f"at {width} px a list wider than its room scrolls in a region the keyboard reaches", not fit["scrolls"] or fit["focusable"], str(fit))
+                h.check(area, f"at {width} px there is no sideways scrolling of the page", fit["pageOver"] <= 1, f"{fit['pageOver']}px")
+                page.close()
+        # A row past the first screen of the table's own scrolling region, opened with the keyboard: it is brought into the
+        # region's view, below the sticky header, not left under it or out of sight.
+        for i in range(12):
+            zoned.program.send_udp(acars_line(f".N0004{i:x}", f"XX004{i:x}", "MADE UP FILLER REPORT " + "WORD " * 6, ago=60 + i))
+        wait_for_messages(zoned, 15)
+        with zoned.context(size=(1024, 600)) as (ctx, _):
+            page = ctx.new_page()
+            page.goto(zoned.base + "/messages")
+            page.locator(".m-table tbody tr").nth(14).wait_for()
+            last = page.locator(".m-table tbody tr[data-id]").last
+            last.locator(".ui-rowbtn").focus()
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(400)
+            box = page.evaluate("""() => {
+              const region = document.querySelector('.m-results'), head = region.querySelector('thead').getBoundingClientRect();
+              const row = region.querySelector('tbody tr[data-id][aria-current=true]');
+              const r = row.getBoundingClientRect(), g = region.getBoundingClientRect();
+              return { scrolls: region.scrollHeight > region.clientHeight + 1, top: r.top, bottom: r.bottom, head: head.bottom, regionBottom: g.bottom };
+            }""")
+            h.check(area, "at 1024 px the region scrolls when there are more rows than fit", box["scrolls"], str(box))
+            h.check(area, "a row opened by keyboard past the first screen lies in the region's view, below the sticky header",
+                    box["top"] >= box["head"] - 1 and box["bottom"] <= box["regionBottom"] + 1, str(box))
+            page.close()
         # No message at all: the empty state, with its cause and one action.
         empty_h = second_harness(h, "messages-c", services.config())
         with empty_h.visit(area, "/messages", "messages-empty", themes=["light"], sizes=("desktop",)) as opened:
@@ -3237,7 +3328,7 @@ def check_llm(h):
                 page.locator(".ui-llm-result[data-state='failed']").wait_for(timeout=20000)
                 said = result.locator(".ui-llm-said > span").inner_text().strip()
                 detail = result.locator(".ui-llm-detail")
-                h.check(area, "with the service gone the main line is plain words, with an icon", said == "The program cannot reach the address of the model. Check the address, and that the service is running." and result.locator("svg").count() == 1, said)
+                h.check(area, "with the service gone the main line is plain words, with an icon", said == "The program cannot reach the address. Check the address, and that the service is running." and result.locator("svg").count() == 1, said)
                 h.check(area, "and the program's own line is the muted detail under it", detail.count() == 1 and "muted" in detail.get_attribute("class") and detail.inner_text().strip() != "" and detail.inner_text().strip() not in said, detail.inner_text() if detail.count() else "")
                 h.shot(page, "llm-test-failed")
             # The step changes: the line goes. Then a change that is not applied turns the button off, with the reason.
@@ -3841,6 +3932,8 @@ def check_settings(h):
             o.check("recording says it holds the message text as received, and has its size in megabytes", "nothing taken out" in text and o.page.get_by_label("Recording size (MB)").count() == 1)
             digest = o.page.locator("#set-digest")
             o.check("with the database off the digest is off, with one reason", digest.locator(".ui-set-why").is_visible() and "database" in digest.locator(".ui-set-why").inner_text() and o.page.get_by_label("How often").is_disabled() and digest.locator(".ui-set-why:visible").count() == 1, digest.inner_text()[:200])
+            hint = o.page.locator("#set-sources .hint", has_text="The name or address to connect to").first
+            o.check("the Address hint of a source says what a person does with it, not the word for the transport", hint.count() == 1 and "transport" not in o.page.locator("#set-sources").inner_text().lower(), o.page.locator("#set-sources .hint").first.inner_text())
             o.check("the sources say what each is doing now", "Listening" in o.page.locator("#set-sources").inner_text() and "Not connected" in o.page.locator("#set-sources").inner_text())
             o.check("every setting shows its default where the value differs, and Reset with it", o.page.locator("#set-sources").get_by_text("Default: ").count() >= 1)
             start = o.page.locator("#set-start").inner_text()

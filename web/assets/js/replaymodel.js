@@ -11,7 +11,7 @@
 //   - the source line is the recording (status.recording) until a result says what it replayed
 //   - a replay that was stopped or failed keeps the result before it, which the page says is the previous one
 
-import { humanize, traceTitle } from "./model.js";
+import { labelFor, stepBlocks, stepTitle, traceTitle, valueText } from "./model.js";
 
 /** The filters of the rows, in the order the control shows them. */
 export const CHANGES = Object.freeze(["newly", "nolonger", "same", "all"]);
@@ -201,24 +201,26 @@ function settingsOf(block, module) {
 }
 
 /**
- * One step of a config view as the table needs it: its kind, the modules, the title as the Messages page words it
- * and, for a filter, what it checks (a caption that tells two filters apart). entry is one of file.Steps.
+ * One step of a config view as the table needs it: its kind, the modules, the title the Pipeline page gives the step
+ * (model.js stepTitle) and, for a filter, what it checks, in the words of the form (a caption that tells two filters
+ * apart). entry is one of file.Steps; schema is the program's schema, without which the title is the kind's.
  * shortcut: a step that holds more than one kind gets the numbers of its first kind; the Pipeline page makes
- * one-kind steps. labels.json will give the words of an option when PR-13 fills it.
+ * one-kind steps.
  */
-export function stepInfo(entry, labels) {
+export function stepInfo(entry, labels, schema) {
   const kind = KINDS.find((k) => entry && entry[k] && typeof entry[k] === "object") || "";
   const block = kind ? entry[kind] : null;
   const modules = modulesOf(block);
   const lower = kind.toLowerCase();
-  const title = traceTitle({ kind: lower, module: modules[0] || "" }, labels);
-  const label = (option) => {
-    const e = labels && labels.labels ? labels.labels[option] : null;
-    return typeof e === "string" ? e : e && typeof e.label === "string" ? e.label : humanize(option);
-  };
+  const title = schema && entry ? stepTitle(schema, labels, entry) : traceTitle({ kind: lower, module: modules[0] || "" }, labels);
   const checks = [];
-  if (lower === "filter") {
-    for (const m of modules) for (const [k, v] of settingsOf(block, m)) checks.push(label(k) + (typeof v === "boolean" ? (v ? "" : ": off") : " " + v));
+  if (lower === "filter" && schema) {
+    for (const b of stepBlocks(schema, entry).filter((x) => x.kind === "Filter")) {
+      for (const [k, v] of settingsOf(entry.Filter, b.module)) {
+        const label = labelFor(labels, b.defName, k);
+        checks.push(typeof v === "boolean" ? label + (v ? "" : ": off") : label + ": " + valueText(labels, b.defName, k, (b.def.properties || {})[k], v));
+      }
+    }
   }
   return { kind: lower, modules, title, checks };
 }
@@ -250,7 +252,7 @@ function cell(info, totals, ids, runningSide) {
  * { id, pos, title, kind, checks, moved, running, draft, change }; running and draft are cells (or null for no
  * draft side) and change is the draft's count less the running one (null when either side has none).
  */
-export function byStep(result, config, labels) {
+export function byStep(result, config, labels, schema) {
   if (!result) return { intake: null, rows: [], hasDraft: false };
   const hasDraft = !!result.draft;
   const runningSteps = config && config.running && config.running.file ? stepsOf(config.running) : [];
@@ -270,13 +272,13 @@ export function byStep(result, config, labels) {
   };
   if (draftView) {
     const entries = draftView.file && Array.isArray(draftView.file.Steps) ? draftView.file.Steps : [];
-    (draftView.steps || []).forEach((s, i) => add(stepInfo(entries[i], labels), { running: s.runningId || null, draft: s.id }, i + 1));
+    (draftView.steps || []).forEach((s, i) => add(stepInfo(entries[i], labels, schema), { running: s.runningId || null, draft: s.id }, i + 1));
     for (const id of draftView.deletedSteps || []) {
       const at = runningSteps.findIndex((s) => s.id === id);
-      add(stepInfo(at >= 0 ? config.running.file.Steps[at] : null, labels), { running: id, draft: null }, 0);
+      add(stepInfo(at >= 0 ? config.running.file.Steps[at] : null, labels, schema), { running: id, draft: null }, 0);
     }
   } else {
-    runningSteps.forEach((s, i) => add(stepInfo(config.running.file.Steps[i], labels), { running: s.id, draft: hasDraft ? s.id : null }, i + 1));
+    runningSteps.forEach((s, i) => add(stepInfo(config.running.file.Steps[i], labels, schema), { running: s.id, draft: hasDraft ? s.id : null }, i + 1));
   }
   // Numbers for a step the config does not have (it changed since): one row each, with no title but its place.
   const extra = new Set();

@@ -26,6 +26,7 @@ const params = new URLSearchParams(globalThis.location.search);
 
 let labels = null;
 let config = null; // the answer of /api/config
+let schema = null; // the answer of /api/schema, which names the steps as the Pipeline page does
 let replay = null; // the answer of /api/replay: { job, result }
 let loaded = false;
 let runError = ""; // the sentence for a refused Run replay or Turn on recording, until the next try
@@ -134,7 +135,7 @@ function stepCell(r) {
 }
 
 function byStepTable(result) {
-  const t = byStep(result, config, labels);
+  const t = byStep(result, config, labels, schema);
   const cols = [
     { key: "step", label: "Step" },
     { key: "run", label: "Running", num: true },
@@ -723,9 +724,10 @@ async function load(retry) {
   try {
     if (!labels) labels = await loadLabels().catch(() => null);
     const seq = ++replaySeq;
-    const [c, r] = await Promise.all([api.config(), api.replay()]);
+    const [c, r, sch] = await Promise.all([api.config(), api.replay(), schema ? Promise.resolve(schema) : api.schema().catch(() => null)]);
     if (mine !== gen) return;
     config = c;
+    schema = sch;
     if (seq === replaySeq) replay = r;
     loaded = true;
     signature = "";

@@ -33,7 +33,7 @@ const resaveEvery = 30 * time.Second
 var errNoPlan = errors.New("the use of your ChatGPT plan is no longer granted")
 
 func notSignedIn(provider string) error {
-	return fmt.Errorf("not signed in: run better-acars-processor -llm-signin %s", provider)
+	return fmt.Errorf("%w: run better-acars-processor -llm-signin %s", llmauth.ErrNotSignedIn, provider)
 }
 
 // Source gives the key or access token of the sign-in to provider, renewing it
