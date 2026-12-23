@@ -123,7 +123,9 @@ func sendMQTT(t *testing.T, broker string) error {
 	defer cancel()
 	t.Cleanup(core.SetShutdown(ctx))
 	state := core.NewStore()
-	t.Cleanup(state.Close)
+	// Closed here, not at the end of the test: the client keeps retrying and
+	// logging, which reads the settings the next call of the test replaces.
+	defer state.Close()
 	return testutil.Send(receivers.MQTTReceiver{Broker: broker, TopicPrefix: "guard"}, state, testutil.ReceivedMessage())
 }
 

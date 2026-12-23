@@ -501,9 +501,9 @@ func lineDiff(a, b []string, limit int) []string {
 	}
 	var out []string
 	// shortcut: a longest common subsequence is made only for a middle part of up
-	// to 4 million cells; a larger one lists every line as changed. Use a Myers
+	// to 4 million cells, and 4000 lines on a side; a larger one lists every line as changed. Use a Myers
 	// diff if hand-edited configs of that size are ever served.
-	if len(a)*len(b) <= 4_000_000 {
+	if len(a) <= 4000 && len(b) <= 4000 && len(a)*len(b) <= 4_000_000 {
 		// lcs[i][j] is the length of the common part of a[i:] and b[j:].
 		lcs := make([][]int32, len(a)+1)
 		for i := range lcs {
