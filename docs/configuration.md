@@ -86,8 +86,11 @@ Messages are the JSON the decoders write, under
 Each message is marked in `ACARSProcessor.Translation` as `plain language`,
 `translated` or `untranslated`, and a translation is put in `TranslatedText`.
 The [Airframes decoder](https://github.com/airframesio/acars-decoder-typescript)
-runs inside the program (no Node needed), with our own decoders for some forms
-of labels 18, 32, 39, 19 and 4R. A translation can hold only part of a message,
+runs inside the program (no Node needed). Our own decoders read formats it
+leaves, on labels 10, 14, 16 to 20, 1L, 30, 32 to 37, 39, 3B, 3E, 3F, 3J, 3S, 41
+to 45, 4G, 4P, 4R, 4s, 5D, 5U, 5Z, 99, Q2, Q3 and Q7, and the airports in the
+header that opens many airline messages. They leave out what they cannot be sure
+of, such as numbers whose meaning is not known. A translation can hold only part of a message,
 and is not a check that the message is right.
 [Measuring the decode time](decode-benchmark.md) says how to time it on a
 Raspberry Pi.

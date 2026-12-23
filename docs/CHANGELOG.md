@@ -59,7 +59,9 @@ All notable changes to this project are recorded here. The format follows
 - Every message is marked plain language, translated or untranslated
   (`Translation`), with the translation in `TranslatedText`, from the Airframes
   decoder run inside the program.
-- Our own decoders for labels 18, 32, 39, 19 and 4R.
+- Our own decoders for many airline formats that the Airframes decoder does
+  not read: airports, positions, arrival times, runways, wind, temperature and
+  crews' own words. See [Decoding](configuration.md#decoding).
 - CPDLC and ADS-C are read into words, and `Kind` says which.
 - Positions from message text and ADS-C in the `Decoded...` fields, used by
   `StaticMap` when no annotator gave a position.
