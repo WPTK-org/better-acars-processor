@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth"
 )
@@ -65,19 +66,65 @@ var llmProviders = map[string]llmProvider{
 		adjust: deepseek,
 		hints:  map[int]string{http.StatusPaymentRequired: "the account is out of credit"},
 	},
+	// The port is the gateway's default.
+	"openclaw": {
+		url:    "http://127.0.0.1:18789/v1",
+		adjust: openclaw,
+		hints: map[int]string{
+			http.StatusBadRequest:          "Model is openclaw/ and the agent's name",
+			http.StatusUnauthorized:        "APIKey is not the gateway's token or password",
+			http.StatusNotFound:            "turn on gateway.http.endpoints.chatCompletions.enabled in OpenClaw",
+			http.StatusInternalServerError: "the agent's run failed: see OpenClaw's log",
+		},
+	},
 }
 
-// deepseek takes no schema, so it goes in the system message and the reply is
-// checked as every reply is.
-func deepseek(q LLMRequest, body map[string]any) error {
+const openClawRisk = "radio messages are untrusted and anyone can transmit one, so a message can be written to trick an agent " +
+	"that has tools, and OpenClaw's endpoint gives this program operator-level control of the gateway. " +
+	"Safer: point this program at the model server itself: leave Provider unset and set URL to its address " +
+	"(for Ollama, http://127.0.0.1:11434/v1) and Model to its own name for the model. " +
+	"See https://github.com/WPTK-org/better-acars-processor/blob/main/docs/ai-openclaw.md"
+
+// EndpointWarning is what to tell whoever loads a config that asks OpenClaw, or
+// "". Only OpenClaw takes a Model such as openclaw/main, so one without the
+// Provider is taken to be it too.
+func (e LLMEndpoint) EndpointWarning() string {
+	switch {
+	case e.Provider == "openclaw":
+		return "LLM Provider openclaw: " + openClawRisk
+	case e.Provider == "" && (e.Model == "openclaw" || strings.HasPrefix(e.Model, "openclaw/")):
+		return "this LLM Model names an OpenClaw agent: " + openClawRisk
+	}
+	return ""
+}
+
+// schemaInPrompt puts the reply's schema in the system message, for a service
+// that does not hold the model to it. The reply is checked as every reply is.
+func schemaInPrompt(q LLMRequest, body map[string]any) error {
 	schema, err := json.Marshal(q.Schema.json())
 	if err != nil {
 		return err
 	}
-	body["response_format"] = map[string]any{"type": "json_object"}
 	body["messages"].([]any)[0] = map[string]string{
 		"role": "system", "content": q.System + "\n\nReply with a JSON object of this JSON Schema:\n" + string(schema),
 	}
+	return nil
+}
+
+// openclaw is an agent, not a model. It passes response_format on where the
+// model's server takes it, so the schema is in the instructions too, and it has
+// no reasoning_effort.
+func openclaw(q LLMRequest, body map[string]any) error {
+	delete(body, "reasoning_effort")
+	return schemaInPrompt(q, body)
+}
+
+// deepseek takes no schema.
+func deepseek(q LLMRequest, body map[string]any) error {
+	if err := schemaInPrompt(q, body); err != nil {
+		return err
+	}
+	body["response_format"] = map[string]any{"type": "json_object"}
 	body["max_tokens"] = body["max_completion_tokens"]
 	delete(body, "max_completion_tokens")
 	return nil

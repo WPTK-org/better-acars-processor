@@ -384,6 +384,12 @@ func StepWarnings(c Config) (warnings []string) {
 	for _, group := range c.moduleGroups() {
 		for _, m := range group.modules {
 			info := m.Info()
+			// Said once, however many steps ask.
+			if w, ok := m.(interface{ EndpointWarning() string }); ok {
+				if warning := w.EndpointWarning(); warning != "" && !slices.Contains(warnings, warning) {
+					warnings = append(warnings, warning)
+				}
+			}
 			if p, ok := m.(interface{ PointlessAllow() bool }); ok && p.PointlessAllow() {
 				warnings = append(warnings, fmt.Sprintf("%s: %s: AllowUnredactedPublic does nothing without Public: true", group.name, info.Block))
 			}
