@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { ApiError, api } from "../assets/js/api.js";
 import { fill } from "../assets/js/store.js";
-import { SIGNIN_AUTH, blockOf, causeOf, entryFor, expired, finishNote, modelChoices, modelsRetry, newestOnly, reopenable, safeLink, savedPosition, signinError, signoutNote, splitTime, testError, testGate, testResult, testRev } from "../assets/js/llmmodel.js";
+import { SIGNIN_AUTH, blockOf, causeOf, choosesGroups, drawnFields, groupApplies, holdsValue, testAnchor, entryFor, expired, finishNote, modelChoices, modelsRetry, newestOnly, reopenable, safeLink, savedPosition, signinError, signoutNote, splitTime, testError, testGate, testResult, testRev } from "../assets/js/llmmodel.js";
 
 const words = JSON.parse(readFileSync(new URL("../assets/labels.json", import.meta.url), "utf8")).llm;
 const err = (status, code, extra = {}) => new ApiError(status, code, "the program's sentence", extra);
@@ -67,19 +67,48 @@ test("a test's answer is Connected, or plain words for the known causes with the
     ["LLM: the service answered 401 Unauthorized", "refused"],
     ["LLM: the service answered 403", "refused"],
     ["LLM: the service answered 404: model not found", "model"],
+    ["LLM: the service answered 404 for \"made-up:8b\"", "model", "made-up:8b"],
+    ["LLM: Post \"https://models.example.test/v1/chat/completions\": the program is not signed in", "notSignedIn"],
     ["LLM: the model \"made-up\" does not exist", "model"],
     ["LLM: Post \"https://models.example.test/v1\": context deadline exceeded", "timeout"],
     ["LLM: request timed out", "timeout"],
   ];
-  for (const [message, cause] of cases) {
-    assert.equal(causeOf(message), cause, message);
-    assert.deepEqual(line(message), { ok: false, text: words.test.causes[cause], detail: message });
+  for (const [message, cause, model] of cases) {
+    assert.equal(causeOf(message, model), cause, message);
+    assert.deepEqual(testResult({ ok: false, message }, words, model), { ok: false, text: words.test.causes[cause], detail: message });
   }
   // A line that matches no cause gets the generic sentence, with the line as detail; nothing at all gets no detail.
   assert.deepEqual(line("LLM: the reply was not JSON"), { ok: false, text: words.test.failed, detail: "LLM: the reply was not JSON" });
   assert.deepEqual(testResult({ ok: false }, words), { ok: false, text: words.test.failed, detail: "" });
   // The system words are never the main text.
   for (const [message] of cases) assert.doesNotMatch(line(message).text, /dial tcp|deadline|401|403|404/);
+});
+
+test("a 404 names the model only when the line names it: a wrong base path is not told as an unknown model", () => {
+  const wrongPath = "POST models.example.test: 404: check the model's name and that URL ends in the API's base, such as /v1";
+  assert.equal(causeOf(wrongPath, "qwen3:8b"), "");
+  assert.equal(causeOf("LLM: 404 page not found", "qwen3:8b"), "");
+  assert.equal(causeOf("LLM: 404 page not found", ""), "");
+  assert.deepEqual(testResult({ ok: false, message: wrongPath }, words, "qwen3:8b"), { ok: false, text: words.test.failed, detail: wrongPath });
+  assert.equal(causeOf("LLM: 404: no model qwen3:8b here", "qwen3:8b"), "model");
+  assert.equal(causeOf("LLM: 404: no model qwen3:8b here", "QWEN3:8B"), "model");
+});
+
+test("a program that is not signed in is told as that, not as a refused key", () => {
+  const line = "LLM: unable to sign in: not signed in";
+  assert.equal(causeOf(line), "notSignedIn");
+  assert.equal(causeOf("LLM: the service answered 401 Unauthorized"), "refused");
+  assert.equal(testResult({ ok: false, message: line }, words).text, "The program is not signed in to this service. Sign in first.");
+});
+
+test("every cause is two short sentences, the cause and then the way out", () => {
+  for (const [cause, text] of Object.entries(words.test.causes)) assert.match(text, /^[^.]+\. [^.]+\.$/, cause);
+  assert.deepEqual(Object.keys(words.test.causes).sort(), ["model", "notSignedIn", "refused", "timeout", "unreachable"]);
+  assert.equal(words.test.failed, "The test failed.");
+  assert.equal(words.test.causes.unreachable, "The program cannot reach the address of the model. Check the address, and that the service is running.");
+  assert.equal(words.test.causes.refused, "The service refused the key or the sign-in. Enter the key again, or sign in again.");
+  assert.equal(words.test.causes.model, "The service does not know this model. Choose another model.");
+  assert.equal(words.test.causes.timeout, "The service did not answer in time. Try again, or raise the wait.");
 });
 
 test("every error of POST /api/llm/test has words, and a 429 carries its wait", () => {
@@ -153,7 +182,9 @@ test("every sentence the dialog needs is in labels.json, and none names a settin
   for (const p of ["openrouter", "chatgpt", "gemini"]) {
     assert.ok(words.providers[p] && words.signin.instructions[p] && words.signin.inputLabel[p], p);
   }
-  const text = JSON.stringify(words);
+  // The tables of which groups are drawn and which fields are the connection hold setting names as data; no sentence does.
+  const { connection, groups, ...sentences } = words;
+  const text = JSON.stringify(sentences);
   assert.doesNotMatch(text, /\b(SignIn|ClientID|ClientSecret|BackgroundUse|APIKey|Provider|Auth)\b/);
 });
 
@@ -251,10 +282,113 @@ test("the six routes ask for the times the plan gives, and the models route's er
   }
 });
 
-test("Test connection sits under the key file, which ends the connection fields in the order the form uses", () => {
-  const order = JSON.parse(readFileSync(new URL("../assets/labels.json", import.meta.url), "utf8")).order;
-  for (const kind of ["Filter.LLM", "Annotate.LLM"]) {
-    assert.deepEqual(order[kind].slice(0, 7), ["URL", "Model", "Provider", "Auth", "API", "APIKey", "APIKeyFile"], kind);
+const labelsFile = JSON.parse(readFileSync(new URL("../assets/labels.json", import.meta.url), "utf8"));
+const schema = JSON.parse(readFileSync(new URL("../../schema.json", import.meta.url), "utf8"));
+const BLOCKS = { "Filter.LLM": "LLMFilter", "Annotate.LLM": "LLMAnnotator" };
+
+test("the form asks for the provider, then where, then which model, then how to sign in, and Test connection follows the last connection field", () => {
+  const { order } = labelsFile;
+  for (const kind of Object.keys(BLOCKS)) {
+    assert.deepEqual(order[kind].slice(0, 7), ["Provider", "URL", "Model", "Auth", "APIKey", "APIKeyFile", "API"], kind);
+    // The rule, not a name: the connection fields are marked, and the control goes after the last of them in this order.
+    assert.equal(testAnchor(order[kind], words.connection), "APIKeyFile", kind);
+    assert.deepEqual(order[kind].slice(0, words.connection.length), words.connection, kind + ": the marked fields are the first ones, in the order of the form");
+    // Sign in with has its own row and the model its own choices: the control is never put on those.
+    assert.ok(!["Auth", "Model"].includes(testAnchor(order[kind], words.connection)), kind);
     assert.ok(order[kind].indexOf("APIKeyFile") < order[kind].indexOf("UserPrompt"), kind);
   }
+  assert.equal(testAnchor(["A", "B", "C"], ["A", "C", "Z"]), "C");
+  assert.equal(testAnchor(["A"], ["B"]), null);
+  assert.equal(testAnchor(undefined, undefined), null);
+});
+
+test("every group of a language model block has a rule for when it is drawn", () => {
+  for (const [kind, def] of Object.entries(BLOCKS)) {
+    const props = schema.$defs[def].properties;
+    // A group is a setting that is an object of its own (a reference to LLMAnthropic, LLMAzure ...), not a plain value.
+    const groupsOf = Object.keys(props).filter((k) => !props[k]["x-deprecated"] && /\/LLM[A-Z][A-Za-z]*$/.test(props[k].$ref || "") && !/\/LLM(Filter|Annotator)$/.test(props[k].$ref));
+    assert.ok(groupsOf.length >= 6, kind + " has its groups: " + groupsOf.join(", "));
+    for (const key of groupsOf) assert.ok(words.groups[key], key + " of " + kind + " has no rule: add it to llm.groups in web/assets/labels.json, with the providers and the Sign in with values that read it");
+    assert.ok(Object.keys(words.groups).every((k) => groupsOf.includes(k)), "a rule for a group that " + kind + " does not have: " + Object.keys(words.groups).join(", "));
+  }
+});
+
+test("the rules name values that the schema has", () => {
+  const enumOf = (name, key) => schema.$defs[name].properties[key].enum;
+  for (const def of ["LLMFilter", "LLMAnnotator"]) {
+    for (const [group, rule] of Object.entries(words.groups)) {
+      for (const p of rule.provider || []) assert.ok(enumOf(def, "Provider").includes(p), group + ": " + p);
+      for (const a of rule.auth || []) assert.ok(enumOf(def, "Auth").includes(a), group + ": " + a);
+    }
+  }
+});
+
+// The fields of a block as the form builds them: { key, control, value, written, path, fields }.
+const groupField = (key, children = []) => ({ key, control: "group", path: ["Steps", 0, "Filter", "LLM", key], written: false, runningWritten: false, fields: children, value: undefined });
+const plain = (key, value = "") => ({ key, control: "text", path: ["Steps", 0, "Filter", "LLM", key], value, written: false, runningWritten: false });
+const block = (provider, auth, extra = {}) => [plain("Provider", provider), plain("Auth", auth), plain("UserPrompt"), ...["Anthropic", "OpenAI", "Azure", "Google", "AWS", "SignIn"].map((k) => extra[k] || groupField(k))];
+const drawn = (fields, held) => drawnFields(fields, words.groups, held).fields.filter((f) => f.control === "group").map((f) => f.key);
+
+test("a group is drawn when it applies to the chosen provider and sign-in", () => {
+  assert.deepEqual(drawn(block("azure", "")), ["Azure"]);
+  assert.deepEqual(drawn(block("bedrock", "")), ["AWS"]);
+  assert.deepEqual(drawn(block("vertex", "adc")), ["Google"]);
+  assert.deepEqual(drawn(block("gemini", "signin")), ["Google", "SignIn"]);
+  assert.deepEqual(drawn(block("anthropic", "antcli")), ["Anthropic"]);
+  assert.deepEqual(drawn(block("openai", "openaifederation")), ["OpenAI"]);
+  assert.deepEqual(drawn(block("azure", "azure-secret")), ["Azure"]);
+  assert.deepEqual(drawn(block("", "")), []);
+  assert.deepEqual(drawn(block("openai", "apikey")), []);
+  // The groups that do nothing are left out in every provider the program has.
+  for (const provider of schema.$defs.LLMFilter.properties.Provider.enum) assert.ok(drawn(block(provider, "")).length <= 1, provider);
+});
+
+test("a group that holds a value is always drawn, in the draft, in the running config, or typed and not yet in the draft", () => {
+  const aws = (patch) => groupField("AWS", [{ ...plain("Region", ""), path: ["Steps", 0, "Filter", "LLM", "AWS", "Region"], ...patch }]);
+  assert.deepEqual(drawn(block("azure", "", { AWS: aws({ written: true, value: "us-east-1" }) })), ["AWS", "Azure"].sort((a, b) => ["Azure", "AWS"].indexOf(a) - ["Azure", "AWS"].indexOf(b)));
+  assert.deepEqual(drawn(block("azure", "", { AWS: aws({ runningWritten: true }) })), ["Azure", "AWS"]);
+  assert.deepEqual(drawn(block("azure", "", { AWS: aws({}) })), ["Azure"]);
+  // A value typed and held (invalid, refused, waiting for a secret) counts too.
+  assert.deepEqual(drawn(block("azure", "", { AWS: aws({}) }), [["Steps", 0, "Filter", "LLM", "AWS", "Region"]]), ["Azure", "AWS"]);
+  assert.deepEqual(drawn(block("azure", "", { AWS: aws({}) }), [["Steps", 1, "Filter", "LLM", "AWS", "Region"]]), ["Azure"]);
+  // A group the rules do not know is drawn: what is not known is not hidden.
+  assert.deepEqual(drawn([plain("Provider", "azure"), groupField("Elsewhere")]), ["Elsewhere"]);
+  assert.equal(holdsValue(groupField("X", [groupField("Y", [{ ...plain("Z"), written: true }])]), []), true);
+  assert.equal(holdsValue(null, []), false);
+});
+
+test("the groups follow what the person picked while the draft does not hold it yet", () => {
+  const fields = block("", "");
+  const key = JSON.stringify(["Steps", 0, "Filter", "LLM", "Provider"]);
+  const names = (chosen) => drawnFields(fields, words.groups, [], chosen).fields.filter((f) => f.control === "group").map((f) => f.key);
+  assert.deepEqual(names({ [key]: "azure" }), ["Azure"]);
+  assert.deepEqual(names({ [key]: "" }), []);
+  assert.deepEqual(names({}), []);
+  // A pick wins over the draft's value, an unset one (empty) too.
+  assert.deepEqual(drawnFields(block("azure", ""), words.groups, [], { [key]: "" }).fields.filter((f) => f.control === "group").map((f) => f.key), []);
+});
+
+test("one line about the other providers goes after the last drawn group, and only when a group was left out", () => {
+  const fields = block("azure", "");
+  const r = drawnFields(fields, words.groups, []);
+  assert.equal(r.fields[r.note.at - 1].key, "Azure");
+  assert.equal(r.fields.length, r.note.at);
+  // No group drawn: the line goes where they would have been, before what follows them.
+  const annotate = [...block("", ""), plain("SelectedFields")];
+  const none = drawnFields(annotate, words.groups, []);
+  assert.equal(none.fields[none.note.at].key, "SelectedFields");
+  assert.equal(drawnFields(annotate.filter((f) => f.control !== "group"), words.groups, []).note, null);
+  const all = block("gemini", "signin");
+  assert.equal(drawnFields(all, words.groups, []).note.at, drawnFields(all, words.groups, []).fields.length);
+  assert.equal(words.otherGroups, "Settings for other providers are shown when that provider is chosen.");
+});
+
+test("only a change of Provider or Sign in with moves the groups", () => {
+  assert.equal(choosesGroups(["Steps", 0, "Filter", "LLM", "Provider"]), true);
+  assert.equal(choosesGroups(["Steps", 3, "Annotate", "LLM", "Auth"]), true);
+  assert.equal(choosesGroups(["Steps", 0, "Filter", "LLM", "Model"]), false);
+  assert.equal(choosesGroups(["Steps", 0, "Filter", "LLM", "AWS", "Region"]), false);
+  assert.equal(choosesGroups(["Steps", 0, "Send", "Webhook", "Provider"]), false);
+  assert.equal(groupApplies({ auth: ["signin"] }, "gemini", "signin"), true);
+  assert.equal(groupApplies(undefined, "gemini", "signin"), false);
 });

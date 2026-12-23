@@ -101,7 +101,12 @@ line as muted detail. The ChatGPT notice is a fixed sentence that names the sett
 the open ChatGPT dialog gets the same shared checks as the page, option names included. It proves that what is pasted is on no
 page, address, storage or console and left the page only in the finish requests. It also checks a Gemini step with no client
 (Sign in off, with the words), the refusals 409, 422 and 500 of the test route, a sign-in state that cannot be read (Try again,
-one request), Test connection staying on when editing is off, and a missing style file being caught.
+one request), a missing style file being caught, and editing being off: Test connection stays on, Sign in and Sign out stay
+off after the controls were drawn again (as every second of a test's wait does), and the bar's words are their description.
+The form's order is checked (Provider, Service address, Model, Sign in with, API key, Key file, Test connection, Protocol), and
+which groups of a language model step are drawn: none for the OpenAI-compatible step, Azure's after Azure was chosen (focus
+stays on the control that was changed), and one set through the YAML view stays drawn whatever the provider is. The OpenAI-compatible
+step is under 3,000 px tall on a phone, and no control loses its label or its description.
 
 The browser logs every answer of 400 and over to a request as a console error. Only the ones the check provokes on purpose are
 left out, by status and route (`PROVOKED` in `check.py`: 409, 422, 429 and 500 of `/api/llm/test`, 404 and 422 of

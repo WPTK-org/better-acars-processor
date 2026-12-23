@@ -1313,13 +1313,13 @@
   },
   "order": {
     "Filter.LLM": [
+      "Provider",
       "URL",
       "Model",
-      "Provider",
       "Auth",
-      "API",
       "APIKey",
       "APIKeyFile",
+      "API",
       "MessageTextLeavesThisMachine",
       "UserPrompt",
       "SystemPrompt",
@@ -1339,13 +1339,13 @@
       "SignIn"
     ],
     "Annotate.LLM": [
+      "Provider",
       "URL",
       "Model",
-      "Provider",
       "Auth",
-      "API",
       "APIKey",
       "APIKeyFile",
+      "API",
       "MessageTextLeavesThisMachine",
       "UserPrompt",
       "SystemPrompt",
@@ -1804,12 +1804,13 @@
       "button": "Test connection",
       "busy": "Testing",
       "connected": "Connected.",
-      "failed": "The test did not pass.",
+      "failed": "The test failed.",
       "causes": {
-        "unreachable": "The program cannot reach the address of the model.",
-        "refused": "The model refused the key or the sign-in.",
-        "model": "The model is not known at that address.",
-        "timeout": "The model gave no answer in time."
+        "unreachable": "The program cannot reach the address of the model. Check the address, and that the service is running.",
+        "refused": "The service refused the key or the sign-in. Enter the key again, or sign in again.",
+        "model": "The service does not know this model. Choose another model.",
+        "timeout": "The service did not answer in time. Try again, or raise the wait.",
+        "notSignedIn": "The program is not signed in to this service. Sign in first."
       },
       "apply": "Apply first: the test uses the saved config.",
       "offline": "The program is not answering.",
@@ -1827,6 +1828,16 @@
         "stopping": "The program is stopping."
       }
     },
+    "connection": ["Provider", "URL", "Model", "Auth", "APIKey", "APIKeyFile"],
+    "groups": {
+      "Anthropic": { "auth": ["anthropicfederation", "antcli"] },
+      "OpenAI": { "auth": ["openaifederation"] },
+      "Azure": { "provider": ["azure"], "auth": ["azure-secret", "azure-certificate", "azure-managed-identity", "azure-workload-identity", "azure-default"] },
+      "Google": { "provider": ["vertex", "gemini"], "auth": ["adc"] },
+      "AWS": { "provider": ["bedrock"], "auth": ["sigv4"] },
+      "SignIn": { "auth": ["signin"] }
+    },
+    "otherGroups": "Settings for other providers are shown when that provider is chosen.",
     "providers": {
       "openrouter": "OpenRouter",
       "chatgpt": "ChatGPT",

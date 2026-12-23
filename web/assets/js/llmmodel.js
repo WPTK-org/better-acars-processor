@@ -42,30 +42,37 @@ export function testGate(o, words) {
 }
 
 // The causes a failed test's line can be told from. The program's line names a system error ("dial tcp ...") or an HTTP
-// status; only these patterns are read from it, the words shown come from labels.json.
+// status; only these patterns are read from it, the words shown come from labels.json. A 404 alone is not a cause: a wrong
+// base path answers it too, so it counts as "model" only when the line also names the model (see causeOf).
 const CAUSES = [
   ["unreachable", /dial tcp|no such host|connection refused|network is unreachable|no route to host|lookup |connection reset|server misbehaving|tls:|certificate/i],
   ["timeout", /deadline exceeded|timed out|timeout|did not answer in time/i],
-  ["refused", /\b(401|403)\b|unauthori[sz]ed|forbidden|invalid[ _-]?(api[ _-]?)?key|incorrect api key|authentication|permission denied|access denied|not signed in/i],
-  ["model", /\b404\b|model[^.]*(not found|does not exist|not known|unknown|not supported)|no such model|unknown model|not_found/i],
+  ["notSignedIn", /not signed in/i],
+  ["refused", /\b(401|403)\b|unauthori[sz]ed|forbidden|invalid[ _-]?(api[ _-]?)?key|incorrect api key|authentication|permission denied|access denied/i],
+  ["model", /model[^.]*(not found|does not exist|not known|unknown|not supported)|no such model|unknown model|model_not_found/i],
 ];
 
-/** Which known cause a line of the program names ("unreachable", "timeout", "refused", "model"), or "". */
-export function causeOf(message) {
+/**
+ * Which known cause a line of the program names ("unreachable", "timeout", "notSignedIn", "refused", "model"), or "".
+ * model is the name of the model the step asks for: a 404 whose line names it is "model", any other 404 is not told.
+ */
+export function causeOf(message, model) {
   const m = typeof message === "string" ? message : "";
   for (const [cause, re] of CAUSES) if (re.test(m)) return cause;
+  const name = typeof model === "string" ? model.trim().toLowerCase() : "";
+  if (/\b404\b/.test(m) && name && m.toLowerCase().includes(name)) return "model";
   return "";
 }
 
 /**
  * What a test's answer says: { ok, text, detail }. A model that does not answer is a result (ok false). A known cause is
- * put in plain words and the program's line goes under it as detail; with no known cause the words are generic and the
- * line is the detail.
+ * put in plain words, the cause and then the way out, and the program's line goes under it as detail; with no known cause
+ * the words are generic and the line is the detail. model: the model name of the saved step, to read a 404 by.
  */
-export function testResult(reply, words) {
+export function testResult(reply, words, model) {
   if (reply && reply.ok === true) return { ok: true, text: words.test.connected, detail: "" };
   const message = reply && typeof reply.message === "string" ? reply.message.trim() : "";
-  const cause = causeOf(message);
+  const cause = causeOf(message, model);
   return { ok: false, text: cause ? words.test.causes[cause] : words.test.failed, detail: message };
 }
 
@@ -225,4 +232,75 @@ export function modelsRetry(err) {
   const floor = 15000;
   if (err && err.code === "slow_down") return { afterMs: Math.max(floor, Math.ceil(Number(err.retryAfter) || 0) * 1000), refresh: false };
   return { afterMs: floor, refresh: !!(err && err.code === "not_signed_in") };
+}
+
+// ---------- Which groups of a language model block the form draws ----------
+
+/** Whether a setting of a language model block is one that chooses which groups apply (Provider, Sign in with). */
+export const choosesGroups = (path) => {
+  const b = blockOf(path);
+  return !!b && (b.key === "Provider" || b.key === "Auth");
+};
+
+/**
+ * The key of the field that Test connection goes under: the last, in the form's order, of the fields the "connection"
+ * list marks. order is labels.order of the block, connection is labels.llm.connection. Null when none is in the order.
+ */
+export function testAnchor(order, connection) {
+  let last = null;
+  for (const key of Array.isArray(order) ? order : []) if ((connection || []).includes(key)) last = key;
+  return last;
+}
+
+/** Whether a group applies to the chosen Provider and Sign in with: rule is { provider: [...], auth: [...] } of labels.llm.groups. */
+export function groupApplies(rule, provider, auth) {
+  return !!rule && ((rule.provider || []).includes(provider) || (rule.auth || []).includes(auth));
+}
+
+const startsWith = (path, prefix) => prefix.length <= path.length && prefix.every((p, i) => p === path[i]);
+
+/**
+ * Whether anything in a field (a group, its children) holds a value: written in the draft or in the running config, or
+ * typed and not yet in the draft (held, invalid, refused, waiting for a secret: heldPaths, whole config paths).
+ */
+export function holdsValue(f, heldPaths) {
+  if (!f) return false;
+  if (f.written || f.runningWritten) return true;
+  if ((heldPaths || []).some((p) => Array.isArray(p) && startsWith(p, f.path))) return true;
+  return (f.fields || []).some((c) => holdsValue(c, heldPaths));
+}
+
+/**
+ * The fields of a language model block that the form draws, and where the line about the other providers goes.
+ * fields are the block's fields in the form's order, groups the table of labels.llm.groups. A group is drawn when it applies
+ * to the chosen Provider and Sign in with, or when anything in it holds a value (nothing that is set is ever hidden). A
+ * group the table has no rule for is drawn: what is not known is not hidden. chosen holds the Provider or Sign in with a person
+ * picked that the draft does not hold yet, by config path as JSON ({ '["Steps",0,"Filter","LLM","Provider"]': "azure" }): the
+ * groups follow what the person sees in the control. Returns { fields, note } where note is
+ * { at } (the index in `fields` to put the line at, after the last drawn group) or null when no group was left out.
+ */
+export function drawnFields(fields, groups, heldPaths, chosen) {
+  const value = (key) => {
+    const f = fields.find((x) => x.key === key);
+    if (!f) return "";
+    const typed = chosen ? chosen[JSON.stringify(f.path)] : undefined;
+    if (typeof typed === "string") return typed;
+    return typeof f.value === "string" ? f.value : "";
+  };
+  const provider = value("Provider");
+  const auth = value("Auth");
+  let hidden = 0;
+  const kept = fields.filter((f) => {
+    if (f.control !== "group" || !groups || !groups[f.key]) return true;
+    if (groupApplies(groups[f.key], provider, auth) || holdsValue(f, heldPaths)) return true;
+    hidden++;
+    return false;
+  });
+  if (!hidden) return { fields: kept, note: null };
+  const ruled = (f) => f.control === "group" && !!groups && !!groups[f.key];
+  const last = kept.map(ruled).lastIndexOf(true);
+  if (last >= 0) return { fields: kept, note: { at: last + 1 } };
+  // Every group was left out: the line goes where the first of them would have been.
+  const first = fields.findIndex(ruled);
+  return { fields: kept, note: { at: kept.filter((f) => fields.indexOf(f) < first).length } };
 }

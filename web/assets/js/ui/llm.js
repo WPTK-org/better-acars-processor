@@ -9,14 +9,16 @@
 
 import { ApiError, api } from "../api.js";
 import { waitWords } from "../format.js";
-import { DEFAULT_WAIT_SECONDS, SIGNIN_AUTH, blockOf, entryFor, expired, finishNote, modelChoices, modelsRetry, newestOnly, reopenable, safeLink, signinError, signoutNote, splitTime, testError, testGate, testResult } from "../llmmodel.js";
+import { DEFAULT_WAIT_SECONDS, SIGNIN_AUTH, blockOf, drawnFields, entryFor, expired, finishNote, modelChoices, modelsRetry, newestOnly, reopenable, safeLink, signinError, signoutNote, splitTime, testAnchor, testError, testGate, testResult } from "../llmmodel.js";
 import { fill } from "../store.js";
 import { announce, h, icon, timeEl, uid } from "./core.js";
 
 /**
  * Makes the hook for one page. o: { words (labels.llm), context(index) -> what the page knows about the step drawn at
- * that place: { id, isNew, state, position, answering, rev } or null, subscribe(fn) (the page tells fn when the program's
- * state changed), labelOf(key) (the label the form shows for a setting, by its schema key) }. Returns { extra }, which goes in the form's options as `extra`.
+ * that place: { id, isNew, state, position, answering, rev, readOnly (the bar's sentence while the config cannot be
+ * written, else ""), model(module) (the saved model of the step's block) } or null, subscribe(fn) (the page tells fn when
+ * the program's state changed), labelOf(key) (the label the form shows for a setting, by its schema key), order(blockKey)
+ * (labels.order of a block) }. Returns { extra, arrange }, which go in the form's options under those names.
  */
 export function createLLM(o) {
   const { words, context } = o;
@@ -168,7 +170,7 @@ export function createLLM(o) {
       changed();
       let next = null;
       try {
-        next = testResult(await api.llmTest(c.position, b.module), words);
+        next = testResult(await api.llmTest(c.position, b.module), words, c.model ? c.model(b.module) : "");
         startWait(DEFAULT_WAIT_SECONDS); // the program lets one test through every 10 seconds: say so before it has to refuse
       } catch (err) {
         const e = err instanceof ApiError ? testError(err, words) : { text: t.errors.unreachable, detail: "" };
@@ -191,6 +193,10 @@ export function createLLM(o) {
 
   function signinRow(el, opts) {
     const s = words.signin;
+    const readOnly = () => {
+      const c = opts.index === undefined ? null : context(opts.index);
+      return c && c.readOnly ? c.readOnly : "";
+    };
     const id = uid("llmsign");
     const state = h("p", { class: "ui-llm-state", id: id + "-s" });
     const btn = h("button", { type: "button", class: "btn ui-keep-on ui-llm-signin", "aria-describedby": id + "-s" });
@@ -227,7 +233,7 @@ export function createLLM(o) {
         once("btn", "retry", () => {
           btn.textContent = s.tryAgain;
         });
-        btn.disabled = false;
+        btn.disabled = false; // reading the state writes nothing
         if (loading) btn.setAttribute("aria-busy", "true");
         else btn.removeAttribute("aria-busy");
         btn.setAttribute("aria-describedby", id + "-s");
@@ -246,17 +252,20 @@ export function createLLM(o) {
         state.setAttribute("data-signed", signed ? "in" : "out");
       });
       const noClient = !signed && entry.clientConfigured === false;
-      btn.disabled = noClient && !busy;
+      // Signing in and out write the token file: both stay off while the config folder cannot be written.
+      const off = readOnly();
+      btn.disabled = !!off || (noClient && !busy);
       const text = busy === "out" ? s.signingOut : busy === "in" ? s.starting : signed ? s.signOutButton : s.signInButton;
       once("btn", "n|" + text, () => {
         btn.textContent = text;
       });
       if (busy) btn.setAttribute("aria-busy", "true");
       else btn.removeAttribute("aria-busy");
-      btn.setAttribute("aria-describedby", noClient ? id + "-s " + id + "-h" : id + "-s");
-      once("hint", noClient ? "noclient" : "", () => {
-        hint.textContent = noClient ? s.noClient : "";
-        hint.hidden = !noClient;
+      const why = off || (noClient ? s.noClient : "");
+      btn.setAttribute("aria-describedby", why ? id + "-s " + id + "-h" : id + "-s");
+      once("hint", why, () => {
+        hint.textContent = why;
+        hint.hidden = !why;
       });
       const shown = lastNote && lastNote.provider === entry.provider ? lastNote : null;
       once("note", shown ? [shown.ok, shown.text, shown.detail].join("\u0000") : "", () => {
@@ -276,7 +285,7 @@ export function createLLM(o) {
         return;
       }
       const entry = entryOf(opts);
-      if (!entry || busy) return;
+      if (!entry || busy || readOnly()) return;
       setNote(null);
       if (entry.signedIn) {
         busy = "out";
@@ -515,13 +524,25 @@ export function createLLM(o) {
   }
 
   return {
+    // The line about the other providers' groups goes in by arrange; a field gets its control here.
     extra(f, el, opts) {
       const b = blockOf(f.path);
       if (!b) return null;
-      if (b.key === "APIKeyFile") return testControl(b);
-      if (b.key === "Auth") return signinRow(el, { ...opts, module: b.module });
+      const block = (b.module === "filter" ? "Filter" : "Annotate") + ".LLM";
+      if (b.key === testAnchor(o.order(block), words.connection)) return testControl(b);
+      if (b.key === "Auth") return signinRow(el, { ...opts, module: b.module, index: b.index });
       if (b.key === "Model") return modelList(el, opts);
       return null;
+    },
+    /**
+     * The form's choice of what to draw for a language model block: { fields, note } (see drawnFields in llmmodel.js), where
+     * note is { at, text }. Other blocks are drawn whole. heldPaths are the settings of the step that hold a typed value, chosen the
+     * Provider and Sign in with a person picked that the draft does not hold yet.
+     */
+    arrange(block, fields, heldPaths, chosen) {
+      if (block.module !== "LLM") return { fields, note: null };
+      const drawn = drawnFields(fields, words.groups, heldPaths, chosen);
+      return { fields: drawn.fields, note: drawn.note ? { at: drawn.note.at, text: words.otherGroups } : null };
     },
   };
 }

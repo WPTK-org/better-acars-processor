@@ -127,7 +127,8 @@ export function yamlDiff(a, b) {
 
 /**
  * The editor of one step. o: { schema, labels, mode, total, disabled (a write cannot be made now), readonly (reason),
- * held(f) (a typed value not yet valid), keepEnabled (the Enabled switch is shown although the file does not turn it off),
+ * held(f) (a typed value not yet valid), extra(f, el, opts) and arrange(block, fields, heldPaths) (the language model controls of
+ * ui/llm.js), heldPaths (the places of typed settings the draft does not hold), chosen (what was picked for them: path as JSON -> value), keepEnabled (the Enabled switch is shown although the file does not turn it off),
  * yamlError {line, message} }.
  * The element has fieldFor(path), demand(path) and focusField(key), for the page.
  */
@@ -272,7 +273,10 @@ export function editor(step, o) {
     // Once shown it stays while this editor is drawn again (o.keepEnabled): the person's focus may be on it.
     const unhide = (obj && obj.Enabled === false) || o.keepEnabled ? ["Enabled"] : [];
     const fields = fieldsFor({ schema, labels, def: block.def, prefix: block.defName, path: [...stepPath, ...block.path], file: obj, effective: eff || def, running, hasRunning: !!step.runningFile, only: null, hide: [], unhide, moduleKey: block.key });
-    const out = fields.map(draw);
+    // The page may leave out groups of settings that do nothing for what was chosen (arrange), and says so in one line.
+    const shown = o.arrange ? o.arrange(block, fields, o.heldPaths || [], o.chosen || {}) : { fields, note: null };
+    const out = shown.fields.map(draw);
+    if (shown.note) out.splice(shown.note.at, 0, h("p", { class: "muted ui-others" }, shown.note.text));
     if (block.kind === "Filter") {
       const extra = filterStepFields([...stepPath, "Filter"], step.file.Filter || {}, ["SkipRemainingFilters", "SelectedFields"]);
       if (extra.length && !step.blocks.some((b) => b.key === "Filter.Builtin") && step.blocks.filter((b) => b.kind === "Filter")[0] === block) {
@@ -285,7 +289,8 @@ export function editor(step, o) {
 
   function formView() {
     // A read-only page switches the controls off one by one, not through the fieldset: a control inside a disabled fieldset
-    // cannot be switched on again, and Test connection (ui/llm.js) writes nothing, so it stays on.
+    // cannot be switched on again, and Test connection (ui/llm.js) writes nothing, so it stays on. The sign-in button is
+    // drawn by its own row, which keeps it off while the page is read-only.
     const fs = h("fieldset", { class: "ui-fs ui-form", disabled: o.disabled || null });
     fs.append(h("legend", { class: "visually-hidden" }, step.title));
     const multi = step.blocks.length > 1;
@@ -299,7 +304,7 @@ export function editor(step, o) {
       }
     });
     if (!step.blocks.length) fs.append(h("p", { class: "muted ui-none" }, "This step has no options."));
-    if (o.readonly && !o.disabled) for (const c of fs.querySelectorAll("input, select, textarea, button")) if (!c.classList.contains("ui-llm-test")) c.disabled = true;
+    if (o.readonly && !o.disabled) for (const c of fs.querySelectorAll("input, select, textarea, button")) if (!c.classList.contains("ui-llm-test") && !c.classList.contains("ui-llm-signin")) c.disabled = true;
     return fs;
   }
 

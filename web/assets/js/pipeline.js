@@ -8,7 +8,7 @@
 
 import { api } from "./api.js";
 import { becauseOf } from "./format.js";
-import { savedPosition, testRev } from "./llmmodel.js";
+import { choosesGroups, savedPosition, testRev } from "./llmmodel.js";
 import { newStepValue, same, stepsView } from "./model.js";
 import { createWriter } from "./opqueue.js";
 import { createPress } from "./press.js";
@@ -36,6 +36,7 @@ const yamlErrors = new Map(); // step id -> { line, message }
 // id and the setting's place inside the step, so a move, a delete or a revert of another step does not shift them.
 const held = new Map();
 const fieldErrors = new Map();
+const chosen = new Map(); // the Provider or Sign in with of a language model step that a person picked and the draft does not hold yet
 const showEnabled = new Set(); // step ids whose Enabled switch was shown: it stays while the editor of that step is open
 let pageFailure = null; // a sentence for a read that failed while the page was already drawn
 
@@ -45,7 +46,7 @@ const markKey = (step, path) => step + "|" + pathKey(path.slice(2));
 const mark = (map, step, path, text) => map.set(markKey(step, path), { step, rel: path.slice(2), text });
 const unmark = (map, step, path) => map.delete(markKey(step, path));
 const clearStep = (id) => {
-  for (const map of [held, fieldErrors]) for (const [k, v] of map) if (v.step === id) map.delete(k);
+  for (const map of [held, fieldErrors, chosen]) for (const [k, v] of map) if (v.step === id) map.delete(k);
   yamlErrors.delete(id);
   showEnabled.delete(id);
 };
@@ -129,6 +130,7 @@ function noteDraft(draft) {
 /** The draft changed somewhere else: the list and the editor show the new draft, and what was typed is put back in its box. */
 function onConflict() {
   if (!ui) return;
+  for (const [k, v] of chosen) if (v.step === sel) chosen.delete(k); // the new draft is the truth; what was typed comes back from the unsent changes
   if (sel && !view.byId[sel]) {
     sel = view.steps[0] ? view.steps[0].id : "";
     setParams({ step: sel || null });
@@ -152,7 +154,13 @@ function afterWrite(ops) {
   if (!ui) return;
   // The editor is drawn again only for an op that changes which steps there are or what a step is made of. A change to a
   // value (a setting of a step or of its module, an item of a list) never draws it under the cursor.
-  const structural = ops.some((op) => STRUCTURAL.includes(op.op));
+  // A change of Provider or Sign in with changes which groups of a language model step are drawn: the editor is drawn again,
+  // with focus kept on the setting that was changed (redrawEditor).
+  const structural = ops.some((op) => STRUCTURAL.includes(op.op) || (Array.isArray(op.path) && choosesGroups(op.path)));
+  for (const op of ops) {
+    const written = Array.isArray(op.path) ? view.steps[op.path[1]] : null;
+    if (written) unmark(chosen, written.id, op.path); // the draft holds it now
+  }
   const ids = view.steps.map((s) => s.id);
   if (!view.byId[sel] && sel) {
     sel = ids[0] || "";
@@ -197,6 +205,11 @@ function onOps(e) {
   // Only a secret or reference that is kept has to be entered again, and not the one being typed now.
   const stored = moved ? blockSecrets(field).filter((p) => pathKey(p) !== pathKey(field.path)) : [];
   writer.change(ops, { step, secret, field: { path: field.path, sendsto: !!field.sendsto, moved, stored } });
+  if (choosesGroups(field.path)) {
+    // The groups follow what the control shows, also while the change waits (for a secret, or its turn).
+    mark(chosen, step, field.path, ops[0].op === "set" ? ops[0].value : "");
+    redrawEditor();
+  }
 }
 
 function onInvalid(e) {
@@ -211,6 +224,7 @@ function onRevert(e) {
   const step = stepOfEvent(e);
   unmark(fieldErrors, step, f.path);
   unmark(held, step, f.path);
+  unmark(chosen, step, f.path);
   // The field counts as reverted once the program has taken the request; a refused one leaves it as it was.
   const settled = typeof e.detail.settled === "function" ? e.detail.settled : () => {};
   if (!writer.edit([{ op: "revert", path: f.path }], { step, immediate: true })) {
@@ -330,6 +344,7 @@ function llmHook() {
           state: step.state,
           position: savedPosition(cfg.running.steps, step.runningId),
           answering: !offline(),
+          model: (module) => savedModel(step, module),
           rev: testRev(cfg.running.rev, cfg.draft ? cfg.draft.rev : null),
           // Sign in and Sign out write the token file: they stay off while the config folder cannot be written.
           readOnly: reason ? "Editing is off" + becauseOf(reason) : "",
@@ -344,11 +359,25 @@ function llmHook() {
 const press = createPress();
 press.attach(globalThis, document);
 
+/** The model a step names in the saved config, for the block of that module ("filter" or "annotate"). */
+function savedModel(step, module) {
+  const part = step.runningFile ? step.runningFile[module === "annotate" ? "Annotate" : "Filter"] : null;
+  const block = part ? part.LLM : null;
+  return block && typeof block.Model === "string" ? block.Model : "";
+}
+
 /** The places of the settings of a step that hold a value the draft does not (typed and waiting, held invalid, refused, held for a secret). */
 function heldPathsOf(step) {
   const paths = [...writer.unsent(step.id).map((op) => op.path), ...writer.heldPaths(step.id)];
   for (const v of [...held.values(), ...fieldErrors.values()]) if (v.step === step.id) paths.push(["Steps", step.index, ...v.rel]);
   return paths;
+}
+
+/** What was picked for Provider and Sign in with on a step and is not in the draft yet: config path as JSON -> value. */
+function chosenOf(step) {
+  const out = {};
+  for (const v of chosen.values()) if (v.step === step.id) out[pathKey(["Steps", step.index, ...v.rel])] = v.text;
+  return out;
 }
 
 function redrawEditor() {
@@ -384,6 +413,7 @@ function redrawEditor() {
     extra: llmHook().extra,
     arrange: llmHook().arrange,
     heldPaths: heldPathsOf(step),
+    chosen: chosenOf(step),
   });
   ui.ed = ed;
   ui.panel.replaceChildren(ed);

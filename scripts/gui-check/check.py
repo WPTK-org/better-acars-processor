@@ -1730,7 +1730,7 @@ def own_errors(console, also=None):
     return found
 
 
-def open_step(page, phone, position):
+def open_llm_step(page, phone, position):
     """Chooses the step at this place in the list (from 1); on a phone the editor then takes the screen."""
     page.locator(".ui-step-btn").nth(position - 1).click()
     page.locator(".ui-editor").wait_for()
@@ -1765,7 +1765,7 @@ def check_llm(h):
                 fake.pending.clear()
                 fake.install(o.page)
                 o.page.locator(".ui-steps .ui-step").first.wait_for()
-                open_step(o.page, o.phone, 1)
+                open_llm_step(o.page, o.phone, 1)
                 button = o.page.get_by_role("button", name="Test connection")
                 button.wait_for()
                 o.check("Test connection is under the connection fields of the filter step, ready to use", button.is_enabled() and o.page.locator(".ui-llm-testbox .hint").is_hidden())
@@ -1773,10 +1773,11 @@ def check_llm(h):
                 o.audit(" form")
                 if o.phone:
                     o.page.locator(".a-back").click()
-                open_step(o.page, o.phone, 2)
+                open_llm_step(o.page, o.phone, 2)
                 row = o.page.locator(".ui-llm-row:visible")
                 row.wait_for()
                 o.check("the sign-in row says Not signed in, with an icon and a button", row.inner_text().startswith("Not signed in") and row.locator(".ui-llm-state svg").count() == 1 and row.get_by_role("button", name="Sign in").count() == 1, row.inner_text())
+                o.check("with no hint to give, the button is described by the state line alone, and the hint is hidden", len((row.get_by_role("button", name="Sign in").get_attribute("aria-describedby") or "").split()) == 1 and row.locator(".hint").is_hidden())
                 row.get_by_role("button", name="Sign in").click()
                 dialog = o.page.locator("dialog.ui-llm-dialog")
                 dialog.wait_for()
@@ -1834,12 +1835,12 @@ def check_llm(h):
                 page.locator(".ui-llm-result[data-state='failed']").wait_for(timeout=20000)
                 said = result.locator(".ui-llm-said > span").inner_text().strip()
                 detail = result.locator(".ui-llm-detail")
-                h.check(area, "with the service gone the main line is plain words, with an icon", said == "The program cannot reach the address of the model." and result.locator("svg").count() == 1, said)
+                h.check(area, "with the service gone the main line is plain words, with an icon", said == "The program cannot reach the address of the model. Check the address, and that the service is running." and result.locator("svg").count() == 1, said)
                 h.check(area, "and the program's own line is the muted detail under it", detail.count() == 1 and "muted" in detail.get_attribute("class") and detail.inner_text().strip() != "" and detail.inner_text().strip() not in said, detail.inner_text() if detail.count() else "")
                 h.shot(page, "llm-test-failed")
             # The step changes: the line goes. Then a change that is not applied turns the button off, with the reason.
-            open_step(page, False, 2)
-            open_step(page, False, 1)
+            open_llm_step(page, False, 2)
+            open_llm_step(page, False, 1)
             h.check(area, "the result is cleared when the step changes", result.inner_text().strip() == "")
             page.get_by_label("Model", exact=True).fill("another-made-up-model")
             poll(lambda: button.is_disabled(), 6)
@@ -1859,7 +1860,7 @@ def check_llm(h):
             page.on("request", lambda r: requests.append((r.url, r.post_data or "")))
             page.goto(other.base + "/pipeline")
             page.locator(".ui-steps .ui-step").first.wait_for()
-            open_step(page, False, 3)
+            open_llm_step(page, False, 3)
             row = page.locator(".ui-llm-row:visible")
             row.wait_for()
             sign = row.get_by_role("button", name="Sign in")
@@ -1874,14 +1875,19 @@ def check_llm(h):
             h.check(area, "step 2 says to copy the address from the address bar", "address bar" in dialog.inner_text() and dialog.get_by_label("Address from the address bar").count() == 1)
             h.audit(area, page, watch, "the ChatGPT dialog", False, errors_before=len(watch.console))
             visited = set()
+            trail = []
             inside = True
             for key, count in (("Tab", 8), ("Shift+Tab", 3)):
                 for _ in range(count):
                     page.keyboard.press(key)
                     where = page.evaluate("(() => { const a = document.activeElement; const d = document.querySelector('dialog.ui-llm-dialog'); return a === document.body ? 'body' : d.contains(a) ? a.tagName + ':' + (a.textContent || '').trim().slice(0, 12) : 'page'; })()")
                     visited.add(where)
+                    trail.append(where)
                     inside = inside and where != "page"
-            h.check(area, "Tab and Shift+Tab never reach the page behind the open dialog", inside, str(sorted(visited)))
+            # The browser's own chrome is one stop of a Tab round in a modal dialog, and then document.activeElement is the body. It is
+            # never the stop of two presses in a row (focus lost), and the next press goes back to a control of the dialog.
+            lost = any(a == "body" and b == "body" for a, b in zip(trail, trail[1:]))
+            h.check(area, "Tab and Shift+Tab never reach the page behind the open dialog, and focus on the body is never kept", inside and not lost, str(trail))
             h.check(area, "Tab goes round the link, the box, Finish and Close", {"A:Open the sig"} <= visited and any(v.startswith("INPUT") for v in visited) and "BUTTON:Finish" in visited and any(v.startswith("BUTTON:Close") for v in visited), str(sorted(visited)))
             box = dialog.get_by_label("Address from the address bar")
             # A paste that does not work: words beside the box, the way out, nothing echoed.
@@ -1916,7 +1922,7 @@ def check_llm(h):
             other_tab = ctx.new_page()
             other_tab.goto(other.base + "/pipeline")
             other_tab.locator(".ui-steps .ui-step").first.wait_for()
-            open_step(other_tab, False, 3)
+            open_llm_step(other_tab, False, 3)
             other_tab.get_by_label("Model", exact=True).fill("made-up-chat-2")
             other_tab.get_by_label("Model", exact=True).blur()
             drawn_again = poll(lambda: page.evaluate("!window.__opener.isConnected"), 10)
@@ -1933,14 +1939,14 @@ def check_llm(h):
             h.check(area, "the models the sign-in returned are choices for the model field", options == ["made-up-large", "made-up-small"] and model_box.get_attribute("list") is not None, str(options))
             h.check(area, "what was pasted is on no page, address, storage or console", PASTED not in page.evaluate("document.documentElement.innerHTML") and PASTED not in page.url and PASTED not in page.evaluate("JSON.stringify([localStorage, sessionStorage])") and not any(PASTED in m for m in watch.console))
             finishes = [b for k, b in fake.sent if k == "finish"]
-            h.check(area, "there was exactly one finish request for each of the four pastes, and none that no answer was ready for", len(finishes) == 4 and fake.unexpected == 0, f"{len(finishes)} finish requests, {fake.unexpected} unexpected")
+            h.check(area, "there was exactly one finish body for each of the four pastes, each carrying the id and the text, and none that no answer was ready for", finishes == [{"id": "made-up-id", "input": PASTED}] * 4 and fake.unexpected == 0, f"{len(finishes)} finish requests, {fake.unexpected} unexpected")
             carriers = [(u, b) for u, b in requests if PASTED in u or PASTED in b]
             h.check(area, "what was pasted left the page in the four finish requests and no other request", len(carriers) == 4 and all(urlparse(u).path == "/api/llm/signin/finish" for u, _ in carriers), str([urlparse(u).path for u, _ in carriers]))
             # After a reload the program says signed in, and the choices come from the models route.
             before = fake.model_calls
             page.reload()
             page.locator(".ui-steps .ui-step").first.wait_for()
-            open_step(page, False, 3)
+            open_llm_step(page, False, 3)
             page.get_by_role("button", name="Sign out").wait_for()
             poll(lambda: page.evaluate("document.querySelectorAll('datalist option').length") == 2, 8)
             h.check(area, "after a reload the choices come from the models route", fake.model_calls == before + 1)
@@ -1970,7 +1976,7 @@ def check_llm(h):
             fake.pending["chatgpt"] = {"id": "made-up-id", "provider": "chatgpt", "url": "https://signin.example.test/authorize?client=made-up", "expiresAt": "2099-01-01T00:00:00Z", "notice": fake.NOTICE}
             page.reload()
             page.locator(".ui-steps .ui-step").first.wait_for()
-            open_step(page, False, 3)
+            open_llm_step(page, False, 3)
             starts = [k for k, _ in fake.sent].count("start")
             page.locator(".ui-llm-row:visible").get_by_role("button", name="Sign in").click()
             dialog = page.locator("dialog.ui-llm-dialog")
@@ -1982,7 +1988,7 @@ def check_llm(h):
             fake.pending["chatgpt"] = {"id": "made-up-id", "provider": "chatgpt", "url": "https://signin.example.test/authorize?client=made-up", "expiresAt": "2020-01-01T00:00:00Z", "notice": fake.NOTICE}
             page.reload()
             page.locator(".ui-steps .ui-step").first.wait_for()
-            open_step(page, False, 3)
+            open_llm_step(page, False, 3)
             starts = [k for k, _ in fake.sent].count("start")
             page.locator(".ui-llm-row:visible").get_by_role("button", name="Sign in").click()
             dialog = page.locator("dialog.ui-llm-dialog")
@@ -1993,6 +1999,9 @@ def check_llm(h):
             # A sign-in that runs out while the dialog is open: Start again beside the line, and Finish is off.
             fake.pending.clear()
             fake.lifetime = 2
+            page.reload()  # the page still holds the pending sign-in of the last start, which it would reopen
+            page.locator(".ui-steps .ui-step").first.wait_for()
+            open_llm_step(page, False, 3)
             page.locator(".ui-llm-row:visible").get_by_role("button", name="Sign in").click()
             dialog.wait_for()
             fake.lifetime = 15 * 60
@@ -2002,7 +2011,7 @@ def check_llm(h):
             dialog.locator(".ui-llm-expires").get_by_role("button", name="Start again").click()
             h.check(area, "Start again from the expired line asks for a new sign-in once and Finish works again", poll(lambda: [k for k, _ in fake.sent].count("start") == starts + 1, 5) and poll(lambda: dialog.get_by_role("button", name="Finish").is_enabled(), 5))
             page.keyboard.press("Escape")
-            open_step(page, False, 1)
+            open_llm_step(page, False, 1)
             h.check(area, "no console error in the sign-in walk", not own_errors(watch.console), "; ".join(own_errors(watch.console)[:3]))
         # 4. What the state of the program does to the controls.
         with other.context() as (ctx, watch):
@@ -2013,14 +2022,14 @@ def check_llm(h):
             fake.install(page)
             page.goto(other.base + "/pipeline")
             page.locator(".ui-steps .ui-step").first.wait_for()
-            open_step(page, False, 4)
+            open_llm_step(page, False, 4)
             row = page.locator(".ui-llm-row:visible")
             row.wait_for()
             sign = row.get_by_role("button", name="Sign in")
             h.check(area, "Gemini with no client: Sign in is off, with the words beside it", sign.is_disabled() and "Needs a client ID and a client secret first" in row.inner_text() and "SignIn" not in row.inner_text(), row.inner_text())
             h.check(area, "and the words are part of the button's description", sign.get_attribute("aria-describedby").count(" ") == 1)
             # Each refusal of POST /api/llm/test, in the words of labels.json (the program's own 409, 422 and 500 are answered here).
-            open_step(page, False, 2)
+            open_llm_step(page, False, 2)
             button = page.locator(".ui-llm-test")
             button.wait_for()
             result = page.locator(".ui-llm-result")
@@ -2046,7 +2055,7 @@ def check_llm(h):
             page.route("**/api/llm/signin", lambda route: (calls.append(1), route.fulfill(status=500, json={"error": "boom", "message": "made up"}))[1])
             page.goto(other.base + "/pipeline")
             page.locator(".ui-steps .ui-step").first.wait_for()
-            open_step(page, False, 2)
+            open_llm_step(page, False, 2)
             row = page.locator(".ui-llm-row:visible")
             row.wait_for()
             page.wait_for_timeout(3000)
@@ -2058,9 +2067,15 @@ def check_llm(h):
             row.get_by_text("Not signed in", exact=True).wait_for()
             h.check(area, "Try again reads it and the row is the sign-in row again", row.get_by_role("button", name="Sign in").count() == 1)
             h.check(area, "no console error beyond the 500s this part provoked", not own_errors(watch.console, {"/api/llm/signin": {500}}), "; ".join(own_errors(watch.console, {"/api/llm/signin": {500}})[:3]))
-        # Read-only: a test writes nothing, so the button stays on.
+        # Read-only: a test writes nothing, so the button stays on. Signing in and out write the token file, so those stay off, also
+        # after the status was read again (the row draws its own button on every change of the status).
         with other.context() as (ctx, watch):
             page = ctx.new_page()
+            fake.signed.clear()
+            fake.pending.clear()
+            fake.signed["openrouter"] = True
+            fake.install(page)
+            fake.sent.clear()
 
             def read_only(route):
                 body = route.fetch().json()
@@ -2071,11 +2086,52 @@ def check_llm(h):
             page.route("**/api/events*", lambda route: route.abort())  # a status that comes by the stream would replace the made-up one (the stream may be lost for 10 s)
             page.goto(other.base + "/pipeline")
             page.locator(".ui-steps .ui-step").first.wait_for()
-            open_step(page, False, 2)
+            open_llm_step(page, False, 2)
             button = page.locator(".ui-llm-test")
             button.wait_for()
             h.check(area, "the page says editing is off", poll(lambda: "Editing is off" in page.locator(".ui-editor").inner_text(), 6))
             h.check(area, "and Test connection is still on, because a test writes nothing", poll(lambda: not button.is_disabled(), 5) and page.get_by_label("Model", exact=True).is_disabled())
+            row = page.locator(".ui-llm-row:visible")
+            row.wait_for()
+            sign_out = row.get_by_role("button", name="Sign out")
+            sign_out.wait_for()
+            def tick_controls():
+                # Every second of the wait after a test, the controls are told to draw again, as on a change of the status. This step
+                # is not signed in, so the program refuses the test itself and nothing leaves this machine.
+                test = page.locator(".ui-llm-test")
+                test.wait_for()
+                poll(lambda: not test.is_disabled(), 15)
+                test.click()
+                page.locator(".ui-llm-testbox .hint").first.wait_for(state="visible", timeout=25000)
+                page.wait_for_timeout(2500)
+                return page.locator(".ui-llm-testbox .hint").first.inner_text()
+
+            counting = tick_controls()
+            h.check(area, "the controls were drawn again while the page stayed read-only", counting.startswith("Wait "), counting)
+            told = page.locator(".ui-llm-result .ui-llm-said > span").inner_text().strip()
+            h.check(area, "a test of a step that is not signed in says so and the way out, not that the key was refused", told == "The program is not signed in to this service. Sign in first.", told)
+            said = "Editing is off: made up for this check."
+            described = page.evaluate("(() => { const b = document.querySelector('.ui-llm-row:not([hidden]) .ui-llm-signin'); return (b.getAttribute('aria-describedby') || '').split(' ').filter(Boolean).map((id) => (document.getElementById(id) || {}).textContent || ''); })()")
+            h.check(area, "editing off: Sign out is off after the status was read again, and the bar's words are its description", sign_out.is_disabled() and said in described, str(described))
+            fake.signed["openrouter"] = False
+            page.reload()
+            page.locator(".ui-steps .ui-step").first.wait_for()
+            open_llm_step(page, False, 2)
+            sign_in = page.locator(".ui-llm-row:visible").get_by_role("button", name="Sign in")
+            sign_in.wait_for()
+            tick_controls()
+            described = page.evaluate("(() => { const b = document.querySelector('.ui-llm-row:not([hidden]) .ui-llm-signin'); return (b.getAttribute('aria-describedby') || '').split(' ').filter(Boolean).map((id) => (document.getElementById(id) || {}).textContent || ''); })()")
+            h.check(area, "editing off: Sign in is off after the status was read again, and the bar's words are its description", sign_in.is_disabled() and said in described and len(described) == 2, str(described))
+            sign_in.click(force=True)
+            page.wait_for_timeout(300)
+            h.check(area, "a press on the off Sign in starts no sign-in", not [k for k, _ in fake.sent if k == "start"] and page.locator("dialog.ui-llm-dialog").count() == 0)
+            h.shot(page, "llm-read-only")
+        # The form's order and which groups are drawn: a program of its own, because the draft changes here.
+        forms = second_harness(h, "llm-form", model.config(), listening=False)
+        try:
+            check_llm_form(h, forms, area)
+        finally:
+            forms.program.stop()
         # A page that is on its way to the login page asks the API for nothing but the session (a 401 for the schema is a console error).
         with other.context(signed_in=False) as (ctx, watch):
             page = ctx.new_page()
@@ -2098,6 +2154,107 @@ def check_llm(h):
         model.stop()
         if other:
             other.program.stop()
+
+
+FORM_ORDER = ["Provider", "Service address", "Model", "Sign in with", "API key", "Key file", "Test connection", "Protocol"]
+GROUP_NOTE = "Settings for other providers are shown when that provider is chosen."
+LABELS_JS = """(() => [...document.querySelectorAll('.ui-editor .ui-form label, .ui-editor .ui-form legend, .ui-editor .ui-llm-test')]
+  .map((e) => e.classList.contains('ui-llm-test') ? 'Test connection' : e.textContent.trim().split('\\n')[0]))()"""
+UNNAMED_JS = """(() => {
+  const shown = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+  const bad = [];
+  for (const el of document.querySelectorAll('.ui-editor input:not([type=hidden]), .ui-editor select, .ui-editor textarea, .ui-editor button')) {
+    if (!shown(el)) continue;
+    const name = (el.labels && el.labels.length ? [...el.labels].map((l) => l.textContent).join(' ') : '') || el.getAttribute('aria-label') || (el.tagName === 'BUTTON' ? el.textContent : '') || (el.closest('fieldset') && el.type === 'radio' ? 'x' : '');
+    if (!name.trim()) bad.push('no name: ' + el.tagName + ' ' + (el.id || el.className));
+    for (const id of (el.getAttribute('aria-describedby') || '').split(' ').filter(Boolean)) if (!document.getElementById(id)) bad.push('no description ' + id + ' on ' + (el.id || el.className));
+  }
+  return bad;
+})()"""
+
+
+def provider_box(page):
+    return page.get_by_label("Provider", exact=True)
+
+
+def groups_drawn(page):
+    return sorted(page.evaluate("[...document.querySelectorAll('.ui-editor fieldset.ui-group')].map((g) => g.getAttribute('data-key'))"))
+
+
+def check_llm_form(h, forms, area):
+    """The order of the connection fields of a language model step, Test connection after the last of them, and only the groups
+    that apply to the chosen Provider and Sign in with: a group holding a value is never hidden."""
+    # Phone: the form of a step that points at an OpenAI-compatible address is short, and nothing is unnamed.
+    with forms.context("light", "phone") as (ctx, watch):
+        page = ctx.new_page()
+        page.goto(forms.base + "/pipeline")
+        page.locator(".ui-steps .ui-step").first.wait_for()
+        open_llm_step(page, True, 1)
+        page.locator(".ui-llm-test").wait_for()
+        height = page.evaluate("document.querySelector('.ui-editor .ui-form').getBoundingClientRect().height")
+        h.check(area, "phone: the form of the OpenAI-compatible step is under 3,000 px tall", height < 3000, f"{height:.0f} px")
+        h.check(area, "phone: no group of another provider is drawn, and the line says they come with their provider", groups_drawn(page) == [] and page.locator(".ui-others").count() == 1 and page.locator(".ui-others").inner_text() == GROUP_NOTE, str(groups_drawn(page)))
+        h.check(area, "phone: no control loses its label or its description", page.evaluate(UNNAMED_JS) == [], str(page.evaluate(UNNAMED_JS)))
+        h.audit(area, page, watch, "language model form on a phone", True)
+        h.shot(page, "llm-form-phone")
+    with forms.context("light", "desktop") as (ctx, watch):
+        page = ctx.new_page()
+        page.goto(forms.base + "/pipeline")
+        page.locator(".ui-steps .ui-step").first.wait_for()
+        open_llm_step(page, False, 1)
+        page.locator(".ui-llm-test").wait_for()
+        seen = []
+        for item in page.evaluate(LABELS_JS):
+            if item in FORM_ORDER and item not in seen:
+                seen.append(item)
+        h.check(area, "the fields come as Provider, Service address, Model, Sign in with, API key, Key file, then Test connection, then Protocol", seen == FORM_ORDER, str(seen))
+        h.check(area, "with no Provider chosen no group is drawn", groups_drawn(page) == [])
+        # Choose Azure: its group comes, the AWS group does not, and focus stays on the control that was changed.
+        box = provider_box(page)
+        box.focus()
+        box.select_option("azure")
+        page.locator(".ui-editor fieldset.ui-group[data-key='Azure']").wait_for(timeout=8000)
+        h.check(area, "choosing Azure draws the Azure group and not the AWS group", groups_drawn(page) == ["Azure"], str(groups_drawn(page)))
+        h.check(area, "focus stays on the Provider control after the groups were drawn again", page.evaluate("(document.activeElement.closest('[data-path]') || {getAttribute: () => ''}).getAttribute('data-path')") == '["Steps",0,"Filter","LLM","Provider"]', page.evaluate("document.activeElement.outerHTML.slice(0, 100)"))
+        h.check(area, "the line about the other providers is under the last drawn group", page.evaluate("(() => { const n = document.querySelector('.ui-others'); const g = document.querySelector('.ui-editor fieldset.ui-group[data-key=Azure]'); return !!n && !!g && g.nextElementSibling === n; })()"))
+        h.check(area, "no control loses its label or its description with the Azure group drawn", page.evaluate(UNNAMED_JS) == [], str(page.evaluate(UNNAMED_JS)))
+        h.audit(area, page, watch, "language model form with the Azure group", False)
+        box.select_option("")
+        poll(lambda: groups_drawn(page) == [], 8)
+        h.check(area, "choosing no Provider again takes the group away", groups_drawn(page) == [], str(groups_drawn(page)))
+        # A setting made through the YAML view is never hidden: the AWS group stays while Azure is chosen. This is the annotator
+        # step, which has no stored address that a change of its provider would ask to enter again.
+        open_llm_step(page, False, 2)
+        page.locator(".ui-llm-row:visible").wait_for()
+        h.check(area, "the signed-in step draws its sign-in made beforehand, and no other group", groups_drawn(page) == ["SignIn"], str(groups_drawn(page)))
+        page.get_by_role("radio", name="YAML").check()
+        text = page.get_by_label("Step YAML")
+        text.wait_for()
+        shown = text.input_value().rstrip("\n")
+        pad = re.match(r" *", shown.split("\n")[-1]).group(0)  # the last setting of the block: the new one is beside it
+        text.fill(shown + "\n" + pad + "AWS:\n" + pad + "    Region: us-east-1\n")
+        text.blur()
+        page.wait_for_timeout(800)
+        written = text.input_value()
+        page.get_by_role("radio", name="Form").check()
+        poll(lambda: groups_drawn(page) == ["AWS", "SignIn"], 8)
+        banner = page.locator(".p-banner").inner_text() if page.locator(".p-banner").count() else ""
+        h.check(area, "a group that holds a value is drawn although its provider is not chosen", groups_drawn(page) == ["AWS", "SignIn"], f"{groups_drawn(page)} {banner!r} {written!r}")
+        provider_box(page).select_option("azure")
+        page.locator(".ui-editor fieldset.ui-group[data-key='Azure']").wait_for(timeout=8000)
+        h.check(area, "choosing Azure then draws Azure and the AWS group stays", groups_drawn(page) == ["AWS", "Azure", "SignIn"], str(groups_drawn(page)))
+        h.check(area, "no control loses its label or its description with both groups drawn", page.evaluate(UNNAMED_JS) == [], str(page.evaluate(UNNAMED_JS)))
+        h.check(area, "no console error", not own_errors(watch.console), "; ".join(own_errors(watch.console)[:3]))
+    # What the draft holds now (Azure chosen, an AWS setting) is drawn on a phone too.
+    with forms.context("dark", "phone") as (ctx, watch):
+        page = ctx.new_page()
+        page.goto(forms.base + "/pipeline")
+        page.locator(".ui-steps .ui-step").first.wait_for()
+        open_llm_step(page, True, 2)
+        page.locator(".ui-editor fieldset.ui-group[data-key='Azure']").wait_for()
+        h.check(area, "phone, dark: the groups that apply or hold a value are drawn after a reload", groups_drawn(page) == ["AWS", "Azure", "SignIn"], str(groups_drawn(page)))
+        h.audit(area, page, watch, "language model form with groups on a phone, dark", True)
+        h.shot(page, "llm-form-groups-phone-dark")
 
 
 def check_settings(h):
