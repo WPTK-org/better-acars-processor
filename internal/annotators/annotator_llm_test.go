@@ -16,7 +16,7 @@ func TestLLMAnnotatorFields(t *testing.T) {
 	s := testutil.LLMEnv(t, core.LLMSettings{})
 	server := testutil.FakeModel(t, "<think>hmm</think>"+testutil.Annotation("a summary"))
 	input := testutil.ReceivedMessage()
-	input[core.ACARSProcessorPrefix+"MessageText"] = "MADE UP KATL KSFO 28L 1830"
+	input[core.ACARSProcessorPrefix+"MessageText"] = "MADE UP DA KATL AA KSFO 28L 1830"
 	m, err := testutil.MakeLLMAnnotator(server.URL).Annotate(s, input)
 	if err != nil {
 		t.Fatal(err)
@@ -31,7 +31,7 @@ func TestLLMAnnotatorFields(t *testing.T) {
 		"ACARSProcessor.LLMExtracted.Origin":      "KATL",
 		"ACARSProcessor.LLMExtracted.Runway":      "28L",
 		"LLMAnnotator.Extracted.EstimatedArrival": "1830",
-		"ACARSProcessor.MessageText":              "MADE UP KATL KSFO 28L 1830",
+		"ACARSProcessor.MessageText":              "MADE UP DA KATL AA KSFO 28L 1830",
 	} {
 		if m[field] != want {
 			t.Errorf("%s = %#v, want %#v", field, m[field], want)
@@ -99,7 +99,7 @@ func TestDryRunReplayShowsTheFields(t *testing.T) {
 // A small model puts machine data in these, so each must have its own shape and
 // be in the message.
 func TestLLMExtractedValuesAreChecked(t *testing.T) {
-	const text = "MADE UP ZZZA ZZB ZZ/99.9,-99.9 RWY 04L 36 37 GATE B12 T5 ETA 1830 0915 2575 FDQZZ0001 7"
+	const text = "MADE UP DA ZZZA ORG ZZB ZZ/99.9,-99.9 RWY 04L 36 37 GATE B12 T5 ETA 1830 0915 2575 FDQZZ0001 7"
 	for _, tc := range []struct{ field, value, want string }{
 		{"origin", "ZZZA", "ZZZA"},
 		{"runway", " 04L ", "04L"},
@@ -170,20 +170,34 @@ func TestLLMExtractedValuesAreWords(t *testing.T) {
 		{text: "GTB7", gate: "B7", kept: "B7"},
 		{text: "ETA1830Z", arrival: "1830", kept: "1830"},
 		{text: "ETA 18:30", arrival: "1830", kept: "1830"},
+		// An airport counts only where the message says which end it is.
 		{text: "DEST:KZZB", destination: "KZZB", kept: "KZZB"},
-		// Two codes written together count when both are read from the word.
-		{text: "KZZAKZZB", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
-		{text: "ZZAZZB", origin: "ZZA", destination: "ZZB", kept: "ZZA ZZB"},
-		{text: "KZZAKZZB", origin: "KZZA"},
-		{text: "KZZAKZZB", origin: "KZZB", destination: "KZZA"},
-		// Headers write a four-letter code against digits.
-		{text: "150030 KZZA KZZB6", destination: "KZZB", kept: "KZZB"},
-		{text: "323KZZA 99", origin: "KZZA", kept: "KZZA"},
+		{text: "RP:DA:KZZA:AA:KZZB:CR:X", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
+		{text: "PRG/TS235045,121526/DTKZZB,28R,113,004645,1D", destination: "KZZB", arrival: "0046", kept: "KZZB 0046"},
+		{text: "PRG/FNZZZ1/DTKZZB,22O,104,170642,2E", arrival: "1706", kept: "1706"},
+		{text: "POSN 30.1W 82.1, 209,151548,34964,269, 161,-46,170642,KZZB", destination: "KZZB", arrival: "17:06", kept: "KZZB 17:06"},
+		{text: "DIVERTING TO KZZB", destination: "KZZB", kept: "KZZB"},
+		{text: "DEPARTED FROM KZZA", origin: "KZZA", kept: "KZZA"},
+		// Headers, addresses and ground stations are neither.
+		{text: "151245 KZZA KZZB6", origin: "KZZA", destination: "KZZB"},
+		{text: "OS KZZA /FTM", destination: "KZZA"},
+		{text: "/FB 0112/AD KZZB/N30.1", destination: "KZZB"},
+		{text: "ZZAZZB", origin: "ZZA", destination: "ZZB"},
+		{text: "151245 KZZA KZZB6", destination: "KZZB"},
+		{text: "3J01 DSPTCH 0535/20 KZZA/KZZB", origin: "KZZA", destination: "KZZB"},
+		// A route pair in an automatic report counts.
 		{text: "ABS001  KZZAKZZB215", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
-		{text: "20202103KZZAKZZB", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
-		{text: "KZZAKZZB215", origin: "KZZA"},
-		{text: "XKZZA1", origin: "KZZA"},
-		{text: "FLT ZZA123", origin: "ZZA"},
+		{text: "KZZAKZZB", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
+		{text: "++865,N1,WN1,KZZA,KZZB,1945", origin: "KZZA", destination: "KZZB", kept: "KZZA KZZB"},
+		{text: "WN1,KZZA,KZZB", origin: "KZZB", destination: "KZZA"},
+		{text: "MAY DIVERT TO KZZB", destination: "KZZB"},
+		{text: "HOWS KZZB WX", destination: "KZZB"},
+		{text: "DA:KZZA", destination: "KZZA"},
+		// A time with seconds counts only in the two formats that hold an arrival time.
+		{text: "SENT 170642", arrival: "1706"},
+		{text: "DAY TIME 191130", arrival: "1911"},
+		{text: "POSN 30.1W 82.1, 209,151548,34964,269, 161,-46,170642,KZZB", arrival: "1515"},
+		{text: "EON1201", arrival: "1201", kept: "1201"},
 	} {
 		a := annotators.LLMAnswer{Extracted: annotators.LLMExtracted{Origin: tc.origin, Destination: tc.destination, Runway: tc.runway, Gate: tc.gate, EstimatedArrival: tc.arrival}}
 		a.Clean(tc.text)

@@ -19,17 +19,17 @@ import (
 type LLMSettings struct {
 	// Calls to a model at once, over all steps. Unset means 1. A message waits for its turn within its module's Timeout.
 	MaxConcurrentCalls int `json:",omitempty" jsonschema:"default=1,minimum=0" default:"1"`
-	// Requests a day, over all steps. Unset means 1000. The count is kept in the database, so it survives a restart only with Database.Enabled.
-	DailyRequestLimit int `json:",omitempty" jsonschema:"default=1000,minimum=0" default:"1000"`
-	// Tokens a day, over all steps, prompt and reply together. Unset means 500000.
-	DailyTokenLimit int `json:",omitempty" jsonschema:"default=500000,minimum=0" default:"500000"`
+	// Requests a day, over all steps. Unset means 5000. The count is kept in the database, so it survives a restart only with Database.Enabled.
+	DailyRequestLimit int `json:",omitempty" jsonschema:"default=5000,minimum=0" default:"5000"`
+	// Tokens a day, over all steps, prompt and reply together. Unset means 2000000: about 750 messages with both an LLM filter and an annotator, or 2,500 with a filter alone, as measured with Claude models in December 2026. 1,000 messages with both then cost about $0.50 on Claude Haiku 5.5 and $11 on Claude Sonnet 5.6; a local model costs nothing. DailyRequestLimit counts each call, two a message with both.
+	DailyTokenLimit int `json:",omitempty" jsonschema:"default=2000000,minimum=0" default:"2000000"`
 	// Write each request to a model and its reply to the log. They hold message text.
 	LogPrompts bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 }
 
 const (
-	defaultDailyRequests = 1000
-	defaultDailyTokens   = 500_000
+	defaultDailyRequests = 5000
+	defaultDailyTokens   = 2_000_000
 	// Failures in a row before a service is left alone, and for how long.
 	BreakerFailures = 5
 	BreakerPause    = time.Minute
