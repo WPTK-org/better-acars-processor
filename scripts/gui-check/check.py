@@ -328,6 +328,26 @@ TARGETS_JS = r"""
 }
 """
 
+# Scroll regions: something placed out of the flow inside a region that scrolls (a .visually-hidden label of a row) must
+# be placed against that region. Placed against the page it does not scroll with its row, and it makes the page as tall
+# as the region's whole content: an empty stretch under the last thing on the page.
+ESCAPED_JS = r"""
+() => {
+  const scrolls = (el) => { const cs = getComputedStyle(el); return /auto|scroll/.test(cs.overflowX + ' ' + cs.overflowY); };
+  const name = (el) => el.tagName.toLowerCase() + (el.classList.length ? '.' + [...el.classList].join('.') : '');
+  const found = new Set();
+  for (const el of document.querySelectorAll('body *')) {
+    if (getComputedStyle(el).position !== 'absolute') continue;
+    const against = el.offsetParent; // null: not drawn
+    if (!against) continue;
+    for (let up = el.parentElement; up && up !== against; up = up.parentElement) {
+      if (scrolls(up)) { found.add(name(up) + ' does not hold its ' + name(el)); break; }
+    }
+  }
+  return [...found].slice(0, 8);
+}
+"""
+
 
 def schema_words():
     """Option names that a page must not show: the CamelCase keys of the schema, which no sentence contains."""
@@ -406,6 +426,10 @@ class Harness:
         self.check(area, f"{label}: made-up markup in data is text, not elements", injected == 0, f"{injected} injected")
         overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
         self.check(area, f"{label}: no sideways scrolling", overflow <= 1, f"{overflow}px too wide")
+        escaped = page.evaluate(ESCAPED_JS)
+        self.check(area, f"{label}: a scroll region holds what is in it", not escaped, "; ".join(escaped))
+        below = page.evaluate("document.documentElement.scrollHeight - Math.max(window.innerHeight, Math.ceil(document.body.getBoundingClientRect().bottom + window.scrollY))")
+        self.check(area, f"{label}: the page ends where its content ends", below <= 1, f"{below}px of nothing below")
         contrast = page.evaluate(CONTRAST_JS)
         self.check(
             area, f"{label}: contrast ({contrast['checked']} texts, {contrast['skippedImages']} over images)",
