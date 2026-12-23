@@ -53,7 +53,7 @@ type ACARSProcessorDatabaseConfig struct {
 	// How many days processed messages are kept. Unset or 0 keeps a database on disk for ever and one in memory for 1 day. Unprocessed messages, and the newest ones PreviousMessageSimilarity looks back at, are never deleted.
 	RetentionDays int `json:",omitempty" jsonschema:"default=0,minimum=0" default:"0"`
 	// Path to the database file (if using SQLITE). Unset or "" means ./messages.db; ":memory:" keeps the database in memory.
-	SQLiteDatabasePath string `json:",omitempty" jsonschema:"default=./messages.db" default:"./messages.db" path:"true"`
+	SQLiteDatabasePath string `json:",omitempty" jsonschema:"default=./messages.db" default:"./messages.db" path:"true" writes:"true"`
 }
 
 type ACARSHubConfig struct {

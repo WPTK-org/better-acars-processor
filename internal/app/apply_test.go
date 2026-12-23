@@ -231,7 +231,8 @@ func TestApplyStartFailureThenRestore(t *testing.T) {
 	// A database the program cannot open, made before anything runs.
 	brokenDBConfig(t, dir)
 	a := startApply(t, dir, applyConfig)
-	a.ok(`[{"op":"set","path":["ACARSProcessorSettings","Database"],"value":{"Enabled":true,"Type":"sqlite","SQLiteDatabasePath":"` + filepath.ToSlash(filepath.Join(dir, "broken.db")) + `"}}]`)
+	// The file is there already, so the request carries the password.
+	wantStatus(t, a.withPassword(goodPassword, `[{"op":"set","path":["ACARSProcessorSettings","Database"],"value":{"Enabled":true,"Type":"sqlite","SQLiteDatabasePath":"`+filepath.ToSlash(filepath.Join(dir, "broken.db"))+`"}}]`), http.StatusOK)
 	drafted := a.draftText()
 	wantStatus(t, a.apply(""), http.StatusAccepted)
 	job := a.job()

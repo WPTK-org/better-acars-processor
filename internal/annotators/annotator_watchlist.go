@@ -30,6 +30,8 @@ const (
 	// How long to leave a list that could not be had before trying again.
 	watchlistRetry     = 15 * time.Minute
 	watchlistCacheFile = "plane-alert-db.csv"
+	// Added to the name of a list for the file that holds its ETag.
+	etagSuffix = ".etag"
 )
 
 // WatchlistAnnotator marks aircraft that are in a list in the format of
@@ -40,7 +42,7 @@ type WatchlistAnnotator struct {
 	// Address to download the list from, such as https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv. The list is under its own licence: see docs/THIRD_PARTY_DATA.md.
 	URL string `json:",omitempty" default:"https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv" secret:"true" sendsto:"true"`
 	// Where a downloaded list is kept, so that it is there after a restart and when the service is not. Unset means plane-alert-db.csv beside the config file. A mark of the URL is added to the name, as in plane-alert-db-1a2b3c4d.csv.
-	CacheFile string `json:",omitempty" default:"plane-alert-db.csv" path:"true"`
+	CacheFile string `json:",omitempty" default:"plane-alert-db.csv" path:"true" writes:"true"`
 	// How often to look for a new list, in hours. Unset means 168, a week.
 	RefreshHours int `json:",omitempty" jsonschema:"default=168,minimum=0" default:"168"`
 	// Only provide these fields to future steps.
@@ -166,16 +168,35 @@ func (w *watchlistState) Close() error {
 	return nil
 }
 
-// File is where the list is read from. A downloaded list's name carries a mark
-// of its address, so that a list from one is never taken for another's.
-func (a WatchlistAnnotator) File() string {
+// fileName is the name of the file the list is read from and, when there is an
+// address, written to, before it is placed beside the config. A downloaded list's
+// name carries a mark of its address, so that a list from one is never taken for
+// another's.
+func (a WatchlistAnnotator) fileName() string {
 	if a.Path != "" {
-		return core.BesideConfig(a.Path)
+		return a.Path
 	}
 	name := cmp.Or(a.CacheFile, watchlistCacheFile)
 	ext := filepath.Ext(name)
 	mark := sha256.Sum256([]byte(a.URL))
-	return core.BesideConfig(strings.TrimSuffix(name, ext) + "-" + hex.EncodeToString(mark[:4]) + ext)
+	return strings.TrimSuffix(name, ext) + "-" + hex.EncodeToString(mark[:4]) + ext
+}
+
+// File is where the list is read from.
+func (a WatchlistAnnotator) File() string { return core.BesideConfig(a.fileName()) }
+
+// Written is the names, as fileName gives them, of the files the program makes or
+// replaces to keep a downloaded list: the list and the ETag beside it. It is
+// nil when there is no address to download from, and when there is a Path too:
+// that config is not valid, and the list at the Path is the owner's file. It is
+// the one place that knows them, for the download (see update) and for the
+// check of what a request makes the program write. The list is the first name.
+func (a WatchlistAnnotator) Written() []string {
+	if a.URL == "" || a.Path != "" {
+		return nil
+	}
+	name := a.fileName()
+	return []string{name, name + etagSuffix}
 }
 
 func (a WatchlistAnnotator) refresh() time.Duration {
@@ -196,7 +217,9 @@ func (a WatchlistAnnotator) Read() (*watchlist, error) {
 // update downloads the list if a URL is set, and reads it. A failed download
 // leaves the copy there was, which is still read.
 func (a WatchlistAnnotator) update() (list *watchlist, err error) {
-	if a.URL != "" {
+	// Only what Written names is written: a list given as a Path is the owner's
+	// file and is never downloaded over, also in a config that names both.
+	if len(a.Written()) > 0 {
 		err = FetchDataset(a.URL, a.File(), watchlistLimit, func(b []byte) error {
 			_, err := parseWatchlist(b)
 			return err

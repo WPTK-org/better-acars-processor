@@ -89,3 +89,54 @@ func TestUnsetOfNothingLeavesTheTreeAlone(t *testing.T) {
 		t.Errorf("the merged setting was not taken away from that step only:\n%s", out)
 	}
 }
+
+// An emptied container inside an item of a list that is not the steps is looked
+// for in the running config by the item's place, which is not its place once an
+// item was inserted before it: after an insertItem earlier in the same list the
+// container the running file holds empty was taken away. Pruning stops at such an
+// item instead.
+func TestPruneEmptyStopsAtAnItemThatIsNoStep(t *testing.T) {
+	const running = "ACARSProcessorSettings:\n  Additional:\n    - Tag: A\n      Extra: {}\n"
+	const draft = "ACARSProcessorSettings:\n  Additional:\n    - Tag: new\n    - Tag: A\n      Extra: {}\n"
+	load := func(text string) *yaml.Node {
+		doc, err := parseForEdit([]byte(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+	e := &editor{doc: load(draft), runDoc: load(running), run: load(running).Content[0], table: NewStepTable(0)}
+	e.pruneEmpty([]any{"ACARSProcessorSettings", "Additional", 1, "Extra"})
+	out, err := marshalDoc(e.doc, false)
+	if err != nil || !strings.Contains(string(out), "Extra: {}") {
+		t.Errorf("the container the running file holds empty was taken away (%v):\n%s", err, out)
+	}
+	// What is not inside such an item is pruned as before.
+	e = &editor{doc: load("ACARSProcessorSettings:\n  Database: {}\n"), runDoc: load("{}\n"), run: load("{}\n").Content[0], table: NewStepTable(0)}
+	e.pruneEmpty([]any{"ACARSProcessorSettings", "Database"})
+	if out, _ := marshalDoc(e.doc, false); strings.Contains(string(out), "Database") || strings.Contains(string(out), "ACARSProcessorSettings") {
+		t.Errorf("an emptied container the running file has none of was kept:\n%s", out)
+	}
+}
+
+// The stop is by design, and pinned: an emptied container inside an item of a
+// list that is no step is left in the draft even where the running config has
+// nothing like it, because the item cannot be found there. The draft then holds
+// an empty container, which is harmless and is dropped when the item goes.
+func TestPruneEmptyLeavesAnEmptyContainerInsideAnItem(t *testing.T) {
+	load := func(text string) *yaml.Node {
+		doc, err := parseForEdit([]byte(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+	e := &editor{
+		doc:    load("ACARSProcessorSettings:\n  Additional:\n    - Tag: new\n      Extra: {}\n"),
+		runDoc: load("{}\n"), run: load("{}\n").Content[0], table: NewStepTable(0),
+	}
+	e.pruneEmpty([]any{"ACARSProcessorSettings", "Additional", 0, "Extra"})
+	if out, err := marshalDoc(e.doc, false); err != nil || !strings.Contains(string(out), "Extra: {}") {
+		t.Errorf("pruning went through an item that is no step (%v):\n%s", err, out)
+	}
+}
