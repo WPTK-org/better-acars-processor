@@ -4089,9 +4089,9 @@ def check_source_connecting(h):
             server.settimeout(30)
             poll(lambda: look() == "connected", 30)
             api_said = time.time()
-            bar_said = poll(lambda: "ACARS connected" in bar.inner_text(), 3)
+            bar_said = poll(lambda: re.search(r"\bACARS(, VDL2)? connected", bar.inner_text()) is not None, 3)
             h.check(area, "the program's source connected once its listener was there", states and states[-1] == "connected", str(states[-5:]))
-            h.check(area, "the top bar says 'ACARS connected' within 3 s of the status saying so", bar_said, f"{bar.inner_text()!r} after {time.time() - api_said:.1f} s")
+            h.check(area, "the top bar says ACARS is connected within 3 s of the status saying so", bar_said, f"{bar.inner_text()!r} after {time.time() - api_said:.1f} s")
             h.check(area, "the top bar never said 'not connected' while the status said 'connecting'", not wrong, str(wrong))
     finally:
         if server is not None:
