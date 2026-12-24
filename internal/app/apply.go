@@ -316,7 +316,7 @@ func (h *Host) work(plan jobPlan) {
 	case JobRestore:
 		data, ok = h.restoreFiles(plan)
 	default:
-		data, notices, ok = h.reloadFile()
+		data, notices, ok = h.reloadFile(plan)
 	}
 	if !ok {
 		return
@@ -515,6 +515,10 @@ func (h *Host) replaceConfig(plan jobPlan, data []byte) string {
 	if plan.kind == JobApply && !plan.overwrite && existed && revOf(disk) != revOf(plan.running) {
 		return "config.yaml was changed outside the interface just now, so nothing was changed: load the file on disk, or apply anyway"
 	}
+	if !existed {
+		// Removed by hand, or never there and so empty.
+		disk = plan.running
+	}
 	old, hadPrev, err := readConfigFile(prev)
 	if err != nil {
 		return "config.previous.yaml cannot be read: " + fileReason(err)
@@ -569,17 +573,18 @@ func (h *Host) restoreFiles(plan jobPlan) ([]byte, bool) {
 }
 
 // readLocked is config.ReadFile with the files locked for reading.
-func readLocked(path string) (data []byte, notices []string, err error) {
+func readLocked(path string, emptyIfMissing bool) (data []byte, notices []string, err error) {
 	diskLock.RLock()
 	defer diskLock.RUnlock()
-	return config.ReadFile(path, true)
+	return config.ReadFile(path, emptyIfMissing)
 }
 
 // reloadFile is stage 1 of Reload: the file as it is on disk, checked. It
-// writes nothing.
-func (h *Host) reloadFile() (data []byte, notices []string, ok bool) {
+// writes nothing. A file that is gone is no reason to stop what runs; without
+// a config so far, there was none to begin with.
+func (h *Host) reloadFile(plan jobPlan) (data []byte, notices []string, ok bool) {
 	dir, path := filepath.Dir(core.ConfigFilePath), core.ConfigFilePath
-	data, notices, err := readLocked(path)
+	data, notices, err := readLocked(path, len(plan.running) == 0)
 	name := filepath.Base(path)
 	// A restart logs the notices as they are; here none is coming.
 	logNotices := func() {

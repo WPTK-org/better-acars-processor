@@ -131,3 +131,47 @@ func TestJobSaysPreviousWasNotPutBack(t *testing.T) {
 		}
 	}
 }
+
+// config.yaml was removed by hand while the program runs on it: what runs is what
+// Apply and Restore keep as the previous config.
+func TestJobWithTheFileGoneKeepsWhatRuns(t *testing.T) {
+	for _, kind := range []string{"apply", "restore"} {
+		t.Run(kind, func(t *testing.T) {
+			a := withOlder(t)
+			if err := os.Remove(a.path); err != nil {
+				t.Fatal(err)
+			}
+			a.start(kind)
+			if job := a.job(); job["state"] != "done" {
+				t.Fatalf("job = %v", job)
+			}
+			if prev, _ := a.previous(); prev != applyConfig {
+				t.Errorf("config.previous.yaml = %q, want what ran", prev)
+			}
+		})
+	}
+}
+
+// Reload of a file that is gone is refused and the run goes on. A program that
+// was started without one has nothing to lose.
+func TestReloadWithTheFileGone(t *testing.T) {
+	a := newApplyEnv(t, applyConfig)
+	if err := os.Remove(a.path); err != nil {
+		t.Fatal(err)
+	}
+	run := a.runID()
+	wantStatus(t, a.post("/api/reload", "{}"), http.StatusAccepted)
+	job := a.job()
+	if lines := strings.Join(toStrings(job["lines"].([]any)), "\n"); job["state"] != "checkfailed" || !strings.Contains(lines, "config.yaml cannot be read") || strings.Contains(lines, a.e.dir) {
+		t.Errorf("job = %v", job)
+	}
+	if a.runID() != run || !a.healthy() {
+		t.Error("the run did not go on")
+	}
+
+	first := newApplyEnv(t, "")
+	wantStatus(t, first.post("/api/reload", "{}"), http.StatusAccepted)
+	if job := first.job(); job["state"] != "done" {
+		t.Errorf("without a file from the start: job = %v", job)
+	}
+}

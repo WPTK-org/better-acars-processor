@@ -306,6 +306,10 @@ All notable changes to this project are recorded here. The format follows
   that config was in place, so a full disk or a crash could lose it. Both files
   are now written in full before either is replaced. If `config.previous.yaml`
   cannot be put back after a failure, the page says so.
+- With `config.yaml` gone while the program runs, Apply and Restore kept an
+  empty file as the previous config, and a Reload or `SIGHUP` stopped the
+  pipeline and said it was done. Apply and Restore now keep the config that
+  runs, and a Reload is refused and the run goes on.
 
 ## [3.0.0]
 

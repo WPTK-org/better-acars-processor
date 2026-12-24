@@ -131,12 +131,13 @@ be undone. Like Apply, it refuses while delayed sends wait, and offers **Restore
 anyway**.
 
 **Load the file on disk** reads `config.yaml` again and restarts the pipeline
-with it, without writing a file. Use it after editing the file by hand. The draft
-bar offers it when the file changed since the program read it, and after a start
-that failed. Like Apply, it refuses while delayed sends wait, and **Reload
-anyway** drops them and says so in the log. On Linux and macOS, `SIGHUP` does the
-same, but there is nobody to ask: it drops the waiting sends and logs how many.
-Windows has no `SIGHUP`, so there the button is the way.
+with it, without writing a file. Use it after editing the file by hand. The
+draft bar offers it when the file changed since the program read it, and after a
+start that failed. If the file is gone, nothing changes and what runs goes on.
+Like Apply, it refuses while delayed sends wait, and **Reload anyway** drops
+them and says so in the log. On Linux and macOS, `SIGHUP` does the same, but
+there is nobody to ask: it drops the waiting sends and logs how many. Windows
+has no `SIGHUP`, so there the button is the way.
 
 The interface cannot edit when the config is read from standard input (`-i`),
 when `config.yaml` is a symbolic link or a mount of its own, or when the
