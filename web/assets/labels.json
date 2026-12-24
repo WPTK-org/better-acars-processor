@@ -88,6 +88,7 @@
     "ACARSProcessorSettings.MessageQueueSize": "Messages queued",
     "ACARSProcessorSettings.PublicKillSwitchFile": "Kill switch file",
     "ACARSProcessorSettings.HideOwnerNamesFromPublic": "Hide owner names from public receivers",
+    "ACARSProcessorSettings.PhotoLookup": "Look up aircraft photos",
     "ACARSProcessorSettings.ReferenceDataDirectory": "Reference data folder",
     "ACARSProcessorSettings.LogFormat": "Log format",
     "ACARSProcessorSettings.LogHideTimestamps": "Hide log times",
@@ -504,6 +505,7 @@
     "ACARSProcessorSettings.MessageQueueSize": "How many messages wait for their turn. Use no less if your steps take a long time.",
     "ACARSProcessorSettings.PublicKillSwitchFile": "While a file exists at this path, nothing is sent to a public receiver.",
     "ACARSProcessorSettings.HideOwnerNamesFromPublic": "Leaves out the names of aircraft owners and operators.",
+    "ACARSProcessorSettings.PhotoLookup": "Asks the website planespotters.net for a photo of the aircraft each time a message is sent to a receiver. The website gets the aircraft's address, and its tail code if it has no photo for that address. While this is off, nothing is asked and messages have no photo.",
     "ACARSProcessorSettings.ReferenceDataDirectory": "Where downloaded reference data is kept, such as the aircraft database.",
     "ACARSProcessorSettings.LogFormat": "Text, or one JSON object per line with no color.",
     "ACARSProcessorSettings.LogHideTimestamps": "Leaves the time off each log line.",
@@ -1022,6 +1024,7 @@
         "paths": [
           "ACARSProcessorSettings.PublicKillSwitchFile",
           "ACARSProcessorSettings.HideOwnerNamesFromPublic",
+          "ACARSProcessorSettings.PhotoLookup",
           "ACARSProcessorSettings.BlockPrivateAddresses",
           "ACARSProcessorSettings.AllowedPrivateAddresses"
         ]

@@ -16,6 +16,9 @@ All notable changes to this project are recorded here. The format follows
   (`AirframesAnnotator.Instruction`), when Airframes heard it. It is never sent
   to a `Public` receiver.
 - `ReferenceDataDirectory`, where downloaded reference data is kept.
+- `PhotoLookup`: set it to `false` and planespotters.net is no longer asked for
+  photos. It was always asked, with the ICAO address or tail code of each message
+  sent, and still is when the setting is not there.
 - An opt-in LLM filter and annotator for any OpenAI-compatible API, with daily
   limits, and `LLMProcessedNumberAbove` and `LLMProcessedNumberBelow` again. See
   [docs/llm.md](llm.md).

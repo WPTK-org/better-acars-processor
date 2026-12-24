@@ -609,6 +609,11 @@ InfluxDB and OpenSearch, see the [webhook recipes](webhook-recipes.md).
 
 - `Delay`, such as `5m`, holds each message before it is sent. Held messages are
   lost if the program stops.
+- When a message is sent, planespotters.net is asked for a photo of its
+  aircraft, for `ACARSProcessor.ThumbnailLink` and `ImageLink`. It gets the ICAO
+  address, and the tail code if it has no photo for that. With
+  `ACARSProcessorSettings.PhotoLookup: false` nothing is asked, and those fields
+  are empty.
 - `Public: true` marks a receiver anyone can read. The program then does not
   start without `AllowUnredactedPublic: true` or [redaction](#redaction),
   because messages are otherwise sent as received. It is never sent the

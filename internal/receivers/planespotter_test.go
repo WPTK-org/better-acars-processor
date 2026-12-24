@@ -123,6 +123,26 @@ func TestReceiverStepAddsPhotoLinks(t *testing.T) {
 	}
 }
 
+// PhotoLookup is on unless the config says false, and then nothing is asked.
+func TestPhotoLookupSetting(t *testing.T) {
+	for name, c := range map[string]struct {
+		set  *bool
+		want string
+	}{"unset": {nil, "https://example.invalid/photo"}, "on": {new(true), "https://example.invalid/photo"}, "off": {new(false), ""}} {
+		testutil.UseConfig(t, config.Config{ACARSProcessorSettings: core.ACARSProcessorSettings{PhotoLookup: c.set}})
+		asked := testutil.FakePlanespotters(t, 200, testutil.OnePhoto)
+		m := testutil.DecodeACARS(t, `{"tail":".N00001","text":"MADE UP"}`).Prepare()
+		f := testutil.NewFakeServer(t)
+		step := receivers.ReceiverStep{Webhook: receivers.WebHookReceiver{URL: f.URL, Method: "POST", PayloadGoTemplate: `{{ index . "ACARSProcessor.ImageLink" }}`}}
+		if err := step.Send(core.NewStore(), core.Delivery{Message: m}); err != nil {
+			t.Fatal(err)
+		}
+		if got := testutil.OnlyRequest(t, f).Body; got != c.want || (len(*asked) == 0) != (name == "off") {
+			t.Errorf("%s: sent %q after asking for %q, want %q", name, got, *asked, c.want)
+		}
+	}
+}
+
 func TestReceiverStepWithoutReceiversLooksNothingUp(t *testing.T) {
 	asked := testutil.FakePlanespotters(t, 200, testutil.OnePhoto)
 	testutil.UseConfig(t, config.Config{})

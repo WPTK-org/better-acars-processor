@@ -245,7 +245,8 @@ only, for a short time. Whatever you publish from them is under their terms.
 planespotters.net is asked for a photo of the aircraft whenever a message goes to
 a receiver, that is, after the filters. It is sent the ICAO address, and the tail
 code if it has no photo for that. A photo is remembered for a day, and that there
-is none for an hour. A message that was redacted is not looked up.
+is none for an hour. A message that was redacted is not looked up. To ask for no
+photos at all, set `ACARSProcessorSettings.PhotoLookup` to `false`.
 
 | Service | Used by | Terms and limits | Credit |
 | --- | --- | --- | --- |

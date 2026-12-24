@@ -99,6 +99,9 @@ func requestImage(s *core.Store, kind, id string) (image *Image, err error) {
 // AddPhotoLinks fills the photo links of a message that is about to be sent, so
 // that only messages that pass the filters cause a lookup.
 func AddPhotoLinks(s *core.Store, m core.APMessage) {
+	if on := core.Settings.PhotoLookup; on != nil && !*on {
+		return
+	}
 	var wanted []string
 	for _, key := range []string{core.ACARSProcessorPrefix + "ThumbnailLink", core.ACARSProcessorPrefix + "ImageLink"} {
 		value, present := m[key]
