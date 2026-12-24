@@ -238,6 +238,10 @@ jobs:
                 Start-Sleep -Seconds 1
               }
             }
+            # The server answers before the config is loaded and run, so a run that
+            # fails shows only after the first answer.
+            Start-Sleep -Seconds 3
+            Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri 'http://127.0.0.1:15580/healthz' | Out-Null
             if ((Get-Service bap-ci).Status -ne 'Running') { throw 'the service did not stay running' }
             Stop-Service bap-ci
             (Get-Service bap-ci).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(40))
