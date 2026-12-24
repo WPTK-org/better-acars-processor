@@ -142,6 +142,9 @@ func SqliteDSN(path string) string {
 		}
 		return path + separator + query
 	}
+	// The write-ahead log, which holds messages too, is as private as the file.
+	// SQLite does not read a plus as a space.
+	query += "&modeof=" + strings.ReplaceAll(url.QueryEscape(path), "+", "%20")
 	escaped := (&url.URL{Path: path}).EscapedPath()
 	// A leading "//" (a UNC path) would be read as a URI host name.
 	if strings.HasPrefix(escaped, "//") {

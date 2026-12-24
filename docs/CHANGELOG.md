@@ -314,6 +314,8 @@ All notable changes to this project are recorded here. The format follows
 - A database that takes no message, such as one on a full disk, showed in the log
   only. `/healthz` answers 503 after 2 minutes of it, and the counts in the log and
   in `/metrics` (`database_failures_total`) have the messages it did not take.
+- On Linux and macOS, `messages.db-wal`, which holds the newest messages, could be
+  read by other users of the machine. It has the permissions of the database now.
 
 ## [3.0.0]
 

@@ -472,11 +472,13 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
   have none. MariaDB needs version 10.5.2 or later for the rename.
 - The times a message was worked on are now empty in the database until it has
   been, not a date of all zeroes, which MySQL 8 refuses. Going back to
-  3.0.0-rc.3 works: it reads an empty time as unset.
+  3.0.0-rc.3 works: it reads an empty time as unset. With MySQL 8 it saves
+  nothing, as before.
 - `Type` must be empty, `sqlite`, `mariadb` or `mysql`. Anything else stops the
   program.
 - A new database file is readable by its owner only, and missing folders are
-  created.
+  created. The file beside it that ends in `-wal`, which holds the newest messages,
+  gets the permissions of the database.
 - `SQLiteDatabasePath` unset or `""` still means `./messages.db`.
 - The first start turns on SQLite's incremental `auto_vacuum`, which rewrites
   the whole file once (`VACUUM`), after the backup. It needs free disk space of
