@@ -2188,10 +2188,13 @@ def check_pipeline_forms(h):
                 h.check(area, f"step {n + 1}: with a position added above, its distance condition does not warn", page.locator(".ui-editor .ui-warn", has_text=note).count() == 0)
     finally:
         positions.program.stop()
-    # A read of the config that is answered late, with what was true before the new run started, is not the Pipeline page's
-    # last word (Settings has the same case). The first read after Apply is held until the page was told of the new run,
-    # while the reads asked after it are answered at once with the applied config; the held one is then given the config as it was before
-    # Apply (the draft still there, the old value running). The page must end on the applied config, not on that answer.
+    # A read of the config that is answered late, with what was true before the new run started, is not the Pipeline
+    # page's last word (Settings has the same case). The first read after Apply is held until the page was told of the
+    # new run, while the reads asked after it are answered at once with the applied config; the held one is then given
+    # the config as it was before Apply (the draft still there, the old value running). The page must end on the applied
+    # config, not on that answer: the step has no mark of a change, and the page says nothing of a draft. (The draft bar
+    # says Applied over the old draft too, and a page that takes the answer for the last word draws the list again only
+    # when the next status comes.)
     late = second_harness(h, "late-pipeline", EMPTY_CONFIG + "Steps:\n  - Filter:\n      Builtin:\n        MinTextLength: 5\n")
     try:
         with late.context() as (ctx, watch):
@@ -2203,7 +2206,8 @@ def check_pipeline_forms(h):
             box.blur()
             poll(lambda: draft_changes(late, ctx), 10)
             row = page.locator(".ui-step-btn").first
-            changed = until(page, "document.querySelector('.ui-step-btn') && /Text length at least 9/.test(document.querySelector('.ui-step-btn').textContent)", 8000)
+            drafted = "/The draft can be used, with a warning/.test(document.getElementById('page').innerText)"  # there is no receiver
+            changed = until(page, "document.querySelector('.ui-step .ui-changed') && /Text length at least 9/.test(document.querySelector('.ui-step-btn').textContent) && " + drafted, 8000)
             stale = ctx.request.get(late.base + "/api/config")
             run_before = late.api(ctx, "/api/status")[1]["run"]["id"]
             holding, held = [True], []
@@ -2237,11 +2241,12 @@ def check_pipeline_forms(h):
                         break
                     page.wait_for_timeout(200)
                 told = told_applied(page)  # an answer let go before that is not the last one: the news still makes the page ask
+                page.wait_for_timeout(1000)  # the reads that were let through are answered: the held one is the last
                 poll(lambda: page.evaluate("true") and held, 15)
                 held_count = len(held)
                 release()
                 page.wait_for_timeout(1000)  # what the page would do with it, it does now
-                ended = until(page, "!document.querySelector('.ui-draftbar') || !/Draft/.test(document.querySelector('.ui-draftbar').textContent)", 15000)
+                ended = until(page, "document.querySelector('.ui-step') && !document.querySelector('.ui-step .ui-changed') && !" + drafted, 15000)
             finally:
                 release()
                 page.unroute_all(behavior="ignoreErrors")
@@ -4668,9 +4673,9 @@ def check_settings(h):
             settled = poll(lambda: "Current:" in page.locator("#set-time").inner_text(), 15)
             h.check(area, "after Apply the page has no draft left and the zone is the running one", draft_changes(other, ctx) == [] and settled, page.locator("#set-time").inner_text()[:80])
             # A read of the config that is answered late, with what was true before the new run started, is not the
-            # page's last word. The Apply button makes the page ask at once; every such read is held here until the
-            # page was told of the new run, as a busy machine holds it, and is then given the answer from before Apply (the draft still there,
-            # the old value running). The page must end on what runs now, with no draft left on it.
+            # page's last word. The Apply button makes the page ask at once; every such read is held here until the page
+            # was told of the new run, as a busy machine holds it, and is then given the answer from before Apply (the
+            # draft still there, the old value running). The page must end on what runs now, with no draft left on it.
             queued = page.get_by_label("Messages queued")
             was = queued.input_value()
             queued.fill("777")
