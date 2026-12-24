@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/WPTK-org/better-acars-processor/v3/data"
@@ -80,6 +81,17 @@ func userAirlineCodes(annotators ...AirlineAnnotator) map[string]string {
 	return codes
 }
 
+// chosenIATA is the IATA codes for which the user chose icao, in order.
+func chosenIATA(codes map[string]string, icao string) (chosen []string) {
+	for iata, choice := range codes {
+		if choice == icao {
+			chosen = append(chosen, iata)
+		}
+	}
+	slices.Sort(chosen)
+	return chosen
+}
+
 // AirlineFields are what a flight number says about its airline.
 type AirlineFields struct {
 	AirlineName      string `ap:"AirlineName"`
@@ -108,10 +120,9 @@ func FlightForms(s *core.Store, flight, tail string, codes map[string]string) (o
 	var a airline
 	if len(prefix) == 3 {
 		a = data.ByICAO[prefix]
-		for iata, icao := range codes {
-			if icao == prefix {
-				a.IATA = iata
-			}
+		// Of several choices the airline's own code, or else the first by letter.
+		if chosen := chosenIATA(codes, prefix); len(chosen) > 0 && !slices.Contains(chosen, a.IATA) {
+			a.IATA = chosen[0]
 		}
 		a.ICAO = prefix
 		if a.name == "" && a.IATA == "" {

@@ -1,6 +1,6 @@
 # gui-check
 
-A browser check of the web interface, and a check of the files copied from the design.
+A browser check of the web interface.
 
 ## check.py
 
@@ -128,8 +128,8 @@ Login and access) in both themes and sizes; the owner's texts (owner names, part
 recording); the digest off with one reason while the database is off; the theme acting at once and staying out of the draft;
 the keyboard walking every control with focus visible; a read-only config and a program that stops answering. A program of
 its own, with a database and a made-up connection string, shows the secret as Set and in no file the page loaded; changing
-the time zone adds one draft change, and after Apply every time follows it; removing the host the page is open on is
-refused with a sentence; the password and the metrics token. On a phone a closed Sections list at the head of the page
+the time zone adds one draft change, and after Apply every time follows it; removing the name the page is open at is
+refused with a sentence, and an address can go; the password and the metrics token. On a phone a closed Sections list at the head of the page
 lists the same groups and a link moves focus to a heading that is in view. The change-password form and the login page carry
 the same hidden user name. A host list changed in another tab shows after a resync in a box nobody touched, and a box with
 unsaved text keeps it and is marked "changed elsewhere", with Load. A 409 readonly answer of the access routes is said in
@@ -206,12 +206,3 @@ with h.visit("settings", "/settings", "settings") as opened:   # every theme and
 ```
 
 Test data stays made up: change `testdata/gui`, never use a real message.
-
-## diffcopy.py
-
-```sh
-python scripts/gui-check/diffcopy.py --mockups PATH_TO_MOCKUPS
-```
-
-Checks that `tokens.css`, `components.css`, `theme.js`, `fonts.css`, the OFL texts, the four fonts and `icons.svg` equal
-the approved mockups, apart from the lines listed in the script. The mockups are not in the repository.

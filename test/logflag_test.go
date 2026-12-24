@@ -2,7 +2,6 @@ package test_test
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,16 +10,13 @@ import (
 // -log sends the log, without escape codes, to a file.
 func TestLogFlag(t *testing.T) {
 	dir := t.TempDir()
-	program := buildProgram(t, dir)
 	config := filepath.Join(dir, "config.yaml")
 	if err := os.WriteFile(config, []byte("ACARSProcessorSettings: {ColorOutput: true, ProfilingPort: -1}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	logFile := filepath.Join(dir, "program.log")
-	cmd := exec.Command(program, "-listen", "off", "-c", config, "-log", logFile)
-	cmd.Dir = dir
-	out, _ := cmd.CombinedOutput()
-	if code := cmd.ProcessState.ExitCode(); code != 78 {
+	code, out := runToEnd(t, dir, nil, "-listen", "off", "-c", config, "-log", logFile)
+	if code != 78 {
 		t.Errorf("exit %d, want 78", code)
 	}
 	logged, err := os.ReadFile(logFile)

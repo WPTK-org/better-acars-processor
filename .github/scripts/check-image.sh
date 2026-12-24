@@ -51,6 +51,9 @@ check() {
   for file in $files; do
     docker exec "$container" test -s "$file" || fail "the program did not write $file"
   done
+  for file in LICENSE THIRD_PARTY_LICENSES.txt THIRD_PARTY_DATA.md; do
+    docker exec "$container" test -r "/usr/share/licenses/better-acars-processor/$file" || fail "the image has no $file"
+  done
 
   docker stop "$container" > /dev/null
   code="$(docker inspect --format '{{.State.ExitCode}}' "$container")"

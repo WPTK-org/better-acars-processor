@@ -32,6 +32,8 @@ func init() {
 // AirframesResult is the part of the decoder's answer that is used.
 type AirframesResult struct {
 	Decoded bool `json:"decoded"`
+	// Why it is not decoded: no part of the decoder knows it, or one failed.
+	Error   string `json:"error"`
 	Decoder struct {
 		Name  string `json:"name"`
 		Level string `json:"decodeLevel"`

@@ -212,10 +212,11 @@ func TestJobPanicEndsTheJob(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(a.e.dir, "config.previous.yaml"), []byte("Steps: []\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	restore := app.SetWriteAtomic(func(string, []byte) error { panic("a made-up failure") })
-	wantStatus(t, a.post("/api/restore", "{}"), http.StatusAccepted)
-	job := a.job()
-	restore()
+	job := func() map[string]any {
+		defer app.SetWriteAtomic(func(string, []byte) error { panic("a made-up failure") })()
+		wantStatus(t, a.post("/api/restore", "{}"), http.StatusAccepted)
+		return a.job()
+	}()
 	if job["state"] != "failed" || job["endedAt"] == nil {
 		t.Fatalf("job = %v", job)
 	}
@@ -306,11 +307,16 @@ func TestJobWaitsForReadersOfTheFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(a.e.dir, "config.previous.yaml"), []byte("Steps: []\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	release := app.HoldConfigFiles()
+	release := sync.OnceFunc(app.HoldConfigFiles())
+	defer release()
 	wantStatus(t, a.post("/api/restore", "{}"), http.StatusAccepted)
-	time.Sleep(200 * time.Millisecond)
 	// Not the status: it reads the files too, and waits behind the job.
-	if job := a.e.host.JobNow(); job == nil || job.Stage != 2 || job.State != "running" {
+	waitFor(t, "the job to reach the files", func() bool {
+		job := a.e.host.JobNow()
+		return job != nil && job.Stage >= 2
+	})
+	time.Sleep(200 * time.Millisecond) // time in which it must not get further
+	if job := a.e.host.JobNow(); job.Stage != 2 || job.State != "running" {
 		t.Errorf("job = %+v", job)
 	}
 	release()
@@ -377,6 +383,7 @@ func TestConfigReplaceFailureWords(t *testing.T) {
 		{"no right to write", &os.PathError{Op: "rename", Path: "a", Err: os.ErrPermission}, "cannot be written", ""},
 		{"no right to write, off Windows it is never an open file", &os.PathError{Op: "rename", Path: "a", Err: os.ErrPermission}, "", "may be open in another program"},
 		{"a symbolic link", errors.Join(errors.New("x"), core.ErrSymbolicLink), "symbolic link", ""},
+		{"something else", &os.LinkError{Op: "rename", Old: "a/folder", New: "b/folder", Err: syscall.EIO}, syscall.EIO.Error(), "folder"},
 		{"another program", errors.New("The process cannot access the file because it is being used by another process."), "another program has it open", ""},
 	} {
 		for _, kind := range []string{"apply", "restore"} {
@@ -502,10 +509,15 @@ func TestConfigReplaceAccessDeniedOnWindows(t *testing.T) {
 func TestApplyPanicReleasesLocks(t *testing.T) {
 	a := newApplyEnv(t, applyConfig)
 	a.ok(setDebug)
+	run := a.runID()
 	t.Cleanup(app.SetRemoveFile(func(string) error { panic("made-up failure") }))
 	wantStatus(t, a.apply(""), http.StatusAccepted)
 	if job := a.job(); job["state"] != "failed" {
 		t.Fatalf("job = %v", job)
+	}
+	// It came between the two: the file is the new one, and the run the old one's.
+	if a.config() == applyConfig || a.runID() != run {
+		t.Errorf("run %d after %d, and the config is\n%s", a.runID(), run, a.config())
 	}
 	restore := app.SetRemoveFile(func(string) error { return nil })
 	defer restore()

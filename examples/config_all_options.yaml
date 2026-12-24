@@ -12,7 +12,7 @@ ACARSProcessorSettings:
         Enabled: false
         # Type of database to use
         Type: sqlite
-        # Connection string (if using an external database)
+        # Connection string (if using an external database). Make the database with CREATE DATABASE ... CHARACTER SET utf8mb4: in one with latin1, a message with another character is not saved.
         ConnectionString: user:pass@tcp(127.0.0.1:3306)/dbname?charset=utf8mb4&parseTime=True&loc=Local
         # How many days processed messages are kept. Unset or 0 keeps a database on disk for ever and one in memory for 1 day. Unprocessed messages, and the newest ones PreviousMessageSimilarity looks back at, are never deleted by age. With the database off, only those newest ones are kept.
         RetentionDays: 0
@@ -106,6 +106,7 @@ ACARSProcessorSettings:
                 - ACARSMessage.Model.DeletedAt.Valid
                 - ACARSMessage.Model.ID
                 - ACARSMessage.More
+                - ACARSMessage.NoiseLevel
                 - ACARSMessage.Partial
                 - ACARSMessage.Processed
                 - ACARSMessage.SignaldBm
@@ -144,6 +145,7 @@ ACARSProcessorSettings:
                 - ACARSProcessor.MessageNumber
                 - ACARSProcessor.MessageText
                 - ACARSProcessor.Mode
+                - ACARSProcessor.NoiseLevel
                 - ACARSProcessor.OutsideAirTemperatureC
                 - ACARSProcessor.Partial
                 - ACARSProcessor.PhotosLink
@@ -326,12 +328,11 @@ Steps:
             # because of an error or because the message lacks the data (such as a
             # distance). By default the message is not filtered.
             FilterOnFailure: false
-            # Inverse logic (for example, Inverse: true, HasText: true means messages with text are FILTERED).
+            # Inverse logic (for example, Invert: true, HasText: true means messages with text are FILTERED).
             # It does not apply to an option that cannot be checked.
             Invert: false
             # Turn the result of all the options together around: filter the message only if it would otherwise have passed. Unlike Invert, which turns each option around on its own. If an option cannot be checked and none of the others filters, FilterOnFailure decides.
             InvertResult: false
-            # Generic Filters
             # Only process messages with text included (false: only messages without text).
             HasText: false
             # Only process messages whose text has at least this many characters (0: off).
@@ -393,7 +394,7 @@ Steps:
             ASSStatus: anything
             # Only process messages with a signal level of at least this. The level is in
             # decibels relative to the decoder's own reference (not dBm), so it is not
-            # comparable between ACARS and VDLM2. A level of 0 counts as not reported.
+            # comparable between ACARS and VDLM2. A level of 0 is one like any other.
             AboveSignaldB: -20
             # Only process messages with a signal level of at most this (same unit as
             # AboveSignaldB).
@@ -443,7 +444,7 @@ Steps:
             DictionaryPhraseLengthMinimum: 5
             # Only process messages that have common freetext terms in them. This also looks for messages that start with DISP since just containing DISP is not effective for fiding non-automated messages.
             FreetextTermPresent: false
-            # Filter a message whose text is at least this similar (ex: 0.8 for 80 percent) to one of the newest MaximumLookBehind processed messages.
+            # Filter a message whose text is at least this similar (ex: 0.8 for 80 percent) to one of the newest MaximumLookBehind processed messages (1000 when unset). With DontFilterIfLonger, a message that is longer than the one it resembles passes.
             PreviousMessageSimilarity:
                 Similarity: 0.9
                 MaximumLookBehind: 100
@@ -469,7 +470,7 @@ Steps:
             RequireAllTerms:
                 - LAV
                 - COFFEE
-            # Require at least a certain number of these terms to be present or else filter the message.
+            # Require at least Count of these Terms to be present or else filter the message.
             RequireTerms:
                 Count: 1
                 Terms:
@@ -566,7 +567,7 @@ Steps:
                 SubjectTokenFile: ""
             # API key, if the service wants one.
             APIKey: ""
-            # A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
+            # A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder, which must then be on this machine, not on a network share.
             APIKeyFile: ""
             # Settings of Provider azure.
             Azure:
@@ -658,7 +659,7 @@ Steps:
         Unless: null
         # When the step's filters keep a message with every option checked, do not run the filters of later steps on it. Their SelectedFields still apply.
         SkipRemainingFilters: false
-        # Remove all but these fields for this filter step. You can have a filter step that only selects fields.
+        # Remove all but these fields from the message. Later steps get only these; the filters of this step see them all. You can have a filter step that only selects fields.
         SelectedFields: []
       # Add annotations from one or more annotators in this step
       Annotate:
@@ -1148,7 +1149,7 @@ Steps:
                 SubjectTokenFile: ""
             # API key, if the service wants one.
             APIKey: ""
-            # A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
+            # A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder, which must then be on this machine, not on a network share.
             APIKeyFile: ""
             # Settings of Provider azure.
             Azure:
@@ -1358,7 +1359,7 @@ Steps:
             Delay: 0s
             # Where to send each message as the decoder wrote it, as host:port. The whole line is sent: SelectedFields and annotations do not apply to it. The line is saved with each message in the database, for one that is sent later; a message saved without it is not forwarded and counts as a failed send. Feeding a community service such as Airframes (https://airframes.io) needs your own station ident, set in your decoder.
             Address: feed.example.com:5550
-            # tcp or udp
+            # tcp or udp. Neither confirms that a line arrived. Over tcp, a host that vanishes is noticed when the system gives up on it, which can take 15 minutes; the lines sent until then are lost.
             Protocol: tcp
             # Added to each forwarded message, under app.forwarded_by (vdl2.app for VDLM2). A message that already lists it is not forwarded, which stops loops between instances that feed each other directly: give them the same one. acars_router (0.3.0) removes the mark, so do not forward to a router this program also reads from.
             InstanceID: better-acars-processor
@@ -1402,7 +1403,7 @@ Steps:
             Username: ""
             # Password that goes with Username. MQTT 3.1.1 has no password without one.
             Password: ""
-            # The client ID to connect with. Unset makes a new one at each start.
+            # The client ID to connect with. Unset makes a new one at each start. A broker allows one connection for each ID, so give another MQTT receiver on the same broker one of its own, unless its settings are all the same.
             ClientID: ""
             # Messages are published as JSON to <TopicPrefix>/message, and <TopicPrefix>/status holds online or offline.
             TopicPrefix: better-acars-processor
@@ -1466,7 +1467,7 @@ Steps:
             DisableNotification: false
             # Go template for the message. Insert fields like this: `{{ index . "ACARSProcessor.TailCode" }}`. Unset sends the tail code and the text.
             MessageGoTemplate: <b>{{ index . "ACARSProcessor.TailCode" }}</b> {{ index . "ACARSProcessor.MessageText" }}
-        # Generic webhook receiver. Please read README for how to use custom payloads.
+        # Generic webhook receiver. docs/webhook-recipes.md shows how to use custom payloads.
         Webhook:
             # Set when anyone can read what this receiver is sent, such as a public channel or account. The program then does not start unless AllowUnredactedPublic is set too.
             Public: false

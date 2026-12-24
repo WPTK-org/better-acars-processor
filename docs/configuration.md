@@ -207,12 +207,14 @@ default because it keeps the **unredacted** text of every message: see
 [legal.md](legal.md) before turning it on. Redaction does not apply to it.
 
 The lines are kept in the `recording` folder beside the config file, in pairs of
-files that close at 8 MiB (or a quarter of the cap, when that is smaller). When
-the cap is reached the oldest pair is deleted. The folder is private to the
-program's account (mode `0700`, or an access list on Windows). Recording stops,
-and the page says why, when the folder or the disk cannot be written or less than
-1 GiB is free, and it tries again every 10 seconds. A dry run and standard input
-are not recorded.
+files that close at 8 MiB (or a quarter of the cap, when that is smaller). A small
+file beside a closed pair holds its number of lines, so that a start need not read
+the whole recording. When the cap is reached the oldest pair is deleted. One that cannot be deleted is left,
+and the next one goes instead. The folder is private to the program's account
+(mode `0700`, or an access list on Windows). Recording stops, and the page says
+why, when the folder or the disk cannot be written, when less than 1 GiB is free,
+or when files that cannot be deleted keep it above the cap. It tries again every
+10 seconds. A dry run and standard input are not recorded.
 
 A replay runs the lines of the recording through the running config and the
 draft and compares the two. Each runs in a sandboxed child process of the
@@ -221,8 +223,16 @@ model, and refuses the connections the program itself makes. Annotators do not
 run. Where an annotator's options have not changed since a line was recorded, the
 replay uses what the annotator added then; where they have, the annotator is
 skipped, so a filter that depends on it, such as a distance check, is shown as
-not checked. While the draft differs from the running config, the Messages page
-shows what the draft would do to each recent message.
+not checked. So is `MaxAgeSeconds`: the recording does not hold when a line was
+received, so how old a message was then is not known. The replay lets such a
+message pass as if it was new enough, whatever `FilterOnFailure` says, and in
+`Unless` it keeps it.
+
+While the draft differs from the running config, the Messages page shows what the
+draft would do to the recent messages. This preview is made after each change of
+the draft and covers the messages received until then. The page says when that was.
+Its check of `MaxAgeSeconds` goes by when a message was received, and leaves out the
+time the message then waited for the steps before the filter.
 
 ### Set at start
 
@@ -280,7 +290,9 @@ On Linux and macOS a `SIGHUP` makes the program read the config file again and
 restart on it, as **Load the file on disk** does; it no longer ends the
 program. Messages that are waiting out a send delay are dropped by that restart,
 and with the database off those that wait for their turn, since nobody is there
-to be asked.
+to be asked. A `SIGHUP` that comes during a job of the interface or a replay is
+not kept for later: the log says `not reloaded: busy`, and it has to be sent
+again.
 
 ## Secrets
 
@@ -477,7 +489,8 @@ Steps:
 and polygons. It reads the position in the message, unless a ground station sent
 it, or else the one an ADS-B annotator in an earlier step added. `SelectedFields`
 on a source or filter does not hide either from it; on the annotator, keep the
-position fields. A polygon's edges go the short way round the world.
+position fields. A polygon's edges go the short way round the world. One that goes
+round a pole is refused: use a circle there.
 
 ```yaml
 Steps:

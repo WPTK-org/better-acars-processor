@@ -53,7 +53,7 @@ type Record struct {
 	Change string     `json:"change,omitempty"`
 }
 
-// DraftSide is how a draft config handled a message.
+// DraftSide is how a draft config handled a message, or how any config did.
 type DraftSide struct {
 	Outcome core.Outcome    `json:"outcome"`
 	Trace   []core.TraceRow `json:"trace"`
@@ -66,19 +66,25 @@ const (
 	ChangeNoLonger = "nolonger"
 )
 
-// sends tells whether a message that ended as state goes to a receiver, or
-// would have: it got past every filter.
-func sends(state string) bool {
-	switch state {
+// sends tells whether a message goes to a receiver, or would have: it got past
+// every filter. So did one that the public kill switch stopped at the receiver, or
+// that the receiver left out: the helper calls no receiver and says of such a
+// message that it would be sent.
+func (d DraftSide) sends() bool {
+	switch d.Outcome.State {
 	case core.StateSent, core.StateFailed, core.StateHeld, core.StateWaiting, core.StateWouldSend:
 		return true
+	case core.StateFinished:
+		return slices.ContainsFunc(d.Trace, func(r core.TraceRow) bool {
+			return r.Kind == core.KindSend && (r.Result == core.ResultKilled || r.Result == core.ResultSkipped)
+		})
 	}
 	return false
 }
 
-// changeOf says what the draft changes of a message that ended as running.
-func changeOf(running, draft core.Outcome) string {
-	switch was, is := sends(running.State), sends(draft.State); {
+// changeOf says what the draft changes of a message, from what each side did.
+func changeOf(running, draft DraftSide) string {
+	switch was, is := running.sends(), draft.sends(); {
 	case is && !was:
 		return ChangeNewly
 	case was && !is:
@@ -136,7 +142,7 @@ func (s *RecordStore) SetPreview(sides map[int64]DraftSide) {
 // is held, and the stored record is not changed.
 func (s *RecordStore) withPreview(rec Record) Record {
 	if side, ok := s.previewSides[rec.Seq]; ok && rec.Seq != 0 {
-		rec.Draft, rec.Change = &side, changeOf(rec.Outcome, side.Outcome)
+		rec.Draft, rec.Change = &side, changeOf(DraftSide{rec.Outcome, rec.Trace}, side)
 	}
 	return rec
 }

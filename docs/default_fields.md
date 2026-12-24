@@ -47,6 +47,7 @@
 - ACARSMessage.Model.DeletedAt.Valid
 - ACARSMessage.Model.ID
 - ACARSMessage.More
+- ACARSMessage.NoiseLevel (dB, relative to the decoder's reference)
 - ACARSMessage.Partial
 - ACARSMessage.Processed
 - ACARSMessage.SignaldBm (dB, relative to the decoder's reference)
@@ -85,6 +86,7 @@
 - ACARSProcessor.MessageNumber
 - ACARSProcessor.MessageText
 - ACARSProcessor.Mode
+- ACARSProcessor.NoiseLevel (dB, relative to the decoder's reference)
 - ACARSProcessor.OutsideAirTemperatureC
 - ACARSProcessor.Partial
 - ACARSProcessor.PhotosLink

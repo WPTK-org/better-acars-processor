@@ -25,15 +25,23 @@ import (
 	"go.uber.org/goleak"
 )
 
+// newHost is a Host that is closed at the end of the test. One that is not stays
+// on the process's list, and each later change of a source starts a goroutine of it.
+func newHost(t *testing.T, options app.HostOptions) *app.Host {
+	t.Helper()
+	host := app.NewHost(options)
+	t.Cleanup(host.Close)
+	return host
+}
+
 // servedHost starts a Host's web server on a port the system gives, and closes
 // it at the end of the test.
 func servedHost(t *testing.T, interactive bool) *app.Host {
 	t.Helper()
-	host := app.NewHost(app.HostOptions{Listen: "127.0.0.1:0", Interactive: interactive, ConfigDir: t.TempDir()})
+	host := newHost(t, app.HostOptions{Listen: "127.0.0.1:0", Interactive: interactive, ConfigDir: t.TempDir()})
 	if err := host.Serve(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(host.Close)
 	return host
 }
 

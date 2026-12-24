@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 
@@ -59,6 +61,9 @@ type configFiles struct {
 	// stamp is what the draft file was when the program last read or wrote it, to
 	// see that it was changed from outside.
 	stamp fileStamp
+	// changed is that load found another draft than was known, and no page has
+	// been told yet.
+	changed bool
 	// view is the last view built of the draft, for the key viewKey.
 	view    *DraftView
 	viewKey string
@@ -120,15 +125,16 @@ func (f *configFiles) draftState() string {
 // program does not read is left alone: it is not written over, and ops are
 // refused until it is removed. A draft that is the running config, comments
 // included, is not a draft; its file is removed by the next write, not here.
-// It reports whether what is known of the draft is not what it was.
-func (h *Host) load(running []byte, gen uint64) (changed bool) {
+// When what is known of the draft is not what it was, f.changed keeps that for
+// noticeDraft, whichever route looked first.
+func (h *Host) load(running []byte, gen uint64) {
 	f := &h.files
 	if f.loaded && f.gen == gen && stampOf(h.draftPath()) == f.stamp {
-		return false
+		return
 	}
 	// What is read for the first time is not a change: the page asks for it.
 	first, was := !f.loaded, f.draftState()
-	defer func() { changed = !first && f.draftState() != was }()
+	defer func() { f.changed = f.changed || !first && f.draftState() != was }()
 	f.loaded, f.gen, f.data, f.table = true, gen, nil, nil
 	f.refuse("", false)
 	path := h.draftPath()
@@ -163,7 +169,6 @@ func (h *Host) load(running []byte, gen uint64) (changed bool) {
 	if info, err := file.Stat(); err == nil {
 		f.savedAt = info.ModTime()
 	}
-	return false
 }
 
 // ViewYAML is the YAML of each step of a config.
@@ -243,12 +248,13 @@ func (h *Host) currentDraft() *DraftView {
 // draft event if what is known of it changed. The caller holds f.mu.
 func (h *Host) noticeDraft() *DraftView {
 	running, _, gen := h.runningConfig()
-	changed := h.load(running, gen)
+	h.load(running, gen)
 	var view *DraftView
 	if h.files.data != nil {
 		view = h.draftView(running, gen)
 	}
-	if changed {
+	if h.files.changed {
+		h.files.changed = false
 		h.publishDraft(view)
 	}
 	return view
@@ -268,33 +274,77 @@ func (h *Host) watchDraft() {
 // digits CreateTemp puts in place of the star.
 var probeName = regexp.MustCompile(`^` + regexp.QuoteMeta(config.ProbePrefix) + `[0-9]+$`)
 
-// probeStale is how old a probe file is before another probe takes it away: a
-// probe lasts a moment, so a file that is older was left by a crash.
-const probeStale = time.Minute
+// writeName is the name of the file that core.Prepare writes beside the one it is
+// to replace, whose name is the first group.
+var writeName = regexp.MustCompile(`^\.(.+)\.[0-9]+\.tmp$`)
 
-// sweepProbes removes the probe files a crash left in the config folder: regular
-// files only, named exactly as a probe names them, and untouched for olderThan.
-// Nothing in a folder below it, nothing else, and no link is followed.
-func sweepProbes(dir string, olderThan time.Duration) {
+// leftover tells the name of a file that lasts a moment: a probe's, or that of a
+// write of one of the program's own files, which holds what that file does. ofConfig
+// is that the file is config.yaml or config.previous.yaml.
+func leftover(name string) (ok, ofConfig bool) {
+	if probeName.MatchString(name) {
+		return true, false
+	}
+	m := writeName.FindStringSubmatch(name)
+	if m == nil {
+		return false, false
+	}
+	ofConfig = m[1] == filepath.Base(core.ConfigFilePath) || m[1] == filepath.Base(configSibling(core.ConfigFilePath, "previous"))
+	return ofConfig || slices.Contains([]string{
+		filepath.Base(configSibling(core.ConfigFilePath, "draft")), authFileName, setupCodeFileName, core.SignInFile,
+	}, m[1]), ofConfig
+}
+
+// replaceWasCut tells whether the config files may be as a replace of both that
+// was cut short leaves them. A Restore renames config.previous.yaml and then
+// config.yaml. Between the two, and until the first is put back when the second
+// fails, both hold the config that ran (or there is no config.yaml, if it had been
+// removed), and the one to be brought back is in the hidden file of its write only.
+// The next Apply makes the two differ.
+//
+// It reads without diskLock, which who asks may hold, and tells yes of a file that
+// cannot be read. On Windows a rename that meets one of these reads is tried again.
+func replaceWasCut() bool {
+	current, existed, err := readConfigFile(core.ConfigFilePath)
+	if err != nil || !existed {
+		return true
+	}
+	previous, existed, err := readConfigFile(configSibling(core.ConfigFilePath, "previous"))
+	return err != nil || existed && bytes.Equal(current, previous)
+}
+
+// leftoverStale is how old such a file is before it is taken away: one that is
+// older was left by a crash or a power cut.
+const leftoverStale = time.Minute
+
+// sweepLeftovers removes what a crash left in the config folder: regular files
+// only, named exactly as leftover knows them, and untouched for olderThan.
+// Nothing in a folder below it, nothing else, and no link is followed. What may be
+// the only copy of a config stays.
+func sweepLeftovers(dir string, olderThan time.Duration) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
+	onlyCopy := sync.OnceValue(replaceWasCut)
 	for _, entry := range entries {
-		if !probeName.MatchString(entry.Name()) {
+		ok, ofConfig := leftover(entry.Name())
+		if !ok {
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())
-		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && time.Since(info.ModTime()) >= olderThan {
-			_ = os.Remove(path)
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || time.Since(info.ModTime()) < olderThan || ofConfig && onlyCopy() {
+			continue
 		}
+		_ = os.Remove(path)
 	}
 }
 
 // writeProbe makes and removes a file in dir, to see whether the folder can be
 // written. It first takes away what an earlier probe left. A test replaces it.
 var writeProbe = func(dir string) error {
-	sweepProbes(dir, probeStale)
+	sweepLeftovers(dir, leftoverStale)
 	f, err := os.CreateTemp(dir, config.ProbePrefix+"*")
 	if err != nil {
 		return err

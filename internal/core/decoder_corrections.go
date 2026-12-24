@@ -73,6 +73,22 @@ var airframesCorrections = map[string]func(text string, r *AirframesResult){
 	},
 }
 
+// unwrap makes the decoder's name that of the part which read the message, and
+// returns the text that part was given. One behind a message number and flight, or
+// behind the mark of a ground system, is read by another part, which puts its own
+// name in front.
+func (r *AirframesResult) unwrap(text string) string {
+	for {
+		if name, ok := strings.CutPrefix(r.Decoder.Name, "c-band-"); ok && len(text) >= 10 {
+			r.Decoder.Name, text = name, text[10:]
+		} else if name, ok := strings.CutPrefix(r.Decoder.Name, "libacars-"); ok && len(text) >= 5 {
+			r.Decoder.Name, text = name, strings.ReplaceAll(text, text[:5], "")
+		} else {
+			return text
+		}
+	}
+}
+
 // Positions as degrees, minutes and tenths of a minute without a point, which
 // are read as thousandths of a degree.
 const minutesPosition = `([NS])(\d{2})(\d{3}) ?([EW])([ \d]\d{2})(\d{3})`

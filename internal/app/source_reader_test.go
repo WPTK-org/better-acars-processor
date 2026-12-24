@@ -130,8 +130,7 @@ func TestTCPReaderRetriesFailedDial(t *testing.T) {
 	}
 }
 
-// Cancelling must not wait for a dial that hangs, and every socket is dialled
-// with a timeout and keepalive (B45).
+// Every socket is dialled with a timeout and keepalive (B45).
 func TestDialerHasTimeoutAndKeepalive(t *testing.T) {
 	if core.Dialer.Timeout != 10*time.Second || core.Dialer.KeepAlive <= 0 {
 		t.Errorf("dialer = %+v", core.Dialer)

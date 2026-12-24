@@ -200,6 +200,6 @@ the login where it cannot be made private, and a network share that answers
 
 If you already use [WinSW](https://github.com/winsw/winsw), it can run the
 program as any other console program: give it the full path of the `.exe`, `-c`
-with the full path of the config, and a stop timeout of 30 seconds. It is not
+with the full path of the config, and a stop timeout of 120 seconds. It is not
 needed, and problems with it belong to WinSW. Lock the folder that holds it
 and the program as in step 3.

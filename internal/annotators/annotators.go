@@ -2,6 +2,7 @@ package annotators
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -154,7 +155,11 @@ func annotateWith(modules []core.Annotator, s *core.Store, m core.APMessage, row
 		var failure string
 		if err != nil {
 			failure = core.CleanRemoteText(err.Error())
-			log.Warn(core.Attention("%s: %s", a.Name(), failure))
+			level := log.WarnLevel
+			if errors.Is(err, errNoListYet) {
+				level = log.DebugLevel
+			}
+			log.StandardLogger().Log(level, core.Attention("%s: %s", a.Name(), failure))
 		}
 		m = core.MergeAPMessages(m, nm)
 		if rows != nil {
@@ -218,7 +223,7 @@ func addedRow(module string, began time.Time, have map[string]any, m core.APMess
 type AnnotateStep struct {
 	// Look up geolocation, including distance from a reference point to aircraft, from a tar1090 instance (which can be self-hosted)
 	Tar1090 Tar1090Annotator
-	// 	// Look up geolocation, including distance from a reference point to aircraft, from ADSB-Exchange
+	// Look up geolocation, including distance from a reference point to aircraft, from ADSB-Exchange
 	ADSB ADSBExchangeAnnotator
 	// Look up the aircraft in your tar1090 and in free ADS-B services, in the order you list them.
 	ADSBProviders ADSBProvidersAnnotator

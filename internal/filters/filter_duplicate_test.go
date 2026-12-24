@@ -1,6 +1,7 @@
 package filters_test
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -133,6 +134,45 @@ func TestMaxAge(t *testing.T) {
 		"no timestamp":         {Filter: f, M: core.APMessage{}, Want: false},
 		"no timestamp, strict": {Filter: strict, M: core.APMessage{}, Want: true},
 	})
+}
+
+// In a replay of the recording nothing says when a message was received. Its age then
+// neither drops it nor keeps the exception from keeping it, whatever the options say,
+// and the row says that it was not checked.
+func TestMaxAgeWhenItIsNotKnown(t *testing.T) {
+	core.AgeUnknown = true
+	defer func() { core.AgeUnknown = false }()
+	m := core.APMessage{core.ACARSProcessorPrefix + "UnixTimestamp": time.Now().Unix(), core.ACARSProcessorPrefix + "MessageText": "MADE UP"}
+	age, long := filters.BuiltinFilter{MaxAgeSeconds: 60}, filters.BuiltinFilter{MinTextLength: 100}
+	with := func(f filters.BuiltinFilter, change func(*filters.BuiltinFilter)) filters.BuiltinFilter {
+		change(&f)
+		return f
+	}
+	strict := func(f *filters.BuiltinFilter) { f.FilterOnFailure = true }
+	for name, c := range map[string]struct {
+		step                         filters.FilterStep
+		filtered, unchecked, rescued bool
+	}{
+		"alone":                            {filters.FilterStep{Builtin: age}, false, true, false},
+		"strict":                           {filters.FilterStep{Builtin: with(age, strict)}, false, true, false},
+		"strict and inverted":              {filters.FilterStep{Builtin: with(age, func(f *filters.BuiltinFilter) { f.FilterOnFailure, f.Invert = true, true })}, false, true, false},
+		"strict, the result inverted":      {filters.FilterStep{Builtin: with(age, func(f *filters.BuiltinFilter) { f.FilterOnFailure, f.InvertResult = true, true })}, false, true, false},
+		"with one that drops it":           {filters.FilterStep{Builtin: with(age, func(f *filters.BuiltinFilter) { f.MinTextLength = 100 })}, true, false, false},
+		"as the exception":                 {filters.FilterStep{Builtin: long, Unless: &age}, false, true, true},
+		"an exception with one it has":     {filters.FilterStep{Builtin: long, Unless: new(with(age, func(f *filters.BuiltinFilter) { f.MinTextLength = 3 }))}, false, true, true},
+		"an exception with one it has not": {filters.FilterStep{Builtin: long, Unless: new(with(age, func(f *filters.BuiltinFilter) { f.MinTextLength = 100 }))}, true, false, false},
+		"an exception that is not asked":   {filters.FilterStep{Builtin: filters.BuiltinFilter{MinTextLength: 3}, Unless: &age}, false, false, false},
+	} {
+		var rows []core.TraceRow
+		_, filtered, sure, err := c.step.RunTraced(nil, maps.Clone(m), core.Sighting{}, &rows)
+		if err != nil || filtered != c.filtered || len(rows) != 1 || rows[0].Unchecked != c.unchecked || rows[0].Rescued != c.rescued {
+			t.Errorf("%s: filtered %v, rows %+v, %v", name, filtered, rows, err)
+		}
+		// SkipRemainingFilters goes by this, as in a live run, which knows the age.
+		if want := !c.filtered && !c.rescued; sure != want {
+			t.Errorf("%s: sure is %v, want %v", name, sure, want)
+		}
+	}
 }
 
 func TestNegativeWindowsAreRejected(t *testing.T) {

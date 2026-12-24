@@ -309,6 +309,6 @@ type ReceiverStep struct {
 	NewRelic NewRelicReceiver
 	// Post messages in a Telegram chat through a bot.
 	Telegram TelegramReceiver
-	// Generic webhook receiver. Please read README for how to use custom payloads.
+	// Generic webhook receiver. docs/webhook-recipes.md shows how to use custom payloads.
 	Webhook WebHookReceiver
 }

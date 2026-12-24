@@ -1,6 +1,7 @@
 package filters_test
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -34,6 +35,25 @@ func TestImpossibleFilterSettings(t *testing.T) {
 		_, err := config.LoadConfig()
 		if err == nil || !strings.Contains(err.Error(), "step 1: ") || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: error = %v, want %q", builtin, err, want)
+		}
+	}
+}
+
+// More seconds than a duration holds came round to a time in the past, so
+// MaxAgeSeconds dropped every message, new ones too.
+func TestSecondsThatAreTooMany(t *testing.T) {
+	if strconv.IntSize < 64 {
+		t.Skip("the setting cannot hold so many")
+	}
+	tooMany := int64(10_000_000_000)
+	problems := filters.CheckFilter(filters.BuiltinFilter{MaxAgeSeconds: int(tooMany), DuplicateWindowSeconds: int(tooMany)})
+	problems = append(problems, filters.CooldownFilter{Seconds: int(tooMany)}.Info().Problems...)
+	if len(problems) != 3 {
+		t.Errorf("problems %v, want three", problems)
+	}
+	for _, problem := range problems {
+		if !strings.Contains(problem.Error(), "10000000000 is above 2147483647") {
+			t.Error(problem)
 		}
 	}
 }

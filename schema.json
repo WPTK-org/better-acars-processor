@@ -71,6 +71,7 @@
               "ACARSMessage.Model.DeletedAt.Valid",
               "ACARSMessage.Model.ID",
               "ACARSMessage.More",
+              "ACARSMessage.NoiseLevel",
               "ACARSMessage.Partial",
               "ACARSMessage.Processed",
               "ACARSMessage.SignaldBm",
@@ -109,6 +110,7 @@
               "ACARSProcessor.MessageNumber",
               "ACARSProcessor.MessageText",
               "ACARSProcessor.Mode",
+              "ACARSProcessor.NoiseLevel",
               "ACARSProcessor.OutsideAirTemperatureC",
               "ACARSProcessor.Partial",
               "ACARSProcessor.PhotosLink",
@@ -191,7 +193,7 @@
         },
         "ConnectionString": {
           "type": "string",
-          "description": "Connection string (if using an external database)",
+          "description": "Connection string (if using an external database). Make the database with CREATE DATABASE ... CHARACTER SET utf8mb4: in one with latin1, a message with another character is not saved.",
           "examples": [
             "user:pass@tcp(127.0.0.1:3306)/dbname?charset=utf8mb4\u0026parseTime=True\u0026loc=Local"
           ],
@@ -846,7 +848,7 @@
         },
         "ADSB": {
           "$ref": "#/$defs/ADSBExchangeAnnotator",
-          "description": "// Look up geolocation, including distance from a reference point to aircraft, from ADSB-Exchange"
+          "description": "Look up geolocation, including distance from a reference point to aircraft, from ADSB-Exchange"
         },
         "ADSBProviders": {
           "$ref": "#/$defs/ADSBProvidersAnnotator",
@@ -1066,7 +1068,7 @@
         },
         "Invert": {
           "type": "boolean",
-          "description": "Inverse logic (for example, Inverse: true, HasText: true means messages with text are FILTERED).\nIt does not apply to an option that cannot be checked."
+          "description": "Inverse logic (for example, Invert: true, HasText: true means messages with text are FILTERED).\nIt does not apply to an option that cannot be checked."
         },
         "InvertResult": {
           "type": "boolean",
@@ -1074,7 +1076,7 @@
         },
         "HasText": {
           "type": "boolean",
-          "description": "Generic Filters\n\nOnly process messages with text included (false: only messages without text)."
+          "description": "Only process messages with text included (false: only messages without text)."
         },
         "MinTextLength": {
           "type": "integer",
@@ -1188,7 +1190,7 @@
         },
         "AboveSignaldB": {
           "type": "number",
-          "description": "Only process messages with a signal level of at least this. The level is in\ndecibels relative to the decoder's own reference (not dBm), so it is not\ncomparable between ACARS and VDLM2. A level of 0 counts as not reported."
+          "description": "Only process messages with a signal level of at least this. The level is in\ndecibels relative to the decoder's own reference (not dBm), so it is not\ncomparable between ACARS and VDLM2. A level of 0 is one like any other."
         },
         "BelowSignaldB": {
           "type": "number",
@@ -1306,7 +1308,7 @@
           },
           "additionalProperties": false,
           "type": "object",
-          "description": "Filter a message whose text is at least this similar (ex: 0.8 for 80 percent) to one of the newest MaximumLookBehind processed messages."
+          "description": "Filter a message whose text is at least this similar (ex: 0.8 for 80 percent) to one of the newest MaximumLookBehind processed messages (1000 when unset). With DontFilterIfLonger, a message that is longer than the one it resembles passes."
         },
         "WordAlerts": {
           "items": {
@@ -1345,7 +1347,7 @@
           },
           "additionalProperties": false,
           "type": "object",
-          "description": "Require at least a certain number of these terms to be present or else filter the message."
+          "description": "Require at least Count of these Terms to be present or else filter the message."
         },
         "RequireAllRegexMatches": {
           "items": {
@@ -1613,6 +1615,7 @@
               "ACARSMessage.Model.DeletedAt.Valid",
               "ACARSMessage.Model.ID",
               "ACARSMessage.More",
+              "ACARSMessage.NoiseLevel",
               "ACARSMessage.Partial",
               "ACARSMessage.Processed",
               "ACARSMessage.SignaldBm",
@@ -2052,6 +2055,7 @@
             "ACARSMessage.Model.DeletedAt.Valid",
             "ACARSMessage.Model.ID",
             "ACARSMessage.More",
+            "ACARSMessage.NoiseLevel",
             "ACARSMessage.Partial",
             "ACARSMessage.Processed",
             "ACARSMessage.SignaldBm",
@@ -2617,7 +2621,7 @@
             "type": "string"
           },
           "type": "array",
-          "description": "Remove all but these fields for this filter step. You can have a filter step that only selects fields."
+          "description": "Remove all but these fields from the message. Later steps get only these; the filters of this step see them all. You can have a filter step that only selects fields."
         }
       },
       "additionalProperties": false,
@@ -2663,7 +2667,7 @@
             "tcp",
             "udp"
           ],
-          "description": "tcp or udp",
+          "description": "tcp or udp. Neither confirms that a line arrived. Over tcp, a host that vanishes is noticed when the system gives up on it, which can take 15 minutes; the lines sent until then are lost.",
           "default": "tcp"
         },
         "InstanceID": {
@@ -3009,7 +3013,7 @@
         },
         "APIKeyFile": {
           "type": "string",
-          "description": "A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.",
+          "description": "A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder, which must then be on this machine, not on a network share.",
           "x-path": true
         },
         "Azure": {
@@ -3298,7 +3302,7 @@
         },
         "APIKeyFile": {
           "type": "string",
-          "description": "A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.",
+          "description": "A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder, which must then be on this machine, not on a network share.",
           "x-path": true
         },
         "Azure": {
@@ -3558,7 +3562,7 @@
         },
         "ClientID": {
           "type": "string",
-          "description": "The client ID to connect with. Unset makes a new one at each start."
+          "description": "The client ID to connect with. Unset makes a new one at each start. A broker allows one connection for each ID, so give another MQTT receiver on the same broker one of its own, unless its settings are all the same."
         },
         "TopicPrefix": {
           "type": "string",
@@ -3622,19 +3626,16 @@
         "ClientID": {
           "type": "string",
           "description": "Get this from your Mastodon server",
-          "default": "Get this from your Mastodon server",
           "x-secret": true
         },
         "ClientSecret": {
           "type": "string",
           "description": "Get this from your Mastodon server",
-          "default": "Get this from your Mastodon server",
           "x-secret": true
         },
         "AccessToken": {
           "type": "string",
           "description": "Get this from your Mastodon server",
-          "default": "Get this from your Mastodon server",
           "x-secret": true
         },
         "Visibility": {
@@ -3825,7 +3826,7 @@
         },
         "Webhook": {
           "$ref": "#/$defs/WebHookReceiver",
-          "description": "Generic webhook receiver. Please read README for how to use custom payloads."
+          "description": "Generic webhook receiver. docs/webhook-recipes.md shows how to use custom payloads."
         }
       },
       "additionalProperties": false,

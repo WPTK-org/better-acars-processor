@@ -73,10 +73,10 @@ func TestWatchlistFromAFile(t *testing.T) {
 // Downloaded once, kept in a file, and read from there when the service is down.
 func TestWatchlistFromAURL(t *testing.T) {
 	f := testutil.NewFakeServer(t)
-	status := http.StatusOK
+	status, list := http.StatusOK, madeWatchlist
 	f.Respond = func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(status)
-		_, _ = w.Write([]byte(madeWatchlist))
+		_, _ = w.Write([]byte(list))
 	}
 	a := annotators.WatchlistAnnotator{URL: f.URL, CacheFile: filepath.Join(t.TempDir(), "cache.csv"), RefreshHours: 1}
 	for name, s := range map[string]*core.Store{"first": core.NewStore(), "after a restart, service down": core.NewStore()} {
@@ -97,6 +97,20 @@ func TestWatchlistFromAURL(t *testing.T) {
 		t.Errorf("stale copy: %v", got)
 	}
 	s.Close()
+
+	// With the service back, the refresh puts the new list in use.
+	status = http.StatusOK
+	list = strings.Replace(madeWatchlist, "Made Up Air", "Made Up Again", 1)
+	if err := os.Chtimes(a.File(), old, old); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"Made Up Air", "Made Up Again"} {
+		s := core.NewStore()
+		if got := watched(t, a, s, "ABC123", "")["WatchlistAnnotator.Operator"]; got != want {
+			t.Errorf("lookup %d after the service is back: %v, want %s", i+1, got, want)
+		}
+		s.Close()
+	}
 }
 
 // A download that was cut off can still be a list. One that has lost many of its
@@ -195,6 +209,25 @@ func TestWatchlistThatCannotBeRead(t *testing.T) {
 	added, err := a.Annotate(s, m)
 	if err == nil || added["WatchlistAnnotator.Hit"] != nil {
 		t.Errorf("%v %v", added, err)
+	}
+}
+
+// A list that cannot be loaded is a warning once for each try, not for each
+// message between two tries. The trace of every message says so.
+func TestMissingWatchlistIsOneWarning(t *testing.T) {
+	s := core.NewStore()
+	defer s.Close()
+	step := annotators.AnnotateStep{Watchlist: annotators.WatchlistAnnotator{Path: filepath.Join(t.TempDir(), "missing.csv")}}
+	logs := testutil.CaptureLogs(t)
+	for range 3 {
+		var rows []core.TraceRow
+		step.AnnotateTraced(s, core.APMessage{core.ACARSProcessorPrefix + "TailCode": "N1"}, &rows)
+		if len(rows) != 1 || rows[0].Result != core.ResultFailed || !strings.Contains(rows[0].Detail, "no watchlist") {
+			t.Errorf("rows %+v", rows)
+		}
+	}
+	if n := strings.Count(logs.String(), "level=warning"); n != 1 {
+		t.Errorf("%d warnings: %s", n, logs)
 	}
 }
 

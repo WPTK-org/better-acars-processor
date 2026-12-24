@@ -47,8 +47,10 @@ func RecordPosition(seen core.Sighting) {
 		return
 	}
 	at := seen.At
-	if at == 0 {
-		at = time.Now().UnixMilli()
+	// One from a decoder whose clock is far ahead would lead the list, and never
+	// be pruned.
+	if now := time.Now(); at == 0 || at > now.AddDate(0, 0, 1).UnixMilli() {
+		at = now.UnixMilli()
 	}
 	// An annotator says where the aircraft is now, which is not where an old
 	// message, from a backlog or tried again, was said from.

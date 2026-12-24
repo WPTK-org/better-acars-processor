@@ -105,13 +105,17 @@ func (a *Auth) serveAccess(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The page that sends this came in by a name. Dropping it from the list
-	// would lock that page out at once when it is the name that is allowed only
-	// by the list. The check reads the list inside the update, so two changes
+	// would lock that page out at once when the name is allowed only by the list.
+	// The check reads the list inside the update, so two changes
 	// at once cannot both pass it.
 	current := NormalizeHost(r.Host)
+	// The session this request was let in with, and whether that was over HTTPS as
+	// the program saw it then.
+	session, signedIn := a.sessionToken(r)
+	wasSecure := a.Secure(r)
 	err = a.updateChecked(func(f *authFile) error {
 		if change.AllowedHosts != nil {
-			if current != "" && slices.Contains(f.AllowedHosts, current) && !slices.Contains(hosts, current) {
+			if current != "" && !allowedAnyway(current) && slices.Contains(f.AllowedHosts, current) && !slices.Contains(hosts, current) {
 				return errRemovesCurrentHost
 			}
 			f.AllowedHosts = hosts
@@ -135,6 +139,11 @@ func (a *Auth) serveAccess(w http.ResponseWriter, r *http.Request) {
 		log.Error(core.Attention("unable to store the access settings in %s: %v", a.path, err))
 		authError(w, http.StatusConflict, "readonly", map[string]any{"reason": "auth.json cannot be written"})
 		return
+	}
+	// Trusting the proxy makes this browser one that came over HTTPS, whose cookie
+	// has another name.
+	if signedIn && !wasSecure && a.Secure(r) {
+		a.setCookie(w, r, session)
 	}
 	view := a.accessView()
 	if token != "" {

@@ -2,6 +2,8 @@ package filters_test
 
 import (
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -80,6 +82,27 @@ func TestGeofenceEnterExit(t *testing.T) {
 	}
 }
 
+// Workers share the memory of a step: an aircraft enters a zone once.
+func TestGeofenceConcurrent(t *testing.T) {
+	f := testutil.Geofence("enter", testutil.TestCircle)
+	if filtered, _, err := f.Filter(nil, testutil.At("N00001", 42, -75)); !filtered || err != nil {
+		t.Fatalf("outside: filtered = %t, %v", filtered, err)
+	}
+	var wg sync.WaitGroup
+	var passed atomic.Int32
+	for range 50 {
+		wg.Go(func() {
+			if filtered, _, err := f.Filter(nil, testutil.At("N00001", 40, -75)); !filtered && err == nil {
+				passed.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if n := passed.Load(); n != 1 {
+		t.Errorf("%d messages passed, want the first one inside", n)
+	}
+}
+
 // A message older than the last one seen for its aircraft moves it nowhere.
 func TestGeofenceOlderMessage(t *testing.T) {
 	f := testutil.Geofence("enter", testutil.TestCircle)
@@ -107,6 +130,11 @@ func TestCheckGeofence(t *testing.T) {
 	if problems := good.Info().Problems; len(problems) != 0 {
 		t.Error(problems)
 	}
+	// It crosses the antimeridian and touches the pole, and goes round nothing.
+	wedge := filters.GeofenceFilter{Zones: []filters.GeofenceZone{{Name: "wedge", Polygon: []string{"70,170", "90,170", "90,-160", "70,-160"}}}}
+	if problems := wedge.Info().Problems; len(problems) != 0 {
+		t.Error(problems)
+	}
 	for name, test := range map[string]struct {
 		f    filters.GeofenceFilter
 		want string
@@ -121,7 +149,10 @@ func TestCheckGeofence(t *testing.T) {
 		"two corners": {filters.GeofenceFilter{Zones: []filters.GeofenceZone{{Name: "a", Polygon: []string{"1,1", "2,2"}}}}, "three"},
 		"half round":  {filters.GeofenceFilter{Zones: []filters.GeofenceZone{{Name: "a", Polygon: []string{"1,-90", "1,90", "-1,0"}}}}, "180"},
 		"all round":   {filters.GeofenceFilter{Zones: []filters.GeofenceZone{{Name: "a", Polygon: []string{"1,-180", "1,180", "-1,0"}}}}, "180"},
-		"bad corner":  {filters.GeofenceFilter{Zones: []filters.GeofenceZone{{Name: "a", Polygon: []string{"1,1", "2,2", "x"}}}}, "LAT,LON"},
+		// It has no inside: one side of it is a pole, and so is the other.
+		"a pole":     {filters.GeofenceFilter{Zones: []filters.GeofenceZone{{Name: "a", Polygon: []string{"80,0", "80,120", "80,-120"}}}}, "round a pole"},
+		"south pole": {filters.GeofenceFilter{Zones: []filters.GeofenceZone{{Name: "a", Polygon: []string{"-80,170", "-70,50", "-75,-60", "-80,-179"}}}}, "round a pole"},
+		"bad corner": {filters.GeofenceFilter{Zones: []filters.GeofenceZone{{Name: "a", Polygon: []string{"1,1", "2,2", "x"}}}}, "LAT,LON"},
 	} {
 		problems := test.f.Info().Problems
 		if len(problems) != 1 || !strings.Contains(problems[0].Error(), test.want) {

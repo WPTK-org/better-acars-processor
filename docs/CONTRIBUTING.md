@@ -60,16 +60,15 @@ hint, or when a label names a setting that does not exist. Add a setting, and
 the test tells you what is missing. The interface says "Ground station" and
 "Aircraft", and never shows an option name of the schema.
 
-[scripts/gui-check](../scripts/gui-check/README.md) holds two tools. `check.py`
+[scripts/gui-check](../scripts/gui-check/README.md) holds `check.py`. It
 builds the program and drives each page in a real browser, in light and dark
 themes at 1280 and 390 pixels wide, with Playwright; it checks the console, the
 contrast, the size of targets and what the page shows, and takes screenshots. They
 go to the folder `--out` names, which must be outside the repository; the ones in
 [docs/img](img/) are copied from there by hand. It runs on
 [testdata/gui](../testdata/gui/) only, whose config and messages are made up.
-`diffcopy.py --mockups PATH` checks that the files copied from the approved
-design have not drifted. Run `check.py` by hand on a pull request
-that changes a page, and on the commit a release is tagged on.
+Run `check.py` by hand on a pull request that changes a page, and on the commit a
+release is tagged on.
 
 Tests that start the program's server must listen on `127.0.0.1:0` and read the
 port back. A fixed port fails when another test run is using it. A test that

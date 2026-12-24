@@ -1,6 +1,9 @@
 package app_test
 
 import (
+	"errors"
+	"fmt"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -9,6 +12,8 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
+
+	"gorm.io/gorm"
 )
 
 func allRows(t *testing.T, table string) []map[string]any {
@@ -117,7 +122,8 @@ func TestSQLiteMigratesV203Database(t *testing.T) {
 	}
 }
 
-// The upgrade keeps the indexes, including the one on the rebuilt table.
+// The upgrade keeps the indexes, including the one on the rebuilt table, and every
+// column has the type it has in a new database.
 func TestSQLiteUpgradeKeepsIndexesAndTypes(t *testing.T) {
 	testutil.OpenDB(t, testutil.CopyFixtureDB(t))
 	if err := app.Migrate(); err != nil {
@@ -130,9 +136,31 @@ func TestSQLiteUpgradeKeepsIndexesAndTypes(t *testing.T) {
 			}
 		}
 	}
-	var schema []string
-	core.DB.Raw("SELECT sql FROM sqlite_master WHERE type = 'table' ORDER BY name").Scan(&schema)
-	t.Log(schema)
+	types := func() map[string]string {
+		var columns []struct{ Name, Type string }
+		if err := core.DB.Raw("SELECT t.name || '.' || c.name AS name, c.type FROM sqlite_master t, pragma_table_info(t.name) c WHERE t.type = 'table'").Scan(&columns).Error; err != nil {
+			t.Fatal(err)
+		}
+		byName := map[string]string{}
+		for _, c := range columns {
+			byName[c.Name] = c.Type
+		}
+		return byName
+	}
+	upgraded := types()
+	testutil.OpenDB(t, filepath.Join(t.TempDir(), "new.db"))
+	if err := app.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	fresh := types()
+	if len(fresh) == 0 {
+		t.Fatal("a new database has no columns")
+	}
+	for column, want := range fresh {
+		if got := upgraded[column]; got != want {
+			t.Errorf("%s has the type %q, in a new database %q", column, got, want)
+		}
+	}
 }
 
 // v2.0.3 stored false and true as 0 and 1. The upgrade converts them once;
@@ -291,5 +319,36 @@ func TestReplayV203Backlog(t *testing.T) {
 	var address string
 	if err := core.DB.Raw("SELECT dst_address FROM vdlm2_messages WHERE id = 3").Scan(&address).Error; err != nil || address != "DEF002" {
 		t.Errorf("stored address %q, %v", address, err)
+	}
+}
+
+// A look at the columns that fails is an error, and not an old database, whose
+// block numbers 0 and 1 would be read as false and true.
+func TestFailedLookAtTheColumnsConvertsNothing(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	testutil.OpenDB(t, filepath.Join(t.TempDir(), "messages.db"))
+	if err := app.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.DB.Create(&core.ACARSMessage{MessageText: "made up", Acknowledge: "1"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	const name = "made up fault"
+	if err := core.DB.Callback().Row().Before("gorm:row").Register(name, func(tx *gorm.DB) {
+		if asked := tx.Statement.SQL.String(); strings.Contains(fmt.Sprint(tx.Statement.Vars), "has_acars") || strings.Contains(asked, "pragma_table_info") {
+			_ = tx.AddError(errors.New(name))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.ConvertOldAcknowledge(); err == nil || !strings.Contains(err.Error(), name) {
+		t.Errorf("error %v", err)
+	}
+	if err := core.DB.Callback().Row().Remove(name); err != nil {
+		t.Fatal(err)
+	}
+	var m core.ACARSMessage
+	if err := core.DB.First(&m).Error; err != nil || m.Acknowledge != "1" {
+		t.Errorf("acknowledges %q (%v), not 1", m.Acknowledge, err)
 	}
 }
