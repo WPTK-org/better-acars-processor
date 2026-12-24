@@ -46,12 +46,14 @@ it is coming soon.
    before this one (before the first, since upstream's v2.0.3), so a release
    candidate and its release list from the same place.
 3. The workflow waits for approval of the `release` environment.
-4. After approval it makes a **draft** GitHub release with the binaries and
-   checksums attached.
+4. After approval it makes a **draft** GitHub release with the binaries and the
+   checksums attached. An older draft of the same tag is
+   deleted first.
 5. The workflow waits for approval again, then pushes the container image to
    `ghcr.io/wptk-org/better-acars-processor` for `linux/amd64`, `linux/arm64`
-   and `linux/arm/v7`. **Once the package is public, anyone can pull the image
-   as soon as this job ends**, while the GitHub release is still a draft.
+   and `linux/arm/v7`, and attests it. **Once the package is public, anyone can
+   pull the image as soon as it is pushed**, while the GitHub release is still a
+   draft.
 
 A tag with `-` is a prerelease and never moves the `latest` image tag. `latest`
 moves only for the highest tag without one.
@@ -134,6 +136,14 @@ The tag stays good when the commit is not at fault. **Re-run failed jobs** in th
   it is green, re-run the failed jobs.
 - `check` or `govulncheck` stopped for another reason (cancelled, timed out, a
   service was down): re-run the failed jobs.
+- `draft GitHub release` stopped: re-run the failed jobs. The new draft takes the
+  place of the unfinished one.
+- `container image` stopped: look first whether the image was pushed, with
+  `docker buildx imagetools inspect "ghcr.io/wptk-org/better-acars-processor:${TAG#v}"`.
+  Re-run the failed jobs only if it is not there. If it is, a re-run would push
+  another image, with another digest, under a version that people may have.
+- `attest the image` stopped: re-run the failed jobs. It attests the image that was
+  pushed. Do not use **Re-run all jobs**: that builds and pushes a new one.
 - `ci` is no longer listed for the commit: release a newer commit, with the next
   number.
 - The commit is at fault: fix it on `main` and tag the next number.

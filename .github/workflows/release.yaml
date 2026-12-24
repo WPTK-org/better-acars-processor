@@ -113,6 +113,9 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v8.0.2
         with:
           name: dist
@@ -127,15 +130,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
         run: |
           cd dist
-          flags=""
-          case "$GITHUB_REF_NAME" in
-            *-*) flags="--prerelease" ;;
-          esac
-          # Always a draft: a human reads it and publishes it.
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag $flags \
-            --title "$GITHUB_REF_NAME" --notes-file CHANGELOG.md \
+          bash ../.github/scripts/draft-release.sh CHANGELOG.md \
             better-acars-processor-* SHA256SUMS
 
   image:
@@ -146,9 +144,8 @@ jobs:
     permissions:
       contents: read
       packages: write
-      id-token: write
-      attestations: write
-      artifact-metadata: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -204,9 +201,28 @@ jobs:
             VERSION=${{ github.ref_name }}
             COMMIT=${{ github.sha }}
             DATE=${{ steps.date.outputs.value }}
+
+  # A job of its own: when only this fails, a re-run of the failed jobs attests
+  # the image that was pushed. In the job above it would push another one, with
+  # another digest, under the same version.
+  attest-image:
+    name: attest the image
+    needs: image
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Attest the image
         uses: actions/attest@v4.2.2
         with:
           subject-name: ghcr.io/wptk-org/better-acars-processor
-          subject-digest: ${{ steps.push.outputs.digest }}
+          subject-digest: ${{ needs.image.outputs.digest }}
           push-to-registry: true
