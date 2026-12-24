@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"runtime"
 	"testing"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
@@ -14,12 +15,15 @@ import (
 )
 
 // MariaDB is an empty database, taken away at the end of the test, on the server
-// that BAP_TEST_MARIADB names as root:password@tcp(127.0.0.1:3306)/. CI has one.
-// Without it the test is skipped.
+// that BAP_TEST_MARIADB names as root:password@tcp(127.0.0.1:3306)/. CI has one on
+// Linux, and there the test fails without it. Elsewhere it is skipped.
 func MariaDB(t *testing.T) core.ACARSProcessorDatabaseConfig {
 	t.Helper()
 	server := os.Getenv("BAP_TEST_MARIADB")
 	if server == "" {
+		if os.Getenv("GITHUB_ACTIONS") != "" && runtime.GOOS == "linux" {
+			t.Fatal("BAP_TEST_MARIADB names no server: see ci.yaml")
+		}
 		t.Skip("BAP_TEST_MARIADB names no server")
 	}
 	admin, err := gorm.Open(mysql.Open(server), &gorm.Config{Logger: logger.Discard})

@@ -25,6 +25,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth/signin"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -281,6 +282,10 @@ func LLMStateOf(s *Store) *llmState {
 		}
 	})
 }
+
+// CloseLimit is a little more than Close waits for a renewal of a sign-in: a stop that
+// leaves one behind loses the sign-in, as the refresh token it spends works once.
+func (st *llmState) CloseLimit() time.Duration { return signin.RenewalTime + CancelGrace }
 
 func (st *llmState) Close() error {
 	st.lock.Lock()

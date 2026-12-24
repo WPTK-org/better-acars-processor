@@ -19,7 +19,7 @@ type WebHookReceiver struct {
 	// URL, including port and params, to the desired webhook.
 	URL string `jsonschema:"required,example=https://webhook:8443/webhook/?enable_feature=yes" default:"https://webhook:8443/webhook/?enable_feature=yes" secret:"true" sendsto:"true"`
 	// Method when calling webhook (GET,POST,PUT etc).
-	Method string `jsonschema:"required,default=POST" default:"POST"`
+	Method string `jsonschema:"default=POST" default:"POST"`
 	// Additional headers to send along with the request.
 	Headers []WebHookReceiverHeaders
 	// Go template for the post. Insert fields with index, and pass them through json, which adds the quotes and escaping: `{{ json (index . "ACARSProcessor.MessageText") }}`. Unset sends the tail code and the text as JSON, except with GET or HEAD, which then send no body.
@@ -39,6 +39,10 @@ type WebHookReceiverHeaders struct {
 // UnescapedJSON tells whether a template writes JSON that a quote or line break
 // from the radio would break, which is what leaving out json does.
 func UnescapedJSON(name, text string) bool {
+	parsed, err := core.ParseTemplate(name, text)
+	if err != nil {
+		return false // reported as such
+	}
 	fields := annotators.SampleMessage()
 	// Every text field that can come from outside gets value. The links and the
 	// ISO time cannot hold a quote or line break: they are made here, or
@@ -60,8 +64,7 @@ func UnescapedJSON(name, text string) bool {
 				m[field] = int64(1)
 			}
 		}
-		out, err := core.RenderTemplate(name, text, m)
-		return out, err == nil
+		return core.FillForCheck(parsed, m)
 	}
 	plain, ok := render("x")
 	if !ok || !json.Valid([]byte(plain)) {

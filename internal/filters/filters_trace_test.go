@@ -66,6 +66,21 @@ func TestFilterRowUnchecked(t *testing.T) {
 	}
 }
 
+// One that is dropped because a check could not be made says so in the log, or it
+// would read as an aircraft that is too far away.
+func TestReasonSaysThatACheckCouldNotBeMade(t *testing.T) {
+	for want, builtin := range map[string]filters.BuiltinFilter{
+		"BuiltinFilter(BelowDistanceMi: no value to check)":       {BelowDistanceMi: 100, FilterOnFailure: true},
+		"BuiltinFilter(Expression: no value to check)":            {Expression: `fields["Made.Up"] > 1`, FilterOnFailure: true},
+		"BuiltinFilter(RequireAllRegexMatches: the check failed)": {RequireAllRegexMatches: []string{"made up, not compiled"}, FilterOnFailure: true},
+	} {
+		name, filtered, sure, _ := filters.FilterStep{Builtin: builtin}.Run(nil, core.APMessage{}, core.Sighting{})
+		if !filtered || sure || name != want {
+			t.Errorf("filtered %v, sure %v, by %q, want by %q", filtered, sure, name, want)
+		}
+	}
+}
+
 // A model's verdict is cleaned and cut, and says it was turned around.
 func TestLLMFilterRow(t *testing.T) {
 	s := testutil.LLMEnv(t, core.LLMSettings{})

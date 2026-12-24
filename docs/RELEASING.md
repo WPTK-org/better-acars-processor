@@ -22,7 +22,8 @@ tag:
 3. The nightly workflow is green for it. Start it with
    `gh workflow run nightly.yaml --ref main`. Its `govulncheck` is the scan the
    release workflow does. Its browser check runs `check.py` on Linux and keeps
-   the screenshots with the run.
+   the screenshots with the run. Its `fuzz` job tries random input for a minute on
+   each fuzz target. What one failed on is in the run's artifact `fuzz-failures`.
 4. The whole browser check passes by hand.
 
 For the last one, run `python scripts/gui-check/check.py`, with Playwright 1.52.0

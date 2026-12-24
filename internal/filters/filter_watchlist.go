@@ -16,7 +16,7 @@ func init() {
 	BuiltinFilterFunctions["WatchlistCategories"] = func(f BuiltinFilter, m core.APMessage) (bool, string, error) {
 		const prefix = "WatchlistAnnotator."
 		if _, known := m[prefix+"Hit"].(bool); !known {
-			return false, "Watchlist fields were empty", core.ErrNoData
+			return false, "", core.ErrNoData
 		}
 		for _, field := range []string{"Category", "CMPG", "Tag1", "Tag2", "Tag3"} {
 			value, _ := m[prefix+field].(string)

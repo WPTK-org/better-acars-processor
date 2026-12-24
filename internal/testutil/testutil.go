@@ -817,6 +817,17 @@ func Soon[T any](t *testing.T, c <-chan T, what string) T {
 	}
 }
 
+// Within is Soon for something that must not take longer than limit.
+func Within[T any](t *testing.T, c <-chan T, limit time.Duration, what string) T {
+	t.Helper()
+	start := time.Now()
+	v := Soon(t, c, what)
+	if took := time.Since(start); took > limit {
+		t.Errorf("%s took %s, over %s", what, took, limit)
+	}
+	return v
+}
+
 // Next is the next publication, which must be on topic.
 func (b *fakeBroker) Next(t *testing.T, topic string) brokerPublish {
 	t.Helper()

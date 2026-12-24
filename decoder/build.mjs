@@ -57,6 +57,20 @@ for (const [name, digits] of [['convertHHMMSSToTod', ''], ['convertDayTimeToTod'
   bundle = bundle.replace(from, () => `${from}      if (!/^${digits}(?:[01]\\d|2[0-3])[0-5]\\d/.test(time)) return NaN;\n`);
 }
 
+// It makes 0 of a month, a day and the fuel of an ETA report left blank, too, and "NaN" of
+// the fuel in a flight briefing. No month or day is 0, but a fuel may be, so that goes
+// by the text.
+for (const [from, to] of [
+  ['static month(decodeResult, month) {\n      if (isNaN(month)) {', 'static month(decodeResult, month) {\n      if (!(month > 0)) {'],
+  ['static day(decodeResult, day) {\n      if (isNaN(day)) {', 'static day(decodeResult, day) {\n      if (!(day > 0)) {'],
+  ['const fuel = Number(data[8]);', 'const fuel = data[8].trim() === "" ? NaN : Number(data[8]);'],
+  ['static remainingFuel(decodeResult, value) {\n', 'static remainingFuel(decodeResult, value) {\n      if (isNaN(value)) return;\n'],
+]) {
+  const found = bundle.split(from).length - 1;
+  if (found !== 1) throw new Error(`expected ${JSON.stringify(from)} once in the decoder, found it ${found} times: see build.mjs`);
+  bundle = bundle.replace(from, () => to);
+}
+
 // The position in an H1 message's part about its destination, /DT, is in degrees,
 // minutes and tenths of a minute, like the others of that message, and is read as
 // thousandths of a degree.

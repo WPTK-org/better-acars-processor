@@ -293,6 +293,16 @@ func TestReplayV203Backlog(t *testing.T) {
 			hasACARS = item.Message.(*core.VDLM2Message).HasACARS
 		} else {
 			hasACARS = item.Message.(*core.ACARSMessage).HasACARS
+			// The column has kept the name of the field's first days.
+			var level float64
+			if err := core.DB.Raw("SELECT signald_bm FROM acars_messages WHERE id = ?", ref.ID).Scan(&level).Error; err != nil || level == 0 {
+				t.Fatalf("%+v: stored level %v, %v", ref, level, err)
+			}
+			for _, field := range []string{"ACARSMessage.SignaldB", "ACARSMessage.SignaldBm", "ACARSProcessor.SignalLeveldB"} {
+				if item.APMessage[field] != level {
+					t.Errorf("%+v: %s is %v, and the row has %v", ref, field, item.APMessage[field], level)
+				}
+			}
 		}
 		kind := core.GetAPMessageCommonFieldAsString(item.APMessage, "Kind")
 		from := core.GetAPMessageCommonFieldAsString(item.APMessage, "From")
