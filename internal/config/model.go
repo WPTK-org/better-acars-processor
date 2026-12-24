@@ -28,17 +28,10 @@ var secretSet = map[string]any{"$secret": "set"}
 // of a file name is shown as written and does not come here.
 func secretOf(text string) map[string]any {
 	u, err := url.Parse(text)
-	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" {
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" || core.ShownHost(u) == "" {
 		return secretSet
 	}
-	// An '@' after the end of the authority sits in the path, query or fragment, and
-	// then u.Host is cut short inside what the person typed, whether or not a user
-	// part was taken before it.
-	_, rest, _ := strings.Cut(text, "://")
-	if end := strings.IndexAny(rest, "/?#"); end >= 0 && strings.Contains(rest[end:], "@") {
-		return secretSet
-	}
-	return map[string]any{"$secret": "set", "host": u.Scheme + "://" + u.Host}
+	return map[string]any{"$secret": "set", "host": u.Scheme + "://" + core.ShownHost(u)}
 }
 
 // isKeptValue tells whether a JSON value is a kept secret, with or without the

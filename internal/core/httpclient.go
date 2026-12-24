@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -56,14 +57,36 @@ var HTTPClient = &http.Client{
 // Matches a URL inside other text; the groups are the parts that may be shown.
 var URLInText = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)(?:[^/?#\s"']*@)?([^/?#\s"']*)[^\s"']*`)
 
+// ShownHost is the host of an address, with its port, where it may be shown, and
+// empty where it may not. A password with a / ? or # in it that is not escaped ends
+// the host early, so with an @ after the host, what reads as the host can be the
+// user name and the start of the password.
+func ShownHost(u *url.URL) string {
+	if strings.Contains(u.EscapedPath()+u.RawQuery+u.EscapedFragment(), "@") {
+		return ""
+	}
+	return u.Host
+}
+
+const unreadableURL = "(unreadable URL)"
+
 // safeURL reduces a URL to its scheme and host.
 func safeURL(raw string) string {
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return "(unreadable URL)"
+	if err != nil || ShownHost(u) == "" {
+		return unreadableURL
 	}
-	return u.Scheme + "://" + u.Host
+	return u.Scheme + "://" + ShownHost(u)
 }
+
+// hiddenReason is an error that can hold a part of an address: what it is can be
+// asked, what it says is left out.
+type hiddenReason struct{ error }
+
+func (hiddenReason) Error() string {
+	return "the reason is not shown, since the address has an @ after its host: in a password, write %2F for a /, %3F for a ? and %23 for a #"
+}
+func (e hiddenReason) Unwrap() error { return e.error }
 
 // RedactError removes URL paths and queries from an error of the HTTP client or
 // of a library using it. Discord and Telegram keep their secret there.
@@ -77,6 +100,9 @@ func RedactError(err error) error {
 		return errors.New("invalid URL")
 	}
 	cause := urlError.Err
+	if u, err := url.Parse(urlError.URL); err == nil && u.Host != "" && ShownHost(u) == "" {
+		return fmt.Errorf("%s %s: %w", urlError.Op, unreadableURL, hiddenReason{cause})
+	}
 	switch text := cause.Error(); {
 	case strings.Contains(text, "Location header"):
 		cause = errors.New("the server sent an invalid redirect")
@@ -121,6 +147,7 @@ func NoteReplyStatus(ctx context.Context, code int) {
 // StatusError is a reply outside 2xx. It leaves out the URL's path and query,
 // and the reply body, which may repeat them.
 type StatusError struct {
+	// Host is ShownHost of the address.
 	Method, Host string
 	Code         int
 	// What the Retry-After header asked for.
@@ -128,7 +155,7 @@ type StatusError struct {
 }
 
 func (e *StatusError) Error() string {
-	return fmt.Sprintf("%s %s: status %d %s", e.Method, e.Host, e.Code, http.StatusText(e.Code))
+	return fmt.Sprintf("%s %s: status %d %s", e.Method, cmp.Or(e.Host, unreadableURL), e.Code, http.StatusText(e.Code))
 }
 
 // ReplyError is a 2xx reply that could not be read: the server did take the
@@ -161,7 +188,7 @@ func DoRequestStatus(req *http.Request, limit int64) ([]byte, http.Header, int, 
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
-		return body, resp.Header, resp.StatusCode, &StatusError{req.Method, req.URL.Host, resp.StatusCode, RetryAfterHeader(resp.Header)}
+		return body, resp.Header, resp.StatusCode, &StatusError{req.Method, ShownHost(req.URL), resp.StatusCode, RetryAfterHeader(resp.Header)}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {

@@ -117,7 +117,7 @@ func (RefuseRateLimits) RoundTrip(req *http.Request) (*http.Response, error) {
 		return resp, err
 	}
 	_ = resp.Body.Close()
-	return nil, &StatusError{req.Method, req.URL.Host, resp.StatusCode, RetryAfterHeader(resp.Header)}
+	return nil, &StatusError{req.Method, ShownHost(req.URL), resp.StatusCode, RetryAfterHeader(resp.Header)}
 }
 
 // TryOf describes one attempt to send that began at start and ended with err.
