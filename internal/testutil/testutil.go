@@ -596,7 +596,11 @@ func SentText(t *testing.T, m *core.ACARSMessage, redact receivers.RedactStep, b
 		PublicPosting: core.PublicPosting{Public: true}, URL: network.URL, Method: "POST",
 		PayloadGoTemplate: `{{ index . "ACARSProcessor.MessageText" }}`,
 	}}})
-	s := core.NewStore()
+	var paced []string
+	for _, step := range before {
+		paced = append(paced, step.Annotate.Airframes.URL, step.Annotate.ADSBdb.URL)
+	}
+	s := UnpacedStore(paced...)
 	defer s.Close()
 	app.NewPipeline(steps, s).Process(core.APMessageQeueueItem{Message: m, APMessage: m.Prepare()})
 	return OnlyRequest(t, network).Body
@@ -909,6 +913,23 @@ func ResetStats(t testing.TB) {
 	reset := app.ResetRunCounters
 	reset()
 	t.Cleanup(reset)
+}
+
+// UnpacedStore is a store that keeps the pace of the services at these addresses
+// on a clock of its own: a request that waits for its turn moves that clock, and
+// takes no time. A service without an address of its own ("") is passed over.
+func UnpacedStore(services ...string) *core.Store {
+	s := core.NewStore()
+	for _, service := range services {
+		if service == "" {
+			continue
+		}
+		var slept atomic.Int64
+		l, start := core.LimiterFor(s, service), time.Now()
+		l.Now = func() time.Time { return start.Add(time.Duration(slept.Load())) }
+		l.Sleep = func(d time.Duration) { slept.Add(int64(d)) }
+	}
+	return s
 }
 
 // Fix is a made-up message with a position, received seconds after a start.
