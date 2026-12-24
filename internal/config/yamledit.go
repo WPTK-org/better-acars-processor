@@ -1184,15 +1184,18 @@ func (e *editor) unset(op Op) error {
 	if m.Kind != yaml.MappingNode {
 		return nil
 	}
-	if k := pairIndex(m, last); k < 0 && hasMerge(m) {
-		if err := e.inlineMerge(m); err != nil {
-			return err
+	// What a merge brings in, or the same key in another case, would take its place.
+	for descend(m, []any{last}) != nil {
+		k := pairIndex(m, last)
+		if k < 0 {
+			if err := e.inlineMerge(m); err != nil {
+				return err
+			}
+			continue
 		}
-	}
-	if k := pairIndex(m, last); k >= 0 {
 		m.Content = slices.Delete(m.Content, k, k+2)
-		e.pruneEmpty(path[:len(path)-1])
 	}
+	e.pruneEmpty(path[:len(path)-1])
 	return nil
 }
 
@@ -1242,7 +1245,13 @@ func (e *editor) pruneEmpty(path []any) {
 		if k < 0 {
 			return
 		}
-		parent.Content = slices.Delete(parent.Content, k, k+2)
+		rest := *parent
+		rest.Content = slices.Concat(parent.Content[:k], parent.Content[k+2:])
+		if descend(&rest, []any{key}) != nil {
+			// A merge has it too, with something in it.
+			return
+		}
+		parent.Content = rest.Content
 		path = path[:len(path)-1]
 	}
 }
