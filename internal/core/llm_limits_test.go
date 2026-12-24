@@ -1,13 +1,18 @@
 package core_test
 
 import (
+	"context"
 	"errors"
+	"io"
+	"log"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
@@ -18,7 +23,7 @@ import (
 func llmLimits(t testing.TB, requests, tokens int) {
 	t.Helper()
 	testutil.UseConfig(t, config.Config{ACARSProcessorSettings: core.ACARSProcessorSettings{
-		LLM: core.LLMSettings{DailyRequestLimit: requests, DailyTokenLimit: tokens},
+		LLM: core.LLMSettings{DailyRequestLimit: &requests, DailyTokenLimit: &tokens},
 	}})
 }
 
@@ -141,21 +146,64 @@ func TestLLMTokensOfAFailedCall(t *testing.T) {
 	}
 }
 
-// Nothing reaches the service when the proxy cannot be connected to.
-func TestLLMProxyFailureIsNotCounted(t *testing.T) {
-	testutil.LLMEnv(t, core.LLMSettings{})
-	r, err := core.ReserveLLM(100)
+// A call that never had a connection sent nothing, whatever stopped it.
+func TestLLMCallWithoutAConnectionIsNotCounted(t *testing.T) {
+	fastRetries(t)
+	answers := testutil.FakeModel(t, testutil.Yes)
+	untrusted := httptest.NewUnstartedServer(answers.Config.Handler)
+	untrusted.Config.ErrorLog = log.New(io.Discard, "", 0)
+	untrusted.StartTLS()
+	t.Cleanup(untrusted.Close)
+	proxy, err := url.Parse(testutil.DownURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	core.Settle(r, &url.Error{Op: "Post", URL: "http://192.0.2.1", Err: &net.OpError{Op: "proxyconnect", Err: errors.New("refused")}})
-	var usage core.LLMUsage
-	if err := core.DB.First(&usage).Error; err != nil {
-		t.Fatal(err)
+	for name, tc := range map[string]struct {
+		address string
+		client  *http.Client
+	}{
+		"nothing listens":           {testutil.DownURL(t), nil},
+		"https to a plain port":     {strings.Replace(answers.URL, "http:", "https:", 1), nil},
+		"a refused certificate":     {untrusted.URL, nil},
+		"a proxy that is not there": {answers.URL, &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy)}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := testutil.LLMEnv(t, core.LLMSettings{})
+			if tc.client != nil {
+				core.LLMStateOf(s).UseClient(tc.client)
+			}
+			if _, _, err := testutil.LLMFilter(tc.address).Filter(s, testutil.ReceivedMessage()); err == nil {
+				t.Fatal("no error")
+			}
+			if n := len(answers.All()); n != 0 {
+				t.Fatalf("%d requests", n)
+			}
+			if u := usage(t); u.Requests != 0 || u.Tokens != 0 {
+				t.Errorf("nothing was sent, and the day counts %+v", u)
+			}
+		})
 	}
-	if usage.Requests != 0 || usage.Tokens != 0 {
-		t.Errorf("usage %+v", usage)
-	}
+}
+
+// A machine that drops the connection request, as a firewall does: Timeout ends
+// the call before the dial fails.
+func TestLLMCallThatGetsNoAnswerToItsDialIsNotCounted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := testutil.LLMEnv(t, core.LLMSettings{})
+		core.LLMStateOf(s).UseClient(&http.Client{Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			},
+		}})
+		_, _, err := testutil.LLMFilter("http://model.invalid").Filter(s, testutil.ReceivedMessage())
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		if u := usage(t); u.Requests != 0 || u.Tokens != 0 {
+			t.Errorf("nothing was sent, and the day counts %+v", u)
+		}
+	})
 }
 
 func TestBreakerWaitsAsAsked(t *testing.T) {

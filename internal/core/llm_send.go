@@ -11,9 +11,12 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/http/httptrace"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -30,7 +33,11 @@ const llmRetries = 2
 var LLMRetryDelay = 500 * time.Millisecond
 
 // connectionError is a request that got no reply.
-type connectionError struct{ err error }
+type connectionError struct {
+	err error
+	// No connection came up, so nothing was sent.
+	unsent bool
+}
 
 func (e connectionError) Error() string { return e.err.Error() }
 func (e connectionError) Unwrap() error { return e.err }
@@ -146,9 +153,11 @@ func llmRetryAfter(h http.Header) time.Duration {
 // post sends req and reads the reply. No error repeats the reply's body, which
 // for a status outside 2xx is read only by a provider's failure.
 func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint, auth llmauth.Authorizer, logged bool) (llmReply, error) {
-	resp, err := client.Do(req)
+	var connected atomic.Bool
+	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}
+	resp, err := client.Do(req.WithContext(httptrace.WithClientTrace(req.Context(), trace)))
 	if err != nil {
-		return llmReply{}, connectionError{RedactError(err)}
+		return llmReply{}, connectionError{RedactError(err), !connected.Load()}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if reader, ok := auth.(llmauth.DateReader); ok {
@@ -211,28 +220,51 @@ func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint
 	return judged(wire.parse(raw))
 }
 
+// oneOrList reads the body of an error, which Google's OpenAI-compatible
+// addresses put in a list.
+func oneOrList[T any](body []byte) []T {
+	var list []T
+	if json.Unmarshal(body, &list) == nil {
+		return list
+	}
+	var one T
+	if json.Unmarshal(body, &one) != nil {
+		return nil
+	}
+	return []T{one}
+}
+
 // unknownModel is whether the body of a 404 says the model is not known: the
 // code services give for it, or a message that names the model and says model.
 // The raw body is not searched, since a wrong base path may echo the model in
 // the path. Nothing of the body is kept.
 func unknownModel(body []byte, model string) bool {
-	var reply struct {
-		Error struct {
+	if model == "" {
+		return false
+	}
+	model = strings.ToLower(model)
+	// The word model, then the name with no '/' between. Google writes
+	// models/<name>, without the publisher. A path that was echoed back does so
+	// too, but goes on after the name.
+	named := regexp.MustCompile(`model[^/]*` + regexp.QuoteMeta(model) + "|models/" + regexp.QuoteMeta(path.Base(model)) + "(?:[\\s\"'`]|$)")
+	type reply struct {
+		Error json.RawMessage `json:"error"`
+	}
+	for _, r := range oneOrList[reply](body) {
+		var failure struct {
 			Code    any    `json:"code"`
 			Type    string `json:"type"`
 			Message string `json:"message"`
-		} `json:"error"`
+		}
+		// xAI's error is the message itself.
+		if json.Unmarshal(r.Error, &failure.Message) != nil && json.Unmarshal(r.Error, &failure) != nil {
+			continue
+		}
+		if failure.Code == "model_not_found" || failure.Type == "model_not_found" || named.MatchString(strings.ToLower(failure.Message)) {
+			return true
+		}
 	}
-	if json.Unmarshal(body, &reply) != nil {
-		return false
-	}
-	failure := reply.Error
-	if code, _ := failure.Code.(string); code == "model_not_found" || failure.Type == "model_not_found" {
-		return true
-	}
-	message := strings.ToLower(failure.Message)
-	// The word model, then the name with no '/' between: 'models/<name>' in a path that was echoed back is the address, not the model.
-	return model != "" && regexp.MustCompile(`model[^/]*`+regexp.QuoteMeta(strings.ToLower(model))).MatchString(message)
+	return false
 }
 
 // judged adds the errors for a reply that was read but cannot be used.

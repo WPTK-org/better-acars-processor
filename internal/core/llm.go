@@ -222,6 +222,8 @@ func newLLMClient(leaves bool) *http.Client {
 		DialContext:     guardedDial(dialer),
 		Proxy:           http.ProxyFromEnvironment,
 		IdleConnTimeout: 90 * time.Second,
+		// A request that is given up does not end the handshake.
+		TLSHandshakeTimeout: DialTimeout,
 	}
 	if !leaves {
 		transport.Proxy = nil
