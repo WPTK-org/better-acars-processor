@@ -99,7 +99,10 @@ func BenchmarkMarkProcessed(b *testing.B) {
 		if err := core.DB.Create(m).Error; err != nil {
 			b.Fatal(err)
 		}
-		item := core.APMessageQeueueItem{Message: m}
+		item, err := app.LoadSaved(m.Row().Ref)
+		if err != nil {
+			b.Fatal(err)
+		}
 		b.ReportAllocs()
 		for b.Loop() {
 			app.MarkProcessed(item)
