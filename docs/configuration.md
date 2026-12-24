@@ -405,8 +405,10 @@ Expression: Label == "H1" and (DistanceNm < 50 or Text contains "DIVERT")
 
 The language is [expr](https://expr-lang.org/docs/language-definition). A number
 the message does not have compares false both ways, so `not (DistanceNm < 50)`
-is true for an unknown distance. An expression that does not compile stops the
-program at the start; one that fails on a message follows `FilterOnFailure`.
+is true for an unknown distance. A field that is not there is different:
+`fields["Tar1090Annotator.AltimeterBarometerFeet"] < 5000` cannot be checked then, and
+follows `FilterOnFailure`, as does an expression that fails on a message. One
+that does not compile stops the program at the start.
 
 A step can also say more about its filters:
 

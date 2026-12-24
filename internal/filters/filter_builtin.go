@@ -102,7 +102,7 @@ type BuiltinFilter struct {
 	ExcludeLabels []string `json:",omitempty" default:"[SA]"`
 	// Only process messages whose fields meet every one of these conditions, such as one an annotator added.
 	Fields []FieldCondition `json:",omitempty"`
-	// Only process messages for which this expression (https://expr-lang.org) is true. It reads Text, Label, TailCode, FlightNumber, ICAO, StationID, From, Kind, DistanceNm, DistanceMi, SignalLeveldB, FrequencyMHz, Emergency and fields["any field"].
+	// Only process messages for which this expression (https://expr-lang.org) is true. It reads Text, Label, TailCode, FlightNumber, ICAO, StationID, From, Kind, DistanceNm, DistanceMi, SignalLeveldB, FrequencyMHz, Emergency and fields["any field"]. A number the message does not have is neither above nor below anything. A field it does not have equals nothing, and to compare one with < or > is something that cannot be checked, for which FilterOnFailure decides.
 	Expression string `json:",omitempty" default:"Label == \"H1\" or Emergency"`
 	// Only process messages that have this ASS Status (ACARS only).
 	ASSStatus string `json:",omitempty" default:"anything"`
@@ -426,7 +426,7 @@ func (f BuiltinFilter) evaluate(m core.APMessage) (result BuiltinResult, errs er
 				result.Unchecked = true
 				// Missing data is normal, so it is not reported.
 				if !errors.Is(err, core.ErrNoData) {
-					errs = errors.Join(errs, err)
+					errs = errors.Join(errs, fmt.Errorf("%s(%s): %w", f.Name(), field, err))
 				}
 			} else {
 				if f.Invert {

@@ -281,6 +281,10 @@ All notable changes to this project are recorded here. The format follows
   option drops.
 - `ExcludePhrases` took time with the square of a text's length: a line of 1 MB
   held a worker for most of a minute.
+- An `Expression` that compares a field the message does not have logged a
+  warning for every message. It counts as not checkable, as in other options,
+  and `FilterOnFailure` still decides. A filter error in the log now names the
+  filter and the option when the message goes on, too.
 
 ## [3.0.0]
 

@@ -1170,7 +1170,7 @@
         },
         "Expression": {
           "type": "string",
-          "description": "Only process messages for which this expression (https://expr-lang.org) is true. It reads Text, Label, TailCode, FlightNumber, ICAO, StationID, From, Kind, DistanceNm, DistanceMi, SignalLeveldB, FrequencyMHz, Emergency and fields[\"any field\"]."
+          "description": "Only process messages for which this expression (https://expr-lang.org) is true. It reads Text, Label, TailCode, FlightNumber, ICAO, StationID, From, Kind, DistanceNm, DistanceMi, SignalLeveldB, FrequencyMHz, Emergency and fields[\"any field\"]. A number the message does not have is neither above nor below anything. A field it does not have equals nothing, and to compare one with \u003c or \u003e is something that cannot be checked, for which FilterOnFailure decides."
         },
         "ASSStatus": {
           "type": "string",
