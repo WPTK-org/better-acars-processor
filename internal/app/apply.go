@@ -616,17 +616,6 @@ func readFailure(path string, err error) string {
 	return "error: " + filepath.Base(path) + " cannot be read: " + fileReason(err)
 }
 
-// droppedLine says how many delayed sends the restart dropped, none when none.
-func droppedLine(n int) []string {
-	switch n {
-	case 0:
-		return []string{}
-	case 1:
-		return []string{"1 waiting send was dropped."}
-	}
-	return []string{strconv.Itoa(n) + " waiting sends were dropped."}
-}
-
 // restart is stage 4: the Run is stopped and another is started on data, with
 // nothing able to come between the two. A start that fails leaves no Run, with
 // the new config in place, for Restore.
@@ -635,9 +624,9 @@ func (h *Host) restart(plan jobPlan, data []byte, notices []string) {
 	parent := h.jobContext()
 	// The count at acceptance was the consent: what is waiting now, sends that
 	// were queued since included, is dropped like everything else in flight.
-	dropped, err := h.Restart(parent, data, filepath.Dir(core.ConfigFilePath), core.ConfigFilePath, notices...)
-	if dropped > 0 {
-		log.Warn(core.Attention("%d messages that were waiting out a send delay were dropped by the restart", dropped))
+	stopped, err := h.Restart(parent, data, filepath.Dir(core.ConfigFilePath), core.ConfigFilePath, notices...)
+	if stopped.Delayed > 0 {
+		log.Warn(core.Attention("%d messages that were waiting out a send delay were dropped by the restart", stopped.Delayed))
 	}
 	switch {
 	case err != nil && (parent.Err() != nil || h.lifeCtx.Err() != nil):
@@ -647,14 +636,14 @@ func (h *Host) restart(plan jobPlan, data []byte, notices []string) {
 		if len(lines) == 0 {
 			lines = checkErrorLines(err)
 		}
-		h.endJob(JobFailed, append(hideEnvironment(data, lines), droppedLine(dropped)...))
+		h.endJob(JobFailed, append(hideEnvironment(data, lines), stopped.lines()...))
 	case parent.Err() != nil || h.lifeCtx.Err() != nil:
 		// The program was told to stop while the Run came up; it has no use for it.
 		h.Stop()
 		h.endJob(JobFailed, []string{"the program is stopping"})
 	default:
 		since := h.runStartedAt().UTC()
-		h.updateJob(func(j *ApplyJob) { j.State, j.Lines, j.RunningSince = JobDone, droppedLine(dropped), &since }, true)
+		h.updateJob(func(j *ApplyJob) { j.State, j.Lines, j.RunningSince = JobDone, stopped.lines(), &since }, true)
 	}
 }
 

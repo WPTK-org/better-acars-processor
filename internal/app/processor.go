@@ -40,10 +40,12 @@ func StartWorkers(ctx context.Context, running *sync.WaitGroup, apm chan core.AP
 	}
 }
 
-// Work is one worker. A stop (ctx) lets it finish its message; shutdownContext
-// is what cancels that too.
+// Work is one worker. A stop (ctx) lets it finish its message; the shutdown
+// context of its run is what cancels that too. It is read once: a worker that
+// outlives its run must not take the next run's for its own.
 func Work(ctx context.Context, apm chan core.APMessageQeueueItem, process Processor) {
-	for ctx.Err() == nil && core.Shutdown().Err() == nil {
+	shutdown := core.Shutdown()
+	for ctx.Err() == nil && shutdown.Err() == nil {
 		var message core.APMessageQeueueItem
 		var open bool
 		select {
@@ -52,13 +54,13 @@ func Work(ctx context.Context, apm chan core.APMessageQeueueItem, process Proces
 		case message, open = <-apm:
 		}
 		// Both may have been ready, and the select picks either.
-		if !open || ctx.Err() != nil || core.Shutdown().Err() != nil {
+		if !open || ctx.Err() != nil || shutdown.Err() != nil {
 			return
 		}
 		*message.Message.Row().Started = time.Now()
 		unsent := recoverProcessing(message, process)
 		// A stop cancels the sends, so leave the message for the next start.
-		if core.Shutdown().Err() != nil {
+		if shutdown.Err() != nil {
 			return
 		}
 		if unsent {
@@ -111,6 +113,8 @@ type pipeline struct {
 	OnTrace func(*core.Trace)
 	// The id of each step, from the run.
 	ids []string
+	// The shutdown context of the run this was made for.
+	shutdown context.Context
 	// The trace rows of a message that reaches no step, and where each step's
 	// rows begin in them.
 	template []core.TraceRow
@@ -150,7 +154,7 @@ func NewPipeline(steps []config.ProcessingStep, state *core.Store) *pipeline {
 
 // newPipeline is NewPipeline with the ids that the run made for the steps.
 func newPipeline(steps []config.ProcessingStep, state *core.Store, ids []string) *pipeline {
-	p := &pipeline{state: state, ids: ids}
+	p := &pipeline{state: state, ids: ids, shutdown: core.Shutdown()}
 	for _, s := range steps {
 		p.steps = append(p.steps, config.StepKinds(s))
 	}
@@ -209,7 +213,8 @@ func (p *pipeline) makeTemplate() {
 	}
 }
 
-// Process runs one message through the steps.
+// Process runs one message through the steps. unsent also when the run ended
+// before the last of them.
 func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 	start := time.Now()
 	trace := message.Trace
@@ -234,6 +239,8 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 	var filtered, skipped bool
 	// Where the message stopped, if it did.
 	stopped := core.Content(" after all %d steps", len(p.steps))
+	// The run ended before the message reached all its steps.
+	var cut bool
 	// Set by a step with SkipRemainingFilters.
 	var skipFilters bool
 	// The message has been redacted and nothing added since.
@@ -262,6 +269,10 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 	// Iterate through each step and execute every filter, annotator
 	// and receiver.
 	for stepNum, s := range p.steps {
+		if p.shutdown.Err() != nil {
+			cut, unsent = true, true
+			break
+		}
 		// Make it human-friendly
 		stepNum++
 		// s is a copy, so this is this message's alone.
@@ -389,10 +400,13 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 	}
 	// Running the message again would post to the receiver the kill switch
 	// skipped, so it is done with now, also when a stop cut a send short.
-	if skipped && (unsent || core.Shutdown().Err() != nil) {
+	if skipped && (unsent || p.shutdown.Err() != nil) {
 		log.Warn(core.Attention("the public kill switch skipped a receiver for this message, so the send that failed will not be tried again"))
 		MarkProcessed(message)
 		unsent = false
+	}
+	if cut {
+		return unsent
 	}
 	if !filtered {
 		Finished.Add(1)

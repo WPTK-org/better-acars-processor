@@ -113,9 +113,10 @@ func (q *MessageQueue) Shutdown(cancelWork context.CancelFunc, grace time.Durati
 		case <-done:
 		case <-time.After(core.CancelGrace):
 			log.Error(core.Attention("some work did not stop"))
+			q.Stopped.Stuck = true
 		}
 	}
-	q.Dropped = q.State.CloseDropped()
+	q.Stopped.Delayed = q.State.CloseDropped()
 	// Standard input cannot be interrupted, so it may still hand in a line.
 	// Closing the gate waits for a save in progress, which may hang.
 	closed := make(chan struct{})

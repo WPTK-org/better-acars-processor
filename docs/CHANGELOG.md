@@ -294,6 +294,10 @@ All notable changes to this project are recorded here. The format follows
 - One message with a far-off time, such as milliseconds where a decoder should
   give seconds, emptied the Messages page for a while and made a replay over it
   fail. Such a time now counts as unknown.
+- A worker that did not stop in time went on with the old settings after an
+  Apply said it was done: it could send to a receiver that was gone, or send a
+  message a second time. It now ends with the step it is in, and the page says
+  that some work did not stop.
 
 ## [3.0.0]
 

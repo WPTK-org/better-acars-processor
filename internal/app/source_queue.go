@@ -43,8 +43,8 @@ type MessageQueue struct {
 	// closed, once the database is, under gate.
 	gate   sync.RWMutex
 	closed bool
-	// Dropped is how many delayed sends Shutdown dropped, set by it.
-	Dropped int
+	// Stopped is how the stop went, set by Shutdown.
+	Stopped Stopped
 }
 
 // pendingRow is a saved message waiting for room, with its item's since.
