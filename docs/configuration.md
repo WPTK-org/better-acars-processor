@@ -349,6 +349,19 @@ Messages are the JSON the decoders write, under
   miss a word, or pass a fragment that the whole message would not. The program
   warns at startup while it is on.
 
+**What a router leaves out.** acars_router reads each line and writes it again with
+only the fields it knows. With its image of December 2026 these do not arrive:
+
+- From VDLM2: the X.25 data and the state of a joined block (`reassembly`). So
+  `KeepCPDLC` and `KeepX25` have nothing to keep, and repeated blocks are not
+  marked: they come in as ordinary messages, whatever `KeepDuplicateBlocks` says.
+- From ACARS: the sublabel, the MFI, the noise level, the airports and arrival time,
+  libacars' own output, and the mark that more blocks follow.
+
+CPDLC and ADS-C in the text of a message are not affected, as the program reads the
+text itself. For the rest, let the decoder send to this program directly, to a
+`udp-listen` or `tcp-listen` source.
+
 ## Decoding
 
 Each message is marked in `ACARSProcessor.Translation` as `plain language`,
