@@ -155,6 +155,9 @@ list, so an administrator or root can do it for a program that runs as another
 account. If `auth.json` cannot be read the program will not set a new password
 until you fix or delete the file.
 
-**The profiler** (`-profile-port`) listens on `127.0.0.1` only, answers only a
-loopback `Host`, and can be started only with a flag or variable, never from the
-interface. A heap profile holds secrets once resolved.
+**The profiler** (`-profile-port`) listens on `127.0.0.1` only and answers only a
+loopback `Host`. A heap profile holds secrets once resolved. The pages do not offer
+it, but a session can write the old settings `ProfilingPort` and
+`HTTPServer.Address` into the config, which count from the next start of the
+program unless a flag or variable is given. Start it with `-profile-port 0` and
+`-listen` to rule that out.

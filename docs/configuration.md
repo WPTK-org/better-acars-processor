@@ -236,10 +236,15 @@ time the message then waited for the steps before the filter.
 
 ### Set at start
 
-These cannot be changed from the interface, because they decide how the program
+The pages do not offer these, because they decide how the program
 starts. Settings shows them as read only, with where each came from: `-listen`
 (`ACARS_PROCESSOR_LISTEN`), `-c`, `-log`, `-profile-port`, `-dry-run` and `-i`.
 Restart the program to change them.
+
+The old settings `HTTPServer.Address` and `ProfilingPort` in the config file are
+not protected in this way. Anybody who is signed in can write them, and they count
+from the next start of the program when neither the flag nor the variable is given.
+Start with `-listen` and `-profile-port 0` to rule that out.
 
 ### Login and access
 

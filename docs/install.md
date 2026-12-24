@@ -124,8 +124,8 @@ LAN.
 network can read the session cookie. Use it only where you trust the network, or
 put HTTPS in front of it.
 
-Settings that change how the program starts, such as `-listen`, are not edited in
-the interface. Apply restarts the pipeline, not the program, so a restart takes
+The pages do not offer what is [set at start](configuration.md#set-at-start), such
+as `-listen`. Apply restarts the pipeline, not the program, so a restart takes
 a few seconds: counters start again and UDP lines that arrive meanwhile are lost.
 
 ## Behind a reverse proxy or a tunnel
@@ -194,11 +194,17 @@ has none, so its first login may have to wait while someone is guessing.
 
 ### Files and permissions
 
-The program makes `auth.json` private to its own account and stops the
-start if it cannot. The database file on a file system that cannot hold
-permissions only starts with a warning. A network share that answers "access
-denied" stops the start, so keep the config folder and the database on a local
-disk. [SECURITY.md](SECURITY.md) says what a session can do.
+The program makes `auth.json` private to its own account. If it cannot, or cannot
+write there, it still starts, but it refuses to set a password: the page and the log
+say so.
+
+A new database is made private too. On a disk that has no permissions, such as FAT,
+that is only a warning. Where the program is refused, no messages are received: the
+log says "unable to open the database", `/healthz` answers 503, and the program tries
+again until it can. With `-listen off` it ends instead.
+
+So keep the config folder and the database on a local disk.
+[SECURITY.md](SECURITY.md) says what a session can do.
 
 ## A downloaded program
 
