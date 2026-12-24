@@ -1,6 +1,7 @@
 package core
 
 import (
+	"math"
 	"strings"
 	"time"
 )
@@ -32,6 +33,19 @@ type Summary struct {
 	Block string
 	// At is when the message was received, zero if it does not say.
 	At time.Time
+}
+
+// lastTime is the start of 9999-12-31 UTC, in seconds. JSON has no time after
+// that year, whatever the zone.
+const lastTime = 253402214400
+
+// receivedTime is the time a decoder gave, zero when it gave none or one that
+// cannot be, such as milliseconds where seconds belong.
+func receivedTime(seconds float64, micros int64) time.Time {
+	if seconds <= 0 || seconds >= lastTime {
+		return time.Time{}
+	}
+	return time.UnixMilli(int64(math.Round(seconds * 1000))).Add(time.Duration(min(max(micros, 0), 999_999)) * time.Microsecond)
 }
 
 // row is a message's saved row. The pointers are to the message's own fields.

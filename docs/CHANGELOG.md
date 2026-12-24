@@ -291,6 +291,9 @@ All notable changes to this project are recorded here. The format follows
   administrator for a service or root on Linux, left an `auth.json` the program
   could not read. The file now keeps its owner, mode or access list. On Windows
   that also holds for the `config.yaml` that Apply writes.
+- One message with a far-off time, such as milliseconds where a decoder should
+  give seconds, emptied the Messages page for a while and made a replay over it
+  fail. Such a time now counts as unknown.
 
 ## [3.0.0]
 

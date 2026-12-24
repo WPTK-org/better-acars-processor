@@ -160,11 +160,7 @@ func (a *ACARSMessage) Acknowledgement() bool {
 }
 
 func (a *ACARSMessage) Summary() Summary {
-	var at time.Time
-	if a.Timestamp > 0 {
-		at = time.UnixMilli(int64(math.Round(a.Timestamp * 1000)))
-	}
-	return Summary{"acars", a.Kind, a.ASSStatus, a.Label, a.MessageText, a.Partial, blockName(a.AircraftTailCode, a.Label, a.MessageNumber), at}
+	return Summary{"acars", a.Kind, a.ASSStatus, a.Label, a.MessageText, a.Partial, blockName(a.AircraftTailCode, a.Label, a.MessageNumber), receivedTime(a.Timestamp, 0)}
 }
 
 func (a *ACARSMessage) Row() row {

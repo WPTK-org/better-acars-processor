@@ -192,10 +192,7 @@ func (v *VDLM2Message) Acknowledgement() bool {
 
 func (v *VDLM2Message) Summary() Summary {
 	acars := v.VDL2.AVLC.ACARS
-	var at time.Time
-	if t := v.VDL2.Timestamp; t.UnixTimestamp > 0 {
-		at = time.Unix(t.UnixTimestamp, t.Microseconds*1000)
-	}
+	at := receivedTime(float64(v.VDL2.Timestamp.UnixTimestamp), v.VDL2.Timestamp.Microseconds)
 	return Summary{"vdlm2", v.Kind, acars.ReassemblyStatus, acars.Label, acars.MessageText, v.Partial, blockName(acars.Registration, acars.Label, acars.MessageNumber+acars.MessageNumberSequence), at}
 }
 
