@@ -345,7 +345,7 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 		emitted  = map[int64]bool{}
 		recorded = core.FilterNow()
 	)
-	defer func(old func() time.Time) { core.FilterNow = old }(core.FilterNow)
+	defer func(old func() time.Time) { core.FilterNow, core.AgeUnknown = old, false }(core.FilterNow)
 	core.FilterNow = func() time.Time { return recorded }
 	// The ring says when a line was received, the recording does not.
 	core.AgeUnknown = header.Mode == ModeReplay
