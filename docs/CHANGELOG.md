@@ -666,6 +666,9 @@ All notable changes to this project are recorded here. The format follows
   `RequireRegexMatches`.
 - A stop could log "sending DISCONNECT" as failed for an MQTT broker that had read
   it and closed the connection at once.
+- A label 44 message with a blank date or fuel said "Month of Year: 0", "Day of
+  Month: 0" and "Fuel Remaining: 0", or "NaN". Those lines are left out. A fuel of 0
+  that is written as one stays.
 
 ## [3.0.0]
 
