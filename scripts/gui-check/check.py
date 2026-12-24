@@ -471,7 +471,8 @@ class Harness:
     def audit(self, area, page, watch, label, phone, errors_before=0, expect_overflow=False):
         # Not "networkidle": the event stream is a request that never ends.
         page.wait_for_load_state("load")
-        at_rest(page)
+        # A page whose text goes on changing (a count, a clock) is looked at as it is; one that is still waiting is not drawn.
+        self.check(area, f"{label}: no skeleton is left", at_rest(page) or not page.evaluate(SKELETON_JS), "the page still waits for what it shows")
         new_console = watch.console[errors_before:]
         self.check(area, f"{label}: no console error or warning", not new_console, "; ".join(new_console[:3]))
         csp = page.evaluate("window.__csp || []")
@@ -606,9 +607,14 @@ def until(page, expression, timeout=8000):
         page.wait_for_timeout(100)
 
 
+# A skeleton that is shown. The shell keeps one hidden on every page, for a slow start.
+SKELETON_JS = "[...document.querySelectorAll('.skel')].some((e) => e.checkVisibility())"
+
+
 def at_rest(page, timeout=5000):
-    """Waits until the page is drawn: no skeleton is on it, and it is the same three times running (text, size, focus)."""
-    look = """() => document.querySelector('.skel') ? null : [document.body.innerText, document.body.scrollHeight, document.body.scrollWidth,
+    """Waits until the page is drawn: no skeleton is on it, and it is the same three times running (text, size, focus). False
+    when it did not come to that in the time: a skeleton is left, or its text goes on changing."""
+    look = "() => " + SKELETON_JS + """ ? null : [document.body.innerText, document.body.scrollHeight, document.body.scrollWidth,
       [...document.querySelectorAll('*')].indexOf(document.activeElement)].join('|')"""
     deadline = time.time() + timeout / 1000
     last, same = page.evaluate(look), 0
@@ -617,6 +623,7 @@ def at_rest(page, timeout=5000):
         now = page.evaluate(look)
         same = same + 1 if now is not None and now == last else 0
         last = now
+    return same >= 2
 
 
 def motion_check(h, area, program, path):

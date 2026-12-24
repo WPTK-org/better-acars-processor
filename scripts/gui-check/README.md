@@ -30,6 +30,7 @@ The program under test gets a proxy that refuses, so it reaches nothing outside 
 
 Checks every page gets (`Harness.audit`):
 
+- no skeleton is left on the page: what it shows has come
 - no console error or warning, no content security policy violation, no dialog, nothing loaded from another site
 - text with markup in it (the config's source tag, the made-up messages) is shown as text, so no injected element exists
 - no sideways scrolling, enough contrast (WCAG 2.x, measured in the page), targets of 24 px (44 px on a phone), in width and in height (the skip link is the one exception: it is off screen until it has focus)
@@ -54,7 +55,9 @@ route, because with a password set the program refuses a page on a name it does 
 A check that cannot run is a failed check, never a silent pass: a page whose login made no session is reported as "not
 run", a colour the contrast measure cannot read fails it (it reports the element), and a wait that runs out fails the
 run. The first wait of a page is a check of its own. Most others end their function: the summary then has one line for
-it, and what that function had still to look at was not looked at.
+it, and what that function had still to look at was not looked at. The one wait that fails nothing by itself is the one for
+a page to stand still (`at_rest`): a page whose text goes on changing is looked at as it is after 5 seconds. A skeleton
+that is left on it then fails the audit.
 
 At the end every program the run started must have run until it was stopped, must have stopped within 10 seconds, and
 must have no panic in its log, one that it caught and went on after included.
