@@ -332,14 +332,20 @@ func TestKeptTagRestoresSecret(t *testing.T) {
 	if !errors.As(err, &needed) || !reflect.DeepEqual(needed.Paths, [][]any{{"Steps", 0, "Send", "Webhook", "Headers", 0, "Value"}}) {
 		t.Errorf("a changed address kept a secret: %T %v", err, err)
 	}
-	// Not where the setting is no secret, and not where nothing is there.
+	// Not where the setting is no secret.
+	var refused *config.OpError
+	err = editErr(t, twoHeaders, `[{"op":"set","path":["Steps",0,"Send","Webhook","Headers",1,"Name"],"value":{"$secret":"set"}}]`)
+	if !errors.As(err, &refused) || !strings.Contains(err.Error(), "is not a secret") {
+		t.Errorf("a name that is kept: %T %v", err, err)
+	}
+	// Not where nothing is there: the third header has no secret to keep.
 	for _, text := range []string{
-		`[{"op":"set","path":["Steps",0,"Send","Webhook","Headers",1,"Name"],"value":{"$secret":"set"}}]`,
-		`[{"op":"set","path":["Steps",0,"Send","Webhook","Headers",5],"value":{"Name":"X","Value":{"$secret":"set"}}}]`,
+		`[{"op":"insertItem","path":["Steps",0,"Send","Webhook","Headers"],"index":2,"value":{"Name":"X","Value":{"$secret":"set"}}}]`,
 		`[{"op":"setStepYAML","index":0,"yaml":"Send:\n  Webhook:\n    Headers:\n      - Name: X\n        Value: !kept\n      - Name: Y\n        Value: !kept\n      - Name: Z\n        Value: !kept\n"}]`,
 	} {
-		if err := editErr(t, twoHeaders, text); err == nil {
-			t.Errorf("%s was accepted", text)
+		err := editErr(t, twoHeaders, text)
+		if !errors.As(err, &needed) || !reflect.DeepEqual(needed.Paths, [][]any{{"Steps", 0, "Send", "Webhook", "Headers", 2, "Value"}}) {
+			t.Errorf("%s: %T %v", text, err, err)
 		}
 	}
 	// A real key written as !kept where the file has no literal secret is asked for.

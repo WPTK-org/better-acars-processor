@@ -114,11 +114,27 @@ func TestStoredValueWithNoAddressHasNoHost(t *testing.T) {
 
 // An address that came from a variable the file's text cannot be matched to has no host either.
 func TestAddressFromAVariableHasNoHost(t *testing.T) {
-	t.Setenv("BAP_TEST_HOOK", "Webhook: {URL: 'https://hooks.example.test/canary-path'}")
-	data := []byte("Steps:\n  - Send: {${BAP_TEST_HOOK}}\n")
-	view := config.View(data, t.TempDir())
-	if body := everything(t, view); strings.Contains(body, "hooks.example.test") || strings.Contains(body, "canary-path") {
-		t.Errorf("a view holds what a variable brought in: %s", body)
+	const address = "https://hooks.example.test/canary-path"
+	for name, tc := range map[string]struct{ value, text string }{
+		// The file has no URL: the variable brings one along.
+		"a setting": {"POST\n        URL: " + address, "Steps:\n  - Send:\n      Webhook:\n        Method: ${BAP_TEST_HOOK}\n"},
+		// The variable brings a step, which takes the place of the file's second one.
+		"a step": {
+			"TEST-1\n  - Send:\n      Webhook:\n        URL: " + address,
+			"Steps:\n  - Filter:\n      Builtin:\n        StationID: ${BAP_TEST_HOOK}\n  - Send:\n      Webhook:\n        URL: https://typed.example.test/x\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("BAP_TEST_HOOK", tc.value)
+			body := everything(t, config.View([]byte(tc.text), t.TempDir()))
+			if strings.Contains(body, "hooks.example.test") || strings.Contains(body, "canary-path") {
+				t.Errorf("a view holds what a variable brought in: %s", body)
+			}
+			// It says that an address is set, or the case is none.
+			if !strings.Contains(body, `"URL":{"$secret":"set"}`) {
+				t.Errorf("no address in the view: %s", body)
+			}
+		})
 	}
 }
 
