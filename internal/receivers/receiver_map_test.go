@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
@@ -145,8 +147,33 @@ func TestMapPosition(t *testing.T) {
 		if c.want != "" {
 			address = "https://maps.example.invalid/" + strings.ReplaceAll(c.want, ", ", "/")
 		}
-		if gotAddress, got := s.MapFor(m); got != c.want || gotAddress != address {
+		if gotAddress, got := s.MapFor(core.Delivery{Message: m}); got != c.want || gotAddress != address {
 			t.Errorf("%s: %q %q, want %q", name, gotAddress, got, c.want)
+		}
+	}
+}
+
+// Who sent a message is known to the map also when SelectedFields leaves it out,
+// and what SelectedFields leaves out of the position is not drawn.
+func TestMapWithSelectedFields(t *testing.T) {
+	latitude, longitude := core.ACARSProcessorPrefix+"DecodedLatitude", core.ACARSProcessorPrefix+"DecodedLongitude"
+	for name, c := range map[string]struct {
+		blockID  string
+		selected []string
+		drawn    bool
+	}{
+		"from the aircraft":          {"1", []string{latitude, longitude}, true},
+		"from the ground":            {"A", []string{latitude, longitude}, false},
+		"without a position in them": {"1", []string{latitude}, false},
+	} {
+		f := testutil.NewFakeServer(t)
+		testutil.UseConfig(t, config.Config{})
+		core.Settings.ACARSHub.ACARS.SelectedFields = c.selected
+		m := testutil.DecodeACARS(t, `{"label":"80","block_id":"`+c.blockID+`","text":"3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ\r\n/POS N 30.500W 81.750/ALT 35000"}`)
+		app.NewPipeline([]config.ProcessingStep{{Send: receivers.ReceiverStep{Discord: receivers.DiscordReceiver{URL: f.URL, Embed: true,
+			StaticMap: receivers.StaticMap{MapURL: "https://maps.example.invalid/{lat}/{lon}"}}}}}, core.NewStore()).Process(core.NewItem(&m))
+		if body := testutil.OnlyRequest(t, f).Body; strings.Contains(string(body), "maps.example.invalid/30.5/-81.75") != c.drawn {
+			t.Errorf("%s: %s", name, body)
 		}
 	}
 }

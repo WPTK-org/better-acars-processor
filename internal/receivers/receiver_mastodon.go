@@ -251,7 +251,7 @@ func (mr MastodonReceiver) Send(_ *core.Store, d core.Delivery) (string, error) 
 		Visibility: mr.Visibility,
 	}
 	log.Debug(core.Aside("%s: calling receiver", mr.Name()))
-	if address, position := mr.MapFor(d.Message); address != "" {
+	if address, position := mr.MapFor(d); address != "" {
 		// Its own limit, so that a slow map server cannot cost the post.
 		mapContext, done := context.WithTimeout(core.WithSendRef(core.Shutdown(), d.Ref), MapTimeout)
 		id, err := uploadMap(mapContext, mstdn, address, position)

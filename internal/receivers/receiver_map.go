@@ -30,10 +30,13 @@ func (s StaticMap) mapProblems(block string) []error {
 	return nil
 }
 
-// MapFor is the address of the map for m and the position in words, both ""
-// without a MapURL or a position.
-func (s StaticMap) MapFor(m core.APMessage) (address, position string) {
-	at := core.SightingOf(m).Position()
+// MapFor is the address of the map for d and the position in words, both ""
+// without a MapURL or a position. The position is the one the message still has:
+// what was redacted or not selected is not drawn.
+func (s StaticMap) MapFor(d core.Delivery) (address, position string) {
+	seen := core.Sighting{From: d.From}
+	seen.Read(d.Message)
+	at := seen.Position()
 	if s.MapURL == "" || at == nil {
 		return "", ""
 	}

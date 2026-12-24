@@ -71,7 +71,7 @@ func AddPosition(m APMessage, p *Position) {
 // tracks go by. It is taken from all of the message's fields, before
 // SelectedFields can remove any.
 type Sighting struct {
-	Tail, ICAO, from string
+	Tail, ICAO, From string
 	// When the message was received, in milliseconds since 1970, 0 if it does
 	// not say.
 	At int64
@@ -90,7 +90,7 @@ func SightingOf(m APMessage) (s Sighting) {
 // Read adds what m has. An annotator adds to a message, so it is read again
 // after each one.
 func (s *Sighting) Read(m APMessage) {
-	for field, value := range map[string]*string{"TailCode": &s.Tail, "ICAO": &s.ICAO, "From": &s.from} {
+	for field, value := range map[string]*string{"TailCode": &s.Tail, "ICAO": &s.ICAO, "From": &s.From} {
 		if found := GetAPMessageCommonFieldAsString(m, field); found != "" {
 			*value = found
 		}
@@ -136,7 +136,7 @@ func (s Sighting) Aircraft() string {
 // station sent it, as that is not where it was said from; or else what ADS-B
 // says. nil when neither does.
 func (s Sighting) Position() *Position {
-	if s.Decoded != nil && s.from != FromGroundStation {
+	if s.Decoded != nil && s.From != FromGroundStation {
 		return s.Decoded
 	}
 	return s.adsb
