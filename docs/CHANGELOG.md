@@ -406,6 +406,8 @@ All notable changes to this project are recorded here. The format follows
 - Pipeline and Settings pages: in a list such as the zones of a geofence, a value
   that is refused, not valid or not saved yet stays in its row when another row is
   added, moved or deleted. It was lost, or saved into another row.
+- Pipeline page: when the program refuses to add, move or delete a step, its reason
+  stays on the page also when other changes went out with it.
 - A received line could name its own database row, with an `id` in its JSON: it
   overwrote a saved message, or ended all saving. The program's own columns are no
   longer read from a line.

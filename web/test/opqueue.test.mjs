@@ -1625,6 +1625,24 @@ test("the changes of a step that are not in the draft are listed in the order th
   assert.deepEqual(w.unsent("s1"), [...ops, set(0, "B", 1)]);
 });
 
+test("the program's reason for a refused change of the step list is not lost when the request had other changes", async () => {
+  const insert = { op: "insertStep", index: 0, step: {} };
+  for (const [other, asked] of [[set(0, "A", 1), 2], [{ op: "moveStep", from: 1, to: 0 }, 1]]) {
+    const { w, calls } = rig(["s1", "s2"], [new ApiError(422, "op", "Made up: too many steps.", { index: 0 })]);
+    w.edit([insert]);
+    w.edit([other], { step: other.path ? "s1" : "s2" });
+    await w.flush();
+    await w.flush();
+    assert.equal(calls.length, asked);
+    assert.match(w.failure.text, /Made up: too many steps\./);
+    assert.equal(w.failure.reapply, !other.path, "only a change that waits is offered again");
+    if (w.failure.reapply) await w.reapply();
+    w.edit([set(0, "B", 1)], { step: "s1" });
+    await w.flush();
+    assert.equal(w.failure, null, "it goes with the next write that goes through");
+  }
+});
+
 // ---------- The rows of a list ----------
 
 const zonesAt = ["Steps", 0, "Filter", "Zones"];

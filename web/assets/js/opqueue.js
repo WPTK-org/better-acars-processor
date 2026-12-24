@@ -169,7 +169,8 @@ export function resolveBatch(entries, view) {
 export function createWriter(d) {
   const timers = d.timers || { set: (f, ms) => setTimeout(f, ms), clear: (t) => clearTimeout(t) };
   // [{ op, step, base, n (its number: a change made later has a higher one), at? (see follow), from? (the text a step's YAML was typed over),
-  //    secretFor? (releaseHold), over? (a YAML that was saved changed its setting: it is given up) }]
+  //    secretFor? (releaseHold), over? (a YAML that was saved changed its setting: it is given up), beside? (it goes out again
+  //    beside a change that was refused: its write does not take the notice of that one away) }]
   let pending = [];
   let made = 0;
   const rowOps = []; // [{ n, step, op }]: every row that was added, moved or deleted, its list's path inside the step
@@ -479,7 +480,7 @@ export function createWriter(d) {
     const lost = giveUp(waited);
     call(d.onWritten, ops);
     if (dropped || lost) noteGone([dropped, lost].filter(Boolean).join(" "));
-    else if (!refused.length) failure = null; // changes that did not go out are still waiting: their notice stays
+    else if (!refused.length && !entries.some((e) => e.beside)) failure = null; // changes that did not go out are still waiting: their notice stays
     changed();
     return true;
   }
@@ -536,13 +537,14 @@ export function createWriter(d) {
 
   /** An op the program refuses, shown under its setting; the other changes of the request go out again. */
   function refusal(text, entries, bad, path) {
+    let said = "";
     // A value that was typed over since is not in its box any more: nothing is said about it.
     if (!outdated(bad)) {
       const place = path && { ...bad, op: { ...bad.op, path } };
       follow(bad);
-      if (!path || !follow(place) || call(d.fieldError, bad.step, place.op.path, text, bad.op) === false) setFailure({ text });
+      if (!path || !follow(place) || call(d.fieldError, bad.step, place.op.path, text, bad.op) === false) setFailure({ text: (said = text) });
     }
-    sendRest(entries, bad);
+    sendRest(entries, bad, said);
   }
 
   /** A step's YAML the program refuses: the text is kept, with what the program says of it, and the other changes of the request go out again. */
@@ -554,11 +556,14 @@ export function createWriter(d) {
     sendRest(entries, bad);
   }
 
-  function sendRest(entries, bad) {
+  /** said: the notice that says why the bad one was refused, "" when that is said elsewhere. It stays. */
+  function sendRest(entries, bad, said = "") {
     // The other changes of the request are not at fault: the ones that stand alone go out again.
     const rest = current(entries.filter((e) => e !== bad));
-    if (rest.length && rest.every((e) => isValueOp(e.op))) queue(rest, true);
-    else if (rest.length) refuse(rest, { text: d.say("othersNotSaved") });
+    if (rest.length && rest.every((e) => isValueOp(e.op))) {
+      for (const e of rest) e.beside = !!said;
+      queue(rest, true);
+    } else if (rest.length) refuse(rest, { text: [said, d.say("othersNotSaved")].filter(Boolean).join(" ") });
     else changed();
   }
 
