@@ -24,6 +24,7 @@ require (
 	github.com/mattn/go-isatty v0.0.24
 	github.com/mattn/go-mastodon v0.0.13
 	github.com/mcuadros/go-defaults v1.2.0
+	github.com/ncruces/go-sqlite3 v0.39.0
 	github.com/ncruces/go-sqlite3/gormlite v0.34.0
 	github.com/newrelic/newrelic-telemetry-sdk-go v0.8.1
 	github.com/sirupsen/logrus v1.10.2
@@ -64,7 +65,6 @@ require (
 	github.com/kr/text v0.2.0 // indirect
 	github.com/kylelemons/godebug v1.1.0 // indirect
 	github.com/mattn/go-colorable v0.1.16 // indirect
-	github.com/ncruces/go-sqlite3 v0.39.0 // indirect
 	github.com/ncruces/go-sqlite3-wasm/v6 v6.8.35500 // indirect
 	github.com/ncruces/julianday v1.0.0 // indirect
 	github.com/pb33f/go-yaml v0.1.1 // indirect
