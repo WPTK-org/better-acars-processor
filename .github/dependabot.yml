@@ -11,6 +11,15 @@ updates:
       go-minor-and-patch:
         update-types: [minor, patch]
 
+  # The embedded decoder and what bundles it. Such a pull request fails in ci
+  # until the bundle is made again on its branch: see docs/THIRD_PARTY_DATA.md.
+  - package-ecosystem: npm
+    directory: /decoder
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+
   - package-ecosystem: docker
     directory: /
     schedule:
