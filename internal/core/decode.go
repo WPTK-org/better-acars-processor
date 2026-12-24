@@ -119,6 +119,7 @@ func airframesDecoding(label string, result AirframesResult) (decoding, bool) {
 	if !result.Decoded || result.Decoder.Level == "none" {
 		return decoding{}, false
 	}
+	result.removeImpossible()
 	position := airframesPosition(label, result)
 	if position == nil {
 		result.removePosition()

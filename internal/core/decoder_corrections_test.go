@@ -114,6 +114,35 @@ func TestBlankTime(t *testing.T) {
 	hasNoTime(t, "44", "00POS01,N30300W081450,350,KAAA,KBBB,0101,,0130,005.0", "", "Message Timestamp")
 }
 
+// The decoder makes 0 feet of an altitude left blank, or starred out.
+func TestBlankAltitude(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	for name, c := range map[string]struct{ label, before, after, level string }{
+		"H1, 35,000 feet":  {"H1", "POSN30300W081450,ABCDE,010203,", ",FGHIJ,010204,KLMNO,M50,27050,10", "350"},
+		"H1":               {"H1", "POSN30300W081450,ABCDE,010203,", ",FGHIJ,010204,KLMNO,M50,27050,10", ""},
+		"label 44":         {"44", "00POS01,N30300W081450,", ",KAAA,KBBB,0101,0102,0130,005.0", "   "},
+		"label 44, stars":  {"44", "00POS01,N30300W081450,", ",KAAA,KBBB,0101,0102,0130,005.0", "***"},
+		"label 44, ground": {"44", "00POS01,N30300W081450,", ",KAAA,KBBB,0101,0102,0130,005.0", "GRD"},
+		"label 4A":         {"4A", "010203,0130, 100,", ",N 30.500,W 81.750", "     "},
+		"label 16":         {"16", "POSA1N30500W 81750,AAAAA  ,010203,", ",BBBBB  ,011500,CCCCC  ,M50,25010,1234,5", ""},
+	} {
+		text := c.before + c.level + c.after
+		if c.label == "H1" {
+			text = h1(text)
+		}
+		m := said(c.label, text)
+		var want any
+		if c.level == "350" {
+			want = 35000
+		}
+		common(t, m, map[string]any{"DecodedLatitude": 30.5})
+		words := core.GetAPMessageCommonFieldAsString(m, "TranslatedText")
+		if feet := m[core.ACARSProcessorPrefix+"DecodedAltitudeFeet"]; feet != want || strings.Contains(words, "Altitude") != (want != nil) {
+			t.Errorf("%s: %v feet, and the words %s", name, feet, words)
+		}
+	}
+}
+
 // A time that is none leaves no line without a value.
 func TestNoEmptyLine(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})

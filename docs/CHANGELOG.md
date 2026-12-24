@@ -283,6 +283,9 @@ All notable changes to this project are recorded here. The format follows
 - Positions after `/DT` in H1 messages were 6 to 28 nautical miles off: their
   minutes were read as thousandths of a degree. The same digits after `POS`
   without a slash on label 80 are now read as minutes too.
+- An altitude left blank in a message was shown as 0 feet. It is left out, as is
+  every altitude of exactly 0 from the Airframes decoder. See
+  [UPGRADING.md](UPGRADING.md).
 
 ## [3.0.0]
 

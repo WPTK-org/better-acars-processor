@@ -142,13 +142,16 @@ func (r *AirframesResult) removePosition() {
 		value, _ := i.Value.(string)
 		return strings.HasPrefix(value, positionText(0, 0))
 	})
-	if at["latitude"] != 0.0 || at["longitude"] != 0.0 {
-		return
+	if at["latitude"] == 0.0 && at["longitude"] == 0.0 && r.Raw["message_timestamp"] == 0.0 {
+		r.remove("message_timestamp", "Message Timestamp")
 	}
-	for name, label := range map[string]string{"altitude": "Altitude", "message_timestamp": "Message Timestamp"} {
-		if r.Raw[name] == 0.0 {
-			r.remove(name, label)
-		}
+}
+
+// removeImpossible takes out an altitude of 0 feet, which is what the decoder
+// makes of one left blank or starred out.
+func (r *AirframesResult) removeImpossible() {
+	if r.Raw["altitude"] == 0.0 {
+		r.remove("altitude", "Altitude")
 	}
 }
 
