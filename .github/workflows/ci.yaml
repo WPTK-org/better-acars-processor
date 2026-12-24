@@ -225,10 +225,17 @@ jobs:
           New-Service -Name bap-ci -BinaryPathName "`"$dir\better-acars-processor.exe`" -c `"$dir\config.yaml`"" | Out-Null
           try {
             Start-Service bap-ci
-            Start-Sleep -Seconds 5
+            # No answer and any answer but 200 both throw.
+            for ($try = 1; ; $try++) {
+              try {
+                Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri 'http://127.0.0.1:15580/healthz' | Out-Null
+                break
+              } catch {
+                if ($try -eq 30) { throw }
+                Start-Sleep -Seconds 1
+              }
+            }
             if ((Get-Service bap-ci).Status -ne 'Running') { throw 'the service did not stay running' }
-            $health = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:15580/healthz'
-            if ($health.StatusCode -ne 200) { throw "/healthz answered $($health.StatusCode)" }
             Stop-Service bap-ci
             (Get-Service bap-ci).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(40))
             $code = (Get-CimInstance Win32_Service -Filter "Name='bap-ci'").ExitCode
