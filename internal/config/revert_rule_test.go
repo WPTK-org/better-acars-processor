@@ -282,11 +282,12 @@ ACARSProcessorSettings:
 // step leaves every line outside it as it was. That holds with other changes in the draft.
 // Only the texts made for this are tried with everything, as every edit takes its time.
 func TestRevertStepGivesTheTextBack(t *testing.T) {
+	t.Parallel()
 	texts := ruleTexts(t)
 	// It is examples/config_example.yaml of an older version.
 	delete(texts, "testdata/upstream-v2.0.3-config.yaml")
 	maps.Copy(texts, revertible)
-	for name, text := range texts {
+	for name, text := range fewWithRace(t, texts, "awkward", "under a list") {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			running, example := &draftFile{t, text, t.TempDir(), &config.Edit{}}, strings.HasSuffix(name, ".yaml")
