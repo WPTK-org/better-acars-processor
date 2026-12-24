@@ -47,6 +47,7 @@ func oddFiles() map[string]string {
 		"byte order mark":    "\ufeff" + head + step,
 		"not UTF-8":          head + "Steps: [{Send: {Webhook: {Method: \"\xff\xfe\"}}}]\n",
 		"NUL":                head + "x: \"\\0\"\n" + step,
+		"host alone":         head + "Steps:\n  - Filter:\n      LLM: {Model: m, UserPrompt: x, URL: 'http://host.invalid'}\n",
 		"directive":          "%YAML 1.1\n---\n" + head + step,
 		"document marks":     "# top\n---\n# under\n" + head + step + "...\n",
 		"two documents":      head + "---\n" + step,
@@ -141,6 +142,7 @@ func loads(text string) (any, error) {
 // gets the same answer, that no secret and no variable is in what is said and shown of
 // it, and that each step the program runs is shown.
 func FuzzLoader(f *testing.F) {
+	hostAlone := regexp.MustCompile(`^\w+://[^/?#@]+$`)
 	for name, value := range fuzzVariables {
 		f.Setenv(name, value)
 	}
@@ -178,8 +180,9 @@ func FuzzLoader(f *testing.F) {
 				t.Errorf("a variable is given away: %s\n%s", hidden, shown)
 			}
 			for _, secret := range config.SecretCanaries(&loaded.Config) {
-				// One that is short, or is there for something else too, tells nothing.
-				if len(secret) > 7 && strings.Count(text, secret) == 1 && (strings.Contains(first, secret) || strings.Contains(string(shown), secret)) {
+				// One that is short, or is there for something else too, tells nothing. The
+				// host of an address is shown, and may be all of it.
+				if len(secret) > 7 && !hostAlone.MatchString(secret) && strings.Count(text, secret) == 1 && (strings.Contains(first, secret) || strings.Contains(string(shown), secret)) {
 					t.Errorf("the secret %q is given away: %s\n%s", secret, first, shown)
 				}
 			}
