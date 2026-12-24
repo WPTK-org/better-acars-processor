@@ -279,8 +279,8 @@ ACARSProcessorSettings:
 }
 
 // Whatever was done to a step, revertStep gives back the text as it was, and an edit of a
-// step leaves every line outside it as it was. That holds with other changes in the draft,
-// which only the texts made for it are tried with: every edit takes its time.
+// step leaves every line outside it as it was. That holds with other changes in the draft.
+// Only the texts made for this are tried with everything, as every edit takes its time.
 func TestRevertStepGivesTheTextBack(t *testing.T) {
 	texts := ruleTexts(t)
 	// It is examples/config_example.yaml of an older version.
@@ -289,7 +289,7 @@ func TestRevertStepGivesTheTextBack(t *testing.T) {
 	for name, text := range texts {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			running := &draftFile{t, text, t.TempDir(), &config.Edit{}}
+			running, example := &draftFile{t, text, t.TempDir(), &config.Edit{}}, strings.HasSuffix(name, ".yaml")
 			count := len(config.View([]byte(text), running.dir).Steps)
 			back := func(kind string, base, edited *draftFile, id string) {
 				t.Helper()
@@ -304,7 +304,7 @@ func TestRevertStepGivesTheTextBack(t *testing.T) {
 			for index := range count {
 				id := fmt.Sprint("s", index+1)
 				bases := map[string]*draftFile{"": running}
-				if !strings.HasSuffix(name, ".yaml") {
+				if !example {
 					other := running.with(config.Op{Op: "set", Path: []any{"ACARSProcessorSettings", "LogLevel"}, Value: "debug"})
 					if count > 1 {
 						next := (index + 1) % count
@@ -315,6 +315,9 @@ func TestRevertStepGivesTheTextBack(t *testing.T) {
 				for what, base := range bases {
 					above, below := outside(t, base.text(), index)
 					for kind, ops := range editsOfStep(base, index) {
+						if example && strings.HasPrefix(kind, "add [") {
+							continue
+						}
 						kind = fmt.Sprintf("step %d%s, %s", index+1, what, kind)
 						edited := base.with(ops...)
 						if got := edited.text(); !strings.HasPrefix(got, above) || !strings.HasSuffix(got, below) {

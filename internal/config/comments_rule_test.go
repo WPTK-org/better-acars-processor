@@ -116,7 +116,8 @@ Steps: # in order
 func commentLines(text string) map[string]int {
 	count := map[string]int{}
 	for l := range strings.SplitSeq(text, "\n") {
-		if l = strings.TrimSpace(l); strings.HasPrefix(l, "#") {
+		// One after a dash is alone on its line too.
+		if l = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(l), "- ")); strings.HasPrefix(l, "#") {
 			count[l]++
 		}
 	}
