@@ -573,9 +573,10 @@ func (p *pipeline) noteAdded(by Annotations, n int, rows []core.TraceRow, annota
 		by = Annotations{}
 	}
 	for _, row := range rows {
-		// A module that failed or did not run added nothing, and a replay must
-		// not take its empty entry for what it added.
-		if row.Skipped || row.Result == core.ResultFailed || row.Result == core.ResultSkipped {
+		// A module that did not run, or failed and added nothing, has no entry: a
+		// replay must not take an empty one for what it added. One that met an error
+		// may have added fields all the same (one service of two answered).
+		if row.Skipped || row.Result == core.ResultSkipped || row.Result == core.ResultFailed && len(row.Fields) == 0 {
 			continue
 		}
 		name := row.Module

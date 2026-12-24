@@ -508,6 +508,9 @@ All notable changes to this project are recorded here. The format follows
   The map now goes by the same position as `Geofence` and the tracks.
 - `TranslatedText` still gave an outside air temperature that cannot be, and the
   fields had no limit for some altitudes. Both are now left out of both.
+- A lookup that met an error but still added fields, such as `ADSBProviders` when
+  the first service is down, was left out of the recording. A replay then lacked
+  the aircraft's fields.
 
 ## [3.0.0]
 

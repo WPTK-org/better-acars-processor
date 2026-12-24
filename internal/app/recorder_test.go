@@ -543,17 +543,18 @@ func TestHighWaterPrivate(t *testing.T) {
 	}
 }
 
-// A line that fails or is skipped by an annotator added nothing, and no entry
-// says it did.
+// A module that failed or was skipped added nothing, and no entry says it did. One
+// that failed in part, such as the first of two services, has what it added.
 func TestNoteAddedSkipsFailedModules(t *testing.T) {
-	p := &pipeline{ids: []string{"s1"}, hashes: []map[string]string{{"Good": "h1", "Down": "h2", "Off": "h3"}}}
+	p := &pipeline{ids: []string{"s1"}, hashes: []map[string]string{{"Good": "h1", "Down": "h2", "Off": "h3", "Half": "h4"}}}
 	rows := []core.TraceRow{
 		{Module: "Good", Result: core.ResultAdded, Fields: [][2]string{{"x", "1"}}},
 		{Module: "Down", Result: core.ResultFailed},
 		{Module: "Off", Result: core.ResultSkipped, Skipped: true},
+		{Module: "Half", Result: core.ResultFailed, Detail: "made up", Fields: [][2]string{{"y", "2"}}},
 	}
-	got := p.noteAdded(nil, 1, rows, core.APMessage{"x": "1"})
-	if len(got) != 1 || got["Good"].Hash != "h1" || got["Good"].Fields["x"] != "1" {
+	got := p.noteAdded(nil, 1, rows, core.APMessage{"x": "1", "y": 2.0})
+	if len(got) != 2 || got["Good"].Hash != "h1" || got["Good"].Fields["x"] != "1" || got["Half"].Hash != "h4" || got["Half"].Fields["y"] != 2.0 {
 		t.Errorf("entries %+v", got)
 	}
 }
