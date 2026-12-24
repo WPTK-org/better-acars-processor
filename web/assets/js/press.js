@@ -14,23 +14,24 @@ const ENDS = ["pointerup", "pointercancel", "blur", "visibilitychange"];
 export function createPress(later = (f) => setTimeout(f, 0), frame = (f) => requestAnimationFrame(f)) {
   let down = false;
   let buttons = 0;
-  let waiting = new Map(); // the part of the page (key) -> its redraw
+  const waiting = new Map(); // the part of the page (key) -> its redraw
   const soon = new Map(); // the same, for the next frame
 
   function end() {
     if (!down) return;
     down = false;
     buttons = 0;
-    const run = waiting;
-    waiting = new Map();
-    // A new press that began before a redraw ran keeps it waiting, unless a newer one of its part waits already.
-    if (run.size)
+    // A new press that began before this runs keeps what waits for its own end.
+    if (waiting.size)
       later(() => {
-        for (const [key, fn] of run) {
-          if (!down) fn();
-          else if (!waiting.has(key)) waiting.set(key, fn);
-        }
+        if (!down) for (const [key, fn] of waiting) draw(fn, key);
       });
+  }
+
+  /** A part that is drawn now has no older redraw of itself waiting: that one would come under what the person does next. */
+  function draw(fn, key) {
+    waiting.delete(key);
+    fn();
   }
 
   return {
@@ -51,11 +52,8 @@ export function createPress(later = (f) => setTimeout(f, 0), frame = (f) => requ
     },
     /** Runs fn now, or just after the press when one is on. Of each key (a part of the page) only the latest waiting fn runs. */
     whenIdle(fn, key = "") {
-      if (!down) {
-        fn();
-        return;
-      }
-      waiting.set(key, fn);
+      if (down) waiting.set(key, fn);
+      else draw(fn, key);
     },
     /** whenIdle with the next frame, for a redraw that events ask for: however many come, one is made. */
     soon(fn, key = "") {

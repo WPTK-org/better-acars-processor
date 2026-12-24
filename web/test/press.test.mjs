@@ -118,3 +118,18 @@ test("a redraw asked for many times is made once in a frame, and after a press t
   frames.splice(0).forEach((f) => f());
   assert.deepEqual(drawn, [49, "next"]);
 });
+
+test("a part that is drawn after the press leaves no older redraw of itself waiting", () => {
+  const tasks = [];
+  const p = createPress((f) => tasks.push(f));
+  const drawn = [];
+  // A press on a step takes focus out of the editor (its redraw waits), and the click draws the editor for the new step.
+  p.event("pointerdown", { buttons: 1 });
+  p.whenIdle(() => drawn.push("old editor"), "editor");
+  p.whenIdle(() => drawn.push("bar"), "bar");
+  p.event("pointerup");
+  p.whenIdle(() => drawn.push("new editor"), "editor");
+  // The person is in a box of it by now.
+  tasks.forEach((f) => f());
+  assert.deepEqual(drawn, ["new editor", "bar"]);
+});
