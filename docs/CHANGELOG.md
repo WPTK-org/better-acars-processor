@@ -297,6 +297,10 @@ All notable changes to this project are recorded here. The format follows
 - An MQTT message with `QoS` 1 or 2 was lost when the broker went away before it
   had acknowledged it. It is tried again now, like any other failed send, so it
   may arrive twice.
+- After Discord had answered 404 for a deleted webhook, later messages counted
+  as sent, in the page and in `/metrics`, though nothing went out. They count as
+  failed now. A message that `Forward` leaves out because this program forwarded
+  it before shows as skipped, not as sent.
 
 ## [3.0.0]
 

@@ -75,8 +75,8 @@ const discordMaxWait = time.Minute
 type discordBucket struct {
 	lock         sync.Mutex
 	blockedUntil time.Time
-	// Discord answered 404: the webhook was deleted.
-	gone bool
+	// Discord answered 404: the webhook was deleted. This is what it said.
+	gone error
 }
 
 // There is one discordBucket per webhook URL.
@@ -103,8 +103,8 @@ func postToDiscord(s *core.Store, req *http.Request, stop <-chan struct{}) (repl
 	bucket := core.Keep(s, discordKey(req.URL.String()), func() *discordBucket { return &discordBucket{} })
 	bucket.lock.Lock()
 	defer bucket.lock.Unlock()
-	if bucket.gone {
-		return nil, nil
+	if bucket.gone != nil {
+		return nil, saidError{bucket.gone}
 	}
 
 	if wait := time.Until(bucket.blockedUntil); wait > discordMaxWait {
@@ -121,7 +121,7 @@ func postToDiscord(s *core.Store, req *http.Request, stop <-chan struct{}) (repl
 	}
 	var status *core.StatusError
 	if errors.As(err, &status) && status.Code == http.StatusNotFound {
-		bucket.gone = true
+		bucket.gone = err
 		log.Error(core.Attention("a Discord webhook no longer exists, not sending to it again until restarted"))
 		return nil, err
 	}

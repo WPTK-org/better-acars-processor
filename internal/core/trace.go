@@ -20,7 +20,8 @@ const (
 	// Results of a filter row.
 	ResultPassed   = "passed"
 	ResultFiltered = "filtered"
-	// Results of an annotate row; "skipped" is also a filter row's flag.
+	// Results of an annotate row; "skipped" is also a filter row's flag, and the
+	// result of a send row whose receiver left the message out.
 	ResultAdded   = "added"
 	ResultNothing = "nothing"
 	ResultSkipped = "skipped"

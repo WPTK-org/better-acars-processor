@@ -87,24 +87,53 @@ func TestUndeliveredWithoutDatabaseIsProcessed(t *testing.T) {
 	}
 }
 
-// A deleted webhook is said once, and not called again.
+// tracedSend sends m through step, and returns the row of its one receiver.
+func tracedSend(s *core.Store, step receivers.ReceiverStep, raw string) (core.TraceRow, error) {
+	trace := core.NewTrace()
+	trace.Begin(core.TraceHead{}, []core.TraceRow{{StepID: "s1", Kind: core.KindSend, Result: core.ResultNotReached}})
+	err := step.Send(s, core.Delivery{Message: testutil.TextMessage("MADE UP"), Raw: []byte(raw), Trace: trace})
+	return trace.Snapshot().Rows[0], err
+}
+
+// A deleted webhook is said once, and not called again. What it did not get
+// counts and shows as failed, without a log line for each message.
 func TestDeletedDiscordWebhookIsDisabled(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	testutil.ResetStats(t)
 	f, d := discordServer(t, http.StatusNotFound, nil)
 	logs := testutil.CaptureLogs(t)
 	step, state := receivers.ReceiverStep{Discord: d}, core.NewStore()
-	if err := step.Send(state, core.Delivery{Message: testutil.ReceivedMessage()}); err == nil || testutil.Pending(err) {
-		t.Errorf("first send: %v", err)
-	}
-	for range 2 {
-		if err := step.Send(state, core.Delivery{Message: testutil.ReceivedMessage()}); err != nil {
-			t.Errorf("later send: %v", err)
+	for i := range 3 {
+		row, err := tracedSend(state, step, "")
+		if (err != nil) != (i == 0) || testutil.Pending(err) {
+			t.Errorf("send %d: error %v, want one for the first only", i, err)
 		}
+		if row.Result != core.ResultFailed || len(row.Tries) != 1 || row.Tries[0].OK || row.Tries[0].Status != http.StatusNotFound {
+			t.Errorf("send %d: %s, tries %+v", i, row.Result, row.Tries)
+		}
+	}
+	if sent, failed := core.SentTo.Total(), core.SendFailures.Total(); sent != 0 || failed != 3 {
+		t.Errorf("%d counted as sent and %d as failed, want 0 and 3", sent, failed)
 	}
 	if n := len(f.All()); n != 1 {
 		t.Errorf("%d requests, want 1", n)
 	}
 	if n := strings.Count(logs.String(), "no longer exists"); n != 1 {
 		t.Errorf("said %d times", n)
+	}
+}
+
+// A line this instance has forwarded before is left out, which is not a send.
+func TestForwardLoopIsNotCountedAsSent(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	testutil.ResetStats(t)
+	step := receivers.ReceiverStep{Forward: receivers.ForwardReceiver{Address: strings.TrimPrefix(testutil.DownURL(t), "http://"), InstanceID: "made-up"}}
+	row, err := tracedSend(core.NewStore(), step, `{"app":{"forwarded_by":["made-up"]}}`)
+	if err != nil || row.Result != core.ResultSkipped || len(row.Tries) != 0 {
+		t.Errorf("%s, tries %+v, error %v", row.Result, row.Tries, err)
+	}
+	if n := core.SentTo.Total() + core.SendFailures.Total(); n != 0 {
+		t.Errorf("counted %d times", n)
 	}
 }
 

@@ -746,7 +746,7 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
   that already got the message get it again. Without a database nothing is kept
   for the next start.
 - A Discord webhook that answers 404 (deleted) is logged once and not called
-  again until restart.
+  again until restart. The messages for it count and show as failed.
 - On `SIGINT` or `SIGTERM` the program stops receiving, gives the messages
   being processed 10 seconds to finish, cancels the rest and closes the
   database. A second signal ends it at once. A container stop should allow more

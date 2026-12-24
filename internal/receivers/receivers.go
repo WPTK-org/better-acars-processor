@@ -79,6 +79,16 @@ type outOfReach struct {
 	receiver string
 }
 
+// errLeftOut is what a receiver's Send returns for a message that is not for
+// it. That is no failure, and nothing was sent.
+var errLeftOut = errors.New("left out")
+
+// saidError is a failure the log has had already. The send counts and shows as
+// failed; only the log line for every further message is saved.
+type saidError struct{ error }
+
+func (e saidError) Unwrap() error { return e.error }
+
 // SendTo sends to one receiver, now. Every send goes through it.
 func SendTo(s *core.Store, a core.Receiver, d core.Delivery) error {
 	if a.IsPublic() {
@@ -111,11 +121,11 @@ func SendTo(s *core.Store, a core.Receiver, d core.Delivery) error {
 	delayed := d.Stop != nil
 	out := core.Keep(s, outOfReach{d.Step, a.Name()}, func() *atomic.Bool { return new(atomic.Bool) })
 	var postID string
-	var killed bool
+	result := core.ResultSent
 	err := core.SendWithRetry(repeatable, out.Load() && !delayed, d.Stop, func() (err error) {
 		// Here, so that it also stops a retry and a send that was held back.
 		if a.IsPublic() && killSwitchOn() {
-			killed = true
+			result = core.ResultKilled
 			d.Skip()
 			log.Warn(core.Attention("%s: the public kill switch is on, not sent (%d skipped so far)", a.Name(), KilledSends.Add(1)))
 			return nil
@@ -134,23 +144,30 @@ func SendTo(s *core.Store, a core.Receiver, d core.Delivery) error {
 		}()
 		postID, err = a.Send(s, d)
 		returned = true
+		if errors.Is(err, errLeftOut) {
+			result = core.ResultSkipped
+			return nil
+		}
 		d.Ref.AddTry(core.TryOf(began, d.Ref.TakeStatus(), err))
 		return err
 	})
 	var pending *core.PendingError
-	if !killed {
-		out.Store(errors.As(err, &pending))
+	if errors.As(err, &pending) || result == core.ResultSent {
+		out.Store(pending != nil)
 	}
 	// Counted here, so that a send that was held back counts too.
 	switch {
 	case err != nil:
 		core.SendFailures.Add(a.Name())
-		d.Ref.Result(core.ResultFailed, pending != nil)
-	case !killed:
+		result = core.ResultFailed
+	case result == core.ResultSent:
 		core.SentTo.Add(a.Name())
-		d.Ref.Result(core.ResultSent, false)
-	default:
-		d.Ref.Result(core.ResultKilled, false)
+	}
+	d.Ref.Result(result, pending != nil)
+	var said saidError
+	if errors.As(err, &said) {
+		log.Debug(core.Aside("%s: %s", a.Name(), err))
+		return nil
 	}
 	if _, ok := a.(core.Deleter); ok && err == nil && postID != "" {
 		log.Info(core.Content("posted, take it down with -takedown "), core.Note("%s/%s/%s", StepName(d.Step), a.Info().Block, postID))
