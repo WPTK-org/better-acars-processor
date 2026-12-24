@@ -190,16 +190,19 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 }
 
 // write is the text of the edited tree: the text it was read from, changed where
-// the edit is. When that text cannot be followed, or does not mean what the
-// tree does, the tree is written out whole.
+// the edit is. When that text cannot be followed, or is not read as the tree, the
+// tree is written out whole. An edit that neither way is read as is refused.
 func (e *editor) write(text string, was *yaml.Node, orig map[*yaml.Node]*yaml.Node, crlf bool) ([]byte, error) {
-	whole, err := marshalDoc(e.doc, false)
-	if err != nil {
-		return nil, err
-	}
-	out := whole
-	if spliced, ok := splice(text, was, e.doc, orig); ok && sameMeaning([]byte(spliced), whole) {
-		out = []byte(spliced)
+	spliced, ok := splice(text, was, e.doc, orig)
+	out := []byte(spliced)
+	if !ok || !readsAs(out, e.doc) {
+		var err error
+		if out, err = marshalDoc(e.doc, false); err != nil {
+			return nil, err
+		}
+		if !readsAs(out, e.doc) {
+			return nil, errors.New("the text would not be read as the edit")
+		}
 	}
 	if crlf {
 		out = bytes.ReplaceAll(out, []byte("\n"), []byte("\r\n"))
@@ -373,30 +376,90 @@ func errorLine(err error) int {
 // edit falls back to when the text it came from cannot be followed; the usual
 // way to write an edit is splice, which keeps what was not edited as it was.
 func marshalDoc(doc *yaml.Node, crlf bool) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(doc); err != nil {
+	out, err := encode(doc, 2)
+	if err != nil {
 		return nil, err
 	}
-	if err := enc.Close(); err != nil {
-		return nil, err
-	}
-	out := buf.Bytes()
 	if crlf {
 		out = bytes.ReplaceAll(out, []byte("\n"), []byte("\r\n"))
 	}
 	return out, nil
 }
 
-// sameMeaning tells whether two config texts mean the same: comments, layout
-// and the order of keys do not count.
-func sameMeaning(a, b []byte) bool {
-	var x, y any
-	if yaml.Unmarshal(a, &x) != nil || yaml.Unmarshal(b, &y) != nil {
-		return bytes.Equal(a, b)
+// encode is n as the YAML library writes it, in the style each text of it can be
+// written in without a change. n is left as it was.
+func encode(n *yaml.Node, indent int) ([]byte, error) {
+	n = pristine(n, map[*yaml.Node]*yaml.Node{})
+	plainMergeKeys(n)
+	exactStyles(n, false)
+	return encodeAsIs(n, indent)
+}
+
+func encodeAsIs(n *yaml.Node, indent int) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(indent)
+	if err := enc.Encode(n); err != nil {
+		return nil, err
 	}
-	return reflect.DeepEqual(x, y)
+	err := enc.Close()
+	return buf.Bytes(), err
+}
+
+// exactStyles gives every text under n a style in which the YAML library writes
+// what it is. The library adds a line to some > blocks, loses the empty lines a
+// block starts with, writes a block that starts with a tab so that it cannot be
+// read, and writes an empty value inside { } or [ ] (flow) as text.
+func exactStyles(n *yaml.Node, flow bool) {
+	if n.Kind == yaml.ScalarNode {
+		if flow && n.Style == 0 && n.Value == "" && n.ShortTag() == "!!null" {
+			n.Value = "null"
+		}
+		if n.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 || n.Style == 0 && strings.Contains(n.Value, "\n") {
+			other := n.Style &^ (yaml.LiteralStyle | yaml.FoldedStyle)
+			for _, style := range []yaml.Style{n.Style, other | yaml.LiteralStyle, other | yaml.DoubleQuotedStyle} {
+				if n.Style = style; writtenExactly(n) {
+					break
+				}
+			}
+		}
+	}
+	for _, child := range n.Content {
+		exactStyles(child, flow || n.Style&yaml.FlowStyle != 0)
+	}
+}
+
+// writtenExactly tells whether a text, written in the style it has inside a
+// mapping, is read as it is.
+func writtenExactly(n *yaml.Node) bool {
+	inside := func(value *yaml.Node) *yaml.Node {
+		return &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: "key"}, value}}
+	}
+	text, err := encodeAsIs(inside(inside(&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: n.Value, Style: n.Style})), 2)
+	var read struct {
+		Key struct{ Key string }
+	}
+	return err == nil && yaml.Unmarshal(text, &read) == nil && read.Key.Key == n.Value
+}
+
+// readsAs tells whether text is read as the tree doc: the same names and values
+// in the same order. Comments and layout do not count.
+func readsAs(text []byte, doc *yaml.Node) bool {
+	read, err := parseForEdit(text)
+	return err == nil && sameValues(read, doc)
+}
+
+func sameValues(a, b *yaml.Node) bool {
+	if a.Kind != b.Kind || a.ShortTag() != b.ShortTag() || a.Anchor != b.Anchor || len(a.Content) != len(b.Content) ||
+		a.Value != b.Value && a.ShortTag() != "!!null" {
+		return false
+	}
+	for i := range a.Content {
+		if !sameValues(a.Content[i], b.Content[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // Equivalent tells whether two config texts are the same file apart from its
@@ -829,6 +892,17 @@ func jsonNode(v any) (*yaml.Node, error) {
 			n.Content = append(n.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: k}, value)
 		}
 		return n, nil
+	case string:
+		// The library's own way to make a node writes the text and reads it back, which
+		// loses the empty lines it starts with. A line end that is not \n is one too.
+		if strings.ContainsAny(v, "\n\r\u0085\u2028\u2029") {
+			n := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: v, Style: yaml.LiteralStyle}
+			exactStyles(n, false)
+			return n, nil
+		}
+		var n yaml.Node
+		err := n.Encode(v)
+		return &n, err
 	case []any:
 		n := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 		for _, item := range v {
@@ -856,7 +930,7 @@ func jsonNode(v any) (*yaml.Node, error) {
 			return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!float", Value: text}, nil
 		}
 		return nil, errors.New("a whole number is too large for the config")
-	case nil, bool, string, int, int64, float64:
+	case nil, bool, int, int64, float64:
 		var n yaml.Node
 		if err := n.Encode(v); err != nil {
 			return nil, err

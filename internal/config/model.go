@@ -471,7 +471,7 @@ func MaskedText(data []byte) string {
 	if root == nil {
 		return ""
 	}
-	text, err := yaml.Marshal(root)
+	text, err := encode(root, 4)
 	if err != nil {
 		return ""
 	}
@@ -483,7 +483,7 @@ func stepTexts(root *yaml.Node) []string {
 	steps := []string{}
 	for _, step := range stepNodes(root) {
 		// A step that cannot be written still has its place, so ids stay in line.
-		text, _ := yaml.Marshal(step)
+		text, _ := encode(step, 4)
 		steps = append(steps, string(text))
 	}
 	return steps

@@ -1,7 +1,6 @@
 package config
 
 import (
-	"bytes"
 	"slices"
 	"strings"
 
@@ -185,15 +184,11 @@ func spaces(n int) string { return strings.Repeat(" ", n) }
 
 // render writes a node with the encoder, each line moved right by indent.
 func (s *splicer) render(n *yaml.Node, indent int) ([]string, bool) {
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(s.indent)
-	c := pristine(n, map[*yaml.Node]*yaml.Node{})
-	plainMergeKeys(c)
-	if enc.Encode(c) != nil || enc.Close() != nil {
+	out, err := encode(n, s.indent)
+	if err != nil {
 		return nil, false
 	}
-	lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
+	lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
 	for i, l := range lines {
 		if l != "" {
 			lines[i] = spaces(indent) + l
@@ -255,12 +250,11 @@ func (s *splicer) token(line string, col int, pv, tv *yaml.Node) (string, bool) 
 	}
 	c := *tv
 	c.HeadComment, c.LineComment, c.FootComment, c.Anchor = "", "", "", ""
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	if enc.Encode(&c) != nil || enc.Close() != nil {
+	out, err := encode(&c, 2)
+	if err != nil {
 		return "", false
 	}
-	text := strings.TrimSuffix(buf.String(), "\n")
+	text := strings.TrimSuffix(string(out), "\n")
 	if text == "" || strings.Contains(text, "\n") {
 		return "", false
 	}
