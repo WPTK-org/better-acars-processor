@@ -1025,7 +1025,8 @@
         "Service": {
           "type": "string",
           "description": "The server that holds the account.",
-          "default": "https://bsky.social"
+          "default": "https://bsky.social",
+          "x-sendsto": true
         },
         "Identifier": {
           "type": "string",
