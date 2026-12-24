@@ -300,8 +300,8 @@ All notable changes to this project are recorded here. The format follows
   folder, the log and `messages.jsonl` in a clone, so `git add -A` took them. It
   does now.
 - Pipeline and Settings pages: a value that could not be saved no longer replaces
-  a newer one, and a new address that waits for its secret is not dropped while
-  the secret is saved beside the old address.
+  a newer one, and after another tab's Apply a secret typed for a new address is
+  no longer saved beside the old one.
 - Apply draft waits until what you typed is saved, and stops while a value is
   refused, not valid or waits for its secret. The bar lists such values as "Not
   saved yet" and leads to them. A value or a step's YAML that is not valid stays
