@@ -67,7 +67,8 @@ func (a *applyEnv) job() map[string]any {
 	})
 	// What the Host runs is the file as the job left it, once it has started it.
 	if job["state"] == "done" || job["state"] == "failed" && job["stage"] == float64(4) {
-		a.running = a.config()
+		data, _ := os.ReadFile(a.path) // none after a Reload without one
+		a.running = string(data)
 	}
 	return job
 }

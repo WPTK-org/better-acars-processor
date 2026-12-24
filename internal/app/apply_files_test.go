@@ -1,0 +1,133 @@
+package app_test
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+)
+
+// olderConfig is the only copy of a config: the one that config.previous.yaml holds.
+const olderConfig = "# an older config\nSteps: []\n"
+
+// withOlder is a program that runs applyConfig, with olderConfig as the one before
+// it and a draft that changes a setting.
+func withOlder(t *testing.T) *applyEnv {
+	t.Helper()
+	a := newApplyEnv(t, applyConfig)
+	if err := os.WriteFile(filepath.Join(a.e.dir, "config.previous.yaml"), []byte(olderConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.ok(setDebug)
+	return a
+}
+
+// start starts an Apply or a Restore.
+func (a *applyEnv) start(kind string) {
+	a.t.Helper()
+	if kind == "apply" {
+		wantStatus(a.t, a.apply(""), http.StatusAccepted)
+	} else {
+		wantStatus(a.t, a.post("/api/restore", "{}"), http.StatusAccepted)
+	}
+}
+
+// filesWith are the files of the config folder that hold text.
+func (a *applyEnv) filesWith(text string) (names []string) {
+	a.t.Helper()
+	files, err := os.ReadDir(a.e.dir)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	for _, f := range files {
+		if data, err := os.ReadFile(filepath.Join(a.e.dir, f.Name())); err == nil && strings.Contains(string(data), text) {
+			names = append(names, f.Name())
+		}
+	}
+	return names
+}
+
+// Whenever the program ends during a Restore, the config it was to bring back is
+// in a file.
+func TestRestoreAlwaysHasTheConfigOnDisk(t *testing.T) {
+	a := withOlder(t)
+	steps := 0
+	t.Cleanup(app.SetFileStep(func(step, path string) error {
+		steps++
+		if len(a.filesWith("# an older config")) == 0 {
+			t.Errorf("before the %s of %s it is in no file", step, filepath.Base(path))
+		}
+		return nil
+	}))
+	a.start("restore")
+	if job := a.job(); job["state"] != "done" || steps != 4 {
+		t.Fatalf("job = %v after %d steps", job, steps)
+	}
+	if prev, _ := a.previous(); a.config() != olderConfig || prev != applyConfig {
+		t.Errorf("config.yaml = %q, config.previous.yaml = %q", a.config(), prev)
+	}
+}
+
+// A disk that is full after the first of the two files is written leaves both as
+// they were.
+func TestDiskFullDuringAJob(t *testing.T) {
+	for _, kind := range []string{"apply", "restore"} {
+		t.Run(kind, func(t *testing.T) {
+			a := withOlder(t)
+			full := false
+			t.Cleanup(app.SetFileStep(func(step, path string) error {
+				if filepath.Base(path) == "config.yaml" {
+					full = true
+				}
+				if full && step == "write" {
+					return &os.PathError{Op: "write", Path: path, Err: syscall.ENOSPC}
+				}
+				return nil
+			}))
+			a.start(kind)
+			job := a.job()
+			lines := strings.Join(toStrings(job["lines"].([]any)), "\n")
+			if job["state"] != "failed" || !strings.Contains(lines, "nothing was changed") {
+				t.Errorf("job = %v", job)
+			}
+			if prev, _ := a.previous(); a.config() != applyConfig || prev != olderConfig {
+				t.Errorf("config.yaml = %q, config.previous.yaml = %q", a.config(), prev)
+			}
+			if left, _ := filepath.Glob(filepath.Join(a.e.dir, ".*.tmp")); len(left) != 0 {
+				t.Errorf("left behind: %q", left)
+			}
+		})
+	}
+}
+
+// When config.previous.yaml cannot be put back, the job does not say that nothing
+// was changed.
+func TestJobSaysPreviousWasNotPutBack(t *testing.T) {
+	for _, windows := range []bool{false, true} {
+		for _, kind := range []string{"apply", "restore"} {
+			a := withOlder(t)
+			t.Cleanup(app.SetWindows(windows))
+			failing := false
+			restore := app.SetFileStep(func(step, path string) error {
+				if step == "rename" && filepath.Base(path) == "config.yaml" {
+					failing = true
+				}
+				if failing {
+					return &os.PathError{Op: step, Path: path, Err: os.ErrPermission}
+				}
+				return nil
+			})
+			a.start(kind)
+			job := a.job()
+			restore()
+			lines := strings.ToLower(strings.Join(toStrings(job["lines"].([]any)), "\n"))
+			if job["state"] != "failed" || strings.Contains(lines, "nothing was changed") || !strings.Contains(lines, "config.previous.yaml could not be put back") {
+				t.Errorf("windows %t, %s: job = %v", windows, kind, job)
+			}
+		}
+	}
+}

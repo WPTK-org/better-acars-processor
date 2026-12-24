@@ -362,12 +362,18 @@ var isWindows = runtime.GOOS == "windows"
 // the job. Access denied has two causes that are told apart by trying to write
 // in the folder: where that works, the file itself is held, as an editor or an
 // antivirus program holds it on Windows; where it does not, the folder is the
-// trouble. verb is what the person pressed.
-func replaceFailure(err error, verb string) string {
+// trouble. verb is what the person pressed, and lost that config.previous.yaml
+// was replaced already and could not be put back.
+func replaceFailure(err error, verb string, lost bool) string {
+	line := "config.yaml cannot be replaced: " + replaceReason(err)
+	unchanged := "; nothing was changed"
 	if errors.Is(err, fs.ErrPermission) && isWindows && writeProbe(filepath.Dir(core.ConfigFilePath)) == nil {
-		return "config.yaml may be open in another program. Close it there and " + verb + " again. Nothing was changed."
+		line, unchanged = "config.yaml may be open in another program. Close it there and "+verb+" again.", " Nothing was changed."
 	}
-	return "config.yaml cannot be replaced: " + replaceReason(err) + "; nothing was changed"
+	if lost {
+		return strings.TrimSuffix(line, ".") + ". config.previous.yaml could not be put back as it was: it now holds the same as config.yaml."
+	}
+	return line + unchanged
 }
 
 // diskLock is held for writing across every change to config.yaml,
@@ -394,26 +400,35 @@ func readConfigFile(path string) (data []byte, existed bool, err error) {
 	return data, err == nil, err
 }
 
-// writeAtomic puts the previous config in place and replaceFile the config
-// itself, which keeps the mode and owner of the file it replaces; a test
-// replaces both to make a write fail.
+// preparedFile is a core.Prepared, or what a test has in its place.
+type preparedFile interface {
+	Commit() error
+	Discard()
+}
+
+// prepareFile writes the previous config and prepareReplace the config itself,
+// which keeps the access of the file it replaces; a test replaces both to make a
+// write fail.
 var (
-	writeAtomic = core.WriteAtomic
-	replaceFile = core.ReplaceFile
+	prepareFile    = func(path string, data []byte) (preparedFile, error) { return core.Prepare(path, data) }
+	prepareReplace = func(path string, data []byte) (preparedFile, error) { return core.PrepareReplace(path, data) }
 )
 
 // putBack undoes the write of config.previous.yaml: the file as it was, or none.
 // The caller holds diskLock.
-func putBack(path string, old []byte, existed bool) {
-	var err error
+func putBack(path string, old []byte, existed bool) (err error) {
 	if existed {
-		err = writeAtomic(path, old)
+		var file preparedFile
+		if file, err = prepareFile(path, old); err == nil {
+			err = file.Commit()
+		}
 	} else {
 		err = removeFile(path)
 	}
 	if err != nil {
 		log.Error(core.Attention("config.previous.yaml could not be put back as it was: %v", err))
 	}
+	return err
 }
 
 // envName finds the names of the variables a config text refers to.
@@ -458,7 +473,7 @@ func (h *Host) applyFiles(plan jobPlan) ([]byte, bool) {
 		return nil, false
 	}
 	h.stage(2)
-	if failure := h.putDraftInPlace(plan); failure != "" {
+	if failure := h.replaceConfig(plan, plan.draft); failure != "" {
 		h.endJob(JobFailed, []string{failure})
 		return nil, false
 	}
@@ -481,12 +496,13 @@ func (h *Host) dropDraft() {
 	f.data, f.table = nil, nil
 }
 
-// putDraftInPlace is stages 2 and 3 of Apply, with the files locked throughout.
-// config.previous.yaml is written before config.yaml is replaced, and holds the
-// whole of what is replaced. What is on disk now is read again: a hand edit since
-// the page last looked is kept in it, not lost. It returns why it failed, empty
-// when it did not.
-func (h *Host) putDraftInPlace(plan jobPlan) string {
+// replaceConfig is stages 2 and 3 of Apply and Restore: what is on disk becomes
+// config.previous.yaml and data becomes config.yaml, with the files locked
+// throughout. Both are written in full before the first takes its place, so a
+// disk that is full changes neither. What is on disk now is read again: a hand
+// edit since the page last looked is kept in it, not lost. It returns why it
+// failed, empty when it did not.
+func (h *Host) replaceConfig(plan jobPlan, data []byte) string {
 	path, prev := core.ConfigFilePath, h.previousPath()
 	diskLock.Lock()
 	defer diskLock.Unlock()
@@ -496,20 +512,30 @@ func (h *Host) putDraftInPlace(plan jobPlan) string {
 	}
 	// shortcut: a hand edit made between this read and the replace below is not
 	// seen; the window is a few milliseconds and the previous file holds what was read.
-	if !plan.overwrite && existed && revOf(disk) != revOf(plan.running) {
+	if plan.kind == JobApply && !plan.overwrite && existed && revOf(disk) != revOf(plan.running) {
 		return "config.yaml was changed outside the interface just now, so nothing was changed: load the file on disk, or apply anyway"
 	}
 	old, hadPrev, err := readConfigFile(prev)
 	if err != nil {
 		return "config.previous.yaml cannot be read: " + fileReason(err)
 	}
-	if err := writeAtomic(prev, disk); err != nil {
+	previous, err := prepareFile(prev, disk)
+	if err != nil {
+		return "config.previous.yaml cannot be written: " + replaceReason(err)
+	}
+	next, err := prepareReplace(path, data)
+	if err != nil {
+		previous.Discard()
+		h.stage(3)
+		return replaceFailure(err, plan.kind, false)
+	}
+	if err := previous.Commit(); err != nil {
+		next.Discard()
 		return "config.previous.yaml cannot be written: " + replaceReason(err)
 	}
 	h.stage(3)
-	if err := replaceFile(path, plan.draft); err != nil {
-		putBack(prev, old, hadPrev)
-		return replaceFailure(err, "apply")
+	if err := next.Commit(); err != nil {
+		return replaceFailure(err, plan.kind, putBack(prev, old, hadPrev) != nil)
 	}
 	return ""
 }
@@ -535,32 +561,11 @@ func (h *Host) restoreFiles(plan jobPlan) ([]byte, bool) {
 		return nil, false
 	}
 	h.stage(2)
-	if failure := h.swapFiles(before); failure != "" {
+	if failure := h.replaceConfig(plan, before); failure != "" {
 		h.endJob(JobFailed, []string{failure})
 		return nil, false
 	}
 	return before, true
-}
-
-// swapFiles is stages 2 and 3 of Restore: what is on disk becomes the previous
-// config and before the config, with the files locked throughout.
-func (h *Host) swapFiles(before []byte) string {
-	path, prev := core.ConfigFilePath, h.previousPath()
-	diskLock.Lock()
-	defer diskLock.Unlock()
-	disk, _, err := readConfigFile(path)
-	if err != nil {
-		return "config.yaml cannot be read: " + fileReason(err)
-	}
-	if err := writeAtomic(prev, disk); err != nil {
-		return "config.previous.yaml cannot be written: " + replaceReason(err)
-	}
-	h.stage(3)
-	if err := replaceFile(path, before); err != nil {
-		putBack(prev, before, true)
-		return replaceFailure(err, "restore")
-	}
-	return ""
 }
 
 // readLocked is config.ReadFile with the files locked for reading.

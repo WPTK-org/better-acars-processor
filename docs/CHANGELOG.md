@@ -302,6 +302,10 @@ All notable changes to this project are recorded here. The format follows
   says that nothing is running, as the other routes do. The reply to a
   connection test of a model is no longer logged with `LogPrompts`: the
   messages' requests and replies are.
+- Restore wrote over the only copy of the config it was to bring back before
+  that config was in place, so a full disk or a crash could lose it. Both files
+  are now written in full before either is replaced. If `config.previous.yaml`
+  cannot be put back after a failure, the page says so.
 
 ## [3.0.0]
 
