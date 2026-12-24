@@ -83,7 +83,7 @@ type outOfReach struct {
 type outage struct {
 	// Until when it is left alone, if its last try was a slow one.
 	until time.Time
-	why   error
+	why   string
 }
 
 const (
@@ -152,7 +152,7 @@ func SendTo(s *core.Store, a core.Receiver, d core.Delivery) error {
 		began := time.Now()
 		if o := out.Load(); o != nil && !delayed && began.Before(o.until) {
 			tried = false
-			// Without the cause in it, which would be waited for and tried again.
+			// In words only: the error itself would be waited for and tried again.
 			err := fmt.Errorf("not tried, left alone for a minute after a try that took long to fail: %s", o.why)
 			d.Ref.AddTry(core.TryOf(began, 0, err))
 			return &core.PendingError{Err: err}
@@ -188,9 +188,9 @@ func SendTo(s *core.Store, a core.Receiver, d core.Delivery) error {
 	case err == nil, answered && pending == nil:
 		out.Store(nil)
 	case slow:
-		out.Store(&outage{until: time.Now().Add(leftAlone), why: err})
+		out.Store(&outage{until: time.Now().Add(leftAlone), why: err.Error()})
 	case pending != nil:
-		out.Store(&outage{why: err})
+		out.Store(&outage{why: err.Error()})
 	}
 	// Counted here, so that a send that was held back counts too.
 	switch {
