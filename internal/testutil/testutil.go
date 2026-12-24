@@ -53,8 +53,8 @@ func (g GuardTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return nil, fmt.Errorf("tests must not reach the internet, tried %s", host)
 }
 
-// Main runs the tests of a package.
-func Main(m *testing.M) {
+// Main runs the tests of a package, and then what cleans up after all of them.
+func Main(m *testing.M, cleanup ...func()) {
 	http.DefaultTransport = GuardTransport{Loopback: http.DefaultTransport}
 	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
 		return nil, errors.New("tests must not reach the internet")
@@ -66,7 +66,12 @@ func Main(m *testing.M) {
 	// Fails the run if a test leaves a goroutine behind.
 	// The decoder's regular expression timeouts run a clock, which ends by
 	// itself some seconds after the last match.
-	goleak.VerifyTestMain(m, goleak.IgnoreAnyFunction("github.com/dlclark/regexp2/v2.runClock"))
+	goleak.VerifyTestMain(m, goleak.IgnoreAnyFunction("github.com/dlclark/regexp2/v2.runClock"), goleak.Cleanup(func(code int) {
+		for _, f := range cleanup {
+			f()
+		}
+		os.Exit(code)
+	}))
 }
 
 // UseConfig replaces the global config for one test.
