@@ -398,6 +398,9 @@ All notable changes to this project are recorded here. The format follows
   `FreetextTermPresent` set to `false`, `ASSStatus` (it was called "ATS status"),
   the signal levels, `SelectedFields`, the model filter's `Timeout`, the daily
   request limit and Matrix rooms with encryption.
+- Pipeline page: a value that waits for a step added in the draft is no longer
+  written to another step that got the same number, when the draft was discarded
+  elsewhere. A change to a step that is gone is named.
 - A received line could name its own database row, with an `id` in its JSON: it
   overwrote a saved message, or ended all saving. The program's own columns are no
   longer read from a line.

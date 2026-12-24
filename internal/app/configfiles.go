@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -52,7 +53,9 @@ type configFiles struct {
 	loaded bool
 	// gen is the running config the draft was read for.
 	gen uint64
-	// data is the text of the draft, nil when there is none.
+	// data is the text of the draft, nil when there is none. table is which of its
+	// steps is which; it stays when the draft goes, so that the numbers of added
+	// steps go on (see config.StepTable).
 	data    []byte
 	table   *config.StepTable
 	savedAt time.Time
@@ -129,7 +132,8 @@ func (h *Host) load(running []byte, gen uint64) (changed bool) {
 	// What is read for the first time is not a change: the page asks for it.
 	first, was := !f.loaded, f.draftState()
 	defer func() { changed = !first && f.draftState() != was }()
-	f.loaded, f.gen, f.data, f.table = true, gen, nil, nil
+	before, sameRun := f.data, f.gen == gen
+	f.loaded, f.gen, f.data = true, gen, nil
 	f.refuse("", false)
 	path := h.draftPath()
 	diskLock.RLock()
@@ -158,7 +162,10 @@ func (h *Host) load(running []byte, gen uint64) (changed bool) {
 		return
 	}
 	f.data = data
-	f.table = config.RebuildStepTable(config.StepNodes(running), config.StepNodes(data))
+	// A file that was only written again, by a backup or a sync, has the steps it had.
+	if !sameRun || before == nil || !bytes.Equal(before, data) {
+		f.table = config.RebuildStepTable(config.StepNodes(running), config.StepNodes(data), config.StepNodes(before), f.table)
+	}
 	f.savedAt = time.Now()
 	if info, err := file.Stat(); err == nil {
 		f.savedAt = info.ModTime()

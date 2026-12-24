@@ -35,7 +35,9 @@ type StepEntry struct {
 type StepTable struct {
 	Steps   []StepEntry
 	Deleted []string
-	// NextN is the number the next added step is given.
+	// NextN is the number the next added step is given. It goes on from draft to
+	// draft while the program runs: a page that still holds something for a step
+	// that is gone never finds its id on another one.
 	NextN int
 }
 
@@ -47,8 +49,12 @@ type StepView struct {
 }
 
 // NewStepTable is the table of a draft that is the running config: s1 to sn.
-func NewStepTable(n int) *StepTable {
+// last is the table of the draft before it, nil if there was none.
+func NewStepTable(n int, last *StepTable) *StepTable {
 	t := &StepTable{NextN: 1}
+	if last != nil {
+		t.NextN = last.NextN
+	}
 	for i := range n {
 		id := runningStepID(i)
 		t.Steps = append(t.Steps, StepEntry{ID: id, RunningID: id})
@@ -70,10 +76,16 @@ func (t *StepTable) Clone() *StepTable {
 	return &StepTable{Steps: slices.Clone(t.Steps), Deleted: slices.Clone(t.Deleted), NextN: t.NextN}
 }
 
-// insert adds a step the draft made, at i, and returns its id.
-func (t *StepTable) insert(i int) string {
+// newID is the id of a step that was not there before.
+func (t *StepTable) newID() string {
 	id := "n" + strconv.Itoa(t.NextN)
 	t.NextN++
+	return id
+}
+
+// insert adds a step the draft made, at i, and returns its id.
+func (t *StepTable) insert(i int) string {
+	id := t.newID()
 	t.Steps = slices.Insert(t.Steps, i, StepEntry{ID: id})
 	return id
 }
@@ -217,44 +229,46 @@ func signature(step *yaml.Node) string {
 }
 
 // RebuildStepTable works out which draft step is which running step when
-// nothing remembers: when the program starts with a draft on disk. Steps that are
-// the same as a running one are matched first, then the rest by the blocks and
-// modules they use, each in order. What is left of the draft is new, and what
-// is left of the running steps is deleted.
-func RebuildStepTable(running, draft []*yaml.Node) *StepTable {
-	t := &StepTable{NextN: 1, Steps: make([]StepEntry, len(draft))}
+// nothing remembers: when the program starts with a draft on disk, or the file
+// was changed by hand. Steps that are the same as a running one are matched
+// first, then the rest by the blocks and modules they use, each in order. What
+// is left of the draft is an added step, matched in the same way with those of
+// the draft before it (its steps are was and its table is last, both nil if
+// there was none) or new. What is left of the running steps is deleted.
+func RebuildStepTable(running, draft, was []*yaml.Node, last *StepTable) *StepTable {
+	t := NewStepTable(0, last)
+	t.Steps = make([]StepEntry, len(draft))
 	used := make([]bool, len(running))
-	matched := make([]bool, len(draft))
-	pair := func(i, k int) {
-		used[k], matched[i] = true, true
+	match := func(old []*yaml.Node, used []bool, entry func(k int) StepEntry) {
+		for _, same := range []func(*yaml.Node) string{canon, signature} {
+			for i, d := range draft {
+				if t.Steps[i].ID != "" {
+					continue
+				}
+				text := same(d)
+				for k, o := range old {
+					if !used[k] && same(o) == text {
+						used[k], t.Steps[i] = true, entry(k)
+						break
+					}
+				}
+			}
+		}
+	}
+	match(running, used, func(k int) StepEntry {
 		id := runningStepID(k)
-		t.Steps[i] = StepEntry{ID: id, RunningID: id}
-	}
-	for i, d := range draft {
-		text := canon(d)
-		for k, r := range running {
-			if !used[k] && canon(r) == text {
-				pair(i, k)
-				break
-			}
+		return StepEntry{ID: id, RunningID: id}
+	})
+	if last != nil && len(was) == len(last.Steps) {
+		notAdded := make([]bool, len(was))
+		for k, e := range last.Steps {
+			notAdded[k] = e.RunningID != ""
 		}
-	}
-	for i, d := range draft {
-		if matched[i] {
-			continue
-		}
-		sig := signature(d)
-		for k, r := range running {
-			if !used[k] && signature(r) == sig {
-				pair(i, k)
-				break
-			}
-		}
+		match(was, notAdded, func(k int) StepEntry { return StepEntry{ID: last.Steps[k].ID} })
 	}
 	for i := range draft {
-		if !matched[i] {
-			t.Steps[i] = StepEntry{ID: "n" + strconv.Itoa(t.NextN)}
-			t.NextN++
+		if t.Steps[i].ID == "" {
+			t.Steps[i] = StepEntry{ID: t.newID()}
 		}
 	}
 	for k := range running {

@@ -11,7 +11,7 @@ const WORDS = {
   readonly: "Editing is off{reason}",
   busy: "busy",
   saveFailed: "The change could not be saved.",
-  stepGone: "{n} gone",
+  stepGone: "The step is gone: {what}.",
   reference: "Enter the value itself.",
   secretAgain: "Enter the secret again.",
   othersNotSaved: "Others not saved.",
@@ -120,7 +120,7 @@ test("an op whose step is gone is left out, and the person is told", async () =>
   await w.flush();
   assert.equal(calls[0].ops.length, 1);
   assert.deepEqual(calls[0].ops[0].path, p(0, "A"));
-  assert.equal(w.failure.text, "1 gone");
+  assert.equal(w.failure.text, "The step is gone: A in step s2.");
 });
 
 test("resolveBatch follows a delete and an insert through the request", () => {
@@ -546,7 +546,7 @@ test("changes to a gone step do not drop the Apply again notice while edits are 
   assert.equal(w.refused.length, 1);
   assert.equal(w.failure.reapply, true);
   assert.match(w.failure.text, /Editing is off/);
-  assert.match(w.failure.text, /1 gone/);
+  assert.match(w.failure.text, /The step is gone: A in step s2/);
 });
 
 test("a second gone batch while edits are refused says the step is gone once", async () => {
@@ -561,7 +561,7 @@ test("a second gone batch while edits are refused says the step is gone once", a
   await w.flush();
   assert.equal(w.failure.reapply, true);
   assert.match(w.failure.text, /Editing is off/);
-  assert.equal(w.failure.text.match(/1 gone/g).length, 1);
+  assert.equal(w.failure.text.match(/is gone/g).length, 1);
 });
 
 test("the gone-step notice alone has no Apply again when nothing is refused", async () => {
@@ -569,7 +569,7 @@ test("the gone-step notice alone has no Apply again when nothing is refused", as
   w.edit([set(1, "A", "lost")], { step: "s2" });
   state.view = makeView(["s1"]);
   await w.flush();
-  assert.equal(w.failure.text, "1 gone");
+  assert.equal(w.failure.text, "The step is gone: A in step s2.");
   assert.ok(!w.failure.reapply);
 });
 
@@ -961,7 +961,7 @@ test("a step inserted from a stale page is not reported as written: the caller m
 test("a step that is gone makes the run report it did not go out", async () => {
   const { w } = rig(["s1"]);
   assert.equal(await w.run([set(0, "A", 1)], { step: "s9" }), false);
-  assert.equal(w.failure.text, "1 gone");
+  assert.equal(w.failure.text, "The step is gone: A in step s9.");
 });
 
 test("what was left out as stale is said when the request with the fresh entries is refused as a conflict", async () => {

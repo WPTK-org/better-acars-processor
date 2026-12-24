@@ -207,7 +207,7 @@ func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
 			h.writeFailed(w, "the draft cannot be removed")
 			return
 		}
-		f.data, f.table, f.stamp = nil, nil, fileStamp{}
+		f.data, f.table, f.stamp = nil, edit.Table, fileStamp{}
 		if had {
 			h.publishDraft(nil)
 		}
@@ -308,7 +308,7 @@ func (h *Host) serveDraftDelete(w http.ResponseWriter, r *http.Request) {
 		h.writeFailed(w, "the draft cannot be removed")
 		return
 	}
-	f.loaded, f.data, f.table, f.stamp = false, nil, nil, fileStamp{}
+	f.loaded, f.data, f.stamp = false, nil, fileStamp{}
 	h.publishDraft(nil)
 	authReply(w, http.StatusNoContent, nil)
 }

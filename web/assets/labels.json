@@ -1903,7 +1903,7 @@
     "readonly": "Editing is off{reason}",
     "busy": "The program is applying a change. Try again in a moment.",
     "saveFailed": "The change could not be saved.",
-    "stepGone": "Changes to a step that is gone were not saved.",
+    "stepGone": "The step is gone, so this was not saved: {what}.",
     "reference": "This value is read from an environment variable or a file when the program runs. Enter your password to save it, or enter the value itself.",
     "password": { "title": "Enter your password", "label": "Password", "save": "Save", "cancel": "Cancel", "empty": "Enter your password." },
     "secretAgain": "A secret has to be entered again with this change, and no box here takes it, so this was not saved: {what}.",

@@ -50,6 +50,7 @@ function masked(v, key) {
  * The program as far as the pages need it. file is the running config. It has:
  *   running, draft ({ rev, file } or null), status, records, replay   what it holds; a test may change them
  *   requests            every request it got: { method, path, body }
+ *   ids                 the id of each step of the draft, when a test gives them (n1 for an added one); else s1 to sn
  *   next(path, fn)      the next request for path is answered by fn: { status, body }, "offline", or nothing to go on as usual
  *   ops()               the ops of every draft request, as "Key=value" (or the op's name) per request
  *   writeDraft(change)  another tab writes the draft: change(file) edits it; the draft event is sent unless quiet
@@ -64,6 +65,7 @@ export function program(file, over = {}) {
     running: { rev: "run1", file },
     draft: null,
     changes: null, // the change list of the draft, when a test gives one
+    ids: null,
     records: [],
     replay: { job: null, result: null },
     requests: [],
@@ -109,7 +111,10 @@ export function program(file, over = {}) {
     rev: f.rev,
     file: masked(f.file),
     effective: masked(f.file),
-    steps: (f.file.Steps || []).map((_, i) => ({ id: "s" + (i + 1), ...(isDraft ? { runningId: "s" + (i + 1), state: "changed" } : {}) })),
+    steps: (f.file.Steps || []).map((_, i) => {
+      const id = (isDraft && p.ids && p.ids[i]) || "s" + (i + 1);
+      return { id, ...(isDraft ? { runningId: id[0] === "s" ? id : null, state: id[0] === "s" ? "changed" : "added" } : {}) };
+    }),
     yaml: { steps: (f.file.Steps || []).map((s) => JSON.stringify(masked(s))) },
   });
   function doOps({ rev, ops }) {

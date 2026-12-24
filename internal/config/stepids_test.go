@@ -117,7 +117,7 @@ func TestStepIDsRebuiltAtStart(t *testing.T) {
   - Send:
       Discord: {URL: "http://discord.invalid/"}
 `
-	table := config.RebuildStepTable(config.StepNodes([]byte(threeSteps)), config.StepNodes([]byte(draft)))
+	table := config.RebuildStepTable(config.StepNodes([]byte(threeSteps)), config.StepNodes([]byte(draft)), nil, nil)
 	got := &config.Edit{Data: []byte(draft), Table: table}
 	// The identical step is matched first; the changed one by its module; the new one is new.
 	want := []string{"s3/s3/same", "s2/s2/changed", "n1/-/added"}
@@ -129,13 +129,13 @@ func TestStepIDsRebuiltAtStart(t *testing.T) {
 	}
 	// What the table was, it is again after a restart when no step moved or changed twice.
 	first := edit(t, threeSteps, "", nil, `[{"op":"deleteStep","index":0},{"op":"insertStep","index":1,"step":{"Send":{"Discord":{"URL":"http://discord.invalid/"}}}}]`)
-	again := config.RebuildStepTable(config.StepNodes([]byte(threeSteps)), config.StepNodes(first.Data))
+	again := config.RebuildStepTable(config.StepNodes([]byte(threeSteps)), config.StepNodes(first.Data), nil, nil)
 	if !slices.Equal(states(&config.Edit{Data: first.Data, Table: again}, threeSteps), states(first, threeSteps)) {
 		t.Errorf("rebuilt %v, was %v", states(&config.Edit{Data: first.Data, Table: again}, threeSteps), states(first, threeSteps))
 	}
 	// A step that is an alias is matched as what it names.
 	const aliased = "Steps:\n  - &a\n    Filter: {Builtin: {StationID: A}}\n  - *a\n"
-	rebuilt := config.RebuildStepTable(config.StepNodes([]byte(aliased)), config.StepNodes([]byte(aliased)))
+	rebuilt := config.RebuildStepTable(config.StepNodes([]byte(aliased)), config.StepNodes([]byte(aliased)), nil, nil)
 	if rebuilt.Steps[0].ID != "s1" || rebuilt.Steps[1].ID != "s2" {
 		t.Errorf("%+v", rebuilt.Steps)
 	}

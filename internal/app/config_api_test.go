@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
@@ -645,6 +646,60 @@ func TestDraftStepsAfterRestart(t *testing.T) {
 	}
 	if draft["rev"] != revText(was) || draft["deletedSteps"] == nil {
 		t.Errorf("draft %v", draft)
+	}
+}
+
+// The number of an added step is not given to another one while the program
+// runs: a page that did not hear of the end of a draft would take that step for
+// the one it knew.
+func TestAddedStepNumbersAreNotUsedAgain(t *testing.T) {
+	const add = `[{"op":"insertStep","index":3,"step":{"Send":{"Apprise":{"URL":"http://apprise.invalid/"}}}}]`
+	d := newDraftEnv(t, draftConfig)
+	added := func(draft map[string]any) string {
+		t.Helper()
+		steps := stepStates(draft)
+		return steps[len(steps)-1]
+	}
+	if got := added(d.ok(add)); got != "n1//added" {
+		t.Fatalf("the first added step is %s", got)
+	}
+	wantStatus(t, d.do("DELETE", "/api/draft", "", withHeader("If-Match", d.rev())), http.StatusNoContent)
+	if got := added(d.ok(add)); got != "n2//added" {
+		t.Errorf("after Discard the next one is %s", got)
+	}
+	if draft := d.ok(`[{"op":"revertStep","id":"n2"}]`); draft != nil {
+		t.Fatalf("draft %v", draft)
+	}
+	if got := added(d.ok(add)); got != "n3//added" {
+		t.Errorf("after a draft that became the running config again the next one is %s", got)
+	}
+
+	// The file was written again with the same text (a backup, a sync), or changed by hand somewhere else: the step is the same.
+	rewrite := func(text string) map[string]any {
+		t.Helper()
+		if err := os.WriteFile(d.file(), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		later := time.Now().Add(time.Minute)
+		if err := os.Chtimes(d.file(), later, later); err != nil {
+			t.Fatal(err)
+		}
+		_, view := getConfig(t, d.e, d.cookie)
+		return view["draft"].(map[string]any)
+	}
+	if got := added(rewrite(d.draftText())); got != "n3//added" {
+		t.Errorf("after the same text was written again the step is %s", got)
+	}
+	if got := added(rewrite(strings.Replace(d.draftText(), "LogLevel: warn", "LogLevel: info", 1))); got != "n3//added" {
+		t.Errorf("after a change by hand of a setting the step is %s", got)
+	}
+	// Another step in its place is another step.
+	other := strings.Replace(d.draftText(), "Apprise:", "Mastodon:", 1)
+	if other == d.draftText() {
+		t.Fatal("the test changed nothing")
+	}
+	if got := added(rewrite(other)); got != "n4//added" {
+		t.Errorf("another step written by hand in its place is %s", got)
 	}
 }
 

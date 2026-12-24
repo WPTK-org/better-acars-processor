@@ -361,7 +361,7 @@ export function createWriter(d) {
     const stale = sent.filter((e) => !fresh(e));
     const entries = stale.length ? sent.filter(fresh) : sent;
     const { ops, from, skipped } = resolveBatch(entries, d.view());
-    const dropped = [stale.length ? staleWords(stale) : "", skipped ? d.say("stepGone", { n: skipped }) : ""].filter(Boolean).join(" ");
+    const dropped = [stale.length ? staleWords(stale) : "", skipped ? lostWords("stepGone", entries.filter((_, i) => !from.includes(i))) : ""].filter(Boolean).join(" ");
     if (!ops.length) {
       // Nothing is left to send: what the caller wanted done was not done.
       if (dropped) noteGone(dropped);
@@ -640,23 +640,35 @@ export function createWriter(d) {
     noteGone(lostWords("secretAgain", [...h.entries.values()]));
   }
 
-  /** Nothing that waits for a step goes out any more. Answers whether there was something. */
+  /** Nothing that waits for a step goes out any more. */
   function forget(step) {
     const h = holds.get(stepKey(step));
     if (h) drop(h);
     const had = refused.length;
     refused = refused.filter((e) => e.step !== step);
-    const text = texts.delete(step);
+    texts.delete(step);
     if (had && !refused.length && failure && failure.reapply) failure = null;
     changed();
-    return !!h || text || refused.length < had;
   }
 
-  /** A step that is gone from the draft has nothing to wait for (its id can be given to another step later). own: the person took it out here, so nothing is said. */
+  /** A step that is gone from the draft has nothing to wait for: what waited for it is given up, and named. own: the person took it out here, so nothing is said. */
   function prune(own) {
-    const ids = new Set([...holds.keys(), ...texts.keys(), ...refused.map((e) => e.step)]);
-    const gone = [...ids].filter((id) => id && indexOf(id) < 0 && forget(id));
-    if (gone.length && !own) noteGone(d.say("stepGone", { n: gone.length }));
+    const gone = [...refused, ...[...texts.values()].map((t) => t.entry), ...heldEntries()].filter((e) => e.step && indexOf(e.step) < 0);
+    for (const id of new Set(gone.map((e) => e.step))) forget(id);
+    if (gone.length && !own) noteGone(lostWords("stepGone", gone));
+  }
+
+  /** The program was started again and numbered the steps of the same draft anew: what the page still has for a step goes with it. to(id): its id now. */
+  function renumber(to) {
+    for (const e of new Set([...flying, ...handed.flat(), ...pending, ...refused, ...[...texts.values()].map((t) => t.entry), ...heldEntries()])) if (e.step) e.step = to(e.step);
+    for (const map of [texts, holds]) {
+      const all = [...map];
+      map.clear();
+      for (const [id, x] of all) {
+        if (x.step) x.step = to(x.step);
+        map.set(id && to(id), x);
+      }
+    }
   }
 
   /** All of a held change goes, or none of it: a secret entered for a new address is never saved beside the old one. */
@@ -797,6 +809,7 @@ export function createWriter(d) {
     dropYAML,
     forget,
     prune,
+    renumber,
     /** The settings of a step that wait for a secret, numbered as the steps are now. */
     heldPaths(step) {
       const h = holds.get(stepKey(step));

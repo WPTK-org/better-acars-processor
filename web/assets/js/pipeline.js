@@ -176,9 +176,35 @@ function noteDraft(draft) {
   drafts++;
   cfg.draft = draft;
   rebuildView();
-  // What was typed in a step that is gone goes with it: another step can get its id.
-  for (const map of [held, fieldErrors]) for (const [k, v] of map) if (!view.byId[v.step]) map.delete(k);
+  dropGone();
   bar.setDraft(draft);
+}
+
+/** What was typed in a step that is gone goes with it. */
+function dropGone() {
+  for (const map of [held, fieldErrors]) for (const [k, v] of map) if (!view.byId[v.step]) map.delete(k);
+}
+
+/**
+ * steps: the page's steps before a read that brought the same draft. The program numbers added steps anew when it was
+ * started again: what the page holds for a step then goes with it. Answers whether that was so.
+ */
+function renumbered(steps) {
+  const ids = new Map(steps.map((s, i) => [s.id, view.steps[i].id]));
+  if ([...ids].every(([was, id]) => was === id)) return false;
+  const to = (id) => ids.get(id) || id;
+  writer.renumber(to);
+  for (const map of [held, fieldErrors]) {
+    const all = [...map.values()];
+    map.clear();
+    for (const v of all) mark(map, to(v.step), ["Steps", 0, ...v.rel], v.text, { ...v, step: to(v.step) });
+  }
+  const chosen = [...modes];
+  modes.clear();
+  for (const [id, mode] of chosen) modes.set(to(id), mode);
+  if (ui.ed) ui.ed.dataset.step = to(ui.ed.dataset.step);
+  sel = to(sel);
+  return true;
 }
 
 /** The draft changed somewhere else: the list and the editor show the new draft, and what was typed is put back in its box. */
@@ -819,7 +845,8 @@ const readConfig = serialReads(() => api.config());
 async function load(reloaded = false, own = true) {
   const typed = loaded && keepsTyped();
   const where = focusWhere();
-  const had = ui && loaded ? cfg : null;
+  const had = ui && loaded ? { rev: currentRev(), running: cfg.running.rev, steps: view.steps } : null;
+  let moved = false;
   try {
     if (!labels) labels = await loadLabels();
     if (!schema) schema = await api.schema();
@@ -832,6 +859,10 @@ async function load(reloaded = false, own = true) {
       if (!reloaded) own = false;
       reloaded = true;
       writer.rebased();
+    } else if (had) {
+      moved = had.rev === currentRev() && renumbered(had.steps);
+      dropGone();
+      writer.prune();
     }
   } catch (err) {
     if (err && err.status === 401) return false;
@@ -849,7 +880,7 @@ async function load(reloaded = false, own = true) {
     loaded = false; // nothing is drawn: the page is not loaded
     return false;
   }
-  if (!reloaded && had && currentRev() === (had.draft || had.running).rev) {
+  if (!reloaded && !moved && had && currentRev() === had.rev) {
     if (!staleConfig) pageFailure = null;
     drawBanner();
     return true;

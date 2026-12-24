@@ -759,6 +759,47 @@ test("Pipeline: an Apply this tab did not hear of drops what was typed for the o
   assert.deepEqual(page.errors, []);
 });
 
+/** The page with an added step whose value waits for "Apply again", and what that step is called in the list. */
+async function addedPage(t, ids) {
+  const p = program({ Steps: [hasText] });
+  p.writeDraft((f) => f.Steps.push(longEnough));
+  p.ids = ids;
+  const page = await openPage(p, "pipeline", "?step=" + ids[1]);
+  t.after(page.close);
+  p.next("/api/draft/ops", () => ({ status: 409, body: { error: "busy", message: "Made up: busy." } }));
+  type(page.box("MinTextLength"), "44");
+  page.leave();
+  await until(() => page.button("Apply again"), "Apply again");
+  return { p, page };
+}
+
+test("Pipeline: a value that waits for an added step is not written to the step another tab added after Discard", async (t) => {
+  const { p, page } = await addedPage(t, ["s1", "n1"]);
+  // The tab was hidden: it hears of neither.
+  p.draft = null;
+  p.writeDraft((f) => f.Steps.push({ Filter: { Builtin: { MinTextLength: 3 } } }), true);
+  p.ids = ["s1", "n2"];
+  p.send("resync", {});
+  await until(() => /is gone/.test(flat(page.content.querySelector(".p-notes"))), "the sentence");
+  assert.match(flat(page.content.querySelector(".p-notes")), /The step is gone, so this was not saved: Text at least \(characters\) in step 2\./);
+  assert.equal(page.button("Apply again"), null);
+  assert.equal(p.ops().length, 1);
+  assert.equal(p.draft.file.Steps[1].Filter.Builtin.MinTextLength, 3);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: what waits for an added step goes with it when the program was started again and numbers it anew", async (t) => {
+  const { p, page } = await addedPage(t, ["s1", "n4"]);
+  p.ids = ["s1", "n1"];
+  p.send("resync", {});
+  await until(() => page.content.querySelector('.p-list [data-step="n1"]'), "the step under its new id");
+  assert.equal(page.box("MinTextLength").value, "44", "the step stays open, with what was typed");
+  await press(page, "Apply again");
+  assert.deepEqual(p.ops().slice(1), ["MinTextLength=44"]);
+  assert.equal(p.draft.file.Steps[1].Filter.Builtin.MinTextLength, 44);
+  assert.deepEqual(page.errors, []);
+});
+
 // ---------- Replay ----------
 
 const side = (filtered) => ({ intakeTotal: 0, filtered, notChecked: {}, annotatorSkipped: [], wouldSend: {}, wouldSendTotal: 0, seconds: 0.2 });
