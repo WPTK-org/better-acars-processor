@@ -98,6 +98,10 @@ type Delivery struct {
 	// Set when the kill switch keeps the message from a public receiver. nil
 	// when nothing asks.
 	Skipped *bool `json:"-" yaml:"-" ap:"-"`
+	// The receivers that have the message, as its row keeps them, and the names of
+	// this step's. nil for a message that has no row.
+	SentTo *string  `json:"-" yaml:"-" ap:"-"`
+	Names  []string `json:"-" yaml:"-" ap:"-"`
 	// Closed to end the waits of a delayed send. nil for any other.
 	Stop <-chan struct{} `json:"-" yaml:"-" ap:"-"`
 	// Message was redacted and has had nothing added since.

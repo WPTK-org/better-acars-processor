@@ -1,6 +1,8 @@
 package receivers
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -40,6 +42,10 @@ func (r ReceiverStep) Send(s *core.Store, d core.Delivery) error {
 		if d.Trace != nil {
 			d.Ref = &core.SendRef{T: d.Trace, I: d.SendRow + row}
 		}
+		if d.SentTo != nil && slices.Contains(strings.Fields(*d.SentTo), d.Names[row]) {
+			d.Ref.Result(core.ResultSkipped, false)
+			continue
+		}
 		// Loading the config checks Delay.
 		if wait, _ := a.DelayFor(); wait > 0 {
 			// The switch is checked again when the send is due. On already, the
@@ -48,12 +54,34 @@ func (r ReceiverStep) Send(s *core.Store, d core.Delivery) error {
 				d.Skip()
 			}
 			d.Ref.Wait()
+			// It is not in SentTo: a stop drops what is held.
 			hold(s, a, d, wait)
-		} else if err := SendTo(s, a, d); err != nil {
+			continue
+		}
+		err := SendTo(s, a, d)
+		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", a.Name(), err))
+		} else if d.SentTo != nil {
+			*d.SentTo += d.Names[row] + " "
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// Recipient names a receiver so that the next start knows it, wherever its step is by
+// then. An edit makes another name, which has no message yet. The settings are
+// hashed because they hold secrets, without a key: the hash only tells receivers
+// apart in the owner's own database. Passwords are left out, as a short one could be
+// guessed from it. Tokens stay in: they say whose account it is.
+func Recipient(a core.Receiver) string {
+	// Of plain values only, which cannot fail.
+	settings, _ := json.Marshal(a)
+	var named map[string]any
+	_ = json.Unmarshal(settings, &named)
+	maps.DeleteFunc(named, func(name string, _ any) bool { return strings.HasSuffix(name, "Password") })
+	settings, _ = json.Marshal(named)
+	sum := sha256.Sum256(settings)
+	return fmt.Sprintf("%s/%x", a.Info().Block, sum[:8])
 }
 
 // Sends the kill switch stopped.

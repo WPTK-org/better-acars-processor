@@ -16,6 +16,7 @@ type savedMark struct {
 	started, finished *time.Time
 	processed         bool
 	attempts          int
+	sentTo            string
 }
 
 // write changes a row that is not processed yet: nothing makes one wait again.
@@ -25,6 +26,7 @@ func (m savedMark) write(db *gorm.DB, ref core.RowRef) error {
 		"processing_finished_at": m.finished,
 		"processed":              m.processed,
 		"send_attempts":          m.attempts,
+		"sent_to":                m.sentTo,
 	}).Error
 }
 
@@ -67,7 +69,7 @@ func handled(ref core.RowRef) bool {
 // that has the message.
 func updateSaved(item core.APMessageQeueueItem) {
 	row := item.Message.Row()
-	mark := savedMark{*row.Started, *row.Finished, *row.Processed, *row.SendAttempts}
+	mark := savedMark{*row.Started, *row.Finished, *row.Processed, *row.SendAttempts, *row.SentTo}
 	err := mark.write(item.SavedIn.DB, row.Ref)
 	unwritten.Lock()
 	defer unwritten.Unlock()

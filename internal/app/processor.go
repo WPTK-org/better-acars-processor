@@ -146,7 +146,11 @@ func (p *pipeline) hashSteps() {
 
 // stepRows is where the rows of a step begin in the pipeline's template, -1
 // for a kind the step has none of.
-type stepRows struct{ filter, annotate, redact, send int }
+type stepRows struct {
+	filter, annotate, redact, send int
+	// The names of its receivers, in the order of the send rows.
+	recipients []string
+}
 
 // NewPipeline prepares steps to run with the modules' state kept in state.
 func NewPipeline(steps []config.ProcessingStep, state *core.Store) *pipeline {
@@ -181,8 +185,10 @@ func (p *pipeline) makeTemplate() {
 		p.template = append(p.template, core.TraceRow{StepID: id, Kind: kind, Module: module, Result: core.ResultNotReached})
 		return len(p.template) - 1
 	}
+	// Receivers with the same settings are told apart by a count.
+	same := map[string]int{}
 	for i := range p.steps {
-		s, id, r := &p.steps[i], p.ids[i], stepRows{-1, -1, -1, -1}
+		s, id, r := &p.steps[i], p.ids[i], stepRows{filter: -1, annotate: -1, redact: -1, send: -1}
 		if s.Filters {
 			r.filter = len(p.template)
 			for _, m := range s.Filter.Modules() {
@@ -207,6 +213,9 @@ func (p *pipeline) makeTemplate() {
 			for _, m := range s.Send.Modules() {
 				if m.Configured() {
 					p.template[add(id, core.KindSend, m.Name())].Receiver = m.Info().Block
+					name := receivers.Recipient(m)
+					same[name]++
+					r.recipients = append(r.recipients, fmt.Sprintf("%s/%d", name, same[name]))
 				}
 			}
 		}
@@ -232,8 +241,10 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 	// Registered here so that a panic in a step still ends the trace.
 	defer func() { trace.EndProcess(time.Since(start), unsent) }()
 	var id string
+	var sentTo *string
 	if message.Message != nil {
 		saved := message.Message.Row()
+		sentTo = saved.SentTo
 		// Whole seconds: a database may keep no more.
 		id = fmt.Sprintf("%t/%d/%d", saved.Ref.VDLM2, saved.Ref.ID, saved.Created.Unix())
 	}
@@ -402,7 +413,7 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 			for _, id := range known {
 				owners = append(owners, id.Owner)
 			}
-			err := s.Send.Send(p.state, core.Delivery{Owners: owners, Message: message.APMessage, From: seen.From, Raw: message.Raw, Step: stepNum, ID: id, Skipped: &skipped, Redacted: redacted, Anonymised: anonymised, Trace: trace, SendRow: p.rows[stepNum-1].send})
+			err := s.Send.Send(p.state, core.Delivery{Owners: owners, Message: message.APMessage, From: seen.From, Raw: message.Raw, Step: stepNum, ID: id, Skipped: &skipped, SentTo: sentTo, Names: p.rows[stepNum-1].recipients, Redacted: redacted, Anonymised: anonymised, Trace: trace, SendRow: p.rows[stepNum-1].send})
 			if err != nil {
 				var pending *core.PendingError
 				unsent = unsent || errors.As(err, &pending)
@@ -452,8 +463,8 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 }
 
 // keepForNextStart leaves a saved message unprocessed, so that the next start
-// sends it again, to every receiver. It reports false when that cannot or will
-// no longer happen.
+// sends it again, to the receivers that do not have it. It reports false when that
+// cannot or will no longer happen.
 func keepForNextStart(item core.APMessageQeueueItem) bool {
 	saved := item.Message.Row()
 	if !core.Settings.Database.Enabled || saved.Ref.ID == 0 {
@@ -478,6 +489,8 @@ func MarkProcessed(item core.APMessageQeueueItem) {
 	finished := time.Now()
 	*saved.Finished = &finished
 	*saved.Processed = true
+	// Only a message that waits needs it.
+	*saved.SentTo = ""
 	updateSaved(item)
 }
 
