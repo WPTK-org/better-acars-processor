@@ -46,8 +46,9 @@ EXPOSE 15580
 # The check asks /healthz from inside. It fails while a source has been
 # disconnected or without its port, or the database has taken nothing, for over
 # 2 minutes, not when no messages come.
-# The server starts after the database is ready, so the start period leaves a
-# large database time for its first-start upgrade. It ends at the first success.
+# The server answers before the database is open, and while a large one gets its
+# first-start upgrade the check is well. So the start period is only there for a
+# slow machine. It ends at the first success.
 HEALTHCHECK --interval=1m --timeout=10s --start-period=10m CMD ["/better-acars-processor", "-healthcheck"]
 
 CMD ["/better-acars-processor"]
