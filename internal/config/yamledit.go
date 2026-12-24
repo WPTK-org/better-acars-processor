@@ -217,6 +217,9 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 // tree is written out whole. An edit that neither way is read as is refused.
 func (e *editor) write(text string, was *yaml.Node, orig map[*yaml.Node]*yaml.Node, crlf bool) ([]byte, error) {
 	spliced, ok := splice(text, was, e.doc, orig, e.rewritten)
+	if ok && e.dropDoubles(spliced, text) {
+		spliced, ok = splice(text, was, e.doc, orig, e.rewritten)
+	}
 	out := []byte(spliced)
 	if !ok || !readsAs(out, e.doc) {
 		var err error
@@ -231,6 +234,39 @@ func (e *editor) write(text string, was *yaml.Node, orig map[*yaml.Node]*yaml.No
 		out = bytes.ReplaceAll(out, []byte("\n"), []byte("\r\n"))
 	}
 	return out, nil
+}
+
+// dropDoubles takes the comments out of the steps that are put back that are in the text
+// still: out, what was written, has more of them than both the text and the running
+// config. It tells whether there were any.
+func (e *editor) dropDoubles(out, text string) (dropped bool) {
+	var now, before, running map[string]int
+	for _, step := range stepsOf(e.doc.Content[0]) {
+		if r := e.rewritten[step]; r == nil || !r.own {
+			continue
+		}
+		if now == nil {
+			now, before, running = commentsOf(out), commentsOf(text), commentsOf(e.runText)
+		}
+		eachComment(step, func(comment *string, ofLine bool) {
+			if ofLine {
+				return
+			}
+			lines := strings.Split(*comment, "\n")
+			kept := slices.DeleteFunc(slices.Clone(lines), func(l string) bool {
+				l = strings.TrimSpace(l)
+				if l == "" || now[l] <= max(before[l], running[l]) {
+					return false
+				}
+				now[l]--
+				return true
+			})
+			if len(kept) < len(lines) {
+				*comment, dropped = strings.Trim(strings.Join(kept, "\n"), "\n"), true
+			}
+		})
+	}
+	return dropped
 }
 
 // tableIDs are the ids of the steps of a table, in order.
@@ -1760,12 +1796,11 @@ func (e *editor) setStepYAML(index int, text string) error {
 // page was shown and sent back as now. sent is those of the text it sent.
 func (e *editor) commentChange(was, now *yaml.Node, sent map[string]int) *rewrite {
 	count := func(n *yaml.Node) map[string]int {
-		var read yaml.Node
 		text, err := encode(n, 4)
-		if err != nil || yaml.Unmarshal(text, &read) != nil {
+		if err != nil {
 			return nil
 		}
-		return commentCount(string(text), &read)
+		return commentsOf(string(text))
 	}
 	change := &rewrite{taken: map[string]int{}, brought: map[string]int{}}
 	if before := e.rewritten[was]; before != nil {

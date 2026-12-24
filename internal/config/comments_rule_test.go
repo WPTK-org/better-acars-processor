@@ -505,3 +505,38 @@ func TestCommentBesideADashStaysOnce(t *testing.T) {
 		})
 	}
 }
+
+// A comment that outlived what stood after it in its step is there already when the step
+// is put back.
+func TestStepPutBackBringsNoCommentTwice(t *testing.T) {
+	const text = `Steps:
+  - Send:
+      Discord:
+        URL: https://hooks.invalid/a
+#        EmbedColor: 5
+        MessageGoTemplate: one
+        # Embed: true
+
+  # The other one.
+  - Filter:
+      Builtin:
+        HasText: true
+`
+	at := func(name string) []any { return []any{"Steps", 0, "Send", "Discord", name} }
+	zero, url, template := 0, config.Op{Op: "unset", Path: at("URL")}, config.Op{Op: "unset", Path: at("MessageGoTemplate")}
+	remove, back := config.Op{Op: "deleteStep", Index: &zero}, config.Op{Op: "revertStep", ID: "s1"}
+	for name, ops := range map[string][]config.Op{
+		"in the draft":  {template, url, back},
+		"deleted":       {template, url, remove, back},
+		"and once more": {template, url, remove, back, remove, back},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := draftOf(t, text, ops...)
+			for line, times := range commentLines(text) {
+				if have := commentLines(got)[line]; have != times {
+					t.Errorf("%q is there %d times, not %d:\n%s", line, have, times, got)
+				}
+			}
+		})
+	}
+}

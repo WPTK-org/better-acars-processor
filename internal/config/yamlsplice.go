@@ -48,16 +48,28 @@ type rewrite struct {
 	own            bool
 }
 
-// commentCount counts the comment lines of text, which root was read from.
+// commentCount counts the comment lines of text, which root was read from, with those
+// that have only a dash before them.
 func commentCount(text string, root *yaml.Node) map[string]int {
 	count := map[string]int{}
 	lines := strings.Split(text, "\n")
 	for i, is := range commentLines(lines, root) {
 		if is {
 			count[strings.TrimSpace(lines[i])]++
+		} else if text := afterDash(lines[i]); text != "" {
+			count[text]++
 		}
 	}
 	return count
+}
+
+// commentsOf is commentCount of a text that is not read yet, nil when it cannot be.
+func commentsOf(text string) map[string]int {
+	var read yaml.Node
+	if yaml.Unmarshal([]byte(text), &read) != nil {
+		return nil
+	}
+	return commentCount(text, &read)
 }
 
 // ownComments takes out of step, a copy of the step at index of the config text that doc
