@@ -98,6 +98,8 @@ export function valueInForce(f, word = f.value) {
 }
 const boolWord = (v) => (v === true ? "on" : v === false ? "off" : "auto");
 const noneWord = (v) => (v === "" || v == null ? "none" : v);
+/** The word a choice shows for what is written: the other way round of choiceValue. */
+export const choiceWord = (f, v) => (f.choice === "boolean" ? boolWord(v) : noneWord(v));
 
 function emptyChoice(f, labels, fileObj, runObj) {
   const written = (obj) => (has(obj, f.key) && obj[f.key] !== null ? obj[f.key] : null);

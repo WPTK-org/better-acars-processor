@@ -2,7 +2,7 @@
 // It draws what model.js made (a record row), and puts every piece of radio text in through textContent.
 
 import { fmtMs, tenths } from "../format.js";
-import { differs, filteredAt, positionOf, titleIn, uncheckedWords } from "../model.js";
+import { differs, filteredAt, ofThisRun, positionOf, titleIn, uncheckedWords } from "../model.js";
 import { h, icon, mk, num, plural, tableRoles, timeEl, timeHead, uid, vh } from "./core.js";
 
 /** The tail and the flight, or "No tail". */
@@ -38,12 +38,13 @@ export const stepTablesNow = () => tables;
 /**
  * The mark for a record's outcome. which is "running" or "draft"; o.at false leaves out "at step N" for a filtered
  * outcome (o.stepTitle shows the step's title after it where there is room: the detail panel; a table cell reads it out only). A filtered outcome names the step it was filtered at, and checks that were not made are said in brackets.
+ * A message of an earlier run names none: the list of steps is another one now, and its trace says what filtered it.
  */
 export function outcomeMark(m, which = "running", o = {}) {
   const out = which === "draft" ? (m.draft ? m.draft.outcome : null) : m.outcome;
   if (!out) return mk("notpreviewed");
   const el = mk(out.key);
-  const pos = filteredAt(out, which, tables);
+  const pos = ofThisRun(tables, which, m.runId) ? filteredAt(out, which, tables) : 0;
   if (pos && o.at !== false) {
     el.classList.add("ui-mark-wrap");
     // The step's title, the one the Pipeline page gives it, is read out after the place and shown where there is room.
@@ -184,14 +185,18 @@ function resultMark(r) {
 
 /**
  * The trace of a message: one list item per row (per block of each step). rows come from model.js. which is
- * "running" or "draft".
+ * "running" or "draft"; run is the run that made them (a record's runId).
  */
 export function trace(rows, o = {}) {
+  // The rows of an earlier run belong to a list of steps that is gone: they keep the names the program gave, and lead nowhere.
+  const here = ofThisRun(tables, o.which, o.run);
   const ol = h("ol", { class: "ui-trace", "data-which": o.which === "draft" ? "draft" : "running" });
   for (const r of rows) {
-    const pos = positionOf(tables, o.which, r.stepId);
+    const pos = here ? positionOf(tables, o.which, r.stepId) : 0;
     // The step's name is what the Pipeline page calls it; a row whose step is no longer in the config keeps the program's.
-    const nameEl = h("a", { class: "ui-trace-name", href: "/pipeline?step=" + encodeURIComponent(r.stepId), "data-step": r.stepId }, titleIn(tables, o.which, r.stepId, r.title));
+    const nameEl = here
+      ? h("a", { class: "ui-trace-name", href: "/pipeline?step=" + encodeURIComponent(r.stepId), "data-step": r.stepId }, titleIn(tables, o.which, r.stepId, r.title))
+      : h("span", { class: "ui-trace-name" }, r.title);
     const body = h("div", { class: "ui-trace-body" });
     if (r.result !== "notreached") {
       if (r.kind === "filter") {
@@ -251,7 +256,7 @@ export function traces(m, o = {}) {
       which === "running" && m.tookMs != null ? h("span", { class: "caption" }, "Took " + fmtMs(m.tookMs)) : null,
     );
   const list = (which, rows, cls) => {
-    const t = trace(rows, { which });
+    const t = trace(rows, { which, run: m.runId });
     t.setAttribute("role", "list");
     if (cls) t.classList.add(cls);
     return t;

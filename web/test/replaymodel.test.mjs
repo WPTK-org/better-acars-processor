@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { stepsView } from "../assets/js/model.js";
 import {
   CAPPED_WORDS, CHANGES, RECORDING_PATH, byStep, changeCounts, failedWords, initialChange, isRowId, jobState, opRev, progressDone, progressWords, recordingView,
-  ranSeconds, recordingOffNote, recordingSetting, recordingWaitsForApply, rowsQuery, sentenceParts, signed, sourceOf, sourceSpan, staleness, startError, stepInfo, turnOnError, turnOnOp,
+  ranSeconds, recordingOffNote, recordingSetting, recordingWaitsForApply, rowsQuery, sentenceParts, signed, sourceOf, sourceSpan, staleness, startError, stepInfo, stepsConfig, turnOnError, turnOnOp,
 } from "../assets/js/replaymodel.js";
 
 const schema = JSON.parse(readFileSync(new URL("../../schema.json", import.meta.url), "utf8"));
@@ -225,6 +225,7 @@ test("a step's title is the Pipeline page's, and a filter says what it checks in
   assert.equal(stepInfo(running.file.Steps[3], wordsOf, schema).title, "Webhook");
   assert.deepEqual(stepInfo(running.file.Steps[2], wordsOf, schema).checks, [], "one condition: the title \"Closer than 50 nm\" already says it");
   assert.deepEqual(stepInfo({ Filter: { Builtin: { Invert: true, MinTextLength: 20 } } }, wordsOf, schema).checks, [], "an inverted one-condition filter is said by its title too");
+  assert.deepEqual(stepInfo({ Filter: { Builtin: { InvertResult: true, MinTextLength: 20, MaxTextLength: 0 } } }, wordsOf, schema).checks, [], "so is an inverted result, and 0 is no condition");
   const onFail = stepInfo({ Filter: { Builtin: { Invert: true, MinTextLength: 20, FilterOnFailure: true } } }, wordsOf, schema).checks;
   assert.equal(onFail.length, 1, "a one-condition filter keeps the settings its title does not say");
   assert.notDeepEqual(onFail, stepInfo({ Filter: { Builtin: { MinTextLength: 20 } } }, wordsOf, schema).checks);
@@ -298,4 +299,22 @@ test("the span of the source is one time when both are the same moment, and both
   assert.equal(sourceSpan({ from: null, to: "2025-12-22T13:00:00Z" }), null);
   assert.equal(sourceSpan({ from: "no", to: "2025-12-22T13:00:00Z" }), null);
   assert.equal(sourceSpan(null), null);
+});
+
+test("a result is read with the config it was made for, never with another running one: an Apply numbers the steps anew", () => {
+  const first = { Filter: { Builtin: { Emergency: true } } };
+  const ran = config(draftView({ file: { Steps: [first, ...running.file.Steps] }, steps: [{ id: "n1", runningId: null }, ...running.steps.map((s) => ({ id: s.id, runningId: s.id }))] }));
+  const r = result();
+  // Applied: the draft's steps run now, and the new first step has the id the text filter had.
+  const now = { running: { rev: "R2", file: ran.draft.file, steps: ["s1", "s2", "s3", "s4", "s5"].map((id) => ({ id })) }, draft: null };
+  assert.equal(stepsConfig(r, ran, null), ran, "nothing changed yet");
+  assert.equal(stepsConfig(r, now, ran), ran, "the page still has it");
+  assert.equal(byStep(r, stepsConfig(r, now, ran), wordsOf, schema).rows.find((x) => x.running.n === 2).title, "Text length at least 15");
+  assert.equal(stepsConfig(r, now, null), null, "a page that was opened later never had it");
+  assert.equal(stepsConfig(r, now, now), null);
+  // Only the draft changed: the running steps are the same in it, and one that was added can have the id of another step.
+  const edited = config(draftView({ rev: "D2" }));
+  assert.deepEqual(stepsConfig(r, edited, null), { ...edited, draft: null });
+  assert.equal(stepsConfig(r, edited, ran), ran);
+  assert.equal(stepsConfig(result({ draft: null, draftRev: "" }), now, null), null);
 });

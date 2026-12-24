@@ -24,6 +24,7 @@
 /* The fields sit in one fieldset so that the whole form can be switched off at once (the program is not answering). */
 .s-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
 .s-state:not(:empty) { margin-bottom: var(--s4); display: grid; gap: var(--s2); }
+.s-warnings:not(:empty) { margin-bottom: var(--s3); }
 .p-banner:empty, .p-notes:empty { display: none; }
 .p-banner, .p-notes { display: grid; gap: var(--s3); margin-bottom: var(--s3); }
 

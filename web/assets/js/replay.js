@@ -9,10 +9,10 @@ import { timeParts } from "./format.js";
 import { recordRow } from "./model.js";
 import {
   CAPPED_WORDS, CHANGES, ROWS_PAGE, byStep, changeCounts, failedWords, initialChange, isRowId, jobState, opRev, progressDone, progressWords, ranSeconds,
-  recordingOffNote, recordingView, recordingWaitsForApply, rowsQuery, sentenceParts, signed, sourceOf, sourceSpan, staleness, startError, turnOnError, turnOnOp,
+  recordingOffNote, recordingView, recordingWaitsForApply, rowsQuery, sentenceParts, signed, sourceOf, sourceSpan, staleness, startError, stepsConfig, turnOnError, turnOnOp,
 } from "./replaymodel.js";
 import { ready } from "./shell.js";
-import { serialReads } from "./serialreads.js";
+import { readPast, serialReads } from "./serialreads.js";
 import { loadLabels } from "./store.js";
 import { announce, empty, filterCount, h, icon, mk, notice, num, plural, setParams, setZone, skeletonRows, skeletonText, table, timeEl, uid, word } from "./ui/core.js";
 import { aircraft, changeMark, firstLine, messageHead, outcomeMark, strip, traces } from "./ui/message.js";
@@ -27,6 +27,7 @@ const params = new URLSearchParams(globalThis.location.search);
 
 let labels = null;
 let config = null; // the answer of /api/config
+let ranWith = null; // the config the shown result was made for, as long as the page has had it (stepsConfig)
 let schema = null; // the answer of /api/schema, which names the steps as the Pipeline page does
 let replay = null; // the answer of /api/replay: { job, result }
 let loaded = false;
@@ -136,7 +137,8 @@ function stepCell(r) {
 }
 
 function byStepTable(result) {
-  const t = byStep(result, config, labels, schema);
+  if (!ranWith) return h("p", { class: "muted" }, labels ? labels.replay.stepsUnknown : "");
+  const t = byStep(result, ranWith, labels, schema);
   const cols = [
     { key: "step", label: "Step" },
     { key: "run", label: "Running", num: true },
@@ -598,6 +600,7 @@ function render(force) {
   const rec = recordingView(status());
   const js = jobState(replay);
   const stale = staleness(replay && replay.result, config);
+  if (replay && replay.result) ranWith = stepsConfig(replay.result, config, ranWith);
   setZone(zone());
   root.classList.toggle("r-offline", !answering());
   const sig = signatureOf(js, rec, stale);
@@ -709,8 +712,9 @@ async function refreshReplay() {
 
 // One read of the config at a time, so that a late answer is not the last word (as the Pipeline page reads it).
 const readConfig = serialReads(() => api.config());
+let drafts = 0; // how many drafts the page was told of: an answer that was on its way meanwhile may be older
 async function refreshConfig() {
-  config = await readConfig();
+  config = await readPast(readConfig, () => drafts);
 }
 
 function drawLoading() {
@@ -727,15 +731,16 @@ async function load(retry) {
   try {
     if (!labels) labels = await loadLabels().catch(() => null);
     const seq = ++replaySeq;
-    const [c, r, sch] = await Promise.all([api.config(), api.replay(), schema ? Promise.resolve(schema) : api.schema().catch(() => null)]);
+    const [c, r, sch] = await readPast(() => Promise.all([api.config(), api.replay(), schema ? Promise.resolve(schema) : api.schema().catch(() => null)]), () => drafts);
     if (mine !== gen) return;
     config = c;
     schema = sch;
     if (seq === replaySeq) replay = r;
+    // Read again with nothing new to show (a tab that was hidden is shown): what the person has open stays as it is.
+    const drawn = loaded && ui && !ui.body.querySelector(".r-reloaderr");
     loaded = true;
-    signature = "";
     clearTimeout(slow);
-    render(true);
+    render(!drawn);
   } catch (err) {
     clearTimeout(slow);
     if (mine !== gen || (err && err.status === 401)) return;
@@ -766,7 +771,6 @@ async function onJob(job) {
   const was = replay && replay.job;
   replay = { ...(replay || {}), job };
   if (job.state === "running") {
-    stopLate = null;
     render(false);
     return;
   }
@@ -790,6 +794,7 @@ store.on("replay", (d) => {
   if (loaded) onJob(d && d.replay);
 });
 store.on("draft", (d) => {
+  drafts++;
   if (!loaded || !d) return;
   config = { ...config, draft: d.draft || null };
   render(false);

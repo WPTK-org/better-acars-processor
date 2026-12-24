@@ -75,6 +75,9 @@ function simpleField(f, o) {
   let demanded = false;
   const tracker = trackWrites(f, o.labels);
   let lines_ = { defaultEl: null, runningEl: null };
+  // A value that is none of the choices stands first, as it is written ("Choose one" for none), and cannot be chosen again:
+  // the first real choice would look like one that was made.
+  const choices = f.control !== "select" || f.options.some((x) => same(x.value, f.value)) ? f.options : [{ value: f.value, label: f.value === "" || f.value == null ? say(o.labels, "chooseOne") : showValue(f, f.value), none: true }, ...f.options];
 
   const hint = h("p", { class: "hint", id: ids.hint, hidden: f.hint ? null : true }, f.hint || "");
   const describe = (err) => describedBy(err ? ids.err : null, f.hint ? ids.hint : null, f.warning ? ids.warn : null, demanded ? ids.demand : null, ids.note);
@@ -134,7 +137,7 @@ function simpleField(f, o) {
       control.checked = !!v;
       wordEl.textContent = v ? "On" : "Off";
     } else if (f.control === "select") {
-      const i = f.options.findIndex((x) => same(x.value, v));
+      const i = choices.findIndex((x) => same(x.value, v));
       if (i >= 0) control.selectedIndex = i;
     } else if (f.control === "list") {
       control.value = (v || []).join("\n");
@@ -194,14 +197,13 @@ function simpleField(f, o) {
     } else if (f.control === "secret") {
       control = secretControl();
     } else if (f.control === "select") {
-      control = h("select", { class: "select", ...common }, f.options.map((x) => h("option", { value: String(x.value) }, x.label)));
-      const i = f.options.findIndex((x) => same(x.value, f.value));
-      control.selectedIndex = i >= 0 ? i : 0;
-      control.addEventListener("change", () => typed(f.options[control.selectedIndex].value));
+      control = h("select", { class: "select", ...common }, choices.map((x) => h("option", { value: x.none ? "" : String(x.value), disabled: x.none || null }, x.label)));
+      control.selectedIndex = choices.findIndex((x) => same(x.value, f.value));
+      control.addEventListener("change", () => typed(choices[control.selectedIndex].value));
     } else if (f.control === "list") {
       control = h("textarea", { class: "textarea", rows: String(Math.max(2, (f.value || []).length)), spellcheck: "false", ...common });
       control.value = (f.value || []).join("\n");
-      control.addEventListener("input", () => typed(lines(control.value)));
+      control.addEventListener("input", () => typed(lines(control.value, f.labelKey)));
     } else if (f.control === "longtext") {
       control = h("textarea", { class: "textarea ui-longtext", rows: "4", spellcheck: "true", ...common });
       control.value = f.value == null ? "" : String(f.value);
@@ -318,7 +320,7 @@ function simpleField(f, o) {
   wrap.focusControl = () => control && !control.hidden && control.focus();
   // The page shows a change that is not in the draft (queued, refused, held) in the box again after it draws the step.
   if (f.control !== "secret") {
-    wrap.preset = (v) => {
+    wrap.preset = (v = f.default ?? (f.control === "list" ? [] : "")) => {
       setControl(v);
       current = v;
       tracker.pending();
@@ -369,19 +371,36 @@ function simpleField(f, o) {
   return wrap;
 }
 
+/**
+ * Shows a change that is not in the draft (waiting, refused, held) in its place again, after the fields were drawn from
+ * the draft: in the box of its setting, or in the list or map that the setting is a row of. fieldFor(path) gives the
+ * element of a setting, or nothing.
+ */
+export function showUnsent(fieldFor, op) {
+  const rows = op.path.map((_, i) => fieldFor(op.path.slice(0, i + 1))).find((w) => w && w.presetIn);
+  const own = fieldFor(op.path);
+  if (rows) rows.presetIn(op);
+  else if (own && own.preset) own.preset(op.value); // an unset has none: the box is as the setting is when the file does not write it
+}
+
 function checksField(f, o) {
   const id = uid("f");
   const hintId = id + "-h";
   const disabled = !!(o.disabled || o.readonly);
-  const chosen = new Set(f.value || []);
+  // The program compares kinds and emergency statuses without case. A value that has no box gets one, as it is written:
+  // it is not dropped by a click on another.
+  const folded = (v) => String(v).toLowerCase();
+  const value = Array.isArray(f.value) ? f.value : [];
+  const options = [...f.options, ...value.filter((v) => !f.options.some((x) => folded(x.value) === folded(v))).map((v) => ({ value: v, label: String(v) }))];
+  const chosen = new Set(value.map(folded));
   const tracker = trackWrites(f, o.labels);
   const fs = h("fieldset", { class: "ui-fs field ui-field ui-checks", "data-key": f.key, "data-type": "checks", "data-path": pathKey(f.path), disabled: disabled || null, "aria-describedby": f.hint ? hintId : null }, h("legend", { class: "label" }, f.label));
   const boxes = h("div", { class: "ui-checks-list" });
-  for (const opt of f.options) {
+  for (const opt of options) {
     const cid = uid("chk");
-    const input = h("input", { type: "checkbox", id: cid, value: opt.value, checked: chosen.has(opt.value) ? true : null });
+    const input = h("input", { type: "checkbox", id: cid, value: opt.value, checked: chosen.has(folded(opt.value)) ? true : null });
     input.addEventListener("change", () => {
-      const v = f.options.filter((x) => boxes.querySelector('input[value="' + CSS.escape(String(x.value)) + '"]').checked).map((x) => x.value);
+      const v = options.filter((x) => boxes.querySelector('input[value="' + CSS.escape(String(x.value)) + '"]').checked).map((x) => x.value);
       const r = tracker.change(v);
       emit(fs, "bap:ops", { field: f, ops: r.ops, value: r.value });
     });
@@ -389,6 +408,10 @@ function checksField(f, o) {
   }
   fs.append(boxes);
   if (f.hint) fs.append(h("p", { class: "hint", id: hintId }, f.hint));
+  fs.preset = (v = f.default ?? []) => {
+    for (const i of boxes.querySelectorAll("input")) i.checked = v.some((x) => folded(x) === folded(i.value));
+    tracker.pending();
+  };
   fs.current = () => [...boxes.querySelectorAll("input")].filter((i) => i.checked).map((i) => i.value);
   fs.refreshNote = () => {};
   fs.setOff = (off) => {
@@ -556,6 +579,15 @@ function rowsField(f, o) {
       emit(fs, "bap:rows", { field: f });
     });
   }
+  // An op on the list or the map, or on what is in it, that is not in the draft: the rows are drawn as they are with it.
+  fs.presetIn = (op) => {
+    const rel = op.path.slice(f.path.length);
+    if (isMap) {
+      sent = applyOpIn(sent, rel, op);
+      rows = Object.entries(sent).map(([k, v]) => ({ k, v }));
+    } else rows = applyOpIn(rows, rel, op);
+    draw();
+  };
   draw();
   fs.append(list);
   if (add) fs.append(add);

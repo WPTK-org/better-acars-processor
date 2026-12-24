@@ -11,8 +11,21 @@ globalThis.matchMedia = () => ({ matches: false });
 
 const { mountDraftBar } = await import("../assets/js/ui/draftbar.js");
 const { ApiError } = await import("../assets/js/api.js");
+const { announce } = await import("../assets/js/ui/core.js");
 const labels = JSON.parse(readFileSync(new URL("../assets/labels.json", import.meta.url), "utf8"));
 const schema = JSON.parse(readFileSync(new URL("../../schema.json", import.meta.url), "utf8"));
+
+// Everything that is said to a screen reader. core.js keeps one live region for its life: it is made here, in the first document.
+announce("made up");
+const region = document.getElementById("ui-live");
+let heard = [];
+Object.defineProperty(region, "textContent", { get: () => "", set: (text) => text && heard.push(text) });
+/** Waits for the next thing that is said and answers all that was said since heard was emptied. */
+async function said() {
+  const end = Date.now() + 5000;
+  while (!heard.length && Date.now() < end) await new Promise((r) => setTimeout(r, 1));
+  return heard;
+}
 
 const T0 = Date.parse("2026-12-23T12:00:00Z");
 const iso = (ms) => new Date(ms).toISOString();
@@ -49,7 +62,7 @@ function fakeStore(status = statusOf()) {
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 /** Mounts a bar over a store and an API stand-in. */
-async function mount({ config, status, api = {} }) {
+async function mount({ config, status, api = {}, press }) {
   installFakeDom();
   const store = fakeStore(status);
   const docked = document.createElement("div");
@@ -61,7 +74,7 @@ async function mount({ config, status, api = {} }) {
     schema: async () => schema,
     ...api,
   };
-  const bar = mountDraftBar({ store, docked, phone, api: fake, loadLabels: async () => labels });
+  const bar = mountDraftBar({ store, docked, phone, api: fake, loadLabels: async () => labels, press });
   await tick();
   await tick();
   const desktop = docked.children[0];
@@ -481,5 +494,206 @@ test("the page's reload hook is told whether the job that finished was this tab'
   m.store.emit("apply", { apply: { ...runningJob, id: "j7", state: "done", stage: 4, endedAt: iso(T0), runningSince: iso(T0) } });
   m.store.emit("apply", { apply: { ...runningJob, id: "j8", state: "done", stage: 4, endedAt: iso(T0), runningSince: iso(T0) } });
   assert.deepEqual(seen, [true, false]);
+  m.bar.destroy();
+});
+
+// ---------- Review and the draft it was drawn from ----------
+
+const openDialogs = () => document.body.children.filter((c) => c.tagName === "dialog" && c.open);
+
+test("a draft that changes while Review is open is drawn in it, and Apply sends the one that is shown", async () => {
+  const sent = [];
+  const m = await mount({ config: configOf(draftOf("d1", 40)), api: { apply: async (rev) => (sent.push(rev), { apply: runningJob }) } });
+  await m.click("Review changes");
+  assert.match(visibleText(openDialogs()[0]), /40/);
+  heard = [];
+  m.store.emit("draft", { draft: draftOf("d2", 999, iso(T0 - 1000)) });
+  assert.equal(openDialogs().length, 1);
+  assert.match(visibleText(openDialogs()[0]), /999/, "what Apply would put into force is on the screen");
+  assert.deepEqual(await said(), [labels.states.revconflict.title]);
+  await m.click("Apply draft");
+  assert.deepEqual(sent, ["d2"]);
+  m.bar.destroy();
+});
+
+test("Apply and Discard in Review act on the draft that Review shows, whatever the bar has learned since", async () => {
+  const applied = [];
+  const m = await mount({ config: configOf(draftOf("d1", 40)), api: { apply: async (rev) => (applied.push(rev), { apply: runningJob }) } });
+  await m.click("Review changes");
+  const button = m.button("Apply draft"); // pressed now, released after the other tab's draft came
+  m.store.emit("draft", { draft: draftOf("d2", 999, iso(T0 - 1000)) });
+  button.listeners.click[0]();
+  await tick();
+  assert.deepEqual(applied, ["d1"], "the program refuses it as a draft that changed");
+  m.bar.destroy();
+
+  const discarded = [];
+  const n = await mount({ config: configOf(draftOf("d1", 40)), api: { draftDelete: async (rev) => (discarded.push(rev), null) } });
+  await n.click("Review changes");
+  await n.click("Discard draft"); // the question is on the screen
+  n.store.emit("draft", { draft: draftOf("d2", 999, iso(T0 - 1000)) });
+  await n.click("Discard draft");
+  assert.deepEqual(discarded, ["d1"], "the question was asked about the draft that was shown");
+  n.bar.destroy();
+});
+
+test("Review closes when the draft is gone", async () => {
+  const m = await mount({ config: configOf(draftOf("d1", 40)) });
+  await m.click("Review changes");
+  m.store.emit("draft", { draft: null });
+  await tick();
+  assert.equal(openDialogs().length, 0);
+  m.bar.destroy();
+});
+
+test("Revert in Review says which step it is for, so the page finds the step where it is now", async () => {
+  const m = await mount({ config: configOf(draftOf("d1", 40)) });
+  const asked = [];
+  m.bar.attach({ ops: async (ops, stepId) => (asked.push({ ops, stepId }), true) });
+  await m.click("Review changes");
+  await m.click("Revert");
+  assert.equal(asked[0].stepId, "s1");
+  assert.equal(asked[0].ops[0].op, "revert");
+  m.bar.destroy();
+});
+
+test("a Revert that did not go through is not said to be done, and its error is not left behind Review", async () => {
+  // The bar's own write, on a page that does not edit the draft.
+  const m = await mount({ config: configOf(draftOf("d1", 40)), api: { draftOps: async () => { throw new ApiError(500, "internal", "made-up failure", {}); } } });
+  await m.click("Review changes");
+  heard = [];
+  await m.click("Revert");
+  assert.equal(openDialogs().length, 0);
+  assert.match(m.text(), /made-up failure/);
+  assert.ok(!(await said()).includes(labels.draftbar.dialog.reverted), heard.join(" | "));
+  m.bar.destroy();
+  // A page's write.
+  const n = await mount({ config: configOf(draftOf("d1", 40)) });
+  n.bar.attach({ ops: async () => false });
+  await n.click("Review changes");
+  heard = [];
+  await n.click("Revert");
+  assert.equal(openDialogs().length, 0);
+  announce("the end");
+  assert.deepEqual(await said(), ["the end"]);
+  n.bar.destroy();
+});
+
+test("a Revert that went through is said, and Review shows what is left", async () => {
+  const left = { ...draftOf("d2", 60, iso(T0 - 1000)) };
+  const m = await mount({ config: configOf(draftOf("d1", 40)), api: { draftOps: async () => ({ draft: left }) } });
+  await m.click("Review changes");
+  heard = [];
+  await m.click("Revert");
+  assert.deepEqual(await said(), [labels.draftbar.dialog.reverted]);
+  assert.equal(openDialogs().length, 1);
+  assert.match(visibleText(openDialogs()[0]), /60/);
+  m.bar.destroy();
+});
+
+// ---------- Apply and what the page has not saved ----------
+
+test("Apply stops when the page could not save what was typed; Restore does not wait for it", async () => {
+  const sent = [];
+  const m = await mount({ config: configOf(draftOf("d1", 40)), api: { apply: async () => (sent.push("apply"), { apply: runningJob }), restore: async () => (sent.push("restore"), { apply: { ...runningJob, kind: "restore" } }) } });
+  let saved = false;
+  m.bar.attach({ settle: async () => saved });
+  await m.click("Apply draft");
+  assert.deepEqual(sent, []);
+  assert.equal(m.desktop.dataset.state, "draft", "the bar is as it was, and Apply can be pressed again");
+  saved = true;
+  await m.click("Apply draft");
+  assert.deepEqual(sent, ["apply"]);
+  m.bar.destroy();
+  const done = await mount({ config: configOf(null), status: statusOf({ apply: doneJob() }), api: { restore: async () => (sent.push("restore"), { apply: { ...runningJob, id: "j2", kind: "restore" } }) } });
+  done.bar.attach({ settle: async () => false });
+  await done.click("Restore previous");
+  assert.deepEqual(sent, ["apply", "restore"]);
+  done.bar.destroy();
+});
+
+test("Apply stops when saving what was typed showed a problem", async () => {
+  const sent = [];
+  const m = await mount({ config: configOf(draftOf("d1", 40)), api: { apply: async () => (sent.push("apply"), { apply: runningJob }) } });
+  const found = [];
+  m.bar.attach({ settle: async () => (found.push({ stepId: "s1", pos: 1, key: "MinTextLength", label: "Minimum length", text: "Not allowed.", path: [] }), true), problems: () => found });
+  await m.click("Apply draft");
+  assert.deepEqual(sent, []);
+  assert.equal(m.desktop.dataset.state, "problem");
+  assert.match(m.text(), /Minimum length: Not allowed\./);
+  m.bar.destroy();
+});
+
+// ---------- Load the file on disk, and Restore ----------
+
+test("after the file on disk was loaded, a draft that is still there can be reviewed and applied", async () => {
+  const draft = draftOf("d1", 40, iso(T0 - 9000));
+  const m = await mount({ config: configOf(draft), status: statusOf({ apply: runningJob }) });
+  heard = [];
+  m.store.state.status = statusOf({ apply: doneJob({ kind: "reload" }) });
+  m.bar.refresh();
+  assert.equal(m.desktop.dataset.state, "draft");
+  assert.match(m.text(), /Loaded config\.yaml/);
+  assert.match(visibleText(m.phone), /Loaded config\.yaml/);
+  assert.ok(m.button("Review changes") && m.button("Apply draft"));
+  assert.deepEqual(await said(), [labels.draftbar.say.reloaded]);
+  m.bar.destroy();
+});
+
+test("a load of the file that its check refused says so, with the program's lines, on both forms", async () => {
+  const files = { config: "/data/config.yaml", draft: "", previousExists: true, draftExists: false, changedOnDisk: true };
+  const refusedLoad = doneJob({ kind: "reload", state: "checkfailed", stage: 1, lines: ["error: line 3: made up"] });
+  for (const draft of [null, draftOf("d1", 40, iso(T0 - 9000))]) {
+    const m = await mount({ config: configOf(draft), status: statusOf({ files, apply: { ...runningJob, kind: "reload" } }) });
+    heard = [];
+    m.store.state.status = statusOf({ files, apply: refusedLoad });
+    m.bar.refresh();
+    assert.equal(m.desktop.dataset.state, "filechanged");
+    for (const text of [m.text(), visibleText(m.phone)]) {
+      assert.match(text, /was not loaded/);
+      assert.match(text, /line 3: made up/);
+    }
+    assert.deepEqual(await said(), [labels.draftbar.say.notReloaded]);
+    m.bar.destroy();
+  }
+});
+
+test("a Restore that failed is not said to be a draft that was not applied", async () => {
+  const failed = doneJob({ kind: "restore", state: "failed", stage: 3, lines: ["A made-up sentence."] });
+  for (const draft of [null, draftOf("d1", 40, iso(T0 - 9000))]) {
+    const m = await mount({ config: configOf(draft), status: statusOf({ apply: failed }) });
+    assert.equal(m.desktop.dataset.state, draft ? "draft" : "nodraft");
+    assert.match(m.text(), /previous config was not restored/);
+    assert.match(m.text(), /A made-up sentence\./);
+    assert.equal(m.button("Apply again"), null, "Apply again would apply the draft, which nobody asked for");
+    m.bar.destroy();
+  }
+});
+
+test("the bar says what it was asked to do: apply, restore or load", async () => {
+  const cases = [["Restore previous", { apply: doneJob() }, configOf(null), labels.draftbar.jobRestore], ["Load the file on disk", { files: { ...statusOf().files, changedOnDisk: true } }, configOf(null), labels.draftbar.jobReload], ["Apply draft", {}, configOf(draftOf("d1")), labels.draftbar.say.applying]];
+  for (const [button, over, config, words] of cases) {
+    const answer = async () => ({ apply: { ...runningJob, id: "j5", kind: "restore" } });
+    const m = await mount({ config, status: statusOf(over), api: { apply: answer, restore: answer, reload: answer } });
+    heard = [];
+    await m.click(button);
+    assert.deepEqual(await said(), [words], button);
+    m.bar.destroy();
+  }
+});
+
+test("the bar is not drawn again under a pressed pointer: the click lands, and then it is drawn", async () => {
+  const { createPress } = await import("../assets/js/press.js");
+  const press = createPress((f) => f());
+  const sent = [];
+  const m = await mount({ config: configOf(draftOf("d1", 40)), press, api: { apply: async (rev) => (sent.push(rev), { apply: runningJob }) } });
+  const button = m.button("Apply draft");
+  press.event("pointerdown", { buttons: 1 }); // leaves the box that was typed in: its write is answered during the press
+  m.store.emit("draft", { draft: { ...draftOf("d2", 60, iso(T0 - 1000)), changes: [] } });
+  assert.equal(m.button("Apply draft"), button, "still the button the pointer is on");
+  press.event("pointerup");
+  assert.notEqual(m.button("Apply draft"), button);
+  await m.click("Apply draft");
+  assert.deepEqual(sent, ["d2"]);
   m.bar.destroy();
 });

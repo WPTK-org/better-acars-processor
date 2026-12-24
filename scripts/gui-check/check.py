@@ -101,6 +101,32 @@ def build(binary):
     subprocess.run(["go", "build", "-p", "2", "-o", str(binary), "."], cwd=ROOT, env=go_env(), check=True)
 
 
+def no_outside():
+    """The environment for the program under test: a proxy that refuses, so that it reaches nothing but this computer. A step
+    that sends looks for a photo of the aircraft at planespotters.net. Go asks no proxy for an address of this computer."""
+    global OUTSIDE
+    if OUTSIDE is None:
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class Refuse(BaseHTTPRequestHandler):
+            def do_CONNECT(self):
+                self.send_error(403)
+
+            do_GET = do_POST = do_CONNECT
+
+            def log_message(self, *args):
+                pass
+
+        OUTSIDE = ThreadingHTTPServer(("127.0.0.1", 0), Refuse)
+        threading.Thread(target=OUTSIDE.serve_forever, daemon=True).start()
+    proxy = f"http://127.0.0.1:{OUTSIDE.server_address[1]}"
+    return {**os.environ, "HTTPS_PROXY": proxy, "HTTP_PROXY": proxy, "NO_PROXY": ""}
+
+
+OUTSIDE = None  # the proxy of no_outside, made once
+
+
 class Program:
     """One run of the built program, over its own config folder."""
 
@@ -133,7 +159,7 @@ class Program:
         try:
             self.proc = subprocess.Popen(
                 [str(self.binary), "-c", str(self.folder / "config.yaml"), "-listen", f"127.0.0.1:{self.port}"],
-                stdout=self.log, stderr=subprocess.STDOUT, cwd=self.folder,
+                stdout=self.log, stderr=subprocess.STDOUT, cwd=self.folder, env=no_outside(),
             )
         except BaseException:
             self.log.close()
@@ -1483,6 +1509,7 @@ def check_apply(h):
         if undo:
             undo()
         locked.program.stop()
+    check_under_hands(h)
 
 
 def read_settled(path):
@@ -1524,6 +1551,175 @@ def add_step(page, label, index=None):
     deadline = time.time() + 8
     while time.time() < deadline and page.locator(".ui-step-btn").count() <= before:
         time.sleep(0.1)
+
+
+# Three steps no message gets past, the last with a stored secret.
+HANDS_CONFIG = EMPTY_CONFIG + """Steps:
+  - Filter:
+      Builtin:
+        HasText: true
+  - Filter:
+      Builtin:
+        MinTextLength: 1000
+  - Send:
+      Matrix:
+        Homeserver: http://127.0.0.1:9
+        AccessToken: MADE-UP-TOKEN-ONE
+        RoomID: '!made-up:example.invalid'
+"""
+
+# A second stream beside the page's own, which counts what the program told this tab: what came is known without the
+# page having drawn it.
+HEARD_JS = """() => {
+  window.__heard = { message: 0, draft: 0 };
+  const stream = new EventSource('/api/events');
+  for (const name of Object.keys(window.__heard)) stream.addEventListener(name, () => window.__heard[name]++);
+  return new Promise((done) => stream.addEventListener('open', () => done(true)));
+}"""
+
+
+def check_under_hands(h):
+    """What a person has in hand while the draft or the running config changes: a press on a row that is held down, a value
+    typed again after one that was not saved, a changed address that waits for its secret, and an open message of the run
+    before."""
+    area = "apply"
+    other = second_harness(h, "under-hands", HANDS_CONFIG)
+    draft = other.program.folder / "config.draft.yaml"
+
+    def hold(page, target):
+        """Presses the mouse button on the target and keeps it down."""
+        at = target.bounding_box() or target.bounding_box()  # None when the list was drawn again while it was measured
+        page.mouse.move(at["x"] + at["width"] / 2, at["y"] + at["height"] / 2)
+        page.mouse.down()
+
+    def drawn(page):
+        """Two frames later: whatever the page draws for what it heard is on the screen."""
+        page.evaluate("() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
+
+    try:
+        with other.context() as (ctx, watch):
+            # A message arrives between the press and the release: the row is still the one that was pressed.
+            other.program.send_udp(acars_line(".N00021", "XX0021", "MADE UP FIRST"))
+            wait_for_messages(other, 1)
+            messages = ctx.new_page()
+            messages.goto(other.base + "/messages")
+            pressed = messages.locator(".m-table tbody tr", has_text="N00021").locator(".ui-rowbtn")
+            pressed.wait_for()
+            messages.evaluate(HEARD_JS)
+            hold(messages, pressed)
+            other.program.send_udp(acars_line(".N00022", "XX0022", "MADE UP SECOND"))
+            heard = until(messages, "window.__heard.message >= 1", 15000)
+            drawn(messages)
+            messages.mouse.up()
+            panel = messages.locator(".m-panel")
+            h.check(area, "a press on a message opens it although another message arrives before the release", heard and appears(panel.locator("h2", has_text="N00021"), 5000), panel.inner_text()[:120] if panel.count() else "no message is open")
+            h.check(area, "and the message that arrived is in the list after it", until(messages, "document.querySelectorAll('.m-table tbody tr[data-id]').length === 2", 5000))
+            h.check(area, "a message of this run names its steps with links to them", panel.locator("a.ui-trace-name").count() == 3, panel.inner_text())
+
+            page = ctx.new_page()
+            page.goto(other.base + "/pipeline")
+            page.locator(".ui-step-btn").nth(2).wait_for()
+            page.evaluate(HEARD_JS)
+            open_step(page, 1)
+            box = page.get_by_label("Text at least (characters)", exact=True)
+            # The program does not get a value; a newer one is typed and saved: the older one is not offered again.
+            page.route("**/api/draft/ops", lambda route: route.abort("connectionrefused"))
+            box.fill("1500")
+            box.blur()
+            again = page.get_by_role("button", name="Apply again")
+            h.check(area, "a value the program did not get waits for Apply again", appears(again, 8000))
+            page.unroute("**/api/draft/ops")
+            box.fill("2000")
+            box.blur()
+            h.check(area, "a newer value is saved", file_has(draft, "MinTextLength: 2000"))
+            gone = poll(lambda: again.count() == 0, 5)
+            if not gone:
+                again.first.click()
+                file_has(draft, "MinTextLength: 1500")
+            h.check(area, "and the older one cannot be put over it with Apply again", gone and "MinTextLength: 2000" in read_settled(draft), read_settled(draft)[-200:])
+
+            # A step's YAML that is being typed stays in its box, with the cursor, when another tab changes another step.
+            page.get_by_role("radio", name="YAML").check()
+            text = page.get_by_label("Step YAML")
+            text.wait_for()
+            text.fill(text.input_value().replace("2000", "2100"))
+            typed = text.input_value()
+            text.evaluate("(box) => box.setSelectionRange(3, 5)")
+            heard = page.evaluate("window.__heard.draft")
+            made = draft_ops(other, ctx, [{"op": "set", "path": ["Steps", 0, "Filter", "Builtin", "Invert"], "value": False}])
+            until(page, f"window.__heard.draft > {heard}", 8000)
+            drawn(page)
+            h.check(area, "a step's YAML that is being typed stays when another tab changes the draft, with the cursor where it was", made == 200 and text.input_value() == typed
+                    and text.evaluate("(box) => document.activeElement === box && box.selectionStart === 3 && box.selectionEnd === 5"), f"{made} {text.input_value()!r}")
+            text.blur()
+            h.check(area, "and it is saved when the box is left", file_has(draft, "MinTextLength: 2100") and "Invert: false" in read_settled(draft), read_settled(draft)[-300:])
+            # The program does not get a YAML, and the person goes on in the form: the text is kept, the bar leads to it, and
+            # the saved text can be had back.
+            page.route("**/api/draft/ops", lambda route: route.abort("connectionrefused"))
+            text.fill(text.input_value().replace("2100", "2200"))
+            text.blur()
+            appears(again, 8000)
+            page.unroute("**/api/draft/ops")
+            page.get_by_role("radio", name="Form").check()
+            box.fill("2050")
+            box.blur()
+            saved = file_has(draft, "MinTextLength: 2050")
+            bar = page.locator(".ui-draftbar:visible")
+            link = bar.locator("a.ui-problem-link", has_text="Step YAML")
+            h.check(area, "a step's YAML that was not saved is kept through a change in the form: the bar lists it, and Apply is off", saved and appears(link, 5000)
+                    and bar.get_by_role("button", name="Apply draft").is_disabled(), bar.inner_text())
+            link.click()
+            text.wait_for()
+            said = page.locator(".ui-yaml .field-error").inner_text()
+            h.check(area, "the text is in its box, which says that the step was changed since", "MinTextLength: 2200" in text.input_value() and "The step was changed after this was typed" in said, said)
+            for theme in ("light", "dark"):
+                page.emulate_media(color_scheme=theme)
+                h.shot(page, f"pipeline-yaml-kept-{theme}")
+            page.emulate_media(color_scheme="light")
+            page.get_by_role("button", name="Go back to the saved text").click()
+            back = until(page, "document.querySelector('.ui-yaml textarea').value.includes('2050')", 5000)
+            h.check(area, "Go back to the saved text shows it, and Apply is on", back and poll(lambda: link.count() == 0 and bar.get_by_role("button", name="Apply draft").is_enabled(), 5), bar.inner_text())
+            page.get_by_role("radio", name="Form").check()
+            box.wait_for()
+
+            # The press that leaves the box saves its value, and the list is drawn again for the new draft: the step opens.
+            before = page.evaluate("window.__heard.draft")
+            box.fill("2500")
+            hold(page, page.locator(".ui-step-btn").nth(0))
+            saved = file_has(draft, "MinTextLength: 2500") and until(page, f"window.__heard.draft > {before}", 8000)
+            drawn(page)
+            page.mouse.up()
+            h.check(area, "a press on a step opens it although the value that was left is saved before the release", saved and appears(page.locator(".ui-editor h2", has_text="Has text"), 5000), page.locator(".ui-editor h2").inner_text())
+
+            # A changed address waits for its secret, and another tab applies the draft with a step put first.
+            open_step(page, 2)
+            server = page.get_by_label("Server address", exact=True)
+            server.fill("http://127.0.0.1:10")
+            server.blur()
+            warn = page.locator(".ui-warn-line", has_text="Enter this again")
+            h.check(area, "a changed address asks for its secret again", appears(warn, 6000))
+            first = {"Filter": {"Builtin": {"MaxTextLength": 5000}}}
+            rev = ctx.request.get(other.base + "/api/config").json()["draft"]["rev"]
+            made = ctx.request.post(other.base + "/api/draft/ops", data={"rev": rev, "ops": [{"op": "insertStep", "index": 0, "step": first}]})
+            rev = ctx.request.get(other.base + "/api/config").json()["draft"]["rev"]
+            applied = ctx.request.post(other.base + "/api/apply", data={"rev": rev})
+            h.check(area, "another tab puts a step first and applies", made.status == 200 and applied.status in (200, 202), f"{made.status} {applied.status}")
+            note = page.locator(".p-notes .notice", has_text="was not saved")
+            h.check(area, "after another tab's Apply the page says that the address was not saved", appears(note, 40000) and "Server address" in note.first.inner_text(), page.locator(".p-notes").inner_text())
+            h.check(area, "and asks for no secret that would be saved beside the old address", poll(lambda: warn.count() == 0, 5) and not draft.exists(), f"{warn.count()} boxes ask")
+
+            # The message of the run before stays open: the steps of the new list are not its steps.
+            named = until(messages, "document.querySelectorAll('.m-panel .ui-trace-name').length === 3 && !document.querySelector('.m-panel a.ui-trace-name')", 15000)
+            h.check(area, "a message of the run before names no step of the new list and links to none", named and "Text length at most" not in panel.inner_text(), panel.inner_text())
+            other.program.send_udp(acars_line(".N00023", "XX0023", "MADE UP THIRD"))
+            row = messages.locator(".m-table tbody tr", has_text="N00023").locator(".ui-rowbtn")
+            row.wait_for(timeout=20000)
+            row.click()
+            h.check(area, "and a message of the new run names its four steps with links", appears(panel.locator("h2", has_text="N00023"), 5000) and panel.locator("a.ui-trace-name").count() == 4, panel.inner_text())
+            errors = [line for line in own_errors(watch.console) if "ERR_CONNECTION_REFUSED" not in line]
+            h.check(area, "no console error beyond the request this part cut off", not errors, "; ".join(errors[:3]))
+    finally:
+        other.program.stop()
 
 
 FORM_AUDIT_JS = """() => {
@@ -2577,13 +2773,14 @@ def check_replay(h):
                 h.check(area, "the finished replay's result is the program's, not the earlier one", replay_text(page, ".r-ran").startswith("Replayed"), replay_text(page, ".r-ran"))
 
         # Stop answered "not running" while the page was still told the job runs, and the end then reaches the page by the
-        # event stream (held back until Stop has been pressed; when it connects the program says the job is done): the
-        # finished result still comes with the sentence that nothing was stopped. Needs the short recording set up above.
+        # event stream (held back until Stop and the read after it are answered; on a slow computer it may still tell of the
+        # run before it tells of the end): the finished result still comes with the sentence that nothing was stopped. Needs
+        # the short recording set up above.
         with rep.context("light", "desktop") as (ctx, _):
             page = ctx.new_page()
             held_streams = []
             page.route("**/api/events", lambda route: held_streams.append(route))
-            asked = {"stop": False}
+            asked = {"stop": False, "told": False}
 
             def stop_route(route):
                 if route.request.method == "DELETE":
@@ -2595,7 +2792,9 @@ def check_replay(h):
                     response = route.fetch()
                     body = response.json()
                     body["job"] = {**body["job"], "state": "running"}
-                    return route.fulfill(response=response, body=json.dumps(body), content_type="application/json")
+                    route.fulfill(response=response, body=json.dumps(body), content_type="application/json")
+                    asked["told"] = True
+                    return None
                 return route.fallback()
 
             page.route("**/api/replay", stop_route)
@@ -2604,9 +2803,10 @@ def check_replay(h):
             page.get_by_role("button", name="Run replay").click()
             if need(h, area, "the page shows Stop while the event stream is held back", page.get_by_role("button", name="Stop replay"), 15000):
                 page.get_by_role("button", name="Stop replay").click()
-                poll(lambda: not asked["stop"], 15)
+                # The routes above are answered only while Playwright is asked something: page.evaluate lets them run.
+                answered = poll(lambda: page.evaluate("true") and asked["told"], 15)
                 h.check(area, "Stop answered not running and the read after it said running: the page shows no note yet",
-                        page.locator(".r-nostop").count() == 0 and page.locator("progress").count() == 1)
+                        answered and page.locator(".r-nostop").count() == 0 and page.locator("progress").count() == 1)
                 for route in held_streams:
                     route.continue_()
                 h.check(area, "when the end arrives by the event stream the finished result says nothing was stopped",
@@ -3837,8 +4037,9 @@ def check_llm(h):
                 ]:
                     page.route("**/api/llm/test", refuse_test(status, code))
                     button.click()
-                    page.locator(".ui-llm-result[data-state='failed']").wait_for(timeout=8000)
-                    h.check(area, f"{status} {code} is said in plain words", result.inner_text().strip() == sentence and "path" not in result.inner_text(), result.inner_text())
+                    # The answer before is a failed result too, so the sentence is what is waited for.
+                    said = poll(lambda: result.inner_text().strip() == sentence, 8)
+                    h.check(area, f"{status} {code} is said in plain words", said and "path" not in result.inner_text(), result.inner_text())
                     page.unroute("**/api/llm/test")
                     poll(lambda: not button.is_disabled(), 5)
             h.check(area, "no console error beyond the refusals this part provoked", not own_errors(watch.console), "; ".join(own_errors(watch.console)[:3]))
@@ -5067,6 +5268,9 @@ def check_stale_forms(h, area):
             applied = settings.evaluate("""async () => { const m = await import('/assets/js/api.js'); const c = await m.api.config(); return await m.api.apply(c.draft.rev); }""")
             h.check(area, "zone: Apply takes the draft", bool(applied and applied.get("apply")), str(applied))
             h.check(area, "zone: the program runs in the new zone", poll(lambda: base.api(ctx_b, "/api/status")[1].get("timezone") == "America/Chicago", 40))
+            # The tab hears of it a moment later. A pick before that is one of the config that ran before, and is not saved.
+            zone = settings.locator("#set-time")
+            h.check(area, "zone: the tab shows the new zone as the running one", poll(lambda: "Chicago" in zone.locator(".ui-zone-current").inner_text() and zone.get_by_role("button", name="Revert").count() == 0, 20), zone.inner_text()[:200])
             settings.get_by_label("Filter zones").fill("tokyo")
             settings.get_by_role("radio", name=re.compile(r"Tokyo")).check()
             h.check(area, "zone: a second pick in the same tab reaches the draft", poll(lambda: changes() == ["Asia/Tokyo"], 10), str(changes()))
@@ -5124,12 +5328,28 @@ OBSERVE_JS = """
 """
 
 
+# Keeps the last status the program sent, as an event or as an answer: what the page may still show once it is gone.
+LAST_STATUS_JS = """(() => {
+  const Native = window.EventSource;
+  window.EventSource = class extends Native {
+    constructor(...a) { super(...a); this.addEventListener("status", (e) => { window.__lastStatus = JSON.parse(e.data); }); }
+  };
+  const ask = window.fetch;
+  window.fetch = async (...a) => {
+    const answer = await ask(...a);
+    if (answer.ok && String(a[0]).endsWith("/api/status")) window.__lastStatus = await answer.clone().json();
+    return answer;
+  };
+})()"""
+
+
 def check_offline(h):
     """A stopped program: the page says so within 10 seconds and shows nothing as live. Then the program starts again.
     This is the last check, as it stops the program."""
     area = "offline"
     with h.context() as (ctx, watch):
         page = ctx.new_page()
+        page.add_init_script(LAST_STATUS_JS)
         page.goto(h.base + "/pipeline")
         if not need(h, area, "the sources are drawn before the stop", page.locator(".ui-sources-list li").first):
             return
@@ -5161,7 +5381,13 @@ def check_offline(h):
                     bool(re.search(r"Showing what was known at \d\d:\d\d:\d\d( UTC| \S+ \(.*UTC\))\.", banner.inner_text())), banner.inner_text())
             h.check(area, "the banner says the page tries again by itself", "This page tries again by itself." in banner.inner_text(), banner.inner_text())
             h.check(area, "no source shows a state mark while the program is gone", marks.count() == 0, str(marks.count()))
-            h.check(area, "the sources are captioned 'Last known', and their words stay", page.locator(".ui-sources-known").inner_text() == "Last known" and " received" in page.locator(".ui-sources-list").inner_text())
+            # Windows kills the program, so the counts of its last status stay. On Linux it is told to stop, and can say "off" for
+            # every source before it goes: only then may the page say so.
+            sources = page.locator(".ui-sources-list li").all_inner_texts()
+            said = page.evaluate("((window.__lastStatus || {}).sources || []).map((s) => s.state)")
+            off = bool(said) and all(s == "off" for s in said)
+            h.check(area, "the sources are captioned 'Last known', and their last words stay", page.locator(".ui-sources-known").inner_text() == "Last known"
+                    and bool(said) and (all("Off" in s for s in sources) if off else any(" received" in s for s in sources)), f"{sources} after {said}")
             # Redrawn every 2 s by the store's tries, the page must not change what is under a person's hands.
             if shown:
                 summary.focus()

@@ -609,3 +609,37 @@ test("opStepNumber is the number the op was made for, from its path or its index
   assert.equal(opStepNumber({ op: "insertStep", index: 6 }), 7);
   assert.equal(opStepNumber({ op: "set", path: ["Digest", "Send"] }), 0);
 });
+
+test("the title and the line of a step say what turns it around, and leave out a condition that 0 turns off", () => {
+  const said = (filter) => {
+    const s = stepSummary({ Filter: filter }, { schema, labels, effective: null });
+    return [s.title, s.summary];
+  };
+  const both = (text) => [text, text];
+  assert.deepEqual(said({ Builtin: { HasText: true } }), both("Has text"));
+  assert.deepEqual(said({ Builtin: { HasText: true, Invert: true } }), both("Inverted: Has text"));
+  assert.deepEqual(said({ Builtin: { HasText: true, InvertResult: true } }), both("Result inverted: Has text"));
+  assert.deepEqual(said({ Builtin: { HasText: true, Invert: true, InvertResult: true } }), both("Inverted, result inverted: Has text"));
+  assert.deepEqual(said({ LLM: { UserPrompt: "catering", Invert: true } }), ["Inverted: Language model", "Inverted: Asks a language model: catering"]);
+  assert.deepEqual(said({ LLM: { UserPrompt: "catering" } }), ["Language model", "Asks a language model: catering"]);
+
+  assert.deepEqual(said({ Builtin: { HasText: true, MaxTextLength: 0 } }), both("Has text"), "0 is off");
+  assert.deepEqual(said({ Builtin: { LLMProcessedNumberAbove: 0 } }), both(labels.whenEmpty["Filter.Builtin"]));
+  assert.deepEqual(said({ Builtin: { AboveSignaldB: 0 } }), both("Signal at least 0 dB"), "0 is a signal level");
+  assert.deepEqual(said({ Builtin: { MaximumDecodeErrors: 0 } }), both("At most 0 decoder corrections"), "and a number of corrections");
+});
+
+test("the hint of every number that the program takes as off at 0 says so", () => {
+  const props = schema.$defs.BuiltinFilter.properties;
+  const off = Object.keys(props).filter((k) => /\(0: off\)/.test(props[k].description || ""));
+  assert.ok(off.length > 5);
+  for (const k of off) assert.match(labels.hints["BuiltinFilter." + k], /0 is off/, k);
+});
+
+test("the reason a condition gives fits a condition that is off as well as one that is on", () => {
+  for (const option of ["FromGroundStation", "FromAircraft", "FreetextTermPresent"]) {
+    const text = filterReason({ option }, labels).reason;
+    assert.match(text, /not (as|the one) wanted$/, option);
+    assert.doesNotMatch(text, /ground station|aircraft|^No /i, option);
+  }
+});
