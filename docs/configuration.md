@@ -460,7 +460,8 @@ Steps:
 and polygons. It reads the position in the message, unless a ground station sent
 it, or else the one an ADS-B annotator in an earlier step added. `SelectedFields`
 on a source or filter does not hide either from it; on the annotator, keep the
-position fields. A polygon's edges go the short way round the world.
+position fields. A polygon's edges go the short way round the world. One that goes
+round a pole is refused: use a circle there.
 
 ```yaml
 Steps:

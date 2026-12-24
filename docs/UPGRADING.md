@@ -160,7 +160,8 @@ The new annotators are off until you turn them on. See
   which is loaded at the first message.
 - `Filter.Geofence` and `HTTPServer.Tracks` are new and off unless set. A source's
   or filter's `SelectedFields` does not affect them. An ADS-B annotator's does:
-  keep its position fields there.
+  keep its position fields there. A polygon that goes round a pole stops the
+  program at load: use a circle there.
 
 Filtering, watchlists and privacy, also off unless you set it:
 
@@ -666,8 +667,8 @@ dropped. Blocks received out of sequence are kept and marked partial;
   database. A `SelectedFields` list on the source that drops
   `ACARSProcessor.ICAO`, `ACARSProcessor.TailCode`, `ACARSProcessor.Label`,
   `ACARSProcessor.MessageNumber` or `ACARSProcessor.MessageText` makes the match
-  looser, and without both of the last two nothing is checked. A negative value
-  here or in `MaxAgeSeconds` stops the program at load.
+  looser, and without both of the last two nothing is checked. A negative value,
+  or one above 2147483647, here or in `MaxAgeSeconds` stops the program at load.
   `MaxAgeSeconds` filters messages older than that; do not use it when feeding
   saved traffic through `-i` (`-replay` handles it).
 
