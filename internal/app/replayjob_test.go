@@ -789,6 +789,26 @@ func TestPreviewOfAMessageDroppedAtIntake(t *testing.T) {
 	}
 }
 
+// The time of a preview is when it took the messages, not when it was done: one that
+// came meanwhile is not in it.
+func TestPreviewSaysWhenItTookTheMessages(t *testing.T) {
+	r, _ := previewSetup(t, replayConfig, "ABCDEFGH")
+	started := make(chan time.Time, 1)
+	r.e.host.OnChildStart(func(*exec.Cmd) { started <- time.Now() }, nil)
+	r.preview(`[{"op":"set","path":["Steps",0,"Filter","Builtin","MinTextLength"],"value":4}]`)
+	var status app.PreviewStatus
+	data, err := json.Marshal(r.e.host.Status().Preview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &status); err != nil {
+		t.Fatal(err)
+	}
+	if at := <-started; status.RanAt.IsZero() || status.RanAt.After(at) {
+		t.Errorf("the preview is of %v, and its helper started at %v", status.RanAt, at)
+	}
+}
+
 // A message that the public kill switch stopped got past every filter. The preview of
 // a draft that changes nothing about it does not call it newly sent.
 func TestPreviewWithThePublicKillSwitchOn(t *testing.T) {

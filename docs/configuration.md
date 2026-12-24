@@ -221,6 +221,8 @@ message pass as if it was new enough, whatever `FilterOnFailure` says, and in
 While the draft differs from the running config, the Messages page shows what the
 draft would do to the recent messages. This preview is made after each change of
 the draft and covers the messages received until then. The page says when that was.
+Its check of `MaxAgeSeconds` goes by when a message was received, and leaves out the
+time the message then waited for the steps before the filter.
 
 ### Set at start
 
