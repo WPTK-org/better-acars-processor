@@ -262,8 +262,9 @@ export function stepsConfig(result, config, kept) {
   const made = (c) => !!c && !!c.running && c.running.rev === result.runningRev && ((c.draft && c.draft.rev) || "") === (result.draftRev || "");
   if (made(config)) return config;
   if (made(kept)) return kept;
-  // With the running config it ran with, only the draft was edited since: a step keeps its id through that.
-  return config && config.running && config.running.rev === result.runningRev ? config : null;
+  // With the running config it ran with, only the draft was edited since. A running step has the same id in every draft
+  // of that config; one that was added has not (after Discard the numbers of new steps start again), so that draft names none.
+  return config && config.running && config.running.rev === result.runningRev ? { ...config, draft: null } : null;
 }
 
 /**

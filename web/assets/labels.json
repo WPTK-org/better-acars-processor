@@ -47,7 +47,7 @@
     "distanceUnknown": "Distance not known"
   },
   "replay": {
-    "stepsUnknown": "The steps were changed after this replay. Run it again to see its totals by step."
+    "stepsUnknown": "The running config changed after this replay, so its totals by step are not shown. Run it again."
   },
   "errors": {
     "offline": "The program is not answering.",

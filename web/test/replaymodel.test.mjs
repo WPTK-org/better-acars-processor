@@ -312,9 +312,9 @@ test("a result is read with the config it was made for, never with another runni
   assert.equal(byStep(r, stepsConfig(r, now, ran), wordsOf, schema).rows.find((x) => x.running.n === 2).title, "Text length at least 15");
   assert.equal(stepsConfig(r, now, null), null, "a page that was opened later never had it");
   assert.equal(stepsConfig(r, now, now), null);
-  // Only the draft changed: the running steps are the same, and a step of the draft keeps its id while it is edited.
+  // Only the draft changed: the running steps are the same in it, and one that was added can have the id of another step.
   const edited = config(draftView({ rev: "D2" }));
-  assert.equal(stepsConfig(r, edited, null), edited);
+  assert.deepEqual(stepsConfig(r, edited, null), { ...edited, draft: null });
   assert.equal(stepsConfig(r, edited, ran), ran);
   assert.equal(stepsConfig(result({ draft: null, draftRev: "" }), now, null), null);
 });
