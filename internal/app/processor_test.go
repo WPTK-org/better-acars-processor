@@ -30,7 +30,7 @@ func TestPanicOnOneMessage(t *testing.T) {
 		if err := core.DB.Create(&m).Error; err != nil {
 			t.Fatal(err)
 		}
-		queue <- core.APMessageQeueueItem{Message: &m}
+		queue <- core.APMessageQeueueItem{Message: &m, SavedIn: core.OpenedDatabase()}
 	}
 	runWorkers(t, queue, func(item core.APMessageQeueueItem) bool {
 		if item.Message.Summary().Text == "PANIC" {
@@ -53,7 +53,7 @@ func TestShutdownLeavesMessagesUnprocessed(t *testing.T) {
 		if err := core.DB.Create(&m).Error; err != nil {
 			t.Fatal(err)
 		}
-		queue <- core.APMessageQeueueItem{Message: &m}
+		queue <- core.APMessageQeueueItem{Message: &m, SavedIn: core.OpenedDatabase()}
 	}
 	close(queue)
 	var taken []string
@@ -146,7 +146,7 @@ func TestMarkProcessedWritesEveryValue(t *testing.T) {
 	}
 	queue := make(chan core.APMessageQeueueItem, 1)
 	m.SendAttempts = 0
-	queue <- core.APMessageQeueueItem{Message: &m}
+	queue <- core.APMessageQeueueItem{Message: &m, SavedIn: core.OpenedDatabase()}
 	close(queue)
 	app.Work(context.Background(), queue, func(core.APMessageQeueueItem) bool { return false })
 	var got core.ACARSMessage
@@ -164,7 +164,7 @@ func TestMarkProcessedWritesEveryValue(t *testing.T) {
 	if err := core.DB.Migrator().DropTable(&core.ACARSMessage{}); err != nil {
 		t.Fatal(err)
 	}
-	app.MarkProcessed(core.APMessageQeueueItem{Message: &m})
+	app.MarkProcessed(core.APMessageQeueueItem{Message: &m, SavedIn: core.OpenedDatabase()})
 	if !strings.Contains(logs.String(), "unable to update") {
 		t.Errorf("nothing logged: %q", logs.String())
 	}
@@ -469,7 +469,7 @@ func TestWorkHoldsFailedSend(t *testing.T) {
 	trace := core.NewTrace()
 	trace.OnChange(records.Hook(1))
 	queue := make(chan core.APMessageQeueueItem, 1)
-	queue <- core.APMessageQeueueItem{Message: &m, Trace: trace}
+	queue <- core.APMessageQeueueItem{Message: &m, SavedIn: core.OpenedDatabase(), Trace: trace}
 	close(queue)
 	app.Work(context.Background(), queue, func(item core.APMessageQeueueItem) bool {
 		item.Trace.Begin(core.TraceHead{Tail: "N00001"}, []core.TraceRow{{StepID: "s1", Kind: core.KindSend, Module: "WebHookReceiver", Result: core.ResultNotReached}})

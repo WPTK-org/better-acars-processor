@@ -7,6 +7,7 @@ import (
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
+	"gorm.io/gorm"
 )
 
 // savedMark is what processing changes of a saved message's row. What was
@@ -17,15 +18,14 @@ type savedMark struct {
 	attempts          int
 }
 
-func (m savedMark) write(ref core.RowRef) error {
-	err := core.DB.Model(ref.Empty()).Where("id = ?", ref.ID).Updates(map[string]any{
+// write changes a row that is not processed yet: nothing makes one wait again.
+func (m savedMark) write(db *gorm.DB, ref core.RowRef) error {
+	return db.Model(ref.Empty()).Where("id = ? AND processed = ?", ref.ID, false).Updates(map[string]any{
 		"processing_started_at":  m.started,
 		"processing_finished_at": m.finished,
 		"processed":              m.processed,
 		"send_attempts":          m.attempts,
 	}).Error
-	databaseWrote(err)
-	return err
 }
 
 // unwritten are the marks that a database which was full or away did not take.
@@ -33,24 +33,51 @@ func (m savedMark) write(ref core.RowRef) error {
 // however late that is.
 var unwritten = struct {
 	sync.Mutex
+	// The database of the run, or of the last one while there is none. All the marks
+	// are for its rows: in another, the numbers are those of other messages.
+	into  *core.Database
 	marks map[core.RowRef]savedMark
 }{marks: map[core.RowRef]savedMark{}}
 
-// forgetUnwritten drops the marks of the run before, whose rows may be of another
-// database.
-func forgetUnwritten() {
+// takeUnwritten makes db the database that marks are written to. Those left from
+// the run before are written if it is the same one, and dropped if it is not.
+func takeUnwritten(db *core.Database) {
 	unwritten.Lock()
-	defer unwritten.Unlock()
-	clear(unwritten.marks)
+	if n := len(unwritten.marks); n > 0 && !unwritten.into.Same(db) {
+		if unwritten.into.Name != "" {
+			log.Warn(core.Attention("another database is used now, so %d handled messages of the one before are not marked so, and are handled again when it is used", n))
+		}
+		clear(unwritten.marks)
+	}
+	unwritten.into = db
+	unwritten.Unlock()
+	// Said when it first failed.
+	_, _ = writeUnwritten()
 }
 
-// updateSaved writes the marks of a saved message, or keeps them for writeUnwritten.
-func updateSaved(message core.Message) {
-	row := message.Row()
-	mark := savedMark{*row.Started, *row.Finished, *row.Processed, *row.SendAttempts}
-	err := mark.write(row.Ref)
+// handled tells whether a mark that is not written yet says that ref is done.
+func handled(ref core.RowRef) bool {
 	unwritten.Lock()
 	defer unwritten.Unlock()
+	return unwritten.marks[ref].processed
+}
+
+// updateSaved writes the marks of a saved message, or keeps them for
+// writeUnwritten. A worker may outlive its run: it still writes to the database
+// that has the message.
+func updateSaved(item core.APMessageQeueueItem) {
+	row := item.Message.Row()
+	mark := savedMark{*row.Started, *row.Finished, *row.Processed, *row.SendAttempts}
+	err := mark.write(item.SavedIn.DB, row.Ref)
+	unwritten.Lock()
+	defer unwritten.Unlock()
+	if !unwritten.into.Same(item.SavedIn) {
+		if err != nil {
+			log.Error(core.Attention("unable to update a saved message, whose database is not used any more: %v", err))
+		}
+		return
+	}
+	databaseWrote(err)
 	if err == nil {
 		delete(unwritten.marks, row.Ref)
 		return
@@ -61,16 +88,28 @@ func updateSaved(message core.Message) {
 }
 
 // writeUnwritten tries again to write the marks that failed, until one does. It
-// returns how many are left.
+// returns how many are left. The lock is not held while the database is asked,
+// which may take a minute.
 func writeUnwritten() (left int, err error) {
 	unwritten.Lock()
 	defer unwritten.Unlock()
 	written := 0
 	for ref, mark := range unwritten.marks {
-		if err = mark.write(ref); err != nil {
+		into := unwritten.into
+		unwritten.Unlock()
+		err = mark.write(into.DB, ref)
+		unwritten.Lock()
+		if into != unwritten.into {
+			// Another run has taken them.
 			break
 		}
-		delete(unwritten.marks, ref)
+		databaseWrote(err)
+		if err != nil {
+			break
+		}
+		if unwritten.marks[ref] == mark {
+			delete(unwritten.marks, ref)
+		}
 		written++
 	}
 	if written > 0 {

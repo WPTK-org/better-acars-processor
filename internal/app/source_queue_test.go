@@ -252,7 +252,7 @@ func TestMarkingAMessageWritesOnlyItsMarks(t *testing.T) {
 	}
 	other := testutil.DecodeACARS(t, strings.TrimSpace(line(madeUpACARS, "OTHER")))
 	other.ID, other.SendAttempts = saved.ID, 2
-	app.MarkProcessed(core.APMessageQeueueItem{Message: &other})
+	app.MarkProcessed(core.APMessageQeueueItem{Message: &other, SavedIn: core.OpenedDatabase()})
 	var got core.ACARSMessage
 	if err := core.DB.First(&got, saved.ID).Error; err != nil {
 		t.Fatal(err)

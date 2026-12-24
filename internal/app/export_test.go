@@ -118,6 +118,9 @@ func UseCheckAtStart(check func(data []byte, dir, name string) ([]string, int)) 
 	return func() { checkAtStart = old }
 }
 
+// TakeUnwritten makes a database the one that marks are written to, as a start does.
+var TakeUnwritten = takeUnwritten
+
 // WriteUnwritten is one try to write the marks that failed.
 var WriteUnwritten = writeUnwritten
 

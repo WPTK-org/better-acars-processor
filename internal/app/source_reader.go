@@ -194,6 +194,7 @@ func (q *MessageQueue) deliver(info core.Summary, item core.APMessageQeueueItem,
 	if !q.Save(item.Message) {
 		return
 	}
+	item.SavedIn = q.database
 	// Set here: a block held for its longest copy has not been waiting for the
 	// workers.
 	item.Since = time.Now()

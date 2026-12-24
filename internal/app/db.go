@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
@@ -45,17 +46,18 @@ func StartQueue(ctx context.Context, opts QueueOptions) (queue *MessageQueue, er
 			}
 		}
 	}()
-	forgetUnwritten()
 	if err := core.WithLongQueries(Migrate); err != nil {
 		return nil, fmt.Errorf("unable to migrate the database: %w", err)
 	}
 	q := NewMessageQueue(core.Settings.MessageQueueSize)
+	takeUnwritten(q.database)
 	// Read before the sources start, so no new message is in the list.
 	if core.Settings.Database.Enabled {
 		refs, err := Backlog()
 		if err != nil {
 			return nil, fmt.Errorf("unable to read saved messages: %w", err)
 		}
+		refs = slices.DeleteFunc(refs, handled)
 		q.Later(refs...)
 		log.Info(core.Content("Loaded %d unprocessed messages from the db", len(refs)))
 	}
@@ -130,7 +132,7 @@ func (q *MessageQueue) Shutdown(cancelWork context.CancelFunc, grace time.Durati
 		q.closed = true
 		q.gate.Unlock()
 		if left, err := writeUnwritten(); err != nil && !core.InMemory(core.Settings.Database) {
-			log.Error(core.Attention("%d messages that were handled could not be marked so, and are handled again at the next start: %v", left, err))
+			log.Error(core.Attention("%d messages that were handled could not be marked so. If the program ends now, they are handled again at its next start: %v", left, err))
 		}
 		close(closed)
 	}()

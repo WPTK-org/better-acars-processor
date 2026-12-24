@@ -63,7 +63,7 @@ func Work(ctx context.Context, apm chan core.APMessageQeueueItem, process Proces
 			return
 		}
 		if unsent {
-			if keepForNextStart(message.Message) {
+			if keepForNextStart(message) {
 				message.Trace.Hold()
 				continue
 			}
@@ -429,8 +429,8 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 // keepForNextStart leaves a saved message unprocessed, so that the next start
 // sends it again, to every receiver. It reports false when that cannot or will
 // no longer happen.
-func keepForNextStart(message core.Message) bool {
-	saved := message.Row()
+func keepForNextStart(item core.APMessageQeueueItem) bool {
+	saved := item.Message.Row()
 	if !core.Settings.Database.Enabled || saved.Ref.ID == 0 {
 		return false
 	}
@@ -440,7 +440,7 @@ func keepForNextStart(message core.Message) bool {
 		return false
 	}
 	log.Warn(core.Attention("a message could not be sent, trying again at the next start"))
-	updateSaved(message)
+	updateSaved(item)
 	return true
 }
 
@@ -453,7 +453,7 @@ func MarkProcessed(item core.APMessageQeueueItem) {
 	finished := time.Now()
 	*saved.Finished = &finished
 	*saved.Processed = true
-	updateSaved(item.Message)
+	updateSaved(item)
 }
 
 // traceHead is what names the message in its trace, taken before a step can

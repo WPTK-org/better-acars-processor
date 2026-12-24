@@ -111,8 +111,8 @@ func TestDatabaseWorkersShareOneConnection(t *testing.T) {
 		if err := core.DB.Create(&v).Error; err != nil {
 			t.Fatal(err)
 		}
-		queue <- core.APMessageQeueueItem{Message: &a, APMessage: a.Prepare()}
-		queue <- core.APMessageQeueueItem{Message: &v, APMessage: v.Prepare()}
+		queue <- core.APMessageQeueueItem{Message: &a, SavedIn: core.OpenedDatabase(), APMessage: a.Prepare()}
+		queue <- core.APMessageQeueueItem{Message: &v, SavedIn: core.OpenedDatabase(), APMessage: v.Prepare()}
 	}
 	runWorkers(t, queue, app.NewPipeline(config.Active.Steps, core.NewStore()).Process)
 

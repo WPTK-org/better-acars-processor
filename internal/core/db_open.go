@@ -84,6 +84,32 @@ func InitSQLite() (err error) {
 // that it is full, which is an ordinary error.
 const memoryPages = 4096 << (3 * (bits.UintSize / 64))
 
+// Database is one that was opened, for the numbers of its rows. Name is what the
+// settings call it, so that the same one is known when it is opened again. One in
+// memory has none: its rows end with it.
+type Database struct {
+	DB   *gorm.DB
+	Name string
+}
+
+// OpenedDatabase is the database that is open now.
+func OpenedDatabase() *Database {
+	d := &Database{DB: DB}
+	switch c := Settings.Database; {
+	case InMemory(c):
+	case c.Type == "mariadb" || c.Type == "mysql":
+		d.Name = c.ConnectionString
+	default:
+		d.Name = SqlitePath
+	}
+	return d
+}
+
+// Same tells whether a row has the same number in d and in other.
+func (d *Database) Same(other *Database) bool {
+	return d == other || d != nil && other != nil && d.Name != "" && d.Name == other.Name
+}
+
 // restrictFile is restrictToOwner for a file; a test replaces it.
 var restrictFile = func(path string) error { return restrictToOwner(path, false) }
 
