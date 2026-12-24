@@ -130,7 +130,7 @@ func TestOutboundClientsGuarded(t *testing.T) {
 // sendMQTT sends one message to a broker that is not there, and returns why it failed.
 func sendMQTT(t *testing.T, broker string) error {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	t.Cleanup(core.SetShutdown(ctx))
 	state := core.NewStore()

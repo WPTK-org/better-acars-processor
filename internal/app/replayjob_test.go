@@ -355,6 +355,55 @@ func TestReplayNotCheckedTotals(t *testing.T) {
 	}
 }
 
+const modelNumberConfig = `
+ACARSProcessorSettings:
+  LogLevel: warn
+
+Steps:
+  - Annotate:
+      LLM:
+        URL: http://127.0.0.1:9
+        Model: made-up
+        UserPrompt: Rate it.
+        MessageTextLeavesThisMachine: true
+  - Filter:
+      Builtin:
+        LLMProcessedNumberAbove: 50
+  - Filter:
+      Builtin:
+        LLMProcessedNumberBelow: 90
+  - Send:
+      Webhook:
+        URL: http://127.0.0.1:9/hook
+        PayloadGoTemplate: x
+`
+
+// The number a model gave a message is whole when it is added and a JSON number
+// in the recording: a replay checks it as the live run did.
+func TestReplayChecksAModelsNumber(t *testing.T) {
+	r := newReplayEnv(t, modelNumberConfig, nil)
+	loaded := parse(t, modelNumberConfig)
+	hash := app.OptionsHash(&loaded.Steps[0].Annotate.LLM)
+	lines, ann := []string{}, map[int]string{}
+	for i, n := range []int64{10, 60, 95} {
+		lines = append(lines, replayLine(i+1, "ABCDEFGHIJ"))
+		by, err := json.Marshal(app.Annotations{"LLMAnnotator": {Hash: hash, Fields: map[string]any{"ACARSProcessor.LLMProcessedNumber": n}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ann[i+1] = string(by)
+	}
+	writeRecording(t, r.e.dir, 1, lines, ann)
+	_, result := r.replay(`{"range":"all"}`)
+	running := totalsOf(t, result, "running")
+	if got := running["filtered"].(map[string]any); number(got["s2"]) != 1 || number(got["s3"]) != 1 {
+		t.Errorf("filtered by step: %v", got)
+	}
+	if got := running["notChecked"].(map[string]any); len(got) != 0 || number(running["wouldSendTotal"]) != 1 {
+		t.Errorf("totals: %v", running)
+	}
+}
+
 // After a step is moved in the draft, the draft's totals are keyed by the id the
 // step had, not by its place.
 func TestReplayStepIDsAfterMove(t *testing.T) {
@@ -701,6 +750,151 @@ func TestPreviewUnchecked(t *testing.T) {
 	}
 	if rec.Change != "same" {
 		t.Errorf("change %q", rec.Change)
+	}
+}
+
+// preview writes ops to the draft and waits for its preview to be made.
+func (r *replayEnv) preview(ops string) {
+	r.t.Helper()
+	r.e.host.SetPreviewTimes(20*time.Millisecond, time.Millisecond)
+	r.draftOps(ops)
+	rev := r.rev()
+	waitFor(r.t, "the preview", func() bool { return previewIs(r, rev, "done") })
+}
+
+// The age of a message is what it was when its line was received, in the preview as
+// in the live run: these are years old.
+func TestPreviewChecksTheAge(t *testing.T) {
+	text := strings.Replace(replayConfig, "MinTextLength: 3", "MinTextLength: 3\n        MaxAgeSeconds: 300", 1)
+	r, _ := previewSetup(t, text, "ABCDEFGH")
+	r.preview(`[{"op":"set","path":["Steps",1,"Filter","Builtin","MaxTextLength"],"value":10}]`)
+	rec := r.e.host.Messages().Messages[0]
+	if rec.Outcome.Option != "MaxAgeSeconds" || rec.Draft == nil || rec.Draft.Outcome.Option != "MaxAgeSeconds" || rec.Change != "same" {
+		t.Errorf("live %+v, draft %+v, change %q", rec.Outcome, rec.Draft, rec.Change)
+	}
+	r.preview(`[{"op":"set","path":["Steps",0,"Filter","Builtin","MaxAgeSeconds"],"value":3000000000}]`)
+	if rec = r.e.host.Messages().Messages[0]; rec.Draft == nil || rec.Draft.Outcome.State != "wouldsend" || len(rec.Draft.Outcome.Unchecked) != 0 || rec.Change != "newly" {
+		t.Errorf("with a longer age: draft %+v, change %q", rec.Draft, rec.Change)
+	}
+}
+
+// A message that the draft drops at intake makes no trace in the helper. It is shown
+// as dropped before the steps, not as a message without a preview.
+func TestPreviewOfAMessageDroppedAtIntake(t *testing.T) {
+	r, _ := previewSetup(t, replayConfig, "ABCDEFGH")
+	r.preview(`[{"op":"set","path":["ACARSProcessorSettings","ACARSHub","Intake","DropLabels"],"value":["H1"]}]`)
+	rec := r.e.host.Messages().Messages[0]
+	if rec.Draft == nil || rec.Change != "nolonger" || rec.Draft.Outcome.State != core.StateFiltered || rec.Draft.Outcome.Detail != "dropped before the steps" {
+		t.Errorf("draft %+v, change %q", rec.Draft, rec.Change)
+	}
+}
+
+// The time of a preview is when it took the messages, not when it was done: one that
+// came meanwhile is not in it.
+func TestPreviewSaysWhenItTookTheMessages(t *testing.T) {
+	r, _ := previewSetup(t, replayConfig, "ABCDEFGH")
+	started := make(chan time.Time, 1)
+	r.e.host.OnChildStart(func(*exec.Cmd) { started <- time.Now() }, nil)
+	r.preview(`[{"op":"set","path":["Steps",0,"Filter","Builtin","MinTextLength"],"value":4}]`)
+	var status app.PreviewStatus
+	data, err := json.Marshal(r.e.host.Status().Preview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &status); err != nil {
+		t.Fatal(err)
+	}
+	if at := <-started; status.RanAt.IsZero() || status.RanAt.After(at) {
+		t.Errorf("the preview is of %v, and its helper started at %v", status.RanAt, at)
+	}
+}
+
+// A message that the public kill switch stopped got past every filter. The preview of
+// a draft that changes nothing about it does not call it newly sent.
+func TestPreviewWithThePublicKillSwitchOn(t *testing.T) {
+	kill := filepath.Join(t.TempDir(), "kill")
+	if err := os.WriteFile(kill, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Replace(replayConfig, "LogLevel: warn", "LogLevel: warn\n  PhotoLookup: false\n  PublicKillSwitchFile: "+filepath.ToSlash(kill), 1)
+	text = strings.Replace(text, "PayloadGoTemplate: x", "PayloadGoTemplate: x\n        Public: true\n        AllowUnredactedPublic: true", 1)
+	r := newReplayEnv(t, text, nil)
+	testutil.UseConfig(t, parse(t, text))
+	p := app.NewPipeline(config.Active.Steps, core.NewStore())
+	p.Records = r.e.host.Records()
+	line := replayLine(1, "ABCDEFGH")
+	msg, err := app.DecodeLine([]byte(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := core.NewItem(msg)
+	item.Trace.Seq = r.e.host.AddRingLine(line, nil)
+	p.Process(item)
+	live := r.e.host.Messages().Messages[0]
+	if result := live.Trace[len(live.Trace)-1].Result; result != core.ResultKilled {
+		t.Fatalf("the kill switch did not stop the message: %q", result)
+	}
+	r.preview(`[{"op":"set","path":["Steps",0,"Filter","Builtin","MinTextLength"],"value":4}]`)
+	if rec := r.e.host.Messages().Messages[0]; rec.Draft == nil || rec.Draft.Outcome.State != "wouldsend" || rec.Change != "same" {
+		t.Errorf("live %+v, draft %+v, change %q", rec.Outcome, rec.Draft, rec.Change)
+	}
+	r.preview(`[{"op":"set","path":["Steps",0,"Filter","Builtin","MinTextLength"],"value":9}]`)
+	if rec := r.e.host.Messages().Messages[0]; rec.Change != "nolonger" {
+		t.Errorf("a draft that filters it: change %q", rec.Change)
+	}
+}
+
+// The recording does not say when a line was received, so a replay cannot tell how
+// old a message was then: it says that this was not checked, on both sides.
+func TestReplayDoesNotCheckTheAge(t *testing.T) {
+	text := strings.Replace(replayConfig, "MinTextLength: 3", "MinTextLength: 3\n        MaxAgeSeconds: 300", 1)
+	r := newReplayEnv(t, text, replayLines())
+	r.draftOps(`[{"op":"set","path":["Steps",0,"Filter","Builtin","MaxAgeSeconds"],"value":5}]`)
+	_, result := r.replay(`{"range":"all"}`)
+	for _, side := range []string{"running", "draft"} {
+		totals := totalsOf(t, result, side)
+		// The line of two characters is stopped by the text length before that.
+		if got := totals["notChecked"].(map[string]any); number(got["s1"]) != 5 {
+			t.Errorf("%s: not checked %v", side, got)
+		}
+		if got := totals["filtered"].(map[string]any); number(got["s1"]) != 1 {
+			t.Errorf("%s: filtered %v", side, got)
+		}
+	}
+	_, rows := r.rows("")
+	for _, row := range rows {
+		outcome := row["outcome"].(map[string]any)
+		if unchecked, _ := outcome["unchecked"].([]any); outcome["state"] == "wouldsend" && (len(unchecked) != 1 || unchecked[0] != "s1") {
+			t.Errorf("a row that would be sent does not say that a check was not made: %v", outcome)
+		}
+	}
+}
+
+// An age that is not known does not make FilterOnFailure drop a message, and does not
+// keep Unless from keeping one: a live run knows the age. Every such message says that
+// a check was not made.
+func TestReplayOfAnAgeThatDecides(t *testing.T) {
+	for name, c := range map[string]struct {
+		filter          string
+		sent, unchecked int
+	}{
+		// Of the six lines five are long enough for this step, and three for the next.
+		"FilterOnFailure": {"MinTextLength: 3\n        MaxAgeSeconds: 300\n        FilterOnFailure: true", 3, 5},
+		// All six are too short, and are kept. Four are short enough for the next step.
+		"Unless": {"MinTextLength: 1000\n      Unless:\n        MaxAgeSeconds: 300", 4, 6},
+	} {
+		// Each closes its Host before the next one starts.
+		t.Run(name, func(t *testing.T) {
+			r := newReplayEnv(t, strings.Replace(replayConfig, "MinTextLength: 3", c.filter, 1), replayLines())
+			job, result := r.replay(`{"range":"all"}`)
+			if job["state"] != "done" {
+				t.Fatal(job)
+			}
+			running := totalsOf(t, result, "running")
+			if number(running["wouldSendTotal"]) != c.sent || number(running["notChecked"].(map[string]any)["s1"]) != c.unchecked {
+				t.Error(running)
+			}
+		})
 	}
 }
 

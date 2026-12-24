@@ -1,6 +1,6 @@
 # gui-check
 
-A browser check of the web interface, and a check of the files copied from the design.
+A browser check of the web interface.
 
 ## check.py
 
@@ -206,12 +206,3 @@ with h.visit("settings", "/settings", "settings") as opened:   # every theme and
 ```
 
 Test data stays made up: change `testdata/gui`, never use a real message.
-
-## diffcopy.py
-
-```sh
-python scripts/gui-check/diffcopy.py --mockups PATH_TO_MOCKUPS
-```
-
-Checks that `tokens.css`, `components.css`, `theme.js`, `fonts.css`, the OFL texts, the four fonts and `icons.svg` equal
-the approved mockups, apart from the lines listed in the script. The mockups are not in the repository.

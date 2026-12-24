@@ -1,6 +1,8 @@
 package filters
 
 import (
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -52,6 +54,24 @@ func TestCooldownCountsAndKeys(t *testing.T) {
 		if got, _, _ := f.Filter(nil, m); got != want {
 			t.Errorf("%d: dropped %t", i, got)
 		}
+	}
+}
+
+// Workers share the memory of a step: no more go on than Messages says.
+func TestCooldownConcurrent(t *testing.T) {
+	f := CooldownFilter{Seconds: 60, Messages: 3, Memory: NewCooldownMemory()}
+	var wg sync.WaitGroup
+	var passed atomic.Int32
+	for range 50 {
+		wg.Go(func() {
+			if filtered, _, err := f.Filter(nil, core.APMessage{core.ACARSProcessorPrefix + "TailCode": "N00001"}); !filtered && err == nil {
+				passed.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if n := passed.Load(); n != 3 {
+		t.Errorf("%d messages passed, want 3", n)
 	}
 }
 

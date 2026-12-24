@@ -95,9 +95,9 @@ func TestDryRunSendsNothing(t *testing.T) {
 	}
 }
 
-// A feed that says nothing of a block's status holds it for its longest copy.
-// A replay has no clock to wait for, so it lets what is held go at the end:
-// before, it printed its totals first and read none of them.
+// A feed that says nothing of a block's status holds it for its longest copy, by
+// the time that passed between the lines: a copy an hour later is another message.
+// At the end of the file no line follows, and what is held goes on.
 func TestReplayFlushesHold(t *testing.T) {
 	testutil.UseConfig(t, config.Config{ACARSProcessorSettings: core.ACARSProcessorSettings{
 		ACARSHub: core.ACARSHubConfig{Intake: core.IntakeConfig{WaitForLongestSeconds: 30}},
@@ -115,6 +115,7 @@ func TestReplayFlushesHold(t *testing.T) {
 		`{"timestamp":1600000000,"tail":"N00001","label":"81","msgno":"M01A","text":"MADE UP"}`,
 		`{"timestamp":1600000001,"tail":"N00001","label":"81","msgno":"M01A","text":"MADE UP MESSAGE"}`,
 		`{"timestamp":1600000002,"tail":"N00002","label":"81","msgno":"M02A","text":"ANOTHER"}`,
+		`{"timestamp":1600003600,"tail":"N00001","label":"81","msgno":"M01A","text":"MADE UP LATER"}`,
 	}
 	if err := os.WriteFile(input, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
 		t.Fatal(err)
@@ -123,7 +124,7 @@ func TestReplayFlushesHold(t *testing.T) {
 	if code := app.Replay(input, &out); code != 0 {
 		t.Fatalf("exit %d\n%s", code, out.String())
 	}
-	for _, want := range []string{"lines read: 3", "finished all steps: 2", "shorter copy of a block: 1"} {
+	for _, want := range []string{"lines read: 4", "finished all steps: 3", "shorter copy of a block: 1"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
 		}

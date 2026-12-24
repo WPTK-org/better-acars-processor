@@ -335,8 +335,9 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 	llm := core.LLMStateOf(q.State)
 	llm.Off = true
 	llm.Report = func(string) {}
-	annotations := map[int64]Annotations{}
-	p.recorded = func(seq int64) Annotations { return annotations[seq] }
+	// What came with each line that is not settled yet, without its text.
+	waiting := map[int64]RawLine{}
+	p.recorded = func(seq int64) Annotations { return waiting[seq].Ann }
 
 	count := newTally()
 	var (
@@ -344,15 +345,17 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 		emitted  = map[int64]bool{}
 		recorded = core.FilterNow()
 	)
-	defer func(old func() time.Time) { core.FilterNow = old }(core.FilterNow)
+	defer func(old func() time.Time) { core.FilterNow, core.AgeUnknown = old, false }(core.FilterNow)
 	core.FilterNow = func() time.Time { return recorded }
+	// The ring says when a line was received, the recording does not.
+	core.AgeUnknown = header.Mode == ModeReplay
 	p.OnTrace = func(t *core.Trace) {
 		snap := t.Snapshot()
 		if snap.Seq == 0 || emitted[snap.Seq] {
 			return
 		}
 		emitted[snap.Seq] = true
-		delete(annotations, snap.Seq)
+		delete(waiting, snap.Seq)
 		count.add(snap)
 		snap.ID = fmt.Sprintf("r%d", snap.Seq)
 		rec := recordOf(snap, 0)
@@ -361,8 +364,13 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 	process := func(item core.APMessageQeueueItem) {
 		work.Lock()
 		defer work.Unlock()
-		// A message without a time keeps that of the one before.
-		if at := item.Message.Summary().At; !at.IsZero() {
+		// Now is when the line was received, or else the time the message says. One
+		// without either keeps that of the one before.
+		at := waiting[item.Trace.Seq].At
+		if at.IsZero() {
+			at = item.Message.Summary().At
+		}
+		if !at.IsZero() {
 			recorded = at
 		}
 		item.Since = time.Time{}
@@ -370,11 +378,7 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 		MarkProcessed(item)
 	}
 
-	// A block that waits for its longest copy waits by the recorded time of the
-	// lines, never by the clock, so that what merges is the same on every run.
-	holdFor := time.Duration(core.Settings.ACARSHub.Intake.WaitForLongestSeconds) * time.Second
-	var holdNow time.Time
-	q.Hold.SetClock(func() time.Time { return holdNow })
+	hold := holdByLines(q)
 	// A line that made no row (it was dropped, was not a message, or was merged
 	// into a longer copy of its block) is told to the host once nothing can still
 	// deliver it, so that the host keeps no record of it meanwhile. A line that
@@ -394,7 +398,7 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 			emitted[seq] = true
 			output.write(childOut{Seen: &seq})
 		}
-		delete(annotations, seq)
+		delete(waiting, seq)
 	}
 	settleNow := func(seq int64) {
 		work.Lock()
@@ -403,7 +407,7 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 	}
 	settle := func(all bool) {
 		n := 0
-		for n < len(held) && (all || !holdNow.Before(held[n].settle)) {
+		for n < len(held) && (all || !hold.now.Before(held[n].settle)) {
 			n++
 		}
 		if n == 0 {
@@ -429,14 +433,7 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 				BadLines.Add(1)
 			}
 		}()
-		if holdFor > 0 {
-			if m, err := DecodeLine(text); err == nil {
-				if at := m.Summary().At; at.After(holdNow) {
-					holdNow = at
-				}
-			}
-			q.Hold.ReleaseDue(holdNow)
-		}
+		hold.pass(raw)
 		// The source and the tag it had live: copies of a block are held by source,
 		// and a step may filter on the tag.
 		return ingestAt(raw.Seq, raw.Source, raw.Tag, text, q, process)
@@ -465,13 +462,11 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 			read--
 			continue
 		} else {
-			if len(raw.Ann) > 0 {
-				work.Lock()
-				annotations[raw.Seq] = raw.Ann
-				work.Unlock()
-			}
+			work.Lock()
+			waiting[raw.Seq] = RawLine{At: raw.At, Ann: raw.Ann}
+			work.Unlock()
 			if one(raw, text) {
-				held = append(held, heldLine{raw.Seq, holdNow.Add(holdFor)})
+				held = append(held, heldLine{raw.Seq, hold.now.Add(hold.wait)})
 			} else {
 				settleNow(raw.Seq)
 			}

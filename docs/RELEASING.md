@@ -8,19 +8,22 @@ approves and publishes.
 Versions have two numbers. After 3.0.0 comes 3.1, then 3.2, and 3.10 follows
 3.9. Fixes and features both take the next number, and there is no `v3.1.0` or
 `v3.0.1`. Go does not read a two-number tag as a module version, so
-`go install ...@v3.1` does not work: use the binaries or the image.
+`go install ...@v3.1` does not work, and `@latest` stays at 3.0.0: use the
+binaries or the image.
 
 ## Before you tag
 
 A pushed tag cannot be used again, so first check the commit you are about to
 tag:
 
-1. `ci` is green for it on `main`. The release workflow refuses it otherwise.
-2. The nightly workflow is green for it. Start it with
+1. The [versions that only a person updates](#versions-that-only-a-person-updates)
+   are the ones you want.
+2. `ci` is green for it on `main`. The release workflow refuses it otherwise.
+3. The nightly workflow is green for it. Start it with
    `gh workflow run nightly.yaml --ref main`. Its `govulncheck` is the scan the
    release workflow does. Its browser check runs most of `check.py` on Linux and
    keeps the screenshots with the run.
-3. The whole browser check passes by hand.
+4. The whole browser check passes by hand.
 
 For the last one, run `python scripts/gui-check/check.py`, with Playwright 1.52.0
 (`pip install playwright==1.52.0`, then `playwright install chromium`): the
@@ -46,15 +49,33 @@ it is coming soon.
    before this one (before the first, since upstream's v2.0.3), so a release
    candidate and its release list from the same place.
 3. The workflow waits for approval of the `release` environment.
-4. After approval it makes a **draft** GitHub release with the binaries and
-   checksums attached.
+4. After approval it makes a **draft** GitHub release with the binaries, the
+   checksums and the licence texts attached. An older draft of the same tag is
+   deleted first.
 5. The workflow waits for approval again, then pushes the container image to
    `ghcr.io/wptk-org/better-acars-processor` for `linux/amd64`, `linux/arm64`
-   and `linux/arm/v7`. **Once the package is public, anyone can pull the image
-   as soon as this job ends**, while the GitHub release is still a draft.
+   and `linux/arm/v7`, and attests it. **Once the package is public, anyone can
+   pull the image as soon as it is pushed**, while the GitHub release is still a
+   draft.
 
 A tag with `-` is a prerelease and never moves the `latest` image tag. `latest`
 moves only for the highest tag without one.
+
+## Versions that only a person updates
+
+Dependabot opens pull requests for the Go modules, the images in the `Dockerfile`,
+the packages of `decoder` and the actions. It does not see these. Look at their
+releases before you tag, and change a version by pull request:
+
+| What | Where |
+| --- | --- |
+| Go for the binaries and the tests | `go.mod`. The image's Go is in the `Dockerfile` |
+| BuildKit and the SBOM scanner | `.github/workflows/release.yaml`, version and digest |
+| GoReleaser | `.github/workflows/release.yaml`, and twice in `ci.yaml` |
+| golangci-lint, go-licenses | `.github/workflows/ci.yaml` |
+| govulncheck | `.github/scripts/govulncheck.sh` |
+| gh-actions-lock | `.github/scripts/actions-lock.sh`, version and SHA-256 |
+| Playwright | `.github/workflows/nightly.yaml`, and [Before you tag](#before-you-tag) |
 
 ## Checking a download
 
@@ -134,6 +155,24 @@ The tag stays good when the commit is not at fault. **Re-run failed jobs** in th
   it is green, re-run the failed jobs.
 - `check` or `govulncheck` stopped for another reason (cancelled, timed out, a
   service was down): re-run the failed jobs.
+- `draft GitHub release` stopped: re-run the failed jobs. The new draft takes the
+  place of the unfinished one.
+- `container image` stopped: look first whether the image was pushed. Log in to the
+  registry before you ask it. Until the package is public, everybody else gets an
+  error, whether the image is there or not. The token needs `read:packages`:
+
+  ```bash
+  gh auth refresh --scopes read:packages
+  gh auth token | docker login ghcr.io -u "$(gh api user --jq .login)" --password-stdin
+  docker buildx imagetools inspect "ghcr.io/wptk-org/better-acars-processor:${TAG#v}"
+  ```
+
+  Re-run the failed jobs only if the answer is `not found`. After any other error
+  look at the organization's **Packages** page. If the image is there, do not run
+  the job again: it would push another image, with another digest, under a version
+  that people may have. Delete the draft and release the next number.
+- `attest the image` stopped: re-run the failed jobs. It attests the image that was
+  pushed. Do not use **Re-run all jobs**: that builds and pushes a new one.
 - `ci` is no longer listed for the commit: release a newer commit, with the next
   number.
 - The commit is at fault: fix it on `main` and tag the next number.
@@ -195,8 +234,9 @@ TAG=v3.0.0-rc.4
    ./better-acars-processor-linux-amd64 -version
    ```
 
-   There should be seven binaries and `SHA256SUMS`, and `-version` should name
-   the tag.
+   There should be seven binaries, `SHA256SUMS` and three licence texts, which
+   `SHA256SUMS` does not list: `LICENSE`, `THIRD_PARTY_LICENSES.txt` and
+   `THIRD_PARTY_DATA.md`. `-version` should name the tag.
 6. Check the image. The first time, make the package public under the
    organization's **Packages**.
 

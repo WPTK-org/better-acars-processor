@@ -345,25 +345,22 @@ func TestTCPListenerCapsSenders(t *testing.T) {
 	t.Error("no place was freed")
 }
 
+// On a clock of its own, so that no pause of the machine makes the busy sender
+// a silent one.
 func TestTCPListenerDropsOnlySilentSenders(t *testing.T) {
-	old := app.SenderIdleTimeout
-	t.Cleanup(func() { app.SenderIdleTimeout = old })
-	app.SenderIdleTimeout = time.Second
-	l := localListener(t)
-	got := serve(t, l)
-	silent, err := net.Dial("tcp", l.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = silent.Close() }()
-	busy := sendLines(t, nil, l.Addr().String(), "first", got)
-	for range 8 {
-		time.Sleep(200 * time.Millisecond)
-		sendLines(t, busy, "", "again", got)
-	}
-	if !closedByPeer(silent) {
-		t.Error("a silent sender was kept")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		l := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
+		got := serve(t, l)
+		silent, busy := l.connect(), l.connect()
+		sendLines(t, busy, "", "first", got)
+		for range 8 {
+			time.Sleep(app.SenderIdleTimeout / 5)
+			sendLines(t, busy, "", "again", got)
+		}
+		if !closedByPeer(silent) {
+			t.Error("a silent sender was kept")
+		}
+	})
 }
 
 // flakyListener fails its second and third Accept.

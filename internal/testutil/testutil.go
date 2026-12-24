@@ -1,6 +1,7 @@
 // Package testutil holds the test helpers that several packages use. No test may
 // reach the internet: Main, which every package's TestMain calls, replaces the
-// default HTTP transport with one that only lets loopback requests through.
+// default HTTP transport with one that only lets loopback requests through, and
+// lets no name be looked up, for the clients that dial by themselves.
 // Only tests import it.
 package testutil
 
@@ -52,9 +53,12 @@ func (g GuardTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return nil, fmt.Errorf("tests must not reach the internet, tried %s", host)
 }
 
-// Main runs the tests of a package.
-func Main(m *testing.M) {
+// Main runs the tests of a package, and then what cleans up after all of them.
+func Main(m *testing.M, cleanup ...func()) {
 	http.DefaultTransport = GuardTransport{Loopback: http.DefaultTransport}
+	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("tests must not reach the internet")
+	}}
 	flag.Parse()
 	if !testing.Verbose() {
 		log.SetOutput(io.Discard)
@@ -62,7 +66,12 @@ func Main(m *testing.M) {
 	// Fails the run if a test leaves a goroutine behind.
 	// The decoder's regular expression timeouts run a clock, which ends by
 	// itself some seconds after the last match.
-	goleak.VerifyTestMain(m, goleak.IgnoreAnyFunction("github.com/dlclark/regexp2/v2.runClock"))
+	goleak.VerifyTestMain(m, goleak.IgnoreAnyFunction("github.com/dlclark/regexp2/v2.runClock"), goleak.Cleanup(func(code int) {
+		for _, f := range cleanup {
+			f()
+		}
+		os.Exit(code)
+	}))
 }
 
 // UseConfig replaces the global config for one test.
@@ -444,14 +453,38 @@ func RestoreLogLevel(t *testing.T) {
 	t.Cleanup(func() { log.SetLevel(level) })
 }
 
-func CaptureLogs(t *testing.T) *strings.Builder {
+// Logs is what was logged. A test may read it while the program still logs.
+type Logs struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (l *Logs) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.Write(p)
+}
+
+func (l *Logs) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.String()
+}
+
+func (l *Logs) Reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.text.Reset()
+}
+
+func CaptureLogs(t *testing.T) *Logs {
 	t.Helper()
-	b := &strings.Builder{}
+	logs := &Logs{}
 	out, level := log.StandardLogger().Out, log.GetLevel()
-	log.SetOutput(b)
+	log.SetOutput(logs)
 	log.SetLevel(log.DebugLevel)
 	t.Cleanup(func() { log.SetOutput(out); log.SetLevel(level) })
-	return b
+	return logs
 }
 
 // UseNewRelicAt sends New Relic events to a fake server.
@@ -563,7 +596,11 @@ func SentText(t *testing.T, m *core.ACARSMessage, redact receivers.RedactStep, b
 		PublicPosting: core.PublicPosting{Public: true}, URL: network.URL, Method: "POST",
 		PayloadGoTemplate: `{{ index . "ACARSProcessor.MessageText" }}`,
 	}}})
-	s := core.NewStore()
+	var paced []string
+	for _, step := range before {
+		paced = append(paced, step.Annotate.Airframes.URL, step.Annotate.ADSBdb.URL)
+	}
+	s := UnpacedStore(paced...)
 	defer s.Close()
 	app.NewPipeline(steps, s).Process(core.APMessageQeueueItem{Message: m, APMessage: m.Prepare()})
 	return OnlyRequest(t, network).Body
@@ -575,11 +612,14 @@ func FakePlanespotters(t *testing.T, status int, body string) *[]string {
 	old := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = old })
 	asked := &[]string{}
+	var mu sync.Mutex // several lookups may ask at once
 	http.DefaultTransport = RoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Hostname() != "api.planespotters.net" {
 			return old.RoundTrip(r)
 		}
+		mu.Lock()
 		*asked = append(*asked, r.URL.EscapedPath())
+		mu.Unlock()
 		return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 	})
 	return asked
@@ -619,6 +659,7 @@ func NewFakeBroker(t *testing.T) *fakeBroker {
 		Ended:      make(chan struct{}, 10),
 		Published:  make(chan brokerPublish, 100),
 		Subscribed: make(chan string, 10),
+		done:       make(chan struct{}),
 	}
 	var running sync.WaitGroup
 	running.Go(func() {
@@ -634,6 +675,7 @@ func NewFakeBroker(t *testing.T) *fakeBroker {
 		}
 	})
 	t.Cleanup(func() {
+		close(b.done)
 		_ = listener.Close()
 		b.lock.Lock()
 		for _, c := range b.conns {
@@ -655,12 +697,21 @@ type fakeBroker struct {
 	Silent     atomic.Bool // while set, no publication is acknowledged
 	lock       sync.Mutex  // the writes and conns
 	conns      []net.Conn
+	done       chan struct{} // closed at the end of the test
 }
 
 func (b *fakeBroker) write(conn net.Conn, p ...byte) {
 	b.lock.Lock()
 	defer b.lock.Unlock()
 	_, _ = conn.Write(p)
+}
+
+// give passes v on to the test, which may have ended without reading it.
+func give[T any](b *fakeBroker, to chan<- T, v T) {
+	select {
+	case to <- v:
+	case <-b.done:
+	}
 }
 
 // Latest is the connection made last.
@@ -709,7 +760,7 @@ func (b *fakeBroker) serve(conn net.Conn) {
 			if flags&0x40 != 0 {
 				c.Password = field(&body)
 			}
-			b.Connects <- c
+			give(b, b.Connects, c)
 			b.write(conn, 0x20, 2, 0, 0)
 		case mqttPublish:
 			p := brokerPublish{QoS: header >> 1 & 3, Retain: header&1 != 0, Topic: field(&body)}
@@ -721,13 +772,13 @@ func (b *fakeBroker) serve(conn net.Conn) {
 				}
 			}
 			p.Payload = body
-			b.Published <- p
+			give(b, b.Published, p)
 		case mqttSubscribe:
 			id := body[:2]
 			body = body[2:]
 			topic := field(&body)
 			b.write(conn, 0x90, 3, id[0], id[1], 0)
-			b.Subscribed <- topic
+			give(b, b.Subscribed, topic)
 		case mqttPingReq:
 			b.write(conn, 0xd0, 0)
 		case mqttDisconnect:
@@ -785,11 +836,24 @@ func DiscordPayloadOf(t *testing.T, d receivers.DiscordReceiver, message core.AP
 	return DecodeDiscord(t, r.Body)
 }
 
-// DownURL is a loopback URL with nothing listening on it.
+// DownURL is a loopback URL with nothing listening on it. Its port is that of the
+// calling end of a connection which stays open until the test ends: a connection
+// to it is refused, and no server of a test can be given the port meanwhile.
 func DownURL(t *testing.T) string {
-	f := NewFakeServer(t)
-	f.Close()
-	return f.URL
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	// With an address of its own to call from, the port is taken for good.
+	from := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)}}
+	c, err := from.DialContext(t.Context(), "tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return "http://" + c.LocalAddr().String()
 }
 
 func OnlyRequest(t *testing.T, f *FakeServer) FakeRequest {
@@ -862,6 +926,23 @@ func ResetStats(t testing.TB) {
 	reset := app.ResetRunCounters
 	reset()
 	t.Cleanup(reset)
+}
+
+// UnpacedStore is a store that keeps the pace of the services at these addresses
+// on a clock of its own: a request that waits for its turn moves that clock, and
+// takes no time. A service without an address of its own ("") is passed over.
+func UnpacedStore(services ...string) *core.Store {
+	s := core.NewStore()
+	for _, service := range services {
+		if service == "" {
+			continue
+		}
+		var slept atomic.Int64
+		l, start := core.LimiterFor(s, service), time.Now()
+		l.Now = func() time.Time { return start.Add(time.Duration(slept.Load())) }
+		l.Sleep = func(d time.Duration) { slept.Add(int64(d)) }
+	}
+	return s
 }
 
 // Fix is a made-up message with a position, received seconds after a start.

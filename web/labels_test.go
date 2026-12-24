@@ -2,8 +2,10 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -331,6 +333,28 @@ func TestLabelTablesNameWhatTheSchemaHas(t *testing.T) {
 	for name, d := range s.Defs {
 		if _, ok := d.Properties["AllowUnredactedPublic"]; ok && l.DependsOn[name+".AllowUnredactedPublic"].Key == "" {
 			t.Errorf("labels.json dependsOn has nothing for %s.AllowUnredactedPublic", name)
+		}
+	}
+}
+
+// The schema has no list for two settings of the Builtin filter, so the form's choices are compared with those the
+// program names when it refuses another one.
+func TestFilterChoicesAreTheProgramsOwn(t *testing.T) {
+	l := loadLabels(t)
+	for name, f := range map[string]filters.BuiltinFilter{
+		"Kinds":           {Kinds: []string{"made up"}},
+		"EmergencyStatus": {EmergencyStatus: []string{"made up"}},
+	} {
+		problems := errors.Join(f.Info().Problems...)
+		if problems == nil {
+			t.Errorf("%s takes anything", name)
+			continue
+		}
+		_, list, _ := strings.Cut(problems.Error(), " is not one of ")
+		want := strings.Split(list, ", ")
+		sort.Strings(want)
+		if got := keys(l.Values["BuiltinFilter."+name]); !slices.Equal(got, want) {
+			t.Errorf("labels.json offers %q for %s, the program takes %q", got, name, want)
 		}
 	}
 }

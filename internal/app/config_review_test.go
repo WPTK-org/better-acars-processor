@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -368,6 +369,7 @@ func TestDraftRoutesAtOnce(t *testing.T) {
 		return resp.StatusCode, string(data)
 	}
 	const rounds = 25
+	var taken atomic.Int32
 	var wg sync.WaitGroup
 	work := func(f func(round int, cookie *http.Cookie)) {
 		wg.Add(1)
@@ -399,8 +401,10 @@ func TestDraftRoutesAtOnce(t *testing.T) {
 		if code >= 500 {
 			t.Errorf("ops: %d %s", code, body)
 		}
+		if code == http.StatusOK {
+			taken.Add(1)
+		}
 	})
-	work(func(int, *http.Cookie) {})
 	work(func(_ int, cookie *http.Cookie) {
 		if code, body := do(cookie, "GET", "/api/config", "", ""); code != http.StatusOK {
 			t.Errorf("GET /api/config: %d %s", code, body)
@@ -431,6 +435,9 @@ func TestDraftRoutesAtOnce(t *testing.T) {
 	case <-done:
 	case <-time.After(90 * time.Second):
 		t.Fatal("the routes did not finish: one waits on another")
+	}
+	if taken.Load() == 0 {
+		t.Error("no op was ever taken, so nothing changed while the others read")
 	}
 }
 

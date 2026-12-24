@@ -107,10 +107,11 @@ func TestOwnerNamesFromPublic(t *testing.T) {
 						PayloadGoTemplate: `{{ range $k, $v := . }}{{ $k }}={{ $v }};{{ end }}`,
 					}}
 				}
-				s := core.NewStore()
+				step := c.step(t)
+				s := testutil.UnpacedStore(step.Airframes.URL, step.ADSBdb.URL)
 				m := &core.ACARSMessage{ICAO: "A1B2C3", FlightNumber: "AA0042", MessageText: c.text}
 				app.NewPipeline([]config.ProcessingStep{
-					{Annotate: c.step(t)},
+					{Annotate: step},
 					{Send: webhook(private.URL, false)},
 					{Redact: receivers.RedactStep{Enabled: mode.redact}, Send: webhook(public.URL, true)},
 				}, s).Process(core.APMessageQeueueItem{Message: m, APMessage: m.Prepare()})

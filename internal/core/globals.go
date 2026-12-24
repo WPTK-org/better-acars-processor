@@ -20,6 +20,10 @@ var (
 	CompiledRegexes = PrecompiledRegex{}
 	// Set by -dry-run: receivers are not called.
 	DryRun bool
+	// AgeUnknown is set by a replay of the recording, which does not say when a line
+	// was received: FilterNow is the time the message itself says there, so how old
+	// it was cannot be told.
+	AgeUnknown bool
 )
 
 // FilterNow is what the time-based filters take as now. A replay makes it the

@@ -72,7 +72,7 @@ func TestTracks(t *testing.T) {
 		t.Error("unknown aircraft:", code)
 	}
 	w := httptest.NewRecorder()
-	host := app.NewHost(app.HostOptions{ConfigDir: t.TempDir()})
+	host := newHost(t, app.HostOptions{ConfigDir: t.TempDir()})
 	host.Attach(&app.Runner{Tracks: true, DB: core.DB})
 	req := httptest.NewRequest(http.MethodGet, "/api/tracks", nil)
 	req.Host = "127.0.0.1"
@@ -242,7 +242,7 @@ func TestTrackQueriesAreBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	host := app.NewHost(app.HostOptions{ConfigDir: t.TempDir()})
+	host := newHost(t, app.HostOptions{ConfigDir: t.TempDir()})
 	host.Attach(&app.Runner{Tracks: true, DB: core.DB})
 	req := httptest.NewRequest(http.MethodGet, "/api/tracks", nil)
 	req.Host = "127.0.0.1"
@@ -257,7 +257,7 @@ func TestTrackQueriesAreBounded(t *testing.T) {
 		if err := core.DB.Raw("EXPLAIN QUERY PLAN SELECT * FROM track_points WHERE " + column + " = 'x' ORDER BY at DESC, id DESC LIMIT 10").Scan(&plan).Error; err != nil {
 			t.Fatal(err)
 		}
-		if len(plan) != 1 || !strings.Contains(plan[0].Detail, "USING INDEX") {
+		if len(plan) != 1 || !strings.HasPrefix(plan[0].Detail, "SEARCH track_points USING INDEX") {
 			t.Errorf("%s: %+v", column, plan)
 		}
 	}
