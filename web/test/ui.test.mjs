@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { accessibleName, installFakeDom, visibleText } from "./fakedom.mjs";
+import { accessibleName, installDom, visibleText } from "./dom.mjs";
 import { h, removeKeepingFocus, rowButton } from "../assets/js/ui/core.js";
 import { STRIP_LINES, messageHead, outcomeMark, setStepTables, stepTablesNow, strip, stripText, trace, traces } from "../assets/js/ui/message.js";
 import { conditionItems, pickerSearchText, stepList, yamlDiff } from "../assets/js/ui/steps.js";
 import { sameTables, stepTables, stepsView } from "../assets/js/model.js";
 import { readFileSync } from "node:fs";
 
-installFakeDom();
+installDom("http://127.0.0.1:15580/");
 
 test("the name of a row's first cell starts with what the cell shows, and carries the extra words after it", () => {
   const b = rowButton(h("time", null, "13:14:19 UTC"), "N00001, XX0001, sent");
@@ -24,7 +24,7 @@ test("a row button without extra words is just its content", () => {
 });
 
 const lines = (n) => Array.from({ length: n }, (_, i) => "LINE " + (i + 1)).join("\n");
-const hasMore = (wrap) => wrap.children.some((c) => c.tagName === "button");
+const hasMore = (wrap) => wrap.querySelector("button") !== null;
 
 test("trailing blank lines are not lines", () => {
   assert.equal(stripText("A\nB\n\n\n"), "A\nB");
@@ -47,7 +47,7 @@ test("a message of exactly the strip's lines has none, one more line has one tha
 
 test("the strip's clamp reaches the stylesheet from one place", () => {
   const pre = strip({ text: lines(2) }).children[0];
-  assert.equal(pre.getAttribute("style:--strip-lines"), String(STRIP_LINES));
+  assert.equal(pre.style.getPropertyValue("--strip-lines"), String(STRIP_LINES));
 });
 
 test("a message of only blank lines says there is no text", () => {
@@ -56,27 +56,36 @@ test("a message of only blank lines says there is no text", () => {
 });
 
 test("dismissing a notice moves focus to the fallback when focus was inside it, and leaves it alone otherwise", () => {
-  const log = [];
-  const box = (inside) => ({ contains: (x) => x === inside, remove: () => log.push("remove") });
-  const button = { name: "dismiss" };
-  const search = { focus: () => log.push("focus") };
-  globalThis.document.activeElement = button;
-  removeKeepingFocus(box(button), search);
-  assert.deepEqual(log, ["remove", "focus"]);
-  log.length = 0;
-  globalThis.document.activeElement = { name: "elsewhere" };
-  removeKeepingFocus(box(button), search);
-  assert.deepEqual(log, ["remove"]);
+  const search = h("input");
+  const shown = () => {
+    const button = h("button", null, "Dismiss");
+    const box = h("div", null, button);
+    document.body.replaceChildren(search, box);
+    return { button, box };
+  };
+  let n = shown();
+  n.button.focus();
+  removeKeepingFocus(n.box, search);
+  assert.equal(n.box.isConnected, false);
+  assert.equal(document.activeElement, search);
+  n = shown();
+  removeKeepingFocus(n.box, search);
+  assert.equal(n.box.isConnected, false);
+  assert.equal(document.activeElement, document.body, "the focus was somewhere else");
   // no fallback (the page has no list yet): nothing to focus, and no crash
-  globalThis.document.activeElement = button;
-  removeKeepingFocus(box(button), null);
+  n = shown();
+  n.button.focus();
+  removeKeepingFocus(n.box, null);
+  assert.equal(n.box.isConnected, false);
 });
 
 test("stripText is linear on a long text with many runs of spaces", () => {
-  const long = "a" + " b".repeat(50000) + " ".repeat(50000) + "x" + " ".repeat(50000);
+  // So long that a search that starts again at each space takes most of a minute, on any machine; this takes milliseconds.
+  const n = 200000;
+  const long = "a" + " b".repeat(n) + " ".repeat(n) + "x" + " ".repeat(n);
   const t0 = Date.now();
-  assert.equal(stripText(long).length, 1 + 100000 + 50000 + 1);
-  assert.ok(Date.now() - t0 < 500);
+  assert.equal(stripText(long).length, 1 + 2 * n + n + 1);
+  assert.ok(Date.now() - t0 < 10000);
 });
 
 // ---------- Round 2 ----------
@@ -126,8 +135,8 @@ test("a step that waits for a secret says so in its row, and a step that does no
 
 test("the YAML diff marks the running lines that went and the draft lines that came, for a screen reader too", () => {
   const pre = yamlDiff("Send:\n  Webhook:\n    URL: a\n    Method: GET", "Send:\n  Webhook:\n    URL: b\n    Method: GET");
-  const dels = pre.children.filter((c) => c.tagName === "del");
-  const inss = pre.children.filter((c) => c.tagName === "ins");
+  const dels = pre.querySelectorAll("del");
+  const inss = pre.querySelectorAll("ins");
   assert.equal(dels.length, 1);
   assert.equal(inss.length, 1);
   assert.equal(accessibleName(dels[0]), "Running:     URL: a\n");
@@ -218,8 +227,8 @@ test("a button whose action ends while the group is on is on again", async () =>
 });
 
 /** The icons an element draws, by name, and whether any element in it is of class cls. */
-const marksOf = (el) => (el.nodeType === 1 ? [...(el.tagName === "use" ? [el.getAttribute("href").split("#i-")[1]] : []), ...el.children.flatMap(marksOf)] : []);
-const hasClass = (el, cls) => el.nodeType === 1 && (el.className.split(/\s+/).includes(cls) || el.children.some((c) => hasClass(c, cls)));
+const marksOf = (el) => el.querySelectorAll("use").map((u) => u.getAttribute("href").split("#i-")[1]);
+const hasClass = (el, cls) => el.classList.contains(cls) || el.querySelector("." + cls) !== null;
 
 test("a connecting source is drawn with the neutral mark and never as down, on the Settings line and the top bar", async () => {
   const { sourceState } = await import("../assets/js/ui/settings.js");

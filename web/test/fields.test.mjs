@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { installFakeDom, visibleText } from "./fakedom.mjs";
+import { installDom, visibleText } from "./dom.mjs";
 import { fieldEl } from "../assets/js/ui/fields.js";
 import { yamlLines } from "../assets/js/ui/steps.js";
 import { applyOpIn, fieldsFor, mapDiff, opsForChange, pluralOf, secretBox, stepsView, trackWrites, validators, valueText } from "../assets/js/model.js";
@@ -183,36 +183,32 @@ test("a number in a summary shows every digit that was typed", () => {
   assert.equal(show(0.0000001), "0.0000001");
 });
 
-const parts = (el, tag, out = []) => {
-  for (const c of el.children) if (c.nodeType === 1) (c.tagName === tag && out.push(c), parts(c, tag, out));
-  return out;
-};
+const replace = (el) => el.querySelectorAll("button").find((b) => b.textContent.startsWith("Replace")).click();
 
 test("a switch the file writes as a reference, or as what is not understood, says neither On nor Off until it is replaced", () => {
-  installFakeDom();
-  globalThis.CustomEvent ||= class { constructor(type, init) { Object.assign(this, { type }, init); } };
+  installDom("http://127.0.0.1:15580/pipeline");
   for (const [value, says] of [["${SWITCH}", "${SWITCH}"], [{ $secret: "set" }, "Set"]]) {
     const fields = fieldsFor({ schema, labels, def: schema.$defs.BuiltinFilter, prefix: "BuiltinFilter", path: ["Steps", 0, "Filter", "Builtin"], file: { HasText: value }, effective: { HasText: value } });
     const f = fields.find((x) => x.key === "HasText");
     const el = fieldEl(f, { labels, schema });
-    assert.equal(parts(el, "input").length, 0, "no switch is drawn");
+    assert.equal(el.querySelectorAll("input").length, 0, "no switch is drawn");
     assert.ok(visibleText(el).includes("Stored: " + says), visibleText(el));
     assert.equal(el.current(), value);
     const sent = [];
     el.addEventListener("bap:ops", (e) => sent.push(e.detail.ops));
-    parts(el, "button").find((b) => b.textContent.startsWith("Replace")).dispatchEvent({ type: "click" });
-    assert.equal(parts(el, "input").length, 1);
-    assert.equal(parts(el, "input")[0].checked, false);
+    replace(el);
+    assert.equal(el.querySelectorAll("input").length, 1);
+    assert.equal(el.querySelector("input").checked, false);
     assert.deepEqual(sent, [[{ op: "set", path: ["Steps", 0, "Filter", "Builtin", "HasText"], value: false }]], "the draft says what the switch shows");
     assert.equal(el.current(), false);
   }
 });
 
 test("a number box shows no made-up text for a value that is not understood", () => {
-  installFakeDom();
+  installDom("http://127.0.0.1:15580/pipeline");
   const [f] = fieldsFor({ schema, labels, def: schema.$defs.LLMFilter, prefix: "LLMFilter", path: ["Steps", 0, "Filter", "LLM"], file: { Timeout: { $secret: "set" } }, effective: {} }).filter((x) => x.key === "Timeout");
   const el = fieldEl(f, { labels, schema });
-  assert.equal(parts(el, "input").length, 0);
-  parts(el, "button").find((b) => b.textContent.startsWith("Replace")).dispatchEvent({ type: "click" });
-  assert.equal(parts(el, "input")[0].value, "");
+  assert.equal(el.querySelectorAll("input").length, 0);
+  replace(el);
+  assert.equal(el.querySelector("input").value, "");
 });
