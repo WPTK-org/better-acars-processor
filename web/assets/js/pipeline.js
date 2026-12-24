@@ -990,7 +990,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 /** A problem the bar lists: show its step and put focus in its box, keeping what was typed. */
-function focusProblem(p) {
+async function focusProblem(p) {
   if (loaded && ui && !p.path) {
     // A change of the list of steps has no box: the notice has its Apply again.
     const again = ui.notes.querySelector("button");
@@ -998,9 +998,11 @@ function focusProblem(p) {
     if (again) again.focus();
     return;
   }
+  const yaml = !!p.path && p.path.length === 2;
+  // The press on the bar left a box of the form: its change goes into the draft first, or the YAML would be shown without it.
+  if (yaml) await writer.flush();
   const step = view && view.byId[p.stepId];
   if (!loaded || !step) return;
-  const yaml = p.path.length === 2;
   const other = ((modes.get(step.id) || "form") === "yaml") !== yaml;
   modes.set(step.id, yaml ? "yaml" : "form");
   if (sel !== step.id || (isPhone() && ui.split.getAttribute("data-view") !== "detail")) select(step.id, true);

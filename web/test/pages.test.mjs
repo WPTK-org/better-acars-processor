@@ -270,6 +270,25 @@ async function keptYaml(t) {
   return { p, page };
 }
 
+test("Pipeline: the bar's link to a kept YAML waits for the change of the form that the press itself saves", async (t) => {
+  const { p, page } = await yamlPage(t);
+  p.next("/api/draft/ops", refuseBusy);
+  type(yamlBox(page), stepYaml(44));
+  page.leave();
+  await settled();
+  await showMode(page, "form");
+  type(page.box("MinTextLength"), "31");
+  page.leave(); // the press on the link takes the focus, and the click follows at once
+  page.barEl.querySelector("a.ui-problem-link").click();
+  await settled();
+  assert.equal(yamlBox(page).value, stepYaml(44));
+  assert.match(yamlSays(page), /The step was changed after this was typed/);
+  await press(page, labels.pipeline.yamlBack);
+  assert.equal(yamlBox(page).value, stepYaml(31));
+  assert.equal(p.draft.file.Steps[0].Filter.Builtin.MinTextLength, 31);
+  assert.deepEqual(page.errors, []);
+});
+
 test("Pipeline: a step's YAML that was kept can be saved as it is, or put back; focus goes to its box", async (t) => {
   const { p, page } = await keptYaml(t);
   const sent = p.ops().length;
