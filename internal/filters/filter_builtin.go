@@ -214,6 +214,10 @@ func (f BuiltinFilter) Info() core.ModuleInfo {
 	return info
 }
 
+// maxSeconds is the most a filter may count, some 68 years. Many more do not fit
+// a time.Duration, which then is a time in the past.
+const maxSeconds = math.MaxInt32
+
 // CheckFilter reports built-in filter settings that cannot do what they say: a
 // check that can never run, or that filters every message or none.
 func CheckFilter(b BuiltinFilter) (errs []error) {
@@ -336,6 +340,11 @@ func CheckFilter(b BuiltinFilter) (errs []error) {
 	} {
 		if number.value < 0 {
 			fail("%s: %g is negative (0 turns it off)", number.name, number.value)
+		}
+	}
+	for name, seconds := range map[string]int{"DuplicateWindowSeconds": b.DuplicateWindowSeconds, "MaxAgeSeconds": b.MaxAgeSeconds} {
+		if seconds > maxSeconds {
+			fail("%s: %d is above %d", name, seconds, maxSeconds)
 		}
 	}
 	return errs
