@@ -5284,12 +5284,28 @@ OBSERVE_JS = """
 """
 
 
+# Keeps the last status the program sent, as an event or as an answer: what the page may still show once it is gone.
+LAST_STATUS_JS = """(() => {
+  const Native = window.EventSource;
+  window.EventSource = class extends Native {
+    constructor(...a) { super(...a); this.addEventListener("status", (e) => { window.__lastStatus = JSON.parse(e.data); }); }
+  };
+  const ask = window.fetch;
+  window.fetch = async (...a) => {
+    const answer = await ask(...a);
+    if (answer.ok && String(a[0]).endsWith("/api/status")) window.__lastStatus = await answer.clone().json();
+    return answer;
+  };
+})()"""
+
+
 def check_offline(h):
     """A stopped program: the page says so within 10 seconds and shows nothing as live. Then the program starts again.
     This is the last check, as it stops the program."""
     area = "offline"
     with h.context() as (ctx, watch):
         page = ctx.new_page()
+        page.add_init_script(LAST_STATUS_JS)
         page.goto(h.base + "/pipeline")
         if not need(h, area, "the sources are drawn before the stop", page.locator(".ui-sources-list li").first):
             return
@@ -5321,11 +5337,13 @@ def check_offline(h):
                     bool(re.search(r"Showing what was known at \d\d:\d\d:\d\d( UTC| \S+ \(.*UTC\))\.", banner.inner_text())), banner.inner_text())
             h.check(area, "the banner says the page tries again by itself", "This page tries again by itself." in banner.inner_text(), banner.inner_text())
             h.check(area, "no source shows a state mark while the program is gone", marks.count() == 0, str(marks.count()))
-            # Windows kills the program, so the counts of its last status stay. On Linux it is told to stop, and says "Off" for
-            # every source before it goes. Both are the last thing it said.
+            # Windows kills the program, so the counts of its last status stay. On Linux it is told to stop, and can say "off" for
+            # every source before it goes: only then may the page say so.
             sources = page.locator(".ui-sources-list li").all_inner_texts()
+            said = page.evaluate("((window.__lastStatus || {}).sources || []).map((s) => s.state)")
+            off = bool(said) and all(s == "off" for s in said)
             h.check(area, "the sources are captioned 'Last known', and their last words stay", page.locator(".ui-sources-known").inner_text() == "Last known"
-                    and (any(" received" in s for s in sources) or bool(sources) and all("Off" in s for s in sources)), str(sources))
+                    and bool(said) and (all("Off" in s for s in sources) if off else any(" received" in s for s in sources)), f"{sources} after {said}")
             # Redrawn every 2 s by the store's tries, the page must not change what is under a person's hands.
             if shown:
                 summary.focus()
