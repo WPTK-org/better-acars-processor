@@ -45,6 +45,10 @@ type MessageQueue struct {
 	closed bool
 	// Dropped is how many delayed sends Shutdown dropped, set by it.
 	Dropped int
+	// How many messages were saved, and whether one of the sources is making room
+	// in a database in memory, and has said so.
+	saves             atomic.Uint64
+	bounding, trimmed atomic.Bool
 }
 
 // pendingRow is a saved message waiting for room, with its item's since.

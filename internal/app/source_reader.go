@@ -83,20 +83,27 @@ func DecodeLine(line []byte) (core.Message, error) {
 	return nil, errors.New("neither an ACARS nor a VDLM2 message")
 }
 
-// Save stores a new message. A disabled database is in memory, and is what the
-// similarity filter compares against. It reports false once the database is
-// closed.
+// Save stores a new message. Of a disabled database only the similarity filter
+// reads messages back, so without that filter nothing is stored in it. It
+// reports false once the database is closed.
 func (q *MessageQueue) Save(message core.Message) bool {
 	q.gate.RLock()
 	defer q.gate.RUnlock()
 	if q.closed {
 		return false
 	}
-	if err := core.DB.Create(message).Error; err != nil {
+	if !core.Settings.Database.Enabled && similarityHistory() == 0 {
+		return true
+	}
+	err := core.DB.Create(message).Error
+	if err != nil {
 		log.Error(core.Attention("unable to save a message: %v", err))
 		// On a full disk the insert works and its commit fails, which leaves the
 		// message with a number that the next one saved gets.
 		*message.Row().ID = 0
+	}
+	if core.InMemory(core.Settings.Database) && (err != nil || q.saves.Add(1)%historyEvery == 0) {
+		q.boundMemory()
 	}
 	return true
 }
@@ -142,7 +149,8 @@ func ingestAt(seq int64, source, tag string, line []byte, q *MessageQueue, enque
 	}
 	item := core.NewItem(message)
 	item.Trace.Seq = seq
-	if config.Active.Forwards() {
+	// It is read back only with a message that waited in an enabled database.
+	if core.Settings.Database.Enabled && config.Active.Forwards() {
 		*message.Row().Raw = string(line)
 	}
 	// The line is the reader's to reuse.

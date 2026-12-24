@@ -11,11 +11,16 @@ func KeptDays(c ACARSProcessorDatabaseConfig) int {
 	if c.RetentionDays > 0 {
 		return c.RetentionDays
 	}
-	inMemory := c.Type != "mariadb" && c.Type != "mysql" && c.SQLiteDatabasePath == ":memory:"
-	if !c.Enabled || inMemory {
+	if InMemory(c) {
 		return 1
 	}
 	return 0
+}
+
+// InMemory tells whether the database of the settings c is in memory, as a
+// disabled one is, whatever its type says.
+func InMemory(c ACARSProcessorDatabaseConfig) bool {
+	return !c.Enabled || c.Type != "mariadb" && c.Type != "mysql" && c.SQLiteDatabasePath == ":memory:"
 }
 
 // MariaDBDSN checks the connection string and asks for times as time.Time.

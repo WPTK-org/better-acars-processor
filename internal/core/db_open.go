@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/bits"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -68,8 +69,18 @@ func InitSQLite() (err error) {
 	// SQLite has one writer, and an in-memory database exists only inside its
 	// connection.
 	sqlDB.SetMaxOpenConns(1)
+	if SqlitePath == ":memory:" {
+		return DB.Exec(fmt.Sprintf("PRAGMA max_page_count = %d", memoryPages)).Error
+	}
 	return nil
 }
+
+// memoryPages is the most pages of 4 KiB a database in memory may have. The driver
+// gives it 32 MB in a 32-bit program and 256 MB in a 64-bit one, whatever the
+// machine has, and ends the program when SQLite asks for more. SQLite needs a good
+// deal more than its pages, so this is half of it, and at this limit it answers
+// that it is full, which is an ordinary error.
+const memoryPages = 4096 << (3 * (bits.UintSize / 64))
 
 // restrictFile is restrictToOwner for a file; a test replaces it.
 var restrictFile = func(path string) error { return restrictToOwner(path, false) }

@@ -46,8 +46,6 @@ func Replay(path string, out io.Writer) int {
 		_, _ = fmt.Fprintln(os.Stderr, "error: unable to open the database:", err)
 		return 1
 	}
-	// shortcut: the history in memory grows with the file; prune it here if
-	// very large files are replayed.
 	q := NewMessageQueue(1)
 	defer q.State.Close()
 	p := NewPipeline(config.Active.Steps, q.State)

@@ -106,6 +106,7 @@ func TestShutdownCancelsSlowWork(t *testing.T) {
 // for ever, and the database is not closed under it.
 func TestShutdownDoesNotWaitForAHungSave(t *testing.T) {
 	testutil.NewTestDB(t)
+	core.Settings.Database.Enabled = true // a disabled one has nothing to save for
 	entered, release := make(chan struct{}), make(chan struct{})
 	err := core.DB.Callback().Create().Before("gorm:create").Register("test:hang", func(*gorm.DB) {
 		close(entered)

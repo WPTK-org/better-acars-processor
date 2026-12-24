@@ -289,6 +289,10 @@ All notable changes to this project are recorded here. The format follows
   [UPGRADING.md](UPGRADING.md).
 - A sender could get past the limit on a line's length with carriage returns, and
   fill the memory.
+- With the database off, or `:memory:` as its path, the program ended with "out of
+  memory" once enough messages had been received, after some days in a 32-bit
+  program. The memory now has a limit, and what nothing reads is not kept. See
+  [UPGRADING.md](UPGRADING.md).
 
 ## [3.0.0]
 

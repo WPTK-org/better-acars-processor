@@ -480,10 +480,17 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
   next start. No backup is made when this is the only change.
 - Indexes are added for reading recent and old messages.
 - `Database.RetentionDays` is new. A database on disk keeps everything unless
-  you set it. A database in memory, including a disabled one, now keeps
-  processed messages for 1 day instead of until the program stops. Unprocessed
-  messages, and the newest `MaximumLookBehind` processed ones the similarity
-  filter needs, are never deleted. A negative value stops the program.
+  you set it. A database in memory (`:memory:`) now keeps processed messages for
+  1 day instead of until the program stops. Unprocessed messages, and the newest
+  `MaximumLookBehind` processed ones the similarity filter needs, are never
+  deleted by age. A negative value stops the program.
+- With `Database.Enabled: false`, only the messages that
+  `PreviousMessageSimilarity` looks back at are kept in memory, and none
+  without that filter.
+- A database in memory, including a disabled one, takes at most 128 MB, or 16 MB
+  in a 32-bit program. When it is three quarters full, the oldest processed
+  messages and positions are deleted, with a warning. The similarity filter, the
+  digest and the tracks then see less. Past the old limit the program ended.
 
 #### Queue
 

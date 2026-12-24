@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -15,6 +16,8 @@ const (
 	// Most rows deleted at once, so that other work is not kept waiting.
 	PruneBatch = 500
 	pruneEvery = time.Hour
+	// How many messages are saved between two looks at a database in memory.
+	historyEvery = 256
 )
 
 // Most free pages given back at once, for the same reason.
@@ -42,6 +45,103 @@ func similarityHistory() (rows int) {
 		rows = max(rows, lookBehind)
 	}
 	return rows
+}
+
+// boundMemory keeps a database in memory within what the program has for it: the
+// messages that no filter looks back at go when the database is off, and the
+// oldest go when it fills up all the same. Only one source does it at a time.
+func (q *MessageQueue) boundMemory() {
+	if !q.bounding.CompareAndSwap(false, true) {
+		return
+	}
+	defer q.bounding.Store(false)
+	var err error
+	if !core.Settings.Database.Enabled {
+		err = pruneHistory()
+	}
+	trimmed, trimErr := trimMemory()
+	if err := errors.Join(err, trimErr); err != nil {
+		log.Error(core.Attention("unable to make room in the database in memory: %v", err))
+	}
+	if trimmed && q.trimmed.CompareAndSwap(false, true) {
+		log.Warn(core.Attention("the database in memory is nearly full, so its oldest messages and positions are deleted early: the similarity filter, the digest and the tracks see fewer of them. A database file has no such limit"))
+	}
+}
+
+// oldestKept is the ID of the last processed row of model that the similarity
+// filters look back at, 0 while there are not that many. Rows below it may go.
+func oldestKept(model any, keep int) (uint, error) {
+	var ids []uint
+	err := core.DB.Model(model).Where("processed = ?", true).Order("id DESC").Offset(keep-1).Limit(1).Pluck("id", &ids).Error
+	if err != nil || len(ids) == 0 {
+		return 0, err
+	}
+	return ids[0], nil
+}
+
+// pruneHistory deletes the processed messages the filters can no longer look
+// back at, of a disabled database. Only the similarity filter reads the history,
+// and no further than similarityHistory rows of each kind.
+func pruneHistory() error {
+	for _, model := range Models {
+		before, err := oldestKept(model, similarityHistory())
+		if err != nil {
+			return err
+		}
+		if err := core.DB.Unscoped().Where("processed = ? AND id < ?", true, before).Delete(model).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// trimMemory deletes the oldest tenth of the processed messages of each kind, and
+// of the positions, until a database in memory is no more than three quarters
+// full or has none left. It reports whether it deleted any.
+func trimMemory() (trimmed bool, err error) {
+	type rows struct {
+		model            any
+		deletable, order string
+	}
+	tables := []rows{{&core.ACARSMessage{}, "processed = 1", "id"}, {&core.VDLM2Message{}, "processed = 1", "id"}}
+	if core.Settings.HTTPServer.Tracks {
+		tables = append(tables, rows{&TrackPoint{}, "1 = 1", "at"})
+	}
+	for {
+		var pages, free, most int64
+		for pragma, into := range map[string]*int64{"page_count": &pages, "freelist_count": &free, "max_page_count": &most} {
+			if err := core.DB.Raw("PRAGMA " + pragma).Scan(into).Error; err != nil {
+				return trimmed, err
+			}
+		}
+		if pages-free <= most/4*3 {
+			return trimmed, nil
+		}
+		deleted := int64(0)
+		for _, table := range tables {
+			var n int64
+			if err := core.DB.Model(table.model).Where(table.deletable).Count(&n).Error; err != nil {
+				return trimmed, err
+			}
+			if n == 0 {
+				continue
+			}
+			// The last of the oldest tenth, so one row at least.
+			var last int64
+			if err := core.DB.Model(table.model).Where(table.deletable).Order(table.order).Offset(int((n-1)/10)).Limit(1).Pluck(table.order, &last).Error; err != nil {
+				return trimmed, err
+			}
+			result := core.DB.Unscoped().Where(table.deletable).Where(table.order+" <= ?", last).Delete(table.model)
+			if result.Error != nil {
+				return trimmed, result.Error
+			}
+			deleted += result.RowsAffected
+		}
+		if deleted == 0 {
+			return trimmed, nil
+		}
+		trimmed = true
+	}
 }
 
 // pruneLoop prunes now and then every hour until ctx is cancelled.
@@ -72,22 +172,20 @@ func PruneDatabase(ctx context.Context) error {
 	keep := similarityHistory()
 	var deleted int64
 	for _, model := range Models {
-		// Rows below this ID may go.
-		var before []uint
+		var before uint
 		if keep > 0 {
-			err := core.DB.Model(model).Where("processed = ?", true).
-				Order("id DESC").Offset(keep-1).Limit(1).Pluck("id", &before).Error
-			if err != nil {
+			var err error
+			if before, err = oldestKept(model, keep); err != nil {
 				return err
 			}
-			if len(before) == 0 {
+			if before == 0 {
 				continue
 			}
 		}
 		for ctx.Err() == nil {
 			query := core.DB.Unscoped().Model(model).Where("processed = ? AND created_at < ?", true, cutoff)
 			if keep > 0 {
-				query = query.Where("id < ?", before[0])
+				query = query.Where("id < ?", before)
 			}
 			var ids []uint
 			if err := query.Order("created_at").Limit(PruneBatch).Pluck("id", &ids).Error; err != nil {

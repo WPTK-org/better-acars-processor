@@ -110,7 +110,7 @@ func TestMariaDBDSN(t *testing.T) {
 // With the database off, messages still go to the in-memory database, so the
 // similarity filter can compare with earlier ones.
 func TestDisabledDatabaseKeepsHistory(t *testing.T) {
-	testutil.UseConfig(t, config.Config{})
+	testutil.UseConfig(t, config.Config{Steps: []config.ProcessingStep{similarityStep(10)}})
 	testutil.NewTestDB(t)
 	q := app.NewMessageQueue(10)
 	app.ReadStdin(strings.NewReader(line(madeUpACARS, "MADE UP ACARS HISTORY")+line(madeUpVDLM2, "ANOTHER FROM VDL")), q)

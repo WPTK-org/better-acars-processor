@@ -297,3 +297,113 @@ func TestInterruptedUpgradeRunsAgain(t *testing.T) {
 		t.Error("rows were lost")
 	}
 }
+
+// passThrough hands n made-up messages of both kinds to a new queue as a source
+// does, and marks each one that done allows as processed.
+func passThrough(n int, done func(i int) bool) {
+	q := app.NewMessageQueue(1)
+	for i := range n {
+		format := madeUpACARS
+		if i%2 == 1 {
+			format = madeUpVDLM2
+		}
+		text := "MADE UP " + strconv.Itoa(i) + strings.Repeat(" ABCDEFG", 40)
+		app.Ingest("test", "", []byte(strings.TrimSpace(line(format, text))), q, q.Add)
+		if item := <-q.Messages; done(i) {
+			app.MarkProcessed(item)
+		}
+	}
+}
+
+func always(int) bool { return true }
+
+func rowsKept(t *testing.T) (rows int64) {
+	t.Helper()
+	for _, model := range app.Models {
+		var n int64
+		if err := core.DB.Unscoped().Model(model).Count(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		rows += n
+	}
+	return rows
+}
+
+// With the database off, only the similarity filter reads messages back. The
+// memory it takes does not grow with the messages received.
+func TestADisabledDatabaseKeepsWhatTheFilterLooksBackAt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		steps       []config.ProcessingStep
+		least, most int64
+	}{
+		"no filter":  {nil, 0, 0},
+		"the filter": {[]config.ProcessingStep{similarityStep(20)}, 2 * 20, 2*20 + 256},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testutil.UseConfig(t, config.Config{Steps: tc.steps})
+			testutil.NewTestDB(t)
+			testutil.ResetStats(t)
+			passThrough(600, always)
+			if n := rowsKept(t); n < tc.least || n > tc.most {
+				t.Errorf("%d rows are kept, want %d to %d", n, tc.least, tc.most)
+			}
+		})
+	}
+}
+
+// A database in memory makes room for new messages with its oldest ones. Those
+// that wait are kept.
+func TestADatabaseInMemoryMakesRoom(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	testutil.OpenDB(t, ":memory:")
+	testutil.ResetStats(t)
+	core.Settings.HTTPServer.Tracks = true
+	if err := app.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	// Smaller than the real one, for a short test: 1.6 MB, and a row is 1 KB.
+	if err := core.DB.Exec("PRAGMA max_page_count = 400").Error; err != nil {
+		t.Fatal(err)
+	}
+	logs := captureLog(t)
+	passThrough(2000, func(i int) bool { return i >= 10 })
+	if n := logs.Count("unable to save"); n > 0 {
+		t.Errorf("%d messages were not saved", n)
+	}
+	if n := logs.Count("nearly full"); n != 1 {
+		t.Errorf("said %d times that it is nearly full, want once", n)
+	}
+	var waiting, last int64
+	for _, model := range app.Models {
+		var n int64
+		if err := core.DB.Model(model).Where("processed = ?", false).Count(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		waiting += n
+	}
+	if err := core.DB.Model(&core.VDLM2Message{}).Where("message_text LIKE ?", "MADE UP 1999 %").Count(&last).Error; err != nil {
+		t.Fatal(err)
+	}
+	if waiting != 10 || last != 1 {
+		t.Errorf("%d waiting messages and %d of the newest are kept, want 10 and 1", waiting, last)
+	}
+}
+
+// SQLite in memory that has no room left says so. Past the driver's own limit it
+// ended the program.
+func TestAFullDatabaseInMemoryIsAnError(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	testutil.OpenDB(t, "")
+	if err := core.DB.Exec("CREATE TABLE made_up (b)").Error; err != nil {
+		t.Fatal(err)
+	}
+	for range 400 {
+		if err := core.DB.Exec("INSERT INTO made_up VALUES (zeroblob(1000000))").Error; err != nil {
+			if !strings.Contains(err.Error(), "full") {
+				t.Errorf("error = %v, want that it is full", err)
+			}
+			return
+		}
+	}
+	t.Error("400 MB fitted")
+}
