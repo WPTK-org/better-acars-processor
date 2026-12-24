@@ -609,7 +609,7 @@
     "BuiltinFilter.LLMProcessedNumberAbove": "Passes messages whose score from a Language model step is greater than this; 0 is off.",
     "BuiltinFilter.LLMProcessedNumberBelow": "Passes messages whose score from a Language model step is less than this; 0 is off.",
     "FieldCondition.Field": "A message field by its full name; a field the message lacks fails the check.",
-    "FieldCondition.Op": "Equals and Is one of compare numbers when the field holds one, else the exact text.",
+    "FieldCondition.Op": "Equals and Is one of compare numbers when the field holds one, take yes or no for a field that is true or false, and compare the exact text otherwise.",
     "FieldCondition.Value": "What the field is compared with.",
     "FieldCondition.Values": "For Is one of.",
     "WordAlert.Words": "Words or phrases found as whole words, whatever their case.",
@@ -1923,6 +1923,7 @@
   },
   "pipeline": {
     "noSteps": { "title": "No steps yet", "line": "Without a step the program sends nothing. Add a step to begin.", "lineReadonly": "Without a step the program sends nothing." },
+    "stepsNotShown": { "title": "The steps cannot be shown", "line": "The program runs them.", "lineReadonly": "The program runs them." },
     "selectStep": { "title": "Select a step", "line": "Its options show here." },
     "stepsInOrder": "{count} in order",
     "moved": "Moved to step {pos} of {total}.",
@@ -1945,6 +1946,10 @@
     }
   },
   "states": {
+    "unexpanded": {
+      "title": "This config cannot be shown or edited here",
+      "text": "It can only be read after its variables are filled in, which the program does when it loads it. To use this page, open the file and put quotes around each value that holds a variable, such as \"${NAME}\". Write a list out in the file: in quotes, a variable is one value."
+    },
     "draftunparsed": {
       "title": "The draft does not load",
       "text": "The draft cannot be read as a config, so the steps below are made from the file and the usual values. The program's check says:"

@@ -37,6 +37,13 @@ func ToFloat(v any) (f float64, ok bool) {
 	return f, !math.IsNaN(f)
 }
 
+// SwitchWords are the words YAML 1.1 reads as true or false. Of these, YAML 1.2 has
+// only true and false, in three spellings each.
+var SwitchWords = map[string]bool{
+	"y": true, "Y": true, "yes": true, "Yes": true, "YES": true, "on": true, "On": true, "ON": true, "true": true, "True": true, "TRUE": true,
+	"n": false, "N": false, "no": false, "No": false, "NO": false, "off": false, "Off": false, "OFF": false, "false": false, "False": false, "FALSE": false,
+}
+
 func UpperTrimmed(s string) string {
 	return strings.ToUpper(strings.TrimSpace(s))
 }

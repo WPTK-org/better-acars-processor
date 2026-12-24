@@ -133,8 +133,10 @@ All notable changes to this project are recorded here. The format follows
   that names it.
 - A draft of the config, kept beside it as `config.draft.yaml`. Edits are checked
   and all-or-nothing, and the interface shows what changed from the running
-  config. An edit changes only the lines it must: comments, blank lines,
-  `${NAME}` and `file:` values stay.
+  config. An edit changes only the lines it must: blank lines, `${NAME}` and
+  `file:` values stay, and so do comments, such as a commented-out step beside
+  one that is deleted. A step that is put back has the very lines of the running
+  config again.
 - A draft bar with Review changes, Apply draft, Restore previous and Load the
   file on disk. They restart the pipeline in place and keep the program answering. The old config is
   kept as `config.previous.yaml`. While delayed sends wait they ask before
@@ -211,6 +213,8 @@ All notable changes to this project are recorded here. The format follows
   [UPGRADING.md](UPGRADING.md).
 - `schema.json` states the limit of `PreviousMessageSimilarity.Similarity`:
   above 0, at most 1.
+- `MessageQueueSize` is at most 1,000,000 and `ACARSHub.MaxConcurrentRequests` at
+  most 1,000. A larger number is an error now, in the check and in `schema.json`.
 - `schema.json` gives `Host` and `Port` of the ACARS and VDLM2 connections as
   `examples`, not as `default`. No config changes its meaning: a source that is
   not set was never turned on by them. See [UPGRADING.md](UPGRADING.md).
@@ -286,6 +290,17 @@ All notable changes to this project are recorded here. The format follows
   sends over HTTP.
 - `-replay` printed "lines read: 0" when `WaitForLongestSeconds` was set, because
   it never flushed the longest-copy hold. It does now.
+- Text in the config that is written without quotes is read as it is written.
+  `Labels: [00]` was read as `0` and never matched, and `NO` as `false`. See
+  [UPGRADING.md](UPGRADING.md).
+- A value of the wrong kind is reported with its line, its step and what is
+  wanted, such as `line 5: step 2: Filter.Builtin.Labels must be a list, such as
+  [H1]`. A config that is not YAML is reported once, with the line of the fault.
+- A `${` that is not closed, or that no variable name follows, is reported with
+  its line, also when it is in a comment. The check says that `EnableProfiling`
+  is now `-profile-port`, and that `Type: mariadb` needs `ConnectionString`.
+- A password without quotes that starts with `*` was written to the log and shown
+  in the error of the config. The error names its line now, not the text.
 - `DuplicateWindowSeconds` counted a message that another option of the same
   `Builtin` filter had dropped, so the good copy that followed, from another
   station or without decode errors, was dropped as a repeat. It now runs after

@@ -161,6 +161,7 @@
         },
         "MaxConcurrentRequests": {
           "type": "integer",
+          "maximum": 1000,
           "minimum": 0,
           "description": "Maximum number of requests from ACARSHub to process at once. Unset means 1.",
           "default": 1
@@ -256,6 +257,7 @@
         },
         "MessageQueueSize": {
           "type": "integer",
+          "maximum": 1000000,
           "minimum": 0,
           "description": "How many messages to queue. Unset means 1000, and if your steps take a long time, use no less. A waiting message takes about 10 KB of memory, and the longest that is read (64 KiB) about 200 KB.",
           "default": 1000
@@ -434,7 +436,8 @@
             "airplanes.live",
             "adsb.fi"
           ],
-          "description": "Which service this is: tar1090 (your own), adsb.lol, airplanes.live or adsb.fi."
+          "description": "Which service this is: tar1090 (your own), adsb.lol, airplanes.live or adsb.fi.",
+          "x-sendsto": true
         },
         "URL": {
           "type": "string",
@@ -1033,7 +1036,8 @@
         "Service": {
           "type": "string",
           "description": "The server that holds the account.",
-          "default": "https://bsky.social"
+          "default": "https://bsky.social",
+          "x-sendsto": true
         },
         "Identifier": {
           "type": "string",
@@ -2564,7 +2568,7 @@
             "lte",
             "nonempty"
           ],
-          "description": "eq (equal to Value), in (equal to one of Values), regex (Value matches), gt, gte, lt, lte (a number compared with Value) or nonempty. eq and in compare numbers where the field holds a number, and text exactly otherwise."
+          "description": "eq (equal to Value), in (equal to one of Values), regex (Value matches), gt, gte, lt, lte (a number compared with Value) or nonempty. eq and in compare numbers where the field holds a number, take yes, on or true for a field that is true (no, off or false for one that is not), and compare text exactly otherwise."
         },
         "Value": {
           "type": "string",
