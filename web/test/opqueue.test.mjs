@@ -708,6 +708,7 @@ test("a held change released after the running config changed is not sent", asyn
   await w.flush();
   const sent = calls.flatMap((c) => c.ops.map((o) => o.path[o.path.length - 1]));
   assert.ok(!sent.includes("URL"), "the held address was made under the old running config");
+  assert.ok(!sent.includes("Key"), "a key entered for the new address is not saved beside the old one");
   assert.match(w.failure.text, /URL in step s1/);
 });
 
@@ -1054,4 +1055,233 @@ test("a refusal that names another setting hands the page the refused change too
   w.edit([turnedOn], {});
   await w.flush();
   assert.deepEqual(seen, [{ path: named, message: "That file exists already.", op: turnedOn }]);
+});
+
+// ---------- The newest change of a setting is the one that counts ----------
+
+const urlAt = (i) => ["Steps", i, "Send", "Webhook", "URL"];
+const keyAt = (i) => ["Steps", i, "Send", "Webhook", "Key"];
+const setAt = (path, value) => ({ op: "set", path, value });
+const conflict = (rev = "r9") => new ApiError(409, "rev", "changed", { draft: { rev } });
+const valuesOf = (calls) => calls.map((c) => c.ops.map((o) => o.path[o.path.length - 1] + "=" + o.value).join(","));
+
+test("a value typed after a refused one takes its place: Apply again never sends the older one", async () => {
+  for (const [name, answer] of [["another tab changed the draft", conflict()], ["the program did not answer", new ApiError(0, "timeout", "no answer")]]) {
+    const { w, calls } = rig(["s1"], [answer]);
+    w.edit([set(0, "A", 20)], { step: "s1" });
+    await w.flush();
+    assert.equal(w.failure.reapply, true, name);
+    w.edit([set(0, "A", 40)], { step: "s1" });
+    assert.deepEqual(w.unsent("s1").map((o) => o.value), [40], name + ": the box shows the newest");
+    assert.equal(w.failure, null, name + ": nothing is left to apply again, so nothing offers it");
+    await w.flush();
+    assert.deepEqual(w.unsent("s1"), [], name);
+    await w.reapply();
+    assert.deepEqual(valuesOf(calls), ["A=20", "A=40"], name);
+  }
+});
+
+test("only the setting that was typed again leaves what waits for Apply again", async () => {
+  const { w, calls } = rig(["s1", "s2"], [conflict()]);
+  w.edit([set(0, "A", 1)], { step: "s1" });
+  w.edit([set(0, "B", 2)], { step: "s1" });
+  w.edit([set(1, "A", 3)], { step: "s2" });
+  await w.flush();
+  w.edit([set(0, "A", 9)], { step: "s1" });
+  await w.flush();
+  assert.equal(w.failure.reapply, true, "two changes still wait");
+  await w.reapply();
+  assert.deepEqual(valuesOf(calls), ["A=1,B=2,A=3", "A=9", "B=2,A=3"]);
+});
+
+test("a setting typed again after its step moved is still the same setting", async () => {
+  const { w, calls, state } = rig(["s1", "s2"], [conflict()]);
+  w.edit([set(1, "A", 20)], { step: "s2" });
+  await w.flush();
+  state.view = makeView(["s2", "s1"]);
+  w.edit([set(0, "A", 40)], { step: "s2" });
+  await w.flush();
+  await w.reapply();
+  assert.deepEqual(valuesOf(calls), ["A=20", "A=40"]);
+});
+
+test("a value typed while the request with the older one is refused for another setting stays the newest", async () => {
+  let open;
+  const gate = new Promise((r) => (open = r));
+  const sent = [];
+  let first = true;
+  const { w, log } = rig(["s1"], [], {
+    api: async (rev, ops) => {
+      sent.push(ops.map((o) => o.path[3] + "=" + o.value).join(","));
+      if (first) {
+        first = false;
+        await gate;
+        throw new ApiError(422, "op", "Not allowed.", { index: 1 });
+      }
+      return { draft: { rev: "r" + sent.length } };
+    },
+  });
+  w.edit([set(0, "A", 12)], { step: "s1" });
+  w.edit([set(0, "B", "bad")], { step: "s1" });
+  w.edit([set(0, "C", 5)], { step: "s1" });
+  const one = w.flush();
+  await Promise.resolve();
+  w.edit([set(0, "A", 123)], { step: "s1" });
+  const two = w.flush(); // handed over: it waits behind the request that is refused
+  assert.deepEqual(w.unsent("s1").filter((o) => o.path[3] === "A").at(-1).value, 123, "a value that was handed over is still not in the draft");
+  open();
+  await one;
+  await two;
+  await w.flush();
+  assert.deepEqual(sent, ["A=12,B=bad,C=5", "A=123", "C=5"], "the older value of A does not go out after the newer one");
+  assert.deepEqual(log.fieldErrors.map((e) => e.path[3]), ["B"]);
+});
+
+test("a sentence about a value that was typed over since is not put under the newer one", async () => {
+  let open;
+  const gate = new Promise((r) => (open = r));
+  const { w, log } = rig(["s1"], [], {
+    api: async (rev, ops) => {
+      if (ops[0].value === "bad") {
+        await gate;
+        throw new ApiError(422, "op", "Not allowed.", { index: 0 });
+      }
+      return { draft: { rev: "r1" } };
+    },
+  });
+  w.edit([set(0, "A", "bad")], { step: "s1" });
+  const one = w.flush();
+  await Promise.resolve();
+  w.edit([set(0, "A", "good")], { step: "s1" });
+  open();
+  await one;
+  await w.flush();
+  assert.deepEqual(log.fieldErrors, []);
+  assert.equal(w.failure, null);
+});
+
+test("two requests that fail in turn wait in the order they were typed, each setting once", async () => {
+  let open;
+  const gate = new Promise((r) => (open = r));
+  const sent = [];
+  let offline = false;
+  const { w } = rig(["s1"], [], {
+    offline: () => offline,
+    api: async (rev, ops) => {
+      sent.push(ops.map((o) => o.path[3] + "=" + o.value).join(","));
+      if (sent.length > 1) return { draft: { rev: "r" + sent.length } };
+      await gate;
+      throw new ApiError(0, "timeout", "no answer");
+    },
+  });
+  w.edit([set(0, "B", 1)], { step: "s1" });
+  w.edit([set(0, "A", 20)], { step: "s1" });
+  const one = w.flush();
+  await Promise.resolve();
+  offline = true;
+  w.edit([set(0, "A", 40)], { step: "s1" }); // refused at once: the program does not answer
+  open();
+  await one;
+  offline = false;
+  await w.reapply();
+  assert.deepEqual(sent, ["B=1,A=20", "B=1,A=40"]);
+});
+
+test("a setting put back to the running value does not come back with Apply again", async () => {
+  const { w, calls } = rig(["s1"], [conflict()]);
+  w.edit([set(0, "A", 20)], { step: "s1" });
+  await w.flush();
+  assert.equal(await w.run([{ op: "revert", path: p(0, "A") }], { step: "s1" }), true);
+  await w.reapply();
+  assert.deepEqual(calls.map((c) => c.ops[0].op), ["set", "revert"]);
+  assert.equal(w.failure, null);
+});
+
+// ---------- A changed address and the secret entered for it ----------
+
+const hold = (w, value = "https://new.example.test/", i = 0, step = "s1") => w.change([setAt(urlAt(i), value)], { step, field: { path: urlAt(i), sendsto: true, moved: true, stored: [keyAt(i)] } });
+const enter = (w, value = "made-up-key", i = 0, step = "s1") => w.change([setAt(keyAt(i), value)], { step, secret: true, field: { path: keyAt(i) } });
+
+test("a held address from before the running config changed is dropped at once, its demand goes, and the page names it", async () => {
+  const { w, calls, log, state } = rig(["s1", "s2"]);
+  hold(w);
+  state.base = "b1";
+  w.rebased();
+  assert.equal(w.holding, false);
+  assert.deepEqual(log.holds.map((h) => h.on), [true, false], "the box no longer asks for the secret");
+  assert.equal(w.failure.text, "The running config changed, so this was not saved: URL in step s1.");
+  assert.deepEqual(w.unsent("s1"), []);
+  // Both are typed again under the new running config: they go together.
+  hold(w);
+  enter(w);
+  await w.flush();
+  assert.deepEqual(valuesOf(calls), ["URL=https://new.example.test/,Key=made-up-key"]);
+});
+
+test("a held address made under the running config the page has still waits after the page read it again", () => {
+  const { w } = rig(["s1"]);
+  hold(w);
+  w.rebased();
+  assert.equal(w.holding, true);
+  assert.equal(w.failure, null);
+});
+
+test("an address the program refuses does not leave its secret to go out alone", async () => {
+  const { w, calls, log } = rig(["s1"], [new ApiError(422, "op", "Not an address.", { index: 0 })]);
+  hold(w, "nonsense");
+  enter(w);
+  await w.flush();
+  await w.flush();
+  assert.equal(log.fieldErrors.length, 1);
+  assert.deepEqual(valuesOf(calls), ["URL=nonsense,Key=made-up-key"], "the key was entered for the refused address");
+  assert.equal(w.refused.length, 0);
+});
+
+test("an address typed over after both were refused takes the secret entered for the old one with it", async () => {
+  const { w, calls } = rig(["s1"], [conflict()]);
+  hold(w, "https://one.example.test/");
+  enter(w, "key-one");
+  await w.flush();
+  assert.equal(w.refused.length, 2);
+  hold(w, "https://two.example.test/");
+  assert.equal(w.refused.length, 0, "the key for the first address does not wait to be sent beside another one");
+  await w.reapply();
+  enter(w, "key-two");
+  await w.flush();
+  assert.deepEqual(valuesOf(calls), ["URL=https://one.example.test/,Key=key-one", "URL=https://two.example.test/,Key=key-two"]);
+});
+
+test("a secret the program refuses is told under its own box, and its address asks for it again", async () => {
+  const needed = new ApiError(409, "secret_needed", "Enter it again.", { index: 0, paths: [keyAt(0)] });
+  const { w, calls, log } = rig(["s1"], [new ApiError(422, "op", "Not a key.", { index: 1 }), needed]);
+  hold(w);
+  enter(w, "bad");
+  await w.flush();
+  await w.flush();
+  assert.deepEqual(log.fieldErrors.map((e) => e.path[4]), ["Key"]);
+  assert.deepEqual(valuesOf(calls), ["URL=https://new.example.test/,Key=bad", "URL=https://new.example.test/"]);
+  assert.equal(w.holding, true, "the program asked for the key of the new address, and the page asks again");
+});
+
+test("an address that needs its secret and was typed over meanwhile starts no hold of its own", async () => {
+  let open;
+  const gate = new Promise((r) => (open = r));
+  const { w, log } = rig(["s1"], [], {
+    api: async (rev, ops) => {
+      if (ops[0].value !== "https://old.example.test/") {
+        await gate;
+        throw new ApiError(409, "secret_needed", "Enter it again.", { index: 0, paths: [keyAt(0)] });
+      }
+      return { draft: { rev: "r1" } };
+    },
+  });
+  w.edit([setAt(urlAt(0), "https://new.example.test/")], { step: "s1" });
+  const one = w.flush();
+  await Promise.resolve();
+  w.edit([setAt(urlAt(0), "https://old.example.test/")], { step: "s1" }); // put back
+  open();
+  await one;
+  await w.flush();
+  assert.equal(w.holding, false);
+  assert.deepEqual(log.holds, []);
 });

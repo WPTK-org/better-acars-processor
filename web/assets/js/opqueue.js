@@ -8,6 +8,8 @@
 // The rules, each with a test in web/test/opqueue.test.mjs:
 //   order           ops are sent in the order they were made; a change to a setting is merged into an earlier change of
 //                   the same setting only when no other kind of op was queued in between
+//   the newest      each entry is numbered as it is made. An older change of a setting never goes out after a newer one: it
+//                   leaves what waits for "Apply again", and a refused request's other changes, as soon as one was made
 //   one at a time   a request starts when the one before it has been answered; its answer's draft is the next request's rev
 //   not answering   the program does not answer: nothing is dropped, the ops wait for "Apply again"
 //   conflict (rev)  the draft changed elsewhere: the page takes the new draft, the refused ops wait for "Apply again"
@@ -30,7 +32,8 @@
 //                   request; a request of a page that is closing never asks
 //   held            a change to where an object sends, while it keeps a secret, waits until the secret is entered again;
 //                   a hold belongs to its step (heldPaths), survives a redraw of the editor and a move of the step, is
-//                   dropped with its step (delete, revert, a draft that no longer has it) and stops no draft event
+//                   dropped with its step (delete, revert, a draft that no longer has it) and with the running config it was
+//                   made under, and stops no draft event. The secret never goes out without the change it was entered for
 
 import { ApiError } from "./api.js";
 import { becauseOf } from "./format.js";
@@ -39,6 +42,8 @@ export const FLUSH_MS = 400;
 
 const pathKey = (p) => JSON.stringify(p);
 const isValueOp = (op) => (op.op === "set" || op.op === "unset") && Array.isArray(op.path);
+// The ops that say what a setting is from now on, whatever was asked for before.
+const settles = (op) => isValueOp(op) || (op.op === "revert" && Array.isArray(op.path));
 const isStepPath = (op) => Array.isArray(op.path) && op.path[0] === "Steps" && typeof op.path[1] === "number";
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 
@@ -130,13 +135,14 @@ export function resolveBatch(entries, view) {
  */
 export function createWriter(d) {
   const timers = d.timers || { set: (f, ms) => setTimeout(f, ms), clear: (t) => clearTimeout(t) };
-  let pending = []; // [{ op, step }]
+  let pending = []; // [{ op, step, base, n (its number: a change made later has a higher one), secretFor? (releaseHold) }]
+  let made = 0;
   let chain = Promise.resolve(true);
   let timer = null;
   let busy = 0;
   let flying = []; // the entries of the request that is on its way: not in the draft until its answer is in
+  let handed = []; // batches taken from the queue whose request has not begun: behind another request, about to start, or behind the password dialog
   let refused = []; // entries that did not go out and can go out again
-  let handed = 0; // batches taken from the queue whose request has not begun: behind another request, or about to start
   let failure = null; // { title?, text, reapply? }
   const holds = new Map(); // step id ("" for none) -> { step, entries: Map(key -> entry), needed: Map(key -> path inside the step) }
 
@@ -164,6 +170,34 @@ export function createWriter(d) {
     changed();
   };
 
+  // ---------- Which change of a setting is the newest ----------
+
+  const heldEntries = () => [...holds.values()].flatMap((h) => [...h.entries.values()]);
+
+  /** Is `older` out of date because of `newer`: a later change of the same setting, or of the object it is in? */
+  function replaces(newer, older) {
+    if (newer.n <= older.n || (newer.step || "") !== (older.step || "") || !settles(newer.op) || !isValueOp(older.op)) return false;
+    const at = innerPath(newer.step, newer.op.path);
+    const inside = innerPath(older.step, older.op.path);
+    return at.length <= inside.length && at.every((k, i) => k === inside[i]);
+  }
+
+  const outdated = (e, among = []) => [...handed.flat(), ...pending, ...refused, ...heldEntries(), ...among].some((w) => replaces(w, e));
+
+  /** The entries that may still go out: none that a newer change replaces, and no secret without the change it was entered for. */
+  function current(entries) {
+    const left = entries.filter((e) => !outdated(e, entries));
+    return left.filter((e) => !e.secretFor || e.secretFor.every((x) => left.includes(x)));
+  }
+
+  /** What waits for "Apply again", with these entries added: the notice goes with the last of them. */
+  function keepRefused(entries = []) {
+    // An entry is in refused at most once (by identity): Apply again would send it twice.
+    const had = refused.length;
+    refused = current(refused.concat(entries.filter((e) => !refused.includes(e)))).sort((a, b) => a.n - b.n);
+    if (had && !refused.length && failure && failure.reapply) failure = null;
+  }
+
   function queue(entries, immediate) {
     for (const e of entries) {
       if (isValueOp(e.op)) {
@@ -180,6 +214,7 @@ export function createWriter(d) {
       }
       pending.push(e);
     }
+    keepRefused();
     timers.clear(timer);
     timer = timers.set(flush, immediate ? 0 : FLUSH_MS);
     changed();
@@ -190,7 +225,7 @@ export function createWriter(d) {
 
   // base: the running rev the form the person typed into was drawn from, when the page keeps a form that is older than its config.
   function entriesFor(ops, step, base = d.base ? d.base() : undefined) {
-    return ops.map((op) => ({ op, step: step && addressesStep(op) ? step : null, base }));
+    return ops.map((op) => ({ op, step: step && addressesStep(op) ? step : null, base, n: ++made }));
   }
 
   /** The words for entries that were made under another running config: nothing of them is sent. */
@@ -216,9 +251,10 @@ export function createWriter(d) {
   }
 
   function refuse(entries, f) {
-    // An entry is in refused at most once (by identity): Apply again would send it twice.
-    refused = refused.concat(entries.filter((e) => !refused.includes(e)));
-    setFailure({ ...f, reapply: true });
+    keepRefused(entries);
+    // Every one of them was typed over since: what is newer goes out by itself, and there is nothing to apply again.
+    if (entries.some((e) => refused.includes(e))) setFailure({ ...f, reapply: true });
+    else changed();
   }
 
   /** Changes that were dropped (a step that is gone, a running config that changed). Refused changes still wait: their notice keeps Apply again and says both. */
@@ -231,13 +267,20 @@ export function createWriter(d) {
   }
 
   /**
-   * What waits for "Apply again" and was made under another running config will never be sent: it is dropped now, and the
-   * page says which setting was not saved. A button left on screen would promise what the page will not do.
+   * What waits for "Apply again", or for a secret, and was made under another running config will never be sent: it is
+   * dropped now, and the page says which setting was not saved. A button left on screen would promise what the page will
+   * not do, and a secret asked for a change that is not sent would be saved without it.
    */
   function sweep() {
     const stale = refused.filter((e) => !fresh(e));
-    if (!stale.length) return false;
     refused = refused.filter(fresh);
+    for (const h of [...holds.values()]) {
+      const waiting = [...h.entries.values()];
+      if (waiting.every(fresh)) continue;
+      stale.push(...waiting);
+      drop(h);
+    }
+    if (!stale.length) return false;
     noteGone(staleWords(stale), refused.length > 0);
     return true;
   }
@@ -251,9 +294,9 @@ export function createWriter(d) {
     pending = [];
     // The batch is neither waiting nor on its way until its turn comes: it still counts as work, or the page would
     // be told in this moment that nothing of it is unsent.
-    handed++;
+    handed.push(entries);
     chain = chain.then(() => {
-      handed--;
+      handed = handed.filter((b) => b !== entries);
       return post(entries, o);
     });
     changed();
@@ -327,15 +370,13 @@ export function createWriter(d) {
   async function retry(entries, o, q, wrong) {
     // While the dialog is open the batch is still work that is on its way: its changes stay in their boxes, and the page
     // takes no draft from elsewhere under them.
-    handed++;
-    flying = entries;
+    handed.push(entries);
     changed();
     let password;
     try {
       password = await callAsync(d.confirm, { code: q.code, message: q.message, step: q.bad ? q.bad.step : null, path: q.path, wrong });
     } finally {
-      handed--;
-      flying = [];
+      handed = handed.filter((b) => b !== entries);
     }
     if (typeof password !== "string" || !password) return null;
     return post(entries, o, password, q);
@@ -343,12 +384,15 @@ export function createWriter(d) {
 
   /** An op the program refuses, shown under its setting; the other changes of the request go out again. */
   function refusal(text, entries, bad, path) {
-    if (path && bad) call(d.fieldError, bad.step, path, text, bad.op);
-    else setFailure({ text });
+    // A value that was typed over since is not in its box any more: nothing is said about it.
+    if (!outdated(bad)) {
+      if (path) call(d.fieldError, bad.step, path, text, bad.op);
+      else setFailure({ text });
+    }
     // The other changes of the request are not at fault: the ones that stand alone go out again.
-    const rest = entries.filter((e) => e !== bad && isValueOp(e.op));
-    if (rest.length && rest.length === entries.length - 1) queue(rest, true);
-    else if (entries.length > 1) refuse(entries.filter((e) => e !== bad), { text: d.say("othersNotSaved") });
+    const rest = current(entries.filter((e) => e !== bad));
+    if (rest.length && rest.every((e) => isValueOp(e.op))) queue(rest, true);
+    else if (rest.length) refuse(rest, { text: d.say("othersNotSaved") });
     else changed();
   }
 
@@ -454,13 +498,16 @@ export function createWriter(d) {
 
   function startHold(entries, paths, step) {
     const id = step || (entries.find((e) => e.step) || {}).step || null;
+    const waiting = current(entries);
+    if (!waiting.length) return; // each was typed over since: the newer change is asked about by itself
     let h = holds.get(stepKey(id));
     if (!h) {
       h = { step: id, entries: new Map(), needed: new Map() };
       holds.set(stepKey(id), h);
     }
-    entries.forEach((e, i) => h.entries.set(e.op.path ? keyOf(e.step || id, e.op.path) : "op" + i, e));
+    waiting.forEach((e, i) => h.entries.set(e.op.path ? keyOf(e.step || id, e.op.path) : "op" + i, e));
     for (const p of paths) h.needed.set(keyOf(id, p), innerPath(id, p));
+    keepRefused();
     call(d.hold, pathsOf(h), true, id);
     changed();
   }
@@ -488,9 +535,16 @@ export function createWriter(d) {
     for (const h of [...holds.values()]) if (h.step && indexOf(h.step) < 0) drop(h);
   }
 
+  /** All of a held change goes, or none of it: a secret entered for a new address is never saved beside the old one. */
   function releaseHold(h) {
     const entries = [...h.entries.values()];
     drop(h);
+    if (!entries.every(fresh)) {
+      noteGone(staleWords(entries));
+      return;
+    }
+    const secrets = [...h.needed.keys()].map((k) => h.entries.get(k));
+    for (const e of secrets) e.secretFor = entries.filter((x) => !secrets.includes(x));
     queue(entries, true);
   }
 
@@ -516,6 +570,8 @@ export function createWriter(d) {
       if (f.sendsto) {
         if (!f.moved) drop(h);
         else h.entries.set(key, entry);
+        keepRefused();
+        changed();
         if (!holds.has(stepKey(step))) return edit(ops, { step, base: o.base });
         return true;
       }
@@ -599,7 +655,7 @@ export function createWriter(d) {
      * the page shows them in the boxes again after it draws the step.
      */
     unsent(step) {
-      const entries = [...flying, ...pending, ...refused, ...[...holds.values()].flatMap((h) => [...h.entries.values()])].filter((e) => e.step === step && e.op.op === "set" && fresh(e));
+      const entries = [...flying, ...handed.flat(), ...pending, ...refused, ...heldEntries()].filter((e) => e.step === step && e.op.op === "set" && fresh(e));
       return resolveBatch(entries, d.view()).ops;
     },
     /** The ids of the steps that wait for a secret. */
@@ -629,11 +685,11 @@ export function createWriter(d) {
       return holds.size > 0;
     },
     get held() {
-      return [...holds.values()].flatMap((h) => [...h.entries.values()].map((e) => e.op));
+      return heldEntries().map((e) => e.op);
     },
     /** True while a request is on its way or waiting: the page does not take a draft from elsewhere. A hold does not count. */
     get working() {
-      return busy > 0 || pending.length > 0 || handed > 0;
+      return busy > 0 || pending.length > 0 || handed.length > 0;
     },
   };
 }
