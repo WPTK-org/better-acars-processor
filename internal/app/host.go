@@ -360,9 +360,9 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 	h.jobs.parent = parent
 	h.jobs.mu.Unlock()
 	h.publishStatus()
-	// A crash may have left probe files of the write check in the config folder;
-	// a probe that is being made now is younger than probeStale and stays.
-	sweepProbes(dir, probeStale)
+	// A crash may have left files of the write check, or of a write, in the config
+	// folder; one that is being made now is younger than leftoverStale and stays.
+	sweepLeftovers(dir, leftoverStale)
 	loaded, warnings, err := config.Parse(data, dir, config.Options{Name: name})
 	adjustLoaded(&loaded, err == nil && core.DryRun)
 	config.Commit(loaded)

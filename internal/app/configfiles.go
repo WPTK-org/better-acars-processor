@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 
@@ -266,20 +267,37 @@ func (h *Host) watchDraft() {
 // digits CreateTemp puts in place of the star.
 var probeName = regexp.MustCompile(`^` + regexp.QuoteMeta(config.ProbePrefix) + `[0-9]+$`)
 
-// probeStale is how old a probe file is before another probe takes it away: a
-// probe lasts a moment, so a file that is older was left by a crash.
-const probeStale = time.Minute
+// writeName is the name of the file that core.Prepare writes beside the one it is
+// to replace, whose name is the first group.
+var writeName = regexp.MustCompile(`^\.(.+)\.[0-9]+\.tmp$`)
 
-// sweepProbes removes the probe files a crash left in the config folder: regular
-// files only, named exactly as a probe names them, and untouched for olderThan.
+// leftover tells the name of a file that lasts a moment: a probe's, or that of a
+// write of one of the program's own files, which holds what that file does.
+func leftover(name string) bool {
+	if probeName.MatchString(name) {
+		return true
+	}
+	m := writeName.FindStringSubmatch(name)
+	return m != nil && slices.Contains([]string{
+		filepath.Base(core.ConfigFilePath), filepath.Base(configSibling(core.ConfigFilePath, "draft")),
+		filepath.Base(configSibling(core.ConfigFilePath, "previous")), authFileName, setupCodeFileName, core.SignInFile,
+	}, m[1])
+}
+
+// leftoverStale is how old such a file is before it is taken away: one that is
+// older was left by a crash or a power cut.
+const leftoverStale = time.Minute
+
+// sweepLeftovers removes what a crash left in the config folder: regular files
+// only, named exactly as leftover knows them, and untouched for olderThan.
 // Nothing in a folder below it, nothing else, and no link is followed.
-func sweepProbes(dir string, olderThan time.Duration) {
+func sweepLeftovers(dir string, olderThan time.Duration) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
 	for _, entry := range entries {
-		if !probeName.MatchString(entry.Name()) {
+		if !leftover(entry.Name()) {
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())
@@ -292,7 +310,7 @@ func sweepProbes(dir string, olderThan time.Duration) {
 // writeProbe makes and removes a file in dir, to see whether the folder can be
 // written. It first takes away what an earlier probe left. A test replaces it.
 var writeProbe = func(dir string) error {
-	sweepProbes(dir, probeStale)
+	sweepLeftovers(dir, leftoverStale)
 	f, err := os.CreateTemp(dir, config.ProbePrefix+"*")
 	if err != nil {
 		return err

@@ -110,15 +110,19 @@ func TestFolderWarning(t *testing.T) {
 	}
 }
 
-// Probe files that a crash left are taken away: only regular files named as a probe
-// names them, in the config folder only, and by the probe only when they are old.
+// Files that a crash left are taken away: only regular files named as a probe, or
+// the write of one of the program's own files, names them, in the config folder
+// only, and by the probe only when they are old.
 func TestStaleProbeFilesAreSwept(t *testing.T) {
+	old := time.Now().Add(-time.Hour)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
+	was := core.ConfigFilePath
+	t.Cleanup(func() { core.ConfigFilePath = was })
+	core.ConfigFilePath = path
 	if err := os.WriteFile(path, []byte("Steps: []\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	old := time.Now().Add(-time.Hour)
 	file := func(parent, name string, age time.Time) string {
 		p := filepath.Join(parent, name)
 		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
@@ -129,9 +133,17 @@ func TestStaleProbeFilesAreSwept(t *testing.T) {
 		}
 		return p
 	}
-	stale := file(dir, ".bap-probe-123456", old)
-	fresh := file(dir, ".bap-probe-654321", time.Now())
+	stale := []string{file(dir, ".bap-probe-123456", old)}
+	fresh := []string{file(dir, ".bap-probe-654321", time.Now()), file(dir, ".config.yaml.6.tmp", time.Now())}
+	// What a write that was cut short leaves holds the secrets of the file it was
+	// to replace.
+	for _, name := range []string{"config.yaml", "config.draft.yaml", "config.previous.yaml", "auth.json", "setup-code.txt", core.SignInFile} {
+		stale = append(stale, file(dir, "."+name+".4242.tmp", old))
+	}
 	notAProbe := []string{file(dir, ".bap-probe-abc", old), file(dir, ".bap-probe-", old), file(dir, "bap-probe-12", old), file(dir, ".bap-probe-12.txt", old)}
+	for _, name := range []string{".config.yaml.abc.tmp", ".config.yaml.tmp", "config.yaml.12.tmp", ".config.yaml.12.tmp.txt", ".other.yaml.12.tmp"} {
+		notAProbe = append(notAProbe, file(dir, name, old))
+	}
 	if err := os.Mkdir(filepath.Join(dir, ".bap-probe-999"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -149,10 +161,12 @@ func TestStaleProbeFilesAreSwept(t *testing.T) {
 	if reason := app.ConfigBlock(path); reason != "" {
 		t.Fatalf("reason %q", reason)
 	}
-	if exists(stale) {
-		t.Error("the old probe file is still there")
+	for _, p := range stale {
+		if exists(p) {
+			t.Errorf("%s is still there", p)
+		}
 	}
-	for _, p := range append(notAProbe, fresh, below, outside, filepath.Join(dir, ".bap-probe-999")) {
+	for _, p := range append(append(notAProbe, fresh...), below, outside, path, filepath.Join(dir, ".bap-probe-999")) {
 		if !exists(p) {
 			t.Errorf("%s was removed", p)
 		}
@@ -161,11 +175,13 @@ func TestStaleProbeFilesAreSwept(t *testing.T) {
 		t.Error("a link was removed")
 	}
 	// At start every probe file goes, whatever its age, and still nothing else.
-	app.SweepProbes(dir, 0)
-	if exists(fresh) {
-		t.Error("a probe file is left at start")
+	app.SweepLeftovers(dir, 0)
+	for _, p := range fresh {
+		if exists(p) {
+			t.Errorf("%s is left at start", p)
+		}
 	}
-	for _, p := range append(notAProbe, below, outside) {
+	for _, p := range append(notAProbe, below, outside, path) {
 		if !exists(p) {
 			t.Errorf("%s was removed at start", p)
 		}
