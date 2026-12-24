@@ -72,12 +72,28 @@ func killSwitchOn() bool {
 	return core.Exists(path)
 }
 
-// outOfReach is, for one receiver of one step, whether its last send could not
-// be made.
+// outOfReach is where the store keeps the outage of one receiver of one step.
 type outOfReach struct {
 	step     int
 	receiver string
 }
+
+// outage is that a receiver could not be reached. It ends when a send works or
+// the service answers.
+type outage struct {
+	// Until when it is left alone, if its last try was a slow one.
+	until time.Time
+	why   error
+}
+
+const (
+	// A try that fails after longer than this has held up the messages behind it.
+	// It goes by the clock and not by the error, as a host that is switched off
+	// answers with "no route" after three seconds, which is no time limit.
+	slowTry = time.Second
+	// How long a receiver is left alone after one.
+	leftAlone = time.Minute
+)
 
 // errLeftOut is what a receiver's Send returns for a message that is not for
 // it. That is no failure, and nothing was sent.
@@ -115,14 +131,17 @@ func SendTo(s *core.Store, a core.Receiver, d core.Delivery) error {
 		repeatable = true
 	}
 	// The receivers are called one after another, often by a single worker. One
-	// that is down is waited for once, not for every message: until a send gets
-	// through again, each message has one try. A delayed receiver has a queue of
-	// its own, with nothing behind it to hold up.
+	// that is down is waited for once, not for every message: until it is back,
+	// each message has one try, and after a slow one none for a while. A delayed
+	// receiver has a queue of its own, with nothing behind it to hold up.
 	delayed := d.Stop != nil
-	out := core.Keep(s, outOfReach{d.Step, a.Name()}, func() *atomic.Bool { return new(atomic.Bool) })
+	out := core.Keep(s, outOfReach{d.Step, a.Name()}, func() *atomic.Pointer[outage] { return new(atomic.Pointer[outage]) })
 	var postID string
+	// Of the last try. It is not made when the receiver is left alone.
+	var tried bool
+	var took time.Duration
 	result := core.ResultSent
-	err := core.SendWithRetry(repeatable, out.Load() && !delayed, d.Stop, func() (err error) {
+	err := core.SendWithRetry(repeatable, out.Load() != nil && !delayed, d.Stop, func() (err error) {
 		// Here, so that it also stops a retry and a send that was held back.
 		if a.IsPublic() && killSwitchOn() {
 			result = core.ResultKilled
@@ -131,6 +150,13 @@ func SendTo(s *core.Store, a core.Receiver, d core.Delivery) error {
 			return nil
 		}
 		began := time.Now()
+		if o := out.Load(); o != nil && !delayed && began.Before(o.until) {
+			tried = false
+			// Without the cause in it, which would be waited for and tried again.
+			err := fmt.Errorf("not tried, left alone for a minute after a try that took long to fail: %s", o.why)
+			d.Ref.AddTry(core.TryOf(began, 0, err))
+			return &core.PendingError{Err: err}
+		}
 		d.Ref.TakeStatus()
 		// A panic in the receiver leaves the try open: it is closed as failed, and
 		// not retried, so that the trace can settle. The panic goes on, with its
@@ -144,6 +170,7 @@ func SendTo(s *core.Store, a core.Receiver, d core.Delivery) error {
 		}()
 		postID, err = a.Send(s, d)
 		returned = true
+		tried, took = true, time.Since(began)
 		if errors.Is(err, errLeftOut) {
 			result = core.ResultSkipped
 			return nil
@@ -152,8 +179,18 @@ func SendTo(s *core.Store, a core.Receiver, d core.Delivery) error {
 		return err
 	})
 	var pending *core.PendingError
-	if errors.As(err, &pending) || result == core.ResultSent {
-		out.Store(pending != nil)
+	var status *core.StatusError
+	errors.As(err, &pending)
+	answered := errors.As(err, &status)
+	switch slow := took > slowTry && !answered; {
+	case !tried, result != core.ResultSent:
+		// Not tried, which says nothing about the receiver.
+	case err == nil, answered && pending == nil:
+		out.Store(nil)
+	case slow:
+		out.Store(&outage{until: time.Now().Add(leftAlone), why: err})
+	case pending != nil:
+		out.Store(&outage{why: err})
 	}
 	// Counted here, so that a send that was held back counts too.
 	switch {
