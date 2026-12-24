@@ -2,22 +2,32 @@
 acars-processor
 better-acars-processor
 better-acars-processor.exe
-config.yaml
+better-acars-processor.log*
 __debug*
 .DS_Store
 .vscode/launch.json
 messages.db*
-heap*
-profile*
+/messages.jsonl
+/heap*
+/profile*
 dist/
-!examples/config.yaml
-!/testdata/gui/config.yaml
 decoder/node_modules/
+
+# The folder the Compose example keeps its config in.
+/examples/config/
+# The config and what the program keeps beside it: secrets and messages.
+config.yaml
+!/examples/config.yaml
+!/testdata/gui/config.yaml
+*.draft.yaml
+*.previous.yaml
 setup-code.txt
 auth.json
-# Sign-ins and the web server's logins: secrets.
 signin.json*
-.signin.json.*.tmp
+recording/
+!/testdata/gui/recording/
+# What a write that was cut off leaves of one of them.
+.*.tmp
 
 # Python writes these when the browser check runs.
 __pycache__/

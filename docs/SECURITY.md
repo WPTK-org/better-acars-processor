@@ -21,7 +21,8 @@ The config file can hold secrets: Discord webhook URLs, Mastodon access tokens,
 New Relic keys and ADS-B Exchange API keys. Anyone with a webhook URL can post
 as that webhook.
 
-- Keep `config.yaml` out of version control (it is in `.gitignore`).
+- Keep `config.yaml`, and the draft, the previous config and the recording beside
+  it, out of version control (they are in `.gitignore`).
 - Config values can be filled from environment variables with `${VAR}`, so
   secrets can stay out of the file. Substitution happens on the whole file
   before it is parsed, so quote your values.

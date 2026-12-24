@@ -272,6 +272,19 @@ All notable changes to this project are recorded here. The format follows
   sends over HTTP.
 - `-replay` printed "lines read: 0" when `WaitForLongestSeconds` was set, because
   it never flushed the longest-copy hold. It does now.
+- The first steps in the README and in the Compose example did not make the
+  `config` folder. On Linux, Docker then made it for root, the program started on
+  an empty config, and the interface refused the first password. Now they make it,
+  and the example does not start on Linux while it is missing. The example needs
+  Compose 2 or newer. [docs/install.md](install.md#the-compose-example) says what
+  to do with a folder that Docker made.
+- `docker compose up -d --build` in a clone stopped with "permission denied" once
+  the program had written beside its config, and with `sudo` it copied the config
+  and the recording into the build cache. The build now leaves out `examples` and
+  the program's own files.
+- Git did not ignore `config.draft.yaml`, `config.previous.yaml`, the `recording`
+  folder, the log and `messages.jsonl` in a clone, so `git add -A` took them. It
+  does now.
 - A login with the old password that was sent while the password was being
   changed kept its session after the change.
 - A request whose body never came was held for ever. The web server now gives a
