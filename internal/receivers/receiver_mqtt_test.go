@@ -54,6 +54,28 @@ func TestMQTTReceiver(t *testing.T) {
 	}
 }
 
+// With QoS 2 a send ends once the broker has said that it has the message, and
+// that it has let go of its number.
+func TestMQTTExactlyOnce(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	b := testutil.NewFakeBroker(t)
+	state := core.NewStore()
+	t.Cleanup(state.Close)
+	m := receivers.MQTTReceiver{Broker: b.Address, TopicPrefix: "test", QoS: 2}
+	for range 2 {
+		if err := testutil.Send(m, state, testutil.ReceivedMessage()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.Next(t, "test/status")
+	for range 2 {
+		if message := b.Next(t, "test/message"); message.QoS != 2 || !json.Valid(message.Payload) {
+			t.Errorf("QoS %d: %s", message.QoS, message.Payload)
+		}
+		testutil.Soon(t, b.Released, "the end of a send")
+	}
+}
+
 // The entity is announced on connecting, and again when Home Assistant starts.
 func TestMQTTHomeAssistant(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})

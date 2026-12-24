@@ -2,12 +2,14 @@ package annotators_test
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
@@ -195,11 +197,9 @@ func TestBaseURLWithAQuery(t *testing.T) {
 }
 
 // A service that fails or hangs is left alone for a while, so that it does not
-// hold up every message.
+// hold up every message, and asked again after that. The messages name different
+// aircraft and airports, so no answer comes from what is kept.
 func TestBrokenServicesAreBackedOff(t *testing.T) {
-	short := core.HTTPClient.Timeout
-	t.Cleanup(func() { core.HTTPClient.Timeout = short })
-	core.HTTPClient.Timeout = 200 * time.Millisecond
 	exchange := annotators.Adsbapiv2
 	t.Cleanup(func() { annotators.Adsbapiv2 = exchange })
 	for failure, respond := range map[string]func(http.ResponseWriter, *http.Request){
@@ -220,19 +220,44 @@ func TestBrokenServicesAreBackedOff(t *testing.T) {
 				annotators.Adsbapiv2 = u + "/v2/%s"
 				return annotators.ADSBExchangeAnnotator{APIKey: "made-up"}
 			},
+			"adsbdb": func(u string) core.Annotator { return annotators.ADSBdbAnnotator{Enabled: true, URL: u} },
+			"Airframes": func(u string) core.Annotator {
+				return annotators.AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: u}
+			},
+			"weather": func(u string) core.Annotator { return annotators.WeatherAnnotator{Enabled: true, URL: u} },
 		} {
-			f := testutil.NewFakeServer(t)
-			f.Respond = respond
-			a, s := annotator(f.URL), core.NewStore()
-			if _, err := a.Annotate(s, testutil.ReceivedMessage()); err == nil {
-				t.Errorf("%s, %s: the first failure was not reported", name, failure)
-			}
-			if _, err := a.Annotate(s, testutil.ReceivedMessage()); err != nil {
-				t.Errorf("%s, %s: skipping it is not an error: %v", name, failure, err)
-			}
-			if got := len(f.All()); got != 1 {
-				t.Errorf("%s, %s: %d requests, want 1", name, failure, got)
-			}
+			t.Run(name+", "+failure, func(t *testing.T) {
+				testutil.Bubble(t, func(t *testing.T) {
+					testutil.UseConfig(t, config.Config{})
+					f := testutil.NewBubbleServer(t)
+					f.Respond = respond
+					a, s := annotator(f.URL), core.NewStore()
+					defer s.Close()
+					airports := []string{"KJFK", "KBOS", "KMIA", "KATL", "KORD"}
+					ask := func(n int) error {
+						_, err := a.Annotate(s, core.APMessage{
+							core.ACARSProcessorPrefix + "TailCode":           fmt.Sprintf("N0000%d", n),
+							core.ACARSProcessorPrefix + "DestinationAirport": airports[n],
+						})
+						return err
+					}
+					if err := ask(0); err == nil {
+						t.Error("the first failure was not reported")
+					}
+					for n := 1; n < 4; n++ {
+						if err := ask(n); err != nil {
+							t.Errorf("skipping it is not an error: %v", err)
+						}
+					}
+					if got := len(f.All()); got != 1 {
+						t.Errorf("%d requests for 4 messages, want 1", got)
+					}
+					time.Sleep(24 * time.Hour)
+					if err := ask(4); err == nil || len(f.All()) != 2 {
+						t.Errorf("a day later: %v, %d requests in all, want 2", err, len(f.All()))
+					}
+				})
+			})
 		}
 	}
 }
