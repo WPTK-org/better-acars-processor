@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -239,10 +240,34 @@ func TestConfineValuesThatRunTogether(t *testing.T) {
 			if !errors.As(err, &bad) {
 				t.Fatalf("error %T: %v", err, err)
 			}
+			// With the password it is not, and what the file would be read as counts.
+			_, err = config.ApplyOpsConfirmed([]byte(running), nil, nil, ops(t, text), t.TempDir(), true)
+			var refused *config.OpError
+			if !errors.As(err, &refused) || !strings.Contains(refused.Message, "runs on into other text") {
+				t.Fatalf("with the password: error %T: %v", err, err)
+			}
 		})
 	}
 	// A } in a value is fine.
 	if err := opsIn(t, t.TempDir(), running, `[{"op":"set","path":["Steps",1,"Send","Discord","URL"],"value":"a}b"}]`); err != nil {
 		t.Errorf("%v", err)
+	}
+}
+
+// A file whose variable holds more than one value reads otherwise than it is written
+// already, and is still edited.
+func TestFileThatReadsAnotherWayIsEdited(t *testing.T) {
+	t.Setenv("BAP_TEST_LABELS", "[H1, 5Z]")
+	const running = "ACARSProcessorSettings:\n  LogLevel: info\nSteps:\n  - Filter:\n      Builtin:\n        Labels: ${BAP_TEST_LABELS}\n"
+	got := edit(t, running, "", nil, quieter)
+	if want := strings.Replace(running, "info", "debug", 1); string(got.Data) != want {
+		t.Errorf("got\n%s", got.Data)
+	}
+	c, _, err := load(t, string(got.Data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if labels := c.Steps[0].Filter.Builtin.Labels; !slices.Equal(labels, []string{"H1", "5Z"}) {
+		t.Errorf("the program is given %q", labels)
 	}
 }

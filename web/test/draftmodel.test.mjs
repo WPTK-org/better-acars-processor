@@ -98,7 +98,10 @@ test("a draft that does not decode is draftunparsed, with the check lines", () =
 });
 
 test("a draft file the program will not use is unusable, found from the status warning", () => {
-  const warning = "the draft is too large, so it is not used and no change is made to it: discard it to start again";
+  // The sentence is the program's own, from its code.
+  const code = readFileSync(new URL("../../internal/app/configfiles.go", import.meta.url), "utf8");
+  const [, end] = /draftWarning\(\) string \{[^}]*return reason \+ "([^"]+)"/.exec(code);
+  const warning = "the draft file is larger than 1 MiB" + end;
   const m = barState({ state: storeState(statusOf({ warnings: [warning] })), config: configOf(null) });
   assert.equal(m.state, "unusable");
   assert.equal(m.off.discard, "");

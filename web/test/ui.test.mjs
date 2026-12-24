@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { accessibleName, installFakeDom, visibleText } from "./fakedom.mjs";
-import { h, removeKeepingFocus, rowButton } from "../assets/js/ui/core.js";
+import { accessibleName, installDom, visibleText } from "./dom.mjs";
+import { h, pager, removeKeepingFocus, rowButton, selectRow, table } from "../assets/js/ui/core.js";
 import { STRIP_LINES, messageHead, outcomeMark, setStepTables, stepTablesNow, strip, stripText, trace, traces } from "../assets/js/ui/message.js";
 import { conditionItems, pickerSearchText, stepList, yamlDiff } from "../assets/js/ui/steps.js";
 import { sameTables, stepTables, stepsView } from "../assets/js/model.js";
 import { readFileSync } from "node:fs";
 
-installFakeDom();
+installDom("http://127.0.0.1:15580/");
 
 test("the name of a row's first cell starts with what the cell shows, and carries the extra words after it", () => {
   const b = rowButton(h("time", null, "13:14:19 UTC"), "N00001, XX0001, sent");
@@ -24,7 +24,7 @@ test("a row button without extra words is just its content", () => {
 });
 
 const lines = (n) => Array.from({ length: n }, (_, i) => "LINE " + (i + 1)).join("\n");
-const hasMore = (wrap) => wrap.children.some((c) => c.tagName === "button");
+const hasMore = (wrap) => wrap.querySelector("button") !== null;
 
 test("trailing blank lines are not lines", () => {
   assert.equal(stripText("A\nB\n\n\n"), "A\nB");
@@ -47,7 +47,7 @@ test("a message of exactly the strip's lines has none, one more line has one tha
 
 test("the strip's clamp reaches the stylesheet from one place", () => {
   const pre = strip({ text: lines(2) }).children[0];
-  assert.equal(pre.getAttribute("style:--strip-lines"), String(STRIP_LINES));
+  assert.equal(pre.style.getPropertyValue("--strip-lines"), String(STRIP_LINES));
 });
 
 test("a message of only blank lines says there is no text", () => {
@@ -56,27 +56,36 @@ test("a message of only blank lines says there is no text", () => {
 });
 
 test("dismissing a notice moves focus to the fallback when focus was inside it, and leaves it alone otherwise", () => {
-  const log = [];
-  const box = (inside) => ({ contains: (x) => x === inside, remove: () => log.push("remove") });
-  const button = { name: "dismiss" };
-  const search = { focus: () => log.push("focus") };
-  globalThis.document.activeElement = button;
-  removeKeepingFocus(box(button), search);
-  assert.deepEqual(log, ["remove", "focus"]);
-  log.length = 0;
-  globalThis.document.activeElement = { name: "elsewhere" };
-  removeKeepingFocus(box(button), search);
-  assert.deepEqual(log, ["remove"]);
+  const search = h("input");
+  const shown = () => {
+    const button = h("button", null, "Dismiss");
+    const box = h("div", null, button);
+    document.body.replaceChildren(search, box);
+    return { button, box };
+  };
+  let n = shown();
+  n.button.focus();
+  removeKeepingFocus(n.box, search);
+  assert.equal(n.box.isConnected, false);
+  assert.equal(document.activeElement, search);
+  n = shown();
+  removeKeepingFocus(n.box, search);
+  assert.equal(n.box.isConnected, false);
+  assert.equal(document.activeElement, document.body, "the focus was somewhere else");
   // no fallback (the page has no list yet): nothing to focus, and no crash
-  globalThis.document.activeElement = button;
-  removeKeepingFocus(box(button), null);
+  n = shown();
+  n.button.focus();
+  removeKeepingFocus(n.box, null);
+  assert.equal(n.box.isConnected, false);
 });
 
 test("stripText is linear on a long text with many runs of spaces", () => {
-  const long = "a" + " b".repeat(50000) + " ".repeat(50000) + "x" + " ".repeat(50000);
+  // So long that a search that starts again at each space takes most of a minute, on any machine; this takes milliseconds.
+  const n = 200000;
+  const long = "a" + " b".repeat(n) + " ".repeat(n) + "x" + " ".repeat(n);
   const t0 = Date.now();
-  assert.equal(stripText(long).length, 1 + 100000 + 50000 + 1);
-  assert.ok(Date.now() - t0 < 500);
+  assert.equal(stripText(long).length, 1 + 2 * n + n + 1);
+  assert.ok(Date.now() - t0 < 10000);
 });
 
 // ---------- Round 2 ----------
@@ -126,8 +135,8 @@ test("a step that waits for a secret says so in its row, and a step that does no
 
 test("the YAML diff marks the running lines that went and the draft lines that came, for a screen reader too", () => {
   const pre = yamlDiff("Send:\n  Webhook:\n    URL: a\n    Method: GET", "Send:\n  Webhook:\n    URL: b\n    Method: GET");
-  const dels = pre.children.filter((c) => c.tagName === "del");
-  const inss = pre.children.filter((c) => c.tagName === "ins");
+  const dels = pre.querySelectorAll("del");
+  const inss = pre.querySelectorAll("ins");
   assert.equal(dels.length, 1);
   assert.equal(inss.length, 1);
   assert.equal(accessibleName(dels[0]), "Running:     URL: a\n");
@@ -218,8 +227,8 @@ test("a button whose action ends while the group is on is on again", async () =>
 });
 
 /** The icons an element draws, by name, and whether any element in it is of class cls. */
-const marksOf = (el) => (el.nodeType === 1 ? [...(el.tagName === "use" ? [el.getAttribute("href").split("#i-")[1]] : []), ...el.children.flatMap(marksOf)] : []);
-const hasClass = (el, cls) => el.nodeType === 1 && (el.className.split(/\s+/).includes(cls) || el.children.some((c) => hasClass(c, cls)));
+const marksOf = (el) => el.querySelectorAll("use").map((u) => u.getAttribute("href").split("#i-")[1]);
+const hasClass = (el, cls) => el.classList.contains(cls) || el.querySelector("." + cls) !== null;
 
 test("a connecting source is drawn with the neutral mark and never as down, on the Settings line and the top bar", async () => {
   const { sourceState } = await import("../assets/js/ui/settings.js");
@@ -280,4 +289,91 @@ test("the condition picker finds the distance conditions by the word a person ty
   // The four sit in a group named for what they test, not "Position".
   const groups = conditionItems(schema, labels, []);
   assert.deepEqual(groups.filter((g) => g.items.some((it) => it.key === "AboveDistanceNm")).map((g) => g.group), ["Distance"]);
+});
+
+// ---------- Lists ----------
+
+/** Draws list with a pager into the page, as the pages do, and tells what is shown. */
+function paged(size, list, sel = -1) {
+  const p = pager(size);
+  const host = h("div");
+  document.body.replaceChildren(host);
+  const draw = (rows, top, foot) => host.replaceChildren(top, table({ columns: [{ key: "n", label: "Number" }], rows: rows.map((n) => ({ id: "r" + n, cells: { n: String(n) } })) }), foot);
+  const button = (words) => host.querySelectorAll(".a-more button").find((b) => b.textContent === words);
+  return {
+    render: (l, i = -1) => p.render(l, i, draw),
+    reset: () => p.reset(),
+    first: p.render(list, sel, draw),
+    shown: () => host.querySelectorAll("tbody > tr").map((tr) => tr.dataset.id.slice(1)).join(" "),
+    says: () => host.querySelectorAll(".a-more p").map((x) => x.textContent).join(" "),
+    press: (words) => {
+      const b = button(words);
+      assert.ok(b, words + " is there");
+      b.focus();
+      b.click();
+      return document.activeElement.closest("tr")?.dataset.id;
+    },
+    buttons: () => host.querySelectorAll(".a-more button").map((b) => b.textContent),
+  };
+}
+const numbers = (n) => Array.from({ length: n }, (_, i) => i + 1);
+
+test("a long list grows a page at a time, and the focus goes to the first row that is new", () => {
+  const p = paged(3, numbers(8));
+  assert.equal(p.shown(), "1 2 3");
+  assert.equal(p.says(), "3 of 8 shown");
+  assert.equal(p.press("Show 3 more"), "r4");
+  assert.equal(p.shown(), "1 2 3 4 5 6");
+  assert.equal(p.press("Show 2 more"), "r7");
+  assert.equal(p.shown(), "1 2 3 4 5 6 7 8");
+  assert.deepEqual([p.says(), p.buttons()], ["", []]);
+});
+
+test("a list opens on the page of the selected row, grows both ways, and goes back to its top", () => {
+  const p = paged(3, numbers(8), 4);
+  assert.equal(p.shown(), "4 5 6");
+  assert.equal(p.says(), "4 to 6 of 8 shown");
+  assert.equal(p.press("Show 3 earlier"), "r1");
+  assert.equal(p.shown(), "1 2 3 4 5 6");
+  // A row that is shown already moves nothing.
+  p.render(numbers(8), 5);
+  assert.equal(p.shown(), "1 2 3 4 5 6");
+  p.render(numbers(8), 7);
+  assert.equal(p.shown(), "7 8");
+  p.reset();
+  p.render(numbers(8));
+  assert.equal(p.shown(), "1 2 3");
+  // A filter left fewer than where the window stood.
+  p.render(numbers(8), 7);
+  p.render(numbers(2));
+  assert.equal(p.shown(), "1 2");
+  assert.deepEqual([p.says(), p.buttons()], ["", []]);
+});
+
+test("a table keeps its roles when it is drawn as cards, and a row opens from its button and from anywhere in it, once", () => {
+  const link = h("a", { href: "#x" }, "a link");
+  const t = table({ caption: "Made up", columns: [{ key: "a", label: "A" }, { key: "b", label: "B", num: true }], rows: [{ id: "m1", cells: { a: "one", b: "1" } }, { id: "m2", selected: true, cells: { a: "two", b: link } }] });
+  document.body.replaceChildren(t);
+  const roles = (selector) => [...new Set(t.querySelectorAll(selector).map((e) => e.getAttribute("role")))];
+  assert.equal(t.getAttribute("role"), "table");
+  assert.deepEqual([roles("thead, tbody"), roles("tr"), roles("th"), roles("td")], [["rowgroup"], ["row"], ["columnheader"], ["cell"]]);
+  assert.deepEqual(t.querySelectorAll("tbody td[data-col=b]").map((td) => [td.getAttribute("data-label"), td.className]), [["B", "num"], ["B", "num"]]);
+  const opened = [];
+  t.addEventListener("bap:open-row", (e) => opened.push(e.detail.id));
+  t.querySelector("tr[data-id=m1] button").click();
+  assert.deepEqual(opened.splice(0), ["m1"]);
+  t.querySelector("tr[data-id=m2] td[data-col=chev]").click();
+  assert.deepEqual(opened.splice(0), ["m2"]);
+  link.click();
+  assert.deepEqual(opened, [], "a link in a row does what it says");
+});
+
+test("one row is the current one, also when it is not in the table", () => {
+  const t = table({ columns: [{ key: "a", label: "A" }], rows: [1, 2, 3].map((n) => ({ id: n, selected: n === 1, cells: { a: "x" } })) });
+  const current = () => t.querySelectorAll("tr[aria-current=true]").map((tr) => tr.dataset.id);
+  assert.deepEqual(current(), ["1"]);
+  assert.equal(selectRow(t, 3).dataset.id, "3");
+  assert.deepEqual(current(), ["3"]);
+  assert.equal(selectRow(t, "gone"), null);
+  assert.deepEqual(current(), []);
 });

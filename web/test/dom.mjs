@@ -61,24 +61,30 @@ function matchChain(e, chain, i = chain.length - 1) {
 class Target {
   #on = {};
   addEventListener(type, fn, o) {
-    (this.#on[type] ||= []).push({ fn, once: !!(o && o.once) });
+    (this.#on[type] ||= []).push({ fn, once: !!(o && o.once), capture: o === true || !!(o && o.capture) });
   }
   removeEventListener(type, fn) {
     this.#on[type] = (this.#on[type] || []).filter((x) => x.fn !== fn);
   }
-  /** Tells the listeners here, then (for an event that bubbles) those of the parents, the document and the window. */
+  /** Tells those of the window, the document and the parents that asked to hear first, then the listeners here, then (for an event that bubbles) the others. */
   dispatchEvent(ev) {
     let stopped = false;
     const put = (k, value) => Object.defineProperty(ev, k, { value, configurable: true });
     put("target", this);
     ev.stopPropagation = ev.stopImmediatePropagation = () => (stopped = true);
-    for (let at = this; at && !stopped; at = ev.bubbles ? at.eventParent : null) {
+    const tell = (at, which) => {
+      if (stopped) return;
       put("currentTarget", at);
-      for (const x of [...(at.#on[ev.type] || [])]) {
+      for (const x of (at.#on[ev.type] || []).filter(which)) {
         if (x.once) at.removeEventListener(ev.type, x.fn);
         x.fn.call(at, ev);
       }
-    }
+    };
+    const above = [];
+    for (let at = this.eventParent; at; at = at.eventParent) above.push(at);
+    for (const at of [...above].reverse()) tell(at, (x) => x.capture);
+    tell(this, () => true);
+    if (ev.bubbles) for (const at of above) tell(at, (x) => !x.capture);
     return true;
   }
 }
@@ -100,7 +106,8 @@ class Element extends Target {
   parentNode = null;
   selectedIndex = 0;
   #checked;
-  style = { setProperty() {}, removeProperty() {} };
+  #styles = new Map();
+  style = { setProperty: (k, v) => this.#styles.set(k, String(v)), removeProperty: (k) => this.#styles.delete(k), getPropertyValue: (k) => this.#styles.get(k) ?? "" };
   #attrs = new Map();
   #value;
   constructor(tag, doc) {
@@ -138,6 +145,9 @@ class Element extends Target {
   }
   removeAttribute(k) {
     this.#attrs.delete(k);
+  }
+  getAttributeNames() {
+    return [...this.#attrs.keys()];
   }
   toggleAttribute(k, on = !this.#attrs.has(k)) {
     if (on) this.#attrs.set(k, "");
@@ -406,3 +416,9 @@ export function choose(el, value) {
 }
 /** The text of an element, in one line. */
 export const flat = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+
+const heard = (el, skip) => el.childNodes.map((c) => (c.nodeType === 3 ? c.data : c.getAttribute("aria-hidden") === "true" || skip(c) ? "" : heard(c, skip))).join("");
+/** What a screen reader says for an element: its label, or its text without what aria-hidden hides. The visually hidden text is in it. */
+export const accessibleName = (el) => el.getAttribute("aria-label") || heard(el, () => false);
+/** The text a person sees: what is not visually hidden or aria-hidden. */
+export const visibleText = (el) => heard(el, (c) => c.classList.contains("visually-hidden"));

@@ -203,6 +203,7 @@ func TestOwnFilesAreNoPathSetting(t *testing.T) {
 	}
 	for _, s := range settings {
 		t.Run(s.key, func(t *testing.T) {
+			t.Parallel()
 			for _, name := range own {
 				value := filepath.Join(dir, filepath.FromSlash(name))
 				if line := checkSays(t, configWith(t, s.path, value), dir); !strings.HasPrefix(line, settingWords(s.path)+": ") {

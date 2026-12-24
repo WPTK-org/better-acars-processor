@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
 import { ApiError, api, events, loginUrl, request, safeNext } from "../assets/js/api.js";
 import { buttonText, destination, errorText, pageTitle } from "../assets/js/login.js";
 
@@ -47,7 +48,14 @@ test("requests carry the session, ask for JSON and send JSON on a write", async 
   assert.ok(write.init.signal, "a timeout is set");
 });
 
-test("every route of the contract has its function, with the right method and path", async () => {
+/** The routes of the program, as its code registers them: "GET /api/messages/{id}". */
+function programRoutes() {
+  const dir = new URL("../../internal/app/", import.meta.url);
+  const code = readdirSync(dir).filter((f) => f.endsWith(".go") && !f.endsWith("_test.go")).map((f) => readFileSync(new URL(f, dir), "utf8")).join("\n");
+  return [...code.matchAll(/\.Handle(?:Func)?\("([A-Z]+ \/api\/[^"]*)"/g)].map((m) => m[1]).sort();
+}
+
+test("every route of the program has its function, with the right method and path", async () => {
   const cases = [
     [() => api.session(), "GET", "/api/session"],
     [() => api.setup("CODE", "pw"), "POST", "/api/setup", { code: "CODE", password: "pw" }],
@@ -73,7 +81,17 @@ test("every route of the contract has its function, with the right method and pa
     [() => api.replayRows({ change: "newly", offset: 0, limit: 50, q: "" }), "GET", "/api/replay/rows?change=newly&offset=0&limit=50"],
     [() => api.tracks(), "GET", "/api/tracks"],
     [() => api.track("N0000A"), "GET", "/api/tracks/N0000A"],
+    [() => api.llmTest(2, "annotate"), "POST", "/api/llm/test", { step: 2, module: "annotate" }],
+    [() => api.llmSignin(), "GET", "/api/llm/signin"],
+    [() => api.llmSigninStart("chatgpt"), "POST", "/api/llm/signin/start", { provider: "chatgpt" }],
+    [() => api.llmSigninFinish("id1", "pasted"), "POST", "/api/llm/signin/finish", { id: "id1", input: "pasted" }],
+    [() => api.llmSignout("gemini"), "POST", "/api/llm/signout", { provider: "gemini" }],
+    [() => api.llmModels("chatgpt"), "GET", "/api/llm/signin/models?provider=chatgpt"],
   ];
+  // The event stream is opened by events(), which has tests of its own.
+  const names = { m12: "{id}", N0000A: "{aircraft}" };
+  const asked = cases.map(([, method, url]) => method + " " + url.split("?")[0].replace(/[^/]+$/, (last) => names[last] || last));
+  assert.deepEqual([...asked, "GET /api/events"].sort(), programRoutes());
   for (const [call, method, url, body] of cases) {
     const calls = fakeFetch({ status: 204 });
     await call();
@@ -128,12 +146,12 @@ test("no answer at all is status 0: offline, or timeout", async () => {
   await assert.rejects(api.status(), (err) => err.status === 0 && err.code === "timeout" && err.unreachable);
 });
 
-test("a request really gives up: the signal carries a timeout", async () => {
+test("a request really gives up: the signal carries a timeout", { timeout: 10000 }, async () => {
   const calls = fakeFetch({ status: 204 });
   await request("GET", "/api/status", undefined, { timeoutMs: 5 });
   const signal = calls[0].init.signal;
-  await new Promise((resolve) => setTimeout(resolve, 30));
-  assert.equal(signal.aborted, true);
+  while (!signal.aborted) await new Promise((resolve) => setTimeout(resolve, 1));
+  assert.equal(signal.reason.name, "TimeoutError");
 });
 
 test("the default limit is 10 seconds, and a caller can ask for less", async () => {
