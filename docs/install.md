@@ -56,7 +56,7 @@ mounted anywhere else is owned by root and the program cannot write to it:
 
 ```sh
 docker build -t better-acars-processor .
-docker run -d --restart unless-stopped \
+docker run -d --restart unless-stopped --stop-timeout 120 \
   -p 127.0.0.1:15580:15580 \
   -v bap-data:/data \
   better-acars-processor
@@ -66,6 +66,24 @@ With no config file the program starts on an empty config, and you can build it
 in the interface. The container has to be able to reach the decoders named in the
 config. Publish the port on `127.0.0.1` unless something in front of it adds
 HTTPS: see [Behind a reverse proxy or a tunnel](#behind-a-reverse-proxy-or-a-tunnel).
+
+## Running it once with a flag
+
+In Docker, `-check`, `-dry-run`, `-reset-password` and the other flags need the
+program's path in front of them. For the Compose example, in its folder:
+
+```sh
+docker compose run --rm --no-deps better-acars-processor /better-acars-processor -check
+```
+
+For the image on its own, with the `-v` and `-e` options you start it with:
+
+```sh
+docker run --rm -v bap-data:/data better-acars-processor /better-acars-processor -check
+```
+
+Stop the program first for `-reset-password`: `docker compose stop
+better-acars-processor`, or `docker stop <container>`.
 
 ## First start
 
@@ -94,7 +112,7 @@ After that, the interface asks for the password at the log-in page.
 
 The code is made at each start while no password is set. Setting a password
 deletes `setup-code.txt`. If you lose the password, stop the program and run it once with
-`-reset-password`.
+`-reset-password`. In Docker, see [Running it once with a flag](#running-it-once-with-a-flag).
 
 Reaching it from another computer takes two choices. Set where it listens, with
 `-listen 0.0.0.0:15580` or `ACARS_PROCESSOR_LISTEN` (the image already listens on
