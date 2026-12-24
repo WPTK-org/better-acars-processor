@@ -288,6 +288,14 @@ function leaves(v, out = []) {
 
 const TIMEZONE = "ACARSProcessorSettings.Timezone";
 
+/** What a change set, for a sentence that names it: " (Boston)". Nothing for a secret, and for a value that is more than words. */
+export function typedWords(op, info, labels) {
+  const plain = (v) => v === null || typeof v !== "object";
+  const known = op.op === "set" && !info.secret && (plain(op.value) || (Array.isArray(op.value) && op.value.every(plain)));
+  const typed = known ? valueWords(op.value, info, labels) : "";
+  return typed ? " (" + typed + ")" : "";
+}
+
 /** One value as people read it. The words for a setting's own values (labels.json values) are used when it has them. */
 export function valueWords(v, info, labels) {
   const d = (labels && labels.draftbar && labels.draftbar.dialog) || {};

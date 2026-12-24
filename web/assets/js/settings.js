@@ -8,8 +8,8 @@
 // for "Apply again".
 
 import { api } from "./api.js";
-import { heldProblems, pathInfo } from "./draftmodel.js";
-import { createWriter, isRowOp, pathAfter } from "./opqueue.js";
+import { heldProblems, pathInfo, typedWords } from "./draftmodel.js";
+import { createWriter, isRowOp, pathAfter, sameRows } from "./opqueue.js";
 import { addressedGroup, buildSettings, choiceValue, choiceWord, crossChecks, dependencies, itemEdited, newReceiver, startRows, valueInForce, zoneText } from "./settingsmodel.js";
 import { readPast, serialReads } from "./serialreads.js";
 import { ready } from "./shell.js";
@@ -51,17 +51,21 @@ const held = new Map(); // dotted path -> { path, text, raw }: a typed value tha
 const fromProgram = new Map();
 const shown = new Set(); // dotted paths that carry a sentence of a check across settings
 const stale = new Set(); // dotted paths of items to draw again when focus leaves them
-const drawnRev = new Map(); // item path -> the running config's rev the item's form was drawn from: what is typed in it was made under that rev
+// item path -> { base, draft }: the running config's rev the item's form was drawn from, and the rev of the draft whose rows and
+// addresses it shows ("" when it shows some that are not to be). What is typed in it was made for these.
+const drawnFrom = new Map();
 let drafts = 0; // how many drafts the page was told of: an answer that was on its way meanwhile may be older
 let owed = false; // the whole page is to be drawn again when the person is done typing
 let drawnWith = { status: false, readonly: "" }; // what the page was drawn from, for what the program says about itself
 
 const dot = (path) => path.join(".");
-/** The running rev the form of the setting at `path` was drawn from (a list item such as a receiver is addressed by its place in the list). */
-const baseOf = (path) => {
+/** What the form of the setting at `path` was drawn from (a list item such as a receiver is addressed by its place in the list). */
+const formOf = (path) => {
   const item = itemFor(path);
-  return (item && drawnRev.get(item.path)) || cfg.running.rev;
+  return (item && drawnFrom.get(item.path)) || nowDrawn();
 };
+const nowDrawn = () => ({ base: cfg.running.rev, draft: currentRev() });
+const fileNow = () => (cfg.draft || cfg.running).file;
 const status = () => store.getState().status;
 const offline = () => !store.getState().answering;
 const readonlyReason = () => {
@@ -110,18 +114,35 @@ const writer = createWriter({
   api: (rev, ops, opts) => api.draftOps(rev, ops, opts),
   rev: currentRev,
   base: () => cfg.running.rev,
-  describe: (op) => (Array.isArray(op.path) ? pathInfo(schema, labels, op.path).label : ""),
+  describe(op) {
+    if (!Array.isArray(op.path)) return "";
+    const info = pathInfo(schema, labels, op.path);
+    return info.label + typedWords(op, info, labels);
+  },
   confirm: ({ message, path, wrong }) => askPassword({ text: message, setting: path ? pathInfo(schema, labels, path).label : "", wrong, words: (labels.writes || {}).password }),
-  view: () => ({ steps: [], byId: {}, byRunningId: {} }), // nothing here is addressed by a step's id
+  view: () => ({ steps: [], byId: {}, byRunningId: {}, file: fileNow() }), // nothing here is addressed by a step's id
   offline,
   readonly: readonlyReason,
-  onDraft(draft) {
+  sentTo(path) {
+    const info = pathInfo(schema, labels, path);
+    return info.secret ? info.sentTo : null;
+  },
+  onDraft(draft, ops) {
     drafts++;
-    cfg.draft = draft;
+    takeConfig({ ...cfg, draft }, ops);
     bar.setDraft(draft);
   },
   reload: () => load(),
   onWritten: afterWrite,
+  onGivenUp(changes) {
+    const items = new Set(changes.map(({ op }) => itemFor(op.path)).filter(Boolean));
+    dropMarks(fileNow(), changes);
+    for (const item of items) {
+      drawnFrom.set(item.path, { ...formOf([item.path]), draft: "" });
+      stale.add(item.path);
+      redrawItem(item, true);
+    }
+  },
   onChange() {
     drawNotes();
     bar.refresh();
@@ -163,6 +184,38 @@ const writer = createWriter({
   refreshStatus: () => store.refreshStatus({ timeoutMs: 4000 }).catch(() => {}),
 });
 
+/**
+ * The page has another config: a form that shows the same rows and addresses as before is one of the new draft too. ops: the
+ * changes of this page that made it (what a form shows was typed in it); without them it comes from elsewhere.
+ */
+function takeConfig(next, ops) {
+  const was = { rev: currentRev(), file: fileNow() };
+  cfg = next;
+  const reverted = (path) => (ops || []).some((op) => op.op === "revert" && (inside(dot(op.path), path) || inside(path, dot(op.path))));
+  const rows = (path, file) => JSON.stringify(path.split(".").reduce((v, k) => (v == null ? v : v[k]), file) ?? null);
+  for (const [path, form] of drawnFrom) {
+    if (form.draft !== was.rev) continue;
+    if (ops ? !reverted(path) : rows(path, was.file) === rows(path, fileNow())) drawnFrom.set(path, { ...form, draft: currentRev() });
+  }
+  if (!ops) dropMarks(was.file);
+}
+
+/**
+ * What the page holds for a row (a value that is not valid, or was refused) is dropped, and named, when the rows of its
+ * list are not the ones it was typed for: was (the file before) has other ones than the draft, or changes of rows were given up.
+ */
+function dropMarks(was, changes) {
+  const gone = [];
+  for (const map of [held, fromProgram]) {
+    for (const [k, v] of map) {
+      if (sameRows(was, fileNow(), v.path) && !(changes || []).some(({ op }) => isRowOp(op) && inside(k, dot(op.path)))) continue;
+      map.delete(k);
+      if (!v.about) gone.push({ op: { op: "set", path: v.path, value: v.raw }, step: null });
+    }
+  }
+  if (gone.length) writer.dropped(gone);
+}
+
 // ---------- Secrets that must be entered again (a destination changed) ----------
 
 /** The paths of the other settings of field f's object that hold a secret or a reference that is kept. */
@@ -203,7 +256,7 @@ function onOps(e) {
   const moved = !!field.sendsto && JSON.stringify(value) !== JSON.stringify(field.value);
   // Only a secret that is stored (shown as "Set") has to be entered again, and not the one being typed now.
   const stored = moved ? blockSecrets(field).filter((p) => dot(p) !== key) : [];
-  writer.change(ops, { secret, base: baseOf(field.path), field: { path: field.path, sendsto: !!field.sendsto, moved, stored } });
+  writer.change(ops, { secret, ...formOf(field.path), field: { path: field.path, sendsto: !!field.sendsto, moved, stored } });
   if (row) putMarks((p) => inside(dot(p), key)); // the list has drawn its rows again
 }
 
@@ -226,7 +279,7 @@ function onSecret(e) {
   const { field, filled, ops } = e.detail;
   if (filled) return;
   // A secret that was entered again for a held change never went out; one that did is taken back.
-  if (!writer.secretCleared(field.path) && ops) writer.edit(ops, { immediate: true, base: baseOf(field.path) });
+  if (!writer.secretCleared(field.path) && ops) writer.edit(ops, { immediate: true, ...formOf(field.path) });
 }
 
 /**
@@ -234,7 +287,7 @@ function onSecret(e) {
  * the button that was pressed is in it) and the words are said; when they did not, the box stays as it is and the notice speaks.
  */
 async function runNow(ops, path, words) {
-  const ok = await writer.run(ops, { base: baseOf(path) });
+  const ok = await writer.run(ops, formOf(path));
   if (!ok || writer.failure) return;
   const item = itemFor(path);
   if (item && stale.has(item.path)) redrawItem(item, true);
@@ -423,7 +476,7 @@ function redrawItem(item, focus, next) {
   if (!el) return;
   if (part.zone) ui.zone = part.zone;
   old.replaceWith(el);
-  drawnRev.set(item.path, cfg.running.rev);
+  drawnFrom.set(item.path, nowDrawn());
   stale.delete(item.path);
   putBack(item.path);
   applyDependencies();
@@ -473,7 +526,7 @@ function afterWrite(ops) {
     if (item.kind === "zone" && wrap && wrap.refreshState && fresh) {
       // The list keeps its place and its filter; only the lines that say draft and running are made again.
       wrap.refreshState(fresh.zone);
-      drawnRev.set(item.path, cfg.running.rev);
+      drawnFrom.set(item.path, nowDrawn());
       announce(fresh.zone.changed ? fill(W().zone.announceDraft, { zone: zoneText(fresh.zone.value) }) : W().zone.announceBack);
       continue;
     }
@@ -494,7 +547,7 @@ function refresh() {
       const wrap = wraps.get(item.path);
       if (item.kind === "zone" && wrap && wrap.refreshState) {
         wrap.refreshState(item.zone); // the list keeps its place and its filter
-        drawnRev.set(item.path, cfg.running.rev);
+        drawnFrom.set(item.path, nowDrawn());
       }
       else if (touched(item)) stale.add(item.path);
       else redrawItem(item, false, next);
@@ -621,8 +674,8 @@ function draw() {
   setModel(makeModel());
   wraps.clear();
   stale.clear();
-  drawnRev.clear();
-  for (const g of model.groups) for (const i of g.items) drawnRev.set(i.path, cfg.running.rev);
+  drawnFrom.clear();
+  for (const g of model.groups) for (const i of g.items) drawnFrom.set(i.path, nowDrawn());
   const parts = [];
   const device = themeChoice(labels);
   if (device) parts.push({ id: "device", title: W().device.title, el: group("device", W().device.title, device) });
@@ -697,6 +750,7 @@ async function read() {
     if (!schema) schema = await api.schema();
     [next, nextAccess] = await readPast(async () => {
       const config = await api.config();
+      await writer.answered(); // a request beside it may have made the draft that was read: its answer comes first
       try {
         return [config, await api.access()];
       } catch (err) {
@@ -724,13 +778,15 @@ async function read() {
   pageFailure = "";
   retry = false;
   const rebased = !!cfg && cfg.running.rev !== next.running.rev;
-  cfg = next;
+  if (cfg) takeConfig(next);
+  else cfg = next;
   bar.setConfig(cfg);
   // Another running config: what waited for "Apply again" under the old one is dropped, and the page says so.
   if (rebased) {
     writer.rebased();
     unmarkAbout();
   }
+  writer.prune();
   access = nextAccess;
   accessProblem = access ? "" : problem;
   if (ui && ui.access && access) ui.access.update(access);
@@ -807,9 +863,10 @@ store.on("draft", (data) => {
   const next = data.draft || null;
   const have = cfg.draft || null;
   if ((next && have && next.rev === have.rev) || (!next && !have)) return;
-  // What this page is writing has its own answer coming; only the rest of the draft is taken in.
-  cfg.draft = next;
-  if (writer.working && writer.busy) return;
+  // What this page is writing has its own answer coming, and that brings a draft.
+  if (writer.busy) return;
+  takeConfig({ ...cfg, draft: next });
+  writer.prune();
   refresh();
 });
 store.on("resync", readAgain);

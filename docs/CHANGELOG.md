@@ -408,9 +408,16 @@ All notable changes to this project are recorded here. The format follows
   request limit and Matrix rooms with encryption.
 - Pipeline page: a value that waits for a step added in the draft is no longer
   written to another step that got the same number, when the draft was discarded
-  elsewhere. A change to a step that is gone is named.
-  A secret that waits is given up, and named, when the step's YAML is saved with
-  another address: it was typed for the old one.
+  elsewhere or the program was started again. A change to a step that is gone is named.
+- Pipeline and Settings pages: what you typed in a row of a list, or as a secret, and
+  that had to wait (the program was busy, or did not answer) is no longer saved into
+  another row or sent to another address when the list or the address was changed
+  meanwhile: in another tab, by a saved YAML or by Revert. The page says what was not
+  saved, with what you typed unless it is a secret.
+- Pipeline and Settings pages: "Apply again" sends the changes in the order you made
+  them, also while another change is being saved.
+- Pipeline page: when you edit the draft file by hand, two changed steps that use the
+  same modules no longer change places on the page.
 - Pipeline and Settings pages: in a list such as the zones of a geofence, a value
   that is refused, not valid or not saved yet stays in its row when another row is
   added, moved or deleted. It was lost, or saved into another row.

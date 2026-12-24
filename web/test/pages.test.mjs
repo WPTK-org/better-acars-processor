@@ -1012,8 +1012,8 @@ test("Pipeline: an Apply this tab did not hear of drops what was typed for the o
 });
 
 /** The page with an added step whose value waits for "Apply again", and what that step is called in the list. */
-async function addedPage(t, ids) {
-  const p = program({ Steps: [hasText] });
+async function addedPage(t, ids, first = hasText) {
+  const p = program({ Steps: [first] });
   p.writeDraft((f) => f.Steps.push(longEnough));
   p.ids = ids;
   const page = await openPage(p, "pipeline", "?step=" + ids[1]);
@@ -1033,7 +1033,7 @@ test("Pipeline: a value that waits for an added step is not written to the step 
   p.ids = ["s1", "n2"];
   p.send("resync", {});
   await until(() => /is gone/.test(flat(page.content.querySelector(".p-notes"))), "the sentence");
-  assert.match(flat(page.content.querySelector(".p-notes")), /The step is gone, so this was not saved: Text at least \(characters\) in step 2\./);
+  assert.match(flat(page.content.querySelector(".p-notes")), /The step is gone, so this was not saved: Text at least \(characters\) in step 2 \(44\)\./);
   assert.equal(page.button("Apply again"), null);
   assert.equal(p.ops().length, 1);
   assert.equal(p.draft.file.Steps[1].Filter.Builtin.MinTextLength, 3);
@@ -1049,6 +1049,174 @@ test("Pipeline: what waits for an added step goes with it when the program was s
   await press(page, "Apply again");
   assert.deepEqual(p.ops().slice(1), ["MinTextLength=44"]);
   assert.equal(p.draft.file.Steps[1].Filter.Builtin.MinTextLength, 44);
+  assert.deepEqual(page.errors, []);
+});
+
+// ---------- What waits belongs to the place it was typed for ----------
+
+const notesOf = (page) => flat(page.content.querySelector(".p-notes"));
+const rowBoxes = (page, tag) => page.content.querySelectorAll('.ui-set-row .ui-field[data-key="' + tag + '"] input');
+const rowButton = (page, i, word) => page.content.querySelectorAll(".ui-set-row")[i].querySelectorAll("button").find((b) => b.textContent.startsWith(word));
+const zoned = () => ({ Steps: [{ Filter: { Geofence: { Mode: "inside", Zones: ["one", "two", "three"].map((Name, i) => ({ Name, Center: "1,1", RadiusNm: i + 1 })) } } }, hasText] });
+const hooked = () => ({ Steps: [{ Send: { Webhook: { URL: "https://made-up.example.test/", Method: "POST", Headers: [{ Name: "X-A", Value: "a-secret" }, { Name: "X-B", Value: "b-secret" }] } } }, hasText] });
+const headersOf = (p) => (p.draft || p.running).file.Steps[0].Send.Webhook.Headers.map((x) => x.Name + "=" + (typeof x.Value === "string" ? x.Value : "kept"));
+
+test("Pipeline: a provider above one with an address of its own can be deleted: the address is asked for again, and Apply comes back", async (t) => {
+  const providers = ["Steps", 0, "Annotate", "ADSBProviders", "Providers"];
+  const p = program({ Steps: [{ Annotate: { ADSBProviders: { Providers: [{ Name: "adsb.lol" }, { Name: "tar1090", URL: "https://tar.example.test/" }] } } }, hasText] });
+  p.writeDraft((f) => (f.Steps[1].Filter.Builtin.HasText = false));
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  p.next("/api/draft/ops", () => ({ status: 422, body: { error: "secret_needed", index: 0, paths: [[...providers, 0, "URL"]], message: "Made up." } }));
+  rowButton(page, 0, "Delete").click();
+  page.leave();
+  await settled();
+  assert.match(flat(page.barEl), /1 to fix/, "a box asks for it");
+  assert.equal(applyOff(page), true);
+  type(rowBoxes(page, "URL").at(-1), "https://tar.example.test/");
+  page.leave();
+  await settled();
+  assert.deepEqual(p.ops().at(-1), "deleteItem Providers, URL=https://tar.example.test/");
+  assert.deepEqual(p.draft.file.Steps[0].Annotate.ADSBProviders.Providers, [{ Name: "tar1090", URL: "https://tar.example.test/" }]);
+  assert.equal(applyOff(page), false);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: a row that was deleted, with the answer lost, is not taken out twice, and what is typed next goes into its own row", async (t) => {
+  const p = program(zoned());
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  p.next("/api/draft/ops", p.lost);
+  rowButton(page, 0, "Delete").click();
+  page.leave();
+  await settled();
+  p.send("status", p.status);
+  p.send("draft", { draft: p.draftView() });
+  await settled();
+  assert.deepEqual(rowBoxes(page, "Name").map((x) => x.value), ["two", "three"]);
+  assert.match(notesOf(page), /may be in the draft already, so it was not sent again: Zones in step 1/);
+  type(rowBoxes(page, "RadiusNm")[1], "44");
+  page.leave();
+  await settled();
+  assert.deepEqual(p.draft.file.Steps[0].Filter.Geofence.Zones.map((z) => z.Name + " " + z.RadiusNm), ["two 2", "three 44"]);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: the secret of a header that waits does not go into the header that a saved YAML put in its place", async (t) => {
+  const p = program(hooked());
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  p.next("/api/draft/ops", refuseBusy);
+  type(rowBoxes(page, "Value")[1], "typed for X-B");
+  page.leave();
+  await until(() => page.button("Apply again"), "Apply again");
+  await showMode(page, "yaml");
+  const step = structuredClone(p.running.file.Steps[0]);
+  step.Send.Webhook.Headers = [{ Name: "X-B", Value: "b-secret" }, { Name: "X-C", Value: "c-secret" }];
+  type(yamlBox(page), JSON.stringify(step));
+  page.leave();
+  await settled();
+  assert.equal(notesOf(page), "What this was typed for has changed, so it was not saved: Header value in step 1.", "a secret is named without what was typed");
+  assert.equal(page.button("Apply again"), null);
+  assert.deepEqual(headersOf(p), ["X-B=b-secret", "X-C=c-secret"]);
+  assert.equal(applyOff(page), false);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: a secret that waits is not sent to an address that another tab set", async (t) => {
+  const p = program(hooked());
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  p.next("/api/draft/ops", refuseBusy);
+  type(rowBoxes(page, "Value")[1], "typed for made-up");
+  page.leave();
+  await until(() => page.button("Apply again"), "Apply again");
+  p.writeDraft((f) => (f.Steps[0].Send.Webhook.Method = "PUT"));
+  await settled();
+  assert.ok(page.button("Apply again"), "another setting is no reason");
+  p.writeDraft((f) => (f.Steps[0].Send.Webhook.URL = "https://other.example.test/"));
+  await settled();
+  assert.match(notesOf(page), /has changed, so it was not saved: Header value in step 1\./);
+  assert.equal(page.button("Apply again"), null);
+  assert.equal(p.ops().length, 1);
+  assert.deepEqual(page.errors, []);
+});
+
+for (const [name, tag, file, listOf] of [
+  ["Pipeline", "RadiusNm", zoned(), (f) => f.Steps[0].Filter.Geofence.Zones],
+  ["Settings", "Port", { ACARSProcessorSettings: { ACARSHub: { Additional: [{ Port: 1 }, { Port: 2 }, { Port: 3 }] } }, Steps: [hasText] }, (f) => f.ACARSProcessorSettings.ACARSHub.Additional],
+]) {
+  test(name + ": what is typed in a row stays through a change elsewhere, and is named when another tab changed the rows", async (t) => {
+    const p = program(file);
+    const page = await openPage(p, name.toLowerCase());
+    t.after(page.close);
+    const values = () => rowBoxes(page, tag).map((x) => x.value + (x.getAttribute("aria-invalid") === "true" ? "!" : ""));
+    type(rowBoxes(page, tag)[0], "1x");
+    p.next("/api/draft/ops", refuseBusy);
+    type(rowBoxes(page, tag)[2], "33");
+    page.leave();
+    await until(() => page.button("Apply again"), "Apply again");
+    p.writeDraft((f) => (f.ACARSProcessorSettings = { ...f.ACARSProcessorSettings, Timezone: "UTC" }));
+    await settled();
+    assert.deepEqual(values(), ["1x!", "2", "33"]);
+    assert.ok(page.button("Apply again"));
+    p.writeDraft((f) => listOf(f).splice(1, 1));
+    await settled();
+    assert.deepEqual(values(), ["1", "3"]);
+    assert.match(notesOf(page), /has changed, so it was not saved: .*\(1x\).*\(33\)/);
+    assert.equal(page.button("Apply again"), null);
+    type(rowBoxes(page, tag)[1], "7");
+    page.leave();
+    await settled();
+    assert.deepEqual(listOf(p.draft.file).map((x) => x[tag]), [1, 7]);
+    assert.equal(notesOf(page), "");
+    assert.deepEqual(page.errors, []);
+  });
+}
+
+test("Settings: what is being typed in a list goes on when another tab changes another setting", async (t) => {
+  const p = program({ ACARSProcessorSettings: { ACARSHub: { Additional: [{ Port: 1 }, { Port: 2 }] } }, Steps: [hasText] });
+  const page = await openPage(p, "settings");
+  t.after(page.close);
+  type(rowBoxes(page, "Port")[1], "22");
+  await settled();
+  p.writeDraft((f) => (f.ACARSProcessorSettings.Timezone = "UTC"));
+  await settled();
+  type(rowBoxes(page, "Port")[1], "222");
+  page.leave();
+  await settled();
+  assert.deepEqual(p.draft.file.ACARSProcessorSettings.ACARSHub.Additional.map((x) => x.Port), [1, 222]);
+  assert.equal(notesOf(page), "");
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: a change made after the program was started again, before the page heard of it, keeps what waits for an added step", async (t) => {
+  const { p, page } = await addedPage(t, ["s1", "n1"], near);
+  p.ids = ["s1", "n31000000"];
+  page.content.querySelector('.p-list [data-step="s1"]').click();
+  await settled();
+  type(page.box("BelowDistanceNm"), "9");
+  page.leave();
+  await settled();
+  await press(page, "Apply again");
+  assert.deepEqual(p.ops(), ["MinTextLength=44", "BelowDistanceNm=9", "MinTextLength=44"]);
+  assert.deepEqual(p.draft.file.Steps.map((s) => s.Filter.Builtin), [{ BelowDistanceNm: 9 }, { MinTextLength: 44 }]);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: a revert that goes in with 'Apply again' is shown in its box", async (t) => {
+  const p = program({ Steps: [longEnough, hasText] });
+  p.writeDraft((f) => (f.Steps[0].Filter.Builtin.MinTextLength = 30));
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  p.next("/api/draft/ops", refuseBusy);
+  page.wrap("MinTextLength").querySelectorAll("button").find((b) => /^Revert/.test(b.textContent)).click();
+  await until(() => page.button("Apply again"), "Apply again");
+  assert.equal(page.box("MinTextLength").value, "30");
+  page.box("MinTextLength").focus(); // in Safari a button that is pressed does not take the focus
+  await press(page, "Apply again");
+  assert.equal(p.draft.file.Steps[0].Filter.Builtin.MinTextLength, 20);
+  assert.equal(page.box("MinTextLength").value, "20");
   assert.deepEqual(page.errors, []);
 });
 

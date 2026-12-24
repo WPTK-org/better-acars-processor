@@ -82,6 +82,8 @@ export function program(file, over = {}) {
       sources: [], counts: {}, warnings: [], apply: null, replay: null, readOnly: null, recording: {}, timezone: "UTC", now: "2026-12-23T12:00:00Z", ...over,
     },
     next: (path, fn) => hooks.push({ path, fn }),
+    /** For next: the program does what it is asked, and its answer is lost. */
+    lost: (body) => (doOps(body), "offline"),
     ops: () => p.requests.filter((r) => r.path === "/api/draft/ops").map((r) => r.body.ops.map((o) => (o.op === "set" ? o.path.at(-1) + "=" + (typeof o.value === "object" ? JSON.stringify(o.value) : o.value) : o.op + (o.path ? " " + o.path.at(-1) : ""))).join(", ")),
     send: (name, data) => stream && stream[name] && stream[name](data),
     connect: (handlers) => ((stream = handlers), { close() {} }),
