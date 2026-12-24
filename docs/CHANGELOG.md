@@ -304,8 +304,8 @@ All notable changes to this project are recorded here. The format follows
   filled in too.
 - `MapURL` drew a position that a ground station's message gave as the aircraft's.
   The map now goes by the same position as `Geofence` and the tracks.
-- Altitudes and outside air temperatures that cannot be were left out of the
-  fields, or not even there, and still said in `TranslatedText`.
+- `TranslatedText` still gave an outside air temperature that cannot be, and the
+  fields had no limit for some altitudes. Both are now left out of both.
 
 ## [3.0.0]
 
