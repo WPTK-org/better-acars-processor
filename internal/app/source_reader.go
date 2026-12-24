@@ -179,7 +179,7 @@ func ingestAt(seq int64, source, tag string, line []byte, q *MessageQueue, enque
 	// A held block is delivered by its timer or by a flush.
 	deliver := func() {
 		defer recoverLine(source)
-		q.deliver(info, item, enqueue)
+		q.deliver(source, info, item, enqueue)
 	}
 	if wait := intake.WaitForLongestSeconds; wait > 0 && info.Status == "" && info.Block != "" {
 		q.Hold.Add(source+"/"+info.Block, len(info.Text), time.Duration(wait)*time.Second, deliver)
@@ -190,8 +190,9 @@ func ingestAt(seq int64, source, tag string, line []byte, q *MessageQueue, enque
 }
 
 // deliver saves a message intake kept and hands it to enqueue.
-func (q *MessageQueue) deliver(info core.Summary, item core.APMessageQeueueItem, enqueue func(core.APMessageQeueueItem)) {
+func (q *MessageQueue) deliver(source string, info core.Summary, item core.APMessageQeueueItem, enqueue func(core.APMessageQeueueItem)) {
 	if !q.Save(item.Message) {
+		countDropped(source, "arrived after the database was closed")
 		return
 	}
 	item.SavedIn = q.database

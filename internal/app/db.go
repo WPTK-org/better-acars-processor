@@ -100,8 +100,11 @@ func LoadSavedMessages(ctx context.Context, interactive bool, opts QueueOptions)
 // cancelled. It waits for the sources, the feeder and the workers, cancels
 // what is left after grace with cancelWork, and closes the database, unless a
 // save does not end.
+//
+// The counts of the run end with it, so they are logged once more.
 func (q *MessageQueue) Shutdown(cancelWork context.CancelFunc, grace time.Duration) error {
 	log.Info(core.Content("stopping"))
+	defer func() { log.Info(StatsLine(q.depth())) }()
 	done := make(chan struct{})
 	go func() {
 		// Saved unprocessed, so that the next start sends them. Before the
@@ -136,10 +139,16 @@ func (q *MessageQueue) Shutdown(cancelWork context.CancelFunc, grace time.Durati
 		}
 		close(closed)
 	}()
+	last := time.After(core.CancelGrace)
 	select {
 	case <-closed:
-	case <-time.After(core.CancelGrace):
+	case <-last:
 		return errors.New("a message is still being saved, leaving the database open")
+	}
+	// What waited for a save that hung is dropped now, and is to be in the counts.
+	select {
+	case <-done:
+	case <-last:
 	}
 	sqlDB, err := core.DB.DB()
 	if err != nil {

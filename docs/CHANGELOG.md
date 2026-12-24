@@ -359,6 +359,8 @@ All notable changes to this project are recorded here. The format follows
   and which setting changes that.
 - A `tcp-listen` or `udp-listen` source whose port another program had showed in
   the log and on the Status page only. `/healthz` answers 503 after 2 minutes of it.
+- The counts since the start are logged once more at a stop, with what was dropped
+  because a save had not ended by then.
 
 ## [3.0.0]
 

@@ -102,6 +102,43 @@ func TestShutdownCancelsSlowWork(t *testing.T) {
 	}
 }
 
+// What waited behind a save that hung is dropped once the database is closed. That
+// was in no count, and the counts of a run were lost with it.
+func TestAStopLogsTheCounts(t *testing.T) {
+	testutil.NewTestDB(t)
+	testutil.ResetStats(t)
+	core.Settings.Database.Enabled = true
+	logs := captureLog(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	if err := core.DB.Callback().Create().Before("gorm:create").Register("test:hang", func(*gorm.DB) {
+		close(entered)
+		<-release
+	}); err != nil {
+		t.Fatal(err)
+	}
+	q := app.NewMessageQueue(10)
+	conn := &madeUpPackets{datagrams: make(chan string), done: make(chan struct{})}
+	ctx, stop := context.WithCancel(context.Background())
+	q.Running.Go(func() {
+		_, _ = app.ServeDatagrams(ctx, "test", conn, func(line []byte) { app.Ingest("test", "", line, q, q.Add) })
+	})
+	for range 5 {
+		conn.datagrams <- line(madeUpACARS, "MADE UP")
+	}
+	<-entered
+	stop()
+	stopped := make(chan error, 1)
+	go func() { stopped <- q.Shutdown(func() {}, 10*time.Millisecond) }()
+	waitFor(t, "the stop to go on without it", func() bool { return logs.Count("some work did not stop") == 1 })
+	close(release)
+	if err := <-stopped; err != nil {
+		t.Error(err)
+	}
+	if logs.Count("since start: ") != 1 || logs.Count("5 received, 0 lines skipped, 4 dropped at intake") != 1 {
+		t.Errorf("logged %q", logs.messages)
+	}
+}
+
 // A save that hangs, as on a frozen database server, does not hold up a stop
 // for ever, and the database is not closed under it.
 func TestShutdownDoesNotWaitForAHungSave(t *testing.T) {
