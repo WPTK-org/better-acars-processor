@@ -3,11 +3,34 @@
 package core
 
 import (
+	"errors"
 	"io/fs"
 	"os"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
+
+// heldFor is how long rename waits for a program that has the file open.
+const heldFor = 500 * time.Millisecond
+
+// renamePause is the wait between two tries; a test replaces it.
+var renamePause = func() { time.Sleep(20 * time.Millisecond) }
+
+// rename is os.Rename, which Windows refuses while another program has either
+// file open, as a backup or an antivirus program does for a moment. So it is
+// tried again for a short time.
+func rename(from, to string) error {
+	deadline := time.Now().Add(heldFor)
+	for {
+		err := os.Rename(from, to)
+		held := errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_SHARING_VIOLATION)
+		if !held || time.Now().After(deadline) {
+			return err
+		}
+		renamePause()
+	}
+}
 
 // keepAccess gives f the access list of the file at path, which f is to replace:
 // the same entries, and inheriting the folder's list if that file does.

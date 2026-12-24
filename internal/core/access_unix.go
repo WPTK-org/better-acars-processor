@@ -11,6 +11,9 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+// rename is os.Rename: an open file is no matter here, as it is on Windows.
+func rename(from, to string) error { return os.Rename(from, to) }
+
 // chown gives a file to a user and group; a test replaces it to make the change
 // fail as a network share or a container volume makes it.
 var chown = func(f *os.File, uid, gid int) error { return f.Chown(uid, gid) }
