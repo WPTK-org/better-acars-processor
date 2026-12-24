@@ -210,6 +210,52 @@ func TestStaleProbeFilesAreSwept(t *testing.T) {
 	}
 }
 
+// What a cut write of config.yaml or config.previous.yaml left goes once the two
+// hold different configs. Until then it may be the only copy of one. What other
+// writes left goes in any case.
+func TestLeftoversOfTheConfigGoWhenTheTwoFilesDiffer(t *testing.T) {
+	const a, b = "# made up\nSteps: []\n", "Steps: []\n"
+	was := core.ConfigFilePath
+	t.Cleanup(func() { core.ConfigFilePath = was })
+	for name, c := range map[string]struct {
+		config, previous string
+		kept             bool
+	}{
+		"the same":           {a, a, true},
+		"different":          {a, b, false},
+		"no previous config": {a, "", false},
+		"no config":          {"", a, true},
+		"neither":            {"", "", true},
+	} {
+		dir := t.TempDir()
+		core.ConfigFilePath = filepath.Join(dir, "config.yaml")
+		own, other := []string{".config.yaml.12.tmp", ".config.previous.yaml.34.tmp"}, []string{".config.draft.yaml.56.tmp", ".auth.json.78.tmp", ".bap-probe-90"}
+		files := map[string]string{"config.yaml": c.config, "config.previous.yaml": c.previous}
+		for _, left := range append(own, other...) {
+			files[left] = b
+		}
+		for file, text := range files {
+			if text == "" {
+				continue
+			}
+			if err := os.WriteFile(filepath.Join(dir, file), []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		app.SweepLeftovers(dir, 0)
+		for _, left := range own {
+			if _, err := os.Stat(filepath.Join(dir, left)); (err == nil) != c.kept {
+				t.Errorf("%s: %s is there %t, want %t", name, left, err == nil, c.kept)
+			}
+		}
+		for _, left := range other {
+			if _, err := os.Stat(filepath.Join(dir, left)); err == nil {
+				t.Errorf("%s: %s was left", name, left)
+			}
+		}
+	}
+}
+
 // A start takes away the probe files a crash left, and keeps one that was made a
 // moment ago: the status may be between making it and removing it.
 func TestStartKeepsAProbeBeingMade(t *testing.T) {

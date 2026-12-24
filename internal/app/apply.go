@@ -398,7 +398,7 @@ func fileExists(path string) bool {
 }
 
 // readConfigFile reads a file of the config folder; one that is not there is
-// not an error. The caller holds diskLock.
+// not an error. The caller holds diskLock, but for replaceWasCut.
 func readConfigFile(path string) (data []byte, existed bool, err error) {
 	data, err = os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -276,16 +277,38 @@ var probeName = regexp.MustCompile(`^` + regexp.QuoteMeta(config.ProbePrefix) + 
 var writeName = regexp.MustCompile(`^\.(.+)\.[0-9]+\.tmp$`)
 
 // leftover tells the name of a file that lasts a moment: a probe's, or that of a
-// write of one of the program's own files, which holds what that file does.
-func leftover(name string) bool {
+// write of one of the program's own files, which holds what that file does. ofConfig
+// is that the file is config.yaml or config.previous.yaml.
+func leftover(name string) (ok, ofConfig bool) {
 	if probeName.MatchString(name) {
-		return true
+		return true, false
 	}
 	m := writeName.FindStringSubmatch(name)
-	return m != nil && slices.Contains([]string{
-		filepath.Base(core.ConfigFilePath), filepath.Base(configSibling(core.ConfigFilePath, "draft")),
-		filepath.Base(configSibling(core.ConfigFilePath, "previous")), authFileName, setupCodeFileName, core.SignInFile,
-	}, m[1])
+	if m == nil {
+		return false, false
+	}
+	ofConfig = m[1] == filepath.Base(core.ConfigFilePath) || m[1] == filepath.Base(configSibling(core.ConfigFilePath, "previous"))
+	return ofConfig || slices.Contains([]string{
+		filepath.Base(configSibling(core.ConfigFilePath, "draft")), authFileName, setupCodeFileName, core.SignInFile,
+	}, m[1]), ofConfig
+}
+
+// replaceWasCut tells whether the config files may be as a replace of both that
+// was cut short leaves them. A Restore renames config.previous.yaml and then
+// config.yaml. Between the two, and until the first is put back when the second
+// fails, both hold the config that ran (or there is no config.yaml, if it had been
+// removed), and the one to be brought back is in the hidden file of its write only.
+// The next Apply makes the two differ.
+//
+// It reads without diskLock, which who asks may hold, and tells yes of a file that
+// cannot be read. On Windows a rename that meets one of these reads is tried again.
+func replaceWasCut() bool {
+	current, existed, err := readConfigFile(core.ConfigFilePath)
+	if err != nil || !existed {
+		return true
+	}
+	previous, existed, err := readConfigFile(configSibling(core.ConfigFilePath, "previous"))
+	return err != nil || existed && bytes.Equal(current, previous)
 }
 
 // leftoverStale is how old such a file is before it is taken away: one that is
@@ -294,20 +317,25 @@ const leftoverStale = time.Minute
 
 // sweepLeftovers removes what a crash left in the config folder: regular files
 // only, named exactly as leftover knows them, and untouched for olderThan.
-// Nothing in a folder below it, nothing else, and no link is followed.
+// Nothing in a folder below it, nothing else, and no link is followed. What may be
+// the only copy of a config stays.
 func sweepLeftovers(dir string, olderThan time.Duration) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
+	onlyCopy := sync.OnceValue(replaceWasCut)
 	for _, entry := range entries {
-		if !leftover(entry.Name()) {
+		ok, ofConfig := leftover(entry.Name())
+		if !ok {
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())
-		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && time.Since(info.ModTime()) >= olderThan {
-			_ = os.Remove(path)
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || time.Since(info.ModTime()) < olderThan || ofConfig && onlyCopy() {
+			continue
 		}
+		_ = os.Remove(path)
 	}
 }
 
