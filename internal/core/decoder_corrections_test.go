@@ -32,9 +32,14 @@ func TestPositionInMinutes(t *testing.T) {
 	}{
 		"label 20":     {"20", "POSN30300W081450,AAAAA,010203,330,BBBBB", 30.5, -81.75, "30.500 N, 81.750 W"},
 		"with a space": {"20", "POSN30300W 81450,AAAAA,010203,330,BBBBB", 30.5, -81.75, "30.500 N, 81.750 W"},
-		"label 4A":     {"4A", "S30300E081450AAAAA ,010203330BBBBB ,011500,M50,250100,1234", -30.5, 81.75, "30.500 S, 81.750 E"},
-		"label 80":     {"80", "3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ\r\n/POS N30300W081450/ALT +35000/FOB 123/UTC 1200", 30.5, -81.75, "30.500 N, 81.750 W"},
-		"no slash":     {"80", "3N01 POS N30300W081450,,010203,350,      ,      ,M43,444,0550", 30.5, -81.75, "30.500 N, 81.750 W"},
+		// Read by the same part, behind a message number and flight, behind the mark
+		// of a ground system, and behind both.
+		"label 20 with a flight": {"20", "M01AXX0001POSN30300W081450,AAAAA,010203,330,BBBBB", 30.5, -81.75, "30.500 N, 81.750 W"},
+		"label 20 with a mark":   {"20", "- #MDPOSN30300W081450,AAAAA,010203,330,BBBBB", 30.5, -81.75, "30.500 N, 81.750 W"},
+		"label 20 with both":     {"20", "- #MDM01AXX0001POSN30300W081450,AAAAA,010203,330,BBBBB", 30.5, -81.75, "30.500 N, 81.750 W"},
+		"label 4A":               {"4A", "S30300E081450AAAAA ,010203330BBBBB ,011500,M50,250100,1234", -30.5, 81.75, "30.500 S, 81.750 E"},
+		"label 80":               {"80", "3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ\r\n/POS N30300W081450/ALT +35000/FOB 123/UTC 1200", 30.5, -81.75, "30.500 N, 81.750 W"},
+		"no slash":               {"80", "3N01 POS N30300W081450,,010203,350,      ,      ,M43,444,0550", 30.5, -81.75, "30.500 N, 81.750 W"},
 		// The part about the destination, on its own and after a position.
 		"H1 /DT":      {"H1", h1("PRG/DT,KBBB,31R,62,031854,524,N30300W081450,,1"), 30.5, -81.75, "30.500 N, 81.750 W"},
 		"H1 POS /DT":  {"H1", h1("POSN30300W081450,ABCDE,010203,350,FGHIJ,010204,KLMNO,M50,27050,10/DT,KBBB,31R,62,031854,524,N30300W081450,,1"), 30.5, -81.75, "30.500 N, 81.750 W"},
@@ -73,6 +78,9 @@ func TestUndeliveredGate(t *testing.T) {
 // also gives as the flight level of the wind.
 func TestAutposAltitude(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})
+	if m := said("16", "M01AXX0001010001/AUTPOS/LLD N303000 W0814500 \r\n/ALT 031048/SAT -050\r\n/WND 270100/TAT -025/TAS 0450/CRZ 0780\r\n/FOB 012345\r\n/DAT 010126/TIM 010203"); m[core.ACARSProcessorPrefix+"DecodedAltitudeFeet"] != nil {
+		t.Errorf("behind a message number and flight: %v", m)
+	}
 	for wind, words := range map[string]string{"270100": "Wind: 270 degrees at 100 knots", "******": ""} {
 		m := said("16", "010001/AUTPOS/LLD N303000 W0814500 \r\n/ALT 112048/SAT -050\r\n/WND "+wind+"/TAT -025/TAS 0450/CRZ 0780\r\n/FOB 012345\r\n/DAT 010126/TIM 010203")
 		common(t, m, map[string]any{"DecodedLatitude": 30.5, "DecodedLongitude": -81.75})
