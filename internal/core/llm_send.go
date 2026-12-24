@@ -137,7 +137,7 @@ func retryWait(ctx context.Context, err error, retries int) (time.Duration, bool
 // llmRetryAfter reads how long the service asks to wait, in milliseconds where
 // it says so.
 func llmRetryAfter(h http.Header) time.Duration {
-	if ms := HeaderSeconds(h, "Retry-After-Ms") / 1000; ms > 0 {
+	if ms := HeaderWait(h, "Retry-After-Ms", time.Millisecond); ms > 0 {
 		return ms
 	}
 	return RetryAfterHeader(h)

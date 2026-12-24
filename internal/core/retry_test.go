@@ -131,6 +131,10 @@ func TestRetryAfterHeader(t *testing.T) {
 	for value, want := range map[string]time.Duration{
 		"": 0, "soon": 0, "-1": 0, "1.5": 1500 * time.Millisecond,
 		time.Now().Add(-time.Hour).UTC().Format(http.TimeFormat): 0,
+		// Longer than a day is a mistake, such as a point in time for a delay.
+		"86400": 24 * time.Hour, "31536000": 24 * time.Hour, "9223372036": 24 * time.Hour, "1e300": 24 * time.Hour,
+		"inf": 24 * time.Hour, "nan": 0,
+		time.Now().AddDate(1, 0, 0).UTC().Format(http.TimeFormat): 24 * time.Hour,
 	} {
 		if got := core.RetryAfterHeader(http.Header{"Retry-After": {value}}); got != want {
 			t.Errorf("%q = %s, want %s", value, got, want)
@@ -139,5 +143,10 @@ func TestRetryAfterHeader(t *testing.T) {
 	later := time.Now().Add(time.Minute).UTC().Format(http.TimeFormat)
 	if got := core.RetryAfterHeader(http.Header{"Retry-After": {later}}); got < 50*time.Second || got > time.Minute {
 		t.Errorf("a date a minute away = %s", got)
+	}
+	for value, want := range map[string]time.Duration{"120000": 2 * time.Minute, "31536000000": 24 * time.Hour} {
+		if got := core.HeaderWait(http.Header{"Retry-After-Ms": {value}}, "Retry-After-Ms", time.Millisecond); got != want {
+			t.Errorf("%q milliseconds = %s, want %s", value, got, want)
+		}
 	}
 }

@@ -125,9 +125,9 @@ func postToDiscord(s *core.Store, req *http.Request, stop <-chan struct{}) (repl
 		log.Error(core.Attention("a Discord webhook no longer exists, not sending to it again until restarted"))
 		return nil, err
 	}
-	resetAfter := core.HeaderSeconds(header, "X-RateLimit-Reset-After")
+	resetAfter := core.HeaderWait(header, "X-RateLimit-Reset-After", time.Second)
 	if status != nil && status.Code == http.StatusTooManyRequests {
-		retryAfter := core.HeaderSeconds(header, "Retry-After")
+		retryAfter := core.HeaderWait(header, "Retry-After", time.Second)
 		if retryAfter == 0 {
 			retryAfter = resetAfter
 		}

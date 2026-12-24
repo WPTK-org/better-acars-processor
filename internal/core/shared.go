@@ -89,13 +89,19 @@ func OutboundID(id string) string {
 
 const KmPerNauticalMile = 1.852
 
-// HeaderSeconds reads a header holding a number of seconds, 0 if there is none.
-func HeaderSeconds(h http.Header, name string) time.Duration {
-	seconds, err := strconv.ParseFloat(h.Get(name), 64)
-	if err != nil || seconds <= 0 {
+// The longest wait that is read from a header. More is a mistake, such as a
+// point in time in place of a delay, and would stop asking a service for good.
+const headerWaitMost = 24 * time.Hour
+
+// HeaderWait reads a header holding a wait as a number of units, 0 if there is
+// none.
+func HeaderWait(h http.Header, name string, unit time.Duration) time.Duration {
+	number, err := strconv.ParseFloat(h.Get(name), 64)
+	// Written so that NaN is none too.
+	if err != nil || !(number > 0) {
 		return 0
 	}
-	return time.Duration(seconds * float64(time.Second))
+	return time.Duration(min(number*float64(unit), float64(headerWaitMost)))
 }
 
 const DefaultQueueSize = 1000

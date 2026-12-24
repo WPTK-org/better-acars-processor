@@ -86,14 +86,14 @@ func ShouldRetry(err error, repeatable bool) (after time.Duration, retry bool) {
 // RetryAfterHeader reads the Retry-After header, in seconds or as a date, 0 if
 // there is none.
 func RetryAfterHeader(h http.Header) time.Duration {
-	if seconds := HeaderSeconds(h, "Retry-After"); seconds > 0 {
+	if seconds := HeaderWait(h, "Retry-After", time.Second); seconds > 0 {
 		return seconds
 	}
 	date, err := http.ParseTime(h.Get("Retry-After"))
 	if err != nil {
 		return 0
 	}
-	return max(time.Until(date), 0)
+	return min(max(time.Until(date), 0), headerWaitMost)
 }
 
 // BaseTransport is what httpClient sends with.

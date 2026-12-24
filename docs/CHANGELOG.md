@@ -285,6 +285,9 @@ All notable changes to this project are recorded here. The format follows
   warning for every message. It counts as not checkable, as in other options,
   and `FilterOnFailure` still decides. A filter error in the log now names the
   filter and the option when the message goes on, too.
+- A `Retry-After` of more than a day counts as a day. One wrong header, such as
+  a point in time in place of a delay, stopped a language model or a lookup
+  until the program was restarted.
 
 ## [3.0.0]
 
