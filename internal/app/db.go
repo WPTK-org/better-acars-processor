@@ -100,8 +100,8 @@ func LoadSavedMessages(ctx context.Context, interactive bool, opts QueueOptions)
 
 // Shutdown ends the program's work, after the context given to startQueue was
 // cancelled. It waits for the sources, the feeder and the workers, cancels
-// what is left after grace with cancelWork, and closes the database, unless a
-// save does not end.
+// what is left after grace with cancelWork, and closes the database, which waits
+// for a save that does not end.
 //
 // The counts are logged once more: they end with the program, and the summary of
 // every ten minutes does not have the last of them.
@@ -148,7 +148,14 @@ func (q *MessageQueue) Shutdown(cancelWork context.CancelFunc, grace time.Durati
 	select {
 	case <-closed:
 	case <-last:
-		return errors.New("a message is still being saved, leaving the database open")
+		// core.DB is the next run's by the time that save ends.
+		if sqlDB, err := core.DB.DB(); err == nil {
+			go func() {
+				<-closed
+				_ = sqlDB.Close()
+			}()
+		}
+		return errors.New("a message is still being saved, so the database stays open until that ends")
 	}
 	// What waited for a save that hung is dropped now, and is to be in the counts.
 	select {
