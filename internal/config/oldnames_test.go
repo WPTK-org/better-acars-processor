@@ -61,6 +61,13 @@ func TestWarnsOfOldFieldNames(t *testing.T) {
 			`Steps: [{Filter: {Builtin: {Expression: 'fields["ACARSProcessor.SignalLeveldBm"] > -20'}}}]`,
 			[]string{"step 1: Builtin.Expression: " + signal},
 		},
+		"twice in one setting": {
+			`Steps: [{Filter: {Builtin: {
+				Fields: [{Field: ACARSProcessor.SignalLeveldBm, Op: gt, Value: "-20"}, {Field: ACARSProcessor.SignalLeveldBm, Op: lt, Value: "-5"}],
+				Expression: 'fields["ACARSProcessor.SignalLeveldBm"] > -20 and fields["ACARSProcessor.SignalLeveldBm"] < -5'}}},
+				{Send: {Webhook: {URL: "http://example.invalid", PayloadGoTemplate: '{{ if index . "ACARSProcessor.SignalLeveldBm" }}{{ index . "ACARSProcessor.SignalLeveldBm" }}{{ end }}'}}}]`,
+			[]string{"step 1: Builtin.Fields: " + signal, "step 1: Builtin.Expression: " + signal, "step 2: Webhook: PayloadGoTemplate: " + signal},
+		},
 	} {
 		got := warningsOf(t, tc.text)
 		for _, want := range tc.want {

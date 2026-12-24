@@ -215,7 +215,7 @@ All notable changes to this project are recorded here. The format follows
   `ACARSMessage.SignaldBm` is `ACARSMessage.SignaldB`: neither level is in dBm. The
   old names still work. See [UPGRADING.md](UPGRADING.md).
 - Old names of settings and fields work until 4.0, and unknown keys stay a
-  warning in every 3.x. The check names every old field name a config uses, also in
+  warning in every 3.x. The check names old field names that a config uses, also in
   templates, conditions and an `Expression`, and what still looks for `From` to be
   `Tower`.
 - A `Frequency` of 1,000,000 or more is read as Hz, the only form 2.0.3 could

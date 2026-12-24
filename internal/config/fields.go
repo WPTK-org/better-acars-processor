@@ -20,8 +20,11 @@ func fieldWarnings(c Config) (warnings []string) {
 	for name, old := range core.RenamedFields {
 		newNames[old] = name
 	}
+	// A name that a setting has twice is said once.
 	warn := func(where, format string, args ...any) {
-		warnings = append(warnings, where+": "+fmt.Sprintf(format, args...))
+		if warning := where + ": " + fmt.Sprintf(format, args...); !slices.Contains(warnings, warning) {
+			warnings = append(warnings, warning)
+		}
 	}
 	check := func(where string, names ...string) {
 		for _, name := range names {
