@@ -77,7 +77,7 @@ type SingleAircraftPosition struct {
 		Emergency                                     string   `json:"emergency"`
 		EmitterCategory                               string   `json:"category"`
 		NavAltimeterSettingHPa                        float64  `json:"nav_qnh"`
-		NacAltitudeMCP                                float64  `json:"nav_altitude_mcp"`
+		NavAltitudeMCP                                float64  `json:"nav_altitude_mcp"`
 		Latitude                                      float64  `json:"lat"`
 		Longitude                                     float64  `json:"lon"`
 		NavigationIntegrityCategory                   float64  `json:"nic"`
@@ -97,7 +97,7 @@ type SingleAircraftPosition struct {
 		TISB                                          []any    `json:"tisb"`
 		AircraftTotalModeSMessages                    int64    `json:"messages"`
 		SecondsSinceLastMessage                       float64  `json:"seen"`
-		RSSISignalPowerdBm                            float64  `json:"rssi"`
+		RSSISignalPowerdB                             float64  `json:"rssi"`
 	} `json:"ac"`
 	Message              string `json:"msg"`
 	APITimestamp         int64  `json:"now"`

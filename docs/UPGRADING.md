@@ -31,7 +31,12 @@ Do these in order. The sections under 3.0.0 give the details.
    `ColorOutput: true` and `ProfilingPort: 6060` if you copied them from the old
    example and do not want them.
 6. **Look at your filters again.** Some never ran before and some did the
-   opposite of what they said: see [Filters](#filters). Partial and repeated
+   opposite of what they said: see [Filters](#filters). The one most people meet:
+   the old example has `BelowDistanceMi: 100.0` with `FilterOnFailure: true`, and an
+   aircraft with no known distance used to count as 0 miles away. Now only messages
+   of aircraft your tar1090 sees are posted, and the log says
+   `BelowDistanceMi: no value to check` for the others. Without
+   `FilterOnFailure` they are posted too. Partial and repeated
    blocks and labels `_d`, `Q0` and `SQ` are no longer processed. If you use
    `SelectedFields`, add the new fields you need, such as `ACARSProcessor.From`
    and `ACARSProcessor.ICAO`.
@@ -52,7 +57,8 @@ version-tagged image, and never moves the `latest` image tag. `latest` moves onl
 for a tag without a `-` that is the highest such version. Any other `v*` tag name
 fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
-[CHANGELOG.md](CHANGELOG.md).
+[CHANGELOG.md](CHANGELOG.md). [What 3.x keeps](configuration.md#what-3x-keeps)
+says what stays the same until 4.0.
 
 ## Unreleased
 
@@ -229,9 +235,10 @@ Filtering, watchlists and privacy, also off unless you set it:
   different color for ground stations, and the title reads "ACARS Message from
   Ground station".
 - The filter option `FromTower` is now called `FromGroundStation`, in `Builtin`
-  and in `Unless`. The old name still works and `-check` warns, but it stops
-  working in a later release. Setting both to different values stops the
-  program.
+  and in `Unless`. The old name works until 4.0, and `-check` warns. Setting
+  both to different values stops the program.
+- A condition or `Expression` on `From` that looks for `Tower`, and a template that
+  does, is warned about: write `Ground station`.
 
 The web interface (see [configuration.md](configuration.md#the-interface)):
 
@@ -248,6 +255,9 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
   `setup-code.txt` beside the config file; open the interface, enter the code
   and choose a password. Anything that read `/api/messages`, `/events` or
   `/api/tracks` needs a session now.
+- `acars_processor_filtered_total` in `/metrics` has the label `step="s1"` for the
+  first step, as the other step metrics do, where it had `step="1"`. Change the
+  queries that use it.
 - `/metrics` needs a session or the metrics token (`Authorization: Bearer`),
   also from the same machine. Make the token in Settings, Login and access.
   `/healthz` still answers 200 or 503 to any allowed host name, but the lines
@@ -299,7 +309,8 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
   at a broker or server on your own network, list that host or range in
   `AllowedPrivateAddresses`.
 - Log lines for filtered messages name only the option that filtered, and say
-  "inverted" in words where they showed `_INVERTED_`.
+  "inverted" in words where they showed `_INVERTED_`. For a message that is
+  filtered because an option could not be checked, they say `no value to check`.
 - A message whose decoder JSON has no signal level no longer carries
   `ACARSProcessor.SignalLeveldB` (it used to carry 0). Rows saved earlier keep
   their 0.
@@ -325,7 +336,9 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
 - `schema.json` gives `Host` and `Port` of the ACARS and VDLM2 connections as
   `examples`, where it had `default`. Nothing changes in a config: a source with
   no `Host` was never turned on by them. A tool that read these two as defaults
-  should stop.
+  should stop. The same goes for `Server` of Mastodon. Its `ClientID`,
+  `ClientSecret` and `AccessToken` had a default that was a made-up text, and have
+  none now.
 - Going back to an older program: it ignores the new files (`auth.json`,
   `config.draft.yaml`, `config.previous.yaml`, `setup-code.txt` and
   `recording/`), and its `/api/messages` has no login on loopback.
@@ -559,9 +572,11 @@ dropped. Blocks received out of sequence are kept and marked partial;
 
 ### Configuration
 
-- A config file that does not exist stops the program and names the path. It
-  used to run as an empty config. A config the program cannot use exits with
-  code 78.
+- A config file that `-c` names and that is not there stops the program, with
+  code 78 and a line that gives the path. It used to run as an empty config. With
+  no `-c`, and also when `ACARS_PROCESSOR_CONFIG` names a file that is not there,
+  the program starts on an empty config, to be set up in the web interface;
+  `-check`, `-replay` and `-listen off` stop with 78.
 - Unset settings now get their runtime value when the config loads:
   `LogLevel: info`, `MessageQueueSize: 1000`, `MaxConcurrentRequests: 1`,
   `Database.Type: sqlite` and `SQLiteDatabasePath: ./messages.db`. An ACARSHub
@@ -576,10 +591,9 @@ dropped. Blocks received out of sequence are kept and marked partial;
 - `-check` loads the config, reports every problem and exits without starting
   anything: 0 when it can be used, 78 when it cannot. With `-s` it checks the
   generated files without writing them.
-- A key that is not a setting is now reported with its line number. In v3.0 it
-  is only a warning; a later release rejects it. A key in the wrong
-  case (`loglevel`) is still used, with a warning, unless the right one is also
-  there; a later release rejects it too.
+- A key that is not a setting is now reported with its line number. It is a
+  warning in every 3.x, and the key is ignored. A key in the wrong case
+  (`loglevel`) is still used, with a warning, unless the right one is also there.
 - Built-in filter settings that cannot work now stop the program: a filter with
   only `Invert` or `FilterOnFailure`; an empty list; `RequireTerms` or
   `RequireRegexMatches` with no `Terms`, or a `Count` (also when left out)
@@ -651,14 +665,15 @@ dropped. Blocks received out of sequence are kept and marked partial;
   `SelectedFields` list that drops it leaves the option unchecked.
 - The signal options are now `AboveSignaldB` and `BelowSignaldB`: the level is
   relative to the decoder's reference, not dBm. `AboveSignaldBm` and
-  `BelowSignaldBm` still work, with a warning, until the release after v3.0.
+  `BelowSignaldBm` work until 4.0, with a warning.
   None of them used to run (and with `FilterOnFailure: true` they filtered every
   message), so check the numbers before you rely on them. A message with no
   level cannot be checked; a level of 0 is one like any other.
 - `Emergency` works. It reads the emergency state and squawk that tar1090 or
   ADS-B Exchange add, so it needs one of them in an earlier step.
-- `Frequency` is in MHz (`136.975`) for both ACARS and VDLM2. A value written in
-  Hz, which used to match VDLM2 only, now matches nothing.
+- `Frequency` is in MHz (`136.975`) for both ACARS and VDLM2. It used to match
+  only a value in Hz (`136975000`). One of 1,000,000 or more is still read as Hz,
+  with a warning. One in kHz never matched, and is warned about.
 - `DictionaryPhraseLengthMinimum` counts only words that follow one another. A
   shorter run used to carry on past other words, so some messages now have a
   lower count and are filtered. Line breaks and tabs now separate words, so text
@@ -722,21 +737,32 @@ dropped. Blocks received out of sequence are kept and marked partial;
 - Message text is cleaned when it is received: line endings become `\n`, other
   control characters are removed and space at both ends is trimmed.
 
-- Renamed fields. Messages carry both names until the release after v3.0, and a
-  `SelectedFields` list with an old name still selects the field, so move
-  templates and lists to the new names:
+- Renamed fields. Messages carry both names until 4.0, and a `SelectedFields`
+  list with an old name still selects the field. `-check` and the start name each
+  old name your config uses, so move templates and lists to the new names:
 
   | Old | New |
   | --- | --- |
   | `ACARSProcessor.SignalLeveldBm` | `ACARSProcessor.SignalLeveldB` |
+  | `ACARSMessage.SignaldBm` | `ACARSMessage.SignaldB` |
   | `Tar1090Annotator.GsFIXME` | `Tar1090Annotator.GroundSpeedKnots` |
   | `Tar1090Annotator.NICFIXME` | `Tar1090Annotator.NavigationIntegrityCategory` |
   | `Tar1090Annotator.RCFIXME` | `Tar1090Annotator.RadiusOfContainment` |
   | `Tar1090Annotator.AircraftTailCode` | `Tar1090Annotator.Callsign` |
   | `ADSBExchangeAnnotator.Aircraft.[0].NavAltimeterSettinghPa` | `...NavAltimeterSettingHPa` |
+  | `ADSBExchangeAnnotator.Aircraft.[0].NacAltitudeMCP` | `...NavAltitudeMCP` |
+  | `ADSBExchangeAnnotator.Aircraft.[0].RSSISignalPowerdBm` | `...RSSISignalPowerdB` |
+  | `Tar1090Annotator.RSSISignalPowerdBm` | `Tar1090Annotator.RSSISignalPowerdB` |
+  | `ADSBProvidersAnnotator.RSSISignalPowerdBm` | `ADSBProvidersAnnotator.RSSISignalPowerdB` |
 
-- `-check` and the start warn about a field name in `SelectedFields` or the
-  Discord color fields that no message has.
+  The last four and `ACARSMessage.SignaldB` are new since `v3.0.0-rc.3`.
+  `RSSISignalPowerdB` is in dB below the receiver's full scale, and `SignaldB` is
+  relative to the decoder's reference. They never were in dBm. The database column
+  is still `signald_bm`.
+
+- `-check` and the start warn about a field name that no message has, in
+  `SelectedFields`, the Discord color fields, a template, a condition or an
+  `Expression`.
 
 - Discord without a template: empty fields are left out, the `ACARSProcessor.`
   fields come first, so that a message too long for Discord loses the source's

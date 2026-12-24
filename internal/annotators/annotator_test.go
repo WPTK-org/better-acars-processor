@@ -333,7 +333,7 @@ func TestCallsignIsTrimmed(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})
 	body := `{"r":"N00001","flight":"XXA12   "}`
 	tar := testutil.Annotate(t, annotators.Tar1090Annotator{}, `{"aircraft":[`+body+`]}`)
-	// The old name is carried for one release.
+	// The old name is carried until 4.0.
 	for _, name := range []string{"Tar1090Annotator.Callsign", "Tar1090Annotator.AircraftTailCode"} {
 		if tar[name] != "XXA12" {
 			t.Errorf("%s = %q, want XXA12", name, tar[name])

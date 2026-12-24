@@ -211,8 +211,29 @@ All notable changes to this project are recorded here. The format follows
 - A setting that names a file can no longer name one of the program's own files.
   A config that does is an error when it is checked or loaded. See
   [UPGRADING.md](UPGRADING.md).
+- The fields `RSSISignalPowerdBm` and `NacAltitudeMCP` of the ADS-B annotators
+  are now called `RSSISignalPowerdB` and `NavAltitudeMCP`, and
+  `ACARSMessage.SignaldBm` is `ACARSMessage.SignaldB`: neither level is in dBm. The
+  old names still work. See [UPGRADING.md](UPGRADING.md).
+- Old names of settings and fields work until 4.0, and unknown keys stay a
+  warning in every 3.x. The check names old field names that a config uses, also in
+  templates, conditions and an `Expression`, and what still looks for `From` to be
+  `Tower`.
+- A `Frequency` of 1,000,000 or more is read as Hz, the only form 2.0.3 could
+  match, with a warning. Release candidates filtered every message with it.
+- The log says `no value to check` for a message that is filtered because an
+  option could not be checked, such as a distance that is not known.
 - `schema.json` states the limit of `PreviousMessageSimilarity.Similarity`:
   above 0, at most 1.
+- `-c` with a file that is not there stops the program, with a line that gives the
+  path. It started on an empty config, received nothing and looked healthy.
+- `filtered_total` in `/metrics` labels a step `s1`, as the other metrics do, and
+  not `1`. [What 3.x keeps](configuration.md#what-3x-keeps) lists every metric
+  and exit code, and says what stays the same in all of 3.x.
+- `schema.json` has the limits the program has, and no longer calls a setting
+  required that is not, such as `Port`, `ACARSHub`, a webhook's `Method` or a
+  Mastodon `ClientID`. An editor marked configs as wrong that the program takes.
+  Mastodon's `Server` has an example there and no default.
 - `MessageQueueSize` is at most 1,000,000 and `ACARSHub.MaxConcurrentRequests` at
   most 1,000. A larger number is an error now, in the check and in `schema.json`.
 - `schema.json` gives `Host` and `Port` of the ACARS and VDLM2 connections as
@@ -609,6 +630,9 @@ All notable changes to this project are recorded here. The format follows
 - A lookup that met an error but still added fields, such as `ADSBProviders` when
   the first service is down, was left out of the recording. A replay then lacked
   the aircraft's fields.
+- A replay and the preview of a draft did not have the old names of the fields an
+  annotator adds, such as `Tar1090Annotator.GsFIXME`. A condition on one filtered
+  what the live run let through.
 - A replay could not check `LLMProcessedNumberAbove` and `LLMProcessedNumberBelow`
   and said that the recording held nothing for them. It now checks them.
 - `MaxAgeSeconds` stopped nothing in a replay or in the preview of a draft, and
@@ -678,7 +702,7 @@ The first release of this fork, from upstream's v2.0.3. Read
   unset `${VAR}`s are warned about, and unset settings get their defaults when
   the config loads.
 - Some fields are renamed (`SignalLeveldB`, several `Tar1090Annotator` ones) and
-  carry both names until the release after v3.0.
+  carry both names until 4.0.
 - Message text is cleaned when it is received.
 - The profiler listens on `127.0.0.1` only, and colour is off unless the log
   goes to a terminal.

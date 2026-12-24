@@ -13,7 +13,7 @@ import (
 )
 
 // Renamed fields are sent under both names, and a list naming the old one still
-// works, for one release.
+// works, until 4.0.
 func TestRenamedFieldsKeepTheirOldNames(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})
 	p := core.ACARSProcessorPrefix
@@ -23,6 +23,9 @@ func TestRenamedFieldsKeepTheirOldNames(t *testing.T) {
 	} {
 		if m[p+"SignalLeveldB"] != -12.5 || m[p+"SignalLeveldBm"] != -12.5 {
 			t.Errorf("%s: %v, %v", kind, m[p+"SignalLeveldB"], m[p+"SignalLeveldBm"])
+		}
+		if kind == "acars" && (m["ACARSMessage.SignaldB"] != -12.5 || m["ACARSMessage.SignaldBm"] != -12.5) {
+			t.Errorf("%s: SignaldB %v, SignaldBm %v", kind, m["ACARSMessage.SignaldB"], m["ACARSMessage.SignaldBm"])
 		}
 	}
 
@@ -40,6 +43,29 @@ func TestRenamedFieldsKeepTheirOldNames(t *testing.T) {
 		}
 	}
 
+	// The level is in dB below the receiver's full scale, not in dBm, and the
+	// altitude is the one selected on the mode control panel.
+	level := `{"r":"N00001","rssi":-12.5}`
+	list := `{"aircraft":[` + level + `]}`
+	provider := annotators.ADSBProvider{Name: annotators.ProviderTar1090, URL: testutil.ServeJSON(t, list).URL}
+	for prefix, got := range map[string]core.APMessage{
+		"Tar1090Annotator.":                   testutil.Annotate(t, annotators.Tar1090Annotator{}, list),
+		"ADSBProvidersAnnotator.":             testutil.Annotate(t, annotators.ADSBProvidersAnnotator{Providers: []annotators.ADSBProvider{provider}}, list),
+		"ADSBExchangeAnnotator.Aircraft.[0].": testutil.Annotate(t, annotators.ADSBExchangeAnnotator{APIKey: "made-up"}, `{"ac":[`+level+`]}`),
+	} {
+		for _, name := range []string{"RSSISignalPowerdB", "RSSISignalPowerdBm"} {
+			if got[prefix+name] != -12.5 {
+				t.Errorf("%s%s = %v", prefix, name, got[prefix+name])
+			}
+		}
+	}
+	mcp := testutil.Annotate(t, annotators.ADSBExchangeAnnotator{APIKey: "made-up"}, `{"ac":[{"nav_altitude_mcp":35008}]}`)
+	for _, name := range []string{"NavAltitudeMCP", "NacAltitudeMCP"} {
+		if mcp["ADSBExchangeAnnotator.Aircraft.[0]."+name] != 35008.0 {
+			t.Errorf("%s = %v", name, mcp["ADSBExchangeAnnotator.Aircraft.[0]."+name])
+		}
+	}
+
 	// An old name in a list selects the field, under both names.
 	m := core.APMessage{p + "SignalLeveldB": 1.0, p + "SignalLeveldBm": 1.0, p + "Label": "H1"}
 	core.SelectFields(m, []string{p + "SignalLeveldBm"})
@@ -48,7 +74,7 @@ func TestRenamedFieldsKeepTheirOldNames(t *testing.T) {
 	}
 
 	// The lists offered have the new names only.
-	for _, fields := range [][]string{core.ACARSConnectionConfig{}.GetDefaultFields(), core.VDLM2ConnectionConfig{}.GetDefaultFields(), annotators.Tar1090Annotator{}.GetDefaultFields()} {
+	for _, fields := range [][]string{core.ACARSConnectionConfig{}.GetDefaultFields(), core.VDLM2ConnectionConfig{}.GetDefaultFields(), annotators.KnownFields()} {
 		for _, old := range core.RenamedFields {
 			if slices.Contains(fields, old) {
 				t.Errorf("default fields offer %s", old)
