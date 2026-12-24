@@ -101,7 +101,7 @@ func label(name, value string) string {
 }
 
 // writeMetrics writes the counters in the Prometheus text format. Labels only
-// ever hold a source, step number, module name or drop reason: nothing from a
+// ever hold a source, step id, module name or drop reason: nothing from a
 // message.
 func writeMetrics(w io.Writer, queued int, startedAt time.Time) {
 	metric := func(name, kind string, values map[string]uint64) {
@@ -136,7 +136,7 @@ func writeMetrics(w io.Writer, queued int, startedAt time.Time) {
 	}
 	filtered := map[string]uint64{}
 	for key, n := range FilteredBy.Snapshot() {
-		filtered[label("step", strconv.Itoa(key.Step))+","+label("module", key.Module)] = n
+		filtered[label("step", "s"+strconv.Itoa(key.Step))+","+label("module", key.Module)] = n
 	}
 	metric("source_connected", "gauge", connected)
 	metric("received_total", "counter", labelled("source", Received.Snapshot()))

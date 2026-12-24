@@ -57,7 +57,8 @@ version-tagged image, and never moves the `latest` image tag. `latest` moves onl
 for a tag without a `-` that is the highest such version. Any other `v*` tag name
 fails the release workflow.
 The tagged commit must be on `main`. Release notes are in
-[CHANGELOG.md](CHANGELOG.md).
+[CHANGELOG.md](CHANGELOG.md). [What 3.x keeps](configuration.md#what-3x-keeps)
+says what stays the same until 4.0.
 
 ## Unreleased
 
@@ -253,6 +254,9 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
   `setup-code.txt` beside the config file; open the interface, enter the code
   and choose a password. Anything that read `/api/messages`, `/events` or
   `/api/tracks` needs a session now.
+- `acars_processor_filtered_total` in `/metrics` has the label `step="s1"` for the
+  first step, as the other step metrics do, where it had `step="1"`. Change the
+  queries that use it.
 - `/metrics` needs a session or the metrics token (`Authorization: Bearer`),
   also from the same machine. Make the token in Settings, Login and access.
   `/healthz` still answers 200 or 503 to any allowed host name, but the lines

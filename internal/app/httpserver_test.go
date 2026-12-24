@@ -5,6 +5,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -87,7 +90,7 @@ func TestMetrics(t *testing.T) {
 		`acars_processor_source_connected{source="vdlm2"} 1`,
 		`acars_processor_received_total{source="vdlm2"} 1`,
 		`acars_processor_dropped_total{reason="label \"x"} 1`,
-		`acars_processor_filtered_total{step="2",module="BuiltinFilter"} 1`,
+		`acars_processor_filtered_total{step="s2",module="BuiltinFilter"} 1`,
 		`acars_processor_sent_total{module="WebHookReceiver"} 1`,
 		"acars_processor_queue_depth 7",
 		"acars_processor_skipped_lines_total 0",
@@ -97,6 +100,29 @@ func TestMetrics(t *testing.T) {
 		if !strings.Contains(body, want+"\n") {
 			t.Errorf("lacks %q:\n%s", want, body)
 		}
+	}
+}
+
+// The guide promises these names for all of 3.x.
+func TestMetricsAreThoseOfTheGuide(t *testing.T) {
+	testutil.ResetStats(t)
+	_, body := get(t, handlerFor(t, 0), "x", "/metrics")
+	var served []string
+	for _, m := range regexp.MustCompile(`(?m)^# TYPE acars_processor_(\w+) (\w+)$`).FindAllStringSubmatch(body, -1) {
+		served = append(served, m[1]+" "+m[2])
+	}
+	guide, err := os.ReadFile("../../docs/configuration.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed []string
+	for _, m := range regexp.MustCompile("(?m)^\\| `acars_processor_(\\w+)` \\| (\\w+) \\|").FindAllStringSubmatch(string(guide), -1) {
+		listed = append(listed, m[1]+" "+m[2])
+	}
+	slices.Sort(served)
+	slices.Sort(listed)
+	if !slices.Equal(served, listed) {
+		t.Errorf("/metrics has\n%q\nand docs/configuration.md lists\n%q", served, listed)
 	}
 }
 
