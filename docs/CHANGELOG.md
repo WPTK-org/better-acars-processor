@@ -274,6 +274,8 @@ All notable changes to this project are recorded here. The format follows
   it never flushed the longest-copy hold. It does now.
 - A login with the old password that was sent while the password was being
   changed kept its session after the change.
+- A request whose body never came was held for ever. The web server now gives a
+  request 10 seconds to arrive.
 
 ## [3.0.0]
 
