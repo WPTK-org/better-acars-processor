@@ -18,6 +18,20 @@ on them.
 To update it, copy the same files from a newer commit and change the commit
 above.
 
+### Atkinson Hyperlegible fonts
+
+The web interface uses Atkinson Hyperlegible Next and Atkinson Hyperlegible Mono,
+so no page loads a font from another site.
+
+- Files: `web/assets/fonts/`, the Latin and Latin Extended subsets as Google
+  Fonts serves them
+- Licence: [SIL Open Font License 1.1](../web/assets/fonts/OFL-Atkinson-Hyperlegible-Next.txt),
+  with the [Mono text](../web/assets/fonts/OFL-Atkinson-Hyperlegible-Mono.txt)
+  beside it
+- Credit: Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors
+  ([googlefonts/atkinson-hyperlegible-next](https://github.com/googlefonts/atkinson-hyperlegible-next)
+  and [the Mono project](https://github.com/googlefonts/atkinson-hyperlegible-next-mono))
+
 ### Airframes decoder, pako and the libacars tables
 
 The `Translation` and `TranslatedText` fields come from

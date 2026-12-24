@@ -21,3 +21,10 @@ Those terms do not move responsibility for re-posting away from you.
 Some fields (`ACARSDramaTailNumberLink`, `TrackingLink`, `PhotosLink`) link to
 third-party sites by tail number. [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md)
 covers the data built into the program and the terms of the services it can ask.
+
+The web interface's recording, when you turn it on (`Recording.KeepMegabytes`),
+keeps the raw lines the program receives, with their **unredacted** message text,
+on disk up to its cap, in the `recording` folder beside the config. A `Redact`
+step does not change it. Its messages are the same personal information as above,
+now stored, so treat the folder as you would a database of messages and turn it
+off, and delete the folder, when you no longer need it.

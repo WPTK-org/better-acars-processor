@@ -108,9 +108,101 @@ All notable changes to this project are recorded here. The format follows
 - The `Label` annotator (`LabelDescription`), and `group:NAME` in label lists.
 - The `Watchlist` annotator, for lists such as plane-alert-db, and the
   `WatchlistHit` and `WatchlistCategories` filters.
+- A web interface, at `127.0.0.1:15580` by default, with the pages Pipeline,
+  Replay, Messages and Settings, in light and dark themes. It is the way to
+  configure the program; the YAML file still works. See
+  [The interface](configuration.md#the-interface).
+- A password for the interface. Each start before one is set makes a setup code,
+  logs it and saves it in `setup-code.txt` beside the config file; enter it in the
+  interface to choose the password. `-reset-password` removes the password.
+- Allowed host names, trusted proxies and a metrics token, kept with the
+  password in `auth.json` and changed under Settings, Login and access.
+- `-listen` and `ACARS_PROCESSOR_LISTEN` set where the server listens, and `off`
+  turns it off. The program starts with no config file, on an empty config.
+- `-profile-port` and `ACARS_PROCESSOR_PROFILE_PORT` start the profiler on
+  `127.0.0.1`. On a port that cannot be bound, the start stops with an error
+  that names it.
+- A draft of the config, kept beside it as `config.draft.yaml`. Edits are checked
+  and all-or-nothing, and the interface shows what changed from the running
+  config. An edit changes only the lines it must: comments, blank lines,
+  `${NAME}` and `file:` values stay.
+- A draft bar with Review changes, Apply draft, Restore previous and Load the
+  file on disk. They restart the pipeline in place and keep the program answering. The old config is
+  kept as `config.previous.yaml`. While delayed sends wait they ask before
+  dropping them, and the bar says in words when a draft cannot be applied. On
+  Linux and macOS, `SIGHUP` reloads the config file and drops waiting sends.
+- Pipeline page: the steps with their counts, each edited in a form or as YAML.
+  Add a step or a condition from a list, move a step up or down, revert or delete
+  it. A condition that needs something from a step above it (a position, ADS-B
+  data, database flags, a watchlist, a language model's number) says so until a
+  step above adds it.
+- A secret has to be entered again when the address it is sent to changes.
+- Settings page: This device (theme), every program setting, the settings that
+  are set at start, and Login and access. The time zone is chosen from a list with
+  offsets and is saved with the draft.
+- The form of a language model step asks for the provider first, then the
+  address, the model and how to sign in, and shows only the settings of that
+  provider and sign-in. It has a Test connection button for the saved config, and
+  a step that signs in with ChatGPT, Gemini or OpenRouter can sign in and out
+  there; the models a ChatGPT plan offers become choices for the model.
+- Messages page: search, an outcome filter, each message's text, and a trace of
+  what every step did to it, with every send try and its reply status. While
+  there is a draft, a Draft column says what the draft would do to each message.
+- The trace is also kept by the program: the time each step took, which option
+  filtered a message, and for sends every try. `/metrics` gains `step_*_total`
+  series per step, `send_tries_total`, `killed_total` and `run_started_seconds`.
+- `Recording.KeepMegabytes` keeps the raw lines received, in a `recording` folder
+  beside the config file, for replay. Off by default; up to 2000.
+- Sources report `listening` and the time of their last message.
+- The config file's secrets are hidden wherever the interface shows the config.
+  `schema.json` marks secret (`x-secret`) and path (`x-path`) settings, the
+  modules of a step (`x-modules`) and old names (`x-deprecated`).
+- A warning on Windows when the config folder can be read by other users.
+- Replay and preview in the interface: the recording is run through the running
+  config and through the draft, in sandboxed child processes that send nothing,
+  and the draft can be tried on recent messages before Apply.
+- Replay page: the totals by step, the messages that would newly be sent or no
+  longer be sent, and both traces of each message. Recording can be turned on from
+  the page.
+- On a first start the Pipeline page says that no source is set and links to the
+  Sources group of Settings. A source that is not set shows empty boxes and says
+  it is off.
+- A link to one group of Settings, such as `/settings#set-sources`, opens the page
+  at that group, also after the log-in.
+- A source shows "Connecting" while its first attempt to connect is under way,
+  not "not connected" in red, and the top bar and the Sources lines follow a
+  source that connects or drops at once. The `state` of a source in
+  `/api/status` can now be `connecting`.
+- A failed send in a message's trace and a failed model test say the cause in
+  plain words (cannot reach the address, refused, unknown model, no answer in
+  time, not signed in, address not sent to), with the program's own line under
+  it. A receiver is named by its title there.
+- A stored address shows where it points ("Stored: https://host/…") and
+  nothing else of it. This holds for settings that are an address, such as a
+  webhook URL.
+- The Replay page names steps as the Pipeline page does, and the Messages list
+  no longer cuts its text column at tablet widths.
+- A value read from an environment variable or a file, a key-file path, and a
+  path that makes the program write to a file that exists already can be saved
+  from the interface: it asks for your password in a dialog. A file you have
+  confirmed that way stays confirmed in its draft.
+- A change typed before another tab applied a different config is not saved into
+  the new config. The page says which setting was not saved.
+- The session cookie is named for the port, `bap_session_<port>` (and
+  `__Host-bap_session_<port>` over HTTPS), so two programs on one machine,
+  opened on two ports in one browser, do not sign each other out. See
+  [UPGRADING.md](UPGRADING.md).
 
 ### Changed
 
+- A setting that names a file can no longer name one of the program's own files.
+  A config that does is an error when it is checked or loaded. See
+  [UPGRADING.md](UPGRADING.md).
+- `schema.json` states the limit of `PreviousMessageSimilarity.Similarity`:
+  above 0, at most 1.
+- `schema.json` gives `Host` and `Port` of the ACARS and VDLM2 connections as
+  `examples`, not as `default`. No config changes its meaning: a source that is
+  not set was never turned on by them. See [UPGRADING.md](UPGRADING.md).
 - A message sent by a ground station now has `From` set to `Ground station`
   where it said `Tower`, in templates, logs, receivers, `-replay` and the
   database. The `FromTower` filter option is now called `FromGroundStation`; the
@@ -129,6 +221,30 @@ All notable changes to this project are recorded here. The format follows
   partial messages can affect filter results.
 - Project documents moved to `docs/`, and `config_example.yaml` and
   `config_all_options.yaml` to `examples/`. `schema.json` has not moved.
+- The web server is on by default, at `127.0.0.1:15580`. `HTTPServer.Address`
+  and `ProfilingPort` in the file are deprecated: they still work when no flag
+  or variable is set, and the check warns.
+- With the server on, a config that fails its check no longer stops the program
+  (exit 78). It keeps running with no pipeline, `/healthz` answers 503 with the
+  error lines, and the interface says what is wrong. With `-listen off` it still
+  exits 78.
+- Every route that shows messages, tracks or state needs a login. The server
+  answers only to allowed host names (421 otherwise), refuses cross-site
+  requests and sends security headers. `/metrics` needs a login or a metrics
+  token (`Authorization: Bearer`), from any address, and `/healthz` shows which
+  source is down or why a run failed only to a login. See
+  [UPGRADING.md](UPGRADING.md).
+- `/events` is gone: `/api/events` sends typed events. `/api/messages` answers an
+  object with each message's trace, not an array.
+- The container image listens on port 15580. The compose example publishes it on
+  `127.0.0.1` and keeps the config in `./config`, which the program must be able
+  to write.
+- `BlockPrivateAddresses` and `AllowedPrivateAddresses` now apply to the
+  `Forward` and `MQTT` receivers too.
+- The reason a message was filtered names only the option that filtered it, and
+  shows "inverted" in words.
+- A message with no signal level in the decoder's JSON no longer carries
+  `ACARSProcessor.SignalLeveldB`. A level of exactly 0 dB is a value.
 
 ### Fixed
 
@@ -150,6 +266,12 @@ All notable changes to this project are recorded here. The format follows
   quoted `"<<"` is not a merge.
 - `/api/messages` and `/events` showed the weather for the destination of an
   adsbdb route.
+- A config file with a bad `HTTPServer.Address` is refused and the page that says
+  so is served on the default address.
+- The trace shows the reply status of a successful send for every receiver that
+  sends over HTTP.
+- `-replay` printed "lines read: 0" when `WaitForLongestSeconds` was set, because
+  it never flushed the longest-copy hold. It does now.
 
 ## [3.0.0]
 

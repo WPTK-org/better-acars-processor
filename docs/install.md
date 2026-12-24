@@ -17,22 +17,124 @@ builds better-acars-processor from the source in your clone. After a
 | `LAT`, `LONG` | Where your receiver is. Distances are measured from here |
 | `TZ` | Time zone for tar1090 |
 
-tar1090 is served on port 8078. The database is kept in a named volume.
+tar1090 is served on port 8078. The database is kept in a named volume, and the
+config in `./config`: copy `examples/config.yaml` to `./config/config.yaml` and
+make the folder writable by the container's user with
+`chown -R 10001:10001 config`. The web interface keeps its password and drafts
+beside the config, so the folder must be writable, not only the file. The
+interface is published on `127.0.0.1:15580`: see [First start](#first-start).
 
 ## The image on its own
 
-Build it in the repository's folder. It runs as user `10001` and reads
-`/data/config.yaml`. Mount a folder at `/data` that this user can write, or a
-named volume with the config file mounted into it:
+Build it in the repository's folder. It runs as user `10001`, listens on port
+15580 and reads `/data/config.yaml`, or the file `ACARS_PROCESSOR_CONFIG` names.
+The image makes `/data` writable by that user, so keep the config there. The
+interface keeps `auth.json`, the draft, the previous config and the recording
+beside the config, so a single mounted file will not do. A new named volume
+mounted anywhere else is owned by root and the program cannot write to it:
 
 ```sh
 docker build -t better-acars-processor .
 docker run -d --restart unless-stopped \
-  -v bap-data:/data -v "$PWD/config.yaml:/data/config.yaml:ro" \
+  -p 127.0.0.1:15580:15580 \
+  -v bap-data:/data \
   better-acars-processor
 ```
 
-The container has to be able to reach the decoders named in the config.
+With no config file the program starts on an empty config, and you can build it
+in the interface. The container has to be able to reach the decoders named in the
+config. Publish the port on `127.0.0.1` unless something in front of it adds
+HTTPS: see [Behind a reverse proxy or a tunnel](#behind-a-reverse-proxy-or-a-tunnel).
+
+## First start
+
+The program starts a web server at `127.0.0.1:15580`, even with no config file.
+Open <http://127.0.0.1:15580> in a browser on the same machine.
+
+1. Find the setup code. It is in the log, and in `setup-code.txt` beside the
+   config file. In Docker, `docker logs <container>` shows it, and so does
+   `docker exec <container> cat /config/setup-code.txt` for the Compose example
+   (`/data/setup-code.txt` for the image on its own). It looks like
+   `XXXX-XXXX-XXXX-XXXX`.
+2. Enter it and choose a password of 12 to 256 characters.
+3. No source is set yet, so the Pipeline page says "No source is set, so no
+   messages arrive." Follow its **Set a source** link to Settings and enter the
+   address, or the port to listen on, of each decoder or router. An empty
+   **Address** leaves a source off.
+4. Add your steps, then **Apply draft**. A source says "Connecting" until its
+   first attempt to connect has ended. See [The
+   interface](configuration.md#the-interface).
+
+![The Pipeline page on a first start: no source is set, with a link to Settings.](img/gui/first-start.png)
+
+After that, the interface asks for the password at the log-in page.
+
+![The log-in page of the interface, with the password box.](img/gui/login.png)
+
+The code is made at each start while no password is set. Setting a password
+deletes `setup-code.txt`. If you lose the password, stop the program and run it once with
+`-reset-password`.
+
+Reaching it from another computer takes two choices. Set where it listens, with
+`-listen 0.0.0.0:15580` or `ACARS_PROCESSOR_LISTEN` (the image already listens on
+all addresses inside the container; the compose example publishes the port on
+`127.0.0.1` only), and set up the password while you are on the machine or on the
+LAN.
+
+A client that gives five wrong setup codes is refused at the setup page for
+about six hours. The program keeps that in memory, so stopping and starting it
+clears the refusal, and makes a new setup code too. A request from the machine
+itself (a loopback address, with no proxy header) is not refused this way, but
+wrong tries from it are still slowed down. With a published port, as in the
+examples, Docker makes the program see its own gateway address instead, so no
+request counts as the machine itself: restart the container if you are refused.
+With host networking a request from the machine does come from loopback.
+
+**Plain `http` on a LAN sends your password in the clear**, and anyone on the
+network can read the session cookie. Use it only where you trust the network, or
+put HTTPS in front of it.
+
+Settings that change how the program starts, such as `-listen`, are not edited in
+the interface. Apply restarts the pipeline, not the program, so a restart takes
+a few seconds: counters start again and UDP lines that arrive meanwhile are lost.
+
+## Behind a reverse proxy or a tunnel
+
+A reverse proxy or a tunnel (Cloudflare Tunnel, for one) lets you open the
+interface over HTTPS at a name of your own. Do these in order:
+
+1. Point it at `127.0.0.1:15580`, or at the container's published port.
+2. Read the setup code from the log or `setup-code.txt`, and open the interface
+   through the **public name**. The program answers only to host names it
+   allows, and it learns the name you set up through, so set up through the name
+   you will use. A name can be added or removed later under Settings, Login and
+   access. A request for any other name gets a 421 answer.
+3. Under Login and access, add the proxy's address as a **trusted proxy**. For a
+   tunnel or proxy on the same machine it is `127.0.0.1`. The program then
+   believes its `X-Forwarded-For` and `X-Forwarded-Proto` headers. Without that
+   it sees every visitor as the proxy, so every visitor shares one limit on
+   wrong passwords, and it cannot tell that the page came over HTTPS.
+4. Make sure the proxy sends `X-Forwarded-For`. A proxy on the same machine that
+   adds none makes everyone count as a request from the machine itself, which
+   shares one limit of its own. Check what your proxy sends.
+
+Before the proxy is trusted, every visitor that comes through a tunnel on the same
+machine looks like the machine. Someone attacking the tunnel can use up the tries
+at the setup code, so do the setup from the machine or the LAN when you can.
+
+Over HTTPS the session cookie is named `__Host-bap_session_<port>` and is `Secure`:
+the browser sends it to that name only. Over plain `http` the cookie is
+`bap_session_<port>`, without `Secure`. The port is the one in the `Host` the
+program receives, so two programs on one machine do not sign each other out. A
+proxy on port 80 or 443 that passes on the `Host` the browser sent gives a `Host`
+with no port, and then the names are `__Host-bap_session` and `bap_session`. A proxy rule that names the cookie must
+use the name that applies. Sessions end after 12 hours idle or 7 days.
+
+The program makes `auth.json` private to its own account and stops the
+start if it cannot. The database file on a file system that cannot hold
+permissions only starts with a warning. A network share that answers "access
+denied" stops the start, so keep the config folder and the database on a local
+disk. [SECURITY.md](SECURITY.md) says what a session can do.
 
 ## A downloaded program
 
@@ -51,7 +153,8 @@ chmod +x better-acars-processor-linux-amd64
 
 The example config filters on distance and posts to Discord, so it needs the
 `reference_geolocation` and `acars_discord_webhook` environment variables. On
-Windows the program can run as a service: see [windows.md](windows.md).
+Windows the program can run as a service: see [windows.md](windows.md). Start it
+with no config file instead to build one in the [web interface](#first-start).
 
 [RELEASING.md](RELEASING.md#checking-a-download) shows how to check that a
 download or image is the one the release built.

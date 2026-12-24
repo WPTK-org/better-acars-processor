@@ -37,3 +37,9 @@ func TestComposeExampleConfig(t *testing.T) {
 		"DISCORD_WEBHOOK":       "https://discord.com/api/webhooks/1/made-up",
 	})
 }
+
+// The config the browser check of the web interface runs on (scripts/gui-check)
+// must keep loading: nothing else in CI reads it.
+func TestGUICheckConfig(t *testing.T) {
+	loadExample(t, testutil.Repo("testdata/gui/config.yaml"), nil)
+}

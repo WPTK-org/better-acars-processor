@@ -96,6 +96,13 @@ block's `Timeout` (10 seconds when unset) and never later than 60 seconds. One
 test runs at a time, and each login may start one every 10 seconds. It sends a
 made-up message and does not count against the daily limits.
 
+A failed test says why in one plain sentence: the program cannot reach the
+address, the service refused the key or the sign-in, it does not know the model,
+it did not answer in time, the program is not signed in, the program does not
+send to that address (a private address that is not allowed), or message text
+may not leave this machine until the step allows it. The program's own line is
+shown under it.
+
 [Signing in](ai-signin.md#from-the-web-page) works from there too.
 
 ## What you get
