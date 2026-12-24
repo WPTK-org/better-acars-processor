@@ -55,7 +55,8 @@ jobs:
       - name: Test
         env:
           BAP_TEST_MARIADB: root:made-up@tcp(127.0.0.1:3306)/
-        run: go test -race -shuffle=on ./...
+        # One package takes over 8 minutes here, and the limit is 10 if none is given.
+        run: go test -race -shuffle=on -timeout 20m ./...
       - name: Generated files are up to date
         run: |
           # Writes nothing and exits 100 if a file is out of date.
