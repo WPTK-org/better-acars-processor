@@ -192,8 +192,8 @@ func parseAuthFile(data []byte) (f authFile, err error) {
 	return f, nil
 }
 
-// saveLocked writes f as auth.json. The caller keeps a.mu.
-func (a *Auth) saveLocked(f authFile) error {
+// save writes f to path with write.
+func (f authFile) save(path string, write func(path string, data []byte) error) error {
 	// Lists are written as [], not null.
 	f.AllowedHosts = append([]string{}, f.AllowedHosts...)
 	f.TrustedProxies = append([]string{}, f.TrustedProxies...)
@@ -201,8 +201,11 @@ func (a *Auth) saveLocked(f authFile) error {
 	if err != nil {
 		return err
 	}
-	return core.WriteAtomic(a.path, append(data, '\n'))
+	return write(path, append(data, '\n'))
 }
+
+// saveLocked writes f as auth.json. The caller keeps a.mu.
+func (a *Auth) saveLocked(f authFile) error { return f.save(a.path, core.WriteAtomic) }
 
 // newSetupCode makes a code of 80 bits, saves it and logs it. The caller keeps
 // a.mu, or is the only one with the Auth yet.
@@ -839,8 +842,9 @@ func ResetPassword(w io.Writer, dir string) int {
 		return 1
 	}
 	f.PBKDF2 = nil
-	err = (&Auth{path: path}).saveLocked(f)
-	if err != nil {
+	// With the access the file has: whoever runs this, an administrator or root,
+	// may not be the account the program runs as, which has to read it.
+	if err := f.save(path, core.ReplaceFile); err != nil {
 		_, _ = fmt.Fprintf(w, "unable to write %s: %v\n", path, err)
 		return 1
 	}

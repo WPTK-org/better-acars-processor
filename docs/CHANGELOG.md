@@ -287,6 +287,10 @@ All notable changes to this project are recorded here. The format follows
 - Behind a proxy that rewrites the `Host` header, the setup and the login were
   refused with 403 and nothing said why. The page now says what to change in
   the proxy.
+- `-reset-password` run by another account than the program's, such as an
+  administrator for a service or root on Linux, left an `auth.json` the program
+  could not read. The file now keeps its owner, mode or access list. On Windows
+  that also holds for the `config.yaml` that Apply writes.
 
 ## [3.0.0]
 

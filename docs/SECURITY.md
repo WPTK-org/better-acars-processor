@@ -114,10 +114,10 @@ already writes to that file in the same way or the request carries the password.
 and a hash of the metrics token. It cannot be read back. Files that hold
 secrets or messages are private to the program's account (mode `0600`, and `0700`
 for the `recording` folder, or an access list on Windows): `auth.json`,
-`setup-code.txt`, `config.draft.yaml`, `config.previous.yaml`, a config file that
-Apply has written, and the `recording` folder. A copy of the config, a draft or a
-recording keeps what the config holds, so treat them like it. The interface does
-not show a secret it holds: it shows `Set`, or the `${NAME}` or `file:` text that
+`setup-code.txt`, `config.draft.yaml`, `config.previous.yaml` and the
+`recording` folder. Apply leaves who can read `config.yaml` as it is, so keep that
+file private yourself. A copy of the config, a draft or a recording keeps what
+the config holds, so treat them like it. The interface does not show a secret it holds: it shows `Set`, or the `${NAME}` or `file:` text that
 names it, and hides a password inside an address. For a setting that is an
 address, such as a webhook URL, it also says where it points, as the scheme and
 host with the port and a slash and an ellipsis (`Stored: https://example.com/…`),
@@ -142,8 +142,10 @@ anything and a recorded line is never logged. See [legal.md](legal.md).
 **Resetting the password.** Stop the program and run it with `-reset-password`.
 It removes the password and keeps the other lists. The next start logs a new
 setup code. Anyone who can run the program as the same account can do this, which
-is why the config folder must be private. If `auth.json` cannot be read the
-program will not set a new password until you fix or delete the file.
+is why the config folder must be private. The file keeps its owner, mode or access
+list, so an administrator or root can do it for a program that runs as another
+account. If `auth.json` cannot be read the program will not set a new password
+until you fix or delete the file.
 
 **The profiler** (`-profile-port`) listens on `127.0.0.1` only, answers only a
 loopback `Host`, and can be started only with a flag or variable, never from the

@@ -47,13 +47,13 @@ func TestKeepAccessOwnerIsBestEffort(t *testing.T) {
 			chown = func(*os.File, int, int) error { calls++; return &fs.PathError{Op: "chown", Err: errno} }
 			t.Cleanup(func() { chown = saved })
 
-			if err := keepAccess(tmp, info); err != nil {
+			if err := keepAccess(tmp, old, info); err != nil {
 				t.Fatalf("same owner: %v", err)
 			}
 			if calls != 0 {
 				t.Errorf("chown was called %d times for a file that has the owner", calls)
 			}
-			if err := keepAccess(tmp, foreign{info}); err != nil {
+			if err := keepAccess(tmp, old, foreign{info}); err != nil {
 				t.Fatalf("keepAccess = %v for %v", err, errors.Unwrap(err))
 			}
 			if calls != 1 {

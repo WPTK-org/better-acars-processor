@@ -36,12 +36,9 @@ func WriteAtomic(path string, data []byte) error {
 
 // ReplaceFile is WriteAtomic for a file that is somebody's: when the file is
 // there, the new one gets its permission bits and, where this process may give
-// it away, its owner and group, so replacing a config does not change who can
-// read it.
-//
-// shortcut: Windows has no mode bits to copy, and the new file there is private
-// to its owner as WriteAtomic makes it; carry the access list over if a config
-// is ever shared with a service account.
+// it away, its owner and group, or on Windows its access list. So replacing a
+// config, or resetting the password, does not change who can read the file: the
+// program may run as another account than the one that replaces it.
 func ReplaceFile(path string, data []byte) error {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -72,7 +69,7 @@ func writeAtomic(path string, data []byte, like fs.FileInfo) (err error) {
 		return err
 	}
 	if like != nil {
-		if err = keepAccess(tmp, like); err != nil {
+		if err = keepAccess(tmp, path, like); err != nil {
 			return err
 		}
 	}
