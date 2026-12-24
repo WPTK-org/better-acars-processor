@@ -439,6 +439,63 @@ const labelKey = (prefix, key) => prefix + "." + key;
 export const labelFor = (labels, prefix, key) => (labels && labels.labels && labels.labels[labelKey(prefix, key)]) || humanize(key);
 export const hintFor = (labels, prefix, key) => (labels && labels.hints && labels.hints[labelKey(prefix, key)]) || "";
 
+// ---------- A note that is true only while a step above is missing ----------
+
+/**
+ * What an Annotate module adds that a condition below it can need, by the module's name in the schema. The argument is
+ * the module's own settings in the file: two modules add the database flags only when told to. This is the one list;
+ * it follows the fields the program says each annotator adds (docs/default_fields.md).
+ */
+const ADDED_BY = Object.freeze({
+  Tar1090: (own) => ["position", "adsb", ...(own.DatabaseFlags === true ? ["flags"] : [])],
+  ADSB: () => ["position", "adsb"],
+  ADSBProviders: (own) => ["position", "adsb", ...(own.DatabaseFlags === true ? ["flags"] : [])],
+  AircraftDB: () => ["flags"],
+  Watchlist: () => ["watchlist"],
+  LLM: () => ["llm"],
+});
+/** The annotators that add the aircraft's position (the Annotate step's module names in the schema). */
+export const POSITION_ANNOTATORS = Object.freeze(Object.keys(ADDED_BY).filter((m) => ADDED_BY[m]({}).includes("position")));
+/** What each condition needs from a step above. labels.json warnings says it in words, under the condition's own key. */
+const NEEDS = Object.freeze({
+  AboveDistanceMi: "position", BelowDistanceMi: "position", AboveDistanceNm: "position", BelowDistanceNm: "position",
+  Emergency: "adsb", Squawks: "adsb", EmergencyStatus: "adsb",
+  Military: "flags", Interesting: "flags",
+  WatchlistHit: "watchlist", WatchlistCategories: "watchlist",
+  LLMProcessedNumberAbove: "llm", LLMProcessedNumberBelow: "llm",
+});
+
+/**
+ * What one step adds for the conditions of the steps below it: the names in ADDED_BY, for its Annotate modules that
+ * are not switched off.
+ * shortcut: a module that passes on only some of its fields (SelectedFields) counts as adding none of this, so the
+ * warning stays where the field may have been left out. Upgrade when the schema says which fields each need reads.
+ */
+export function addedBy(schema, fileStep) {
+  const out = new Set();
+  for (const b of stepBlocks(schema, fileStep)) {
+    if (b.kind !== "Annotate" || !ADDED_BY[b.module]) continue;
+    const own = isObject(fileStep.Annotate[b.module]) ? fileStep.Annotate[b.module] : {};
+    const onlySome = Array.isArray(own.SelectedFields) && own.SelectedFields.length > 0;
+    if (own.Enabled !== false && !onlySome) for (const what of ADDED_BY[b.module](own)) out.add(what);
+  }
+  return [...out].sort();
+}
+
+/** Whether one step adds a position. */
+export const addsPosition = (schema, fileStep) => addedBy(schema, fileStep).includes("position");
+
+/**
+ * The warning for a setting, from labels.json, or "" when there is none. A condition that needs something from a step
+ * above ("Needs a position from an Annotate step above.") warns only while no step above adds it: addedAbove is what
+ * the steps above add (addedBy). With it there, there is nothing to warn of.
+ */
+export function warningFor(labels, key, addedAbove) {
+  const text = (labels && labels.warnings && labels.warnings[key]) || "";
+  const need = key.startsWith("BuiltinFilter.") ? NEEDS[key.slice("BuiltinFilter.".length)] : undefined;
+  return text && need && Array.isArray(addedAbove) && addedAbove.includes(need) ? "" : text;
+}
+
 const upper = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 /** "Take out" is "take out" inside a sentence; "MQTT" and "N1, N2" stay as they are. */
 export const lowerFirst = (s) => (/^[A-Z][a-z]/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s);
@@ -647,7 +704,7 @@ function fieldFor(o) {
     labelKey: lk,
     label: labelFor(labels, prefix, key),
     hint: hintFor(labels, prefix, key),
-    warning: (labels && labels.warnings && labels.warnings[lk]) || "",
+    warning: warningFor(labels, lk, o.addedAbove),
     control,
     prop,
     value: now.value,
@@ -903,14 +960,14 @@ export function conditionSummary(schema, labels, name, value) {
   return fill(tpl, { value: text });
 }
 
-/** The title of a block: a condition and how many more, or the module's own label. */
+/** The title of a block: a condition and how many more conditions ("and 1 more condition"), or the module's own label. */
 export function blockTitle(schema, labels, block, fileStep) {
   if (block.module === "Builtin" && block.kind === "Filter") {
     const b = fileStep.Filter.Builtin;
     const names = writtenConditions(schema, b);
     if (!names.length) return (labels.whenEmpty && labels.whenEmpty["Filter.Builtin"]) || moduleWords(labels, "Filter", "Builtin").label;
     const first = conditionSummary(schema, labels, names[0], b[names[0]]);
-    const text = first + (names.length > 1 ? " and " + num(names.length - 1) + " more" : "");
+    const text = first + (names.length > 1 ? " and " + num(names.length - 1) + (names.length === 2 ? " more condition" : " more conditions") : "");
     return b.Invert === true ? "Inverted: " + text : text;
   }
   return moduleWords(labels, block.kind, block.module).label;
@@ -988,6 +1045,7 @@ export function stepsView(config, o) {
   const effSteps = view.effective && view.effective.Steps ? view.effective.Steps : null;
   const defaults = (config.defaults && config.defaults.modules) || {};
   const runIndex = new Map((running.steps || []).map((s, i) => [s.id, i]));
+  let addedAbove = []; // what the steps above the one being made add for its conditions (addedBy)
   const steps = fileSteps.map((file, i) => {
     const meta = (view.steps || [])[i] || { id: "s" + (i + 1) };
     const runningId = draft ? meta.runningId || null : meta.id;
@@ -996,7 +1054,10 @@ export function stepsView(config, o) {
     const effective = effSteps ? effSteps[i] : null;
     const sum = stepSummary(file, { schema, labels, effective });
     const state = draft ? meta.state || "same" : "same";
+    const above = addedAbove;
+    addedAbove = [...new Set([...addedAbove, ...addedBy(schema, file)])].sort();
     return {
+      addedAbove: above,
       id: meta.id,
       runningId,
       state,

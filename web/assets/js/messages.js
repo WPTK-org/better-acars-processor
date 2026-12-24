@@ -225,13 +225,13 @@ const shellZone = () => {
   return (s && s.timezone) || "UTC";
 };
 
-/** Whether keyboard focus is on the pager's buttons, which a redraw of the list would destroy. */
 /** A region that scrolls is reachable by the keyboard; one that does not is not a stop for nothing. */
 function keyScroll(region) {
   if (region.scrollWidth > region.clientWidth || region.scrollHeight > region.clientHeight) region.setAttribute("tabindex", "0");
   else region.removeAttribute("tabindex");
 }
 
+/** Whether keyboard focus is on the pager's buttons, which a redraw of the list would destroy. */
 const inPager = () => !!ui && !!ui.results.contains(document.activeElement) && !!document.activeElement.closest(".a-more");
 let stale = false; // a redraw of the list waits for focus to leave the pager
 
@@ -299,7 +299,7 @@ function renderDetail() {
     ui.panel.replaceChildren(h("p", { class: "muted" }, "Select a message."));
     return;
   }
-  const mh = messageHead(m);
+  const mh = messageHead(m, { words: labels });
   const h2 = mh.querySelector("h2");
   if (h2) {
     h2.id = "m-detail-h";
@@ -475,6 +475,14 @@ store.on("message", (rec) => {
 // "Fetch everything again": sent on every connection and when the program dropped updates for this page.
 store.on("resync", () => {
   if (feed.loaded) load();
+});
+
+// The draft's preview was made, failed, or went with the draft. What the draft would do with each message comes with
+// the messages, so they are read again: a page that was open before the preview was made gets its Draft column, and
+// loses it with the draft. While a preview runs the list keeps what it shows.
+store.on("preview", (data) => {
+  const p = data && data.preview;
+  if (feed.loaded && (!p || p.state !== "running")) load();
 });
 
 // The draft changed (another tab, or this one): its steps may have moved or been renamed, so the places and titles are

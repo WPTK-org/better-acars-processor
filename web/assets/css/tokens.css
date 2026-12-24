@@ -40,6 +40,7 @@
   --fs-page: 20px;    --lh-page: 28px;     /* one per screen */
 
   /* Space: 4px grid. */
+  --icon-w: 16px; /* a mark's icon: the hanging indent of a wrapped mark is this and a gap */
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s6: 24px; --s8: 32px; --s12: 48px;
 
   /* Controls */

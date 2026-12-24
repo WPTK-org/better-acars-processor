@@ -37,6 +37,14 @@
       "other": "Something went wrong ({status}). Try again."
     }
   },
+  "shell": {
+    "noSource": "No source is set, so no messages arrive.",
+    "setSource": "Set a source",
+    "noSourceYet": "No source is on yet. The draft sets one: Apply draft starts it."
+  },
+  "message": {
+    "distanceUnknown": "Distance not known"
+  },
   "errors": {
     "offline": "The program is not answering.",
     "timeout": "The program did not answer in time.",

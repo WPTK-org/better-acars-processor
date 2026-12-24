@@ -37,6 +37,12 @@
   /* A long outcome wraps as a sentence with its icon on the first line; "at step 3" stays whole. */
   .m-table td .mark { white-space: normal; align-items: start; }
   .m-table td .ui-mark-at { white-space: nowrap; }
+  /* The change beside a draft outcome is two or three short words ("No longer sent"): it goes under the outcome whole. */
+  .m-table td .mark-change { white-space: nowrap; }
+  /* The row's arrow stays at the right edge of the region while the columns scroll (a draft adds a column the narrow
+     list has no room for), so it is never cut off. Hover and the open row paint it as they paint the other cells. */
+  .m-table td.ui-col-chev { position: sticky; right: 0; background: var(--canvas); }
+  .m-table th.ui-col-chev { right: 0; }
 }
 @container (max-width: 759px) {
   .m-table > thead > tr > th, .m-table > tbody > tr[data-id] > td { padding-inline: var(--s2); }

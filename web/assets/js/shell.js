@@ -94,10 +94,15 @@ export function phoneBar(current) {
  * What the sources line shows, as plain data. The line is redrawn only when this changes, so a status that changes
  * nothing visible (every event of a busy program) leaves the page, its focus and an open "Dropped at intake" alone.
  */
-export function sourcesModel(status, offline, draftSets = false) {
+export function sourcesModel(status, offline, draftSets = false, words = null) {
   const counts = status.counts || {};
   const intake = counts.intake || [];
+  const w = (words && words.shell) || null; // labels.json's sentences; without them neither is drawn until they are here
+  const none = !(status.sources || []).length && !offline && draftSets !== null && w;
   return {
+    // No source at all (a first start): why nothing arrives and where to change that. Once the draft sets one, the next
+    // thing to do is the Apply draft button, not the link. Until the page that holds the draft has said, neither is drawn.
+    none: !none ? null : draftSets ? { text: w.noSourceYet, link: null } : { text: w.noSource, link: w.setSource },
     offline: !!offline,
     draftSets: draftSets === null ? null : !!draftSets, // the draft turns a source on (the page that holds the draft says so); null: not known yet
     sources: (status.sources || []).map((s) => ({
@@ -153,14 +158,7 @@ export function sourcesRow(model) {
         // The total shares the heading's row at every width.
         h("div", { class: "ui-sources-head" }, h("span", { class: "ui-sources-title" }, "Sources"), h("span", { class: "ui-sources-count" }, model.received + " received")),
         model.offline ? h("p", { class: "caption ui-sources-known" }, "Last known") : null,
-        // No source at all (a first start): the page says why nothing arrives and where to change that. Once the draft
-        // sets one, the next thing to do is the Apply draft button, not the link.
-        // Until the page that holds the draft has said, neither sentence is drawn: the wrong one would show first.
-        !model.sources.length && !model.offline && model.draftSets !== null
-          ? model.draftSets
-            ? h("p", { class: "ui-sources-none" }, "No source is on yet. The draft sets one: Apply draft starts it.")
-            : h("p", { class: "ui-sources-none" }, "No source is set, so no messages arrive. ", h("a", { href: "/settings#set-sources" }, "Set a source"))
-          : null,
+        model.none ? h("p", { class: "ui-sources-none" }, model.none.text, model.none.link ? [" ", h("a", { href: "/settings#set-sources" }, model.none.link)] : null) : null,
         list,
         model.hasDropped ? dropped : null,
       ),
@@ -243,7 +241,7 @@ export function regionKeys(state, words = null, draftSets = false) {
   return {
     top: JSON.stringify(topStatus(state)),
     banner: JSON.stringify(banner),
-    sources: hasSources ? JSON.stringify(sourcesModel(state.status, c.offline, draftSets)) : null,
+    sources: hasSources ? JSON.stringify(sourcesModel(state.status, c.offline, draftSets, words)) : null,
   };
 }
 
@@ -330,7 +328,7 @@ export function mount(page, options = {}) {
     wait.hidden = !c.loading;
     if (sources && keys.sources !== null && keys.sources !== drawn.sources) {
       drawn.sources = keys.sources;
-      redraw(sources, sourcesRow(sourcesModel(state.status, c.offline, draftSets)));
+      redraw(sources, sourcesRow(sourcesModel(state.status, c.offline, draftSets, words)));
     }
     if (c.offline !== wasOffline) {
       wasOffline = c.offline;
