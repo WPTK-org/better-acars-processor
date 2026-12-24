@@ -144,6 +144,25 @@ func TestReplayHoldAfterALineOfTheFuture(t *testing.T) {
 	}
 }
 
+// A recording of an earlier version can hold a line of up to 1 MiB, more than is taken
+// in now, and JSON writes each "<" in six bytes. Such a line is skipped, the longest
+// line that is taken in is replayed, and neither ends the replay.
+func TestReplayOfLongLines(t *testing.T) {
+	longest := replayLine(8, "")
+	longest = replayLine(8, strings.Repeat("<", app.MaxLineBytes-len(longest)))
+	r := newReplayEnv(t, replayConfig, []string{replayLine(6, "ABCDEFGH"), replayLine(7, strings.Repeat("<", 1<<20-100)), longest, replayLine(9, "ABCDEFGH")})
+	job, result := r.replay(`{"range":"all"}`)
+	if job["state"] != "done" {
+		t.Fatalf("job: %v", job)
+	}
+	if running := totalsOf(t, result, "running"); number(running["read"]) != 4 || number(running["skipped"]) != 1 {
+		t.Errorf("totals %v", running)
+	}
+	if _, rows := r.rows(""); len(rows) != 3 {
+		t.Errorf("%d rows, want 3", len(rows))
+	}
+}
+
 // A child that says a line longer than the host reads is killed and the job
 // fails at once, not at the limit.
 func TestReplayChildTooLongLine(t *testing.T) {
