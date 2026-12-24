@@ -1404,7 +1404,8 @@ def check_apply(h):
             status = apply_through_api(rev) if rev else 0
             h.check(area, "an Apply made through the API (another tab) is accepted", status in (200, 202), str(status))
             page.locator(bar + '[data-state="applied"]').wait_for(timeout=40000)
-            h.check(area, "a page that did not make the Apply draws the new steps without a reload", page.locator(".ui-step").count() == 1, str(page.locator(".ui-step").count()))
+            # The bar says it before the page has read the new config.
+            h.check(area, "a page that did not make the Apply draws the new steps without a reload", until(page, "document.querySelectorAll('.ui-step').length === 1", 8000), str(page.locator(".ui-step").count()))
             page.locator(".ui-step-btn").first.focus()
             rev = draft_through_api(1, address + "3")
             page.locator(bar + '[data-state="draft"]').wait_for()
@@ -1470,7 +1471,7 @@ def check_apply(h):
                 box.blur()
                 # The value was made in an editor drawn before the other tab's Apply: it is not sent (its step may be another
                 # step now), the page says so, and the editor is drawn from the new config.
-                said = appears(in_main(page, "The running config changed, so this was not saved: Text at least (characters) in step 1."), 8000)
+                said = appears(in_main(page, "The running config changed, so this was not saved: Text at least (characters) in step 1 (%s)." % original_text), 8000)
                 until(page, "document.querySelectorAll('.ui-step').length === %d" % (wanted + 2), 6000)
                 h.check(area, "clearing the held value after another tab's Apply is not sent: the page says the running config changed and draws the editor from the new config",
                         said and page.get_by_label("Text at least (characters)", exact=True).input_value() == original_text and page.locator(".ui-step").count() == wanted + 2,
@@ -1485,6 +1486,9 @@ def check_apply(h):
                 status = apply_through_api(rev) if rev and held_shown else 0
                 page.locator(bar + '[data-state="applied"]').wait_for(timeout=40000)
                 told = appears(page.locator(".p-notes .notice"), 8000)
+                # The sentence of the value before this one is still there, so it does not tell that the page has read the
+                # new config: the step that was new in the draft is in the list then, and is not new.
+                told = until(page, "((all) => all.length === %d && !all.some((s) => /\\bNew\\b/.test(s.textContent)))([...document.querySelectorAll('.ui-step')])" % (wanted + 3), 8000) and told
                 typed = str(int(original_text or "0") + 3)
                 # What the box shows at the moment its value is sent: the final state is the same either way, so this is
                 # what tells a value queued first from an editor drawn again first.
@@ -1502,7 +1506,7 @@ def check_apply(h):
                 }""")
                 box.fill(typed)
                 box.blur()
-                said = appears(in_main(page, "The running config changed, so this was not saved: Text at least (characters) in step 1."), 8000)
+                said = appears(in_main(page, "Text at least (characters) in step 1 (%s)." % typed), 8000)
                 at_send = page.evaluate("window.__boxAtSend")
                 h.check(area, "a value corrected after another tab's Apply is not sent at all: it was made under the config that was running before", at_send == [], str(at_send))
                 written = poll(lambda: ('"MinTextLength": %s' % typed) in json.dumps((ctx.request.get(other.base + "/api/config").json().get("draft") or {}).get("file", {})), 3)
@@ -1718,10 +1722,32 @@ def check_under_hands(h):
             for theme in ("light", "dark"):
                 page.emulate_media(color_scheme=theme)
                 h.shot(page, f"pipeline-yaml-kept-{theme}")
-            page.emulate_media(color_scheme="light")
+            # Windows' high contrast mode takes the colours of the page away: the choice of Form or YAML still shows.
+            page.emulate_media(color_scheme="light", forced_colors="active")
+            looks = page.evaluate("[...document.querySelectorAll('.ui-editor-head .seg label')].map((l) => getComputedStyle(l).backgroundColor)")
+            h.check(area, "in high contrast mode the chosen one of Form and YAML looks different", len(looks) == 2 and looks[0] != looks[1], looks)
+            page.emulate_media(color_scheme="light", forced_colors="none")
+            in_box = "document.activeElement === document.querySelector('.ui-yaml textarea')"
+            done = lambda: poll(lambda: link.count() == 0 and bar.get_by_role("button", name="Apply draft").is_enabled(), 5)
             page.get_by_role("button", name="Go back to the saved text").click()
             back = until(page, "document.querySelector('.ui-yaml textarea').value.includes('2050')", 5000)
-            h.check(area, "Go back to the saved text shows it, and Apply is on", back and poll(lambda: link.count() == 0 and bar.get_by_role("button", name="Apply draft").is_enabled(), 5), bar.inner_text())
+            h.check(area, "Go back to the saved text shows it with the cursor in its box, and Apply is on", back and done() and until(page, in_box, 5000), bar.inner_text())
+
+            # The same once more, and now the kept text is the one that is wanted: it is saved as it is, by the keyboard.
+            page.route("**/api/draft/ops", lambda route: route.abort("connectionrefused"))
+            text.fill(text.input_value().replace("2050", "2250"))
+            text.blur()
+            appears(again, 8000)
+            page.unroute("**/api/draft/ops")
+            page.get_by_role("radio", name="Form").check()
+            box.fill("2060")
+            box.blur()
+            passed = file_has(draft, "MinTextLength: 2060") and appears(link, 5000)
+            link.click()
+            page.get_by_role("button", name="Save this text").focus()
+            page.keyboard.press("Enter")
+            h.check(area, "Save this text puts the kept text in the draft, with the cursor in its box, and Apply is on", passed and file_has(draft, "MinTextLength: 2250") and done()
+                    and until(page, in_box, 5000) and page.get_by_role("button", name="Save this text").count() == 0, bar.inner_text())
             page.get_by_role("radio", name="Form").check()
             box.wait_for()
 
@@ -1787,6 +1813,10 @@ MATRIX_CONFIG = EMPTY_CONFIG + """Steps:
   - Send:
       JSONLines:
         Path: made-up.jsonl
+  - Send:
+      Apprise:
+        URL: http://127.0.0.1:9
+        URLs: ['json://127.0.0.1:9/made-up-one', 'json://127.0.0.1:9/made-up-two']
 """
 
 
@@ -2082,6 +2112,23 @@ def check_pipeline_forms(h):
             token.blur()
             h.check(area, "the secret entered again releases the change", file_has(draft, "127.0.0.1:10") and file_has(draft, "MADE-UP-TOKEN-TWO"))
             h.check(area, "the request for it goes away", warn.count() == 0)
+            # A list of stored addresses is not in a box: it says how many there are, and Replace takes new ones for all.
+            page.locator(".ui-step-btn").nth(2).click()
+            page.locator(".ui-editor h2", has_text="Apprise").wait_for()
+            many = page.get_by_label("Notification addresses", exact=True)
+            said = page.locator(".ui-editor").inner_text()
+            h.check(area, "a list of stored addresses says how many there are, and shows no box", "2 stored" in said and "[object" not in said and not many.is_visible(), said[:400])
+            for theme in ("light", "dark"):
+                page.emulate_media(color_scheme=theme)
+                h.shot(page, "pipeline-stored-list-" + theme)
+            page.get_by_role("button", name="Replace Notification addresses").click()
+            h.check(area, "Replace gives an empty box", many.is_visible() and many.input_value() == "")
+            many.fill("json://127.0.0.1:9/made-up-three\njson://127.0.0.1:9/made-up-four")
+            many.blur()
+            h.check(area, "new addresses ask for the server's address again", appears(warn, 6000))
+            page.get_by_label("Server address", exact=True).fill("http://127.0.0.1:9/")
+            page.get_by_label("Server address", exact=True).blur()
+            h.check(area, "the new addresses take the place of all of the stored ones", file_has(draft, "made-up-four") and "made-up-one" not in draft.read_text(encoding="utf-8") and "object" not in draft.read_text(encoding="utf-8"))
     finally:
         held.program.stop()
     # Every module's form: no option name in the text, a name and a described-by for each control, groups as fieldsets.
@@ -4811,7 +4858,7 @@ def check_settings(h):
             h.shot(page, "settings-access")
             rule_ids = (page.get_by_label("New password", exact=True).get_attribute("aria-describedby") or "").split()
             rule_text = " ".join(page.evaluate("(ids) => ids.map((i) => (document.getElementById(i) || {}).textContent || '')", rule_ids))
-            h.check(area, "the length rule is on the page and tied to the new password boxes before anything is typed", "At least 12 characters" in rule_text and page.get_by_label("Repeat new password").get_attribute("aria-describedby") == " ".join(rule_ids), rule_text)
+            h.check(area, "the length rule is on the page and tied to the new password boxes before anything is typed", "12 to 256 characters" in rule_text and page.get_by_label("Repeat new password").get_attribute("aria-describedby") == " ".join(rule_ids), rule_text)
             page.get_by_label("Current password").fill("not the password at all")
             page.get_by_label("New password", exact=True).fill("a different made up password 7")
             page.get_by_label("Repeat new password").fill("a different made up password 7")

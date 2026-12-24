@@ -19,9 +19,9 @@
 //   norestart      the Restarting stage failed, the run failed, or no answer for 30 s after stage 4 began
 //   readonly       status.readOnly
 
-import { conditions } from "./store.js";
+import { conditions, writtenSince } from "./store.js";
 import { plural, zoneText } from "./format.js";
-import { deref, humanize, isSecret, listText, stepsView } from "./model.js";
+import { deref, holdsSecrets, humanize, isSecret, listText, stepsView } from "./model.js";
 
 export const BAR_STATES = Object.freeze([
   "nodraft", "draft", "commentsonly", "problem", "checkfailed", "draftunparsed", "unusable", "waiting", "filechanged", "revconflict",
@@ -42,13 +42,12 @@ const UNUSABLE = /discard it to start again/;
 
 const idNumber = (job) => (job && /^j(\d+)$/.test(job.id) ? Number(job.id.slice(1)) : -1);
 
-/** Which of two copies of the job is the newer: by id, then a job that ended, then a later stage. */
+/** Which of two copies of the job is the newer: by its start (a program that was started again counts its jobs from 1), then by id, then a job that ended, then a later stage. */
 export function newerJob(a, b) {
   if (!a) return b || null;
   if (!b) return a;
-  const x = idNumber(a);
-  const y = idNumber(b);
-  if (x !== y) return x > y ? a : b;
+  const newer = (Date.parse(a.startedAt) || 0) - (Date.parse(b.startedAt) || 0) || idNumber(a) - idNumber(b);
+  if (newer) return newer > 0 ? a : b;
   if (a.state !== b.state) return a.state === "running" ? b : a;
   return (b.stage || 0) >= (a.stage || 0) ? b : a;
 }
@@ -125,7 +124,7 @@ export function barState(o) {
   }
 
   // What the job's result says is old once the draft was written again.
-  const draftAfterJob = !!(draft && job && job.endedAt && Date.parse(draft.savedAt) > Date.parse(job.endedAt));
+  const draftAfterJob = writtenSince(draft, job);
   const jobCurrent = !!job && !draftAfterJob;
   // A job that failed in the Restarting stage is no news once a newer draft exists: the person may edit, Review and Apply
   // again. A run that is down stays news.
@@ -213,8 +212,8 @@ export function heldProblems(held, view, schema, labels) {
 /**
  * The words for a config path, walking the schema the way the forms do: the label key is the name of the definition
  * that holds the setting, then the setting ("BuiltinFilter.MaxDistance"), and a part inside a definition adds its own
- * name. Returns { label, key, lk, secret, noun, context, list } where context is "Zones, item 3" for a setting inside a
- * list and list says the path ends at an item.
+ * name. Returns { label, key, lk, secret, sentTo, noun, context, list } where context is "Zones, item 3" for a setting
+ * inside a list, list says the path ends at an item, and sentTo has the paths of the settings that say where a secret goes.
  */
 export function pathInfo(schema, labels, path) {
   let cur = deref(schema, schema);
@@ -226,7 +225,8 @@ export function pathInfo(schema, labels, path) {
   let listLk = "";
   let list = false;
   let mapKey = null;
-  for (const seg of path || []) {
+  const sentTo = [];
+  for (const [i, seg] of (path || []).entries()) {
     list = false;
     if (typeof seg === "number") {
       if (prop && prop.type === "array") {
@@ -242,6 +242,7 @@ export function pathInfo(schema, labels, path) {
       continue;
     }
     mapKey = null;
+    for (const [k, x] of Object.entries((cur.def && cur.def.properties) || {})) if (x["x-sendsto"]) sentTo.push([...path.slice(0, i), k]);
     const p = cur.def && cur.def.properties ? cur.def.properties[seg] : null;
     if (p) {
       lk = prefix + "." + seg;
@@ -266,7 +267,8 @@ export function pathInfo(schema, labels, path) {
   const noun = (labels && labels.nouns && labels.nouns[list ? listLk : lk]) || "";
   const base = key ? labelOf(labels, lk, key) : "";
   const label = mapKey != null ? (base ? base + ": " : "") + mapKey : base;
-  return { label, key, lk, secret: !!(prop && prop["x-secret"]), noun, context, list, listLk, mapKey };
+  const secret = holdsSecrets(prop);
+  return { label, key, lk, secret, sentTo: secret ? sentTo : [], noun, context, list, listLk, mapKey };
 }
 
 const labelOf = (labels, lk, key) => (labels && labels.labels && labels.labels[lk]) || humanize(key);
@@ -285,6 +287,14 @@ function leaves(v, out = []) {
 }
 
 const TIMEZONE = "ACARSProcessorSettings.Timezone";
+
+/** What a change set, for a sentence that names it: " (Boston)". Nothing for a secret, and for a value that is more than words. */
+export function typedWords(op, info, labels) {
+  const plain = (v) => v === null || typeof v !== "object";
+  const known = op.op === "set" && !info.secret && (plain(op.value) || (Array.isArray(op.value) && op.value.every(plain)));
+  const typed = known ? valueWords(op.value, info, labels) : "";
+  return typed ? " (" + typed + ")" : "";
+}
 
 /** One value as people read it. The words for a setting's own values (labels.json values) are used when it has them. */
 export function valueWords(v, info, labels) {
@@ -404,12 +414,13 @@ export function changeRows(config, o) {
       }
       default: {
         row.label = (info.context ? info.context + " · " : "") + info.label;
-        const secret = info.secret || isSecret(c.from) || isSecret(c.to);
+        const kept = (v) => [].concat(v).some(isSecret); // a secret, or a list with one in it
+        const secret = info.secret || kept(c.from) || kept(c.to);
         if (secret) {
           // Only a reference to an environment variable is shown as it is; anything else that is set reads Set.
-          const shown = (v) => (v == null ? w.notSet || "Not set" : typeof v === "string" && REFERENCE.test(v) ? v : w.set || "Set");
+          const shown = (v) => (v == null ? w.notSet || "Not set" : [].concat(v).every((x) => REFERENCE.test(x)) ? valueWords(v, info, labels) : w.set || "Set");
           row.running = shown(c.from);
-          row.draft = isSecret(c.to) && isSecret(c.from) ? w.changed || "Changed" : shown(c.to);
+          row.draft = kept(c.to) && kept(c.from) ? w.changed || "Changed" : shown(c.to);
         } else {
           row.running = side(c.from, w.notSet || "Not set");
           row.draft = side(c.to, w.notSet || "Not set");

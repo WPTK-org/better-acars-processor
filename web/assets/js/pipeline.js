@@ -7,12 +7,12 @@
 // rev is the next request's rev. Step ids come from the program: running steps s<k>, steps added in the draft n<k>.
 
 import { api } from "./api.js";
-import { heldProblems, pathInfo } from "./draftmodel.js";
+import { heldProblems, pathInfo, typedWords } from "./draftmodel.js";
 import { becauseOf } from "./format.js";
 import { choosesGroups, savedPosition, testRev } from "./llmmodel.js";
-import { newConditionValue, newStepValue, opStepNumber, same, stepsView } from "./model.js";
-import { createWriter } from "./opqueue.js";
-import { readPast, serialReads } from "./serialreads.js";
+import { applyOpIn, newConditionValue, newStepValue, opStepNumber, same, stepsView } from "./model.js";
+import { createWriter, isRowOp, newIds, pathAfter, placeIn, sameRows } from "./opqueue.js";
+import { createNews, readPast, serialReads } from "./serialreads.js";
 import { ready } from "./shell.js";
 import { conditions, configHasSource, fill, loadLabels } from "./store.js";
 import { announce, backButton, empty, h, isPhone, notice, plural, setParams, skeletonRows, skeletonText } from "./ui/core.js";
@@ -46,10 +46,12 @@ const showEnabled = new Set(); // step ids whose Enabled switch was shown: it st
 let pageFailure = null; // a sentence for a read that failed while the page was already drawn
 let staleConfig = false; // another tab's job changed the config while typed values were held or not yet sent: the editor is not drawn again
 
-const isStepId = (v) => /^[sn][0-9]{1,6}$/.test(v || "");
+const isStepId = (v) => /^[sn][0-9]{1,9}$/.test(v || "");
 const pathKey = (p) => JSON.stringify(p);
 const markKey = (step, path) => step + "|" + pathKey(path.slice(2));
-const mark = (map, step, path, text, more) => map.set(markKey(step, path), { step, rel: path.slice(2), text, ...more });
+const mark = (map, step, path, text, more) => map.set(markKey(step, path), { step, at: path[1], rel: path.slice(2), text, ...more });
+/** A value that is not valid, or was refused, as the change it would have been: for a sentence that names it. */
+const asChange = (v) => ({ op: { op: "set", path: ["Steps", v.at, ...v.rel], value: v.raw }, step: v.step });
 /** What the page holds for a setting, and for the settings inside it, is dropped: it has another value now. */
 function unmark(step, path) {
   const rel = path.slice(2);
@@ -59,6 +61,18 @@ function unmark(step, path) {
       if (v.step !== step || !(inside(v.rel) || inside(v.about))) continue;
       map.delete(k);
       if (!inside(v.rel) && step === sel) markFieldError(["Steps", path[1], ...v.rel], ""); // its sentence stands under a box that nobody typed in
+    }
+  }
+}
+/** A row of a list was added, moved or deleted (op): what the page holds in the list follows its row, and goes with a deleted one. */
+function followRows(step, op) {
+  const list = { ...op, path: op.path.slice(2) };
+  for (const map of [held, fieldErrors]) {
+    const inList = [...map].filter(([, v]) => v.step === step && list.path.every((k, i) => k === v.rel[i]));
+    for (const [k] of inList) map.delete(k);
+    for (const [, v] of inList) {
+      const rel = v.rel.length > list.path.length && pathAfter(v.rel, list);
+      if (rel) map.set(step + "|" + pathKey(rel), { ...v, rel });
     }
   }
 }
@@ -97,6 +111,9 @@ function rebuildView() {
 // ---------- Writing ----------
 
 let editorRev = ""; // the running config's rev the editor on screen was drawn from: what is typed in it was made under that rev
+let formRev = ""; // the rev of the draft whose rows and addresses that editor shows; "" when it shows some that are not to be
+let formStep = null; // that draft's step in that editor: null when the editor shows rows and addresses that are not to be
+const drawnFrom = () => ({ base: editorRev, draft: formRev });
 let drafts = 0; // how many drafts the page was told of: an answer that was on its way meanwhile may be older
 let stale = false; // the editor's "Running" lines are older than the draft: it is drawn again when focus leaves it
 let shownFailure = null;
@@ -111,7 +128,7 @@ function settingWords(step, path) {
   return say("inStep", { setting: pathInfo(schema, labels, path).label, n }) + (title ? " (" + title + ")" : "");
 }
 
-/** One change that was not saved, in the form's words: "Address in step 2", or a step's title for a change to the step. */
+/** One change that was not saved, in the form's words, with what was typed: "Name in step 2 (Boston)", or a step's title for a change to the step. */
 function describeChange(op, step) {
   // The number the op was made for: the step id of an entry from an older form can name another step now.
   const n = opStepNumber(op);
@@ -122,7 +139,8 @@ function describeChange(op, step) {
     if (!n) return (here && (here.title || say("step", { n: here.index + 1 }))) || say("aStep");
     return (here && here.index + 1 === n && here.title) || say("step", { n });
   }
-  return say("inStep", { setting: pathInfo(schema, labels, op.path).label, n });
+  const info = pathInfo(schema, labels, op.path);
+  return say("inStep", { setting: info.label, n }) + typedWords(op, info, labels);
 }
 
 const writer = createWriter({
@@ -137,7 +155,15 @@ const writer = createWriter({
   onDraft: noteDraft,
   reload: load,
   onWritten: afterWrite,
+  onGivenUp(changes) {
+    dropMarks(view, changes);
+    if (!changes.some(({ step }) => step === sel)) return;
+    formRev = "";
+    formStep = null;
+    redrawEditor();
+  },
   onChange() {
+    news.look();
     syncDisabled();
     settleStale();
     if (writer.failure !== shownFailure) drawNotes();
@@ -166,19 +192,68 @@ const writer = createWriter({
   },
   // A step that is not shown cannot be asked: the program names the settings, and they are demanded when it is drawn.
   demandable: (paths, step) => (!step || step === sel ? paths.filter((p) => ui && ui.ed && ui.ed.fieldFor(p) && ui.ed.fieldFor(p).demand) : paths),
+  sentTo(path) {
+    const info = pathInfo(schema, labels, path);
+    return info.secret ? info.sentTo : null;
+  },
   onConflict,
   say,
   revconflict: () => (labels.states && labels.states.revconflict) || { text: "The draft changed somewhere else." },
   refreshStatus,
 });
 
-function noteDraft(draft) {
+/** The page takes the draft that these changes of its own made. */
+function noteDraft(draft, ops, order) {
+  const was = view;
   drafts++;
   cfg.draft = draft;
   rebuildView();
-  // What was typed in a step that is gone goes with it: another step can get its id.
-  for (const map of [held, fieldErrors]) for (const [k, v] of map) if (!view.byId[v.step]) map.delete(k);
+  // The program numbered the steps anew before this change went out. Where a reverted step came back is not in the order.
+  if (!ops.some((op) => op.op === "revertStep")) renumbered(order);
+  dropMarks(was, null, ops);
   bar.setDraft(draft);
+}
+
+/**
+ * What the page holds for a row (a value that is not valid, or was refused) is dropped, and named, when the rows of its
+ * list are not the ones it was typed for: was (the view before) has other ones than the draft, or changes of rows were
+ * given up. What was typed in a step that is gone goes with it, and is named unless this page took the step out (ops).
+ */
+function dropMarks(was, changes, ops) {
+  const known = ops && !ops.some((op) => op.op === "setStepYAML" || op.op.startsWith("revert"));
+  const rowsGone = (v) => (changes || []).some(({ op, step }) => isRowOp(op) && step === v.step && op.path.slice(2).every((k, i) => k === v.rel[i]));
+  const gone = [];
+  for (const map of [held, fieldErrors]) {
+    for (const [k, v] of map) {
+      const before = was.byId[v.step];
+      const now = view.byId[v.step];
+      if (now && !rowsGone(v) && (known || !before || sameRows(before.file, now.file, v.rel))) continue;
+      map.delete(k);
+      if (before && (now || !ops) && !("about" in v)) gone.push(asChange({ ...v, at: before.index }));
+    }
+  }
+  if (gone.length) writer.dropped(gone);
+}
+
+/**
+ * before: the ids the page's steps had, in the order they stand in now. The program numbers added steps anew when it was
+ * started again: what the page holds for a step then goes with it. Answers whether that was so.
+ */
+function renumbered(before) {
+  const to = newIds(before, view.steps);
+  if (!to) return false;
+  writer.renumber(to);
+  for (const map of [held, fieldErrors]) {
+    const all = [...map.values()];
+    map.clear();
+    for (const v of all) mark(map, to(v.step), ["Steps", 0, ...v.rel], v.text, { ...v, step: to(v.step) });
+  }
+  const chosen = [...modes];
+  modes.clear();
+  for (const [id, mode] of chosen) modes.set(to(id), mode);
+  if (ui.ed) ui.ed.dataset.step = to(ui.ed.dataset.step);
+  sel = to(sel);
+  return true;
 }
 
 /** The draft changed somewhere else: the list and the editor show the new draft, and what was typed is put back in its box. */
@@ -202,12 +277,17 @@ function markFieldError(path, message) {
 
 const STRUCTURAL = ["insertStep", "deleteStep", "moveStep", "revertStep", "setStepYAML"];
 
-/** After a write, the editor is drawn again only when its shape changed; a typed box is never redrawn under the cursor. */
-function afterWrite(ops) {
+/** After a write (rev: of the draft it was made on), the editor is drawn again only when its shape changed; a typed box is never redrawn under the cursor. */
+function afterWrite(ops, rev) {
   if (!ui) return;
   // The editor is drawn again only for an op that changes which steps there are or what a step is made of. A change to a
-  // value (a setting of a step or of its module, an item of a list) never draws it under the cursor.
-  const structural = ops.some((op) => STRUCTURAL.includes(op.op));
+  // value (a setting of a step or of its module, an item of a list) never draws it under the cursor. What a revert put
+  // back is not in the boxes.
+  const structural = ops.some((op) => STRUCTURAL.includes(op.op) || op.op === "revert");
+  for (const { op, index } of ops) {
+    const s = op === "setStepYAML" && view.steps[index];
+    if (s && ui.ed && ui.ed.savedYaml && ui.ed.dataset.step === s.id) ui.ed.savedYaml(s.yaml);
+  }
   const ids = view.steps.map((s) => s.id);
   if (!view.byId[sel] && sel) {
     sel = ids[0] || "";
@@ -216,6 +296,11 @@ function afterWrite(ops) {
   drawList();
   drawDeleted();
   drawBanner();
+  // It shows what was typed in it.
+  if (!structural && formRev === rev) {
+    formRev = currentRev();
+    formStep = selected();
+  }
   if (structural || !ui.ed) redrawEditor();
   else patchEditor();
 }
@@ -245,18 +330,21 @@ function onOps(e) {
   const { field, ops, value, secret } = e.detail;
   e.stopPropagation();
   const step = stepOfEvent(e);
-  unmark(step, field.path);
+  const row = ops.find(isRowOp);
+  if (row) followRows(step, row);
+  else unmark(step, field.path);
   bar.refresh();
   if (ops.length) {
     const moved = !!field.sendsto && !same(value, field.value);
     // Only a secret or reference that is kept has to be entered again, and not the one being typed now.
     const stored = moved ? blockSecrets(field).filter((p) => pathKey(p) !== pathKey(field.path)) : [];
-    writer.change(ops, { step, secret, base: editorRev, field: { path: field.path, sendsto: !!field.sendsto, moved, stored } });
+    writer.change(ops, { step, secret, ...drawnFrom(), field: { path: field.path, sendsto: !!field.sendsto, moved, stored } });
     if (step === sel) touched.push(field.path);
   }
   // The groups of a language model step follow what Provider and Sign in with show, also while the change waits (for a
   // secret, or its turn). They are shown or hidden in place: the editor is not drawn again, so no typed text is lost.
   if (choosesGroups(field.path) && step === sel && ui && ui.ed && selected()) ui.ed.arrange(heldPathsOf(selected()));
+  if (row && step === sel && ui && ui.ed && selected()) putBack(ui.ed, selected()); // the list has drawn its rows again
   // After the value is queued: a redraw for another tab's job then waits until the value has been written.
   settleStale();
 }
@@ -276,7 +364,7 @@ function onRevert(e) {
   bar.refresh();
   // The field counts as reverted once the program has taken the request; a refused one leaves it as it was.
   const settled = typeof e.detail.settled === "function" ? e.detail.settled : () => {};
-  if (!writer.edit([{ op: "revert", path: f.path }], { step, immediate: true, base: editorRev })) {
+  if (!writer.edit([{ op: "revert", path: f.path }], { step, immediate: true, ...drawnFrom() })) {
     settled(false);
     writer.flush().then(redrawEditor);
     return;
@@ -293,7 +381,7 @@ function onSecret(e) {
   if (filled) return;
   // A secret that was entered again for a held change never went out; one that did is taken back.
   const step = stepOfEvent(e);
-  if (!writer.secretCleared(field.path, step) && ops) writer.edit(ops, { step, immediate: true, base: editorRev });
+  if (!writer.secretCleared(field.path, step) && ops) writer.edit(ops, { step, immediate: true, ...drawnFrom() });
 }
 
 function onRows(e) {
@@ -423,9 +511,30 @@ function heldPathsOf(step) {
 
 /** What the YAML box says of a text that the draft does not have: what the program said of it, and whether the step was changed since it was typed. */
 function yamlWords(y, step) {
-  const changed = y.from !== undefined && y.from !== step.yaml ? pword("yamlPassed") : "";
+  const changed = y.from !== undefined && !y.from.includes(step.yaml) ? pword("yamlPassed") : "";
   const why = y.message || (y.waits ? say("notSaved") + "." : "");
   return why || changed ? { line: y.line, message: [why, changed].filter(Boolean).join(" ") } : null;
+}
+
+/**
+ * What is typed and not valid, or refused, is in its box of the editor again with what is said of it, and the secrets that a
+ * changed address needs are asked for again. Answers whether a secret is asked for that has no box here.
+ */
+function putBack(ed, step) {
+  const marks = [...fieldErrors.values(), ...held.values()].filter((v) => v.step === step.id).map((v) => ({ ...v, path: ["Steps", step.index, ...v.rel] }));
+  for (const v of marks) {
+    const w = "raw" in v && ed.fieldFor(v.path);
+    if (w && w.preset) w.preset(v.raw);
+  }
+  ed.arrange(heldPathsOf(step)); // a Provider or Sign in with that was put back in its box chooses the groups
+  const asked = writer.heldPaths(step.id);
+  const demanded = asked.filter((p) => ed.fieldFor(p) && ed.fieldFor(p).demand);
+  demanded.forEach((p) => ed.fieldFor(p).demand());
+  for (const v of marks) {
+    const w = ed.fieldFor(v.path);
+    if (w && w.setError) w.setError(v.text);
+  }
+  return asked.length > 0 && !demanded.length;
 }
 
 const redrawEditor = () => press.whenIdle(paintEditor, "editor");
@@ -436,21 +545,38 @@ function paintEditor() {
   const step = selected();
   // Text that is being typed as this step's YAML stays in its box; under another running config the step can be another one.
   const open = ui.ed && ui.ed.takeYaml && step && ui.ed.dataset.step === step.id && editorRev === cfg.running.rev ? ui.ed.takeYaml() : null;
-  editorRev = cfg.running.rev;
   // Focus inside a setting is put back on the same setting once the editor is drawn again.
   const active = document.activeElement;
-  const holder = active && ui.panel.contains(active) && active.closest ? active.closest("[data-path]") : null;
-  const keep = holder ? holder.getAttribute("data-path") : null;
+  const holder = focusedField();
+  const inYaml = !!(active && ui.panel.contains(active) && active.closest && active.closest(".ui-yaml"));
+  const at = holder ? JSON.parse(holder.getAttribute("data-path")) : null;
+  const keep = at && step && ["Steps", step.index, ...at.slice(2)];
+  // A secret that is still being typed goes along to its box, which is one for the same address in the same step; else it is named.
+  const typed = holder && holder.takeTyped && holder.takeTyped();
+  const unsent = step ? writer.unsent(step.id) : [];
+  const mine = typed && step && formStep && ui.ed.dataset.step === step.id && editorRev === cfg.running.rev && placeOf(formStep, at, unsent) === placeOf(step, at, unsent);
+  const lost = typed ? [{ op: { op: "set", path: at }, step: ui.ed.dataset.step }] : [];
+  if (editorRev !== cfg.running.rev) {
+    // What is not valid, or was refused, was typed for steps of the running config that the editor was drawn from.
+    lost.push(...[...held.values(), ...fieldErrors.values()].filter((v) => !("about" in v)).map(asChange));
+    held.clear();
+    fieldErrors.clear();
+    if (staleConfig) pageFailure = null;
+    staleConfig = false;
+  }
+  editorRev = cfg.running.rev;
+  formRev = currentRev();
+  formStep = step;
   if (!step) {
     const none = (labels.pipeline || {}).selectStep || {};
     ui.panel.replaceChildren(empty({ title: none.title, line: none.line }));
     ui.ed = null;
+    if (lost.length) writer.dropped(lost);
     return;
   }
   const ro = readonlyReason();
   // The Enabled switch is shown while the file says off, and from then on while this step's editor stays open.
   if (step.blocks.some((b) => (b.kind === "Redact" ? step.file.Redact : (step.file[b.kind] || {})[b.module] || {}).Enabled === false)) showEnabled.add(step.id);
-  const unsent = writer.unsent(step.id);
   const yaml = open || writer.yamlOf(step.id);
   const mode = modes.get(step.id) || "form";
   const ed = editor(step, {
@@ -473,36 +599,35 @@ function paintEditor() {
   ui.panel.replaceChildren(ed);
   // What is not in the draft yet (typed and waiting, not valid, refused, held for a secret) is in its box again, and the
   // secrets that a changed address needs are asked for again: a redraw, or coming back to this step, loses neither.
-  const marks = [...fieldErrors.values(), ...held.values()].filter((v) => v.step === step.id).map((v) => ({ ...v, path: ["Steps", step.index, ...v.rel] }));
   for (const op of unsent) showUnsent(ed.fieldFor, op);
-  for (const v of marks) {
-    const w = "raw" in v && ed.fieldFor(v.path);
-    if (w && w.preset) w.preset(v.raw);
-  }
-  ed.arrange(heldPathsOf(step)); // a Provider or Sign in with that was put back in its box chooses the groups
-  const asked = writer.heldPaths(step.id);
-  const demanded = asked.filter((p) => ed.fieldFor(p) && ed.fieldFor(p).demand);
-  demanded.forEach((p) => ed.fieldFor(p).demand());
   // Nothing in this step's form can take the secret: the change is not kept waiting for one that can never be entered.
-  if (mode === "form" && asked.length && !demanded.length) writer.dropHold(step.id);
-  for (const v of marks) {
-    const w = ed.fieldFor(v.path);
-    if (w && w.setError) w.setError(v.text);
-  }
-  if (open && open.focused) {
-    const box = ui.panel.querySelector(".ui-yaml textarea");
+  if (putBack(ed, step) && mode === "form") writer.dropHold(step.id);
+  const box = inYaml && ui.panel.querySelector(".ui-yaml textarea");
+  if (box) {
     box.focus({ preventScroll: true });
-    box.setSelectionRange(open.start, open.end);
-    box.scrollTop = open.scroll;
-  }
-  if (keep && !ui.panel.contains(document.activeElement)) {
-    try {
-      const w = ed.fieldFor(JSON.parse(keep));
-      if (w && w.focusControl) w.focusControl();
-    } catch {
-      // a setting that is not there any more has nothing to focus
+    if (open) {
+      box.setSelectionRange(open.start, open.end);
+      box.scrollTop = open.scroll;
     }
   }
+  const same = mine && [...ui.panel.querySelectorAll("[data-path]")].find((x) => x.giveTyped && x.getAttribute("data-path") === pathKey(keep));
+  if (same && same.giveTyped(typed)) lost.shift();
+  if (keep && !ui.panel.contains(document.activeElement)) {
+    const w = ed.fieldFor(keep);
+    if (w && w.focusControl) w.focusControl();
+  }
+  if (lost.length) writer.dropped(lost);
+}
+/** The setting that has the focus in the editor, or null. */
+function focusedField() {
+  const active = document.activeElement;
+  return active && ui && ui.panel.contains(active) && active.closest ? active.closest("[data-path]") : null;
+}
+/** The place of the setting at `path` in a step as its editor shows it, with what is not in the draft yet: the rows it is among, and the address its secret goes to. */
+function placeOf(step, path, unsent) {
+  const file = unsent.reduce((f, op) => applyOpIn(f, op.path.slice(2), op), step.file);
+  const to = pathInfo(schema, labels, ["Steps", step.index, ...path.slice(2)]).sentTo;
+  return placeIn(file, path.slice(2), to && to.map((p) => p.slice(2)));
 }
 
 /** A write that changed only values: the boxes stay as typed, the lines that compare with running are redrawn. */
@@ -573,9 +698,11 @@ function build() {
       if (t) t.focus();
     });
   });
-  split.addEventListener("bap:move", (e) => moveStep(e.detail.stepId, e.detail.dir));
-  split.addEventListener("bap:delete", (e) => deleteStep(e.detail.stepId));
-  split.addEventListener("bap:revert-step", (e) => revertStep(e.detail.stepId));
+  // The editor can be older than the page's config (staleConfig): its step is one of the running config it was drawn from.
+  const shownBy = (e) => (panel.contains(e.target) ? { base: editorRev } : {});
+  split.addEventListener("bap:move", (e) => moveStep(e.detail.stepId, e.detail.dir, shownBy(e)));
+  split.addEventListener("bap:delete", (e) => deleteStep(e.detail.stepId, shownBy(e)));
+  split.addEventListener("bap:revert-step", (e) => revertStep(e.detail.stepId, shownBy(e)));
   split.addEventListener("bap:yaml", (e) => saveYaml(e.detail));
   split.addEventListener("bap:add-step", (e) => addStep(e.detail.kind, e.detail.module));
   split.addEventListener("bap:add-condition", (e) => addCondition(e.detail));
@@ -655,22 +782,22 @@ function focusEditorButton(...names) {
   if (b) b.focus();
 }
 
-async function moveStep(id, dir) {
+async function moveStep(id, dir, from) {
   const s = view.byId[id];
   if (!s) return;
   const to = dir === "up" ? s.index - 1 : s.index + 1;
   if (to < 0 || to >= view.steps.length) return;
-  if (!(await writer.run([{ op: "moveStep", from: s.index, to }], { step: id })) || !ui) return;
+  if (!(await writer.run([{ op: "moveStep", from: s.index, to }], { step: id, ...from })) || !ui) return;
   const now = view.byId[id];
   announce(pword("moved", { pos: now ? now.pos : to + 1, total: view.steps.length }));
   focusEditorButton(...(dir === "up" ? ["Move up", "Move down"] : ["Move down", "Move up"]));
 }
 
-async function deleteStep(id) {
+async function deleteStep(id, from) {
   const s = view.byId[id];
   if (!s) return;
   const next = view.steps[s.index + 1] || view.steps[s.index - 1];
-  if (!(await writer.run([{ op: "deleteStep", index: s.index }], { step: id })) || !ui) return;
+  if (!(await writer.run([{ op: "deleteStep", index: s.index }], { step: id, ...from })) || !ui) return;
   clearStep(id);
   writer.forget(id);
   sel = next && view.byId[next.id] ? next.id : view.steps[0] ? view.steps[0].id : "";
@@ -683,11 +810,11 @@ async function deleteStep(id) {
   else focusRow(sel);
 }
 
-async function revertStep(id) {
+async function revertStep(id, from) {
   // A changed or moved step goes back to what is running, a step added in the draft (n1) is taken out, and a deleted
   // one (listed by its running id) comes back.
   const target = view.byId[id];
-  if (!(await writer.run([{ op: "revertStep", id: target ? target.runningId || target.id : id }], {})) || !ui) return;
+  if (!(await writer.run([{ op: "revertStep", id: target ? target.runningId || target.id : id }], from)) || !ui) return;
   clearStep(id);
   writer.forget(id);
   const back = target ? null : view.byId[id] || view.byRunningId[id];
@@ -726,7 +853,7 @@ async function addCondition({ stepId, key, unless }) {
   const prop = schema.$defs.BuiltinFilter.properties[key];
   if (!s || !prop) return;
   const part = unless ? "Unless" : "Builtin";
-  if (!(await writer.run([{ op: "set", path: ["Steps", s.index, "Filter", part, key], value: newConditionValue(prop) }], { step: stepId, base: editorRev })) || !ui) return;
+  if (!(await writer.run([{ op: "set", path: ["Steps", s.index, "Filter", part, key], value: newConditionValue(prop) }], { step: stepId, ...drawnFrom() })) || !ui) return;
   redrawEditor();
   const now = view.byId[stepId];
   if (now && ui.ed) ui.ed.focusField(["Steps", now.index, "Filter", part, key]);
@@ -734,7 +861,7 @@ async function addCondition({ stepId, key, unless }) {
 
 async function deleteCondition({ stepId, field }) {
   if (!view.byId[stepId]) return;
-  if (!(await writer.run([{ op: "unset", path: field.path }], { step: stepId, base: editorRev })) || !ui) return;
+  if (!(await writer.run([{ op: "unset", path: field.path }], { step: stepId, ...drawnFrom() })) || !ui) return;
   unmark(stepId, field.path);
   bar.refresh();
   redrawEditor();
@@ -752,7 +879,9 @@ async function saveYaml({ stepId, text, from }) {
     if (typed) redrawEditor();
     return;
   }
-  const ok = await writer.run([{ op: "setStepYAML", index: s.index, yaml: text }], { step: stepId, base: editorRev, from });
+  const typed = writer.yamlOf(stepId);
+  if (typed && typed.text === text && !typed.waits) return; // it is on its way: the button was pressed right after the box was left
+  const ok = await writer.run([{ op: "setStepYAML", index: s.index, yaml: text }], { step: stepId, ...drawnFrom(), from });
   if (ok && ui) redrawEditor();
 }
 
@@ -775,7 +904,7 @@ function restoreFocus(where) {
 }
 
 /** Typed text the page holds back: not yet sent, or not valid. */
-const keepsTyped = () => writer.working || held.size > 0 || !!(ui && ui.ed && ui.ed.typesYaml && ui.ed.typesYaml());
+const keepsTyped = () => writer.working || held.size > 0 || !!(ui && ui.ed && ui.ed.typesYaml && ui.ed.typesYaml()) || !!focusedField()?.typesSecret?.();
 
 /** The sentence for another tab's job, and whether the notice on screen is that one (a failed read says something else). */
 const staleText = () => (labels.draftbar && labels.draftbar.configChanged) || "The running config changed while you were typing.";
@@ -811,12 +940,19 @@ const readConfig = serialReads(() => api.config());
 async function load(reloaded = false, own = true) {
   const typed = loaded && keepsTyped();
   const where = focusWhere();
-  const had = ui && loaded ? cfg : null;
+  let had = null;
+  let moved = false;
   try {
     if (!labels) labels = await loadLabels();
     if (!schema) schema = await api.schema();
     const before = cfg ? cfg.running.rev : "";
-    cfg = await readPast(readConfig, () => drafts);
+    const next = await readPast(async () => {
+      const answer = await readConfig();
+      await writer.answered(); // a request beside it may have made the draft that was read: its answer comes first
+      return answer;
+    }, () => drafts);
+    had = ui && loaded ? { rev: currentRev(), view } : null;
+    cfg = next;
     rebuildView();
     bar.setConfig(cfg);
     // Another running config: what waited for "Apply again" under the old one is dropped, and the page says so.
@@ -824,6 +960,10 @@ async function load(reloaded = false, own = true) {
       if (!reloaded) own = false;
       reloaded = true;
       writer.rebased();
+    } else if (had) {
+      moved = had.rev === currentRev() && renumbered(had.view.steps.map((s) => s.id));
+      dropMarks(had.view);
+      writer.prune();
     }
   } catch (err) {
     if (err && err.status === 401) return false;
@@ -841,7 +981,7 @@ async function load(reloaded = false, own = true) {
     loaded = false; // nothing is drawn: the page is not loaded
     return false;
   }
-  if (!reloaded && had && currentRev() === (had.draft || had.running).rev) {
+  if (!reloaded && !moved && had && currentRev() === had.rev) {
     if (!staleConfig) pageFailure = null;
     drawBanner();
     return true;
@@ -856,6 +996,7 @@ async function load(reloaded = false, own = true) {
     pageFailure = staleText();
     drawBanner();
     drawList();
+    drawDeleted();
     return true;
   }
   staleConfig = false;
@@ -864,29 +1005,19 @@ async function load(reloaded = false, own = true) {
     fieldErrors.clear();
   }
   draw();
-  if (reloaded) restoreFocus(where);
+  restoreFocus(where);
   if (isPhone() && params.get("step") && view.byId[params.get("step")]) ui.split.setAttribute("data-view", "detail");
   return true;
 }
 
-// A draft changed (another tab): take it unless it is what the page already has. While this page is writing, or holds
-// changes back, it keeps its own: its next request goes out on the old rev, and the answer to that brings the new draft in.
+// A draft changed (another tab), or everything is to be read again. While this page is writing it keeps its own.
+const news = createNews({ have: () => cfg.draft, busy: () => writer.working, load: () => load() });
 store.on("draft", (data) => {
   drafts++;
-  if (!loaded || !data) return;
-  const next = data.draft || null;
-  const have = cfg.draft || null;
-  if ((next && have && next.rev === have.rev) || (!next && !have)) return;
-  if (writer.working) return;
-  const where = focusWhere();
-  noteDraft(next);
-  if (!writer.refused.length) writer.clearFailure();
-  writer.prune();
-  draw();
-  restoreFocus(where);
+  if (loaded && data) news.draft(data.draft);
 });
 store.on("resync", () => {
-  if (loaded && !writer.working) load();
+  if (loaded) news.everything();
 });
 store.subscribe(() => {
   if (!loaded || !ui) return;
@@ -918,7 +1049,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 /** A problem the bar lists: show its step and put focus in its box, keeping what was typed. */
-function focusProblem(p) {
+async function focusProblem(p) {
   if (loaded && ui && !p.path) {
     // A change of the list of steps has no box: the notice has its Apply again.
     const again = ui.notes.querySelector("button");
@@ -926,9 +1057,11 @@ function focusProblem(p) {
     if (again) again.focus();
     return;
   }
+  const yaml = !!p.path && p.path.length === 2;
+  // The press on the bar left a box of the form: its change goes into the draft first, or the YAML would be shown without it.
+  if (yaml) await writer.flush();
   const step = view && view.byId[p.stepId];
   if (!loaded || !step) return;
-  const yaml = p.path.length === 2;
   const other = ((modes.get(step.id) || "form") === "yaml") !== yaml;
   modes.set(step.id, yaml ? "yaml" : "form");
   if (sel !== step.id || (isPhone() && ui.split.getAttribute("data-view") !== "detail")) select(step.id, true);

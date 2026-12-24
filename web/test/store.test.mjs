@@ -227,6 +227,10 @@ test("draft states come from the config", () => {
   assert.equal(conditions(base(), { running: { unexpanded: true }, draft }).unexpanded, false);
   assert.equal(conditions(base(), { draft: { ...draft, effective: null } }).draftunparsed, true);
   assert.equal(conditions(base(), { draft: { ...draft, check: { ok: false, exit: 78, lines: ["x"] } } }).checkfailed, true);
+  // An Apply whose check failed says nothing of a draft that was written after it.
+  const failed = base({ status: statusOf({ apply: { kind: "apply", state: "checkfailed", stage: 1, endedAt: "2026-12-23T12:00:00Z" } }) });
+  assert.equal(conditions(failed, { draft: { ...draft, savedAt: "2026-12-23T11:59:00Z" } }).checkfailed, true);
+  assert.equal(conditions(failed, { draft: { ...draft, savedAt: "2026-12-23T12:00:01Z" } }).checkfailed, false);
 });
 
 test("a replay is stale when its revs differ, and notreplayed when there is none", () => {
@@ -248,6 +252,18 @@ test("start asks who is logged in, then loads the status and opens the stream", 
   assert.equal(t.store.state.answering, true);
   t.store.stop();
   assert.equal(t.bus.closed, true);
+});
+
+test("the time that the program's times are compared with is the program's own", async () => {
+  // The browser's clock is 40 s ahead of the program's, which began to restart two seconds ago.
+  const from = (now) => statusOf({ now: new Date(now - 40000).toISOString(), apply: { state: "running", stage: 4, stageStartedAt: new Date(now - 42000).toISOString() } });
+  const t = setup({ answers: [() => Promise.resolve(from(t.clock.now()))] });
+  await t.store.start();
+  assert.equal(t.store.state.now(), t.clock.now() - 40000);
+  assert.equal(conditions({ ...t.store.state, answering: false }).norestart, false);
+  await t.clock.advance(1000);
+  assert.equal(t.store.state.now(), t.clock.now() - 40000);
+  t.store.stop();
 });
 
 test("with no session, nothing else is asked and no stream is opened", async () => {
@@ -611,7 +627,8 @@ test("the empty state names sources as the top bar does", () => {
   assert.equal(sourcesSentence({ sources: [src("ACARS", "acars", "listening"), src("VDLM2", "vdlm2", "off")] }), "ACARS connected.");
   assert.equal(sourcesSentence({ sources: [src("ACARS", "acars", "connected"), src("VDLM2", "vdlm2", "connected"), src("X", "feed two", "disconnected")] }), "ACARS, VDL2 connected. feed two not connected.");
   assert.equal(sourcesSentence({ sources: [src("ACARS", "acars", "off")] }), "No source is on.");
-  assert.equal(sourcesSentence(null), "No source is on.");
+  assert.equal(sourcesSentence({ sources: [] }), "No source is on.");
+  assert.equal(sourcesSentence(null), "", "without a status nothing is known");
 });
 
 test("configHasSource follows the program's rule for a source that is on: a port, and an address or a listening transport", () => {

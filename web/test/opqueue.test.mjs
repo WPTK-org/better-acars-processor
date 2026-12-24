@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ApiError } from "../assets/js/api.js";
-import { createWriter, resolveBatch } from "../assets/js/opqueue.js";
+import { applyOpIn } from "../assets/js/model.js";
+import { createWriter, pathAfter, resolveBatch } from "../assets/js/opqueue.js";
+import { createNews } from "../assets/js/serialreads.js";
 
 // All made up. A view is the list of steps as the page has it.
 const makeView = (ids) => ({ steps: ids.map((id, i) => ({ id, index: i })), byId: Object.fromEntries(ids.map((id, i) => [id, { id, index: i }])), byRunningId: {} });
@@ -11,16 +13,17 @@ const WORDS = {
   readonly: "Editing is off{reason}",
   busy: "busy",
   saveFailed: "The change could not be saved.",
-  stepGone: "{n} gone",
+  stepGone: "The step is gone: {what}.",
   reference: "Enter the value itself.",
   secretAgain: "Enter the secret again.",
   othersNotSaved: "Others not saved.",
   baseChanged: "The running config changed, so this was not saved: {what}.",
-  yamlChanged: "The YAML changed it: {what}.",
+  placeChanged: "Its place changed: {what}.",
   yamlSecret: "Enter in the text: {what}.",
+  maybeSaved: "It may be in the draft: {what}.",
 };
 
-/** A writer over a fake program. answers: a list of what the next requests do (a draft, or an ApiError to throw). */
+/** A writer over a fake program. answers: a list of what the next requests do (a draft, or an ApiError to throw; the draft of a conflict is what the next read brings). */
 function rig(ids = ["s1", "s2", "s3"], answers = [], over = {}) {
   const calls = [];
   const log = { drafts: [], fieldErrors: [], yamlErrors: [], holds: [], logged: [], written: [], busyAtWritten: [], reloads: 0 };
@@ -31,6 +34,7 @@ function rig(ids = ["s1", "s2", "s3"], answers = [], over = {}) {
     api: async (rev, ops) => {
       calls.push({ rev, ops });
       const next = answers.shift();
+      if (next instanceof Error && next.draft) state.read = next.draft;
       if (next instanceof Error) throw next;
       const draft = next || { rev: "r" + calls.length };
       return { draft };
@@ -47,6 +51,7 @@ function rig(ids = ["s1", "s2", "s3"], answers = [], over = {}) {
     },
     reload: async () => {
       log.reloads++;
+      if (state.read) state.rev = state.read.rev;
     },
     onWritten: (ops) => {
       log.written.push(ops);
@@ -57,6 +62,7 @@ function rig(ids = ["s1", "s2", "s3"], answers = [], over = {}) {
     yamlError: (step, e) => log.yamlErrors.push({ step, ...e }),
     hold: (paths, on, step) => log.holds.push({ paths, on, step }),
     demandable: (paths) => paths,
+    sentTo: (path) => ({ Key: [[...path.slice(0, -1), "URL"]], Token: [[...path.slice(0, -1), "URL"]], Value: [[...path.slice(0, -3), "URL"]] })[path.at(-1)] || null,
     say: (key, vars) => (WORDS[key] || key).replace(/\{(\w+)\}/g, (_, n) => (vars && vars[n] != null ? vars[n] : "")),
     revconflict: () => ({ title: "Changed elsewhere", text: "Apply again." }),
     log: (err) => log.logged.push(err),
@@ -90,18 +96,17 @@ test("a batch counts as work from the moment it is typed until its answer: the p
   assert.equal(seen[seen.length - 1], false);
 });
 
-test("a change is not merged into an earlier one across a move: the order stays", async () => {
+test("a change that is made again after a move goes out once, after the move, with the number its step has then", async () => {
   const { w, calls } = rig();
   w.edit([set(0, "A", "first")], { step: "s1" });
   w.edit([{ op: "moveStep", from: 0, to: 1 }], { step: "s1" });
   w.edit([set(0, "A", "second")], { step: "s1" });
-  assert.equal(w.queued, 3);
+  assert.equal(w.queued, 2);
   await w.flush();
-  assert.deepEqual(calls[0].ops.map((o) => o.op), ["set", "moveStep", "set"]);
+  assert.deepEqual(calls[0].ops.map((o) => o.op), ["moveStep", "set"]);
   // s1 moved to place 1, so the second edit of it goes to place 1, not to the step that came to place 0
-  assert.equal(calls[0].ops[0].path[1], 0);
-  assert.equal(calls[0].ops[2].path[1], 1);
-  assert.equal(calls[0].ops[2].value, "second");
+  assert.equal(calls[0].ops[1].path[1], 1);
+  assert.equal(calls[0].ops[1].value, "second");
 });
 
 test("a step's number is worked out again from its id just before the request", async () => {
@@ -120,7 +125,7 @@ test("an op whose step is gone is left out, and the person is told", async () =>
   await w.flush();
   assert.equal(calls[0].ops.length, 1);
   assert.deepEqual(calls[0].ops[0].path, p(0, "A"));
-  assert.equal(w.failure.text, "1 gone");
+  assert.equal(w.failure.text, "The step is gone: A in step s2.");
 });
 
 test("resolveBatch follows a delete and an insert through the request", () => {
@@ -194,7 +199,8 @@ test("a revision conflict takes the new draft and keeps the changes for Apply ag
   const { w, calls, log, state } = rig(["s1", "s2"], [new ApiError(409, "rev", "changed", { draft: { rev: "r9" } })]);
   w.edit([set(1, "A", "typed")], { step: "s2" });
   assert.equal(await w.flush(), false);
-  assert.deepEqual(log.drafts, [{ rev: "r9" }]);
+  assert.equal(log.reloads, 1);
+  assert.deepEqual(log.drafts, [], "a draft without its running config is not taken");
   assert.equal(w.failure.reapply, true);
   assert.equal(w.failure.title, "Changed elsewhere");
   // the draft now has the steps the other way round
@@ -202,13 +208,6 @@ test("a revision conflict takes the new draft and keeps the changes for Apply ag
   await w.reapply();
   assert.equal(calls[1].rev, "r9");
   assert.deepEqual(calls[1].ops[0].path, p(0, "A"));
-});
-
-test("a conflict with no draft in the answer reads the config again", async () => {
-  const { w, log } = rig(["s1"], [new ApiError(409, "rev", "changed")]);
-  w.edit([set(0, "A", "x")], { step: "s1" });
-  await w.flush();
-  assert.equal(log.reloads, 1);
 });
 
 test("busy keeps the changes for Apply again", async () => {
@@ -512,10 +511,10 @@ test("a conflict whose onConflict throws refuses every entry once, and the page'
   assert.equal(w.failure.text, "Apply again.");
 });
 
-test("a conflict whose onDraft throws refuses every entry once", async () => {
+test("a conflict whose reload throws refuses every entry once", async () => {
   const boom = new Error("drawing broke");
   const { w, log } = rig(["s1"], [new ApiError(409, "rev", "changed", { draft: { rev: "r9" } })], {
-    onDraft: () => {
+    reload: () => {
       throw boom;
     },
   });
@@ -546,7 +545,7 @@ test("changes to a gone step do not drop the Apply again notice while edits are 
   assert.equal(w.refused.length, 1);
   assert.equal(w.failure.reapply, true);
   assert.match(w.failure.text, /Editing is off/);
-  assert.match(w.failure.text, /1 gone/);
+  assert.match(w.failure.text, /The step is gone: A in step s2/);
 });
 
 test("a second gone batch while edits are refused says the step is gone once", async () => {
@@ -561,7 +560,7 @@ test("a second gone batch while edits are refused says the step is gone once", a
   await w.flush();
   assert.equal(w.failure.reapply, true);
   assert.match(w.failure.text, /Editing is off/);
-  assert.equal(w.failure.text.match(/1 gone/g).length, 1);
+  assert.equal(w.failure.text.match(/is gone/g).length, 1);
 });
 
 test("the gone-step notice alone has no Apply again when nothing is refused", async () => {
@@ -569,7 +568,7 @@ test("the gone-step notice alone has no Apply again when nothing is refused", as
   w.edit([set(1, "A", "lost")], { step: "s2" });
   state.view = makeView(["s1"]);
   await w.flush();
-  assert.equal(w.failure.text, "1 gone");
+  assert.equal(w.failure.text, "The step is gone: A in step s2.");
   assert.ok(!w.failure.reapply);
 });
 
@@ -854,7 +853,7 @@ test("a revision conflict on the resend is handled as for a first request", asyn
   assert.equal(r.asked.length, 1);
   assert.equal(r.w.failure.reapply, true);
   assert.equal(r.w.refused.length, 1);
-  assert.equal(r.log.drafts.at(-1).rev, "r9");
+  assert.equal(r.log.reloads, 1);
 });
 
 test("a field error on the resend is shown under its setting", async () => {
@@ -961,7 +960,7 @@ test("a step inserted from a stale page is not reported as written: the caller m
 test("a step that is gone makes the run report it did not go out", async () => {
   const { w } = rig(["s1"]);
   assert.equal(await w.run([set(0, "A", 1)], { step: "s9" }), false);
-  assert.equal(w.failure.text, "1 gone");
+  assert.equal(w.failure.text, "The step is gone: A in step s9.");
 });
 
 test("what was left out as stale is said when the request with the fresh entries is refused as a conflict", async () => {
@@ -1129,13 +1128,13 @@ test("a value typed while the request with the older one is refused for another 
   const one = w.flush();
   await Promise.resolve();
   w.edit([set(0, "A", 123)], { step: "s1" });
-  const two = w.flush(); // handed over: it waits behind the request that is refused
-  assert.deepEqual(w.unsent("s1").filter((o) => o.path[3] === "A").at(-1).value, 123, "a value that was handed over is still not in the draft");
+  const two = w.flush(); // it waits behind the request that is refused
+  assert.deepEqual(w.unsent("s1").filter((o) => o.path[3] === "A").at(-1).value, 123, "it is still not in the draft");
   open();
   await one;
   await two;
   await w.flush();
-  assert.deepEqual(sent, ["A=12,B=bad,C=5", "A=123", "C=5"], "the older value of A does not go out after the newer one");
+  assert.deepEqual(sent, ["A=12,B=bad,C=5", "C=5", "A=123"], "the older value of A does not go out again");
   assert.deepEqual(log.fieldErrors.map((e) => e.path[3]), ["B"]);
 });
 
@@ -1443,9 +1442,10 @@ test("what 'Apply again' gives up is still named when the rest of it has gone ou
   await w.flush();
   await w.run([yamlOp(0, '{"A":1,"B":3}')], { step: "s1" });
   s.busy = null;
-  assert.equal(await w.reapply(), true);
+  assert.equal(await w.reapply(), false);
   assert.deepEqual(s.steps[0].file.Filter, { A: 5, B: 3 });
-  assert.equal(w.failure.text, "The YAML changed it: B in step s1.");
+  assert.equal(w.failure.text, "Its place changed: B in step s1.");
+  assert.equal(await w.settle(), false, "it says so once");
   assert.equal(await w.settle(), true);
 });
 
@@ -1504,6 +1504,7 @@ test("the kept YAML of a step goes with the step, and with the running config it
   state.base = "b1";
   w.rebased();
   assert.match(w.failure.text, /setStepYAML of s2/);
+  assert.equal(await w.settle(), false, "it says so once");
   assert.equal(await w.settle(), true);
 });
 
@@ -1518,6 +1519,24 @@ test("a step's YAML that needs a secret again is kept in its box, which names th
   assert.deepEqual([w.yamlOf("s1").text, w.yamlOf("s1").message], ["URL: new", "Enter in the text: Key in step s1."]);
   assert.equal(log.yamlErrors.length, 1);
   assert.equal(await w.settle(), false);
+});
+
+test("an address, a YAML of its step and the secret of the address are not asked for again and again", async () => {
+  const asked = [];
+  const { w } = rig(["s1"], [], {
+    api: async (rev, ops) => {
+      asked.push(ops.map((o) => (o.path ? o.path.at(-1) : o.op)).join());
+      assert.ok(asked.length < 10, "the same request over and over: " + asked[0]);
+      if (asked.at(-1) === "URL") throw new ApiError(422, "secret_needed", "again", { index: 0, paths: [keyAt(0)] });
+      return { draft: { rev: "r" + asked.length } };
+    },
+  });
+  w.edit([setAt(urlAt(0), "https://new.example.test/")], { step: "s1" });
+  w.edit([yamlOp(0, "a: 1")], { step: "s1" });
+  w.edit([setAt(keyAt(0), "made-up-key")], { step: "s1" });
+  await w.settle();
+  assert.deepEqual(asked, ["URL", "setStepYAML", "URL,Key"]);
+  assert.equal(await w.settle(), true);
 });
 
 test("a held change that was typed again since does not go out with the secret", async () => {
@@ -1558,6 +1577,35 @@ test("a secret that no box of the page can take: the change is named when it is 
   assert.equal(w.failure.text, "secretAgain: URL in step s1");
 });
 
+test("changes of other steps do not wait for the secret one step needs, and are not dropped with it", async () => {
+  const { w, calls } = rig(["s1", "s2"], [new ApiError(409, "secret_needed", "Enter it again.", { index: 0, paths: [keyAt(0)] })]);
+  w.edit([setAt(urlAt(0), "https://new.example.test/")], { step: "s1" });
+  w.edit([method("PUT")], { step: "s1" });
+  w.edit([set(1, "A", 7)], { step: "s2" });
+  await w.flush();
+  assert.deepEqual(w.held.map((o) => o.path.at(-1)), ["URL", "Method"]);
+  await w.flush();
+  assert.deepEqual(valuesOf(calls).at(-1), "A=7");
+  w.forget("s1");
+  assert.equal(await w.settle(), true, "nothing of step 2 was lost");
+});
+
+test("a tab that is only hidden asks for the password when the program wants it", async () => {
+  const seen = [];
+  let answers = 0;
+  const { w } = rig(["s1"], [], {
+    api: async (rev, ops, opts) => {
+      seen.push(opts);
+      if (++answers === 1) throw new ApiError(422, "reference", "", { index: 0 });
+      return { draft: { rev: "r1" } };
+    },
+    confirm: async () => "made-up-word",
+  });
+  w.edit([set(0, "A", "file:/made/up")], { step: "s1" });
+  assert.equal(await w.flush({ keepalive: true }), true);
+  assert.deepEqual(seen, [{ keepalive: true }, { keepalive: true, password: "made-up-word" }]);
+});
+
 test("a change that is not a setting's is told as waiting too, with its step", async () => {
   const move = { op: "moveStep", from: 1, to: 0 };
   const { w } = rig(["s1", "s2"], [conflict()]);
@@ -1596,6 +1644,282 @@ test("the changes of a step that are not in the draft are listed in the order th
   assert.deepEqual(w.unsent("s1"), [...ops, set(0, "B", 1)]);
 });
 
+test("the program's reason for a refused change of the step list is not lost when the request had other changes", async () => {
+  const insert = { op: "insertStep", index: 0, step: {} };
+  for (const [other, asked] of [[set(0, "A", 1), 2], [{ op: "moveStep", from: 1, to: 0 }, 1]]) {
+    const { w, calls } = rig(["s1", "s2"], [new ApiError(422, "op", "Made up: too many steps.", { index: 0 })]);
+    w.edit([insert]);
+    w.edit([other], { step: other.path ? "s1" : "s2" });
+    await w.flush();
+    await w.flush();
+    assert.equal(calls.length, asked);
+    assert.match(w.failure.text, /Made up: too many steps\./);
+    assert.equal(w.failure.reapply, !other.path, "only a change that waits is offered again");
+    if (w.failure.reapply) await w.reapply();
+    w.edit([set(0, "B", 1)], { step: "s1" });
+    await w.flush();
+    assert.equal(w.failure, null, "it goes with the next write that goes through");
+  }
+});
+
+// ---------- The rows of a list ----------
+
+const zonesAt = ["Steps", 0, "Filter", "Zones"];
+const zone = (i, value, key = "Name") => ({ op: "set", path: [...zonesAt, i, key], value });
+const rowOp = (op, at) => ({ op: op + "Item", path: zonesAt, ...at });
+const placesOf = (call) => call.ops.map((o) => (o.op === "set" ? o.path[4] + "=" + o.value : o.op));
+
+test("a place in a list follows its row through a row added, moved or deleted", () => {
+  const at = (i) => ["Zones", i, "Name"];
+  const after = (i, op) => (pathAfter(at(i), { path: ["Zones"], ...op }) || [])[1];
+  assert.deepEqual([0, 1, 2, 3].map((i) => after(i, { op: "deleteItem", index: 1 })), [0, undefined, 1, 2]);
+  assert.deepEqual([0, 1, 2].map((i) => after(i, { op: "insertItem", index: 1 })), [0, 2, 3]);
+  assert.deepEqual([0, 1, 2, 3].map((i) => after(i, { op: "moveItem", from: 0, to: 2 })), [2, 0, 1, 3]);
+  assert.deepEqual([0, 1, 2, 3].map((i) => after(i, { op: "moveItem", from: 2, to: 0 })), [1, 2, 0, 3]);
+  for (const other of [["Zones"], ["Other", 1, "Name"]]) assert.equal(pathAfter(other, { op: "deleteItem", path: ["Zones"], index: 0 }), other);
+});
+
+for (const [what, op, want] of [
+  ["deleted above it", rowOp("delete", { index: 0 }), "2=typed,deleteItem"],
+  ["added above it", rowOp("insert", { index: 0, value: {} }), "2=typed,insertItem"],
+  ["moved", rowOp("move", { from: 2, to: 0 }), "2=typed,moveItem"],
+  ["deleted itself", rowOp("delete", { index: 2 }), "2=typed,deleteItem"],
+]) {
+  test("a change of the rows of a list goes out after a value in it that waits for 'Apply again': " + what, async () => {
+    const { w, calls } = rig(["s1"], [conflict()]);
+    w.edit([zone(2, "typed")], { step: "s1" });
+    await w.flush();
+    w.edit([op], { step: "s1" });
+    await w.flush();
+    assert.equal(calls.length, 1, "it waits with the value");
+    assert.equal(w.refused.length, 2);
+    assert.equal(await w.reapply(), true);
+    assert.deepEqual(placesOf(calls[1]).join(), want);
+  });
+}
+
+test("a value refused while a row above it is being deleted is told under its row, and what waits goes out in the order it was made", async () => {
+  for (const [answer, told, later] of [[new ApiError(422, "op", "Too long.", { index: 0 }), [1], ["deleteItem,2=another row's"]], [conflict(), [], []]]) {
+    const { w, calls, log } = rig(["s1"], [answer]);
+    w.edit([zone(2, "typed")], { step: "s1" });
+    const first = w.flush();
+    w.edit([rowOp("delete", { index: 0 })], { step: "s1" });
+    w.edit([zone(2, "another row's")], { step: "s1" });
+    await first;
+    await w.flush();
+    assert.deepEqual(log.fieldErrors.map((e) => e.path[4]), told);
+    assert.deepEqual(calls.slice(1).map((c) => placesOf(c).join()), later);
+    if (!later.length) await w.reapply();
+    assert.deepEqual(placesOf(calls[1]).join(), later[0] || "2=typed,deleteItem,2=another row's");
+  }
+});
+
+test("a change in a list whose deleted row waits for 'Apply again' waits with it, and goes out after it", async () => {
+  const { w, calls } = rig(["s1"], [conflict()]);
+  w.edit([rowOp("delete", { index: 0 })], { step: "s1" });
+  await w.flush();
+  w.edit([zone(1, "typed")], { step: "s1" });
+  w.edit([set(0, "A", 1)], { step: "s1" });
+  assert.equal(await w.flush(), false);
+  assert.deepEqual(calls.slice(1).map((c) => c.ops), [[set(0, "A", 1)]], "a setting outside the list goes out");
+  assert.ok(w.failure.reapply);
+  assert.equal(await w.reapply(), true);
+  assert.deepEqual(placesOf(calls[2]), ["deleteItem", "1=typed"]);
+});
+
+test("the list put back as it runs takes the rows that waited with it", async () => {
+  const { w, calls } = rig(["s1"], [conflict()]);
+  w.edit([rowOp("delete", { index: 0 })], { step: "s1" });
+  await w.flush();
+  w.edit([{ op: "revert", path: zonesAt }], { step: "s1" });
+  assert.equal(await w.settle(), true);
+  assert.deepEqual(calls[1].ops.map((o) => o.op), ["revert"]);
+});
+
+const providersAt = ["Steps", 0, "Annotate", "ADSB", "Providers"];
+const inProvider = (i, key) => [...providersAt, i, key];
+/** The address of provider i is changed: it is held until its key is entered again. */
+const heldProvider = (r, i) => r.w.change([setAt(inProvider(i, "URL"), "https://new.example.test/")], { step: "s1", field: { path: inProvider(i, "URL"), sendsto: true, moved: true, stored: [inProvider(i, "Key")] } });
+const deleteProvider = (w, index) => w.change([{ op: "deleteItem", path: providersAt, index }], { step: "s1", field: { path: providersAt } });
+
+test("a row deleted above an address that waits for its secret goes out with it, and the program says again what it needs", async () => {
+  const again = (i) => new ApiError(422, "secret_needed", "again", { index: 0, paths: [inProvider(i, "Key")] });
+  const r = rig(["s1"], [again(0)]);
+  heldProvider(r, 1);
+  deleteProvider(r.w, 0);
+  assert.deepEqual(r.w.heldPaths("s1"), [inProvider(0, "Key")], "the box that asks follows its row");
+  await r.w.flush();
+  assert.deepEqual(r.w.heldPaths("s1"), [inProvider(0, "Key")]);
+  r.w.change([setAt(inProvider(0, "Key"), "made-up")], { step: "s1", secret: true, field: { path: inProvider(0, "Key") } });
+  assert.equal(await r.w.settle(), true);
+  assert.deepEqual(r.calls.at(-1).ops.map((o) => o.op + " " + o.path.slice(5).join(".")), ["set 1.URL", "deleteItem ", "set 0.Key"]);
+});
+
+test("an address goes out when the row whose secret it needed again is deleted", async () => {
+  const r = rig(["s1"]);
+  heldProvider(r, 1);
+  deleteProvider(r.w, 1);
+  assert.equal(await r.w.settle(), true, "nothing waits for the secret of a row that is not there");
+  const headers = ["Steps", 0, "Send", "Webhook", "Headers"];
+  const { w, calls } = rig(["s1"]);
+  w.change([setAt(urlAt(0), "https://new.example.test/")], { step: "s1", field: { path: urlAt(0), sendsto: true, moved: true, stored: [[...headers, 0, "Value"]] } });
+  w.change([{ op: "deleteItem", path: headers, index: 0 }], { step: "s1", field: { path: headers } });
+  assert.equal(await w.settle(), true);
+  assert.deepEqual(calls.flatMap((c) => c.ops).map((o) => o.op + " " + o.path.at(-1)), ["set URL", "deleteItem Headers"]);
+});
+
+/** A writer over a program that does what it is asked, with one step, s1. Its settings are `file`. */
+function program(file) {
+  const s = { rev: 1, steps: [{ id: "s1", file }], said: [] }; // said: what the next requests are answered with: an ApiError, or "lost" (it is done, and no answer comes)
+  let page = null;
+  const take = () => (page = structuredClone(s));
+  take();
+  const r = rig(["s1"], [], {
+    rev: () => "r" + page.rev,
+    view: () => ({ steps: page.steps, byId: Object.fromEntries(page.steps.map((x) => [x.id, x])), byRunningId: {} }),
+    api: async (rev, ops) => {
+      r.sent.push(ops);
+      const how = s.said.shift();
+      if (rev !== "r" + s.rev) throw new ApiError(409, "rev", "changed", { draft: {} });
+      if (how instanceof Error) throw how;
+      for (const op of ops) {
+        const step = s.steps[op.path ? op.path[1] : op.index];
+        step.file = op.op === "setStepYAML" ? JSON.parse(op.yaml) : applyOpIn(step.file, op.path.slice(2), op);
+      }
+      s.rev++;
+      if (how === "lost") throw noAnswer();
+      return { draft: {} };
+    },
+    onDraft: take,
+    describe: (op, step) => (op.path ? op.path.slice(2).join(".") : op.op) + " in " + step,
+  });
+  r.sent = [];
+  /** Another tab, or the program itself, writes the draft, and the page hears of it. */
+  const elsewhere = (fn) => {
+    fn(s);
+    s.rev++;
+    take();
+    r.w.prune();
+  };
+  return { ...r, s, elsewhere, step: () => s.steps[0].file, type: (path, value) => r.w.edit([{ op: "set", path: ["Steps", 0, ...path], value }], { step: "s1" }), row: (path, op) => r.w.edit([{ path: ["Steps", 0, ...path], ...op }], { step: "s1" }) };
+}
+const secret = { $secret: "set" };
+
+test("a row that was deleted, with its answer lost, is not shown as deleted twice, and the next value goes into its own row", async () => {
+  const { w, s, elsewhere, step, type, row } = program({ Zones: [{ Name: "one" }, { Name: "two" }, { Name: "three" }] });
+  s.said = ["lost"];
+  row(["Zones"], { op: "deleteItem", index: 0 });
+  await w.flush();
+  assert.equal(w.unsent("s1").length, 1);
+  elsewhere(() => {});
+  assert.deepEqual(w.unsent("s1"), [], "the page draws the two rows that are left");
+  assert.equal(w.failure.text, "It may be in the draft: Zones in s1.");
+  type(["Zones", 1, "Name"], "44");
+  assert.equal(await w.settle(), true);
+  assert.deepEqual(step().Zones, [{ Name: "two" }, { Name: "44" }]);
+});
+
+test("'Apply again' while a change waits its turn sends both in the order they were made", async () => {
+  const { w, s, step, type, row } = program({ A: 0, Zones: [{ Name: "one" }, { Name: "two" }, { Name: "three" }] });
+  s.said = [busy()];
+  row(["Zones"], { op: "deleteItem", index: 0 });
+  await w.flush();
+  type(["A"], 1);
+  const first = w.flush();
+  type(["Zones", 0, "Name"], "typed"); // in the row that was the second
+  w.flush();
+  const again = w.reapply();
+  await first;
+  await again;
+  assert.equal(await w.settle(), true);
+  assert.deepEqual(step(), { A: 1, Zones: [{ Name: "typed" }, { Name: "three" }] });
+});
+
+test("a value that waits in a list is given up, and named, when the YAML of the step or another tab changed its rows", async () => {
+  const file = { Webhook: { URL: "https://made-up.example.test/", Headers: [{ Name: "X-A", Value: secret }, { Name: "X-B", Value: secret }] } };
+  const other = { Webhook: { ...file.Webhook, Headers: [{ Name: "X-B", Value: secret }, { Name: "X-C", Value: secret }] } };
+  for (const change of [(r) => r.w.run([{ op: "setStepYAML", index: 0, yaml: JSON.stringify(other) }], { step: "s1" }), (r) => r.elsewhere((s) => (s.steps[0].file = other))]) {
+    const r = program(file);
+    r.s.said = [busy()];
+    r.type(["Webhook", "Headers", 1, "Value"], "the secret of X-B");
+    await r.w.flush();
+    await change(r);
+    assert.deepEqual(r.w.refused, []);
+    assert.equal(r.w.failure.text, "Its place changed: Webhook.Headers.1.Value in s1.");
+    await r.w.reapply();
+    assert.deepEqual(r.step().Webhook.Headers, other.Webhook.Headers);
+  }
+});
+
+test("a secret that waits is given up, and named, when the address it was typed for is another one", async () => {
+  const r = program({ Hook: { URL: "https://one.example.test/", Key: secret }, A: 0 });
+  r.s.said = [busy()];
+  r.type(["Hook", "Key"], "typed");
+  await r.w.flush();
+  r.elsewhere((s) => (s.steps[0].file.A = 1));
+  assert.equal(r.w.refused.length, 1, "another setting is no reason");
+  r.elsewhere((s) => (s.steps[0].file.Hook.URL = "https://two.example.test/"));
+  assert.equal(r.w.failure.text, "Its place changed: Hook.Key in s1.");
+  assert.equal(await r.w.reapply(), true);
+  assert.equal(r.sent.length, 1);
+  assert.equal(await r.w.settle(), true);
+});
+
+test("a secret typed for an address of one's own that is refused, or changed elsewhere before both went out, goes nowhere", async () => {
+  const r = program({ Hook: { URL: "https://one.example.test/", Key: null } });
+  r.s.said = [busy()];
+  r.type(["Hook", "URL"], "https://mine.example.test/");
+  r.type(["Hook", "Key"], "typed");
+  await r.w.flush();
+  r.elsewhere((s) => (s.steps[0].file.Hook.URL = "https://two.example.test/"));
+  assert.equal(await r.w.reapply(), true, "the address goes under its own name, and the secret with it");
+  assert.deepEqual(r.step().Hook, { URL: "https://mine.example.test/", Key: "typed" });
+  r.s.said = [new ApiError(422, "op", "Not an address.", { index: 0 })];
+  r.type(["Hook", "URL"], "nonsense");
+  r.type(["Hook", "Key"], "for nonsense");
+  await r.w.flush();
+  assert.equal(r.step().Hook.Key, "typed");
+  assert.equal(r.w.failure.text, "Its place changed: Hook.Key in s1.");
+});
+
+test("what waits for an added step is named when the step has another number after the program was started again", async () => {
+  const r = program({ A: 0 });
+  r.elsewhere((s) => s.steps.push({ id: "n1", file: { A: 0 } }));
+  r.s.said = [busy()];
+  r.w.edit([{ op: "set", path: ["Steps", 1, "A"], value: 7 }], { step: "n1" });
+  await r.w.flush();
+  r.s.steps[1].id = "n900"; // the stream has not told of it
+  r.type(["A"], 1);
+  await r.w.flush();
+  assert.equal(r.w.failure.text, "The step is gone: A in n1.");
+  assert.deepEqual(r.s.steps.map((x) => x.file.A), [1, 0]);
+});
+
+test("a change typed in a form that shows another draft goes nowhere when its place depends on it", async () => {
+  const r = program({ A: 0, Zones: [{ Name: "one" }, { Name: "two" }] });
+  const draft = "r1";
+  r.elsewhere((s) => s.steps[0].file.Zones.shift());
+  const edit = (path, value) => r.w.edit([{ op: "set", path: ["Steps", 0, ...path], value }], { step: "s1", draft });
+  assert.equal(edit(["Zones", 0, "Name"], "typed"), false);
+  assert.equal(r.w.failure.text, "Its place changed: Zones.0.Name in s1.");
+  assert.equal(edit(["A"], 1), true, "a setting goes by its own name");
+  assert.equal(await r.w.settle(), true);
+  assert.deepEqual(r.step(), { A: 1, Zones: [{ Name: "two" }] });
+});
+
+test("the page is told which changes were given up, once, before it is told that something changed", async () => {
+  const told = [];
+  const r = rig(["s1", "s2"], [conflict()], { onGivenUp: (changes) => told.push(changes.map((c) => c.step)), onChange: () => told.push("change") });
+  r.w.edit([set(0, "A", 1)], { step: "s1" });
+  r.w.edit([set(1, "A", 1)], { step: "s2" });
+  await r.w.flush();
+  r.state.view = makeView(["s2"]);
+  told.length = 0;
+  r.w.prune();
+  r.w.prune();
+  assert.deepEqual(told, [["s1"], "change", "change"]);
+});
+
 test("a step that was deleted or reverted takes what waited for it along, and the notice with the last of it", async () => {
   const { w, calls } = rig(["s1", "s2"], [conflict()]);
   w.edit([set(0, "A", 1)], { step: "s1" });
@@ -1620,5 +1944,294 @@ test("a conflict that says the draft is gone reads the config again: the running
   w.edit([set(0, "A", 1)], { step: "s1" });
   await w.flush();
   assert.equal(log.reloads, 1);
-  assert.deepEqual(log.drafts, [null]);
+  assert.equal(w.failure.text, "Apply again.");
+});
+
+// ---------- An answer that was lost ----------
+
+const noAnswer = () => new ApiError(0, "timeout", "The program did not answer in time.");
+const named = { describe: (op) => op.op + (op.path ? " " + op.path.slice(3).join(".") : "") };
+
+test("a step or a row whose answer was lost does not go in twice", async () => {
+  const insert = { op: "insertStep", index: 3, value: {} };
+  const four = makeView(["s1", "s2", "s3", "n1"]);
+  const { w, calls, state } = rig(undefined, [noAnswer()], named);
+  await w.run([insert]);
+  assert.equal(w.failure.reapply, true);
+  state.view = four; // the draft event of the write that did go through
+  w.prune();
+  assert.equal(w.failure.text, "It may be in the draft: insertStep.");
+  assert.equal(w.failure.reapply, false);
+  assert.equal(await w.reapply(), true, "there is nothing to apply");
+  assert.equal(calls.length, 1);
+
+  // The page may not know yet: the program says so, and the step is not offered again.
+  const late = rig(undefined, [noAnswer(), new ApiError(409, "rev", "changed", { draft: { rev: "r5" } })], { ...named, reload: async () => (late.state.view = four) });
+  await late.w.run([insert]);
+  await late.w.reapply();
+  assert.equal(late.w.failure.text, "It may be in the draft: insertStep.");
+  assert.equal(late.w.failure.reapply, false);
+
+  // A value typed in the list after its row was added goes by the row's number; one of another setting goes in as often as you like.
+  const list = program({ B: 0, Rows: [{ A: 0 }] });
+  list.s.said = ["lost"];
+  list.row(["Rows"], { op: "insertItem", index: 0, value: {} });
+  list.type(["Rows", 1, "A"], 1);
+  list.type(["B"], 2);
+  await list.w.flush();
+  list.elsewhere(() => {});
+  assert.equal(list.w.failure.text, "The program is not answering. It may be in the draft: Rows in s1.", "what the draft has as it was typed needs no word");
+  await list.w.reapply();
+  assert.deepEqual(list.sent[1], [{ op: "set", path: ["Steps", 0, "B"], value: 2 }]);
+  assert.deepEqual(list.step(), { B: 2, Rows: [{}, { A: 1 }] });
+});
+
+test("the reason a change was refused for is still said when the rest of its request is refused for another one", async () => {
+  const { w, calls } = rig(["s1", "s2"], [new ApiError(422, "op", "Made up: too many steps.", { index: 0 }), busy()]);
+  w.edit([{ op: "insertStep", index: 0, step: {} }]);
+  w.edit([set(0, "A", 1)], { step: "s1" });
+  await w.flush();
+  assert.equal(calls.length, 2);
+  assert.match(w.failure.text, /Made up: too many steps\. The program is busy\./);
+  assert.equal(w.failure.reapply, true);
+});
+
+test("a step whose answer was lost goes out again while the draft is the same, or was when another change went in", async () => {
+  const insert = { op: "insertStep", index: 3, value: {} };
+  const same = rig(undefined, [noAnswer()], named);
+  await same.w.run([insert]);
+  assert.equal(await same.w.reapply(), true);
+  assert.deepEqual(same.calls.map((c) => c.ops), [[insert], [insert]]);
+
+  const { w, calls } = rig(undefined, [noAnswer()], named);
+  await w.run([insert]);
+  await w.run([set(0, "A", 1)], { step: "s1" });
+  assert.equal(await w.reapply(), true);
+  assert.deepEqual(calls.at(-1).ops, [insert]);
+});
+
+// ---------- A press, and what comes between it and its request ----------
+
+/** Holds the answer of the next request back until the test lets it go. */
+function held() {
+  let go;
+  const gate = new Promise((r) => (go = r));
+  return { gate, go };
+}
+
+test("a step's button is about the step and the running config of the press, whatever a request before it brings", async () => {
+  const { gate, go } = held();
+  const sent = [];
+  const { w, state } = rig(["s1", "s2"], [], {
+    api: async (rev, ops) => {
+      sent.push(ops.map((o) => o.op));
+      await gate;
+      throw new ApiError(409, "rev", "changed", { draft: { rev: "r9" } });
+    },
+    // Another tab put the steps the other way round and applied that: s1 is the other step now.
+    reload: async () => Object.assign(state, { rev: "r9", base: "b1", view: makeView(["s1", "s2"]) }),
+    describe: (op) => op.op,
+  });
+  w.edit([set(0, "A", "typed")], { step: "s1" });
+  w.flush();
+  const deleted = w.run([{ op: "deleteStep", index: 0 }], { step: "s1" });
+  go();
+  assert.equal(await deleted, false);
+  assert.deepEqual(sent, [["set"]], "nothing goes out for the step that has the number now");
+  assert.equal(w.failure.text, "The running config changed, so this was not saved: deleteStep, set.");
+});
+
+test("a sentence about what was given up stays when a button that was pressed before it goes through", async () => {
+  const { gate, go } = held();
+  let sent = 0;
+  const { w } = rig(["s1", "s2"], [], {
+    api: async () => {
+      if (!sent++) await gate;
+      return { draft: { rev: "r" + sent } };
+    },
+  });
+  w.edit([set(0, "A", "typed")], { step: "s1" });
+  w.flush();
+  const moved = w.run([{ op: "moveStep", from: 0, to: 1 }], { step: "s1" });
+  w.dropped([{ op: set(1, "B", 1), step: "s2" }]);
+  go();
+  assert.equal(await moved, true);
+  assert.equal(w.failure.text, "Its place changed: B in step s2.");
+  w.edit([set(0, "A", "again")], { step: "s1" });
+  assert.equal(await w.flush(), true);
+  assert.equal(w.failure, null, "a change made after it takes it away");
+});
+
+test("'Apply again' pressed twice is one: nothing goes out beside the YAML that goes first", async () => {
+  const { s, over } = oneStep();
+  const { w } = rig(["s1"], [], over);
+  s.busy = busy();
+  w.edit([set(0, "A", 5)], { step: "s1" });
+  await w.flush();
+  await w.run([yamlOp(0, '{"A":1,"B":3}')], { step: "s1" });
+  s.busy = null;
+  const presses = [w.reapply(), w.reapply()];
+  assert.deepEqual(await Promise.all(presses), [true, true]);
+  assert.deepEqual(s.steps[0].file.Filter, { A: 5, B: 3 });
+  assert.equal(w.failure, null);
+  assert.equal(await w.settle(), true);
+});
+
+test("Apply that is pressed right after 'Apply again' waits for what that sends", async () => {
+  const { s, over } = oneStep();
+  const { gate, go } = held();
+  const api = async (rev, ops) => {
+    const answer = await over.api(rev, ops);
+    if (ops[0].path[3] === "A") await gate;
+    return answer;
+  };
+  const { w } = rig(["s1"], [], { ...over, api });
+  s.busy = busy();
+  w.edit([set(0, "A", 5)], { step: "s1" });
+  await w.flush();
+  s.busy = null;
+  w.reapply();
+  let good = null;
+  const settled = w.settle().then((ok) => (good = ok));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(good, null, "the change is on its way");
+  go();
+  await settled;
+  assert.equal(good, true);
+});
+
+test("Apply does not go on when the press itself gave something up; the next press does", async () => {
+  const { w, state } = rig(["s1"]);
+  // The box of a secret is left by the press: what was typed in it was typed for a draft the page does not have any more.
+  w.edit([{ op: "set", path: token(0), value: "typed" }], { step: "s1", draft: "older" });
+  assert.equal(w.failure.text, "Its place changed: Token in step s1.");
+  assert.equal(await w.settle(), false);
+  assert.equal(await w.settle(), true, "it was said");
+  w.edit([{ op: "set", path: token(0), value: "typed" }], { step: "s1", draft: state.rev });
+  assert.equal(await w.settle(), true);
+});
+
+test("a change that went on top of another tab's Apply does not bring a draft beside the old running config", async () => {
+  // The Apply put the same draft into force: its revision is the one the page has. Its steps are numbered anew.
+  const { w, calls, log, state } = rig(["s2", "s1"], [new ApiError(409, "busy", "A change is being applied."), { rev: "r5", steps: [{ id: "s2" }, { id: "s1" }] }], {
+    reload: async () => {
+      log.reloads++;
+      Object.assign(state, { rev: "r5", base: "b1", view: makeView(["s2", "s1"]) });
+    },
+  });
+  w.edit([{ op: "set", path: token(0), value: "typed for the first" }], { step: "s2" });
+  await w.flush();
+  assert.equal(await w.run([{ op: "moveStep", from: 1, to: 0 }], { step: "s1" }), true);
+  assert.equal(log.reloads, 1);
+  assert.deepEqual(log.drafts, []);
+  assert.equal(w.failure.text, "The running config changed, so this was not saved: Token in step s2.");
+  assert.equal(await w.reapply(), true);
+  assert.equal(calls.length, 2);
+});
+
+test("a request that was out while the page read another running config does not bring its draft in either", async () => {
+  const { gate, go } = held();
+  const { w, log, state } = rig(["s1", "s2"], [], {
+    api: async () => {
+      await gate;
+      return { draft: { rev: "r5" } };
+    },
+  });
+  w.dropped([{ op: set(1, "B", 1), step: "s2" }]);
+  w.edit([set(0, "A", "typed")], { step: "s1" });
+  const sent = w.flush();
+  await Promise.resolve();
+  Object.assign(state, { rev: "r4", base: "b1" });
+  w.rebased();
+  go();
+  assert.equal(await sent, true, "it is in the draft");
+  assert.equal(log.reloads, 1, "which the page reads, with what runs: its forms did not show the change");
+  assert.deepEqual([log.drafts, log.written], [[], []]);
+  assert.equal(w.failure, null, "a change made after the sentence is in the draft");
+});
+
+test("a secret does not go to the old address when the new one it was typed for is asked for again", async () => {
+  const { w, calls } = rig(["s1"], [busy(), new ApiError(422, "secret_needed", "again", { index: 0, paths: [urlAt(0)] })]);
+  w.edit([setAt(urlAt(0), "https://two.invalid/")], { step: "s1" });
+  w.edit([setAt(keyAt(0), "typed for two")], { step: "s1" });
+  await w.flush();
+  assert.equal(w.refused.length, 2);
+  w.edit([method("PUT")], { step: "s1" });
+  await w.flush();
+  assert.deepEqual(w.heldPaths("s1"), [urlAt(0)]);
+  assert.equal(w.refused.length, 0);
+  assert.equal(w.failure.text, "Its place changed: Key in step s1.");
+  assert.equal(calls.length, 2);
+});
+
+test("a YAML that goes in just after the program was started again is still one of the step that waits", async () => {
+  const { s, over } = withFiles([{ id: "n1", yaml: "", file: { Filter: { A: 1, B: 1 } } }]);
+  const { w } = rig(["n1"], [], {
+    ...over,
+    onDraft: (draft) => {
+      s.steps = draft.next.map((x) => ({ ...x, id: "n900" }));
+      w.renumber((id) => (id === "n1" ? "n900" : id));
+    },
+  });
+  s.busy = busy();
+  w.edit([set(0, "B", 7)], { step: "n1" });
+  await w.flush();
+  s.busy = null;
+  await w.run([yamlOp(0, '{"A":1,"B":3}')], { step: "n1" });
+  assert.deepEqual(w.refused, []);
+  assert.equal(w.failure.text, "Its place changed: B in step n900.");
+});
+
+test("an older YAML of a step that comes back refused does not take the place of a newer text that is kept", async () => {
+  const { gate, go } = held();
+  const out = held();
+  const { w, state } = rig(["s1"], [], {
+    api: async (rev, ops) => {
+      if (ops[0].op !== "setStepYAML") return { draft: { rev: "r9" } };
+      out.go();
+      await gate;
+      throw new ApiError(422, "yaml", "bad", { index: 0 });
+    },
+  });
+  const older = w.run([yamlOp(0, "older")], { step: "s1" });
+  await out.gate;
+  state.offline = true;
+  const newer = w.run([yamlOp(0, "newer")], { step: "s1" });
+  state.offline = false;
+  w.edit([set(0, "A", 1)], { step: "s1" });
+  go();
+  assert.deepEqual([await older, await newer, await w.flush()], [false, false, true]);
+  assert.equal(w.yamlOf("s1").text, "newer");
+});
+
+test("a page that hears of a draft reads the config again, once, and not while it writes", () => {
+  let have = { rev: "d1" };
+  let busy = false;
+  let reads = 0;
+  const news = createNews({ have: () => have, busy: () => busy, load: () => reads++ });
+  news.draft({ rev: "d1" });
+  assert.equal(reads, 0, "it is the one the page has");
+  news.draft({ rev: "d0" });
+  assert.equal(reads, 1, "an older one, or a newer one: the read says");
+  news.look();
+  assert.equal(reads, 1);
+  busy = true;
+  news.draft({ rev: "d2" });
+  news.draft({ rev: "d3" });
+  assert.equal(reads, 1);
+  have = { rev: "d3" };
+  busy = false;
+  news.look();
+  assert.equal(reads, 1, "the answer brought it");
+  busy = true;
+  news.everything();
+  news.draft({ rev: "d3" });
+  busy = false;
+  news.look();
+  assert.equal(reads, 2);
+  news.draft(null);
+  assert.equal(reads, 3);
+  have = null;
+  news.draft(null);
+  assert.equal(reads, 3);
 });

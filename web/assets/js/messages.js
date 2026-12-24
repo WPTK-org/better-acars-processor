@@ -50,12 +50,17 @@ function drawLoading() {
   root.replaceChildren(h("div", { class: "a-split m-layout", "data-view": "list" }, l, r));
 }
 
-function drawEmpty(note) {
+/** What the empty page says, from the status. */
+function emptyWords() {
   const status = store.getState().status;
   const down = status && status.run && status.run.state === "failed";
-  const e = down
-    ? empty({ title: "The program is not running", line: "It started with a config it could not use, so no messages arrive.", action: "Open Pipeline" })
-    : empty({ title: "No messages yet", line: sourcesSentence(status) + " Nothing has reached step 1 since start.", action: "Open Pipeline" });
+  return down
+    ? { title: "The program is not running", line: "It started with a config it could not use, so no messages arrive." }
+    : { title: "No messages yet", line: (sourcesSentence(status) + " Nothing has reached step 1 since start.").trim() };
+}
+
+function drawEmpty(note) {
+  const e = empty({ ...emptyWords(), action: "Open Pipeline" });
   e.addEventListener("bap:action", () => globalThis.location.assign("/pipeline"));
   root.removeAttribute("aria-busy");
   root.replaceChildren(...(note ? [noteBox(note)] : []), e);
@@ -530,6 +535,17 @@ store.on("draft", (data) => {
 store.subscribe(() => {
   const now = stepTablesNow();
   if (feed.loaded && now && now.run !== null && now.run !== runNow()) readTablesAgain();
+});
+
+// The empty page follows the status, in place: its button may have the focus.
+store.subscribe(() => {
+  const e = !ui && root.querySelector(".empty");
+  if (!e) return;
+  const now = emptyWords();
+  for (const [part, text] of [["h2", now.title], ["p", now.line]]) {
+    const el = e.querySelector(part);
+    if (el.textContent !== text) el.textContent = text;
+  }
 });
 
 let lastZone = null;

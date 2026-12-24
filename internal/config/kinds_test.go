@@ -115,7 +115,7 @@ func TestTheViewReadsValuesAsTheLoader(t *testing.T) {
 func TestChangesReadValuesAsTheLoader(t *testing.T) {
 	running := "Steps: [{Filter: {Builtin: {HasText: no, Labels: [00]}}}]\n"
 	draft := "Steps: [{Filter: {Builtin: {HasText: true, Labels: ['00', '07']}}}]\n"
-	out, err := json.Marshal(config.Changes([]byte(running), []byte(draft), config.NewStepTable(1)))
+	out, err := json.Marshal(config.Changes([]byte(running), []byte(draft), config.NewStepTable(1, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}

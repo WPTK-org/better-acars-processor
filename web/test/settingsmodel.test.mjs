@@ -200,7 +200,8 @@ test("with the database off the digest is off with one reason, and the database'
   const dep = dependencies(labels, valueOf({ [S + ".Database.Enabled"]: false, "Digest.Schedule": "daily" }));
   for (const p of ["Digest.Schedule", "Digest.Time", "Digest.Weekday", "Digest.Send"]) assert.equal(dep.off.get(p).group, "digest", p);
   assert.match(dep.groups.get("digest"), /database/);
-  assert.equal(dep.groups.get("database"), "Turn on Save messages to use the fields below.");
+  assert.equal(dep.groups.get("database"), "Turn on Save messages to use the fields that are off below.");
+  assert.equal(dep.off.has(S + ".Database.RetentionDays"), false, "it also counts for the messages kept in memory");
   assert.equal(dep.off.get(S + ".Database.Type").group, "database");
   assert.equal(dep.off.has(S + ".Database.Enabled"), false);
 });

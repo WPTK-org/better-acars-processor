@@ -12,7 +12,6 @@
   <symbol id="i-chev-down" viewBox="0 0 16 16"><path d="M3.5 6L8 10.5 12.5 6"/></symbol>
   <symbol id="i-up" viewBox="0 0 16 16"><path d="M8 13V3.5M4 7l4-4 4 4"/></symbol>
   <symbol id="i-down" viewBox="0 0 16 16"><path d="M8 3v9.5M4 9l4 4 4-4"/></symbol>
-  <symbol id="i-grip" viewBox="0 0 16 16"><g fill="currentColor" stroke="none"><circle cx="6" cy="4" r="1.1"/><circle cx="10" cy="4" r="1.1"/><circle cx="6" cy="8" r="1.1"/><circle cx="10" cy="8" r="1.1"/><circle cx="6" cy="12" r="1.1"/><circle cx="10" cy="12" r="1.1"/></g></symbol>
   <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.5l7 4.5-7 4.5z"/></symbol>
   <symbol id="i-source" viewBox="0 0 16 16"><path d="M8 2.5v7M5 7l3 3 3-3"/><path d="M3 13h10"/></symbol>
   <symbol id="i-annotate" viewBox="0 0 16 16"><path d="M2.5 3.5h6l5 5-4.5 4.5-5-5z"/><path d="M5.6 6.4v.1"/></symbol>
@@ -24,8 +23,6 @@
   <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 7.500v3.200"/><path d="M8 5.200v.1"/></symbol>
   <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4"/><path d="M10 10l3.500 3.500"/></symbol>
   <symbol id="i-more" viewBox="0 0 16 16"><g fill="currentColor" stroke="none"><circle cx="3.500" cy="8" r="1.200"/><circle cx="8" cy="8" r="1.200"/><circle cx="12.500" cy="8" r="1.200"/></g></symbol>
-  <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.500" y="5.500" width="8" height="8" rx="1"/><path d="M10.500 5.500v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></symbol>
   <symbol id="i-undo" viewBox="0 0 16 16"><path d="M5.500 3L2.500 6l3 3"/><path d="M2.500 6h7a4 4 0 0 1 0 8H6"/></symbol>
   <symbol id="i-external" viewBox="0 0 16 16"><path d="M9 3h4v4M13 3L7.500 8.500"/><path d="M11 9.500V13H3V5h3.500"/></symbol>
-  <symbol id="i-spinner" viewBox="0 0 16 16"><path d="M8 2.500a5.500 5.500 0 1 0 5.500 5.500"/></symbol>
 </svg>

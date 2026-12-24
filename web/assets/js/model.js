@@ -382,6 +382,9 @@ export const isReference = (v) => typeof v === "string" && (/\$\{[^}]*\}/.test(v
 
 // ---------- The schema ----------
 
+/** A setting that is a secret, or a list of them. */
+export const holdsSecrets = (prop) => !!(prop && (prop["x-secret"] || (prop.items && prop.items["x-secret"])));
+
 /** "#/$defs/BuiltinFilter" is "BuiltinFilter". */
 export const refName = (node) => (node && node.$ref ? String(node.$ref).split("/").pop() : "");
 
@@ -588,6 +591,7 @@ const DECIMAL = /^[+-]?(\d+\.?\d*|\.\d+)$/;
 /** What kind of control a setting needs. */
 export function controlOf(schema, labels, prefix, key, prop) {
   if (prop.$ref || prop.properties) return "group";
+  if (holdsSecrets(prop)) return "secret";
   const values = labels && labels.values ? labels.values[labelKey(prefix, key)] : null;
   switch (prop.type) {
     case "boolean":
@@ -604,7 +608,6 @@ export function controlOf(schema, labels, prefix, key, prop) {
       return prop.additionalProperties ? "map" : "group";
     default:
       if (Array.isArray(prop.enum)) return "select";
-      if (prop["x-secret"]) return "secret";
       return LONG.test(key) ? "longtext" : "text";
   }
 }
@@ -675,7 +678,7 @@ export function valueNote(labels, prefix, key, value, get) {
  *   module's defaults), running (as written in the running config, or undefined), only (keys to list, or null),
  *   hide (keys left out), unhide (keys shown although labels.json hides them), moduleKey (the key of labels.order/hide).
  * A field: { key, path, labelKey, label, hint, warning, control, value, written, running, changed, default, options,
- *   secret, secretSet, reference, sendsto, integer, prop, fields, itemDef, itemPrefix, noun, mapLabels, offUnless }.
+ *   secret, many, secretSet, reference, sendsto, integer, prop, fields, itemDef, itemPrefix, noun, mapLabels, offUnless }.
  */
 export function fieldsFor(o) {
   const { schema, labels, def, prefix, path } = o;
@@ -710,7 +713,8 @@ function fieldFor(o) {
   const before = o.running === undefined && !o.hasRunning ? null : inForce(prop, run, null, key);
   if (alias) for (const x of [now, before]) if (x && has(alias, x.value)) x.value = alias[x.value];
   // The program sends a secret as its marker, never as text. If a plain one ever came, it is shown as set and kept nowhere.
-  if (prop["x-secret"]) for (const x of [now, before]) if (x && typeof x.value === "string" && x.value !== "" && !isReference(x.value)) x.value = { $secret: "set" };
+  const hidden = (v) => (Array.isArray(v) ? v.map(hidden) : typeof v === "string" && v !== "" && !isReference(v) ? { $secret: "set" } : v);
+  if (control === "secret") for (const x of [now, before]) if (x) x.value = hidden(x.value);
   const f = {
     key,
     path: fpath,
@@ -727,7 +731,8 @@ function fieldFor(o) {
     running: before ? before.value : undefined,
     hasRunning: !!before,
     runningWritten: !!before && before.written,
-    secret: !!prop["x-secret"],
+    secret: control === "secret",
+    many: control === "secret" && prop.type === "array", // a list of secrets: they are stored, and replaced, together
     sendsto: !!prop["x-sendsto"],
     isPath: !!prop["x-path"],
     integer: prop.type === "integer",

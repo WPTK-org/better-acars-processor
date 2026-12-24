@@ -13,8 +13,8 @@
 //
 // Every word that is not data comes from labels.json (modules, labels, hints, groups) or is the interface's own.
 
-import { KINDS, KIND_ICON, blockTitle, conditionSummary, countsView, deref, fieldsFor, moduleWords, modulesOf, same, writtenConditions, CONDITION_SETTINGS, labelFor, hintFor, humanize, warningFor } from "../model.js";
-import { fieldEl } from "./fields.js";
+import { KINDS, KIND_ICON, blockTitle, conditionSummary, countsView, deref, fieldsFor, moduleWords, modulesOf, writtenConditions, CONDITION_SETTINGS, labelFor, hintFor, humanize, warningFor } from "../model.js";
+import { fieldEl, syncOffUnless } from "./fields.js";
 import { becauseOf } from "../format.js";
 import { emit, h, icon, mk, num, plural, uid, vh } from "./core.js";
 
@@ -152,15 +152,7 @@ export function editor(step, o) {
   const fieldOpts = (f) => ({ labels, disabled: o.disabled, readonly: !!o.readonly, sibling: sibling(f), register, held: o.held, extra: o.extra });
   const draw = (f) => {
     const el = fieldEl(f, fieldOpts(f));
-    if (f.offUnless) {
-      syncs.push(() => {
-        const dep = wraps.get(pathKey([...f.path.slice(0, -1), f.offUnless.key]));
-        const v = dep && dep.current ? dep.current() : undefined;
-        const off = !same(v, f.offUnless.value);
-        if (el.setOff) el.setOff(off);
-        if (el.setHint) el.setHint(off ? f.offUnless.why : f.hint);
-      });
-    }
+    if (f.offUnless) syncs.push(() => syncOffUnless(f, el, wraps.get(pathKey([...f.path.slice(0, -1), f.offUnless.key]))));
     return el;
   };
   const runSyncs = () => {
@@ -336,18 +328,19 @@ export function editor(step, o) {
     };
     if (o.yamlError) show((o.yamlError.line ? "Line " + o.yamlError.line + ": " : "") + o.yamlError.message);
     let told = o.yamlOpen ? null : ta.value; // what the page knows of the text; null: it was put here while it was being typed
-    let from = kept && o.yamlFrom !== undefined ? o.yamlFrom : text;
+    const from = kept && o.yamlFrom !== undefined ? o.yamlFrom : [text]; // the texts of the draft that this one was typed over
     const tell = () => {
       if (ta.value === told) return;
       told = ta.value;
       emit(ta, "bap:yaml", { stepId: step.id, index: step.index, text: told, from });
-      from = told;
     };
     ta.addEventListener("change", tell);
     // Text that was put here has no change event of its own. A window that loses focus is not a box that is left.
     ta.addEventListener("blur", () => {
       if (document.activeElement !== ta) tell();
     });
+    /** This box's text was saved, and this is the draft's text now: what is typed here meanwhile is typed over it. */
+    sec.savedYaml = (now) => from.push(now);
     /** Is there text in the box that the page was not told of? */
     sec.typesYaml = () => ta.value !== told;
     // The page draws the editor again: text that is still being typed goes along, and leaving this box tells nothing more.
@@ -357,11 +350,21 @@ export function editor(step, o) {
       return { text: told, from, focused: document.activeElement === ta, start: ta.selectionStart, end: ta.selectionEnd, scroll: ta.scrollTop };
     };
     if (kept && !disabled) {
-      // The text in the draft cannot be typed from memory: this is the way back to it.
-      field.append(h("button", { type: "button", class: "btn btn-quiet ui-yaml-back", onclick: () => {
+      // Leaving the box saves only what was typed in it since: a kept text is saved as it is with a press. The text in the
+      // draft cannot be typed from memory: the other button is the way back to it.
+      const save = () => {
+        told = null;
+        tell();
+      };
+      const back = () => {
         ta.value = text;
         tell();
-      } }, icon("undo"), labels.pipeline.yamlBack));
+      };
+      field.append(
+        h("div", { class: "ui-yaml-acts" },
+          h("button", { type: "button", class: "btn", onclick: save }, icon("check"), labels.pipeline.yamlSave),
+          h("button", { type: "button", class: "btn btn-quiet", onclick: back }, icon("undo"), labels.pipeline.yamlBack)),
+      );
     }
     ta.addEventListener("input", () => {
       field.removeAttribute("data-invalid");
