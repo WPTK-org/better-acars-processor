@@ -17,12 +17,11 @@ import (
 )
 
 // startSending starts the program's queue on a database file, with a webhook
-// step that does not answer until release is closed, and waits for the first
-// send of two messages.
-func startSending(t *testing.T) (q *app.MessageQueue, stop, cancelWork context.CancelFunc, path string, f *testutil.FakeServer, release chan struct{}) {
+// step to f, which does not answer until release is closed, and waits for the
+// first send of two messages.
+func startSending(t *testing.T, f *testutil.FakeServer) (q *app.MessageQueue, stop, cancelWork context.CancelFunc, path string, release chan struct{}) {
 	t.Helper()
 	cancelWork = testutil.UseShutdownContext(t)
-	f = testutil.NewFakeServer(t)
 	release = make(chan struct{})
 	f.Respond = func(http.ResponseWriter, *http.Request) { <-release }
 	path = filepath.Join(t.TempDir(), "messages.db")
@@ -39,12 +38,8 @@ func startSending(t *testing.T) (q *app.MessageQueue, stop, cancelWork context.C
 	for range 2 {
 		app.Ingest("test", "", []byte(strings.TrimSpace(line(madeUpACARS, "MADE UP"))), q, q.Add)
 	}
-	select {
-	case <-f.Requests:
-	case <-time.After(5 * time.Second):
-		t.Fatal("nothing was sent")
-	}
-	return q, stop, cancelWork, path, f, release
+	testutil.Soon(t, f.Requests, "the first send")
+	return q, stop, cancelWork, path, release
 }
 
 func processedRows(t *testing.T, path string) (processed []bool) {
@@ -59,47 +54,49 @@ func processedRows(t *testing.T, path string) (processed []bool) {
 // A stop lets the message in flight finish, takes no other, and closes the
 // database, which nothing writes to afterwards.
 func TestShutdownFinishesWorkInFlight(t *testing.T) {
-	q, stop, cancelWork, path, f, release := startSending(t)
-	stop()
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		close(release)
-	}()
-	if err := q.Shutdown(cancelWork, 10*time.Second); err != nil {
-		t.Fatal(err)
-	}
-	var one int
-	if err := core.DB.Raw("SELECT 1").Scan(&one).Error; err == nil {
-		t.Error("the database is still open")
-	}
-	logs := testutil.CaptureLogs(t)
-	app.Ingest("stdin", "", []byte(strings.TrimSpace(line(madeUpACARS, "TOO LATE"))), q, q.AddWait)
-	if strings.Contains(logs.String(), "unable to save") {
-		t.Error("wrote after closing")
-	}
-	if n := len(f.All()); n != 1 {
-		t.Errorf("%d sends, want 1", n)
-	}
-	if got := processedRows(t, path); len(got) != 2 || !got[0] || got[1] {
-		t.Errorf("processed = %v", got)
-	}
+	testutil.Bubble(t, func(t *testing.T) {
+		f := testutil.NewBubbleServer(t)
+		q, stop, cancelWork, path, release := startSending(t, f)
+		stop()
+		time.AfterFunc(9*time.Second, func() { close(release) })
+		if err := q.Shutdown(cancelWork, 10*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		var one int
+		if err := core.DB.Raw("SELECT 1").Scan(&one).Error; err == nil {
+			t.Error("the database is still open")
+		}
+		logs := testutil.CaptureLogs(t)
+		app.Ingest("stdin", "", []byte(strings.TrimSpace(line(madeUpACARS, "TOO LATE"))), q, q.AddWait)
+		if strings.Contains(logs.String(), "unable to save") {
+			t.Error("wrote after closing")
+		}
+		if n := len(f.All()); n != 1 {
+			t.Errorf("%d sends, want 1", n)
+		}
+		if got := processedRows(t, path); len(got) != 2 || !got[0] || got[1] {
+			t.Errorf("processed = %v", got)
+		}
+	})
 }
 
 // Work that takes longer than the limit is cancelled and stays unprocessed.
 func TestShutdownCancelsSlowWork(t *testing.T) {
-	q, stop, cancelWork, path, _, release := startSending(t)
-	defer close(release)
-	stop()
-	start := time.Now()
-	if err := q.Shutdown(cancelWork, 100*time.Millisecond); err != nil {
-		t.Fatal(err)
-	}
-	if took := time.Since(start); took > 4*time.Second {
-		t.Errorf("took %s", took)
-	}
-	if got := processedRows(t, path); len(got) != 2 || got[0] || got[1] {
-		t.Errorf("processed = %v", got)
-	}
+	testutil.Bubble(t, func(t *testing.T) {
+		q, stop, cancelWork, path, release := startSending(t, testutil.NewBubbleServer(t))
+		defer close(release)
+		stop()
+		start := time.Now()
+		if err := q.Shutdown(cancelWork, 10*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if took := time.Since(start); took != 10*time.Second {
+			t.Errorf("took %s, want the 10 seconds and no more", took)
+		}
+		if got := processedRows(t, path); len(got) != 2 || got[0] || got[1] {
+			t.Errorf("processed = %v", got)
+		}
+	})
 }
 
 // What waited behind a save that hung is dropped once the database is closed. That
