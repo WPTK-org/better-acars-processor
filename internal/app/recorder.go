@@ -28,7 +28,8 @@ import (
 // The recording keeps raw lines in segments, in a private folder beside the
 // config file. A segment is a pair of files named by the number of its first
 // line: raw-<seq>.jsonl holds the lines as received, one per line, which -replay
-// reads as it is, and ann-<seq>.jsonl what the annotators added to them.
+// reads as it is, and ann-<seq>.jsonl what the annotators added to them. Beside a
+// closed one, count-<seq>.json says how many lines it has.
 //
 // A segment holds the lines numbered start to start+lines-1 and no others: a
 // line that was not recorded (standard input, or a pause) closes the segment, so
@@ -53,6 +54,7 @@ const (
 	pausedLowDisk = "less than 1 GiB is free on the disk"
 	pausedRetry   = "the last write failed; the next message will try again"
 	pausedFailed  = "the recording cannot be written (the folder or the disk is not available)"
+	pausedFull    = "old parts of the recording cannot be deleted, and it is at its size limit"
 )
 
 // segmentBytes is the size of a segment, a variable so that tests need not write
@@ -66,10 +68,14 @@ var diskFree = freeBytes
 var (
 	rawNameRE = regexp.MustCompile(`^raw-(\d{12})\.jsonl$`)
 	annNameRE = regexp.MustCompile(`^ann-(\d{12})\.jsonl$`)
+	// Beside a pair that is closed, so that a start need not read it: see segmentCount.
+	countNameRE = regexp.MustCompile(`^count-(\d{12})\.json$`)
 )
 
 func rawName(start int64) string { return fmt.Sprintf("raw-%012d.jsonl", start) }
 func annName(start int64) string { return fmt.Sprintf("ann-%012d.jsonl", start) }
+
+func countName(start int64) string { return fmt.Sprintf("count-%012d.json", start) }
 
 // segment is one pair of files. start is the number of the first line in it.
 type segment struct {
@@ -82,6 +88,8 @@ type segment struct {
 	// whether there is one: the first line of a segment always has a marker.
 	source, tag string
 	marked      bool
+	// Set when it could not be deleted: it is not tried again before.
+	retryAt time.Time
 }
 
 func (s *segment) size() int64 { return s.rawBytes + s.annBytes }
@@ -93,15 +101,23 @@ type recorder struct {
 	capBytes int64
 	segBytes int64
 	free     func(dir string) (uint64, error)
+	remove   func(path string) error
 	now      func() time.Time
 
 	// Oldest first. The last one is the open one when raw is not nil.
 	segs []*segment
 	raw  *os.File
 	ann  *os.File
+	// What the folder holds is not read yet, or no longer true: nothing is recorded
+	// until open has worked.
+	unread bool
+	// The lines numbered before this are of a folder that is no longer there.
+	first int64
 
 	nextCheck time.Time
 	lowDisk   bool
+	// Segments that cannot be deleted keep the folder over the cap.
+	full bool
 	// A write failed: nothing is tried again before retryAt.
 	failure string
 	retryAt time.Time
@@ -113,64 +129,166 @@ type recorder struct {
 // line the folder holds. A segment left from an earlier process is never
 // appended to: the next line starts a new one.
 func openRecorder(dir string, capBytes, segBytes int64) (r *recorder, nextSeq int64, err error) {
+	r = &recorder{dir: dir, capBytes: capBytes, segBytes: max(segBytes, 1), free: diskFree, remove: removeRegular, now: time.Now}
+	if nextSeq, err = r.open(); err != nil {
+		return nil, 0, err
+	}
+	return r, nextSeq, nil
+}
+
+// open is openRecorder for a recorder that has nothing open: at a start, and when
+// the folder is another one than it was.
+func (r *recorder) open() (nextSeq int64, err error) {
+	r.lose()
 	// Only the folder itself is checked for a link. Its parent is the config
 	// folder, which is trusted: the owner made it, and the config file and the
 	// database are in it, so a link there is the owner's own doing.
-	if info, statErr := os.Lstat(dir); statErr == nil && info.Mode()&fs.ModeSymlink != 0 {
-		return nil, 0, errors.New("the recording folder is a symbolic link, which is not recorded into")
+	if info, statErr := os.Lstat(r.dir); statErr == nil && info.Mode()&fs.ModeSymlink != 0 {
+		return 0, errors.New("the recording folder is a symbolic link, which is not recorded into")
 	}
-	if err := core.MkdirPrivate(dir); err != nil {
-		return nil, 0, fmt.Errorf("unable to make the recording folder private: %w", err)
+	if err := core.MkdirPrivate(r.dir); err != nil {
+		return 0, fmt.Errorf("unable to make the recording folder private: %w", err)
 	}
-	r = &recorder{dir: dir, capBytes: capBytes, segBytes: max(segBytes, 1), free: diskFree, now: time.Now}
-	if r.segs, err = readSegments(dir, true); err != nil {
-		return nil, 0, err
+	segs, err := readSegments(r.dir, true)
+	if err != nil {
+		return 0, err
 	}
+	r.segs, r.unread = segs, false
 	if last := len(r.segs) - 1; last >= 0 {
 		nextSeq = r.segs[last].start + int64(r.segs[last].lines)
 	}
 	// shortcut: the high-water mark is written when the recording is closed, so
 	// a crash loses the lines numbered after the last recorded one; the numbers
 	// still never repeat a recorded line's.
-	nextSeq = max(nextSeq, readHighWater(dir)+1)
+	nextSeq = max(nextSeq, readHighWater(r.dir)+1)
 	// Nothing is open yet, so every segment may go.
 	r.enforce(true)
-	return r, nextSeq, nil
+	return nextSeq, nil
+}
+
+// lose forgets what the folder held, until open reads it.
+func (r *recorder) lose() { r.segs, r.full, r.unread = nil, false, true }
+
+// startOver opens the recording anew when the folder no longer holds it: someone
+// deleted or moved it, or put an older one there. It then returns the number that the
+// next line must have at least, and 0 otherwise. It is called before a line gets its
+// number, because an older recording may hold that number already.
+// shortcut: the folder is read while the feed waits. With the counts that takes no
+// time; a large recording of an earlier version, or one that was copied without its
+// times, takes as long as it takes to read.
+func (r *recorder) startOver() (nextSeq int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := r.now()
+	if now.Before(r.retryAt) {
+		return 0
+	}
+	checked := r.checkFree(now)
+	if r.lowDisk {
+		return 0
+	}
+	if !r.unread {
+		if !checked && (r.raw != nil || r.full) {
+			return 0
+		}
+		if !r.gone() && !r.others() {
+			return 0
+		}
+	}
+	r.closeCurrent()
+	next, err := r.open()
+	if err != nil {
+		r.fail(err)
+		return 0
+	}
+	r.first = next
+	log.Warn(core.Attention("the recording folder does not hold what was being recorded: it was deleted, moved or put back, and is read again"))
+	return next
+}
+
+// others tells whether the folder holds a segment that is not known, which was put
+// there while this ran.
+func (r *recorder) others() bool {
+	return slices.ContainsFunc(recordingSegments(r.dir), func(there recSegment) bool {
+		if slices.ContainsFunc(r.segs, func(s *segment) bool { return s.start == there.start }) {
+			return false
+		}
+		info, err := os.Lstat(there.raw)
+		return err == nil && info.Size() > 0
+	})
+}
+
+// gone tells whether the newest segment is no longer in the folder: the folder or the
+// file is not there or cannot be looked at, or it is another file with the same name.
+func (r *recorder) gone() bool {
+	folder, err := os.Lstat(r.dir)
+	if err != nil || !folder.IsDir() {
+		return true
+	}
+	if len(r.segs) == 0 {
+		return false
+	}
+	last := r.segs[len(r.segs)-1]
+	newest, err := os.Lstat(filepath.Join(r.dir, rawName(last.start)))
+	if err != nil {
+		return true
+	}
+	if r.raw == nil {
+		return newest.Size() != last.rawBytes
+	}
+	open, err := r.raw.Stat()
+	return err == nil && !os.SameFile(open, newest)
 }
 
 // readSegments is the segments a folder holds, oldest first. With clean, a
 // segment with no line and a sidecar of nothing are deleted. The times of a
-// segment are those of its first and its last complete line.
+// segment are those of its first and its last complete line. The newest segment is
+// always read, because the numbers go on from its last line. Of the others only
+// those are read whose count is not there or not of this file, and it is then written.
 func readSegments(dir string, clean bool) ([]*segment, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("unable to read the recording folder: %w", err)
 	}
-	have := map[int64]*segment{}
+	raws := map[int64]fs.FileInfo{}
+	var newest int64
 	for _, e := range entries {
-		if !e.Type().IsRegular() {
-			continue
-		}
-		if m := rawNameRE.FindStringSubmatch(e.Name()); m != nil {
+		if m := rawNameRE.FindStringSubmatch(e.Name()); m != nil && e.Type().IsRegular() {
 			start, _ := strconv.ParseInt(m[1], 10, 64)
-			info, err := e.Info()
+			// Not the entry's own: on Windows that may be an old one.
+			info, err := os.Lstat(filepath.Join(dir, e.Name()))
 			if err != nil {
 				return nil, err
 			}
-			path := filepath.Join(dir, e.Name())
-			lines, err := countLines(path)
-			if err != nil {
-				return nil, fmt.Errorf("unable to read %s: %w", e.Name(), err)
+			if raws[start] = info; info.Size() > 0 {
+				newest = max(newest, start)
 			}
-			if lines == 0 {
-				// Nothing was written to it: it is not a segment.
-				if clean {
-					_ = removeRegular(path)
-				}
+		}
+	}
+	have := map[int64]*segment{}
+	for start, info := range raws {
+		if start != newest {
+			if s := readCount(dir, start, info); s != nil {
+				have[start] = s
 				continue
 			}
-			from, to := lineTimes(path, info.ModTime())
-			have[start] = &segment{start: start, rawBytes: info.Size(), lines: lines, from: from, to: to}
+		}
+		path := filepath.Join(dir, rawName(start))
+		lines, err := countLines(path)
+		if err != nil {
+			return nil, fmt.Errorf("unable to read %s: %w", rawName(start), err)
+		}
+		if lines == 0 {
+			// Nothing was written to it: it is not a segment.
+			if clean {
+				_ = removeRegular(path)
+			}
+			continue
+		}
+		from, to := lineTimes(path, info.ModTime())
+		have[start] = &segment{start: start, rawBytes: info.Size(), lines: lines, from: from, to: to}
+		if start != newest {
+			have[start].writeCount(dir, info)
 		}
 	}
 	for _, e := range entries {
@@ -184,6 +302,10 @@ func readSegments(dir string, clean bool) ([]*segment, error) {
 				// A sidecar of nothing.
 				_ = removeRegular(filepath.Join(dir, e.Name()))
 			}
+		} else if m := countNameRE.FindStringSubmatch(e.Name()); m != nil && clean {
+			if start, _ := strconv.ParseInt(m[1], 10, 64); have[start] == nil {
+				_ = removeRegular(filepath.Join(dir, e.Name()))
+			}
 		}
 	}
 	segs := make([]*segment, 0, len(have))
@@ -192,6 +314,50 @@ func readSegments(dir string, clean bool) ([]*segment, error) {
 	}
 	slices.SortFunc(segs, func(a, b *segment) int { return cmp.Compare(a.start, b.start) })
 	return segs, nil
+}
+
+// segmentCount is what the file beside a segment says of it: the size and the time
+// of change its raw file had when it was counted, and what was counted. For a raw
+// file with another size or time it says nothing. Nor does a file that a crash cut
+// short, which is not JSON any more. The segment is then counted again.
+type segmentCount struct {
+	Bytes    int64     `json:"bytes"`
+	Modified time.Time `json:"modified"`
+	Lines    int       `json:"lines"`
+	From     time.Time `json:"from"`
+	To       time.Time `json:"to"`
+}
+
+// readCount is the segment that starts at start as its count says it is, or nil when
+// there is none for its raw file, which info is of.
+func readCount(dir string, start int64, info fs.FileInfo) *segment {
+	path := filepath.Join(dir, countName(start))
+	if there, err := os.Lstat(path); err != nil || !there.Mode().IsRegular() || there.Size() > 1<<10 {
+		return nil
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // a file of the recording folder
+	if err != nil {
+		return nil
+	}
+	var c segmentCount
+	if json.Unmarshal(data, &c) != nil || c.Lines <= 0 || c.Bytes != info.Size() || !c.Modified.Equal(info.ModTime()) {
+		return nil
+	}
+	return &segment{start: start, rawBytes: c.Bytes, lines: c.Lines, from: c.From, to: c.To}
+}
+
+// writeCount keeps the count of s, whose raw file info is of. It is best effort: a
+// segment without one is counted at the next start.
+func (s *segment) writeCount(dir string, info fs.FileInfo) {
+	path := filepath.Join(dir, countName(s.start))
+	data, err := json.Marshal(segmentCount{Bytes: info.Size(), Modified: info.ModTime(), Lines: s.lines, From: s.from, To: s.to})
+	if err != nil || core.CreatePrivateFile(path) != nil {
+		return
+	}
+	if there, err := os.Lstat(path); err != nil || !there.Mode().IsRegular() {
+		return
+	}
+	_ = os.WriteFile(path, data, 0o600)
 }
 
 // maxLineBytes is the longest line a time is read from. A source's line is no
@@ -336,16 +502,17 @@ func countLines(path string) (int, error) {
 	}
 }
 
-// checkFree reads the free space unless it was read in the last few seconds.
-// Callers hold the lock.
-func (r *recorder) checkFree(now time.Time) {
+// checkFree reads the free space unless it was read in the last few seconds, and
+// tells whether it did. Callers hold the lock.
+func (r *recorder) checkFree(now time.Time) bool {
 	if now.Before(r.nextCheck) {
-		return
+		return false
 	}
 	r.nextCheck = now.Add(freeCheckEvery)
 	// A disk that cannot be asked is taken to have room.
 	free, err := r.free(r.dir)
 	r.lowDisk = err == nil && free < minFreeBytes
+	return true
 }
 
 // recordFrom writes line, numbered seq and received at from the source called
@@ -369,6 +536,12 @@ func (r *recorder) recordFrom(seq int64, at time.Time, line []byte, source, tag 
 		r.closeCurrent()
 		return false
 	}
+	if r.full {
+		r.closeCurrent()
+		if r.enforce(false); r.full {
+			return false
+		}
+	}
 	need := int64(len(line)) + 1
 	// The marker that is written before the line counts toward the segment's size.
 	withMarker := need
@@ -380,6 +553,10 @@ func (r *recorder) recordFrom(seq int64, at time.Time, line []byte, source, tag 
 		if seq != cur.start+int64(cur.lines) || (cur.lines > 0 && cur.size()+withMarker > r.segBytes) {
 			r.closeCurrent()
 		}
+	}
+	if r.unread {
+		// The next line opens the folder first.
+		return false
 	}
 	if r.raw == nil {
 		if err := r.openSegment(seq, at); err != nil {
@@ -445,6 +622,10 @@ func (r *recorder) annotate(seq int64, by Annotations) {
 	data = append(data, '\n')
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if seq < r.first {
+		// Another line has that number in the folder that is there now.
+		return
+	}
 	i := slices.IndexFunc(r.segs, func(s *segment) bool { return s.start <= seq && seq < s.start+int64(s.lines) })
 	if i < 0 {
 		// Not a line of this recording: not recorded, or its segment is gone.
@@ -529,20 +710,28 @@ func (r *recorder) openSegment(seq int64, at time.Time) (err error) {
 	return nil
 }
 
-// closeCurrent closes the open segment, which stays in the list.
+// closeCurrent closes the open segment, which stays in the list, and keeps its count.
+// When it is no longer in the folder, nothing there is touched.
 func (r *recorder) closeCurrent() {
 	if r.raw == nil {
 		return
 	}
+	gone := r.gone()
 	_ = r.raw.Close()
 	_ = r.ann.Close()
 	r.raw, r.ann = nil, nil
+	if gone {
+		r.lose()
+		return
+	}
 	if s := r.segs[len(r.segs)-1]; s.lines == 0 {
 		// Nothing was written to it, and a later segment may take its name.
 		for _, name := range []string{rawName(s.start), annName(s.start)} {
 			_ = removeRegular(filepath.Join(r.dir, name))
 		}
 		r.segs = r.segs[:len(r.segs)-1]
+	} else if info, err := os.Lstat(filepath.Join(r.dir, rawName(s.start))); err == nil && info.Mode().IsRegular() && info.Size() == s.rawBytes {
+		s.writeCount(r.dir, info)
 	}
 }
 
@@ -558,31 +747,64 @@ func (r *recorder) fail(err error) {
 
 // enforce deletes the oldest segments, closed first, while the folder holds
 // more than the cap. The open segment is never deleted, and with allGone nothing
-// is open.
+// is open. A segment that cannot be deleted, because a scanner has it open or the
+// folder's mode was changed, is left for retryEvery and the next one goes instead.
+// When such segments keep the folder more than a segment over the cap, it is full.
 func (r *recorder) enforce(allGone bool) {
-	for {
-		var total int64
-		for _, s := range r.segs {
-			total += s.size()
-		}
-		keep := 1
-		if allGone {
-			keep = 0
-		}
-		if total <= r.capBytes || len(r.segs) <= keep {
-			return
-		}
-		oldest := r.segs[0]
-		for _, name := range []string{rawName(oldest.start), annName(oldest.start)} {
-			// Something that is not a file is not the recording's: it is left, and
-			// the segment is forgotten.
-			if err := removeRegular(filepath.Join(r.dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, errNotRegular) {
-				log.Warn(core.Attention("unable to delete an old recording segment: %v", err))
-				return
-			}
-		}
-		r.segs = r.segs[1:]
+	keep := 1
+	if allGone {
+		keep = 0
 	}
+	var total int64
+	for _, s := range r.segs {
+		total += s.size()
+	}
+	now := r.now()
+	for i := 0; total > r.capBytes && i < len(r.segs)-keep; {
+		s := r.segs[i]
+		if now.Before(s.retryAt) {
+			i++
+			continue
+		}
+		total -= s.size()
+		if err := r.drop(s); err != nil {
+			total += s.size()
+			if !r.stuck() {
+				log.Warn(core.Attention("unable to delete an old part of the recording, trying again every %s: %v", retryEvery, err))
+			}
+			s.retryAt = now.Add(retryEvery)
+			i++
+			continue
+		}
+		r.segs = slices.Delete(r.segs, i, i+1)
+	}
+	r.full = total > r.capBytes+r.segBytes && r.stuck()
+}
+
+// stuck tells whether a segment could not be deleted and is still there.
+func (r *recorder) stuck() bool {
+	return slices.ContainsFunc(r.segs, func(s *segment) bool { return !s.retryAt.IsZero() })
+}
+
+// drop deletes the files of s. Something that is not a file is not the
+// recording's: it is left, and the segment is forgotten. After an error s says what
+// is still there.
+func (r *recorder) drop(s *segment) error {
+	remove := func(name string) error {
+		err := r.remove(filepath.Join(r.dir, name))
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, errNotRegular) {
+			return nil
+		}
+		return err
+	}
+	if err := remove(rawName(s.start)); err != nil {
+		return err
+	}
+	s.rawBytes, s.lines = 0, 0
+	if err := remove(countName(s.start)); err != nil {
+		return err
+	}
+	return remove(annName(s.start))
 }
 
 // close closes the open segment, and keeps last as the number to go on from.
@@ -590,6 +812,10 @@ func (r *recorder) close(last int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.closeCurrent()
+	if r.unread || r.gone() {
+		// It would be written into a new folder, or into another recording's.
+		return
+	}
 	r.saveHighWater(last)
 }
 
@@ -605,6 +831,8 @@ func (r *recorder) paused() string {
 	switch {
 	case r.lowDisk:
 		return pausedLowDisk
+	case r.full:
+		return pausedFull
 	case r.failure != "" && now.Before(r.retryAt):
 		return r.failure
 	case r.failure != "":

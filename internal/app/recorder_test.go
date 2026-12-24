@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -70,7 +71,7 @@ func names(t *testing.T, dir string) (raw, ann []string) {
 			raw = append(raw, e.Name())
 		case annNameRE.MatchString(e.Name()):
 			ann = append(ann, e.Name())
-		case e.Name() == highWaterName:
+		case e.Name() == highWaterName, countNameRE.MatchString(e.Name()):
 		default:
 			t.Errorf("an unexpected file in the recording folder: %s", e.Name())
 		}
@@ -78,10 +79,15 @@ func names(t *testing.T, dir string) (raw, ann []string) {
 	return raw, ann
 }
 
+// folderBytes is what the folder holds of the recording: the counts, some 200 bytes
+// for each 8 MiB, do not count towards the cap.
 func folderBytes(t *testing.T, dir string) (total int64) {
 	t.Helper()
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
+		if countNameRE.MatchString(e.Name()) {
+			continue
+		}
 		info, err := e.Info()
 		if err != nil {
 			t.Fatal(err)
@@ -543,17 +549,18 @@ func TestHighWaterPrivate(t *testing.T) {
 	}
 }
 
-// A line that fails or is skipped by an annotator added nothing, and no entry
-// says it did.
+// A module that failed or was skipped added nothing, and no entry says it did. One
+// that failed in part, such as the first of two services, has what it added.
 func TestNoteAddedSkipsFailedModules(t *testing.T) {
-	p := &pipeline{ids: []string{"s1"}, hashes: []map[string]string{{"Good": "h1", "Down": "h2", "Off": "h3"}}}
+	p := &pipeline{ids: []string{"s1"}, hashes: []map[string]string{{"Good": "h1", "Down": "h2", "Off": "h3", "Half": "h4"}}}
 	rows := []core.TraceRow{
 		{Module: "Good", Result: core.ResultAdded, Fields: [][2]string{{"x", "1"}}},
 		{Module: "Down", Result: core.ResultFailed},
 		{Module: "Off", Result: core.ResultSkipped, Skipped: true},
+		{Module: "Half", Result: core.ResultFailed, Detail: "made up", Fields: [][2]string{{"y", "2"}}},
 	}
-	got := p.noteAdded(nil, 1, rows, core.APMessage{"x": "1"})
-	if len(got) != 1 || got["Good"].Hash != "h1" || got["Good"].Fields["x"] != "1" {
+	got := p.noteAdded(nil, 1, rows, core.APMessage{"x": "1", "y": 2.0})
+	if len(got) != 2 || got["Good"].Hash != "h1" || got["Good"].Fields["x"] != "1" || got["Half"].Hash != "h4" || got["Half"].Fields["y"] != 2.0 {
 		t.Errorf("entries %+v", got)
 	}
 }
@@ -858,5 +865,85 @@ func TestKeptTotalsAreOfTheirFolder(t *testing.T) {
 	l.Configure(b, 0)
 	if got := l.Status().Lines; got != 1 {
 		t.Errorf("asked again, the second folder keeps %d lines, want 1", got)
+	}
+}
+
+// When the recording is deleted under the program, the lines go to a new one, in a
+// private folder, and the status counts what is there. They used to go to a file
+// that had no name any more, and were counted.
+func TestRecorderStartsOverWhenItsFolderIsGone(t *testing.T) {
+	for name, c := range map[string]struct {
+		// A gap closes the segment, as a full one does.
+		open bool
+		take func(t *testing.T, dir string)
+	}{
+		"the folder, with a segment open":  {true, func(t *testing.T, dir string) { remove(t, dir) }},
+		"the file that is written":         {true, func(t *testing.T, dir string) { remove(t, filepath.Join(dir, rawName(2))) }},
+		"the folder, between two segments": {false, func(t *testing.T, dir string) { remove(t, dir) }},
+		"the folder, and another is there": {false, func(t *testing.T, dir string) {
+			if err := os.Rename(dir, dir+"-old"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if c.open && runtime.GOOS == "windows" {
+				t.Skip("Windows does not delete a file that is open")
+			}
+			r, dir, clock := testRecorder(t, 10<<20, 1<<20)
+			r.record(2, *clock, []byte(madeUp(2)))
+			next := int64(3)
+			if !c.open {
+				r.closeCurrent()
+				next = 5
+			}
+			c.take(t, dir)
+			*clock = clock.Add(freeCheckEvery)
+			for n := next; n < next+2; n++ {
+				if !r.record(n, *clock, []byte(madeUp(int(n)))) {
+					t.Fatalf("line %d was not recorded: %q", n, r.paused())
+				}
+			}
+			if lines, _, _, _ := r.totals(); lines != 2 {
+				t.Errorf("the status counts %d lines, want the 2 that are there", lines)
+			}
+			if got := rawLinesOf(t, dir, rawName(next)); !slices.Equal(got, []string{madeUp(int(next)), madeUp(int(next + 1))}) {
+				t.Errorf("recorded %q", got)
+			}
+			assertPrivate(t, dir, true)
+		})
+	}
+}
+
+// A folder that cannot be made again pauses the recording, which goes on when it can.
+func TestRecorderFolderCannotBeMadeAgain(t *testing.T) {
+	r, dir, clock := testRecorder(t, 10<<20, 1<<20)
+	r.record(1, *clock, []byte(madeUp(1)))
+	r.closeCurrent()
+	remove(t, dir)
+	if err := os.WriteFile(dir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r.record(2, *clock, []byte(madeUp(2))) || r.paused() != pausedFailed {
+		t.Errorf("paused %q", r.paused())
+	}
+	if lines, _, _, _ := r.totals(); lines != 0 {
+		t.Errorf("the status counts %d lines that are gone", lines)
+	}
+	remove(t, dir)
+	*clock = clock.Add(retryEvery)
+	if !r.record(3, *clock, []byte(madeUp(3))) || r.paused() != "" {
+		t.Errorf("not recorded once the folder can be made: %q", r.paused())
+	}
+	assertPrivate(t, dir, true)
+}
+
+func remove(t *testing.T, path string) {
+	t.Helper()
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
 	}
 }

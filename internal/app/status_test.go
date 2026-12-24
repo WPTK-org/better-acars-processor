@@ -220,7 +220,7 @@ func TestStatusTimezoneMatchesFormatTime(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			useProgramGlobals(t)
-			host := app.NewHost(app.HostOptions{ConfigDir: t.TempDir()})
+			host := newHost(t, app.HostOptions{ConfigDir: t.TempDir()})
 			cfg := "ACARSProcessorSettings: {LogLevel: warn, " + tc.setting + "}\nSteps: []\n"
 			if err := host.Start(context.Background(), []byte(cfg), t.TempDir(), "zone.yaml"); err != nil {
 				t.Fatal(err)
@@ -268,7 +268,7 @@ func TestStartOnlyList(t *testing.T) {
 	t.Setenv(app.ConfigEnv, "")
 
 	// Nothing set: every value is the default.
-	host := app.NewHost(app.HostOptions{Listen: "127.0.0.1:15580"})
+	host := newHost(t, app.HostOptions{Listen: "127.0.0.1:15580"})
 	list := host.Status().StartOnly
 	var keys []string
 	for _, s := range list {
@@ -288,7 +288,7 @@ func TestStartOnlyList(t *testing.T) {
 
 	// The flag wins over the variable, which wins over the file.
 	opts := app.HostOptions{Listen: "127.0.0.1:1", ProfilePort: 6060, FileListen: "127.0.0.1:2", FileProfilePort: 6061, Interactive: true}
-	by := func() []app.StartOnlySetting { return app.NewHost(opts).Status().StartOnly }
+	by := func() []app.StartOnlySetting { return newHost(t, opts).Status().StartOnly }
 	if got := setting(by(), "-listen").SetBy; got != "config file" {
 		t.Errorf("-listen from the file: %q", got)
 	}
@@ -335,7 +335,7 @@ func TestStartOnlyList(t *testing.T) {
 		t.Errorf("-log is %q", got)
 	}
 	// A server that is off says so.
-	if got := setting(app.NewHost(app.HostOptions{}).Status().StartOnly, "-listen").Value; got != "off" {
+	if got := setting(newHost(t, app.HostOptions{}).Status().StartOnly, "-listen").Value; got != "off" {
 		t.Errorf("-listen with no server is %q", got)
 	}
 }
@@ -483,7 +483,7 @@ func TestSourceStateKeepsConcurrentChanges(t *testing.T) {
 // against a source that already reads as not listening.
 func TestListenSourceNotListeningOnlyAfterSenders(t *testing.T) {
 	testutil.ResetStats(t)
-	host := app.NewHost(app.HostOptions{ConfigDir: t.TempDir()})
+	host := newHost(t, app.HostOptions{ConfigDir: t.TempDir()})
 	host.SetFeeds([]core.Feed{{Name: "acars", Setting: "ACARS", ACARSJSONConnection: core.ACARSJSONConnection{Host: "127.0.0.1", Transport: core.TransportTCPListen}, Port: 15550}})
 	host.Attach(&app.Runner{})
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -549,7 +549,7 @@ func TestStatusFiles(t *testing.T) {
 	old := core.ConfigFilePath
 	core.ConfigFilePath = path
 	defer func() { core.ConfigFilePath = old }()
-	host := app.NewHost(app.HostOptions{ConfigDir: dir})
+	host := newHost(t, app.HostOptions{ConfigDir: dir})
 	data := []byte("ACARSProcessorSettings: {LogLevel: warn}\nSteps: []\n")
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)

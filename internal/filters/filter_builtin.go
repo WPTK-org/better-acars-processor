@@ -61,13 +61,11 @@ type BuiltinFilter struct {
 	// because of an error or because the message lacks the data (such as a
 	// distance). By default the message is not filtered.
 	FilterOnFailure bool `json:",omitempty" default:"false"`
-	// Inverse logic (for example, Inverse: true, HasText: true means messages with text are FILTERED).
+	// Inverse logic (for example, Invert: true, HasText: true means messages with text are FILTERED).
 	// It does not apply to an option that cannot be checked.
 	Invert bool `json:",omitempty" default:"false"`
 	// Turn the result of all the options together around: filter the message only if it would otherwise have passed. Unlike Invert, which turns each option around on its own. If an option cannot be checked and none of the others filters, FilterOnFailure decides.
 	InvertResult bool `json:",omitempty" default:"false"`
-	// Generic Filters
-	//
 	// Only process messages with text included (false: only messages without text).
 	HasText *bool `json:",omitempty" default:"false"`
 	// Only process messages whose text has at least this many characters (0: off).
@@ -157,7 +155,7 @@ type BuiltinFilter struct {
 	DictionaryPhraseLengthMinimum int `json:",omitempty" default:"5"`
 	// Only process messages that have common freetext terms in them. This also looks for messages that start with DISP since just containing DISP is not effective for fiding non-automated messages.
 	FreetextTermPresent *bool `json:",omitempty" default:"false"`
-	// Filter a message whose text is at least this similar (ex: 0.8 for 80 percent) to one of the newest MaximumLookBehind processed messages.
+	// Filter a message whose text is at least this similar (ex: 0.8 for 80 percent) to one of the newest MaximumLookBehind processed messages (1000 when unset). With DontFilterIfLonger, a message that is longer than the one it resembles passes.
 	PreviousMessageSimilarity struct {
 		Similarity         float64 `jsonschema:"exclusiveMinimum=0,maximum=1" default:"0.9"`
 		MaximumLookBehind  int     `default:"100"`
@@ -167,7 +165,7 @@ type BuiltinFilter struct {
 	WordAlerts []WordAlert `json:",omitempty"`
 	// Require all of these terms to be present or else filter the message.
 	RequireAllTerms []string `jsonschema:"example=[LAV,COFFEE]" default:"[LAV,COFFEE]"`
-	// Require at least a certain number of these terms to be present or else filter the message.
+	// Require at least Count of these Terms to be present or else filter the message.
 	RequireTerms struct {
 		Count int      `jsonschema:"example=1" default:"1"`
 		Terms []string `jsonschema:"example=[LAV,COFFEE]" default:"[LAV,COFFEE]"`
@@ -359,6 +357,8 @@ type BuiltinResult struct {
 	Filtered bool
 	// Some option could not be checked.
 	Unchecked bool
+	// MaxAgeSeconds could not be checked, in a replay: see errAgeUnknown.
+	AgeUnknown bool
 	// The first option that filtered the message, with a plain phrase about the
 	// value (or ""). Both are "" when InvertedResult is set: what filtered the
 	// message is that no option did.
@@ -367,6 +367,12 @@ type BuiltinResult struct {
 	// (InvertResult).
 	Inverted, InvertedResult bool
 }
+
+// errAgeUnknown is what MaxAgeSeconds gives in a replay, where nothing says when a
+// message was received. FilterOnFailure does not apply to it: that is for a message
+// that lacks something, and here only the replay does. A live run knows the age, so
+// the message goes on as if it was new enough, and the row says it was not checked.
+var errAgeUnknown = errors.New("it is not known when the message was received")
 
 // Reason is the result in words for a log line: the option, what is plain
 // about it, and what was turned around.
@@ -421,6 +427,10 @@ func (f BuiltinFilter) evaluate(m core.APMessage) (result BuiltinResult, errs er
 		} else {
 			var err error
 			filterResult, detail, err = BuiltinFilterFunctions[field](f, m)
+			if errors.Is(err, errAgeUnknown) {
+				result.AgeUnknown = true
+				continue
+			}
 			if err != nil {
 				filterResult, detail = f.FilterOnFailure, ""
 				result.Unchecked = true
@@ -448,7 +458,7 @@ func (f BuiltinFilter) evaluate(m core.APMessage) (result BuiltinResult, errs er
 	}
 	if f.InvertResult {
 		result.InvertedResult = true
-		result.Filtered = !failed && (!result.Unchecked || f.FilterOnFailure)
+		result.Filtered = !failed && !result.AgeUnknown && (!result.Unchecked || f.FilterOnFailure)
 		result.Option, result.Detail = "", ""
 	}
 	return result, errs
@@ -641,6 +651,9 @@ var (
 			if sent == 0 {
 				return false, fmt.Sprintf(fieldWasEmpty, "UnixTimestamp"), core.ErrNoData
 			}
+			if core.AgeUnknown {
+				return false, "", errAgeUnknown
+			}
 			return core.FilterNow().Sub(time.Unix(sent, 0)) > time.Duration(f.MaxAgeSeconds)*time.Second, "", nil
 		},
 		"RequireAllRegexMatches": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
@@ -822,8 +835,9 @@ func NonZeroFields(v interface{}) []string {
 	return fields
 }
 
-// llmNumber is the number an LLM annotator gave the message. 0 is no number.
+// llmNumber is the number an LLM annotator gave the message. 0 is no number. The
+// annotator adds an int64, which a recording gives back as a float64.
 func llmNumber(m core.APMessage) (int64, bool) {
-	n, ok := m[core.ACARSProcessorPrefix+"LLMProcessedNumber"].(int64)
-	return n, ok && n != 0
+	n, ok := core.ToFloat(m[core.ACARSProcessorPrefix+"LLMProcessedNumber"])
+	return int64(n), ok && n != 0
 }

@@ -167,15 +167,20 @@ func (l *Lines) keep(source, tag string, line []byte, record bool) int64 {
 	l.add.Lock()
 	defer l.add.Unlock()
 	at := time.Now()
-	seq := l.ring.add(at, line, source, tag)
 	if !record {
-		return seq
+		return l.ring.add(at, line, source, tag)
 	}
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	if l.rec != nil {
-		l.rec.recordFrom(seq, at, line, source, tag)
+	if l.rec == nil {
+		return l.ring.add(at, line, source, tag)
 	}
+	// The folder decides the numbers, so it is looked at before one is given.
+	if next := l.rec.startOver(); next > 0 {
+		l.ring.atLeast(next - 1)
+	}
+	seq := l.ring.add(at, line, source, tag)
+	l.rec.recordFrom(seq, at, line, source, tag)
 	return seq
 }
 
@@ -253,8 +258,6 @@ func (l *Lines) Configure(dir string, megabytes int) {
 // keepScanned remembers what the folder holds of an earlier process's
 // recording, read outside the lock, which a large folder would hold for long.
 // A link is not read through, as openRecorder does not record into one.
-// shortcut: the files are counted line by line, once per start; a recording of
-// 2,000 MiB takes a second or two.
 func (l *Lines) keepScanned(dir string) {
 	if info, err := os.Lstat(dir); err == nil && info.Mode()&fs.ModeSymlink != 0 {
 		return

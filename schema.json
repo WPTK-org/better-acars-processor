@@ -843,7 +843,7 @@
         },
         "ADSB": {
           "$ref": "#/$defs/ADSBExchangeAnnotator",
-          "description": "// Look up geolocation, including distance from a reference point to aircraft, from ADSB-Exchange"
+          "description": "Look up geolocation, including distance from a reference point to aircraft, from ADSB-Exchange"
         },
         "ADSBProviders": {
           "$ref": "#/$defs/ADSBProvidersAnnotator",
@@ -1062,7 +1062,7 @@
         },
         "Invert": {
           "type": "boolean",
-          "description": "Inverse logic (for example, Inverse: true, HasText: true means messages with text are FILTERED).\nIt does not apply to an option that cannot be checked."
+          "description": "Inverse logic (for example, Invert: true, HasText: true means messages with text are FILTERED).\nIt does not apply to an option that cannot be checked."
         },
         "InvertResult": {
           "type": "boolean",
@@ -1070,7 +1070,7 @@
         },
         "HasText": {
           "type": "boolean",
-          "description": "Generic Filters\n\nOnly process messages with text included (false: only messages without text)."
+          "description": "Only process messages with text included (false: only messages without text)."
         },
         "MinTextLength": {
           "type": "integer",
@@ -1302,7 +1302,7 @@
           },
           "additionalProperties": false,
           "type": "object",
-          "description": "Filter a message whose text is at least this similar (ex: 0.8 for 80 percent) to one of the newest MaximumLookBehind processed messages."
+          "description": "Filter a message whose text is at least this similar (ex: 0.8 for 80 percent) to one of the newest MaximumLookBehind processed messages (1000 when unset). With DontFilterIfLonger, a message that is longer than the one it resembles passes."
         },
         "WordAlerts": {
           "items": {
@@ -1341,7 +1341,7 @@
           },
           "additionalProperties": false,
           "type": "object",
-          "description": "Require at least a certain number of these terms to be present or else filter the message."
+          "description": "Require at least Count of these Terms to be present or else filter the message."
         },
         "RequireAllRegexMatches": {
           "items": {
@@ -3619,19 +3619,16 @@
         "ClientID": {
           "type": "string",
           "description": "Get this from your Mastodon server",
-          "default": "Get this from your Mastodon server",
           "x-secret": true
         },
         "ClientSecret": {
           "type": "string",
           "description": "Get this from your Mastodon server",
-          "default": "Get this from your Mastodon server",
           "x-secret": true
         },
         "AccessToken": {
           "type": "string",
           "description": "Get this from your Mastodon server",
-          "default": "Get this from your Mastodon server",
           "x-secret": true
         },
         "Visibility": {
@@ -3822,7 +3819,7 @@
         },
         "Webhook": {
           "$ref": "#/$defs/WebHookReceiver",
-          "description": "Generic webhook receiver. Please read README for how to use custom payloads."
+          "description": "Generic webhook receiver. docs/webhook-recipes.md shows how to use custom payloads."
         }
       },
       "additionalProperties": false,

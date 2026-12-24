@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -326,7 +327,8 @@ func TestDraftOpsPasswordIsNeverShown(t *testing.T) {
 		if err == nil {
 			rev = revText(string(data))
 		}
-		body, _ := json.Marshal(map[string]any{"rev": rev, "ops": json.RawMessage(ops), "password": password})
+		// Not by json.Marshal, which would refuse ops that are not JSON.
+		body := fmt.Appendf(nil, `{"rev":%q,"password":%q,"ops":%s}`, rev, password, ops)
 		req, _ := http.NewRequest("POST", "http://"+host.Addr()+"/api/draft/ops", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.AddCookie(cookie)

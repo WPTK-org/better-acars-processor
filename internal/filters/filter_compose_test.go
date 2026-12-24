@@ -46,6 +46,30 @@ func TestUnless(t *testing.T) {
 	}
 }
 
+// Unless with InvertResult keeps what does not match all of it, and still
+// nothing it cannot tell.
+func TestUnlessInvertResult(t *testing.T) {
+	p := core.ACARSProcessorPrefix
+	f := filters.FilterStep{
+		Builtin: filters.BuiltinFilter{Labels: []string{"H1"}},
+		Unless:  &filters.BuiltinFilter{TailCode: "N1", AboveDistanceNm: 5, InvertResult: true},
+	}
+	for name, c := range map[string]struct {
+		m    core.APMessage
+		want bool
+	}{
+		"both match":                {core.APMessage{p + "TailCode": "N1", p + "AircraftDistanceNm": 9.0}, true},
+		"one does not":              {core.APMessage{p + "TailCode": "N2", p + "AircraftDistanceNm": 9.0}, false},
+		"one does not, one unknown": {core.APMessage{p + "TailCode": "N2"}, false},
+		"one matches, one unknown":  {core.APMessage{p + "TailCode": "N1"}, true},
+	} {
+		c.m[p+"Label"] = "SA"
+		if _, got, _ := f.Filter(nil, c.m); got != c.want {
+			t.Errorf("%s: filtered %t", name, got)
+		}
+	}
+}
+
 func TestSkipRemainingFilters(t *testing.T) {
 	p := core.ACARSProcessorPrefix
 	testutil.UseConfig(t, config.Config{})

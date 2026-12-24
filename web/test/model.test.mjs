@@ -149,6 +149,10 @@ test("the list is newest first, and the filter lists the states that exist", () 
   assert.deepEqual(view.rows.map((r) => r.id), ["m9", "m5", "m2"]);
   assert.deepEqual(outcomeOptions(view.rows).map((o) => o.key), ["all", "sent", "failed", "held"]);
   assert.equal(outcomeOptions(view.rows)[0].count, 3);
+  assert.equal(view.previewedAt, null);
+  const with_ = (state) => messagesView({ messages: [], preview: { draftRev: "D1", ranAt: "2026-12-22T10:05:00Z", state } }).previewedAt;
+  assert.equal(with_("done"), "2026-12-22T10:05:00Z");
+  assert.equal(with_("running"), null);
 });
 
 test("search matches the tail, the flight and the text; the filter an outcome", () => {

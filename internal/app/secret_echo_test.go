@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -88,6 +89,10 @@ func markers(i int) []string {
 	}
 }
 
+// takenOp is let through although it changes an address: the step it writes holds
+// none of the secrets of the one before.
+const takenOp = `[{"op":"setStepYAML","index":0,"yaml":"Send:\n  Webhook:\n    URL: https://elsewhere.invalid/\n"}]`
+
 // failingOps are requests that end in each kind of refusal.
 var failingOps = []string{
 	`[{"op":"nonsense"}]`,
@@ -100,7 +105,6 @@ var failingOps = []string{
 	`[{"op":"set","path":["Steps",0,"Send","Discord","URL"],"value":"https://elsewhere.invalid/"}]`,
 	`[{"op":"set","path":["Steps",0,"Send","Mqtt","Broker"],"value":"mqtt://elsewhere.invalid/"}]`,
 	`[{"op":"setStepYAML","index":0,"yaml":"Filter: ["}]`,
-	`[{"op":"setStepYAML","index":0,"yaml":"Send:\n  Webhook:\n    URL: https://elsewhere.invalid/\n"}]`,
 	`[{"op":"revertStep","id":"s99"}]`,
 	`[{"op":"insertItem","path":["Steps",0,"Send","Webhook","Headers"],"index":99,"value":{}}]`,
 }
@@ -184,7 +188,7 @@ func TestNoSecretValueInAnythingASessionIsToldEver(t *testing.T) {
 				}
 				// The ops that are refused say nothing of it either. What the refusals say
 				// does not depend on the setting, so a fourth of them is enough.
-				for _, text := range failingOps {
+				for _, text := range slices.Concat(failingOps, []string{takenOp}) {
 					if index%4 != 0 {
 						break
 					}
@@ -192,7 +196,10 @@ func TestNoSecretValueInAnythingASessionIsToldEver(t *testing.T) {
 					if err := json.Unmarshal([]byte(text), &list); err != nil {
 						t.Fatal(err)
 					}
-					if _, err := config.ApplyOps(data, nil, nil, list, dir); err != nil {
+					switch _, err := config.ApplyOps(data, nil, nil, list, dir); {
+					case (err == nil) != (text == takenOp):
+						t.Errorf("%s: %s: error %v", where, text, err)
+					case err != nil:
 						leaks("the error of "+text, err.Error())
 					}
 				}
@@ -217,7 +224,7 @@ func TestNoSecretValueInAnythingASessionIsToldEver(t *testing.T) {
 				leaks("GET /api/config", body)
 				_, body = call("POST", "/api/draft/check", "{}", "")
 				leaks("POST /api/draft/check", body)
-				for _, text := range failingOps {
+				for _, text := range slices.Concat(failingOps, []string{takenOp}) {
 					if index%8 != 0 {
 						break
 					}

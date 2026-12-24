@@ -32,9 +32,16 @@ export async function until(fn, what = "what the test waits for") {
     await new Promise((r) => setTimeout(r, 1));
   }
 }
-/** Lets everything that is ready run: the answers on their way, and what waits for the next task. */
+/**
+ * Lets everything that is ready run: the answers on their way, and what the page puts off with a timer of no delay. Such
+ * timers run in the order they were set, so one that is set here runs after those of the page. A timer that runs may set
+ * another one, so this goes round a few times.
+ */
 export async function settled() {
-  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+  for (let round = 0; round < 3; round++) {
+    await new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+  }
 }
 
 const SECRETS = new Set(["AccessToken", "APIKey", "Token"]);

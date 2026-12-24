@@ -85,14 +85,14 @@ func TestReadOnlyProbe(t *testing.T) {
 		old := core.ConfigFilePath
 		t.Cleanup(func() { core.ConfigFilePath = old })
 		core.ConfigFilePath = path
-		if got := app.NewHost(app.HostOptions{}).Status().ReadOnly; got != nil {
+		if got := newHost(t, app.HostOptions{}).Status().ReadOnly; got != nil {
 			t.Errorf("status %+v", got)
 		}
-		if got := app.NewHost(app.HostOptions{Interactive: true}).Status().ReadOnly; got == nil || got.Reason != "reading standard input" {
+		if got := newHost(t, app.HostOptions{Interactive: true}).Status().ReadOnly; got == nil || got.Reason != "reading standard input" {
 			t.Errorf("status %+v", got)
 		}
 		defer app.UseWriteProbe(func(string) error { return os.ErrPermission })()
-		if got := app.NewHost(app.HostOptions{}).Status().ReadOnly; got == nil || !strings.Contains(got.Reason, "cannot be written") {
+		if got := newHost(t, app.HostOptions{}).Status().ReadOnly; got == nil || !strings.Contains(got.Reason, "cannot be written") {
 			t.Errorf("status %+v", got)
 		}
 	})
@@ -104,7 +104,7 @@ func TestFolderWarning(t *testing.T) {
 	old := core.ConfigFilePath
 	t.Cleanup(func() { core.ConfigFilePath = old })
 	core.ConfigFilePath = filepath.Join(t.TempDir(), "config.yaml")
-	warnings := app.NewHost(app.HostOptions{}).Status().Warnings
+	warnings := newHost(t, app.HostOptions{}).Status().Warnings
 	if len(warnings) != 1 || !strings.Contains(warnings[0], "can be read by other users") {
 		t.Errorf("warnings %v", warnings)
 	}

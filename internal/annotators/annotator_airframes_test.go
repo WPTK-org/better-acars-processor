@@ -45,7 +45,7 @@ func TestAirframes(t *testing.T) {
 	f := airframesServer(t)
 	a := annotators.AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}
 	for _, m := range []core.APMessage{airframesMessage("ABC123", "", "AA0042"), airframesMessage("", "N00001", "AAL42")} {
-		got, err := a.Annotate(core.NewStore(), m)
+		got, err := a.Annotate(testutil.UnpacedStore(f.URL), m)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -67,7 +67,7 @@ func TestAirframes(t *testing.T) {
 		t.Errorf("key %q", key)
 	}
 	// A flight that is not this message's has no route for it.
-	got, _ := a.Annotate(core.NewStore(), airframesMessage("ABC123", "", "UA1"))
+	got, _ := a.Annotate(testutil.UnpacedStore(f.URL), airframesMessage("ABC123", "", "UA1"))
 	if _, ok := got[a.Name()+".Origin"]; ok {
 		t.Errorf("another flight's route: %v", got)
 	}
@@ -406,7 +406,7 @@ func TestAirframesInstruction(t *testing.T) {
 	} {
 		f := instructionServer(t, tc.sent...)
 		a := annotators.AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}
-		got, err := a.Annotate(core.NewStore(), cpdlcReply(t, "ABC123", reply))
+		got, err := a.Annotate(testutil.UnpacedStore(f.URL), cpdlcReply(t, "ABC123", reply))
 		if err != nil {
 			t.Fatal(name, err)
 		}
@@ -443,7 +443,7 @@ func TestAirframesInstructionFromLibacars(t *testing.T) {
 		f := instructionServer(t, uplinkBefore(time.Minute, cpdlcText("USADCXA", 5, -1, uplinkSTANDBY)))
 		a := annotators.AirframesAnnotator{Enabled: true, APIKey: "made-up", URL: f.URL}
 		m := testutil.DecodeVDLM2(t, fmt.Sprintf(`{"vdl2":{"t":{"sec":%d},"avlc":{"src":{"addr":"ABC123","type":"Aircraft"},"acars":{"label":"H1","msg_text":"made up","arinc622":{"crc_ok":true,"gs_addr":%q,"cpdlc":{"atc_downlink_msg":{"header":{"msg_id":9,"msg_ref":5},"atc_downlink_msg_element_id":{"choice_label":"UNABLE"}}}}}}}}`, replyAt, facility)).Prepare()
-		got, err := a.Annotate(core.NewStore(), m)
+		got, err := a.Annotate(testutil.UnpacedStore(f.URL), m)
 		if err != nil {
 			t.Fatal(err)
 		}
