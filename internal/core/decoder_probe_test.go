@@ -99,7 +99,8 @@ func impossible(m core.APMessage) (out []string) {
 			out = append(out, name+" "+v)
 		}
 	}
-	words := core.GetAPMessageCommonFieldAsString(m, "TranslatedText")
+	// What the crew wrote is repeated after "Text:", and may have any number in it.
+	words, _, _ := strings.Cut(core.GetAPMessageCommonFieldAsString(m, "TranslatedText"), "Text:\n")
 	for _, r := range []struct {
 		words       string
 		least, most float64

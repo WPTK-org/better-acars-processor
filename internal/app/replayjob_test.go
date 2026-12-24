@@ -18,6 +18,9 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
+// killedWithin is how long a child that hangs may outlive what ends it.
+const killedWithin = 5 * time.Second
+
 // replayConfig has two filters on the length of the text and one receiver, which
 // a replay never calls.
 const replayConfig = `# A made-up config.
@@ -554,7 +557,7 @@ func TestReplayStop(t *testing.T) {
 	}
 	// They hang until they are killed.
 	for _, exited := range exits {
-		testutil.Soon(t, exited, "the end of a child after Stop")
+		testutil.Within(t, exited, killedWithin, "the end of a child after Stop")
 	}
 	job, after := r.wait()
 	if job["state"] != "stopped" || job["error"] != nil {
@@ -576,7 +579,7 @@ func TestReplayChildTimeout(t *testing.T) {
 	if job["state"] != "failed" || job["error"] == nil || result != nil {
 		t.Errorf("job %v result %v", job, result)
 	}
-	testutil.Soon(t, <-started, "the end of the child at the limit")
+	testutil.Within(t, <-started, killedWithin, "the end of the child at the limit")
 }
 
 // A draft that fails the check fails the job with a sentence of the program's.
@@ -617,7 +620,7 @@ func TestReplayStatusAndClose(t *testing.T) {
 		t.Errorf("status replay: %s", job)
 	}
 	r.e.host.Close()
-	testutil.Soon(t, exited, "the end of the child after Close")
+	testutil.Within(t, exited, killedWithin, "the end of the child after Close")
 }
 
 // previewSetup is a Host with a running config, lines in its ring and the

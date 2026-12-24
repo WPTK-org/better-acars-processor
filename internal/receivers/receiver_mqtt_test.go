@@ -252,7 +252,8 @@ func TestMQTTSilentWebsocket(t *testing.T) {
 		conn := testutil.Soon(t, accepted, "a connection")
 		closed := make(chan error, 1)
 		go func() { closed <- client.Close() }()
-		if err := testutil.Soon(t, closed, "the end of "+scheme); err != nil {
+		// One that waits for the handshake takes the whole DialTimeout.
+		if err := testutil.Within(t, closed, core.DialTimeout/2, "the end of "+scheme); err != nil {
 			t.Errorf("%s: %v", scheme, err)
 		}
 		_ = conn.Close()

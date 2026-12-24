@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
 	"github.com/dlclark/regexp2/v2"
 )
 
@@ -16,7 +17,8 @@ import (
 // moment too long is seen on any machine. See testing/synctest for what a test may
 // not do in it. The clock stands still while anything waits for a real connection:
 // a server that is to be slow is one from NewBubbleServer, and a real one is
-// started outside f.
+// started outside f. The counters and source states are reset after it, as they have
+// its times.
 func Bubble(t *testing.T, f func(t *testing.T)) {
 	t.Helper()
 	// The decoder's regular expressions share a clock, which sleeps in a loop until
@@ -27,6 +29,7 @@ func Bubble(t *testing.T, f func(t *testing.T)) {
 	if ok, err := re.MatchString("a"); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
+	t.Cleanup(app.ResetRunCounters)
 	synctest.Test(t, f)
 }
 

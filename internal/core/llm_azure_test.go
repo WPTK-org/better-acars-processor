@@ -739,7 +739,9 @@ func TestAzureDirectDialOnlyForTheIdentityEndpoint(t *testing.T) {
 		"azure-secret": false, "azure-certificate": false, "azure-workload-identity": false,
 		"azure-managed-identity": true, "azure-default": true,
 	} {
-		newEntra(t)
+		// The library keeps a token of the machine's own identity for the whole process, and
+		// one that lives longer would be found by the tests after this one.
+		newEntra(t).life = time.Minute
 		var got []bool
 		restore := core.RecordIdentityClients(func(platform bool) { got = append(got, platform) })
 		// Only the client it is given is looked at.
