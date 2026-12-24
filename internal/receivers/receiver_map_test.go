@@ -118,15 +118,35 @@ func TestMastodonSlowMap(t *testing.T) {
 	}
 }
 
-// Without an annotator's position the one in the message is used.
-func TestMapUsesDecodedPosition(t *testing.T) {
+// The map goes by the same position as the geofence and the tracks: the one in
+// the message, unless the ground sent it, and else the annotator's.
+func TestMapPosition(t *testing.T) {
 	s := receivers.StaticMap{MapURL: "https://maps.example.invalid/{lat}/{lon}"}
-	m := core.APMessage{core.ACARSProcessorPrefix + "DecodedLatitude": 40.5, core.ACARSProcessorPrefix + "DecodedLongitude": -75.5}
-	if address, position := s.MapFor(m); address != "https://maps.example.invalid/40.5/-75.5" || position != "40.5, -75.5" {
-		t.Errorf("%q %q", address, position)
-	}
-	m[core.ACARSProcessorPrefix+"AircraftLatitude"], m[core.ACARSProcessorPrefix+"AircraftLongitude"] = 41.0, -76.0
-	if _, position := s.MapFor(m); position != "41, -76" {
-		t.Errorf("%q", position)
+	decoded := core.APMessage{"DecodedLatitude": 40.5, "DecodedLongitude": -75.5}
+	adsb := core.APMessage{"AircraftLatitude": 41.0, "AircraftLongitude": -76.0}
+	for name, c := range map[string]struct {
+		from string
+		has  []core.APMessage
+		want string
+	}{
+		"the message's":               {core.FromAircraft, []core.APMessage{decoded}, "40.5, -75.5"},
+		"the annotator's":             {core.FromAircraft, []core.APMessage{adsb}, "41, -76"},
+		"both":                        {core.FromAircraft, []core.APMessage{decoded, adsb}, "40.5, -75.5"},
+		"both, sent by the ground":    {core.FromGroundStation, []core.APMessage{decoded, adsb}, "41, -76"},
+		"sent by the ground, no more": {core.FromGroundStation, []core.APMessage{decoded}, ""},
+	} {
+		m := core.APMessage{core.ACARSProcessorPrefix + "From": c.from}
+		for _, fields := range c.has {
+			for field, value := range fields {
+				m[core.ACARSProcessorPrefix+field] = value
+			}
+		}
+		address := ""
+		if c.want != "" {
+			address = "https://maps.example.invalid/" + strings.ReplaceAll(c.want, ", ", "/")
+		}
+		if gotAddress, got := s.MapFor(m); got != c.want || gotAddress != address {
+			t.Errorf("%s: %q %q, want %q", name, gotAddress, got, c.want)
+		}
 	}
 }

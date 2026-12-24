@@ -1539,7 +1539,7 @@
         },
         "MapURL": {
           "type": "string",
-          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.",
+          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator, or a message from the aircraft, has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.",
           "x-secret": true,
           "x-sendsto": true
         },
@@ -3594,7 +3594,7 @@
         },
         "MapURL": {
           "type": "string",
-          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.",
+          "description": "Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator, or a message from the aircraft, has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.",
           "x-secret": true,
           "x-sendsto": true
         },

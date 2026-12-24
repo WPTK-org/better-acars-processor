@@ -66,7 +66,7 @@ All notable changes to this project are recorded here. The format follows
   temperature, weather observations and crews' own words. See [Decoding](configuration.md#decoding).
 - CPDLC and ADS-C are read into words, and `Kind` says which.
 - Positions from message text and ADS-C in the `Decoded...` fields, used by
-  `StaticMap` when no annotator gave a position.
+  `MapURL` too.
 - What else a message says, as fields: `ReportType`, `ETA`, `AlternateAirport`,
   `DepartureRunway`, `ArrivalRunway`, `OutsideAirTemperatureC`,
   `WindDirectionDegrees` and `WindSpeedKnots`. See
@@ -302,6 +302,8 @@ All notable changes to this project are recorded here. The format follows
   month, were not in the fields, and `TranslatedText` gave them as
   `YYYY-MM-12T10:35:00`. It now says "day 12, 10:35". An `ETA` with a day is
   filled in too.
+- `MapURL` drew a position that a ground station's message gave as the aircraft's.
+  The map now goes by the same position as `Geofence` and the tracks.
 - Altitudes and outside air temperatures that cannot be were left out of the
   fields, or not even there, and still said in `TranslatedText`.
 

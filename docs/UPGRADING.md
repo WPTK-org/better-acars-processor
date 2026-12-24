@@ -145,9 +145,10 @@ The new annotators are off until you turn them on. See
   the decoder makes of an altitude the message leaves blank. An altitude below
   -2,000 or above 60,000 feet, and an outside air temperature below -90 or above
   60 degrees Celsius, are left out of the words too.
-- `StaticMap` draws a map from the message's own position when no annotator
-  gave one, so more posts carry a map, and your map service is told those
-  positions.
+- `MapURL` draws its map from the position the aircraft's message gives, and
+  from an annotator's only without one, as `Geofence` does. More posts carry a
+  map, and your map service is told those positions. A position in a message
+  from the ground is not used: it is not where the aircraft is.
 - The program is larger and uses more memory, about 30 MB, for the decoder,
   which is loaded at the first message.
 - `Filter.Geofence` and `HTTPServer.Tracks` are new and off unless set. A source's
