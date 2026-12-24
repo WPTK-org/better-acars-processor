@@ -275,6 +275,9 @@ All notable changes to this project are recorded here. The format follows
 - A language model that could not be reached, or whose certificate was refused,
   used up the daily token limit, so the model steps stayed off until midnight. A
   call that gets no connection is not counted any more.
+- A model service or a proxy that took connections and never answered the TLS
+  handshake kept each one open for good. It is given up after 10 seconds, like
+  every other outside call.
 
 ## [3.0.0]
 
