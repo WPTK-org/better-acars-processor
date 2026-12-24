@@ -119,6 +119,9 @@ interface over HTTPS at a name of your own. Do these in order:
 4. Make sure the proxy sends `X-Forwarded-For`. A proxy on the same machine that
    adds none makes everyone count as a request from the machine itself, which
    shares one limit of its own. Check what your proxy sends.
+5. Make sure the proxy passes on the `Host` the browser sent. nginx puts its own
+   in its place unless you add `proxy_set_header Host $http_host;`. Otherwise
+   the setup, the login and every change can be refused with 403.
 
 If you are not sure of the address, log in once through the public name and look
 in the log. A proxy that sends `X-Forwarded-For` and is not trusted is named

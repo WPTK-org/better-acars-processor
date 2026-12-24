@@ -29,6 +29,12 @@ const (
 	bodyMax = 1 << 20
 	// writesPerSecond is how many writes one session may make in a second.
 	writesPerSecond = 20
+
+	// rewrittenHostMessage is what a write is told whose Origin is not the Host it
+	// asks for. Besides a page of another site, a proxy that puts its own Host in
+	// the place of the browser's does that, and its owner cannot tell.
+	// labels.json has it for the login page.
+	rewrittenHostMessage = "The program refused this because the address it was asked for is not the one in your browser. A reverse proxy in front of it must pass on the Host the browser sent; for nginx: proxy_set_header Host $http_host;"
 )
 
 // sessionKey marks a request context whose request carried a live session.
@@ -249,7 +255,7 @@ func (h *Host) edge(next http.Handler) http.Handler {
 		// 3. Writes come from the page, as JSON.
 		if !safeMethod(r.Method) {
 			if err := e.crossOrigin(a).Check(r); err != nil {
-				authError(w, http.StatusForbidden, "cross_origin", nil)
+				authError(w, http.StatusForbidden, "cross_origin", map[string]any{"message": rewrittenHostMessage})
 				return
 			}
 			if !isJSON(r) {

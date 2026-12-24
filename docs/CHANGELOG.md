@@ -284,6 +284,9 @@ All notable changes to this project are recorded here. The format follows
   same machine, which is wrong when the program runs in Docker. The log now
   names a proxy that is not trusted. See
   [install.md](install.md#a-proxy-and-docker).
+- Behind a proxy that rewrites the `Host` header, the setup and the login were
+  refused with 403 and nothing said why. The page now says what to change in
+  the proxy.
 
 ## [3.0.0]
 

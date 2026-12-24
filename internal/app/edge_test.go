@@ -21,6 +21,7 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
+	"github.com/WPTK-org/better-acars-processor/v3/web"
 )
 
 const (
@@ -214,6 +215,36 @@ func TestTrustedOriginForProxy(t *testing.T) {
 	wantStatus(t, e.do("POST", "/api/access", &hosts, withCookie(cookie)), 200)
 	if w := post(); w.Code != 403 {
 		t.Errorf("after the name was removed: %d", w.Code)
+	}
+}
+
+// A proxy that puts its own Host in the place of the browser's, as nginx does
+// unless told otherwise, makes the setup and the login fail over plain http. The
+// answer and the login page say what to change, in the same words.
+func TestRewrittenHostIsExplained(t *testing.T) {
+	data, err := web.Files.ReadFile("assets/labels.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var labels struct {
+		Login struct{ Errors map[string]string }
+	}
+	if err := json.Unmarshal(data, &labels); err != nil {
+		t.Fatal(err)
+	}
+	e := newAuthEnv(t)
+	for _, path := range []string{"/api/setup", "/api/login"} {
+		w := e.do("POST", path, nil, onHost("127.0.0.1:15580"), withHeader("Origin", "http://nas.example:8080"))
+		var body struct{ Error, Message string }
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != http.StatusForbidden || body.Error != "cross_origin" || !strings.Contains(body.Message, "proxy_set_header Host $http_host") {
+			t.Errorf("%s: %d %s", path, w.Code, w.Body)
+		}
+		if got := labels.Login.Errors["cross_origin"]; got != body.Message {
+			t.Errorf("labels.json has %q for the login page, the answer %q", got, body.Message)
+		}
 	}
 }
 

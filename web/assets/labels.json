@@ -34,6 +34,7 @@
       "offline": "The program is not answering. Check that it is running, then try again.",
       "timeout": "The program did not answer in time. Try again.",
       "readonly": "The program could not save the password. Check that its config folder can be written to.",
+      "cross_origin": "The program refused this because the address it was asked for is not the one in your browser. A reverse proxy in front of it must pass on the Host the browser sent; for nginx: proxy_set_header Host $http_host;",
       "other": "Something went wrong ({status}). Try again."
     }
   },
