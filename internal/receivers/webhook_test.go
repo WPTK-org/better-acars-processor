@@ -1,8 +1,10 @@
 package receivers_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
@@ -65,6 +67,56 @@ func TestWarnsOfUnescapedJSONWithAnyField(t *testing.T) {
 			t.Errorf("%s: warned = %v", template, got)
 		}
 	}
+}
+
+// The check fills a template to see what it writes, so one that would not end, or
+// would write more than the memory holds, is not filled: a config copied from
+// somebody must not hang the check. It gets no warning. One that lists all fields does.
+func TestTemplateThatWouldNotEnd(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	for name, c := range map[string]struct {
+		template string
+		warned   bool
+	}{
+		"all fields":              {`{ {{range $k, $v := .}}"{{$k}}": "{{$v}}", {{end}}"end": 1}`, true},
+		"a value, by with":        {`{"a": "{{with index . "ACARSProcessor.MessageText"}}{{.}}{{end}}"}`, true},
+		"a block that is not run": {`{{define "a"}}{{range 5000000000}}{{end}}{{end}}{"a": "{{index . "ACARSProcessor.MessageText"}}"}`, true},
+		"a number":                {`{{range 5000000000}}{{end}}{}`, false},
+		"a number, else":          {`{{if false}}{{else}}{{range 5000000000}}{{end}}{{end}}{}`, false},
+		"a variable":              {`{{$n := 5000000000}}{{range $n}}{{end}}{}`, false},
+		"the dot of a with":       {`{{with 5000000000}}{{range .}}{{end}}{{end}}{}`, false},
+		"$ set again":             {`{{$ = 5000000000}}{{range $}}{{end}}{}`, false},
+		"$ set in a with":         {`{{with $ = 5000000000}}{{range $}}{{end}}{{end}}{}`, false},
+		"fields in fields":        {`{{range .}}{{range $}}{{range $}}{{range $}}{{range $}}{{end}}{{end}}{{end}}{{end}}{{end}}{}`, false},
+		"one after the other":     {`{{range .}}{{end}}{{range .}}{{end}}{}`, false},
+		"definitions":             {`{{define "a"}}{{end}}` + nestedTemplates(40) + `{{template "t40"}}{}`, false},
+		"text through functions":  {`{"a": {{"\\" ` + strings.Repeat("| js ", 60) + `| len}}}`, false},
+		"text through a variable": {`{{$a := "0123456789"}}` + strings.Repeat(`{{$a = print $a $a}}`, 60) + `{"a": 1}`, false},
+		"text by its width":       {`{"a": {{printf "` + strings.Repeat("%[1]1000000d", 2) + `" 1 | len}}}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := make(chan bool, 1)
+			go func() { got <- receivers.UnescapedJSON("test", c.template) }()
+			select {
+			case warned := <-got:
+				if warned != c.warned {
+					t.Errorf("warned = %v", warned)
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("the check does not end")
+			}
+		})
+	}
+}
+
+// nestedTemplates are n definitions that each call the one before twice.
+func nestedTemplates(n int) string {
+	var b strings.Builder
+	b.WriteString(`{{define "t0"}}x{{end}}`)
+	for i := range n {
+		fmt.Fprintf(&b, `{{define "t%d"}}{{template "t%d"}}{{template "t%d"}}{{end}}`, i+1, i, i)
+	}
+	return b.String()
 }
 
 // Links and the ISO time are made by the program and cannot hold a quote or a

@@ -64,9 +64,7 @@ func UnescapedJSON(name, text string) bool {
 				m[field] = int64(1)
 			}
 		}
-		var out strings.Builder
-		err := parsed.Execute(&out, m)
-		return out.String(), err == nil
+		return core.FillForCheck(parsed, m)
 	}
 	plain, ok := render("x")
 	if !ok || !json.Valid([]byte(plain)) {

@@ -653,6 +653,10 @@ All notable changes to this project are recorded here. The format follows
   `ACARS_PROCESSOR_PROFILE_PORT` or `ProfilingPort` set a port, and neither did a
   variable of `0` over the file. The first of the three that is set now decides,
   also when it is 0.
+- The check of a config fills the template of a webhook to see whether it needs
+  `json`. A template of a few bytes, such as a `range` over a large number or
+  templates that call each other, could keep that from ending or fill the memory.
+  The check now leaves such a template out, and gives no warning about it.
 
 ## [3.0.0]
 
