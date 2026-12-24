@@ -375,7 +375,8 @@ All notable changes to this project are recorded here. The format follows
   and the log says how to accept it.
 - A file that could not be closed, such as one on a network share that is gone,
   held up a stop and every Apply for ever. It is left behind after 3 seconds, and
-  the log says so.
+  the log says so. A browser sign-in that is being renewed gets up to 28 seconds, as
+  one cut short would have to be made again.
 - A language model that could not be reached, or whose certificate was refused,
   used up the daily token limit, so the model steps stayed off until midnight. A
   call that gets no connection is not counted any more.
@@ -688,6 +689,11 @@ All notable changes to this project are recorded here. The format follows
   other, so that every message with a value is dropped, and an empty entry in
   `Labels`, `RequireAllTerms`, `RequireTerms`, `RequireAllRegexMatches` or
   `RequireRegexMatches`.
+- A stop could log "sending DISCONNECT" as failed for an MQTT broker that had read
+  it and closed the connection at once.
+- A label 44 message with a blank date or fuel said "Month of Year: 0", "Day of
+  Month: 0" and "Fuel Remaining: 0", or "NaN". Those lines are left out. A fuel of 0
+  that is written as one stays.
 
 ## [3.0.0]
 
