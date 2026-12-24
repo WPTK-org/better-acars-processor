@@ -646,6 +646,9 @@ All notable changes to this project are recorded here. The format follows
 - A secret from a `file:PATH` that a Windows program wrote with a byte order mark,
   as PowerShell 5.1 does for `-Encoding utf8`, kept the mark, so the service refused
   the key. The mark is now left out.
+- A top-level `x-` key, where the guide says to keep an anchor, was reported as "is
+  not a setting and is ignored", and an editor that uses `schema.json` marked it as
+  an error. Both now allow it.
 
 ## [3.0.0]
 

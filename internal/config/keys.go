@@ -439,6 +439,9 @@ func (c *keyCheck) walkMapping(n *yaml.Node, t reflect.Type, path string) {
 				}
 			}
 			switch {
+			case path == "" && strings.HasPrefix(name, "x-"):
+				// It holds an anchor (see findPublicKeys).
+				continue
 			case canonical == "":
 				if instead, removed := removedKeys[name]; removed {
 					warn("%s", instead)

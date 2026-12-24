@@ -88,6 +88,28 @@ Steps:
 	}
 }
 
+// A top-level x- key is where the documents say to keep an anchor. Elsewhere, and
+// in another case, it is a key like any other.
+func TestAnchorKeysAreNotWarnedOf(t *testing.T) {
+	c, warnings := testutil.LoadWarnings(t, `
+x-public: &public {Public: true, AllowUnredactedPublic: true}
+X-other: 1
+ACARSProcessorSettings: {x-hub: 1, ACARSHub: {ACARS: {Host: a, Port: 1}}}
+Steps:
+  - Send: {Webhook: {<<: *public, URL: "http://example.invalid/", PayloadGoTemplate: x}}
+`)
+	want := []string{
+		"line 3: X-other is not a setting and is ignored",
+		"line 4: ACARSProcessorSettings.x-hub is not a setting and is ignored",
+	}
+	if !slices.Equal(warnings, want) {
+		t.Errorf("warnings:\n%q\nwant:\n%q", warnings, want)
+	}
+	if !c.Steps[0].Send.Webhook.Public {
+		t.Error("the anchor was not merged")
+	}
+}
+
 func TestStepsThatDoNothingAreReported(t *testing.T) {
 	_, warnings := testutil.LoadWarnings(t, "Steps:\n  - {}\n")
 	for _, want := range []string{"step 1 has nothing to do", "no receiver", "no ACARSHub host"} {
