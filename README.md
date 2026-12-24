@@ -12,6 +12,15 @@ file.
 
 ![A dry run in a terminal: four made-up messages arrive, two would be sent to Discord and two are filtered for having no readable words](docs/img/demo.gif)
 
+It has a page in your browser. Open a message there to see what each step did
+with it:
+
+![The Messages page: a list of made-up messages, and beside it one of them with its text and what each step did](docs/img/gui/messages.png)
+
+You add and change the steps there too:
+
+![The Pipeline page: six steps in order, each with its counts, and the form of the first one beside them](docs/img/gui/pipeline.png)
+
 ## Why the name change
 
 It's acars-processor without the bugs, and without the lecture about AI. Run it,
