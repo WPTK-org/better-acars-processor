@@ -598,20 +598,24 @@ func (h *Host) reloadFile(plan jobPlan) (data []byte, notices []string, ok bool)
 	dir, path := filepath.Dir(core.ConfigFilePath), core.ConfigFilePath
 	data, notices, err := readLocked(path, len(plan.running) == 0)
 	name := filepath.Base(path)
-	// A restart logs the notices as they are; here none is coming.
-	logNotices := func() {
+	// A restart logs the notices as they are; here none is coming. Who sent a
+	// SIGHUP sees only the log, so it says why too, in the words of the page,
+	// which hold no value of the environment.
+	refuse := func(lines ...string) {
 		for _, notice := range notices {
 			log.Warn(core.Attention("%s", notice))
 		}
+		for _, line := range errorLines(lines) {
+			log.Warn(core.Attention("the config was not reloaded: %s", strings.TrimPrefix(line, "error: ")))
+		}
+		h.endJob(JobCheckFailed, append(prefixed("warning: ", statusNotices(path, notices)), lines...))
 	}
 	if err != nil {
-		logNotices()
-		h.endJob(JobCheckFailed, append(prefixed("warning: ", statusNotices(path, notices)), readFailure(path, err)))
+		refuse(readFailure(path, err))
 		return nil, nil, false
 	}
 	if lines, exit := CheckDraftBytes(data, dir, name); exit != 0 {
-		logNotices()
-		h.endJob(JobCheckFailed, append(prefixed("warning: ", statusNotices(path, notices)), lines...))
+		refuse(lines...)
 		return nil, nil, false
 	}
 	return data, notices, true

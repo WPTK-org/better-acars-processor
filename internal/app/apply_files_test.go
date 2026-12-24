@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 // olderConfig is the only copy of a config: the one that config.previous.yaml holds.
@@ -169,6 +170,40 @@ func TestReloadWithTheFileGone(t *testing.T) {
 	}
 	if a.runID() != run || !a.healthy() {
 		t.Error("the run did not go on")
+	}
+}
+
+// The log says that a Reload was refused and why, as nobody who sends SIGHUP sees
+// the page. No value of the environment is in it.
+func TestRefusedReloadIsLogged(t *testing.T) {
+	const secret = "made-up-secret-value"
+	t.Setenv("MADE_UP_LEVEL", secret)
+	for name, c := range map[string]struct{ text, want string }{
+		"gone":             {"", "config.yaml cannot be read"},
+		"does not check":   {"Steps: 5\n", "Steps"},
+		"a value from env": {"ACARSProcessorSettings: {LogLevel: \"${MADE_UP_LEVEL}\"}\n", "A value read from the environment"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newApplyEnv(t, applyConfig)
+			err := os.Remove(a.path)
+			if c.text != "" {
+				err = os.WriteFile(a.path, []byte(c.text), 0o600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			logs := testutil.CaptureLogs(t)
+			wantStatus(t, a.post("/api/reload", "{}"), http.StatusAccepted)
+			if job := a.job(); job["state"] != "checkfailed" {
+				t.Fatalf("job = %v", job)
+			}
+			if got := logs.String(); !strings.Contains(got, "level=warning") || !strings.Contains(got, "the config was not reloaded") || !strings.Contains(got, c.want) {
+				t.Errorf("log: %s", got)
+			}
+			if strings.Contains(logs.String(), secret) {
+				t.Errorf("the log has the value: %s", logs)
+			}
+		})
 	}
 }
 
