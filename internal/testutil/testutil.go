@@ -1,6 +1,7 @@
 // Package testutil holds the test helpers that several packages use. No test may
 // reach the internet: Main, which every package's TestMain calls, replaces the
-// default HTTP transport with one that only lets loopback requests through.
+// default HTTP transport with one that only lets loopback requests through, and
+// lets no name be looked up, for the clients that dial by themselves.
 // Only tests import it.
 package testutil
 
@@ -55,6 +56,9 @@ func (g GuardTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 // Main runs the tests of a package.
 func Main(m *testing.M) {
 	http.DefaultTransport = GuardTransport{Loopback: http.DefaultTransport}
+	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("tests must not reach the internet")
+	}}
 	flag.Parse()
 	if !testing.Verbose() {
 		log.SetOutput(io.Discard)
@@ -444,14 +448,38 @@ func RestoreLogLevel(t *testing.T) {
 	t.Cleanup(func() { log.SetLevel(level) })
 }
 
-func CaptureLogs(t *testing.T) *strings.Builder {
+// Logs is what was logged. A test may read it while the program still logs.
+type Logs struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (l *Logs) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.Write(p)
+}
+
+func (l *Logs) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.String()
+}
+
+func (l *Logs) Reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.text.Reset()
+}
+
+func CaptureLogs(t *testing.T) *Logs {
 	t.Helper()
-	b := &strings.Builder{}
+	logs := &Logs{}
 	out, level := log.StandardLogger().Out, log.GetLevel()
-	log.SetOutput(b)
+	log.SetOutput(logs)
 	log.SetLevel(log.DebugLevel)
 	t.Cleanup(func() { log.SetOutput(out); log.SetLevel(level) })
-	return b
+	return logs
 }
 
 // UseNewRelicAt sends New Relic events to a fake server.
@@ -575,11 +603,14 @@ func FakePlanespotters(t *testing.T, status int, body string) *[]string {
 	old := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = old })
 	asked := &[]string{}
+	var mu sync.Mutex // several lookups may ask at once
 	http.DefaultTransport = RoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Hostname() != "api.planespotters.net" {
 			return old.RoundTrip(r)
 		}
+		mu.Lock()
 		*asked = append(*asked, r.URL.EscapedPath())
+		mu.Unlock()
 		return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 	})
 	return asked
@@ -619,6 +650,7 @@ func NewFakeBroker(t *testing.T) *fakeBroker {
 		Ended:      make(chan struct{}, 10),
 		Published:  make(chan brokerPublish, 100),
 		Subscribed: make(chan string, 10),
+		done:       make(chan struct{}),
 	}
 	var running sync.WaitGroup
 	running.Go(func() {
@@ -634,6 +666,7 @@ func NewFakeBroker(t *testing.T) *fakeBroker {
 		}
 	})
 	t.Cleanup(func() {
+		close(b.done)
 		_ = listener.Close()
 		b.lock.Lock()
 		for _, c := range b.conns {
@@ -655,12 +688,21 @@ type fakeBroker struct {
 	Silent     atomic.Bool // while set, no publication is acknowledged
 	lock       sync.Mutex  // the writes and conns
 	conns      []net.Conn
+	done       chan struct{} // closed at the end of the test
 }
 
 func (b *fakeBroker) write(conn net.Conn, p ...byte) {
 	b.lock.Lock()
 	defer b.lock.Unlock()
 	_, _ = conn.Write(p)
+}
+
+// give passes v on to the test, which may have ended without reading it.
+func give[T any](b *fakeBroker, to chan<- T, v T) {
+	select {
+	case to <- v:
+	case <-b.done:
+	}
 }
 
 // Latest is the connection made last.
@@ -709,7 +751,7 @@ func (b *fakeBroker) serve(conn net.Conn) {
 			if flags&0x40 != 0 {
 				c.Password = field(&body)
 			}
-			b.Connects <- c
+			give(b, b.Connects, c)
 			b.write(conn, 0x20, 2, 0, 0)
 		case mqttPublish:
 			p := brokerPublish{QoS: header >> 1 & 3, Retain: header&1 != 0, Topic: field(&body)}
@@ -721,13 +763,13 @@ func (b *fakeBroker) serve(conn net.Conn) {
 				}
 			}
 			p.Payload = body
-			b.Published <- p
+			give(b, b.Published, p)
 		case mqttSubscribe:
 			id := body[:2]
 			body = body[2:]
 			topic := field(&body)
 			b.write(conn, 0x90, 3, id[0], id[1], 0)
-			b.Subscribed <- topic
+			give(b, b.Subscribed, topic)
 		case mqttPingReq:
 			b.write(conn, 0xd0, 0)
 		case mqttDisconnect:
