@@ -18,11 +18,18 @@ builds better-acars-processor from the source in your clone. After a
 | `TZ` | Time zone for tar1090 |
 
 tar1090 is served on port 8078. The database is kept in a named volume, and the
-config in `./config`: copy `examples/config.yaml` to `./config/config.yaml` and
-make the folder writable by the container's user with
-`chown -R 10001:10001 config`. The web interface keeps its password and drafts
-beside the config, so the folder must be writable, not only the file. The
-interface is published on `127.0.0.1:15580`: see [First start](#first-start).
+config in `examples/config`. Before the first start, make that folder and give it
+to the container's user. In `examples`:
+
+```sh
+mkdir config && cp config.yaml config/ && sudo chown -R 10001:10001 config
+```
+
+The web interface keeps its password and drafts beside the config, so the folder
+must be writable, not only the file. If the folder is missing, Docker makes it
+for root: the program then starts on an empty config, and the interface cannot
+save a password. The interface is published on `127.0.0.1:15580`: see
+[First start](#first-start).
 
 ## The image on its own
 

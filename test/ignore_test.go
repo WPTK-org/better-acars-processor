@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
@@ -65,6 +67,34 @@ func TestPrivateFilesAreNotCommitted(t *testing.T) {
 	} {
 		if ignored(path) {
 			t.Errorf("%s would not be committed", path)
+		}
+	}
+}
+
+// Docker makes a missing folder for a bind mount as root, and the program cannot
+// write there. So the first steps must make each one the Compose example mounts,
+// and give it to the container's user.
+func TestFirstStepsMakeTheComposeFolders(t *testing.T) {
+	stages := dockerStages(t)
+	user := ""
+	for _, line := range stages[len(stages)-1] {
+		if name, ok := strings.CutPrefix(line, "USER "); ok {
+			user = name
+		}
+	}
+	compose := testutil.ReadFile(t, testutil.Repo("examples/docker-compose.yml"))
+	folders := regexp.MustCompile(`(?m)^\s*- \./([^:\s]+):`).FindAllStringSubmatch(compose, -1)
+	if user == "" || len(folders) == 0 {
+		t.Fatalf("user %q, folders %q", user, folders)
+	}
+	for _, file := range []string{"README.md", "docs/install.md", "examples/docker-compose.yml"} {
+		text := testutil.ReadFile(t, testutil.Repo(file))
+		for _, folder := range folders {
+			for _, want := range []string{"mkdir " + folder[1], "sudo chown -R " + user + " " + folder[1]} {
+				if !strings.Contains(text, want) {
+					t.Errorf("%s lacks %q", file, want)
+				}
+			}
 		}
 	}
 }

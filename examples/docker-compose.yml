@@ -1,5 +1,7 @@
 # acars_router, tar1090 and better-acars-processor together.
-# Copy .env.example to .env, fill it in, then: docker compose up -d
+# Copy .env.example to .env and fill it in. Then, in this folder:
+#   mkdir config && cp config.yaml config/ && sudo chown -R 10001:10001 config
+#   docker compose up -d
 #
 # Your decoders (acarsdec, dumpvdl2 and so on) send to this machine: ACARS to
 # UDP port 5550, VDLM2 to UDP port 5555. tar1090 reads aircraft positions from
@@ -48,8 +50,8 @@ services:
       # belongs to user 10001, which the container runs as, so it can be written
       # without a chown.
       - data:/data
-      # Copy examples/config.yaml to ./config/config.yaml. The folder must be
-      # writable by user 10001: chown -R 10001:10001 config
+      # Made by the first command at the top of this file. The folder must be
+      # writable by user 10001. If it is missing, Docker makes it for root.
       - ./config:/config
 
 volumes:
