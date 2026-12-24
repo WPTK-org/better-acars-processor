@@ -388,3 +388,26 @@ func TestZeroReport(t *testing.T) {
 		t.Errorf("%v", m)
 	}
 }
+
+// An aircraft whose clock is wrong dates its messages years away. The date is not
+// said then; what else the message says is.
+func TestDateFarFromTheReceipt(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	// Label 16 has the date of 26 January 2001, which 980471045 is on.
+	text := "010001/AUTPOS/LLD N303000 W0814500 \r\n/ALT 112048/SAT -050\r\n/WND 270100/TAT -025/TAS 0450/CRZ 0780\r\n/FOB 012345\r\n/DAT 010126/TIM 010203"
+	const line = "Message Timestamp: 2001-01-26T01:02:03Z"
+	for _, c := range []struct {
+		received int64
+		said     bool
+	}{{980471045, true}, {980471045 + 360*86400, true}, {980471045 + 370*86400, false}, {980471045 - 370*86400, false}, {0, true}} {
+		for kind, m := range map[string]core.APMessage{
+			"ACARS": testutil.DecodeACARS(t, fmt.Sprintf(`{"timestamp":%d,"label":"16","text":%q}`, c.received, text)).Prepare(),
+			"VDLM2": testutil.DecodeVDLM2(t, fmt.Sprintf(`{"vdl2":{"t":{"sec":%d},"avlc":{"acars":{"label":"16","msg_text":%q}}}}`, c.received, text)).Prepare(),
+		} {
+			words := core.GetAPMessageCommonFieldAsString(m, "TranslatedText")
+			if strings.Contains(words, line) != c.said || !strings.Contains(words, "Wind: 270 degrees at 100 knots") {
+				t.Errorf("%s received at %d: %s", kind, c.received, words)
+			}
+		}
+	}
+}

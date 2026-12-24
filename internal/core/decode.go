@@ -215,6 +215,9 @@ const secondsPerDay = 24 * 60 * 60
 // The decoder's words for a time of which the message gives the day of the month.
 var dayAndTime = regexp.MustCompile(`YYYY-MM-0?(\d+)T(\d\d:\d\d)(?::00)?`)
 
+// The line of a message that gives its own date.
+var dateLine = regexp.MustCompile(`\nMessage Timestamp: (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)`)
+
 // clock is a time as HHMM, or "" for none. The decoder gives seconds from
 // midnight, with the day of the month as days more, or from 1970.
 func clock(v any) string {
@@ -283,6 +286,13 @@ func AddDecoding(m APMessage, d decoding) {
 		at := time.Unix(int64(*d.position.ObservedAt), 0).UTC().Format("15:04")
 		d.Text = positionLine.ReplaceAllString(d.Text, "${0}\nTime of This Position: "+at+" UTC")
 		d.position = nil
+	}
+	if line := dateLine.FindStringSubmatch(d.Text); line != nil {
+		// The clock of an aircraft that dates a message years away is wrong.
+		said, err := time.Parse(time.RFC3339, line[1])
+		if received := GetAPMessageCommonFieldAsInt64(m, "UnixTimestamp"); err == nil && received > 0 && said.Sub(time.Unix(received, 0)).Abs() > 366*24*time.Hour {
+			d.Text = strings.Replace(d.Text, line[0], "", 1)
+		}
 	}
 	m[ACARSProcessorPrefix+"Translation"] = d.Translation
 	m[ACARSProcessorPrefix+"TranslatedText"] = Trunc(TranslatedTextLimit, NormalizeText(d.Text))
