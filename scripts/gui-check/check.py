@@ -1509,6 +1509,7 @@ def check_apply(h):
         if undo:
             undo()
         locked.program.stop()
+    check_under_hands(h)
 
 
 def read_settled(path):
@@ -1550,6 +1551,131 @@ def add_step(page, label, index=None):
     deadline = time.time() + 8
     while time.time() < deadline and page.locator(".ui-step-btn").count() <= before:
         time.sleep(0.1)
+
+
+# Three steps no message gets past, the last with a stored secret.
+HANDS_CONFIG = EMPTY_CONFIG + """Steps:
+  - Filter:
+      Builtin:
+        HasText: true
+  - Filter:
+      Builtin:
+        MinTextLength: 1000
+  - Send:
+      Matrix:
+        Homeserver: http://127.0.0.1:9
+        AccessToken: MADE-UP-TOKEN-ONE
+        RoomID: '!made-up:example.invalid'
+"""
+
+# A second stream beside the page's own, which counts what the program told this tab: what came is known without the
+# page having drawn it.
+HEARD_JS = """() => {
+  window.__heard = { message: 0, draft: 0 };
+  const stream = new EventSource('/api/events');
+  for (const name of Object.keys(window.__heard)) stream.addEventListener(name, () => window.__heard[name]++);
+  return new Promise((done) => stream.addEventListener('open', () => done(true)));
+}"""
+
+
+def check_under_hands(h):
+    """What a person has in hand while the draft or the running config changes: a press on a row that is held down, a value
+    typed again after one that was not saved, a changed address that waits for its secret, and an open message of the run
+    before."""
+    area = "apply"
+    other = second_harness(h, "under-hands", HANDS_CONFIG)
+    draft = other.program.folder / "config.draft.yaml"
+
+    def hold(page, target):
+        """Presses the mouse button on the target and keeps it down."""
+        at = target.bounding_box() or target.bounding_box()  # None when the list was drawn again while it was measured
+        page.mouse.move(at["x"] + at["width"] / 2, at["y"] + at["height"] / 2)
+        page.mouse.down()
+
+    def drawn(page):
+        """Two frames later: whatever the page draws for what it heard is on the screen."""
+        page.evaluate("() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
+
+    try:
+        with other.context() as (ctx, watch):
+            # A message arrives between the press and the release: the row is still the one that was pressed.
+            other.program.send_udp(acars_line(".N00021", "XX0021", "MADE UP FIRST"))
+            wait_for_messages(other, 1)
+            messages = ctx.new_page()
+            messages.goto(other.base + "/messages")
+            pressed = messages.locator(".m-table tbody tr", has_text="N00021").locator(".ui-rowbtn")
+            pressed.wait_for()
+            messages.evaluate(HEARD_JS)
+            hold(messages, pressed)
+            other.program.send_udp(acars_line(".N00022", "XX0022", "MADE UP SECOND"))
+            heard = until(messages, "window.__heard.message >= 1", 15000)
+            drawn(messages)
+            messages.mouse.up()
+            panel = messages.locator(".m-panel")
+            h.check(area, "a press on a message opens it although another message arrives before the release", heard and appears(panel.locator("h2", has_text="N00021"), 5000), panel.inner_text()[:120] if panel.count() else "no message is open")
+            h.check(area, "and the message that arrived is in the list after it", until(messages, "document.querySelectorAll('.m-table tbody tr[data-id]').length === 2", 5000))
+            h.check(area, "a message of this run names its steps with links to them", panel.locator("a.ui-trace-name").count() == 3, panel.inner_text())
+
+            page = ctx.new_page()
+            page.goto(other.base + "/pipeline")
+            page.locator(".ui-step-btn").nth(2).wait_for()
+            page.evaluate(HEARD_JS)
+            open_step(page, 1)
+            box = page.get_by_label("Text at least (characters)", exact=True)
+            # The program does not get a value; a newer one is typed and saved: the older one is not offered again.
+            page.route("**/api/draft/ops", lambda route: route.abort("connectionrefused"))
+            box.fill("1500")
+            box.blur()
+            again = page.get_by_role("button", name="Apply again")
+            h.check(area, "a value the program did not get waits for Apply again", appears(again, 8000))
+            page.unroute("**/api/draft/ops")
+            box.fill("2000")
+            box.blur()
+            h.check(area, "a newer value is saved", file_has(draft, "MinTextLength: 2000"))
+            gone = poll(lambda: again.count() == 0, 5)
+            if not gone:
+                again.first.click()
+                file_has(draft, "MinTextLength: 1500")
+            h.check(area, "and the older one cannot be put over it with Apply again", gone and "MinTextLength: 2000" in read_settled(draft), read_settled(draft)[-200:])
+
+            # The press that leaves the box saves its value, and the list is drawn again for the new draft: the step opens.
+            before = page.evaluate("window.__heard.draft")
+            box.fill("2500")
+            hold(page, page.locator(".ui-step-btn").nth(0))
+            saved = file_has(draft, "MinTextLength: 2500") and until(page, f"window.__heard.draft > {before}", 8000)
+            drawn(page)
+            page.mouse.up()
+            h.check(area, "a press on a step opens it although the value that was left is saved before the release", saved and appears(page.locator(".ui-editor h2", has_text="Has text"), 5000), page.locator(".ui-editor h2").inner_text())
+
+            # A changed address waits for its secret, and another tab applies the draft with a step put first.
+            open_step(page, 2)
+            server = page.get_by_label("Server address", exact=True)
+            server.fill("http://127.0.0.1:10")
+            server.blur()
+            warn = page.locator(".ui-warn-line", has_text="Enter this again")
+            h.check(area, "a changed address asks for its secret again", appears(warn, 6000))
+            first = {"Filter": {"Builtin": {"MaxTextLength": 5000}}}
+            rev = ctx.request.get(other.base + "/api/config").json()["draft"]["rev"]
+            made = ctx.request.post(other.base + "/api/draft/ops", data={"rev": rev, "ops": [{"op": "insertStep", "index": 0, "step": first}]})
+            rev = ctx.request.get(other.base + "/api/config").json()["draft"]["rev"]
+            applied = ctx.request.post(other.base + "/api/apply", data={"rev": rev})
+            h.check(area, "another tab puts a step first and applies", made.status == 200 and applied.status in (200, 202), f"{made.status} {applied.status}")
+            note = page.locator(".p-notes .notice", has_text="was not saved")
+            h.check(area, "after another tab's Apply the page says that the address was not saved", appears(note, 40000) and "Server address" in note.first.inner_text(), page.locator(".p-notes").inner_text())
+            h.check(area, "and asks for no secret that would be saved beside the old address", poll(lambda: warn.count() == 0, 5) and not draft.exists(), f"{warn.count()} boxes ask")
+
+            # The message of the run before stays open: the steps of the new list are not its steps.
+            named = until(messages, "document.querySelectorAll('.m-panel .ui-trace-name').length === 3 && !document.querySelector('.m-panel a.ui-trace-name')", 15000)
+            h.check(area, "a message of the run before names no step of the new list and links to none", named and "Text length at most" not in panel.inner_text(), panel.inner_text())
+            other.program.send_udp(acars_line(".N00023", "XX0023", "MADE UP THIRD"))
+            row = messages.locator(".m-table tbody tr", has_text="N00023").locator(".ui-rowbtn")
+            row.wait_for(timeout=20000)
+            row.click()
+            h.check(area, "and a message of the new run names its four steps with links", appears(panel.locator("h2", has_text="N00023"), 5000) and panel.locator("a.ui-trace-name").count() == 4, panel.inner_text())
+            errors = [line for line in own_errors(watch.console) if "ERR_CONNECTION_REFUSED" not in line]
+            h.check(area, "no console error beyond the request this part cut off", not errors, "; ".join(errors[:3]))
+    finally:
+        other.program.stop()
 
 
 FORM_AUDIT_JS = """() => {
