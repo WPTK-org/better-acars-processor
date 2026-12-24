@@ -107,7 +107,6 @@ strong, b { font-weight: var(--w-strong); }
 .btn-quiet { border-color: transparent; background: transparent; color: var(--accent); }
 .btn-quiet:hover { background: var(--accent-tint); }
 .btn-danger { color: var(--critical); border-color: var(--critical); }
-.btn-icon { width: var(--control-h); padding: 0; }
 .btn:disabled, .btn[aria-disabled="true"] { color: var(--muted); background: var(--canvas); border-color: var(--border); cursor: not-allowed; }
 .btn-quiet:disabled, .btn-quiet[aria-disabled="true"] { background: transparent; border-color: transparent; }
 .btn[aria-busy="true"] { cursor: progress; }
@@ -156,7 +155,6 @@ strong, b { font-weight: var(--w-strong); }
 .mark-sent { color: var(--text); }
 .mark-dropped { color: var(--muted); }
 .mark-failed { color: var(--critical); font-weight: var(--w-strong); }
-.mark-retrying { color: var(--text); }
 .mark-change { color: var(--accent); font-weight: var(--w-strong); }
 
 /* Radio text: the only place a message body appears. Surface fill, no border. */

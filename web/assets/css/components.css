@@ -23,8 +23,6 @@ html {
 
 /* Shared bits */
 .ui-key { font-family: var(--font-mono); overflow-wrap: anywhere; }
-/* A dotted program key breaks after a dot (a <wbr> from the component), and mid-word only when one part cannot fit. */
-.ui-key-dotted { overflow-wrap: break-word; }
 .ui-fs { border: 0; margin: 0; padding: 0; min-width: 0; }
 .ui-fs > legend { padding: 0; }
 .ui-iconcell { display: flex; align-items: center; height: var(--lh-body); }
@@ -164,12 +162,6 @@ td.ui-col-time .ui-time { min-width: calc(19ch + 1px); }
 .ui-running { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s2); font-size: var(--fs-dense); line-height: var(--lh-dense); }
 .ui-running .btn { margin-left: calc(var(--s3) * -1); }
 .ui-running > span { margin-right: var(--s3); }
-.ui-pairs-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s2); }
-.ui-pairs-grid:empty { display: none; }
-.ui-pairs-grid .hint { font-weight: var(--w-strong); }
-.ui-pairs { display: grid; gap: var(--s1); }
-.ui-pairs > legend { margin-bottom: var(--s1); }
-.ui-pairs .btn { justify-self: start; margin-top: var(--s1); }
 .ui-addcond, .ui-addstep { justify-self: start; }
 /* D17 controls for the program's new option shapes. */
 .ui-warn { display: flex; align-items: flex-start; gap: var(--s1); font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--text); }
@@ -241,8 +233,6 @@ body:has(dialog.ui-review[open]) .ui-draftbar { visibility: hidden; }
 .ui-draftbar-count { font-weight: var(--w-strong); }
 .ui-draftbar-file { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s1); }
 .ui-draftbar-file .ui-time { font-size: var(--fs-caption); line-height: var(--lh-caption); }
-.ui-draftbar-replay { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); font-size: var(--fs-dense); line-height: var(--lh-dense); }
-.ui-draftbar-stale { font-weight: var(--w-strong); }
 .ui-draftbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); margin-left: auto; }
 .ui-draftbar-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); font-size: var(--fs-dense); line-height: var(--lh-dense); }
 .ui-draftbar-status:empty { display: none; }
@@ -296,7 +286,6 @@ dialog.ui-review[open] { display: flex; }
 .ui-change-vals { display: block; font-size: var(--fs-dense); line-height: var(--lh-dense); }
 .ui-review-problems { display: grid; gap: var(--s1); }
 .ui-review .ui-dialog-foot { display: grid; gap: var(--s3); padding: var(--s4) var(--s6) var(--s6); border-top: 1px solid var(--border); }
-.ui-review-replay { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); font-size: var(--fs-dense); line-height: var(--lh-dense); }
 .ui-dialog-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--s2); margin-top: var(--s4); }
 .ui-review .ui-dialog-actions { margin-top: 0; }
 @media (max-width: 767px) {
@@ -467,9 +456,6 @@ span.ui-trace-name { color: var(--text); text-decoration: none; cursor: auto; }
 }
 .ui-skel-rows .ui-skel-lines { display: grid; gap: var(--s2); }
 .ui-skel-sq { height: var(--s4) !important; width: var(--s4); }
-.ui-skel-fields { display: grid; gap: var(--s6); max-width: calc(var(--s12) * 10); }
-.ui-skel-fields > div { display: grid; gap: var(--s2); }
-.ui-skel-control { height: var(--control-h) !important; border-radius: var(--radius) !important; }
 .ui-skel-text { display: grid; gap: var(--s2); padding: var(--s4); background: var(--surface); }
 .ui-progress { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); }
 .ui-progress-text { font-size: var(--fs-dense); line-height: var(--lh-dense); font-weight: var(--w-strong); font-variant-numeric: tabular-nums; }
@@ -478,13 +464,11 @@ span.ui-trace-name { color: var(--text); text-decoration: none; cursor: auto; }
 /* Dimmed without losing contrast: every colour in the old result drops to muted (5.8:1), nothing to opacity. */
 .ui-previous-body, .ui-previous-body * { color: var(--muted) !important; }
 .ui-previous-label { font-weight: var(--w-strong); }
-.ui-provenance { max-width: 80ch; }
 
 /* 15. Settings (S14) */
 .ui-settings { display: grid; gap: var(--s8); max-width: calc(var(--s12) * 12); }
 .ui-settings-group { display: grid; gap: var(--s4); min-width: 0; align-content: start; }
 .ui-settings-group + .ui-settings-group, .ui-settings > .ui-readonly + .ui-settings-group { padding-top: var(--s6); border-top: 1px solid var(--border); }
-.ui-settings > .ui-provenance { padding-top: var(--s4); border-top: 1px solid var(--border); }
 /* A setting that cannot be changed still shows its running value: normal text colour, and a dashed edge in the muted
    colour (3:1) instead of the faint border, so the value reads and the field still reads as not editable. */
 .ui-settings :is(.input, .select, .textarea):disabled { color: var(--text); border-style: dashed; border-color: var(--muted); }
@@ -537,10 +521,6 @@ span.ui-trace-name { color: var(--text); text-decoration: none; cursor: auto; }
 .ui-zones label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
 .ui-zones label:has(input:checked) { background: var(--select-tint); box-shadow: inset 2px 0 0 var(--text); font-weight: var(--w-strong); }
 .ui-zone-off { color: var(--muted); font-variant-numeric: tabular-nums; font-weight: var(--w-regular); }
-.ui-facts-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--s2) var(--s6); font-size: var(--fs-dense); line-height: var(--lh-dense); }
-.ui-facts-list dt { color: var(--muted); }
-.ui-facts-list dd { margin: 0; }
-@media (max-width: 480px) { .ui-facts-list { grid-template-columns: minmax(0, 1fr); gap: 0; } .ui-facts-list dd { margin-bottom: var(--s2); } }
 .ui-draftbar-open .ui-bad, .ui-draftbar-row .ui-draftbar-status { display: inline-flex; align-items: center; gap: var(--s1); }
 @media (max-width: 767px) { .ui-toolbar .ui-toolbar-gap { flex-basis: 100%; height: 0; } }
 
