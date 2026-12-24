@@ -55,6 +55,7 @@ func checkDigest(c Config) (errs error) {
 	database := c.ACARSProcessorSettings.Database
 	if !database.Enabled {
 		fail("Database must be Enabled, it is what is counted")
+		return errs
 	}
 	// A day more than is counted: a week over an autumn clock change is 169
 	// hours, and pruning goes by hours.

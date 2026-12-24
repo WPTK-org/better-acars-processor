@@ -41,11 +41,11 @@ func MariaDBDSN(dsn string) (string, error) { return mariaDBDSN(dsn, queryLimit)
 
 func mariaDBDSN(dsn string, limit time.Duration) (string, error) {
 	if dsn == "" {
-		return "", errors.New("mariadb specified but connection string is not set")
+		return "", errors.New("type mariadb or mysql needs ConnectionString: user:password@tcp(host:port)/database")
 	}
 	c := parseDSN(dsn)
 	if c == nil {
-		return "", errors.New("unable to parse the mariadb connection string, expected user:password@tcp(host:port)/database")
+		return "", errors.New("ConnectionString cannot be read, it must be user:password@tcp(host:port)/database")
 	}
 	c.ParseTime = true
 	// With it on, the server may answer a query by asking for any file the program

@@ -189,6 +189,7 @@ type DraftView struct {
 	Rev          string            `json:"rev"`
 	File         any               `json:"file"`
 	Effective    any               `json:"effective"`
+	Unexpanded   bool              `json:"unexpanded"`
 	YAML         ViewYAML          `json:"yaml"`
 	Steps        []config.StepView `json:"steps"`
 	SavedAt      time.Time         `json:"savedAt"`
@@ -225,6 +226,7 @@ func (h *Host) buildDraftView(running []byte) *DraftView {
 		Rev:          revOf(f.data),
 		File:         view.File,
 		Effective:    view.Effective,
+		Unexpanded:   view.Unexpanded,
 		YAML:         ViewYAML{Steps: view.Steps},
 		Steps:        f.table.Views(config.StepNodes(running), config.StepNodes(f.data)),
 		SavedAt:      f.savedAt.UTC(),

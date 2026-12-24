@@ -286,6 +286,7 @@ function drawBanner() {
   const states = labels.states || {};
   const lines = cfg.draft && cfg.draft.check && Array.isArray(cfg.draft.check.lines) ? cfg.draft.check.lines : [];
   const sayState = (state, kind, list) => notice({ kind, text: h("div", null, h("p", { class: "label" }, state.title), h("p", null, state.text), list.map((l) => h("p", { class: "ui-key" }, l))) });
+  if (c.unexpanded) nodes.push(sayState(states.unexpanded || {}, "critical", []));
   if (c.draftunparsed) nodes.push(sayState(states.draftunparsed || {}, "critical", lines));
   else if (c.checkfailed && lines.length) nodes.push(sayState(states.checkfailed || {}, "critical", lines));
   ui.banner.replaceChildren(...nodes);
@@ -597,7 +598,9 @@ function draw() {
   const parts = [];
   const device = themeChoice(labels);
   if (device) parts.push({ id: "device", title: W().device.title, el: group("device", W().device.title, device) });
-  const program = programGroups(model, programOptions());
+  // Of a file that no page can read there is nothing to show: a field would show its default as if it were set.
+  const { unexpanded } = conditions(store.getState(), cfg);
+  const program = programGroups(unexpanded ? { ...model, groups: [] } : model, programOptions());
   ui.groups = program.groups;
   parts.push(...program.groups);
   parts.push({ id: "start", title: W().start.title, el: startGroup(startRows(labels, status()), labels) });

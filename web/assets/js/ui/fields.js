@@ -75,6 +75,10 @@ function simpleField(f, o) {
   let demanded = false;
   const tracker = trackWrites(f, o.labels);
   let lines_ = { defaultEl: null, runningEl: null };
+  // What the file has in a switch or a number box that neither can show: a reference, or what the program cannot read.
+  // It is shown as written, and the control only after Replace, so a switch never says On or Off for it.
+  const unfit = f.control === "bool" ? f.value != null && f.value !== "" && typeof f.value !== "boolean" : f.control === "number" && isSecret(f.value);
+  let unfitEl = null;
   // A value that is none of the choices stands first, as it is written ("Choose one" for none), and cannot be chosen again:
   // the first real choice would look like one that was made.
   const choices = f.control !== "select" || f.options.some((x) => same(x.value, f.value)) ? f.options : [{ value: f.value, label: f.value === "" || f.value == null ? say(o.labels, "chooseOne") : showValue(f, f.value), none: true }, ...f.options];
@@ -85,7 +89,7 @@ function simpleField(f, o) {
   function showError(msg) {
     if (!errEl) {
       errEl = h("p", { class: "field-error", id: ids.err });
-      control.after(errEl);
+      (unfitEl || control).after(errEl);
     }
     errEl.replaceChildren(icon("alert"), msg);
     wrap.setAttribute("data-invalid", "");
@@ -133,9 +137,10 @@ function simpleField(f, o) {
   };
 
   function setControl(v) {
+    showControl();
     if (f.control === "bool") {
-      control.checked = !!v;
-      wordEl.textContent = v ? "On" : "Off";
+      control.checked = v === true;
+      wordEl.textContent = v === true ? "On" : "Off";
     } else if (f.control === "select") {
       const i = choices.findIndex((x) => same(x.value, v));
       if (i >= 0) control.selectedIndex = i;
@@ -178,17 +183,25 @@ function simpleField(f, o) {
 
   const common = { id, "aria-describedby": describe(false), disabled: disabled || null };
   let wordEl = null;
+  let body = null; // the control with what is on its line
+  const holder = unfit ? h("div") : null;
+  function showControl() {
+    if (!unfitEl) return;
+    unfitEl = null;
+    holder.replaceChildren(body);
+  }
   if (f.control === "bool") {
     const nameId = id + "-name";
-    wordEl = h("span", { class: "ui-switch-word", "aria-hidden": "true" }, f.value ? "On" : "Off");
+    wordEl = h("span", { class: "ui-switch-word", "aria-hidden": "true" }, f.value === true ? "On" : "Off");
     control = h("input", { type: "checkbox", role: "switch", "aria-labelledby": nameId, ...common });
-    control.checked = !!f.value;
+    control.checked = f.value === true;
     control.addEventListener("change", () => {
       wordEl.textContent = control.checked ? "On" : "Off";
       typed(control.checked);
     });
     wrap.classList.add("ui-field-switch");
-    wrap.append(h("label", { class: "switch ui-switch-row", for: id }, h("span", { class: "ui-switch-label", id: nameId }, f.label), h("span", { class: "ui-switch-ctl" }, control, wordEl)));
+    body = h("label", { class: "switch ui-switch-row", for: id }, h("span", { class: "ui-switch-label", id: nameId }, f.label), h("span", { class: "ui-switch-ctl" }, control, wordEl));
+    if (unfit) wrap.append(h("span", { class: "label" }, f.label));
   } else {
     if (f.control === "number") {
       control = h("input", { class: "input ui-input-num", type: "text", inputmode: "decimal", autocomplete: "off", spellcheck: "false", ...common });
@@ -215,7 +228,18 @@ function simpleField(f, o) {
     }
     wrap.append(h("label", { for: id }, f.label));
     if (wrap.secretState) wrap.append(wrap.secretState);
-    wrap.append(control);
+    body = control;
+  }
+  wrap.append(holder || body);
+  if (unfit) {
+    // A switch that is replaced is off, in the draft as well.
+    const replace = disabled ? null : h("button", { type: "button", class: "btn btn-quiet", onclick: () => {
+      setControl(f.control === "bool" ? false : "");
+      if (f.control === "bool") typed(false);
+      control.focus();
+    } }, say(o.labels, "replace"), vh(" " + f.label));
+    unfitEl = h("p", { class: "ui-secret-state" }, h("span", { class: "muted" }, say(o.labels, "stored") + " "), h("span", { class: isSecret(f.value) ? null : "ui-key" }, isSecret(f.value) ? say(o.labels, "set") : String(f.value)), replace);
+    holder.append(unfitEl);
   }
 
   // A secret is typed here and never shown. Stored: "Set" (or its reference), with Replace; none stored: the empty
@@ -317,7 +341,10 @@ function simpleField(f, o) {
 
   wrap.refreshNote = refreshNote;
   wrap.current = () => current;
-  wrap.focusControl = () => control && !control.hidden && control.focus();
+  wrap.focusControl = () => {
+    const at = unfitEl ? unfitEl.querySelector("button") : control;
+    if (at && !at.hidden) at.focus();
+  };
   // The page shows a change that is not in the draft (queued, refused, held) in the box again after it draws the step.
   if (f.control !== "secret") {
     wrap.preset = (v = f.default ?? (f.control === "list" ? [] : "")) => {

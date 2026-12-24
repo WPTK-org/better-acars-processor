@@ -1,7 +1,6 @@
 package config
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -13,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"gomodules.xyz/envsubst"
 	"gopkg.in/yaml.v3"
 )
 
@@ -29,17 +29,10 @@ var secretSet = map[string]any{"$secret": "set"}
 // of a file name is shown as written and does not come here.
 func secretOf(text string) map[string]any {
 	u, err := url.Parse(text)
-	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" {
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" || core.ShownHost(u) == "" {
 		return secretSet
 	}
-	// An '@' after the end of the authority sits in the path, query or fragment, and
-	// then u.Host is cut short inside what the person typed, whether or not a user
-	// part was taken before it.
-	_, rest, _ := strings.Cut(text, "://")
-	if end := strings.IndexAny(rest, "/?#"); end >= 0 && strings.Contains(rest[end:], "@") {
-		return secretSet
-	}
-	return map[string]any{"$secret": "set", "host": u.Scheme + "://" + u.Host}
+	return map[string]any{"$secret": "set", "host": u.Scheme + "://" + core.ShownHost(u)}
 }
 
 // isKeptValue tells whether a JSON value is a kept secret, with or without the
@@ -256,10 +249,14 @@ func maskComments(n *yaml.Node) {
 // shown as written and never expanded.
 func isReference(text string) bool { return strings.Contains(text, "${") }
 
+// oneReference is a text that is a reference and nothing else.
+var oneReference = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*\}$`)
+
 // keepsText tells whether a value is shown as written: a reference or the name
-// of a file.
-func keepsText(text string) bool {
-	return isReference(text) || strings.HasPrefix(text, secretFilePrefix)
+// of a file. In a secret setting a text with a reference in it is not: what is
+// round the reference, or its default, can be the secret.
+func keepsText(text string, secret bool) bool {
+	return strings.HasPrefix(text, secretFilePrefix) || isReference(text) && (!secret || oneReference.MatchString(text))
 }
 
 // plainTags are the tags of scalars with no local meaning.
@@ -318,10 +315,10 @@ func maskScalar(n *yaml.Node, t reflect.Type, secret bool) {
 	tag := n.ShortTag()
 	switch {
 	case tag == "!!null", keptTagged(n):
-	case keepsText(n.Value):
+	case keepsText(n.Value, secret):
 		n.Value = maskUserinfo(n.Value)
 	case secret && n.Value == "" && tag == "!!str":
-	case !secret && t != nil && plainTags[tag] && plainKind(t, tag):
+	case !secret && t != nil && plainTags[tag] && holds(n, t):
 		if t.Kind() == reflect.String {
 			n.Value = maskUserinfo(n.Value)
 		}
@@ -332,20 +329,12 @@ func maskScalar(n *yaml.Node, t reflect.Type, secret bool) {
 
 func keptTagged(n *yaml.Node) bool { return n.Tag == keptTag }
 
-// plainKind tells whether a scalar with this tag can be what a setting of type
-// t holds, which holds nothing secret unless it is text.
-func plainKind(t reflect.Type, tag string) bool {
-	switch t.Kind() {
-	case reflect.String:
-		return true
-	case reflect.Bool:
-		return tag == "!!bool"
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return tag == "!!int"
-	case reflect.Float32, reflect.Float64:
-		return tag == "!!int" || tag == "!!float"
-	}
-	return false
+// holds tells whether a setting of type t can hold the scalar n, which then
+// holds nothing secret unless it is text.
+func holds(n *yaml.Node, t reflect.Type) bool {
+	read := *n
+	fits, _ := readScalar(&read, t)
+	return fits
 }
 
 // jsonOf is the JSON value of a tree that maskTree has been through and that has
@@ -381,14 +370,14 @@ func jsonOf(n, unmasked *yaml.Node, marks map[*yaml.Node]bool) any {
 		var value any
 		switch {
 		case keptTagged(n):
-			if marks[n] && unmasked != nil && unmasked.Kind == yaml.ScalarNode && unmasked.Tag != keptTag && !keepsText(unmasked.Value) {
+			if marks[n] && unmasked != nil && unmasked.Kind == yaml.ScalarNode && unmasked.Tag != keptTag {
 				return secretOf(unmasked.Value)
 			}
 			return secretSet
 		case n.ShortTag() == "!!null":
 			return nil
 		case n.ShortTag() == "!!str":
-			return n.Value
+			return shownText(n.Value)
 		case n.Decode(&value) != nil:
 			return n.Value
 		}
@@ -408,6 +397,9 @@ type FileView struct {
 	// when the file cannot be decoded into the config or expands past the node
 	// budget.
 	Effective any
+	// Unexpanded says that the file is YAML only with its variables filled in, so
+	// that File and Steps are empty though the program runs it.
+	Unexpanded bool
 }
 
 // treeBudget is the most nodes a config may expand to, as for the key check.
@@ -430,11 +422,24 @@ func expandedRoot(data []byte, comments bool) *yaml.Node {
 	return root
 }
 
+// needsVariables tells whether data, which is not YAML, is YAML once its variables
+// are filled in, as the loader does first.
+func needsVariables(data []byte) bool {
+	text, err := envsubst.EvalEnv(string(data))
+	if err != nil || text == string(data) {
+		return false
+	}
+	_, _, err = parseDocument([]byte(text))
+	return err == nil
+}
+
 // View builds what a page is shown of the config in data. Nothing in it holds a
 // secret, the text of a reference or the content of a file. No secret file is read.
 func View(data []byte, dir string) (view FileView) {
 	view.File, view.Steps = map[string]any{}, []string{}
 	if _, _, err := parseDocument(data); err != nil {
+		view.Unexpanded = needsVariables(data)
+		view.Effective = effectiveView(data, dir)
 		return view
 	}
 	marks := map[*yaml.Node]bool{}
@@ -445,8 +450,10 @@ func View(data []byte, dir string) (view FileView) {
 		view.Effective = effectiveView(data, dir)
 		return view
 	}
-	view.File = jsonOf(root, expandedRoot(data, false), marks)
+	// The YAML is as written, the values are as the loader reads them.
 	view.Steps = stepTexts(root)
+	readAsSettings(root)
+	view.File = jsonOf(root, expandedRoot(data, false), marks)
 	view.Effective = effectiveView(data, dir)
 	return view
 }
@@ -471,7 +478,7 @@ func MaskedText(data []byte) string {
 	if root == nil {
 		return ""
 	}
-	text, err := yaml.Marshal(root)
+	text, err := encode(root, 4)
 	if err != nil {
 		return ""
 	}
@@ -481,23 +488,12 @@ func MaskedText(data []byte) string {
 // stepTexts is the YAML of each step of a masked tree.
 func stepTexts(root *yaml.Node) []string {
 	steps := []string{}
-	for _, step := range stepNodes(root) {
+	for _, step := range stepsOf(root) {
 		// A step that cannot be written still has its place, so ids stay in line.
-		text, _ := yaml.Marshal(step)
+		text, _ := encode(step, 4)
 		steps = append(steps, string(text))
 	}
 	return steps
-}
-
-// stepNodes are the steps of a tree.
-func stepNodes(root *yaml.Node) []*yaml.Node {
-	if root.Kind != yaml.MappingNode {
-		return nil
-	}
-	if steps := child(root, "Steps"); steps != nil && steps.Kind == yaml.SequenceNode {
-		return steps.Content
-	}
-	return nil
 }
 
 // child is the value of key in a mapping, written in the case of a setting or
@@ -534,14 +530,13 @@ func viewParse(data []byte, dir string) (Loaded, []string, error) {
 func effectiveView(data []byte, dir string) any {
 	loaded, _, err := viewParse(data, dir)
 	var undecoded undecodedError
-	var wrongType *json.UnmarshalTypeError
-	if errors.As(err, &undecoded) || errors.As(err, &wrongType) && wrongType.Type == reflect.TypeFor[Config]() {
+	if errors.As(err, &undecoded) {
 		return nil
 	}
 	root := expandedRoot(data, false)
 	if root == nil {
 		// Nothing in the file to tell a value from what a variable brought in.
-		if document, _, err := parseDocument(data); err != nil || len(document.Content) != 0 {
+		if document, _, err := parseDocument(data); err == nil && len(document.Content) != 0 {
 			return nil
 		}
 	}
@@ -628,8 +623,17 @@ func clearUnnamed(v reflect.Value, source *yaml.Node, where string) {
 // def holds (invalid where there is none): that reveals nothing from the
 // environment.
 func effectiveOf(v, def reflect.Value, source *yaml.Node, where string, secret, address, hidden, expands bool) any {
-	if source != nil && source.Kind == yaml.ScalarNode && keepsText(source.Value) {
-		return maskUserinfo(source.Value)
+	if source != nil && source.Kind == yaml.ScalarNode {
+		switch {
+		case keepsText(source.Value, secret):
+			return maskUserinfo(source.Value)
+		case secret && isReference(source.Value):
+			// What a variable brought into the text is not told: the file's text is judged.
+			if address {
+				return secretOf(source.Value)
+			}
+			return secretSet
+		}
 	}
 	switch v.Kind() {
 	case reflect.Pointer, reflect.Interface:
@@ -817,10 +821,12 @@ func Changes(running, draft []byte, table *StepTable) []Change {
 	if b == nil {
 		b = &yaml.Node{Kind: yaml.MappingNode}
 	}
+	readAsSettings(a)
+	readAsSettings(b)
 	// The steps are compared by what the table says they are.
 	d.mapping(a, b, nil, nil, func(key string) bool { return table != nil && strings.EqualFold(key, "Steps") })
 	if table != nil {
-		d.steps(stepNodes(a), stepNodes(b), table)
+		d.steps(stepsOf(a), stepsOf(b), table)
 	}
 	return d.out
 }

@@ -1,7 +1,6 @@
 package config
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -127,6 +126,10 @@ func Commit(loaded Loaded) {
 	core.ConfigureLogging()
 }
 
+// valueInError is a value of the config in an error of the decoder, which quotes
+// one whose tag does not fit it.
+var valueInError = regexp.MustCompile("(?s)`.*`")
+
 // undecodedError is a Parse error that came before the config was read into
 // its settings, so the Loaded holds none of them.
 type undecodedError struct{ error }
@@ -152,21 +155,21 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 	}
 	envEvalYaml, err := expand(string(data))
 	if err != nil {
-		return loaded, warnings, undecodedError{fmt.Errorf("unable to replace environment variables: %w", err)}
+		return loaded, warnings, undecodedError{fmt.Errorf("unable to replace environment variables: %w", referenceError(string(data), err))}
 	}
 
+	// A value of the wrong kind is reported and left unset, and the rest is still
+	// read, so the checks below can run.
 	decode, keyWarnings, keyErr := CheckKeys([]byte(envEvalYaml))
 	warnings = append(warnings, keyWarnings...)
-
-	// Marshal the YAML config into the config struct. A value of the wrong type
-	// is left unset and the rest is still read, so the checks below can run.
-	var wrongType *json.UnmarshalTypeError
-	decodeErr := yaml.Unmarshal(decode, cfg)
-	if decodeErr != nil {
-		decodeErr = fmt.Errorf("unable to read %s: %w", name, decodeErr)
-		if !errors.As(decodeErr, &wrongType) {
-			return loaded, warnings, undecodedError{errors.Join(keyErr, decodeErr)}
+	var undecoded undecodedError
+	if !errors.As(keyErr, &undecoded) {
+		if err := yaml.Unmarshal(decode, cfg); err != nil {
+			undecoded = undecodedError{errors.Join(keyErr, errors.New(valueInError.ReplaceAllString(err.Error(), "a value")))}
 		}
+	}
+	if undecoded.error != nil {
+		return loaded, warnings, undecodedError{fmt.Errorf("unable to read %s: %w", name, undecoded.error)}
 	}
 
 	renamed, renameErr := renameOldOptions(cfg)
@@ -184,7 +187,12 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 		invalid = fmt.Errorf("bad option in %s:\n%w", name, invalid)
 	}
 	ApplyDefaults(cfg)
-	warnings = append(warnings, StepWarnings(*cfg)...)
+	// With a value left out, what the config lacks cannot be told. With the
+	// environment hidden, a number from a variable is always left out.
+	var wrong *wrongKind
+	if opts.HideEnvironment || !errors.As(keyErr, &wrong) {
+		warnings = append(warnings, StepWarnings(*cfg)...)
+	}
 
 	for i := range cfg.Steps {
 		cfg.Steps[i].Filter.InitMemory()
@@ -194,7 +202,35 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 	if err := compileRegexes(*cfg, loaded.Regexes); err != nil {
 		invalid = errors.Join(invalid, fmt.Errorf("bad regex or expression in %s:\n%w", name, err))
 	}
-	return loaded, warnings, errors.Join(decodeErr, invalid)
+	return loaded, warnings, invalid
+}
+
+// referenceError is err, what the substitution says of text, with the line of the
+// ${ it cannot read. What follows the ${ is not repeated: it can be of a password.
+func referenceError(text string, err error) error {
+	for at := 0; at < len(text); {
+		switch {
+		case strings.HasPrefix(text[at:], "$$"):
+			at += 2
+		case strings.HasPrefix(text[at:], "${"):
+			// The reference ends at the first } that makes it whole: its default can hold
+			// another one.
+			end := at
+			for whole := false; !whole; {
+				next := strings.IndexByte(text[end:], '}')
+				if next < 0 {
+					return fmt.Errorf("line %d: a ${ is not followed by the name of a variable and a }: write ${NAME}, or $${ for a ${ that is text, also in a comment", 1+strings.Count(text[:at], "\n"))
+				}
+				end += next + 1
+				_, bad := envsubst.Parse(text[at:end])
+				whole = bad == nil
+			}
+			at = end
+		default:
+			at++
+		}
+	}
+	return err
 }
 
 // namedVariable is what a variable stands for when the environment is hidden:
@@ -302,7 +338,7 @@ func CheckSettings(s core.ACARSProcessorSettings) (errs error) {
 		name       string
 		value, max int
 	}{
-		{"MessageQueueSize", s.MessageQueueSize, math.MaxInt32},
+		{"MessageQueueSize", s.MessageQueueSize, 1_000_000},
 		{"Database.RetentionDays", s.Database.RetentionDays, math.MaxInt32},
 		{"Recording.KeepMegabytes", s.Recording.KeepMegabytes, 2000},
 		{"ProfilingPort", s.ProfilingPort, 65535}, //nolint:staticcheck // the deprecated key is still range-checked
@@ -310,7 +346,7 @@ func CheckSettings(s core.ACARSProcessorSettings) (errs error) {
 		{"LLM.DailyRequestLimit", orZero(s.LLM.DailyRequestLimit), math.MaxInt32},
 		{"LLM.DailyTokenLimit", orZero(s.LLM.DailyTokenLimit), math.MaxInt32},
 		{"ACARSHub.Intake.WaitForLongestSeconds", s.ACARSHub.Intake.WaitForLongestSeconds, 60},
-		{"ACARSHub.MaxConcurrentRequests", s.ACARSHub.MaxConcurrentRequests, math.MaxInt32},
+		{"ACARSHub.MaxConcurrentRequests", s.ACARSHub.MaxConcurrentRequests, 1000},
 		{"ACARSHub.ACARS.Port", s.ACARSHub.ACARS.Port, 65535},
 		{"ACARSHub.VDLM2.Port", s.ACARSHub.VDLM2.Port, 65535},
 	} {
