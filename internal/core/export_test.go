@@ -17,6 +17,12 @@ func SetRestrictFile(f func(string) error) (restore func()) {
 	return func() { restrictFile = old }
 }
 
+// TemplatesKept is how many parsed templates are kept.
+func TemplatesKept() (n int) {
+	usedTemplates.Range(func(any, any) bool { n++; return true })
+	return n
+}
+
 // ErrNoPermissions is what a file system without permissions answers.
 var ErrNoPermissions = errNoPermissions
 

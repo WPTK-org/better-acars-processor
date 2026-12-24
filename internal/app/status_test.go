@@ -258,10 +258,10 @@ func TestStartOnlyList(t *testing.T) {
 		t.Fatalf("no %s in %v", key, list)
 		return app.StartOnlySetting{}
 	}
-	defer func(listen string, port int, logFile string, dry bool, path string) {
+	defer func(listen, port, logFile string, dry bool, path string) {
 		app.ListenFlag, app.ProfilePortFlag, app.LogFilePath, core.DryRun, core.ConfigFilePath = listen, port, logFile, dry, path
 	}(app.ListenFlag, app.ProfilePortFlag, app.LogFilePath, core.DryRun, core.ConfigFilePath)
-	app.ListenFlag, app.ProfilePortFlag, app.LogFilePath, core.DryRun = "", 0, "", false
+	app.ListenFlag, app.ProfilePortFlag, app.LogFilePath, core.DryRun = "", "", "", false
 	core.ConfigFilePath = "/etc/bap/config.yaml"
 	t.Setenv(app.ListenEnv, "")
 	t.Setenv(app.ProfilePortEnv, "")
@@ -307,7 +307,7 @@ func TestStartOnlyList(t *testing.T) {
 	if got := setting(by(), "-c").SetBy; got != "environment" {
 		t.Errorf("-c from the variable: %q", got)
 	}
-	app.ListenFlag, app.ProfilePortFlag, app.LogFilePath, core.DryRun = "127.0.0.1:1", 6060, "/var/log/bap.log", true
+	app.ListenFlag, app.ProfilePortFlag, app.LogFilePath, core.DryRun = "127.0.0.1:1", "6060", "/var/log/bap.log", true
 	// -c is a flag of main, so this test has one of its own.
 	flags := flag.NewFlagSet("test", flag.ContinueOnError)
 	flags.String("c", "", "the config")
@@ -327,6 +327,11 @@ func TestStartOnlyList(t *testing.T) {
 		if got := setting(by(), key); got.SetBy != want {
 			t.Errorf("%s set by %q, want %q", key, got.SetBy, want)
 		}
+	}
+	// Off by the flag, with a port in the variable and in the file.
+	app.ProfilePortFlag, opts.ProfilePort = "0", 0
+	if got := setting(by(), "-profile-port"); got.SetBy != "flag" || got.Value != "off" {
+		t.Errorf("-profile-port 0: %+v", got)
 	}
 	if got := setting(by(), "-i").Value; got != "on" {
 		t.Errorf("-i is %q", got)

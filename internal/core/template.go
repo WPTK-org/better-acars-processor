@@ -146,31 +146,30 @@ func receivedAt(unixMilli int64) string {
 
 type templateKey struct{ name, text string }
 
-// Parsed templates, so that each is parsed once. Loading the config parses
-// them all.
-var parsedTemplates sync.Map
+// The templates that RenderTemplate has filled, so that each is parsed once.
+var usedTemplates sync.Map
+
+// ForgetTemplates drops them: another config is there, which may have others.
+func ForgetTemplates() { usedTemplates.Clear() }
 
 func ParseTemplate(name, text string) (*template.Template, error) {
-	key := templateKey{name, text}
-	if parsed, ok := parsedTemplates.Load(key); ok {
-		return parsed.(*template.Template), nil
-	}
-	parsed, err := template.New(name).Funcs(templateFuncs).Parse(text)
-	if err != nil {
-		return nil, err
-	}
-	parsedTemplates.Store(key, parsed)
-	return parsed, nil
+	return template.New(name).Funcs(templateFuncs).Parse(text)
 }
 
 // RenderTemplate fills a receiver's template with a message.
 func RenderTemplate(name, text string, data any) (string, error) {
-	parsed, err := ParseTemplate(name, text)
-	if err != nil {
-		return "", err
+	key := templateKey{name, text}
+	used, ok := usedTemplates.Load(key)
+	if !ok {
+		parsed, err := ParseTemplate(name, text)
+		if err != nil {
+			return "", err
+		}
+		used = parsed
+		usedTemplates.Store(key, parsed)
 	}
 	var out strings.Builder
-	if err := parsed.Execute(&out, data); err != nil {
+	if err := used.(*template.Template).Execute(&out, data); err != nil {
 		return "", err
 	}
 	return out.String(), nil

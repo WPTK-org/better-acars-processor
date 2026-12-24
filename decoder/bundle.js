@@ -4846,6 +4846,7 @@
       });
     }
     static remainingFuel(decodeResult, value) {
+      if (isNaN(value)) return;
       decodeResult.raw.fuel_remaining = value;
       decodeResult.formatted.items.push({
         type: "fuel_remaining",
@@ -5311,7 +5312,7 @@
       });
     }
     static day(decodeResult, day) {
-      if (isNaN(day)) {
+      if (!(day > 0)) {
         return;
       }
       decodeResult.raw.day = day;
@@ -5323,7 +5324,7 @@
       });
     }
     static month(decodeResult, month) {
-      if (isNaN(month)) {
+      if (!(month > 0)) {
         return;
       }
       decodeResult.raw.month = month;
@@ -20764,7 +20765,7 @@
         DateTimeUtils.convertHHMMSSToTod(data[6])
       );
       ResultFormatter.eta(result, DateTimeUtils.convertHHMMSSToTod(data[7]));
-      const fuel = Number(data[8]);
+      const fuel = data[8].trim() === "" ? NaN : Number(data[8]);
       if (!isNaN(fuel)) {
         ResultFormatter.remainingFuel(result, fuel);
       }

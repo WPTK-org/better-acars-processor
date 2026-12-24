@@ -17,6 +17,8 @@ func TestSecretsFromFiles(t *testing.T) {
 	for name, contents := range map[string]string{
 		"hook": "http://example.invalid/hook\n",
 		"key":  "  made-up-key\r\n",
+		// As PowerShell 5.1 writes a file, with a byte order mark in front.
+		"marked": "\ufeffmade-up-mark\r\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0o600); err != nil {
 			t.Fatal(err)
@@ -33,7 +35,7 @@ Steps:
   - Send:
       Discord: {URL: "file:`+filepath.ToSlash(filepath.Join(dir, "hook"))+`"}
       NewRelic: {APIKey: "file:key"}
-      Webhook: {URL: "http://example.invalid/", Headers: [{Name: a, Value: "file:key"}], PayloadGoTemplate: "file:key"}
+      Webhook: {URL: "http://example.invalid/", Headers: [{Name: a, Value: "file:key"}, {Name: b, Value: "file:marked"}], PayloadGoTemplate: "file:key"}
 `), 0o600)
 	if err != nil {
 		t.Fatal(err)
@@ -44,6 +46,9 @@ Steps:
 	send := config.Active.Steps[0].Send
 	if send.Discord.URL != "http://example.invalid/hook" || send.NewRelic.APIKey != "made-up-key" || send.Webhook.Headers[0].Value != "made-up-key" {
 		t.Errorf("got %q, %q, %q", send.Discord.URL, send.NewRelic.APIKey, send.Webhook.Headers[0].Value)
+	}
+	if got := send.Webhook.Headers[1].Value; got != "made-up-mark" {
+		t.Errorf("a file with a byte order mark is read as %q", got)
 	}
 	// Only secrets are read from files.
 	if got := send.Webhook.PayloadGoTemplate; got != "file:key" {

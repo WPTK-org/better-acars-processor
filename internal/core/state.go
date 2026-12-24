@@ -1,11 +1,7 @@
 package core
 
 import (
-	"fmt"
 	"io"
-	"maps"
-	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -81,35 +77,37 @@ func (s *Store) CloseDropped() (dropped int) {
 			h.Halt()
 		}
 	}
-	closing := map[any]string{}
-	closed := make(chan any, len(kept))
-	for key, value := range kept {
+	var closing sync.WaitGroup
+	for _, value := range kept {
 		if c, ok := value.(io.Closer); ok {
-			closing[key] = fmt.Sprintf("%T", value)
-			go func() {
-				closeKept(c)
-				closed <- key
-			}()
+			closing.Go(func() { closeKept(c) })
 		}
 	}
-	// One that hangs, such as a file on a share that is gone, is left behind: a
-	// stop or an Apply must not wait for it for ever.
-	for grace := time.After(CancelGrace); len(closing) > 0; {
-		select {
-		case key := <-closed:
-			delete(closing, key)
-		case <-grace:
-			names := slices.Sorted(maps.Values(closing))
-			log.Error(Attention("stopping: left behind after %s, as it did not close: %s", CancelGrace, strings.Join(names, ", ")))
-			clear(closing)
-		}
-	}
+	closing.Wait()
 	HTTPClient.CloseIdleConnections()
 	return int(lost.Load())
 }
 
+// slowCloser is what is kept and may need longer than CancelGrace to close.
+type slowCloser interface{ CloseLimit() time.Duration }
+
+// closeKept closes c. One that hangs, such as a file on a share that is gone, is left
+// behind: a stop or an Apply must not wait for it for ever.
 func closeKept(c io.Closer) {
-	if err := c.Close(); err != nil {
-		log.Warn(Attention("stopping: %v", err))
+	limit := CancelGrace
+	if slow, ok := c.(slowCloser); ok {
+		limit = slow.CloseLimit()
+	}
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		if err := c.Close(); err != nil {
+			log.Warn(Attention("stopping: %v", err))
+		}
+	}()
+	select {
+	case <-closed:
+	case <-time.After(limit):
+		log.Error(Attention("stopping: left behind after %s, as it did not close: %T", limit, c))
 	}
 }
