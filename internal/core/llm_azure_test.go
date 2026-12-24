@@ -43,6 +43,8 @@ type entra struct {
 	asked []url.Values
 	// Answers in place of a token.
 	refuse func(w http.ResponseWriter)
+	// How long a token is good for.
+	life time.Duration
 }
 
 type toEntra struct{ address *url.URL }
@@ -61,7 +63,7 @@ func (r toEntra) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func newEntra(t *testing.T) *entra {
 	t.Helper()
-	f := &entra{FakeServer: testutil.NewFakeServer(t)}
+	f := &entra{FakeServer: testutil.NewFakeServer(t), life: time.Hour}
 	f.Respond = func(w http.ResponseWriter, r *http.Request) {
 		host := r.Header.Get("X-Asked-Host")
 		base := "https://" + host + "/" + tenant
@@ -92,8 +94,8 @@ func newEntra(t *testing.T) *entra {
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"access_token": "made-up-token", "token_type": "Bearer", "expires_in": 3600,
-				"expires_on": strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10), "resource": "https://ai.azure.com",
+				"access_token": "made-up-token", "token_type": "Bearer", "expires_in": int(f.life.Seconds()),
+				"expires_on": strconv.FormatInt(time.Now().Add(f.life).Unix(), 10), "resource": "https://ai.azure.com",
 			})
 		}
 	}
@@ -315,10 +317,16 @@ func noPlatform(t *testing.T) {
 	}
 }
 
+// Microsoft's library keeps the tokens of managed identities for the whole
+// process, by identity. A test that wants to see the request for one uses an
+// identity of its own, or, where there is none to name, a token that is so near its
+// end that no later test is given it.
+
 // IMDS, the virtual machine's own endpoint.
 func TestAzureManagedIdentityIMDS(t *testing.T) {
 	noPlatform(t)
 	f := newEntra(t)
+	f.life = time.Minute
 	sent, err := azureModel(t, core.LLMEndpoint{Auth: "azure-managed-identity"})
 	if err != nil || sent != "Bearer made-up-token" {
 		t.Fatal(sent, err)
@@ -346,9 +354,10 @@ func TestAzureManagedIdentityAppService(t *testing.T) {
 	t.Setenv("HTTP_PROXY", "http://192.0.2.1:1")
 	core.SetDialRules(core.ACARSProcessorSettings{BlockPrivateAddresses: true})
 	t.Cleanup(func() { core.SetDialRules(core.ACARSProcessorSettings{}) })
-	for _, tc := range []struct{ client, resource, key, value string }{
-		{"made-up-client", "", "client_id", "made-up-client"},
-		{"", "/subscriptions/x/identity", "mi_res_id", "/subscriptions/x/identity"},
+	client, resource := "made-up-"+rand.Text(), "/subscriptions/x/"+rand.Text()
+	for i, tc := range []struct{ client, resource, key, value string }{
+		{client, "", "client_id", client},
+		{"", resource, "mi_res_id", resource},
 	} {
 		e := core.LLMEndpoint{Auth: "azure-managed-identity", Azure: core.LLMAzure{
 			ClientID: tc.client, ManagedIdentityResourceID: tc.resource,
@@ -358,7 +367,10 @@ func TestAzureManagedIdentityAppService(t *testing.T) {
 			t.Fatal(sent, err)
 		}
 		all := f.All()
-		query, _ := url.ParseQuery(all[len(all)-1].Query)
+		if len(all) != i+1 {
+			t.Fatalf("%d requests for a token, want %d", len(all), i+1)
+		}
+		query, _ := url.ParseQuery(all[i].Query)
 		if query.Get(tc.key) != tc.value {
 			t.Error(query)
 		}
