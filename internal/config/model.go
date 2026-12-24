@@ -519,9 +519,9 @@ func child(n *yaml.Node, key string) *yaml.Node {
 }
 
 // viewParse is the one reading the effective view is built from: the config as
-// the program loads it, with no secret file opened.
-func viewParse(data []byte, dir string) (Loaded, []string, error) {
-	return Parse(data, dir, Options{Sandbox: true})
+// the program loads it, with no secret file opened. own is as in Options.
+func viewParse(data []byte, dir string, own *ownFiles) (Loaded, []string, error) {
+	return Parse(data, dir, Options{Sandbox: true, own: own})
 }
 
 // effectiveView loads data as the program does, and returns every setting it
@@ -532,7 +532,7 @@ func viewParse(data []byte, dir string) (Loaded, []string, error) {
 // the file cannot be decoded into the config (not a mapping, say) or expands
 // past the node budget.
 func effectiveView(data []byte, dir string) any {
-	loaded, _, err := viewParse(data, dir)
+	loaded, _, err := viewParse(data, dir, nil)
 	var undecoded undecodedError
 	if errors.As(err, &undecoded) {
 		return nil

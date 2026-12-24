@@ -150,7 +150,7 @@ func TestURIFileIsTheFileTheProgramOpens(t *testing.T) {
 			named := uriFile(value)
 			var places []string
 			if plainLocalPath(named) {
-				places = placesOf(work, named)
+				places = ownFilesOf(work).placesOf(work, named)
 			}
 			t.Logf("%q: opens %v (error %v); uriFile says %q, which is %v", value, relativeTo(work, other, made), openErr, named, relativeTo(work, other, places))
 			own := ownFilesOf(work)
