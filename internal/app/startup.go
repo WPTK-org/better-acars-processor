@@ -37,8 +37,8 @@ var DefaultListen = "127.0.0.1:15580"
 var (
 	// ListenFlag is -listen.
 	ListenFlag string
-	// ProfilePortFlag is -profile-port.
-	ProfilePortFlag int
+	// ProfilePortFlag is -profile-port, a text so that 0 is not the same as no flag.
+	ProfilePortFlag string
 )
 
 // ResolveListen is the address of the web server, or ListenOff: the first of
@@ -64,22 +64,16 @@ func ResolveListen(flagValue, envValue, fileValue string) (string, error) {
 }
 
 // ResolveProfilePort is the port of the profiler, 0 for off: the first of the
-// flag, the variable and the file's ProfilingPort that is not 0. asked is true
+// flag, the variable and the file's ProfilingPort that is set. asked is true
 // when the flag or the variable gave it: only they may stop the start over it.
-func ResolveProfilePort(flagValue int, envValue string, fileValue int) (port int, asked bool, err error) {
-	if flagValue < 0 || flagValue > 65535 {
-		return 0, false, fmt.Errorf("-profile-port %d is not from 0 to 65535", flagValue)
-	}
-	if flagValue != 0 {
-		return flagValue, true, nil
-	}
-	if envValue = strings.TrimSpace(envValue); envValue != "" {
-		port, err := strconv.Atoi(envValue)
-		if err != nil || port < 0 || port > 65535 {
-			return 0, false, errors.New(ProfilePortEnv + " is not a port from 0 to 65535")
-		}
-		if port != 0 {
-			return port, true, nil
+func ResolveProfilePort(flagValue, envValue string, fileValue int) (port int, asked bool, err error) {
+	for _, given := range []struct{ name, value string }{{"-profile-port", flagValue}, {ProfilePortEnv, envValue}} {
+		if value := strings.TrimSpace(given.value); value != "" {
+			port, err := strconv.ParseUint(value, 10, 16)
+			if err != nil {
+				return 0, false, errors.New(given.name + " is not a port from 0 to 65535")
+			}
+			return int(port), true, nil
 		}
 	}
 	return fileValue, false, nil

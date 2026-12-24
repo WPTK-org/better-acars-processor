@@ -52,7 +52,7 @@ func main() {
 	flag.StringVar(&replayFile, "replay", "", "Run saved JSON lines from this file (- for STDIN) through the config without sending or looking up anything, print totals and exit. With -dry-run, an LLM is asked and its answers printed.")
 	flag.BoolVar(&core.DryRun, "dry-run", false, "Receive and process as usual, but log what would be sent instead of sending it. Uses a database in memory.")
 	flag.StringVar(&app.ListenFlag, "listen", "", "Where the web server listens, HOST:PORT, or off to turn it off. Without it, $"+app.ListenEnv+", or else "+app.DefaultListen+". Set at start: Apply does not change it.")
-	flag.IntVar(&app.ProfilePortFlag, "profile-port", 0, "Debugging only: serve the Go profiler on this port, to this machine only. Without it, $"+app.ProfilePortEnv+". 0 is off.")
+	flag.StringVar(&app.ProfilePortFlag, "profile-port", "", "Debugging only: serve the Go profiler on this port, to this machine only. Without it, $"+app.ProfilePortEnv+". 0 is off, also when the variable or the file sets a port.")
 	flag.BoolVar(&askHealth, "healthcheck", false, "Ask the running program's /healthz at the address -listen, $"+app.ListenEnv+" or the default gives, then exit: 1 if it is unhealthy. 0 when the server is off. A container's HEALTHCHECK does not see the flags the program was started with, only $"+app.ListenEnv+".")
 	flag.BoolVar(&resetPassword, "reset-password", false, "Remove the web interface's password from auth.json beside the config, then exit. The program must be stopped. The next start prints a setup code.")
 	flag.BoolVar(&showVersion, "version", false, "Print version, commit and build date, then exit.")

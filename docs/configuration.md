@@ -278,7 +278,7 @@ The config file is the one `-c` names, or else `$ACARS_PROCESSOR_CONFIG`, or els
 | `-log FILE` | Write the log to this file instead of standard error |
 | `-healthcheck` | Ask the running program's `/healthz`; exits 1 if unhealthy |
 | `-listen ADDRESS` | Where the web server listens, `HOST:PORT`, or `off`. Without it, `$ACARS_PROCESSOR_LISTEN`, or else `127.0.0.1:15580`. Set at start |
-| `-profile-port PORT` | Debugging only: serve the Go profiler on this port, on `127.0.0.1`. Also `$ACARS_PROCESSOR_PROFILE_PORT`. A port that cannot be bound stops the start |
+| `-profile-port PORT` | Debugging only: serve the Go profiler on this port, on `127.0.0.1`. Also `$ACARS_PROCESSOR_PROFILE_PORT`. `0` is off, also when the variable or the file sets a port. A port that cannot be bound stops the start |
 | `-reset-password` | Remove the interface's password from `auth.json`, then exit. The program must be stopped. The next start logs a setup code |
 | `-s` | Regenerate `schema.json` and the other generated files, from the source folder. With `-check`, only compare them |
 | `-version` | Print the version |
