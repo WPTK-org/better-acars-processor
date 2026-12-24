@@ -105,7 +105,7 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		claims := map[string]any{
 			"iss": f.URL, "aud": "oaiapp_made-up", "sub": "person-1", "email": "a@example.com",
-			"exp": 4102444800, "nonce": f.nonce,
+			"exp": int64(4102444800), "nonce": f.nonce,
 		}
 		if f.claims != nil {
 			f.claims(claims)
