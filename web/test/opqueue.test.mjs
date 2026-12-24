@@ -1566,6 +1566,26 @@ test("a change that is not a setting's is told as waiting too, with its step", a
   assert.equal(await w.settle(), false);
 });
 
+for (const [what, answers, then] of [
+  ["the program refuses", [new ApiError(422, "op", "That cannot be done.", { index: 0 })], () => {}],
+  ["the program cannot take", [], (state) => (state.readonly = "the file is read-only")],
+]) {
+  test(`a change of the step list that ${what} leaves 'Apply again' for the one that waits`, async () => {
+    const move = { op: "moveStep", from: 1, to: 0 };
+    const { w, calls, state } = rig(["s1", "s2"], [conflict(), ...answers]);
+    await w.run([move], { step: "s2" });
+    then(state);
+    await w.run([{ op: "insertStep", index: 0, step: {} }]);
+    assert.deepEqual(w.waiting, [{ op: move, step: "s2" }]);
+    assert.notEqual(w.failure.text, "Apply again.", "the notice is about the newer change");
+    assert.equal(w.failure.reapply, true);
+    state.readonly = "";
+    assert.equal(await w.reapply(), true);
+    assert.deepEqual(calls.at(-1).ops, [move]);
+    assert.equal(await w.settle(), true);
+  });
+}
+
 test("the changes of a step that are not in the draft are listed in the order they were made, taken-out ones and rows too", async () => {
   const zones = ["Steps", 0, "Filter", "Zones"];
   const { w } = rig(["s1"], [conflict()]);

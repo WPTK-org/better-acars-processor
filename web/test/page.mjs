@@ -120,6 +120,10 @@ export function program(file, over = {}) {
           f.Steps[o.index] = JSON.parse(o.yaml);
           continue;
         }
+        if (o.op === "moveStep") {
+          f.Steps.splice(o.to, 0, ...f.Steps.splice(o.from, 1));
+          continue;
+        }
         if (o.op.endsWith("Item")) {
           const list = o.path.reduce((at, k) => (at[k] ??= []), f);
           if (o.op === "insertItem") list.splice(o.index, 0, o.value);

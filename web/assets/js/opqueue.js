@@ -154,7 +154,7 @@ export function createWriter(d) {
   let flying = []; // the entries of the request that is on its way: not in the draft until its answer is in
   let handed = []; // batches taken from the queue whose request has not begun: behind another request, about to start, or behind the password dialog
   let refused = []; // entries that did not go out and can go out again
-  let failure = null; // { title?, text, reapply? }
+  let failure = null; // { title?, text, base?, reapply }
   // step id ("" for none) -> { step, entries: Map(key -> entry), needed: Map(key -> path inside the step), asks: Set(the keys of
   // the entries that cannot go out without the secret) }
   const holds = new Map();
@@ -179,8 +179,9 @@ export function createWriter(d) {
     }
   };
   const changed = () => call(d.onChange);
+  /** Whatever the notice is about, it offers "Apply again" while something waits for that: there is no other way to it, and Apply is off. */
   const setFailure = (f) => {
-    failure = f;
+    failure = { ...f, reapply: refused.length > 0 };
     changed();
   };
 
@@ -292,7 +293,7 @@ export function createWriter(d) {
     keepRefused(entries);
     const kept = (e) => refused.includes(e) || (texts.get(e.step) || {}).entry === e;
     // Every one of them was typed over since: what is newer goes out by itself, and there is nothing to say.
-    if (entries.some(kept)) setFailure({ ...f, reapply: refused.length > 0 });
+    if (entries.some(kept)) setFailure(f);
     else changed();
   }
 
@@ -301,7 +302,7 @@ export function createWriter(d) {
   function noteGone(gone, keep = refused.length > 0) {
     // The refusal's own words are kept apart, so a second batch that is gone does not say it twice.
     const base = failure && (failure.base !== undefined ? failure.base : failure.text);
-    if (keep && base) setFailure({ ...failure, base, text: base + " " + gone, reapply: refused.length > 0 ? true : failure.reapply });
+    if (keep && base) setFailure({ ...failure, base, text: base + " " + gone });
     else setFailure({ text: gone });
   }
 

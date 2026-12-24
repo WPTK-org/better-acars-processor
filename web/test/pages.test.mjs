@@ -346,6 +346,26 @@ test("Pipeline: a move that waits for 'Apply again' is listed by the bar, and ho
   assert.deepEqual(page.errors, []);
 });
 
+test("Pipeline: a refused change of the step list does not take 'Apply again' from the move that waits", async (t) => {
+  const p = program({ Steps: [longEnough, hasText] });
+  p.writeDraft((f) => (f.Steps[0].Filter.Builtin.MinTextLength = 30));
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  p.next("/api/draft/ops", refuseBusy);
+  page.content.querySelectorAll(".ui-editor-head button").find((b) => /^Move down/.test(b.textContent)).click();
+  await settled();
+  p.next("/api/draft/ops", () => ({ status: 422, body: { error: "op", index: 0, message: "Made up: that step cannot be added." } }));
+  page.content.querySelector(".p-list").dispatchEvent(new CustomEvent("bap:add-step", { bubbles: true, detail: { kind: "Send", module: "Webhook" } }));
+  await settled();
+  assert.match(flat(page.content.querySelector(".p-notes")), /that step cannot be added/);
+  assert.match(flat(page.barEl), /1 to fix: Step 1, Move: Not saved yet/);
+  assert.equal(applyOff(page), true);
+  await press(page, "Apply again");
+  assert.equal(p.ops().at(-1), "moveStep");
+  assert.equal(applyOff(page), false);
+  assert.deepEqual(page.errors, []);
+});
+
 test("Pipeline: a step that the program refuses to add for the file it would write says why", async (t) => {
   const p = program({ Steps: [longEnough] });
   const page = await openPage(p, "pipeline");
