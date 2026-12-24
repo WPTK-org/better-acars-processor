@@ -61,13 +61,11 @@ type BuiltinFilter struct {
 	// because of an error or because the message lacks the data (such as a
 	// distance). By default the message is not filtered.
 	FilterOnFailure bool `json:",omitempty" default:"false"`
-	// Inverse logic (for example, Inverse: true, HasText: true means messages with text are FILTERED).
+	// Inverse logic (for example, Invert: true, HasText: true means messages with text are FILTERED).
 	// It does not apply to an option that cannot be checked.
 	Invert bool `json:",omitempty" default:"false"`
 	// Turn the result of all the options together around: filter the message only if it would otherwise have passed. Unlike Invert, which turns each option around on its own. If an option cannot be checked and none of the others filters, FilterOnFailure decides.
 	InvertResult bool `json:",omitempty" default:"false"`
-	// Generic Filters
-	//
 	// Only process messages with text included (false: only messages without text).
 	HasText *bool `json:",omitempty" default:"false"`
 	// Only process messages whose text has at least this many characters (0: off).
@@ -157,7 +155,7 @@ type BuiltinFilter struct {
 	DictionaryPhraseLengthMinimum int `json:",omitempty" default:"5"`
 	// Only process messages that have common freetext terms in them. This also looks for messages that start with DISP since just containing DISP is not effective for fiding non-automated messages.
 	FreetextTermPresent *bool `json:",omitempty" default:"false"`
-	// Filter a message whose text is at least this similar (ex: 0.8 for 80 percent) to one of the newest MaximumLookBehind processed messages.
+	// Filter a message whose text is at least this similar (ex: 0.8 for 80 percent) to one of the newest MaximumLookBehind processed messages (1000 when unset). With DontFilterIfLonger, a message that is longer than the one it resembles passes.
 	PreviousMessageSimilarity struct {
 		Similarity         float64 `jsonschema:"exclusiveMinimum=0,maximum=1" default:"0.9"`
 		MaximumLookBehind  int     `default:"100"`
@@ -167,7 +165,7 @@ type BuiltinFilter struct {
 	WordAlerts []WordAlert `json:",omitempty"`
 	// Require all of these terms to be present or else filter the message.
 	RequireAllTerms []string `jsonschema:"example=[LAV,COFFEE]" default:"[LAV,COFFEE]"`
-	// Require at least a certain number of these terms to be present or else filter the message.
+	// Require at least Count of these Terms to be present or else filter the message.
 	RequireTerms struct {
 		Count int      `jsonschema:"example=1" default:"1"`
 		Terms []string `jsonschema:"example=[LAV,COFFEE]" default:"[LAV,COFFEE]"`
