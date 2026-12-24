@@ -15,12 +15,14 @@ Versions have two numbers. After 3.0.0 comes 3.1, then 3.2, and 3.10 follows
 A pushed tag cannot be used again, so first check the commit you are about to
 tag:
 
-1. `ci` is green for it on `main`. The release workflow refuses it otherwise.
-2. The nightly workflow is green for it. Start it with
+1. The [versions that only a person updates](#versions-that-only-a-person-updates)
+   are the ones you want.
+2. `ci` is green for it on `main`. The release workflow refuses it otherwise.
+3. The nightly workflow is green for it. Start it with
    `gh workflow run nightly.yaml --ref main`. Its `govulncheck` is the scan the
    release workflow does. Its browser check runs most of `check.py` on Linux and
    keeps the screenshots with the run.
-3. The whole browser check passes by hand.
+4. The whole browser check passes by hand.
 
 For the last one, run `python scripts/gui-check/check.py`, with Playwright 1.52.0
 (`pip install playwright==1.52.0`, then `playwright install chromium`): the
@@ -57,6 +59,22 @@ it is coming soon.
 
 A tag with `-` is a prerelease and never moves the `latest` image tag. `latest`
 moves only for the highest tag without one.
+
+## Versions that only a person updates
+
+Dependabot opens pull requests for the Go modules, the images in the `Dockerfile`,
+the packages of `decoder` and the actions. It does not see these. Look at their
+releases before you tag, and change a version by pull request:
+
+| What | Where |
+| --- | --- |
+| Go for the binaries and the tests | `go.mod`. The image's Go is in the `Dockerfile` |
+| BuildKit and the SBOM scanner | `.github/workflows/release.yaml`, version and digest |
+| GoReleaser | `.github/workflows/release.yaml`, and twice in `ci.yaml` |
+| golangci-lint, go-licenses | `.github/workflows/ci.yaml` |
+| govulncheck | `.github/scripts/govulncheck.sh` |
+| gh-actions-lock | `.github/scripts/actions-lock.sh`, version and SHA-256 |
+| Playwright | `.github/workflows/nightly.yaml`, and [Before you tag](#before-you-tag) |
 
 ## Checking a download
 
