@@ -228,6 +228,27 @@ func TestUpgradeTurnsOnIncrementalVacuum(t *testing.T) {
 	}
 }
 
+// Work on a large database that can take minutes is said before it begins, and
+// not of a small one.
+func TestLongWorkOnTheDatabaseIsAnnounced(t *testing.T) {
+	const rewriting = "Rewriting the database"
+	migratedDB(t, 0)
+	addRows(t, 1, 1, true, "made up")
+	for _, large := range []bool{false, true} {
+		if large {
+			addRows(t, 1, 1, true, strings.Repeat("made up ", 3<<20))
+		}
+		noIncrementalVacuum(t)
+		logs := testutil.CaptureLogs(t)
+		if err := app.Migrate(); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(logs.String(), rewriting) != large {
+			t.Errorf("large %t, log: %s", large, logs)
+		}
+	}
+}
+
 // A VACUUM that cannot run does not stop the program. The next start tries
 // again.
 func TestFailedVacuumIsTriedAgain(t *testing.T) {
@@ -253,7 +274,7 @@ func TestFailedVacuumIsTriedAgain(t *testing.T) {
 	if err := app.Migrate(); err != nil {
 		t.Fatalf("the program would not start: %v", err)
 	}
-	if !strings.Contains(logs.String(), "auto_vacuum") {
+	if !strings.Contains(logs.String(), "auto_vacuum") || !strings.Contains(logs.String(), "SQLITE_TMPDIR") {
 		t.Errorf("no warning, log: %s", logs)
 	}
 	if found := backups(t, path); len(found) != 0 {
