@@ -31,12 +31,12 @@ func TestSettingsThatCannotDoWhatTheySay(t *testing.T) {
 	}{
 		"a range":              {filters.BuiltinFilter{AboveDistanceNm: 50, BelowDistanceNm: 100, AboveSignaldB: new(-30.0), BelowSignaldB: new(-30.0), LLMProcessedNumberAbove: 10, LLMProcessedNumberBelow: 12}, nil},
 		"one side":             {filters.BuiltinFilter{AboveDistanceNm: 100, BelowDistanceMi: 50, BelowSignaldB: new(-30.0), LLMProcessedNumberAbove: 10}, nil},
-		"nautical miles":       {filters.BuiltinFilter{AboveDistanceNm: 100, BelowDistanceNm: 50}, []string{"no message passes both AboveDistanceNm: 100 and BelowDistanceNm: 50"}},
-		"miles":                {filters.BuiltinFilter{AboveDistanceMi: 100.5, BelowDistanceMi: 50}, []string{"no message passes both AboveDistanceMi: 100.5 and BelowDistanceMi: 50"}},
-		"signal":               {filters.BuiltinFilter{AboveSignaldB: new(0.0), BelowSignaldB: new(-30.0)}, []string{"no message passes both AboveSignaldB: 0 and BelowSignaldB: -30"}},
-		"the model's number":   {filters.BuiltinFilter{LLMProcessedNumberAbove: 10, LLMProcessedNumberBelow: 11}, []string{"no message passes both LLMProcessedNumberAbove: 10 and LLMProcessedNumberBelow: 11"}},
+		"nautical miles":       {filters.BuiltinFilter{AboveDistanceNm: 100, BelowDistanceNm: 50}, []string{"no distance passes both AboveDistanceNm: 100 and BelowDistanceNm: 50"}},
+		"miles":                {filters.BuiltinFilter{AboveDistanceMi: 100.5, BelowDistanceMi: 50}, []string{"no distance passes both AboveDistanceMi: 100.5 and BelowDistanceMi: 50"}},
+		"signal":               {filters.BuiltinFilter{AboveSignaldB: new(0.0), BelowSignaldB: new(-30.0)}, []string{"no level passes both AboveSignaldB: 0 and BelowSignaldB: -30"}},
+		"the model's number":   {filters.BuiltinFilter{LLMProcessedNumberAbove: 10, LLMProcessedNumberBelow: 11}, []string{"no number passes both LLMProcessedNumberAbove: 10 and LLMProcessedNumberBelow: 11"}},
 		"outside a range":      {filters.BuiltinFilter{AboveDistanceNm: 100, BelowDistanceNm: 50, Invert: true}, nil},
-		"a range, inverted":    {filters.BuiltinFilter{AboveDistanceNm: 50, BelowDistanceNm: 100, Invert: true}, []string{"with Invert, no message passes both AboveDistanceNm: 50 and BelowDistanceNm: 100"}},
+		"a range, inverted":    {filters.BuiltinFilter{AboveDistanceNm: 50, BelowDistanceNm: 100, Invert: true}, []string{"with Invert, no distance passes both AboveDistanceNm: 50 and BelowDistanceNm: 100"}},
 		"the number, inverted": {filters.BuiltinFilter{LLMProcessedNumberAbove: 10, LLMProcessedNumberBelow: 10, Invert: true}, nil},
 		"terms":                {filters.BuiltinFilter{RequireAllTerms: []string{"A", "", " "}}, []string{"RequireAllTerms has an empty entry, which is in every text"}},
 		"some terms":           {someTerms(""), []string{"RequireTerms has an empty entry, which is in every text"}},
@@ -47,7 +47,7 @@ func TestSettingsThatCannotDoWhatTheySay(t *testing.T) {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
 		// What is said of a pair is so: no value passes.
-		if len(c.want) == 0 || !strings.Contains(c.want[0], "no message") {
+		if len(c.want) == 0 || !strings.Contains(c.want[0], "passes both") {
 			continue
 		}
 		// 0 is a message without the value, which passes.
@@ -68,7 +68,7 @@ func TestSettingsThatCannotDoWhatTheySay(t *testing.T) {
 	warnings := config.StepWarnings(c)
 	for _, want := range []string{
 		"step 1: Builtin: Labels has an empty entry, which is only the label of a message without one",
-		"step 1: Unless: no message passes both AboveDistanceNm: 2 and BelowDistanceNm: 1",
+		"step 1: Unless: no distance passes both AboveDistanceNm: 2 and BelowDistanceNm: 1",
 	} {
 		if !slices.Contains(warnings, want) {
 			t.Errorf("no %q in %q", want, warnings)
