@@ -173,6 +173,32 @@ func TestBlankAltitude(t *testing.T) {
 	}
 }
 
+// A message may give a value twice. Only the one that cannot be is left out.
+func TestOneImpossibleValueOfTwo(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	for name, c := range map[string]struct{ altitude, temperature, laterAltitude, laterTemperature string }{
+		"the later altitude is blank":        {"350", "M50", "", "M50"},
+		"the first altitude is blank":        {"", "M50", "350", "M50"},
+		"the later temperature is too low":   {"350", "M50", "350", "M245"},
+		"the first temperature is too low":   {"350", "M245", "350", "M50"},
+		"the later ones are the ones to use": {"340", "M40", "350", "M50"},
+	} {
+		m := said("H1", h1("POSN30300W081450,ABCDE,010203,"+c.altitude+",FGHIJ,010204,KLMNO,"+c.temperature+",27050,10"+
+			"/PSN30300W081450,010203,"+c.laterAltitude+",ABCDE,010204,FGHIJ,"+c.laterTemperature+",270,050"))
+		common(t, m, map[string]any{"DecodedLatitude": 30.5, "DecodedAltitudeFeet": 35000, "OutsideAirTemperatureC": -50.0})
+		text := core.GetAPMessageCommonFieldAsString(m, "TranslatedText")
+		if !strings.Contains(text, "\nAltitude: 35000 feet") || !strings.Contains(text, "\nOutside Air Temperature (C): -50 degrees") ||
+			strings.Contains(text, " 0 feet") || strings.Contains(text, "-245") {
+			t.Errorf("%s: %s", name, text)
+		}
+	}
+	m := said("H1", h1("POSN30300W081450,ABCDE,010203,,FGHIJ,010204,KLMNO,M245,27050,10/PSN30300W081450,010203,,ABCDE,010204,FGHIJ,M245,270,050"))
+	text := core.GetAPMessageCommonFieldAsString(m, "TranslatedText")
+	if strings.Contains(text, "Altitude") || strings.Contains(text, "Temperature") || m[core.ACARSProcessorPrefix+"DecodedAltitudeFeet"] != nil || m[core.ACARSProcessorPrefix+"OutsideAirTemperatureC"] != nil {
+		t.Errorf("both cannot be: %v", m)
+	}
+}
+
 // A flight summary gives the day of the month with each time, but no month.
 func TestTimesWithADay(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})

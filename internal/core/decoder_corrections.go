@@ -166,12 +166,28 @@ func (r *AirframesResult) removePosition() {
 // out. It goes by the exact names: a temperature of 75 degrees assumed for the
 // takeoff, or of the exhaust gas, is right.
 func (r *AirframesResult) removeImpossible() {
-	if feet, ok := r.Raw["altitude"].(float64); ok && (feet == 0 || !possibleAltitude(feet)) {
-		r.remove("altitude", "Altitude")
+	r.keepPossible("altitude", "Altitude", " feet", func(feet float64) bool { return feet != 0 && possibleAltitude(feet) })
+	r.keepPossible("outside_air_temperature", "Outside Air Temperature (C)", " degrees", func(degrees float64) bool { return temperature(degrees) != nil })
+}
+
+// keepPossible takes out the lines of that name whose value cannot be. A message
+// may have several, of which the last one left is the value.
+func (r *AirframesResult) keepPossible(name, label, unit string, possible func(float64) bool) {
+	if _, ok := r.Raw[name]; !ok {
+		return
 	}
-	if degrees, ok := r.Raw["outside_air_temperature"]; ok && temperature(degrees) == nil {
-		r.remove("outside_air_temperature", "Outside Air Temperature (C)")
-	}
+	delete(r.Raw, name)
+	r.Formatted.Items = slices.DeleteFunc(r.Formatted.Items, func(i AirframesItem) bool {
+		if i.Label != label {
+			return false
+		}
+		value, err := strconv.ParseFloat(strings.TrimSuffix(fmt.Sprint(i.Value), unit), 64)
+		if err != nil || !possible(value) {
+			return true
+		}
+		r.Raw[name] = value
+		return false
+	})
 }
 
 // removeADSC takes out what a damaged ADS-C report says, as it is not to be
