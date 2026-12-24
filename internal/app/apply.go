@@ -500,7 +500,7 @@ func (h *Host) dropDraft() {
 	if err := removeDraftFile(h.draftPath()); err != nil {
 		log.Warn(core.Attention("the draft file could not be removed: %v", err))
 	}
-	f.data, f.table, f.changed = nil, nil, false
+	f.data, f.changed = nil, false
 }
 
 // replaceConfig is stages 2 and 3 of Apply and Restore: what is on disk becomes

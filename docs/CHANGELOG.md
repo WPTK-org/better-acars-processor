@@ -443,6 +443,64 @@ All notable changes to this project are recorded here. The format follows
   `FreetextTermPresent` set to `false`, `ASSStatus` (it was called "ATS status"),
   the signal levels, `SelectedFields`, the model filter's `Timeout`, the daily
   request limit and Matrix rooms with encryption.
+- Pipeline page: a value that waits for a step added in the draft is no longer
+  written to another step that got the same number, when the draft was discarded
+  elsewhere or the program was started again. A change to a step that is gone is named.
+- Pipeline and Settings pages: what you typed in a row of a list, or as a secret, and
+  that had to wait (the program was busy, or did not answer) is no longer saved into
+  another row or sent to another address when the list or the address was changed
+  meanwhile: in another tab, by a saved YAML or by Revert. The page says what was not
+  saved, with what you typed unless it is a secret.
+- Pipeline and Settings pages: "Apply again" sends the changes in the order you made
+  them, also while another change is being saved.
+- Pipeline page: when you edit the draft file by hand, two changed steps that use the
+  same modules no longer change places on the page.
+- Pipeline and Settings pages: in a list such as the zones of a geofence, a value
+  that is refused, not valid or not saved yet stays in its row when another row is
+  added, moved or deleted. It was lost, or saved into another row.
+- Pipeline page: when the program refuses to add, move or delete a step, its reason
+  stays on the page also when other changes went out with it.
+- Pipeline page: a step's YAML that was kept because it could not be saved has a
+  "Save this text" button. The page no longer says that the step was changed since
+  when only a save was refused twice.
+- Pipeline page: a `Geofence` step without `Mode` shows its number of zones and "Inside
+  a zone", as the program takes it. It said that the step had no zones yet.
+- Pipeline and Settings pages: the notice that the draft does not pass the program's
+  check goes once the draft was changed and passes. Apply draft says that there is
+  nothing to apply when your last change made the draft the same as the running
+  config, not that the draft was discarded elsewhere.
+- Messages page: the empty page follows the sources and does not say "No source is on"
+  before it knows. A message that comes while the list is read twice is not lost when
+  the second read fails.
+- Replay page: a result that could not be read at the end of a run is read again; the
+  result before it no longer stays as if it were the new one.
+- The seconds of a restart, and "did not come back", are counted with the clock of the
+  computer the program runs on. A phone with a wrong clock showed them wrong.
+- Pipeline and Settings pages: a step or a list item is not added or moved twice when
+  the program's answer was lost and you press Apply again.
+- The draft bar shows "Checking draft" at once for every Apply, not only for the first
+  one, and shows the jobs of a program that was started again under an open page. An
+  Apply of another tab after such a start no longer clears what you typed.
+- Pipeline and Settings pages: a refusal always says why. It was lost when you saved a
+  step as YAML, or added a digest receiver, for a file that exists, and pressed Cancel.
+  The text of such a YAML is kept.
+- The light and dark choice works in a browser that blocks storage.
+- A page on a slow connection no longer shows an older state of the sources after a
+  newer one for a few seconds.
+- Settings page: `RetentionDays` can be set while the database is off (it also counts
+  for messages kept in memory), and "Allow unredacted public posts" of a digest
+  receiver is off while the receiver is not public, as in a step. The hints of
+  `DropLabels`, `Tracks`, `MapURL`, the FAA registry and the password length say what
+  the program does.
+- In the high contrast mode of Windows, a control with two or three choices shows
+  which one is chosen.
+- Pipeline page: when you leave a box of the form with a press on "Step YAML: Not
+  saved yet" in the draft bar, the YAML shows what you just typed in the form. Go back
+  to the saved text took that change back.
+- Pipeline and Settings pages: when another tab applied the draft, a value, a secret or
+  a press on Move, Delete or Revert that was still on its way no longer goes to another
+  step. A secret that you are typing stays in its box when another tab saves something
+  else, or the page says that it was not saved.
 - A received line could name its own database row, with an `id` in its JSON: it
   overwrote a saved message, or ended all saving. The program's own columns are no
   longer read from a line.

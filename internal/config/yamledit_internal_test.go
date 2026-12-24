@@ -63,7 +63,7 @@ func TestUnsetOfNothingLeavesTheTreeAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &editor{doc: doc, budget: treeBudget, table: NewStepTable(2), run: doc.Content[0]}
+	e := &editor{doc: doc, budget: treeBudget, table: NewStepTable(2, nil), run: doc.Content[0]}
 	for _, path := range [][]any{
 		{"Steps", 1, "Send", "Discord", "TimestampStyle"},
 		{"Steps", 1, "Send", "Webhook", "URL"},
@@ -105,14 +105,14 @@ func TestPruneEmptyStopsAtAnItemThatIsNoStep(t *testing.T) {
 		}
 		return doc
 	}
-	e := &editor{doc: load(draft), runDoc: load(running), run: load(running).Content[0], table: NewStepTable(0)}
+	e := &editor{doc: load(draft), runDoc: load(running), run: load(running).Content[0], table: NewStepTable(0, nil)}
 	e.pruneEmpty([]any{"ACARSProcessorSettings", "Additional", 1, "Extra"})
 	out, err := marshalDoc(e.doc, false)
 	if err != nil || !strings.Contains(string(out), "Extra: {}") {
 		t.Errorf("the container the running file holds empty was taken away (%v):\n%s", err, out)
 	}
 	// What is not inside such an item is pruned as before.
-	e = &editor{doc: load("ACARSProcessorSettings:\n  Database: {}\n"), runDoc: load("{}\n"), run: load("{}\n").Content[0], table: NewStepTable(0)}
+	e = &editor{doc: load("ACARSProcessorSettings:\n  Database: {}\n"), runDoc: load("{}\n"), run: load("{}\n").Content[0], table: NewStepTable(0, nil)}
 	e.pruneEmpty([]any{"ACARSProcessorSettings", "Database"})
 	if out, _ := marshalDoc(e.doc, false); strings.Contains(string(out), "Database") || strings.Contains(string(out), "ACARSProcessorSettings") {
 		t.Errorf("an emptied container the running file has none of was kept:\n%s", out)
@@ -133,7 +133,7 @@ func TestPruneEmptyLeavesAnEmptyContainerInsideAnItem(t *testing.T) {
 	}
 	e := &editor{
 		doc:    load("ACARSProcessorSettings:\n  Additional:\n    - Tag: new\n      Extra: {}\n"),
-		runDoc: load("{}\n"), run: load("{}\n").Content[0], table: NewStepTable(0),
+		runDoc: load("{}\n"), run: load("{}\n").Content[0], table: NewStepTable(0, nil),
 	}
 	e.pruneEmpty([]any{"ACARSProcessorSettings", "Additional", 0, "Extra"})
 	if out, err := marshalDoc(e.doc, false); err != nil || !strings.Contains(string(out), "Extra: {}") {

@@ -72,7 +72,7 @@ const maxChildLine = 4 << 20
 // program.
 var unsettledHook func(n int)
 
-var stepIDForm = regexp.MustCompile(`^[sn][0-9]{1,4}$`)
+var stepIDForm = regexp.MustCompile(`^[sn][0-9]{1,9}$`)
 
 // childHeader is the first line of a child's input.
 type childHeader struct {

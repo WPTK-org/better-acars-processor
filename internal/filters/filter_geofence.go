@@ -32,7 +32,7 @@ type GeofenceFilter struct {
 	// The places.
 	Zones []GeofenceZone `json:",omitempty"`
 	// inside, the default, passes messages from in any zone, outside those from in none. enter and exit pass only the message with which an aircraft is first seen in, or first seen out of, a zone it was on the other side of.
-	Mode string `json:",omitempty" jsonschema:"enum=inside,enum=outside,enum=enter,enum=exit" default:"inside"`
+	Mode string `json:",omitempty" jsonschema:"default=inside,enum=inside,enum=outside,enum=enter,enum=exit" default:"inside"`
 	// Whether or not to filter a message without a position under inside and outside. By default it is not filtered. enter and exit always filter it: it is no crossing.
 	FilterOnFailure bool `json:",omitempty" default:"false"`
 

@@ -240,6 +240,106 @@ for (const [name, refuse, says] of [
   });
 }
 
+test("Pipeline: a step's YAML that would write to a file that is there already is kept, with the reason under it", async (t) => {
+  const { p, page } = await yamlPage(t);
+  p.next("/api/draft/ops", () => ({ status: 409, body: { error: "exists", index: 0, path: ["Steps", 0, "Send", "JSONLines", "Path"], message: "Made up: that file is there already." } }));
+  const text = JSON.stringify({ Send: { JSONLines: { Path: "a.jsonl" } } });
+  type(yamlBox(page), text);
+  page.leave();
+  await settled();
+  await press(page, "Cancel", page.document.body); // no password: the text is not saved
+  assert.equal(yamlBox(page).value, text);
+  assert.match(yamlSays(page), /that file is there already/);
+  assert.equal(applyOff(page), true);
+  assert.deepEqual(page.errors, []);
+});
+
+/** A step's YAML that was not saved, passed by a change in the form: it is in its box, and goes out only by a press. */
+async function keptYaml(t) {
+  const { p, page } = await yamlPage(t);
+  p.next("/api/draft/ops", refuseBusy);
+  type(yamlBox(page), stepYaml(44));
+  page.leave();
+  await settled();
+  await showMode(page, "form");
+  type(page.box("MinTextLength"), "31");
+  page.leave();
+  await settled();
+  await showMode(page, "yaml");
+  assert.equal(yamlBox(page).value, stepYaml(44));
+  return { p, page };
+}
+
+test("Pipeline: the bar's link to a kept YAML waits for the change of the form that the press itself saves", async (t) => {
+  const { p, page } = await yamlPage(t);
+  p.next("/api/draft/ops", refuseBusy);
+  type(yamlBox(page), stepYaml(44));
+  page.leave();
+  await settled();
+  await showMode(page, "form");
+  type(page.box("MinTextLength"), "31");
+  page.leave(); // the press on the link takes the focus, and the click follows at once
+  page.barEl.querySelector("a.ui-problem-link").click();
+  await settled();
+  assert.equal(yamlBox(page).value, stepYaml(44));
+  assert.match(yamlSays(page), /The step was changed after this was typed/);
+  await press(page, labels.pipeline.yamlBack);
+  assert.equal(yamlBox(page).value, stepYaml(31));
+  assert.equal(p.draft.file.Steps[0].Filter.Builtin.MinTextLength, 31);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: a step's YAML that was kept can be saved as it is, or put back; focus goes to its box", async (t) => {
+  const { p, page } = await keptYaml(t);
+  const sent = p.ops().length;
+  page.button(labels.pipeline.yamlSave).focus();
+  await press(page, labels.pipeline.yamlSave);
+  assert.deepEqual(p.ops().slice(sent), ["setStepYAML"]);
+  assert.equal(p.draft.file.Steps[0].Filter.Builtin.MinTextLength, 44);
+  assert.equal(page.button(labels.pipeline.yamlSave), null, "it is saved: there is nothing to choose");
+  assert.equal(yamlSays(page), "");
+  assert.equal(page.document.activeElement, yamlBox(page));
+  const { page: other } = await keptYaml(t);
+  other.button(labels.pipeline.yamlBack).focus();
+  await press(other, labels.pipeline.yamlBack);
+  assert.equal(yamlBox(other).value, stepYaml(31));
+  assert.equal(other.document.activeElement, yamlBox(other));
+  assert.deepEqual([...page.errors, ...other.errors], []);
+});
+
+test("Pipeline: a step's YAML that was refused twice does not say that the step was changed meanwhile", async (t) => {
+  const { p, page } = await yamlPage(t);
+  const redraw = async () => {
+    p.writeDraft((f) => (f.Steps[1].Filter.Builtin.HasText = !f.Steps[1].Filter.Builtin.HasText)); // another tab, another step
+    await settled();
+  };
+  for (const min of [44, 45]) {
+    p.next("/api/draft/ops", refuseBusy);
+    type(yamlBox(page), stepYaml(min));
+    page.leave();
+    await settled();
+  }
+  await redraw();
+  assert.equal(yamlBox(page).value, stepYaml(45));
+  assert.equal(yamlSays(page), "Not saved yet.");
+  // One is saved while the next is typed: that one is typed over the saved one.
+  let answer;
+  p.next("/api/draft/ops", () => new Promise((r) => (answer = r)));
+  type(yamlBox(page), stepYaml(46));
+  page.leave();
+  await until(() => answer, "the request");
+  type(yamlBox(page), stepYaml(47));
+  p.next("/api/draft/ops", refuseBusy);
+  page.leave();
+  answer();
+  await settled();
+  await redraw();
+  assert.equal(p.draft.file.Steps[0].Filter.Builtin.MinTextLength, 46);
+  assert.equal(yamlBox(page).value, stepYaml(47));
+  assert.equal(yamlSays(page), "Not saved yet.");
+  assert.deepEqual(page.errors, []);
+});
+
 test("Pipeline: a value that waits for 'Apply again' is not lost when the step's YAML is saved without it", async (t) => {
   const p = program({ Steps: [{ Filter: { Builtin: { MinTextLength: 20, Invert: false } } }, hasText] });
   const page = await openPage(p, "pipeline");
@@ -272,6 +372,109 @@ test("Pipeline: a value that waits for 'Apply again' is not lost when the step's
   assert.equal(applyOff(page), false);
   assert.deepEqual(page.errors, []);
 });
+
+test("Pipeline: a secret that waits is given up when the step's YAML sends it to another address", async (t) => {
+  const matrix = (server) => ({ Send: { Matrix: { Homeserver: server, RoomID: "!made-up:example.test", AccessToken: "made-up-0" } } });
+  for (const [server, sent, left] of [["https://one.example.test", ["AccessToken=made-up-1"], null], ["https://two.example.test", [], /not saved: Access token in step 1/]]) {
+    const p = program({ Steps: [matrix("https://one.example.test"), hasText] });
+    const page = await openPage(p, "pipeline");
+    t.after(page.close);
+    p.next("/api/draft/ops", refuseBusy);
+    page.button("Replace Access token").click();
+    type(page.box("AccessToken"), "made-up-1");
+    page.leave();
+    await until(() => page.button("Apply again"), "Apply again");
+    await showMode(page, "yaml");
+    type(yamlBox(page), JSON.stringify({ ...matrix(server), Filter: {} }));
+    page.leave();
+    await settled();
+    const again = page.button("Apply again");
+    if (again) await press(page, "Apply again");
+    assert.deepEqual(p.ops().slice(2), sent, server);
+    if (left) assert.match(flat(page.content.querySelector(".p-notes")), left);
+    assert.deepEqual(page.errors, []);
+  }
+});
+
+const apprise = (URLs) => ({ Send: { Apprise: { URL: "https://apprise.example.test/", URLs } } });
+
+for (const [name, file, at] of [
+  ["pipeline", (URLs) => ({ Steps: [apprise(URLs), hasText] }), (f) => f.Steps[0]],
+  ["settings", (URLs) => ({ ACARSProcessorSettings: { Database: { Enabled: true } }, Digest: { Schedule: "daily", ...apprise(URLs) }, Steps: [longEnough] }), (f) => f.Digest],
+]) {
+  const open = async (t, URLs) => {
+    const p = program(file(URLs));
+    const page = await openPage(p, name);
+    t.after(page.close);
+    return { p, page, box: () => page.box("URLs"), says: () => flat(page.wrap("URLs")), press: (what) => press(page, what + " Notification addresses", page.wrap("URLs")), draft: () => p.draft && at(p.draft.file).Send.Apprise };
+  };
+
+  test(name + ": a list of stored addresses is not in a box; Replace takes new ones in place of all of them", async (t) => {
+    const { p, page, box, says, press, draft } = await open(t, ["made-up://one", "made-up://two", "made-up://three"]);
+    assert.equal(box().hidden, true);
+    assert.equal(box().value, "");
+    assert.match(says(), /3 stored/);
+    assert.doesNotMatch(says(), /object|Set/);
+    await press("Replace");
+    assert.equal(box().hidden, false);
+    assert.equal(box().value, "");
+    await press("Cancel");
+    assert.equal(box().hidden, true);
+    assert.deepEqual(p.ops(), [], "Cancel leaves the stored ones alone");
+    await press("Replace");
+    type(box(), "made-up://fo");
+    await settled();
+    type(box(), " made-up://four \n\nmade-up://five");
+    await settled();
+    assert.deepEqual(p.ops(), [], "a part of an address is never sent");
+    page.leave();
+    await settled();
+    assert.deepEqual(draft().URLs, ["made-up://four", "made-up://five"]);
+    assert.equal(p.ops().length, 1);
+    assert.deepEqual(page.errors, []);
+  });
+
+  test(name + ": a list of references is readable, and an empty list has its box at once", async (t) => {
+    const refs = await open(t, ["${MADE_UP_ONE}", "file:/made/up"]);
+    assert.match(refs.says(), /Stored: \$\{MADE_UP_ONE\}, file:\/made\/up/);
+    const mixed = await open(t, ["${MADE_UP_ONE}", "made-up://two"]);
+    assert.match(mixed.says(), /2 stored/);
+    const none = await open(t, []);
+    assert.equal(none.box().hidden, false);
+    type(none.box(), "made-up://one");
+    none.page.leave();
+    await settled();
+    assert.deepEqual(none.draft().URLs, ["made-up://one"]);
+    for (const { page } of [refs, mixed, none]) assert.deepEqual(page.errors, []);
+  });
+
+  test(name + ": a list of stored addresses is entered again when the server they are sent to changes", async (t) => {
+    const { p, page, box, says, draft } = await open(t, ["made-up://one", "made-up://two"]);
+    type(page.box("URL"), "https://other.example.test/");
+    page.leave();
+    await settled();
+    assert.match(says(), /Enter this again/);
+    assert.deepEqual(p.ops(), []);
+    type(box(), "made-up://one\nmade-up://two");
+    page.leave();
+    await settled();
+    assert.deepEqual(draft(), { URL: "https://other.example.test/", URLs: ["made-up://one", "made-up://two"] });
+    // The program asks for each address of the list: the list has one box for them.
+    const list = [...(name === "pipeline" ? ["Steps", 0] : ["Digest"]), "Send", "Apprise"];
+    p.next("/api/draft/ops", () => ({ status: 422, body: { error: "secret_needed", index: 0, paths: [[...list, "URLs", 0], [...list, "URLs", 1]], message: "Made up." } }));
+    page.box("Public").focus();
+    page.box("Public").checked = true;
+    page.box("Public").dispatchEvent(new Event("change", { bubbles: true }));
+    page.leave();
+    await settled();
+    assert.match(says(), /Enter this again/);
+    type(box(), "made-up://six");
+    page.leave();
+    await settled();
+    assert.deepEqual(draft(), { URL: "https://other.example.test/", URLs: ["made-up://six"], Public: true });
+    assert.deepEqual(page.errors, []);
+  });
+}
 
 test("Pipeline: the address that waits for its secret still waits after the step's YAML was opened", async (t) => {
   const p = program({ Steps: [{ Send: { Webhook: { URL: "https://old.example.test/", Method: "POST", Headers: [] } } }, hasText] });
@@ -382,6 +585,51 @@ test("Pipeline: a step that the program refuses to add for the file it would wri
   assert.equal(flat(page.content.querySelector(".p-notes")), "", "the sentence goes with the next write that goes through");
   assert.deepEqual(page.errors, []);
 });
+
+for (const [name, path, file, tag] of [
+  ["Pipeline", ["Steps", 0, "Filter", "Geofence", "Zones"], (zones) => ({ Steps: [{ Filter: { Geofence: { Mode: "inside", Zones: zones } } }, hasText] }), "RadiusNm"],
+  ["Settings", ["ACARSProcessorSettings", "ACARSHub", "Additional"], (rows) => ({ ACARSProcessorSettings: { ACARSHub: { Additional: rows } }, Steps: [hasText] }), "Port"],
+]) {
+  test(name + ": what is typed in a row and not saved stays in that row when another one is added, moved or deleted", async (t) => {
+    const p = program(file([{ [tag]: 1 }, { [tag]: 2 }, { [tag]: 3 }]));
+    p.writeDraft((f) => (f.ACARSProcessorSettings = { ...f.ACARSProcessorSettings, Timezone: "UTC" }));
+    const page = await openPage(p, name.toLowerCase());
+    t.after(page.close);
+    const list = () => page.content.querySelector('.ui-rows[data-key="' + path.at(-1) + '"]');
+    const boxes = () => list().querySelectorAll('.ui-field[data-key="' + tag + '"] input');
+    const shown = () => boxes().map((x) => x.value + (x.getAttribute("aria-invalid") === "true" ? "!" : ""));
+    const row = (i, word) => list().querySelectorAll(".ui-set-row")[i].querySelectorAll("button").find((b) => b.textContent.startsWith(word));
+    const inDraft = () => path.reduce((at, k) => at[k], p.draft.file).map((x) => x[tag]);
+    const act = async (button) => {
+      button.click();
+      page.leave();
+      await settled();
+    };
+    type(boxes()[1], "2x");
+    await settled();
+    p.next("/api/draft/ops", () => ({ status: 422, body: { error: "op", index: 0, message: "Made up: too large." } }));
+    type(boxes()[2], "33");
+    page.leave();
+    await settled();
+    assert.deepEqual(shown(), ["1", "2x!", "33!"]);
+    await act(list().querySelector(".ui-set-add"));
+    assert.deepEqual(shown(), ["1", "2x!", "33!", ""]);
+    await act(row(2, "Move up"));
+    assert.deepEqual(shown(), ["1", "33!", "2x!", ""]);
+    await act(row(0, "Delete"));
+    assert.deepEqual(shown(), ["33!", "2x!", ""]);
+    assert.deepEqual(inDraft(), [3, 2, undefined]);
+    assert.match(flat(page.barEl), /2 problems/);
+    type(boxes()[0], "4");
+    type(boxes()[1], "5");
+    page.leave();
+    await settled();
+    assert.deepEqual(inDraft(), [4, 5, undefined]);
+    await act(row(1, "Delete"));
+    assert.deepEqual(inDraft(), [4, undefined]);
+    assert.deepEqual(page.errors, []);
+  });
+}
 
 test("Pipeline: when Apply cannot save what is typed, it says that the draft was not applied and why", async (t) => {
   const p = program({ Steps: [longEnough, hasText] });
@@ -603,6 +851,44 @@ test("Settings: a choice, a switch and a cleared box show what was chosen after 
   assert.deepEqual(page.errors, []);
 });
 
+test("Settings: a receiver that the program refuses to add for the file it would write says why", async (t) => {
+  const p = program({ ACARSProcessorSettings: { Timezone: "UTC" }, Digest: { At: "07:00", Send: { Webhook: { URL: "http://192.0.2.1/" } } }, Steps: [longEnough] });
+  const page = await openPage(p, "settings");
+  t.after(page.close);
+  p.next("/api/draft/ops", () => ({ status: 409, body: { error: "exists", index: 0, path: ["Digest", "Send", "JSONLines", "Path"], message: "Made up: that file is there already." } }));
+  page.content.querySelector(".ui-set-add").dispatchEvent(new CustomEvent("bap:receiver-add", { bubbles: true, detail: { module: "JSONLines" } }));
+  await settled();
+  await press(page, "Cancel", page.document.body);
+  assert.match(flat(page.content.querySelector(".p-notes")), /that file is there already/);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Settings: a digest receiver's Post unredacted is off while the receiver is not public, as in a step", async (t) => {
+  const p = program({ ACARSProcessorSettings: { Database: { Enabled: true } }, Digest: { Schedule: "daily", Send: { Apprise: { URL: "http://192.0.2.1/" } } }, Steps: [longEnough] });
+  const page = await openPage(p, "settings");
+  t.after(page.close);
+  const box = () => page.box("AllowUnredactedPublic");
+  const says = () => flat(page.wrap("AllowUnredactedPublic").querySelector(".hint"));
+  const flip = async (on) => {
+    page.box("Public").focus();
+    page.box("Public").checked = on;
+    page.box("Public").dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  assert.equal(box().disabled, true);
+  assert.match(says(), /^Only for a public receiver/);
+  await flip(true);
+  assert.equal(box().disabled, false, "at once");
+  page.leave();
+  await settled();
+  assert.equal(p.draft.file.Digest.Send.Apprise.Public, true);
+  assert.equal(box().disabled, false);
+  assert.doesNotMatch(says(), /^Only for a public receiver/);
+  p.send("status", { ...p.status, readOnly: { reason: "made up" } });
+  await settled();
+  assert.equal(box().disabled, true);
+  assert.deepEqual(page.errors, []);
+});
+
 test("Settings: a refusal under another setting goes when the change it was about is made again, or the running config changes", async (t) => {
   const file = ["ACARSProcessorSettings", "Database", "SQLiteDatabasePath"];
   const refuse = () => ({ status: 409, body: { error: "exists", index: 0, path: file, message: "Made up: that file is there already." } });
@@ -626,6 +912,7 @@ test("Settings: a refusal under another setting goes when the change it was abou
   };
   await turnOn();
   assert.match(under(), /that file is there already/);
+  assert.equal(enabled().checked, false, "the switch goes back to what is saved");
   await flip(true); // this time the program takes it
   assert.equal(p.draft.file.ACARSProcessorSettings.Database.Enabled, true);
   assert.equal(under(), "");
@@ -635,6 +922,36 @@ test("Settings: a refusal under another setting goes when the change it was abou
   p.runDraft();
   await settled();
   assert.equal(under(), "");
+  assert.deepEqual(page.errors, []);
+});
+
+test("Replay: a result that could not be read at the end of the run is read with the next status", async (t) => {
+  const p = program({ Steps: [hasText] });
+  const result = { source: { name: "Recording", lines: 50 }, ranAt: "2026-12-23T11:00:00Z", runningRev: "run1", draftRev: "", running: side({ s1: 40 }), draft: null, newly: 0, nolonger: 0, same: 50, stale: false };
+  const job = (state) => ({ id: "p5", state, linesRead: 10, startedAt: "2026-12-23T12:00:00Z" });
+  p.replay = { job: job("running"), result };
+  const page = await openPage(p, "replay");
+  t.after(page.close);
+  p.replay = { job: job("done"), result: { ...result, running: side({ s1: 33 }) } };
+  p.next("/api/replay", () => "offline");
+  p.send("replay", { replay: job("done") });
+  await settled();
+  p.send("status", { ...p.status, replay: job("done") });
+  await settled();
+  assert.deepEqual(bySteps(page), ["Has text: 33"]);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Replay: a config that could not be read after an Apply is not shown as the one that runs", async (t) => {
+  const p = program({ Steps: [hasText] });
+  p.writeDraft((f) => f.Steps.unshift(near));
+  const page = await openPage(p, "replay");
+  t.after(page.close);
+  await settled();
+  p.next("/api/replay", () => "offline");
+  p.runDraft();
+  await settled();
+  assert.match(flat(page.content), /The replay could not be read again\./);
   assert.deepEqual(page.errors, []);
 });
 
@@ -656,6 +973,22 @@ test("Messages: a press on a row opens it although messages arrive meanwhile, an
   assert.equal(page.content.querySelector('tr[aria-current="true"]').dataset.id, "m1");
   await until(() => rows(page)[0] === "m8", "the messages that came during the press");
   assert.deepEqual(rows(page), ["m8", "m7", "m6", "m5", "m4", "m3", "m2", "m1"]);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Messages: the empty page follows the sources, and its button keeps the focus", async (t) => {
+  const source = (state) => [{ name: "ACARS", type: "acars", state }];
+  const p = program({ Steps: [hasText] }, { sources: source("connecting") });
+  const page = await openPage(p, "messages");
+  t.after(page.close);
+  assert.match(flat(page.content), /No messages yet ?ACARS connecting\. Nothing has reached/);
+  const go = page.button("Open Pipeline", page.content);
+  go.focus();
+  p.send("status", { ...p.status, sources: source("connected") });
+  assert.match(flat(page.content), /ACARS connected\. Nothing has reached/);
+  p.send("status", { ...p.status, run: { ...p.status.run, state: "failed" } });
+  assert.match(flat(page.content), /The program is not running/);
+  assert.equal(page.document.activeElement, go);
   assert.deepEqual(page.errors, []);
 });
 
@@ -756,6 +1089,215 @@ test("Pipeline: an Apply this tab did not hear of drops what was typed for the o
   await press(page, labels.draftbar.loadNewConfig);
   assert.equal(page.content.querySelectorAll('.p-list [data-step]').length, 3);
   assert.equal(page.content.querySelector('[aria-invalid="true"]'), null, "step s1 is another step now");
+  assert.deepEqual(page.errors, []);
+});
+
+/** The page with an added step whose value waits for "Apply again", and what that step is called in the list. */
+async function addedPage(t, ids, first = hasText) {
+  const p = program({ Steps: [first] });
+  p.writeDraft((f) => f.Steps.push(longEnough));
+  p.ids = ids;
+  const page = await openPage(p, "pipeline", "?step=" + ids[1]);
+  t.after(page.close);
+  p.next("/api/draft/ops", () => ({ status: 409, body: { error: "busy", message: "Made up: busy." } }));
+  type(page.box("MinTextLength"), "44");
+  page.leave();
+  await until(() => page.button("Apply again"), "Apply again");
+  return { p, page };
+}
+
+test("Pipeline: a value that waits for an added step is not written to the step another tab added after Discard", async (t) => {
+  const { p, page } = await addedPage(t, ["s1", "n1"]);
+  // The tab was hidden: it hears of neither.
+  p.draft = null;
+  p.writeDraft((f) => f.Steps.push({ Filter: { Builtin: { MinTextLength: 3 } } }), true);
+  p.ids = ["s1", "n2"];
+  p.send("resync", {});
+  await until(() => /is gone/.test(flat(page.content.querySelector(".p-notes"))), "the sentence");
+  assert.match(flat(page.content.querySelector(".p-notes")), /The step is gone, so this was not saved: Text at least \(characters\) in step 2 \(44\)\./);
+  assert.equal(page.button("Apply again"), null);
+  assert.equal(p.ops().length, 1);
+  assert.equal(p.draft.file.Steps[1].Filter.Builtin.MinTextLength, 3);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: what waits for an added step goes with it when the program was started again and numbers it anew", async (t) => {
+  const { p, page } = await addedPage(t, ["s1", "n4"]);
+  p.ids = ["s1", "n1"];
+  p.send("resync", {});
+  await until(() => page.content.querySelector('.p-list [data-step="n1"]'), "the step under its new id");
+  assert.equal(page.box("MinTextLength").value, "44", "the step stays open, with what was typed");
+  await press(page, "Apply again");
+  assert.deepEqual(p.ops().slice(1), ["MinTextLength=44"]);
+  assert.equal(p.draft.file.Steps[1].Filter.Builtin.MinTextLength, 44);
+  assert.deepEqual(page.errors, []);
+});
+
+// ---------- What waits belongs to the place it was typed for ----------
+
+const notesOf = (page) => flat(page.content.querySelector(".p-notes"));
+const rowBoxes = (page, tag) => page.content.querySelectorAll('.ui-set-row .ui-field[data-key="' + tag + '"] input');
+const rowButton = (page, i, word) => page.content.querySelectorAll(".ui-set-row")[i].querySelectorAll("button").find((b) => b.textContent.startsWith(word));
+const zoned = () => ({ Steps: [{ Filter: { Geofence: { Mode: "inside", Zones: ["one", "two", "three"].map((Name, i) => ({ Name, Center: "1,1", RadiusNm: i + 1 })) } } }, hasText] });
+const hooked = () => ({ Steps: [{ Send: { Webhook: { URL: "https://made-up.example.test/", Method: "POST", Headers: [{ Name: "X-A", Value: "a-secret" }, { Name: "X-B", Value: "b-secret" }] } } }, hasText] });
+const headersOf = (p) => (p.draft || p.running).file.Steps[0].Send.Webhook.Headers.map((x) => x.Name + "=" + (typeof x.Value === "string" ? x.Value : "kept"));
+
+test("Pipeline: a provider above one with an address of its own can be deleted: the address is asked for again, and Apply comes back", async (t) => {
+  const providers = ["Steps", 0, "Annotate", "ADSBProviders", "Providers"];
+  const p = program({ Steps: [{ Annotate: { ADSBProviders: { Providers: [{ Name: "adsb.lol" }, { Name: "tar1090", URL: "https://tar.example.test/" }] } } }, hasText] });
+  p.writeDraft((f) => (f.Steps[1].Filter.Builtin.HasText = false));
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  p.next("/api/draft/ops", () => ({ status: 422, body: { error: "secret_needed", index: 0, paths: [[...providers, 0, "URL"]], message: "Made up." } }));
+  rowButton(page, 0, "Delete").click();
+  page.leave();
+  await settled();
+  assert.match(flat(page.barEl), /1 to fix/, "a box asks for it");
+  assert.equal(applyOff(page), true);
+  type(rowBoxes(page, "URL").at(-1), "https://tar.example.test/");
+  page.leave();
+  await settled();
+  assert.deepEqual(p.ops().at(-1), "deleteItem Providers, URL=https://tar.example.test/");
+  assert.deepEqual(p.draft.file.Steps[0].Annotate.ADSBProviders.Providers, [{ Name: "tar1090", URL: "https://tar.example.test/" }]);
+  assert.equal(applyOff(page), false);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: a row that was deleted, with the answer lost, is not taken out twice, and what is typed next goes into its own row", async (t) => {
+  const p = program(zoned());
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  p.next("/api/draft/ops", p.lost);
+  rowButton(page, 0, "Delete").click();
+  page.leave();
+  await settled();
+  p.send("status", p.status);
+  p.send("draft", { draft: p.draftView() });
+  await settled();
+  assert.deepEqual(rowBoxes(page, "Name").map((x) => x.value), ["two", "three"]);
+  assert.match(notesOf(page), /may be in the draft already, so it was not sent again: Zones in step 1/);
+  type(rowBoxes(page, "RadiusNm")[1], "44");
+  page.leave();
+  await settled();
+  assert.deepEqual(p.draft.file.Steps[0].Filter.Geofence.Zones.map((z) => z.Name + " " + z.RadiusNm), ["two 2", "three 44"]);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: the secret of a header that waits does not go into the header that a saved YAML put in its place", async (t) => {
+  const p = program(hooked());
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  p.next("/api/draft/ops", refuseBusy);
+  type(rowBoxes(page, "Value")[1], "typed for X-B");
+  page.leave();
+  await until(() => page.button("Apply again"), "Apply again");
+  await showMode(page, "yaml");
+  const step = structuredClone(p.running.file.Steps[0]);
+  step.Send.Webhook.Headers = [{ Name: "X-B", Value: "b-secret" }, { Name: "X-C", Value: "c-secret" }];
+  type(yamlBox(page), JSON.stringify(step));
+  page.leave();
+  await settled();
+  assert.equal(notesOf(page), "What this was typed for has changed, so it was not saved: Header value in step 1.", "a secret is named without what was typed");
+  assert.equal(page.button("Apply again"), null);
+  assert.deepEqual(headersOf(p), ["X-B=b-secret", "X-C=c-secret"]);
+  assert.equal(applyOff(page), false);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: a secret that waits is not sent to an address that another tab set", async (t) => {
+  const p = program(hooked());
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  p.next("/api/draft/ops", refuseBusy);
+  type(rowBoxes(page, "Value")[1], "typed for made-up");
+  page.leave();
+  await until(() => page.button("Apply again"), "Apply again");
+  p.writeDraft((f) => (f.Steps[0].Send.Webhook.Method = "PUT"));
+  await settled();
+  assert.ok(page.button("Apply again"), "another setting is no reason");
+  p.writeDraft((f) => (f.Steps[0].Send.Webhook.URL = "https://other.example.test/"));
+  await settled();
+  assert.match(notesOf(page), /has changed, so it was not saved: Header value in step 1\./);
+  assert.equal(page.button("Apply again"), null);
+  assert.equal(p.ops().length, 1);
+  assert.deepEqual(page.errors, []);
+});
+
+for (const [name, tag, file, listOf] of [
+  ["Pipeline", "RadiusNm", zoned(), (f) => f.Steps[0].Filter.Geofence.Zones],
+  ["Settings", "Port", { ACARSProcessorSettings: { ACARSHub: { Additional: [{ Port: 1 }, { Port: 2 }, { Port: 3 }] } }, Steps: [hasText] }, (f) => f.ACARSProcessorSettings.ACARSHub.Additional],
+]) {
+  test(name + ": what is typed in a row stays through a change elsewhere, and is named when another tab changed the rows", async (t) => {
+    const p = program(file);
+    const page = await openPage(p, name.toLowerCase());
+    t.after(page.close);
+    const values = () => rowBoxes(page, tag).map((x) => x.value + (x.getAttribute("aria-invalid") === "true" ? "!" : ""));
+    type(rowBoxes(page, tag)[0], "1x");
+    p.next("/api/draft/ops", refuseBusy);
+    type(rowBoxes(page, tag)[2], "33");
+    page.leave();
+    await until(() => page.button("Apply again"), "Apply again");
+    p.writeDraft((f) => (f.ACARSProcessorSettings = { ...f.ACARSProcessorSettings, Timezone: "UTC" }));
+    await settled();
+    assert.deepEqual(values(), ["1x!", "2", "33"]);
+    assert.ok(page.button("Apply again"));
+    p.writeDraft((f) => listOf(f).splice(1, 1));
+    await settled();
+    assert.deepEqual(values(), ["1", "3"]);
+    assert.match(notesOf(page), /has changed, so it was not saved: .*\(1x\).*\(33\)/);
+    assert.equal(page.button("Apply again"), null);
+    type(rowBoxes(page, tag)[1], "7");
+    page.leave();
+    await settled();
+    assert.deepEqual(listOf(p.draft.file).map((x) => x[tag]), [1, 7]);
+    assert.equal(notesOf(page), "");
+    assert.deepEqual(page.errors, []);
+  });
+}
+
+test("Settings: what is being typed in a list goes on when another tab changes another setting", async (t) => {
+  const p = program({ ACARSProcessorSettings: { ACARSHub: { Additional: [{ Port: 1 }, { Port: 2 }] } }, Steps: [hasText] });
+  const page = await openPage(p, "settings");
+  t.after(page.close);
+  type(rowBoxes(page, "Port")[1], "22");
+  await settled();
+  p.writeDraft((f) => (f.ACARSProcessorSettings.Timezone = "UTC"));
+  await settled();
+  type(rowBoxes(page, "Port")[1], "222");
+  page.leave();
+  await settled();
+  assert.deepEqual(p.draft.file.ACARSProcessorSettings.ACARSHub.Additional.map((x) => x.Port), [1, 222]);
+  assert.equal(notesOf(page), "");
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: a change made after the program was started again, before the page heard of it, keeps what waits for an added step", async (t) => {
+  const { p, page } = await addedPage(t, ["s1", "n1"], near);
+  p.ids = ["s1", "n31000000"];
+  page.content.querySelector('.p-list [data-step="s1"]').click();
+  await settled();
+  type(page.box("BelowDistanceNm"), "9");
+  page.leave();
+  await settled();
+  await press(page, "Apply again");
+  assert.deepEqual(p.ops(), ["MinTextLength=44", "BelowDistanceNm=9", "MinTextLength=44"]);
+  assert.deepEqual(p.draft.file.Steps.map((s) => s.Filter.Builtin), [{ BelowDistanceNm: 9 }, { MinTextLength: 44 }]);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: a revert that goes in with 'Apply again' is shown in its box", async (t) => {
+  const p = program({ Steps: [longEnough, hasText] });
+  p.writeDraft((f) => (f.Steps[0].Filter.Builtin.MinTextLength = 30));
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  p.next("/api/draft/ops", refuseBusy);
+  page.wrap("MinTextLength").querySelectorAll("button").find((b) => /^Revert/.test(b.textContent)).click();
+  await until(() => page.button("Apply again"), "Apply again");
+  assert.equal(page.box("MinTextLength").value, "30");
+  page.box("MinTextLength").focus(); // in Safari a button that is pressed does not take the focus
+  await press(page, "Apply again");
+  assert.equal(p.draft.file.Steps[0].Filter.Builtin.MinTextLength, 20);
+  assert.equal(page.box("MinTextLength").value, "20");
   assert.deepEqual(page.errors, []);
 });
 
@@ -895,3 +1437,242 @@ test("Replay: a Stop that came too late says so when the end is told, although t
   assert.equal(page.content.querySelector(".r-nostop"), null);
   assert.deepEqual(page.errors, []);
 });
+
+// ---------- Another tab's Apply, and what this page hears late ----------
+
+const rooms = () => ({ Steps: ["family", "public"].map((room) => ({ Send: { Matrix: { Homeserver: "https://one.example.test", RoomID: "!" + room + ":example.test", AccessToken: "of " + room } } })) });
+const roomsOf = (side) => side.file.Steps.map((s) => s.Send.Matrix.RoomID + " " + s.Send.Matrix.AccessToken);
+const swapped = (f) => f.Steps.reverse();
+const replaceToken = (page) => page.button("Replace Access token").click();
+
+test("Pipeline: a token is not put in another step when another tab applied the steps in another order and went on", async (t) => {
+  const p = program(rooms());
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  replaceToken(page);
+  type(page.box("AccessToken"), "typed for family");
+  // The page has not heard of any of it yet.
+  p.writeDraft(swapped, true);
+  p.runDraft("apply", true);
+  p.writeDraft((f) => (f.ACARSProcessorSettings = { Timezone: "UTC" }), true);
+  page.leave();
+  await settled();
+  assert.equal(notesOf(page), "The running config changed, so this was not saved: Access token in step 1.");
+  assert.equal(page.button("Apply again"), null);
+  assert.deepEqual(roomsOf(p.draft), ["!public:example.test of public", "!family:example.test of family"]);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: what the page is told while it writes is read when its answer is in", async (t) => {
+  const p = program(place);
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  let answer;
+  p.next("/api/draft/ops", () => new Promise((r) => (answer = r)));
+  type(page.box("MinTextLength"), "12");
+  page.leave();
+  await until(() => answer, "the write on its way");
+  // The connection came back: another tab put a step first and applied it.
+  p.writeDraft((f) => f.Steps.unshift(near), true);
+  p.runDraft("apply", true);
+  p.send("resync", {});
+  await settled();
+  answer({ status: 503, body: { error: "made_up", message: "Made up." } });
+  await settled();
+  assert.equal(page.content.querySelectorAll(".p-list [data-step]").length, 2);
+  assert.match(notesOf(page), /The running config changed, so this was not saved: Text at least/);
+  assert.equal(page.button("Apply again"), null);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: the buttons of an editor that is older than the running config do nothing to another step", async (t) => {
+  const p = program({ Steps: [longEnough, hasText, near] });
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  type(page.box("MinTextLength"), "12a");
+  page.leave();
+  await settled();
+  p.writeDraft(swapped);
+  p.runDraft();
+  await settled();
+  assert.match(notesOf(page), /The running config changed while you were typing/);
+  page.button("Delete step").click();
+  await settled();
+  assert.equal(p.draft, null);
+  assert.equal(p.running.file.Steps.length, 3);
+  assert.match(notesOf(page), /The running config changed, so this was not saved/);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: a value that is not valid does not turn up in another step after another tab's Apply; it is named", async (t) => {
+  const p = program({ Steps: [longEnough, { Filter: { Builtin: { MinTextLength: 40 } } }] });
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  type(page.box("MinTextLength"), "12a");
+  page.leave();
+  await settled();
+  p.writeDraft(swapped);
+  p.runDraft();
+  await settled();
+  assert.match(notesOf(page), /The running config changed while you were typing/);
+  assert.equal(page.box("MinTextLength").value, "12a");
+  page.content.querySelectorAll(".p-list [data-step]").at(-1).click();
+  await settled();
+  assert.equal(page.box("MinTextLength").value, "20", "the step it was typed in is the second one now");
+  assert.equal(notesOf(page), "What this was typed for has changed, so it was not saved: Text at least (characters) in step 1 (12a).");
+  page.content.querySelectorAll(".p-list [data-step]").at(0).click();
+  await settled();
+  assert.equal(page.box("MinTextLength").value, "40");
+  assert.equal(page.content.querySelector('[aria-invalid="true"]'), null);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: a secret that is being typed stays in its box when another tab changes something else, and is saved when the box is left", async (t) => {
+  const p = program(rooms());
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  replaceToken(page);
+  const old = page.box("AccessToken");
+  type(old, "typed so f");
+  old.setSelectionRange(3, 5);
+  p.writeDraft((f) => (f.Steps[0].Send.Matrix.RoomID = "!other:example.test"));
+  await settled();
+  const box = page.box("AccessToken");
+  assert.notEqual(box, old, "the editor was drawn again");
+  assert.equal(page.box("RoomID").value, "!other:example.test");
+  assert.deepEqual([box.value, box.hidden, page.document.activeElement === box, box.selectionStart, box.selectionEnd], ["typed so f", false, true, 3, 5]);
+  assert.deepEqual(p.ops(), [], "part of a secret is not sent");
+  assert.ok(page.button("Cancel Access token"));
+  page.leave();
+  await settled();
+  assert.deepEqual(p.ops(), ["AccessToken=typed so f"]);
+  assert.deepEqual(roomsOf(p.draft), ["!other:example.test typed so f", "!public:example.test of public"]);
+  assert.equal(notesOf(page), "");
+  assert.deepEqual(page.errors, []);
+});
+
+for (const [what, change, step] of [
+  ["its address is another one", (f) => (f.Steps[0].Send.Matrix.Homeserver = "https://two.example.test"), 1],
+  ["its step is gone", (f, p) => (f.Steps.shift(), (p.ids = ["s2"])), 1],
+]) {
+  test("Pipeline: a secret that is being typed is named when another tab saved a draft in which " + what, async (t) => {
+    const p = program(rooms());
+    const page = await openPage(p, "pipeline");
+    t.after(page.close);
+    replaceToken(page);
+    type(page.box("AccessToken"), "typed so f");
+    p.writeDraft((f) => change(f, p));
+    await settled();
+    assert.equal(notesOf(page), "What this was typed for has changed, so it was not saved: Access token in step " + step + ".");
+    page.leave();
+    await settled();
+    assert.deepEqual(p.ops(), []);
+    assert.deepEqual(page.errors, []);
+  });
+}
+
+test("Pipeline: a secret that is being typed for a new address goes with that address, whatever address another tab saves", async (t) => {
+  const p = program(rooms());
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  type(page.box("Homeserver"), "https://two.example.test");
+  page.leave();
+  await settled();
+  type(page.box("AccessToken"), "typed so f");
+  // The held address goes out again, and the program asks for the token again: the box stays as it is meanwhile.
+  p.next("/api/draft/ops", () => ({ status: 422, body: { error: "secret_needed", index: 0, paths: [["Steps", 0, "Send", "Matrix", "AccessToken"]], message: "Made up." } }));
+  p.writeDraft((f) => (f.Steps[0].Send.Matrix.Homeserver = "https://three.example.test"));
+  await settled();
+  assert.deepEqual([page.box("Homeserver").value, page.box("AccessToken").value, notesOf(page)], ["https://two.example.test", "typed so f", ""]);
+  page.leave();
+  await settled();
+  assert.equal(p.ops().at(-1), "Homeserver=https://two.example.test, AccessToken=typed so f");
+  assert.equal(p.ops().length, 2);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: a secret that is being typed holds a new running config back, and is named when the box is left", async (t) => {
+  const p = program(rooms());
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  replaceToken(page);
+  type(page.box("AccessToken"), "typed for family");
+  p.writeDraft(swapped);
+  p.runDraft();
+  await settled();
+  assert.match(notesOf(page), /The running config changed while you were typing/);
+  assert.equal(page.box("AccessToken").value, "typed for family");
+  page.leave();
+  await settled();
+  assert.equal(notesOf(page), "The running config changed, so this was not saved: Access token in step 1.");
+  assert.equal(page.box("RoomID").value, "!public:example.test");
+  assert.equal(p.draft, null);
+  assert.deepEqual(page.errors, []);
+});
+
+const older = (p) => ({ ...p.draftView(), rev: "d0", savedAt: "2026-12-23T11:00:00.000Z", file: structuredClone(p.running.file) });
+for (const [name, tag, file, listOf] of [
+  ["Pipeline", "RadiusNm", zoned(), (f) => f.Steps[0].Filter.Geofence.Zones],
+  ["Settings", "Port", { ACARSProcessorSettings: { ACARSHub: { Additional: [{ Port: 1 }, { Port: 2 }, { Port: 3 }] } }, Steps: [hasText] }, (f) => f.ACARSProcessorSettings.ACARSHub.Additional],
+]) {
+  test(name + ": a draft that is told of late does not give up what waits in a row of the newer one", async (t) => {
+    const p = program(file);
+    const page = await openPage(p, name.toLowerCase());
+    t.after(page.close);
+    const old = older({ ...p, draftView: () => ({ ...p.config().running, deletedSteps: [], changes: [], check: { ok: true, exit: 0, lines: [] } }) });
+    rowButton(page, 0, "Delete").click();
+    page.leave();
+    await settled();
+    p.next("/api/draft/ops", refuseBusy);
+    type(rowBoxes(page, tag)[1], "44");
+    page.leave();
+    await until(() => page.button("Apply again"), "Apply again");
+    p.send("draft", { draft: old });
+    await settled();
+    assert.equal(rowBoxes(page, tag).length, 2);
+    assert.ok(page.button("Apply again"), "it still waits");
+    await press(page, "Apply again");
+    assert.deepEqual(listOf(p.draft.file).map((x) => x[tag]), [2, 44]);
+    assert.equal(notesOf(page), "");
+    assert.deepEqual(page.errors, []);
+  });
+}
+
+test("Settings: Apply does not go on when the press itself gave up what was typed; the next press does", async (t) => {
+  const p = program({ ACARSProcessorSettings: { ACARSHub: { Additional: [{ Port: 1 }, { Port: 2 }, { Port: 3 }] } }, Steps: [hasText] });
+  const page = await openPage(p, "settings");
+  t.after(page.close);
+  p.writeDraft((f) => (f.ACARSProcessorSettings.Timezone = "UTC"));
+  await settled();
+  const box = rowBoxes(page, "Port")[2];
+  type(box, "3x"); // not sent: it is not valid yet
+  p.writeDraft((f) => f.ACARSProcessorSettings.ACARSHub.Additional.shift());
+  await settled();
+  type(box, "33");
+  const applied = () => p.requests.filter((r) => r.path === "/api/apply").length;
+  p.next("/api/apply", () => ({ status: 409, body: { error: "busy", message: "Made up." } }));
+  await press(page, "Apply draft");
+  assert.match(notesOf(page), /has changed, so it was not saved: .*33/);
+  assert.equal(applied(), 0);
+  await press(page, "Apply draft");
+  assert.equal(applied(), 1);
+  assert.deepEqual(page.errors, []);
+});
+
+for (const name of ["Pipeline", "Settings"]) {
+  test(name + ": that another tab changed the draft before Apply is still said once the page hears of that change", async (t) => {
+    const p = program(place);
+    p.writeDraft((f) => (f.Steps[0].Filter.Builtin.MinTextLength = 30));
+    const page = await openPage(p, name.toLowerCase());
+    t.after(page.close);
+    p.writeDraft((f) => (f.Steps[0].Filter.Builtin.MinTextLength = 31), true);
+    p.next("/api/apply", () => ({ status: 409, body: { error: "rev", draft: p.draftView() } }));
+    await press(page, "Apply draft");
+    const says = flat(page.barEl);
+    assert.match(says, new RegExp(labels.states.revconflict.title));
+    p.send("draft", { draft: p.draftView() });
+    await settled();
+    assert.equal(flat(page.barEl), says);
+    assert.deepEqual(page.errors, []);
+  });
+}

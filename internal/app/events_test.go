@@ -417,6 +417,39 @@ func TestEventsStatusTick(t *testing.T) {
 	}
 }
 
+// The status that comes by itself never goes before an older one that a slow
+// stream has not read yet: the page would show what is over.
+func TestEventsStatusesComeInOrder(t *testing.T) {
+	defer app.SetEventTimes(time.Hour, time.Millisecond)()
+	useProgramGlobals(t)
+	host, w, stop := slowStream(t)
+	defer stop()
+	if err := host.Start(context.Background(), []byte("ACARSProcessorSettings: {LogLevel: warn}\nSteps: []\n"), t.TempDir(), "order.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	defer host.Stop()
+	host.PublishStatus()
+	<-w.held
+	for range 40 {
+		host.PublishStatus()
+	}
+	host.PublishEvent(app.EventDraft, struct{}{})
+	w.release()
+	waitFor(t, "the last event", func() bool { return strings.Contains(w.text(), "event: draft") })
+	var last time.Time
+	for _, line := range strings.Split(w.text(), "\n") {
+		data, ok := strings.CutPrefix(line, "data: ")
+		var s app.Status
+		if !ok || json.Unmarshal([]byte(data), &s) != nil || s.Now.IsZero() {
+			continue
+		}
+		if s.Now.Before(last) {
+			t.Fatalf("a status of %v follows one of %v", s.Now, last)
+		}
+		last = s.Now
+	}
+}
+
 // slowWriter is a response that blocks its next write once hold is set.
 type slowWriter struct {
 	mu       sync.Mutex

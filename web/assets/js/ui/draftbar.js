@@ -402,7 +402,7 @@ export function mountDraftBar(deps) {
   let job = null; // the newest job this page has seen: the POST answer, an apply event or the status's
   let refusal = null;
   let owner = null; // the page that edits the draft, when there is one
-  let submitting = null; // the kind of job whose request is in flight: it draws the stand-in job, so it is set only once the request goes out
+  let submitting = null; // the stand-in job while its request is in flight: it is drawn, so it is set only once the request goes out
   let dialog = null;
   let dialogRev = ""; // the rev of the draft Review shows
   let writing = false; // Revert or Discard is under way: Review is drawn again when it is done
@@ -418,13 +418,15 @@ export function mountDraftBar(deps) {
   let cfgSeq = 0; // moves on with every answer the page gives and every request for the config, so a slow answer is dropped
   let started = false;
   let gone = false; // destroy() was called: nothing draws, sends or ticks any more
-  const ownJobs = new Set(); // ids of the jobs this tab started
+  /** The number of a job and its start: a program that was started again counts its jobs from 1. */
+  const nameOf = (j) => j.id + " " + j.startedAt;
+  const ownJobs = new Set(); // names of the jobs this tab started
   let inflight = false; // from the click of Apply, Restore or Reload until its request is answered and dealt with
   let posting = false; // the request is sent and not answered yet: whose job an event is about is not known until it is
-  const ended = []; // ids of the jobs that ended meanwhile
-  /** Tells the page a job ended, and whether it was this tab's: only a job whose id the program gave this tab is. */
-  const tellReload = (ids) => {
-    if (ids.length && owner && owner.reload) owner.reload(ids.every((id) => ownJobs.has(id)));
+  const ended = []; // names of the jobs that ended meanwhile
+  /** Tells the page a job ended, and whether it was this tab's: only a job that the program gave this tab is. */
+  const tellReload = (names) => {
+    if (names.length && owner && owner.reload) owner.reload(names.every((n) => ownJobs.has(n)));
   };
   const undo = []; // what destroy() lets go of
 
@@ -453,12 +455,12 @@ export function mountDraftBar(deps) {
   const problems = () => (owner && owner.problems ? owner.problems() : []);
   const PRESSED = "j0"; // the id of the stand-in job between the click and the program's answer
   const draftRev = () => (cfg && cfg.draft ? cfg.draft.rev : "");
-  const pseudoJob = () => {
-    if (!submitting) return null;
+  const standIn = (kind) => {
     const names = ["Checking draft", "Keeping previous", "Replacing config", "Restarting"];
-    return { id: PRESSED, kind: submitting, stage: 1, stages: names, stageStartedAt: new Date(store.getState().now()).toISOString(), state: "running", lines: [], changes: cfg && cfg.draft ? cfg.draft.changes.length : 0 };
+    const now = new Date(store.getState().now()).toISOString();
+    return { id: PRESSED, kind, stage: 1, stages: names, startedAt: now, stageStartedAt: now, state: "running", lines: [], changes: cfg && cfg.draft ? cfg.draft.changes.length : 0 };
   };
-  const model = () => barState({ state: store.getState(), config: cfg, job: newerJob(job, pseudoJob()), problems: problems(), refusal });
+  const model = () => barState({ state: store.getState(), config: cfg, job: newerJob(job, submitting), problems: problems(), refusal });
   const runStartedAt = () => {
     const s = store.getState().status;
     return s && s.run && s.run.startedAt ? s.run.startedAt : s ? s.hostStartedAt : null;
@@ -575,19 +577,19 @@ export function mountDraftBar(deps) {
         return;
       }
       if (kind === "apply" && !(cfg && cfg.draft)) {
-        failed(kind, words(labels).noDraft);
+        failed(kind, words(labels).sameAsRunning); // what was typed was saved just now, and took back the last change
         return;
       }
       refusal = null;
-      submitting = kind;
+      submitting = standIn(kind);
       render();
       let answer;
       posting = true;
       try {
         answer = kind === "apply" ? await api.apply(rev || cfg.draft.rev, flags) : kind === "restore" ? await api.restore(flags) : await api.reload(flags);
-        if (answer && answer.apply) ownJobs.add(answer.apply.id);
+        if (answer && answer.apply) ownJobs.add(nameOf(answer.apply));
       } finally {
-        // A job that ended while the request was on its way is judged now, by its id: a refusal named none.
+        // A job that ended while the request was on its way is judged now, by its name: a refusal named none.
         posting = false;
         tellReload(ended.splice(0));
       }
@@ -808,8 +810,9 @@ export function mountDraftBar(deps) {
     late = null;
     // The page goes on changing its own object (noteDraft sets its draft); the bar keeps a copy, so a draft handed to
     // setDraft afterwards is seen as new.
+    // That the draft was changed elsewhere is said until the person goes on, or another config runs: a read is no answer to it.
+    if (refusal && refusal.code === "rev" && !(cfg && next && cfg.running.rev === next.running.rev)) refusal = null;
     cfg = next ? { ...next } : next;
-    refusal = refusal && refusal.code === "rev" ? null : refusal;
     render();
   }
 
@@ -835,8 +838,8 @@ export function mountDraftBar(deps) {
       // The running config is another one now: the draft, its changes and the steps are read again.
       refusal = null;
       if (owner && owner.reload) {
-        if (posting) ended.push(data.apply.id);
-        else tellReload([data.apply.id]);
+        if (posting) ended.push(nameOf(data.apply));
+        else tellReload([nameOf(data.apply)]);
       } else if (!owner) loadConfig();
       // The run, the sources and the files are not what they were before the job.
       store.refreshStatus({ timeoutMs: 4000 });

@@ -54,7 +54,9 @@ type configFiles struct {
 	loaded bool
 	// gen is the running config the draft was read for.
 	gen uint64
-	// data is the text of the draft, nil when there is none.
+	// data is the text of the draft, nil when there is none. table is which of its
+	// steps is which; it stays when the draft goes, so that the numbers of added
+	// steps go on (see config.StepTable).
 	data    []byte
 	table   *config.StepTable
 	savedAt time.Time
@@ -112,6 +114,14 @@ func stampOf(path string) fileStamp {
 	return fileStamp{exists: true, size: info.Size(), mod: info.ModTime()}
 }
 
+// firstAdded is the number of the first step that a draft adds after the program
+// was started, for the StepTable: the seconds since 2026. A run that starts later
+// starts higher, so a page that is still open from before a restart does not find
+// the id of an added step it knows on another one.
+func firstAdded(start time.Time) int {
+	return max(1, int(start.Unix()-time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Unix()))
+}
+
 // draftState is what a page would be told of the draft file: its text, or why it
 // is not used.
 func (f *configFiles) draftState() string {
@@ -135,7 +145,8 @@ func (h *Host) load(running []byte, gen uint64) {
 	// What is read for the first time is not a change: the page asks for it.
 	first, was := !f.loaded, f.draftState()
 	defer func() { f.changed = f.changed || !first && f.draftState() != was }()
-	f.loaded, f.gen, f.data, f.table = true, gen, nil, nil
+	before, sameRun := f.data, f.gen == gen
+	f.loaded, f.gen, f.data = true, gen, nil
 	f.refuse("", false)
 	path := h.draftPath()
 	diskLock.RLock()
@@ -164,7 +175,10 @@ func (h *Host) load(running []byte, gen uint64) {
 		return
 	}
 	f.data = data
-	f.table = config.RebuildStepTable(config.StepNodes(running), config.StepNodes(data))
+	// A file that was only written again, by a backup or a sync, has the steps it had.
+	if !sameRun || before == nil || !bytes.Equal(before, data) {
+		f.table = config.RebuildStepTable(config.StepNodes(running), config.StepNodes(data), config.StepNodes(before), f.table, sameRun)
+	}
 	f.savedAt = time.Now()
 	if info, err := file.Stat(); err == nil {
 		f.savedAt = info.ModTime()

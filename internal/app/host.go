@@ -138,6 +138,7 @@ type Host struct {
 func NewHost(opts HostOptions) *Host {
 	life, stop := context.WithCancel(context.Background())
 	h := &Host{opts: opts, state: RunStopped, records: NewRecordStore(time.Now()), hub: newEventHub(), rawLines: NewLines(), lifeCtx: life, stopSignal: stop, endRetry: func() {}}
+	h.files.table = &config.StepTable{NextN: firstAdded(time.Now())}
 	h.watchSources()
 	return h
 }

@@ -53,11 +53,6 @@ body.a-body { display: flex; flex-direction: column; min-height: 100vh; min-heig
   .a-panel { margin-inline: calc(var(--a-pad) * -1); padding: var(--s4); }
 }
 
-/* A quiet line of plain text that carries a link (no banner). */
-.a-line { display: flex; align-items: flex-start; gap: var(--s2); font-size: var(--fs-dense); line-height: var(--lh-dense); }
-.a-line > .i { flex: none; margin-top: 2px; color: var(--muted); }
-.a-line a { display: inline-flex; align-items: center; min-height: var(--s6); vertical-align: middle; }
-
 /* Where the draft bar mounts (its pull request fills it). The mount adds no box of its own, so a docked bar still
    sticks to the foot of the page. */
 .a-draftmount, .ui-draftmount { display: contents; }

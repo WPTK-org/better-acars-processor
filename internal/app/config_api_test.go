@@ -10,10 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
@@ -233,6 +235,7 @@ func newDraftEnv(t *testing.T, text string) *draftEnv {
 	t.Helper()
 	e, cookie := signedInEnv(t)
 	useConfigFile(t, e, text)
+	e.host.SetNextStep(1)
 	return &draftEnv{t: t, e: e, cookie: cookie, running: text}
 }
 
@@ -647,6 +650,82 @@ func TestDraftStepsAfterRestart(t *testing.T) {
 	}
 	if draft["rev"] != revText(was) || draft["deletedSteps"] == nil {
 		t.Errorf("draft %v", draft)
+	}
+}
+
+// The number of an added step is not given to another one while the program
+// runs: a page that did not hear of the end of a draft would take that step for
+// the one it knew.
+func TestAddedStepNumbersAreNotUsedAgain(t *testing.T) {
+	const add = `[{"op":"insertStep","index":3,"step":{"Send":{"Apprise":{"URL":"http://apprise.invalid/"}}}}]`
+	d := newDraftEnv(t, draftConfig)
+	added := func(draft map[string]any) string {
+		t.Helper()
+		steps := stepStates(draft)
+		return steps[len(steps)-1]
+	}
+	if got := added(d.ok(add)); got != "n1//added" {
+		t.Fatalf("the first added step is %s", got)
+	}
+	wantStatus(t, d.do("DELETE", "/api/draft", "", withHeader("If-Match", d.rev())), http.StatusNoContent)
+	if got := added(d.ok(add)); got != "n2//added" {
+		t.Errorf("after Discard the next one is %s", got)
+	}
+	if draft := d.ok(`[{"op":"revertStep","id":"n2"}]`); draft != nil {
+		t.Fatalf("draft %v", draft)
+	}
+	if got := added(d.ok(add)); got != "n3//added" {
+		t.Errorf("after a draft that became the running config again the next one is %s", got)
+	}
+
+	// The file was written again with the same text (a backup, a sync), or changed by hand somewhere else: the step is the same.
+	rewrite := func(text string) map[string]any {
+		t.Helper()
+		if err := os.WriteFile(d.file(), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		later := time.Now().Add(time.Minute)
+		if err := os.Chtimes(d.file(), later, later); err != nil {
+			t.Fatal(err)
+		}
+		_, view := getConfig(t, d.e, d.cookie)
+		return view["draft"].(map[string]any)
+	}
+	if got := added(rewrite(d.draftText())); got != "n3//added" {
+		t.Errorf("after the same text was written again the step is %s", got)
+	}
+	if got := added(rewrite(strings.Replace(d.draftText(), "LogLevel: warn", "LogLevel: info", 1))); got != "n3//added" {
+		t.Errorf("after a change by hand of a setting the step is %s", got)
+	}
+	// Another step in its place is another step.
+	other := strings.Replace(d.draftText(), "Apprise:", "Mastodon:", 1)
+	if other == d.draftText() {
+		t.Fatal("the test changed nothing")
+	}
+	if got := added(rewrite(other)); got != "n4//added" {
+		t.Errorf("another step written by hand in its place is %s", got)
+	}
+}
+
+// Nor by the next run of the program: a page that is still open from before a
+// restart would take that step for the one it knew.
+func TestAddedStepNumbersAreNotUsedByTheNextRun(t *testing.T) {
+	d := newDraftEnv(t, draftConfig)
+	d.ok(`[{"op":"insertStep","index":3,"step":{"Send":{"Apprise":{"URL":"http://apprise.invalid/"}}}}]`)
+	again := d.e.reopen()
+	again.host.SetRunning([]byte(draftConfig))
+	_, view := getConfig(t, again, again.host.TestSession())
+	steps := stepStates(view["draft"].(map[string]any))
+	if got := steps[len(steps)-1]; !regexp.MustCompile(`^n[0-9]{8,9}//added$`).MatchString(got) {
+		t.Errorf("after a restart the added step is %s", got)
+	}
+	start := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	if first, next := app.FirstAdded(start), app.FirstAdded(start.Add(time.Minute)); next <= first {
+		t.Errorf("a later start gives %d after %d", next, first)
+	}
+	// A clock that is not set yet, and the last year the pages can read the id of.
+	if early, late := app.FirstAdded(time.Unix(0, 0)), app.FirstAdded(start.AddDate(30, 0, 0)); early != 1 || late > 999_999_999 {
+		t.Errorf("the first number is %d in 1970 and %d in 2056", early, late)
 	}
 }
 

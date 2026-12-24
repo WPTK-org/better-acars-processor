@@ -4,6 +4,7 @@ import { bannerModel, regionKeys, sourcesModel, sourcesRow } from "../assets/js/
 import { installFakeDom, visibleText } from "./fakedom.mjs";
 import { conditions } from "../assets/js/store.js";
 import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 
 const words = JSON.parse(readFileSync(new URL("../assets/labels.json", import.meta.url), "utf8"));
 
@@ -214,4 +215,18 @@ test("a page that gets no events because too many are open says so, in the progr
   assert.notEqual(regionKeys(state, words).banner, regionKeys(stateOf(), words).banner);
   const off = stateOf({ streamRefused: "too many pages are open on the event stream", answering: false });
   assert.equal(bannerModel(conditions(off), off, words).kind, "offline", "a program that does not answer is the bigger news");
+});
+
+test("the theme works in a browser that blocks storage", () => {
+  const meta = { content: "" };
+  const window = { matchMedia: () => ({ matches: true, addEventListener() {} }), addEventListener() {} };
+  for (const store of ["localStorage", "sessionStorage"]) Object.defineProperty(window, store, { get() { throw new Error("blocked"); } });
+  const document = { querySelector: () => meta, dispatchEvent() {} };
+  const context = { window, document, location: { search: "?theme=light" }, CustomEvent: class {} };
+  // In a browser the names of the window are there for every script.
+  for (const store of ["localStorage", "sessionStorage"]) Object.defineProperty(context, store, { get: () => window[store] });
+  runInNewContext(readFileSync(new URL("../assets/js/theme.js", import.meta.url), "utf8"), context);
+  assert.equal(window.bapTheme.get(), "light");
+  window.bapTheme.set("dark");
+  assert.equal(window.bapTheme.system(), "dark");
 });

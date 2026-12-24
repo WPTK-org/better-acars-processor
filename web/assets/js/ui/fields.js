@@ -246,11 +246,19 @@ function simpleField(f, o) {
   // input at once. An empty input keeps what is stored. "Enter this again" replaces "Set" when the address changed.
   // What is typed goes out once, when the box is left, and never while it is only part of a secret; emptying the box
   // or Cancel takes back what went out: the stored value returns when there was one, else the setting is taken out.
+  // A list of secrets is the same with one box for all of them: how many are stored, and its lines in their place.
   function secretControl() {
-    const had = isSecret(f.value) || (typeof f.value === "string" && f.value !== "");
-    const input = h("input", { class: "input mono", type: "password", value: "", autocomplete: "new-password", spellcheck: "false", ...common });
+    const values = [].concat(f.value ?? []).filter((v) => v !== "");
+    const had = values.length > 0;
+    const input = f.many
+      ? h("textarea", { class: "textarea", rows: "2", autocomplete: "off", spellcheck: "false", ...common })
+      : h("input", { class: "input mono", type: "password", value: "", autocomplete: "new-password", spellcheck: "false", ...common });
     const box = secretBox(had, f.path);
+    let known = ""; // the text the page was told of
+    let carried = false; // the text was typed in the box that stood here before: it has no change event of its own
+    let gone = false; // another box stands here now
     function takeBack() {
+      known = "";
       const r = box.clear();
       if (!r.takeBack) return;
       current = f.value;
@@ -262,28 +270,62 @@ function simpleField(f, o) {
       lastInvalid = null;
       clearError();
     });
-    input.addEventListener("change", () => {
-      if (input.value === "") {
+    function leave() {
+      if (gone) return;
+      known = input.value;
+      carried = false;
+      const entered = f.many ? lines(input.value, f.labelKey) : input.value;
+      if (!entered.length) {
         takeBack();
         return;
       }
-      current = input.value;
-      const r = box.leave(input.value);
+      current = entered;
+      const r = box.leave(entered);
       emit(wrap, "bap:ops", { field: f, ops: r.ops, value: r.value, secret: true });
+    }
+    input.addEventListener("change", leave);
+    // A window that loses focus is not a box that is left.
+    input.addEventListener("blur", () => {
+      if (carried && document.activeElement !== input) leave();
     });
+    let show = (open) => (input.hidden = !open);
+    /** Is there text in the box that the page was not told of? */
+    wrap.typesSecret = () => !gone && input.value !== "" && input.value !== known;
+    // The page draws the setting again: text that is still being typed goes along, and leaving this box tells nothing more.
+    wrap.takeTyped = () => {
+      if (!wrap.typesSecret()) return null;
+      gone = true;
+      return { text: input.value, start: input.selectionStart, end: input.selectionEnd };
+    };
+    /** Puts it in this box. false when nothing can be typed here. */
+    wrap.giveTyped = (typed) => {
+      if (disabled) return false;
+      show(true);
+      input.value = typed.text;
+      carried = true;
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(typed.start, typed.end);
+      return true;
+    };
     wrap.stored = () => had && !demanded && input.value === "";
     if (had) {
-      const stateText = h("span", { class: isReference(f.value) ? "ui-key" : null }, isSecret(f.value) ? storedText(f.value, say(o.labels, "set")) : String(f.value));
+      const kept = values.some(isSecret);
+      const counted = f.many && kept;
+      const stateText = h("span", { class: kept ? null : "ui-key" }, counted ? say(o.labels, "storedCount", { n: values.length }) : kept ? storedText(f.value, say(o.labels, "set")) : values.join(", "));
       const replace = disabled ? null : h("button", { type: "button", class: "btn btn-quiet", "aria-expanded": "false" }, say(o.labels, "replace"), vh(" " + f.label));
-      const stored = () => [h("span", { class: "muted" }, say(o.labels, "stored") + " "), stateText, replace];
+      const stored = () => [counted ? null : h("span", { class: "muted" }, say(o.labels, "stored") + " "), stateText, replace];
       const state = h("p", { class: "ui-secret-state" }, stored());
       input.hidden = true;
       if (replace) {
-        replace.addEventListener("click", () => {
-          const open = input.hidden;
-          input.hidden = !open;
+        const closed = show;
+        show = (open) => {
+          closed(open);
           replace.setAttribute("aria-expanded", String(open));
           replace.replaceChildren(open ? say(o.labels, "cancel") : say(o.labels, "replace"), vh(" " + f.label));
+        };
+        replace.addEventListener("click", () => {
+          const open = input.hidden;
+          show(open);
           if (open) input.focus();
           else {
             input.value = "";
@@ -305,8 +347,9 @@ function simpleField(f, o) {
         box.forget();
         wrap.removeAttribute("data-demanded");
         state.replaceChildren(...stored().filter(Boolean));
-        input.hidden = true;
-        input.value = "";
+        const typing = wrap.typesSecret(); // the person is still in the box: it stays, with its text
+        if (!typing) input.value = known = "";
+        show(typing);
         input.setAttribute("aria-describedby", describe(false));
       };
     }
@@ -396,6 +439,16 @@ function simpleField(f, o) {
   }
   if (o.register) o.register(wrap, f);
   return wrap;
+}
+
+/**
+ * A setting that matters only beside another one (labels.dependsOn) is off, and says why, while that one has another
+ * value. el and dep are the elements of the two; off: it is off anyway.
+ */
+export function syncOffUnless(f, el, dep, off = false) {
+  const idle = !same(dep && dep.current ? dep.current() : undefined, f.offUnless.value);
+  if (el.setOff) el.setOff(off || idle);
+  if (el.setHint) el.setHint(idle ? f.offUnless.why : f.hint);
 }
 
 /**
