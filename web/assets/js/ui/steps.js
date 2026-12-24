@@ -13,7 +13,7 @@
 //
 // Every word that is not data comes from labels.json (modules, labels, hints, groups) or is the interface's own.
 
-import { KINDS, KIND_ICON, blockTitle, conditionSummary, countsView, deref, fieldsFor, moduleWords, modulesOf, same, writtenConditions, CONDITION_SETTINGS, labelFor, hintFor, humanize } from "../model.js";
+import { KINDS, KIND_ICON, blockTitle, conditionSummary, countsView, deref, fieldsFor, moduleWords, modulesOf, same, writtenConditions, CONDITION_SETTINGS, labelFor, hintFor, humanize, warningFor } from "../model.js";
 import { fieldEl } from "./fields.js";
 import { becauseOf } from "../format.js";
 import { emit, h, icon, mk, num, plural, uid, vh } from "./core.js";
@@ -229,7 +229,7 @@ export function editor(step, o) {
   }
   function addConditionBtn(block, unless, used) {
     const btn = h("button", { type: "button", class: "btn ui-addcond" + (unless ? " ui-addexc" : ""), disabled: o.disabled || null, "aria-haspopup": "dialog" }, icon("plus"), unless ? "Add exception" : "Add condition");
-    btn.addEventListener("click", () => picker({ kind: "condition", schema, labels, exclude: used, title: unless ? "Add exception" : "Add condition", noun: unless ? "exception" : "condition" }).openFrom(btn));
+    btn.addEventListener("click", () => picker({ kind: "condition", schema, labels, exclude: used, addedAbove: step.addedAbove, title: unless ? "Add exception" : "Add condition", noun: unless ? "exception" : "condition" }).openFrom(btn));
     btn.addEventListener("bap:pick", (e) => {
       if (e.detail.kind !== "condition") return;
       e.stopPropagation();
@@ -248,7 +248,7 @@ export function editor(step, o) {
     const effFilter = step.effective ? step.effective.Filter : null;
     const bpath = [...stepPath, "Filter", "Builtin"];
     const conds = writtenConditions(schema, builtin);
-    const base = { schema, labels, def: block.def, prefix: block.defName, hide: [], moduleKey: block.key, hasRunning: !!step.runningFile, running: step.runningFile && step.runningFile.Filter ? step.runningFile.Filter.Builtin : undefined };
+    const base = { schema, labels, addedAbove: step.addedAbove, def: block.def, prefix: block.defName, hide: [], moduleKey: block.key, hasRunning: !!step.runningFile, running: step.runningFile && step.runningFile.Filter ? step.runningFile.Filter.Builtin : undefined };
     const condFields = fieldsFor({ ...base, path: bpath, file: builtin, effective: effFilter ? effFilter.Builtin : undefined, only: conds });
     const wholeFields = [
       ...fieldsFor({ ...base, path: bpath, file: builtin, effective: effFilter ? effFilter.Builtin : undefined, only: CONDITION_SETTINGS.filter((k) => block.def.properties[k]) }),
@@ -414,7 +414,7 @@ function stepItems(schema, labels) {
 /** What the picker's filter box searches for one choice: its name, what it does and the heading it is under. */
 export const pickerSearchText = (item, group) => (item.label + " " + (item.about || "") + " " + group).toLowerCase();
 
-export function conditionItems(schema, labels, exclude) {
+export function conditionItems(schema, labels, exclude, addedAbove) {
   const props = schema.$defs.BuiltinFilter.properties;
   const ex = new Set([...(exclude || []), ...CONDITION_SETTINGS]);
   const usable = Object.keys(props).filter((k) => !props[k]["x-deprecated"] && !ex.has(k));
@@ -425,7 +425,7 @@ export function conditionItems(schema, labels, exclude) {
       group,
       items: [...list, ...(gi === groups.length - 1 ? usable.filter((k) => !named.has(k)) : [])]
         .filter((k) => usable.includes(k))
-        .map((k) => ({ key: k, label: labelFor(labels, "BuiltinFilter", k), about: hintFor(labels, "BuiltinFilter", k), note: (labels.warnings || {})["BuiltinFilter." + k] || "" })),
+        .map((k) => ({ key: k, label: labelFor(labels, "BuiltinFilter", k), about: hintFor(labels, "BuiltinFilter", k), note: warningFor(labels, "BuiltinFilter." + k, addedAbove) })),
     }))
     .filter((g) => g.items.length);
 }
@@ -433,7 +433,7 @@ export function conditionItems(schema, labels, exclude) {
 /** A modal list to choose from, with a filter box. o: { kind: "step"|"condition", schema, labels, exclude, title, noun }. */
 export function picker(o) {
   const kind = o.kind === "step" ? "step" : "condition";
-  const groups = kind === "step" ? stepItems(o.schema, o.labels) : conditionItems(o.schema, o.labels, o.exclude);
+  const groups = kind === "step" ? stepItems(o.schema, o.labels) : conditionItems(o.schema, o.labels, o.exclude, o.addedAbove);
   const noun = o.noun || kind;
   const tid = uid("pick");
   const fid = uid("pickf");

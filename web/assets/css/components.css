@@ -314,7 +314,7 @@ dialog.ui-review[open] { display: flex; }
 
 /* 9. Marks */
 /* Filtered / Would filter: icon and word on line 1, "at step N" under the word. Never broken inside a line. */
-.ui-mark-wrap { display: inline-grid; grid-template-columns: 16px auto; column-gap: var(--s1); align-items: center; white-space: nowrap; }
+.ui-mark-wrap { display: inline-grid; grid-template-columns: var(--icon-w) auto; column-gap: var(--s1); align-items: center; white-space: nowrap; }
 .ui-mark-at { grid-column: 2; color: var(--muted); }
 
 /* 10. Aircraft, first line, message head, strip */
@@ -407,13 +407,15 @@ dialog.ui-review[open] { display: flex; }
 }
 
 /* Phone cards (S10): line 1 aircraft and flight left, label right; line 2 the full time; the first line of text;
-   then the outcome (Running and Draft side by side). The whole card is the target; roles stay on. */
+   then the outcome: Running, and under it Draft when the list shows one. A draft outcome with its step and its change
+   ("Would filter at step 4", "No longer sent") has no room beside Running on a phone. The whole card is the target;
+   roles stay on. */
 @media (max-width: 767px) {
   .ui-cards thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .ui-cards, .ui-cards > tbody { display: block; }
   .ui-cards > tbody > tr {
     position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--s3); row-gap: var(--s1);
-    grid-template-areas: "air label" "time time" "text text" "run draft" "change change" "outcome outcome";
+    grid-template-areas: "air label" "time time" "text text" "run run" "draft draft" "change change" "outcome outcome";
     min-height: var(--touch-h); padding: var(--s3) calc(var(--s4) + var(--s6)) var(--s3) var(--s4); border-bottom: 1px solid var(--border);
   }
   .ui-cards > tbody > tr > td { display: block; min-width: 0; padding: 0; border: 0; text-align: left; }

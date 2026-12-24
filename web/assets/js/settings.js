@@ -10,7 +10,8 @@
 import { api } from "./api.js";
 import { pathInfo } from "./draftmodel.js";
 import { createWriter } from "./opqueue.js";
-import { addressedGroup, buildSettings, choiceValue, crossChecks, dependencies, itemEdited, newReceiver, serialReads, startRows, valueInForce, zoneText } from "./settingsmodel.js";
+import { addressedGroup, buildSettings, choiceValue, crossChecks, dependencies, itemEdited, newReceiver, startRows, valueInForce, zoneText } from "./settingsmodel.js";
+import { serialReads } from "./serialreads.js";
 import { ready } from "./shell.js";
 import { conditions, fill, loadLabels } from "./store.js";
 import { announce, h, icon, notice, setZone, skeletonRows, skeletonText, timeEl } from "./ui/core.js";

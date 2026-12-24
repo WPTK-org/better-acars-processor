@@ -108,9 +108,9 @@ test("a trace row is named as the Pipeline list names its step, on the running a
 test("the mark says where a message was filtered, with the step's title read out and shown on request", () => {
   setStepTables(stepTables(config, { schema, labels }));
   const m = { outcome: { key: "filtered", stepId: "s1", unchecked: 0 }, draft: { outcome: { key: "wouldfilter", stepId: "s1", unchecked: 0 } } };
-  assert.equal(accessibleName(outcomeMark(m)), "Filteredat step 1, Has text");
-  assert.equal(visibleText(outcomeMark(m)), "Filteredat step 1");
-  assert.equal(visibleText(outcomeMark(m, "running", { stepTitle: true })), "Filteredat step 1 \u00b7 Has text");
+  assert.equal(accessibleName(outcomeMark(m)), "Filtered at step 1, Has text");
+  assert.equal(visibleText(outcomeMark(m)), "Filtered at step 1");
+  assert.equal(visibleText(outcomeMark(m, "running", { stepTitle: true })), "Filtered at step 1 \u00b7 Has text");
   assert.match(visibleText(outcomeMark(m, "draft", { stepTitle: true })), /at step 1 \u00b7 Text length at least 20$/);
   setStepTables(null);
 });
@@ -262,10 +262,12 @@ test("a failed send try reads as the cause's sentence with the program's line un
 
 test("the head of a message gives the signal level to one place, and says the distance is not known when it is not", () => {
   const m = { tail: "N00000", flight: "ZZ0000", at: "2026-12-22T13:14:19Z", label: "H1", from: "Aircraft", link: "VDL2", freq: 136.975, level: -14.900023, dist: null };
-  const far = visibleText(messageHead(m));
+  const words = JSON.parse(readFileSync(new URL("../assets/labels.json", import.meta.url), "utf8"));
+  const far = visibleText(messageHead(m, { words }));
   assert.match(far, /\u221214\.9 dB/);
   assert.doesNotMatch(far, /14\.900023/);
   assert.match(far, /Distance not known/);
+  assert.doesNotMatch(visibleText(messageHead(m)), /Distance not known/, "the sentence is labels.json's: without them it is left out, not written in the code");
   assert.doesNotMatch(far, /No position/, "an aircraft with a position has no distance either until the receiver's position is set");
   assert.match(visibleText(messageHead({ ...m, dist: 27.46 })), /27\.5 nm/);
 });

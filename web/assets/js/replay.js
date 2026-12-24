@@ -12,6 +12,7 @@ import {
   recordingOffNote, recordingView, recordingWaitsForApply, rowsQuery, sentenceParts, signed, sourceOf, sourceSpan, staleness, startError, turnOnError, turnOnOp,
 } from "./replaymodel.js";
 import { ready } from "./shell.js";
+import { serialReads } from "./serialreads.js";
 import { loadLabels } from "./store.js";
 import { announce, empty, filterCount, h, icon, mk, notice, num, plural, setParams, setZone, skeletonRows, skeletonText, table, timeEl, uid, word } from "./ui/core.js";
 import { aircraft, changeMark, firstLine, messageHead, outcomeMark, strip, traces } from "./ui/message.js";
@@ -103,7 +104,7 @@ function sideCell(c, kind) {
     case "absent":
       return h("span", { class: "muted" }, kind === "running" ? "Not in the running pipeline" : "Removed in the draft");
     case "annotate":
-      return c.skipped ? liveMark("skipped") : h("span", { class: "muted" }, "From the recording");
+      return c.skipped ? liveMark("skipped", "Skipped for some") : h("span", { class: "muted" }, "From the recording");
     case "count": {
       const box = h("span", { class: "r-cellbox" }, h("span", { class: "r-n" }, num(c.n)));
       if (c.notChecked) box.append(liveMark("notchecked", num(c.notChecked) + " not checked"));
@@ -129,7 +130,7 @@ function stepCell(r) {
     caps.append(h("span", { class: "caption r-why" }, "Not checked: the recording holds no lookup result for those messages, so this check could not be made."));
   }
   if (skippedStep(r.running) || skippedStep(r.draft)) {
-    caps.append(h("span", { class: "caption r-why" }, "Skipped: the recording holds no result of this lookup that its options still match, so it did not run for some messages."));
+    caps.append(h("span", { class: "caption r-why" }, "No recorded result matches this lookup's options, so it did not run for some messages."));
   }
   return { head: h("span", { class: "r-step" }, h("span", { class: "r-pos" }, r.pos ? String(r.pos) : ""), main), caps: caps.children.length ? caps : null };
 }
@@ -210,7 +211,7 @@ function rowOf(m, result) {
 }
 
 function detailOf(m, result) {
-  return h("div", { class: "r-detailbody a-traces-wide" }, messageHead(m, { level: 3 }), strip(m), traces(m, { draft: hasDraftSide(result) }));
+  return h("div", { class: "r-detailbody a-traces-wide" }, messageHead(m, { level: 3, words: labels }), strip(m), traces(m, { draft: hasDraftSide(result) }));
 }
 
 /** Opens or closes a row in place: the table's own detail row follows it. */
@@ -706,8 +707,10 @@ async function refreshReplay() {
   if (mine === replaySeq) replay = answer;
 }
 
+// One read of the config at a time, so that a late answer is not the last word (as the Pipeline page reads it).
+const readConfig = serialReads(() => api.config());
 async function refreshConfig() {
-  config = await api.config();
+  config = await readConfig();
 }
 
 function drawLoading() {
