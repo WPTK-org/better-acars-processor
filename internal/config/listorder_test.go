@@ -18,6 +18,78 @@ const twoProviders = `Steps:
             APIKey: lol-key
 `
 
+// In the YAML of a step too, a secret that is kept is that of the same provider, or it is
+// entered again.
+func TestStepYAMLKeepsTheSecretsOfTheSameItem(t *testing.T) {
+	const providers = `Steps:
+  - Annotate:
+      ADSBProviders:
+        Providers:
+          - Name: tar1090
+            URL: http://one.invalid/
+            PublicURL: https://map-one.invalid/
+          - Name: tar1090
+            URL: http://two.invalid/
+            PublicURL: https://map-two.invalid/
+          - Name: adsb.lol
+            APIKey: key-three
+          - Name: adsb.lol
+            APIKey: key-four
+`
+	one := []string{"Name: tar1090", "URL: !kept", "PublicURL: https://map-one.invalid/"}
+	two := []string{"Name: tar1090", "URL: !kept", "PublicURL: https://map-two.invalid/"}
+	lol := []string{"Name: adsb.lol", "APIKey: !kept"}
+	// has is what stands together in the draft, asks the first setting that is entered again.
+	for name, c := range map[string]struct {
+		items [][]string
+		has   []string
+		asks  string
+	}{
+		"nothing":              {[][]string{one, two, lol, lol}, []string{"one.invalid/ https://map-one", "two.invalid/ https://map-two", "adsb.lol key-three", "adsb.lol key-four"}, ""},
+		"the first is out":     {[][]string{two}, []string{"two.invalid/ https://map-two"}, ""},
+		"another order":        {[][]string{two, one}, []string{"two.invalid/ https://map-two", "one.invalid/ https://map-one"}, ""},
+		"changed in place":     {[][]string{one, {"Name: tar1090", "URL: !kept"}, lol, lol}, []string{"one.invalid/ https://map-one", "tar1090 http://two.invalid/", "adsb.lol key-three"}, ""},
+		"one of two alike":     {[][]string{one, two, lol}, nil, "2.APIKey"},
+		"one more":             {[][]string{{"Name: adsb.fi"}, one, two}, []string{"one.invalid/ https://map-one", "two.invalid/ https://map-two"}, ""},
+		"twice":                {[][]string{one, one, two, two, lol}, nil, "0.URL"},
+		"moved up and changed": {[][]string{{"Name: tar1090", "URL: !kept", "PublicURL: https://map-two.invalid/", "Timeout: 5"}, {"Name: adsb.fi"}, lol, lol}, nil, "0.URL"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			text := "Annotate:\n  ADSBProviders:\n    Providers:\n"
+			for _, item := range c.items {
+				text += "      - " + strings.Join(item, "\n        ") + "\n"
+			}
+			zero := 0
+			got, err := config.ApplyOps([]byte(providers), nil, nil, []config.Op{{Op: "setStepYAML", Index: &zero, YAML: text}}, t.TempDir())
+			if c.asks != "" {
+				if want := "enter again: Steps[0].Annotate.ADSBProviders.Providers[" + strings.Replace(c.asks, ".", "].", 1); err == nil || err.Error() != want {
+					t.Errorf("error %v, want %s", err, want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			flat := strings.Join(strings.Fields(strings.NewReplacer("Name:", "", "PublicURL:", "", "APIKey:", "", "URL:", "").Replace(string(got.Data))), " ")
+			for _, want := range c.has {
+				if !strings.Contains(flat, want) {
+					t.Errorf("no %q in\n%s", want, got.Data)
+				}
+			}
+		})
+	}
+
+	// Nothing tells one address of a list of them from another.
+	const urls = "Steps:\n  - Send:\n      Apprise:\n        URL: http://apprise.invalid/\n        URLs: [tgram://one, tgram://two]\n"
+	for list, asks := range map[string]bool{"[!kept '', !kept '']": false, "[!kept '']": true, "[!kept '', !kept '', tgram://new]": true} {
+		zero := 0
+		_, err := config.ApplyOps([]byte(urls), nil, nil, []config.Op{{Op: "setStepYAML", Index: &zero, YAML: "Send:\n  Apprise:\n    URL: http://apprise.invalid/\n    URLs: " + list + "\n"}}, t.TempDir())
+		if (err != nil) != asks {
+			t.Errorf("%s: %v", list, err)
+		}
+	}
+}
+
 // The key of a provider stays with it when the list is put in another order.
 func TestListKeepsItsSecretsInAnotherOrder(t *testing.T) {
 	list := []any{"Steps", 0, "Annotate", "ADSBProviders", "Providers"}

@@ -90,8 +90,8 @@ func opsOf(t *testing.T, text string) []config.Op {
 	return ops
 }
 
-// No edit loses a comment line but those of what it takes away: the lines in it, and
-// those directly above it at its column. What comes after its last line stays.
+// No edit loses a comment line but those of what it takes away: the lines further in than
+// it, and those directly above it at its column.
 func TestEditKeepsTheCommentsItDoesNotName(t *testing.T) {
 	step3 := func(more string) string {
 		text, _ := json.Marshal("# The main channel.\nSend:\n  Discord:\n    URL: !kept\n    Embed: false\n" + more)
@@ -107,7 +107,7 @@ func TestEditKeepsTheCommentsItDoesNotName(t *testing.T) {
 		"unset Timezone":      {`[{"op":"unset","path":["ACARSProcessorSettings","Timezone"]}]`, nil},
 		"add RetentionDays":   {`[{"op":"set","path":["ACARSProcessorSettings","Database","RetentionDays"],"value":30}]`, nil},
 		"unset the only one":  {`[{"op":"unset","path":["ACARSProcessorSettings","Database","Enabled"]}]`, nil},
-		"unset the database":  {`[{"op":"unset","path":["ACARSProcessorSettings","Database"]}]`, []string{"# ColorOutput: false"}},
+		"unset the database":  {`[{"op":"unset","path":["ACARSProcessorSettings","Database"]}]`, []string{"# ColorOutput: false", "# Type: mariadb", "# ConnectionString: file:db.txt"}},
 		"replace a block":     {`[{"op":"set","path":["ACARSProcessorSettings","Database"],"value":{"Enabled":true,"RetentionDays":3}}]`, nil},
 		"add a block":         {`[{"op":"set","path":["ACARSProcessorSettings","ACARSHub","VDLM2","Host"],"value":"router.invalid"}]`, nil},
 		"unset a port":        {`[{"op":"unset","path":["ACARSProcessorSettings","ACARSHub","ACARS","Port"]}]`, nil},
@@ -116,9 +116,9 @@ func TestEditKeepsTheCommentsItDoesNotName(t *testing.T) {
 		"unset FromAircraft":  {`[{"op":"unset","path":["Steps",0,"Filter","Builtin","FromAircraft"]}]`, []string{"# Emergency: true"}},
 		"add a list":          {`[{"op":"set","path":["Steps",0,"Filter","Builtin","Labels"],"value":["H1"]}]`, nil},
 		"delete step 1":       {`[{"op":"deleteStep","index":0}]`, []string{"# Only messages with text.", "# Emergency: true"}},
-		"delete step 2":       {`[{"op":"deleteStep","index":1}]`, []string{"# - Filter:", "#     Builtin:", "#       BelowDistanceMi: 100"}},
+		"delete step 2":       {`[{"op":"deleteStep","index":1}]`, []string{"# - Filter:", "#     Builtin:", "#       BelowDistanceMi: 100", "# ReferenceGeolocation: 40.1,-74.2"}},
 		"delete the last":     {`[{"op":"deleteStep","index":2}]`, []string{"# The main channel.", "# FormatText: true", "# A heading, not a comment"}},
-		"delete all steps":    {`[{"op":"deleteStep","index":0},{"op":"deleteStep","index":0},{"op":"deleteStep","index":0}]`, []string{"# Only messages with text.", "# Emergency: true", "# - Filter:", "#     Builtin:", "#       BelowDistanceMi: 100", "# The main channel.", "# FormatText: true", "# A heading, not a comment"}},
+		"delete all steps":    {`[{"op":"deleteStep","index":0},{"op":"deleteStep","index":0},{"op":"deleteStep","index":0}]`, []string{"# Only messages with text.", "# Emergency: true", "# - Filter:", "#     Builtin:", "#       BelowDistanceMi: 100", "# ReferenceGeolocation: 40.1,-74.2", "# The main channel.", "# FormatText: true", "# A heading, not a comment"}},
 		"move the first down": {`[{"op":"moveStep","from":0,"to":1}]`, nil},
 		"move the last up":    {`[{"op":"moveStep","from":2,"to":0}]`, nil},
 		"add a step last":     {`[{"op":"insertStep","index":3,"step":{"Send":{"Webhook":{"Method":"POST"}}}}]`, nil},
@@ -269,4 +269,23 @@ func ownComment(text string, path []any, comment string) bool {
 		}
 	}
 	return false
+}
+
+// What is typed as a comment in the YAML of a step is saved wherever it stands, also after
+// an empty line at the end, and when nothing else is left.
+func TestStepYAMLKeepsEveryCommentTyped(t *testing.T) {
+	const text = "Steps:\n  - Filter:\n      Builtin:\n        HasText: true\n\n  - Send:\n      Webhook:\n        Method: PUT\n"
+	zero := 0
+	for sent, want := range map[string]string{
+		"# top\n\nFilter:\n  Builtin:\n    HasText: true\n\n# end\n\n# more\n": "  # top\n  - Filter:\n      Builtin:\n        HasText: true\n    # end\n\n    # more\n",
+		"# Filter:\n#   Builtin:\n\n#     HasText: true\n":                     "  # Filter:\n  #   Builtin:\n  #     HasText: true\n  - {}\n",
+	} {
+		got, err := config.ApplyOps([]byte(text), nil, nil, []config.Op{{Op: "setStepYAML", Index: &zero, YAML: sent}}, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "Steps:\n" + want + text[strings.Index(text, "\n  - Send"):]; string(got.Data) != want {
+			t.Errorf("%q gives\n%s\nnot\n%s", sent, got.Data, want)
+		}
+	}
 }

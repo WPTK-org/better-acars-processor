@@ -43,7 +43,7 @@ func EffectiveOf(c Config) any {
 // ViewLoaded is the config the effective view is built from, read by exactly
 // the parse that view uses.
 func ViewLoaded(data []byte, dir string) Loaded {
-	loaded, _, _ := viewParse(data, dir)
+	loaded, _, _ := viewParse(data, dir, nil)
 	return loaded
 }
 

@@ -110,14 +110,17 @@ The draft survives a restart. **Discard draft** deletes it.
 An edit changes only the lines it must. Comments, blank lines, the indent, `${NAME}`
 and `file:` values stay as you wrote them. A step opened as YAML is shown with
 its aliases written out and its secrets hidden as `!kept`; saving it writes that
-step in that form and leaves anchors elsewhere alone.
+step in that form and leaves anchors elsewhere alone. When you make a list there
+longer or shorter, or put it in another order, an item keeps its secrets if exactly
+one item showed the same values before. Otherwise you are asked for them again.
 
-A setting or a step that you take out takes the comments between its lines with it,
-and those directly above it that start at the same column, with no empty line
-between. Every other comment stays. So put an empty line after a step that you
-switched off by commenting it out, or it goes when the step below it is deleted.
-A step that you move takes the same comments along, and those after its last line
-that are further in. What is commented out below it stays where it is.
+A setting or a step owns the comments directly above it that start at the same
+column, with no empty line between, and every comment below it that is indented
+further than its first line. They go with it when you take it out or move it, and
+the YAML of a step shows these only. Every other comment stays where it is. So put
+an empty line after a step that you switched off by commenting it out, or it goes
+when the step below it is deleted. A step that you put back gets its lines from
+the running config, with their comments, as they are there.
 
 **Apply draft** takes four stages: it checks the draft, saves `config.yaml` as
 `config.previous.yaml`, replaces `config.yaml` and deletes the draft, then
