@@ -222,7 +222,7 @@ func TestEveryFieldSaysWhetherALineMaySetIt(t *testing.T) {
 func TestALineCannotSetTheDatabaseColumns(t *testing.T) {
 	const columns = `"id":7,"ID":8,"CreatedAt":"2020-01-01T00:00:00Z","updatedat":"2020-01-01T00:00:00Z",
 		"DeletedAt":"2020-01-01T00:00:00Z","Processed":true,"processingstartedat":"2020-01-01T00:00:00Z",
-		"ProcessingFinishedAt":"2020-01-01T00:00:00Z","SendAttempts":2,"RawLine":"x",`
+		"ProcessingFinishedAt":"2020-01-01T00:00:00Z","SendAttempts":2,"SentTo":"x","RawLine":"x",`
 	acars := testutil.DecodeACARS(t, `{`+columns+`"label":"H1","text":"MADE UP"}`)
 	if want := testutil.DecodeACARS(t, `{"label":"H1","text":"MADE UP"}`); !reflect.DeepEqual(acars, want) {
 		t.Errorf("decoded\n%+v\nwant\n%+v", acars, want)
