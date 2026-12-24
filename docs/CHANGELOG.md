@@ -413,6 +413,10 @@ All notable changes to this project are recorded here. The format follows
   when only a save was refused twice.
 - Pipeline page: a `Geofence` step without `Mode` is titled by its zones and shows
   "Inside a zone", as the program takes it. It was titled "no zones yet".
+- Pipeline and Settings pages: the notice that the draft does not pass the program's
+  check goes once the draft was changed and passes. Apply draft says that there is
+  nothing to apply when your last change made the draft the same as the running
+  config, not that the draft was discarded elsewhere.
 - A received line could name its own database row, with an `id` in its JSON: it
   overwrote a saved message, or ended all saving. The program's own columns are no
   longer read from a line.

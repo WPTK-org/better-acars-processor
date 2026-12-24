@@ -392,7 +392,7 @@ test("every key the bar and the dialog read exists in labels.json", () => {
   for (const key of [
     "running", "count", "commentsOnly", "written", "review", "apply", "applying", "applyAgain", "applyAnyway", "restoreAnyway", "reloadAnyway", "restore", "loadFile", "discard", "keep",
     "close", "cancel", "dismiss", "barLabel", "configChanged", "tryAgain", "openReplay", "revert", "stage", "stageSeconds", "applied", "restored", "reloaded", "norestart", "notstarted", "checkfailed", "checkfailedLive",
-    "applyfailed", "unparsed", "unusable", "waitingOne", "waitingMany", "filechanged", "diff", "revconflict", "busyReplay", "busyJob", "readonly", "readonlyShort", "noPrevious", "noDraft",
+    "applyfailed", "unparsed", "unusable", "waitingOne", "waitingMany", "filechanged", "diff", "revconflict", "busyReplay", "busyJob", "readonly", "readonlyShort", "noPrevious", "noDraft", "sameAsRunning",
   ]) assert.ok(typeof d[key] === "string" && d[key], key);
   for (const key of ["offline", "job", "replay", "readonly", "problems", "check", "unparsed"]) assert.ok(d.off[key], "off." + key);
   for (const key of ["notChecked", "arrow", "discardConflict", "discarded", "reverted"]) assert.ok(d.dialog[key], "dialog." + key);

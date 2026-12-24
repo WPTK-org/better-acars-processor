@@ -2106,6 +2106,7 @@
     "readonlyShort": "Editing is off",
     "noPrevious": "There is no earlier config to restore.",
     "noDraft": "The draft is gone: it was discarded or applied somewhere else.",
+    "sameAsRunning": "There is nothing to apply: the draft is the same as the running config.",
     "failed": "That did not work: {message}",
     "problems": "{n} to fix",
     "problemLine": "Step {pos}, {label}",

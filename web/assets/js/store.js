@@ -102,6 +102,9 @@ export function topStatus(state) {
 
 // ---------- Conditions ----------
 
+/** Was the draft written after the job ended? What the job says is about an older draft then. */
+export const writtenSince = (draft, job) => !!(draft && job && job.endedAt && Date.parse(draft.savedAt) > Date.parse(job.endedAt));
+
 /**
  * Every state of the plan's table that the data decides, as booleans. state is the store's state; config is the
  * answer of /api/config when the page has it (the draft states need it); replay is /api/replay's answer.
@@ -129,8 +132,9 @@ export function conditions(state, config = null, replay = null) {
     filechanged: !!(status && status.files && status.files.changedOnDisk),
     applying: !!apply && apply.state === "running",
     applied: !!apply && apply.state === "done",
-    // The draft's check: a Restore or a load of the file is checked too, and its answer is not about the draft.
-    checkfailed: !!apply && apply.kind === "apply" && apply.state === "checkfailed",
+    // The draft's check: a Restore or a load of the file is checked too, and its answer is not about the draft. Nor is one
+    // from before the draft was written again.
+    checkfailed: !!apply && apply.kind === "apply" && apply.state === "checkfailed" && !writtenSince(draft, apply),
     notlive: state.answering && !!state.streamRefused,
     notraffic: !!status && (!status.recording || !status.recording.enabled || status.recording.lines === 0),
     replayRunning: !!status && !!status.replay && status.replay.state === "running",

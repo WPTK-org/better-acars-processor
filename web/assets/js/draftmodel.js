@@ -19,7 +19,7 @@
 //   norestart      the Restarting stage failed, the run failed, or no answer for 30 s after stage 4 began
 //   readonly       status.readOnly
 
-import { conditions } from "./store.js";
+import { conditions, writtenSince } from "./store.js";
 import { plural, zoneText } from "./format.js";
 import { deref, humanize, isSecret, listText, stepsView } from "./model.js";
 
@@ -125,7 +125,7 @@ export function barState(o) {
   }
 
   // What the job's result says is old once the draft was written again.
-  const draftAfterJob = !!(draft && job && job.endedAt && Date.parse(draft.savedAt) > Date.parse(job.endedAt));
+  const draftAfterJob = writtenSince(draft, job);
   const jobCurrent = !!job && !draftAfterJob;
   // A job that failed in the Restarting stage is no news once a newer draft exists: the person may edit, Review and Apply
   // again. A run that is down stays news.

@@ -624,6 +624,16 @@ test("Apply stops when saving what was typed showed a problem", async () => {
   m.bar.destroy();
 });
 
+test("Apply after the last change was taken back says that the draft is the same as the running config", async () => {
+  const sent = [];
+  const m = await mount({ config: configOf(draftOf("d1", 40)), api: { apply: async () => (sent.push("apply"), { apply: runningJob }) } });
+  m.bar.attach({ settle: async () => (m.bar.setDraft(null), true) });
+  await m.click("Apply draft");
+  assert.deepEqual(sent, []);
+  assert.match(m.text(), /There is nothing to apply: the draft is the same as the running config\./);
+  m.bar.destroy();
+});
+
 // ---------- Load the file on disk, and Restore ----------
 
 test("after the file on disk was loaded, a draft that is still there can be reviewed and applied", async () => {

@@ -575,7 +575,7 @@ export function mountDraftBar(deps) {
         return;
       }
       if (kind === "apply" && !(cfg && cfg.draft)) {
-        failed(kind, words(labels).noDraft);
+        failed(kind, words(labels).sameAsRunning); // what was typed was saved just now, and took back the last change
         return;
       }
       refusal = null;

@@ -224,6 +224,10 @@ test("draft states come from the config", () => {
   assert.equal(some.draftunparsed, false);
   assert.equal(conditions(base(), { draft: { ...draft, effective: null } }).draftunparsed, true);
   assert.equal(conditions(base(), { draft: { ...draft, check: { ok: false, exit: 78, lines: ["x"] } } }).checkfailed, true);
+  // An Apply whose check failed says nothing of a draft that was written after it.
+  const failed = base({ status: statusOf({ apply: { kind: "apply", state: "checkfailed", stage: 1, endedAt: "2026-12-23T12:00:00Z" } }) });
+  assert.equal(conditions(failed, { draft: { ...draft, savedAt: "2026-12-23T11:59:00Z" } }).checkfailed, true);
+  assert.equal(conditions(failed, { draft: { ...draft, savedAt: "2026-12-23T12:00:01Z" } }).checkfailed, false);
 });
 
 test("a replay is stale when its revs differ, and notreplayed when there is none", () => {
