@@ -72,6 +72,13 @@ func killSwitchOn() bool {
 	return core.Exists(path)
 }
 
+// outOfReach is, for one receiver of one step, whether its last send could not
+// be made.
+type outOfReach struct {
+	step     int
+	receiver string
+}
+
 // SendTo sends to one receiver, now. Every send goes through it.
 func SendTo(s *core.Store, a core.Receiver, d core.Delivery) error {
 	if a.IsPublic() {
@@ -97,9 +104,15 @@ func SendTo(s *core.Store, a core.Receiver, d core.Delivery) error {
 	case *DiscordReceiver, *MatrixReceiver:
 		repeatable = true
 	}
+	// The receivers are called one after another, often by a single worker. One
+	// that is down is waited for once, not for every message: until a send gets
+	// through again, each message has one try. A delayed receiver has a queue of
+	// its own, with nothing behind it to hold up.
+	delayed := d.Stop != nil
+	out := core.Keep(s, outOfReach{d.Step, a.Name()}, func() *atomic.Bool { return new(atomic.Bool) })
 	var postID string
 	var killed bool
-	err := core.SendWithRetry(repeatable, d.Stop, func() (err error) {
+	err := core.SendWithRetry(repeatable, out.Load() && !delayed, d.Stop, func() (err error) {
 		// Here, so that it also stops a retry and a send that was held back.
 		if a.IsPublic() && killSwitchOn() {
 			killed = true
@@ -124,12 +137,15 @@ func SendTo(s *core.Store, a core.Receiver, d core.Delivery) error {
 		d.Ref.AddTry(core.TryOf(began, d.Ref.TakeStatus(), err))
 		return err
 	})
+	var pending *core.PendingError
+	if !killed {
+		out.Store(errors.As(err, &pending))
+	}
 	// Counted here, so that a send that was held back counts too.
 	switch {
 	case err != nil:
 		core.SendFailures.Add(a.Name())
-		var pending *core.PendingError
-		d.Ref.Result(core.ResultFailed, errors.As(err, &pending))
+		d.Ref.Result(core.ResultFailed, pending != nil)
 	case !killed:
 		core.SentTo.Add(a.Name())
 		d.Ref.Result(core.ResultSent, false)

@@ -733,6 +733,11 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
   server that could not be reached. Discord also retries server errors (5xx)
   and lost connections, so it may now and then post twice. Other errors are not
   retried, and neither are lookups.
+- When a receiver is still out of reach after those tries, the messages after it
+  get one try each and no waiting, until one gets through. So a receiver that is
+  down does not hold up the others. One whose computer does not answer at all,
+  not even to refuse, still costs up to 10 seconds a message; give it a `Delay`,
+  such as `1s`, and it has a queue of its own.
 - With the database enabled, a message counts as processed once every send
   worked or failed for good. If a send still fails in a way worth retrying, the
   message stays unprocessed and is sent again at the next start; after 3 starts

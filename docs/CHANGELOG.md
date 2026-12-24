@@ -288,6 +288,9 @@ All notable changes to this project are recorded here. The format follows
 - A `Retry-After` of more than a day counts as a day. One wrong header, such as
   a point in time in place of a delay, stopped a language model or a lookup
   until the program was restarted.
+- One receiver that was down held up all the others: every message waited up to
+  30 seconds for it, or a minute for an MQTT broker. Now only the first message
+  waits. Those after it get one try each until one gets through.
 
 ## [3.0.0]
 

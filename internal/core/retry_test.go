@@ -24,7 +24,7 @@ func TestRetryTiming(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				start, calls, last := time.Now(), 0, time.Now()
-				err := core.SendWithRetry(false, nil, func() error {
+				err := core.SendWithRetry(false, false, nil, func() error {
 					if calls > 0 && time.Since(last) < c.retryAfter {
 						t.Errorf("retried after %s", time.Since(last))
 					}
@@ -50,7 +50,7 @@ func TestRetryStopsOnShutdown(t *testing.T) {
 			stop()
 		}()
 		start := time.Now()
-		err := core.SendWithRetry(false, nil, func() error { return &core.StatusError{Code: http.StatusTooManyRequests} })
+		err := core.SendWithRetry(false, false, nil, func() error { return &core.StatusError{Code: http.StatusTooManyRequests} })
 		if time.Since(start) != time.Second || !testutil.Pending(err) {
 			t.Errorf("returned after %s with %v", time.Since(start), err)
 		}
