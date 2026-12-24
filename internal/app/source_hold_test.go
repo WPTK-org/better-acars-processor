@@ -119,11 +119,11 @@ func TestShutdownLogsLostHeldMessages(t *testing.T) {
 	log.SetOutput(&logged)
 	t.Cleanup(func() { log.SetOutput(out) })
 	q := app.NewMessageQueue(10)
-	q.Hold.Add("made up", 1, time.Hour, func() {})
+	q.Hold.Add("made up", 1, time.Hour, func() { q.Add(core.APMessageQeueueItem{Message: &core.ACARSMessage{}}) })
 	if err := q.Shutdown(func() {}, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(logged.String(), "1 held") {
+	if !strings.Contains(logged.String(), "dropped 1 messages that waited for their turn") {
 		t.Errorf("log: %s", logged.String())
 	}
 }

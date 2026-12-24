@@ -116,8 +116,9 @@ step in that form and leaves anchors elsewhere alone.
 restarts the pipeline. The program keeps answering while it restarts. Because it
 is a restart, the counters and the duplicate and cooldown memory start again, and
 lines that arrive by UDP during the few seconds it takes are lost. Delayed sends
-are held in memory, so Apply refuses while any are waiting, and offers **Apply
-anyway**, which drops them and says so in the log.
+are held in memory, and so are the messages that wait for their turn when the
+database is off. Apply refuses while any are waiting, and offers **Apply
+anyway**, which drops them and says how many.
 
 If the file on disk changed since the program read it, Apply stops and shows the
 difference, so a hand edit is not overwritten by mistake. You can **load the file
@@ -129,14 +130,14 @@ start, and nothing starts the old config by itself. **Restore previous** swaps
 `config.previous.yaml` and `config.yaml` and restarts, so a restore can itself
 be undone. If you apply another draft over a config that did not start,
 `config.previous.yaml` is left as it is, so it still holds the one that ran.
-Like Apply, it refuses while delayed sends wait, and offers **Restore anyway**.
+Like Apply, it refuses while messages wait, and offers **Restore anyway**.
 
 **Load the file on disk** reads `config.yaml` again and restarts the pipeline
 with it, without writing a file. Use it after editing the file by hand. The
 draft bar offers it when the file changed since the program read it, and after a
 start that failed. If the file is gone, nothing changes and what runs goes on.
-Like Apply, it refuses while delayed sends wait, and **Reload anyway** drops
-them and says so in the log. On Linux and macOS, `SIGHUP` does the same, but
+Like Apply, it refuses while messages wait, and **Reload anyway** drops them and
+says how many. On Linux and macOS, `SIGHUP` does the same, but
 there is nobody to ask: it drops the waiting sends and logs how many. Windows
 has no `SIGHUP`, so there the button is the way.
 
@@ -266,7 +267,8 @@ The config file is the one `-c` names, or else `$ACARS_PROCESSOR_CONFIG`, or els
 On Linux and macOS a `SIGHUP` makes the program read the config file again and
 restart on it, as **Load the file on disk** does; it no longer ends the
 program. Messages that are waiting out a send delay are dropped by that restart,
-since nobody is there to be asked.
+and with the database off those that wait for their turn, since nobody is there
+to be asked.
 
 ## Secrets
 

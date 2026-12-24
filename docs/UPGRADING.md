@@ -238,8 +238,9 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
   each message carries its trace.
 - Apply restarts the pipeline. The counters, the duplicate and cooldown memory
   start again, and lines that arrive by UDP during the restart are lost. Apply,
-  Restore and Load the file on disk in the interface refuse while delayed sends wait, unless
-  you confirm: the waiting sends are dropped and logged. `SIGHUP` (Linux and
+  Restore and Load the file on disk in the interface refuse while delayed sends
+  wait, or, with the database off, messages that have not had their turn, unless
+  you confirm: they are dropped and logged. `SIGHUP` (Linux and
   macOS) reloads the file and drops them without asking.
 - With the server on, a config that fails its check no longer exits 78. The
   program keeps running with no pipeline until a config that passes is applied

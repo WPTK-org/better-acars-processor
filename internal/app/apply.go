@@ -213,11 +213,11 @@ func (h *Host) jobBusy(w http.ResponseWriter) bool {
 	return false
 }
 
-// waitingDelayed is how many delayed sends the run holds in memory, which a
-// restart loses.
-func (h *Host) waitingDelayed() int {
+// waitingInMemory is how many delayed sends the run holds, and how many messages
+// that wait for a worker if it has no database: a restart loses both.
+func (h *Host) waitingInMemory() int {
 	if r := h.run(); r != nil && r.Queue != nil && r.Queue.State != nil {
-		return r.Queue.State.WaitingDelayed()
+		return r.Queue.State.WaitingDelayed() + r.Queue.unsaved()
 	}
 	return 0
 }
@@ -271,10 +271,10 @@ func (h *Host) startJob(req jobRequest) (ApplyJob, *jobRefusal) {
 			return refuse(http.StatusNotFound, "no_previous", nil)
 		}
 	}
-	// What waits for a send delay is the consent given here: sends queued
-	// between now and the restart are dropped with the rest, and the restart logs
-	// and reports how many (see restart).
-	if n := h.waitingDelayed(); n > 0 && !req.dropWaiting {
+	// What waits is the consent given here: what comes between now and the restart
+	// is dropped with the rest, and the restart logs and reports how many (see
+	// restart).
+	if n := h.waitingInMemory(); n > 0 && !req.dropWaiting {
 		return refuse(http.StatusConflict, "waiting", map[string]any{"count": n})
 	}
 	s := &h.jobs

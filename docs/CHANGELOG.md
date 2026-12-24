@@ -313,6 +313,9 @@ All notable changes to this project are recorded here. The format follows
 - Two Applies in a row that did not start left the last working config in no
   file. `config.previous.yaml` is now left alone when the config being replaced
   is one that Apply put there and that never ran.
+- With the database off, an Apply, Restore or Reload dropped the messages that
+  waited for their turn and did not say so. It now asks first, as for delayed
+  sends, and says how many were dropped.
 
 ## [3.0.0]
 

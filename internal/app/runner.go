@@ -44,8 +44,9 @@ type Runner struct {
 
 // Stopped is what the stop of a run lost, and whether it ended in time.
 type Stopped struct {
-	// Delayed is how many sends that waited out a delay were dropped.
-	Delayed int
+	// Delayed is how many sends that waited out a delay were dropped, and Queued
+	// how many messages that waited for a worker.
+	Delayed, Queued int
 	// Stuck is that some work did not end. It ends with the step it is in.
 	Stuck bool
 }
@@ -53,13 +54,17 @@ type Stopped struct {
 // lines say so to the person who asked for the stop.
 func (s Stopped) lines() []string {
 	lines := []string{}
-	switch s.Delayed {
-	case 0:
-	case 1:
-		lines = append(lines, "1 waiting send was dropped.")
-	default:
-		lines = append(lines, strconv.Itoa(s.Delayed)+" waiting sends were dropped.")
+	dropped := func(n int, one, many string) {
+		switch n {
+		case 0:
+		case 1:
+			lines = append(lines, "1 "+one+" was dropped.")
+		default:
+			lines = append(lines, strconv.Itoa(n)+" "+many+" were dropped.")
+		}
 	}
+	dropped(s.Delayed, "waiting send", "waiting sends")
+	dropped(s.Queued, "queued message", "queued messages")
 	if s.Stuck {
 		lines = append(lines, "Some work of the run before did not stop in time. It ends with the step it is in.")
 	}
