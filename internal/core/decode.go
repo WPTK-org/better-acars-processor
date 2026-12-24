@@ -60,6 +60,9 @@ func Translate(label, text, from, arinc622 string) decoding {
 			if correct := airframesCorrections[r.Decoder.Name]; correct != nil {
 				correct(inner, &r)
 			}
+			if strings.HasPrefix(r.Error, "Decoder plugin failed") {
+				log.Debug(Aside("a label %q message is not decoded: %s", label, CleanRemoteText(r.Error)))
+			}
 			result = &r
 			d, decoded = airframesDecoding(label, r)
 		}
