@@ -210,6 +210,7 @@ class Program:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 Program.trouble.append(f"{self.log_path.name}: killed, as it did not stop in 10 seconds")
+                self.proc.wait(10)  # its folder cannot be removed while it runs
         elif self.log:  # not stopped here before
             Program.trouble.append(f"{self.log_path.name}: ended by itself with {self.proc.returncode}")
         if self.log:
@@ -5531,8 +5532,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", action="append", choices=list(PAGE_CHECKS), help="run only this check (login always runs, as the others need its session)")
     parser.add_argument("--binary", help="a program you built; otherwise one is built into a temporary folder")
-    parser.add_argument("--out", help="where screenshots and logs go (outside the repository); default is a temporary folder")
-    parser.add_argument("--keep", action="store_true", help="keep the temporary folder")
+    parser.add_argument("--out", help="where the screenshots go (outside the repository); default is the temporary folder")
+    parser.add_argument("--keep", action="store_true", help="keep the temporary folder with the programs' logs, which is removed when nothing failed")
     parser.add_argument("--headed", action="store_true", help="show the browser")
     args = parser.parse_args()
 
@@ -5590,11 +5591,14 @@ def main():
             program.stop()
         programs_ended(report)
     print(report.summary())
-    print(f"\nscreenshots and the program's log: {out} and {tmp / 'program.log'}")
-    if not args.keep and not args.out:
-        print("(use --keep or --out to keep them)")
-    if not args.keep and not args.out:
+    # The temporary folder has the built program, the programs' folders and logs, and without --out the screenshots.
+    if args.keep or report.failed:
+        print(f"\nscreenshots: {out}\nthe programs' folders and logs: {tmp}")
+    else:
+        print(f"\nscreenshots: {out}" if args.out else "\n(use --out or --keep to keep the screenshots)")
         shutil.rmtree(tmp, ignore_errors=True)
+        if tmp.exists():
+            print(f"{tmp} could not be removed: something in it is still open")
     return 1 if report.failed else 0
 
 

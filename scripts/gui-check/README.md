@@ -8,7 +8,8 @@ A browser check of the web interface.
 python scripts/gui-check/check.py                  # build the program, run every check
 python scripts/gui-check/check.py --only pipeline  # one check (login always runs: the others use its session)
 python scripts/gui-check/check.py --binary PATH    # use a program you built
-python scripts/gui-check/check.py --out DIR        # keep screenshots and the program's log in DIR
+python scripts/gui-check/check.py --out DIR        # keep the screenshots in DIR
+python scripts/gui-check/check.py --keep           # keep the temporary folder, with the programs' logs
 ```
 
 The files it reads (`testdata/gui/config.yaml`, `schema.json`) must be in the checkout: if one is missing the check stops
@@ -25,7 +26,9 @@ What it does:
 4. Runs one function per page, each in light and dark at 1280 and 390 px, and prints a summary. The exit code is not
    zero when any check fails.
 
-Screenshots and the program's log go outside the repository; the script refuses an `--out` inside it.
+Screenshots go outside the repository; the script refuses an `--out` inside it. The temporary folder, with the config
+folder and the log of every program that was started, is removed at the end when no check failed; after a failure it is
+kept, and the last line names it.
 The program under test gets a proxy that refuses, so it reaches nothing outside this computer.
 
 Checks every page gets (`Harness.audit`):
