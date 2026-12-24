@@ -638,6 +638,12 @@ def in_main(page, text, **kwargs):
     return page.locator("#main").get_by_text(text, **kwargs)
 
 
+def told_applied(page, timeout=40000):
+    """Waits until the news of an Apply that is done has reached the page: its draft bar says so. The page has asked by then
+    for everything it reads again because of the new run."""
+    return until(page, """!!document.querySelector('.ui-draftbar[data-state="applied"]')""", timeout)
+
+
 def fill_setup(page, code, password, repeat=None):
     page.get_by_label("Setup code").fill(code)
     page.get_by_label("New password", exact=True).fill(password)
@@ -2162,8 +2168,8 @@ def check_pipeline_forms(h):
     finally:
         positions.program.stop()
     # A read of the config that is answered late, with what was true before the new run started, is not the Pipeline page's
-    # last word (Settings has the same case). The first read after Apply is held until the new run is up, while the reads
-    # asked after it are answered at once with the applied config; the held one is then given the config as it was before
+    # last word (Settings has the same case). The first read after Apply is held until the page was told of the new run,
+    # while the reads asked after it are answered at once with the applied config; the held one is then given the config as it was before
     # Apply (the draft still there, the old value running). The page must end on the applied config, not on that answer.
     late = second_harness(h, "late-pipeline", EMPTY_CONFIG + "Steps:\n  - Filter:\n      Builtin:\n        MinTextLength: 5\n")
     try:
@@ -2209,7 +2215,8 @@ def check_pipeline_forms(h):
                         new_run = True
                         break
                     page.wait_for_timeout(200)
-                poll(lambda: page.evaluate("true") and held, 15)  # the news of the new run has reached the page, which asks
+                told = told_applied(page)  # an answer let go before that is not the last one: the news still makes the page ask
+                poll(lambda: page.evaluate("true") and held, 15)
                 held_count = len(held)
                 release()
                 page.wait_for_timeout(1000)  # what the page would do with it, it does now
@@ -2219,8 +2226,8 @@ def check_pipeline_forms(h):
                 page.unroute_all(behavior="ignoreErrors")
             bar = " ".join(page.locator(".ui-draftbar:visible").all_inner_texts())
             h.check(area, "a late answer from before the new run is not the page's last word",
-                    changed and new_run and held_count >= 1 and ended and "Draft" not in bar and "Text length at least 9" in row.inner_text() and not (draft_changes(late, ctx) or []),
-                    f"changed {changed}, new run {new_run}, held {held_count}, ended {ended}, bar {bar[:60]!r}, first step {row.inner_text()[:60]!r}")
+                    changed and new_run and told and held_count >= 1 and ended and "Draft" not in bar and "Text length at least 9" in row.inner_text() and not (draft_changes(late, ctx) or []),
+                    f"changed {changed}, new run {new_run}, told {told}, held {held_count}, ended {ended}, bar {bar[:60]!r}, first step {row.inner_text()[:60]!r}")
     finally:
         late.program.stop()
     motion_check(h, area, h, "/pipeline")
@@ -4640,8 +4647,8 @@ def check_settings(h):
             settled = poll(lambda: "Current:" in page.locator("#set-time").inner_text(), 15)
             h.check(area, "after Apply the page has no draft left and the zone is the running one", draft_changes(other, ctx) == [] and settled, page.locator("#set-time").inner_text()[:80])
             # A read of the config that is answered late, with what was true before the new run started, is not the
-            # page's last word. The Apply button makes the page ask at once; every such read is held here until the new
-            # run is up, as a busy machine holds it, and is then given the answer from before Apply (the draft still there,
+            # page's last word. The Apply button makes the page ask at once; every such read is held here until the
+            # page was told of the new run, as a busy machine holds it, and is then given the answer from before Apply (the draft still there,
             # the old value running). The page must end on what runs now, with no draft left on it.
             queued = page.get_by_label("Messages queued")
             was = queued.input_value()
@@ -4683,7 +4690,8 @@ def check_settings(h):
                         new_run = True
                         break
                     page.wait_for_timeout(200)
-                poll(lambda: page.evaluate("true") and held, 15)  # the news of the new run has reached the page, which asks
+                told = told_applied(page)  # an answer let go before that is not the last one: the news still makes the page ask
+                poll(lambda: page.evaluate("true") and held, 15)
                 held_count = len(held)
                 release()
                 page.wait_for_timeout(1000)  # one short settle, then wait for the page to end where it should (a loaded machine is slow)
@@ -4698,8 +4706,8 @@ def check_settings(h):
             bar = " ".join(page.locator(".ui-draftbar:visible").all_inner_texts())
             h.check(
                 area, "a late answer from before the new run is not the page's last word",
-                was != "777" and new_run and held_count >= 1 and queued.input_value() == "777" and marks == 0 and not (draft_changes(other, ctx) or []),
-                f"new run {new_run}, held {held_count}, settled {settled}, the box shows {queued.input_value()!r} (was {was!r}), draft marks {marks}",
+                was != "777" and new_run and told and held_count >= 1 and queued.input_value() == "777" and marks == 0 and not (draft_changes(other, ctx) or []),
+                f"new run {new_run}, told {told}, held {held_count}, settled {settled}, the box shows {queued.input_value()!r} (was {was!r}), draft marks {marks}",
             )
             h.check(area, "after it the draft bar shows no draft either", "Draft" not in bar, bar[:80])
         with other.context() as (ctx, watch):
