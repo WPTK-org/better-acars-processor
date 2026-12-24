@@ -185,6 +185,7 @@ func TestFirstSettingKeepsTheComments(t *testing.T) {
 // On the two short configs that ship, a changed setting loses no comment, and one that is unset
 // loses those of the entry alone.
 func TestEditKeepsTheCommentsOfTheExamples(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"config.yaml", "config_example.yaml"} {
 		data, err := os.ReadFile("../../examples/" + name)
 		if err != nil {

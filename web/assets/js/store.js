@@ -62,10 +62,11 @@ export const sourceDown = (s) => s.state === "disconnected";
 
 /**
  * The sources as one sentence, in the top bar's words: "ACARS connected.", "ACARS, VDL2 connected. Feed 2 not
- * connected." or "No source is on.". Sources that are off are left out.
+ * connected." or "No source is on.". Sources that are off are left out. "" while there is no status.
  */
 export function sourcesSentence(status) {
-  const sources = (status && status.sources) || [];
+  if (!status) return "";
+  const sources = status.sources || [];
   const up = sources.filter(sourceUp).map(sourceLabel);
   const connecting = sources.filter(sourceConnecting).map(sourceLabel);
   const down = sources.filter(sourceDown).map(sourceLabel);
@@ -102,6 +103,9 @@ export function topStatus(state) {
 
 // ---------- Conditions ----------
 
+/** Was the draft written after the job ended? What the job says is about an older draft then. */
+export const writtenSince = (draft, job) => !!(draft && job && job.endedAt && Date.parse(draft.savedAt) > Date.parse(job.endedAt));
+
 /**
  * Every state of the plan's table that the data decides, as booleans. state is the store's state; config is the
  * answer of /api/config when the page has it (the draft states need it); replay is /api/replay's answer.
@@ -129,8 +133,9 @@ export function conditions(state, config = null, replay = null) {
     filechanged: !!(status && status.files && status.files.changedOnDisk),
     applying: !!apply && apply.state === "running",
     applied: !!apply && apply.state === "done",
-    // The draft's check: a Restore or a load of the file is checked too, and its answer is not about the draft.
-    checkfailed: !!apply && apply.kind === "apply" && apply.state === "checkfailed",
+    // The draft's check: a Restore or a load of the file is checked too, and its answer is not about the draft. Nor is one
+    // from before the draft was written again.
+    checkfailed: !!apply && apply.kind === "apply" && apply.state === "checkfailed" && !writtenSince(draft, apply),
     notlive: state.answering && !!state.streamRefused,
     notraffic: !!status && (!status.recording || !status.recording.enabled || status.recording.lines === 0),
     replayRunning: !!status && !!status.replay && status.replay.state === "running",
@@ -164,6 +169,7 @@ export function conditions(state, config = null, replay = null) {
  *
  * state: { session, status, knownAt, answering, slow, streamLostAt, streamRefused, error, now() }
  *   knownAt: when the last good status arrived (an ISO time), for "Showing what was known at ..."
+ *   now(): the program's clock, as the last status gave it: the times it sends are compared with it
  *   session: null until /api/session answered, then "setup", "setup_blocked", "login" or "in"
  *   answering: false when a status fetch failed or timed out, or the event stream has been lost for 10 s
  *   slow: the first request has been pending for a second
@@ -177,6 +183,7 @@ export function createStore(options = {}) {
     setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
     clearTimeout: (id) => globalThis.clearTimeout(id),
   };
+  let ahead = 0; // how far the program's clock is ahead of the browser's, in milliseconds
   const state = {
     session: null,
     status: null,
@@ -186,7 +193,7 @@ export function createStore(options = {}) {
     streamLostAt: null,
     streamRefused: "",
     error: null,
-    now: () => clock.now(),
+    now: () => clock.now() + ahead,
   };
   const subscribers = new Set();
   const listeners = new Map(); // event name -> Set of functions
@@ -219,6 +226,7 @@ export function createStore(options = {}) {
   function applyStatus(status) {
     state.status = status;
     state.knownAt = new Date(clock.now()).toISOString();
+    ahead = (Date.parse(status.now) || clock.now()) - clock.now();
     state.error = null;
     state.slow = false;
     if (slowTimer !== null) {

@@ -52,8 +52,12 @@ sentence), shows no skeleton, and the notice goes when the program answers. The 
 route, because with a password set the program refuses a page on a name it does not allow before the interface is drawn.
 
 A check that cannot run is a failed check, never a silent pass: a page whose login made no session is reported as "not
-run", a colour the contrast measure cannot read fails it (it reports the element), and every wait that must succeed
-is a recorded check, not an exception that ends the function.
+run", a colour the contrast measure cannot read fails it (it reports the element), and a wait that runs out fails the
+run. The first wait of a page is a check of its own. Most others end their function: the summary then has one line for
+it, and what that function had still to look at was not looked at.
+
+At the end every program the run started must have run until it was stopped, must have stopped within 10 seconds, and
+must have no panic in its log.
 
 Check of the Messages page (`--only messages`): it starts programs of its own over
 [testdata/gui/messages.yaml](../../testdata/gui/messages.yaml), each fed only once its sources are listening, with two

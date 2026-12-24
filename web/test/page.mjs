@@ -44,11 +44,11 @@ export async function settled() {
   }
 }
 
-const SECRETS = new Set(["AccessToken", "APIKey", "Token"]);
+const SECRETS = new Set(["AccessToken", "APIKey", "Token", "URLs"]);
 /** The file as the program shows it: a secret says only that it is set. */
 function masked(v, key) {
-  if (SECRETS.has(key)) return { $secret: "set" };
-  if (Array.isArray(v)) return v.map((x) => masked(x));
+  if (Array.isArray(v)) return v.map((x) => masked(x, key === "URLs" ? key : undefined)); // a list of secrets
+  if (SECRETS.has(key)) return typeof v === "string" && /^(\$\{|file:)/.test(v) ? v : { $secret: "set" };
   if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, masked(x, k)]));
   return v;
 }
@@ -57,10 +57,11 @@ function masked(v, key) {
  * The program as far as the pages need it. file is the running config. It has:
  *   running, draft ({ rev, file } or null), status, records, replay   what it holds; a test may change them
  *   requests            every request it got: { method, path, body }
+ *   ids                 the id of each step of the draft, when a test gives them (n1 for an added one) or a step was moved; else s1 to sn
  *   next(path, fn)      the next request for path is answered by fn: { status, body }, "offline", or nothing to go on as usual
  *   ops()               the ops of every draft request, as "Key=value" (or the op's name) per request
  *   writeDraft(change)  another tab writes the draft: change(file) edits it; the draft event is sent unless quiet
- *   runDraft()          a job puts the draft into force: a new run, a new revision, no draft, and the events of it
+ *   runDraft()          a job puts the draft into force: a new run, a new revision, no draft, and the events of it unless quiet
  *   send(name, data)    an event of the stream
  */
 export function program(file, over = {}) {
@@ -71,6 +72,7 @@ export function program(file, over = {}) {
     running: { rev: "run1", file },
     draft: null,
     changes: null, // the change list of the draft, when a test gives one
+    ids: null,
     records: [],
     replay: { job: null, result: null },
     requests: [],
@@ -80,6 +82,8 @@ export function program(file, over = {}) {
       sources: [], counts: {}, warnings: [], apply: null, replay: null, readOnly: null, recording: {}, timezone: "UTC", now: "2026-12-23T12:00:00Z", ...over,
     },
     next: (path, fn) => hooks.push({ path, fn }),
+    /** For next: the program does what it is asked, and its answer is lost. */
+    lost: (body) => (doOps(body), "offline"),
     ops: () => p.requests.filter((r) => r.path === "/api/draft/ops").map((r) => r.body.ops.map((o) => (o.op === "set" ? o.path.at(-1) + "=" + (typeof o.value === "object" ? JSON.stringify(o.value) : o.value) : o.op + (o.path ? " " + o.path.at(-1) : ""))).join(", ")),
     send: (name, data) => stream && stream[name] && stream[name](data),
     connect: (handlers) => ((stream = handlers), { close() {} }),
@@ -98,8 +102,9 @@ export function program(file, over = {}) {
       p.draft = { rev: "d" + ++count, savedAt: new Date(Date.parse("2026-12-23T12:00:00Z") + count * 1000).toISOString(), file: next };
       if (!quiet) p.send("draft", { draft: p.draftView() });
     },
-    runDraft(kind = "apply") {
+    runDraft(kind = "apply", quiet) {
       const n = ++count;
+      p.ids = null;
       if (p.draft && kind === "apply") {
         p.running = { file: p.draft.file };
         p.draft = null;
@@ -107,6 +112,7 @@ export function program(file, over = {}) {
       p.running = { ...p.running, rev: "run" + n + "x" };
       p.status = { ...p.status, run: { ...p.status.run, id: p.status.run.id + 1 } };
       p.status.apply = { id: "j" + n, kind, state: "done", stage: 4, stages: ["a", "b", "c", "d"], lines: [], changes: 1, startedAt: "2026-12-23T12:30:00Z", stageStartedAt: "2026-12-23T12:30:00Z", endedAt: "2026-12-23T12:30:02Z", runningSince: "2026-12-23T12:30:02Z" };
+      if (quiet) return;
       p.send("status", p.status);
       if (kind === "apply") p.send("draft", { draft: null });
       p.send("apply", { apply: p.status.apply });
@@ -116,7 +122,10 @@ export function program(file, over = {}) {
     rev: f.rev,
     file: masked(f.file),
     effective: masked(f.file),
-    steps: (f.file.Steps || []).map((_, i) => ({ id: "s" + (i + 1), ...(isDraft ? { runningId: "s" + (i + 1), state: "changed" } : {}) })),
+    steps: (f.file.Steps || []).map((_, i) => {
+      const id = (isDraft && p.ids && p.ids[i]) || "s" + (i + 1);
+      return { id, ...(isDraft ? { runningId: id[0] === "s" ? id : null, state: id[0] === "s" ? "changed" : "added" } : {}) };
+    }),
     yaml: { steps: (f.file.Steps || []).map((s) => JSON.stringify(masked(s))) },
   });
   function doOps({ rev, ops }) {
@@ -128,6 +137,8 @@ export function program(file, over = {}) {
           continue;
         }
         if (o.op === "moveStep") {
+          p.ids ||= f.Steps.map((_, i) => "s" + (i + 1));
+          p.ids.splice(o.to, 0, ...p.ids.splice(o.from, 1));
           f.Steps.splice(o.to, 0, ...f.Steps.splice(o.from, 1));
           continue;
         }

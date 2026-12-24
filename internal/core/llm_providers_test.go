@@ -224,6 +224,12 @@ func TestLLMTokenFileAndNone(t *testing.T) {
 func fakeAnswers(t *testing.T, header http.Header, statuses ...int) *testutil.FakeServer {
 	t.Helper()
 	server := testutil.NewFakeServer(t)
+	answerFirst(server, header, statuses...)
+	return server
+}
+
+// answerFirst makes server refuse its first calls with statuses, and answer the others.
+func answerFirst(server *testutil.FakeServer, header http.Header, statuses ...int) {
 	var calls atomic.Int32
 	server.Respond = func(w http.ResponseWriter, r *http.Request) {
 		if n := int(calls.Add(1)); n <= len(statuses) {
@@ -236,7 +242,6 @@ func fakeAnswers(t *testing.T, header http.Header, statuses ...int) *testutil.Fa
 		}
 		_, _ = io.WriteString(w, verdictReply(r.URL.Path))
 	}
-	return server
 }
 
 func fastRetries(t *testing.T) {
@@ -361,19 +366,31 @@ func TestLLMRetryAfter(t *testing.T) {
 		"not a number, a delay": {http.Header{"Retry-After-Ms": {"soon"}}, 2},
 	} {
 		t.Run(name, func(t *testing.T) {
-			fastRetries(t)
-			s := testutil.LLMEnv(t, core.LLMSettings{})
-			server := fakeAnswers(t, tc.header, 429)
-			f := testutil.LLMFilter(server.URL)
-			f.Timeout = 2
-			_, _, _ = f.Filter(s, testutil.ReceivedMessage())
-			if len(server.All()) != tc.requests {
-				t.Errorf("%d requests", len(server.All()))
-			}
-			// What was asked for holds for the calls that follow.
-			if tc.requests == 1 && !core.LLMStateOf(s).Breaker(f.URL+"\n"+f.Model).Open() {
-				t.Error("the breaker is closed")
-			}
+			testutil.Bubble(t, func(t *testing.T) {
+				fastRetries(t)
+				s := testutil.LLMEnv(t, core.LLMSettings{})
+				server := testutil.NewBubbleServer(t)
+				answerFirst(server, tc.header, http.StatusTooManyRequests)
+				core.LLMStateOf(s).UseClient(server.Client())
+				f := testutil.LLMFilter(server.URL)
+				f.Timeout = 2
+				start := time.Now()
+				_, _, _ = f.Filter(s, testutil.ReceivedMessage())
+				if len(server.All()) != tc.requests {
+					t.Errorf("%d requests", len(server.All()))
+				}
+				if tc.requests > 1 {
+					return
+				}
+				// The message is not held for a wait that is longer than the call may take.
+				if held := time.Since(start); held != 0 {
+					t.Errorf("held for %s", held)
+				}
+				// What was asked for holds for the calls that follow.
+				if !core.LLMStateOf(s).Breaker(f.URL + "\n" + f.Model).Open() {
+					t.Error("the breaker is closed")
+				}
+			})
 		})
 	}
 }
@@ -398,15 +415,25 @@ func TestLLMRetriesADroppedConnection(t *testing.T) {
 	}
 }
 
+// timesOut is a service whose connection times out long before the call's own time is
+// up, so that there would be time to send again.
+type timesOut struct{ tries atomic.Int32 }
+
+func (s *timesOut) RoundTrip(*http.Request) (*http.Response, error) {
+	s.tries.Add(1)
+	return nil, &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}
+}
+
+// The service may still be at work on a request that timed out: it is not sent again.
 func TestLLMTimeoutIsNotRetried(t *testing.T) {
-	testutil.Bubble(t, func(t *testing.T) {
-		fastRetries(t)
-		s := testutil.LLMEnv(t, core.LLMSettings{})
-		server := stalled(t, s)
-		if _, _, err := testutil.LLMFilter(server.URL).Filter(s, testutil.ReceivedMessage()); err == nil || len(server.All()) != 1 {
-			t.Errorf("%d requests, %v", len(server.All()), err)
-		}
-	})
+	fastRetries(t)
+	s := testutil.LLMEnv(t, core.LLMSettings{})
+	service := &timesOut{}
+	core.LLMStateOf(s).UseClient(&http.Client{Transport: service})
+	_, _, err := testutil.LLMFilter("http://127.0.0.1:9").Filter(s, testutil.ReceivedMessage())
+	if tries := service.tries.Load(); !errors.Is(err, os.ErrDeadlineExceeded) || tries != 1 {
+		t.Errorf("%d tries, %v", tries, err)
+	}
 }
 
 // A token that was replaced after the service refused the old one is tried at

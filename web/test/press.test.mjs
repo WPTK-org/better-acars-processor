@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createPress } from "../assets/js/press.js";
+import { installDom } from "./dom.mjs";
 
 const rig = () => {
   let drawn = 0;
@@ -132,4 +133,23 @@ test("a part that is drawn after the press leaves no older redraw of itself wait
   // The person is in a box of it by now.
   tasks.forEach((f) => f());
   assert.deepEqual(drawn, ["new editor", "bar"]);
+});
+
+test("a page's press is heard from its window and its document, also where the page keeps the event to itself", () => {
+  const { document, window } = installDom("http://127.0.0.1:15580/pipeline");
+  const box = document.createElement("div");
+  document.body.append(box);
+  for (const name of ["pointerdown", "pointermove", "pointerup", "pointercancel", "keydown"]) box.addEventListener(name, (ev) => ev.stopPropagation());
+  const p = createPress((f) => f());
+  p.attach(window, document);
+  const send = (at, name, more) => at.dispatchEvent(Object.assign(new Event(name, { bubbles: at === box }), more));
+  const ends = { pointerup: [box], pointercancel: [box], pointermove: [box, { buttons: 0 }], blur: [window], visibilitychange: [document] };
+  for (const [name, [at, more]] of Object.entries(ends)) {
+    send(box, "pointerdown", { buttons: 1 });
+    assert.equal(p.active, true, "before " + name);
+    send(box, "keydown");
+    assert.equal(p.active, true, "a key while the button is down");
+    send(at, name, more);
+    assert.equal(p.active, false, name);
+  }
 });

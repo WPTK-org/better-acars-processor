@@ -2713,7 +2713,8 @@
             "enter",
             "exit"
           ],
-          "description": "inside, the default, passes messages from in any zone, outside those from in none. enter and exit pass only the message with which an aircraft is first seen in, or first seen out of, a zone it was on the other side of."
+          "description": "inside, the default, passes messages from in any zone, outside those from in none. enter and exit pass only the message with which an aircraft is first seen in, or first seen out of, a zone it was on the other side of.",
+          "default": "inside"
         },
         "FilterOnFailure": {
           "type": "boolean",

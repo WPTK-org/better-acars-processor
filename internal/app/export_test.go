@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
@@ -20,6 +21,13 @@ var WriteJSON = writeJSON
 // Records is the Host's store of records, for tests in app_test.
 func (h *Host) Records() *RecordStore { return h.records }
 
+// SetNextStep sets the number that the next step a draft adds is given, for tests
+// in app_test: it is another one each time the program is started.
+func (h *Host) SetNextStep(n int) { h.files.table = &config.StepTable{NextN: n} }
+
+// FirstAdded is firstAdded, for tests in app_test.
+var FirstAdded = firstAdded
+
 // SetEventTimes sets how often a stream is pinged and given the status, and
 // returns what puts them back.
 func SetEventTimes(ping, status time.Duration) (restore func()) {
@@ -27,6 +35,9 @@ func SetEventTimes(ping, status time.Duration) (restore func()) {
 	eventPingEvery, eventStatusEvery = ping, status
 	return func() { eventPingEvery, eventStatusEvery = oldPing, oldStatus }
 }
+
+// PublishStatus sends the status to the open streams, as a change does.
+func (h *Host) PublishStatus() { h.publishStatus() }
 
 // SetFeeds sets the sources the status lists, which a start takes from the
 // config.

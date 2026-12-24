@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { BAR_STATES, barState, changeRows, checkVerdict, heldProblems, newerJob, pathInfo, revertOp, stageLine, valueWords } from "../assets/js/draftmodel.js";
+import { BAR_STATES, barState, changeRows, checkVerdict, heldProblems, newerJob, pathInfo, revertOp, stageLine, typedWords, valueWords } from "../assets/js/draftmodel.js";
 import { stepsView } from "../assets/js/model.js";
 import { NO_RESTART_MS, conditions } from "../assets/js/store.js";
 
@@ -98,7 +98,10 @@ test("a draft that does not decode is draftunparsed, with the check lines", () =
 });
 
 test("a draft file the program will not use is unusable, found from the status warning", () => {
-  const warning = "the draft is too large, so it is not used and no change is made to it: discard it to start again";
+  // The sentence is the program's own, from its code.
+  const code = readFileSync(new URL("../../internal/app/configfiles.go", import.meta.url), "utf8");
+  const [, end] = /draftWarning\(\) string \{[^}]*return reason \+ "([^"]+)"/.exec(code);
+  const warning = "the draft file is larger than 1 MiB" + end;
   const m = barState({ state: storeState(statusOf({ warnings: [warning] })), config: configOf(null) });
   assert.equal(m.state, "unusable");
   assert.equal(m.off.discard, "");
@@ -220,7 +223,8 @@ test("every state the bar can show has a condition that reaches it", () => {
   assert.deepEqual([...seen].filter((s) => !BAR_STATES.includes(s)), []);
 });
 
-test("the newest copy of a job wins: by id, then ended, then stage", () => {
+test("the newest copy of a job wins: by its start, by id, then ended, then stage", () => {
+  assert.equal(newerJob(job({ id: "j9" }), job({ id: "j1", startedAt: iso(T0) })).id, "j1", "the program was started again");
   assert.equal(newerJob(job({ id: "j1" }), job({ id: "j2" })).id, "j2");
   assert.equal(newerJob(job({ id: "j2" }), job({ id: "j1" })).id, "j2");
   assert.equal(newerJob(job({ stage: 2 }), job({ stage: 3 })).stage, 3);
@@ -245,6 +249,10 @@ test("paths get their label from the schema's definitions, as the forms do", () 
   assert.equal(list.noun, labels.nouns["GeofenceFilter.Zones"]);
   // An entry of a map is named by its own text; a path the schema does not know falls back to words made from the name.
   assert.equal(pathInfo(schema, labels, ["Nothing"]).mapKey, "Nothing");
+  // Where a secret goes, also for one in a list or a part of the object that has the address.
+  const hook = ["Steps", 1, "Send", "Webhook"];
+  assert.deepEqual(pathInfo(schema, labels, [...hook, "Headers", 0, "Value"]).sentTo, [[...hook, "URL"]]);
+  assert.deepEqual(pathInfo(schema, labels, [...hook, "Method"]).sentTo, []);
 });
 
 test("a changed setting is one row with its label and the running and draft values", () => {
@@ -271,6 +279,19 @@ test("a value that was not set reads Not set, a boolean reads On or Off", () => 
   assert.equal(rows[1].draft, labels.draftbar.dialog.notSet);
   assert.equal(valueWords(true, { lk: "" }, labels), "On");
   assert.equal(valueWords(false, { lk: "" }, labels), "Off");
+});
+
+test("a list of secrets reads Set, Changed or its references, and no sentence has what was typed in it", () => {
+  const path = ["Steps", 1, "Send", "Apprise", "URLs"];
+  const kept = { $secret: "set" };
+  const refs = ["${MADE_UP_ONE}", "${MADE_UP_TWO}"];
+  const change = (from, to) => ({ path, stepId: "s2", from, to, kind: "set" });
+  const rows = changeRows(configOf(draftOf({ changes: [change(null, [kept, kept]), change([kept], [kept, kept]), change(refs, [kept])] })), { schema, labels })[0].rows;
+  const d = labels.draftbar.dialog;
+  assert.deepEqual(rows.map((r) => [r.running, r.draft]), [[d.notSet, d.set], [d.set, d.changed], [refs.join(", "), d.set]]);
+  const op = { op: "set", path, value: ["made-up://one"] };
+  assert.equal(typedWords(op, pathInfo(schema, labels, path), labels), "");
+  assert.deepEqual(pathInfo(schema, labels, path).sentTo, [["Steps", 1, "Send", "Apprise", "URL"]]);
 });
 
 test("an added step says None for what is running and reverts by its draft id", () => {
@@ -388,7 +409,7 @@ test("every key the bar and the dialog read exists in labels.json", () => {
   for (const key of [
     "running", "count", "commentsOnly", "written", "review", "apply", "applying", "applyAgain", "applyAnyway", "restoreAnyway", "reloadAnyway", "restore", "loadFile", "discard", "keep",
     "close", "cancel", "dismiss", "barLabel", "configChanged", "tryAgain", "openReplay", "revert", "stage", "stageSeconds", "applied", "restored", "reloaded", "norestart", "notstarted", "checkfailed", "checkfailedLive",
-    "applyfailed", "unparsed", "unusable", "waitingOne", "waitingMany", "filechanged", "diff", "revconflict", "busyReplay", "busyJob", "readonly", "readonlyShort", "noPrevious", "noDraft",
+    "applyfailed", "unparsed", "unusable", "waitingOne", "waitingMany", "filechanged", "diff", "revconflict", "busyReplay", "busyJob", "readonly", "readonlyShort", "noPrevious", "noDraft", "sameAsRunning",
   ]) assert.ok(typeof d[key] === "string" && d[key], key);
   for (const key of ["offline", "job", "replay", "readonly", "problems", "check", "unparsed"]) assert.ok(d.off[key], "off." + key);
   for (const key of ["notChecked", "arrow", "discardConflict", "discarded", "reverted"]) assert.ok(d.dialog[key], "dialog." + key);

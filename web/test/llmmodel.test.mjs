@@ -129,31 +129,6 @@ test("an expiry that cannot be read counts as run out; the sentence splits aroun
   assert.deepEqual(splitTime(words.signin.expires), ["This sign-in expires at ", "."]);
 });
 
-test("the six routes are asked the way the program takes them", async () => {
-  const calls = [];
-  globalThis.fetch = async (url, init) => {
-    calls.push({ url, method: init.method, body: init.body });
-    return { status: 200, ok: true, text: async () => "{}" };
-  };
-  await api.llmTest(2, "annotate");
-  await api.llmSignin();
-  await api.llmSigninStart("chatgpt");
-  await api.llmSigninFinish("id1", "pasted");
-  await api.llmSignout("gemini");
-  await api.llmModels("chatgpt");
-  assert.deepEqual(
-    calls.map((c) => [c.method, c.url, c.body]),
-    [
-      ["POST", "/api/llm/test", '{"step":2,"module":"annotate"}'],
-      ["GET", "/api/llm/signin", undefined],
-      ["POST", "/api/llm/signin/start", '{"provider":"chatgpt"}'],
-      ["POST", "/api/llm/signin/finish", '{"id":"id1","input":"pasted"}'],
-      ["POST", "/api/llm/signout", '{"provider":"gemini"}'],
-      ["GET", "/api/llm/signin/models?provider=chatgpt", undefined],
-    ],
-  );
-});
-
 test("every sentence the dialog needs is in labels.json, and none names a setting", () => {
   for (const p of ["openrouter", "chatgpt", "gemini"]) {
     assert.ok(words.providers[p] && words.signin.instructions[p] && words.signin.inputLabel[p], p);
@@ -251,7 +226,7 @@ test("the six routes ask for the times the plan gives, and the models route's er
   } finally {
     AbortSignal.timeout = realTimeout;
   }
-  assert.deepEqual(seen.slice(-6), [65000, seen[seen.length - 5], 30000, 130000, 65000, 130000]);
+  assert.deepEqual(seen, [65000, 10000, 30000, 130000, 65000, 130000]);
   for (const [status, code] of [[404, "not_signed_in"], [502, "list_failed"], [429, "slow_down"], [400, "bad_provider"]]) {
     globalThis.fetch = async () => ({ status, ok: false, text: async () => JSON.stringify({ error: code, message: "m", retryAfter: 5 }) });
     await assert.rejects(api.llmModels("chatgpt"), (e) => e instanceof ApiError && e.code === code && e.status === status);

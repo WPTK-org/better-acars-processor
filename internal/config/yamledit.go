@@ -121,8 +121,9 @@ type editor struct {
 
 // ApplyOps does ops on the draft, or on the running config when there is no
 // draft, and gives the new text. Either all of them are done or an error says
-// which one failed and nothing is changed. table is the draft's steps (nil when
-// there is no draft). dir is the config folder, which values are confined to.
+// which one failed and nothing is changed. table is the draft's steps, or those
+// of the last draft when there is none now (nil when there never was one). dir is
+// the config folder, which values are confined to.
 func ApplyOps(running, draft []byte, table *StepTable, ops []Op, dir string) (*Edit, error) {
 	return ApplyOpsConfirmed(running, draft, table, ops, dir, false)
 }
@@ -163,15 +164,15 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 	steps := stepsOf(e.doc.Content[0])
 	switch {
 	case draft == nil:
-		table = NewStepTable(len(runSteps))
+		table = NewStepTable(len(runSteps), table)
 	case table == nil || len(table.Steps) != len(steps):
-		table = RebuildStepTable(runSteps, steps)
+		table = RebuildStepTable(runSteps, steps, nil, table, false)
 	}
 	e.table, e.ids = table.Clone(), tableIDs(table)
 	e.orig = map[*yaml.Node]*yaml.Node{}
 	e.was = pristine(e.doc, e.orig)
 	e.steps, e.running = stepsIn(e.text, e.was, nil), stepsIn(runText, runDoc, e.rewritten)
-	runIDs := tableIDs(NewStepTable(len(runSteps)))
+	runIDs := tableIDs(NewStepTable(len(runSteps), nil))
 	e.before = [2]map[string]*sentObject{sendObjects(e.doc, tableIDs(table)), sendObjects(runDoc, runIDs)}
 	e.learnHomes(e.before[0], e.before[0])
 	e.learnHomes(e.before[1], e.before[1])
@@ -225,7 +226,7 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 // tree is written out whole. An edit that neither way is read as is refused.
 func (e *editor) write(crlf bool) ([]byte, error) {
 	steps := stepsOf(e.doc.Content[0])
-	e.whole = e.whole && slices.EqualFunc(e.table.Steps, NewStepTable(len(stepsOf(e.runDoc.Content[0]))).Steps, func(a, b StepEntry) bool { return a.RunningID == b.RunningID })
+	e.whole = e.whole && slices.EqualFunc(e.table.Steps, NewStepTable(len(stepsOf(e.runDoc.Content[0])), nil).Steps, func(a, b StepEntry) bool { return a.RunningID == b.RunningID })
 	for i, step := range steps {
 		if b := e.back[step]; b != nil {
 			b.prev = -1

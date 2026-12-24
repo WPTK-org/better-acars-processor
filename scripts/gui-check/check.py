@@ -130,6 +130,10 @@ OUTSIDE = None  # the proxy of no_outside, made once
 class Program:
     """One run of the built program, over its own config folder."""
 
+    # What went wrong with a program and is on no page, and the logs of all of them: programs_ended records both.
+    trouble = []
+    logs = []
+
     def __init__(self, binary, folder, log_path, config_text=None, files=None):
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -148,7 +152,8 @@ class Program:
         (self.folder / "config.yaml").write_text(text, encoding="utf-8")
         for name, content in (files or {}).items():
             (self.folder / name).write_text(content, encoding="utf-8")
-        self.binary, self.log_path = binary, log_path
+        self.binary, self.log_path = binary, Path(log_path)
+        Program.logs.append(self.log_path)
         self.base = f"http://127.0.0.1:{self.port}"
         self.log = self.proc = None
         self.start()
@@ -204,9 +209,20 @@ class Program:
                 self.proc.wait(10)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+                Program.trouble.append(f"{self.log_path.name}: killed, as it did not stop in 10 seconds")
+        elif self.log:  # not stopped here before
+            Program.trouble.append(f"{self.log_path.name}: ended by itself with {self.proc.returncode}")
         if self.log:
             self.log.close()
             self.log = None
+
+
+def programs_ended(report):
+    """No page shows that a program had to be killed, or that a request ended in a panic, which the web server catches."""
+    report.add("programs", f"each of the {len(Program.logs)} programs ran until it was stopped, and stopped when asked", bool(Program.logs) and not Program.trouble, "; ".join(Program.trouble))
+    panics = [f"{path.name}: {line}" for path in Program.logs for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
+              if re.search(r"^panic:|^fatal error:|panic serving", line)]
+    report.add("programs", "no program's log has a panic in it", bool(Program.logs) and not panics, "; ".join(panics[:3]))
 
 
 # ---------- What the browser saw ----------
@@ -449,7 +465,7 @@ class Harness:
     def audit(self, area, page, watch, label, phone, errors_before=0, expect_overflow=False):
         # Not "networkidle": the event stream is a request that never ends.
         page.wait_for_load_state("load")
-        page.wait_for_timeout(400)
+        at_rest(page)
         new_console = watch.console[errors_before:]
         self.check(area, f"{label}: no console error or warning", not new_console, "; ".join(new_console[:3]))
         csp = page.evaluate("window.__csp || []")
@@ -582,6 +598,33 @@ def until(page, expression, timeout=8000):
         if time.time() >= deadline:
             return False
         page.wait_for_timeout(100)
+
+
+def at_rest(page, timeout=5000):
+    """Waits until the page is drawn: no skeleton is on it, and it is the same three times running (text, size, focus)."""
+    look = """() => document.querySelector('.skel') ? null : [document.body.innerText, document.body.scrollHeight, document.body.scrollWidth,
+      [...document.querySelectorAll('*')].indexOf(document.activeElement)].join('|')"""
+    deadline = time.time() + timeout / 1000
+    last, same = page.evaluate(look), 0
+    while same < 2 and time.time() < deadline:
+        page.wait_for_timeout(100)
+        now = page.evaluate(look)
+        same = same + 1 if now is not None and now == last else 0
+        last = now
+
+
+def motion_check(h, area, program, path):
+    """What moves on a page is its skeleton, which is there while what it shows is awaited: it moves, and it does not for a
+    person who asked for less motion. program is the harness of the program that has the page."""
+    running = {}
+    for wish in ("no-preference", "reduce"):
+        with program.context(reduced_motion=wish) as (ctx, _):
+            page = ctx.new_page()
+            page.route(re.compile(r"/api/(config|replay)$"), lambda route: None)  # never answered
+            page.goto(program.base + path)
+            drawn = appears(page.locator("#page .skel").first, 15000)
+            running[wish] = page.evaluate("document.getAnimations().filter((a) => a.playState === 'running').length") if drawn else None
+    h.check(area, f"{path}: the skeleton moves, and nothing does under prefers-reduced-motion", bool(running["no-preference"]) and running["reduce"] == 0, str(running))
 
 
 def in_main(page, text, **kwargs):
@@ -1034,7 +1077,7 @@ def check_pipeline_steps(h):
             page.goto(other.base + "/pipeline")
             page.get_by_role("button", name="Delete step").click()
             page.get_by_role("heading", name="No steps yet").wait_for()
-            page.wait_for_timeout(600)
+            poll(lambda: other.api(ctx, "/api/config")[0] == 200 and not draft_changes(other, ctx))
             status, body = other.api(ctx, "/api/config")
             # The program keeps the draft file with an empty step list; what matters here is that it lists no change.
             h.check(area, "deleting the only step, which the running config never had, leaves a draft with no change", status == 200 and not (body["draft"] or {}).get("changes"), str(body["draft"] and body["draft"].get("changes")))
@@ -1361,7 +1404,8 @@ def check_apply(h):
             status = apply_through_api(rev) if rev else 0
             h.check(area, "an Apply made through the API (another tab) is accepted", status in (200, 202), str(status))
             page.locator(bar + '[data-state="applied"]').wait_for(timeout=40000)
-            h.check(area, "a page that did not make the Apply draws the new steps without a reload", page.locator(".ui-step").count() == 1, str(page.locator(".ui-step").count()))
+            # The bar says it before the page has read the new config.
+            h.check(area, "a page that did not make the Apply draws the new steps without a reload", until(page, "document.querySelectorAll('.ui-step').length === 1", 8000), str(page.locator(".ui-step").count()))
             page.locator(".ui-step-btn").first.focus()
             rev = draft_through_api(1, address + "3")
             page.locator(bar + '[data-state="draft"]').wait_for()
@@ -1427,7 +1471,7 @@ def check_apply(h):
                 box.blur()
                 # The value was made in an editor drawn before the other tab's Apply: it is not sent (its step may be another
                 # step now), the page says so, and the editor is drawn from the new config.
-                said = appears(in_main(page, "The running config changed, so this was not saved: Text at least (characters) in step 1."), 8000)
+                said = appears(in_main(page, "The running config changed, so this was not saved: Text at least (characters) in step 1 (%s)." % original_text), 8000)
                 until(page, "document.querySelectorAll('.ui-step').length === %d" % (wanted + 2), 6000)
                 h.check(area, "clearing the held value after another tab's Apply is not sent: the page says the running config changed and draws the editor from the new config",
                         said and page.get_by_label("Text at least (characters)", exact=True).input_value() == original_text and page.locator(".ui-step").count() == wanted + 2,
@@ -1442,6 +1486,9 @@ def check_apply(h):
                 status = apply_through_api(rev) if rev and held_shown else 0
                 page.locator(bar + '[data-state="applied"]').wait_for(timeout=40000)
                 told = appears(page.locator(".p-notes .notice"), 8000)
+                # The sentence of the value before this one is still there, so it does not tell that the page has read the
+                # new config: the step that was new in the draft is in the list then, and is not new.
+                told = until(page, "((all) => all.length === %d && !all.some((s) => /\\bNew\\b/.test(s.textContent)))([...document.querySelectorAll('.ui-step')])" % (wanted + 3), 8000) and told
                 typed = str(int(original_text or "0") + 3)
                 # What the box shows at the moment its value is sent: the final state is the same either way, so this is
                 # what tells a value queued first from an editor drawn again first.
@@ -1459,7 +1506,7 @@ def check_apply(h):
                 }""")
                 box.fill(typed)
                 box.blur()
-                said = appears(in_main(page, "The running config changed, so this was not saved: Text at least (characters) in step 1."), 8000)
+                said = appears(in_main(page, "Text at least (characters) in step 1 (%s)." % typed), 8000)
                 at_send = page.evaluate("window.__boxAtSend")
                 h.check(area, "a value corrected after another tab's Apply is not sent at all: it was made under the config that was running before", at_send == [], str(at_send))
                 written = poll(lambda: ('"MinTextLength": %s' % typed) in json.dumps((ctx.request.get(other.base + "/api/config").json().get("draft") or {}).get("file", {})), 3)
@@ -1675,10 +1722,32 @@ def check_under_hands(h):
             for theme in ("light", "dark"):
                 page.emulate_media(color_scheme=theme)
                 h.shot(page, f"pipeline-yaml-kept-{theme}")
-            page.emulate_media(color_scheme="light")
+            # Windows' high contrast mode takes the colours of the page away: the choice of Form or YAML still shows.
+            page.emulate_media(color_scheme="light", forced_colors="active")
+            looks = page.evaluate("[...document.querySelectorAll('.ui-editor-head .seg label')].map((l) => getComputedStyle(l).backgroundColor)")
+            h.check(area, "in high contrast mode the chosen one of Form and YAML looks different", len(looks) == 2 and looks[0] != looks[1], looks)
+            page.emulate_media(color_scheme="light", forced_colors="none")
+            in_box = "document.activeElement === document.querySelector('.ui-yaml textarea')"
+            done = lambda: poll(lambda: link.count() == 0 and bar.get_by_role("button", name="Apply draft").is_enabled(), 5)
             page.get_by_role("button", name="Go back to the saved text").click()
             back = until(page, "document.querySelector('.ui-yaml textarea').value.includes('2050')", 5000)
-            h.check(area, "Go back to the saved text shows it, and Apply is on", back and poll(lambda: link.count() == 0 and bar.get_by_role("button", name="Apply draft").is_enabled(), 5), bar.inner_text())
+            h.check(area, "Go back to the saved text shows it with the cursor in its box, and Apply is on", back and done() and until(page, in_box, 5000), bar.inner_text())
+
+            # The same once more, and now the kept text is the one that is wanted: it is saved as it is, by the keyboard.
+            page.route("**/api/draft/ops", lambda route: route.abort("connectionrefused"))
+            text.fill(text.input_value().replace("2050", "2250"))
+            text.blur()
+            appears(again, 8000)
+            page.unroute("**/api/draft/ops")
+            page.get_by_role("radio", name="Form").check()
+            box.fill("2060")
+            box.blur()
+            passed = file_has(draft, "MinTextLength: 2060") and appears(link, 5000)
+            link.click()
+            page.get_by_role("button", name="Save this text").focus()
+            page.keyboard.press("Enter")
+            h.check(area, "Save this text puts the kept text in the draft, with the cursor in its box, and Apply is on", passed and file_has(draft, "MinTextLength: 2250") and done()
+                    and until(page, in_box, 5000) and page.get_by_role("button", name="Save this text").count() == 0, bar.inner_text())
             page.get_by_role("radio", name="Form").check()
             box.wait_for()
 
@@ -1744,6 +1813,10 @@ MATRIX_CONFIG = EMPTY_CONFIG + """Steps:
   - Send:
       JSONLines:
         Path: made-up.jsonl
+  - Send:
+      Apprise:
+        URL: http://127.0.0.1:9
+        URLs: ['json://127.0.0.1:9/made-up-one', 'json://127.0.0.1:9/made-up-two']
 """
 
 
@@ -1946,8 +2019,7 @@ def pipeline_keys(h, size):
                 delete = page.get_by_role("button", name="Delete step")
                 delete.focus()
                 page.keyboard.press("Enter")
-                until(page, f"document.querySelectorAll('.ui-step-btn').length === {left}", 6000)
-                page.wait_for_timeout(400)
+                until(page, f"document.querySelectorAll('.ui-step-btn').length === {left} && document.activeElement.classList.contains('ui-step-btn')", 6000)
                 ok(f"Delete step moves focus to a step of the list ({left} left)", page.evaluate("document.activeElement.classList.contains('ui-step-btn')"), page.evaluate("document.activeElement.outerHTML.slice(0, 60)"))
                 clear(page, f"Delete step ({left} left)")
                 open_step(page, 0)
@@ -2001,6 +2073,10 @@ def pipeline_keys(h, size):
         other.program.stop()
 
 
+# How many modules there are to pick from. A new one makes it more.
+MODULES = 30
+
+
 def check_pipeline_forms(h):
     """A change of address with a stored secret (also after another step was shown and this one is back), every module's
     form read for words and names, and no motion under prefers-reduced-motion."""
@@ -2036,6 +2112,23 @@ def check_pipeline_forms(h):
             token.blur()
             h.check(area, "the secret entered again releases the change", file_has(draft, "127.0.0.1:10") and file_has(draft, "MADE-UP-TOKEN-TWO"))
             h.check(area, "the request for it goes away", warn.count() == 0)
+            # A list of stored addresses is not in a box: it says how many there are, and Replace takes new ones for all.
+            page.locator(".ui-step-btn").nth(2).click()
+            page.locator(".ui-editor h2", has_text="Apprise").wait_for()
+            many = page.get_by_label("Notification addresses", exact=True)
+            said = page.locator(".ui-editor").inner_text()
+            h.check(area, "a list of stored addresses says how many there are, and shows no box", "2 stored" in said and "[object" not in said and not many.is_visible(), said[:400])
+            for theme in ("light", "dark"):
+                page.emulate_media(color_scheme=theme)
+                h.shot(page, "pipeline-stored-list-" + theme)
+            page.get_by_role("button", name="Replace Notification addresses").click()
+            h.check(area, "Replace gives an empty box", many.is_visible() and many.input_value() == "")
+            many.fill("json://127.0.0.1:9/made-up-three\njson://127.0.0.1:9/made-up-four")
+            many.blur()
+            h.check(area, "new addresses ask for the server's address again", appears(warn, 6000))
+            page.get_by_label("Server address", exact=True).fill("http://127.0.0.1:9/")
+            page.get_by_label("Server address", exact=True).blur()
+            h.check(area, "the new addresses take the place of all of the stored ones", file_has(draft, "made-up-four") and "made-up-one" not in draft.read_text(encoding="utf-8") and "object" not in draft.read_text(encoding="utf-8"))
     finally:
         held.program.stop()
     # Every module's form: no option name in the text, a name and a described-by for each control, groups as fieldsets.
@@ -2050,6 +2143,8 @@ def check_pipeline_forms(h):
             dialog.wait_for()
             labels_ = [t.split("\n")[0] for t in dialog.locator("button.ui-pick").all_inner_texts()]
             page.keyboard.press("Escape")
+            # What the picker lists is what is looked at below: with an empty list the two checks would say nothing.
+            h.check(area, "the picker lists every module", len(labels_) >= MODULES, f"{len(labels_)}: {labels_}")
             words_found, problems = [], []
             for number, label in enumerate(labels_):
                 add_step(page, label, number)
@@ -2062,7 +2157,7 @@ def check_pipeline_forms(h):
                             page.keyboard.press("Escape")
                             break
                         picker.locator("button.ui-pick").first.click()
-                        page.wait_for_timeout(120)
+                        picker.wait_for(state="hidden")
                 text = page.locator(".ui-editor").inner_text()
                 words_found += [f"{label}: {w}" for w in every.schema_words if re.search(rf"\b{re.escape(w)}\b", text)]
                 problems += [f"{label}: {p}" for p in page.evaluate(FORM_AUDIT_JS)]
@@ -2155,28 +2250,21 @@ def check_pipeline_forms(h):
                         new_run = True
                         break
                     page.wait_for_timeout(200)
-                page.wait_for_timeout(1500)  # the news of the new run has reached the page
+                poll(lambda: page.evaluate("true") and held, 15)  # the news of the new run has reached the page, which asks
                 held_count = len(held)
                 release()
-                page.wait_for_timeout(1000)
-                settled = until(page, "!document.querySelector('.ui-draftbar') || !/Draft/.test(document.querySelector('.ui-draftbar').textContent)", 15000)
+                page.wait_for_timeout(1000)  # what the page would do with it, it does now
+                ended = until(page, "!document.querySelector('.ui-draftbar') || !/Draft/.test(document.querySelector('.ui-draftbar').textContent)", 15000)
             finally:
                 release()
                 page.unroute_all(behavior="ignoreErrors")
             bar = " ".join(page.locator(".ui-draftbar:visible").all_inner_texts())
             h.check(area, "a late answer from before the new run is not the page's last word",
-                    changed and new_run and held_count >= 1 and settled and "Draft" not in bar and "Text length at least 9" in row.inner_text() and not (draft_changes(late, ctx) or []),
-                    f"changed {changed}, new run {new_run}, held {held_count}, settled {settled}, bar {bar[:60]!r}, first step {row.inner_text()[:60]!r}")
+                    changed and new_run and held_count >= 1 and ended and "Draft" not in bar and "Text length at least 9" in row.inner_text() and not (draft_changes(late, ctx) or []),
+                    f"changed {changed}, new run {new_run}, held {held_count}, ended {ended}, bar {bar[:60]!r}, first step {row.inner_text()[:60]!r}")
     finally:
         late.program.stop()
-    # No motion under prefers-reduced-motion, and no sideways scrolling at 320 px with a form open.
-    with h.context(reduced_motion="reduce") as (ctx, watch):
-        page = ctx.new_page()
-        page.goto(h.base + "/pipeline")
-        page.wait_for_selector(".ui-steps .ui-step")
-        page.wait_for_timeout(600)
-        running = page.evaluate("document.getAnimations().filter(a => a.playState === 'running').length")
-        h.check(area, "no animation runs under prefers-reduced-motion", running == 0, str(running))
+    motion_check(h, area, h, "/pipeline")
 
 
 REPLAY_CONFIG = ROOT / "testdata" / "gui" / "replay.yaml"
@@ -2357,7 +2445,7 @@ def replay_layout(h, rep, area):
             rowbtns.nth(24).focus()
             page.keyboard.press("Enter")
             page.locator(".ui-table-detail").wait_for()
-            page.wait_for_timeout(400)
+            at_rest(page)
             m = page.evaluate(REPLAY_LAYOUT_JS)
             phone = width < 768
             if not phone:
@@ -2999,6 +3087,7 @@ def check_replay(h):
                     replay_text(page, ".r-none").endswith("through the running config and the draft."), replay_text(page, ".r-none"))
 
         # ---- 320 px, and no motion when it is asked for ----
+        motion_check(h, area, rep, "/replay")
         with rep.context("light", (320, 700), reduced_motion="reduce") as (ctx, watch):
             page = ctx.new_page()
             before = len(watch.console)
@@ -3007,8 +3096,6 @@ def check_replay(h):
             page.wait_for_selector(".r-table tbody tr[data-id]")
             over = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
             h.check(area, "at 320 px the page does not scroll sideways", over <= 1, f"{over}px")
-            moving = page.evaluate("[...document.querySelectorAll('*')].filter(e => getComputedStyle(e).animationName !== 'none').length")
-            h.check(area, "with reduced motion nothing on the page is animated", moving == 0, str(moving))
             h.audit(area, page, watch, "replay finished 320 px reduced motion", True, before)
 
         # ---- The program stops answering ----
@@ -3431,7 +3518,7 @@ def check_messages(h):
                 page = ctx.new_page()
                 page.goto(zoned.base + "/messages")
                 page.locator(".m-table tbody tr").nth(2).wait_for()
-                page.wait_for_timeout(400)
+                at_rest(page)
                 fit = page.evaluate(MESSAGES_FIT_JS)
                 h.check(area, f"at {width} px the text column keeps room to read", fit["textWidth"] >= 100, f"{fit['textWidth']}px")
                 h.check(area, f"at {width} px nothing runs out of its cell", not fit["cut"], "; ".join(fit["cut"]))
@@ -3502,7 +3589,7 @@ def check_messages(h):
             page = ctx.new_page()
             page.goto(drafted.base + "/messages")
             if need(h, area, "on a phone the card of a message the draft would filter shows its draft outcome", page.locator('.m-table td[data-col="draft"] .ui-mark-wrap').first, 20000):
-                page.wait_for_timeout(300)
+                at_rest(page)
                 card = page.evaluate(MESSAGES_CARD_JS)
                 h.check(area, "on a phone the Running and the Draft cell each hold what they draw", card["holds"], str(card))
                 h.check(area, "on a phone the draft outcome does not cover the running one", not card["overlap"], str(card))
@@ -3841,7 +3928,7 @@ def check_llm(h):
             page.get_by_label("Model", exact=True).fill("another-made-up-model")
             poll(lambda: button.is_disabled(), 6)
             page.get_by_label("Model", exact=True).blur()
-            page.wait_for_timeout(1200)
+            poll(lambda: "Apply first: the test uses the saved config." in page.locator(".ui-llm-testbox .hint").inner_text())
             h.check(area, "a change that is not applied turns the button off with the reason beside it", button.is_disabled() and "Apply first: the test uses the saved config." in page.locator(".ui-llm-testbox .hint").inner_text(), page.locator(".ui-llm-testbox .hint").inner_text())
             h.shot(page, "llm-apply-first")
             h.check(area, "no console error while testing", not own_errors(watch.console), "; ".join(own_errors(watch.console)[:3]))
@@ -4055,7 +4142,8 @@ def check_llm(h):
             open_llm_step(page, False, 2)
             row = page.locator(".ui-llm-row:visible")
             row.wait_for()
-            page.wait_for_timeout(3000)
+            appears(row.get_by_role("button", name="Try again"), 10000)
+            page.wait_for_timeout(3000)  # the page draws the row again meanwhile, and could ask again each time
             h.check(area, "the sign-in state cannot be read: the row says so and offers Try again", "The sign-in state could not be read." in row.inner_text() and row.get_by_role("button", name="Try again").count() == 1, row.inner_text())
             h.check(area, "and it asked once, not on every draw", len(calls) == 1, str(len(calls)))
             page.unroute("**/api/llm/signin")
@@ -4151,7 +4239,7 @@ def check_llm(h):
             h.check(area, "editing went off while the sign-in dialog was open", poll(lambda: "Editing is off" in page.locator(".ui-editor").inner_text(), 40))
             dlg.locator("input").fill("made-up-code")
             dlg.get_by_role("button", name="Finish").click()
-            page.wait_for_timeout(400)
+            poll(lambda: dlg.locator(".ui-llm-err").inner_text().strip())
             told = dlg.locator(".ui-llm-err").inner_text().strip()
             h.check(area, "Finish then sends nothing and the dialog says editing is off, in the bar's words", told == "Editing is off: made up for this check." and not [k for k, _ in fake.sent if k == "finish"], told + " | " + str([k for k, _ in fake.sent]))
             h.shot(page, "llm-dialog-read-only")
@@ -4177,7 +4265,7 @@ def check_llm(h):
             page.route("**/assets/css/llm.css", lambda route: route.fulfill(status=404, body="missing"))
             page.goto(other.base + "/pipeline")
             page.locator(".ui-steps .ui-step").first.wait_for()
-            page.wait_for_timeout(500)
+            poll(lambda: page.evaluate("true") and own_errors(watch.console))
             h.check(area, "a missing style file is caught as a console error of the page", any("llm.css" in line for line in own_errors(watch.console)), "; ".join(watch.console[:3]))
     finally:
         model.stop()
@@ -4274,8 +4362,9 @@ def check_llm_form(h, forms, area):
         shown = text.input_value().rstrip("\n")
         pad = re.match(r" *", shown.split("\n")[-1]).group(0)  # the last setting of the block: the new one is beside it
         text.fill(shown + "\n" + pad + "AWS:\n" + pad + "    Region: us-east-1\n")
-        text.blur()
-        page.wait_for_timeout(800)
+        with page.expect_response(lambda r: "/api/draft/ops" in r.url):
+            text.blur()
+        at_rest(page)
         written = text.input_value()
         page.get_by_role("radio", name="Form").check()
         poll(lambda: groups_drawn(page) == ["AWS", "SignIn"], 8)
@@ -4509,7 +4598,7 @@ def check_settings(h):
         stops = tab_stops(page)
         h.check(area, "phone: no control that takes focus is under the tab bar", not [s["name"] for s in stops if s.get("covered")], str([s["name"] for s in stops if s.get("covered")][:5]))
         page.set_viewport_size({"width": 320, "height": 700})
-        page.wait_for_timeout(300)
+        at_rest(page)
         h.check(area, "at 320 px nothing scrolls sideways", page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), str(page.evaluate("document.documentElement.scrollWidth")))
         h.check(area, "with reduced motion the page does not scroll smoothly", page.evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches && getComputedStyle(document.documentElement).scrollBehavior !== 'smooth'"))
     # A program of its own: a secret setting, the time zone through Apply, the refusal to remove this host, the password.
@@ -4635,7 +4724,7 @@ def check_settings(h):
                         new_run = True
                         break
                     page.wait_for_timeout(200)
-                page.wait_for_timeout(1500)  # the news of the new run has reached the page
+                poll(lambda: page.evaluate("true") and held, 15)  # the news of the new run has reached the page, which asks
                 held_count = len(held)
                 release()
                 page.wait_for_timeout(1000)  # one short settle, then wait for the page to end where it should (a loaded machine is slow)
@@ -4676,7 +4765,7 @@ def check_settings(h):
                 p2.get_by_role("button", name="Sign out").click()
                 h.check(area, "Sign out goes to the login", goes_to(p2, r"/login", 10000), p2.url)
                 p2.go_back()
-                p2.wait_for_timeout(600)
+                goes_to(p2, r"/login", 10000)
                 h.check(area, "Back after Sign out does not show the Settings page", "Change password" not in p2.content() and not p2.url.endswith("/settings"), p2.url)
             # The login page and the change-password form carry the same hidden user name, so a password manager keeps one entry.
             probe_js = "(() => { const i = document.querySelector('input[name=username]'); return i ? [i.value, i.autocomplete, i.classList.contains('visually-hidden'), i.hidden, i.readOnly] : null; })()"
@@ -4769,7 +4858,7 @@ def check_settings(h):
             h.shot(page, "settings-access")
             rule_ids = (page.get_by_label("New password", exact=True).get_attribute("aria-describedby") or "").split()
             rule_text = " ".join(page.evaluate("(ids) => ids.map((i) => (document.getElementById(i) || {}).textContent || '')", rule_ids))
-            h.check(area, "the length rule is on the page and tied to the new password boxes before anything is typed", "At least 12 characters" in rule_text and page.get_by_label("Repeat new password").get_attribute("aria-describedby") == " ".join(rule_ids), rule_text)
+            h.check(area, "the length rule is on the page and tied to the new password boxes before anything is typed", "12 to 256 characters" in rule_text and page.get_by_label("Repeat new password").get_attribute("aria-describedby") == " ".join(rule_ids), rule_text)
             page.get_by_label("Current password").fill("not the password at all")
             page.get_by_label("New password", exact=True).fill("a different made up password 7")
             page.get_by_label("Repeat new password").fill("a different made up password 7")
@@ -5512,6 +5601,7 @@ def main():
     finally:
         if program:
             program.stop()
+        programs_ended(report)
     print(report.summary())
     print(f"\nscreenshots and the program's log: {out} and {tmp / 'program.log'}")
     if not args.keep and not args.out:

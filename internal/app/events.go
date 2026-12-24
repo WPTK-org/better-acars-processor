@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -96,9 +97,9 @@ func (e *eventHub) listening() bool {
 	return len(e.clients) > 0
 }
 
-// publish sends an event to every stream and never waits: a stream that is
-// behind misses it, and is told to fetch again.
-func (e *eventHub) publish(name string, v any) {
+// publish sends an event to every stream, or to those named, and never waits: a
+// stream that is behind misses it, and is told to fetch again.
+func (e *eventHub) publish(name string, v any, to ...*eventClient) {
 	if !e.listening() {
 		return
 	}
@@ -111,6 +112,9 @@ func (e *eventHub) publish(name string, v any) {
 	defer e.mu.Unlock()
 	ev := event{id: e.next(), name: name, data: data}
 	for c := range e.clients {
+		if len(to) > 0 && !slices.Contains(to, c) {
+			continue
+		}
 		select {
 		case c.c <- ev:
 		default:
@@ -136,6 +140,14 @@ func (h *Host) publishStatus() {
 		return
 	}
 	h.hub.publish(EventStatus, h.Status())
+}
+
+// queueStatus gives one stream the status of this moment. It goes through the
+// stream's queue, behind the ones that were published before it.
+func (h *Host) queueStatus(c *eventClient) {
+	h.pubMu.Lock()
+	defer h.pubMu.Unlock()
+	h.hub.publish(EventStatus, h.Status(), c)
 }
 
 func (h *Host) registerEvents(mux *http.ServeMux) {
@@ -181,9 +193,10 @@ func (h *Host) serveEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		return send(event{id: h.hub.next(), name: name, data: data})
 	}
-	if !write(fmt.Sprintf("retry: %d\n\n", eventRetry)) || !sendNow(eventResync, struct{}{}) || !sendNow(EventStatus, h.Status()) {
+	if !write(fmt.Sprintf("retry: %d\n\n", eventRetry)) || !sendNow(eventResync, struct{}{}) {
 		return
 	}
+	h.queueStatus(client)
 
 	ping := time.NewTicker(eventPingEvery)
 	defer ping.Stop()
@@ -220,7 +233,12 @@ func (h *Host) serveEvents(w http.ResponseWriter, r *http.Request) {
 			out = func() bool { return send(ev) }
 		case <-status.C:
 			// While a Run is up; a change in between is published as it happens.
-			out = func() bool { return h.run() == nil || sendNow(EventStatus, h.Status()) }
+			out = func() bool {
+				if h.run() != nil {
+					h.queueStatus(client)
+				}
+				return true
+			}
 		case <-ping.C:
 			out = func() bool { return write(": ping\n\n") }
 		}

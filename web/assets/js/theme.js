@@ -26,16 +26,17 @@
   var device = window.matchMedia("(prefers-color-scheme: dark)");
   var meta = document.querySelector('meta[name="color-scheme"]');
   if (!meta) { meta = document.createElement("meta"); meta.name = "color-scheme"; document.head.appendChild(meta); }
-  function read(store, key) { try { return store.getItem(key); } catch (e) { return null; } }
-  function write(store, key, value) { try { if (value === null) store.removeItem(key); else store.setItem(key, value); } catch (e) { /* storage blocked: the theme still applies to this page */ } }
+  // store is the name: a browser that blocks storage throws when window.localStorage is only read.
+  function read(store, key) { try { return window[store].getItem(key); } catch (e) { return null; } }
+  function write(store, key, value) { try { if (value === null) window[store].removeItem(key); else window[store].setItem(key, value); } catch (e) { /* storage blocked: the theme still applies to this page */ } }
   function pinned(v) { return v === "light" || v === "dark" ? v : null; }
-  function stored() { return pinned(read(localStorage, KEY)) || "system"; }
+  function stored() { return pinned(read("localStorage", KEY)) || "system"; }
   function system() { return device.matches ? "dark" : "light"; }
   var tab = null;
   (function () {
     var m = /[?&]theme=(dark|light|system)\b/.exec(location.search);
-    if (m) write(sessionStorage, TAB, m[1]);
-    var v = read(sessionStorage, TAB) || (m && m[1]);
+    if (m) write("sessionStorage", TAB, m[1]);
+    var v = read("sessionStorage", TAB) || (m && m[1]);
     tab = v === "system" ? "system" : pinned(v);
   })();
   function choice() { return tab || stored(); }
@@ -50,8 +51,8 @@
     resolved: resolved,
     system: system,
     set: function (value) {
-      write(localStorage, KEY, pinned(value));
-      write(sessionStorage, TAB, null); tab = null;
+      write("localStorage", KEY, pinned(value));
+      write("sessionStorage", TAB, null); tab = null;
       apply(); tell();
     },
   };

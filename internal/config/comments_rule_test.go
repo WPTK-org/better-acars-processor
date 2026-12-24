@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 // awkwardComments has comments where the YAML library ties them to another entry than
@@ -138,12 +139,32 @@ func ruleTexts(t *testing.T) map[string]string {
 	return texts
 }
 
+// fewWithRace leaves only few of the texts when the race detector is on. A rule for every
+// edit works on one goroutine, where the detector finds nothing and takes four times as
+// long. CI also runs the tests without it, on Windows, and there all texts are tried.
+func fewWithRace(t *testing.T, texts map[string]string, few ...string) map[string]string {
+	t.Helper()
+	left := map[string]string{}
+	for _, name := range few {
+		text, ok := texts[name]
+		if !ok {
+			t.Fatalf("there is no text %q", name)
+		}
+		left[name] = text
+	}
+	if testutil.Race {
+		return left
+	}
+	return texts
+}
+
 // A comment line is in the file as often after an edit as before it, however often
 // the edit is made, whatever it is and wherever the comment stands. Those of what an
 // edit takes away go with it, and come back with a step.
 func TestEveryCommentStaysAsOftenAsItWas(t *testing.T) {
+	t.Parallel()
 	number := func(n int) *int { return &n }
-	for name, text := range ruleTexts(t) {
+	for name, text := range fewWithRace(t, ruleTexts(t), "awkward", "commented") {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
@@ -250,47 +271,50 @@ func TestEveryCommentStaysAsOftenAsItWas(t *testing.T) {
 					return ops
 				},
 			} {
-				var draft []byte
-				var table *config.StepTable
-				// What is left of the comments when the entries are away.
-				var away map[string]int
-				before, now := commentLines(text), text
-				refused := map[string]bool{}
-				name := func(op config.Op) string { return fmt.Sprint(op.Op, op.Path) }
-				for round := range 5 {
-					ops := slices.DeleteFunc(edits(round, now), func(op config.Op) bool { return refused[name(op)] })
-					got, err := config.ApplyOpsConfirmed([]byte(text), draft, table, ops, dir, true)
-					// One that this config does not take is left out.
-					for problem := (*config.OpError)(nil); errors.As(err, &problem) && problem.Index < len(ops); {
-						refused[name(ops[problem.Index])] = true
-						ops = slices.Delete(ops, problem.Index, problem.Index+1)
-						got, err = config.ApplyOpsConfirmed([]byte(text), draft, table, ops, dir, true)
-					}
-					if err != nil {
-						t.Fatalf("%s, time %d: %v", kind, round+1, err)
-					}
-					if len(ops) == 0 {
-						break
-					}
-					draft, table, now = got.Data, got.Table, string(got.Data)
-					want, have := before, commentLines(now)
-					if strings.HasPrefix(kind, "remove") {
-						if away == nil {
-							away = have
+				t.Run(kind, func(t *testing.T) {
+					t.Parallel()
+					var draft []byte
+					var table *config.StepTable
+					// What is left of the comments when the entries are away.
+					var away map[string]int
+					before, now := commentLines(text), text
+					refused := map[string]bool{}
+					name := func(op config.Op) string { return fmt.Sprint(op.Op, op.Path) }
+					for round := range 5 {
+						ops := slices.DeleteFunc(edits(round, now), func(op config.Op) bool { return refused[name(op)] })
+						got, err := config.ApplyOpsConfirmed([]byte(text), draft, table, ops, dir, true)
+						// One that this config does not take is left out.
+						for problem := (*config.OpError)(nil); errors.As(err, &problem) && problem.Index < len(ops); {
+							refused[name(ops[problem.Index])] = true
+							ops = slices.Delete(ops, problem.Index, problem.Index+1)
+							got, err = config.ApplyOpsConfirmed([]byte(text), draft, table, ops, dir, true)
 						}
-						if kind != "remove a step" || round%2 == 0 {
-							want = away
+						if err != nil {
+							t.Fatalf("time %d: %v", round+1, err)
+						}
+						if len(ops) == 0 {
+							break
+						}
+						draft, table, now = got.Data, got.Table, string(got.Data)
+						want, have := before, commentLines(now)
+						if strings.HasPrefix(kind, "remove") {
+							if away == nil {
+								away = have
+							}
+							if kind != "remove a step" || round%2 == 0 {
+								want = away
+							}
+						}
+						for line := range maps.Keys(before) {
+							if have[line] != want[line] || have[line] > before[line] {
+								t.Errorf("time %d: %q is there %d times, not %d", round+1, line, have[line], want[line])
+							}
+						}
+						if t.Failed() {
+							t.Fatal(now)
 						}
 					}
-					for line := range maps.Keys(before) {
-						if have[line] != want[line] || have[line] > before[line] {
-							t.Errorf("%s, time %d: %q is there %d times, not %d", kind, round+1, line, have[line], want[line])
-						}
-					}
-					if t.Failed() {
-						t.Fatal(now)
-					}
-				}
+				})
 			}
 		})
 	}

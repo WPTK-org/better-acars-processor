@@ -93,6 +93,7 @@ func TestStepYAMLKeepsABlockText(t *testing.T) {
 // A text typed in the page is the text the program loads, also after a later
 // edit elsewhere.
 func TestTextFromThePageIsKept(t *testing.T) {
+	t.Parallel()
 	texts := []string{
 		"one\ntwo", "one\ntwo\n\n", "\none", "\n\none\ntwo", "\n", "\n\n", " \n", "  one\n two\n", "\tone\ntwo", "\n\tone",
 		"one\n\ttwo", "one  \ntwo ", "one\n  \ntwo", "# Role\nrate", "- a\n- b", "a: b\nc: d", "one\r\ntwo", "one\u0085two\nthree",

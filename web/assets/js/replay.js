@@ -781,7 +781,8 @@ async function onJob(job) {
     // What the program says now settles an earlier "may have stopped".
     if (runError === STOP_UNSURE) runError = "";
   } catch {
-    // The next status or resync reads it again.
+    // The end counts once its result is read: the next status finds the job as it was, and asks again.
+    if (replay.job === job) replay = { ...replay, job: was };
   }
   render(true);
   if (finished && job.state === "done" && replay.result) {
@@ -799,14 +800,8 @@ store.on("draft", (d) => {
   config = { ...config, draft: d.draft || null };
   render(false);
 });
-store.on("apply", async (d) => {
-  if (!loaded || !d || !d.apply || d.apply.state === "running") return;
-  try {
-    await Promise.all([refreshConfig(), refreshReplay()]);
-  } catch {
-    return;
-  }
-  render(false);
+store.on("apply", (d) => {
+  if (loaded && d && d.apply && d.apply.state !== "running") load();
 });
 // "Fetch everything again": sent on every connection and when the program dropped updates for this page.
 store.on("resync", () => load());
