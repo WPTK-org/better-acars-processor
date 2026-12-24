@@ -2150,6 +2150,20 @@ test("a request that was out while the page read another running config does not
   assert.equal(w.failure, null, "a change made after the sentence is in the draft");
 });
 
+test("a secret does not go to the old address when the new one it was typed for is asked for again", async () => {
+  const { w, calls } = rig(["s1"], [busy(), new ApiError(422, "secret_needed", "again", { index: 0, paths: [urlAt(0)] })]);
+  w.edit([setAt(urlAt(0), "https://two.invalid/")], { step: "s1" });
+  w.edit([setAt(keyAt(0), "typed for two")], { step: "s1" });
+  await w.flush();
+  assert.equal(w.refused.length, 2);
+  w.edit([method("PUT")], { step: "s1" });
+  await w.flush();
+  assert.deepEqual(w.heldPaths("s1"), [urlAt(0)]);
+  assert.equal(w.refused.length, 0);
+  assert.equal(w.failure.text, "Its place changed: Key in step s1.");
+  assert.equal(calls.length, 2);
+});
+
 test("a YAML that goes in just after the program was started again is still one of the step that waits", async () => {
   const { s, over } = withFiles([{ id: "n1", yaml: "", file: { Filter: { A: 1, B: 1 } } }]);
   const { w } = rig(["n1"], [], {
@@ -2166,6 +2180,28 @@ test("a YAML that goes in just after the program was started again is still one 
   await w.run([yamlOp(0, '{"A":1,"B":3}')], { step: "n1" });
   assert.deepEqual(w.refused, []);
   assert.equal(w.failure.text, "Its place changed: B in step n900.");
+});
+
+test("an older YAML of a step that comes back refused does not take the place of a newer text that is kept", async () => {
+  const { gate, go } = held();
+  const out = held();
+  const { w, state } = rig(["s1"], [], {
+    api: async (rev, ops) => {
+      if (ops[0].op !== "setStepYAML") return { draft: { rev: "r9" } };
+      out.go();
+      await gate;
+      throw new ApiError(422, "yaml", "bad", { index: 0 });
+    },
+  });
+  const older = w.run([yamlOp(0, "older")], { step: "s1" });
+  await out.gate;
+  state.offline = true;
+  const newer = w.run([yamlOp(0, "newer")], { step: "s1" });
+  state.offline = false;
+  w.edit([set(0, "A", 1)], { step: "s1" });
+  go();
+  assert.deepEqual([await older, await newer, await w.flush()], [false, false, true]);
+  assert.equal(w.yamlOf("s1").text, "newer");
 });
 
 test("a page that hears of a draft reads the config again, once, and not while it writes", () => {

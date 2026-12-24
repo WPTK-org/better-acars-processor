@@ -353,7 +353,8 @@ export function createWriter(d) {
   function tidy() {
     const all = unsent();
     // What is on its way can be in the draft in a moment, and the form shows it: it is looked at when its answer is in.
-    const old = all.filter((e) => live(e) && !e.out && all.some((w) => live(w) && replaces(w, e)));
+    const known = [...all, ...[...texts.values()].map((t) => t.entry)];
+    const old = all.filter((e) => live(e) && !e.out && known.some((w) => live(w) && replaces(w, e)));
     // The form still shows the rows, or what was typed and is reverted now.
     givenUp.push(...old.filter((e) => isRowOp(e.op) || all.some((w) => live(w) && w.op.op === "revert" && replaces(w, e))));
     for (const e of old) e.over = true;
@@ -784,13 +785,14 @@ export function createWriter(d) {
     });
     // A secret that is asked for again is typed again: the one that was typed before is not enough, or was for another address.
     const again = (e) => needed.some((x) => e.n <= x.n && samePath(at(x), follow(step, at(e), e.n, x.n + 1) || []));
-    for (const e of unsent().filter((x) => x.op.op === "set" && x.step === step && again(x))) e.over = true;
+    const typed = unsent().filter((x) => x.op.op === "set" && x.step === step && again(x));
     land(entries);
     h.entries = inOrder([...h.entries, ...entries]);
     for (const e of asking) h.asks.add(e);
     h.needed = [...h.needed.filter((x) => !needed.some((y) => samePath(at(x), at(y)))), ...needed];
     holds.set(stepKey(step), h);
     for (const x of needed) x.seen = look(x);
+    giveUp(typed, "");
     tidy();
     if (holds.get(stepKey(step)) === h) {
       h.shown = true;
