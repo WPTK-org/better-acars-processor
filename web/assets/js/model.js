@@ -988,7 +988,9 @@ export function conditionSummary(schema, labels, name, value) {
   if (typeof value === "boolean") return table[value ? name : name + ":off"] || (value ? label : "Not: " + label.toLowerCase());
   const tpl = table[name];
   if (!tpl) return label;
-  const text = valueText(labels, "BuiltinFilter", name, props[name], value);
+  // The program reads a frequency of 1,000,000 or more as Hz.
+  const shown = name === "Frequency" && value >= 1e6 ? value / 1e6 : value;
+  const text = valueText(labels, "BuiltinFilter", name, props[name], shown);
   return fill(tpl, { value: text });
 }
 

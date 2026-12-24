@@ -248,6 +248,12 @@ test("every Builtin condition gives a summary with no key name, on and off", () 
   }
 });
 
+test("a Frequency in Hz is summed up in MHz, as the program reads it", () => {
+  for (const [value, want] of [[136.975, "On 136.975 MHz"], [136975000, "On 136.975 MHz"], [1000000, "On 1 MHz"]]) {
+    assert.equal(conditionSummary(schema, labels, "Frequency", value), want);
+  }
+});
+
 test("a Builtin step names its first condition and how many more", () => {
   const s = stepSummary({ Filter: { Builtin: { HasText: true, MinTextLength: 20, TailCodes: ["N1"] } } }, { schema, labels, effective: null });
   assert.equal(s.title, "Has text and 2 more conditions");
