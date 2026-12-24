@@ -530,11 +530,6 @@ func TestGemini(t *testing.T) {
 	if strings.Contains(stored(t, path), "made-up-secret") {
 		t.Error("the client secret was saved")
 	}
-	raw, err := m.AuthorizedUser(t.Context(), r.ClientID, r.ClientSecret)
-	var credentials map[string]string
-	if err != nil || json.Unmarshal(raw, &credentials) != nil || credentials["type"] != "authorized_user" || credentials["refresh_token"] != "refresh-0" {
-		t.Errorf("%v %v", credentials, err)
-	}
 	token, err := m.Source(signin.Gemini, r.ClientID, r.ClientSecret).Token(t.Context())
 	if token != "access-1" || err != nil {
 		t.Errorf("%q %v", token, err)

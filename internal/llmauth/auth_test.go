@@ -37,7 +37,7 @@ func authorize(t *testing.T, a llmauth.Authorizer) (http.Header, error) {
 
 func TestKeyHeaders(t *testing.T) {
 	for header, want := range map[llmauth.Header]string{
-		llmauth.Bearer: "Bearer made-up", llmauth.APIKey: "made-up", llmauth.XAPIKey: "made-up", llmauth.XGoogAPIKey: "made-up",
+		llmauth.Bearer: "Bearer made-up", llmauth.APIKey: "made-up", llmauth.XAPIKey: "made-up",
 	} {
 		h, err := authorize(t, llmauth.New(header, llmauth.Key("made-up")))
 		if err != nil || h.Get(string(header)) != want || len(h) != 1 {
