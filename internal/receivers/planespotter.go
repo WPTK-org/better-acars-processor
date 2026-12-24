@@ -34,7 +34,7 @@ type Image struct {
 
 // credit names who took the photo and where it is from.
 func (i Image) credit() string {
-	if name := strings.TrimSpace(i.Photographer); name != "" {
+	if name := strings.TrimSpace(core.CleanRemoteText(i.Photographer)); name != "" {
 		return core.Trunc(100, name) + ", planespotters.net"
 	}
 	return "planespotters.net"

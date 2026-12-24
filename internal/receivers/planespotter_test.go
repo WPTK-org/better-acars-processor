@@ -154,6 +154,10 @@ func TestPhotoIsCredited(t *testing.T) {
 		"photo":    {testutil.OnePhoto, credit},
 		"no name":  {strings.Replace(testutil.OnePhoto, "Made Up Person", "", 1), "planespotters.net"},
 		"no photo": {`{"photos":[]}`, ""},
+		// It is shown in posts, so it is as clean as any text of a service.
+		"line breaks and marks": {strings.Replace(testutil.OnePhoto, "Made Up Person", `\u202eMade\nUp\u200b\u0007 Person\u2069`, 1), credit},
+		"nothing but marks":     {strings.Replace(testutil.OnePhoto, "Made Up Person", `\u200f\n\u202e`, 1), "planespotters.net"},
+		"long name":             {strings.Replace(testutil.OnePhoto, "Made Up Person", strings.Repeat("M", 300), 1), strings.Repeat("M", 99) + "…, planespotters.net"},
 	} {
 		testutil.FakePlanespotters(t, 200, c.photos)
 		m := testutil.TextMessage("MADE UP")
