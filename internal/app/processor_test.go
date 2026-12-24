@@ -3,7 +3,9 @@ package app_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -239,6 +241,13 @@ func process(t *testing.T, steps []config.ProcessingStep, line string) (*core.Tr
 // Each block of each step has a row, in order, with its step's id.
 func TestTraceRowsPerBlock(t *testing.T) {
 	server := testutil.NewFakeServer(t)
+	// A quick message takes no time at all by a coarse clock, so this one waits
+	// until the clock has moved.
+	server.Respond = func(http.ResponseWriter, *http.Request) {
+		for start := time.Now(); time.Since(start) < time.Millisecond; {
+			runtime.Gosched()
+		}
+	}
 	steps := []config.ProcessingStep{
 		{Filter: filters.FilterStep{Builtin: filters.BuiltinFilter{TailCode: "N00001"}, Cooldown: filters.CooldownFilter{Seconds: 60}},
 			Annotate: annotators.AnnotateStep{Label: annotators.LabelAnnotator{Enabled: true}}},
@@ -264,7 +273,7 @@ func TestTraceRowsPerBlock(t *testing.T) {
 			t.Errorf("row %d: %+v, want %+v", i, r, w)
 		}
 	}
-	if got.State != core.StateSent || got.Head.Tail != "N00001" || got.Head.Link != "ACARS" || got.Head.Label != "H1" || got.Head.Text != "MADE UP ONE" || got.TookMs <= 0 {
+	if got.State != core.StateSent || got.Head.Tail != "N00001" || got.Head.Link != "ACARS" || got.Head.Label != "H1" || got.Head.Text != "MADE UP ONE" || got.TookMs < 1 {
 		t.Errorf("state %q, head %+v, took %v", got.State, got.Head, got.TookMs)
 	}
 }
