@@ -279,6 +279,8 @@ All notable changes to this project are recorded here. The format follows
 - `Builtin` stops at the first option that drops a message, so
   `PreviousMessageSimilarity` no longer reads the database for one that another
   option drops.
+- `ExcludePhrases` took time with the square of a text's length: a line of 1 MB
+  held a worker for most of a minute.
 
 ## [3.0.0]
 
