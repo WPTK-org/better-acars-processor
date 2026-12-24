@@ -61,6 +61,8 @@ type keyCheck struct {
 	errs []error
 	// Set when the tree differs from what was written, and is decoded instead.
 	changed bool
+	// Set for a key that the decoder does not take, whose error repeats the value.
+	unreadable bool
 	// The public settings no receiver has used, and the order they were found.
 	misplaced map[*yaml.Node]misplacedKey
 	order     []*yaml.Node
@@ -141,6 +143,9 @@ func CheckKeys(config []byte) (decode []byte, warnings []string, err error) {
 			errs = errors.Join(errs, problem)
 		}
 	}
+	if c.unreadable {
+		return config, c.warnings, undecodedError{errs}
+	}
 	if !c.changed {
 		return config, c.warnings, errs
 	}
@@ -178,11 +183,27 @@ func parseDocument(config []byte) (document yaml.Node, extra, err error) {
 	}
 }
 
+// unknownAlias is the library's error for an alias of no anchor. The name can be a
+// secret that starts with * and has no quotes.
+var unknownAlias = regexp.MustCompile(`^yaml: unknown anchor '(.*)' referenced$`)
+
 // syntaxError is err, what the YAML library says of text, with the line the fault
-// is on. For what it did not find, the library gives the line before the start of
-// the list or mapping the fault is in, which can be far away; the decoder, which
-// reads in the same way, gives the line before the fault.
+// is on and nothing of what is written there. For what it did not find, the library
+// gives the line before the start of the list or mapping the fault is in, which can
+// be far away; the decoder, which reads in the same way, gives the line before the
+// fault.
 func syntaxError(text []byte, err error) error {
+	if alias := unknownAlias.FindStringSubmatch(err.Error()); alias != nil {
+		at := regexp.MustCompile(`\*` + regexp.QuoteMeta(alias[1]) + `([\s,\]}]|$)`)
+		where := ""
+		for i, line := range strings.Split(string(text), "\n") {
+			if at.MatchString(line) && at.MatchString(core.WithoutComment(line)) {
+				where = fmt.Sprintf("line %d: ", i+1)
+				break
+			}
+		}
+		return fmt.Errorf("yaml: %sa text that starts with * needs quotes: without them it is an alias, and no anchor has its name", where)
+	}
 	const missing = "did not find expected"
 	if !strings.Contains(err.Error(), missing) {
 		return err
@@ -280,7 +301,10 @@ func (c *keyCheck) resolve(n *yaml.Node) {
 	}
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		key, value := n.Content[i], n.Content[i+1]
-		if key.Kind == yaml.ScalarNode && !slices.Contains(keyTags, key.ShortTag()) {
+		if key.Kind != yaml.ScalarNode || key.ShortTag() == "!!null" {
+			c.errs = append(c.errs, fmt.Errorf("line %d: a key must be a name: put quotes around a value that starts with {", key.Line))
+			c.unreadable = true
+		} else if !slices.Contains(keyTags, key.ShortTag()) {
 			c.errs = append(c.errs, fmt.Errorf("line %d: a key tagged %s cannot be checked: write it as plain text", key.Line, key.ShortTag()))
 		}
 		switch {

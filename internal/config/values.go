@@ -116,7 +116,7 @@ func readScalar(n *yaml.Node, t reflect.Type) (fits, changed bool) {
 			n.Tag, n.Value, n.Style = "!!bool", value, 0
 			return true, false
 		}
-		return tag == "!!bool" && plain(n), false
+		return tag == "!!bool" && plain(n) && n.Decode(new(bool)) == nil, false
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Float32, reflect.Float64:
 		var number any
 		if tag != "!!int" && tag != "!!float" || !plain(n) || n.Decode(&number) != nil {

@@ -17,7 +17,7 @@ var variablePattern = regexp.MustCompile(`\$?\$\{[A-Za-z_][A-Za-z0-9_]*\}`)
 // the environment. Comments are skipped.
 func UnsetVariables(config string) (warnings []string) {
 	for i, line := range strings.Split(config, "\n") {
-		for _, variable := range variablePattern.FindAllString(withoutComment(line), -1) {
+		for _, variable := range variablePattern.FindAllString(WithoutComment(line), -1) {
 			if strings.HasPrefix(variable, "$$") {
 				continue
 			}
@@ -29,10 +29,10 @@ func UnsetVariables(config string) (warnings []string) {
 	return warnings
 }
 
-// withoutComment cuts a YAML comment off a line. A # starts one at the start of
+// WithoutComment cuts a YAML comment off a line. A # starts one at the start of
 // the line or after a space, unless it is inside quotes. A line that is not
 // valid YAML on its own is returned whole.
-func withoutComment(line string) string {
+func WithoutComment(line string) string {
 	for i := range len(line) {
 		if line[i] != '#' || (i > 0 && line[i-1] != ' ' && line[i-1] != '\t') {
 			continue

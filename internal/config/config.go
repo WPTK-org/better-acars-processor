@@ -125,6 +125,10 @@ func Commit(loaded Loaded) {
 	core.ConfigureLogging()
 }
 
+// valueInError is a value of the config in an error of the decoder, which quotes
+// one whose tag does not fit it.
+var valueInError = regexp.MustCompile("(?s)`.*`")
+
 // undecodedError is a Parse error that came before the config was read into
 // its settings, so the Loaded holds none of them.
 type undecodedError struct{ error }
@@ -160,7 +164,7 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 	var undecoded undecodedError
 	if !errors.As(keyErr, &undecoded) {
 		if err := yaml.Unmarshal(decode, cfg); err != nil {
-			undecoded = undecodedError{errors.Join(keyErr, err)}
+			undecoded = undecodedError{errors.Join(keyErr, errors.New(valueInError.ReplaceAllString(err.Error(), "a value")))}
 		}
 	}
 	if undecoded.error != nil {
