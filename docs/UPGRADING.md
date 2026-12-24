@@ -247,7 +247,7 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
   should use `-check` or `-listen off`.
 - A config that fails to start after Apply stays in place. Nothing starts the
   old one by itself: use Restore previous. `config.previous.yaml` holds the
-  config that Apply replaced.
+  config that Apply replaced, or the one before it if that one never started.
 - The image sets `ACARS_PROCESSOR_LISTEN=:15580`, which wins over
   `HTTPServer.Address` in the file (the start warns) and over `off` in it. An
   upgraded container that published 8080 must publish 15580, and the server

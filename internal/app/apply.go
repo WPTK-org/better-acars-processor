@@ -74,6 +74,9 @@ type jobState struct {
 	closed    bool
 	seq       int
 	job       *ApplyJob
+	// The hash of the config that the last Apply put in place, if it has not got
+	// as far as running since. Only the job that runs uses it.
+	unstarted string
 	parent    context.Context
 	// wg counts the job goroutines, which Close waits for.
 	wg sync.WaitGroup
@@ -523,23 +526,32 @@ func (h *Host) replaceConfig(plan jobPlan, data []byte) string {
 	if err != nil {
 		return "config.previous.yaml cannot be read: " + fileReason(err)
 	}
-	previous, err := prepareFile(prev, disk)
-	if err != nil {
-		return "config.previous.yaml cannot be written: " + replaceReason(err)
+	// A config that an Apply put there and that never ran does not push out the
+	// one before it, which did.
+	keep := plan.kind == JobApply && hadPrev && revOf(disk) == h.jobs.unstarted
+	var previous preparedFile
+	if !keep {
+		if previous, err = prepareFile(prev, disk); err != nil {
+			return "config.previous.yaml cannot be written: " + replaceReason(err)
+		}
 	}
 	next, err := prepareReplace(path, data)
 	if err != nil {
-		previous.Discard()
+		if !keep {
+			previous.Discard()
+		}
 		h.stage(3)
 		return replaceFailure(err, plan.kind, false)
 	}
-	if err := previous.Commit(); err != nil {
-		next.Discard()
-		return "config.previous.yaml cannot be written: " + replaceReason(err)
+	if !keep {
+		if err := previous.Commit(); err != nil {
+			next.Discard()
+			return "config.previous.yaml cannot be written: " + replaceReason(err)
+		}
 	}
 	h.stage(3)
 	if err := next.Commit(); err != nil {
-		return replaceFailure(err, plan.kind, putBack(prev, old, hadPrev) != nil)
+		return replaceFailure(err, plan.kind, !keep && putBack(prev, old, hadPrev) != nil)
 	}
 	return ""
 }
@@ -637,6 +649,12 @@ func (h *Host) restart(plan jobPlan, data []byte, notices []string) {
 	stopped, err := h.Restart(parent, data, filepath.Dir(core.ConfigFilePath), core.ConfigFilePath, notices...)
 	if stopped.Delayed > 0 {
 		log.Warn(core.Attention("%d messages that were waiting out a send delay were dropped by the restart", stopped.Delayed))
+	}
+	switch rev := revOf(data); {
+	case err == nil && rev == h.jobs.unstarted:
+		h.jobs.unstarted = ""
+	case err != nil && plan.kind == JobApply:
+		h.jobs.unstarted = rev
 	}
 	switch {
 	case err != nil && (parent.Err() != nil || h.lifeCtx.Err() != nil):

@@ -111,7 +111,7 @@ and `file:` values stay as you wrote them. A step opened as YAML is shown with
 its aliases written out and its secrets hidden as `!kept`; saving it writes that
 step in that form and leaves anchors elsewhere alone.
 
-**Apply draft** takes four stages: it checks the draft, saves the running config as
+**Apply draft** takes four stages: it checks the draft, saves `config.yaml` as
 `config.previous.yaml`, replaces `config.yaml` and deletes the draft, then
 restarts the pipeline. The program keeps answering while it restarts. Because it
 is a restart, the counters and the duplicate and cooldown memory start again, and
@@ -127,8 +127,9 @@ If the new config fails the check, nothing is written. If it passes but the
 pipeline cannot start, it stays in place, the page says the program did not
 start, and nothing starts the old config by itself. **Restore previous** swaps
 `config.previous.yaml` and `config.yaml` and restarts, so a restore can itself
-be undone. Like Apply, it refuses while delayed sends wait, and offers **Restore
-anyway**.
+be undone. If you apply another draft over a config that did not start,
+`config.previous.yaml` is left as it is, so it still holds the one that ran.
+Like Apply, it refuses while delayed sends wait, and offers **Restore anyway**.
 
 **Load the file on disk** reads `config.yaml` again and restarts the pipeline
 with it, without writing a file. Use it after editing the file by hand. The

@@ -175,3 +175,44 @@ func TestReloadWithTheFileGone(t *testing.T) {
 		t.Errorf("without a file from the start: job = %v", job)
 	}
 }
+
+// A config that Apply put in place and that did not start does not push out the
+// one that last ran, however often that is done.
+func TestFailedAppliesKeepTheConfigThatRan(t *testing.T) {
+	useProgramGlobals(t)
+	dir := t.TempDir()
+	brokenDBConfig(t, dir)
+	a := startApply(t, dir, applyConfig)
+	broken := `[{"op":"set","path":["ACARSProcessorSettings","Database"],"value":{"Enabled":true,"Type":"sqlite","SQLiteDatabasePath":"` + filepath.ToSlash(filepath.Join(dir, "broken.db")) + `"}}]`
+	wantStatus(t, a.withPassword(goodPassword, broken), http.StatusOK)
+	fail := func(what string) {
+		t.Helper()
+		a.start("apply")
+		if job := a.job(); job["state"] != "failed" || job["stage"] != float64(4) {
+			t.Fatalf("%s: job = %v", what, job)
+		}
+		if prev, _ := a.previous(); prev != applyConfig {
+			t.Errorf("%s: config.previous.yaml = %q, want what last ran", what, prev)
+		}
+	}
+	fail("the first")
+	a.ok(setDebug)
+	fail("the second")
+	second := a.config()
+	a.start("restore")
+	if job := a.job(); job["state"] != "done" || a.config() != applyConfig {
+		t.Fatalf("restore: job = %v, config.yaml = %q", job, a.config())
+	}
+	if prev, _ := a.previous(); prev != second {
+		t.Errorf("after the restore config.previous.yaml = %q, want what it replaced", prev)
+	}
+	// What ran in between is kept again.
+	a.ok(setDebug)
+	a.start("apply")
+	if job := a.job(); job["state"] != "done" {
+		t.Fatalf("job = %v", job)
+	}
+	if prev, _ := a.previous(); prev != applyConfig {
+		t.Errorf("config.previous.yaml = %q", prev)
+	}
+}

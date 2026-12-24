@@ -310,6 +310,9 @@ All notable changes to this project are recorded here. The format follows
   empty file as the previous config, and a Reload or `SIGHUP` stopped the
   pipeline and said it was done. Apply and Restore now keep the config that
   runs, and a Reload is refused and the run goes on.
+- Two Applies in a row that did not start left the last working config in no
+  file. `config.previous.yaml` is now left alone when the config being replaced
+  is one that Apply put there and that never ran.
 
 ## [3.0.0]
 
