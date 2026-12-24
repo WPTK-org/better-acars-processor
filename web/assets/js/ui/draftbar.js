@@ -418,13 +418,15 @@ export function mountDraftBar(deps) {
   let cfgSeq = 0; // moves on with every answer the page gives and every request for the config, so a slow answer is dropped
   let started = false;
   let gone = false; // destroy() was called: nothing draws, sends or ticks any more
-  const ownJobs = new Set(); // ids of the jobs this tab started
+  /** The number of a job and its start: a program that was started again counts its jobs from 1. */
+  const nameOf = (j) => j.id + " " + j.startedAt;
+  const ownJobs = new Set(); // names of the jobs this tab started
   let inflight = false; // from the click of Apply, Restore or Reload until its request is answered and dealt with
   let posting = false; // the request is sent and not answered yet: whose job an event is about is not known until it is
-  const ended = []; // ids of the jobs that ended meanwhile
-  /** Tells the page a job ended, and whether it was this tab's: only a job whose id the program gave this tab is. */
-  const tellReload = (ids) => {
-    if (ids.length && owner && owner.reload) owner.reload(ids.every((id) => ownJobs.has(id)));
+  const ended = []; // names of the jobs that ended meanwhile
+  /** Tells the page a job ended, and whether it was this tab's: only a job that the program gave this tab is. */
+  const tellReload = (names) => {
+    if (names.length && owner && owner.reload) owner.reload(names.every((n) => ownJobs.has(n)));
   };
   const undo = []; // what destroy() lets go of
 
@@ -585,9 +587,9 @@ export function mountDraftBar(deps) {
       posting = true;
       try {
         answer = kind === "apply" ? await api.apply(rev || cfg.draft.rev, flags) : kind === "restore" ? await api.restore(flags) : await api.reload(flags);
-        if (answer && answer.apply) ownJobs.add(answer.apply.id);
+        if (answer && answer.apply) ownJobs.add(nameOf(answer.apply));
       } finally {
-        // A job that ended while the request was on its way is judged now, by its id: a refusal named none.
+        // A job that ended while the request was on its way is judged now, by its name: a refusal named none.
         posting = false;
         tellReload(ended.splice(0));
       }
@@ -835,8 +837,8 @@ export function mountDraftBar(deps) {
       // The running config is another one now: the draft, its changes and the steps are read again.
       refusal = null;
       if (owner && owner.reload) {
-        if (posting) ended.push(data.apply.id);
-        else tellReload([data.apply.id]);
+        if (posting) ended.push(nameOf(data.apply));
+        else tellReload([nameOf(data.apply)]);
       } else if (!owner) loadConfig();
       // The run, the sources and the files are not what they were before the job.
       store.refreshStatus({ timeoutMs: 4000 });

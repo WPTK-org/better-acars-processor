@@ -433,7 +433,8 @@ All notable changes to this project are recorded here. The format follows
 - Pipeline and Settings pages: a step or a list item is not added or moved twice when
   the program's answer was lost and you press Apply again.
 - The draft bar shows "Checking draft" at once for every Apply, not only for the first
-  one, and shows the jobs of a program that was started again under an open page.
+  one, and shows the jobs of a program that was started again under an open page. An
+  Apply of another tab after such a start no longer clears what you typed.
 - Pipeline and Settings pages: a refusal always says why. It was lost when you saved a
   step as YAML, or added a digest receiver, for a file that exists, and pressed Cancel.
   The text of such a YAML is kept.
@@ -442,8 +443,9 @@ All notable changes to this project are recorded here. The format follows
   newer one for a few seconds.
 - Settings page: `RetentionDays` can be set while the database is off (it also counts
   for messages kept in memory), and "Allow unredacted public posts" of a digest
-  receiver is off while the receiver is not public, as in a step. The hints of `DropLabels`, `Tracks`,
-  `MapURL`, the FAA registry and the password length say what the program does.
+  receiver is off while the receiver is not public, as in a step. The hints of
+  `DropLabels`, `Tracks`, `MapURL`, the FAA registry and the password length say what
+  the program does.
 - In the high contrast mode of Windows, a control with two or three choices shows
   which one is chosen.
 - Pipeline page: when you leave a box of the form with a press on "Step YAML: Not

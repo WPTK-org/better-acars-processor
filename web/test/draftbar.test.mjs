@@ -360,6 +360,9 @@ test("a job that ends while this tab's request is on its way is judged by the an
   await tick();
   await tick();
   assert.deepEqual(seen, [true]);
+  // The program was started again and counts from 1: its job with that number is not this tab's.
+  m.store.emit("apply", { apply: { ...ended("j7").apply, startedAt: iso(T0 + 60000) } });
+  assert.deepEqual(seen, [true, false]);
   m.bar.destroy();
 });
 
