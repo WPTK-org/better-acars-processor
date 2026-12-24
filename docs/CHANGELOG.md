@@ -278,6 +278,9 @@ All notable changes to this project are recorded here. The format follows
 - A model service or a proxy that took connections and never answered the TLS
   handshake kept each one open for good. It is given up after 10 seconds, like
   every other outside call.
+- When you refuse `-llm-signin openrouter` in the browser, the page now says that
+  the sign-in was refused and that the program still waits. It said that this was
+  not the sign-in that was started.
 
 ## [3.0.0]
 

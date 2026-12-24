@@ -43,13 +43,20 @@ func Listen(ctx context.Context, provider string) (*Listener, error) {
 }
 
 // Wait gives the address the browser was sent to for this session, once. A
-// request of another session, or without its state, is turned away.
+// request of another session, or without its state, is turned away. OpenRouter
+// sends no state when the person refuses: that is said on the page alone, as
+// any page can send the browser here.
 func (l *Listener) Wait(s *Session) <-chan string {
 	got := make(chan string, 1)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != l.path || r.URL.Query().Get("state") != s.state {
-			http.Error(w, "This is not the sign-in that was started.", http.StatusBadRequest)
+		q := r.URL.Query()
+		if r.URL.Path != l.path || q.Get("state") != s.state {
+			why := "This is not the sign-in that was started."
+			if r.URL.Path == l.path && !q.Has("state") && !q.Has("code") {
+				why = "The sign-in was refused. The program still waits: open the address it printed again to allow it, or press Ctrl+C there to stop."
+			}
+			http.Error(w, why, http.StatusBadRequest)
 			return
 		}
 		select {
