@@ -469,6 +469,9 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
   `dst_address`, `dst_type` and `src_status`, and `src_address` and `src_type`
   are new. The source's address and type were not stored before, so old rows
   have none. MariaDB needs version 10.5.2 or later for the rename.
+- The times a message was worked on are now empty in the database until it has
+  been, not a date of all zeroes, which MySQL 8 refuses. Going back to
+  3.0.0-rc.3 works: it reads an empty time as unset.
 - `Type` must be empty, `sqlite`, `mariadb` or `mysql`. Anything else stops the
   program.
 - A new database file is readable by its owner only, and missing folders are

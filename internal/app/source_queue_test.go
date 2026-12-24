@@ -260,7 +260,7 @@ func TestMarkingAMessageWritesOnlyItsMarks(t *testing.T) {
 	if got.MessageText != "SAVED" || !got.CreatedAt.Equal(saved.CreatedAt) {
 		t.Errorf("text %q made %s, want what was saved: %q made %s", got.MessageText, got.CreatedAt, "SAVED", saved.CreatedAt)
 	}
-	if !got.Processed || got.SendAttempts != 2 || got.ProcessingFinishedAt.IsZero() {
+	if !got.Processed || got.SendAttempts != 2 || got.ProcessingFinishedAt == nil {
 		t.Errorf("processed %t, attempts %d, finished %s", got.Processed, got.SendAttempts, got.ProcessingFinishedAt)
 	}
 }

@@ -55,7 +55,8 @@ func Work(ctx context.Context, apm chan core.APMessageQeueueItem, process Proces
 		if !open || ctx.Err() != nil || core.Shutdown().Err() != nil {
 			return
 		}
-		*message.Message.Row().Started = time.Now()
+		started := time.Now()
+		*message.Message.Row().Started = &started
 		unsent := recoverProcessing(message, process)
 		// A stop cancels the sends, so leave the message for the next start.
 		if core.Shutdown().Err() != nil {
@@ -450,7 +451,8 @@ func MarkProcessed(item core.APMessageQeueueItem) {
 	if saved.Ref.ID == 0 {
 		return
 	}
-	*saved.Finished = time.Now()
+	finished := time.Now()
+	*saved.Finished = &finished
 	*saved.Processed = true
 	updateSaved(item.Message)
 }

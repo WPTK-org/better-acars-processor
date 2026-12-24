@@ -300,6 +300,8 @@ All notable changes to this project are recorded here. The format follows
   never tried again, so after a power cut the program could stay up and receive
   nothing. It tries again after 5 seconds, then less often, up to once a minute.
   With `-listen off` it still ends with exit code 1.
+- With MySQL 8 and its default settings no message was saved, because it refuses a
+  date of all zeroes. A time that is not set is empty in the database now.
 
 ## [3.0.0]
 

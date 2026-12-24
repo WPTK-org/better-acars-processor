@@ -156,7 +156,7 @@ func TestMarkProcessedWritesEveryValue(t *testing.T) {
 	if got.SendAttempts != 0 || !got.Processed {
 		t.Errorf("attempts %d, processed %t", got.SendAttempts, got.Processed)
 	}
-	if got.ProcessingStartedAt.IsZero() || got.ProcessingFinishedAt.Before(got.ProcessingStartedAt) {
+	if got.ProcessingStartedAt == nil || got.ProcessingFinishedAt == nil || got.ProcessingFinishedAt.Before(*got.ProcessingStartedAt) {
 		t.Errorf("started %s, finished %s", got.ProcessingStartedAt, got.ProcessingFinishedAt)
 	}
 

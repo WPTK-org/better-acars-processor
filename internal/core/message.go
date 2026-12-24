@@ -40,7 +40,7 @@ type row struct {
 	Ref               RowRef
 	ID                *uint
 	Created           *time.Time
-	Started, Finished *time.Time
+	Started, Finished **time.Time
 	Processed         *bool
 	SendAttempts      *int
 	Raw               *string
