@@ -114,6 +114,14 @@ func stampOf(path string) fileStamp {
 	return fileStamp{exists: true, size: info.Size(), mod: info.ModTime()}
 }
 
+// firstAdded is the number of the first step that a draft adds after the program
+// was started, for the StepTable: the seconds since 2026. A run that starts later
+// starts higher, so a page that is still open from before a restart does not find
+// the id of an added step it knows on another one.
+func firstAdded(start time.Time) int {
+	return max(1, int(start.Unix()-time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Unix()))
+}
+
 // draftState is what a page would be told of the draft file: its text, or why it
 // is not used.
 func (f *configFiles) draftState() string {
@@ -169,7 +177,7 @@ func (h *Host) load(running []byte, gen uint64) {
 	f.data = data
 	// A file that was only written again, by a backup or a sync, has the steps it had.
 	if !sameRun || before == nil || !bytes.Equal(before, data) {
-		f.table = config.RebuildStepTable(config.StepNodes(running), config.StepNodes(data), config.StepNodes(before), f.table)
+		f.table = config.RebuildStepTable(config.StepNodes(running), config.StepNodes(data), config.StepNodes(before), f.table, sameRun)
 	}
 	f.savedAt = time.Now()
 	if info, err := file.Stat(); err == nil {

@@ -117,7 +117,7 @@ func TestStepIDsRebuiltAtStart(t *testing.T) {
   - Send:
       Discord: {URL: "http://discord.invalid/"}
 `
-	table := config.RebuildStepTable(config.StepNodes([]byte(threeSteps)), config.StepNodes([]byte(draft)), nil, nil)
+	table := config.RebuildStepTable(config.StepNodes([]byte(threeSteps)), config.StepNodes([]byte(draft)), nil, nil, false)
 	got := &config.Edit{Data: []byte(draft), Table: table}
 	// The identical step is matched first; the changed one by its module; the new one is new.
 	want := []string{"s3/s3/same", "s2/s2/changed", "n1/-/added"}
@@ -129,15 +129,62 @@ func TestStepIDsRebuiltAtStart(t *testing.T) {
 	}
 	// What the table was, it is again after a restart when no step moved or changed twice.
 	first := edit(t, threeSteps, "", nil, `[{"op":"deleteStep","index":0},{"op":"insertStep","index":1,"step":{"Send":{"Discord":{"URL":"http://discord.invalid/"}}}}]`)
-	again := config.RebuildStepTable(config.StepNodes([]byte(threeSteps)), config.StepNodes(first.Data), nil, nil)
+	again := config.RebuildStepTable(config.StepNodes([]byte(threeSteps)), config.StepNodes(first.Data), nil, nil, false)
 	if !slices.Equal(states(&config.Edit{Data: first.Data, Table: again}, threeSteps), states(first, threeSteps)) {
 		t.Errorf("rebuilt %v, was %v", states(&config.Edit{Data: first.Data, Table: again}, threeSteps), states(first, threeSteps))
 	}
 	// A step that is an alias is matched as what it names.
 	const aliased = "Steps:\n  - &a\n    Filter: {Builtin: {StationID: A}}\n  - *a\n"
-	rebuilt := config.RebuildStepTable(config.StepNodes([]byte(aliased)), config.StepNodes([]byte(aliased)), nil, nil)
+	rebuilt := config.RebuildStepTable(config.StepNodes([]byte(aliased)), config.StepNodes([]byte(aliased)), nil, nil, false)
 	if rebuilt.Steps[0].ID != "s1" || rebuilt.Steps[1].ID != "s2" {
 		t.Errorf("%+v", rebuilt.Steps)
+	}
+}
+
+// A draft that was edited by hand has the steps it had, wherever they stand and
+// whatever was typed in them: matched with the running ones alone, two changed
+// steps with the same modules would change places.
+func TestStepIDsAfterAnEditByHand(t *testing.T) {
+	const running = "Steps:\n  - Filter: {Builtin: {StationID: ONE}}\n  - Filter: {Builtin: {StationID: TWO}}\n"
+	draft := edit(t, running, "", nil, `[
+	  {"op":"set","path":["Steps",0,"Filter","Builtin","StationID"],"value":"A"},
+	  {"op":"set","path":["Steps",1,"Filter","Builtin","StationID"],"value":"B"},
+	  {"op":"moveStep","from":1,"to":0},
+	  {"op":"insertStep","index":0,"step":{"Filter":{"Builtin":{"StationID":"C"}}}}
+	]`)
+	want := []string{"n1/-/added", "s2/s2/moved", "s1/s1/changed"}
+	rebuild := func(text string, sameRun bool) []string {
+		table := config.RebuildStepTable(config.StepNodes([]byte(running)), config.StepNodes([]byte(text)), config.StepNodes(draft.Data), draft.Table, sameRun)
+		return states(&config.Edit{Data: []byte(text), Table: table}, running)
+	}
+	ids := func(states []string) (out []string) {
+		for _, s := range states {
+			id, _, _ := strings.Cut(s, "/")
+			out = append(out, id)
+		}
+		return out
+	}
+	text := string(draft.Data)
+	for name, by := range map[string]string{
+		"another setting": text + "ACARSProcessorSettings: {LogLevel: debug}\n",
+		"one step":        strings.Replace(text, "StationID: B", "StationID: Z", 1),
+	} {
+		if by == text {
+			t.Fatal("the test changed nothing")
+		}
+		if got := rebuild(by, true); !slices.Equal(ids(got), ids(want)) {
+			t.Errorf("%s was changed by hand: %v, want the steps of %v", name, got, want)
+		}
+	}
+	// A step that was deleted and is back as it runs is that step, not the one that was added since.
+	gone := edit(t, running, "", nil, `[{"op":"deleteStep","index":1},{"op":"insertStep","index":1,"step":{"Filter":{"Builtin":{"StationID":"C"}}}}]`)
+	table := config.RebuildStepTable(config.StepNodes([]byte(running)), config.StepNodes([]byte(running+"# by hand\n")), config.StepNodes(gone.Data), gone.Table, true)
+	if got := ids(states(&config.Edit{Data: []byte(running), Table: table}, running)); !slices.Equal(got, []string{"s1", "s2"}) || len(table.Deleted) != 0 {
+		t.Errorf("after the running steps were put back by hand: %v, deleted %v", got, table.Deleted)
+	}
+	// Under another running config the ids of the running steps are other steps' ids.
+	if got := rebuild(text, false); !slices.Equal(ids(got), []string{"s1", "s2", "n1"}) {
+		t.Errorf("under another running config: %v", got)
 	}
 }
 

@@ -149,7 +149,7 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 	case draft == nil:
 		table = NewStepTable(len(runSteps), table)
 	case table == nil || len(table.Steps) != len(steps):
-		table = RebuildStepTable(runSteps, steps, nil, table)
+		table = RebuildStepTable(runSteps, steps, nil, table, false)
 	}
 	e.table = table.Clone()
 	orig := map[*yaml.Node]*yaml.Node{}

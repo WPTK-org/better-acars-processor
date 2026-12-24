@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -234,6 +235,7 @@ func newDraftEnv(t *testing.T, text string) *draftEnv {
 	t.Helper()
 	e, cookie := signedInEnv(t)
 	useConfigFile(t, e, text)
+	e.host.SetNextStep(1)
 	return &draftEnv{t: t, e: e, cookie: cookie, running: text}
 }
 
@@ -702,6 +704,28 @@ func TestAddedStepNumbersAreNotUsedAgain(t *testing.T) {
 	}
 	if got := added(rewrite(other)); got != "n4//added" {
 		t.Errorf("another step written by hand in its place is %s", got)
+	}
+}
+
+// Nor by the next run of the program: a page that is still open from before a
+// restart would take that step for the one it knew.
+func TestAddedStepNumbersAreNotUsedByTheNextRun(t *testing.T) {
+	d := newDraftEnv(t, draftConfig)
+	d.ok(`[{"op":"insertStep","index":3,"step":{"Send":{"Apprise":{"URL":"http://apprise.invalid/"}}}}]`)
+	again := d.e.reopen()
+	again.host.SetRunning([]byte(draftConfig))
+	_, view := getConfig(t, again, again.host.TestSession())
+	steps := stepStates(view["draft"].(map[string]any))
+	if got := steps[len(steps)-1]; !regexp.MustCompile(`^n[0-9]{8,9}//added$`).MatchString(got) {
+		t.Errorf("after a restart the added step is %s", got)
+	}
+	start := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	if first, next := app.FirstAdded(start), app.FirstAdded(start.Add(time.Minute)); next <= first {
+		t.Errorf("a later start gives %d after %d", next, first)
+	}
+	// A clock that is not set yet, and the last year the pages can read the id of.
+	if early, late := app.FirstAdded(time.Unix(0, 0)), app.FirstAdded(start.AddDate(30, 0, 0)); early != 1 || late > 999_999_999 {
+		t.Errorf("the first number is %d in 1970 and %d in 2056", early, late)
 	}
 }
 
