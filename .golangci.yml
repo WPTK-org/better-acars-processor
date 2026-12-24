@@ -10,6 +10,7 @@ linters:
     - errorlint
     - govet
     - staticcheck
+    - unused
     - bodyclose
     - gosec
   settings:

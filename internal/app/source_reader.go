@@ -202,9 +202,11 @@ func (q *MessageQueue) deliver(source string, info core.Summary, item core.APMes
 	log.Info(core.Content("new %s message received ending in \"", info.Source),
 		core.Note(core.Last20Characters(info.Text)),
 		core.Content("\""))
-	log.Debug(core.Emphasised("new %s message content ", info.Source),
-		core.Note("(%d already in queue)", len(q.Messages)),
-		core.Content(": "),
-		core.Aside("%s", strings.ReplaceAll(string(item.Raw), "\t", " ")))
+	if log.IsLevelEnabled(log.DebugLevel) {
+		log.Debug(core.Emphasised("new %s message content ", info.Source),
+			core.Note("(%d already in queue)", len(q.Messages)),
+			core.Content(": "),
+			core.Aside("%s", strings.ReplaceAll(string(item.Raw), "\t", " ")))
+	}
 	enqueue(item)
 }

@@ -99,10 +99,8 @@ type Host struct {
 	// news is what the Host has not yet published of its sources and of its own
 	// changes.
 	news sourceNews
-	// pubMu makes reading the status and sending it one step; lastPublished is
-	// what was sent last, under it.
-	pubMu         sync.Mutex
-	lastPublished []byte
+	// pubMu makes reading the status and sending it one step.
+	pubMu sync.Mutex
 
 	// The draft, the probe of the config folder and what goes with them.
 	files configFiles
@@ -362,9 +360,9 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 	h.jobs.parent = parent
 	h.jobs.mu.Unlock()
 	h.publishStatus()
-	// A crash may have left probe files of the write check in the config folder;
-	// a probe that is being made now is younger than probeStale and stays.
-	sweepProbes(dir, probeStale)
+	// A crash may have left files of the write check, or of a write, in the config
+	// folder; one that is being made now is younger than leftoverStale and stays.
+	sweepLeftovers(dir, leftoverStale)
 	loaded, warnings, err := config.Parse(data, dir, config.Options{Name: name})
 	adjustLoaded(&loaded, err == nil && core.DryRun)
 	config.Commit(loaded)
@@ -384,6 +382,9 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 		log.SetLevel(max(log.GetLevel(), log.WarnLevel))
 	}
 	for _, warning := range append(slices.Clone(notices), warnings...) {
+		log.Warn(core.Attention("%s", warning))
+	}
+	if warning := h.folderWarning(); warning != "" {
 		log.Warn(core.Attention("%s", warning))
 	}
 	if err != nil {

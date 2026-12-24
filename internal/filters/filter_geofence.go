@@ -83,6 +83,8 @@ func (f GeofenceFilter) Info() core.ModuleInfo {
 				fail("zone %q: a corner is not in the format 'LAT,LON'", zone.Name)
 			} else if halfRound(points) {
 				fail("zone %q: an edge spans 180 degrees of longitude or more, which does not say which way it goes: add a corner along it", zone.Name)
+			} else if roundAPole(points) {
+				fail("zone %q: the Polygon goes round a pole, and has no inside: use Center and RadiusNm there", zone.Name)
 			}
 		case zone.Center == "":
 			fail("zone %q has neither Center nor Polygon", zone.Name)
@@ -120,6 +122,18 @@ func halfRound(points []geodist.Coord) bool {
 		last = corner
 	}
 	return false
+}
+
+// roundAPole reports whether the edges, each going the short way, go all the way
+// round the globe. contains counts the edges north of a point, which tells
+// nothing of such a polygon: one side of it is a pole and so is the other.
+func roundAPole(points []geodist.Coord) bool {
+	turned, last := 0.0, points[len(points)-1]
+	for _, corner := range points {
+		turned += math.Remainder(corner.Lon-last.Lon, 360)
+		last = corner
+	}
+	return math.Abs(turned) > 180
 }
 
 // contains reports whether the point is in the zone, which info has checked.

@@ -32,6 +32,9 @@ func (f FilterStep) Run(s *core.Store, m core.APMessage, seen core.Sighting) (na
 // no step id. A module that was not asked has no row. rows may be nil.
 func (f FilterStep) RunTraced(s *core.Store, m core.APMessage, seen core.Sighting, rows *[]core.TraceRow) (name string, filtered, sure bool, errs error) {
 	sure = true
+	// Whether the model was not asked, as the cooldown was found to drop the
+	// message. It then does: the cooldown may have ended since.
+	cooling := false
 	for _, filter := range f.Modules() {
 		if !filter.Configured() {
 			continue
@@ -48,12 +51,16 @@ func (f FilterStep) RunTraced(s *core.Store, m core.APMessage, seen core.Sightin
 			filterResult, unchecked, ageUnknown, reason = result.Filtered, result.Unchecked, result.AgeUnknown, result.Reason()
 			row.Option, row.Detail, row.Inverted = result.Option, result.Detail, result.Inverted || result.InvertedResult
 		case *CooldownFilter:
-			filterResult, unchecked, reason, err = filter.evaluate(m)
+			if cooling {
+				filterResult, reason = true, filter.key(m)
+			} else {
+				filterResult, unchecked, reason, err = filter.evaluate(m)
+			}
 			row.Detail = reason
 		case *LLMFilter:
 			// The cooldown counts only what reaches it, so it comes after the
 			// model, which is not asked about what it would drop anyway.
-			if f.Cooldown.Configured() && f.Cooldown.full(m) {
+			if cooling = f.Cooldown.Configured() && f.Cooldown.full(m); cooling {
 				if rows != nil {
 					row.Result, row.Skipped = core.ResultNotReached, true
 					*rows = append(*rows, row)
@@ -207,7 +214,7 @@ type FilterStep struct {
 	Unless *BuiltinFilter `json:",omitempty"`
 	// When the step's filters keep a message with every option checked, do not run the filters of later steps on it. Their SelectedFields still apply.
 	SkipRemainingFilters bool `json:",omitempty" default:"false"`
-	// Remove all but these fields for this filter step. You can have a filter step that only selects fields.
+	// Remove all but these fields from the message. Later steps get only these; the filters of this step see them all. You can have a filter step that only selects fields.
 	SelectedFields []string
 }
 

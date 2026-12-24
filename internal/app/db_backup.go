@@ -71,7 +71,7 @@ func Migrate() error {
 		// It only lets pruning give space back, so the program runs without
 		// it. A full disk would otherwise stop every start.
 		if err := enableIncrementalVacuum(); err != nil {
-			log.Warn(core.Attention("unable to turn on auto_vacuum, trying again at the next start: %v", err))
+			log.Warn(core.Attention("unable to turn on auto_vacuum, trying again at the next start: %v. It needs free space of the database's size, beside it and in the temporary folder: set SQLITE_TMPDIR to one that has it", err))
 		}
 	}
 	return nil
@@ -120,8 +120,19 @@ func enableIncrementalVacuum() error {
 	if err := core.DB.Exec("PRAGMA auto_vacuum = INCREMENTAL").Error; err != nil {
 		return err
 	}
+	var pages int64
+	if err := core.DB.Raw("PRAGMA page_count").Scan(&pages).Error; err != nil {
+		return err
+	}
+	if pages > largeDatabase {
+		log.Info(core.Content("Rewriting the database once so that pruning can give space back. This can take minutes; do not stop the program"))
+	}
 	return core.DB.Exec("VACUUM").Error
 }
+
+// largeDatabase is the pages, of 4 KB, from which on a rewrite of the database is
+// said before it begins: 20 MB.
+const largeDatabase = 5000
 
 // Columns of the VDLM2 table that had no prefix. Source and destination shared
 // them, and they hold the destination's address and type and the source's
@@ -170,7 +181,14 @@ func tableColumns(table string) (names []string, err error) {
 // start that is interrupted converts again instead of never.
 func convertOldAcknowledge() error {
 	for _, table := range messageTables {
-		if !core.DB.Migrator().HasTable(table) || core.DB.Migrator().HasColumn(table, "has_acars") {
+		if !core.DB.Migrator().HasTable(table) {
+			continue
+		}
+		columns, err := tableColumns(table)
+		if err != nil {
+			return err
+		}
+		if slices.Contains(columns, "has_acars") {
 			continue
 		}
 		for old, text := range map[string]string{"0": "false", "1": "true"} {
@@ -261,6 +279,7 @@ func backupBeforeChange(convert bool) error {
 	if err := core.CreatePrivateFile(partial); err != nil {
 		return err
 	}
+	log.Info(core.Content("Backing up the database to %s before changing it. A large one takes minutes; do not stop the program", backup))
 	err := core.DB.Exec("VACUUM INTO ?", partial).Error
 	if err == nil {
 		err = os.Rename(partial, backup)

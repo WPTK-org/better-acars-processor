@@ -280,7 +280,9 @@ On Linux and macOS a `SIGHUP` makes the program read the config file again and
 restart on it, as **Load the file on disk** does; it no longer ends the
 program. Messages that are waiting out a send delay are dropped by that restart,
 and with the database off those that wait for their turn, since nobody is there
-to be asked.
+to be asked. A `SIGHUP` that comes during a job of the interface or a replay is
+not kept for later: the log says `not reloaded: busy`, and it has to be sent
+again.
 
 ## Secrets
 
@@ -468,7 +470,8 @@ Steps:
 and polygons. It reads the position in the message, unless a ground station sent
 it, or else the one an ADS-B annotator in an earlier step added. `SelectedFields`
 on a source or filter does not hide either from it; on the annotator, keep the
-position fields. A polygon's edges go the short way round the world.
+position fields. A polygon's edges go the short way round the world. One that goes
+round a pole is refused: use a circle there.
 
 ```yaml
 Steps:
