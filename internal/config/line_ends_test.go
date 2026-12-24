@@ -3,6 +3,7 @@ package config_test
 import (
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -72,6 +73,36 @@ func TestConfigIsShownWhateverItsLinesEndWith(t *testing.T) {
 					if there[i][comment] != times {
 						t.Errorf("step %d has %q %d times, not %d", i+1, comment, times, there[i][comment])
 					}
+				}
+			}
+		})
+	}
+}
+
+// Windows programs write a byte order mark at the start of a file. The first line is read
+// as without it, and an edit leaves it where it is.
+func TestByteOrderMarkStays(t *testing.T) {
+	const mark = "\ufeff"
+	example, err := os.ReadFile("../../examples/config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	level := config.Op{Op: "set", Path: []any{"ACARSProcessorSettings", "LogLevel"}, Value: "debug"}
+	for name, text := range map[string]string{
+		"only comments":       "# " + strings.ReplaceAll(strings.TrimSpace(string(example)), "\n", "\n# ") + "\n",
+		"a comment first":     "# My config\nACARSProcessorSettings: {LogLevel: info}\nSteps: []\n",
+		"the setting first":   "LogLevel: info\nACARSProcessorSettings: {LogLevel: info}\nSteps: []\n",
+		"as Windows saves it": "# My config\r\n\r\nACARSProcessorSettings:\r\n  # Low.\r\n  LogLevel: info\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := draftOf(t, mark+text, level)
+			if want := mark + draftOf(t, text, level); got != want {
+				t.Errorf("got\n%q\nnot\n%q", got, want)
+			}
+			have := commentLines(got)
+			for comment, times := range commentLines(text) {
+				if have[comment] != times {
+					t.Errorf("%q is there %d times, not %d", comment, have[comment], times)
 				}
 			}
 		})

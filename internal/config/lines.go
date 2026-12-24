@@ -13,8 +13,13 @@ import (
 
 var windowsEnd = regexp.MustCompile(`\r+\n`)
 
-// plainEnds is text with a \n for each \r\n. A \r before one ends a line of its own.
+// byteOrderMark is what some Windows programs write at the start of a file. It is of no line.
+const byteOrderMark = "\ufeff"
+
+// plainEnds is text with a \n for each \r\n, and no byte order mark. A \r before a \r\n ends
+// a line of its own, so a file with \r\r\n has \r\n\r\n in its place after the first edit.
 func plainEnds(text string) string {
+	text = strings.TrimLeft(text, byteOrderMark)
 	return windowsEnd.ReplaceAllStringFunc(text, func(end string) string { return strings.Repeat("\n", len(end)-1) })
 }
 

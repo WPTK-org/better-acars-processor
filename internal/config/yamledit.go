@@ -144,6 +144,7 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 	}
 	// The text is worked on with plain line ends, and written with the file's own.
 	crlf := bytes.Contains(base, []byte("\r\n"))
+	mark := base[:len(base)-len(bytes.TrimLeft(base, byteOrderMark))]
 	e := &editor{text: plainEnds(string(base)), confirmed: confirmed, budget: treeBudget, fresh: map[*yaml.Node]bool{}, kept: map[*yaml.Node]bool{}, homes: map[*yaml.Node][]*sentObject{}, away: map[*yaml.Node]int{}, rewritten: map[*yaml.Node]*rewrite{}, stepEdits: stepEdits{back: map[*yaml.Node]*putBack{}, lifted: map[*yaml.Node]bool{}}}
 	own := ownFilesOf(dir)
 	e.conf = Confinement{Dir: dir, Held: heldValues(running), own: &own}
@@ -201,6 +202,7 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 	if err != nil {
 		return nil, &OpError{Index: len(ops), Message: "the draft cannot be written"}
 	}
+	data = slices.Concat(mark, data)
 	if len(data) > MaxDraft {
 		return nil, &LimitError{Message: "the draft would be larger than 1 MiB"}
 	}
