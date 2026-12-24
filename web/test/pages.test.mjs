@@ -416,3 +416,28 @@ test("Settings: what the program warns of stands on the page while it is so", as
   assert.equal(notice(), null);
   assert.deepEqual(page.errors, []);
 });
+
+test("Replay: a Stop that came too late says so when the end is told, although the stream was still at 'running'", async (t) => {
+  const p = program({ Steps: [hasText] });
+  const result = { source: { name: "Recording", lines: 50 }, ranAt: "2026-12-23T11:00:00Z", runningRev: "run1", draftRev: "", running: side({ s1: 40 }), draft: null, newly: 0, nolonger: 0, same: 50, stale: false };
+  const job = (state, lines) => ({ id: "p5", state, linesRead: lines, startedAt: "2026-12-23T12:00:00Z" });
+  p.replay = { job: job("running", 10), result };
+  const page = await openPage(p, "replay");
+  t.after(page.close);
+  // The replay has ended; what the stream still has for this page is older than the answer to Stop.
+  p.next("/api/replay", () => ({ status: 404, body: { error: "not_running" } }));
+  await press(page, "Stop replay");
+  p.send("replay", { replay: job("running", 40) });
+  await settled();
+  assert.equal(page.content.querySelector(".r-nostop"), null, "not while the page still shows it running");
+  p.replay = { job: job("done", 50), result: { ...result, ranAt: "2026-12-23T12:00:01Z" } };
+  p.send("replay", { replay: job("done", 50) });
+  await until(() => page.content.querySelector(".r-nostop"), "the note");
+  // The next replay is another job: the note is not about it.
+  p.replay = { job: { ...job("done", 50), id: "p6" }, result: { ...result, ranAt: "2026-12-23T12:01:00Z" } };
+  p.send("replay", { replay: { ...job("running", 0), id: "p6" } });
+  p.send("replay", { replay: p.replay.job });
+  await settled();
+  assert.equal(page.content.querySelector(".r-nostop"), null);
+  assert.deepEqual(page.errors, []);
+});

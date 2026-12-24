@@ -770,7 +770,6 @@ async function onJob(job) {
   const was = replay && replay.job;
   replay = { ...(replay || {}), job };
   if (job.state === "running") {
-    stopLate = null;
     render(false);
     return;
   }
