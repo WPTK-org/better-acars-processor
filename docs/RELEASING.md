@@ -50,8 +50,8 @@ it is coming soon.
    checksums attached.
 5. The workflow waits for approval again, then pushes the container image to
    `ghcr.io/wptk-org/better-acars-processor` for `linux/amd64`, `linux/arm64`
-   and `linux/arm/v7`. **The image is public as soon as this job ends**, while
-   the GitHub release is still a draft.
+   and `linux/arm/v7`. **Once the package is public, anyone can pull the image
+   as soon as this job ends**, while the GitHub release is still a draft.
 
 A tag with `-` is a prerelease and never moves the `latest` image tag. `latest`
 moves only for the highest tag without one.
@@ -91,31 +91,52 @@ It does not cover releases published before it was turned on.
 
 ## Draft, attach, publish
 
+Name the version once, and again in each new terminal. Every command of this list
+and of the candidate's list uses it:
+
+```bash
+TAG=v3.0.0
+```
+
 1. Move the `[Unreleased]` notes in `docs/CHANGELOG.md` under the new version, by
    pull request.
-2. Tag the commit on `main` and push the tag:
+2. Do what [Before you tag](#before-you-tag) says for the new head of `main`.
+3. Tag that commit and push the tag:
 
    ```bash
    git fetch origin
-   git tag v3.0.0 origin/main
-   git push origin v3.0.0
+   git tag "$TAG" origin/main
+   git push origin "$TAG"
    ```
 
-3. In **Actions**, open the `release` run and approve the `release`
-   environment once. This makes the draft and nothing else.
-4. Open the draft under **Releases**. Edit the notes. Attach anything else the
+4. In **Actions**, open the `release` run and approve the `release` environment
+   once. This attests the binaries, which is public, and makes the draft.
+5. Open the draft under **Releases**. Edit the notes. Attach anything else the
    release needs now: a published release takes no more files. Check the files as
    in step 5 of [the candidate's list](#testing-with-a-release-candidate).
-5. Only when the files are good, approve the `release` environment again. This
-   pushes the image, which is public at once, and moves `latest` to it.
-6. Check the image as in step 6 of that list. `latest` must now have the same
-   digest as the version. The first time, the package must be made public, or
-   nobody else can pull it.
-7. Publish the draft.
 
-If the workflow stopped because `ci` failed, and the commit is not at fault, run
-`ci` for it again. When it is green, choose **Re-run failed jobs** in the
-`release` run: the tag stays good.
+   If they are not good, open the run again and **reject** the waiting
+   deployment, so that no image is pushed. Delete the draft, fix the fault on
+   `main` and tag the next number.
+6. Only when the files are good, approve the `release` environment again. This
+   pushes the image and moves `latest` to it.
+7. Check the image as in step 6 of that list. `latest` must now have the same
+   digest as the version. The first time, make the package public: until then
+   nobody else can pull the image.
+8. Publish the draft.
+
+## When the release workflow stops
+
+The tag stays good when the commit is not at fault. **Re-run failed jobs** in the
+`release` run starts the jobs that stopped again. GitHub allows that for 30 days.
+
+- `ci` failed on the commit for a reason outside it: run `ci` for it again. When
+  it is green, re-run the failed jobs.
+- `check` or `govulncheck` stopped for another reason (cancelled, timed out, a
+  service was down): re-run the failed jobs.
+- `ci` is no longer listed for the commit: release a newer commit, with the next
+  number.
+- The commit is at fault: fix it on `main` and tag the next number.
 
 ## After 3.0.0 is published
 
@@ -138,31 +159,35 @@ this by pull request:
 Never move, delete or reuse a tag, and never replace the files of a published
 release. Fix the problem on `main` and release the next number (`v3.1`, or
 the next `-rc`). Say what was wrong in the notes of the bad release. A draft
-that was never published can be deleted, but its number stays used if the image
-was pushed.
+that was never published can be deleted, but its number stays used.
 
 ## Testing with a release candidate
 
 Do this before v3.0.0, and after any change to the release workflow or the
-image. Both have changed since `v3.0.0-rc.3`, so v3.0.0 needs one more.
+image. Both changed after the third candidate, so v3.0.0 needs a fourth. Name it
+once, and again in each new terminal, with a number that has no tag yet:
+
+```bash
+TAG=v3.0.0-rc.4
+```
 
 1. Do what [Before you tag](#before-you-tag) says for the head of `main`.
 2. Push the tag:
 
    ```bash
    git fetch origin
-   git tag v3.0.0-rc.1 origin/main
-   git push origin v3.0.0-rc.1
+   git tag "$TAG" origin/main
+   git push origin "$TAG"
    ```
 
 3. Approve the `release` environment in the run. The `draft GitHub release`
    job should end with a draft marked as a prerelease.
 4. Approve again for the `container image` job.
-5. Check the binaries:
+5. Check the binaries, in a new folder:
 
    ```bash
-   mkdir rc && cd rc
-   gh release download v3.0.0-rc.1 -R WPTK-org/better-acars-processor
+   mkdir "$TAG" && cd "$TAG"
+   gh release download "$TAG" -R WPTK-org/better-acars-processor
    sha256sum --check SHA256SUMS
    gh attestation verify better-acars-processor-linux-amd64 \
      -R WPTK-org/better-acars-processor
@@ -171,25 +196,24 @@ image. Both have changed since `v3.0.0-rc.3`, so v3.0.0 needs one more.
    ```
 
    There should be seven binaries and `SHA256SUMS`, and `-version` should name
-   `v3.0.0-rc.1`.
+   the tag.
 6. Check the image. The first time, make the package public under the
    organization's **Packages**.
 
    ```bash
-   docker buildx imagetools inspect ghcr.io/wptk-org/better-acars-processor:3.0.0-rc.1
-   docker run --rm ghcr.io/wptk-org/better-acars-processor:3.0.0-rc.1 /better-acars-processor -version
+   docker buildx imagetools inspect "ghcr.io/wptk-org/better-acars-processor:${TAG#v}"
+   docker run --rm "ghcr.io/wptk-org/better-acars-processor:${TAG#v}" /better-acars-processor -version
    ```
 
-   It should list the three platforms, and `latest` should not exist or should
-   be unchanged.
+   It should list the three platforms. A candidate leaves `latest` as it was, or
+   not there at all.
 7. Run it with a copy of a real setup: a folder holding `config.yaml`, owned by
    user 10001, mounted at `/data` (see [UPGRADING.md](UPGRADING.md)). Do it on a
    Raspberry Pi too, and open the interface there: `ci` starts only the
    `linux/amd64` image.
 8. On Windows, install the service as [docs/windows.md](windows.md) says
    with the downloaded `.exe`, then stop it and read the log.
-9. Delete the draft, or publish it as a prerelease. Either way the next try is
-   `v3.0.0-rc.2`.
+9. Delete the draft, or publish it as a prerelease. Either way the next try gets
+   the next number.
 
-If a job fails before anything was published, fix it on `main` and tag the next
-number.
+If a job stops, see [When the release workflow stops](#when-the-release-workflow-stops).
