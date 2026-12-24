@@ -350,6 +350,8 @@ dialog.ui-review[open] { display: flex; }
   font: var(--w-strong) var(--fs-body)/var(--lh-body) var(--font-ui); color: var(--accent); text-align: left; cursor: pointer;
   text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px;
 }
+/* A step of an earlier run is a name, not a link. */
+span.ui-trace-name { color: var(--text); text-decoration: none; cursor: auto; }
 @media (max-width: 767px) { .ui-trace-name, .ui-trace-link { min-height: var(--touch-h); } }
 .ui-trace > li[data-result="notreached"] .ui-trace-name { font-weight: var(--w-regular); }
 .ui-trace-ms { font-size: var(--fs-dense); line-height: var(--lh-body); color: var(--muted); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }

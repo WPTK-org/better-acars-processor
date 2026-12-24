@@ -94,7 +94,9 @@ export function opStepNumber(op) {
  * { running: { s1: 1, ... }, draft: { n1: 3, s2: 1, ... }, titles: { running: { s1: "Has text" }, draft: { ... } } }.
  * A running row is placed by the running list and a draft row by the draft list, so a step added in the draft (n1) and a
  * step that moved both have a place, and the two columns can be compared. The titles are the Pipeline page's (stepTitle),
- * from the option of each side's own file; they are left out when o has no schema and labels.
+ * from the option of each side's own file; they are left out when o has no schema and labels. o.run is the id of the run
+ * that uses the running list: a step id is a place in the list of one run, so the ids of another run's records name other
+ * steps here (see ofThisRun).
  */
 export function stepTables(config, o) {
   const side = (part) => {
@@ -110,10 +112,18 @@ export function stepTables(config, o) {
   };
   const run = side(config && config.running);
   const draft = side(config && config.draft);
-  return { running: run.pos, draft: draft.pos, titles: { running: run.title, draft: draft.title } };
+  return { running: run.pos, draft: draft.pos, titles: { running: run.title, draft: draft.title }, run: o && o.run != null ? o.run : null };
 }
 
-/** Do two step tables (stepTables) hold the same places and titles? Compared by value, not by key order. */
+/**
+ * Do the step ids of a record name steps of these tables? On the running side only when the run that made the record is the
+ * one the tables were read for: an Apply numbers the steps anew. The draft's side is always worked out on the draft there is.
+ */
+export function ofThisRun(tables, which, runId) {
+  return which === "draft" || !tables || tables.run == null || runId == null || runId === tables.run;
+}
+
+/** Do two step tables (stepTables) hold the same places and titles, for the same run? Compared by value, not by key order. */
 export function sameTables(a, b) {
   if (!a || !b) return a === b;
   const eq = (x, y) => {
@@ -122,7 +132,7 @@ export function sameTables(a, b) {
   };
   const ta = a.titles || {};
   const tb = b.titles || {};
-  return eq(a.running, b.running) && eq(a.draft, b.draft) && eq(ta.running, tb.running) && eq(ta.draft, tb.draft);
+  return a.run === b.run && eq(a.running, b.running) && eq(a.draft, b.draft) && eq(ta.running, tb.running) && eq(ta.draft, tb.draft);
 }
 
 /** The title of a step in the list of `which`, or `fallback` (the name the program sent) when that list does not have it. */
@@ -251,6 +261,7 @@ export function recordRow(rec, labels) {
   const row = {
     id: rec.id,
     n: idNumber(rec.id),
+    runId: rec.runId == null ? null : rec.runId,
     at: rec.at,
     processedAt: rec.processedAt,
     source: rec.source || "",

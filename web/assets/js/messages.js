@@ -447,7 +447,12 @@ let schema = null;
 async function readTables() {
   const [config, sch] = await Promise.all([api.config().catch(() => null), schema ? Promise.resolve(schema) : api.schema().catch(() => null)]);
   schema = sch;
-  return stepTables(config, { schema, labels });
+  return stepTables(config, { schema, labels, run: runNow() });
+}
+/** The id of the run the program is in, or null while no status has come. */
+function runNow() {
+  const s = store.getState().status;
+  return s && s.run ? s.run.id : null;
 }
 
 function draw() {
@@ -490,8 +495,7 @@ store.on("preview", (data) => {
 const DRAFT_WAIT_MS = 300;
 let draftTimer = null;
 let draftRead = 0;
-store.on("draft", (data) => {
-  if (!feed.loaded || !data) return;
+function readTablesAgain() {
   clearTimeout(draftTimer);
   draftTimer = setTimeout(async () => {
     const mine = ++draftRead;
@@ -504,6 +508,14 @@ store.on("draft", (data) => {
     // scroll, the selection and the focus while the draft changes in another tab.
     if (changed) renderDetail();
   }, DRAFT_WAIT_MS);
+}
+store.on("draft", (data) => {
+  if (feed.loaded && data) readTablesAgain();
+});
+// Another run (an Apply, a Restore, a reload) numbers the steps anew, with or without a change of the draft.
+store.subscribe(() => {
+  const now = stepTablesNow();
+  if (feed.loaded && now && now.run !== null && now.run !== runNow()) readTablesAgain();
 });
 
 let lastZone = null;
