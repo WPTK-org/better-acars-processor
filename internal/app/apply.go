@@ -332,8 +332,12 @@ func (h *Host) work(plan jobPlan) {
 // fileReason says what went wrong with a file without naming it.
 func fileReason(err error) string {
 	var pathErr *fs.PathError
-	if errors.As(err, &pathErr) {
+	var linkErr *os.LinkError
+	switch {
+	case errors.As(err, &pathErr):
 		err = pathErr.Err
+	case errors.As(err, &linkErr):
+		err = linkErr.Err
 	}
 	return err.Error()
 }

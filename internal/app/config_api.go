@@ -12,6 +12,7 @@ import (
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	log "github.com/sirupsen/logrus"
 )
 
 // registerConfigAPI adds the routes for the config views and the draft.
@@ -102,14 +103,19 @@ func (h *Host) refuseReadOnly(w http.ResponseWriter, fresh bool) bool {
 	return false
 }
 
-// writeFailed answers a draft write or removal that failed: the folder may have
-// gone read-only since the last probe, so the held reason is looked at again,
-// and the answer is 409 readonly with it (or with what failed, when the folder
-// can be written after all).
-func (h *Host) writeFailed(w http.ResponseWriter, what string) {
+// writeFailed answers a draft write or removal that failed with err: the folder
+// may have gone read-only since the last probe, so the held reason is looked at
+// again, and the answer is 409 readonly with it (or with what failed and why,
+// when the folder can be written after all). The log has the whole error.
+func (h *Host) writeFailed(w http.ResponseWriter, what string, err error) {
+	log.Error(core.Attention("%s: %v", what, err))
 	reason := h.readOnlyReason(true)
-	if reason == "" {
-		reason = what
+	switch {
+	case reason != "":
+	case errors.Is(err, fs.ErrPermission) && isWindows:
+		reason = what + ": another program may have it open: close it there and try again"
+	default:
+		reason = what + ": " + replaceReason(err)
 	}
 	authError(w, http.StatusConflict, "readonly", map[string]any{"reason": reason})
 }
@@ -204,7 +210,7 @@ func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
 	if edit.SameAsRunning {
 		had := f.data != nil
 		if err := removeDraftFile(h.draftPath()); err != nil {
-			h.writeFailed(w, "the draft cannot be removed")
+			h.writeFailed(w, "the draft cannot be removed", err)
 			return
 		}
 		f.data, f.table, f.stamp = nil, nil, fileStamp{}
@@ -215,8 +221,7 @@ func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := writeDraftFile(h.draftPath(), edit.Data); err != nil {
-		// Nothing of the error: it names a path.
-		h.writeFailed(w, "the draft cannot be written")
+		h.writeFailed(w, "the draft cannot be written", err)
 		return
 	}
 	f.data, f.table, f.savedAt, f.stamp = edit.Data, edit.Table, timeNow(), stampOf(h.draftPath())
@@ -305,7 +310,7 @@ func (h *Host) serveDraftDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := removeDraftFile(h.draftPath()); err != nil {
-		h.writeFailed(w, "the draft cannot be removed")
+		h.writeFailed(w, "the draft cannot be removed", err)
 		return
 	}
 	f.loaded, f.data, f.table, f.stamp = false, nil, nil, fileStamp{}

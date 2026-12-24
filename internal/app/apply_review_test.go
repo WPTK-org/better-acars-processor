@@ -377,6 +377,7 @@ func TestConfigReplaceFailureWords(t *testing.T) {
 		{"no right to write", &os.PathError{Op: "rename", Path: "a", Err: os.ErrPermission}, "cannot be written", ""},
 		{"no right to write, off Windows it is never an open file", &os.PathError{Op: "rename", Path: "a", Err: os.ErrPermission}, "", "may be open in another program"},
 		{"a symbolic link", errors.Join(errors.New("x"), core.ErrSymbolicLink), "symbolic link", ""},
+		{"something else", &os.LinkError{Op: "rename", Old: "a/folder", New: "b/folder", Err: syscall.EIO}, syscall.EIO.Error(), "folder"},
 		{"another program", errors.New("The process cannot access the file because it is being used by another process."), "another program has it open", ""},
 	} {
 		for _, kind := range []string{"apply", "restore"} {
