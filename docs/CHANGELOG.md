@@ -212,6 +212,8 @@ All notable changes to this project are recorded here. The format follows
   warning in every 3.x. The check names every old field name a config uses, also in
   templates, conditions and an `Expression`, and what still looks for `From` to be
   `Tower`.
+- A `Frequency` of 1,000,000 or more is read as Hz, the only form 2.0.3 could
+  match, with a warning. Release candidates filtered every message with it.
 - `schema.json` states the limit of `PreviousMessageSimilarity.Similarity`:
   above 0, at most 1.
 - `MessageQueueSize` is at most 1,000,000 and `ACARSHub.MaxConcurrentRequests` at

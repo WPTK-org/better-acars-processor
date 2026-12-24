@@ -656,8 +656,9 @@ dropped. Blocks received out of sequence are kept and marked partial;
   level, or a level of 0, cannot be checked.
 - `Emergency` works. It reads the emergency state and squawk that tar1090 or
   ADS-B Exchange add, so it needs one of them in an earlier step.
-- `Frequency` is in MHz (`136.975`) for both ACARS and VDLM2. A value written in
-  Hz, which used to match VDLM2 only, now matches nothing.
+- `Frequency` is in MHz (`136.975`) for both ACARS and VDLM2. It used to match
+  only a value in Hz (`136975000`). One of 1,000,000 or more is still read as Hz,
+  with a warning. One in kHz never matched, and is warned about.
 - `DictionaryPhraseLengthMinimum` counts only words that follow one another. A
   shorter run used to carry on past other words, so some messages now have a
   lower count and are filtered. Line breaks and tabs now separate words, so text

@@ -172,7 +172,7 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 	}
 
 	renamed, renameErr := renameOldOptions(cfg)
-	warnings = append(warnings, renamed...)
+	warnings = append(append(warnings, renamed...), readHertz(cfg)...)
 	resolvePaths(cfg, dir)
 	// An own file is refused before any secret file is read, and is not read.
 	ownSecrets := refuseOwnSecretFiles(cfg, dir, !opts.Sandbox)
@@ -426,6 +426,26 @@ func renameOldOptions(c *Config) (warnings []string, err error) {
 		}
 	}
 	return warnings, err
+}
+
+// readHertz turns every Frequency in Hz, the only form 2.0.3 could match, into MHz.
+// One in kHz never matched a message, and is only warned of: a config that has it
+// starts.
+func readHertz(c *Config) (warnings []string) {
+	number := func(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
+	for i := range c.Steps {
+		for j, b := range c.Steps[i].Filter.Builtins() {
+			place := fmt.Sprintf("step %d: %s.Frequency: %s", i+1, []string{"Builtin", "Unless"}[j], number(b.Frequency))
+			switch {
+			case b.Frequency >= 1_000_000:
+				b.Frequency /= 1e6
+				warnings = append(warnings, fmt.Sprintf("%s is read as Hz: it is in MHz, write %s", place, number(b.Frequency)))
+			case b.Frequency >= 10_000:
+				warnings = append(warnings, fmt.Sprintf("%s matches no message: it is in MHz, write %s", place, number(b.Frequency/1000)))
+			}
+		}
+	}
+	return warnings
 }
 
 // moveOption copies an option set by its old name to the new one when the new
