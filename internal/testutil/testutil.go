@@ -836,11 +836,24 @@ func DiscordPayloadOf(t *testing.T, d receivers.DiscordReceiver, message core.AP
 	return DecodeDiscord(t, r.Body)
 }
 
-// DownURL is a loopback URL with nothing listening on it.
+// DownURL is a loopback URL with nothing listening on it. Its port is that of the
+// calling end of a connection which stays open until the test ends: a connection
+// to it is refused, and no server of a test can be given the port meanwhile.
 func DownURL(t *testing.T) string {
-	f := NewFakeServer(t)
-	f.Close()
-	return f.URL
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	// With an address of its own to call from, the port is taken for good.
+	from := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)}}
+	c, err := from.DialContext(t.Context(), "tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return "http://" + c.LocalAddr().String()
 }
 
 func OnlyRequest(t *testing.T, f *FakeServer) FakeRequest {
