@@ -497,6 +497,10 @@ All notable changes to this project are recorded here. The format follows
 - Pipeline page: when you leave a box of the form with a press on "Step YAML: Not
   saved yet" in the draft bar, the YAML shows what you just typed in the form. Go back
   to the saved text took that change back.
+- Pipeline and Settings pages: when another tab applied the draft, a value, a secret or
+  a press on Move, Delete or Revert that was still on its way no longer goes to another
+  step. A secret that you are typing stays in its box when another tab saves something
+  else, or the page says that it was not saved.
 - A received line could name its own database row, with an `id` in its JSON: it
   overwrote a saved message, or ended all saving. The program's own columns are no
   longer read from a line.
