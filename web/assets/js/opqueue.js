@@ -691,14 +691,16 @@ export function createWriter(d) {
         else await refusal(err.message, batch, bad, undefined, o);
         return;
       case "secret_needed": {
+        // A list of secrets is one setting: it is entered again as a whole, whichever of them the program names.
+        const asked = [...new Map((err.paths || []).map((p) => (typeof p.at(-1) === "number" ? p.slice(0, -1) : p)).map((p) => [JSON.stringify(p), p])).values()];
         if (named && bad.step && isYAMLOp(bad.op)) {
           // The secret is entered where the address was changed: in the text. No box of the form waits for it.
-          const secrets = (err.paths || []).map((path) => ({ op: { op: "set", path }, step: bad.step }));
+          const secrets = asked.map((path) => ({ op: { op: "set", path }, step: bad.step }));
           await badYAML(batch, bad, { message: sayOf("yamlSecret", names(secrets)) }, o);
           return;
         }
         const step = named ? bad.step : (batch.find((e) => e.step) || {}).step || null;
-        const mine = (err.paths || []).filter((p) => (isStepPath({ path: p }) ? order[p[1]] : null) === step).map((p) => (step ? ["Steps", indexOf(step), ...p.slice(2)] : p));
+        const mine = asked.filter((p) => (isStepPath({ path: p }) ? order[p[1]] : null) === step).map((p) => (step ? ["Steps", indexOf(step), ...p.slice(2)] : p));
         const known = call(d.demandable, mine, step) || [];
         // What is not this step's needs no secret of it, and would be dropped with the step: it is not held.
         const own = batch.filter((e) => e.step === step);

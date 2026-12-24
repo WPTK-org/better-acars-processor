@@ -222,9 +222,13 @@ function simpleField(f, o) {
   // input at once. An empty input keeps what is stored. "Enter this again" replaces "Set" when the address changed.
   // What is typed goes out once, when the box is left, and never while it is only part of a secret; emptying the box
   // or Cancel takes back what went out: the stored value returns when there was one, else the setting is taken out.
+  // A list of secrets is the same with one box for all of them: how many are stored, and its lines in their place.
   function secretControl() {
-    const had = isSecret(f.value) || (typeof f.value === "string" && f.value !== "");
-    const input = h("input", { class: "input mono", type: "password", value: "", autocomplete: "new-password", spellcheck: "false", ...common });
+    const values = [].concat(f.value ?? []).filter((v) => v !== "");
+    const had = values.length > 0;
+    const input = f.many
+      ? h("textarea", { class: "textarea", rows: "2", autocomplete: "off", spellcheck: "false", ...common })
+      : h("input", { class: "input mono", type: "password", value: "", autocomplete: "new-password", spellcheck: "false", ...common });
     const box = secretBox(had, f.path);
     function takeBack() {
       const r = box.clear();
@@ -239,19 +243,22 @@ function simpleField(f, o) {
       clearError();
     });
     input.addEventListener("change", () => {
-      if (input.value === "") {
+      const entered = f.many ? lines(input.value, f.labelKey) : input.value;
+      if (!entered.length) {
         takeBack();
         return;
       }
-      current = input.value;
-      const r = box.leave(input.value);
+      current = entered;
+      const r = box.leave(entered);
       emit(wrap, "bap:ops", { field: f, ops: r.ops, value: r.value, secret: true });
     });
     wrap.stored = () => had && !demanded && input.value === "";
     if (had) {
-      const stateText = h("span", { class: isReference(f.value) ? "ui-key" : null }, isSecret(f.value) ? storedText(f.value, say(o.labels, "set")) : String(f.value));
+      const kept = values.some(isSecret);
+      const counted = f.many && kept;
+      const stateText = h("span", { class: kept ? null : "ui-key" }, counted ? say(o.labels, "storedCount", { n: values.length }) : kept ? storedText(f.value, say(o.labels, "set")) : values.join(", "));
       const replace = disabled ? null : h("button", { type: "button", class: "btn btn-quiet", "aria-expanded": "false" }, say(o.labels, "replace"), vh(" " + f.label));
-      const stored = () => [h("span", { class: "muted" }, say(o.labels, "stored") + " "), stateText, replace];
+      const stored = () => [counted ? null : h("span", { class: "muted" }, say(o.labels, "stored") + " "), stateText, replace];
       const state = h("p", { class: "ui-secret-state" }, stored());
       input.hidden = true;
       if (replace) {

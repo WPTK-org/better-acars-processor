@@ -1442,6 +1442,9 @@ def check_apply(h):
                 status = apply_through_api(rev) if rev and held_shown else 0
                 page.locator(bar + '[data-state="applied"]').wait_for(timeout=40000)
                 told = appears(page.locator(".p-notes .notice"), 8000)
+                # The sentence of the value before this one is still there, so it does not tell that the page has read the
+                # new config: the step that was new in the draft is a running one then.
+                told = until(page, "![...document.querySelectorAll('.ui-step')].some((s) => /\\bNew\\b/.test(s.textContent))", 8000) and told
                 typed = str(int(original_text or "0") + 3)
                 # What the box shows at the moment its value is sent: the final state is the same either way, so this is
                 # what tells a value queued first from an editor drawn again first.
@@ -1459,7 +1462,7 @@ def check_apply(h):
                 }""")
                 box.fill(typed)
                 box.blur()
-                said = appears(in_main(page, "The running config changed, so this was not saved: Text at least (characters) in step 1 (%s)." % typed), 8000)
+                said = appears(in_main(page, "Text at least (characters) in step 1 (%s)." % typed), 8000)
                 at_send = page.evaluate("window.__boxAtSend")
                 h.check(area, "a value corrected after another tab's Apply is not sent at all: it was made under the config that was running before", at_send == [], str(at_send))
                 written = poll(lambda: ('"MinTextLength": %s' % typed) in json.dumps((ctx.request.get(other.base + "/api/config").json().get("draft") or {}).get("file", {})), 3)
@@ -1766,6 +1769,10 @@ MATRIX_CONFIG = EMPTY_CONFIG + """Steps:
   - Send:
       JSONLines:
         Path: made-up.jsonl
+  - Send:
+      Apprise:
+        URL: http://127.0.0.1:9
+        URLs: ['json://127.0.0.1:9/made-up-one', 'json://127.0.0.1:9/made-up-two']
 """
 
 
@@ -2058,6 +2065,23 @@ def check_pipeline_forms(h):
             token.blur()
             h.check(area, "the secret entered again releases the change", file_has(draft, "127.0.0.1:10") and file_has(draft, "MADE-UP-TOKEN-TWO"))
             h.check(area, "the request for it goes away", warn.count() == 0)
+            # A list of stored addresses is not in a box: it says how many there are, and Replace takes new ones for all.
+            page.locator(".ui-step-btn").nth(2).click()
+            page.locator(".ui-editor h2", has_text="Apprise").wait_for()
+            many = page.get_by_label("Notification addresses", exact=True)
+            said = page.locator(".ui-editor").inner_text()
+            h.check(area, "a list of stored addresses says how many there are, and shows no box", "2 stored" in said and "[object" not in said and not many.is_visible(), said[:400])
+            for theme in ("light", "dark"):
+                page.emulate_media(color_scheme=theme)
+                h.shot(page, "pipeline-stored-list-" + theme)
+            page.get_by_role("button", name="Replace Notification addresses").click()
+            h.check(area, "Replace gives an empty box", many.is_visible() and many.input_value() == "")
+            many.fill("json://127.0.0.1:9/made-up-three\njson://127.0.0.1:9/made-up-four")
+            many.blur()
+            h.check(area, "new addresses ask for the server's address again", appears(warn, 6000))
+            page.get_by_label("Server address", exact=True).fill("http://127.0.0.1:9/")
+            page.get_by_label("Server address", exact=True).blur()
+            h.check(area, "the new addresses take the place of all of the stored ones", file_has(draft, "made-up-four") and "made-up-one" not in draft.read_text(encoding="utf-8") and "object" not in draft.read_text(encoding="utf-8"))
     finally:
         held.program.stop()
     # Every module's form: no option name in the text, a name and a described-by for each control, groups as fieldsets.

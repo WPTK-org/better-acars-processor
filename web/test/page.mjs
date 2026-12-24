@@ -44,11 +44,11 @@ export async function settled() {
   }
 }
 
-const SECRETS = new Set(["AccessToken", "APIKey", "Token"]);
+const SECRETS = new Set(["AccessToken", "APIKey", "Token", "URLs"]);
 /** The file as the program shows it: a secret says only that it is set. */
 function masked(v, key) {
-  if (SECRETS.has(key)) return { $secret: "set" };
-  if (Array.isArray(v)) return v.map((x) => masked(x));
+  if (Array.isArray(v)) return v.map((x) => masked(x, key === "URLs" ? key : undefined)); // a list of secrets
+  if (SECRETS.has(key)) return typeof v === "string" && /^(\$\{|file:)/.test(v) ? v : { $secret: "set" };
   if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, masked(x, k)]));
   return v;
 }

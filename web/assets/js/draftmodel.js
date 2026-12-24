@@ -21,7 +21,7 @@
 
 import { conditions, writtenSince } from "./store.js";
 import { plural, zoneText } from "./format.js";
-import { deref, humanize, isSecret, listText, stepsView } from "./model.js";
+import { deref, holdsSecrets, humanize, isSecret, listText, stepsView } from "./model.js";
 
 export const BAR_STATES = Object.freeze([
   "nodraft", "draft", "commentsonly", "problem", "checkfailed", "draftunparsed", "unusable", "waiting", "filechanged", "revconflict",
@@ -267,7 +267,7 @@ export function pathInfo(schema, labels, path) {
   const noun = (labels && labels.nouns && labels.nouns[list ? listLk : lk]) || "";
   const base = key ? labelOf(labels, lk, key) : "";
   const label = mapKey != null ? (base ? base + ": " : "") + mapKey : base;
-  const secret = !!(prop && prop["x-secret"]);
+  const secret = holdsSecrets(prop);
   return { label, key, lk, secret, sentTo: secret ? sentTo : [], noun, context, list, listLk, mapKey };
 }
 
@@ -414,12 +414,13 @@ export function changeRows(config, o) {
       }
       default: {
         row.label = (info.context ? info.context + " · " : "") + info.label;
-        const secret = info.secret || isSecret(c.from) || isSecret(c.to);
+        const kept = (v) => [].concat(v).some(isSecret); // a secret, or a list with one in it
+        const secret = info.secret || kept(c.from) || kept(c.to);
         if (secret) {
           // Only a reference to an environment variable is shown as it is; anything else that is set reads Set.
-          const shown = (v) => (v == null ? w.notSet || "Not set" : typeof v === "string" && REFERENCE.test(v) ? v : w.set || "Set");
+          const shown = (v) => (v == null ? w.notSet || "Not set" : [].concat(v).every((x) => REFERENCE.test(x)) ? valueWords(v, info, labels) : w.set || "Set");
           row.running = shown(c.from);
-          row.draft = isSecret(c.to) && isSecret(c.from) ? w.changed || "Changed" : shown(c.to);
+          row.draft = kept(c.to) && kept(c.from) ? w.changed || "Changed" : shown(c.to);
         } else {
           row.running = side(c.from, w.notSet || "Not set");
           row.draft = side(c.to, w.notSet || "Not set");

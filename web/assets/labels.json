@@ -1884,6 +1884,7 @@
   },
   "words": {
     "stored": "Stored:",
+    "storedCount": "{n} stored",
     "set": "Set",
     "replace": "Replace",
     "cancel": "Cancel",

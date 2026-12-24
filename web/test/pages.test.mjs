@@ -380,7 +380,7 @@ test("Pipeline: a secret that waits is given up when the step's YAML sends it to
     const page = await openPage(p, "pipeline");
     t.after(page.close);
     p.next("/api/draft/ops", refuseBusy);
-    page.button("Replace", page.wrap("AccessToken"))?.click();
+    page.button("Replace Access token").click();
     type(page.box("AccessToken"), "made-up-1");
     page.leave();
     await until(() => page.button("Apply again"), "Apply again");
@@ -395,6 +395,86 @@ test("Pipeline: a secret that waits is given up when the step's YAML sends it to
     assert.deepEqual(page.errors, []);
   }
 });
+
+const apprise = (URLs) => ({ Send: { Apprise: { URL: "https://apprise.example.test/", URLs } } });
+
+for (const [name, file, at] of [
+  ["pipeline", (URLs) => ({ Steps: [apprise(URLs), hasText] }), (f) => f.Steps[0]],
+  ["settings", (URLs) => ({ ACARSProcessorSettings: { Database: { Enabled: true } }, Digest: { Schedule: "daily", ...apprise(URLs) }, Steps: [longEnough] }), (f) => f.Digest],
+]) {
+  const open = async (t, URLs) => {
+    const p = program(file(URLs));
+    const page = await openPage(p, name);
+    t.after(page.close);
+    return { p, page, box: () => page.box("URLs"), says: () => flat(page.wrap("URLs")), press: (what) => press(page, what + " Notification addresses", page.wrap("URLs")), draft: () => p.draft && at(p.draft.file).Send.Apprise };
+  };
+
+  test(name + ": a list of stored addresses is not in a box; Replace takes new ones in place of all of them", async (t) => {
+    const { p, page, box, says, press, draft } = await open(t, ["made-up://one", "made-up://two", "made-up://three"]);
+    assert.equal(box().hidden, true);
+    assert.equal(box().value, "");
+    assert.match(says(), /3 stored/);
+    assert.doesNotMatch(says(), /object|Set/);
+    await press("Replace");
+    assert.equal(box().hidden, false);
+    assert.equal(box().value, "");
+    await press("Cancel");
+    assert.equal(box().hidden, true);
+    assert.deepEqual(p.ops(), [], "Cancel leaves the stored ones alone");
+    await press("Replace");
+    type(box(), "made-up://fo");
+    await settled();
+    type(box(), " made-up://four \n\nmade-up://five");
+    await settled();
+    assert.deepEqual(p.ops(), [], "a part of an address is never sent");
+    page.leave();
+    await settled();
+    assert.deepEqual(draft().URLs, ["made-up://four", "made-up://five"]);
+    assert.equal(p.ops().length, 1);
+    assert.deepEqual(page.errors, []);
+  });
+
+  test(name + ": a list of references is readable, and an empty list has its box at once", async (t) => {
+    const refs = await open(t, ["${MADE_UP_ONE}", "file:/made/up"]);
+    assert.match(refs.says(), /Stored: \$\{MADE_UP_ONE\}, file:\/made\/up/);
+    const mixed = await open(t, ["${MADE_UP_ONE}", "made-up://two"]);
+    assert.match(mixed.says(), /2 stored/);
+    const none = await open(t, []);
+    assert.equal(none.box().hidden, false);
+    type(none.box(), "made-up://one");
+    none.page.leave();
+    await settled();
+    assert.deepEqual(none.draft().URLs, ["made-up://one"]);
+    for (const { page } of [refs, mixed, none]) assert.deepEqual(page.errors, []);
+  });
+
+  test(name + ": a list of stored addresses is entered again when the server they are sent to changes", async (t) => {
+    const { p, page, box, says, draft } = await open(t, ["made-up://one", "made-up://two"]);
+    type(page.box("URL"), "https://other.example.test/");
+    page.leave();
+    await settled();
+    assert.match(says(), /Enter this again/);
+    assert.deepEqual(p.ops(), []);
+    type(box(), "made-up://one\nmade-up://two");
+    page.leave();
+    await settled();
+    assert.deepEqual(draft(), { URL: "https://other.example.test/", URLs: ["made-up://one", "made-up://two"] });
+    // The program asks for each address of the list: the list has one box for them.
+    const list = [...(name === "pipeline" ? ["Steps", 0] : ["Digest"]), "Send", "Apprise"];
+    p.next("/api/draft/ops", () => ({ status: 422, body: { error: "secret_needed", index: 0, paths: [[...list, "URLs", 0], [...list, "URLs", 1]], message: "Made up." } }));
+    page.box("Public").focus();
+    page.box("Public").checked = true;
+    page.box("Public").dispatchEvent(new Event("change", { bubbles: true }));
+    page.leave();
+    await settled();
+    assert.match(says(), /Enter this again/);
+    type(box(), "made-up://six");
+    page.leave();
+    await settled();
+    assert.deepEqual(draft(), { URL: "https://other.example.test/", URLs: ["made-up://six"], Public: true });
+    assert.deepEqual(page.errors, []);
+  });
+}
 
 test("Pipeline: the address that waits for its secret still waits after the step's YAML was opened", async (t) => {
   const p = program({ Steps: [{ Send: { Webhook: { URL: "https://old.example.test/", Method: "POST", Headers: [] } } }, hasText] });

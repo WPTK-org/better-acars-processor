@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { BAR_STATES, barState, changeRows, checkVerdict, heldProblems, newerJob, pathInfo, revertOp, stageLine, valueWords } from "../assets/js/draftmodel.js";
+import { BAR_STATES, barState, changeRows, checkVerdict, heldProblems, newerJob, pathInfo, revertOp, stageLine, typedWords, valueWords } from "../assets/js/draftmodel.js";
 import { stepsView } from "../assets/js/model.js";
 import { NO_RESTART_MS, conditions } from "../assets/js/store.js";
 
@@ -276,6 +276,19 @@ test("a value that was not set reads Not set, a boolean reads On or Off", () => 
   assert.equal(rows[1].draft, labels.draftbar.dialog.notSet);
   assert.equal(valueWords(true, { lk: "" }, labels), "On");
   assert.equal(valueWords(false, { lk: "" }, labels), "Off");
+});
+
+test("a list of secrets reads Set, Changed or its references, and no sentence has what was typed in it", () => {
+  const path = ["Steps", 1, "Send", "Apprise", "URLs"];
+  const kept = { $secret: "set" };
+  const refs = ["${MADE_UP_ONE}", "${MADE_UP_TWO}"];
+  const change = (from, to) => ({ path, stepId: "s2", from, to, kind: "set" });
+  const rows = changeRows(configOf(draftOf({ changes: [change(null, [kept, kept]), change([kept], [kept, kept]), change(refs, [kept])] })), { schema, labels })[0].rows;
+  const d = labels.draftbar.dialog;
+  assert.deepEqual(rows.map((r) => [r.running, r.draft]), [[d.notSet, d.set], [d.set, d.changed], [refs.join(", "), d.set]]);
+  const op = { op: "set", path, value: ["made-up://one"] };
+  assert.equal(typedWords(op, pathInfo(schema, labels, path), labels), "");
+  assert.deepEqual(pathInfo(schema, labels, path).sentTo, [["Steps", 1, "Send", "Apprise", "URL"]]);
 });
 
 test("an added step says None for what is running and reverts by its draft id", () => {
