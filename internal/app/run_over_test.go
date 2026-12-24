@@ -9,9 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
@@ -86,6 +88,45 @@ func TestStepsOfARunThatIsOver(t *testing.T) {
 	}
 	if n := app.Finished.Load(); n != 0 {
 		t.Errorf("%d messages counted as finished", n)
+	}
+}
+
+// Nor does it go on inside its step: what the filter or the annotator was at when
+// the run ended is the last of it.
+func TestPartsOfAStepOfARunThatIsOver(t *testing.T) {
+	for _, last := range []string{"filter", "annotator"} {
+		t.Run(last, func(t *testing.T) {
+			testutil.LLMEnv(t, core.LLMSettings{})
+			filter, annotator := testutil.FakeModel(t, testutil.Yes), testutil.FakeModel(t, `{"summary": "MADE UP"}`)
+			receiver := testutil.NewFakeServer(t)
+			next, slow, want := runs(t), filter, 0
+			if last == "annotator" {
+				slow, want = annotator, 1
+			}
+			answer := slow.Respond
+			slow.Respond = func(w http.ResponseWriter, r *http.Request) {
+				next()
+				answer(w, r)
+			}
+			p := app.NewPipeline([]config.ProcessingStep{{
+				Filter:   filters.FilterStep{LLM: testutil.LLMFilter(filter.URL)},
+				Annotate: annotators.AnnotateStep{LLM: testutil.MakeLLMAnnotator(annotator.URL)},
+				Send:     receivers.ReceiverStep{Webhook: receivers.WebHookReceiver{URL: receiver.URL, Method: http.MethodPost, PayloadGoTemplate: "x"}},
+			}}, core.NewStore())
+			item := core.APMessageQeueueItem{APMessage: core.APMessage{core.ACARSProcessorPrefix + "MessageText": "MADE UP"}, Trace: core.NewTrace()}
+			if !p.Process(item) {
+				t.Error("the message is not left for the next start")
+			}
+			if n := len(filter.All()); n != 1 {
+				t.Errorf("the filter asked %d times, want once", n)
+			}
+			if n := len(annotator.All()); n != want {
+				t.Errorf("the annotator asked %d times, want %d", n, want)
+			}
+			if n := len(receiver.All()); n != 0 {
+				t.Errorf("%d posts after the run ended", n)
+			}
+		})
 	}
 }
 

@@ -241,6 +241,12 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 	stopped := core.Content(" after all %d steps", len(p.steps))
 	// The run ended before the message reached all its steps.
 	var cut bool
+	over := func() bool {
+		if p.shutdown.Err() != nil {
+			cut, unsent = true, true
+		}
+		return cut
+	}
 	// Set by a step with SkipRemainingFilters.
 	var skipFilters bool
 	// The message has been redacted and nothing added since.
@@ -269,8 +275,7 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 	// Iterate through each step and execute every filter, annotator
 	// and receiver.
 	for stepNum, s := range p.steps {
-		if p.shutdown.Err() != nil {
-			cut, unsent = true, true
+		if over() {
 			break
 		}
 		// Make it human-friendly
@@ -301,6 +306,9 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 				stopped = core.Content(" in step %d by ", stepNum) + core.Emphasised(name)
 				break
 			}
+		}
+		if over() {
+			break
 		}
 		// A replay looks nothing up, but a dry one asks the model.
 		annotate := s.Annotate
@@ -369,6 +377,9 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 			ms := float64(time.Since(began).Microseconds()) / 1000
 			trace.Edit(p.rows[stepNum-1].redact, func(r *core.TraceRow) { r.Result, r.Ms = core.ResultApplied, &ms })
 			redacted, anonymised = true, true
+		}
+		if over() {
+			break
 		}
 		if s.Sends && p.NoSend {
 			// What a redacting config would post is for its user to read first.
