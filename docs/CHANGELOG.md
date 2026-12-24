@@ -575,13 +575,14 @@ All notable changes to this project are recorded here. The format follows
 - On Windows, a `config.yaml` that another program had open for a moment made Apply
   fail. The program tries again for half a second.
 - An Apply or a draft that cannot be written says why, on the page and in the log.
-  Files that a crash left of a write are deleted at the next start.
+  Files that a crash left of a write are deleted at the next start, but not one
+  that may be the only copy of a config that a Restore was to bring back.
 - The page did not say that `config.draft.yaml` was changed on disk when another
   request had read it first.
 - Setting `TrustedProxies` ended the session of the person who applied it. An
   address could not be taken off the allowed host names from a page at that address.
-- The warning that other users of the computer can read the config folder was
-  nowhere to be seen. It is in the log.
+- The warning that other users of the computer can read the config folder is in the
+  log too.
 - What goes wrong in the web server itself, such as a panic in a route, is in the
   program's log and in its form.
 
