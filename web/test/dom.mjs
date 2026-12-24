@@ -4,7 +4,7 @@
 
 const attrOfData = (k) => "data-" + k.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
 
-// ---------- Selectors: compounds of tag, #id, .class, [attr], [attr=value], :not(), :scope and :disabled, with " ", ">" and "," ----------
+// ---------- Selectors: compounds of tag, #id, .class, [attr], [attr=value], :not(), :scope, :disabled and :checked, with " ", ">" and "," ----------
 
 let scope = null; // what :scope means during one querySelector
 
@@ -14,7 +14,7 @@ const PIECES = [
     return (e) => !inner.some((chain) => matchChain(e, chain));
   }],
   [/^:scope/, () => (e) => e === scope],
-  [/^:disabled/, () => (e) => e.disabled],
+  [/^:(disabled|checked)/, (m) => (e) => !!e[m[1]]],
   [/^\[([\w-]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\]/, (m) => {
     const want = m[2] ?? m[3] ?? m[4];
     return (e) => (want === undefined ? e.hasAttribute(m[1]) : e.getAttribute(m[1]) === want);

@@ -319,7 +319,7 @@ export function editor(step, o) {
     const ta = h("textarea", { class: "textarea mono", id, spellcheck: "false", disabled: disabled || null, "aria-describedby": hintId });
     ta.value = o.yamlText != null ? o.yamlText : text;
     ta.rows = Math.min(40, ta.value.split("\n").length + 1);
-    const field = h("div", { class: "field" }, h("label", { for: id }, "Step YAML"), ta, h("p", { class: "hint", id: hintId }, "Saved when you leave the box. A line that says !kept keeps the secret that is stored."));
+    const field = h("div", { class: "field" }, h("label", { for: id }, labels.pipeline.stepYaml), ta, h("p", { class: "hint", id: hintId }, "Saved when you leave the box. A line that says !kept keeps the secret that is stored."));
     const box = h("div", { class: "ui-yaml" }, field);
     const show = (msg) => {
       let err = field.querySelector(".field-error");

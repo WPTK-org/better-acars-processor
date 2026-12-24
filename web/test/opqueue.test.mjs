@@ -1285,3 +1285,98 @@ test("an address that needs its secret and was typed over meanwhile starts no ho
   assert.equal(w.holding, false);
   assert.deepEqual(log.holds, []);
 });
+
+// ---------- Is everything that was typed in the draft? (Apply asks) ----------
+
+test("settle sends what waits and says whether the draft has all of it", async () => {
+  const { w, calls } = rig();
+  w.edit([set(0, "A", 1)], { step: "s1" });
+  assert.equal(await w.settle(), true);
+  assert.equal(calls.length, 1);
+  assert.equal(await w.settle(), true, "nothing waits");
+});
+
+test("settle says no after a request that was already on its way is refused, and as long as its change waits", async () => {
+  const { w } = rig(["s1"], [new ApiError(409, "rev", "", { draft: { rev: "r9" } })]);
+  w.edit([set(0, "A", 1)], { step: "s1" });
+  w.flush(); // the pause after typing is over: the request is on its way when Apply is pressed
+  assert.equal(await w.settle(), false);
+  assert.equal(await w.settle(), false, "the change still waits for Apply again");
+  await w.reapply();
+  assert.equal(await w.settle(), true);
+});
+
+test("settle goes on to the other changes of a refused request, and still says no", async () => {
+  const { w, calls } = rig(["s1"], [new ApiError(422, "op", "Not allowed.", { index: 0 })]);
+  w.edit([set(0, "A", 1), set(0, "B", 2)], { step: "s1" });
+  assert.equal(await w.settle(), false);
+  assert.deepEqual(calls.map((c) => c.ops.map((o) => o.path[3])), [["A", "B"], ["B"]]);
+  assert.equal(w.working, false);
+});
+
+test("settle says no while a change waits for a secret", async () => {
+  const { w } = rig(["s1"]);
+  hold(w);
+  assert.equal(await w.settle(), false);
+});
+
+// ---------- The YAML of a step ----------
+
+const yamlOp = (i, yaml) => ({ op: "setStepYAML", index: i, yaml });
+
+test("a step's YAML that was not saved leaves the queue as soon as the step gets a newer one, or a newer change", async () => {
+  for (const newer of [yamlOp(0, "two"), set(0, "A", 2)]) {
+    const { w, calls } = rig(["s1", "s2"], [conflict()]);
+    await w.run([yamlOp(0, "one")], { step: "s1" });
+    assert.equal(w.refused.length, 1);
+    await w.run([newer], { step: "s1" });
+    await w.reapply();
+    assert.deepEqual(calls.map((c) => c.ops), [[yamlOp(0, "one")], [newer]]);
+  }
+});
+
+test("a newer YAML of a step takes the place of its older changes, and leaves the other steps' alone", async () => {
+  const { w, calls } = rig(["s1", "s2"], [conflict()]);
+  w.edit([set(0, "A", 1)], { step: "s1" });
+  w.edit([set(1, "A", 1)], { step: "s2" });
+  await w.flush();
+  await w.run([yamlOp(0, "new")], { step: "s1" });
+  await w.reapply();
+  assert.deepEqual(calls.at(-1).ops, [set(1, "A", 1)]);
+});
+
+test("what a refused YAML said comes with the refusal, and a YAML that waits is among what is unsent", async () => {
+  const got = [];
+  const { w } = rig(["s1"], [new ApiError(422, "yaml", "bad", { index: 0, line: 1 }), conflict()], { yamlError: (step, e, op) => got.push([step, e.line, op.yaml]) });
+  await w.run([yamlOp(0, "a: [")], { step: "s1" });
+  assert.deepEqual(got, [["s1", 1, "a: ["]]);
+  await w.run([yamlOp(0, "a: 1")], { step: "s1" });
+  assert.deepEqual(w.unsent("s1"), [yamlOp(0, "a: 1")]);
+});
+
+test("a step that was deleted or reverted takes what waited for it along, and the notice with the last of it", async () => {
+  const { w, calls } = rig(["s1", "s2"], [conflict()]);
+  w.edit([set(0, "A", 1)], { step: "s1" });
+  w.edit([set(1, "A", 1)], { step: "s2" });
+  await w.flush();
+  w.forget("s1");
+  assert.deepEqual(w.refused, [set(1, "A", 1)]);
+  assert.ok(w.failure);
+  w.forget("s2");
+  assert.equal(w.failure, null);
+  assert.equal(await w.settle(), true);
+  assert.equal(calls.length, 1);
+});
+
+test("a conflict that says the draft is gone reads the config again: the running one has another revision now", async () => {
+  const { w, log, state } = rig(["s1"], [new ApiError(409, "rev", "", { draft: null })], {
+    reload: async () => {
+      log.reloads++;
+      state.rev = "run2";
+    },
+  });
+  w.edit([set(0, "A", 1)], { step: "s1" });
+  await w.flush();
+  assert.equal(log.reloads, 1);
+  assert.deepEqual(log.drafts, [null]);
+});

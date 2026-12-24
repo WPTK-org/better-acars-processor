@@ -65,7 +65,7 @@ const msSince = (iso, now) => {
  *   o.state     the store's state (answering, status, now())
  *   o.config    the answer of /api/config, or null while it is not known
  *   o.job       the newest job the page has seen (the POST answer or an apply event); status.apply is used too
- *   o.problems  the typed values the page holds because they are not valid: [{ stepId, path, key, label, text }]
+ *   o.problems  what is typed and is not in the draft (not valid, refused, waiting for a secret): [{ stepId, path, key, label, text }]
  *   o.refusal   the last refusal of Apply, Restore or Reload that has not been dealt with: { kind, code, ... }
  * Returns { state, changes, off, ... }: off says, for each button that writes, why it is off ("" when it is on). other is a
  * Restore or a load of the file that ended, for the bar to say beside the state: only an Apply uses the draft up.
@@ -202,7 +202,8 @@ export function heldProblems(held, view, schema, labels) {
     const step = path[0] === "Steps" ? view.steps[path[1]] : null;
     if (path[0] === "Steps" && !step) continue;
     const info = pathInfo(schema, labels, path);
-    out.push({ stepId: step ? step.id : null, pos: step ? step.pos : null, path, key: path[path.length - 1], label: info.label, text });
+    const label = step && path.length === 2 ? (labels.pipeline || {}).stepYaml : info.label; // the step itself: its YAML
+    out.push({ stepId: step ? step.id : null, pos: step ? step.pos : null, path, key: path[path.length - 1], label, text });
   }
   return out;
 }

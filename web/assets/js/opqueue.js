@@ -42,8 +42,9 @@ export const FLUSH_MS = 400;
 
 const pathKey = (p) => JSON.stringify(p);
 const isValueOp = (op) => (op.op === "set" || op.op === "unset") && Array.isArray(op.path);
+const isYAMLOp = (op) => op.op === "setStepYAML"; // all of a step's settings at once
 // The ops that say what a setting is from now on, whatever was asked for before.
-const settles = (op) => isValueOp(op) || (op.op === "revert" && Array.isArray(op.path));
+const settles = (op) => isValueOp(op) || isYAMLOp(op) || (op.op === "revert" && Array.isArray(op.path));
 const isStepPath = (op) => Array.isArray(op.path) && op.path[0] === "Steps" && typeof op.path[1] === "number";
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 
@@ -121,7 +122,7 @@ export function resolveBatch(entries, view) {
  *   fieldError(stepId, path, message, op)   a refused op's sentence, to show under its setting. op is the refused change:
  *                            its own setting is another one than path when the program names the setting at fault itself
  *                            (a switch refused for the file it would write to)
- *   yamlError(stepId, { line, message })
+ *   yamlError(stepId, { line, message }, op)   the program could not read a step's YAML; op holds the text
  *   hold(paths, on, stepId)  show or take away "Enter this again" on the settings of a held change (the page shows it
  *                            when it draws that step, from heldPaths)
  *   say(key, vars)           a sentence from labels.json (notAnswering, readonly, busy, saveFailed, stepGone, reference,
@@ -174,9 +175,11 @@ export function createWriter(d) {
 
   const heldEntries = () => [...holds.values()].flatMap((h) => [...h.entries.values()]);
 
-  /** Is `older` out of date because of `newer`: a later change of the same setting, or of the object it is in? */
+  /** Is `older` out of date because of `newer`: a later change of the same setting, or of the object it is in? A step's YAML has all of its settings, so it and a change of the step replace each other. */
   function replaces(newer, older) {
-    if (newer.n <= older.n || (newer.step || "") !== (older.step || "") || !settles(newer.op) || !isValueOp(older.op)) return false;
+    if (newer.n <= older.n || (newer.step || "") !== (older.step || "") || !settles(newer.op)) return false;
+    if (isYAMLOp(newer.op) || isYAMLOp(older.op)) return isYAMLOp(older.op) || isValueOp(older.op);
+    if (!isValueOp(older.op)) return false;
     const at = innerPath(newer.step, newer.op.path);
     const inside = innerPath(older.step, older.op.path);
     return at.length <= inside.length && at.every((k, i) => k === inside[i]);
@@ -428,7 +431,8 @@ export function createWriter(d) {
       case "rev":
         // The draft changed under the page. Take the new one; what was typed stays in its box and goes out again with "Apply again".
         if (err.draft !== undefined) call(d.onDraft, err.draft);
-        else await callAsync(d.reload);
+        // With no draft the next request goes on the running config's rev, and the draft that is gone may be the running config now.
+        if (!err.draft) await callAsync(d.reload);
         call(prune);
         refuse(entries, d.revconflict());
         // The reload may have brought another running config: what was made under the old one does not wait for Apply again.
@@ -445,7 +449,7 @@ export function createWriter(d) {
         refusal(err.code === "reference" ? d.say("reference") : err.message, entries, bad, pathOf(err, ops[at]));
         return;
       case "yaml":
-        if (bad && bad.step) call(d.yamlError, bad.step, { line: err.line, message: err.message });
+        if (bad && bad.step) call(d.yamlError, bad.step, { line: err.line, message: err.message }, bad.op);
         else setFailure({ text: err.message });
         return;
       case "secret_needed": {
@@ -530,6 +534,15 @@ export function createWriter(d) {
     if (h) drop(h);
   }
 
+  /** The person deleted or reverted a step: nothing that waits for it goes out any more. */
+  function forget(step) {
+    dropHold(step);
+    const had = refused.length;
+    refused = refused.filter((e) => e.step !== step);
+    if (had && !refused.length && failure && failure.reapply) failure = null;
+    changed();
+  }
+
   /** A step that is gone from the draft has nothing to wait for. */
   function prune() {
     for (const h of [...holds.values()]) if (h.step && indexOf(h.step) < 0) drop(h);
@@ -596,6 +609,13 @@ export function createWriter(d) {
     return flush();
   }
 
+  /** Sends what waits, and answers whether the draft has every change now: none was refused, and none waits for a secret. */
+  async function settle() {
+    let went = true;
+    while (busy > 0 || pending.length || handed.length) went = (await (pending.length ? flush() : chain)) && went;
+    return went && !refused.length && !holds.size;
+  }
+
   /** "Apply again": the refused ops go out on top of the draft the page has now. */
   function reapply() {
     const entries = refused;
@@ -639,11 +659,13 @@ export function createWriter(d) {
     leave,
     run,
     flush,
+    settle,
     reapply,
     /** The page has taken a new running config: what waits for "Apply again" from before it is dropped, and the page says so. */
     rebased: sweep,
     secretCleared,
     dropHold,
+    forget,
     prune,
     /** The settings of a step that wait for a secret, numbered as the steps are now. */
     heldPaths(step) {
@@ -651,12 +673,16 @@ export function createWriter(d) {
       return h ? pathsOf(h) : [];
     },
     /**
-     * The changes of a step that are not in the draft (on their way, queued, refused, held), as set ops numbered as the steps are now:
+     * The changes of a step that are not in the draft (on their way, queued, refused, held), as set and setStepYAML ops numbered as the steps are now:
      * the page shows them in the boxes again after it draws the step.
      */
     unsent(step) {
-      const entries = [...flying, ...handed.flat(), ...pending, ...refused, ...heldEntries()].filter((e) => e.step === step && e.op.op === "set" && fresh(e));
+      const entries = [...flying, ...handed.flat(), ...pending, ...refused, ...heldEntries()].filter((e) => e.step === step && (e.op.op === "set" || isYAMLOp(e.op)) && fresh(e));
       return resolveBatch(entries, d.view()).ops;
+    },
+    /** The changes of a step's settings that wait for "Apply again", numbered as the steps are now. */
+    refusedOf(step) {
+      return resolveBatch(refused.filter((e) => e.step === step && settles(e.op)), d.view()).ops;
     },
     /** The ids of the steps that wait for a secret. */
     get heldSteps() {

@@ -1900,7 +1900,8 @@
     "inStep": "{setting} in step {n}",
     "step": "Step {n}",
     "aStep": "a change to a step",
-    "reapply": "Apply again"
+    "reapply": "Apply again",
+    "notSaved": "Not saved yet"
   },
   "pipeline": {
     "noSteps": { "title": "No steps yet", "line": "Without a step the program sends nothing. Add a step to begin.", "lineReadonly": "Without a step the program sends nothing." },
@@ -1913,7 +1914,8 @@
     "loadFailed": "The config could not be read.",
     "tryAgain": "Try again",
     "addOff": "Editing is off, or the program is not answering.",
-    "needsValue": "Needs a value"
+    "needsValue": "Needs a value",
+    "stepYaml": "Step YAML"
   },
   "states": {
     "draftunparsed": {
