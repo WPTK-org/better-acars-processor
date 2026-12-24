@@ -31,7 +31,9 @@ import (
 type splicer struct {
 	lines []string
 	// comment is set for the lines that are a comment and nothing else.
-	comment   []bool
+	comment []bool
+	// last is the last line that each comment is on, alone or after a dash.
+	last      map[string]int
 	orig      map[*yaml.Node]*yaml.Node
 	rewritten map[*yaml.Node]*rewrite
 	indent    int
@@ -62,7 +64,8 @@ func commentCount(text string, root *yaml.Node) map[string]int {
 // was read from, the comment lines that are tied to it but belong to the text around it.
 func ownComments(step *yaml.Node, text string, doc *yaml.Node, index int) {
 	lines := strings.Split(text, "\n")
-	s := &splicer{lines: lines, comment: commentLines(lines, doc)}
+	s := &splicer{lines: lines}
+	s.findComments(doc)
 	root, was := doc.Content[0], stepsOf(doc.Content[0])[index]
 	top, ok := s.layoutOf(root, 0, len(lines), false)
 	for i := 0; ok && i < len(top.lines); i++ {
@@ -77,7 +80,7 @@ func ownComments(step *yaml.Node, text string, doc *yaml.Node, index int) {
 					own[strings.TrimSpace(lines[at])]++
 				}
 			}
-			s.trim(step, nil, own, func(string) bool { return true })
+			s.trim(step, nil, own, 0)
 		}
 	}
 }
@@ -114,7 +117,7 @@ func splice(text string, was, t *yaml.Node, orig map[*yaml.Node]*yaml.Node, rewr
 		indent:    indentOf(was),
 		memo:      map[*yaml.Node]bool{},
 	}
-	s.comment = commentLines(s.lines, was)
+	s.findComments(was)
 	if s.sameAs(t) {
 		return text, true
 	}
@@ -247,6 +250,18 @@ func afterDash(line string) string {
 		return strings.TrimSpace(c[1])
 	}
 	return ""
+}
+
+// findComments sets comment and last for the lines, which root was read from.
+func (s *splicer) findComments(root *yaml.Node) {
+	s.comment, s.last = commentLines(s.lines, root), map[string]int{}
+	for i, is := range s.comment {
+		if is {
+			s.last[strings.TrimSpace(s.lines[i])] = i
+		} else if text := afterDash(s.lines[i]); text != "" {
+			s.last[text] = i
+		}
+	}
 }
 
 // textEnd is the line after the last one of the text n, which is in an entry that
@@ -394,9 +409,9 @@ func (s *splicer) requested(n *yaml.Node) (taken, brought, own map[string]int) {
 }
 
 // prune is n with no more of each comment line of the file than wanted says. The
-// others are of what stands beside n, and are written there. Those above it are the
-// first of n, and below says that the ones to leave out are the last.
-func (s *splicer) prune(n *yaml.Node, wanted map[string]int, below func(text string) bool) *yaml.Node {
+// others are of what stands beside n, and are written there. The ones to leave out are
+// the first of n, or its last where the file has the line at below or further down.
+func (s *splicer) prune(n *yaml.Node, wanted map[string]int, below int) *yaml.Node {
 	copies := map[*yaml.Node]*yaml.Node{}
 	n = pristine(n, copies)
 	own := map[*yaml.Node]bool{}
@@ -408,7 +423,7 @@ func (s *splicer) prune(n *yaml.Node, wanted map[string]int, below func(text str
 }
 
 // trim is prune in place. The comments of the nodes in own all stay.
-func (s *splicer) trim(n *yaml.Node, own map[*yaml.Node]bool, wanted map[string]int, below func(text string) bool) {
+func (s *splicer) trim(n *yaml.Node, own map[*yaml.Node]bool, wanted map[string]int, below int) {
 	comments := func(visit func(text string) (keep bool)) {
 		eachCommentBut(own, n, func(comment *string, ofLine bool) {
 			if *comment == "" || ofLine {
@@ -430,20 +445,12 @@ func (s *splicer) trim(n *yaml.Node, own map[*yaml.Node]bool, wanted map[string]
 	}
 	all, seen := map[string]int{}, map[string]int{}
 	comments(func(text string) bool { all[text]++; return true })
-	file := map[string]bool{}
-	for i, is := range s.comment {
-		if is {
-			file[strings.TrimSpace(s.lines[i])] = true
-		} else if text := afterDash(s.lines[i]); text != "" {
-			file[text] = true
-		}
-	}
 	comments(func(text string) bool {
 		seen[text]++
-		switch {
-		case !file[text]:
+		switch at, in := s.last[text]; {
+		case !in:
 			return true
-		case below(text):
+		case at >= below:
 			return seen[text] <= wanted[text]
 		}
 		return seen[text] > all[text]-wanted[text]
@@ -453,7 +460,7 @@ func (s *splicer) trim(n *yaml.Node, own map[*yaml.Node]bool, wanted map[string]
 // renderNew is render for an entry that the text does not have.
 func (s *splicer) renderNew(n *yaml.Node, column int) ([]string, bool) {
 	_, brought, _ := s.requested(n)
-	return s.render(s.prune(n, brought, func(string) bool { return false }), column)
+	return s.render(s.prune(n, brought, len(s.lines)), column)
 }
 
 // markGone calls gone with the lines of each entry of p that t has no longer.
@@ -631,7 +638,7 @@ func under(entry, comments []string, column int) []string {
 // its first line, those at its end there, and those after it as they were.
 func (s *splicer) renderOver(n *yaml.Node, stay []int, start, line, end, column int) ([]string, bool) {
 	tail := s.tailStart(line, end, column)
-	stays, after := map[int]bool{}, map[string]bool{}
+	stays := map[int]bool{}
 	_, wanted, own := s.requested(n)
 	for _, at := range stay {
 		stays[at] = true
@@ -639,15 +646,10 @@ func (s *splicer) renderOver(n *yaml.Node, stay []int, start, line, end, column 
 			wanted[strings.TrimSpace(s.lines[at])]++
 		}
 	}
-	for at := tail; at < len(s.lines); at++ {
-		if s.comment[at] {
-			after[strings.TrimSpace(s.lines[at])] = true
-		}
-	}
 	if text := afterDash(s.lines[line]); text != "" {
 		wanted[text]++
 	}
-	lines, ok := s.render(s.prune(n, wanted, func(text string) bool { return after[text] }), column)
+	lines, ok := s.render(s.prune(n, wanted, tail), column)
 	if !ok {
 		return nil, false
 	}
