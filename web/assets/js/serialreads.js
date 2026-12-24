@@ -42,3 +42,32 @@ export function serialReads(read) {
   load.busy = () => !!loading || !!queued;
   return load;
 }
+
+/**
+ * What a page that writes the draft hears of drafts from elsewhere. It takes none from an event: the event can be older
+ * than the answer the page has, and its draft can be one of another running config, whose steps have the numbers of the
+ * old one. The page reads both again, and not while it is writing: that brings a draft of its own.
+ * have(): the draft the page has, or null; busy(everything): the page is writing; load(): it reads the config again.
+ */
+export function createNews({ have, busy, load }) {
+  let told; // the rev of the last draft the page was told of ("" for none), or null to read everything again; undefined when nothing is owed
+  const revOf = (draft) => (draft ? draft.rev : "");
+  /** Reads now if something is owed. The page calls it when it is done writing. */
+  function look() {
+    if (told === undefined || busy(told === null)) return;
+    const rev = told;
+    told = undefined;
+    if (rev === null || rev !== revOf(have())) load();
+  }
+  return {
+    draft(draft) {
+      if (told !== null) told = revOf(draft);
+      look();
+    },
+    everything() {
+      told = null;
+      look();
+    },
+    look,
+  };
+}

@@ -57,11 +57,11 @@ function masked(v, key) {
  * The program as far as the pages need it. file is the running config. It has:
  *   running, draft ({ rev, file } or null), status, records, replay   what it holds; a test may change them
  *   requests            every request it got: { method, path, body }
- *   ids                 the id of each step of the draft, when a test gives them (n1 for an added one); else s1 to sn
+ *   ids                 the id of each step of the draft, when a test gives them (n1 for an added one) or a step was moved; else s1 to sn
  *   next(path, fn)      the next request for path is answered by fn: { status, body }, "offline", or nothing to go on as usual
  *   ops()               the ops of every draft request, as "Key=value" (or the op's name) per request
  *   writeDraft(change)  another tab writes the draft: change(file) edits it; the draft event is sent unless quiet
- *   runDraft()          a job puts the draft into force: a new run, a new revision, no draft, and the events of it
+ *   runDraft()          a job puts the draft into force: a new run, a new revision, no draft, and the events of it unless quiet
  *   send(name, data)    an event of the stream
  */
 export function program(file, over = {}) {
@@ -102,8 +102,9 @@ export function program(file, over = {}) {
       p.draft = { rev: "d" + ++count, savedAt: new Date(Date.parse("2026-12-23T12:00:00Z") + count * 1000).toISOString(), file: next };
       if (!quiet) p.send("draft", { draft: p.draftView() });
     },
-    runDraft(kind = "apply") {
+    runDraft(kind = "apply", quiet) {
       const n = ++count;
+      p.ids = null;
       if (p.draft && kind === "apply") {
         p.running = { file: p.draft.file };
         p.draft = null;
@@ -111,6 +112,7 @@ export function program(file, over = {}) {
       p.running = { ...p.running, rev: "run" + n + "x" };
       p.status = { ...p.status, run: { ...p.status.run, id: p.status.run.id + 1 } };
       p.status.apply = { id: "j" + n, kind, state: "done", stage: 4, stages: ["a", "b", "c", "d"], lines: [], changes: 1, startedAt: "2026-12-23T12:30:00Z", stageStartedAt: "2026-12-23T12:30:00Z", endedAt: "2026-12-23T12:30:02Z", runningSince: "2026-12-23T12:30:02Z" };
+      if (quiet) return;
       p.send("status", p.status);
       if (kind === "apply") p.send("draft", { draft: null });
       p.send("apply", { apply: p.status.apply });
@@ -135,6 +137,8 @@ export function program(file, over = {}) {
           continue;
         }
         if (o.op === "moveStep") {
+          p.ids ||= f.Steps.map((_, i) => "s" + (i + 1));
+          p.ids.splice(o.to, 0, ...p.ids.splice(o.from, 1));
           f.Steps.splice(o.to, 0, ...f.Steps.splice(o.from, 1));
           continue;
         }

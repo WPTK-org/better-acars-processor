@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { ApiError } from "../assets/js/api.js";
 import { applyOpIn } from "../assets/js/model.js";
 import { createWriter, pathAfter, resolveBatch } from "../assets/js/opqueue.js";
+import { createNews } from "../assets/js/serialreads.js";
 
 // All made up. A view is the list of steps as the page has it.
 const makeView = (ids) => ({ steps: ids.map((id, i) => ({ id, index: i })), byId: Object.fromEntries(ids.map((id, i) => [id, { id, index: i }])), byRunningId: {} });
@@ -22,7 +23,7 @@ const WORDS = {
   maybeSaved: "It may be in the draft: {what}.",
 };
 
-/** A writer over a fake program. answers: a list of what the next requests do (a draft, or an ApiError to throw). */
+/** A writer over a fake program. answers: a list of what the next requests do (a draft, or an ApiError to throw; the draft of a conflict is what the next read brings). */
 function rig(ids = ["s1", "s2", "s3"], answers = [], over = {}) {
   const calls = [];
   const log = { drafts: [], fieldErrors: [], yamlErrors: [], holds: [], logged: [], written: [], busyAtWritten: [], reloads: 0 };
@@ -33,6 +34,7 @@ function rig(ids = ["s1", "s2", "s3"], answers = [], over = {}) {
     api: async (rev, ops) => {
       calls.push({ rev, ops });
       const next = answers.shift();
+      if (next instanceof Error && next.draft) state.read = next.draft;
       if (next instanceof Error) throw next;
       const draft = next || { rev: "r" + calls.length };
       return { draft };
@@ -49,6 +51,7 @@ function rig(ids = ["s1", "s2", "s3"], answers = [], over = {}) {
     },
     reload: async () => {
       log.reloads++;
+      if (state.read) state.rev = state.read.rev;
     },
     onWritten: (ops) => {
       log.written.push(ops);
@@ -196,7 +199,8 @@ test("a revision conflict takes the new draft and keeps the changes for Apply ag
   const { w, calls, log, state } = rig(["s1", "s2"], [new ApiError(409, "rev", "changed", { draft: { rev: "r9" } })]);
   w.edit([set(1, "A", "typed")], { step: "s2" });
   assert.equal(await w.flush(), false);
-  assert.deepEqual(log.drafts, [{ rev: "r9" }]);
+  assert.equal(log.reloads, 1);
+  assert.deepEqual(log.drafts, [], "a draft without its running config is not taken");
   assert.equal(w.failure.reapply, true);
   assert.equal(w.failure.title, "Changed elsewhere");
   // the draft now has the steps the other way round
@@ -204,13 +208,6 @@ test("a revision conflict takes the new draft and keeps the changes for Apply ag
   await w.reapply();
   assert.equal(calls[1].rev, "r9");
   assert.deepEqual(calls[1].ops[0].path, p(0, "A"));
-});
-
-test("a conflict with no draft in the answer reads the config again", async () => {
-  const { w, log } = rig(["s1"], [new ApiError(409, "rev", "changed")]);
-  w.edit([set(0, "A", "x")], { step: "s1" });
-  await w.flush();
-  assert.equal(log.reloads, 1);
 });
 
 test("busy keeps the changes for Apply again", async () => {
@@ -514,10 +511,10 @@ test("a conflict whose onConflict throws refuses every entry once, and the page'
   assert.equal(w.failure.text, "Apply again.");
 });
 
-test("a conflict whose onDraft throws refuses every entry once", async () => {
+test("a conflict whose reload throws refuses every entry once", async () => {
   const boom = new Error("drawing broke");
   const { w, log } = rig(["s1"], [new ApiError(409, "rev", "changed", { draft: { rev: "r9" } })], {
-    onDraft: () => {
+    reload: () => {
       throw boom;
     },
   });
@@ -856,7 +853,7 @@ test("a revision conflict on the resend is handled as for a first request", asyn
   assert.equal(r.asked.length, 1);
   assert.equal(r.w.failure.reapply, true);
   assert.equal(r.w.refused.length, 1);
-  assert.equal(r.log.drafts.at(-1).rev, "r9");
+  assert.equal(r.log.reloads, 1);
 });
 
 test("a field error on the resend is shown under its setting", async () => {
@@ -1945,7 +1942,7 @@ test("a conflict that says the draft is gone reads the config again: the running
   w.edit([set(0, "A", 1)], { step: "s1" });
   await w.flush();
   assert.equal(log.reloads, 1);
-  assert.deepEqual(log.drafts, [null]);
+  assert.equal(w.failure.text, "Apply again.");
 });
 
 // ---------- An answer that was lost ----------
@@ -1967,7 +1964,7 @@ test("a step or a row whose answer was lost does not go in twice", async () => {
   assert.equal(calls.length, 1);
 
   // The page may not know yet: the program says so, and the step is not offered again.
-  const late = rig(undefined, [noAnswer(), new ApiError(409, "rev", "changed", { draft: { rev: "r5" } })], { ...named, onDraft: () => (late.state.view = four) });
+  const late = rig(undefined, [noAnswer(), new ApiError(409, "rev", "changed", { draft: { rev: "r5" } })], { ...named, reload: async () => (late.state.view = four) });
   await late.w.run([insert]);
   await late.w.reapply();
   assert.equal(late.w.failure.text, "It may be in the draft: insertStep.");
@@ -2009,4 +2006,102 @@ test("a step whose answer was lost goes out again while the draft is the same, o
   await w.run([set(0, "A", 1)], { step: "s1" });
   assert.equal(await w.reapply(), true);
   assert.deepEqual(calls.at(-1).ops, [insert]);
+});
+
+// ---------- A press, and what comes between it and its request ----------
+
+/** Holds the answer of the next request back until the test lets it go. */
+function held() {
+  let go;
+  const gate = new Promise((r) => (go = r));
+  return { gate, go };
+}
+
+test("a change that went on top of another tab's Apply does not bring a draft beside the old running config", async () => {
+  // The Apply put the same draft into force: its revision is the one the page has. Its steps are numbered anew.
+  const { w, calls, log, state } = rig(["s2", "s1"], [new ApiError(409, "busy", "A change is being applied."), { rev: "r5", steps: [{ id: "s2" }, { id: "s1" }] }], {
+    reload: async () => {
+      log.reloads++;
+      Object.assign(state, { rev: "r5", base: "b1", view: makeView(["s2", "s1"]) });
+    },
+  });
+  w.edit([{ op: "set", path: token(0), value: "typed for the first" }], { step: "s2" });
+  await w.flush();
+  assert.equal(await w.run([{ op: "moveStep", from: 1, to: 0 }], { step: "s1" }), true);
+  assert.equal(log.reloads, 1);
+  assert.deepEqual(log.drafts, []);
+  assert.equal(w.failure.text, "The running config changed, so this was not saved: Token in step s2.");
+  assert.equal(await w.reapply(), true);
+  assert.equal(calls.length, 2);
+});
+
+test("a request that was out while the page read another running config does not bring its draft in either", async () => {
+  const { gate, go } = held();
+  const { w, log, state } = rig(["s1", "s2"], [], {
+    api: async () => {
+      await gate;
+      return { draft: { rev: "r5" } };
+    },
+  });
+  w.dropped([{ op: set(1, "B", 1), step: "s2" }]);
+  w.edit([set(0, "A", "typed")], { step: "s1" });
+  const sent = w.flush();
+  await Promise.resolve();
+  Object.assign(state, { rev: "r4", base: "b1" });
+  w.rebased();
+  go();
+  assert.equal(await sent, true, "it is in the draft");
+  assert.equal(log.reloads, 1, "which the page reads, with what runs: its forms did not show the change");
+  assert.deepEqual([log.drafts, log.written], [[], []]);
+  assert.equal(w.failure, null, "a change made after the sentence is in the draft");
+});
+
+test("a YAML that goes in just after the program was started again is still one of the step that waits", async () => {
+  const { s, over } = withFiles([{ id: "n1", yaml: "", file: { Filter: { A: 1, B: 1 } } }]);
+  const { w } = rig(["n1"], [], {
+    ...over,
+    onDraft: (draft) => {
+      s.steps = draft.next.map((x) => ({ ...x, id: "n900" }));
+      w.renumber((id) => (id === "n1" ? "n900" : id));
+    },
+  });
+  s.busy = busy();
+  w.edit([set(0, "B", 7)], { step: "n1" });
+  await w.flush();
+  s.busy = null;
+  await w.run([yamlOp(0, '{"A":1,"B":3}')], { step: "n1" });
+  assert.deepEqual(w.refused, []);
+  assert.equal(w.failure.text, "Its place changed: B in step n900.");
+});
+
+test("a page that hears of a draft reads the config again, once, and not while it writes", () => {
+  let have = { rev: "d1" };
+  let busy = false;
+  let reads = 0;
+  const news = createNews({ have: () => have, busy: () => busy, load: () => reads++ });
+  news.draft({ rev: "d1" });
+  assert.equal(reads, 0, "it is the one the page has");
+  news.draft({ rev: "d0" });
+  assert.equal(reads, 1, "an older one, or a newer one: the read says");
+  news.look();
+  assert.equal(reads, 1);
+  busy = true;
+  news.draft({ rev: "d2" });
+  news.draft({ rev: "d3" });
+  assert.equal(reads, 1);
+  have = { rev: "d3" };
+  busy = false;
+  news.look();
+  assert.equal(reads, 1, "the answer brought it");
+  busy = true;
+  news.everything();
+  news.draft({ rev: "d3" });
+  busy = false;
+  news.look();
+  assert.equal(reads, 2);
+  news.draft(null);
+  assert.equal(reads, 3);
+  have = null;
+  news.draft(null);
+  assert.equal(reads, 3);
 });

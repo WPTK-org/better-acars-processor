@@ -810,8 +810,9 @@ export function mountDraftBar(deps) {
     late = null;
     // The page goes on changing its own object (noteDraft sets its draft); the bar keeps a copy, so a draft handed to
     // setDraft afterwards is seen as new.
+    // That the draft was changed elsewhere is said until the person goes on, or another config runs: a read is no answer to it.
+    if (refusal && refusal.code === "rev" && !(cfg && next && cfg.running.rev === next.running.rev)) refusal = null;
     cfg = next ? { ...next } : next;
-    refusal = refusal && refusal.code === "rev" ? null : refusal;
     render();
   }
 

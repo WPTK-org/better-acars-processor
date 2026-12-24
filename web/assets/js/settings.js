@@ -11,7 +11,7 @@ import { api } from "./api.js";
 import { heldProblems, pathInfo, typedWords } from "./draftmodel.js";
 import { createWriter, isRowOp, pathAfter, sameRows } from "./opqueue.js";
 import { addressedGroup, buildSettings, choiceValue, choiceWord, crossChecks, dependencies, itemEdited, newReceiver, startRows, valueInForce, zoneText } from "./settingsmodel.js";
-import { readPast, serialReads } from "./serialreads.js";
+import { createNews, readPast, serialReads } from "./serialreads.js";
 import { ready } from "./shell.js";
 import { conditions, fill, loadLabels } from "./store.js";
 import { announce, h, icon, notice, setZone, skeletonRows, skeletonText, timeEl } from "./ui/core.js";
@@ -39,7 +39,7 @@ let model = null;
 let ui = null; // the page's pieces, once drawn
 let loaded = false;
 let firstFailed = false; // the first read failed: it is tried again when the program answers
-let retry = false; // a read after the page was drawn failed, or was put off while the page wrote: it is made when the writing ends, or with the next status
+let retry = false; // a read after the page was drawn failed: it is made again when a write ends, or with the next status
 let pageFailure = ""; // a sentence for a read that failed while the page was drawn
 
 const values = new Map(); // dotted path -> the value in force in the draft, for what depends on it
@@ -146,6 +146,7 @@ const writer = createWriter({
   onChange() {
     drawNotes();
     bar.refresh();
+    news.look();
     if (writer.working) return;
     if (retry && store.getState().answering) load();
     if (owed || stale.size) setTimeout(settle, 0);
@@ -814,12 +815,9 @@ async function read() {
   setTimeout(refresh, 0);
 }
 
-/** Reads the config again now, or when the page is done writing: what it is writing is not taken from under it. */
-function readAgain() {
-  if (!loaded) return;
-  if (writer.working) retry = true;
-  else load();
-}
+// A draft from elsewhere is not taken from under a request; a job that ended, or a new run, not from under what is typed either.
+const news = createNews({ have: () => cfg.draft, busy: (everything) => (everything ? writer.working : writer.busy > 0), load: () => load() });
+const readAgain = () => loaded && news.everything();
 
 /** Every <time> on the page, made again in the zone that is set now. */
 function redrawTimes() {
@@ -862,15 +860,7 @@ function onStatus() {
 
 store.on("draft", (data) => {
   drafts++;
-  if (!loaded || !data) return;
-  const next = data.draft || null;
-  const have = cfg.draft || null;
-  if ((next && have && next.rev === have.rev) || (!next && !have)) return;
-  // What this page is writing has its own answer coming, and that brings a draft.
-  if (writer.busy) return;
-  takeConfig({ ...cfg, draft: next });
-  writer.prune();
-  refresh();
+  if (loaded && data) news.draft(data.draft);
 });
 store.on("resync", readAgain);
 store.subscribe(onStatus);

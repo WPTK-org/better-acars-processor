@@ -24,7 +24,9 @@
 //   not answering   the program does not answer: nothing is dropped, the ops wait for "Apply again"
 //   a lost answer   the change may be in the draft: when the place of a row or a step is another one in the next draft, it is
 //                   not sent again, and the page says so
-//   conflict (rev)  the draft changed elsewhere: the page takes the new draft, the refused ops wait for "Apply again"
+//   conflict (rev)  the draft changed elsewhere: the page reads the config again, the refused ops wait for "Apply again".
+//                   No draft of another running config is taken beside the one the page has: an Apply numbers the steps
+//                   anew, and s1 can be another step then. The page reads both together, or takes neither
 //   busy            the program is applying: the same
 //   readonly        the program cannot change its config: nothing is queued, the page says so; a batch it refuses so waits
 //                   for "Apply again" with the sentence
@@ -133,6 +135,18 @@ export function resolveBatch(entries, view) {
 }
 
 /**
+ * The program can number the steps of a list anew. before: the ids the steps had, in the order they stand in now (null for
+ * one that had none); steps: the list now. Answers id -> its id now, or null when every step has the id it had.
+ */
+export function newIds(before, steps) {
+  if (before.length !== steps.length) return null;
+  const ids = new Map(before.map((id, i) => [id, steps[i].id]).filter(([id]) => id));
+  return [...ids].some(([was, id]) => was !== id) ? (id) => ids.get(id) || id : null;
+}
+/** Did another tab put the draft into force before the change that made this one? A step (s2) is numbered by the running config then; a program that was only started again numbers the added ones (n1) anew. */
+const onNewRun = (before, steps) => before.length === steps.length && before.some((id, i) => id && id !== steps[i].id && steps[i].id[0] === "s");
+
+/**
  * The writer. d:
  *   api(rev, ops, opts)      sends the request, answers { draft } or throws ApiError (opts.keepalive: the page is closing;
  *                            opts.password: the password for this one request)
@@ -145,8 +159,8 @@ export function resolveBatch(entries, view) {
  *   describe(op, step)       the words for one change that was not saved ("Name in step 2 (Boston)"; for a step op the step's title)
  *   view()                   the steps as the page has them (model.stepsView), and file: the settings that are in no step
  *   offline(), readonly()    the program is not answering; the reason it cannot write ("" when it can)
- *   onDraft(draft, ops)      the page takes this draft (null: none). ops: the ops that made it; none when it comes from elsewhere
- *   reload()                 the page reads the config again
+ *   onDraft(draft, ops, order)   the page takes this draft (null: none), which the ops made. order: for newIds
+ *   reload()                 the page reads the config again: the running one, and the draft
  *   onWritten(ops, rev)      a request went through, on the draft with this rev
  *   onGivenUp(changes)       the page still shows these ({ op, step }), and they are not waiting any more: it draws them as the draft
  *                            has them. Until then o.draft is no rev, so that nothing typed there goes by what it shows
@@ -573,11 +587,22 @@ export function createWriter(d) {
     }
     // The write went through. What the page does with the answer is its own business: a drawing error is logged, and
     // never makes a write that the program applied look failed (the person would apply it again).
-    land(batch);
     for (const e of batch) e.went = true;
     for (const e of unsent()) delete e.lost; // the draft was still the one it went out on: it is not in it
     notes = notes.filter((x) => x.waits || x.n >= batch.at(-1).n);
-    call(d.onDraft, answer ? answer.draft : null, ops);
+    const draft = answer ? answer.draft : null;
+    if (batch.some((e) => !fresh(e)) || (draft && draft.steps && onNewRun(order, draft.steps))) {
+      // It is in the draft, and that draft is one of another running config than the page has, or had: the numbers of its
+      // steps, or what the forms show, are not of this one. The page reads both, and shows the changes as unsent until then.
+      await callAsync(d.reload);
+      land(batch);
+      sweep();
+      draw();
+      changed();
+      return;
+    }
+    call(d.onDraft, draft, ops, order); // the page can number the steps anew: these changes are still among the writer's then
+    land(batch);
     check(batch);
     draw();
     call(d.onWritten, ops, rev);
@@ -667,11 +692,10 @@ export function createWriter(d) {
     }
     switch (err.code) {
       case "rev":
-        // The draft changed under the page. Take the new one; what was typed stays in its box and goes out again with "Apply again".
+        // The draft changed under the page: what was typed stays in its box and goes out again with "Apply again". The draft in
+        // the answer is not taken: it can be one of another running config, whose steps have the numbers of the old one.
         refuse(batch, d.revconflict());
-        if (err.draft !== undefined) call(d.onDraft, err.draft);
-        // With no draft the next request goes on the running config's rev, and the draft that is gone may be the running config now.
-        if (!err.draft) await callAsync(d.reload);
+        await callAsync(d.reload);
         // The reload may have brought another running config: what was made under the old one does not wait for Apply again.
         sweep();
         prune();

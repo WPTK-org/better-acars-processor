@@ -1437,3 +1437,96 @@ test("Replay: a Stop that came too late says so when the end is told, although t
   assert.equal(page.content.querySelector(".r-nostop"), null);
   assert.deepEqual(page.errors, []);
 });
+
+// ---------- Another tab's Apply, and what this page hears late ----------
+
+const rooms = () => ({ Steps: ["family", "public"].map((room) => ({ Send: { Matrix: { Homeserver: "https://one.example.test", RoomID: "!" + room + ":example.test", AccessToken: "of " + room } } })) });
+const roomsOf = (side) => side.file.Steps.map((s) => s.Send.Matrix.RoomID + " " + s.Send.Matrix.AccessToken);
+const swapped = (f) => f.Steps.reverse();
+const replaceToken = (page) => page.button("Replace Access token").click();
+
+test("Pipeline: a token is not put in another step when another tab applied the steps in another order and went on", async (t) => {
+  const p = program(rooms());
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  replaceToken(page);
+  type(page.box("AccessToken"), "typed for family");
+  // The page has not heard of any of it yet.
+  p.writeDraft(swapped, true);
+  p.runDraft("apply", true);
+  p.writeDraft((f) => (f.ACARSProcessorSettings = { Timezone: "UTC" }), true);
+  page.leave();
+  await settled();
+  assert.equal(notesOf(page), "The running config changed, so this was not saved: Access token in step 1.");
+  assert.equal(page.button("Apply again"), null);
+  assert.deepEqual(roomsOf(p.draft), ["!public:example.test of public", "!family:example.test of family"]);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: what the page is told while it writes is read when its answer is in", async (t) => {
+  const p = program(place);
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  let answer;
+  p.next("/api/draft/ops", () => new Promise((r) => (answer = r)));
+  type(page.box("MinTextLength"), "12");
+  page.leave();
+  await until(() => answer, "the write on its way");
+  // The connection came back: another tab put a step first and applied it.
+  p.writeDraft((f) => f.Steps.unshift(near), true);
+  p.runDraft("apply", true);
+  p.send("resync", {});
+  await settled();
+  answer({ status: 503, body: { error: "made_up", message: "Made up." } });
+  await settled();
+  assert.equal(page.content.querySelectorAll(".p-list [data-step]").length, 2);
+  assert.match(notesOf(page), /The running config changed, so this was not saved: Text at least/);
+  assert.equal(page.button("Apply again"), null);
+  assert.deepEqual(page.errors, []);
+});
+
+const older = (p) => ({ ...p.draftView(), rev: "d0", savedAt: "2026-12-23T11:00:00.000Z", file: structuredClone(p.running.file) });
+for (const [name, tag, file, listOf] of [
+  ["Pipeline", "RadiusNm", zoned(), (f) => f.Steps[0].Filter.Geofence.Zones],
+  ["Settings", "Port", { ACARSProcessorSettings: { ACARSHub: { Additional: [{ Port: 1 }, { Port: 2 }, { Port: 3 }] } }, Steps: [hasText] }, (f) => f.ACARSProcessorSettings.ACARSHub.Additional],
+]) {
+  test(name + ": a draft that is told of late does not give up what waits in a row of the newer one", async (t) => {
+    const p = program(file);
+    const page = await openPage(p, name.toLowerCase());
+    t.after(page.close);
+    const old = older({ ...p, draftView: () => ({ ...p.config().running, deletedSteps: [], changes: [], check: { ok: true, exit: 0, lines: [] } }) });
+    rowButton(page, 0, "Delete").click();
+    page.leave();
+    await settled();
+    p.next("/api/draft/ops", refuseBusy);
+    type(rowBoxes(page, tag)[1], "44");
+    page.leave();
+    await until(() => page.button("Apply again"), "Apply again");
+    p.send("draft", { draft: old });
+    await settled();
+    assert.equal(rowBoxes(page, tag).length, 2);
+    assert.ok(page.button("Apply again"), "it still waits");
+    await press(page, "Apply again");
+    assert.deepEqual(listOf(p.draft.file).map((x) => x[tag]), [2, 44]);
+    assert.equal(notesOf(page), "");
+    assert.deepEqual(page.errors, []);
+  });
+}
+
+for (const name of ["Pipeline", "Settings"]) {
+  test(name + ": that another tab changed the draft before Apply is still said once the page hears of that change", async (t) => {
+    const p = program(place);
+    p.writeDraft((f) => (f.Steps[0].Filter.Builtin.MinTextLength = 30));
+    const page = await openPage(p, name.toLowerCase());
+    t.after(page.close);
+    p.writeDraft((f) => (f.Steps[0].Filter.Builtin.MinTextLength = 31), true);
+    p.next("/api/apply", () => ({ status: 409, body: { error: "rev", draft: p.draftView() } }));
+    await press(page, "Apply draft");
+    const says = flat(page.barEl);
+    assert.match(says, new RegExp(labels.states.revconflict.title));
+    p.send("draft", { draft: p.draftView() });
+    await settled();
+    assert.equal(flat(page.barEl), says);
+    assert.deepEqual(page.errors, []);
+  });
+}

@@ -11,8 +11,8 @@ import { heldProblems, pathInfo, typedWords } from "./draftmodel.js";
 import { becauseOf } from "./format.js";
 import { choosesGroups, savedPosition, testRev } from "./llmmodel.js";
 import { newConditionValue, newStepValue, opStepNumber, same, stepsView } from "./model.js";
-import { createWriter, isRowOp, pathAfter, sameRows } from "./opqueue.js";
-import { readPast, serialReads } from "./serialreads.js";
+import { createWriter, isRowOp, newIds, pathAfter, sameRows } from "./opqueue.js";
+import { createNews, readPast, serialReads } from "./serialreads.js";
 import { ready } from "./shell.js";
 import { conditions, configHasSource, fill, loadLabels } from "./store.js";
 import { announce, backButton, empty, h, isPhone, notice, plural, setParams, skeletonRows, skeletonText } from "./ui/core.js";
@@ -159,6 +159,7 @@ const writer = createWriter({
     redrawEditor();
   },
   onChange() {
+    news.look();
     syncDisabled();
     settleStale();
     if (writer.failure !== shownFailure) drawNotes();
@@ -197,14 +198,14 @@ const writer = createWriter({
   refreshStatus,
 });
 
-/** The page takes a draft. ops: the changes of this page that made it; without them it comes from elsewhere. */
-function noteDraft(draft, ops) {
+/** The page takes the draft that these changes of its own made. */
+function noteDraft(draft, ops, order) {
   const was = view;
   drafts++;
   cfg.draft = draft;
   rebuildView();
-  // The program was started again before this change went out: the same steps have other numbers now.
-  if (ops && !ops.some((op) => STRUCTURAL.includes(op.op))) renumbered(was.steps);
+  // The program numbered the steps anew before this change went out. Where a reverted step came back is not in the order.
+  if (!ops.some((op) => op.op === "revertStep")) renumbered(order);
   dropMarks(was, null, ops);
   bar.setDraft(draft);
 }
@@ -231,13 +232,12 @@ function dropMarks(was, changes, ops) {
 }
 
 /**
- * steps: the page's steps before a read that brought the same draft. The program numbers added steps anew when it was
+ * before: the ids the page's steps had, in the order they stand in now. The program numbers added steps anew when it was
  * started again: what the page holds for a step then goes with it. Answers whether that was so.
  */
-function renumbered(steps) {
-  const ids = new Map(steps.map((s, i) => [s.id, view.steps[i].id]));
-  if ([...ids].every(([was, id]) => was === id)) return false;
-  const to = (id) => ids.get(id) || id;
+function renumbered(before) {
+  const to = newIds(before, view.steps);
+  if (!to) return false;
   writer.renumber(to);
   for (const map of [held, fieldErrors]) {
     const all = [...map.values()];
@@ -926,7 +926,7 @@ async function load(reloaded = false, own = true) {
       reloaded = true;
       writer.rebased();
     } else if (had) {
-      moved = had.rev === currentRev() && renumbered(had.view.steps);
+      moved = had.rev === currentRev() && renumbered(had.view.steps.map((s) => s.id));
       dropMarks(had.view);
       writer.prune();
     }
@@ -969,28 +969,19 @@ async function load(reloaded = false, own = true) {
     fieldErrors.clear();
   }
   draw();
-  if (reloaded) restoreFocus(where);
+  restoreFocus(where);
   if (isPhone() && params.get("step") && view.byId[params.get("step")]) ui.split.setAttribute("data-view", "detail");
   return true;
 }
 
-// A draft changed (another tab): take it unless it is what the page already has. While this page is writing, or holds
-// changes back, it keeps its own: its next request goes out on the old rev, and the answer to that brings the new draft in.
+// A draft changed (another tab), or everything is to be read again. While this page is writing it keeps its own.
+const news = createNews({ have: () => cfg.draft, busy: () => writer.working, load: () => load() });
 store.on("draft", (data) => {
   drafts++;
-  if (!loaded || !data) return;
-  const next = data.draft || null;
-  const have = cfg.draft || null;
-  if ((next && have && next.rev === have.rev) || (!next && !have)) return;
-  if (writer.working) return;
-  const where = focusWhere();
-  noteDraft(next);
-  writer.prune();
-  draw();
-  restoreFocus(where);
+  if (loaded && data) news.draft(data.draft);
 });
 store.on("resync", () => {
-  if (loaded && !writer.working) load();
+  if (loaded) news.everything();
 });
 store.subscribe(() => {
   if (!loaded || !ui) return;
