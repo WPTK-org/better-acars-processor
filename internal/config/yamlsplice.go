@@ -1,8 +1,9 @@
 package config
 
 import (
-	"bytes"
+	"regexp"
 	"slices"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -19,11 +20,54 @@ import (
 // Which node is which is known by the pointer: orig maps each node of the edited
 // tree that was read from the text to the copy of it that was kept as it was.
 // A node with no entry in orig is new.
+//
+// The lines of an entry are those from its key or dash to the last that is further in
+// than that, and the comment lines directly above it at its column. Between two entries
+// are the gaps: blank lines, and comments that are of neither. An entry that is taken
+// away or moved takes its lines, and a gap stays. The library ties comments to an entry
+// by other rules, so of those in the tree only the ones that belong to the entry, or
+// that the request brought, are written with it: see prune.
 type splicer struct {
-	lines  []string
-	orig   map[*yaml.Node]*yaml.Node
-	indent int
-	memo   map[*yaml.Node]bool
+	lines []string
+	// comment is set for the lines that are a comment and nothing else.
+	comment []bool
+	// last is the last line that each comment is on, alone or after a dash.
+	last      map[string]int
+	orig      map[*yaml.Node]*yaml.Node
+	rewritten map[*yaml.Node]*rewrite
+	indent    int
+	memo      map[*yaml.Node]bool
+	stepEdits
+	// steps is the list of steps of the edited tree.
+	steps *yaml.Node
+}
+
+// rewrite is what a request did to a node whose content it sent as a whole: how often
+// it took each comment line out of what it was shown, and brought one in.
+type rewrite struct{ taken, brought map[string]int }
+
+// commentCount counts the comment lines of text, which root was read from, with those
+// that have only a dash before them.
+func commentCount(text string, root *yaml.Node) map[string]int {
+	count := map[string]int{}
+	lines := strings.Split(text, "\n")
+	for i, is := range commentLines(lines, root) {
+		if is {
+			count[strings.TrimSpace(lines[i])]++
+		} else if text := afterDash(lines[i]); text != "" {
+			count[text]++
+		}
+	}
+	return count
+}
+
+// commentsOf is commentCount of a text that is not read yet, nil when it cannot be.
+func commentsOf(text string) map[string]int {
+	var read yaml.Node
+	if yaml.Unmarshal([]byte(text), &read) != nil {
+		return nil
+	}
+	return commentCount(text, &read)
 }
 
 // pristine copies the tree n and says which copy is which node, so that the
@@ -44,26 +88,46 @@ func pristine(n *yaml.Node, orig map[*yaml.Node]*yaml.Node) *yaml.Node {
 	return &c
 }
 
+func newSplicer(text string, was *yaml.Node, orig map[*yaml.Node]*yaml.Node, rewritten map[*yaml.Node]*rewrite) *splicer {
+	s := &splicer{
+		lines:     strings.Split(strings.TrimSuffix(text, "\n"), "\n"),
+		orig:      orig,
+		rewritten: rewritten,
+		indent:    indentOf(was),
+		memo:      map[*yaml.Node]bool{},
+	}
+	s.findComments(was)
+	return s
+}
+
 // splice is the text of the edited tree t, a document, written over text, from
 // which the document was read as was. ok is false when the text cannot be
 // followed, in which case the caller writes the tree out whole.
-func splice(text string, was, t *yaml.Node, orig map[*yaml.Node]*yaml.Node) (out string, ok bool) {
+func splice(text string, was, t *yaml.Node, orig map[*yaml.Node]*yaml.Node, rewritten map[*yaml.Node]*rewrite, edits stepEdits) (out string, ok bool) {
 	if len(was.Content) != 1 || len(t.Content) != 1 {
 		return "", false
 	}
-	s := &splicer{
-		lines:  strings.Split(strings.TrimSuffix(text, "\n"), "\n"),
-		orig:   orig,
-		indent: indentOf(was),
-		memo:   map[*yaml.Node]bool{},
-	}
+	s := newSplicer(text, was, orig, rewritten)
+	s.stepEdits, s.steps = edits, descend(t.Content[0], []any{"Steps"})
 	if s.sameAs(t) {
 		return text, true
 	}
-	if root := t.Content[0]; root.Kind != yaml.MappingNode || orig[root] != was.Content[0] {
+	p, root := was.Content[0], t.Content[0]
+	if root.Kind != yaml.MappingNode || orig[root] != p {
 		return "", false
 	}
-	lines, ok := s.patchMapping(was.Content[0], t.Content[0], 0, len(s.lines), false)
+	lines, ok := s.patchMapping(p, root, 0, len(s.lines), false)
+	if !ok && (len(p.Content) == 0 && s.onlyComments() || len(root.Content) == 0) {
+		// The comments of a file with no setting in it stay above the first one, and
+		// those of one that lost its last setting stay.
+		var written []string
+		written, ok = s.renderNew(root, 0)
+		lines = s.text(s.staying(p, root, 0, 0, len(s.lines), false))
+		if len(lines) > 0 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, written...)
+	}
 	if !ok {
 		return "", false
 	}
@@ -103,10 +167,7 @@ func (s *splicer) sameAs(t *yaml.Node) bool {
 	p := s.orig[t]
 	same := p != nil && t.Kind == p.Kind && t.Value == p.Value && t.Tag == p.Tag && t.Style == p.Style && t.Anchor == p.Anchor &&
 		t.HeadComment == p.HeadComment && t.LineComment == p.LineComment && t.FootComment == p.FootComment &&
-		len(t.Content) == len(p.Content) && (t.Alias == nil) == (p.Alias == nil)
-	if same && t.Alias != nil {
-		same = s.orig[t.Alias] == p.Alias
-	}
+		len(t.Content) == len(p.Content)
 	for i := 0; same && i < len(t.Content); i++ {
 		same = s.orig[t.Content[i]] == p.Content[i] && s.sameAs(t.Content[i])
 	}
@@ -116,87 +177,540 @@ func (s *splicer) sameAs(t *yaml.Node) bool {
 
 func blankLine(l string) bool { return strings.TrimSpace(l) == "" }
 
-func commentLine(l string) bool { return strings.HasPrefix(strings.TrimSpace(l), "#") }
+func columnOf(l string) int { return len(l) - len(strings.TrimLeft(l, " ")) }
 
-// commentStart is where the comment lines directly above line begin, not above floor.
-func (s *splicer) commentStart(line, floor int) int {
-	for line > floor && commentLine(s.lines[line-1]) {
+// commentLines tells which of the lines, that root was read from, are comments: those
+// that start with a # and are not of a text that goes on over lines.
+func commentLines(lines []string, root *yaml.Node) []bool {
+	out := make([]bool, len(lines))
+	for i, l := range lines {
+		out[i] = strings.HasPrefix(strings.TrimSpace(l), "#")
+	}
+	place := columnsOf(lines)
+	var walk func(n *yaml.Node, column int)
+	walk = func(n *yaml.Node, column int) {
+		if n.Kind == yaml.ScalarNode && n.Line > 0 {
+			for i := n.Line; i < min(textEnd(lines, n, column, place), len(lines)); i++ {
+				out[i] = false
+			}
+		}
+		for i, child := range n.Content {
+			switch {
+			case n.Kind == yaml.MappingNode && i%2 == 1:
+				walk(child, n.Content[i-1].Column-1)
+			case n.Kind == yaml.SequenceNode && n.Style&yaml.FlowStyle == 0:
+				walk(child, n.Column-1)
+			default:
+				walk(child, column)
+			}
+		}
+	}
+	walk(root, -1)
+	return out
+}
+
+// columnsOf gives where in a line a column is, which counts characters. The texts of
+// a line are asked for one after the other, so the last line is kept.
+func columnsOf(lines []string) func(line, column int) int {
+	last, starts := -1, []int(nil)
+	return func(line, column int) int {
+		if line != last {
+			last, starts = line, starts[:0]
+			for i := range lines[line] {
+				starts = append(starts, i)
+			}
+		}
+		if column >= len(starts) {
+			return len(lines[line])
+		}
+		return starts[column]
+	}
+}
+
+// blockHeader is what a block text starts with, with the indent it can give.
+var blockHeader = regexp.MustCompile(`[|>][+-]?([1-9]?)[+-]?\s*(#.*)?$`)
+
+var dashComment = regexp.MustCompile(`^\s*-\s+(#.*)$`)
+
+// afterDash is the comment of a line that has a list dash and nothing else but it.
+func afterDash(line string) string {
+	if c := dashComment.FindStringSubmatch(line); c != nil {
+		return strings.TrimSpace(c[1])
+	}
+	return ""
+}
+
+// findComments sets comment and last for the lines, which root was read from.
+func (s *splicer) findComments(root *yaml.Node) {
+	s.comment, s.last = commentLines(s.lines, root), map[string]int{}
+	for i := range s.lines {
+		if text := s.commentAt(i); text != "" {
+			s.last[text] = i
+		}
+	}
+}
+
+// commentAt is the comment that is alone on the line, or after a list dash.
+func (s *splicer) commentAt(line int) string {
+	if s.comment[line] {
+		return strings.TrimSpace(s.lines[line])
+	}
+	return afterDash(s.lines[line])
+}
+
+// textEnd is the line after the last one of the text n, which is in an entry that
+// starts at column. place is columnsOf the lines.
+func textEnd(lines []string, n *yaml.Node, column int, place func(line, column int) int) int {
+	at := n.Line - 1
+	switch {
+	case n.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0:
+		indent := 0
+		if header := blockHeader.FindStringSubmatch(lines[at]); header != nil && header[1] != "" {
+			indent = max(column, 0) + int(header[1][0]-'0')
+		}
+		for at++; at < len(lines); at++ {
+			if blankLine(lines[at]) {
+				continue
+			}
+			if indent == 0 {
+				indent = max(columnOf(lines[at]), column+1)
+			}
+			if columnOf(lines[at]) < indent {
+				break
+			}
+		}
+		return at
+	case n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle) != 0:
+		quote := byte('"')
+		if n.Style&yaml.SingleQuotedStyle != 0 {
+			quote = '\''
+		}
+		from := place(at, n.Column-1)
+		open := strings.IndexByte(lines[at][from:], quote)
+		if open < 0 {
+			return at + 1
+		}
+		rest := lines[at][from+open+1:]
+		for {
+			for i := 0; i < len(rest); i++ {
+				switch {
+				case rest[i] == '\\' && quote == '"':
+					i++
+				case rest[i] != quote:
+				case quote == '\'' && i+1 < len(rest) && rest[i+1] == quote:
+					i++
+				default:
+					return at + 1
+				}
+			}
+			if at++; at >= len(lines) {
+				return at
+			}
+			rest = lines[at]
+		}
+	}
+	return at + 1
+}
+
+// onlyComments tells whether the text has nothing in it but comments.
+func (s *splicer) onlyComments() bool {
+	for i, l := range s.lines {
+		if !s.comment[i] && !blankLine(l) && l != "---" {
+			return false
+		}
+	}
+	return true
+}
+
+// commentStart is where the comment lines of the entry at line begin, which starts at
+// column: those directly above it, at its column, and not above floor.
+func (s *splicer) commentStart(line, floor, column int) int {
+	for line > floor && s.comment[line-1] && columnOf(s.lines[line-1]) == column {
 		line--
 	}
 	return line
 }
 
-// piece is the text of one entry of a mapping or one item of a list.
-type piece struct {
-	lines []string
-	// blank is the blank lines the entry ended with where it was; fresh is set
-	// for an entry the edit made.
-	blank int
-	fresh bool
-	// last is set for the entry that was the last one.
-	last bool
-}
-
-func trimBlank(lines []string) (kept []string, blank int) {
-	kept = lines
-	for len(kept) > 0 && blankLine(kept[len(kept)-1]) {
-		kept = kept[:len(kept)-1]
-		blank++
+// tailStart is where the gap after an entry at column begins, that starts at line, in the
+// lines up to end.
+func (s *splicer) tailStart(line, end, column int) int {
+	for end > line+1 && (blankLine(s.lines[end-1]) || s.comment[end-1] && columnOf(s.lines[end-1]) <= column) {
+		end--
 	}
-	return kept, blank
+	return end
 }
 
-// assemble writes the pieces in order. The blank lines between entries are those
-// the file had between its entries, and those after the last are those it had
-// after its last, wherever an entry has been moved to.
-func assemble(preamble []string, pieces []piece, inter, lastTail int) []string {
-	out := slices.Clone(preamble)
-	for i, p := range pieces {
-		body, _ := trimBlank(p.lines)
-		out = append(out, body...)
-		blank := inter
-		switch {
-		case i == len(pieces)-1:
-			blank = lastTail
-		case !p.fresh && !p.last:
-			blank = p.blank
+// staying is the comment lines in [lo, hi), the lines of p, that stay when it is
+// written as t: all but those of the entries that t has no longer, and those a
+// request took out.
+//
+// p itself starts at body; inline is as for layoutOf.
+func (s *splicer) staying(p, t *yaml.Node, lo, body, hi int, inline bool) []int {
+	gone := make([]bool, hi-lo)
+	s.markGone(p, t, body, hi, inline, func(from, to int) {
+		for i := from; i < to; i++ {
+			gone[i-lo] = true
 		}
-		for range blank {
-			out = append(out, "")
+	})
+	taken, _ := s.requested(t)
+	var stay []int
+	for i := lo; i < hi; i++ {
+		switch text := s.commentAt(i); {
+		case text == "" || gone[i-lo]:
+		case taken[text] > 0:
+			taken[text]--
+		default:
+			stay = append(stay, i)
+		}
+	}
+	return stay
+}
+
+// requested adds up what the request did to the comment lines in n. Those of a step that
+// is put back are not in the text, so it brought them.
+func (s *splicer) requested(n *yaml.Node) (taken, brought map[string]int) {
+	taken, brought = map[string]int{}, map[string]int{}
+	var walk func(n *yaml.Node)
+	walk = func(n *yaml.Node) {
+		if b := s.back[n]; b != nil {
+			for text, times := range b.in.comments(b.index, s.rewritten[n]) {
+				brought[text] += times
+			}
+			return
+		}
+		if r := s.rewritten[n]; r != nil {
+			for text, times := range r.taken {
+				taken[text] += times
+			}
+			for text, times := range r.brought {
+				brought[text] += times
+			}
+		}
+		for _, child := range n.Content {
+			walk(child)
+		}
+	}
+	walk(n)
+	return taken, brought
+}
+
+// prune is n with no more of each comment line of the file than wanted says. The
+// others are of what stands beside n, and are written there. The ones to leave out are
+// the first of n, or its last where the file has the line at below or further down.
+func (s *splicer) prune(n *yaml.Node, wanted map[string]int, below int) *yaml.Node {
+	n = pristine(n, map[*yaml.Node]*yaml.Node{})
+	s.trim(n, wanted, below)
+	return n
+}
+
+// trim is prune in place.
+func (s *splicer) trim(n *yaml.Node, wanted map[string]int, below int) {
+	comments := func(visit func(text string) (keep bool)) {
+		eachComment(n, func(comment *string, ofLine bool) {
+			if *comment == "" || ofLine {
+				return
+			}
+			var kept []string
+			lines := strings.Split(*comment, "\n")
+			for _, l := range lines {
+				switch text := strings.TrimSpace(l); {
+				case text == "" && (len(kept) == 0 || kept[len(kept)-1] == ""):
+				case text == "" || visit(text):
+					kept = append(kept, strings.TrimRight(l, " \t"))
+				}
+			}
+			if len(kept) < len(lines) {
+				*comment = strings.Trim(strings.Join(kept, "\n"), "\n")
+			}
+		})
+	}
+	all, seen := map[string]int{}, map[string]int{}
+	comments(func(text string) bool { all[text]++; return true })
+	comments(func(text string) bool {
+		seen[text]++
+		switch at, in := s.last[text]; {
+		case !in:
+			return true
+		case at >= below:
+			return seen[text] <= wanted[text]
+		}
+		return seen[text] > all[text]-wanted[text]
+	})
+}
+
+// renderNew is render for an entry that the text does not have.
+func (s *splicer) renderNew(n *yaml.Node, column int) ([]string, bool) {
+	_, brought := s.requested(n)
+	return s.render(s.prune(n, brought, len(s.lines)), column)
+}
+
+// markGone calls gone with the lines of each entry of p that t has no longer.
+func (s *splicer) markGone(p, t *yaml.Node, lo, hi int, inline bool, gone func(from, to int)) {
+	if _, whole := s.rewritten[t]; whole || s.orig[t] != p || p.Kind != t.Kind {
+		return
+	}
+	left := map[*yaml.Node]*yaml.Node{}
+	for _, child := range t.Content {
+		if was := s.orig[child]; was != nil {
+			left[was] = child
+		}
+	}
+	l, ok := s.layoutOf(p, lo, hi, inline)
+	if !ok {
+		return
+	}
+	for i, line := range l.lines {
+		entry, value := p.Content[i*l.each], p.Content[(i+1)*l.each-1]
+		if left[entry] == nil {
+			gone(l.starts[i], s.tailStart(line, l.starts[i+1], l.column))
+			continue
+		}
+		if now := left[value]; now != nil {
+			onLine := value.Line-1 == line
+			from := line
+			if !onLine {
+				from++
+			}
+			s.markGone(value, now, from, l.starts[i+1], onLine, gone)
+		}
+	}
+}
+
+// layout is where the entries of a block mapping or list stand in the text.
+type layout struct {
+	// column is where the keys or the dashes are.
+	column int
+	// lines is where each entry has its key or dash, and starts where its text
+	// begins, with its comments; the last start is where the text of all ends.
+	lines, starts []int
+	// lo is the first line of the text of all of them.
+	lo int
+	// each is how many nodes an entry has: a key and a value, or an item.
+	each int
+}
+
+// layoutOf is where the entries of p are in the lines [lo, hi), which are its text.
+// inline is set when the first key of a mapping is on the line of a list dash. ok is
+// false when p is not a block of which each entry starts a line.
+func (s *splicer) layoutOf(p *yaml.Node, lo, hi int, inline bool) (l layout, ok bool) {
+	if len(p.Content) == 0 || p.Style&yaml.FlowStyle != 0 {
+		return l, false
+	}
+	switch p.Kind {
+	case yaml.MappingNode:
+		l.each, l.column = 2, p.Content[0].Column-1
+		for i := 0; i < len(p.Content); i += 2 {
+			if p.Content[i].Column-1 != l.column {
+				return l, false
+			}
+			l.lines = append(l.lines, p.Content[i].Line-1)
+		}
+	case yaml.SequenceNode:
+		l.each, l.column = 1, -1
+		for _, item := range p.Content {
+			line, col := item.Line-1, item.Column-1
+			if line < lo || line >= hi || col > len(s.lines[line]) {
+				return l, false
+			}
+			before := s.lines[line][:col]
+			if blankLine(before) {
+				// The dash is further up, with nothing after it but a comment.
+				for line--; line > lo && (s.comment[line] || blankLine(s.lines[line])); {
+					line--
+				}
+				if line < lo {
+					return l, false
+				}
+				before, _, _ = strings.Cut(s.lines[line], "#")
+			}
+			dash := strings.Index(before, "-")
+			if strings.TrimSpace(before) != "-" || (l.column >= 0 && dash != l.column) {
+				return l, false
+			}
+			l.column = dash
+			l.lines = append(l.lines, line)
+		}
+	default:
+		return l, false
+	}
+	prev := lo - 1
+	for i, line := range l.lines {
+		if line <= prev || line >= hi {
+			return l, false
+		}
+		start := lo
+		if i > 0 || !inline {
+			start = line
+			// A merge is never taken away, only written out, so what is said above it stays.
+			if p.Kind != yaml.MappingNode || !isMerge(p.Content[i*l.each]) {
+				start = s.commentStart(line, prev+1, l.column)
+			}
+		} else if line != lo || len(s.lines[lo]) < l.column {
+			return l, false
+		}
+		l.starts = append(l.starts, start)
+		prev = line
+	}
+	l.lo, l.starts = lo, append(l.starts, hi)
+	return l, true
+}
+
+// text is the lines at the places given.
+func (s *splicer) text(at []int) []string {
+	lines := make([]string, len(at))
+	for i, line := range at {
+		lines[i] = s.lines[line]
+	}
+	return lines
+}
+
+// hasBlock finds a text written as a block, whose lines go on as long as they are
+// further in.
+var hasBlock = regexp.MustCompile(`(?m)(^|[\s:-])[|>][-+0-9]*$`)
+
+// under is the comment lines to write under those of an entry at column. In an entry
+// with a block text they are moved out to it, or they would be read as of the text.
+func under(entry, comments []string, column int) []string {
+	if !hasBlock.MatchString(strings.Join(entry, "\n")) {
+		return comments
+	}
+	out := make([]string, len(comments))
+	for i, l := range comments {
+		if out[i] = l; columnOf(l) > column {
+			out[i] = spaces(column) + strings.TrimSpace(l)
 		}
 	}
 	return out
 }
 
-// spacing is the blank lines between the entries a file had, and after its last.
-func spacing(pieces []piece) (inter, lastTail int) {
-	for i, p := range pieces {
+// renderOver is render for an entry that is written anew over the lines [start, end),
+// where it is at line and column. The comment lines that stay are written too: where
+// the encoder did not write them, those above the entry are above it, those in it after
+// its first line, and those at its end there. The gap after it is as it was.
+func (s *splicer) renderOver(n *yaml.Node, stay []int, start, line, end, column int) ([]string, bool) {
+	tail := s.tailStart(line, end, column)
+	_, wanted := s.requested(n)
+	for _, at := range stay {
+		wanted[s.commentAt(at)]++
+	}
+	lines, ok := s.render(s.prune(n, wanted, tail), column)
+	if !ok {
+		return nil, false
+	}
+	// An entry with an alias cannot be read on its own; then each # is taken for a comment.
+	var read yaml.Node
+	text := strings.Join(lines, "\n")
+	_ = yaml.Unmarshal([]byte(text), &read)
+	written := commentCount(text, &read)
+	var out, inside, last []string
+	lastLine := tail
+	for s.comment[lastLine-1] || blankLine(s.lines[lastLine-1]) {
+		lastLine--
+	}
+	for _, at := range stay {
+		text := s.commentAt(at)
+		said := spaces(columnOf(s.lines[at])) + text
 		switch {
-		case i == len(pieces)-1:
-			lastTail = p.blank
-		case inter == 0:
-			inter = p.blank
+		case written[text] > 0:
+			written[text]--
+		case at <= line:
+			out = append(out, said)
+		case at < lastLine:
+			inside = append(inside, said)
+		default:
+			last = append(last, said)
 		}
 	}
-	return inter, lastTail
+	if at := secondLine(lines, &read); at > 0 && len(inside) > 0 {
+		if columnOf(inside[len(inside)-1]) == columnOf(lines[at]) {
+			// They are not of the entry below them.
+			inside = append(inside, "")
+		}
+		lines = slices.Insert(lines, at, inside...)
+	} else {
+		last = append(inside, last...)
+	}
+	out = append(append(out, lines...), under(lines, last, column)...)
+	return append(out, s.lines[tail:end]...), true
+}
+
+// secondLine is the line after the first of the entry in lines, which root was read from.
+// 0 when a comment cannot stand there, as in a text of several lines.
+func secondLine(lines []string, root *yaml.Node) int {
+	starts := make([]bool, len(lines))
+	var walk func(n *yaml.Node)
+	walk = func(n *yaml.Node) {
+		if n.Kind != yaml.DocumentNode && n.Line > 0 && n.Line <= len(lines) {
+			starts[n.Line-1] = true
+		}
+		for _, child := range n.Content {
+			walk(child)
+		}
+	}
+	walk(root)
+	first := slices.Index(starts, true)
+	next := first + 1
+	for next < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[next]), "#") {
+		next++
+	}
+	if first < 0 || next == len(lines) || !starts[next] {
+		return 0
+	}
+	return first + 1
+}
+
+func trimBlank(lines []string) []string {
+	for len(lines) > 0 && blankLine(lines[len(lines)-1]) {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
+
+// moved tells which of the entries, given by their places in the file, are not in the
+// order of the file: those that are not in the longest run that is. A new one is -1.
+func moved(at []int) []bool {
+	// ends is where the best run of each length ends, before the one before each in its run.
+	var ends []int
+	before := make([]int, len(at))
+	for k, i := range at {
+		if i < 0 {
+			continue
+		}
+		length := sort.Search(len(ends), func(n int) bool { return at[ends[n]] >= i })
+		if before[k] = -1; length > 0 {
+			before[k] = ends[length-1]
+		}
+		ends = append(ends[:length], append([]int{k}, ends[min(length+1, len(ends)):]...)...)
+	}
+	out := make([]bool, len(at))
+	for k, i := range at {
+		out[k] = i >= 0
+	}
+	if len(ends) > 0 {
+		for k := ends[len(ends)-1]; k >= 0; k = before[k] {
+			out[k] = false
+		}
+	}
+	return out
 }
 
 func spaces(n int) string { return strings.Repeat(" ", n) }
 
-// render writes a node with the encoder, each line moved right by indent.
+// render writes an entry with the encoder, each line moved right by indent. What is said
+// above it stands with no empty line between, or it would not be of the entry.
 func (s *splicer) render(n *yaml.Node, indent int) ([]string, bool) {
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(s.indent)
-	c := pristine(n, map[*yaml.Node]*yaml.Node{})
-	plainMergeKeys(c)
-	if enc.Encode(c) != nil || enc.Close() != nil {
+	out, err := encode(n, s.indent)
+	if err != nil {
 		return nil, false
 	}
-	lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
-	for i, l := range lines {
-		if l != "" {
-			lines[i] = spaces(indent) + l
+	var lines []string
+	begun := false
+	for l := range strings.SplitSeq(strings.TrimSuffix(string(out), "\n"), "\n") {
+		if begun = begun || l != "" && l[0] != '#'; l != "" {
+			l = spaces(indent) + l
+		}
+		if l != "" || begun {
+			lines = append(lines, l)
 		}
 	}
 	return lines, true
@@ -255,12 +769,11 @@ func (s *splicer) token(line string, col int, pv, tv *yaml.Node) (string, bool) 
 	}
 	c := *tv
 	c.HeadComment, c.LineComment, c.FootComment, c.Anchor = "", "", "", ""
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	if enc.Encode(&c) != nil || enc.Close() != nil {
+	out, err := encode(&c, 2)
+	if err != nil {
 		return "", false
 	}
-	text := strings.TrimSuffix(buf.String(), "\n")
+	text := strings.TrimSuffix(string(out), "\n")
 	if text == "" || strings.Contains(text, "\n") {
 		return "", false
 	}
@@ -271,89 +784,213 @@ func (s *splicer) token(line string, col int, pv, tv *yaml.Node) (string, bool) 
 // mapping p, written for t, the edited mapping. inline is set when the first key
 // is on the line of a list dash.
 func (s *splicer) patchMapping(p, t *yaml.Node, lo, hi int, inline bool) ([]string, bool) {
-	n := len(p.Content) / 2
-	if n == 0 || len(t.Content) == 0 || p.Style&yaml.FlowStyle != 0 || t.Style&yaml.FlowStyle != 0 || t.Kind != yaml.MappingNode {
+	if len(t.Content) == 0 || t.Style&yaml.FlowStyle != 0 || t.Kind != yaml.MappingNode {
 		return nil, false
 	}
-	K := p.Content[0].Column - 1
-	starts := make([]int, n+1)
-	prev := lo - 1
-	for i := range n {
-		key := p.Content[2*i]
-		line := key.Line - 1
-		if key.Column-1 != K || line <= prev || line >= hi {
-			return nil, false
-		}
-		switch {
-		case i == 0 && inline:
-			starts[i] = lo
-			if line != lo || len(s.lines[lo]) < K {
-				return nil, false
-			}
-		default:
-			starts[i] = s.commentStart(line, max(prev+1, lo))
-		}
-		prev = line
+	l, ok := s.layoutOf(p, lo, hi, inline)
+	if !ok {
+		return nil, false
 	}
-	starts[n] = hi
+	K := l.column
 	prefix := ""
 	if inline {
 		prefix = s.lines[lo][:K]
 	}
-	region := func(i int) []string {
-		r := slices.Clone(s.lines[starts[i]:starts[i+1]])
+	region := func(i, end int) []string {
+		r := slices.Clone(s.lines[l.starts[i]:end])
 		if i == 0 && inline {
 			r[0] = spaces(K) + r[0][K:]
 		}
 		return r
 	}
+	return s.assembleAll(p, t, l, prefix, func(i, j, end int) ([]string, bool) {
+		if i < 0 {
+			return s.renderNew(&yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: t.Content[j : j+2]}, K)
+		}
+		return s.patchEntry(p, i, t.Content[j], t.Content[j+1], region(i, end), l.starts[i], end, K)
+	})
+}
+
+// entry is the lines of an entry and the gap after it.
+type entry struct{ lines, gap []string }
+
+// assembleAll puts the entries of t together, those that p has where p has them.
+// write is the lines of the entry at j in t, which is entry i of p with its text up to
+// end, or new when i is -1. prefix is what is before the first entry on its line.
+func (s *splicer) assembleAll(p, t *yaml.Node, l layout, prefix string, write func(i, j, end int) ([]string, bool)) ([]string, bool) {
+	n := len(l.lines)
 	index := map[*yaml.Node]int{}
-	var pieces []piece
-	whole := make([]piece, n)
 	for i := range n {
-		r := region(i)
-		kept, blank := trimBlank(r)
-		whole[i] = piece{lines: kept, blank: blank, last: i == n-1}
-		index[p.Content[2*i]] = i
+		index[p.Content[i*l.each]] = i
 	}
-	inter, lastTail := spacing(whole)
-	for j := 0; j+1 < len(t.Content); j += 2 {
-		tk, tv := t.Content[j], t.Content[j+1]
-		i, found := -1, false
-		if pk := s.orig[tk]; pk != nil {
-			i, found = index[pk]
+	at := make([]int, 0, len(t.Content)/l.each)
+	for j := 0; j < len(t.Content); j += l.each {
+		was := t.Content[j]
+		if b := s.back[was]; b != nil {
+			was = b.over
+		}
+		i, found := index[s.orig[was]]
+		if !found {
+			i = -1
+		}
+		at = append(at, i)
+	}
+	moves, stays := moved(at), make([]bool, n)
+	if slices.Contains(moves, true) {
+		// Of two that changed places, the one that a request moved is the one to move here.
+		rest := slices.Clone(at)
+		for k := range rest {
+			if s.lifted[t.Content[k*l.each]] {
+				rest[k] = -1
+			}
+		}
+		moves = moved(rest)
+		for k, i := range at {
+			moves[k] = moves[k] || i != rest[k]
+		}
+	}
+	for k, i := range at {
+		if i >= 0 && !moves[k] {
+			stays[i] = true
+		}
+	}
+	between := s.spacing(l)
+	// The first one is what is before the entries.
+	out, next := []entry{{gap: s.lines[l.lo:l.starts[0]]}}, 0
+	// leave goes on to entry i of the file. Those before it leave their gaps.
+	leave := func(i int) {
+		for ; next < i; next++ {
+			last := &out[len(out)-1]
+			last.gap = joinGaps(last.gap, s.gap(l, next), next == n-1)
+		}
+	}
+	for k, i := range at {
+		j := k * l.each
+		b := s.back[t.Content[j]]
+		end := 0
+		switch {
+		case i < 0:
+		case moves[k]:
+			end = s.tailStart(l.lines[i], l.starts[i+1], l.column)
+		default:
+			end = l.starts[i+1]
 		}
 		var lines []string
-		var ok bool
-		switch {
-		case found:
-			lines, ok = s.patchEntry(p, i, tk, tv, region(i), starts[i], starts[i+1], K)
-			if ok {
-				pieces = append(pieces, piece{lines: lines, blank: whole[i].blank, last: i == n-1})
-			}
-		default:
-			lines, ok = s.render(&yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{tk, tv}}, K)
-			if ok {
-				pieces = append(pieces, piece{lines: lines, fresh: true})
-			}
+		ok := false
+		if b != nil {
+			lines, ok = b.text(t.Content[j], l.column)
+		} else {
+			lines, ok = write(i, j, end)
 		}
 		if !ok {
 			return nil, false
 		}
+		switch {
+		case i >= 0 && !moves[k]:
+			leave(i)
+			gap := s.gap(l, i)
+			if b != nil {
+				_, gap = b.gaps(gap, b.index, false, i == n-1, between)
+			} else if at := len(lines) - len(gap); at >= 0 && slices.Equal(lines[at:], gap) {
+				lines = lines[:at]
+			} else {
+				gap = nil
+			}
+			out, next = append(out, entry{lines, gap}), i+1
+		case b != nil:
+			for i := next; i < n && !stays[i]; i++ {
+				leave(i + 1)
+			}
+			before, after := b.gaps(out[len(out)-1].gap, b.prev, len(out) == 1, next == n, between)
+			out[len(out)-1].gap = before
+			out = append(out, entry{lines, after})
+		case next < n && !stays[next]:
+			// It is in the place of one that goes.
+			out, next = append(out, entry{lines, s.gap(l, next)}), next+1
+		default:
+			gap := blanks(between)
+			if last := &out[len(out)-1]; next == n {
+				// What is further out than the entries is of what comes after them.
+				last.gap, gap = cutGap(last.gap, l.column)
+				if len(out) > 1 {
+					last.gap = append(slices.Clip(last.gap), blanks(between)...)
+				}
+			}
+			out = append(out, entry{lines, gap})
+		}
 	}
-	if len(pieces) == 0 {
+	leave(n)
+	if s.whole && s.running != nil && t == s.steps {
+		s.running.gapsBack(out, l.column)
+	}
+	if prefix != "" && len(trimBlank(out[0].gap)) > 0 {
+		// There is no room for a comment between the dash and the first key.
 		return nil, false
 	}
-	out := assemble(s.lines[lo:starts[0]], pieces, inter, lastTail)
-	if inline {
-		at := len(s.lines[lo:starts[0]])
-		if len(out[at]) < K {
+	if prefix != "" {
+		out[0].gap = nil
+	}
+	var text []string
+	for k, e := range out {
+		// A comment that did not stand above an entry gets a blank line before it, or it
+		// would be that one's.
+		if last := len(text) - 1; k > 0 && last >= 0 && strings.HasPrefix(strings.TrimSpace(text[last]), "#") && columnOf(text[last]) == l.column {
+			if i := at[k-1]; i < 0 || moves[k-1] || l.starts[i] == 0 || s.lines[l.starts[i]-1] != text[last] {
+				text = append(text, "")
+			}
+		}
+		text = append(append(text, e.lines...), e.gap...)
+	}
+	if prefix != "" {
+		if len(text[0]) < len(prefix) {
 			return nil, false
 		}
-		out[at] = prefix + out[at][K:]
+		text[0] = prefix + text[0][len(prefix):]
 	}
-	return out, true
+	return text, true
 }
+
+// gap is the lines between entry i and the one after it that are of neither.
+func (s *splicer) gap(l layout, i int) []string {
+	return s.lines[s.tailStart(l.lines[i], l.starts[i+1], l.column):l.starts[i+1]]
+}
+
+// spacing is the blank lines between the entries, 0 when none has any after it.
+func (s *splicer) spacing(l layout) int {
+	for i := range len(l.lines) - 1 {
+		if blank := trailing(s.gap(l, i)); blank > 0 {
+			return blank
+		}
+	}
+	return 0
+}
+
+// joinGaps is the gap where an entry between the gaps a and b was. The blank lines are
+// those of one of them: of the last gap of all, or of the one with a comment.
+func joinGaps(a, b []string, last bool) []string {
+	if len(trimBlank(b)) == 0 && !last {
+		return a
+	}
+	return slices.Concat(trimBlank(a), b)
+}
+
+// cutGap parts a gap before the first comment that is further out than column.
+func cutGap(gap []string, column int) (before, after []string) {
+	end := len(gap)
+	for i, line := range gap {
+		if !blankLine(line) && columnOf(line) < column {
+			end = i
+			break
+		}
+	}
+	end = len(trimBlank(gap[:end]))
+	return gap[:end], gap[end:]
+}
+
+func blanks(n int) []string { return make([]string, n) }
+
+// trailing counts the blank lines that lines ends with.
+func trailing(lines []string) int { return len(lines) - len(trimBlank(lines)) }
 
 // patchEntry is the lines of entry i of the mapping p, whose key and value are
 // now tk and tv. r is its text and starts the line it begins at in the text.
@@ -363,10 +1000,12 @@ func (s *splicer) patchEntry(p *yaml.Node, i int, tk, tv *yaml.Node, r []string,
 		return r, true
 	}
 	fresh := func() ([]string, bool) {
-		return s.render(&yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{tk, tv}}, K)
+		line := pk.Line - 1
+		stay := s.staying(pv, tv, start, line+1, s.tailStart(line, end, K), false)
+		return s.renderOver(&yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{tk, tv}}, stay, start, line, end, K)
 	}
 	keyAt := pk.Line - 1 - start
-	if !s.sameAs(tk) || s.orig[tv] != pv || keyAt < 0 || keyAt >= len(r) || pv.Kind != tv.Kind {
+	if _, whole := s.rewritten[tv]; whole || !s.sameAs(tk) || s.orig[tv] != pv || keyAt < 0 || keyAt >= len(r) || pv.Kind != tv.Kind {
 		return fresh()
 	}
 	switch pv.Kind {
@@ -378,6 +1017,9 @@ func (s *splicer) patchEntry(p *yaml.Node, i int, tk, tv *yaml.Node, r []string,
 			}
 		}
 	case yaml.MappingNode, yaml.SequenceNode:
+		if lines, ok := s.patchEmpty(pk, pv, tv, r[:keyAt+1], end, K); ok {
+			return lines, true
+		}
 		if pv.Line > pk.Line && pv.Style&yaml.FlowStyle == 0 && tv.Style&yaml.FlowStyle == 0 && tv.Anchor == pv.Anchor && tv.Tag == pv.Tag &&
 			tv.LineComment == pv.LineComment && tv.HeadComment == pv.HeadComment && tv.FootComment == pv.FootComment {
 			var inner []string
@@ -395,62 +1037,58 @@ func (s *splicer) patchEntry(p *yaml.Node, i int, tk, tv *yaml.Node, r []string,
 	return fresh()
 }
 
-// patchSequence is the lines [lo, hi) of the text, which are the items of the
-// block list p, written for t, the edited list.
-func (s *splicer) patchSequence(p, t *yaml.Node, lo, hi int) ([]string, bool) {
-	n := len(p.Content)
-	if n == 0 || len(t.Content) == 0 || p.Style&yaml.FlowStyle != 0 || t.Style&yaml.FlowStyle != 0 || t.Kind != yaml.SequenceNode {
+// patchEmpty is patchEntry for a list or a mapping that lost its last entry, which is
+// written as [] or {} then, or gets its first. head is the lines down to the key.
+func (s *splicer) patchEmpty(pk, pv, tv *yaml.Node, head []string, end, K int) ([]string, bool) {
+	line, each, empty := head[len(head)-1], 1, " []"
+	if pv.Kind == yaml.MappingNode {
+		each, empty = 2, " {}"
+	}
+	after := pk.Column - 1 + len(pk.Value) + 1
+	if pk.Style != 0 || after > len(line) || line[after-1] != ':' || tv.Anchor != "" || pv.Anchor != "" {
 		return nil, false
 	}
-	dashes := make([]int, n)
-	starts := make([]int, n+1)
-	D := -1
-	prev := lo - 1
-	for i, item := range p.Content {
-		line, col := item.Line-1, item.Column-1
-		if line <= prev || line >= hi || col > len(s.lines[line]) {
-			return nil, false
-		}
-		before := s.lines[line][:col]
-		dash := strings.Index(before, "-")
-		if strings.Count(before, "-") != 1 || strings.TrimSpace(before) != "-" || (D >= 0 && dash != D) {
-			return nil, false
-		}
-		D = dash
-		dashes[i] = line
-		starts[i] = s.commentStart(line, max(prev+1, lo))
-		prev = line
-	}
-	starts[n] = hi
-	index := map[*yaml.Node]int{}
-	whole := make([]piece, n)
-	for i, item := range p.Content {
-		kept, blank := trimBlank(s.lines[starts[i]:starts[i+1]])
-		whole[i] = piece{lines: kept, blank: blank, last: i == n-1}
-		index[item] = i
-	}
-	inter, lastTail := spacing(whole)
-	var pieces []piece
-	for _, ti := range t.Content {
-		i, found := -1, false
-		if pi := s.orig[ti]; pi != nil {
-			i, found = index[pi]
-		}
-		if !found {
-			lines, ok := s.render(&yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: []*yaml.Node{ti}}, D)
-			if !ok {
-				return nil, false
-			}
-			pieces = append(pieces, piece{lines: lines, fresh: true})
-			continue
-		}
-		lines, ok := s.patchItem(p.Content[i], ti, slices.Clone(s.lines[starts[i]:starts[i+1]]), starts[i], dashes[i], starts[i+1], D)
+	switch rest := line[after:]; {
+	case len(pv.Content) > 0 && (blankLine(rest) || strings.HasPrefix(strings.TrimSpace(rest), "#")) && len(tv.Content) == 0 && pv.Line > pk.Line:
+		l, ok := s.layoutOf(pv, pk.Line, end, false)
 		if !ok {
 			return nil, false
 		}
-		pieces = append(pieces, piece{lines: lines, blank: whole[i].blank, last: i == n-1})
+		gap := s.lines[l.lo:l.starts[0]]
+		for i := range l.lines {
+			gap = joinGaps(gap, s.gap(l, i), i == len(l.lines)-1)
+		}
+		return slices.Concat(head[:len(head)-1], []string{line[:after] + empty + rest}, gap), true
+	case len(pv.Content) == 0 && len(tv.Content) > 0 && tv.Style&yaml.FlowStyle == 0 && strings.HasPrefix(rest, empty):
+		l := layout{column: K + s.indent, starts: []int{end}, lo: pk.Line, each: each}
+		if s.running != nil && tv == s.steps {
+			l.column = s.running.at.column
+		}
+		inner, ok := s.assembleAll(pv, tv, l, "", func(_, j, _ int) ([]string, bool) {
+			return s.renderNew(&yaml.Node{Kind: tv.Kind, Tag: tv.Tag, Content: tv.Content[j : j+each]}, l.column)
+		})
+		return slices.Concat(head[:len(head)-1], []string{line[:after] + rest[len(empty):]}, inner), ok
 	}
-	return assemble(s.lines[lo:starts[0]], pieces, inter, lastTail), true
+	return nil, false
+}
+
+// patchSequence is the lines [lo, hi) of the text, which are the items of the
+// block list p, written for t, the edited list.
+func (s *splicer) patchSequence(p, t *yaml.Node, lo, hi int) ([]string, bool) {
+	if len(t.Content) == 0 || t.Style&yaml.FlowStyle != 0 || t.Kind != yaml.SequenceNode {
+		return nil, false
+	}
+	l, ok := s.layoutOf(p, lo, hi, false)
+	if !ok {
+		return nil, false
+	}
+	return s.assembleAll(p, t, l, "", func(i, j, end int) ([]string, bool) {
+		if i < 0 {
+			return s.renderNew(&yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: t.Content[j : j+1]}, l.column)
+		}
+		start := l.starts[i]
+		return s.patchItem(p.Content[i], t.Content[j], slices.Clone(s.lines[start:end]), start, l.lines[i], end, l.column)
+	})
 }
 
 // patchItem is the lines of a list item that was pi and is now ti.
@@ -458,23 +1096,30 @@ func (s *splicer) patchItem(pi, ti *yaml.Node, r []string, start, dash, end, D i
 	if s.sameAs(ti) {
 		return r, true
 	}
-	fresh := func() ([]string, bool) {
-		return s.render(&yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: []*yaml.Node{ti}}, D)
+	// The item may start on a line after its dash.
+	at, onLine := pi.Line-1, pi.Line-1 == dash
+	body := dash
+	if !onLine {
+		body++
 	}
-	if pi.Kind != ti.Kind || pi.Line-1 != dash {
+	fresh := func() ([]string, bool) {
+		stay := s.staying(pi, ti, start, body, s.tailStart(dash, end, D), onLine)
+		return s.renderOver(&yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: []*yaml.Node{ti}}, stay, start, dash, end, D)
+	}
+	if _, whole := s.rewritten[ti]; whole || pi.Kind != ti.Kind {
 		return fresh()
 	}
 	switch pi.Kind {
 	case yaml.ScalarNode:
-		if line, ok := s.token(r[dash-start], pi.Column-1, pi, ti); ok {
-			r[dash-start] = line
+		if line, ok := s.token(r[at-start], pi.Column-1, pi, ti); ok {
+			r[at-start] = line
 			return r, true
 		}
 	case yaml.MappingNode:
 		if pi.Style&yaml.FlowStyle == 0 && ti.Style&yaml.FlowStyle == 0 && ti.Anchor == pi.Anchor && ti.Tag == pi.Tag &&
 			ti.HeadComment == pi.HeadComment && ti.LineComment == pi.LineComment && ti.FootComment == pi.FootComment {
-			if inner, ok := s.patchMapping(pi, ti, dash, end, true); ok {
-				return append(slices.Clone(r[:dash-start]), inner...), true
+			if inner, ok := s.patchMapping(pi, ti, body, end, onLine); ok {
+				return append(slices.Clone(r[:body-start]), inner...), true
 			}
 		}
 	}

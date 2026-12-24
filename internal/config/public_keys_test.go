@@ -133,7 +133,7 @@ func TestKeyProblemsStopTheProgram(t *testing.T) {
 		"Allow null":       {"Steps:\n  - Send:\n      Webhook: {" + hook + ", AllowUnredactedPublic: null}\n", "has no value"},
 		"trailing space":   {"Steps:\n  - Send:\n      Webhook: {" + hook + ", \"Public \": true}\n", "space"},
 		"leading space":    {"Steps:\n  - Send:\n      Webhook: {" + hook + ", \" allowunredactedpublic\": true}\n", "space"},
-		"cannot be parsed": {"Steps: [\n", "cannot be checked"},
+		"cannot be parsed": {"Steps: [\n", "unable to read"},
 	} {
 		if got := loadError(t, tc.contents); !strings.Contains(got, tc.want) {
 			t.Errorf("%s: error %q lacks %q", name, got, tc.want)

@@ -67,12 +67,15 @@ type ownFiles struct {
 	bases []string
 	// info are the files that exist, so that a second name for one is found.
 	info []os.FileInfo
+	// places is what placesOf found for a name: an edit asks for each name many times,
+	// and each time takes a look at every folder in it.
+	places map[string][]string
 }
 
 // ownFilesOf lists the own files for the folder dir. The config file is the one
 // the program was started with, wherever it is.
 func ownFilesOf(dir string) ownFiles {
-	var o ownFiles
+	o := ownFiles{places: map[string][]string{}}
 	add := func(p string, folder bool) {
 		abs, ok := absolute(dir, p)
 		if !ok {
@@ -151,7 +154,12 @@ func sameName(a, b string) bool { return foldCase(a) == foldCase(b) }
 // dir, where the loader and the secrets resolve a relative name, and, for a
 // relative name, in the working folder, where the file of a setting that is
 // opened with core.BesideConfig is looked for first.
-func placesOf(dir, p string) (places []string) {
+func (o ownFiles) placesOf(dir, p string) (places []string) {
+	name := dir + "\x00" + p
+	if places, ok := o.places[name]; ok {
+		return places
+	}
+	defer func() { o.places[name] = places }()
 	add := func(abs string) {
 		places = append(places, abs)
 		if real, ok := resolved(abs); ok && real != abs {
@@ -254,7 +262,7 @@ func (o ownFiles) names(dir, p string) bool {
 	if !plainLocalPath(p) {
 		return false
 	}
-	places := placesOf(dir, p)
+	places := o.placesOf(dir, p)
 	for _, c := range places {
 		if o.holds(c) {
 			return true
@@ -376,9 +384,9 @@ func walkText(v reflect.Value, path []any, visit func(path []any, value string))
 }
 
 // checkOwnFiles is an error line for every path setting of c that names one of
-// the program's own files. dir is the config folder.
-func checkOwnFiles(c *Config, dir string) (errs []error) {
-	var own *ownFiles
+// the program's own files. dir is the config folder, and own those files, nil when they
+// are not worked out yet.
+func checkOwnFiles(c *Config, dir string, own *ownFiles) (errs []error) {
 	pathSettingValues(c, func(path []any, value string) {
 		if own == nil {
 			o := ownFilesOf(dir)

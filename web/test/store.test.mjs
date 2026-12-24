@@ -222,6 +222,9 @@ test("draft states come from the config", () => {
   assert.equal(some.draft, true);
   assert.equal(some.draftChanges, 3);
   assert.equal(some.draftunparsed, false);
+  assert.equal(some.unexpanded, false);
+  assert.equal(conditions(base(), { running: { unexpanded: true }, draft: null }).unexpanded, true);
+  assert.equal(conditions(base(), { running: { unexpanded: true }, draft }).unexpanded, false);
   assert.equal(conditions(base(), { draft: { ...draft, effective: null } }).draftunparsed, true);
   assert.equal(conditions(base(), { draft: { ...draft, check: { ok: false, exit: 78, lines: ["x"] } } }).checkfailed, true);
 });

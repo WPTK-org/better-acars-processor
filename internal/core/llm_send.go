@@ -164,7 +164,7 @@ func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint
 		reader.ReadDate(resp.Header.Get("Date"))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		status := &StatusError{req.Method, req.URL.Host, resp.StatusCode, llmRetryAfter(resp.Header)}
+		status := &StatusError{req.Method, ShownHost(req.URL), resp.StatusCode, llmRetryAfter(resp.Header)}
 		stream, streaming := wire.(streamingWire)
 		// Some services say how long to wait only in the body, of which
 		// nothing else is kept.

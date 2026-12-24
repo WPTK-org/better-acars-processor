@@ -5,7 +5,6 @@ import (
 	"regexp"
 	"strings"
 
-	"gomodules.xyz/envsubst/parse"
 	"gopkg.in/yaml.v3"
 )
 
@@ -36,29 +35,7 @@ func (e *ReferenceError) Error() string { return referenceMessage }
 // read as one is taken for a reference too, so that nothing is let through for
 // being malformed.
 func holdsEnvRef(text string) bool {
-	if !strings.Contains(text, "$") {
-		return false
-	}
-	tree, err := parse.Parse(text)
-	if err != nil {
-		return true
-	}
-	return !onlyText(tree.Root)
-}
-
-func onlyText(n parse.Node) bool {
-	switch n := n.(type) {
-	case *parse.TextNode:
-		return true
-	case *parse.ListNode:
-		for _, c := range n.Nodes {
-			if !onlyText(c) {
-				return false
-			}
-		}
-		return true
-	}
-	return false
+	return strings.Contains(strings.ReplaceAll(text, "$$", ""), "${")
 }
 
 // isRef tells whether a value is read from the environment or from a file.
@@ -232,8 +209,15 @@ func (e *editor) startGuard(draftIDs, runningIDs []string) {
 	e.guard = g
 }
 
-// copied notes that a copy of a node is as good as the node.
+// copied notes that a copy of a node is as good as the node: it is the client's, or
+// has the homes, as the node.
 func (e *editor) copied(from, to *yaml.Node) {
+	if e.fresh[from] {
+		e.fresh[to] = true
+	}
+	if homes := e.homes[from]; homes != nil {
+		e.homes[to] = homes
+	}
 	if e.guard == nil {
 		return
 	}
