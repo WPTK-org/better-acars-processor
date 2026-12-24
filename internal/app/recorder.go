@@ -28,7 +28,8 @@ import (
 // The recording keeps raw lines in segments, in a private folder beside the
 // config file. A segment is a pair of files named by the number of its first
 // line: raw-<seq>.jsonl holds the lines as received, one per line, which -replay
-// reads as it is, and ann-<seq>.jsonl what the annotators added to them.
+// reads as it is, and ann-<seq>.jsonl what the annotators added to them. Beside a
+// closed one, count-<seq>.json says how many lines it has.
 //
 // A segment holds the lines numbered start to start+lines-1 and no others: a
 // line that was not recorded (standard input, or a pause) closes the segment, so
@@ -67,10 +68,14 @@ var diskFree = freeBytes
 var (
 	rawNameRE = regexp.MustCompile(`^raw-(\d{12})\.jsonl$`)
 	annNameRE = regexp.MustCompile(`^ann-(\d{12})\.jsonl$`)
+	// Beside a pair that is closed, so that a start need not read it: see segmentCount.
+	countNameRE = regexp.MustCompile(`^count-(\d{12})\.json$`)
 )
 
 func rawName(start int64) string { return fmt.Sprintf("raw-%012d.jsonl", start) }
 func annName(start int64) string { return fmt.Sprintf("ann-%012d.jsonl", start) }
+
+func countName(start int64) string { return fmt.Sprintf("count-%012d.json", start) }
 
 // segment is one pair of files. start is the number of the first line in it.
 type segment struct {
@@ -179,37 +184,53 @@ func (r *recorder) gone() bool {
 
 // readSegments is the segments a folder holds, oldest first. With clean, a
 // segment with no line and a sidecar of nothing are deleted. The times of a
-// segment are those of its first and its last complete line.
+// segment are those of its first and its last complete line. The newest segment is
+// always read, because the numbers go on from its last line. Of the others only
+// those are read whose count is not there or not of this file, and it is then written.
 func readSegments(dir string, clean bool) ([]*segment, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("unable to read the recording folder: %w", err)
 	}
-	have := map[int64]*segment{}
+	raws := map[int64]fs.FileInfo{}
+	var newest int64
 	for _, e := range entries {
-		if !e.Type().IsRegular() {
-			continue
-		}
-		if m := rawNameRE.FindStringSubmatch(e.Name()); m != nil {
+		if m := rawNameRE.FindStringSubmatch(e.Name()); m != nil && e.Type().IsRegular() {
 			start, _ := strconv.ParseInt(m[1], 10, 64)
-			info, err := e.Info()
+			// Not the entry's own: on Windows that may be an old one.
+			info, err := os.Lstat(filepath.Join(dir, e.Name()))
 			if err != nil {
 				return nil, err
 			}
-			path := filepath.Join(dir, e.Name())
-			lines, err := countLines(path)
-			if err != nil {
-				return nil, fmt.Errorf("unable to read %s: %w", e.Name(), err)
+			if raws[start] = info; info.Size() > 0 {
+				newest = max(newest, start)
 			}
-			if lines == 0 {
-				// Nothing was written to it: it is not a segment.
-				if clean {
-					_ = removeRegular(path)
-				}
+		}
+	}
+	have := map[int64]*segment{}
+	for start, info := range raws {
+		if start != newest {
+			if s := readCount(dir, start, info); s != nil {
+				have[start] = s
 				continue
 			}
-			from, to := lineTimes(path, info.ModTime())
-			have[start] = &segment{start: start, rawBytes: info.Size(), lines: lines, from: from, to: to}
+		}
+		path := filepath.Join(dir, rawName(start))
+		lines, err := countLines(path)
+		if err != nil {
+			return nil, fmt.Errorf("unable to read %s: %w", rawName(start), err)
+		}
+		if lines == 0 {
+			// Nothing was written to it: it is not a segment.
+			if clean {
+				_ = removeRegular(path)
+			}
+			continue
+		}
+		from, to := lineTimes(path, info.ModTime())
+		have[start] = &segment{start: start, rawBytes: info.Size(), lines: lines, from: from, to: to}
+		if start != newest {
+			have[start].writeCount(dir, info)
 		}
 	}
 	for _, e := range entries {
@@ -223,6 +244,10 @@ func readSegments(dir string, clean bool) ([]*segment, error) {
 				// A sidecar of nothing.
 				_ = removeRegular(filepath.Join(dir, e.Name()))
 			}
+		} else if m := countNameRE.FindStringSubmatch(e.Name()); m != nil && clean {
+			if start, _ := strconv.ParseInt(m[1], 10, 64); have[start] == nil {
+				_ = removeRegular(filepath.Join(dir, e.Name()))
+			}
 		}
 	}
 	segs := make([]*segment, 0, len(have))
@@ -231,6 +256,50 @@ func readSegments(dir string, clean bool) ([]*segment, error) {
 	}
 	slices.SortFunc(segs, func(a, b *segment) int { return cmp.Compare(a.start, b.start) })
 	return segs, nil
+}
+
+// segmentCount is what the file beside a segment says of it: the size and the time
+// of change its raw file had when it was counted, and what was counted. For a raw
+// file with another size or time it says nothing. Nor does a file that a crash cut
+// short, which is not JSON any more. The segment is then counted again.
+type segmentCount struct {
+	Bytes    int64     `json:"bytes"`
+	Modified time.Time `json:"modified"`
+	Lines    int       `json:"lines"`
+	From     time.Time `json:"from"`
+	To       time.Time `json:"to"`
+}
+
+// readCount is the segment that starts at start as its count says it is, or nil when
+// there is none for its raw file, which info is of.
+func readCount(dir string, start int64, info fs.FileInfo) *segment {
+	path := filepath.Join(dir, countName(start))
+	if there, err := os.Lstat(path); err != nil || !there.Mode().IsRegular() || there.Size() > 1<<10 {
+		return nil
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // a file of the recording folder
+	if err != nil {
+		return nil
+	}
+	var c segmentCount
+	if json.Unmarshal(data, &c) != nil || c.Lines <= 0 || c.Bytes != info.Size() || !c.Modified.Equal(info.ModTime()) {
+		return nil
+	}
+	return &segment{start: start, rawBytes: c.Bytes, lines: c.Lines, from: c.From, to: c.To}
+}
+
+// writeCount keeps the count of s, whose raw file info is of. It is best effort: a
+// segment without one is counted at the next start.
+func (s *segment) writeCount(dir string, info fs.FileInfo) {
+	path := filepath.Join(dir, countName(s.start))
+	data, err := json.Marshal(segmentCount{Bytes: info.Size(), Modified: info.ModTime(), Lines: s.lines, From: s.from, To: s.to})
+	if err != nil || core.CreatePrivateFile(path) != nil {
+		return
+	}
+	if there, err := os.Lstat(path); err != nil || !there.Mode().IsRegular() {
+		return
+	}
+	_ = os.WriteFile(path, data, 0o600)
 }
 
 // maxLineBytes is the longest line a time is read from. A source's line is no
@@ -583,7 +652,7 @@ func (r *recorder) openSegment(seq int64, at time.Time) (err error) {
 	return nil
 }
 
-// closeCurrent closes the open segment, which stays in the list.
+// closeCurrent closes the open segment, which stays in the list, and keeps its count.
 func (r *recorder) closeCurrent() {
 	if r.raw == nil {
 		return
@@ -597,6 +666,8 @@ func (r *recorder) closeCurrent() {
 			_ = removeRegular(filepath.Join(r.dir, name))
 		}
 		r.segs = r.segs[:len(r.segs)-1]
+	} else if info, err := os.Lstat(filepath.Join(r.dir, rawName(s.start))); err == nil && info.Mode().IsRegular() && info.Size() == s.rawBytes {
+		s.writeCount(r.dir, info)
 	}
 }
 
@@ -666,6 +737,9 @@ func (r *recorder) drop(s *segment) error {
 		return err
 	}
 	s.rawBytes, s.lines = 0, 0
+	if err := remove(countName(s.start)); err != nil {
+		return err
+	}
 	return remove(annName(s.start))
 }
 

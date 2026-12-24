@@ -537,6 +537,10 @@ All notable changes to this project are recorded here. The format follows
   the recording grew past `Recording.KeepMegabytes`. The next oldest now goes
   instead, there is one warning, and when nothing can be deleted the recording
   pauses and the page says why.
+- With a recording kept, every start read all of it before it connected to a
+  source, up to 2,000 MB, which takes most of a minute on a slow SD card. The number
+  of lines of a closed file is now kept beside it, and a start reads the newest file
+  only. The first start with this version still reads all of an older recording.
 
 ## [3.0.0]
 

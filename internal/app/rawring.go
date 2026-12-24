@@ -253,8 +253,6 @@ func (l *Lines) Configure(dir string, megabytes int) {
 // keepScanned remembers what the folder holds of an earlier process's
 // recording, read outside the lock, which a large folder would hold for long.
 // A link is not read through, as openRecorder does not record into one.
-// shortcut: the files are counted line by line, once per start; a recording of
-// 2,000 MiB takes a second or two.
 func (l *Lines) keepScanned(dir string) {
 	if info, err := os.Lstat(dir); err == nil && info.Mode()&fs.ModeSymlink != 0 {
 		return

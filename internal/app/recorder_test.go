@@ -71,7 +71,7 @@ func names(t *testing.T, dir string) (raw, ann []string) {
 			raw = append(raw, e.Name())
 		case annNameRE.MatchString(e.Name()):
 			ann = append(ann, e.Name())
-		case e.Name() == highWaterName:
+		case e.Name() == highWaterName, countNameRE.MatchString(e.Name()):
 		default:
 			t.Errorf("an unexpected file in the recording folder: %s", e.Name())
 		}
@@ -79,10 +79,15 @@ func names(t *testing.T, dir string) (raw, ann []string) {
 	return raw, ann
 }
 
+// folderBytes is what the folder holds of the recording: the counts, some 200 bytes
+// for each 8 MiB, do not count towards the cap.
 func folderBytes(t *testing.T, dir string) (total int64) {
 	t.Helper()
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
+		if countNameRE.MatchString(e.Name()) {
+			continue
+		}
 		info, err := e.Info()
 		if err != nil {
 			t.Fatal(err)

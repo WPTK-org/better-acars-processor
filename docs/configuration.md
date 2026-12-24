@@ -197,8 +197,9 @@ default because it keeps the **unredacted** text of every message: see
 [legal.md](legal.md) before turning it on. Redaction does not apply to it.
 
 The lines are kept in the `recording` folder beside the config file, in pairs of
-files that close at 8 MiB (or a quarter of the cap, when that is smaller). When
-the cap is reached the oldest pair is deleted. One that cannot be deleted is left,
+files that close at 8 MiB (or a quarter of the cap, when that is smaller). A small
+file beside a closed pair holds its number of lines, so that a start need not read
+the whole recording. When the cap is reached the oldest pair is deleted. One that cannot be deleted is left,
 and the next one goes instead. The folder is private to the program's account
 (mode `0700`, or an access list on Windows). Recording stops, and the page says
 why, when the folder or the disk cannot be written, when less than 1 GiB is free,
