@@ -5,7 +5,7 @@ import { MARKS, word } from "../assets/js/ui/core.js";
 import {
   OUTCOME_STATES, filteredAt, ROW_RESULTS, differs, filterReason, humanize, matches, messagesView, outcomeOptions, opStepNumber, recordRow, stepPosition, traceRow, traceTitle, uncheckedWords, upsert,
   KINDS, CONDITION_SETTINGS, conditionSummary, countsView, fieldsFor, modulesOf, moduleDef, newStepValue, opsForChange, positionOf, stepBlocks, stepSummary, stepTables, stepsView, valueNote, validators,
-  addsPosition, warningFor, POSITION_ANNOTATORS, applyOpIn, mapDiff, secretBox, storedText, stepTitle, titleIn, valueParts, valueText, moduleWords,
+  addedBy, addsPosition, warningFor, POSITION_ANNOTATORS, applyOpIn, mapDiff, secretBox, storedText, stepTitle, titleIn, valueParts, valueText, moduleWords,
 } from "../assets/js/model.js";
 
 const schema = JSON.parse(readFileSync(new URL("../../schema.json", import.meta.url), "utf8"));
@@ -554,28 +554,52 @@ test("a step that is no longer in the config keeps the name the program sent", (
   assert.equal(titleIn(stepTables(titleConfig), "running", "s1", "Filter conditions"), "Filter conditions", "tables made without the words");
 });
 
-test("the distance conditions warn of a missing position only while no step above adds one", () => {
+test("a condition that needs something from a step above warns only while no step above adds it", () => {
   const key = "BuiltinFilter.BelowDistanceNm";
-  assert.match(warningFor(labels, key, false), /Needs a position from an Annotate step above/);
-  assert.equal(warningFor(labels, key, true), "", "a step above adds one: nothing to warn of");
-  assert.match(warningFor(labels, "BuiltinFilter.Emergency", true), /ADS-B data/, "another condition's warning is its own");
-  assert.equal(warningFor(labels, "BuiltinFilter.MinTextLength", false), "");
+  assert.match(warningFor(labels, key, []), /Needs a position from an Annotate step above/);
+  assert.match(warningFor(labels, key, undefined), /Needs a position/, "nothing known of the steps above: the warning stands");
+  assert.equal(warningFor(labels, key, ["position"]), "", "a step above adds one: nothing to warn of");
+  assert.match(warningFor(labels, "BuiltinFilter.Emergency", ["flags", "position"]), /ADS-B data/, "another condition's need is its own");
+  assert.equal(warningFor(labels, "BuiltinFilter.Emergency", ["adsb"]), "");
+  assert.equal(warningFor(labels, "BuiltinFilter.MinTextLength", []), "");
+  // A warning that is not about a step above is never taken away.
+  assert.match(warningFor(labels, "IntakeConfig.KeepPartialBlocks", ["adsb", "flags", "llm", "position", "watchlist"]), /Partial messages/);
+  // Every "Needs ... above." sentence of a condition has its rule: with everything added above, none is left.
+  const everything = ["adsb", "flags", "llm", "position", "watchlist"];
+  const needy = Object.keys(labels.warnings).filter((k) => k.startsWith("BuiltinFilter.") && /^Needs .* above\.$/.test(labels.warnings[k]));
+  assert.equal(needy.length, 13);
+  for (const k of needy) {
+    assert.equal(warningFor(labels, k, everything), "", k + " has a rule");
+    assert.notEqual(warningFor(labels, k, []), "", k + " warns with nothing above");
+  }
   assert.deepEqual([...POSITION_ANNOTATORS], ["Tar1090", "ADSB", "ADSBProviders"]);
-  for (const m of POSITION_ANNOTATORS) assert.ok(schema.$defs.AnnotateStep.properties[m], m + " is a module of the Annotate step");
-  assert.equal(addsPosition(schema, { Annotate: { Tar1090: { URL: "http://127.0.0.1:1" } } }), true);
+  for (const m of ["Tar1090", "ADSB", "ADSBProviders", "AircraftDB", "Watchlist", "LLM"]) assert.ok(schema.$defs.AnnotateStep.properties[m], m + " is a module of the Annotate step");
+  // What a step adds, from its Annotate modules as written.
+  assert.deepEqual(addedBy(schema, { Annotate: { Tar1090: { URL: "http://127.0.0.1:1" } } }), ["adsb", "position"]);
+  assert.deepEqual(addedBy(schema, { Annotate: { Tar1090: { DatabaseFlags: true } } }), ["adsb", "flags", "position"], "the database flags, when the annotator is told to add them");
+  assert.deepEqual(addedBy(schema, { Annotate: { ADSBProviders: { DatabaseFlags: true } } }), ["adsb", "flags", "position"]);
+  assert.deepEqual(addedBy(schema, { Annotate: { ADSB: {} } }), ["adsb", "position"]);
+  assert.deepEqual(addedBy(schema, { Annotate: { AircraftDB: { Enabled: true } } }), ["flags"]);
+  assert.deepEqual(addedBy(schema, { Annotate: { AircraftDB: { Enabled: false } } }), [], "a switched-off annotator adds nothing");
+  assert.deepEqual(addedBy(schema, { Annotate: { Watchlist: {}, LLM: {} } }), ["llm", "watchlist"]);
+  assert.deepEqual(addedBy(schema, { Annotate: { Tar1090: { SelectedFields: ["Tar1090Annotator.Category"] } } }), [], "only some fields are passed on: the one a condition needs may not be among them");
+  assert.deepEqual(addedBy(schema, { Annotate: { Tar1090: { SelectedFields: [] } } }), ["adsb", "position"]);
+  assert.deepEqual(addedBy(schema, { Annotate: { Airline: {} } }), []);
+  assert.deepEqual(addedBy(schema, { Filter: { Builtin: { HasText: true } } }), []);
+  assert.deepEqual(addedBy(schema, { Filter: { LLM: {} } }), [], "a language model filter adds no number");
   assert.equal(addsPosition(schema, { Annotate: { ADSBProviders: {} } }), true);
-  assert.equal(addsPosition(schema, { Annotate: { Tar1090: { Enabled: false } } }), false, "a switched-off annotator adds nothing");
-  assert.equal(addsPosition(schema, { Annotate: { Airline: {} } }), false);
-  assert.equal(addsPosition(schema, { Filter: { Builtin: { HasText: true } } }), false);
-  // In the Pipeline list: each step knows whether one ABOVE it adds a position (not itself, not one below).
-  const file = { Steps: [{ Filter: { Builtin: { BelowDistanceNm: 50 } } }, { Annotate: { Tar1090: {} } }, { Filter: { Builtin: { BelowDistanceNm: 50 } } }, { Annotate: { ADSB: {} } }] };
-  const run = { rev: "r", file, effective: null, yaml: { steps: ["a", "b", "c", "d"] }, steps: ["s1", "s2", "s3", "s4"].map((id) => ({ id })) };
+  assert.equal(addsPosition(schema, { Annotate: { Tar1090: { Enabled: false } } }), false);
+  // In the Pipeline list: each step knows what the steps ABOVE it add (not itself, not one below).
+  const file = { Steps: [{ Filter: { Builtin: { BelowDistanceNm: 50 } } }, { Annotate: { Tar1090: {} } }, { Filter: { Builtin: { BelowDistanceNm: 50, Military: true } } }, { Annotate: { AircraftDB: { Enabled: true } } }, { Send: { JSONLines: { Path: "./x.jsonl" } } }] };
+  const run = { rev: "r", file, effective: null, yaml: { steps: ["a", "b", "c", "d", "e"] }, steps: ["s1", "s2", "s3", "s4", "s5"].map((id) => ({ id })) };
   const view = stepsView({ running: run, draft: null, defaults: {} }, { schema, labels, counts: {} });
-  assert.deepEqual(view.steps.map((s) => s.positionAbove), [false, false, true, true]);
+  assert.deepEqual(view.steps.map((s) => s.addedAbove), [[], [], ["adsb", "position"], ["adsb", "position"], ["adsb", "flags", "position"]]);
   // And in the form of a condition: the field carries the warning or not.
-  const field = (positionAbove) => fieldsFor({ schema, labels, def: schema.$defs.BuiltinFilter, prefix: "BuiltinFilter", path: ["Steps", 0, "Filter", "Builtin"], file: file.Steps[0].Filter.Builtin, only: ["BelowDistanceNm"], hide: [], moduleKey: "Filter.Builtin", positionAbove })[0];
-  assert.match(field(false).warning, /Needs a position/);
-  assert.equal(field(true).warning, "");
+  const field = (name, addedAbove) => fieldsFor({ schema, labels, def: schema.$defs.BuiltinFilter, prefix: "BuiltinFilter", path: ["Steps", 2, "Filter", "Builtin"], file: file.Steps[2].Filter.Builtin, only: [name], hide: [], moduleKey: "Filter.Builtin", addedAbove })[0];
+  assert.match(field("BelowDistanceNm", []).warning, /Needs a position/);
+  assert.equal(field("BelowDistanceNm", view.steps[2].addedAbove).warning, "");
+  assert.match(field("Military", view.steps[2].addedAbove).warning, /Needs database flags/, "tar1090 above adds a position, and no flags until it is told to");
+  assert.equal(field("Military", view.steps[4].addedAbove).warning, "");
 });
 
 test("opStepNumber is the number the op was made for, from its path or its index", () => {

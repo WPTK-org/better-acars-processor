@@ -1576,6 +1576,15 @@ POSITION_CONFIG = EMPTY_CONFIG + """Steps:
   - Filter:
       Builtin:
         BelowDistanceNm: 60
+        Military: true
+  - Annotate:
+      Tar1090:
+        URL: http://127.0.0.1:9
+        DatabaseFlags: true
+  - Filter:
+      Builtin:
+        BelowDistanceNm: 70
+        Military: true
 """
 
 
@@ -1881,6 +1890,17 @@ def check_pipeline_forms(h):
                 noted = pick.count() == 1 and note in pick.inner_text()
                 h.check(area, f"step {n + 1}: the condition picker {'notes' if expect else 'does not note'} the missing position", noted == expect, pick.inner_text() if pick.count() else "no Closer than choice")
                 page.keyboard.press("Escape")
+            # The same rule for what else a condition can need. The tar1090 step above the third step adds a position and
+            # no database flags; the one above the fifth is told to add them.
+            flags = "Needs database flags from an Annotate step above."
+            for n, expect, distance in ((2, True, "60"), (4, False, "70")):
+                open_step(page, n)
+                if not until(page, "[...document.querySelectorAll('.ui-editor input')].some((i) => i.value === " + repr(distance) + ")", 10000):
+                    h.check(area, f"step {n + 1}: its editor is drawn with its distance", False, page.locator(".ui-editor").inner_text()[:160])
+                    continue
+                shown = page.locator(".ui-editor .ui-warn", has_text=flags).count() == 1
+                h.check(area, f"step {n + 1}: the Military condition {'warns of missing' if expect else 'does not warn of'} database flags", shown == expect, page.locator(".ui-editor").inner_text()[:240])
+                h.check(area, f"step {n + 1}: with a position added above, its distance condition does not warn", page.locator(".ui-editor .ui-warn", has_text=note).count() == 0)
     finally:
         positions.program.stop()
     # A read of the config that is answered late, with what was true before the new run started, is not the Pipeline page's

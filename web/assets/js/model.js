@@ -441,23 +441,59 @@ export const hintFor = (labels, prefix, key) => (labels && labels.hints && label
 
 // ---------- A note that is true only while a step above is missing ----------
 
+/**
+ * What an Annotate module adds that a condition below it can need, by the module's name in the schema. The argument is
+ * the module's own settings in the file: two modules add the database flags only when told to. This is the one list;
+ * it follows the fields the program says each annotator adds (docs/default_fields.md).
+ */
+const ADDED_BY = Object.freeze({
+  Tar1090: (own) => ["position", "adsb", ...(own.DatabaseFlags === true ? ["flags"] : [])],
+  ADSB: () => ["position", "adsb"],
+  ADSBProviders: (own) => ["position", "adsb", ...(own.DatabaseFlags === true ? ["flags"] : [])],
+  AircraftDB: () => ["flags"],
+  Watchlist: () => ["watchlist"],
+  LLM: () => ["llm"],
+});
 /** The annotators that add the aircraft's position (the Annotate step's module names in the schema). */
-export const POSITION_ANNOTATORS = Object.freeze(["Tar1090", "ADSB", "ADSBProviders"]);
-/** The conditions that need that position: labels.json warnings says so for them (the same key as a setting's label). */
-const NEEDS_POSITION = Object.freeze(["AboveDistanceMi", "BelowDistanceMi", "AboveDistanceNm", "BelowDistanceNm"].map((k) => "BuiltinFilter." + k));
-
-/** Whether one step adds a position: an Annotate step that writes one of POSITION_ANNOTATORS and has not switched it off. */
-export function addsPosition(schema, fileStep) {
-  return stepBlocks(schema, fileStep).some((b) => b.kind === "Annotate" && POSITION_ANNOTATORS.includes(b.module) && (fileStep.Annotate[b.module] || {}).Enabled !== false);
-}
+export const POSITION_ANNOTATORS = Object.freeze(Object.keys(ADDED_BY).filter((m) => ADDED_BY[m]({}).includes("position")));
+/** What each condition needs from a step above. labels.json warnings says it in words, under the condition's own key. */
+const NEEDS = Object.freeze({
+  AboveDistanceMi: "position", BelowDistanceMi: "position", AboveDistanceNm: "position", BelowDistanceNm: "position",
+  Emergency: "adsb", Squawks: "adsb", EmergencyStatus: "adsb",
+  Military: "flags", Interesting: "flags",
+  WatchlistHit: "watchlist", WatchlistCategories: "watchlist",
+  LLMProcessedNumberAbove: "llm", LLMProcessedNumberBelow: "llm",
+});
 
 /**
- * The warning for a setting, from labels.json, or "" when there is none. A condition that needs a position is a
- * warning only while no step above adds one (positionAbove false); with one above there is nothing to warn of.
+ * What one step adds for the conditions of the steps below it: the names in ADDED_BY, for its Annotate modules that
+ * are not switched off.
+ * shortcut: a module that passes on only some of its fields (SelectedFields) counts as adding none of this, so the
+ * warning stays where the field may have been left out. Upgrade when the schema says which fields each need reads.
  */
-export function warningFor(labels, key, positionAbove) {
+export function addedBy(schema, fileStep) {
+  const out = new Set();
+  for (const b of stepBlocks(schema, fileStep)) {
+    if (b.kind !== "Annotate" || !ADDED_BY[b.module]) continue;
+    const own = isObject(fileStep.Annotate[b.module]) ? fileStep.Annotate[b.module] : {};
+    const onlySome = Array.isArray(own.SelectedFields) && own.SelectedFields.length > 0;
+    if (own.Enabled !== false && !onlySome) for (const what of ADDED_BY[b.module](own)) out.add(what);
+  }
+  return [...out].sort();
+}
+
+/** Whether one step adds a position. */
+export const addsPosition = (schema, fileStep) => addedBy(schema, fileStep).includes("position");
+
+/**
+ * The warning for a setting, from labels.json, or "" when there is none. A condition that needs something from a step
+ * above ("Needs a position from an Annotate step above.") warns only while no step above adds it: addedAbove is what
+ * the steps above add (addedBy). With it there, there is nothing to warn of.
+ */
+export function warningFor(labels, key, addedAbove) {
   const text = (labels && labels.warnings && labels.warnings[key]) || "";
-  return text && positionAbove && NEEDS_POSITION.includes(key) ? "" : text;
+  const need = key.startsWith("BuiltinFilter.") ? NEEDS[key.slice("BuiltinFilter.".length)] : undefined;
+  return text && need && Array.isArray(addedAbove) && addedAbove.includes(need) ? "" : text;
 }
 
 const upper = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
@@ -668,7 +704,7 @@ function fieldFor(o) {
     labelKey: lk,
     label: labelFor(labels, prefix, key),
     hint: hintFor(labels, prefix, key),
-    warning: warningFor(labels, lk, o.positionAbove),
+    warning: warningFor(labels, lk, o.addedAbove),
     control,
     prop,
     value: now.value,
@@ -1009,7 +1045,7 @@ export function stepsView(config, o) {
   const effSteps = view.effective && view.effective.Steps ? view.effective.Steps : null;
   const defaults = (config.defaults && config.defaults.modules) || {};
   const runIndex = new Map((running.steps || []).map((s, i) => [s.id, i]));
-  let positionAbove = false; // whether a step above the one being made adds a position
+  let addedAbove = []; // what the steps above the one being made add for its conditions (addedBy)
   const steps = fileSteps.map((file, i) => {
     const meta = (view.steps || [])[i] || { id: "s" + (i + 1) };
     const runningId = draft ? meta.runningId || null : meta.id;
@@ -1018,10 +1054,10 @@ export function stepsView(config, o) {
     const effective = effSteps ? effSteps[i] : null;
     const sum = stepSummary(file, { schema, labels, effective });
     const state = draft ? meta.state || "same" : "same";
-    const above = positionAbove;
-    positionAbove = positionAbove || addsPosition(schema, file);
+    const above = addedAbove;
+    addedAbove = [...new Set([...addedAbove, ...addedBy(schema, file)])].sort();
     return {
-      positionAbove: above,
+      addedAbove: above,
       id: meta.id,
       runningId,
       state,
