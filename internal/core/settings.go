@@ -17,7 +17,7 @@ type ACARSProcessorSettings struct {
 	LogLevel string `json:",omitempty" jsonschema:"default=info,enum=trace,enum=debug,enum=info,enum=warn,enum=warning,enum=error,enum=fatal,enum=panic" default:"info"`
 	// Deprecated: start the program with -profile-port or ACARS_PROCESSOR_PROFILE_PORT instead, which cannot be changed from the web interface. A port to serve the Go profiler on, to this machine only (example: http://127.0.0.1:6060/debug/pprof/heap). 0 is off. It still works, with a warning.
 	ProfilingPort int `json:",omitempty" jsonschema:"default=0,minimum=0,maximum=65535" default:"0"`
-	// How many messages to queue. Unset means 1000, and if your steps take a long time, use no less. Works out to about 1KB memory used per message (this may become outdated).
+	// How many messages to queue. Unset means 1000, and if your steps take a long time, use no less. A waiting message takes about 10 KB of memory, and the longest that is read (64 KiB) about 200 KB.
 	MessageQueueSize int `json:",omitempty" jsonschema:"default=1000,minimum=0" default:"1000"`
 	// A kill switch for public posts: while a file exists at this path, nothing is sent to any receiver marked Public. Create it to stop posting and delete it to go on. Messages skipped meanwhile are not sent later. A relative path starts at the config file's folder.
 	PublicKillSwitchFile string `json:",omitempty" jsonschema:"example=./stop-public-posts" default:"./stop-public-posts" path:"true"`

@@ -254,7 +254,7 @@
         "MessageQueueSize": {
           "type": "integer",
           "minimum": 0,
-          "description": "How many messages to queue. Unset means 1000, and if your steps take a long time, use no less. Works out to about 1KB memory used per message (this may become outdated).",
+          "description": "How many messages to queue. Unset means 1000, and if your steps take a long time, use no less. A waiting message takes about 10 KB of memory, and the longest that is read (64 KiB) about 200 KB.",
           "default": 1000
         },
         "PublicKillSwitchFile": {

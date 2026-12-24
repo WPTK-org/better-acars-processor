@@ -294,7 +294,8 @@ Messages are the JSON the decoders write, under
   frames without ACARS text, CPDLC replies that only say `WILCO` or `ROGER` and
   labels `_d`, `Q0` and `SQ` are dropped.
   `DropBlankText: true` also drops ACARS messages with no text. For a feed that sends no block status,
-  `WaitForLongestSeconds` keeps only the longest copy of a block.
+  `WaitForLongestSeconds` keeps only the longest copy of a block. At most 10,000
+  blocks wait; past that the oldest goes on early.
 - `Intake.KeepPartialBlocks: true` also keeps blocks that are only part of a
   longer message, with `ACARSProcessor.Partial` set. **Partial messages can
   affect filter results:** a filter sees only that part of the text, so it can

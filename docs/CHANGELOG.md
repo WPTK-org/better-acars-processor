@@ -323,6 +323,9 @@ All notable changes to this project are recorded here. The format follows
   wrote a line to the log, so a decoder with the wrong output or a stranger could
   fill the disk. The log has the first of each source at once, and then one a
   minute at most, with the count.
+- With `Intake.WaitForLongestSeconds`, any number of blocks could wait in memory. At
+  most 10,000 do; past that the oldest goes on early. The text of
+  `MessageQueueSize` names the memory a waiting message really takes, about 10 KB.
 
 ## [3.0.0]
 
