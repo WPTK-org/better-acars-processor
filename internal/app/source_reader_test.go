@@ -147,8 +147,7 @@ func readLines(t *testing.T, input io.Reader) (lengths []int) {
 	return lengths
 }
 
-// The longest of 128,885 real lines had 10,143 bytes. A line in the queue takes
-// about three times its length.
+// A line in the queue takes about three times its length.
 func TestTheLongestLineIs64KiB(t *testing.T) {
 	testutil.ResetStats(t)
 	logs := captureLog(t)

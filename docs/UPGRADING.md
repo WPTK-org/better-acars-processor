@@ -420,9 +420,9 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
   of a `udp-listen` or `tcp-listen` connection. The router does not serve the
   ports inside its container to other hosts unless they are published.
 - A line that is not a message, or is longer than 64 KiB, is skipped and
-  logged; the connection stays open. v2.0.3 had no limit. The longest of 128,885
-  lines received by one station had 10,143 bytes; only a file that `dumpvdl2`
-  unpacked from a MIAM message could be longer.
+  logged; the connection stays open. v2.0.3 had no limit. The longest text among
+  157,768 messages received by one station in a week had 3,291 bytes. A file that
+  `dumpvdl2` unpacked from a MIAM message could be longer than the limit.
 - With `-i`, a bad line no longer ends the program, and at the end of the input
   it stops reading and keeps running.
 
