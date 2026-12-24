@@ -22,6 +22,11 @@ const (
 	MaxOps = 100
 	// MaxStepYAML is the most text setStepYAML takes.
 	MaxStepYAML = 64 << 10
+	// The most levels, text and $$ in a value a request writes, see refuseLarge. A
+	// draft holds as many $$, or as many as the running config.
+	maxDepth   = 60
+	maxText    = 64 << 10
+	maxEscapes = 1000
 	// MaxDraft is the largest draft.
 	MaxDraft = 1 << 20
 )
@@ -177,6 +182,9 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 	}
 	if len(data) > MaxDraft {
 		return nil, &LimitError{Message: "the draft would be larger than 1 MiB"}
+	}
+	if most := max(maxEscapes, bytes.Count(running, []byte("$$"))); bytes.Count(data, []byte("$$")) > most {
+		return nil, &LimitError{Message: fmt.Sprintf("the draft may hold $$ at most %d times", most)}
 	}
 	if err := checkWrites(running, draft, data, dir, ops, own, confirmed); err != nil {
 		return nil, err
@@ -894,6 +902,34 @@ func shownText(inFile string) string {
 // jsonNode makes the YAML node of a JSON value. {"$secret":"set"} is the
 // kept marker.
 func jsonNode(v any) (*yaml.Node, error) {
+	n, err := nodeOf(v)
+	if err != nil {
+		return nil, err
+	}
+	return n, refuseLarge(n, 0)
+}
+
+// refuseLarge refuses a value that a request writes and that would take much time or
+// memory to check: each level copies its path, and to expand a text costs its length
+// for every $$ in it.
+func refuseLarge(n *yaml.Node, depth int) error {
+	switch {
+	case depth > maxDepth:
+		return fmt.Errorf("a value has more than %d levels of lists and objects", maxDepth)
+	case len(n.Value) > maxText:
+		return errors.New("one text is at most 64 KiB")
+	case strings.Count(n.Value, "$$") > maxEscapes:
+		return fmt.Errorf("one text may hold $$ at most %d times", maxEscapes)
+	}
+	for _, c := range n.Content {
+		if err := refuseLarge(c, depth+1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func nodeOf(v any) (*yaml.Node, error) {
 	switch v := v.(type) {
 	case map[string]any:
 		if isKeptValue(v) {
@@ -910,7 +946,7 @@ func jsonNode(v any) (*yaml.Node, error) {
 				// The encoder would write it as a merge, which brings in keys the checks do not see.
 				return nil, errors.New("a key cannot be called <<")
 			}
-			value, err := jsonNode(v[k])
+			value, err := nodeOf(v[k])
 			if err != nil {
 				return nil, err
 			}
@@ -932,7 +968,7 @@ func jsonNode(v any) (*yaml.Node, error) {
 	case []any:
 		n := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 		for _, item := range v {
-			value, err := jsonNode(item)
+			value, err := nodeOf(item)
 			if err != nil {
 				return nil, err
 			}
@@ -1531,6 +1567,9 @@ func (e *editor) setStepYAML(index int, text string) error {
 	default:
 		step = doc.Content[0]
 		step.HeadComment = doc.HeadComment + step.HeadComment
+	}
+	if err := refuseLarge(step, 0); err != nil {
+		return e.fail("%s", err)
 	}
 	if err := refuseUnsafe(step, e.index); err != nil {
 		return err
