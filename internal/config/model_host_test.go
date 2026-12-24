@@ -39,6 +39,8 @@ func TestStoredAddressShowsOnlyItsHost(t *testing.T) {
 		"an at in the path":     "https://canary-user:1234/canary-path@hooks.example.test/x",
 		"an at in the fragment": "https://canary-user:5678#canary-fragment@hooks.example.test",
 		"an at in the query":    "https://canary-user:9012?canary-query@hooks.example.test",
+		// The password may hold an @ and a slash: what looks like the host is part of it.
+		"an at after a user": "https://canary-user:3456@corp.example/x@b.example",
 	} {
 		t.Run(name, func(t *testing.T) {
 			file, effective, whole := webhookViews(t, "'"+address+"'")
