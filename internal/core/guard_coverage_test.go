@@ -3,6 +3,7 @@ package core_test
 import (
 	"context"
 	"errors"
+	"go/parser"
 	"go/scanner"
 	"go/token"
 	"io"
@@ -111,6 +112,16 @@ func TestOutboundClientsGuarded(t *testing.T) {
 		"MQTT over a secure websocket": func(t *testing.T) error {
 			return sendMQTT(t, "wss://"+tcp.Addr().String()+"/mqtt")
 		},
+		// These two are clients of other people's libraries.
+		"Mastodon": func(*testing.T) error {
+			return testutil.Send(receivers.MastodonReceiver{Server: web.URL, AccessToken: "made-up"}, core.NewStore(), testutil.ReceivedMessage())
+		},
+		"New Relic": func(t *testing.T) error {
+			testutil.UseNewRelicAt(t, web.URL)
+			state := core.NewStore()
+			t.Cleanup(state.Close)
+			return testutil.Send(receivers.NewRelicReceiver{APIKey: "made-up"}, state, testutil.ReceivedMessage())
+		},
 	}
 	for name, call := range clients {
 		t.Run(name, func(t *testing.T) {
@@ -156,35 +167,41 @@ var connectionSites = map[string]struct {
 	wide bool
 	why  string
 }{
-	"internal/core/httpclient.go|http.Client{":             {1, "-", false, "HTTPClient: the transport it is given is the default one, which dials through guardedDial (the rows below)"},
-	"internal/core/httpclient.go|http.DefaultTransport":    {1, "guardedDial", true, "its DialContext is guardedDial"},
-	"internal/core/httpclient.go|net.Dialer{":              {1, "guardedDial", true, "the dialer that guardedDial wraps"},
-	"internal/core/retry.go|http.DefaultTransport":         {1, "-", false, "the transport of HTTPClient, as above"},
-	"internal/core/llm.go|http.Client{":                    {2, "currentDialRules", true, "the language model client checks the address it connects to"},
-	"internal/core/llm.go|http.Transport{":                 {1, "currentDialRules", true, "as above"},
-	"internal/core/llm.go|net.Dialer{":                     {1, "currentDialRules", true, "as above"},
-	"internal/core/llm.go|.DialContext(":                   {1, "currentDialRules", true, "as above"},
-	"internal/core/llm_azure.go|http.Client{":              {1, "guardedDial", true, "the Entra ID token client dials through guardedDial, except a managed identity endpoint, which is reached directly on purpose"},
-	"internal/core/llm_azure.go|http.Transport{":           {1, "guardedDial", true, "as above"},
-	"internal/core/llm_azure.go|net.Dialer{":               {1, "guardedDial", true, "as above"},
-	"internal/core/llm_azure.go|.DialContext(":             {1, "guardedDial", true, "as above: the direct dial of a link-local sign-in endpoint is limited to local addresses"},
-	"internal/core/llm_bedrock.go|http.Client{":            {1, "-", false, "a copy of the language model client's guarded transport"},
-	"internal/core/llm_bedrock.go|net.Dialer{":             {1, "-", false, "reaches only AWS's fixed metadata addresses, for an instance's role"},
-	"internal/core/llm_bedrock.go|.DialContext(":           {1, "-", false, "as above"},
-	"internal/core/guard.go|.DialContext(":                 {1, "GuardedDialer", false, "the guard itself: a dialer with the Control that checks the address"},
-	"internal/core/settings.go|net.Dialer{":                {1, "-", false, "Dialer, the base of the guarded dialers"},
-	"internal/receivers/receiver_forward.go|.DialContext(": {1, "core.DialContext", false, "Forward"},
-	"internal/receivers/receiver_mqtt.go|.DialContext(":    {2, "core.GuardedDialer", false, "mqtt.DialContext with a guarded dialer, and the websocket dial"},
-	"internal/app/source_acarshub.go|.DialContext(":        {1, "", false, "a source: it connects to the person's own decoder or hub, which is usually on the same network, and BlockPrivateAddresses is about what the program sends out"},
-	"internal/app/replaychild.go|http.DefaultTransport":    {1, "", false, "the replay helper replaces the transport of every outside call with one that refuses it: it has no network"},
-	"internal/app/healthcheck.go|http.Client{":             {1, "", false, "-healthcheck asks this program's own server on loopback"},
-	"internal/app/healthcheck.go|http.Transport{":          {1, "", false, "as above"},
+	"internal/core/httpclient.go|http.Client{":                 {1, "-", false, "HTTPClient: the transport it is given is the default one, which dials through guardedDial (the rows below)"},
+	"internal/core/httpclient.go|http.DefaultTransport":        {1, "guardedDial", true, "its DialContext is guardedDial"},
+	"internal/core/httpclient.go|.(*http.Transport)":           {1, "guardedDial", true, "as above"},
+	"internal/core/httpclient.go|net.Dialer{":                  {1, "guardedDial", true, "the dialer that guardedDial wraps"},
+	"internal/core/retry.go|http.DefaultTransport":             {1, "-", false, "the transport of HTTPClient, as above"},
+	"internal/core/llm.go|http.Client{":                        {2, "currentDialRules", true, "the language model client checks the address it connects to"},
+	"internal/core/llm.go|http.Transport{":                     {1, "currentDialRules", true, "as above"},
+	"internal/core/llm.go|net.Dialer{":                         {1, "currentDialRules", true, "as above"},
+	"internal/core/llm.go|.DialContext(":                       {1, "currentDialRules", true, "as above"},
+	"internal/core/llm_azure.go|http.Client{":                  {1, "guardedDial", true, "the Entra ID token client dials through guardedDial, except a managed identity endpoint, which is reached directly on purpose"},
+	"internal/core/llm_azure.go|http.Transport{":               {1, "guardedDial", true, "as above"},
+	"internal/core/llm_azure.go|net.Dialer{":                   {1, "guardedDial", true, "as above"},
+	"internal/core/llm_azure.go|.DialContext(":                 {1, "guardedDial", true, "as above: the direct dial of a link-local sign-in endpoint is limited to local addresses"},
+	"internal/core/llm_bedrock.go|http.Client{":                {1, "-", false, "a copy of the language model client's guarded transport"},
+	"internal/core/llm_bedrock.go|.(*http.Transport)":          {1, "-", false, "as above: what it dials with is kept for every address but AWS's fixed metadata addresses"},
+	"internal/core/llm_bedrock.go|net.Dialer{":                 {1, "-", false, "reaches only AWS's fixed metadata addresses, for an instance's role"},
+	"internal/core/llm_bedrock.go|.DialContext(":               {1, "-", false, "as above"},
+	"internal/core/guard.go|.DialContext(":                     {1, "GuardedDialer", false, "the guard itself: a dialer with the Control that checks the address"},
+	"internal/core/settings.go|net.Dialer{":                    {1, "-", false, "Dialer, the base of the guarded dialers"},
+	"internal/core/guard.go|net.Dialer":                        {3, "GuardedDialer", true, "takes a dialer and gives it back with its Control"},
+	"internal/receivers/receiver_forward.go|.DialContext(":     {1, "core.DialContext", false, "Forward"},
+	"internal/receivers/receiver_mqtt.go|.DialContext(":        {2, "core.GuardedDialer", false, "mqtt.DialContext with a guarded dialer, and the websocket dial"},
+	"internal/receivers/receiver_mqtt.go|tls.Client(":          {1, "core.GuardedDialer", true, "runs over the connection that the guarded websocket dial made"},
+	"internal/receivers/receiver_mqtt.go|websocket.NewClient(": {1, "core.GuardedDialer", true, "as above"},
+	"internal/app/source_acarshub.go|.DialContext(":            {1, "", false, "a source: it connects to the person's own decoder or hub, which is usually on the same network, and BlockPrivateAddresses is about what the program sends out"},
+	"internal/app/replaychild.go|http.DefaultTransport":        {1, "", false, "the replay helper replaces the transport of every outside call with one that refuses it: it has no network"},
+	"internal/app/healthcheck.go|http.Client{":                 {1, "", false, "-healthcheck asks this program's own server on loopback"},
+	"internal/app/healthcheck.go|http.Transport{":              {1, "", false, "as above"},
 }
 
 // connectionPatterns are what makes a connection. Each is looked for in code
 // with the comments and the text of literals blanked, and a place that one of
 // the earlier patterns found is not counted again by a later one: `net.Dial(`
-// is the first, not also `.Dial(`.
+// is the first, not also `.Dial(`. A pointer to a client that was made elsewhere
+// is no site, so `*http.Client` is left out.
 var connectionPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`http\.Client\{`), regexp.MustCompile(`http\.Transport\{`), regexp.MustCompile(`net\.Dialer\{`),
 	regexp.MustCompile(`\.DialContext\(`), regexp.MustCompile(`http\.DefaultClient`), regexp.MustCompile(`http\.DefaultTransport`),
@@ -192,6 +209,11 @@ var connectionPatterns = []*regexp.Regexp{
 	// DialTimeout, DialUDP, DialTCP, DialIP, DialUnix and the Dial of a net.Dialer that was declared as a variable.
 	regexp.MustCompile(`net\.Dial[A-Z]\w*\(`), regexp.MustCompile(`\.Dial\(`),
 	regexp.MustCompile(`http\.(Get|Post|Head|PostForm)\(`), regexp.MustCompile(`websocket\.Dial`),
+	regexp.MustCompile(`tls\.Client\(`), regexp.MustCompile(`websocket\.NewClient\(`),
+	// What changes or copies a transport first asserts that it is one.
+	regexp.MustCompile(`\.\(\*http\.Transport\)`),
+	// A dialer, client or transport that is declared or made with new, empty.
+	regexp.MustCompile(`net\.Dialer`), regexp.MustCompile(`(new\(|\bvar \w+ |^\s+\w+ +)http\.(Client|Transport)\b`),
 }
 
 // clientTypeLiteral is the one use of `http.Client{` that makes no client: the
@@ -424,6 +446,101 @@ var clients = map[bool]*http.Client{false: nil}
 	}
 	if !byLine[14].typeLiteral {
 		t.Error("the client map is not seen as a type literal")
+	}
+}
+
+// Each of these makes a connection, or a client with rules of its own.
+func TestConnectionWalkFindsEveryForm(t *testing.T) {
+	for _, line := range []string{
+		"var d net.Dialer", "d := new(net.Dialer)", "d := &net.Dialer{}", "var c http.Client", "c := new(http.Client)", "t := new(http.Transport)",
+		"c := &http.Client{}", "c := tls.Client(conn, nil)", "ws, err := websocket.NewClient(config, conn)", "t := rt.(*http.Transport)",
+		`c, err := net.DialTimeout("tcp", addr, 0)`, `c, err := tls.Dial("tcp", addr, nil)`, "r, err := http.Get(url)", "c := http.DefaultClient",
+	} {
+		if hits, _ := connectionHits([]byte("package x\n\nfunc f() {\n\t" + line + "\n}\n")); len(hits) != 1 {
+			t.Errorf("%q is found %d times", line, len(hits))
+		}
+	}
+	if hits, _ := connectionHits([]byte("package x\n\ntype client struct {\n\thttp http.Client\n\tshared *http.Client\n}\n")); len(hits) != 1 {
+		t.Errorf("a client in a struct is found %d times, want once, and not the pointer", len(hits))
+	}
+}
+
+// libraries is every module that the program itself is built with, and for one that
+// makes connections of its own accord, what keeps them to the rules. A new one is a
+// decision too. "" is a library that reaches nothing.
+var libraries = map[string]string{
+	"cloud.google.com/go/compute/metadata":          "asks Google's metadata server with a client of its own: that is a fixed address on the machine's own link, as for AWS",
+	"github.com/Azure/azure-sdk-for-go":             "is given the client of llm_azure.go",
+	"github.com/aws/aws-sdk-go-v2":                  "is given the client of llm_bedrock.go",
+	"github.com/aws/smithy-go":                      "",
+	"github.com/at-wat/mqtt-go":                     "is given a connection or a guarded dialer",
+	"github.com/go-sql-driver/mysql":                "connects to the person's own database, which is usually on the same network, and BlockPrivateAddresses is about what the program sends out",
+	"github.com/mattn/go-mastodon":                  "is given a copy of HTTPClient",
+	"github.com/newrelic/newrelic-telemetry-sdk-go": "is given a transport that uses that of HTTPClient",
+	"golang.org/x/net/websocket":                    "is given a connection",
+	"golang.org/x/oauth2":                           "takes the client from the context",
+	"gorm.io/driver/mysql":                          "as github.com/go-sql-driver/mysql",
+	"github.com/adrg/strutil":                       "",
+	"github.com/dlclark/regexp2":                    "",
+	"github.com/expr-lang/expr":                     "",
+	"github.com/fatih/color":                        "",
+	"github.com/grafana/sobek":                      "",
+	"github.com/invopop/jsonschema":                 "",
+	"github.com/jftuga/geodist":                     "",
+	"github.com/mattn/go-isatty":                    "",
+	"github.com/mcuadros/go-defaults":               "",
+	"github.com/ncruces/go-sqlite3":                 "",
+	"github.com/sirupsen/logrus":                    "",
+	"github.com/tidwall/words":                      "",
+	"golang.org/x/sys":                              "",
+	"gomodules.xyz/envsubst":                        "",
+	"gopkg.in/yaml.v3":                              "",
+	"gorm.io/gorm":                                  "",
+	"sigs.k8s.io/yaml":                              "",
+	"software.sslmate.com/src/go-pkcs12":            "",
+}
+
+// The walk above cannot see a connection that a library makes.
+func TestEveryLibraryIsDecided(t *testing.T) {
+	used := map[string]bool{}
+	err := filepath.WalkDir(testutil.Repo(""), func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && (d.Name() == "testutil" || d.Name() == "node_modules" || strings.HasPrefix(d.Name(), ".")) {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+		if err != nil {
+			return err
+		}
+		for _, spec := range file.Imports {
+			name := strings.Trim(spec.Path.Value, `"`)
+			if first, _, _ := strings.Cut(name, "/"); !strings.Contains(first, ".") || strings.HasPrefix(name, "github.com/WPTK-org/better-acars-processor/") {
+				continue
+			}
+			decided := false
+			for library := range libraries {
+				if name == library || strings.HasPrefix(name, library+"/") {
+					decided, used[library] = true, true
+				}
+			}
+			if !decided {
+				t.Errorf("%s imports %s: list it in libraries, with what keeps its connections to the rules if it makes any", path, name)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for library := range libraries {
+		if !used[library] {
+			t.Errorf("%s is listed and not used", library)
+		}
 	}
 }
 
