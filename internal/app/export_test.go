@@ -28,6 +28,9 @@ func SetEventTimes(ping, status time.Duration) (restore func()) {
 	return func() { eventPingEvery, eventStatusEvery = oldPing, oldStatus }
 }
 
+// PublishStatus sends the status to the open streams, as a change does.
+func (h *Host) PublishStatus() { h.publishStatus() }
+
 // SetFeeds sets the sources the status lists, which a start takes from the
 // config.
 func (h *Host) SetFeeds(feeds []core.Feed) {

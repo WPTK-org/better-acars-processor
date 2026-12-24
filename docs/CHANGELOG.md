@@ -432,6 +432,8 @@ All notable changes to this project are recorded here. The format follows
   step as YAML, or added a digest receiver, for a file that exists, and pressed Cancel.
   The text of such a YAML is kept.
 - The light and dark choice works in a browser that blocks storage.
+- A page on a slow connection no longer shows an older state of the sources after a
+  newer one for a few seconds.
 - A received line could name its own database row, with an `id` in its JSON: it
   overwrote a saved message, or ended all saving. The program's own columns are no
   longer read from a line.
