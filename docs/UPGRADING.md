@@ -458,8 +458,9 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
 
 - An existing SQLite database is copied to
   `<database>.<date>-<time>.bak` beside it before new columns are added. Delete
-  the copy when you are satisfied. A file ending in `.bak.partial` is a copy
-  that was cut off; delete it.
+  the copy when you are satisfied. If the upgrade does not finish, the next start
+  keeps that copy and makes no other, unless messages were saved since. A copy
+  that was cut off, ending in `.bak.partial`, is deleted at the next start.
 - MariaDB users: dump the database before upgrading. No automatic backup is
   made for MariaDB.
 - A MariaDB server has 10 seconds to accept a connection and 60 seconds to answer

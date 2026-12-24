@@ -308,6 +308,9 @@ All notable changes to this project are recorded here. The format follows
 - The digest read the whole message table, and a start read it four times to look
   for a word that 3.0.0-rc.3 stored. With a large database, saving waited
   meanwhile. The digest reads its days only, and a start looks once.
+- Each start of an upgrade that did not finish made another full copy of the
+  database, until the disk was full. The first copy is kept, and copies that were
+  cut off are deleted. See [UPGRADING.md](UPGRADING.md).
 
 ## [3.0.0]
 

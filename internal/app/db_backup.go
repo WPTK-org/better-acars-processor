@@ -3,6 +3,8 @@ package app
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"time"
 
@@ -237,8 +239,20 @@ func backupBeforeChange(convert bool) error {
 	if file == "" || tables == 0 {
 		return nil
 	}
+	earlier := earlierBackups(file)
 	if needed, err := changeNeeded(); err != nil || !needed && !convert {
 		return err
+	}
+	// The start before may have made its copy and then failed, or been killed. A
+	// copy for each such start fills the disk, and the first is the one from
+	// before the change.
+	if n := len(earlier); n > 0 {
+		if same, err := sameMessages(earlier[n-1]); err != nil {
+			log.Warn(core.Attention("unable to compare the database with %s, so it is backed up again: %v", earlier[n-1], err))
+		} else if same {
+			log.Info(core.Content("%s has every message of the database, so it is not backed up again", earlier[n-1]))
+			return nil
+		}
 	}
 	backup := fmt.Sprintf("%s.%s.bak", file, time.Now().Format("20060102-150405.000"))
 	// A kill must not leave part of a copy under the backup's name. VACUUM INTO
@@ -257,6 +271,61 @@ func backupBeforeChange(convert bool) error {
 	}
 	log.Info(core.Success("Backed up the database to %s before changing it", backup))
 	return nil
+}
+
+// earlierBackups are the backups beside the database file, the oldest first. The
+// copies that a stop cut off are deleted: nothing can use them.
+func earlierBackups(file string) (backups []string) {
+	entries, err := os.ReadDir(filepath.Dir(file))
+	if err != nil {
+		log.Warn(core.Attention("unable to look for earlier backups: %v", err))
+	}
+	own := regexp.MustCompile(`^` + regexp.QuoteMeta(filepath.Base(file)) + `\.\d{8}-\d{6}\.\d{3}\.bak(\.partial)?$`)
+	for _, entry := range entries {
+		name := own.FindStringSubmatch(entry.Name())
+		if name == nil || !entry.Type().IsRegular() {
+			continue
+		}
+		path := filepath.Join(filepath.Dir(file), entry.Name())
+		if name[1] == "" {
+			backups = append(backups, path)
+		} else if err := os.Remove(path); err != nil {
+			log.Warn(core.Attention("unable to delete the unfinished backup %s: %v", path, err))
+		}
+	}
+	return backups
+}
+
+// sameMessages tells whether nothing was written to the messages of the database
+// since backup was made of it. A migration changes no updated_at.
+func sameMessages(backup string) (bool, error) {
+	if err := core.DB.Exec("ATTACH DATABASE ? AS earlier", core.SqliteDSN(backup)+"&mode=ro").Error; err != nil {
+		return false, err
+	}
+	defer core.DB.Exec("DETACH DATABASE earlier")
+	type contents struct {
+		Messages, Newest int64
+		Updated          string
+	}
+	for _, table := range messageTables {
+		var now, then contents
+		for schema, into := range map[string]*contents{"main": &now, "earlier": &then} {
+			var tables int64
+			if err := core.DB.Raw("SELECT count(*) FROM "+schema+".sqlite_master WHERE type = 'table' AND name = ?", table).Scan(&tables).Error; err != nil {
+				return false, err
+			}
+			if tables == 0 {
+				continue
+			}
+			if err := core.DB.Raw("SELECT count(*) AS messages, coalesce(max(id), 0) AS newest, CAST(coalesce(max(updated_at), '') AS TEXT) AS updated FROM " + schema + "." + table).Scan(into).Error; err != nil {
+				return false, err
+			}
+		}
+		if now != then {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // changeNeeded tells whether migrate will change the tables or indexes of an
