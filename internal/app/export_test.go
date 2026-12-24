@@ -36,6 +36,14 @@ func (h *Host) SetFeeds(feeds []core.Feed) {
 // ServeDatagrams is serveDatagrams, for tests in app_test.
 var ServeDatagrams = serveDatagrams
 
+// SetStartRetry sets the first and the longest wait before another try to open the
+// database.
+func SetStartRetry(first, longest time.Duration) (restore func()) {
+	oldMin, oldMax := startRetryMin, startRetryMax
+	startRetryMin, startRetryMax = first, longest
+	return func() { startRetryMin, startRetryMax = oldMin, oldMax }
+}
+
 // EventClients is how many event streams are open, for tests in app_test.
 func (h *Host) EventClients() int {
 	h.hub.mu.Lock()

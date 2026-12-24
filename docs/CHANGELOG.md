@@ -296,6 +296,10 @@ All notable changes to this project are recorded here. The format follows
 - A MariaDB server that accepted a connection and said nothing held up the start,
   the sources and a stop for minutes. It has time limits now. See
   [UPGRADING.md](UPGRADING.md).
+- With the web server on, a database that could not be opened at the start was
+  never tried again, so after a power cut the program could stay up and receive
+  nothing. It tries again after 5 seconds, then less often, up to once a minute.
+  With `-listen off` it still ends with exit code 1.
 
 ## [3.0.0]
 

@@ -24,13 +24,17 @@ type QueueOptions struct {
 	Lines *Lines
 }
 
+// errDatabaseOpen is a start that failed before the database was touched, so
+// that trying again does no more than ask once more.
+var errDatabaseOpen = errors.New("unable to open the database")
+
 // StartQueue opens the database, starts the workers and begins feeding them the
 // messages left over from the last run. Nothing is queued before the workers
 // run, so a backlog of any size cannot block the start. All of it stops when
 // ctx is cancelled; shutdown then waits for it.
 func StartQueue(ctx context.Context, opts QueueOptions) (queue *MessageQueue, err error) {
 	if err := core.InitDatabase(); err != nil {
-		return nil, fmt.Errorf("unable to open the database: %w", err)
+		return nil, fmt.Errorf("%w: %w", errDatabaseOpen, err)
 	}
 	// A start that fails from here on must not leave the handle open, or each
 	// retry would hold another file lock or pool.
