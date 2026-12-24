@@ -627,6 +627,8 @@ All notable changes to this project are recorded here. The format follows
   first start with this version still reads all of an older recording.
 - When the disk was full while the fields of a message were recorded, the lines after
   it could replay with the wrong source and tag.
+- A message that an Apply or a stop cut short in its last step was counted as
+  finished, and its position could go into the database of the next run.
 
 ## [3.0.0]
 
