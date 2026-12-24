@@ -138,7 +138,7 @@ func TestWatchlistWithAPathWritesNothing(t *testing.T) {
 			t.Errorf("a watchlist that writes nothing is judged: %v", err)
 		}
 	}
-	if got := writtenFiles(running, dir); len(got) != 0 {
+	if got := writtenFiles(running, dir, ownFilesOf(dir)); len(got) != 0 {
 		t.Errorf("the running config writes %v", got)
 	}
 }
@@ -179,7 +179,7 @@ func TestWatchlistDerivedFileIsNoOwnFile(t *testing.T) {
 func TestWrittenFilesOfTheRunningConfig(t *testing.T) {
 	dir, _ := ownLayout(t)
 	has := func(running, name string) bool {
-		return len(writtenFiles([]byte(running), dir)[foldCase(filepath.Join(dir, name))]) > 0
+		return len(writtenFiles([]byte(running), dir, ownFilesOf(dir))[foldCase(filepath.Join(dir, name))]) > 0
 	}
 	for label, c := range map[string]struct {
 		running, name string

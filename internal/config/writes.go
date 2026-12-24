@@ -92,12 +92,12 @@ func databaseIsSQLiteFile(c *Config, value string) bool {
 // writtenFiles are the files the running config has the program write, as
 // placesOf gives them and in the case the file system compares them, each with
 // the kinds of setting that write it.
-func writtenFiles(running []byte, dir string) map[string]map[string]bool {
+func writtenFiles(running []byte, dir string, own ownFiles) map[string]map[string]bool {
 	files := map[string]map[string]bool{}
-	loaded, _, _ := viewParse(running, dir)
+	loaded, _, _ := viewParse(running, dir, &own)
 	for _, t := range writeTargets(&loaded.Config) {
 		for _, name := range t.names {
-			for _, p := range placesOf(dir, name) {
+			for _, p := range own.placesOf(dir, name) {
 				at := foldCase(p)
 				if files[at] == nil {
 					files[at] = map[string]bool{}
@@ -167,10 +167,10 @@ func opSetting(path []any) string {
 // it, and the program writes to it. It is a file of the config folder, and none of
 // the program's own. What the request adds or changes is judged as ever.
 func checkWrites(running, before, data []byte, dir string, ops []Op, own ownFiles, confirmed bool) error {
-	draft, _, _ := viewParse(data, dir)
-	already := writtenFiles(running, dir)
+	draft, _, _ := viewParse(data, dir, &own)
+	already := writtenFiles(running, dir, own)
 	if before != nil {
-		for file, kinds := range writtenFiles(before, dir) {
+		for file, kinds := range writtenFiles(before, dir, own) {
 			if already[file] == nil {
 				already[file] = map[string]bool{}
 			}
@@ -195,10 +195,10 @@ func checkWrites(running, before, data []byte, dir string, ops []Op, own ownFile
 			continue
 		}
 		for _, name := range t.names {
-			if t.unresolved && !writtenAlready(dir, name, already, t.writtenKind()) {
+			if t.unresolved && !own.writtenAlready(dir, name, already, t.writtenKind()) {
 				return &ExistsError{Index: index, Path: path, Unchecked: true}
 			}
-			if existsNew(dir, name, already, t.writtenKind()) {
+			if own.existsNew(dir, name, already, t.writtenKind()) {
 				return &ExistsError{Index: index, Path: path}
 			}
 		}
@@ -208,11 +208,11 @@ func checkWrites(running, before, data []byte, dir string, ops []Op, own ownFile
 
 // writtenAlready tells whether the running config writes the file name through a
 // setting of the kind.
-func writtenAlready(dir, name string, already map[string]map[string]bool, kind string) bool {
+func (o ownFiles) writtenAlready(dir, name string, already map[string]map[string]bool, kind string) bool {
 	if !plainLocalPath(name) {
 		return false
 	}
-	for _, place := range placesOf(dir, name) {
+	for _, place := range o.placesOf(dir, name) {
 		if already[foldCase(place)][kind] {
 			return true
 		}
@@ -226,11 +226,11 @@ func writtenAlready(dir, name string, already map[string]map[string]bool, kind s
 // name is opened in the working folder when a file is there (core.BesideConfig),
 // so a file there is not covered by one the running config writes in the config
 // folder.
-func existsNew(dir, name string, already map[string]map[string]bool, kind string) bool {
+func (o ownFiles) existsNew(dir, name string, already map[string]map[string]bool, kind string) bool {
 	if !plainLocalPath(name) {
 		return false
 	}
-	for _, place := range placesOf(dir, name) {
+	for _, place := range o.placesOf(dir, name) {
 		if already[foldCase(place)][kind] {
 			continue
 		}
