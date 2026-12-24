@@ -86,31 +86,45 @@ func TestDailyCapWithCallsAtOnce(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			llmLimits(t, 10, 100_000)
 			testutil.UsageDB(t, path)
-			var let, stopped atomic.Int32
-			var calls sync.WaitGroup
-			for range 100 {
-				calls.Go(func() {
-					reserved, err := core.ReserveLLM(500)
-					switch {
-					case err == nil:
-						let.Add(1)
-						reserved.Used(700)
-					case errors.Is(err, core.ErrLLMCap):
-						stopped.Add(1)
-					default:
-						t.Error(err)
-					}
-				})
-			}
-			calls.Wait()
-			var usage core.LLMUsage
-			if err := core.DB.First(&usage).Error; err != nil {
-				t.Fatal(err)
-			}
-			if let.Load() != 10 || stopped.Load() != 90 || usage.Requests != 10 || usage.Tokens != 7000 {
-				t.Errorf("%d calls let through and %d stopped, %+v, want 10 requests and 7000 tokens", let.Load(), stopped.Load(), usage)
+			callsAtOnce(t)
+		})
+	}
+}
+
+func TestMariaDBDailyCapWithCallsAtOnce(t *testing.T) {
+	llmLimits(t, 10, 100_000)
+	testutil.OpenDatabase(t, testutil.MariaDB(t))
+	if err := core.DB.AutoMigrate(&core.LLMUsage{}); err != nil {
+		t.Fatal(err)
+	}
+	callsAtOnce(t)
+}
+
+// callsAtOnce makes 100 calls on a day that allows 10.
+func callsAtOnce(t *testing.T) {
+	var let, stopped atomic.Int32
+	var calls sync.WaitGroup
+	for range 100 {
+		calls.Go(func() {
+			reserved, err := core.ReserveLLM(500)
+			switch {
+			case err == nil:
+				let.Add(1)
+				reserved.Used(700)
+			case errors.Is(err, core.ErrLLMCap):
+				stopped.Add(1)
+			default:
+				t.Error(err)
 			}
 		})
+	}
+	calls.Wait()
+	var usage core.LLMUsage
+	if err := core.DB.First(&usage).Error; err != nil {
+		t.Fatal(err)
+	}
+	if let.Load() != 10 || stopped.Load() != 90 || usage.Requests != 10 || usage.Tokens != 7000 {
+		t.Errorf("%d calls let through and %d stopped, %+v, want 10 requests and 7000 tokens", let.Load(), stopped.Load(), usage)
 	}
 }
 

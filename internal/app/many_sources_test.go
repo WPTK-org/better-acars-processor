@@ -22,6 +22,14 @@ import (
 // that overflows all the time: each message is saved once and handled once. The race
 // detector has the rest to say.
 func TestManySourcesAtOnce(t *testing.T) {
+	manySourcesAtOnce(t, core.ACARSProcessorDatabaseConfig{Enabled: true, SQLiteDatabasePath: filepath.Join(t.TempDir(), "messages.db")})
+}
+
+func TestMariaDBWithManySourcesAtOnce(t *testing.T) {
+	manySourcesAtOnce(t, testutil.MariaDB(t))
+}
+
+func manySourcesAtOnce(t *testing.T, database core.ACARSProcessorDatabaseConfig) {
 	const sources, each = 4, 200
 	testutil.ResetStats(t)
 	cancelWork := testutil.UseShutdownContext(t)
@@ -47,9 +55,9 @@ func TestManySourcesAtOnce(t *testing.T) {
 		})
 	}
 	testutil.UseConfig(t, c)
-	path := filepath.Join(t.TempDir(), "messages.db")
-	testutil.OpenDB(t, path)
-	core.Settings.Database = core.ACARSProcessorDatabaseConfig{Enabled: true, SQLiteDatabasePath: path, RetentionDays: 1}
+	testutil.OpenDB(t, "") // puts back what the start replaces
+	core.Settings.Database = database
+	core.Settings.Database.RetentionDays = 1
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	q, err := app.LoadSavedMessages(ctx, false, app.QueueOptions{Records: app.NewRecordStore(time.Now()), Lines: app.NewLines()})
@@ -99,7 +107,7 @@ func TestManySourcesAtOnce(t *testing.T) {
 	if drops, failures := app.QueueDrops.Load(), app.DatabaseFailures.Load(); drops != 0 || failures != 0 {
 		t.Errorf("%d dropped, %d failures of the database", drops, failures)
 	}
-	testutil.OpenDB(t, path)
+	testutil.OpenDatabase(t, database)
 	var rows, waiting int64
 	if err := core.DB.Model(&core.ACARSMessage{}).Count(&rows).Error; err != nil {
 		t.Fatal(err)
