@@ -856,6 +856,13 @@ func (s *splicer) assembleAll(p, t *yaml.Node, l layout, prefix string, write fu
 			stays[i] = true
 		}
 	}
+	var back []*putBack
+	for _, entry := range t.Content {
+		if b := s.back[entry]; b != nil {
+			back = append(back, b)
+		}
+	}
+	s.findOutlived(&writtenSteps{s, p, l}, back)
 	between := s.spacing(l)
 	// The first one is what is before the entries.
 	out, next := []entry{{gap: s.lines[l.lo:l.starts[0]]}}, 0
@@ -922,6 +929,11 @@ func (s *splicer) assembleAll(p, t *yaml.Node, l layout, prefix string, write fu
 		}
 	}
 	leave(n)
+	for _, b := range back {
+		for k := range out {
+			out[k].gap = b.withoutOutlived(out[k].gap)
+		}
+	}
 	if s.whole && s.running != nil && t == s.steps {
 		s.running.gapsBack(out, l.column)
 	}

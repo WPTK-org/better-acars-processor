@@ -167,7 +167,7 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 	case table == nil || len(table.Steps) != len(steps):
 		table = RebuildStepTable(runSteps, steps)
 	}
-	e.table = table.Clone()
+	e.table, e.ids = table.Clone(), tableIDs(table)
 	e.orig = map[*yaml.Node]*yaml.Node{}
 	e.was = pristine(e.doc, e.orig)
 	e.steps, e.running = stepsIn(e.text, e.was, nil), stepsIn(runText, runDoc, e.rewritten)
@@ -228,14 +228,9 @@ func (e *editor) write(crlf bool) ([]byte, error) {
 	e.whole = e.whole && slices.EqualFunc(e.table.Steps, NewStepTable(len(stepsOf(e.runDoc.Content[0]))).Steps, func(a, b StepEntry) bool { return a.RunningID == b.RunningID })
 	for i, step := range steps {
 		if b := e.back[step]; b != nil {
-			b.prev, b.next = -1, len(b.in.at.lines)
+			b.prev = -1
 			if i > 0 {
 				b.prev, _ = runningIndex(e.table.Steps[i-1].RunningID)
-			}
-			if i+1 < len(steps) {
-				if k, ok := runningIndex(e.table.Steps[i+1].RunningID); ok && k > b.index {
-					b.next = k
-				}
 			}
 		}
 	}

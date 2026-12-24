@@ -512,6 +512,42 @@ func TestCommentBesideADashStaysOnce(t *testing.T) {
 	}
 }
 
+// A step that is put back brings its comments, and takes only those out of the text that
+// were left when what stood after them in it was taken away, wherever they are now.
+func TestStepPutBackTakesOnlyItsOwnComments(t *testing.T) {
+	const first = "Steps:\n  - Filter:\n      Builtin:\n        Labels: ['H1']\n"
+	const second = "\n  - Filter:\n      Builtin:\n        Labels: ['SA']\n"
+	hasText := func(step int) []any { return []any{"Steps", step, "Filter", "Builtin", "HasText"} }
+	zero, one, back := 0, 1, config.Op{Op: "revertStep", ID: "s2"}
+	for name, c := range map[string]struct {
+		text string
+		ops  []config.Op
+	}{
+		"one between the steps": {
+			first + "  # ---\n" + second + "        # ---\n        HasText: true\n",
+			[]config.Op{{Op: "moveStep", From: &one, To: &zero}, {Op: "deleteStep", Index: &one}, {Op: "set", Path: hasText(0), Value: false}, back},
+		},
+		"one between the steps and one in the first column": {
+			first + "  # ---\n" + second + "# ---\n        HasText: true\n",
+			[]config.Op{{Op: "moveStep", From: &one, To: &zero}, {Op: "deleteStep", Index: &one}, {Op: "set", Path: hasText(0), Value: false}, back},
+		},
+		"one that another step left": {
+			first + "# ---\n        HasText: true\n" + second + "# ---\n        HasText: true\n",
+			[]config.Op{{Op: "unset", Path: hasText(0)}, {Op: "deleteStep", Index: &one}, back},
+		},
+		"its own, left where it was moved to": {
+			first + "        # ---\n" + second + "# ---\n        HasText: true\n",
+			[]config.Op{{Op: "moveStep", From: &one, To: &zero}, {Op: "unset", Path: hasText(0)}, {Op: "set", Path: hasText(1), Value: true}, back},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := draftOf(t, c.text, c.ops...); strings.Count(got, "# ---") != 2 {
+				t.Errorf("got\n%s", got)
+			}
+		})
+	}
+}
+
 // A comment that outlived what stood after it in its step is there already when the step
 // is put back.
 func TestStepPutBackBringsNoCommentTwice(t *testing.T) {
