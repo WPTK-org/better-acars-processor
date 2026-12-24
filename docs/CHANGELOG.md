@@ -527,6 +527,11 @@ All notable changes to this project are recorded here. The format follows
 - The preview of a draft showed a message that the draft drops at intake as "Not
   previewed". It now shows that the message would no longer be sent. The Messages
   page says when the preview was made, because later messages are not in it.
+- When the `recording` folder was deleted or moved while a recording was on, the
+  lines went to a file without a name, up to 8 MiB of them, and the status counted
+  them. The folder was then made again with mode `0750`. The program now starts a
+  new recording within seconds, in a folder with mode `0700`, and counts only what
+  is there.
 
 ## [3.0.0]
 

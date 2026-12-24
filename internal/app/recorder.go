@@ -113,17 +113,8 @@ type recorder struct {
 // line the folder holds. A segment left from an earlier process is never
 // appended to: the next line starts a new one.
 func openRecorder(dir string, capBytes, segBytes int64) (r *recorder, nextSeq int64, err error) {
-	// Only the folder itself is checked for a link. Its parent is the config
-	// folder, which is trusted: the owner made it, and the config file and the
-	// database are in it, so a link there is the owner's own doing.
-	if info, statErr := os.Lstat(dir); statErr == nil && info.Mode()&fs.ModeSymlink != 0 {
-		return nil, 0, errors.New("the recording folder is a symbolic link, which is not recorded into")
-	}
-	if err := core.MkdirPrivate(dir); err != nil {
-		return nil, 0, fmt.Errorf("unable to make the recording folder private: %w", err)
-	}
 	r = &recorder{dir: dir, capBytes: capBytes, segBytes: max(segBytes, 1), free: diskFree, now: time.Now}
-	if r.segs, err = readSegments(dir, true); err != nil {
+	if err := r.openFolder(); err != nil {
 		return nil, 0, err
 	}
 	if last := len(r.segs) - 1; last >= 0 {
@@ -136,6 +127,48 @@ func openRecorder(dir string, capBytes, segBytes int64) (r *recorder, nextSeq in
 	// Nothing is open yet, so every segment may go.
 	r.enforce(true)
 	return r, nextSeq, nil
+}
+
+// openFolder makes the folder if need be, and private, and reads which segments it
+// holds. Nothing may be open.
+func (r *recorder) openFolder() (err error) {
+	r.segs = nil
+	// Only the folder itself is checked for a link. Its parent is the config
+	// folder, which is trusted: the owner made it, and the config file and the
+	// database are in it, so a link there is the owner's own doing.
+	if info, statErr := os.Lstat(r.dir); statErr == nil && info.Mode()&fs.ModeSymlink != 0 {
+		return errors.New("the recording folder is a symbolic link, which is not recorded into")
+	}
+	if err := core.MkdirPrivate(r.dir); err != nil {
+		return fmt.Errorf("unable to make the recording folder private: %w", err)
+	}
+	r.segs, err = readSegments(r.dir, true)
+	return err
+}
+
+// gone tells whether what was recorded is no longer in the folder, because someone
+// deleted or moved it, or the folder: the newest segment is not there, or the file
+// that is being written is not the one with its name.
+func (r *recorder) gone() bool {
+	folder, err := os.Lstat(r.dir)
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	if !folder.IsDir() {
+		return true
+	}
+	if len(r.segs) == 0 {
+		return false
+	}
+	newest, err := os.Lstat(filepath.Join(r.dir, rawName(r.segs[len(r.segs)-1].start)))
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	if r.raw == nil {
+		return false
+	}
+	open, err := r.raw.Stat()
+	return err == nil && !os.SameFile(open, newest)
 }
 
 // readSegments is the segments a folder holds, oldest first. With clean, a
@@ -336,16 +369,17 @@ func countLines(path string) (int, error) {
 	}
 }
 
-// checkFree reads the free space unless it was read in the last few seconds.
-// Callers hold the lock.
-func (r *recorder) checkFree(now time.Time) {
+// checkFree reads the free space unless it was read in the last few seconds, and
+// tells whether it did. Callers hold the lock.
+func (r *recorder) checkFree(now time.Time) bool {
 	if now.Before(r.nextCheck) {
-		return
+		return false
 	}
 	r.nextCheck = now.Add(freeCheckEvery)
 	// A disk that cannot be asked is taken to have room.
 	free, err := r.free(r.dir)
 	r.lowDisk = err == nil && free < minFreeBytes
+	return true
 }
 
 // recordFrom writes line, numbered seq and received at from the source called
@@ -364,7 +398,7 @@ func (r *recorder) recordFrom(seq int64, at time.Time, line []byte, source, tag 
 		r.closeCurrent()
 		return false
 	}
-	r.checkFree(now)
+	checked := r.checkFree(now)
 	if r.lowDisk {
 		r.closeCurrent()
 		return false
@@ -380,6 +414,14 @@ func (r *recorder) recordFrom(seq int64, at time.Time, line []byte, source, tag 
 		if seq != cur.start+int64(cur.lines) || (cur.lines > 0 && cur.size()+withMarker > r.segBytes) {
 			r.closeCurrent()
 		}
+	}
+	if (checked || r.raw == nil) && r.gone() {
+		r.closeCurrent()
+		if err := r.openFolder(); err != nil {
+			r.fail(err)
+			return false
+		}
+		log.Warn(core.Attention("the recording was deleted or moved while it was being written, so a new one is started"))
 	}
 	if r.raw == nil {
 		if err := r.openSegment(seq, at); err != nil {
