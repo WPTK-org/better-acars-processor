@@ -150,10 +150,11 @@ func commentLines(lines []string, root *yaml.Node) []bool {
 	for i, l := range lines {
 		out[i] = strings.HasPrefix(strings.TrimSpace(l), "#")
 	}
+	place := columnsOf(lines)
 	var walk func(n *yaml.Node, column int)
 	walk = func(n *yaml.Node, column int) {
 		if n.Kind == yaml.ScalarNode && n.Line > 0 {
-			for i := n.Line; i < min(textEnd(lines, n, column), len(lines)); i++ {
+			for i := n.Line; i < min(textEnd(lines, n, column, place), len(lines)); i++ {
 				out[i] = false
 			}
 		}
@@ -172,12 +173,30 @@ func commentLines(lines []string, root *yaml.Node) []bool {
 	return out
 }
 
+// columnsOf gives where in a line a column is, which counts characters. The texts of
+// a line are asked for one after the other, so the last line is kept.
+func columnsOf(lines []string) func(line, column int) int {
+	last, starts := -1, []int(nil)
+	return func(line, column int) int {
+		if line != last {
+			last, starts = line, starts[:0]
+			for i := range lines[line] {
+				starts = append(starts, i)
+			}
+		}
+		if column >= len(starts) {
+			return len(lines[line])
+		}
+		return starts[column]
+	}
+}
+
 // blockHeader is what a block text starts with, with the indent it can give.
 var blockHeader = regexp.MustCompile(`[|>][+-]?([1-9]?)[+-]?\s*(#.*)?$`)
 
 // textEnd is the line after the last one of the text n, which is in an entry that
-// starts at column.
-func textEnd(lines []string, n *yaml.Node, column int) int {
+// starts at column. place is columnsOf the lines.
+func textEnd(lines []string, n *yaml.Node, column int, place func(line, column int) int) int {
 	at := n.Line - 1
 	switch {
 	case n.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0:
@@ -202,8 +221,7 @@ func textEnd(lines []string, n *yaml.Node, column int) int {
 		if n.Style&yaml.SingleQuotedStyle != 0 {
 			quote = '\''
 		}
-		// A column counts characters, and what is before the text has its quotes in pairs.
-		from := len(string([]rune(lines[at])[:min(n.Column-1, len([]rune(lines[at])))]))
+		from := place(at, n.Column-1)
 		open := strings.IndexByte(lines[at][from:], quote)
 		if open < 0 {
 			return at + 1

@@ -65,3 +65,17 @@ func TestLargeValuesAreRefused(t *testing.T) {
 		t.Errorf("a config with many $$: %v", err)
 	}
 }
+
+// A line is read once for all the texts on it, not once for each.
+func TestEditOfAFileWithALongLine(t *testing.T) {
+	text := "Steps:\n  - Filter: {Builtin: {HasText: true}}\nx-list: [" + strings.Repeat("'\u00e9 1', ", 20_000) + "'2'] # last\n"
+	start := time.Now()
+	got, err := config.ApplyOps([]byte(text), nil, nil, []config.Op{{Op: "set", Path: []any{"ACARSProcessorSettings", "LogLevel"}, Value: "debug"}}, t.TempDir())
+	if err != nil || !strings.Contains(string(got.Data), "'2'] # last\n") {
+		t.Fatalf("error %v", err)
+	}
+	// It is under a second, and was half a minute.
+	if took := time.Since(start); took > 15*time.Second {
+		t.Errorf("the edit took %v", took)
+	}
+}
