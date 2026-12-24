@@ -12,11 +12,23 @@ Versions have two numbers. After 3.0.0 comes 3.1, then 3.2, and 3.10 follows
 
 ## Before you tag
 
-Run `python scripts/gui-check/check.py` on the commit you are about to tag. It
+A pushed tag cannot be used again, so first check the commit you are about to
+tag:
+
+1. `ci` is green for it on `main`. The release workflow refuses it otherwise.
+2. The nightly workflow is green for it. Start it with
+   `gh workflow run nightly.yaml --ref main`. Its `govulncheck` is the scan the
+   release workflow does. Its browser check runs most of `check.py` on Linux and
+   keeps the screenshots with the run.
+3. The whole browser check passes by hand.
+
+For the last one, run `python scripts/gui-check/check.py`, with Playwright 1.52.0
+(`pip install playwright==1.52.0`, then `playwright install chromium`): the
+version it last passed with in full, on Windows. It
 passes only when every page has no console error, enough contrast in both themes
 at 1280 and 390 pixels, and no option name of the schema in the text. It keeps
 its screenshots outside the repository (`--out DIR`): copy the ones that changed
-into `docs/img` and commit them. Nothing else runs it on a tag. See [CONTRIBUTING.md](CONTRIBUTING.md#the-web-interface).
+into `docs/img` and commit them. Nothing runs it on a tag. See [CONTRIBUTING.md](CONTRIBUTING.md#the-web-interface).
 
 When you tag 3.0.0, change the README's "An actual GUI. Coming soon." to say the
 interface is there, in the same commit that you tag. Until then the README says
@@ -25,7 +37,10 @@ it is coming soon.
 ## What a tag does
 
 1. The `release` workflow checks that the tag is a version (`v3.1`,
-   `v3.1-rc.1`) and that the tagged commit is on `main`.
+   `v3.1-rc.1`), that the tagged commit is on `main`, and that `ci` succeeded for
+   that commit on `main`. It waits up to an hour for a `ci` that is still running.
+   It also scans the commit with `govulncheck`. If one of these fails, nothing is
+   built.
 2. GoReleaser builds the binaries, `SHA256SUMS` and the release notes. Nothing
    is published yet. The notes list the commits since the newest stable tag
    before this one (before the first, since upstream's v2.0.3), so a release
@@ -87,10 +102,20 @@ It does not cover releases published before it was turned on.
    ```
 
 3. In **Actions**, open the `release` run and approve the `release`
-   environment, both times.
+   environment once. This makes the draft and nothing else.
 4. Open the draft under **Releases**. Edit the notes. Attach anything else the
-   release needs now: a published release takes no more files.
-5. Check the files (below), then publish the draft.
+   release needs now: a published release takes no more files. Check the files as
+   in step 5 of [the candidate's list](#testing-with-a-release-candidate).
+5. Only when the files are good, approve the `release` environment again. This
+   pushes the image, which is public at once, and moves `latest` to it.
+6. Check the image as in step 6 of that list. `latest` must now have the same
+   digest as the version. The first time, the package must be made public, or
+   nobody else can pull it.
+7. Publish the draft.
+
+If the workflow stopped because `ci` failed, and the commit is not at fault, run
+`ci` for it again. When it is green, choose **Re-run failed jobs** in the
+`release` run: the tag stays good.
 
 ## After 3.0.0 is published
 
@@ -118,9 +143,10 @@ was pushed.
 
 ## Testing with a release candidate
 
-Do this once before v3.0.0, and after any change to the release workflow.
+Do this before v3.0.0, and after any change to the release workflow or the
+image. Both have changed since `v3.0.0-rc.3`, so v3.0.0 needs one more.
 
-1. Check that `ci` is green on the head of `main`.
+1. Do what [Before you tag](#before-you-tag) says for the head of `main`.
 2. Push the tag:
 
    ```bash
@@ -157,7 +183,9 @@ Do this once before v3.0.0, and after any change to the release workflow.
    It should list the three platforms, and `latest` should not exist or should
    be unchanged.
 7. Run it with a copy of a real setup: a folder holding `config.yaml`, owned by
-   user 10001, mounted at `/data` (see [UPGRADING.md](UPGRADING.md)).
+   user 10001, mounted at `/data` (see [UPGRADING.md](UPGRADING.md)). Do it on a
+   Raspberry Pi too, and open the interface there: `ci` starts only the
+   `linux/amd64` image.
 8. On Windows, install the service as [docs/windows.md](windows.md) says
    with the downloaded `.exe`, then stop it and read the log.
 9. Delete the draft, or publish it as a prerelease. Either way the next try is
