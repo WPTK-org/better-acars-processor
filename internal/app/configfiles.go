@@ -60,6 +60,9 @@ type configFiles struct {
 	// stamp is what the draft file was when the program last read or wrote it, to
 	// see that it was changed from outside.
 	stamp fileStamp
+	// changed is that load found another draft than was known, and no page has
+	// been told yet.
+	changed bool
 	// view is the last view built of the draft, for the key viewKey.
 	view    *DraftView
 	viewKey string
@@ -121,15 +124,16 @@ func (f *configFiles) draftState() string {
 // program does not read is left alone: it is not written over, and ops are
 // refused until it is removed. A draft that is the running config, comments
 // included, is not a draft; its file is removed by the next write, not here.
-// It reports whether what is known of the draft is not what it was.
-func (h *Host) load(running []byte, gen uint64) (changed bool) {
+// When what is known of the draft is not what it was, f.changed keeps that for
+// noticeDraft, whichever route looked first.
+func (h *Host) load(running []byte, gen uint64) {
 	f := &h.files
 	if f.loaded && f.gen == gen && stampOf(h.draftPath()) == f.stamp {
-		return false
+		return
 	}
 	// What is read for the first time is not a change: the page asks for it.
 	first, was := !f.loaded, f.draftState()
-	defer func() { changed = !first && f.draftState() != was }()
+	defer func() { f.changed = f.changed || !first && f.draftState() != was }()
 	f.loaded, f.gen, f.data, f.table = true, gen, nil, nil
 	f.refuse("", false)
 	path := h.draftPath()
@@ -164,7 +168,6 @@ func (h *Host) load(running []byte, gen uint64) (changed bool) {
 	if info, err := file.Stat(); err == nil {
 		f.savedAt = info.ModTime()
 	}
-	return false
 }
 
 // ViewYAML is the YAML of each step of a config.
@@ -242,12 +245,13 @@ func (h *Host) currentDraft() *DraftView {
 // draft event if what is known of it changed. The caller holds f.mu.
 func (h *Host) noticeDraft() *DraftView {
 	running, _, gen := h.runningConfig()
-	changed := h.load(running, gen)
+	h.load(running, gen)
 	var view *DraftView
 	if h.files.data != nil {
 		view = h.draftView(running, gen)
 	}
-	if changed {
+	if h.files.changed {
+		h.files.changed = false
 		h.publishDraft(view)
 	}
 	return view

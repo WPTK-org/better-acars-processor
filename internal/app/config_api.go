@@ -213,7 +213,7 @@ func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
 			h.writeFailed(w, "the draft cannot be removed", err)
 			return
 		}
-		f.data, f.table, f.stamp = nil, nil, fileStamp{}
+		f.data, f.table, f.stamp, f.changed = nil, nil, fileStamp{}, false
 		if had {
 			h.publishDraft(nil)
 		}
@@ -224,7 +224,7 @@ func (h *Host) serveDraftOps(w http.ResponseWriter, r *http.Request) {
 		h.writeFailed(w, "the draft cannot be written", err)
 		return
 	}
-	f.data, f.table, f.savedAt, f.stamp = edit.Data, edit.Table, timeNow(), stampOf(h.draftPath())
+	f.data, f.table, f.savedAt, f.stamp, f.changed = edit.Data, edit.Table, timeNow(), stampOf(h.draftPath()), false
 	view := h.draftView(running, gen)
 	h.publishDraft(view)
 	authReply(w, http.StatusOK, map[string]any{"draft": view})
@@ -313,7 +313,7 @@ func (h *Host) serveDraftDelete(w http.ResponseWriter, r *http.Request) {
 		h.writeFailed(w, "the draft cannot be removed", err)
 		return
 	}
-	f.loaded, f.data, f.table, f.stamp = false, nil, nil, fileStamp{}
+	f.loaded, f.data, f.table, f.stamp, f.changed = false, nil, nil, fileStamp{}, false
 	h.publishDraft(nil)
 	authReply(w, http.StatusNoContent, nil)
 }

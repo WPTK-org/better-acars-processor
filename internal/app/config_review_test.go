@@ -223,6 +223,28 @@ func TestFolderWarningIsLookedAtAgain(t *testing.T) {
 	}
 }
 
+// The change is announced whichever route saw it first: one that has no use for
+// the news must not lose it.
+func TestDraftChangedOnDiskIsAnnouncedAfterAnotherRoute(t *testing.T) {
+	for _, first := range []string{"GET /api/replay", "POST /api/draft/check"} {
+		t.Run(first, func(t *testing.T) {
+			d := newDraftEnv(t, applyConfig)
+			t.Cleanup(d.e.host.Close)
+			d.ok(setDebug)
+			edited := strings.Replace(d.draftText(), "TEST-1", "TEST-222", 1)
+			if err := os.WriteFile(d.file(), []byte(edited), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			method, path, _ := strings.Cut(first, " ")
+			wantStatus(t, d.do(method, path, "{}"), http.StatusOK)
+			// The preview is made again for each draft that is announced.
+			if p, ok := d.e.host.Status().Preview.(*app.PreviewStatus); !ok || p.DraftRev != revText(edited) {
+				t.Errorf("the preview is of %+v, the file is %s", p, revText(edited))
+			}
+		})
+	}
+}
+
 // A draft file that is changed or removed from outside is noticed by the next GET
 // and by the status, and the pages are told.
 func TestDraftChangedOnDiskIsNoticed(t *testing.T) {
