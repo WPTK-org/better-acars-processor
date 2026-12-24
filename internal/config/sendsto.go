@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -109,6 +110,9 @@ type sentSecret struct {
 type sentObject struct {
 	dest    map[string]string
 	secrets []sentSecret
+	// item is set for one in a list other than Steps: its name is its place in the
+	// list, so in another version of the list the name can be another object's.
+	item bool
 }
 
 // sameDest tells whether two objects send to the same place.
@@ -218,7 +222,8 @@ func sendObjects(root *yaml.Node, stepIDs []string) map[string]*sentObject {
 					// A struct inside an object that has a destination is part of that
 					// object: the key it holds goes with what its fields name too.
 					if m.sendsTo() && (!nested || cur == nil) {
-						cur, rel = &sentObject{dest: map[string]string{}}, ""
+						inList := slices.ContainsFunc(pos[min(2, len(pos)):], func(part any) bool { _, is := part.(int); return is })
+						cur, rel = &sentObject{dest: map[string]string{}, item: inList}, ""
 						out[name] = cur
 						break
 					}

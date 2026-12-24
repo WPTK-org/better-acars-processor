@@ -93,14 +93,14 @@ type editor struct {
 	// file had; kept is the secrets restored from the file for a marker.
 	fresh map[*yaml.Node]bool
 	kept  map[*yaml.Node]bool
-	// fromRunning is the scalars that were put back from the running config, with
-	// the op that did it. A secret among them goes with the running config's
-	// destination, not the draft's.
-	fromRunning map[*yaml.Node]int
+	// homes is where each secret there was before the request, and each copy of one,
+	// was sent: the objects of the draft and of the running config that held it.
+	homes map[*yaml.Node][]*sentObject
 	// before are the objects that have a destination, as the draft and the running
-	// config had them; moved is where each object's destination first changed.
+	// config had them; away is where a secret was first in an object that sends
+	// elsewhere than its homes.
 	before [2]map[string]*sentObject
-	moved  map[string]int
+	away   map[*yaml.Node]int
 	// guard is the references there were before the request.
 	guard *refGuard
 	// confirmed says the sender proved who they are for this request: references
@@ -134,7 +134,7 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 	// The text is worked on with plain line ends, and written with the file's own.
 	crlf := bytes.Contains(base, []byte("\r\n"))
 	text := string(bytes.ReplaceAll(base, []byte("\r\n"), []byte("\n")))
-	e := &editor{confirmed: confirmed, budget: treeBudget, fresh: map[*yaml.Node]bool{}, kept: map[*yaml.Node]bool{}, fromRunning: map[*yaml.Node]int{}, moved: map[string]int{}}
+	e := &editor{confirmed: confirmed, budget: treeBudget, fresh: map[*yaml.Node]bool{}, kept: map[*yaml.Node]bool{}, homes: map[*yaml.Node][]*sentObject{}, away: map[*yaml.Node]int{}}
 	own := ownFilesOf(dir)
 	e.conf = Confinement{Dir: dir, Held: heldValues(running), own: &own}
 	var err error
@@ -158,8 +158,17 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 	e.table = table.Clone()
 	orig := map[*yaml.Node]*yaml.Node{}
 	was := pristine(e.doc, orig)
-	e.before = [2]map[string]*sentObject{sendObjects(was, tableIDs(table)), sendObjects(runDoc, tableIDs(NewStepTable(len(runSteps))))}
-	e.startGuard(tableIDs(table), tableIDs(NewStepTable(len(runSteps))))
+	runIDs := tableIDs(NewStepTable(len(runSteps)))
+	e.before = [2]map[string]*sentObject{sendObjects(e.doc, tableIDs(table)), sendObjects(runDoc, runIDs)}
+	e.learnHomes(e.before[0], e.before[0])
+	e.learnHomes(e.before[1], e.before[1])
+	// An object of the draft can be sent back to where the running config has it.
+	e.learnHomes(e.before[0], e.before[1])
+	if e.run != nil {
+		run := sendObjects(e.run, runIDs)
+		e.learnHomes(run, run)
+	}
+	e.startGuard(tableIDs(table), runIDs)
 	for i, op := range ops {
 		e.index = i
 		if err := e.apply(op); err != nil {
@@ -227,29 +236,46 @@ func tableIDs(t *StepTable) []string {
 	return ids
 }
 
-// objectChanged tells whether o sends somewhere that neither the draft nor the
-// running config had it send to.
-func (e *editor) objectChanged(name string, o *sentObject) bool {
-	for _, before := range e.before {
-		if was, ok := before[name]; ok && sameDest(was, o) {
-			return false
+// learnHomes notes that the secrets of objects are sent where the objects of the
+// same name in homes send.
+func (e *editor) learnHomes(objects, homes map[string]*sentObject) {
+	for name, o := range objects {
+		home := homes[name]
+		if home == nil || home != o && o.item {
+			continue
+		}
+		for _, s := range o.secrets {
+			e.homes[s.node] = append(e.homes[s.node], home)
 		}
 	}
-	return e.before[0][name] != nil || e.before[1][name] != nil
 }
 
-// noteDestinations remembers the op at which an object's destination changed.
+// isAway tells whether the secret s of the object o, called name, would be sent
+// somewhere it was not sent before, by this object or, as in a list that was put in
+// another order, by the one it was in.
+func (e *editor) isAway(name string, o *sentObject, s sentSecret) bool {
+	if e.fresh[s.node] && !s.ref || e.confirmed && s.ref {
+		return false
+	}
+	if from, put := e.guard.placed[s.node]; put {
+		return !e.sameAsSource(name, o, from)
+	}
+	return !slices.ContainsFunc(e.homes[s.node], func(home *sentObject) bool { return sameDest(home, o) })
+}
+
+// noteDestinations remembers the op at which a secret was first away.
 func (e *editor) noteDestinations() {
 	for name, o := range sendObjects(e.doc, tableIDs(e.table)) {
-		if _, seen := e.moved[name]; !seen && e.objectChanged(name, o) {
-			e.moved[name] = e.index
+		for _, s := range o.secrets {
+			if _, seen := e.away[s.node]; !seen && e.isAway(name, o, s) {
+				e.away[s.node] = e.index
+			}
 		}
 	}
 }
 
-// checkDestinations refuses the request when an object sends somewhere new and
-// holds a secret that the request did not write, or holds a secret put back from
-// the running config and does not send where the running config does: the secret
+// checkDestinations refuses the request when an object holds a secret that the
+// request did not write and that was not sent where the object sends: the secret
 // is entered again. A reference is a secret here, in any setting, and is never
 // written by a request, so it is always entered again, as the value, unless the
 // request carries the right password (confirmed).
@@ -257,33 +283,12 @@ func (e *editor) checkDestinations() error {
 	var paths [][]any
 	index := -1
 	for name, o := range sendObjects(e.doc, tableIDs(e.table)) {
-		at, seen := e.moved[name]
-		moved := seen && e.objectChanged(name, o)
-		home := e.before[1][name]
 		for _, s := range o.secrets {
-			if e.confirmed && s.ref {
+			if !e.isAway(name, o, s) {
 				continue
 			}
-			if src, put := e.guard.placed[s.node]; put && !e.sameAsSource(name, o, src) {
-				if index < 0 || e.index < index {
-					index = e.index
-				}
-				paths = append(paths, s.path)
-				continue
-			}
-			if e.fresh[s.node] && !s.ref {
-				continue
-			}
-			when := at
-			from, restored := e.fromRunning[s.node]
-			switch {
-			case restored && (home == nil || !sameDest(home, o)):
-				when = from
-			case !moved:
-				continue
-			}
-			if index < 0 || when < index {
-				index = when
+			if at := e.away[s.node]; index < 0 || at < index {
+				index = at
 			}
 			paths = append(paths, s.path)
 		}
@@ -657,9 +662,6 @@ func (e *editor) copyNode(n *yaml.Node) (*yaml.Node, error) {
 	}
 	c := *n
 	c.Anchor = ""
-	if e.fresh[n] {
-		e.fresh[&c] = true
-	}
 	e.copied(n, &c)
 	c.Content = make([]*yaml.Node, len(n.Content))
 	for i, child := range n.Content {
@@ -1047,16 +1049,6 @@ func (e *editor) checkKept(val *yaml.Node, pl place, path []any, old *yaml.Node)
 	})
 }
 
-// markRunning notes that the scalars under n were put back from the running config.
-func (e *editor) markRunning(n *yaml.Node) {
-	if n.Kind == yaml.ScalarNode {
-		e.fromRunning[n] = e.index
-	}
-	for _, child := range n.Content {
-		e.markRunning(child)
-	}
-}
-
 // markFresh notes that the scalars under n were written by the client.
 func (e *editor) markFresh(n *yaml.Node) {
 	if n.Kind == yaml.ScalarNode && !e.kept[n] {
@@ -1086,9 +1078,6 @@ func (e *editor) restoreKept(n, old *yaml.Node, path []any) error {
 		n.HeadComment, n.LineComment, n.FootComment = comments.HeadComment, comments.LineComment, comments.FootComment
 		e.kept[n] = true
 		e.copied(old, n)
-		if at, ok := e.fromRunning[old]; ok {
-			e.fromRunning[n] = at
-		}
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			if err := e.restoreKept(n.Content[i+1], child(old, n.Content[i].Value), append(slicesClip(path), n.Content[i].Value)); err != nil {
@@ -1111,13 +1100,9 @@ func (e *editor) restoreKept(n, old *yaml.Node, path []any) error {
 
 // put makes val the node in the slot. A scalar over a scalar is changed where
 // it stands, so that its comments and the way it is written stay; one that is
-// not changed is left alone. written is false for a value that is not the
-// client's, as one put back from the running config.
-func (e *editor) put(at **yaml.Node, val *yaml.Node, written bool) {
+// not changed is left alone.
+func (e *editor) put(at **yaml.Node, val *yaml.Node) {
 	old := *at
-	if !written {
-		e.markRunning(val)
-	}
 	if old == nil {
 		*at = val
 		return
@@ -1126,19 +1111,10 @@ func (e *editor) put(at **yaml.Node, val *yaml.Node, written bool) {
 		if old.Value != val.Value || old.ShortTag() != val.ShortTag() {
 			old.Tag, old.Value, old.Style = val.Tag, val.Value, val.Style
 		}
-		switch {
-		case !written:
-			delete(e.fresh, old)
-			e.fromRunning[old] = e.index
-		case !e.kept[val]:
-			e.fresh[old] = true
-			delete(e.fromRunning, old)
-		default:
-			if from, ok := e.fromRunning[val]; ok {
-				e.fromRunning[old] = from
-			} else {
-				delete(e.fromRunning, old)
-			}
+		e.fresh[old] = e.fresh[val]
+		// One the client wrote has none, and the reference that was here may be back.
+		if homes := e.homes[val]; homes != nil {
+			e.homes[old] = homes
 		}
 		return
 	}
@@ -1176,7 +1152,7 @@ func (e *editor) set(op Op) error {
 	if err := e.checkWrite(val, path, *at); err != nil {
 		return err
 	}
-	e.put(at, val, true)
+	e.put(at, val)
 	return nil
 }
 
@@ -1327,7 +1303,7 @@ func (e *editor) revert(op Op) error {
 	if err != nil {
 		return err
 	}
-	e.put(at, val, false)
+	e.put(at, val)
 	return nil
 }
 
@@ -1602,7 +1578,7 @@ func (e *editor) setStepYAML(index int, text string) error {
 		return err
 	}
 	step.Anchor = ""
-	e.put(at, step, true)
+	e.put(at, step)
 	return nil
 }
 

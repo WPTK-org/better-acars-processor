@@ -209,8 +209,10 @@ func (e *editor) startGuard(draftIDs, runningIDs []string) {
 	e.guard = g
 }
 
-// copied notes that a copy of a node is as good as the node.
+// copied notes that a copy of a node is as good as the node: it is the client's, or
+// has the homes, as the node.
 func (e *editor) copied(from, to *yaml.Node) {
+	e.fresh[to], e.homes[to] = e.fresh[from], e.homes[from]
 	if e.guard == nil {
 		return
 	}
