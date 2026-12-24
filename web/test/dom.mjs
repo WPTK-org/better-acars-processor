@@ -113,6 +113,8 @@ class Element extends Target {
       has: (_, k) => this.#attrs.has(attrOfData(k)),
       deleteProperty: (_, k) => (this.#attrs.delete(attrOfData(k)), true),
     });
+    // Not listed: a comparison that fails prints what it compared, and through these that is the whole document.
+    for (const k of ["ownerDocument", "parentNode", "childNodes"]) Object.defineProperty(this, k, { enumerable: false });
   }
   get checked() {
     return this.#checked ?? this.hasAttribute("checked");
