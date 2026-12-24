@@ -1675,10 +1675,32 @@ def check_under_hands(h):
             for theme in ("light", "dark"):
                 page.emulate_media(color_scheme=theme)
                 h.shot(page, f"pipeline-yaml-kept-{theme}")
-            page.emulate_media(color_scheme="light")
+            # Windows' high contrast mode takes the colours of the page away: the choice of Form or YAML still shows.
+            page.emulate_media(color_scheme="light", forced_colors="active")
+            looks = page.evaluate("[...document.querySelectorAll('.ui-editor-head .seg label')].map((l) => getComputedStyle(l).backgroundColor)")
+            h.check(area, "in high contrast mode the chosen one of Form and YAML looks different", len(looks) == 2 and looks[0] != looks[1], looks)
+            page.emulate_media(color_scheme="light", forced_colors="none")
+            in_box = "document.activeElement === document.querySelector('.ui-yaml textarea')"
+            done = lambda: poll(lambda: link.count() == 0 and bar.get_by_role("button", name="Apply draft").is_enabled(), 5)
             page.get_by_role("button", name="Go back to the saved text").click()
             back = until(page, "document.querySelector('.ui-yaml textarea').value.includes('2050')", 5000)
-            h.check(area, "Go back to the saved text shows it, and Apply is on", back and poll(lambda: link.count() == 0 and bar.get_by_role("button", name="Apply draft").is_enabled(), 5), bar.inner_text())
+            h.check(area, "Go back to the saved text shows it with the cursor in its box, and Apply is on", back and done() and until(page, in_box, 5000), bar.inner_text())
+
+            # The same once more, and now the kept text is the one that is wanted: it is saved as it is, by the keyboard.
+            page.route("**/api/draft/ops", lambda route: route.abort("connectionrefused"))
+            text.fill(text.input_value().replace("2050", "2250"))
+            text.blur()
+            appears(again, 8000)
+            page.unroute("**/api/draft/ops")
+            page.get_by_role("radio", name="Form").check()
+            box.fill("2060")
+            box.blur()
+            passed = file_has(draft, "MinTextLength: 2060") and appears(link, 5000)
+            link.click()
+            page.get_by_role("button", name="Save this text").focus()
+            page.keyboard.press("Enter")
+            h.check(area, "Save this text puts the kept text in the draft, with the cursor in its box, and Apply is on", passed and file_has(draft, "MinTextLength: 2250") and done()
+                    and until(page, in_box, 5000) and page.get_by_role("button", name="Save this text").count() == 0, bar.inner_text())
             page.get_by_role("radio", name="Form").check()
             box.wait_for()
 

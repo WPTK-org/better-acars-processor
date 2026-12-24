@@ -232,3 +232,7 @@ dialog::backdrop { background: var(--scrim); }
 .table tr[aria-selected="true"] td:first-child, .table tr[aria-current="true"] td:first-child { box-shadow: inset 2px 0 0 var(--text); }
 [aria-current="true"].row, [aria-selected="true"].row { background: var(--select-tint); box-shadow: inset 2px 0 0 var(--text); }
 .seg label:has(input:checked) { box-shadow: inset 0 -2px 0 var(--text); background: var(--select-tint); }
+/* High contrast mode of Windows takes the colours and the shadow away: the choice has the system's own colours of a selection. */
+@media (forced-colors: active) {
+  .seg label:has(input:checked) { forced-color-adjust: none; background: Highlight; color: HighlightText; outline-color: CanvasText; }
+}

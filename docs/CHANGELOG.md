@@ -438,6 +438,8 @@ All notable changes to this project are recorded here. The format follows
   for messages kept in memory), and Post unredacted of a digest receiver is off while
   the receiver is not public, as in a step. The hints of `DropLabels`, `Tracks`,
   `MapURL`, the FAA registry and the password length say what the program does.
+- In the high contrast mode of Windows, a control with two or three choices shows
+  which one is chosen.
 - A received line could name its own database row, with an `id` in its JSON: it
   overwrote a saved message, or ended all saving. The program's own columns are no
   longer read from a line.
