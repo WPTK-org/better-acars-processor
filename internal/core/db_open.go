@@ -158,9 +158,10 @@ func SqliteDSN(path string) string {
 		return path
 	}
 	// busy_timeout goes first so the other pragmas wait for a locked file.
-	// _timefmt is the format v2.0.3 stored times in.
+	// Without the size limit the write-ahead log keeps the largest size it ever
+	// had, until the program stops. _timefmt is the format v2.0.3 stored times in.
 	query := url.Values{
-		"_pragma":  {"busy_timeout(10000)", "journal_mode(WAL)", "synchronous(NORMAL)"},
+		"_pragma":  {"busy_timeout(10000)", "journal_mode(WAL)", "synchronous(NORMAL)", "journal_size_limit(67108864)"},
 		"_timefmt": {"2006-01-02 15:04:05.999999999-07:00"},
 	}.Encode()
 	if strings.HasPrefix(path, "file:") {
