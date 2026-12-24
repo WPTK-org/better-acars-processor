@@ -412,11 +412,12 @@ export function boxOutcome({ text, saved, next, focused }) {
 
 /**
  * The name this page is open at, when saving `lines` would take it off the list of allowed names (the program refuses that,
- * and the page says so before it asks). "" when the list keeps it, or when it was never on the list (a name that is always allowed).
+ * and the page says so before it asks). "" when the list keeps it, when it was never on the list (a name that is always allowed),
+ * and for an address, which the program allows without the list. An IPv6 one has brackets here and none on the list, so it is never found there.
  */
 export function removesCurrentHost(view, lines, host) {
   const mine = String(host || "").toLowerCase();
-  if (!mine) return "";
+  if (!mine || /^\d+(\.\d+){3}$/.test(mine)) return "";
   const had = (view.allowedHosts || []).some((x) => String(x).toLowerCase() === mine);
   const keeps = lines.some((x) => String(x).toLowerCase() === mine) || (view.alwaysAllowed || []).some((x) => String(x).toLowerCase() === mine);
   return had && !keeps ? host : "";
