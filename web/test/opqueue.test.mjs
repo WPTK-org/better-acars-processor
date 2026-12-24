@@ -1445,6 +1445,7 @@ test("what 'Apply again' gives up is still named when the rest of it has gone ou
   assert.equal(await w.reapply(), false);
   assert.deepEqual(s.steps[0].file.Filter, { A: 5, B: 3 });
   assert.equal(w.failure.text, "Its place changed: B in step s1.");
+  assert.equal(await w.settle(), false, "it says so once");
   assert.equal(await w.settle(), true);
 });
 
@@ -1503,6 +1504,7 @@ test("the kept YAML of a step goes with the step, and with the running config it
   state.base = "b1";
   w.rebased();
   assert.match(w.failure.text, /setStepYAML of s2/);
+  assert.equal(await w.settle(), false, "it says so once");
   assert.equal(await w.settle(), true);
 });
 
@@ -2058,6 +2060,55 @@ test("a sentence about what was given up stays when a button that was pressed be
   w.edit([set(0, "A", "again")], { step: "s1" });
   assert.equal(await w.flush(), true);
   assert.equal(w.failure, null, "a change made after it takes it away");
+});
+
+test("'Apply again' pressed twice is one: nothing goes out beside the YAML that goes first", async () => {
+  const { s, over } = oneStep();
+  const { w } = rig(["s1"], [], over);
+  s.busy = busy();
+  w.edit([set(0, "A", 5)], { step: "s1" });
+  await w.flush();
+  await w.run([yamlOp(0, '{"A":1,"B":3}')], { step: "s1" });
+  s.busy = null;
+  const presses = [w.reapply(), w.reapply()];
+  assert.deepEqual(await Promise.all(presses), [true, true]);
+  assert.deepEqual(s.steps[0].file.Filter, { A: 5, B: 3 });
+  assert.equal(w.failure, null);
+  assert.equal(await w.settle(), true);
+});
+
+test("Apply that is pressed right after 'Apply again' waits for what that sends", async () => {
+  const { s, over } = oneStep();
+  const { gate, go } = held();
+  const api = async (rev, ops) => {
+    const answer = await over.api(rev, ops);
+    if (ops[0].path[3] === "A") await gate;
+    return answer;
+  };
+  const { w } = rig(["s1"], [], { ...over, api });
+  s.busy = busy();
+  w.edit([set(0, "A", 5)], { step: "s1" });
+  await w.flush();
+  s.busy = null;
+  w.reapply();
+  let good = null;
+  const settled = w.settle().then((ok) => (good = ok));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(good, null, "the change is on its way");
+  go();
+  await settled;
+  assert.equal(good, true);
+});
+
+test("Apply does not go on when the press itself gave something up; the next press does", async () => {
+  const { w, state } = rig(["s1"]);
+  // The box of a secret is left by the press: what was typed in it was typed for a draft the page does not have any more.
+  w.edit([{ op: "set", path: token(0), value: "typed" }], { step: "s1", draft: "older" });
+  assert.equal(w.failure.text, "Its place changed: Token in step s1.");
+  assert.equal(await w.settle(), false);
+  assert.equal(await w.settle(), true, "it was said");
+  w.edit([{ op: "set", path: token(0), value: "typed" }], { step: "s1", draft: state.rev });
+  assert.equal(await w.settle(), true);
 });
 
 test("a change that went on top of another tab's Apply does not bring a draft beside the old running config", async () => {

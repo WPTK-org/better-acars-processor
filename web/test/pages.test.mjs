@@ -1532,6 +1532,27 @@ for (const [name, tag, file, listOf] of [
   });
 }
 
+test("Settings: Apply does not go on when the press itself gave up what was typed; the next press does", async (t) => {
+  const p = program({ ACARSProcessorSettings: { ACARSHub: { Additional: [{ Port: 1 }, { Port: 2 }, { Port: 3 }] } }, Steps: [hasText] });
+  const page = await openPage(p, "settings");
+  t.after(page.close);
+  p.writeDraft((f) => (f.ACARSProcessorSettings.Timezone = "UTC"));
+  await settled();
+  const box = rowBoxes(page, "Port")[2];
+  type(box, "3x"); // not sent: it is not valid yet
+  p.writeDraft((f) => f.ACARSProcessorSettings.ACARSHub.Additional.shift());
+  await settled();
+  type(box, "33");
+  const applied = () => p.requests.filter((r) => r.path === "/api/apply").length;
+  p.next("/api/apply", () => ({ status: 409, body: { error: "busy", message: "Made up." } }));
+  await press(page, "Apply draft");
+  assert.match(notesOf(page), /has changed, so it was not saved: .*33/);
+  assert.equal(applied(), 0);
+  await press(page, "Apply draft");
+  assert.equal(applied(), 1);
+  assert.deepEqual(page.errors, []);
+});
+
 for (const name of ["Pipeline", "Settings"]) {
   test(name + ": that another tab changed the draft before Apply is still said once the page hears of that change", async (t) => {
     const p = program(place);

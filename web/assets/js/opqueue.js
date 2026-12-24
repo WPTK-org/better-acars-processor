@@ -201,6 +201,7 @@ export function createWriter(d) {
   let losses = 0; // how often something did not go into the draft (settle)
   let givenUp = []; // what the page still shows and is not to be: { op, step } of changes that were given up, and of rows that were typed over
   let flight = Promise.resolve(); // the last request: it is over when its answer is in
+  let again = null; // an "Apply again" that is not done
   // step id ("" for none) -> { step, entries, asks: Set(the entries that cannot go out without a secret), needed: [the
   // settings of those secrets, each as an entry] }: changes of that step only
   const holds = new Map();
@@ -891,11 +892,18 @@ export function createWriter(d) {
     while (busy > 0 || pending.length || flying.length) await flush();
   }
 
-  /** Sends what waits, and answers whether the draft has every change now: none was refused, none waits for a secret, and no YAML is kept beside it. */
+  /**
+   * Sends what waits, and answers whether the draft has every change now: none was refused, none waits for a secret, and no
+   * YAML is kept beside it. A sentence that nobody was stopped for yet counts once: what it names can have been given up by
+   * the very press that asks.
+   */
   async function settle() {
     const before = losses;
+    await again; // what it sends again is to be in the draft too
     await quiet();
-    return losses === before && !refused.length && !holds.size && !texts.size;
+    const unread = notes.filter((x) => !x.read);
+    for (const x of unread) x.read = true;
+    return losses === before && !unread.length && !refused.length && !holds.size && !texts.size;
   }
 
   /** The person took back the YAML of a step: what the draft has is what they want. */
@@ -904,8 +912,9 @@ export function createWriter(d) {
     changed();
   }
 
-  /** "Apply again": the refused ops go out on top of the draft the page has now. */
-  async function reapply() {
+  /** "Apply again": the refused ops go out on top of the draft the page has now. A second press while it runs is the same one. */
+  const reapply = () => (again ||= reapplyNow().finally(() => (again = null)));
+  async function reapplyNow() {
     notes = notes.filter((x) => x.waits); // they were read
     draw();
     changed();

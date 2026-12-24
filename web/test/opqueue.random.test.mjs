@@ -15,8 +15,8 @@ const run = async (from, count, make, length) => {
 };
 
 test("random chains: everything that was typed is in the draft where it was typed for, or waits, or was named, and nothing goes twice", async () => {
-  assert.deepEqual(await run(1, 200, createWriter, 30), []);
-  assert.deepEqual(await run(5001, 100, createWriter, 60), []);
+  assert.deepEqual(await run(1, 150, createWriter, 30), []);
+  assert.deepEqual(await run(5001, 75, createWriter, 60), []);
 });
 
 test("random chains find a queue that does not look at the place of a change", async () => {

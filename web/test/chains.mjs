@@ -4,7 +4,8 @@
 
 import { ApiError } from "../assets/js/api.js";
 import { applyOpIn } from "../assets/js/model.js";
-import { pathAfter } from "../assets/js/opqueue.js";
+import { newIds, pathAfter } from "../assets/js/opqueue.js";
+import { createNews, readPast, serialReads } from "../assets/js/serialreads.js";
 
 /** Numbers from a seed (mulberry32). */
 export function numbers(seed) {
@@ -66,17 +67,20 @@ export async function chain(seed, createWriter, length = 30, log = null) {
     Zones: [0, 1, 2].map(newRow),
     Providers: [0, 1].map(() => ({ _uid: uid(), URL: "https://" + uid(), Key: r.chance(0.5) ? { secret: "old" } : undefined })),
   });
-  const running = { rev: "run1", steps: [0, 1].map((i) => ({ id: "s" + (i + 1), _uid: uid(), file: part() })), file: part() };
-  let prog = structuredClone(running); // the draft, or the running config
+  let running = { rev: "run1", steps: [0, 1].map((i) => ({ id: "s" + (i + 1), _uid: uid(), file: part() })), file: part() };
+  let prog = { ...structuredClone(running), none: true }; // the draft; none: there is none, and it is the running config
   let revs = 0;
   let nextStep = 100; // no two runs of the program share a number (stepids.go)
   let mode = "";
   let answers = []; // answers that are held back
+  /** No two answers come at one moment: what the first one sets going is done before the next one is there. */
+  const soon = () => new Promise((go) => setImmediate(go));
+  let stream = []; // what the program told, and the page has not heard yet
   const fileOf = (state, step) => (step === null ? state.file : (state.steps[step] || {}).file);
 
   /** Applies the ops to a copy, as internal/config does, and checks that each lands where it was typed for. */
   function apply(ops) {
-    const next = structuredClone(prog);
+    const next = structuredClone({ ...prog, none: undefined });
     const before = new Map();
     const note = (state, into) => {
       for (const s of [null, ...state.steps.keys()]) for (const p of sendersOf(fileOf(state, s))) into.set((s === null ? "" : state.steps[s].id) + "|" + p.join("."), { s, p, url: at(fileOf(state, s), p).URL });
@@ -171,14 +175,16 @@ export async function chain(seed, createWriter, length = 30, log = null) {
     for (const op of ops) if (op._token) typed.get(op._token).reached = true;
     next.rev = "d" + ++revs;
     prog = next;
+    stream.push(prog);
     return {};
   }
 
   // ---------- The page ----------
 
   let have = null; // the draft the page has: with the uids, which the writer is not given
+  let ran = structuredClone(running); // the running config the page has
   let view = null;
-  let form = null; // what is on the screen: the draft the forms were drawn from, and what was typed since
+  let form = null; // what is on the screen: the draft and the running config the forms were drawn from, and what was typed since
   let owed = false; // the forms are to be drawn again, and a pressed pointer keeps them
   let timer = null;
   const take = (state) => {
@@ -190,6 +196,7 @@ export async function chain(seed, createWriter, length = 30, log = null) {
   function build() {
     return {
       rev: have.rev,
+      base: ran.rev,
       steps: have.steps.map((s) => ({ id: s.id, _uid: s._uid, file: partAfter(s.file, w.unsent(s.id), s.id) })),
       file: partAfter(have.file, w.unsent(null), null),
     };
@@ -199,6 +206,44 @@ export async function chain(seed, createWriter, length = 30, log = null) {
     form = build();
   };
   const redraw = () => (r.chance(0.15) ? (owed = true) : drawForms());
+  /** The same steps have other numbers now: what the page has for a step goes with it. */
+  function renumbered(before) {
+    const to = newIds(before, have.steps);
+    if (!to) return false;
+    w.renumber(to);
+    if (form) for (const s of form.steps) s.id = to(s.id);
+    return true;
+  }
+  let heard = 0; // how many drafts the page was told of
+  const readConfig = serialReads(async () => {
+    const early = structuredClone({ prog, running });
+    await soon();
+    if (r.chance(0.7)) return early;
+    await new Promise((go) => answers.push(go));
+    await soon();
+    return r.chance(0.5) ? early : structuredClone({ prog, running });
+  });
+  /** The page reads the config again, as pipeline.js does. */
+  async function load() {
+    const next = await readPast(async () => {
+      const answer = await readConfig();
+      await w.answered();
+      return answer;
+    }, () => heard);
+    const had = have;
+    const other = next.running.rev !== ran.rev;
+    ran = next.running;
+    take(next.prog);
+    if (log) log("  read " + have.rev + " on " + ran.rev);
+    let moved = false;
+    if (other) w.rebased();
+    else {
+      moved = had.rev === have.rev && renumbered(had.steps.map((s) => s.id));
+      w.prune();
+    }
+    if (other || moved || had.rev !== have.rev) redraw();
+  }
+  const news = createNews({ have: () => (have.none ? null : have), busy: () => w.working, load });
   const rowsOf = (f) => JSON.stringify([...f.steps, f].map((s) => LISTS.map((l) => ((s.file || {})[l] || []).map((x) => x._uid))));
 
   const asked = new Map(); // step -> the paths that are asked for
@@ -209,7 +254,7 @@ export async function chain(seed, createWriter, length = 30, log = null) {
       const how = mode;
       mode = "";
       const process = () => {
-        if (rev !== prog.rev) return { error: new ApiError(409, "rev", "changed", { draft: structuredClone(prog) }) };
+        if (rev !== prog.rev) return { error: new ApiError(409, "rev", "changed", { draft: prog.none ? null : structuredClone(prog) }) };
         if (how === "busy") return { error: new ApiError(409, "busy", "busy") };
         const index = r.below(ops.length);
         if (how === "bad" && !ops[index].path) typed.get(ops[index]._token || "none").told = true;
@@ -229,18 +274,23 @@ export async function chain(seed, createWriter, length = 30, log = null) {
         answer = early || process();
         if (r.chance(0.2)) answer = lost;
       } else answer = process();
+      await soon();
       if (log) log("  request " + ops.map((o) => o.op + (o.path ? " " + o.path.join(".") : "") + (o._token ? "=" + o._token : "")).join(", ") + " -> " + (answer.error ? answer.error.code : answer.draft.rev));
       if (answer.error) throw answer.error;
       return answer;
     },
     rev: () => have.rev,
-    base: () => running.rev,
+    base: () => ran.rev,
     describe: (op) => "<" + (op._token || op.op + "/" + (op._for || (op.value && op.value._uid) || "")) + ">",
     view: () => view,
     offline: () => mode === "offline",
     readonly: () => "",
-    onDraft: (draft) => take(draft),
-    reload: async () => take(prog),
+    onDraft: (draft, ops, order) => {
+      heard++;
+      take(draft || { ...ran, none: true });
+      if (order) renumbered(order);
+    },
+    reload: () => load(),
     onWritten: (ops, rev) => {
       if (ops.some((o) => /Step|revert/.test(o.op))) redraw();
       else if (form && form.rev === rev) form.rev = have.rev;
@@ -250,7 +300,9 @@ export async function chain(seed, createWriter, length = 30, log = null) {
       redraw();
     },
     onChange: () => {
-      if (!w || !w.failure) return;
+      if (!w) return;
+      news.look();
+      if (!w.failure) return;
       if (log) log("    notice: " + w.failure.text);
       shownText += w.failure.text;
     },
@@ -279,19 +331,11 @@ export async function chain(seed, createWriter, length = 30, log = null) {
   drawForms();
 
   const turn = async () => {
-    for (let i = 0; i < 12; i++) await null;
-    await new Promise((go) => setImmediate(go));
+    for (let i = 0; i < 4; i++) await soon();
   };
 
   // ---------- What a person does ----------
 
-  let runs = 0; // what is typed as one action goes into the queue after what waits there
-  const run = async (ops, o) => {
-    runs++;
-    const went = await w.run(ops, o);
-    runs--;
-    return went;
-  };
   /** A part of the config that is on the screen: a step, or the settings that are in none. */
   const somewhere = () => {
     const i = r.below(form.steps.length + 1) - 1;
@@ -305,7 +349,7 @@ export async function chain(seed, createWriter, length = 30, log = null) {
     if (place.step === null) form.file = file;
     else place.form.file = file;
   };
-  const options = (place, more = {}) => ({ step: place.id, base: running.rev, draft: form.rev, ...more });
+  const options = (place, more = {}) => ({ step: place.id, base: form.base, draft: form.rev, ...more });
   /** What was typed for the same setting before, or for what is in it, is typed over. */
   const over = (hit) => {
     for (const x of typed.values()) if (x.hit && hit(x.hit)) x.over = true;
@@ -347,7 +391,7 @@ export async function chain(seed, createWriter, length = 30, log = null) {
     w.change([op], options(place, { field: { path } }));
   }
   async function yaml(place) {
-    const s = have.steps.find((x) => x.id === place.step);
+    const s = have.steps.find((x) => x.id === place.step && x._uid === place.uid);
     if (!s) return;
     const file = structuredClone(s.file);
     for (const p of sendersOf(file)) if (at(file, p).Key) at(file, p).Key = "!kept";
@@ -363,11 +407,11 @@ export async function chain(seed, createWriter, length = 30, log = null) {
     over((x) => x === place.uid + "|yaml");
     typed.get(t).hit = place.uid + "|yaml";
     if (log) log("yaml of " + place.step + " " + t + " " + JSON.stringify(shown(file)));
-    const ok = await run([{ op: "setStepYAML", index: place.path[1], yaml: JSON.stringify(file), _token: t, _step: place.uid }], { ...options(place), from: "the text" });
+    const ok = await w.run([{ op: "setStepYAML", index: place.path[1], yaml: JSON.stringify(file), _token: t, _step: place.uid }], { ...options(place), from: "the text" });
     if (ok) redraw();
   }
   async function revert(place, what) {
-    if (place.step && !running.steps.some((s) => s._uid === place.uid)) return; // an added step has nothing to go back to
+    if (place.step && !ran.steps.some((s) => s._uid === place.uid)) return; // an added step has nothing to go back to
     over((x) => x.startsWith(place.uid + "|" + what + "|") || (at(place.file, [what]) || []).some?.((y) => x.startsWith(place.uid + "|" + y._uid + "|")));
     if (log) log("revert " + place.step + " " + what);
     w.edit([{ op: "revert", path: [...place.path, what], _step: place.uid }], options(place, { immediate: true }));
@@ -379,22 +423,22 @@ export async function chain(seed, createWriter, length = 30, log = null) {
     if (what === 0 || place.step === null) {
       const t = token("step");
       if (log) log("insertStep " + t);
-      await run([{ op: "insertStep", index: have.steps.length, step: { _uid: t, A: "a" }, _token: t }], {});
+      await w.run([{ op: "insertStep", index: have.steps.length, step: { _uid: t, A: "a" }, _token: t }], {});
     } else if (what === 1) {
       const to = place.path[1] ? place.path[1] - 1 : 1;
       if (have.steps.length < 2) return;
       if (log) log("moveStep " + place.step);
-      await run([{ op: "moveStep", from: place.path[1], to, _step: place.uid }], { step: place.id });
+      await w.run([{ op: "moveStep", from: place.path[1], to, _step: place.uid }], { step: place.id, base: form.base });
     } else if (have.steps.length > 1) {
       if (log) log("deleteStep " + place.step);
-      if (!(await run([{ op: "deleteStep", index: place.path[1], _step: place.uid }], { step: place.id }))) return;
+      if (!(await w.run([{ op: "deleteStep", index: place.path[1], _step: place.uid }], { step: place.id, base: form.base }))) return;
       w.forget(place.step);
       redraw();
     }
   }
   /** Another tab writes the draft. */
   function elsewhere() {
-    const next = structuredClone(prog);
+    const next = structuredClone({ ...prog, none: undefined });
     const s = r.of([next, ...next.steps]);
     const what = r.below(8);
     const list = s.file[r.of(LISTS)] || [];
@@ -408,40 +452,63 @@ export async function chain(seed, createWriter, length = 30, log = null) {
     else s.file.B = uid();
     next.rev = "d" + ++revs;
     prog = next;
+    stream.push(prog);
     if (log) log("another tab " + what + " -> " + prog.rev);
-    if (r.chance(0.7)) event();
   }
-  /** The stream tells of the draft: the page takes it unless it is writing. */
-  function event() {
-    if (w.working || prog.rev === have.rev) return;
-    take(prog);
-    w.prune();
-    redraw();
+  /** Another tab puts the draft into force, or discards it. An Apply numbers the steps anew, and the config that runs then is the draft's file. */
+  function job() {
+    if (prog.none) return;
+    const what = r.of(["Apply", "Discard"]);
+    if (what === "Apply") {
+      running = structuredClone(prog);
+      running.steps.forEach((s, i) => (s.id = "s" + (i + 1)));
+    }
+    prog = { ...structuredClone(running), none: true };
+    stream.push(prog);
+    if (what === "Apply") stream.push(null);
+    if (log) log("another tab: " + what + " -> " + running.rev);
+    if (r.chance(0.5)) elsewhere();
+  }
+  /** The page hears the next thing the program told: a draft, or null when a job ended or everything is to be read again. */
+  function hear() {
+    if (!stream.length) return;
+    const draft = stream.shift();
+    if (log) log("  told of " + (draft ? (draft.none ? "no draft" : draft.rev) : "everything"));
+    if (!draft) {
+      if (r.chance(0.5)) load();
+      else news.everything();
+      return;
+    }
+    heard++;
+    news.draft(draft.none ? null : draft);
+  }
+  /** A press on the bar's Apply: it goes on only when the draft has everything and there is nothing the person was not told yet. */
+  let read = "";
+  async function press() {
+    const good = await w.settle();
+    const text = w.failure ? w.failure.text : "";
+    if (good && text && !read.includes(text)) say("Apply goes on beside a sentence nobody saw: " + text);
+    read = text;
   }
   /** The program is started again: the same draft, with other numbers for the added steps. */
   function restart() {
     for (const s of prog.steps) if (s.id[0] === "n") s.id = "n" + (nextStep += 1);
     nextStep += 1000;
     if (log) log("restart");
-    if (w.working || have.rev !== prog.rev || r.chance(0.3)) return; // the stream is not back yet
-    const ids = new Map(have.steps.map((s, i) => [s.id, prog.steps[i].id]));
-    take(prog);
-    w.renumber((id) => ids.get(id) || id);
-    w.prune();
-    redraw();
+    stream = [null];
   }
 
   /** What has to hold whenever nothing is on its way. */
   function holds(where) {
     for (const [t, x] of typed) if (shownText.includes("<" + t + ">")) x.told = true;
-    if (w.working || runs) return;
+    if (w.working) return;
     const waits = new Set([...w.refused, ...w.held].map((op) => op._token));
     for (const s of have.steps) {
       const y = w.yamlOf(s.id);
       if (y) for (const [t, x] of typed) if (x.hit === s._uid + "|yaml") waits.add(t);
     }
     for (const [t, x] of typed) if (!x.reached && !x.told && !x.over && !waits.has(t) && !x.lost && !(x.hit && takenOut.has(x.hit.split("|")[0]))) say((x.lost = t) + " is lost without a word" + where);
-    if (!owed && form && form.rev === have.rev && rowsOf(form) !== rowsOf(build())) say("the page shows other rows than the draft and what waits" + where);
+    if (!owed && form && form.rev === have.rev && form.base === ran.rev && rowsOf(form) !== rowsOf(build())) say("the page shows other rows than the draft and what waits" + where);
   }
 
   for (let i = 0; i < length && !wrong.length; i++) {
@@ -466,7 +533,9 @@ export async function chain(seed, createWriter, length = 30, log = null) {
     if (k >= 63 && k < 70) {
       if (log) log("Apply again");
       w.reapply();
-    } else if (k >= 70 && k < 78) elsewhere();
+      if (r.chance(0.4)) w.reapply();
+    } else if (k >= 70 && k < 76) elsewhere();
+    else if (k >= 76 && k < 78) job();
     else if (k >= 78 && k < 80) restart();
     else if (k >= 80 && k < 90) {
       mode = r.of(["busy", "bad", "lost", "unheard", "late", "late", "offline"]);
@@ -475,6 +544,11 @@ export async function chain(seed, createWriter, length = 30, log = null) {
       const go = answers.shift();
       if (go) go();
     } else if (k >= 94 && mode === "offline") mode = "";
+    while (stream.length && r.chance(0.4)) hear();
+    if (r.chance(0.05)) {
+      press();
+      await soon();
+    }
     // A secret that is asked for is entered now and then.
     if (r.chance(0.2)) enterAsked();
     if (r.chance(0.5) && timer) timer();
@@ -508,10 +582,11 @@ export async function chain(seed, createWriter, length = 30, log = null) {
   mode = "";
   for (let i = 0; i < 40 && !wrong.length; i++) {
     for (const go of answers.splice(0)) go();
+    while (stream.length) hear();
     if (timer) timer();
     await turn();
     if (owed || !form) drawForms();
-    if (w.working || runs) continue;
+    if (w.working || readConfig.busy() || stream.length) continue;
     holds(" (end)");
     for (const s of have.steps) if ((w.yamlOf(s.id) || {}).waits) {
       for (const x of typed.values()) if (x.hit === s._uid + "|yaml") x.over = true;
@@ -523,7 +598,8 @@ export async function chain(seed, createWriter, length = 30, log = null) {
       w.reapply();
     } else break;
   }
+  if (!wrong.length && (have.rev !== prog.rev || !have.none !== !prog.none || ran.rev !== running.rev)) say("the page has " + have.rev + " on " + ran.rev + " at the end, the program " + prog.rev + " on " + running.rev);
   const left = { working: w.working, refused: w.refused.length, holding: w.holding, yaml: have.steps.filter((s) => w.yamlOf(s.id)).length };
-  if (!wrong.length && (Object.values(left).some(Boolean) || !(await w.settle()))) say("something still waits at the end: Apply stays off " + JSON.stringify(left));
+  if (!wrong.length && (Object.values(left).some(Boolean) || !((await w.settle()) || (await w.settle())))) say("something still waits at the end: Apply stays off " + JSON.stringify(left));
   return wrong;
 }
