@@ -1,1 +1,1 @@
-{"timestamp":1760000001,"station_id":"TEST-STATION","channel":2,"freq":131.725,"level":-30,"error":2,"mode":"2","label":"_d","block_id":"4","ack":"A","tail":"N00002","msgno":"M02A","text":""}
+{"timestamp":1760000001,"station_id":"TEST-STATION","channel":2,"freq":131.725,"level":-30,"error":2,"mode":"2","label":"_d","block_id":"4","ack":"A","tail":"N00002"}
