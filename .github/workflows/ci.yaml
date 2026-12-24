@@ -6,10 +6,12 @@ on:
   push:
     branches: [main]
 
-# Cancel superseded pull request runs only. Merge queue and main runs finish,
-# so the cache on main stays warm and a queued merge is never dropped.
+# Cancel superseded pull request runs only. Each commit pushed to main and each
+# entry of the merge queue has a group of its own, because GitHub drops a waiting
+# run when a newer one joins its group. The release workflow needs the run of the
+# commit that was tagged.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event_name == 'push' && github.sha || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}

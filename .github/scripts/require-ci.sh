@@ -9,10 +9,13 @@ set -euo pipefail
 
 commit="$1"
 while true; do
-  run="$(gh api --method GET "repos/$GH_REPO/actions/workflows/ci.yaml/runs" \
+  if run="$(gh api --method GET "repos/$GH_REPO/actions/workflows/ci.yaml/runs" \
     -f branch=main -f event=push -f head_sha="$commit" \
-    --jq '.workflow_runs[0] // empty | "\(.status) \(.conclusion) \(.html_url)"')"
-  read -r status conclusion url <<< "${run:-missing}"
+    --jq '.workflow_runs[0] // empty | "\(.status) \(.conclusion) \(.html_url)"')"; then
+    read -r status conclusion url <<< "${run:-missing}"
+  else # gh has said why; the next question may be answered
+    status="not known (GitHub did not answer the question)"
+  fi
   case "$status" in
     completed)
       if [ "$conclusion" = success ]; then
