@@ -303,7 +303,7 @@ func CheckSettings(s core.ACARSProcessorSettings) (errs error) {
 		name       string
 		value, max int
 	}{
-		{"MessageQueueSize", s.MessageQueueSize, math.MaxInt32},
+		{"MessageQueueSize", s.MessageQueueSize, 1_000_000},
 		{"Database.RetentionDays", s.Database.RetentionDays, math.MaxInt32},
 		{"Recording.KeepMegabytes", s.Recording.KeepMegabytes, 2000},
 		{"ProfilingPort", s.ProfilingPort, 65535}, //nolint:staticcheck // the deprecated key is still range-checked
@@ -311,7 +311,7 @@ func CheckSettings(s core.ACARSProcessorSettings) (errs error) {
 		{"LLM.DailyRequestLimit", s.LLM.DailyRequestLimit, math.MaxInt32},
 		{"LLM.DailyTokenLimit", s.LLM.DailyTokenLimit, math.MaxInt32},
 		{"ACARSHub.Intake.WaitForLongestSeconds", s.ACARSHub.Intake.WaitForLongestSeconds, 60},
-		{"ACARSHub.MaxConcurrentRequests", s.ACARSHub.MaxConcurrentRequests, math.MaxInt32},
+		{"ACARSHub.MaxConcurrentRequests", s.ACARSHub.MaxConcurrentRequests, 1000},
 		{"ACARSHub.ACARS.Port", s.ACARSHub.ACARS.Port, 65535},
 		{"ACARSHub.VDLM2.Port", s.ACARSHub.VDLM2.Port, 65535},
 	} {

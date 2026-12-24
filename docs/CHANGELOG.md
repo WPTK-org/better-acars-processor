@@ -200,6 +200,8 @@ All notable changes to this project are recorded here. The format follows
   [UPGRADING.md](UPGRADING.md).
 - `schema.json` states the limit of `PreviousMessageSimilarity.Similarity`:
   above 0, at most 1.
+- `MessageQueueSize` is at most 1,000,000 and `ACARSHub.MaxConcurrentRequests` at
+  most 1,000. A larger number is an error now, in the check and in `schema.json`.
 - `schema.json` gives `Host` and `Port` of the ACARS and VDLM2 connections as
   `examples`, not as `default`. No config changes its meaning: a source that is
   not set was never turned on by them. See [UPGRADING.md](UPGRADING.md).

@@ -14,6 +14,8 @@ func TestBadValues(t *testing.T) {
 		"ACARSProcessorSettings: {LogLevel: loud}":                                                 "LogLevel",
 		"ACARSProcessorSettings: {Database: {Type: postgres}}":                                     `unknown database type "postgres"`,
 		"ACARSProcessorSettings: {Database: {Enabled: true, Type: mariadb}}":                       "connection string",
+		"ACARSProcessorSettings: {MessageQueueSize: 1000001}":                                      "MessageQueueSize: 1000001 is not from 0 to 1000000",
+		"ACARSProcessorSettings: {ACARSHub: {MaxConcurrentRequests: 1001}}":                        "ACARSHub.MaxConcurrentRequests: 1001 is not from 0 to 1000",
 		"ACARSProcessorSettings: {ProfilingPort: 70000}":                                           "ProfilingPort",
 		"ACARSProcessorSettings: {ACARSHub: {ACARS: {Host: a, Port: -1}}}":                         "ACARS.Port",
 		"Steps: [{Send: {Webhook: {URL: not-a-url-SECRET}}}]":                                      "step 1: Webhook: URL",
@@ -74,5 +76,13 @@ func TestWrongTypeIsReportedWithTheRest(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("%v: lacks %q", err, want)
 		}
+	}
+}
+
+// The largest sizes that are taken.
+func TestLargestSizes(t *testing.T) {
+	c, _, err := load(t, "ACARSProcessorSettings: {MessageQueueSize: 1000000, ACARSHub: {MaxConcurrentRequests: 1000}}\n")
+	if s := c.ACARSProcessorSettings; err != nil || s.MessageQueueSize != 1_000_000 || s.ACARSHub.MaxConcurrentRequests != 1000 {
+		t.Errorf("sizes %d and %d, error %v", s.MessageQueueSize, s.ACARSHub.MaxConcurrentRequests, err)
 	}
 }

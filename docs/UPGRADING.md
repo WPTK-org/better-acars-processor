@@ -491,7 +491,9 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
 
 #### Queue
 
-- `MessageQueueSize` unset or 0 means 1000.
+- `MessageQueueSize` unset or 0 means 1000. It is at most 1,000,000, and
+  `ACARSHub.MaxConcurrentRequests` at most 1,000. A larger number, which could
+  use up the memory before the first message, stops the program with an error.
 - When the queue is full, saved messages wait for room; without a database they
   are dropped and counted in the log. Standard input (`-i`) instead stops
   reading until there is room.
