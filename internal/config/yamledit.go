@@ -873,6 +873,24 @@ func (e *editor) slot(path []any, create bool) (**yaml.Node, error) {
 	return at, nil
 }
 
+// fileText is a text of a page as the file has it. The loader reads two $ in a row
+// as one, and a page holds what the program is given, so each two are written as
+// four. A text with a ${ in it is the file's own already.
+func fileText(value string) string {
+	if strings.Contains(value, "${") {
+		return value
+	}
+	return strings.ReplaceAll(value, "$$", "$$$$")
+}
+
+// shownText is a text of the file as a page has it: fileText the other way.
+func shownText(inFile string) string {
+	if strings.Contains(inFile, "${") {
+		return inFile
+	}
+	return strings.ReplaceAll(inFile, "$$", "$")
+}
+
 // jsonNode makes the YAML node of a JSON value. {"$secret":"set"} is the
 // kept marker.
 func jsonNode(v any) (*yaml.Node, error) {
@@ -900,6 +918,7 @@ func jsonNode(v any) (*yaml.Node, error) {
 		}
 		return n, nil
 	case string:
+		v = fileText(v)
 		// The library's own way to make a node writes the text and reads it back, which
 		// loses the empty lines it starts with. A line end that is not \n is one too.
 		if strings.ContainsAny(v, "\n\r\u0085\u2028\u2029") {

@@ -272,6 +272,11 @@ since nobody is there to be asked.
 is read. Quote it (`"${NAME}"`): without quotes, a value that holds `: ` or ` #`
 is not read as one text.
 
+A `$` on its own is text, but two in a row are read as one: write the password
+`a$$b` as `a$$$$b` in the file, and `$${` for a `${` that is text. The boxes of
+the interface take a value as it is and do this for you. A step edited as YAML is
+the file's own text.
+
 A secret setting, such as a receiver's `APIKey`, `AccessToken`, `BotToken`,
 `Password`, Discord `URL` or header `Value`, can also be `file:PATH`, which reads
 the value from that file. A relative path starts at the config file's folder. A

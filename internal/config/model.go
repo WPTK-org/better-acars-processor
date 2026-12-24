@@ -379,7 +379,7 @@ func jsonOf(n, unmasked *yaml.Node, marks map[*yaml.Node]bool) any {
 		case n.ShortTag() == "!!null":
 			return nil
 		case n.ShortTag() == "!!str":
-			return n.Value
+			return shownText(n.Value)
 		case n.Decode(&value) != nil:
 			return n.Value
 		}
