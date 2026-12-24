@@ -158,5 +158,8 @@ func TestKillSwitchSkipIsNotRunAgain(t *testing.T) {
 		if !strings.Contains(logs.String(), "will not be tried again") {
 			t.Errorf("%s: no warning: %s", name, logs.String())
 		}
+		if n := len(f.All()); n != 0 {
+			t.Errorf("%s: %d requests reached Discord", name, n)
+		}
 	}
 }
