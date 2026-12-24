@@ -36,9 +36,49 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Scan for known vulnerabilities
+        run: bash .github/scripts/govulncheck.sh
+
+  browser:
+    name: browser check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+      # Playwright brings the browser that belongs to its version.
+      - name: Install Playwright
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
-          govulncheck ./...
+          python3 -m pip install playwright==1.66.1
+          python3 -m playwright install --with-deps chromium
+      # Each message sent asks this site for a photo. No check may reach it.
+      - name: Keep photo lookups on this machine
+        run: echo '127.0.0.1 api.planespotters.net' | sudo tee -a /etc/hosts
+      # llm and offline are left out: three of their checks do not hold on Linux
+      # yet. They are run by hand (docs/RELEASING.md).
+      - name: Check the pages
+        run: |
+          python3 scripts/gui-check/check.py --out "$RUNNER_TEMP/gui-check" \
+            --only login --only api --only pipeline --only apply --only replay \
+            --only messages --only settings --only password --only refused
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: gui-check
+          path: ${{ runner.temp }}/gui-check
+          retention-days: 14
+      # The programs the check starts read made-up configs and messages only.
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ failure() }}
+        with:
+          name: gui-check-logs
+          path: /tmp/bap-gui-check-*/**/*.log
+          retention-days: 14
 
   upstream:
     name: upstream watcher
