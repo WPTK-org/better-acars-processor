@@ -81,9 +81,10 @@ func buildProgram(t *testing.T) string {
 // and gives -1. env is added to the environment.
 func runToEnd(t *testing.T, dir string, env []string, args ...string) (code int, out string) {
 	t.Helper()
+	program := buildProgram(t) // before the clock starts: on a busy machine this alone can take 30 s
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, buildProgram(t), args...)
+	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
 	printed, err := cmd.CombinedOutput()
