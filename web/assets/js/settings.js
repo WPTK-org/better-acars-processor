@@ -279,6 +279,17 @@ function drawBanner() {
   ui.banner.replaceChildren(...nodes);
 }
 
+let warningsKey = "";
+/** What the program warns of about itself (its folder, its config): news of every status, drawn when it changes. */
+function drawWarnings() {
+  const s = status();
+  const lines = (s && s.warnings) || [];
+  const key = JSON.stringify(lines);
+  if (key === warningsKey) return;
+  warningsKey = key;
+  ui.warnings.replaceChildren(...(lines.length ? [notice({ text: h("div", null, h("p", { class: "label" }, W().warnings), lines.map((l) => h("p", null, l))) })] : []));
+}
+
 let notesKey = "";
 function drawNotes() {
   if (!ui) return;
@@ -308,6 +319,7 @@ function drawStatusLines() {
   );
   // Nothing is written while the program does not answer: the boxes stay as typed, and are off.
   ui.fields.disabled = offline();
+  drawWarnings();
   // What each source is doing is news of every status, not of the last read of the config.
   const s = status();
   if (s) refreshSources(ui.fields, s.sources, { offline: offline(), lastKnown: W().sources.lastKnown });
@@ -474,13 +486,15 @@ function build() {
   const host = h("div", { class: "s-host" });
   const banner = h("div", { class: "p-banner" });
   const notes = h("div", { class: "p-notes", "aria-live": "polite" });
+  const warnings = h("div", { class: "s-warnings" });
   const state = h("div", { class: "s-state" });
   const fields = h("fieldset", { class: "ui-fs s-fields" }, h("legend", { class: "visually-hidden" }, w.legend));
-  host.append(sections, banner, notes, state, fields);
+  host.append(sections, warnings, banner, notes, state, fields);
   root.removeAttribute("aria-busy");
   root.replaceChildren(h("div", { class: "s-layout" }, nav, host));
   notesKey = "";
-  ui = { nav, sections, sectionList, host, banner, notes, state, fields, groups: [], links: [], body: null, access: null };
+  warningsKey = "";
+  ui = { nav, sections, sectionList, host, warnings, banner, notes, state, fields, groups: [], links: [], body: null, access: null };
   host.addEventListener("bap:ops", onOps);
   host.addEventListener("bap:invalid", onInvalid);
   host.addEventListener("bap:revert", onRevert);

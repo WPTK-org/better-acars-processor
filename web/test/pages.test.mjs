@@ -402,3 +402,17 @@ test("Replay: coming back to the tab does not draw the result again when nothing
   assert.equal(page.content.querySelector(".r-bystep"), table);
   assert.deepEqual(page.errors, []);
 });
+
+test("Settings: what the program warns of stands on the page while it is so", async (t) => {
+  const p = program(place, { warnings: ["Made up: the config folder can be read by other users of this machine"] });
+  const page = await openPage(p, "settings");
+  t.after(page.close);
+  const notice = () => page.content.querySelector(".s-warnings .notice");
+  assert.match(flat(notice()), new RegExp(labels.settings.warnings + ".*Made up: the config folder can be read by other users"));
+  const drawn = notice();
+  p.send("status", { ...p.status, now: "2026-12-23T12:00:05Z" });
+  assert.equal(notice(), drawn, "the same news is not drawn again");
+  p.send("status", { ...p.status, warnings: [] });
+  assert.equal(notice(), null);
+  assert.deepEqual(page.errors, []);
+});

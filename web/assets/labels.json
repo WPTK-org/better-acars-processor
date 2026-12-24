@@ -2183,6 +2183,7 @@
       "announceDraft": "Draft time zone {zone}. It takes effect at Apply.",
       "announceBack": "Time zone back to the running one."
     },
+    "warnings": "Warnings from the program",
     "loadFailed": {
       "title": "The settings could not be read",
       "action": "Try again"
