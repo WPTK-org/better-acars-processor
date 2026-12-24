@@ -16,6 +16,10 @@ All notable changes to this project are recorded here. The format follows
   (`AirframesAnnotator.Instruction`), when Airframes heard it. It is never sent
   to a `Public` receiver.
 - `ReferenceDataDirectory`, where downloaded reference data is kept.
+- The licence texts of the Go modules in the program are in
+  [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt). They come with each
+  release, and in the image under `/usr/share/licenses/better-acars-processor/`
+  with the program's own `LICENSE`.
 - `ACARSProcessor.ImageCredit` names the photographer of the photo a message
   gets, and a Discord embed that shows the photo says so below it. If your
   template shows the photo, show this field with it.
@@ -198,10 +202,6 @@ All notable changes to this project are recorded here. The format follows
   `__Host-bap_session_<port>` over HTTPS), so two programs on one machine,
   opened on two ports in one browser, do not sign each other out. See
   [UPGRADING.md](UPGRADING.md).
-- The licence texts of the Go modules in the program are in
-  [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt). They come with each
-  release, and in the image under `/usr/share/licenses/better-acars-processor/`
-  with the program's own `LICENSE`.
 
 ### Changed
 
@@ -264,6 +264,9 @@ All notable changes to this project are recorded here. The format follows
 - A plain (`Embed: false`) Discord message over 2,000 characters lost its later
   fields. It is still one post, cut as before, with the whole text attached as
   `message.txt`.
+- `LICENSE` had small slips in it, a lower case "you" where a sentence starts. It
+  is the standard text of the GNU General Public License again. The terms are the
+  same.
 - Mastodon: anything starting `http://` was counted as 23 characters, so a long
   string that is not a link could make a post too long to be taken. Only what
   Mastodon takes for a link counts as 23 now.
@@ -512,9 +515,6 @@ All notable changes to this project are recorded here. The format follows
   The map now goes by the same position as `Geofence` and the tracks.
 - `TranslatedText` still gave an outside air temperature that cannot be, and the
   fields had no limit for some altitudes. Both are now left out of both.
-- `LICENSE` had small slips in it, a lower case "you" where a sentence starts. It
-  is the standard text of the GNU General Public License again. The terms are the
-  same.
 
 ## [3.0.0]
 

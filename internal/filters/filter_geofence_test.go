@@ -85,7 +85,9 @@ func TestGeofenceEnterExit(t *testing.T) {
 // Workers share the memory of a step: an aircraft enters a zone once.
 func TestGeofenceConcurrent(t *testing.T) {
 	f := testutil.Geofence("enter", testutil.TestCircle)
-	f.Filter(nil, testutil.At("N00001", 42, -75))
+	if filtered, _, err := f.Filter(nil, testutil.At("N00001", 42, -75)); !filtered || err != nil {
+		t.Fatalf("outside: filtered = %t, %v", filtered, err)
+	}
 	var wg sync.WaitGroup
 	var passed atomic.Int32
 	for range 50 {
