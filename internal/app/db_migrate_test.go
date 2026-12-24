@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -117,7 +118,8 @@ func TestSQLiteMigratesV203Database(t *testing.T) {
 	}
 }
 
-// The upgrade keeps the indexes, including the one on the rebuilt table.
+// The upgrade keeps the indexes, including the one on the rebuilt table, and every
+// column has the type it has in a new database.
 func TestSQLiteUpgradeKeepsIndexesAndTypes(t *testing.T) {
 	testutil.OpenDB(t, testutil.CopyFixtureDB(t))
 	if err := app.Migrate(); err != nil {
@@ -130,9 +132,31 @@ func TestSQLiteUpgradeKeepsIndexesAndTypes(t *testing.T) {
 			}
 		}
 	}
-	var schema []string
-	core.DB.Raw("SELECT sql FROM sqlite_master WHERE type = 'table' ORDER BY name").Scan(&schema)
-	t.Log(schema)
+	types := func() map[string]string {
+		var columns []struct{ Name, Type string }
+		if err := core.DB.Raw("SELECT t.name || '.' || c.name AS name, c.type FROM sqlite_master t, pragma_table_info(t.name) c WHERE t.type = 'table'").Scan(&columns).Error; err != nil {
+			t.Fatal(err)
+		}
+		byName := map[string]string{}
+		for _, c := range columns {
+			byName[c.Name] = c.Type
+		}
+		return byName
+	}
+	upgraded := types()
+	testutil.OpenDB(t, filepath.Join(t.TempDir(), "new.db"))
+	if err := app.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	fresh := types()
+	if len(fresh) == 0 {
+		t.Fatal("a new database has no columns")
+	}
+	for column, want := range fresh {
+		if got := upgraded[column]; got != want {
+			t.Errorf("%s has the type %q, in a new database %q", column, got, want)
+		}
+	}
 }
 
 // v2.0.3 stored false and true as 0 and 1. The upgrade converts them once;
