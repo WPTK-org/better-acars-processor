@@ -404,6 +404,14 @@ class Harness:
         try:
             yield ctx, watch
         finally:
+            # A page may still be asking for something a case answers itself (a route that fetches and changes the
+            # answer). Closed under it, that handler fails with "Response has been disposed", and the error comes out of
+            # the next call made here, in another case. The routes are taken away first, with their late errors.
+            for page in ctx.pages:
+                try:
+                    page.unroute_all(behavior="ignoreErrors")
+                except Exception:
+                    pass  # the page is gone already
             ctx.close()
 
     def shot(self, page, name):
