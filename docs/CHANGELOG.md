@@ -401,6 +401,8 @@ All notable changes to this project are recorded here. The format follows
 - Pipeline page: a value that waits for a step added in the draft is no longer
   written to another step that got the same number, when the draft was discarded
   elsewhere. A change to a step that is gone is named.
+  A secret that waits is given up, and named, when the step's YAML is saved with
+  another address: it was typed for the old one.
 - A received line could name its own database row, with an `id` in its JSON: it
   overwrote a saved message, or ended all saving. The program's own columns are no
   longer read from a line.

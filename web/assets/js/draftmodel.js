@@ -213,8 +213,8 @@ export function heldProblems(held, view, schema, labels) {
 /**
  * The words for a config path, walking the schema the way the forms do: the label key is the name of the definition
  * that holds the setting, then the setting ("BuiltinFilter.MaxDistance"), and a part inside a definition adds its own
- * name. Returns { label, key, lk, secret, noun, context, list } where context is "Zones, item 3" for a setting inside a
- * list and list says the path ends at an item.
+ * name. Returns { label, key, lk, secret, sentTo, noun, context, list } where context is "Zones, item 3" for a setting
+ * inside a list, list says the path ends at an item, and sentTo has the paths of the settings that say where a secret goes.
  */
 export function pathInfo(schema, labels, path) {
   let cur = deref(schema, schema);
@@ -226,7 +226,8 @@ export function pathInfo(schema, labels, path) {
   let listLk = "";
   let list = false;
   let mapKey = null;
-  for (const seg of path || []) {
+  const sentTo = [];
+  for (const [i, seg] of (path || []).entries()) {
     list = false;
     if (typeof seg === "number") {
       if (prop && prop.type === "array") {
@@ -242,6 +243,7 @@ export function pathInfo(schema, labels, path) {
       continue;
     }
     mapKey = null;
+    for (const [k, x] of Object.entries((cur.def && cur.def.properties) || {})) if (x["x-sendsto"]) sentTo.push([...path.slice(0, i), k]);
     const p = cur.def && cur.def.properties ? cur.def.properties[seg] : null;
     if (p) {
       lk = prefix + "." + seg;
@@ -266,7 +268,8 @@ export function pathInfo(schema, labels, path) {
   const noun = (labels && labels.nouns && labels.nouns[list ? listLk : lk]) || "";
   const base = key ? labelOf(labels, lk, key) : "";
   const label = mapKey != null ? (base ? base + ": " : "") + mapKey : base;
-  return { label, key, lk, secret: !!(prop && prop["x-secret"]), noun, context, list, listLk, mapKey };
+  const secret = !!(prop && prop["x-secret"]);
+  return { label, key, lk, secret, sentTo: secret ? sentTo : [], noun, context, list, listLk, mapKey };
 }
 
 const labelOf = (labels, lk, key) => (labels && labels.labels && labels.labels[lk]) || humanize(key);

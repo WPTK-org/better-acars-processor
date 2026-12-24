@@ -245,6 +245,10 @@ test("paths get their label from the schema's definitions, as the forms do", () 
   assert.equal(list.noun, labels.nouns["GeofenceFilter.Zones"]);
   // An entry of a map is named by its own text; a path the schema does not know falls back to words made from the name.
   assert.equal(pathInfo(schema, labels, ["Nothing"]).mapKey, "Nothing");
+  // Where a secret goes, also for one in a list or a part of the object that has the address.
+  const hook = ["Steps", 1, "Send", "Webhook"];
+  assert.deepEqual(pathInfo(schema, labels, [...hook, "Headers", 0, "Value"]).sentTo, [[...hook, "URL"]]);
+  assert.deepEqual(pathInfo(schema, labels, [...hook, "Method"]).sentTo, []);
 });
 
 test("a changed setting is one row with its label and the running and draft values", () => {

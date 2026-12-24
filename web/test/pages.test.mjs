@@ -273,6 +273,29 @@ test("Pipeline: a value that waits for 'Apply again' is not lost when the step's
   assert.deepEqual(page.errors, []);
 });
 
+test("Pipeline: a secret that waits is given up when the step's YAML sends it to another address", async (t) => {
+  const matrix = (server) => ({ Send: { Matrix: { Homeserver: server, RoomID: "!made-up:example.test", AccessToken: "made-up-0" } } });
+  for (const [server, sent, left] of [["https://one.example.test", ["AccessToken=made-up-1"], null], ["https://two.example.test", [], /not saved: Access token in step 1/]]) {
+    const p = program({ Steps: [matrix("https://one.example.test"), hasText] });
+    const page = await openPage(p, "pipeline");
+    t.after(page.close);
+    p.next("/api/draft/ops", refuseBusy);
+    page.button("Replace", page.wrap("AccessToken"))?.click();
+    type(page.box("AccessToken"), "made-up-1");
+    page.leave();
+    await until(() => page.button("Apply again"), "Apply again");
+    await showMode(page, "yaml");
+    type(yamlBox(page), JSON.stringify({ ...matrix(server), Filter: {} }));
+    page.leave();
+    await settled();
+    const again = page.button("Apply again");
+    if (again) await press(page, "Apply again");
+    assert.deepEqual(p.ops().slice(2), sent, server);
+    if (left) assert.match(flat(page.content.querySelector(".p-notes")), left);
+    assert.deepEqual(page.errors, []);
+  }
+});
+
 test("Pipeline: the address that waits for its secret still waits after the step's YAML was opened", async (t) => {
   const p = program({ Steps: [{ Send: { Webhook: { URL: "https://old.example.test/", Method: "POST", Headers: [] } } }, hasText] });
   p.writeDraft((f) => (f.Steps[0].Send.Webhook.Method = "PUT"));

@@ -166,6 +166,7 @@ const writer = createWriter({
   },
   // A step that is not shown cannot be asked: the program names the settings, and they are demanded when it is drawn.
   demandable: (paths, step) => (!step || step === sel ? paths.filter((p) => ui && ui.ed && ui.ed.fieldFor(p) && ui.ed.fieldFor(p).demand) : paths),
+  sentTo: (path) => pathInfo(schema, labels, path).sentTo,
   onConflict,
   say,
   revconflict: () => (labels.states && labels.states.revconflict) || { text: "The draft changed somewhere else." },

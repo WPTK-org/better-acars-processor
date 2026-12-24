@@ -14,7 +14,8 @@
 //   a step's YAML   it has all of the step's settings, and is still not one of them typed again. What was typed is kept:
 //                   the text of a YAML that the program cannot read, or that a newer change of the step has passed, goes out
 //                   only when the person saves it (yamlOf); a change that waited while a newer YAML was saved goes on
-//                   waiting, unless that YAML changed the same setting: then it is given up, and the page says which
+//                   waiting, unless that YAML changed the same setting, or the address a secret goes to: then it is given
+//                   up, and the page says which
 //   one at a time   a request starts when the one before it has been answered; its answer's draft is the next request's rev
 //   not answering   the program does not answer: nothing is dropped, the ops wait for "Apply again"
 //   conflict (rev)  the draft changed elsewhere: the page takes the new draft, the refused ops wait for "Apply again"
@@ -138,6 +139,7 @@ export function resolveBatch(entries, view) {
  *   revconflict()            { title, text } of the revision conflict notice
  *   onConflict()             after a revision conflict: the page draws the new draft (what was typed is shown again from unsent)
  *   demandable(paths, stepId)  the paths of a secret_needed answer that the page can demand again
+ *   sentTo(path)             the paths of the settings that say where the secret at path goes; none for another setting
  *   log(err)                 a callback that threw (default console.error)
  *   refreshStatus()          asks the program for its status again
  *   timers { set, clear }    for a test
@@ -420,12 +422,12 @@ export function createWriter(d) {
     return yaml.length ? [...handed.flat(), ...pending, ...refused, ...heldEntries()].filter((e) => hasPath(e.op) && yaml.some((y) => y.step === e.step && y.n > e.n)) : [];
   }
 
-  /** What the draft says of the setting of a change, as text: whether the object it is in is there, and its value. */
+  /** What the draft says of the setting of a change, as text: whether the object it is in is there, its value, and where a secret goes. */
   function inDraft(e) {
+    const file = (d.view().steps[indexOf(e.step)] || {}).file;
+    const read = (path) => path.reduce((at, k) => (at == null ? at : at[k]), file) ?? null;
     const rel = innerPath(e.step, e.op.path);
-    let at = (d.view().steps[indexOf(e.step)] || {}).file;
-    for (const k of rel.slice(0, -1)) at = at == null ? at : at[k];
-    return JSON.stringify([at != null, at == null ? null : (at[rel[rel.length - 1]] ?? null)]);
+    return JSON.stringify([read(rel.slice(0, -1)) != null, read(rel), ...(call(d.sentTo, e.op.path) || []).map((p) => read(innerPath(e.step, p)))]);
   }
 
   /**

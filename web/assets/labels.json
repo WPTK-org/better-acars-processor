@@ -1910,7 +1910,7 @@
     "othersNotSaved": "The other changes in that request were not saved. Apply them again.",
     "baseChanged": "The running config changed, so this was not saved: {what}.",
     "yamlSecret": "The address changed, so enter its secret again here, in place of !kept: {what}.",
-    "yamlChanged": "The YAML that was saved changed the same setting, so this was not saved: {what}.",
+    "yamlChanged": "The YAML that was saved changed the same setting, or where a secret is sent, so this was not saved: {what}.",
     "inStep": "{setting} in step {n}",
     "step": "Step {n}",
     "aStep": "a change to a step",
