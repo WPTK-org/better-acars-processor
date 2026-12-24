@@ -362,8 +362,9 @@ func TestADatabaseInMemoryMakesRoom(t *testing.T) {
 	if err := app.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	// Smaller than the real one, for a short test: 1.6 MB, and a row is 1 KB.
-	if err := core.DB.Exec("PRAGMA max_page_count = 400").Error; err != nil {
+	// Smaller than the real one, for a short test. The messages take over 330
+	// pages, room is made above 210, and between two looks they add about 45.
+	if err := core.DB.Exec("PRAGMA max_page_count = 280").Error; err != nil {
 		t.Fatal(err)
 	}
 	logs := captureLog(t)
