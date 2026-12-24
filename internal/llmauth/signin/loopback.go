@@ -53,7 +53,7 @@ func (l *Listener) Wait(s *Session) <-chan string {
 		q := r.URL.Query()
 		if r.URL.Path != l.path || q.Get("state") != s.state {
 			why := "This is not the sign-in that was started."
-			if r.URL.Path == l.path && !q.Has("state") && !q.Has("code") {
+			if s.request.Provider == OpenRouter && r.URL.Path == l.path && !q.Has("state") && !q.Has("code") {
 				why = "The sign-in was refused. The program still waits: open the address it printed again to allow it, or press Ctrl+C there to stop."
 			}
 			http.Error(w, why, http.StatusBadRequest)

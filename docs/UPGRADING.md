@@ -123,7 +123,9 @@ The new annotators are off until you turn them on. See
   `ACARSProcessor.LLM...` fields work again.
 - `ACARSProcessorSettings.LLM.DailyRequestLimit: 0` and `DailyTokenLimit: 0` now
   mean none, so no model is asked and messages go on as after a failed call. In
-  `v3.0.0-rc.3` they meant the default limits. For those, remove the line.
+  `v3.0.0-rc.3` they meant the defaults. The defaults were raised too: unset was
+  1,000 requests and 500,000 tokens a day, and is now 5,000 and 2,000,000. Write
+  the old numbers to keep them.
 - The database gains one small table, `llm_usages`, for the daily limits.
 - A CPDLC reply whose whole content is `WILCO` or `ROGER` is now dropped when
   received. To keep these, set

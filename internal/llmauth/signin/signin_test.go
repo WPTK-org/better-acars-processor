@@ -296,6 +296,29 @@ func TestOpenRouterRefused(t *testing.T) {
 	}
 }
 
+// Only OpenRouter leaves the state out when the person refuses. A bare visit
+// during another sign-in is no refusal.
+func TestBareVisitIsNoRefusal(t *testing.T) {
+	f := newFake(t)
+	m := f.manager(filepath.Join(t.TempDir(), "signin.json"))
+	l, err := signin.Listen(t.Context(), signin.Gemini)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	s, _ := f.start(t, m, signin.Request{Provider: signin.Gemini, RedirectURL: l.URL, ClientID: "made-up-client", ClientSecret: "made-up-secret"})
+	l.Wait(s)
+	resp, err := f.Client().Get(l.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	text, err := io.ReadAll(resp.Body)
+	if err != nil || strings.Contains(string(text), "refused") {
+		t.Errorf("%s, %v", text, err)
+	}
+}
+
 func TestPastedInput(t *testing.T) {
 	f := newFake(t)
 	m := f.manager(filepath.Join(t.TempDir(), "signin.json"))

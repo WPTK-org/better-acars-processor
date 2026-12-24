@@ -284,8 +284,8 @@ All notable changes to this project are recorded here. The format follows
 - A failed model test now also says that the service does not know the model when
   Gemini, Vertex AI or xAI answers so. It showed only the status.
 - `LLM.DailyRequestLimit: 0` and `LLM.DailyTokenLimit: 0` meant the default
-  limits. They now mean none: no model is asked. See
-  [UPGRADING.md](UPGRADING.md).
+  limits. They now mean none: no model is asked. The defaults were also raised
+  since `v3.0.0-rc.3`: see [UPGRADING.md](UPGRADING.md).
 
 ## [3.0.0]
 
