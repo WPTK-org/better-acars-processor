@@ -142,6 +142,7 @@ const OldNamesUntil = "4.0"
 // OldNamesUntil, so that templates and SelectedFields naming the old one work.
 var RenamedFields = map[string]string{
 	ACARSProcessorPrefix + "SignalLeveldB":                      ACARSProcessorPrefix + "SignalLeveldBm",
+	"ACARSMessage.SignaldB":                                     "ACARSMessage.SignaldBm",
 	"Tar1090Annotator.Callsign":                                 "Tar1090Annotator.AircraftTailCode",
 	"Tar1090Annotator.GroundSpeedKnots":                         "Tar1090Annotator.GsFIXME",
 	"Tar1090Annotator.NavigationIntegrityCategory":              "Tar1090Annotator.NICFIXME",

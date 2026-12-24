@@ -50,7 +50,7 @@
 - ACARSMessage.NoiseLevel (dB, relative to the decoder's reference)
 - ACARSMessage.Partial
 - ACARSMessage.Processed
-- ACARSMessage.SignaldBm (dB, relative to the decoder's reference)
+- ACARSMessage.SignaldB (dB, relative to the decoder's reference)
 - ACARSMessage.SourceTag
 - ACARSMessage.StationID
 - ACARSMessage.Sublabel

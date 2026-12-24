@@ -211,8 +211,9 @@ All notable changes to this project are recorded here. The format follows
   A config that does is an error when it is checked or loaded. See
   [UPGRADING.md](UPGRADING.md).
 - The fields `RSSISignalPowerdBm` and `NacAltitudeMCP` of the ADS-B annotators
-  are now called `RSSISignalPowerdB` (the level is not in dBm) and
-  `NavAltitudeMCP`. The old names still work. See [UPGRADING.md](UPGRADING.md).
+  are now called `RSSISignalPowerdB` and `NavAltitudeMCP`, and
+  `ACARSMessage.SignaldBm` is `ACARSMessage.SignaldB`: neither level is in dBm. The
+  old names still work. See [UPGRADING.md](UPGRADING.md).
 - Old names of settings and fields work until 4.0, and unknown keys stay a
   warning in every 3.x. The check names every old field name a config uses, also in
   templates, conditions and an `Expression`, and what still looks for `From` to be

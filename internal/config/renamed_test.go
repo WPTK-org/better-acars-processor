@@ -24,6 +24,9 @@ func TestRenamedFieldsKeepTheirOldNames(t *testing.T) {
 		if m[p+"SignalLeveldB"] != -12.5 || m[p+"SignalLeveldBm"] != -12.5 {
 			t.Errorf("%s: %v, %v", kind, m[p+"SignalLeveldB"], m[p+"SignalLeveldBm"])
 		}
+		if kind == "acars" && (m["ACARSMessage.SignaldB"] != -12.5 || m["ACARSMessage.SignaldBm"] != -12.5) {
+			t.Errorf("%s: SignaldB %v, SignaldBm %v", kind, m["ACARSMessage.SignaldB"], m["ACARSMessage.SignaldBm"])
+		}
 	}
 
 	body := `{"aircraft":[{"r":"N00001","gs":250,"nic":8,"rc":186}]}`

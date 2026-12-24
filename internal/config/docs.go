@@ -189,7 +189,7 @@ var fieldUnits = map[string]string{
 	"SeenPosition":                       "seconds",
 	"SignalLevel":                        "dB, relative to the decoder's reference",
 	"SignalLeveldB":                      "dB, relative to the decoder's reference",
-	"SignaldBm":                          "dB, relative to the decoder's reference",
+	"SignaldB":                           "dB, relative to the decoder's reference",
 	"TrackDegrees":                       "degrees",
 	"UnixTimestamp":                      "seconds",
 	"UnixTimestampMs":                    "milliseconds",

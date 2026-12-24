@@ -744,6 +744,7 @@ dropped. Blocks received out of sequence are kept and marked partial;
   | Old | New |
   | --- | --- |
   | `ACARSProcessor.SignalLeveldBm` | `ACARSProcessor.SignalLeveldB` |
+  | `ACARSMessage.SignaldBm` | `ACARSMessage.SignaldB` |
   | `Tar1090Annotator.GsFIXME` | `Tar1090Annotator.GroundSpeedKnots` |
   | `Tar1090Annotator.NICFIXME` | `Tar1090Annotator.NavigationIntegrityCategory` |
   | `Tar1090Annotator.RCFIXME` | `Tar1090Annotator.RadiusOfContainment` |
@@ -754,8 +755,10 @@ dropped. Blocks received out of sequence are kept and marked partial;
   | `Tar1090Annotator.RSSISignalPowerdBm` | `Tar1090Annotator.RSSISignalPowerdB` |
   | `ADSBProvidersAnnotator.RSSISignalPowerdBm` | `ADSBProvidersAnnotator.RSSISignalPowerdB` |
 
-  The last four are new since `v3.0.0-rc.3`. `RSSISignalPowerdB` is in dB below
-  the receiver's full scale. It never was in dBm.
+  The last four and `ACARSMessage.SignaldB` are new since `v3.0.0-rc.3`.
+  `RSSISignalPowerdB` is in dB below the receiver's full scale, and `SignaldB` is
+  relative to the decoder's reference. They never were in dBm. The database column
+  is still `signald_bm`.
 
 - `-check` and the start warn about a field name that no message has, in
   `SelectedFields`, the Discord color fields, a template, a condition or an
