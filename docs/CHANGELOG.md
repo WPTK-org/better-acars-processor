@@ -330,8 +330,8 @@ The first release of this fork, from upstream's v2.0.3. Read
 - The program, container image and Go module are renamed to
   `better-acars-processor`, `ghcr.io/wptk-org/better-acars-processor` and
   `github.com/WPTK-org/better-acars-processor/v3`.
-- The User-Agent sent to webhooks and the Discord message footer name this
-  fork.
+- The User-Agent sent to webhooks and lookups names this fork, its version and
+  its address, and the Discord message footer names it too.
 - `schema.json` is indented, has an `$id` pointing at this repository, and the
   example config points editors at it.
 - `go.mod` requires Go 1.27.5.

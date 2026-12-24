@@ -306,8 +306,10 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
 - Release binaries are named
   `better-acars-processor-<os>-<arch>` (with `.exe` on Windows) and are listed
   in `SHA256SUMS`.
-- The webhook User-Agent is now `github.com/WPTK-org/better-acars-processor`.
-  If a receiver filters on the old value, update it.
+- The User-Agent of webhooks and lookups is now
+  `better-acars-processor/<version> (+https://github.com/WPTK-org/better-acars-processor)`.
+  If a receiver filters on the old value, match the name without the version, which
+  changes with each release.
 - The Discord footer names this fork.
 - Editor schema URL: change the first line of your `config.yaml` to
   `# yaml-language-server: $schema=https://raw.githubusercontent.com/WPTK-org/better-acars-processor/refs/heads/main/schema.json`
