@@ -78,7 +78,10 @@ Check these before you restart:
   `83`, `1_000` became `1000`, and `NO` became `false`. Look for unquoted labels,
   flight prefixes, airline codes and passwords like these. A filter that never
   matched can match now. If a login worked only with the changed value, write
-  that value.
+  that value. A `Redact.Salt` like these gives other pseudonyms than before.
+- `MessageQueueSize` over 1,000,000 or `ACARSHub.MaxConcurrentRequests` over 1,000
+  stops the program with an error. Such a number could use up the memory before
+  the first message.
 - A plain (`Embed: false`) Discord post whose text is over 2,000 characters now
   carries the whole text as an attached file, `message.txt`. The file has every
   field, including ones that used to be cut off, such as the raw decoder fields
@@ -528,8 +531,7 @@ dropped. Blocks received out of sequence are kept and marked partial;
 #### Queue
 
 - `MessageQueueSize` unset or 0 means 1000. It is at most 1,000,000, and
-  `ACARSHub.MaxConcurrentRequests` at most 1,000. A larger number, which could
-  use up the memory before the first message, stops the program with an error.
+  `ACARSHub.MaxConcurrentRequests` at most 1,000.
 - When the queue is full, saved messages wait for room; without a database they
   are dropped and counted in the log. Standard input (`-i`) instead stops
   reading until there is room.

@@ -603,7 +603,7 @@
     "BuiltinFilter.LLMProcessedNumberAbove": "Passes messages whose score from a Language model step is greater than this.",
     "BuiltinFilter.LLMProcessedNumberBelow": "Passes messages whose score from a Language model step is less than this.",
     "FieldCondition.Field": "A message field by its full name; a field the message lacks fails the check.",
-    "FieldCondition.Op": "Equals and Is one of compare numbers when the field holds one, else the exact text.",
+    "FieldCondition.Op": "Equals and Is one of compare numbers when the field holds one, take yes or no for a field that is true or false, and compare the exact text otherwise.",
     "FieldCondition.Value": "What the field is compared with.",
     "FieldCondition.Values": "For Is one of.",
     "WordAlert.Words": "Words or phrases found as whole words, whatever their case.",

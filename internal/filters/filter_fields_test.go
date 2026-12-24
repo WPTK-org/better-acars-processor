@@ -1,6 +1,7 @@
 package filters_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
@@ -35,6 +36,40 @@ func TestFieldConditions(t *testing.T) {
 		"all must hold": {Filter: filters.BuiltinFilter{Fields: []filters.FieldCondition{
 			{Field: "Made.Count", Op: "gt", Value: "1", Values: nil}, {Field: "Made.Count", Op: "gt", Value: "9", Values: nil}}}, M: m, Want: true},
 	})
+}
+
+// A true or false field is compared with every word that YAML takes for a switch.
+// They are the text of Value now, and were true or false before.
+func TestFieldConditionsTakeTheWordsOfASwitch(t *testing.T) {
+	m := core.APMessage{"Made.On": true, "Made.Off": false, "Made.Text": "yes", "Made.Word": "true"}
+	holds := func(field, op, word string) bool {
+		c := filters.FieldCondition{Field: field, Op: op, Value: word}
+		if op == "in" {
+			c.Value, c.Values = "", []string{"H1", word}
+		}
+		stops, _, err := filters.BuiltinFilterFunctions["Fields"](filters.BuiltinFilter{Fields: []filters.FieldCondition{c}}, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return !stops
+	}
+	for field, words := range map[string]string{
+		"Made.On":  "y Y yes Yes YES on On ON true True TRUE",
+		"Made.Off": "n N no No NO off Off OFF false False FALSE",
+	} {
+		other := map[string]string{"Made.On": "Made.Off", "Made.Off": "Made.On"}[field]
+		for word := range strings.FieldsSeq(words) {
+			for _, op := range []string{"eq", "in"} {
+				if !holds(field, op, word) || holds(other, op, word) {
+					t.Errorf("%s %s: %v on the field, %v on the other", op, word, holds(field, op, word), holds(other, op, word))
+				}
+			}
+		}
+	}
+	// Text stays text, and no other word is a switch.
+	if holds("Made.Word", "eq", "yes") || holds("Made.Text", "eq", "true") || holds("Made.On", "eq", "1") || holds("Made.On", "eq", "tRUE") {
+		t.Error("a word was taken for another")
+	}
 }
 
 func TestFieldConditionsAreChecked(t *testing.T) {

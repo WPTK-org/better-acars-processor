@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"gopkg.in/yaml.v3"
 )
 
@@ -16,12 +17,6 @@ import (
 // setting it is for: digits lose a leading zero, and no is false in a text too.
 // The checks, the views and the edits read with YAML 1.2 rules. So each value is
 // read here as the setting it is for, once, for all of them.
-
-// oldSwitches are the words that are true or false in YAML 1.1 only.
-var oldSwitches = map[string]string{
-	"y": "true", "Y": "true", "yes": "true", "Yes": "true", "YES": "true", "on": "true", "On": "true", "ON": "true",
-	"n": "false", "N": "false", "no": "false", "No": "false", "NO": "false", "off": "false", "Off": "false", "OFF": "false",
-}
 
 // valueCheck reads the values of a config as the settings they are for.
 type valueCheck struct {
@@ -106,14 +101,15 @@ func readScalar(n *yaml.Node, t reflect.Type) (fits, changed bool) {
 	tag := n.ShortTag()
 	switch t.Kind() {
 	case reflect.String:
-		if plain(n) && (slices.Contains([]string{"!!int", "!!float", "!!bool", "!!timestamp"}, tag) || oldSwitches[n.Value] != "") {
+		_, word := core.SwitchWords[n.Value]
+		if plain(n) && (slices.Contains([]string{"!!int", "!!float", "!!bool", "!!timestamp"}, tag) || word) {
 			n.Tag, n.Style = "!!str", yaml.DoubleQuotedStyle
 			return true, true
 		}
 		return true, false
 	case reflect.Bool:
-		if value := oldSwitches[n.Value]; value != "" && plain(n) {
-			n.Tag, n.Value, n.Style = "!!bool", value, 0
+		if on, word := core.SwitchWords[n.Value]; word && plain(n) {
+			n.Tag, n.Value, n.Style = "!!bool", strconv.FormatBool(on), 0
 			return true, false
 		}
 		return tag == "!!bool" && plain(n) && n.Decode(new(bool)) == nil, false

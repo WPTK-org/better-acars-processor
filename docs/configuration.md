@@ -380,7 +380,9 @@ A message must pass every option set in a `Filter.Builtin` step.
 
 `Fields` is a list of conditions that all have to hold. A field the message does
 not have meets none. `eq` and `in` compare numbers where the field holds a number
-(136.950 is 136.95) and text exactly otherwise (`0700` is not `700`). To ignore what ground stations send about link tests:
+(136.950 is 136.95), take `yes`, `on` or `true` for a field that is true and `no`,
+`off` or `false` for one that is false, and compare text exactly otherwise
+(`0700` is not `700`). To ignore what ground stations send about link tests:
 `Fields: [{Field: ACARSProcessor.From, Op: eq, Value: Aircraft}]`
 
 `Filter.LLM` asks a language model instead. It runs after `Builtin` and
